@@ -1,0 +1,3242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#0c0e12">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<title>Sidecar</title>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=DM+Sans:wght@400;500;600;700&display=swap');
+
+:root {
+  --bg-base: #0c0e12;
+  --bg-surface: #13161c;
+  --bg-raised: #1a1e27;
+  --bg-hover: #222733;
+  --border: #2a3040;
+  --border-active: #3d4a66;
+  --text-primary: #e2e6ef;
+  --text-secondary: #8892a8;
+  --text-muted: #5a6580;
+  --accent: #4f8cff;
+  --accent-glow: rgba(79,140,255,0.15);
+  --green: #34d399;
+  --red: #f87171;
+  --orange: #fb923c;
+  --mono: 'JetBrains Mono', monospace;
+  --sans: 'DM Sans', system-ui, sans-serif;
+  --sidebar-w: 200px;
+}
+
+html, body { height: 100%; font-family: var(--sans); background: var(--bg-base); color: var(--text-primary); }
+
+body { display: flex; overflow: hidden; }
+
+/* --- Sidebar --- */
+#sidebar {
+  width: var(--sidebar-w); min-width: var(--sidebar-w);
+  background: var(--bg-surface);
+  border-right: 1px solid var(--border);
+  display: flex; flex-direction: column;
+  padding: 0;
+}
+#sidebar .logo {
+  padding: 24px 20px 20px;
+  font-family: var(--mono); font-weight: 700; font-size: 15px;
+  letter-spacing: -0.5px; color: var(--accent);
+  border-bottom: 1px solid var(--border);
+}
+#sidebar .logo span { color: var(--text-muted); font-weight: 400; }
+#sidebar nav { flex: 1; padding: 8px 0; }
+#sidebar nav button {
+  display: flex; align-items: center; gap: 10px;
+  width: 100%; padding: 10px 20px;
+  background: none; border: none; border-left: 3px solid transparent;
+  color: var(--text-secondary); font: 500 14px var(--sans);
+  cursor: pointer; transition: all 0.15s;
+}
+#sidebar nav button:hover { background: var(--bg-hover); color: var(--text-primary); }
+#sidebar nav button.active {
+  background: var(--accent-glow); color: var(--accent);
+  border-left-color: var(--accent);
+}
+#sidebar .version {
+  padding: 12px 20px;
+  border-top: 1px solid var(--border);
+  font: 400 11px var(--mono); color: var(--text-muted);
+}
+
+/* --- Main content --- */
+#main {
+  flex: 1; overflow-y: auto; padding: 32px 40px;
+  background: var(--bg-base);
+}
+.view { display: none; animation: fadeIn 0.2s ease; }
+.view.active { display: block; }
+@keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+h2 { font: 700 22px var(--sans); margin-bottom: 20px; color: var(--text-primary); }
+h3 { font: 600 16px var(--sans); margin: 20px 0 12px; color: var(--text-secondary); }
+
+/* --- Tables --- */
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+thead th {
+  text-align: left; padding: 10px 14px;
+  font: 600 11px var(--mono); text-transform: uppercase; letter-spacing: 0.5px;
+  color: var(--text-muted); border-bottom: 1px solid var(--border);
+  background: var(--bg-surface); position: sticky; top: 0;
+}
+tbody tr { border-bottom: 1px solid var(--border); cursor: pointer; transition: background 0.1s; }
+tbody tr:hover { background: var(--bg-hover); }
+tbody tr.selected { background: var(--accent-glow); }
+tbody td { padding: 10px 14px; color: var(--text-secondary); font-family: var(--mono); font-size: 12px; }
+.state-ready { color: var(--green); }
+.state-downloading { color: var(--orange); }
+.state-error { color: var(--red); }
+.state-loading { color: var(--accent); }
+.state-loaded { color: var(--green); font-weight: 600; }
+
+/* --- Forms --- */
+.form-group { margin-bottom: 16px; }
+.form-group label {
+  display: block; margin-bottom: 4px;
+  font: 500 12px var(--mono); color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px;
+}
+input[type="text"], input[type="password"], input[type="number"], textarea, select {
+  width: 100%; padding: 10px 14px;
+  background: var(--bg-raised); border: 1px solid var(--border);
+  border-radius: 6px; color: var(--text-primary);
+  font: 400 14px var(--mono); transition: border-color 0.15s;
+}
+input:focus, textarea:focus, select:focus {
+  outline: none; border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-glow);
+}
+textarea { resize: vertical; min-height: 100px; font-family: var(--mono); font-size: 13px; }
+
+/* --- Buttons --- */
+.btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 8px 16px;
+  background: var(--bg-raised); border: 1px solid var(--border);
+  border-radius: 6px; color: var(--text-primary);
+  font: 500 13px var(--sans); cursor: pointer; transition: all 0.15s;
+}
+.btn:hover { background: var(--bg-hover); border-color: var(--border-active); }
+.btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn-primary:hover { background: #3d7ae8; }
+.btn-danger { border-color: var(--red); color: var(--red); }
+.btn-danger:hover { background: rgba(248,113,113,0.1); }
+.btn-sm { padding: 6px 12px; font-size: 12px; }
+.btn-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+
+/* --- Status / Progress --- */
+.status-msg { font: 400 13px var(--mono); margin-top: 12px; }
+.status-msg.ok { color: var(--green); }
+.status-msg.err { color: var(--red); }
+.status-msg.info { color: var(--text-muted); }
+
+.progress-bar {
+  width: 100%; height: 6px; background: var(--bg-raised);
+  border-radius: 3px; overflow: hidden; margin-top: 12px; display: none;
+}
+.progress-bar .fill {
+  height: 100%; background: var(--accent);
+  border-radius: 3px; transition: width 0.3s ease;
+  box-shadow: 0 0 8px var(--accent-glow);
+}
+
+/* --- Modal --- */
+.modal-backdrop {
+  position: fixed; inset: 0; background: rgba(0,0,0,0.6);
+  display: none; align-items: center; justify-content: center; z-index: 100;
+}
+.modal-backdrop.open { display: flex; }
+.modal {
+  background: var(--bg-surface); border: 1px solid var(--border);
+  border-radius: 10px; padding: 28px; min-width: 400px; max-width: 560px;
+  box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+}
+.modal h3 { margin-top: 0; }
+
+/* --- Misc --- */
+.detail-json {
+  background: var(--bg-surface); border: 1px solid var(--border);
+  border-radius: 6px; padding: 14px; margin-top: 12px;
+  font: 400 12px var(--mono); color: var(--text-muted);
+  max-height: 200px; overflow-y: auto; white-space: pre-wrap;
+}
+.output-box {
+  background: var(--bg-surface); border: 1px solid var(--border);
+  border-radius: 6px; padding: 16px; margin-top: 12px;
+  font: 400 13px var(--mono); color: var(--text-primary);
+  min-height: 120px; max-height: 400px; overflow-y: auto; white-space: pre-wrap;
+}
+.toggle-row {
+  display: flex; align-items: center; gap: 10px; margin-top: 16px;
+  font: 500 13px var(--sans); color: var(--text-secondary);
+}
+.toggle-row input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px; }
+.inline-form { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
+.inline-form .form-group { margin-bottom: 0; }
+.card { background: var(--bg-surface); border: 1px solid var(--border); border-radius: 8px; padding: 20px; margin-bottom: 16px; }
+.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.err-text { color: var(--red); font-size: 12px; margin-top: 4px; }
+
+/* --- Chat UI --- */
+#view-chat { display: none; flex-direction: column; height: calc(100vh - 64px); padding: 0 !important; }
+#view-chat.active { display: flex; }
+.chat-header {
+  display: flex; align-items: center; gap: 12px;
+  padding: 16px 24px; border-bottom: 1px solid var(--border);
+  background: var(--bg-surface); flex-shrink: 0;
+}
+.chat-header h2 { margin: 0; font-size: 18px; }
+.chat-status {
+  display: flex; align-items: center; gap: 6px;
+  font: 500 12px var(--mono); padding: 4px 10px;
+  border-radius: 12px; background: var(--bg-raised);
+}
+.chat-status-dot {
+  width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
+}
+.chat-status-dot.green { background: var(--green); box-shadow: 0 0 6px var(--green); }
+.chat-status-dot.orange { background: var(--orange); box-shadow: 0 0 6px var(--orange); }
+.chat-status-dot.red { background: var(--red); box-shadow: 0 0 4px var(--red); }
+.chat-messages {
+  flex: 1; overflow-y: auto; padding: 24px;
+  display: flex; flex-direction: column; gap: 16px;
+}
+.chat-bubble {
+  max-width: 80%; padding: 12px 16px;
+  border-radius: 12px; font: 400 14px var(--sans);
+  line-height: 1.5; word-wrap: break-word; white-space: pre-wrap;
+}
+.chat-bubble.user {
+  align-self: flex-end;
+  background: var(--accent); color: #fff;
+  border-bottom-right-radius: 4px;
+}
+.chat-bubble.assistant {
+  align-self: flex-start;
+  background: var(--bg-raised); color: var(--text-primary);
+  border: 1px solid var(--border); border-bottom-left-radius: 4px;
+}
+.chat-bubble.system {
+  align-self: center; text-align: center;
+  background: none; color: var(--text-muted);
+  font: 400 12px var(--mono); padding: 4px 8px;
+}
+.chat-welcome {
+  display: flex; flex-direction: column; align-items: center;
+  justify-content: center; flex: 1; gap: 20px; padding: 32px;
+}
+.chat-welcome h3 {
+  color: var(--text-primary); font: 600 18px var(--sans); margin: 0;
+}
+.chat-welcome p {
+  color: var(--text-muted); font: 400 13px var(--sans); margin: 0;
+}
+.sample-prompts {
+  display: flex; flex-wrap: wrap; gap: 10px; justify-content: center;
+  max-width: 560px;
+}
+.sample-prompt {
+  padding: 10px 16px; border-radius: 10px;
+  background: var(--bg-raised); border: 1px solid var(--border);
+  color: var(--text-primary); font: 400 13px var(--sans);
+  cursor: pointer; transition: all 0.15s ease;
+  text-align: left; line-height: 1.4;
+}
+.sample-prompt:hover {
+  border-color: var(--accent); background: var(--bg-surface);
+  transform: translateY(-1px);
+}
+.chat-input-bar {
+  display: flex; gap: 8px; padding: 16px 24px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-surface); flex-shrink: 0;
+  align-items: end;
+}
+.chat-input-bar textarea {
+  flex: 1; min-height: 44px; max-height: 120px;
+  resize: none; font: 400 14px var(--sans);
+  padding: 10px 14px; border-radius: 8px;
+}
+.chat-input-bar .btn-primary { height: 44px; min-width: 80px; }
+.chat-settings-row {
+  display: flex; gap: 12px; align-items: center;
+  padding: 0 24px 8px; font: 400 12px var(--mono);
+  color: var(--text-muted); flex-shrink: 0;
+}
+.chat-settings-row input, .chat-settings-row select {
+  width: auto; padding: 4px 8px; font-size: 12px;
+}
+
+/* --- Hamburger & Overlay (hidden on desktop) --- */
+#hamburger {
+  display: none; position: fixed; top: 12px; left: 12px; z-index: 120;
+  background: var(--bg-raised); border: 1px solid var(--border); border-radius: 8px;
+  color: var(--text-primary); font-size: 22px; padding: 6px 10px;
+  cursor: pointer; line-height: 1;
+}
+#sidebar-overlay {
+  display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 99;
+}
+
+/* --- Mobile Responsive --- */
+@media (max-width: 768px) {
+  #hamburger { display: block; }
+
+  /* Sidebar: off-screen by default, overlay when open */
+  #sidebar {
+    position: fixed; top: 0; left: 0; bottom: 0; z-index: 110;
+    transform: translateX(-100%); transition: transform 0.25s ease;
+    width: var(--sidebar-w); box-shadow: none;
+  }
+  #sidebar.open { transform: translateX(0); box-shadow: 4px 0 20px rgba(0,0,0,0.4); }
+  #sidebar-overlay.open { display: block; }
+
+  /* Main: full width, reduced padding */
+  #main { padding: 16px; padding-top: 56px; }
+
+  /* Typography */
+  h2 { font-size: 19px; margin-bottom: 16px; }
+
+  /* Modals: full width on mobile */
+  .modal { min-width: 0; max-width: calc(100vw - 32px); width: 100%; padding: 20px; }
+
+  /* Grid: single column */
+  .grid-2 { grid-template-columns: 1fr; }
+
+  /* Tables: tighter cells */
+  thead th, tbody td { padding: 8px 10px; }
+
+  /* Buttons: larger tap targets */
+  .btn { padding: 10px 16px; font-size: 14px; }
+  .btn-sm { padding: 8px 14px; font-size: 13px; }
+  .btn-row { gap: 6px; }
+  #sidebar nav button { padding: 12px 20px; }
+
+  /* Chat: adjust for mobile */
+  #view-chat { height: calc(100vh - 56px); }
+  .chat-header { padding: 12px 16px; gap: 8px; }
+  .chat-header h2 { font-size: 16px; }
+  .chat-messages { padding: 16px; gap: 12px; }
+  .chat-bubble { max-width: 90%; }
+  .chat-welcome { padding: 20px; }
+  .sample-prompts { gap: 8px; }
+  .sample-prompt { font-size: 12px; padding: 8px 12px; }
+  .chat-input-bar { padding: 12px 16px; }
+  .chat-settings-row { padding: 0 16px 6px; flex-wrap: wrap; gap: 6px; }
+  .chat-settings-row select { max-width: 140px !important; }
+
+  /* Cards & forms */
+  .card { padding: 16px; }
+  .inline-form { flex-direction: column; align-items: stretch; }
+  .inline-form .btn { width: 100%; justify-content: center; }
+}
+</style>
+</head>
+<body>
+
+<button id="hamburger" aria-label="Toggle menu">&#9776;</button>
+<div id="sidebar-overlay"></div>
+<div id="sidebar">
+  <div class="logo">Side<span>car</span></div>
+  <nav id="nav"></nav>
+  <div class="version">v2.0.0 — browser<div id="sidebar-ratio" style="margin-top:4px"></div></div>
+</div>
+
+<div id="main">
+  <!-- Models View -->
+  <div class="view" id="view-models">
+    <h2>Models</h2>
+    <div style="overflow-x:auto"><table><thead><tr>
+      <th>Name</th><th>Model ID</th><th>State</th><th>Size</th><th>License</th><th>Credits/Token</th><th>Ratio</th><th>Source</th>
+    </tr></thead><tbody id="models-tbody"></tbody></table></div>
+    <div class="detail-json" id="model-detail">Select a model to see details.</div>
+    <div class="progress-bar" id="dl-progress"><div class="fill" id="dl-fill"></div></div>
+    <div class="status-msg info" id="dl-status"></div>
+    <div class="btn-row">
+      <button class="btn btn-primary" onclick="openModal('url')">Add URL</button>
+      <button class="btn" onclick="openModal('filepath')">Import File</button>
+      <button class="btn" onclick="refreshModels()">Refresh</button>
+    </div>
+    <input type="file" id="gguf-file" accept=".gguf,*/*" style="display:none" onchange="importFile(this)">
+    <h3>Selected Model Actions</h3>
+    <div class="inline-form">
+      <button class="btn btn-sm btn-primary" onclick="loadForInference()">Load for Inference</button>
+      <button class="btn btn-sm" onclick="openModal('set-license')">Set License</button>
+      <button class="btn btn-sm btn-danger" onclick="deleteModel()">Delete</button>
+    </div>
+    <h3>Available on Network</h3>
+    <div class="status-msg info" id="discover-status">Connecting to discovery swarm...</div>
+    <div style="overflow-x:auto"><table><thead><tr>
+      <th>Name</th><th>Model ID</th><th>Size</th><th>License</th><th>Providers</th><th>Action</th>
+    </tr></thead><tbody id="discover-tbody"></tbody></table></div>
+  </div>
+
+  <!-- Peers View -->
+  <div class="view" id="view-peers">
+    <h2>Peers</h2>
+    <div class="form-group">
+      <label>Filter by Model</label>
+      <select id="peers-model"><option value="">All Peers</option></select>
+    </div>
+    <button class="btn" onclick="loadPeers()">Refresh Peers</button>
+    <div class="status-msg info" id="peers-status" style="margin-top:12px"></div>
+    <div style="overflow-x:auto;margin-top:16px"><table><thead><tr><th>Peer ID</th><th>Can Infer</th><th>Model</th><th>We Choke</th><th>Interested</th><th>They Choke Us</th></tr></thead><tbody id="peers-tbody"></tbody></table></div>
+  </div>
+
+  <!-- Chat View -->
+  <div class="view" id="view-chat">
+    <div class="chat-header">
+      <h2>Chat</h2>
+      <div class="chat-status" id="chat-status">
+        <span class="chat-status-dot red" id="chat-status-dot"></span>
+        <span id="chat-status-label">No model available</span>
+      </div>
+      <div style="flex:1"></div>
+      <button class="btn btn-sm btn-danger" onclick="clearChatHistory()">Clear</button>
+    </div>
+    <div class="chat-messages" id="chat-messages"></div>
+    <div class="chat-settings-row">
+      <label>Model:</label>
+      <select id="chat-model" style="max-width:220px"></select>
+      <label>Max tokens:</label>
+      <input type="number" id="chat-max-tokens" value="256" style="width:70px">
+    </div>
+    <div class="chat-input-bar">
+      <textarea id="chat-prompt" placeholder="Type a message..." rows="1"></textarea>
+      <button class="btn btn-primary" onclick="chatSendUnified()">Send</button>
+    </div>
+  </div>
+
+  <!-- Settings View -->
+  <div class="view" id="view-settings">
+    <h2>Settings</h2>
+    <div class="card">
+      <h3>Identity</h3>
+      <div class="grid-2">
+        <div class="form-group"><label>Nickname (max 24 chars)</label><input type="text" id="s-nickname" maxlength="24" placeholder="Pick a nickname..."></div>
+        <div class="form-group"><label>Peer ID</label><input type="text" id="s-peer-id" readonly style="color:var(--text-muted);cursor:default"></div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Trackers</h3>
+      <div class="form-group"><label>WebSocket Tracker URLs (one per line)</label>
+        <textarea id="s-trackers" rows="3"></textarea>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Balance Policy</h3>
+      <div class="grid-2">
+        <div class="form-group"><label>Credit Line (tokens)</label><input type="number" id="s-credit_line"></div>
+        <div class="form-group"><label>Refuse Threshold (tokens)</label><input type="number" id="s-refuse_threshold"></div>
+      </div>
+      <div class="form-group"><label>Temperature</label><input type="number" id="s-temperature" step="0.1"></div>
+      <div class="grid-2">
+        <div class="form-group"><label>Unchoke Slots</label><input type="number" id="s-unchoke_slots"></div>
+        <div class="form-group"><label>Optimistic Unchoke Slots</label><input type="number" id="s-optimistic_unchoke_slots"></div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Inference Engine (wllama)</h3>
+      <div class="grid-2">
+        <div class="form-group"><label>Threads</label><input type="number" id="s-wllama.threads"></div>
+        <div class="form-group"><label>Context Size</label><input type="number" id="s-wllama.ctx_size"></div>
+        <div class="form-group"><label>GPU Layers</label><input type="number" id="s-wllama.gpu_layers" min="0" max="999" title="Number of layers to offload to GPU (0 = CPU only, 99 = all layers)"></div>
+      </div>
+      <div id="webgpu-status" class="status-msg info" style="margin-bottom:6px">WebGPU: checking...</div>
+      <div class="status-msg info" id="wllama-status">Engine idle</div>
+    </div>
+    <div class="card" style="border-color:var(--orange)">
+      <h3 style="color:var(--orange)">Legal Notice</h3>
+      <p style="font:400 13px var(--sans);color:var(--text-secondary);line-height:1.6;margin-bottom:8px">
+        Sidecar is a peer-to-peer inference tool. <strong>You are solely responsible</strong> for ensuring
+        that any model you share or download complies with its license terms. Many AI models have
+        restrictive licenses that limit redistribution, commercial use, or require attribution.
+      </p>
+      <p style="font:400 13px var(--sans);color:var(--text-secondary);line-height:1.6;margin-bottom:8px">
+        This software is provided "as is" without warranty of any kind. The developers are not
+        responsible for how users choose to use this tool or for any license violations that may occur.
+      </p>
+      <p style="font:400 12px var(--mono);color:var(--text-muted);line-height:1.5">
+        By using Sidecar you agree that you will only share models you have the right to distribute
+        and will respect all applicable model licenses and terms of use.
+      </p>
+    </div>
+    <div class="btn-row">
+      <button class="btn btn-primary" onclick="saveSettings()">Save</button>
+      <button class="btn" onclick="resetSettings()">Reset Defaults</button>
+      <button class="btn btn-danger" onclick="factoryReset()">Factory Reset</button>
+    </div>
+    <div class="status-msg" id="settings-status"></div>
+  </div>
+
+  <!-- Logs View -->
+  <div class="view" id="view-logs">
+    <h2>Logs</h2>
+    <div class="inline-form" style="margin-bottom:16px">
+      <div class="form-group" style="flex:1"><label>Filter</label><input type="text" id="log-filter" placeholder="Filter by type or model_id..."></div>
+      <button class="btn" onclick="loadLogs()" style="align-self:end">Refresh</button>
+      <button class="btn btn-danger btn-sm" onclick="clearLogs()" style="align-self:end">Clear</button>
+    </div>
+    <div style="overflow-x:auto"><table><thead><tr><th>Timestamp</th><th>Type</th><th>Data</th></tr></thead><tbody id="logs-tbody"></tbody></table></div>
+  </div>
+
+  <!-- Metrics View -->
+  <div class="view" id="view-metrics">
+    <h2>Metrics</h2>
+    <div class="card">
+      <h3>System</h3>
+      <div class="grid-2">
+        <div>
+          <div id="sys-cpu" class="detail-json" style="min-height:auto">CPU: --</div>
+          <div id="sys-mem" class="detail-json" style="min-height:auto;margin-top:8px">Memory: --</div>
+        </div>
+        <div>
+          <div id="sys-gpu" class="detail-json" style="min-height:auto">GPU: --</div>
+          <div id="sys-browser" class="detail-json" style="min-height:auto;margin-top:8px">Browser: --</div>
+        </div>
+      </div>
+    </div>
+    <div class="grid-2">
+      <div class="card"><h3>Overview</h3><div id="metrics-json" class="detail-json">Loading...</div></div>
+      <div class="card"><h3>Actions</h3>
+        <button class="btn" onclick="loadMetrics()">Refresh</button>
+        <button class="btn" onclick="exportMetrics()" style="margin-left:8px">Export JSON</button>
+      </div>
+    </div>
+    <h3>Balances <button class="btn btn-danger btn-sm" onclick="resetBalances()" style="margin-left:8px">Reset</button></h3>
+    <div style="overflow-x:auto"><table><thead><tr><th>Peer ID</th><th>Model</th><th>Served</th><th>Received</th><th>Ratio</th><th>Balance</th></tr></thead><tbody id="bal-tbody"></tbody></table></div>
+    <h3>Reputation</h3>
+    <div style="overflow-x:auto"><table><thead><tr><th>Peer ID</th><th>Success</th><th>Timeouts</th><th>Failures</th><th>Flagged</th><th>Last Seen</th></tr></thead><tbody id="rep-tbody"></tbody></table></div>
+  </div>
+
+  <!-- Leaderboard View -->
+  <div class="view" id="view-leaderboard">
+    <h2>Leaderboard</h2>
+    <p style="font:400 13px var(--sans);color:var(--text-secondary);margin-bottom:16px">
+      Rankings based on peer-vouched credits (tokens weighted by model size). <span style="color:var(--green)">Vouched</span> = confirmed by other peers.
+      <span style="color:var(--text-muted)">Self-reported</span> = unverified claim.
+    </p>
+    <button class="btn btn-sm" onclick="loadLeaderboard()" style="margin-bottom:16px">Refresh</button>
+    <div style="overflow-x:auto"><table><thead><tr>
+      <th>#</th><th>Peer</th><th>Vouched Credits</th><th>Self-Reported</th><th>Vouchers</th>
+    </tr></thead><tbody id="leaderboard-tbody"></tbody></table></div>
+  </div>
+</div>
+
+<!-- Loading overlay -->
+<div id="loading-overlay" style="position:fixed;inset:0;background:var(--bg-base);display:flex;align-items:center;justify-content:center;z-index:200;flex-direction:column;gap:12px">
+  <div style="font:700 18px var(--mono);color:var(--accent)">Side<span style="color:var(--text-muted)">car</span></div>
+  <div id="loading-msg" style="font:400 13px var(--mono);color:var(--text-muted)">Loading libraries...</div>
+</div>
+
+<!-- Modal -->
+<div class="modal-backdrop" id="modal-backdrop" onclick="if(event.target===this)closeModal()">
+  <div class="modal" id="modal"></div>
+</div>
+
+<script type="module">
+// ============================================================
+// CDN Imports
+// ============================================================
+import WebTorrent from 'https://cdn.jsdelivr.net/npm/webtorrent@2.8.5/dist/webtorrent.min.js';
+import { Wllama } from './wllama/esm/index.js';
+
+const WasmFromCDN = {
+  'single-thread/wllama.wasm': './wllama/esm/single-thread/wllama.wasm',
+  'multi-thread/wllama.wasm': './wllama/esm/multi-thread/wllama.wasm',
+};
+
+// ============================================================
+// Utility Helpers
+// ============================================================
+const esc = s => { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; };
+const fmtSize = b => {
+  if (!b || b <= 0) return '-';
+  if (b > 1e9) return (b / 1e9).toFixed(1) + ' GB';
+  if (b > 1e6) return (b / 1e6).toFixed(1) + ' MB';
+  return (b / 1e3).toFixed(0) + ' KB';
+};
+const stateClass = s => {
+  if (!s) return '';
+  const sl = s.toLowerCase();
+  if (sl === 'loaded') return 'state-loaded';
+  if (sl === 'loading') return 'state-loading';
+  if (sl.includes('ready') || sl.includes('seed')) return 'state-ready';
+  if (sl.includes('download') || sl.includes('stall')) return 'state-downloading';
+  if (sl.includes('error') || sl.includes('missing')) return 'state-error';
+  return '';
+};
+const nowISO = () => new Date().toISOString();
+const genId = () => crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+
+// Stream SHA-1 hash of a Blob/File without loading entire file into memory
+async function streamSHA1(blob) {
+  // Use SubtleCrypto digest on chunks via a ReadableStream
+  const CHUNK = 4 * 1024 * 1024; // 4 MB chunks
+  const size = blob.size;
+  // SubtleCrypto doesn't support incremental hashing, but we can
+  // use a ReadableStream → collect small views → digest all at once via a Blob trick
+  // Actually the simplest memory-safe approach: slice + digest the whole blob
+  // crypto.subtle.digest accepts ArrayBuffer, but Blob.arrayBuffer() OOMs on large files.
+  // Solution: use the OPFS-backed file directly — the browser can stream it.
+  // For files under 2GB, arrayBuffer() works fine.
+  if (size <= 2 * 1024 * 1024 * 1024) {
+    return crypto.subtle.digest('SHA-1', await blob.arrayBuffer());
+  }
+  // For large files: hash in chunks using Web Crypto via a manual accumulator
+  // Web Crypto doesn't support streaming, so we use a JS implementation
+  return largeSHA1(blob);
+}
+
+// Pure JS SHA-1 for files >2GB (Web Crypto can't stream)
+async function largeSHA1(blob) {
+  // SHA-1 constants
+  const H = new Uint32Array([0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0]);
+  const K = [0x5A827999, 0x6ED9EBA1, 0x8F1BBCDC, 0xCA62C1D6];
+  let totalLen = 0;
+  const w = new Uint32Array(80);
+
+  function processBlock(block) {
+    for (let i = 0; i < 16; i++) {
+      w[i] = (block[i*4]<<24)|(block[i*4+1]<<16)|(block[i*4+2]<<8)|block[i*4+3];
+    }
+    for (let i = 16; i < 80; i++) {
+      const t = w[i-3]^w[i-8]^w[i-14]^w[i-16];
+      w[i] = (t<<1)|(t>>>31);
+    }
+    let [a,b,c,d,e] = H;
+    for (let i = 0; i < 80; i++) {
+      const f = i<20 ? (b&c)|((~b)&d) : i<40 ? b^c^d : i<60 ? (b&c)|(b&d)|(c&d) : b^c^d;
+      const temp = (((a<<5)|(a>>>27)) + f + e + K[i/20|0] + w[i]) >>> 0;
+      e=d; d=c; c=(b<<30)|(b>>>2); b=a; a=temp;
+    }
+    H[0]=(H[0]+a)>>>0; H[1]=(H[1]+b)>>>0; H[2]=(H[2]+c)>>>0; H[3]=(H[3]+d)>>>0; H[4]=(H[4]+e)>>>0;
+  }
+
+  const reader = blob.stream().getReader();
+  let buffer = new Uint8Array(0);
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const combined = new Uint8Array(buffer.length + value.length);
+    combined.set(buffer); combined.set(value, buffer.length);
+    buffer = combined;
+    totalLen += value.length;
+    while (buffer.length >= 64) {
+      processBlock(buffer.subarray(0, 64));
+      buffer = buffer.subarray(64);
+    }
+  }
+  // Padding
+  const bitLen = totalLen * 8;
+  const padded = new Uint8Array(buffer.length + 64 + 8);
+  padded.set(buffer);
+  padded[buffer.length] = 0x80;
+  const padLen = (buffer.length < 56 ? 56 : 120) - buffer.length;
+  const totalBits = buffer.length + padLen + 8;
+  // Length in bits as big-endian 64-bit
+  const dv = new DataView(padded.buffer, buffer.length + padLen);
+  dv.setUint32(0, Math.floor(bitLen / 0x100000000));
+  dv.setUint32(4, bitLen >>> 0);
+  for (let i = 0; i < totalBits; i += 64) {
+    processBlock(padded.subarray(i, i + 64));
+  }
+  const result = new ArrayBuffer(20);
+  const rv = new DataView(result);
+  for (let i = 0; i < 5; i++) rv.setUint32(i*4, H[i]);
+  return result;
+}
+
+// ============================================================
+// License Registry & Helpers
+// ============================================================
+const LICENSE_INFO = {
+  'apache-2.0':   { name: 'Apache 2.0',   restricted: false, color: 'var(--green)' },
+  'mit':          { name: 'MIT',           restricted: false, color: 'var(--green)' },
+  'cc-by-4.0':    { name: 'CC BY 4.0',    restricted: false, color: 'var(--green)' },
+  'cc-by-sa-4.0': { name: 'CC BY-SA 4.0', restricted: false, color: 'var(--green)' },
+  'llama3.1':     { name: 'Llama 3.1',    restricted: true,  color: 'var(--orange)' },
+  'llama3.2':     { name: 'Llama 3.2',    restricted: true,  color: 'var(--orange)' },
+  'llama3.3':     { name: 'Llama 3.3',    restricted: true,  color: 'var(--orange)' },
+  'llama3':       { name: 'Llama 3',      restricted: true,  color: 'var(--orange)' },
+  'llama2':       { name: 'Llama 2',      restricted: true,  color: 'var(--orange)' },
+  'gemma':        { name: 'Gemma',         restricted: true,  color: 'var(--orange)' },
+  'cc-by-nc-4.0': { name: 'CC BY-NC 4.0', restricted: true,  color: 'var(--orange)' },
+  'cc-by-nc-sa-4.0': { name: 'CC BY-NC-SA 4.0', restricted: true, color: 'var(--orange)' },
+  'other':        { name: 'Other',         restricted: true,  color: 'var(--text-muted)' },
+  'unknown':      { name: 'Unknown',       restricted: false, color: 'var(--text-muted)' },
+};
+
+function licenseBadge(licenseId) {
+  const info = LICENSE_INFO[licenseId] || LICENSE_INFO['unknown'];
+  const icon = info.restricted ? '&#9888; ' : '';
+  return `<span style="color:${info.color};font-size:12px;white-space:nowrap" title="${info.restricted ? 'Restricted license — check terms before sharing' : 'Permissive license'}">${icon}${esc(info.name)}</span>`;
+}
+
+async function fetchHfLicense(repoId) {
+  try {
+    const resp = await fetch(`https://huggingface.co/api/models/${repoId}`);
+    if (!resp.ok) return 'unknown';
+    const data = await resp.json();
+    const raw = (data.cardData?.license || data.license || '').toLowerCase().trim();
+    return raw && LICENSE_INFO[raw] ? raw : (raw || 'unknown');
+  } catch { return 'unknown'; }
+}
+
+function showDisclaimerModal() {
+  if (localStorage.getItem('sidecar_disclaimer_accepted')) return;
+  const m = document.getElementById('modal');
+  m.innerHTML = `<h3 style="color:var(--orange)">Terms of Use</h3>
+    <div style="font:400 13px var(--sans);color:var(--text-secondary);line-height:1.7;max-height:60vh;overflow-y:auto">
+      <p style="margin-bottom:12px"><strong>Sidecar</strong> is a peer-to-peer tool for sharing and running AI model inference.
+      By using this application you acknowledge and agree to the following:</p>
+      <p style="margin-bottom:12px"><strong>1. Model License Compliance:</strong> You are solely responsible for ensuring
+      that any model you share, download, or use complies with its license terms. Many AI models
+      (e.g., Llama, Gemma) have licenses that restrict redistribution, commercial use, or impose
+      user-count limits.</p>
+      <p style="margin-bottom:12px"><strong>2. No Warranty:</strong> This software is provided "as is" without warranty of
+      any kind, express or implied. The developers assume no liability for any damages arising from
+      its use.</p>
+      <p style="margin-bottom:12px"><strong>3. User Responsibility:</strong> You agree not to use this tool to distribute
+      models you do not have the right to share. You will respect all applicable licenses, terms of
+      service, and laws.</p>
+      <p style="margin-bottom:12px"><strong>4. No Legal Advice:</strong> License badges shown in this app are informational
+      only and may not be accurate. Always verify model licenses directly from the source.</p>
+    </div>
+    <div class="btn-row" style="margin-top:16px">
+      <button class="btn btn-primary" id="disclaimer-accept-btn">I Understand &amp; Accept</button>
+    </div>`;
+  m.querySelector('#disclaimer-accept-btn').onclick = () => {
+    localStorage.setItem('sidecar_disclaimer_accepted', '1');
+    closeModal();
+  };
+  document.getElementById('modal-backdrop').classList.add('open');
+}
+
+function showRestrictedLicenseWarning(licenseName) {
+  return new Promise(resolve => {
+    const m = document.getElementById('modal');
+    m.innerHTML = `<h3 style="color:var(--orange)">Restricted License Warning</h3>
+      <p style="font:400 13px var(--sans);color:var(--text-secondary);line-height:1.7;margin-bottom:12px">
+        This model uses a <strong style="color:var(--orange)">${esc(licenseName)}</strong> license which may restrict
+        redistribution, commercial use, or have other conditions.
+      </p>
+      <p style="font:400 13px var(--sans);color:var(--text-secondary);line-height:1.7;margin-bottom:12px">
+        By sharing this model on the P2P network, you confirm that you have reviewed the license
+        and have the right to distribute it.
+      </p>
+      <div class="btn-row">
+        <button class="btn btn-primary" id="rl-accept">I Have the Right to Share</button>
+        <button class="btn" id="rl-cancel">Cancel</button>
+      </div>`;
+    m.querySelector('#rl-accept').onclick = () => { closeModal(); resolve(true); };
+    m.querySelector('#rl-cancel').onclick = () => { closeModal(); resolve(false); };
+    document.getElementById('modal-backdrop').classList.add('open');
+  });
+}
+
+// ============================================================
+// EventBus — replaces ProgressBus + SSE
+// ============================================================
+class EventBus extends EventTarget {
+  publish(type, detail) {
+    this.dispatchEvent(new CustomEvent(type, { detail }));
+  }
+  on(type, fn) {
+    this.addEventListener(type, e => fn(e.detail));
+  }
+}
+const bus = new EventBus();
+
+// ============================================================
+// SettingsStore — localStorage-backed
+// ============================================================
+const SETTING_DEFAULTS = {
+  'nickname': '',
+  'trackers': 'wss://tracker.webtorrent.dev\nwss://tracker.openwebtorrent.com',
+  'credit_line': 512,
+  'refuse_threshold': -2048,
+  'temperature': 0,
+  'unchoke_slots': 4,
+  'optimistic_unchoke_slots': 1,
+  'wllama.threads': 4,
+  'wllama.ctx_size': 2048,
+  'wllama.gpu_layers': 99,
+};
+
+const SETTING_LABELS = {
+  'nickname': 'Nickname',
+  'trackers': 'WebSocket Tracker URLs',
+  'credit_line': 'Credit Line (tokens)',
+  'refuse_threshold': 'Refuse Threshold (tokens)',
+  'temperature': 'Temperature',
+  'unchoke_slots': 'Unchoke Slots',
+  'optimistic_unchoke_slots': 'Optimistic Unchoke Slots',
+  'wllama.threads': 'Threads',
+  'wllama.ctx_size': 'Context Size',
+  'wllama.gpu_layers': 'GPU Layers',
+};
+
+class SettingsStore {
+  constructor() {
+    this._data = { ...SETTING_DEFAULTS };
+    this._load();
+  }
+  _load() {
+    try {
+      const saved = JSON.parse(localStorage.getItem('mt_settings') || '{}');
+      for (const [k, v] of Object.entries(saved)) {
+        if (k in SETTING_DEFAULTS) this._data[k] = v;
+      }
+    } catch {}
+  }
+  get(key) { return this._data[key]; }
+  all() { return { ...this._data }; }
+  set(key, value) { this._data[key] = value; }
+  validate(data) {
+    const errors = {};
+    if ('credit_line' in data) {
+      const v = Number(data.credit_line);
+      if (!Number.isInteger(v) || v <= 0) errors.credit_line = 'Must be a positive integer';
+    }
+    if ('refuse_threshold' in data) {
+      const v = Number(data.refuse_threshold);
+      if (!Number.isInteger(v) || v >= 0) errors.refuse_threshold = 'Must be a negative integer';
+    }
+    if ('temperature' in data && Number(data.temperature) !== 0) {
+      errors.temperature = 'Temperature must be 0 (deterministic policy)';
+    }
+    if ('unchoke_slots' in data) {
+      const v = Number(data.unchoke_slots);
+      if (!Number.isInteger(v) || v < 1) errors.unchoke_slots = 'Must be a positive integer';
+    }
+    if ('optimistic_unchoke_slots' in data) {
+      const v = Number(data.optimistic_unchoke_slots);
+      const slots = Number(data.unchoke_slots ?? this._data.unchoke_slots);
+      if (!Number.isInteger(v) || v < 0) errors.optimistic_unchoke_slots = 'Must be a non-negative integer';
+      else if (v >= slots) errors.optimistic_unchoke_slots = 'Must be less than unchoke_slots';
+    }
+    if ('wllama.threads' in data) {
+      const v = Number(data['wllama.threads']);
+      if (!Number.isInteger(v) || v < 1) errors['wllama.threads'] = 'Must be a positive integer';
+    }
+    if ('wllama.ctx_size' in data) {
+      const v = Number(data['wllama.ctx_size']);
+      if (!Number.isInteger(v) || v < 128) errors['wllama.ctx_size'] = 'Must be >= 128';
+    }
+    if ('wllama.gpu_layers' in data) {
+      const v = Number(data['wllama.gpu_layers']);
+      if (!Number.isInteger(v) || v < 0) errors['wllama.gpu_layers'] = 'Must be a non-negative integer';
+    }
+    if ('nickname' in data && typeof data.nickname === 'string' && data.nickname.length > 24) {
+      errors.nickname = 'Must be 24 characters or less';
+    }
+    return errors;
+  }
+  setAll(data) {
+    const errors = this.validate(data);
+    if (Object.keys(errors).length) throw errors;
+    for (const [k, v] of Object.entries(data)) this.set(k, v);
+  }
+  save() {
+    localStorage.setItem('mt_settings', JSON.stringify(this._data));
+  }
+  reset() {
+    this._data = { ...SETTING_DEFAULTS };
+    this.save();
+  }
+  trackerList() {
+    return (this._data.trackers || '').split('\n').map(s => s.trim()).filter(Boolean);
+  }
+}
+
+const settings = new SettingsStore();
+const BASELINE_SIZE = 1e9; // 1 GB — tokens weighted by model_size / this
+function weightTokens(tokens, sizeBytes) {
+  if (!tokens || !sizeBytes) return tokens;
+  return Math.ceil(tokens * (sizeBytes / BASELINE_SIZE));
+}
+
+// ============================================================
+// DB — IndexedDB with stores: models, balances, reputation, logs
+// ============================================================
+class DB {
+  constructor() {
+    this._db = null;
+    this._ready = this._open();
+  }
+  _open() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open('Sidecar', 3);
+      req.onupgradeneeded = e => {
+        const db = e.target.result;
+        if (!db.objectStoreNames.contains('models'))
+          db.createObjectStore('models', { keyPath: 'model_id' });
+        if (!db.objectStoreNames.contains('balances'))
+          db.createObjectStore('balances', { keyPath: ['peer_id', 'model_id'] });
+        if (!db.objectStoreNames.contains('reputation'))
+          db.createObjectStore('reputation', { keyPath: 'peer_id' });
+        if (!db.objectStoreNames.contains('logs'))
+          db.createObjectStore('logs', { autoIncrement: true });
+      };
+      req.onsuccess = () => { this._db = req.result; resolve(); };
+      req.onerror = () => reject(req.error);
+    });
+  }
+  async _tx(store, mode = 'readonly') {
+    await this._ready;
+    return this._db.transaction(store, mode).objectStore(store);
+  }
+  async _txMulti(stores, mode = 'readonly') {
+    await this._ready;
+    const tx = this._db.transaction(stores, mode);
+    return stores.map(s => tx.objectStore(s));
+  }
+  _wrap(req) {
+    return new Promise((resolve, reject) => {
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  // Models
+  async addModel(record) {
+    const store = await this._tx('models', 'readwrite');
+    return this._wrap(store.put(record));
+  }
+  async getModel(id) {
+    const store = await this._tx('models');
+    return this._wrap(store.get(id));
+  }
+  async listModels() {
+    const store = await this._tx('models');
+    return this._wrap(store.getAll());
+  }
+  async updateModel(id, updates) {
+    const store = await this._tx('models', 'readwrite');
+    const existing = await this._wrap(store.get(id));
+    if (!existing) return;
+    Object.assign(existing, updates);
+    return this._wrap(store.put(existing));
+  }
+  async deleteModel(id) {
+    const store = await this._tx('models', 'readwrite');
+    return this._wrap(store.delete(id));
+  }
+
+  // Balances
+  async upsertBalance(peerId, modelId, deltaServed = 0, deltaRecv = 0) {
+    const store = await this._tx('balances', 'readwrite');
+    const key = [peerId, modelId];
+    let row = await this._wrap(store.get(key));
+    if (row) {
+      row.served_tokens += deltaServed;
+      row.received_tokens += deltaRecv;
+      row.balance = row.served_tokens - row.received_tokens;
+    } else {
+      row = {
+        peer_id: peerId, model_id: modelId,
+        served_tokens: deltaServed, received_tokens: deltaRecv,
+        balance: deltaServed - deltaRecv,
+      };
+    }
+    return this._wrap(store.put(row));
+  }
+  async ensureBalance(peerId, modelId, creditLine) {
+    const store = await this._tx('balances', 'readwrite');
+    const key = [peerId, modelId];
+    const row = await this._wrap(store.get(key));
+    if (!row) {
+      return this._wrap(store.put({
+        peer_id: peerId, model_id: modelId,
+        served_tokens: 0, received_tokens: 0, balance: creditLine,
+      }));
+    }
+  }
+  async getBalance(peerId, modelId) {
+    const store = await this._tx('balances');
+    return this._wrap(store.get([peerId, modelId]));
+  }
+  async listBalances() {
+    const store = await this._tx('balances');
+    return this._wrap(store.getAll());
+  }
+  async getGlobalBalance(peerId) {
+    const all = await this.listBalances();
+    const peerBals = all.filter(b => b.peer_id === peerId);
+    const served_tokens = peerBals.reduce((sum, b) => sum + b.served_tokens, 0);
+    const received_tokens = peerBals.reduce((sum, b) => sum + b.received_tokens, 0);
+    const balance = served_tokens - received_tokens;
+    return { served_tokens, received_tokens, balance };
+  }
+
+  // Reputation
+  async updateReputation(peerId, field) {
+    const valid = ['success_count', 'timeout_count', 'failure_count', 'flagged_count'];
+    if (!valid.includes(field)) throw new Error(`Invalid reputation field: ${field}`);
+    const store = await this._tx('reputation', 'readwrite');
+    let row = await this._wrap(store.get(peerId));
+    if (!row) {
+      row = { peer_id: peerId, success_count: 0, timeout_count: 0, failure_count: 0, flagged_count: 0, last_seen: nowISO() };
+    }
+    row[field]++;
+    row.last_seen = nowISO();
+    return this._wrap(store.put(row));
+  }
+  async listReputation() {
+    const store = await this._tx('reputation');
+    return this._wrap(store.getAll());
+  }
+
+  // Logs
+  async addLog(type, data) {
+    const store = await this._tx('logs', 'readwrite');
+    return this._wrap(store.add({ ts: nowISO(), type, data }));
+  }
+  async listLogs(filter = '') {
+    const store = await this._tx('logs');
+    const all = await this._wrap(store.getAll());
+    if (!filter) return all.reverse();
+    const f = filter.toLowerCase();
+    return all.filter(l => JSON.stringify(l).toLowerCase().includes(f)).reverse();
+  }
+  async clearLogs() {
+    const store = await this._tx('logs', 'readwrite');
+    return this._wrap(store.clear());
+  }
+  async clearAll() {
+    const stores = ['models', 'balances', 'reputation', 'logs'];
+    const [s1, s2, s3, s4] = await this._txMulti(stores, 'readwrite');
+    await Promise.all([this._wrap(s1.clear()), this._wrap(s2.clear()), this._wrap(s3.clear()), this._wrap(s4.clear())]);
+  }
+}
+
+const db = new DB();
+
+// ============================================================
+// OPFS Helpers — model file storage
+// ============================================================
+async function getOPFSRoot() {
+  return navigator.storage.getDirectory();
+}
+
+async function storeModelFile(infohash, filename, blob) {
+  const root = await getOPFSRoot();
+  const dir = await root.getDirectoryHandle('models', { create: true });
+  const subdir = await dir.getDirectoryHandle(infohash, { create: true });
+  const fh = await subdir.getFileHandle(filename, { create: true });
+  const writable = await fh.createWritable();
+  await writable.write(blob);
+  await writable.close();
+  return fh;
+}
+
+async function getModelFile(infohash, filename) {
+  try {
+    const root = await getOPFSRoot();
+    const dir = await root.getDirectoryHandle('models');
+    const subdir = await dir.getDirectoryHandle(infohash);
+    const fh = await subdir.getFileHandle(filename);
+    return await fh.getFile();
+  } catch { return null; }
+}
+
+async function deleteModelFile(infohash) {
+  try {
+    const root = await getOPFSRoot();
+    const dir = await root.getDirectoryHandle('models');
+    await dir.removeEntry(infohash, { recursive: true });
+  } catch {}
+}
+
+async function listOPFSModels() {
+  try {
+    const root = await getOPFSRoot();
+    const dir = await root.getDirectoryHandle('models');
+    const results = [];
+    for await (const [name] of dir) {
+      results.push(name);
+    }
+    return results;
+  } catch { return []; }
+}
+
+// ============================================================
+// HuggingFace Helpers
+// ============================================================
+function parseHfRepoId(url) {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    if (!['huggingface.co', 'www.huggingface.co', 'hf.co', 'www.hf.co'].includes(host)) return null;
+    const parts = parsed.pathname.split('/').filter(Boolean);
+    if (parts.length < 2) return null;
+    return `${parts[0]}/${parts[1]}`;
+  } catch { return null; }
+}
+
+async function hfListGgufFiles(repoId) {
+  const resp = await fetch(`https://huggingface.co/api/models/${repoId}?expand=siblings`);
+  if (!resp.ok) throw new Error(`HF API error: ${resp.status}`);
+  const data = await resp.json();
+  const siblings = data.siblings || [];
+  let files = siblings
+    .map(s => s.rfilename)
+    .filter(n => typeof n === 'string' && n.toLowerCase().endsWith('.gguf'));
+  if (!files.length) {
+    const tree = await fetch(`https://huggingface.co/api/models/${repoId}/tree/main`);
+    if (tree.ok) {
+      const items = await tree.json();
+      files = items.map(i => i.path).filter(p => typeof p === 'string' && p.toLowerCase().endsWith('.gguf'));
+    }
+  }
+  return [...new Set(files)].sort();
+}
+
+function hfResolveUrl(repoId, filename) {
+  return `https://huggingface.co/${repoId}/resolve/main/${filename.replace(/^\//, '')}?download=true`;
+}
+
+// ============================================================
+// WebTorrent Client
+// ============================================================
+const ICE_SERVERS = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun2.l.google.com:19302' },
+  { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
+  { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
+  { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' },
+  { urls: 'turn:freestun.net:3478', username: 'free', credential: 'free' },
+];
+const wtClient = new WebTorrent({
+  tracker: { rtcConfig: { iceServers: ICE_SERVERS } }
+});
+wtClient.on('error', err => {
+  console.error('WebTorrent error:', err.message);
+  db.addLog('webtorrent.error', { error: err.message });
+});
+
+function getTrackerOpts() {
+  return { announce: settings.trackerList() };
+}
+
+// WebTorrent v2 .get() returns a Promise — use sync lookup instead
+function getTorrent(id) {
+  return wtClient.torrents.find(t => t.infoHash === id)
+    || wtClient.torrents.find(t => t.name && models.some(m => m.model_id === id && m.name === t.name))
+    || null;
+}
+
+// ============================================================
+// Torrent: Add via URL (download GGUF, store OPFS)
+// ============================================================
+async function addModelUrl(url, filename) {
+  const urlPath = new URL(url, location.href).pathname.toLowerCase();
+  const isDirectGguf = urlPath.endsWith('.gguf');
+  const repoId = isDirectGguf ? null : parseHfRepoId(url);
+  if (repoId && !filename) {
+    // Need to pick a file
+    try {
+      const files = await hfListGgufFiles(repoId);
+      if (!files.length) throw new Error(`No GGUF files in ${repoId}`);
+      showFilePicker(repoId, files, url);
+      return;
+    } catch (e) { showDlStatus(e.message, 'err'); return; }
+  }
+  if (repoId && filename) {
+    url = hfResolveUrl(repoId, filename);
+  }
+
+  // Auto-detect license from HuggingFace if applicable
+  const hfRepo = repoId || parseHfRepoId(url);
+  const detectedLicense = hfRepo ? await fetchHfLicense(hfRepo) : 'unknown';
+  const licenseInfo = LICENSE_INFO[detectedLicense] || LICENSE_INFO['unknown'];
+  if (licenseInfo.restricted) {
+    const proceed = await showRestrictedLicenseWarning(licenseInfo.name);
+    if (!proceed) return;
+  }
+
+  const name = filename || url.split('/').pop().split('?')[0] || 'model.gguf';
+  closeModal();
+  showDlStatus('Downloading ' + name + '...', 'info');
+  bus.publish('progress', { status: 'downloading', message: 'Starting download...', pct: 0 });
+  db.addLog('download.start', { url, name });
+
+  try {
+    // Download directly in-browser, stream to OPFS, compute SHA-1 hash
+    showProgress(0);
+    const resp = await fetch(url);
+    if (!resp.ok) throw new Error(`Download failed: ${resp.status} ${resp.statusText}`);
+    const total = parseInt(resp.headers.get('content-length') || '0', 10);
+    const reader = resp.body.getReader();
+    const root = await getOPFSRoot();
+    const modelsDir = await root.getDirectoryHandle('models', { create: true });
+    // Use temp dir, rename after hash is known
+    const tmpId = 'tmp_' + Date.now();
+    const tmpDir = await modelsDir.getDirectoryHandle(tmpId, { create: true });
+    const fh = await tmpDir.getFileHandle(name, { create: true });
+    const writable = await fh.createWritable();
+    let loaded = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      await writable.write(value);
+      loaded += value.length;
+      const pct = total > 0 ? Math.round(loaded * 100 / total) : 0;
+      showDlStatus(`Downloading... ${pct}% (${fmtSize(loaded)}${total ? ' / ' + fmtSize(total) : ''})`, 'info');
+      showProgress(pct);
+    }
+    await writable.close();
+    const fileSize = loaded;
+
+    // Compute SHA-1 infohash by streaming from OPFS (no giant ArrayBuffer)
+    showDlStatus('Computing file hash...', 'info');
+    const tmpFile = await fh.getFile();
+    const hashBuf = await streamSHA1(tmpFile);
+    const infohash = [...new Uint8Array(hashBuf)].map(b => b.toString(16).padStart(2, '0')).join('');
+
+    // Move from temp dir to final infohash dir
+    const finalDir = await modelsDir.getDirectoryHandle(infohash, { create: true });
+    const finalFh = await finalDir.getFileHandle(name, { create: true });
+    const finalWritable = await finalFh.createWritable();
+    const copyStream = tmpFile.stream();
+    const copyReader = copyStream.getReader();
+    while (true) {
+      const { done, value } = await copyReader.read();
+      if (done) break;
+      await finalWritable.write(value);
+    }
+    await finalWritable.close();
+    await modelsDir.removeEntry(tmpId, { recursive: true });
+
+    await db.addModel({
+      model_id: infohash,
+      name,
+      size_bytes: fileSize,
+      added_from: url,
+      state: 'READY',
+      tags: [],
+      license: detectedLicense,
+    });
+    db.addLog('download.done', { url, infohash, size: fileSize, license: detectedLicense });
+    showDlStatus('Added: ' + name, 'ok');
+    hideProgress();
+    bus.publish('progress', { status: 'done', pct: 100, message: 'Download complete' });
+    await refreshModels();
+    broadcastCatalog();
+  } catch (e) {
+    showDlStatus('Error: ' + e.message, 'err');
+    hideProgress();
+    bus.publish('progress', { status: 'error', message: e.message });
+    db.addLog('download.error', { url, error: e.message });
+  }
+}
+
+// ============================================================
+// Torrent: Import by server-side path (WSL2-safe)
+// ============================================================
+async function importByPath(filePath) {
+  if (!filePath || !filePath.trim()) return;
+  showDlStatus('Import by path requires a backend server. Use "Import File" instead.', 'err');
+}
+
+// Torrent: Import File — use File System Access API for stable handle on WSL2
+// ============================================================
+async function pickAndImportFile() {
+  // Prefer showOpenFilePicker — gives a persistent FileSystemFileHandle
+  if (window.showOpenFilePicker) {
+    try {
+      const [handle] = await window.showOpenFilePicker({
+        types: [{ description: 'GGUF Models', accept: { 'application/octet-stream': ['.gguf'] } }],
+        multiple: false,
+      });
+      const file = await handle.getFile();
+      await _doImport(file);
+    } catch (e) {
+      if (e.name === 'AbortError') return; // user cancelled
+      // Fallback to classic input
+      document.getElementById('gguf-file').click();
+    }
+  } else {
+    document.getElementById('gguf-file').click();
+  }
+}
+
+async function importFile(input) {
+  const file = input.files[0];
+  if (!file) return;
+  await _doImport(file);
+  input.value = '';
+}
+
+async function _doImport(file) {
+  const fileName = file.name;
+  const fileSize = file.size;
+  showDlStatus('Reading ' + fileName + '...', 'info');
+  try {
+    let infohash;
+    // Hash file by streaming (avoids allocating full file as ArrayBuffer)
+    try {
+      showDlStatus('Hashing ' + fileName + '...', 'info');
+      const hashBuf = await streamSHA1(file);
+      infohash = [...new Uint8Array(hashBuf)].map(b => b.toString(16).padStart(2, '0')).join('');
+    } catch {
+      // Browser can't read the file — upload to server for hashing
+      showDlStatus('Uploading ' + fileName + ' to server...', 'info');
+      const resp = await fetch('/api/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': fileName },
+        body: file,
+      });
+      if (!resp.ok) throw new Error('Server import failed: ' + (await resp.text()));
+      const meta = await resp.json();
+      infohash = meta.infohash;
+    }
+
+    showDlStatus('Saving ' + fileName + '...', 'info');
+    await storeModelFile(infohash, fileName, file);
+    await db.addModel({
+      model_id: infohash,
+      name: fileName,
+      size_bytes: fileSize,
+      added_from: 'local',
+      state: 'READY',
+      tags: [],
+      license: 'unknown',
+    });
+
+    db.addLog('model.import', { infohash, name: fileName, size: fileSize });
+    showDlStatus('Imported: ' + fileName, 'ok');
+    await refreshModels();
+    broadcastCatalog();
+  } catch (e) {
+    showDlStatus('Error: ' + e.message, 'err');
+  }
+}
+
+// ============================================================
+// wllama — Inference Engine
+// ============================================================
+let wllamaInstance = null;
+let loadedModelId = null;
+// inference queue replaced by inferPriorityQueue (see wire extension section)
+
+async function validateGGUF(file) {
+  const GGUF_MAGIC = 0x46554747; // 'GGUF' in little-endian
+  const header = await file.slice(0, 4).arrayBuffer();
+  const magic = new DataView(header).getUint32(0, true);
+  if (magic !== GGUF_MAGIC) {
+    throw new Error(`Invalid GGUF file: bad magic bytes (got 0x${magic.toString(16)}). File may be corrupted or not a GGUF model.`);
+  }
+}
+
+async function loadModelForInference(modelId) {
+  const model = await db.getModel(modelId);
+  if (!model) throw new Error('Model not found');
+  if (model.state === 'LOADED' && loadedModelId === modelId && wllamaInstance) {
+    console.log('[wllama] Model already loaded');
+    return; // already loaded
+  }
+  if (model.state === 'LOADING') throw new Error('Model is currently loading, please wait');
+  if (model.state !== 'READY') throw new Error(`Model not ready (state: ${model.state})`);
+
+  const filename = model.name || modelId;
+  let file = await getModelFile(modelId, filename);
+  // If file not found, check other OPFS directories
+  if (!file) {
+    const opfsDirs = await listOPFSModels();
+    for (const dir of opfsDirs) {
+      const f = await getModelFile(dir, filename);
+      if (f) { file = f; break; }
+    }
+  }
+  if (!file) throw new Error('Model file not found in storage. Try re-adding the model.');
+
+  // Validate file before loading
+  if (file.size === 0) throw new Error('Model file is empty (0 bytes). Try re-downloading.');
+  if (file.size < 1024) throw new Error(`Model file too small (${file.size} bytes). File may be corrupted.`);
+  await validateGGUF(file);
+  console.log(`[wllama] Loading ${filename}, size: ${fmtSize(file.size)}`);
+
+  // Unload previous
+  if (wllamaInstance) {
+    try { await wllamaInstance.exit(); } catch {}
+    wllamaInstance = null;
+    loadedModelId = null;
+  }
+
+  await db.updateModel(modelId, { state: 'LOADING' });
+  refreshModels();
+
+  const nThreads = settings.get('wllama.threads') || 4;
+  const nCtx = settings.get('wllama.ctx_size') || 2048;
+  const nGpuLayers = settings.get('wllama.gpu_layers') ?? 99;
+
+  // Check Memory64 support — our WASM binary requires it
+  if (!hasWasmMemory64()) {
+    throw new Error(
+      'Your browser does not support WebAssembly Memory64, which is required by the wllama engine. ' +
+      'Please use Chrome 133+ (or Edge 133+) and enable chrome://flags/#enable-experimental-webassembly-features, then restart the browser.'
+    );
+  }
+
+  let wllama = null;
+  const isMemoryError = (msg) => /memory|OOM|grow|alloc|bad_alloc|magic/i.test(msg);
+
+  const tryLoad = async (threads, ctx, gpuLayers) => {
+    console.log(`[wllama] tryLoad: threads=${threads}, ctx=${ctx}, gpu=${gpuLayers}, fileSize=${fmtSize(file.size)}`);
+    const instance = new Wllama(WasmFromCDN);
+    try {
+      await instance.loadModel([file], {
+        n_threads: threads,
+        n_ctx: ctx,
+        n_gpu_layers: gpuLayers,
+        progressCallback: ({ loaded, total }) => {
+          const pct = Math.round(loaded * 100 / total);
+          const notes = [];
+          if (threads < nThreads) notes.push('1 thread');
+          if (ctx < nCtx) notes.push(`ctx=${ctx}`);
+          if (gpuLayers !== nGpuLayers) notes.push('CPU-only');
+          showWllamaStatus(`Loading model... ${pct}%${notes.length ? ` (${notes.join(', ')})` : ''}`);
+        },
+      });
+      console.log(`[wllama] tryLoad SUCCESS: threads=${threads}, ctx=${ctx}, gpu=${gpuLayers}`);
+      return instance;
+    } catch (e) {
+      console.error(`[wllama] tryLoad FAILED: threads=${threads}, ctx=${ctx}, gpu=${gpuLayers}:`, e?.message || e);
+      try { await instance.exit(); } catch {}
+      throw e;
+    }
+  };
+
+  // Build fallback strategies: [threads, ctx, gpuLayers]
+  // Multi-thread uses shared Memory64 which many browsers can't allocate,
+  // so single-thread (threads=1) fallbacks are critical.
+  const strategies = [
+    [nThreads, nCtx, nGpuLayers],                           // 1. user settings
+    ...(nGpuLayers > 0 ? [[nThreads, nCtx, 0]] : []),       // 2. disable GPU
+    ...(nThreads > 1 ? [[1, nCtx, nGpuLayers]] : []),       // 3. single-thread (avoids shared memory64)
+    ...(nThreads > 1 ? [[1, nCtx, 0]] : []),                // 4. single-thread + CPU
+    ...(nCtx > 512 ? [[1, 512, 0]] : []),                   // 5. single-thread + small ctx + CPU
+  ];
+
+  let lastError = null;
+  let multiThreadFailed = false; // skip remaining multi-thread strategies if shared Memory64 fails
+  for (let i = 0; i < strategies.length; i++) {
+    const [threads, ctx, gpu] = strategies[i];
+
+    // Skip multi-thread strategies if we already know shared Memory64 isn't supported
+    if (multiThreadFailed && threads > 1) {
+      console.warn(`[wllama] Skipping strategy ${i + 1} (multi-thread) — shared Memory64 not available`);
+      continue;
+    }
+
+    try {
+      wllama = await tryLoad(threads, ctx, gpu);
+      if (i > 0) {
+        const notes = [];
+        if (threads < nThreads) notes.push(`single-thread`);
+        if (ctx < nCtx) notes.push(`ctx reduced to ${ctx}`);
+        if (gpu !== nGpuLayers) notes.push('GPU offload disabled');
+        console.warn(`[wllama] Loaded with fallback: ${notes.join(', ')}`);
+      }
+      break;
+    } catch (e) {
+      lastError = e;
+      const msg = e?.message || String(e);
+      console.warn(`[wllama] Strategy ${i + 1}/${strategies.length} failed (threads=${threads}, ctx=${ctx}, gpu=${gpu}):`, msg);
+
+      // Shared Memory64 not supported → skip all remaining multi-thread strategies
+      if (threads > 1 && /Cannot allocate WebAssembly\.Memory|shared Memory64/i.test(msg)) {
+        multiThreadFailed = true;
+      }
+
+      // BigInt error → retry same strategy single-threaded
+      if (threads > 1 && msg.includes('BigInt')) {
+        showWllamaStatus('BigInt error, retrying single-thread...');
+        try {
+          wllama = await tryLoad(1, ctx, gpu);
+          break;
+        } catch (e2) {
+          lastError = e2;
+        }
+      }
+
+      // Try next strategy — bad_alloc can masquerade as other errors
+      if (i < strategies.length - 1) {
+        const [nextThreads, nextCtx, nextGpu] = strategies[i + 1];
+        // Skip ahead if next is also multi-thread and we know it'll fail
+        if (multiThreadFailed && nextThreads > 1) continue;
+        const notes = [];
+        if (nextThreads < nThreads) notes.push('single-thread');
+        if (nextCtx < nCtx) notes.push(`ctx=${nextCtx}`);
+        if (nextGpu === 0 && nGpuLayers > 0) notes.push('CPU-only');
+        showWllamaStatus(`Retrying: ${notes.join(', ') || 'next strategy'}...`);
+        continue;
+      }
+    }
+  }
+
+  if (!wllama) {
+    const msg = lastError?.message || String(lastError);
+    if (isMemoryError(msg) || msg.includes('abort')) {
+      const sizeGB = (file.size / (1024 * 1024 * 1024)).toFixed(1);
+      throw new Error(
+        `Out of memory loading model (${fmtSize(file.size)}). ` +
+        `The ${sizeGB} GB model + tokenizer + KV cache exceeds available browser memory. ` +
+        `Try: (1) a smaller quantization like Q4_K_M or IQ4_XS, ` +
+        `(2) close other tabs to free memory, or ` +
+        `(3) use a smaller model.`
+      );
+    }
+    throw new Error(`Failed to load model: ${msg}`);
+  }
+
+  wllamaInstance = wllama;
+  loadedModelId = modelId;
+  await db.updateModel(modelId, { state: 'LOADED' });
+  showWllamaStatus(`Model loaded: ${filename}`);
+  db.addLog('wllama.loaded', { model_id: modelId, name: filename });
+  refreshModels();
+  announceToAllPeers();
+  runUnchokeAlgorithm();
+}
+
+// Re-announce capabilities to all connected peers (e.g. after loading a model)
+function announceToAllPeers() {
+  for (const torrent of wtClient.torrents) {
+    for (const wire of (torrent.wires || [])) {
+      const ext = wire[MT_EXT_NAME];
+      if (ext) {
+        ext._send({
+          type: 'announce',
+          peer_id: myPeerId,
+          nickname: settings.get('nickname') || '',
+          can_infer: !!loadedModelId,
+          model_id: loadedModelId || null,
+        });
+      }
+    }
+  }
+  console.log('[mt_infer] re-announced to all peers, can_infer:', !!loadedModelId);
+}
+
+// ============================================================
+// Discovery Beacon — deterministic torrent all peers join
+// ============================================================
+const BEACON_NAME = 'sidecar-beacon-v1.txt';
+const BEACON_CONTENT = 'Sidecar Discovery Beacon v1';
+let beaconTorrent = null;
+
+function updateDiscoverStatus() {
+  const el = document.getElementById('discover-status');
+  if (!el) return;
+  if (!beaconTorrent) {
+    el.textContent = 'Connecting to discovery swarm...';
+    el.className = 'status-msg info';
+    return;
+  }
+  const peers = beaconTorrent.numPeers || 0;
+  const wires = (beaconTorrent.wires || []).length;
+  const catalogPeers = discoveryStore._peers.size;
+  el.textContent = `Beacon: ${beaconTorrent.infoHash.slice(0, 8)}... | Swarm peers: ${peers} | Wires: ${wires} | Catalogs: ${catalogPeers}`;
+  el.className = peers > 0 ? 'status-msg ok' : 'status-msg info';
+}
+
+function joinDiscoverySwarm() {
+  const blob = new Blob([BEACON_CONTENT], { type: 'text/plain' });
+  const file = new File([blob], BEACON_NAME);
+  // All peers seed identical content → same infohash → same swarm
+  try {
+    wtClient.seed(file, { ...getTrackerOpts(), alwaysChokeSeeders: false }, torrent => {
+      beaconTorrent = torrent;
+      // Override interest logic — beacon torrent only exists for extension messaging
+      torrent._updateWireInterest = (wire) => { wire.interested(); };
+      console.log('[discovery] joined beacon swarm:', torrent.infoHash, 'magnet:', torrent.magnetURI.slice(0, 60));
+      console.log('[discovery] trackers:', torrent.announce?.join(', ') || 'none');
+      registerWireExtension(torrent);
+      updateDiscoverStatus();
+      torrent.on('wire', (wire, addr) => {
+        // Force wire alive for mt_infer extension messaging between seeders
+        wire.interested();
+        wire.unchoke();
+        wire.on('choke', () => wire.unchoke());
+        console.log('[discovery] new wire:', addr);
+        setTimeout(updateDiscoverStatus, 500);
+        setTimeout(() => broadcastCatalog(), 2000);
+      });
+      torrent.on('error', e => console.error('[discovery] torrent error:', e.message));
+      if (torrent.discovery?.tracker) {
+        const tr = torrent.discovery.tracker;
+        tr.on('warning', w => console.warn('[discovery] tracker warning:', w.message || w));
+        tr.on('error', e => console.error('[discovery] tracker error:', e.message || e));
+        tr.on('update', d => console.log('[discovery] tracker update: peers:', d.complete + d.incomplete, 'complete:', d.complete, 'incomplete:', d.incomplete));
+        tr.on('peer', peer => {
+          console.log('[discovery] tracker found peer:', peer);
+          peer.on('error', e => console.warn('[peer-error]', e.message || e));
+          peer.on('connect', () => console.log('[peer] connected!'));
+          peer.on('close', () => console.log('[peer] closed'));
+        });
+      } else {
+        console.warn('[discovery] no tracker on torrent.discovery');
+      }
+    });
+  } catch (e) {
+    console.error('[discovery] failed to join beacon swarm:', e.message);
+  }
+}
+
+setInterval(updateDiscoverStatus, 3000);
+// Heartbeat: re-assert interested/unchoke on beacon wires to survive rechoke cycles
+setInterval(() => {
+  if (!beaconTorrent) return;
+  for (const wire of beaconTorrent.wires) {
+    if (wire.destroyed) continue;
+    wire.interested();
+    wire.unchoke();
+  }
+}, 30000);
+// Periodically re-broadcast catalog so late-seeded models get discovered by peers
+setInterval(() => { if (beaconTorrent && beaconTorrent.numPeers > 0) { broadcastCatalog(); broadcastLeaderboard(); } }, 15000);
+
+async function broadcastCatalog() {
+  const allModels = await db.listModels();
+  const catalog = allModels.map(m => ({
+    model_id: m.model_id,
+    name: m.name,
+    size_bytes: m.size_bytes,
+    source_url: m.added_from || null,
+    can_infer: m.model_id === loadedModelId,
+    license: m.license || 'unknown',
+  }));
+  for (const torrent of wtClient.torrents) {
+    for (const wire of (torrent.wires || [])) {
+      const ext = wire[MT_EXT_NAME];
+      if (ext) ext._send({ type: 'catalog', peer_id: myPeerId, nickname: settings.get('nickname') || '', models: catalog });
+    }
+  }
+  console.log('[mt_infer] broadcast catalog:', catalog.length, 'models');
+}
+
+function showWllamaStatus(msg) {
+  const el = document.getElementById('wllama-status');
+  if (el) el.textContent = msg;
+}
+
+// ============================================================
+// Wire Extension — mt_infer protocol (BEP 10)
+// ============================================================
+const MT_EXT_NAME = 'mt_infer';
+const myPeerId = sessionStorage.getItem('mt_peer_id') || (() => { const id = genId(); sessionStorage.setItem('mt_peer_id', id); return id; })();
+const pendingJobs = new Map(); // job_id -> { resolve, reject, timeout }
+
+// Choke/Unchoke state
+const chokeState = new Map();       // server-side: remotePeerId -> { choked, interested, lastUnchoke }
+const remoteChokeStatus = new Map(); // client-side: remotePeerId -> { choked } (their decisions about us)
+
+// Priority inference queue (replaces promise chain)
+const inferPriorityQueue = []; // { priority, enqueueTime, task: async fn }
+let inferBusy = false;
+
+function drainInferQueue() {
+  if (inferBusy || !inferPriorityQueue.length) return;
+  // Sort: lower priority number = higher priority, then FIFO by enqueueTime
+  inferPriorityQueue.sort((a, b) => a.priority - b.priority || a.enqueueTime - b.enqueueTime);
+  const item = inferPriorityQueue.shift();
+  inferBusy = true;
+  item.task().catch(e => console.error('[infer-queue] task error:', e)).finally(() => {
+    inferBusy = false;
+    drainInferQueue();
+  });
+}
+
+let lastOptimisticPeer = null;
+let lastOptimisticTime = 0;
+
+// ============================================================
+// Discovery Store — in-memory peer model catalogs
+// ============================================================
+// Peer nicknames: peer_id -> nickname
+const peerNicknames = new Map();
+
+function displayPeerId(peerId) {
+  if (!peerId) return 'unknown';
+  const nick = peerNicknames.get(peerId);
+  return nick ? `${nick} (${peerId.slice(0, 8)})` : peerId.slice(0, 16);
+}
+
+const discoveryStore = {
+  _peers: new Map(), // peer_id -> { models: [...], lastSeen: ISO }
+  setPeerCatalog(peerId, models) {
+    this._peers.set(peerId, { models, lastSeen: nowISO() });
+  },
+  removePeer(peerId) {
+    this._peers.delete(peerId);
+  },
+  getDiscoveredModels(localModelIds = new Set()) {
+    const byId = new Map(); // model_id -> { ...modelInfo, peers: Set }
+    for (const [peerId, { models }] of this._peers) {
+      for (const m of models) {
+        if (localModelIds.has(m.model_id)) continue;
+        if (!byId.has(m.model_id)) {
+          byId.set(m.model_id, { ...m, peers: new Set([peerId]) });
+        } else {
+          byId.get(m.model_id).peers.add(peerId);
+        }
+      }
+    }
+    return [...byId.values()].map(m => ({ ...m, peerCount: m.peers.size }));
+  },
+};
+
+// ============================================================
+// Leaderboard Store — aggregated peer vouches
+// ============================================================
+const leaderboardStore = {
+  _vouches: new Map(),      // reporter_id -> [{ peer_id, served_to_me, nickname }]
+  _selfReports: new Map(),  // peer_id -> { my_total_served, nickname }
+
+  handleMessage(msg) {
+    const reporter = msg.peer_id;
+    if (!reporter) return;
+    if (msg.nickname) peerNicknames.set(reporter, msg.nickname);
+    if (Array.isArray(msg.entries)) {
+      this._vouches.set(reporter, msg.entries);
+      for (const e of msg.entries) {
+        if (e.nickname && e.peer_id) peerNicknames.set(e.peer_id, e.nickname);
+      }
+    }
+    if (typeof msg.my_total_served === 'number') {
+      this._selfReports.set(reporter, { my_total_served: msg.my_total_served, nickname: msg.nickname || '' });
+    }
+  },
+
+  compute() {
+    // Aggregate vouches: for each peer, sum what all reporters say that peer served them
+    const vouched = new Map(); // peer_id -> { total_vouched, voucher_count }
+    for (const [reporter, entries] of this._vouches) {
+      for (const e of entries) {
+        if (!e.peer_id || e.peer_id === reporter) continue;
+        if (!vouched.has(e.peer_id)) vouched.set(e.peer_id, { total: 0, vouchers: new Set() });
+        const v = vouched.get(e.peer_id);
+        v.total += (e.served_to_me || 0);
+        v.vouchers.add(reporter);
+      }
+    }
+
+    // Collect all known peers
+    const allPeers = new Set([...vouched.keys(), ...this._selfReports.keys(), myPeerId]);
+    const rows = [];
+    for (const peerId of allPeers) {
+      const v = vouched.get(peerId) || { total: 0, vouchers: new Set() };
+      const sr = this._selfReports.get(peerId);
+      rows.push({
+        peer_id: peerId,
+        nickname: peerNicknames.get(peerId) || '',
+        vouched_served: v.total,
+        voucher_count: v.vouchers.size,
+        self_reported: sr?.my_total_served || 0,
+        is_self: peerId === myPeerId,
+      });
+    }
+    return rows.sort((a, b) => b.vouched_served - a.vouched_served || b.self_reported - a.self_reported);
+  },
+};
+
+async function broadcastLeaderboard() {
+  const bals = await db.listBalances();
+  // Share what each peer served TO US (from our perspective: their served_tokens in our balance records)
+  // In balance records, for peer X: served_tokens = what X served to us, received_tokens = what X received from us
+  const entries = [];
+  const byPeer = new Map();
+  for (const b of bals) {
+    if (b.peer_id === myPeerId) continue;
+    // b.received_tokens = what this peer received from us = what we served to them
+    // b.served_tokens = what this peer served to us = what we received from them
+    // For leaderboard: we vouch that peer X served us b.served_tokens
+    if (!byPeer.has(b.peer_id)) byPeer.set(b.peer_id, 0);
+    byPeer.set(b.peer_id, byPeer.get(b.peer_id) + b.served_tokens);
+  }
+  for (const [peerId, served] of byPeer) {
+    if (served > 0) {
+      entries.push({ peer_id: peerId, served_to_me: served, nickname: peerNicknames.get(peerId) || '' });
+    }
+  }
+
+  // Calculate our total served
+  let myTotalServed = 0;
+  for (const b of bals) {
+    if (b.peer_id !== myPeerId) myTotalServed += b.received_tokens; // what others received from us
+  }
+
+  const msg = {
+    type: 'leaderboard',
+    peer_id: myPeerId,
+    nickname: settings.get('nickname') || '',
+    entries,
+    my_total_served: myTotalServed,
+  };
+
+  for (const torrent of wtClient.torrents) {
+    for (const wire of (torrent.wires || [])) {
+      const ext = wire[MT_EXT_NAME];
+      if (ext) ext._send(msg);
+    }
+  }
+}
+
+function registerWireExtension(torrent) {
+  torrent.on('wire', (wire, addr) => {
+    wire.use(createMtInferExtension());
+    console.log('[wire] new peer connected:', wire.peerId?.slice(0, 12) || addr);
+    wire.on('close', () => {
+      const ext = wire[MT_EXT_NAME];
+      const peerId = ext?.remotePeerId;
+      if (!peerId) return;
+      // Only remove from discoveryStore if peer has no remaining wires on any torrent
+      const stillConnected = wtClient.torrents.some(t =>
+        (t.wires || []).some(w => w !== wire && w[MT_EXT_NAME]?.remotePeerId === peerId)
+      );
+      if (!stillConnected) {
+        discoveryStore.removePeer(peerId);
+        chokeState.delete(peerId);
+        remoteChokeStatus.delete(peerId);
+        bus.publish('discovery.updated', {});
+      }
+    });
+  });
+
+  // Note: torrent byte transfers are NOT tracked in the balance system.
+  // Balances only reflect inference tokens (served/received via mt_infer).
+}
+
+function createMtInferExtension() {
+  function MtInfer(wire) {
+    this.wire = wire;
+    this.canInfer = false;
+    this.modelId = null;
+    this.remotePeerId = null;
+    wire[MT_EXT_NAME] = this;
+    console.log('[mt_infer] extension created, loadedModelId:', loadedModelId);
+  }
+  MtInfer.prototype.name = MT_EXT_NAME;
+  MtInfer.prototype.onHandshake = function(infoHash, peerId, extensions) {
+    console.log('[mt_infer] onHandshake, peer:', peerId?.slice(0, 12), 'extended:', !!extensions?.extended);
+  };
+  MtInfer.prototype.onExtendedHandshake = function(handshake) {
+    console.log('[mt_infer] onExtendedHandshake received, keys:', Object.keys(handshake));
+    this._send({
+      type: 'announce',
+      peer_id: myPeerId,
+      nickname: settings.get('nickname') || '',
+      can_infer: !!loadedModelId,
+      model_id: loadedModelId || null,
+    });
+    this._send({ type: 'catalog_request', peer_id: myPeerId });
+  };
+  MtInfer.prototype.onMessage = function(buf) {
+    try {
+      const text = new TextDecoder().decode(buf);
+      console.log('[mt_infer] onMessage raw:', text.slice(0, 200));
+      const msg = JSON.parse(text);
+      this._handleMessage(msg);
+    } catch (e) {
+      console.error('[mt_infer] onMessage parse error:', e);
+    }
+  };
+  MtInfer.prototype._handleMessage = async function(msg) {
+    console.log('[mt_infer] handleMessage type:', msg.type);
+    if (msg.type === 'announce') {
+      this.canInfer = !!msg.can_infer;
+      this.modelId = msg.model_id || null;
+      this.remotePeerId = msg.peer_id || null;
+      if (msg.nickname && this.remotePeerId) peerNicknames.set(this.remotePeerId, msg.nickname);
+      // Initialize choke state for new peer (default: choked, not interested)
+      if (this.remotePeerId && !chokeState.has(this.remotePeerId)) {
+        chokeState.set(this.remotePeerId, { choked: true, interested: false, lastUnchoke: 0 });
+      }
+      console.log('[mt_infer] peer announced:', { canInfer: this.canInfer, modelId: this.modelId?.slice(0, 12) });
+      this._send({
+        type: 'announce_ack',
+        peer_id: myPeerId,
+        nickname: settings.get('nickname') || '',
+        can_infer: !!loadedModelId,
+        model_id: loadedModelId || null,
+      });
+      this._handleCatalogRequest();
+      // Re-send catalog after a delay in case seeding is still in progress
+      setTimeout(() => this._handleCatalogRequest(), 10000);
+    } else if (msg.type === 'announce_ack') {
+      this.canInfer = !!msg.can_infer;
+      this.modelId = msg.model_id || null;
+      this.remotePeerId = msg.peer_id || null;
+      if (msg.nickname && this.remotePeerId) peerNicknames.set(this.remotePeerId, msg.nickname);
+      if (this.remotePeerId && !chokeState.has(this.remotePeerId)) {
+        chokeState.set(this.remotePeerId, { choked: true, interested: false, lastUnchoke: 0 });
+      }
+      console.log('[mt_infer] peer ack:', { canInfer: this.canInfer, modelId: this.modelId?.slice(0, 12) });
+    } else if (msg.type === 'catalog') {
+      this._handleCatalog(msg);
+    } else if (msg.type === 'catalog_request') {
+      this._handleCatalogRequest();
+    } else if (msg.type === 'request') {
+      await this._handleRequest(msg);
+    } else if (msg.type === 'response') {
+      this._handleResponse(msg);
+    } else if (msg.type === 'ack') {
+      this._handleAck(msg);
+    } else if (msg.type === 'interested') {
+      this._handleInterested(msg);
+    } else if (msg.type === 'not_interested') {
+      this._handleNotInterested(msg);
+    } else if (msg.type === 'choke') {
+      this._handleChoke(msg);
+    } else if (msg.type === 'unchoke') {
+      this._handleUnchoke(msg);
+    } else if (msg.type === 'leaderboard') {
+      leaderboardStore.handleMessage(msg);
+    }
+  };
+  MtInfer.prototype._handleRequest = function(msg) {
+    const { job_id, model_id, prompt, max_tokens, peer_id } = msg;
+    console.log('[mt_infer] request received:', { job_id, model_id: model_id?.slice(0, 12), loadedModelId: loadedModelId?.slice(0, 12), hasWllama: !!wllamaInstance });
+
+    // Fast-reject checks that don't need queuing
+    if (!wllamaInstance || loadedModelId !== model_id) {
+      console.log('[mt_infer] rejecting: model mismatch or not loaded');
+      this._send({ type: 'response', job_id, error: 'Model not loaded' });
+      return;
+    }
+
+    // Auto-set interested for peers that send requests without prior interested (backward compat)
+    if (peer_id && !chokeState.has(peer_id)) {
+      chokeState.set(peer_id, { choked: true, interested: true, lastUnchoke: 0 });
+      runUnchokeAlgorithm();
+    } else if (peer_id && chokeState.has(peer_id) && !chokeState.get(peer_id).interested) {
+      chokeState.get(peer_id).interested = true;
+      runUnchokeAlgorithm();
+    }
+
+    // Determine priority: 0 = unchoked (high), 1 = choked (low)
+    const peerState = peer_id ? chokeState.get(peer_id) : null;
+    const priority = (peerState && !peerState.choked) ? 0 : 1;
+
+    const wire = this;
+    inferPriorityQueue.push({
+      priority,
+      enqueueTime: Date.now(),
+      task: async () => {
+        const creditLine = settings.get('credit_line') || 512;
+        const refuseThreshold = settings.get('refuse_threshold') || -2048;
+        await db.ensureBalance(peer_id, model_id, creditLine);
+        const globalBal = await db.getGlobalBalance(peer_id);
+        if (globalBal.balance < refuseThreshold) {
+          console.log('[mt_infer] rejecting: balance below threshold');
+          wire._send({ type: 'response', job_id, error: 'Balance below threshold' });
+          return;
+        }
+        try {
+          console.log('[mt_infer] starting inference, prompt:', prompt.slice(0, 50), 'max_tokens:', max_tokens, 'priority:', priority);
+          const t0 = performance.now();
+          let completionTokenCount = 0;
+          const outputText = await wllamaInstance.createCompletion(prompt, {
+            nPredict: max_tokens || 256,
+            sampling: { temp: 0 },
+            onNewToken: () => { completionTokenCount++; },
+          });
+          const elapsed = ((performance.now() - t0) / 1000).toFixed(1);
+          const promptTokens = await wllamaInstance.tokenize(prompt);
+          const usage = {
+            completion_tokens: completionTokenCount,
+            prompt_tokens: promptTokens.length,
+          };
+          console.log('[mt_infer] inference done in', elapsed + 's,', usage.completion_tokens, 'tokens');
+          wire._send({ type: 'response', job_id, output_text: outputText, usage_est: usage });
+          const srvModel = await db.getModel(model_id);
+          const weightedRecv = weightTokens(usage.completion_tokens, srvModel?.size_bytes);
+          console.log('[balance] debiting requester', peer_id.slice(0, 8), 'received_tokens:', weightedRecv, 'raw_completion:', usage.completion_tokens, 'model_size:', srvModel?.size_bytes);
+          db.upsertBalance(peer_id, model_id, 0, weightedRecv);
+          bus.publish('balance.updated', {});
+          db.addLog('infer.served', { peer_id, model_id, job_id, tokens: usage.completion_tokens });
+        } catch (e) {
+          console.error('[mt_infer] inference error:', e);
+          wire._send({ type: 'response', job_id, error: e.message });
+        }
+      },
+    });
+    drainInferQueue();
+  };
+  MtInfer.prototype._handleResponse = function(msg) {
+    const job = pendingJobs.get(msg.job_id);
+    if (!job) return;
+    clearTimeout(job.timeout);
+    pendingJobs.delete(msg.job_id);
+    if (msg.error) {
+      job.reject(new Error(msg.error));
+    } else {
+      job.resolve(msg);
+    }
+  };
+  MtInfer.prototype._handleAck = function(msg) {
+    // ACK confirms the requester received the response — balance already updated in _handleRequest
+    const { peer_id, model_id, completion_tokens } = msg;
+    if (peer_id && model_id) {
+      db.addLog('infer.ack', { peer_id, model_id, completion_tokens });
+    }
+  };
+  MtInfer.prototype._handleCatalog = function(msg) {
+    const peerId = msg.peer_id || this.remotePeerId;
+    if (!peerId || !Array.isArray(msg.models)) return;
+    if (msg.nickname && peerId) peerNicknames.set(peerId, msg.nickname);
+    console.log('[mt_infer] received catalog from', peerId, ':', msg.models.length, 'models');
+    discoveryStore.setPeerCatalog(peerId, msg.models);
+    bus.publish('discovery.updated', {});
+  };
+  MtInfer.prototype._handleCatalogRequest = async function() {
+    try {
+      const allModels = await db.listModels();
+      const catalog = allModels.map(m => ({
+        model_id: m.model_id,
+        name: m.name,
+        size_bytes: m.size_bytes,
+        source_url: m.added_from || null,
+        can_infer: m.model_id === loadedModelId,
+        license: m.license || 'unknown',
+      }));
+      this._send({ type: 'catalog', peer_id: myPeerId, nickname: settings.get('nickname') || '', models: catalog });
+    } catch (e) {
+      console.warn('[mt_infer] catalog request failed:', e.message);
+    }
+  };
+  MtInfer.prototype._handleInterested = function(msg) {
+    const peerId = msg.peer_id || this.remotePeerId;
+    if (!peerId) return;
+    if (!chokeState.has(peerId)) chokeState.set(peerId, { choked: true, interested: false, lastUnchoke: 0 });
+    chokeState.get(peerId).interested = true;
+    console.log('[choke] peer interested:', peerId.slice(0, 8));
+    runUnchokeAlgorithm();
+  };
+  MtInfer.prototype._handleNotInterested = function(msg) {
+    const peerId = msg.peer_id || this.remotePeerId;
+    if (!peerId) return;
+    if (chokeState.has(peerId)) chokeState.get(peerId).interested = false;
+    console.log('[choke] peer not_interested:', peerId.slice(0, 8));
+  };
+  MtInfer.prototype._handleChoke = function(msg) {
+    const peerId = msg.peer_id || this.remotePeerId;
+    if (!peerId) return;
+    if (!remoteChokeStatus.has(peerId)) remoteChokeStatus.set(peerId, { choked: true });
+    remoteChokeStatus.get(peerId).choked = true;
+    console.log('[choke] remote choked us:', peerId.slice(0, 8));
+  };
+  MtInfer.prototype._handleUnchoke = function(msg) {
+    const peerId = msg.peer_id || this.remotePeerId;
+    if (!peerId) return;
+    if (!remoteChokeStatus.has(peerId)) remoteChokeStatus.set(peerId, { choked: true });
+    remoteChokeStatus.get(peerId).choked = false;
+    console.log('[choke] remote unchoked us:', peerId.slice(0, 8));
+  };
+  MtInfer.prototype._send = function(data) {
+    try {
+      const buf = new TextEncoder().encode(JSON.stringify(data));
+      console.log('[mt_infer] sending:', data.type, 'can_infer:', data.can_infer);
+      this.wire.extended(MT_EXT_NAME, buf);
+    } catch (e) {
+      console.error('[mt_infer] send failed:', e);
+    }
+  };
+
+  return MtInfer;
+}
+
+// Send a protocol message to a specific peer across all torrents
+function sendToPeer(remotePeerId, msg) {
+  for (const torrent of wtClient.torrents) {
+    for (const wire of (torrent.wires || [])) {
+      const ext = wire[MT_EXT_NAME];
+      if (ext && ext.remotePeerId === remotePeerId) {
+        ext._send(msg);
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// Unchoke algorithm — runs every 10s + on interested receipt
+async function runUnchokeAlgorithm() {
+  const unchokeSlots = settings.get('unchoke_slots') || 4;
+  const optimisticSlots = settings.get('optimistic_unchoke_slots') || 1;
+  const regularSlots = Math.max(1, unchokeSlots - optimisticSlots);
+
+  // Gather all interested peers
+  const interested = [];
+  for (const [peerId, state] of chokeState) {
+    if (state.interested) interested.push(peerId);
+  }
+
+  if (!interested.length) return;
+
+  // Rank by tit-for-tat using global weighted balance
+  const peerScores = await Promise.all(interested.map(async peerId => {
+    const gb = await db.getGlobalBalance(peerId);
+    return { peerId, score: gb.served_tokens };
+  }));
+  peerScores.sort((a, b) => b.score - a.score);
+
+  // Top N get regular unchoke
+  const regularUnchoked = new Set(peerScores.slice(0, regularSlots).map(p => p.peerId));
+
+  // Optimistic unchoke: rotate every 30s
+  const now = Date.now();
+  const remaining = peerScores.filter(p => !regularUnchoked.has(p.peerId));
+  if (remaining.length && (now - lastOptimisticTime > 30000 || !lastOptimisticPeer || !remaining.some(p => p.peerId === lastOptimisticPeer))) {
+    lastOptimisticPeer = remaining[Math.floor(Math.random() * remaining.length)].peerId;
+    lastOptimisticTime = now;
+  }
+  const optimisticSet = new Set();
+  if (lastOptimisticPeer && remaining.some(p => p.peerId === lastOptimisticPeer)) {
+    optimisticSet.add(lastOptimisticPeer);
+  }
+
+  const allUnchoked = new Set([...regularUnchoked, ...optimisticSet]);
+
+  // Send choke/unchoke only on state transitions
+  for (const [peerId, state] of chokeState) {
+    const shouldUnchoke = allUnchoked.has(peerId);
+    if (shouldUnchoke && state.choked) {
+      state.choked = false;
+      state.lastUnchoke = now;
+      sendToPeer(peerId, { type: 'unchoke', peer_id: myPeerId });
+      console.log('[choke] unchoked peer:', peerId.slice(0, 8));
+    } else if (!shouldUnchoke && !state.choked && state.interested) {
+      state.choked = true;
+      sendToPeer(peerId, { type: 'choke', peer_id: myPeerId });
+      console.log('[choke] choked peer:', peerId.slice(0, 8));
+    }
+  }
+}
+
+// Run unchoke algorithm every 10s
+setInterval(runUnchokeAlgorithm, 10000);
+
+// Send inference request to a peer via wire extension
+function requestPeerInference(wire, modelId, prompt, maxTokens, timeoutMs = 120000) {
+  return new Promise((resolve, reject) => {
+    const jobId = genId();
+    const timer = setTimeout(() => {
+      console.warn('[mt_infer] inference timeout after', timeoutMs / 1000, 's for job:', jobId);
+      pendingJobs.delete(jobId);
+      reject(new Error('Inference timeout'));
+    }, timeoutMs);
+    pendingJobs.set(jobId, { resolve, reject, timeout: timer });
+    const ext = wire[MT_EXT_NAME];
+    if (ext && ext._send) {
+      ext._send({
+        type: 'request',
+        job_id: jobId,
+        model_id: modelId,
+        prompt,
+        max_tokens: maxTokens,
+        peer_id: myPeerId,
+      });
+    } else {
+      clearTimeout(timer);
+      pendingJobs.delete(jobId);
+      reject(new Error('No mt_infer extension on wire'));
+    }
+  });
+}
+
+// Discover which peers can infer for a given model (model torrent + beacon wires)
+function discoverProviders(modelId) {
+  const seen = new Set();
+  const results = [];
+
+  const addWires = (wires) => {
+    for (const w of wires) {
+      const ext = w[MT_EXT_NAME];
+      if (!ext || !ext.canInfer || ext.modelId !== modelId) continue;
+      const peerId = ext.remotePeerId || w.peerId;
+      if (seen.has(peerId)) continue;
+      seen.add(peerId);
+      const remote = remoteChokeStatus.get(peerId);
+      results.push({
+        peerId,
+        canInfer: ext.canInfer,
+        modelId: ext.modelId,
+        choked: remote ? remote.choked : true,
+        wire: w,
+      });
+    }
+  };
+
+  // Search model-specific torrent wires
+  const torrent = getTorrent(modelId);
+  if (torrent) addWires(torrent.wires || []);
+
+  // Search beacon swarm wires (enables cross-model inference routing)
+  if (beaconTorrent) addWires(beaconTorrent.wires || []);
+
+  return results.sort((a, b) => (a.choked ? 1 : 0) - (b.choked ? 1 : 0));
+}
+
+// ============================================================
+// UI State
+// ============================================================
+const VIEWS = ['chat', 'models', 'peers', 'leaderboard', 'settings', 'logs', 'metrics'];
+const LABELS = { chat: 'Chat', models: 'Models', peers: 'Peers', leaderboard: 'Leaderboard', settings: 'Settings', logs: 'Logs', metrics: 'Metrics' };
+let selectedModelId = null;
+
+// ============================================================
+// Navigation
+// ============================================================
+const nav = document.getElementById('nav');
+VIEWS.forEach(v => {
+  const b = document.createElement('button');
+  b.textContent = LABELS[v];
+  b.dataset.view = v;
+  b.onclick = () => switchView(v);
+  nav.appendChild(b);
+});
+
+function switchView(v) {
+  document.querySelectorAll('.view').forEach(el => el.classList.remove('active'));
+  document.getElementById('view-' + v).classList.add('active');
+  document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('active', b.dataset.view === v));
+  closeSidebar();
+  if (v === 'models') refreshModels();
+  if (v === 'peers') { refreshModels().then(populateModelSelects); }
+  if (v === 'chat') { refreshModels().then(() => { populateChatModelSelect(); renderChatMessages(); updateChatStatus(); }); }
+  if (v === 'leaderboard') loadLeaderboard();
+  if (v === 'settings') loadSettingsUI();
+  if (v === 'logs') loadLogs();
+  if (v === 'metrics') { loadMetrics(); loadBalances(); loadReputation(); loadSystemStats(); }
+}
+
+// --- Mobile sidebar toggle ---
+const hamburgerBtn = document.getElementById('hamburger');
+const sidebarEl = document.getElementById('sidebar');
+const sidebarOverlay = document.getElementById('sidebar-overlay');
+
+function closeSidebar() {
+  sidebarEl.classList.remove('open');
+  sidebarOverlay.classList.remove('open');
+}
+hamburgerBtn.addEventListener('click', () => {
+  const open = sidebarEl.classList.toggle('open');
+  sidebarOverlay.classList.toggle('open', open);
+});
+sidebarOverlay.addEventListener('click', closeSidebar);
+
+// ============================================================
+// Models View
+// ============================================================
+let models = [];
+
+async function refreshModels() {
+  models = await db.listModels();
+  renderModelsTable();
+  renderDiscoverTable();
+}
+
+async function renderModelsTable() {
+  const tbody = document.getElementById('models-tbody');
+  const bals = await db.listBalances();
+  tbody.innerHTML = models.map(m => {
+    const modelBals = bals.filter(b => b.model_id === m.model_id && b.peer_id !== myPeerId);
+    const served = modelBals.reduce((s, b) => s + b.served_tokens, 0);
+    const recv = modelBals.reduce((s, b) => s + b.received_tokens, 0);
+    const weServed = recv;
+    const weRecv = served;
+    const ratio = fmtRatio(weServed, weRecv);
+    const ratioClass = weServed >= weRecv ? 'state-ready' : 'state-error';
+    const creditsPerToken = Math.max(1, Math.round((m.size_bytes || 0) / 1e9));
+    return `<tr class="${m.model_id === selectedModelId ? 'selected' : ''}" data-id="${esc(m.model_id)}">
+      <td>${esc(m.name || '')}</td>
+      <td>${esc((m.model_id || '').slice(0, 12))}</td>
+      <td class="${stateClass(m.state)}">${esc(m.state || '')}${m.model_id === loadedModelId ? ' (inference)' : ''}</td>
+      <td>${fmtSize(m.size_bytes)}</td>
+      <td>${licenseBadge(m.license || 'unknown')}</td>
+      <td>${creditsPerToken}</td>
+      <td class="${ratioClass}">${ratio}${weServed || weRecv ? ` (↑${weServed} ↓${weRecv})` : ''}</td>
+      <td>${esc(m.added_from || '')}</td>
+    </tr>`;
+  }).join('');
+
+  tbody.querySelectorAll('tr').forEach(tr => {
+    tr.onclick = () => selectModel(tr.dataset.id);
+  });
+}
+
+function renderDiscoverTable() {
+  const localIds = new Set(models.map(m => m.model_id));
+  const discovered = discoveryStore.getDiscoveredModels(localIds).sort((a, b) => b.peerCount - a.peerCount);
+  const tbody = document.getElementById('discover-tbody');
+  if (!tbody) return;
+  if (!discovered.length) {
+    tbody.innerHTML = '<tr><td colspan="6" style="color:var(--text-muted)">No new models discovered from peers yet.</td></tr>';
+    return;
+  }
+  const isHttpUrl = (url) => typeof url === 'string' && (url.startsWith('http://') || url.startsWith('https://'));
+  tbody.innerHTML = discovered.map((m, i) => {
+    const hasSource = isHttpUrl(m.source_url);
+    return `<tr>
+      <td>${esc(m.name || '')}</td>
+      <td>${esc((m.model_id || '').slice(0, 12))}</td>
+      <td>${fmtSize(m.size_bytes)}</td>
+      <td>${licenseBadge(m.license || 'unknown')}</td>
+      <td>${m.peerCount}</td>
+      <td>${hasSource
+        ? `<button class="btn btn-sm btn-primary" data-discover-idx="${i}">Download</button>`
+        : `<button class="btn btn-sm" disabled style="opacity:0.4">No source</button>`
+      }</td>
+    </tr>`;
+  }).join('');
+  const discoveredRef = discovered;
+  tbody.querySelectorAll('[data-discover-idx]').forEach(btn => {
+    btn.onclick = () => addModelUrl(discoveredRef[btn.dataset.discoverIdx].source_url);
+  });
+}
+
+bus.on('discovery.updated', renderDiscoverTable);
+
+function selectModel(id) {
+  selectedModelId = id;
+  renderModelsTable();
+  const m = models.find(x => x.model_id === id);
+  if (m) {
+    document.getElementById('model-detail').textContent = JSON.stringify(m, null, 2);
+  } else {
+    document.getElementById('model-detail').textContent = 'Not found';
+  }
+}
+
+async function deleteModel() {
+  if (!selectedModelId || !confirm('Delete this model?')) return;
+  try {
+    const torrent = getTorrent(selectedModelId);
+    if (torrent && typeof torrent.destroy === 'function') torrent.destroy();
+  } catch {}
+  await deleteModelFile(selectedModelId);
+  if (loadedModelId === selectedModelId && wllamaInstance) {
+    try { await wllamaInstance.exit(); } catch {}
+    wllamaInstance = null;
+    loadedModelId = null;
+    showWllamaStatus('Engine idle');
+  }
+  await db.deleteModel(selectedModelId);
+  db.addLog('model.delete', { model_id: selectedModelId });
+  selectedModelId = null;
+  await refreshModels();
+  broadcastCatalog();
+}
+
+async function loadForInference() {
+  if (!selectedModelId) { showDlStatus('Select a model first', 'err'); return; }
+  try {
+    showDlStatus('Loading model for inference...', 'info');
+    await loadModelForInference(selectedModelId);
+    showDlStatus('Model loaded for inference', 'ok');
+  } catch (e) {
+    // Reset state on failure
+    await db.updateModel(selectedModelId, { state: 'READY' }).catch(() => {});
+    refreshModels();
+    showDlStatus(e.message, 'err');
+    showWllamaStatus('Load failed');
+    console.error('[wllama] Load inference error:', e);
+    db.addLog('wllama.error', { model_id: selectedModelId, error: e.message, stack: e.stack });
+  }
+}
+
+function showDlStatus(msg, type = 'info') {
+  const el = document.getElementById('dl-status');
+  el.textContent = msg;
+  el.className = 'status-msg ' + type;
+}
+function showProgress(pct) {
+  const bar = document.getElementById('dl-progress');
+  const fill = document.getElementById('dl-fill');
+  bar.style.display = 'block';
+  fill.style.width = pct + '%';
+}
+function hideProgress() {
+  document.getElementById('dl-progress').style.display = 'none';
+}
+
+// ============================================================
+// Peers View
+// ============================================================
+function populateModelSelects() {
+  const localIds = new Set(models.map(m => m.model_id));
+  const remoteModels = discoveryStore.getDiscoveredModels(localIds);
+
+  const sel = document.getElementById('peers-model');
+  if (!sel) return;
+  const cur = sel.value;
+  sel.innerHTML = '<option value="">All Peers</option>' + models.map(m => `<option value="${m.model_id}">${esc(m.name || m.model_id)}</option>`).join('');
+  sel.value = cur;
+}
+
+function loadPeers() {
+  const mid = document.getElementById('peers-model')?.value || '';
+  const tbody = document.getElementById('peers-tbody');
+
+  // Collect all wires from beacon torrent + model torrent
+  const beaconWires = beaconTorrent ? (beaconTorrent.wires || []) : [];
+  const modelTorrent = mid ? getTorrent(mid) : null;
+  const modelWires = modelTorrent ? (modelTorrent.wires || []) : [];
+
+  // Deduplicate wires by peer ID, optionally filter by model
+  const seenPeers = new Set();
+  const allWires = [];
+  for (const w of [...beaconWires, ...modelWires]) {
+    const ext = w[MT_EXT_NAME];
+    const pid = ext?.remotePeerId || w.peerId || 'unknown';
+    if (seenPeers.has(pid)) continue;
+    if (mid && ext?.modelId && ext.modelId !== mid) continue;
+    seenPeers.add(pid);
+    allWires.push(w);
+  }
+
+  const statusEl = document.getElementById('peers-status');
+  if (statusEl) {
+    const peerCount = allWires.length;
+    statusEl.textContent = `Inference network: ${peerCount} peer${peerCount !== 1 ? 's' : ''} connected`;
+    statusEl.className = peerCount > 0 ? 'status-msg ok' : 'status-msg info';
+  }
+
+  if (!allWires.length) {
+    tbody.innerHTML = '<tr><td colspan="6" style="color:var(--text-muted)">No peers connected to inference network yet.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = allWires.map(w => {
+    const ext = w[MT_EXT_NAME];
+    const canInfer = ext ? ext.canInfer : false;
+    const rawPeerId = ext?.remotePeerId || w.peerId || 'unknown';
+    const modelId = ext?.modelId ? ext.modelId.slice(0, 12) + '...' : '-';
+    const cs = chokeState.get(rawPeerId);
+    const weChoke = cs ? cs.choked : true;
+    const interested = cs ? cs.interested : false;
+    const rcs = remoteChokeStatus.get(rawPeerId);
+    const theyChokeUs = rcs ? rcs.choked : true;
+    return `<tr>
+      <td>${esc(displayPeerId(rawPeerId))}</td>
+      <td class="${canInfer ? 'state-ready' : ''}">${canInfer ? 'Yes' : 'No'}</td>
+      <td>${esc(modelId)}</td>
+      <td class="${weChoke ? '' : 'state-ready'}">${weChoke ? 'Choked' : 'Unchoked'}</td>
+      <td class="${interested ? 'state-ready' : ''}">${interested ? 'Yes' : 'No'}</td>
+      <td class="${theyChokeUs ? '' : 'state-ready'}">${theyChokeUs ? 'Choked' : 'Unchoked'}</td>
+    </tr>`;
+  }).join('');
+}
+
+// ============================================================
+// Chat View — modern chat interface with auto-routing
+// ============================================================
+const CHAT_HISTORY_KEY = 'mt_chat_history';
+const CHAT_MAX_HISTORY = 100;
+let chatHistory = JSON.parse(localStorage.getItem(CHAT_HISTORY_KEY) || '[]');
+
+function saveChatHistory() {
+  if (chatHistory.length > CHAT_MAX_HISTORY) chatHistory = chatHistory.slice(-CHAT_MAX_HISTORY);
+  localStorage.setItem(CHAT_HISTORY_KEY, JSON.stringify(chatHistory));
+}
+
+const SAMPLE_PROMPTS = [
+  "Explain quantum computing in simple terms",
+  "Write a short poem about the ocean",
+  "What are the pros and cons of remote work?",
+  "Help me brainstorm a creative project idea",
+  "Summarize the theory of relativity",
+  "Give me a fun fact about space",
+];
+
+function renderChatWelcome(container) {
+  const prompts = SAMPLE_PROMPTS.map(p =>
+    `<button class="sample-prompt" onclick="useSamplePrompt(this.textContent)">${esc(p)}</button>`
+  ).join('');
+  container.innerHTML = `<div class="chat-welcome">
+    <h3>ModelTorrent Chat</h3>
+    <p>Select a model above and try a prompt to get started</p>
+    <div class="sample-prompts">${prompts}</div>
+  </div>`;
+}
+
+function useSamplePrompt(text) {
+  const promptEl = document.getElementById('chat-prompt');
+  if (promptEl) { promptEl.value = text; promptEl.focus(); }
+  chatSendUnified();
+}
+
+function renderChatMessages() {
+  const container = document.getElementById('chat-messages');
+  if (!container) return;
+  if (!chatHistory.length) { renderChatWelcome(container); return; }
+  container.innerHTML = chatHistory.map(m =>
+    `<div class="chat-bubble ${esc(m.role)}">${esc(m.content)}</div>`
+  ).join('');
+  container.scrollTop = container.scrollHeight;
+}
+
+function appendChatBubble(role, content) {
+  chatHistory.push({ role, content, ts: nowISO() });
+  saveChatHistory();
+  const container = document.getElementById('chat-messages');
+  if (!container) return;
+  // Remove welcome/empty-state placeholder
+  const welcome = container.querySelector('.chat-welcome');
+  if (welcome) container.innerHTML = '';
+  const div = document.createElement('div');
+  div.className = `chat-bubble ${role}`;
+  div.textContent = content;
+  container.appendChild(div);
+  container.scrollTop = container.scrollHeight;
+}
+
+function updateLastBubble(text) {
+  const container = document.getElementById('chat-messages');
+  if (!container) return;
+  const last = container.lastElementChild;
+  if (last) last.textContent = text;
+  // Also update history
+  if (chatHistory.length) chatHistory[chatHistory.length - 1].content = text;
+  container.scrollTop = container.scrollHeight;
+}
+
+function clearChatHistory() {
+  chatHistory = [];
+  saveChatHistory();
+  renderChatMessages();
+}
+
+function populateChatModelSelect() {
+  const sel = document.getElementById('chat-model');
+  if (!sel) return;
+  const prev = sel.value;
+  const localIds = new Set(models.map(m => m.model_id));
+  const remoteModels = discoveryStore.getDiscoveredModels(localIds);
+
+  let html = '';
+  // Local models — mark loaded one
+  for (const m of models) {
+    const loaded = m.model_id === loadedModelId;
+    const label = (m.name || m.model_id) + (loaded ? ' (loaded)' : '');
+    html += `<option value="${m.model_id}"${loaded ? ' style="color:var(--green)"' : ''}>${esc(label)}</option>`;
+  }
+  // Remote P2P models
+  for (const m of remoteModels) {
+    const providers = discoverProviders(m.model_id);
+    const tag = providers.length ? `P2P: ${providers.length}` : 'P2P';
+    html += `<option value="${m.model_id}">${esc(m.name || m.model_id)} (${tag})</option>`;
+  }
+
+  if (!html) html = '<option value="">No models available</option>';
+  sel.innerHTML = html;
+  // Restore previous selection or auto-select loaded model
+  if (prev && sel.querySelector(`option[value="${prev}"]`)) {
+    sel.value = prev;
+  } else if (loadedModelId) {
+    sel.value = loadedModelId;
+  }
+}
+
+function updateChatStatus() {
+  const dot = document.getElementById('chat-status-dot');
+  const label = document.getElementById('chat-status-label');
+  if (!dot || !label) return;
+
+  const sel = document.getElementById('chat-model');
+  const selectedId = sel?.value;
+
+  if (selectedId && selectedId === loadedModelId) {
+    dot.className = 'chat-status-dot green';
+    const m = models.find(x => x.model_id === loadedModelId);
+    label.textContent = `Ready (local${m ? ': ' + m.name : ''})`;
+  } else if (selectedId) {
+    // Check if selected model has P2P providers
+    const providers = discoverProviders(selectedId);
+    if (providers.length) {
+      dot.className = 'chat-status-dot orange';
+      label.textContent = `Ready (P2P: ${providers.length} peer${providers.length > 1 ? 's' : ''})`;
+    } else {
+      // Local model not loaded
+      const localModel = models.find(m => m.model_id === selectedId);
+      if (localModel) {
+        dot.className = 'chat-status-dot red';
+        label.textContent = 'Model not loaded — load in Models tab';
+      } else {
+        dot.className = 'chat-status-dot red';
+        label.textContent = 'No providers available';
+      }
+    }
+  } else {
+    dot.className = 'chat-status-dot red';
+    label.textContent = 'No model available';
+  }
+}
+
+// Update chat status + model list periodically
+setInterval(() => { populateChatModelSelect(); updateChatStatus(); }, 3000);
+
+async function chatSendUnified() {
+  const promptEl = document.getElementById('chat-prompt');
+  const prompt = promptEl.value.trim();
+  const maxTokens = parseInt(document.getElementById('chat-max-tokens').value) || 256;
+  if (!prompt) return;
+
+  // Use selected model from picker
+  const sel = document.getElementById('chat-model');
+  const modelId = sel?.value;
+  if (!modelId) {
+    appendChatBubble('system', 'No model selected. Add a model in the Models tab or wait for P2P peers.');
+    return;
+  }
+
+  // Add user message
+  appendChatBubble('user', prompt);
+  promptEl.value = '';
+
+  const useLocal = wllamaInstance && loadedModelId === modelId;
+
+  // Get model size for credit weighting
+  let modelSize = 0;
+  const localModel = await db.getModel(modelId);
+  modelSize = localModel?.size_bytes || 0;
+  if (!modelSize) {
+    for (const { models: peerModels } of discoveryStore._peers.values()) {
+      const found = peerModels.find(m => m.model_id === modelId);
+      if (found?.size_bytes) { modelSize = found.size_bytes; break; }
+    }
+  }
+
+  // Find P2P providers for this model
+  let p2pProviders = discoverProviders(modelId);
+  console.log('[chat] routing:', { modelId: modelId.slice(0, 12), useLocal, p2pProviders: p2pProviders.length, loadedModelId: loadedModelId?.slice(0, 12) });
+
+  // Add placeholder assistant bubble
+  appendChatBubble('assistant', 'Thinking...');
+
+  // Try P2P first
+  if (p2pProviders.length) {
+    // Send interested
+    for (const p of p2pProviders) {
+      const ext = p.wire[MT_EXT_NAME];
+      if (ext) ext._send({ type: 'interested', peer_id: myPeerId });
+    }
+
+    for (const p of p2pProviders) {
+      try {
+        updateLastBubble(`Requesting from ${displayPeerId(p.peerId)}...`);
+        const resp = await requestPeerInference(p.wire, modelId, prompt, maxTokens);
+        await db.updateReputation(p.peerId, 'success_count');
+        const recvTokens = weightTokens(resp.usage_est?.completion_tokens || 0, modelSize);
+        if (recvTokens > 0) { db.upsertBalance(p.peerId, modelId, recvTokens, 0); bus.publish('balance.updated', {}); }
+        const ext = p.wire[MT_EXT_NAME];
+        if (ext) ext._send({
+          type: 'ack', job_id: '', peer_id: myPeerId, model_id: modelId,
+          completion_tokens: recvTokens,
+          prompt_tokens: resp.usage_est?.prompt_tokens || 0,
+        });
+        updateLastBubble(resp.output_text || '(empty response)');
+        saveChatHistory();
+        db.addLog('chat.p2p', { model_id: modelId, peer: p.peerId, prompt: prompt.slice(0, 100) });
+        return;
+      } catch (e) {
+        console.log('[chat] P2P peer', p.peerId.slice(0, 8), 'failed:', e.message);
+      }
+    }
+    // P2P failed, fall through to local
+  }
+
+  // Try local inference
+  if (useLocal && wllamaInstance) {
+    try {
+      updateLastBubble('Generating locally...');
+      const result = await wllamaInstance.createCompletion(prompt, {
+        nPredict: maxTokens,
+        sampling: { temp: 0 },
+        onNewToken: (token, piece, currentText) => {
+          updateLastBubble(currentText);
+        },
+      });
+      saveChatHistory();
+      db.addLog('chat.local', { model_id: loadedModelId, prompt: prompt.slice(0, 100) });
+      return;
+    } catch (e) {
+      updateLastBubble('Error: ' + e.message);
+      saveChatHistory();
+      return;
+    }
+  }
+
+  // Provide a helpful message based on context
+  const isLocal = models.some(m => m.model_id === modelId);
+  if (isLocal && !useLocal) {
+    updateLastBubble('Model is downloaded but not loaded. Go to the Models tab, select it, and click "Load for Inference".');
+  } else if (!isLocal) {
+    updateLastBubble('No peers have this model loaded for inference right now. Try again later or download the model locally.');
+  } else {
+    updateLastBubble('No providers available and no local model loaded.');
+  }
+  saveChatHistory();
+}
+
+// Handle Enter key in chat input
+document.getElementById('chat-prompt').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    chatSendUnified();
+  }
+});
+
+// ============================================================
+// Settings View
+// ============================================================
+function loadSettingsUI() {
+  const data = settings.all();
+  for (const key of Object.keys(SETTING_DEFAULTS)) {
+    const el = document.getElementById('s-' + key);
+    if (el) el.value = data[key] ?? '';
+  }
+  const peerIdEl = document.getElementById('s-peer-id');
+  if (peerIdEl) peerIdEl.value = myPeerId;
+  showWllamaStatus(wllamaInstance ? `Model loaded: ${loadedModelId}` : 'Engine idle');
+}
+
+function saveSettings() {
+  const data = {};
+  for (const key of Object.keys(SETTING_DEFAULTS)) {
+    const el = document.getElementById('s-' + key);
+    if (!el) continue;
+    if (typeof SETTING_DEFAULTS[key] === 'number') {
+      data[key] = parseInt(el.value) || 0;
+    } else {
+      data[key] = el.value;
+    }
+  }
+  try {
+    settings.setAll(data);
+    settings.save();
+    announceToAllPeers();
+    broadcastCatalog();
+    showSettingsStatus('Settings saved', 'ok');
+    db.addLog('settings.saved', {});
+  } catch (errors) {
+    const msgs = Object.entries(errors).map(([k, v]) => `${k}: ${v}`).join('; ');
+    showSettingsStatus(msgs, 'err');
+  }
+}
+
+function resetSettings() {
+  settings.reset();
+  loadSettingsUI();
+  showSettingsStatus('Settings reset to defaults', 'info');
+}
+
+async function factoryReset() {
+  if (!confirm('This will delete ALL data: models, balances, reputation, logs, settings, and peer ID. Continue?')) return;
+  // Stop wllama
+  if (wllamaInstance) { try { await wllamaInstance.exit(); } catch {} wllamaInstance = null; loadedModelId = null; }
+  // Destroy all torrents
+  for (const t of [...wtClient.torrents]) { try { t.destroy(); } catch {} }
+  // Clear IndexedDB
+  await db.clearAll();
+  // Clear OPFS
+  try {
+    const root = await getOPFSRoot();
+    const dir = await root.getDirectoryHandle('models');
+    for await (const [name] of dir) { await dir.removeEntry(name, { recursive: true }); }
+  } catch {}
+  // Clear localStorage
+  localStorage.removeItem('mt_settings');
+  localStorage.removeItem(CHAT_HISTORY_KEY);
+  sessionStorage.removeItem('mt_peer_id');
+  showSettingsStatus('Factory reset complete. Reloading...', 'ok');
+  setTimeout(() => location.reload(), 500);
+}
+
+function showSettingsStatus(msg, type) {
+  const el = document.getElementById('settings-status');
+  el.textContent = msg;
+  el.className = 'status-msg ' + type;
+}
+
+// ============================================================
+// Logs View
+// ============================================================
+async function loadLogs() {
+  const filter = document.getElementById('log-filter').value;
+  const logs = await db.listLogs(filter);
+  document.getElementById('logs-tbody').innerHTML = logs.map(l =>
+    `<tr><td>${esc(l.ts || '')}</td><td>${esc(l.type || '')}</td><td>${esc(JSON.stringify(l.data || {}))}</td></tr>`
+  ).join('') || '<tr><td colspan="3" style="color:var(--text-muted)">No logs</td></tr>';
+}
+
+async function clearLogs() {
+  if (!confirm('Clear all logs?')) return;
+  await db.clearLogs();
+  loadLogs();
+}
+
+// ============================================================
+// System Stats
+// ============================================================
+function hasWasmMemory64() {
+  try {
+    new WebAssembly.Module(new Uint8Array([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      0x05, 0x04, 0x01, 0x05, 0x01, 0x01
+    ]));
+    return true;
+  } catch { return false; }
+}
+
+async function detectWebGPU() {
+  const el = document.getElementById('webgpu-status');
+  if (!el) return;
+
+  // Check Memory64 support first
+  if (!hasWasmMemory64()) {
+    const memEl = document.getElementById('sys-mem');
+    if (memEl) {
+      memEl.textContent = 'WASM Memory64: NOT SUPPORTED — local inference disabled. Enable chrome://flags/#enable-experimental-webassembly-features and restart browser.';
+      memEl.className = 'status-msg err';
+    }
+  }
+
+  if (!navigator.gpu) {
+    el.textContent = 'WebGPU: not available (CPU inference only)';
+    el.className = 'status-msg warn';
+    return;
+  }
+  try {
+    const adapter = await navigator.gpu.requestAdapter();
+    if (!adapter) {
+      el.textContent = 'WebGPU: no adapter found (CPU inference only)';
+      el.className = 'status-msg warn';
+      return;
+    }
+    const info = adapter.info || {};
+    const name = info.device || info.description || 'unknown device';
+    el.textContent = `WebGPU: available (${name})`;
+    el.className = 'status-msg ok';
+  } catch (e) {
+    el.textContent = `WebGPU: error (${e.message})`;
+    el.className = 'status-msg warn';
+  }
+}
+
+function getBrowserStats() {
+  const stats = { cores: navigator.hardwareConcurrency || '?', gpu: null, memory: null };
+  // GPU via WebGL
+  try {
+    const c = document.createElement('canvas');
+    const gl = c.getContext('webgl') || c.getContext('experimental-webgl');
+    if (gl) {
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      if (ext) stats.gpu = gl.getParameter(ext.UNMASKED_RENDERER_WEBGL);
+    }
+  } catch {}
+  // Device memory (Chrome only)
+  if (navigator.deviceMemory) stats.memory = navigator.deviceMemory + ' GB';
+  // JS heap (Chrome only)
+  if (performance.memory) {
+    stats.heap_used = fmtSize(performance.memory.usedJSHeapSize);
+    stats.heap_limit = fmtSize(performance.memory.jsHeapSizeLimit);
+  }
+  return stats;
+}
+
+async function loadSystemStats() {
+  // Browser-side stats
+  const browser = getBrowserStats();
+  const browserEl = document.getElementById('sys-browser');
+  if (browserEl) {
+    let txt = `Cores: ${browser.cores}`;
+    if (browser.memory) txt += ` | RAM: ${browser.memory}`;
+    if (browser.heap_used) txt += `\nJS Heap: ${browser.heap_used} / ${browser.heap_limit}`;
+    browserEl.textContent = txt;
+  }
+  if (browser.gpu) {
+    const gpuEl = document.getElementById('sys-gpu');
+    if (gpuEl && gpuEl.textContent === 'GPU: --') gpuEl.textContent = 'GPU: ' + browser.gpu;
+  }
+
+  // Server-side stats
+  try {
+    const resp = await fetch('/api/system');
+    const sys = await resp.json();
+    const cpuEl = document.getElementById('sys-cpu');
+    if (cpuEl) {
+      let txt = `Platform: ${sys.platform}\nCores: ${sys.cpu_cores}`;
+      if (sys.cpu_percent != null) txt += ` | Usage: ${sys.cpu_percent}%`;
+      if (sys.load_avg) txt += `\nLoad: ${sys.load_avg.join(', ')}`;
+      cpuEl.textContent = txt;
+    }
+    const memEl = document.getElementById('sys-mem');
+    if (memEl && sys.memory) {
+      memEl.textContent = `Total: ${fmtSize(sys.memory.total)} | Used: ${fmtSize(sys.memory.used)} (${sys.memory.percent}%)`;
+    }
+    if (sys.gpu && sys.gpu.length) {
+      const gpuEl = document.getElementById('sys-gpu');
+      if (gpuEl) {
+        gpuEl.textContent = sys.gpu.map(g =>
+          `${g.name}\nUtil: ${g.utilization_percent}% | VRAM: ${g.memory_used_mb}/${g.memory_total_mb} MB (${g.memory_percent}%) | ${g.temperature_c}°C`
+        ).join('\n\n');
+      }
+    }
+  } catch {}
+}
+
+// Poll system stats every 3s when Metrics view is active
+setInterval(() => {
+  if (document.getElementById('view-metrics').classList.contains('active')) loadSystemStats();
+}, 3000);
+
+// ============================================================
+// Metrics View
+// ============================================================
+let lastMetrics = {};
+
+async function loadMetrics() {
+  const models = await db.listModels();
+  const rep = await db.listReputation();
+  let storageEstimate = null;
+  try { storageEstimate = await navigator.storage.estimate(); } catch {}
+  lastMetrics = {
+    models: models.length,
+    loaded_model: loadedModelId || 'none',
+    webtorrent_torrents: wtClient.torrents.length,
+    reputation_entries: rep.length,
+    storage_usage: storageEstimate ? fmtSize(storageEstimate.usage) : 'N/A',
+    storage_quota: storageEstimate ? fmtSize(storageEstimate.quota) : 'N/A',
+  };
+  document.getElementById('metrics-json').textContent = JSON.stringify(lastMetrics, null, 2);
+}
+
+function fmtRatio(served, received) {
+  if (!received) return served > 0 ? '∞' : '-';
+  return (served / received).toFixed(2);
+}
+
+async function loadBalances() {
+  const bals = await db.listBalances();
+  const isSelf = (id) => id === myPeerId;
+  document.getElementById('bal-tbody').innerHTML = bals.map(b => {
+    const ratio = fmtRatio(b.served_tokens, b.received_tokens);
+    const ratioClass = b.served_tokens >= b.received_tokens ? 'state-ready' : 'state-error';
+    return `<tr><td>${esc(displayPeerId(b.peer_id))}${isSelf(b.peer_id) ? ' (you)' : ''}</td><td>${esc((b.model_id || '').slice(0, 12))}</td><td>${b.served_tokens}</td><td>${b.received_tokens}</td><td class="${ratioClass}">${ratio}</td><td>${b.balance}</td></tr>`;
+  }).join('') || '<tr><td colspan="6" style="color:var(--text-muted)">No balance data</td></tr>';
+}
+
+async function resetBalances() {
+  if (!confirm('Clear all balance data?')) return;
+  const store = await db._tx('balances', 'readwrite');
+  await db._wrap(store.clear());
+  bus.publish('balance.updated', {});
+  loadBalances();
+}
+
+async function loadReputation() {
+  const rep = await db.listReputation();
+  document.getElementById('rep-tbody').innerHTML = rep.map(r =>
+    `<tr><td>${esc(displayPeerId(r.peer_id))}</td><td>${r.success_count}</td><td>${r.timeout_count}</td><td>${r.failure_count}</td><td>${r.flagged_count}</td><td>${esc(r.last_seen || '')}</td></tr>`
+  ).join('') || '<tr><td colspan="6" style="color:var(--text-muted)">No reputation data</td></tr>';
+}
+
+function exportMetrics() {
+  const blob = new Blob([JSON.stringify(lastMetrics, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'metrics.json';
+  a.click();
+}
+
+// ============================================================
+// Leaderboard View
+// ============================================================
+async function loadLeaderboard() {
+  // Add our own observations to the leaderboard store before computing
+  const bals = await db.listBalances();
+  const selfEntries = [];
+  const byPeer = new Map();
+  let myTotalServed = 0;
+  for (const b of bals) {
+    if (b.peer_id === myPeerId) continue;
+    if (!byPeer.has(b.peer_id)) byPeer.set(b.peer_id, 0);
+    byPeer.set(b.peer_id, byPeer.get(b.peer_id) + b.served_tokens);
+    myTotalServed += b.received_tokens;
+  }
+  for (const [peerId, served] of byPeer) {
+    if (served > 0) selfEntries.push({ peer_id: peerId, served_to_me: served, nickname: peerNicknames.get(peerId) || '' });
+  }
+  leaderboardStore.handleMessage({
+    type: 'leaderboard', peer_id: myPeerId,
+    nickname: settings.get('nickname') || '',
+    entries: selfEntries, my_total_served: myTotalServed,
+  });
+
+  const rows = leaderboardStore.compute();
+  const tbody = document.getElementById('leaderboard-tbody');
+  if (!rows.length) {
+    tbody.innerHTML = '<tr><td colspan="5" style="color:var(--text-muted)">No leaderboard data yet. Connect to peers and do some inference.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = rows.map((r, i) => {
+    const name = r.nickname ? `${esc(r.nickname)} (${r.peer_id.slice(0, 8)})` : esc(r.peer_id.slice(0, 16));
+    return `<tr${r.is_self ? ' style="background:var(--accent-glow)"' : ''}>
+      <td>${i + 1}</td>
+      <td>${name}${r.is_self ? ' <span style="color:var(--accent)">(you)</span>' : ''}</td>
+      <td style="color:var(--green)">${r.vouched_served.toLocaleString()}</td>
+      <td style="color:var(--text-muted)">${r.self_reported.toLocaleString()}</td>
+      <td>${r.voucher_count}</td>
+    </tr>`;
+  }).join('');
+}
+
+// ============================================================
+// Modal
+// ============================================================
+function openModal(type) {
+  const m = document.getElementById('modal');
+  if (type === 'url') {
+    m.innerHTML = `<h3>Add Model URL</h3>
+      <div class="form-group"><label>Public GGUF URL or HF repo URL</label><input type="text" id="modal-url" placeholder="https://..."></div>
+      <div class="btn-row"><button class="btn btn-primary" id="modal-url-btn">Add</button><button class="btn" id="modal-cancel-btn">Cancel</button></div>`;
+    m.querySelector('#modal-url-btn').onclick = () => addModelUrl(document.getElementById('modal-url').value);
+    m.querySelector('#modal-cancel-btn').onclick = closeModal;
+  } else if (type === 'filepath') {
+    const licOpts = Object.entries(LICENSE_INFO).map(([k, v]) => `<option value="${k}">${v.name}${v.restricted ? ' (restricted)' : ''}</option>`).join('');
+    m.innerHTML = `<h3>Import by File Path</h3>
+      <div class="form-group"><label>File path (Windows or Linux)</label><input type="text" id="modal-filepath" placeholder="C:\\Users\\you\\model.gguf"></div>
+      <div class="form-group"><label>License (if known)</label><select id="modal-filepath-license">${licOpts}</select></div>
+      <div class="btn-row"><button class="btn btn-primary" id="modal-filepath-btn">Import</button><button class="btn" id="modal-cancel-btn">Cancel</button></div>`;
+    m.querySelector('#modal-filepath-license').value = 'unknown';
+    m.querySelector('#modal-filepath-btn').onclick = () => { closeModal(); importByPath(document.getElementById('modal-filepath').value); };
+    m.querySelector('#modal-cancel-btn').onclick = closeModal;
+  } else if (type === 'set-license') {
+    if (!selectedModelId) { alert('Select a model first'); return; }
+    const model = models.find(x => x.model_id === selectedModelId);
+    const licOpts = Object.entries(LICENSE_INFO).map(([k, v]) => `<option value="${k}">${v.name}${v.restricted ? ' (restricted)' : ''}</option>`).join('');
+    m.innerHTML = `<h3>Set License for ${esc((model?.name || '').slice(0, 40))}</h3>
+      <div class="form-group"><label>License</label><select id="modal-set-license">${licOpts}</select></div>
+      <div class="btn-row"><button class="btn btn-primary" id="modal-setlic-btn">Save</button><button class="btn" id="modal-cancel-btn">Cancel</button></div>`;
+    m.querySelector('#modal-set-license').value = model?.license || 'unknown';
+    m.querySelector('#modal-setlic-btn').onclick = async () => {
+      const lic = document.getElementById('modal-set-license').value;
+      await db.updateModel(selectedModelId, { license: lic });
+      closeModal();
+      await refreshModels();
+      selectModel(selectedModelId);
+    };
+    m.querySelector('#modal-cancel-btn').onclick = closeModal;
+  }
+  document.getElementById('modal-backdrop').classList.add('open');
+}
+
+function showFilePicker(repoId, files, origUrl) {
+  const m = document.getElementById('modal');
+  m.innerHTML = `<h3>Pick GGUF from ${esc(repoId)}</h3>
+    <div class="form-group"><label>File</label>
+      <select id="hf-file-select">${files.map(f => `<option value="${esc(f)}">${esc(f)}</option>`).join('')}</select>
+    </div>
+    <div class="btn-row">
+      <button class="btn btn-primary" id="hf-pick-btn">Download</button>
+      <button class="btn" id="hf-cancel-btn">Cancel</button>
+    </div>`;
+  m.querySelector('#hf-pick-btn').onclick = () => addModelUrl(origUrl, document.getElementById('hf-file-select').value);
+  m.querySelector('#hf-cancel-btn').onclick = closeModal;
+}
+
+function closeModal() { document.getElementById('modal-backdrop').classList.remove('open'); }
+
+// ============================================================
+// Expose to window (for onclick handlers in HTML)
+// ============================================================
+Object.assign(window, {
+  openModal, closeModal, refreshModels, deleteModel, loadForInference,
+  loadPeers, chatSendUnified, clearChatHistory, useSamplePrompt, saveSettings, resetSettings,
+  loadLogs, clearLogs, loadMetrics, loadBalances, resetBalances, exportMetrics, importFile, pickAndImportFile, importByPath, selectModel, factoryReset,
+  loadLeaderboard, switchView, showFilePicker, addModelUrl, wtClient,
+  renderDiscoverTable, broadcastCatalog, runUnchokeAlgorithm, showDisclaimerModal,
+});
+
+// ============================================================
+// Init
+// ============================================================
+
+// Reset stale model states — wllama doesn't persist across page loads
+async function resetStaleStates() {
+  const all = await db.listModels();
+  for (const m of all) {
+    if (m.state === 'LOADED' || m.state === 'LOADING') {
+      await db.updateModel(m.model_id, { state: 'READY' });
+    }
+  }
+}
+
+// Update sidebar ratio every 10s
+async function updateSidebarRatio() {
+  const bals = await db.listBalances();
+  let totalServed = 0, totalRecv = 0;
+  for (const b of bals) {
+    // Only count balances where OTHER peers interacted with us
+    if (b.peer_id !== myPeerId) {
+      totalServed += b.served_tokens;   // they served us
+      totalRecv += b.received_tokens;   // they received from us
+    }
+  }
+  const el = document.getElementById('sidebar-ratio');
+  if (el) {
+    // From OUR perspective: we served totalRecv to others, we received totalServed from others
+    const weServed = totalRecv;  // what others received = what we served
+    const weRecv = totalServed;  // what others served = what we received
+    const ratio = weRecv > 0 ? (weServed / weRecv).toFixed(2) : (weServed > 0 ? '∞' : '-');
+    el.textContent = `ratio: ${ratio} (↑${weServed} ↓${weRecv})`;
+    el.title = 'Balance = weighted_served - weighted_received. Credits/token = max(1, round(model_size / 1GB))';
+    el.style.color = weServed >= weRecv ? 'var(--green)' : 'var(--red)';
+  }
+}
+setInterval(updateSidebarRatio, 10000);
+bus.on('balance.updated', updateSidebarRatio);
+bus.on('balance.updated', () => {
+  if (document.getElementById('view-metrics')?.classList.contains('active')) loadBalances();
+});
+
+// Refresh models table and peers view periodically so badges/choke states stay current
+setInterval(() => {
+  if (document.getElementById('view-models').classList.contains('active')) {
+    renderModelsTable();
+  }
+  if (document.getElementById('view-peers').classList.contains('active')) {
+    loadPeers();
+  }
+}, 5000);
+
+// ============================================================
+// API Bridge — poll /api/pending, run inference, post to /api/result
+// ============================================================
+let apiBackendAvailable = null; // null = unknown, true/false after first probe
+async function pollApiJobs() {
+  if (apiBackendAvailable === false) return;
+  try {
+    const resp = await fetch('/api/pending');
+    if (!resp.ok) { apiBackendAvailable = false; return; }
+    const ct = resp.headers.get('content-type') || '';
+    if (!ct.includes('json')) { apiBackendAvailable = false; return; }
+    apiBackendAvailable = true;
+    const job = await resp.json();
+    if (!job.job_id) return;
+
+    const mode = job.mode || 'auto';
+    console.log('[api] received job:', job.job_id.slice(0, 8), 'mode:', mode, 'prompt:', job.prompt.slice(0, 50));
+
+    let text = '', usage = {};
+    const mid = loadedModelId;
+
+    // P2P inference
+    if (mode === 'p2p' || mode === 'auto') {
+      const providers = mid ? discoverProviders(mid) : [];
+      if (providers.length) {
+        try {
+          const result = await requestPeerInference(providers[0].wire, mid, job.prompt, job.max_tokens);
+          text = result.output_text || '';
+          usage = { ...result.usage_est, mode: 'p2p', peer: providers[0].peerId };
+          const apiModel = await db.getModel(mid);
+          const apiRecvTokens = weightTokens(result.usage_est?.completion_tokens || 0, apiModel?.size_bytes);
+          if (apiRecvTokens > 0) { db.upsertBalance(providers[0].peerId, mid, apiRecvTokens, 0); bus.publish('balance.updated', {}); }
+          console.log('[api] P2P inference done for job:', job.job_id.slice(0, 8));
+        } catch (e) {
+          if (mode === 'p2p') {
+            await fetch('/api/result', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ job_id: job.job_id, error: 'P2P inference failed: ' + e.message }),
+            });
+            return;
+          }
+          console.warn('[api] P2P failed, trying local:', e.message);
+        }
+      } else if (mode === 'p2p') {
+        await fetch('/api/result', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ job_id: job.job_id, error: 'No P2P providers available' }),
+        });
+        return;
+      }
+    }
+
+    // Local inference
+    if (!text && (mode === 'local' || mode === 'auto') && wllamaInstance) {
+      const t0 = performance.now();
+      text = await wllamaInstance.createCompletion(job.prompt, {
+        nPredict: job.max_tokens || 256,
+        sampling: { temp: 0 },
+      });
+      usage = {
+        completion_tokens: text.split(/\s+/).length,
+        prompt_tokens: job.prompt.split(/\s+/).length,
+        latency_ms: Math.round(performance.now() - t0),
+        mode: 'local',
+      };
+      console.log('[api] local inference done for job:', job.job_id.slice(0, 8));
+    } else if (!text && mode === 'local') {
+      await fetch('/api/result', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ job_id: job.job_id, error: 'No model loaded locally' }),
+      });
+      return;
+    }
+
+    if (!text) {
+      await fetch('/api/result', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ job_id: job.job_id, error: 'No model loaded and no P2P providers available' }),
+      });
+      return;
+    }
+
+    await fetch('/api/result', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ job_id: job.job_id, text, usage }),
+    });
+  } catch (e) {
+    if (apiBackendAvailable === null) apiBackendAvailable = false;
+  }
+}
+setInterval(pollApiJobs, 2000);
+
+document.getElementById('loading-overlay').remove();
+switchView('chat');
+showDisclaimerModal();
+detectWebGPU();
+resetStaleStates()
+  .then(() => { joinDiscoverySwarm(); updateSidebarRatio(); })
+  .catch(e => console.warn('Init error:', e));
+db.addLog('app.start', { peerId: myPeerId });
+
+// Register service worker for PWA
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').then(
+    reg => console.log('[pwa] service worker registered, scope:', reg.scope),
+    err => console.warn('[pwa] service worker registration failed:', err)
+  );
+}
+</script>
+</body>
+</html>

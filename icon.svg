@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="80" fill="#0c0e12"/>
+  <rect x="24" y="24" width="464" height="464" rx="60" fill="none" stroke="#1a1e27" stroke-width="4"/>
+  <text x="256" y="310" text-anchor="middle" font-family="'Courier New',monospace" font-weight="700" font-size="180" fill="#4f8cff">SC</text>
+  <circle cx="400" cy="120" r="24" fill="#34d399" opacity="0.9"/>
+  <circle cx="400" cy="120" r="12" fill="#0c0e12"/>
+  <circle cx="400" cy="120" r="6" fill="#34d399"/>
+</svg>
