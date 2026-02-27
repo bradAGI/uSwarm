@@ -2163,21 +2163,32 @@ function requestPeerInference(wire, modelId, prompt, maxTokens, timeoutMs = 1200
 
 // Discover which peers can infer for a given model (model torrent + beacon wires)
 function discoverProviders(modelId) {
+  // Build set of peer IDs whose catalog says they can infer this model
+  const catalogInfer = new Set();
+  for (const [peerId, { models: peerModels }] of discoveryStore._peers) {
+    const m = peerModels.find(x => x.model_id === modelId);
+    if (m?.can_infer) catalogInfer.add(peerId);
+  }
+
   const seen = new Set();
   const results = [];
 
   const addWires = (wires) => {
     for (const w of wires) {
       const ext = w[MT_EXT_NAME];
-      if (!ext || !ext.canInfer || ext.modelId !== modelId) continue;
+      if (!ext) continue;
       const peerId = ext.remotePeerId || w.peerId;
       if (seen.has(peerId)) continue;
+      // Match if wire's announce says this model, OR catalog says this peer can infer it
+      const wireMatch = ext.canInfer && ext.modelId === modelId;
+      const catalogMatch = catalogInfer.has(peerId);
+      if (!wireMatch && !catalogMatch) continue;
       seen.add(peerId);
       const remote = remoteChokeStatus.get(peerId);
       results.push({
         peerId,
-        canInfer: ext.canInfer,
-        modelId: ext.modelId,
+        canInfer: true,
+        modelId,
         choked: remote ? remote.choked : true,
         wire: w,
       });
@@ -2537,10 +2548,11 @@ function populateChatModelSelect() {
     const label = (m.name || m.model_id) + (loaded ? ' (loaded)' : '');
     html += `<option value="${m.model_id}"${loaded ? ' style="color:var(--green)"' : ''}>${esc(label)}</option>`;
   }
-  // Remote P2P models
+  // Remote P2P models — only show those with an active inference provider
   for (const m of remoteModels) {
     const providers = discoverProviders(m.model_id);
-    const tag = providers.length ? `P2P: ${providers.length}` : 'P2P';
+    if (!providers.length) continue;
+    const tag = `P2P: ${providers.length} provider${providers.length > 1 ? 's' : ''}`;
     html += `<option value="${m.model_id}">${esc(m.name || m.model_id)} (${tag})</option>`;
   }
 
