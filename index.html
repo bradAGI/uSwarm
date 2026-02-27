@@ -2134,7 +2134,9 @@ async function runUnchokeAlgorithm() {
 setInterval(runUnchokeAlgorithm, 10000);
 
 // Send inference request to a peer via wire extension
-function requestPeerInference(wire, modelId, prompt, maxTokens, timeoutMs = 120000) {
+function requestPeerInference(wire, modelId, prompt, maxTokens, timeoutMs = 0) {
+  // Scale timeout with token count: 5s per token, minimum 120s
+  if (!timeoutMs) timeoutMs = Math.max(120000, maxTokens * 5000);
   return new Promise((resolve, reject) => {
     const jobId = genId();
     const timer = setTimeout(() => {
