@@ -60,6 +60,19 @@ curl http://localhost:8000/v1/chat/completions \
 
 `messages` are passed to the model with its chat template applied. Supports `"mode": "auto"` (default), `"p2p"`, or `"local"`, plus `max_tokens` and `model` (a model name or id; anything else uses whichever model is loaded). Streaming is not supported. The response adds a `sidecar` object saying whether a peer or the local model answered.
 
+## Headless node (no browser)
+
+A server can join the network without a browser and serve a model from any OpenAI-compatible engine: Ollama, vLLM, llama-server, LM Studio. Native engines are much faster than WebAssembly in a tab.
+
+```bash
+npm install
+node server/node.js --upstream http://localhost:11434/v1 --model llama3.1:8b --model-size-gb 4.9 --nickname my-server
+```
+
+`--upstream` is the engine's OpenAI base URL and `--model` the name it uses. The node keeps its identity key and a ledger of what it has served in `~/.sidecar`. It only provides: it never asks other peers for inference, so a peer that has used up its allowance (`--refuse-threshold`, default -2048 credits) is refused until you raise it. Run `node server/node.js` with no arguments for all options. Set `SIDECAR_UPSTREAM_API_KEY` if the engine needs a key.
+
+The model ID a node advertises is derived from the model name, so browser peers holding the same model as a GGUF file are listed separately.
+
 ## How It Works
 
 1. **Add a model** via URL (HuggingFace) or local file import
@@ -97,7 +110,8 @@ Each browser profile generates an ECDSA key pair on first run and keeps it in In
 
 ```
 index.html          # App UI and wiring (no build step)
-lib/                # Pure logic as ES modules: wire protocol, identity, credits, SHA-1, inference queue
+lib/                # Logic shared by the browser app and the headless node, as ES modules
+server/             # Headless node: a peer that serves a model from an OpenAI-compatible engine
 vendor/wllama/      # wllama 3.13.0 engine build (from the @wllama/wllama npm package)
 serve.py            # Local server: COOP/COEP headers + OpenAI API bridge to the browser tab
 docker-compose.yml  # One-command launcher (runs serve.py)

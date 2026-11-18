@@ -7,5 +7,8 @@
   },
   "devDependencies": {
     "bittorrent-tracker": "^11.2.3"
+  },
+  "dependencies": {
+    "webtorrent": "^3.0.21"
   }
 }
