@@ -9,11 +9,12 @@
 Decentralized AI inference in the browser. Run LLMs locally via WebAssembly/WebGPU or route to peers — no server required.
 
 - **Chat-first UI** — land on a clean chat interface, pick a model, start talking
-- **wllama** for GGUF inference in-browser via WASM + WebGPU
+- **wllama** for GGUF inference in-browser via WASM, with WebGPU when the browser has it
 - **P2P inference** — route prompts to peers running models you don't have loaded
 - **Auto-routing** — tries P2P peers first, falls back to local inference
 - **Model-size credits** — larger models earn more credits per token
 - **Decentralized leaderboard** — peer-vouched contribution rankings
+- **Signed peer identities** — each browser holds a key pair; credits and vouches are tied to it
 - **Nicknames** — pick a name, visible to all peers
 - **Installable PWA** on Mac and Windows
 
@@ -27,7 +28,9 @@ cd sidecar
 python3 serve.py
 ```
 
-Open **http://localhost:8000** — serves the app with multi-threaded WASM headers and the OpenAI-compatible API.
+Open **http://localhost:8000** — serves the app with multi-threaded WASM headers and the OpenAI-compatible API. Needs Python 3.10+ and nothing else.
+
+The server listens on loopback only and has no authentication. `python3 serve.py 9000 --host 0.0.0.0` changes the port and interface, but requests must still be addressed to `localhost`.
 
 ### With Docker
 
@@ -55,14 +58,14 @@ curl http://localhost:8000/v1/chat/completions \
   -d '{"messages":[{"role":"user","content":"Hello!"}]}'
 ```
 
-Supports `"mode": "auto"` (default), `"p2p"`, or `"local"`.
+`messages` are passed to the model with its chat template applied. Supports `"mode": "auto"` (default), `"p2p"`, or `"local"`, plus `max_tokens` and `model` (a model name or id; anything else uses whichever model is loaded). Streaming is not supported. The response adds a `sidecar` object saying whether a peer or the local model answered.
 
 ## How It Works
 
 1. **Add a model** via URL (HuggingFace) or local file import
 2. Models are stored in the browser's Origin Private File System (OPFS)
 3. **Load a model** for local inference or to serve other peers
-4. **Chat** — select a model from the picker, type a message. Auto-routes to P2P peers first, falls back to local inference with streaming output
+4. **Chat** — select a model from the picker, type a message. The conversation so far is sent along. Auto-routes to P2P peers first, falls back to local inference with streaming output
 5. **Leaderboard** ranks contributors by peer-vouched token service
 
 ## Configuration
@@ -72,8 +75,8 @@ Settings are editable from the Settings view and persisted to localStorage:
 | Key | Default | Description |
 |-----|---------|-------------|
 | `nickname` | (empty) | Your display name visible to peers (max 24 chars) |
-| `credit_line` | `512` | Max token credit extended to new peers |
-| `refuse_threshold` | `-2048` | Balance below which requests are refused |
+| `trackers` | two public WebTorrent trackers | WebSocket trackers used to find peers, one per line |
+| `refuse_threshold` | `-2048` | Balance below which a peer's requests are refused; this is the credit a new peer starts with |
 | `unchoke_slots` | `4` | Number of peers given priority service |
 | `optimistic_unchoke_slots` | `1` | Slots reserved for new/random peers |
 | `wllama.threads` | `4` | WASM inference threads |
@@ -84,22 +87,34 @@ Settings are editable from the Settings view and persisted to localStorage:
 
 Credits scale with model size: `credits_per_token = max(1, round(model_size / 1GB))`. A 7B model earns ~4x more credits per token than a 1B model. Balance is simply `weighted_served - weighted_received` — no hidden multipliers.
 
-> **WebGPU:** Chrome 113+ with WebGPU enabled gets hardware-accelerated inference. Falls back to CPU automatically in other browsers.
->
-> **Local inference** needs WebAssembly Memory64: Chrome or Edge 133+, or Firefox 134+. Browsers without it can still chat through peers.
+> **WebGPU:** browsers with WebGPU get hardware-accelerated inference. Others fall back to CPU automatically.
+
+## Peer identity
+
+Each browser profile generates an ECDSA key pair on first run and keeps it in IndexedDB. The peer ID is derived from the public key, and every protocol message is signed, so a peer cannot spend another peer's credit or forge its leaderboard vouches. Creating a fresh identity is free, so the leaderboard still cannot stop someone from running many peers that vouch for each other.
 
 ## Project Structure
 
 ```
 index.html          # App UI and wiring (no build step)
-lib/                # Pure logic as ES modules: wire protocol, credits, SHA-1, inference queue
-tests/js/           # Unit tests for lib/ (node --test tests/js/*.test.js)
-serve.py            # Dev server with COOP/COEP headers + OpenAI API bridge
+lib/                # Pure logic as ES modules: wire protocol, identity, credits, SHA-1, inference queue
+vendor/wllama/      # wllama 3.13.0 engine build (from the @wllama/wllama npm package)
+serve.py            # Local server: COOP/COEP headers + OpenAI API bridge to the browser tab
 docker-compose.yml  # One-command launcher (runs serve.py)
 sw.js               # Service worker for PWA offline support
 manifest.json       # PWA manifest
 icon.svg            # App icon
-wllama/             # Local fork with Memory64 + WebGPU support
+tests/              # Unit, server and browser-driven tests
+```
+
+## Development
+
+```bash
+npm install                        # local tracker used by the P2P test
+uv run playwright install chromium # once
+npm test                           # unit tests for lib/
+uv run pytest                      # server tests and browser tests against the real app
+uv run ruff check .
 ```
 
 ## License & Disclaimer

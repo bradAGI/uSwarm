@@ -5,9 +5,9 @@ This file is loaded by every Ralph iteration. Update it with learnings.
 ## Project Commands
 
 ```bash
-test_cmd="uv run pytest tests/ -v"
-lint_cmd="ruff check ."
-run_cmd="uv run modeltorrent.py"
+test_cmd="npm test && uv run pytest"
+lint_cmd="uv run ruff check ."
+run_cmd="python3 serve.py"
 ```
 
 ## Patterns That Work
@@ -15,11 +15,10 @@ run_cmd="uv run modeltorrent.py"
 ## Patterns to Avoid
 
 ## Codebase Notes
- - App requires qBittorrent with Web API enabled (default http://172.29.96.1:8080) and a llama.cpp binary for inference.
- - Web UI served via FastAPI at http://127.0.0.1:8001 with dark-themed SPA in static/index.html.
- - REST API at /api/* for UI operations; peer inference API at /infer/* on port 8002.
- - Business logic is in modeltorrent.py (SettingsStore, ModelDB, QbClient, etc).
- - Tests use FastAPI TestClient via conftest.py app_client fixture.
- - PEP 723 single-file format; use `uv run` to auto-install deps.
- - wllama Memory64: when constructing WebAssembly.Memory in worker code, use BigInt page counts and `address: 'i64'` to avoid BigInt conversion errors.
- - wllama Memory64: pass BigInt pointers into `_wllama_action`; `_malloc` wrappers return Number in JS, so wrap `sPtr` with `toBig()` before calling.
+ - The app is a static browser SPA: `index.html` holds the UI and wiring, `lib/*.js` the pure logic (ES modules, no build step).
+ - `serve.py` (stdlib only) serves the app on http://localhost:8000 with COOP/COEP headers and bridges `/v1/chat/completions` to the open browser tab through `/api/pending` (long poll) and `/api/result`.
+ - Inference runs in the browser with wllama 3.13.0, vendored in `vendor/wllama/`. Models live in OPFS, metadata and the peer key pair in IndexedDB, settings and chat history in localStorage.
+ - Peers find each other through a WebTorrent beacon swarm and talk over the `sidecar_v2` wire extension: one unsigned `hello`, then signed frames (`lib/protocol.js`, `lib/identity.js`).
+ - Every script and wasm file the page loads must be listed in `sw.js` PRECACHE and under a path `serve.py` allows; `tests/js/precache.test.js` and `tests/test_server.py` check both.
+ - Browser tests (`tests/test_ui.py`) drive the real app with `tests/fixtures/stories260K.gguf`; the P2P test starts a local tracker from `tests/tracker.js` (needs `npm install`).
+ - `wllama/` is the old 2.3.7 fork and is no longer loaded by the app.
