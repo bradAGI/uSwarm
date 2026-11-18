@@ -1,483 +1,409 @@
-"""Dev server with COOP/COEP headers and OpenAI-compatible API bridge.
+"""Local server for Sidecar.
 
-The /v1/chat/completions endpoint queues requests for the browser's wllama
-inference engine. The browser polls /api/pending and posts results to /api/result.
+Serves the app with the cross-origin isolation headers multi-threaded WASM
+needs, and exposes an OpenAI-compatible endpoint. Inference itself runs in the
+browser tab: /v1/chat/completions queues a job, the tab takes it from
+/api/pending (a long poll) and posts the outcome to /api/result.
 """
+import argparse
+import functools
 import http.server
 import json
 import os
 import platform
+import posixpath
+import queue
 import subprocess
 import threading
 import time
 import uuid
+from dataclasses import dataclass, field
+from http import HTTPStatus
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
-# Thread-safe request queue: job_id -> {request, event, result}
-jobs = {}
-jobs_lock = threading.Lock()
-JOB_TIMEOUT = 120  # seconds
+APP_DIR = Path(__file__).resolve().parent
 
-# Download progress tracking: download_id -> {loaded, total, status, error}
-downloads = {}
-downloads_lock = threading.Lock()
+# The only paths served from the repository; everything else (.git, tests, this file) is a 404.
+PUBLIC_FILES = {"/": "/index.html", "/index.html": "/index.html", "/manifest.json": "/manifest.json",
+                "/icon.svg": "/icon.svg", "/sw.js": "/sw.js", "/sidecar.png": "/sidecar.png"}
+PUBLIC_DIRS = ("/lib/", "/wllama/esm/")
+
+# Requests must name this machine in the Host header, which defeats DNS rebinding.
+LOCAL_HOSTNAMES = {"localhost", "127.0.0.1", "[::1]"}
+
+CHAT_ROLES = {"system", "user", "assistant"}
+ROUTING_MODES = {"auto", "p2p", "local"}
+DEFAULT_MAX_TOKENS = 256
+MAX_BODY_BYTES = 4 * 1024 * 1024
+
+
+class JobTimeout(Exception):
+    """No browser tab delivered a result in time."""
+
+
+@dataclass
+class _Job:
+    request: dict
+    done: threading.Event = field(default_factory=threading.Event)
+    result: dict | None = None
+
+
+class JobBroker:
+    """Hands each submitted job to exactly one browser poll and returns its result to the submitter."""
+
+    def __init__(self):
+        self._jobs: dict[str, _Job] = {}
+        self._lock = threading.Lock()
+        self._unclaimed: queue.Queue[str] = queue.Queue()
+
+    def submit(self, request: dict, timeout: float) -> dict:
+        """Block until a browser completes the job. Raises JobTimeout."""
+        job_id = uuid.uuid4().hex
+        job = _Job(request)
+        with self._lock:
+            self._jobs[job_id] = job
+        self._unclaimed.put(job_id)
+        finished = job.done.wait(timeout)
+        with self._lock:
+            del self._jobs[job_id]
+        if not finished:
+            raise JobTimeout
+        return job.result
+
+    def claim(self, wait: float) -> dict | None:
+        """Block up to `wait` seconds for the next job nobody has taken yet."""
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                job_id = self._unclaimed.get(timeout=max(0.0, deadline - time.monotonic()))
+            except queue.Empty:
+                return None
+            with self._lock:
+                job = self._jobs.get(job_id)
+            # A job whose submitter already timed out is skipped.
+            if job is not None:
+                return {"job_id": job_id, **job.request}
+
+    def complete(self, job_id: str, result: dict) -> bool:
+        with self._lock:
+            job = self._jobs.get(job_id)
+        if job is None:
+            return False
+        job.result = result
+        job.done.set()
+        return True
+
+
+@dataclass(frozen=True)
+class BridgeConfig:
+    job_timeout: float = 120.0  # how long an API caller waits for the browser
+    poll_wait: float = 25.0     # how long /api/pending is held open
+
+
+class BadRequest(Exception):
+    def __init__(self, status: HTTPStatus, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+def parse_completion_request(body: dict) -> dict:
+    """Validate an OpenAI chat completion request into a job for the browser."""
+    if body.get("stream"):
+        raise BadRequest(HTTPStatus.BAD_REQUEST, "Streaming is not supported; send stream=false")
+    messages = body.get("messages")
+    if not isinstance(messages, list) or not messages:
+        raise BadRequest(HTTPStatus.BAD_REQUEST, "messages must be a non-empty array")
+    for message in messages:
+        if (not isinstance(message, dict) or message.get("role") not in CHAT_ROLES
+                or not isinstance(message.get("content"), str)):
+            raise BadRequest(HTTPStatus.BAD_REQUEST,
+                             "each message needs a role of system, user or assistant and a string content")
+    max_tokens = body.get("max_tokens", DEFAULT_MAX_TOKENS)
+    if type(max_tokens) is not int or max_tokens <= 0:
+        raise BadRequest(HTTPStatus.BAD_REQUEST, "max_tokens must be a positive integer")
+    mode = body.get("mode", "auto")
+    if mode not in ROUTING_MODES:
+        raise BadRequest(HTTPStatus.BAD_REQUEST, "mode must be auto, p2p or local")
+    model = body.get("model", "")
+    if not isinstance(model, str):
+        raise BadRequest(HTTPStatus.BAD_REQUEST, "model must be a string")
+    return {
+        "messages": [{"role": m["role"], "content": m["content"]} for m in messages],
+        "max_tokens": max_tokens,
+        "model": model,
+        "mode": mode,
+    }
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
+    broker: JobBroker
+    config: BridgeConfig
+
     def end_headers(self):
         self.send_header("Cross-Origin-Opener-Policy", "same-origin")
         self.send_header("Cross-Origin-Embedder-Policy", "credentialless")
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
         super().end_headers()
 
-    def do_OPTIONS(self):
-        self.send_response(204)
-        self.end_headers()
+    def do_GET(self):
+        if not self._host_is_local():
+            return
+        path = urlsplit(self.path).path
+        if path == "/api/pending":
+            self._handle_pending()
+        elif path == "/api/system":
+            self._send_json(HTTPStatus.OK, get_system_stats())
+        elif self._rewrite_to_public_path(path):
+            super().do_GET()
+        else:
+            self.send_error(HTTPStatus.NOT_FOUND)
+
+    def do_HEAD(self):
+        if not self._host_is_local():
+            return
+        if self._rewrite_to_public_path(urlsplit(self.path).path):
+            super().do_HEAD()
+        else:
+            self.send_error(HTTPStatus.NOT_FOUND)
 
     def do_POST(self):
-        if self.path == "/v1/chat/completions":
-            self._handle_chat_completions()
-        elif self.path == "/api/result":
-            self._handle_result()
-        elif self.path == "/api/import":
-            self._handle_import()
-        elif self.path == "/api/import-path":
-            self._handle_import_path()
-        elif self.path == "/api/download":
-            self._handle_download()
-        else:
-            self.send_response(404)
-            self.end_headers()
-
-    def do_GET(self):
-        if self.path == "/api/pending":
-            self._handle_pending()
-        elif self.path == "/api/system":
-            self._handle_system()
-        elif self.path.startswith("/api/file/"):
-            self._handle_serve_file()
-        elif self.path.startswith("/api/download-progress/"):
-            self._handle_download_progress()
-        else:
-            super().do_GET()
-
-    def _handle_import(self):
-        """Accept file upload, hash it, save to _imports/, return metadata."""
-        import hashlib
-        length = int(self.headers.get("Content-Length", 0))
-        filename = self.headers.get("X-Filename", "model.gguf")
-        if length == 0:
-            self._json_response(400, {"error": "Empty upload"})
+        if not self._host_is_local():
             return
-        imports_dir = os.path.join(os.getcwd(), "_imports")
-        os.makedirs(imports_dir, exist_ok=True)
-        sha1 = hashlib.sha1()
-        tmp_path = os.path.join(imports_dir, f"tmp_{uuid.uuid4().hex}")
+        handlers = {"/v1/chat/completions": self._handle_chat_completions, "/api/result": self._handle_result}
+        handler = handlers.get(urlsplit(self.path).path)
+        if handler is None:
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
         try:
-            remaining = length
-            with open(tmp_path, "wb") as f:
-                while remaining > 0:
-                    chunk = self.rfile.read(min(remaining, 1024 * 1024))
-                    if not chunk:
-                        break
-                    sha1.update(chunk)
-                    f.write(chunk)
-                    remaining -= len(chunk)
-            infohash = sha1.hexdigest()
-            final_path = os.path.join(imports_dir, infohash)
-            os.replace(tmp_path, final_path)
-            self._json_response(200, {
-                "infohash": infohash,
-                "name": filename,
-                "size": length,
-            })
-        except Exception as e:
-            if os.path.exists(tmp_path):
-                os.remove(tmp_path)
-            self._json_response(500, {"error": str(e)})
+            handler(self._read_json())
+        except BadRequest as e:
+            self._send_error_json(e.status, str(e), "invalid_request_error")
 
-    def _handle_import_path(self):
-        """Read a file by path on the server, hash it, save to _imports/."""
-        import hashlib
+    def _host_is_local(self) -> bool:
+        host = self.headers.get("Host", "")
+        hostname = host.rsplit(":", 1)[0] if not host.endswith("]") else host
+        if hostname in LOCAL_HOSTNAMES:
+            return True
+        self.send_error(HTTPStatus.FORBIDDEN, "This server only answers requests addressed to localhost")
+        return False
+
+    def _rewrite_to_public_path(self, path: str) -> bool:
+        """Point self.path at the allowlisted file for `path`; False if there is none."""
+        normalized = posixpath.normpath(unquote(path))
+        if path.endswith("/") and normalized != "/":
+            normalized += "/"
+        if normalized in PUBLIC_FILES:
+            self.path = PUBLIC_FILES[normalized]
+            return True
+        if normalized.startswith(PUBLIC_DIRS) and not normalized.endswith("/"):
+            self.path = normalized
+            return True
+        return False
+
+    def _read_json(self) -> dict:
+        # Requiring JSON forces a CORS preflight, which this server never approves,
+        # so pages on other origins cannot submit jobs or results.
+        if self.headers.get_content_type() != "application/json":
+            raise BadRequest(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Content-Type must be application/json")
         try:
-            body = self._read_body()
-        except Exception:
-            self._json_response(400, {"error": "Invalid JSON"})
-            return
-        file_path = body.get("path", "").strip()
-        if not file_path:
-            self._json_response(400, {"error": "No path provided"})
-            return
-        # Convert Windows paths to WSL paths if needed
-        if len(file_path) >= 2 and file_path[1] == ':':
-            drive = file_path[0].lower()
-            file_path = f"/mnt/{drive}" + file_path[2:].replace("\\", "/")
-        if not os.path.isfile(file_path):
-            self._json_response(404, {"error": f"File not found: {file_path}"})
-            return
-        filename = os.path.basename(file_path)
-        file_size = os.path.getsize(file_path)
-        imports_dir = os.path.join(os.getcwd(), "_imports")
-        os.makedirs(imports_dir, exist_ok=True)
-        sha1 = hashlib.sha1()
+            length = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            raise BadRequest(HTTPStatus.LENGTH_REQUIRED, "Content-Length is required") from None
+        if not 0 < length <= MAX_BODY_BYTES:
+            raise BadRequest(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, f"Body must be 1 to {MAX_BODY_BYTES} bytes")
         try:
-            with open(file_path, "rb") as f:
-                while True:
-                    chunk = f.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    sha1.update(chunk)
-            infohash = sha1.hexdigest()
-            # Symlink instead of copy to save space
-            link_path = os.path.join(imports_dir, infohash)
-            if not os.path.exists(link_path):
-                try:
-                    os.symlink(os.path.abspath(file_path), link_path)
-                except OSError:
-                    import shutil
-                    shutil.copy2(file_path, link_path)
-            self._json_response(200, {
-                "infohash": infohash,
-                "name": filename,
-                "size": file_size,
-            })
-        except Exception as e:
-            self._json_response(500, {"error": str(e)})
+            body = json.loads(self.rfile.read(length))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise BadRequest(HTTPStatus.BAD_REQUEST, "Body is not valid JSON") from None
+        if not isinstance(body, dict):
+            raise BadRequest(HTTPStatus.BAD_REQUEST, "Body must be a JSON object")
+        return body
 
-    def _handle_download(self):
-        """Start async download, return download_id for progress polling."""
-        try:
-            body = self._read_body()
-        except Exception:
-            self._json_response(400, {"error": "Invalid JSON"})
-            return
-        url = body.get("url", "").strip()
-        if not url:
-            self._json_response(400, {"error": "No URL provided"})
-            return
-        filename = body.get("filename") or url.split("/")[-1].split("?")[0] or "model.gguf"
-        dl_id = str(uuid.uuid4())[:8]
-        with downloads_lock:
-            downloads[dl_id] = {"loaded": 0, "total": 0, "status": "downloading", "error": None, "infohash": None, "name": filename, "size": 0}
-        t = threading.Thread(target=self._do_download, args=(dl_id, url, filename), daemon=True)
-        t.start()
-        self._json_response(200, {"download_id": dl_id})
-
-    @staticmethod
-    def _do_download(dl_id, url, filename):
-        import hashlib
-        import urllib.request
-        imports_dir = os.path.join(os.getcwd(), "_imports")
-        os.makedirs(imports_dir, exist_ok=True)
-        sha1 = hashlib.sha1()
-        tmp_path = os.path.join(imports_dir, f"tmp_{dl_id}")
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": "ModelTorrent/2.0"})
-            with urllib.request.urlopen(req, timeout=600) as resp:
-                total = int(resp.headers.get("Content-Length", 0))
-                with downloads_lock:
-                    downloads[dl_id]["total"] = total
-                loaded = 0
-                with open(tmp_path, "wb") as f:
-                    while True:
-                        chunk = resp.read(1024 * 1024)
-                        if not chunk:
-                            break
-                        sha1.update(chunk)
-                        f.write(chunk)
-                        loaded += len(chunk)
-                        with downloads_lock:
-                            downloads[dl_id]["loaded"] = loaded
-            infohash = sha1.hexdigest()
-            actual_size = os.path.getsize(tmp_path)
-            final_path = os.path.join(imports_dir, infohash)
-            os.replace(tmp_path, final_path)
-            with downloads_lock:
-                downloads[dl_id].update({"status": "done", "infohash": infohash, "name": filename, "size": actual_size})
-        except Exception as e:
-            if os.path.exists(tmp_path):
-                os.remove(tmp_path)
-            with downloads_lock:
-                downloads[dl_id].update({"status": "error", "error": str(e)})
-
-    def _handle_download_progress(self):
-        dl_id = self.path.split("/api/download-progress/")[-1].split("?")[0]
-        with downloads_lock:
-            info = downloads.get(dl_id)
-        if not info:
-            self._json_response(404, {"error": "Unknown download"})
-            return
-        self._json_response(200, info)
-
-    def _handle_serve_file(self):
-        """Serve an imported file: GET /api/file/<infohash>"""
-        infohash = self.path.split("/api/file/")[-1].split("?")[0].split("/")[0]
-        filepath = os.path.join(os.getcwd(), "_imports", infohash)
-        if not os.path.isfile(filepath):
-            self.send_response(404)
-            self.end_headers()
-            return
-        size = os.path.getsize(filepath)
-        self.send_response(200)
-        self.send_header("Content-Type", "application/octet-stream")
-        self.send_header("Content-Length", str(size))
-        self.end_headers()
-        with open(filepath, "rb") as f:
-            while True:
-                chunk = f.read(1024 * 1024)
-                if not chunk:
-                    break
-                self.wfile.write(chunk)
-
-    def _read_body(self):
-        length = int(self.headers.get("Content-Length", 0))
-        return json.loads(self.rfile.read(length)) if length else {}
-
-    def _json_response(self, code, data):
+    def _send_json(self, status: HTTPStatus, data: dict):
         body = json.dumps(data).encode()
-        self.send_response(code)
+        self.send_response(status)
         self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
-    def _handle_chat_completions(self):
-        """OpenAI-compatible endpoint — queues for browser inference."""
+    def _send_error_json(self, status: HTTPStatus, message: str, kind: str):
+        self._send_json(status, {"error": {"message": message, "type": kind}})
+
+    def _handle_chat_completions(self, body: dict):
+        job = parse_completion_request(body)
         try:
-            req = self._read_body()
-        except Exception:
-            self._json_response(400, {"error": "Invalid JSON"})
+            result = self.broker.submit(job, self.config.job_timeout)
+        except JobTimeout:
+            self._send_error_json(HTTPStatus.GATEWAY_TIMEOUT,
+                                  "No result from the browser in time. Is the Sidecar tab open?", "timeout")
             return
-
-        messages = req.get("messages", [])
-        prompt = "\n".join(
-            f"{m.get('role', 'user')}: {m.get('content', '')}" for m in messages
-        )
-        if not prompt:
-            self._json_response(400, {"error": "No messages provided"})
-            return
-
-        job_id = str(uuid.uuid4())
-        event = threading.Event()
-        job = {
-            "prompt": prompt,
-            "max_tokens": req.get("max_tokens", 256),
-            "model": req.get("model", ""),
-            "mode": req.get("mode", "auto"),
-            "event": event,
-            "result": None,
-            "created": time.time(),
-        }
-
-        with jobs_lock:
-            jobs[job_id] = job
-
-        self.log_message("Queued job %s, waiting for browser...", job_id[:8])
-
-        # Block until browser returns result or timeout
-        if not event.wait(timeout=JOB_TIMEOUT):
-            with jobs_lock:
-                jobs.pop(job_id, None)
-            self._json_response(504, {"error": "Inference timeout — is the browser running?"})
-            return
-
-        result = job["result"]
-        with jobs_lock:
-            jobs.pop(job_id, None)
-
         if "error" in result:
-            self._json_response(500, {"error": result["error"]})
+            self._send_error_json(HTTPStatus.SERVICE_UNAVAILABLE, result["error"], "inference_error")
             return
-
-        # OpenAI-compatible response
-        self._json_response(200, {
-            "id": f"chatcmpl-{job_id[:8]}",
+        usage = result["usage"]
+        self._send_json(HTTPStatus.OK, {
+            "id": f"chatcmpl-{uuid.uuid4().hex}",
             "object": "chat.completion",
-            "model": req.get("model", "local"),
+            "created": int(time.time()),
+            "model": job["model"] or "local",
             "choices": [{
                 "index": 0,
-                "message": {"role": "assistant", "content": result.get("text", "")},
+                "message": {"role": "assistant", "content": result["text"]},
                 "finish_reason": "stop",
             }],
-            "usage": result.get("usage", {}),
+            "usage": {**usage, "total_tokens": usage["prompt_tokens"] + usage["completion_tokens"]},
+            "sidecar": result["route"],
         })
 
     def _handle_pending(self):
-        """Browser polls this to get queued inference requests."""
-        with jobs_lock:
-            # Clean up expired jobs
-            now = time.time()
-            expired = [k for k, v in jobs.items() if now - v["created"] > JOB_TIMEOUT]
-            for k in expired:
-                jobs[k]["event"].set()
-                jobs.pop(k)
+        job = self.broker.claim(self.config.poll_wait)
+        if job is None:
+            self.send_response(HTTPStatus.NO_CONTENT)
+            self.end_headers()
+        else:
+            self._send_json(HTTPStatus.OK, job)
 
-            # Return first pending job
-            for job_id, job in jobs.items():
-                if job["result"] is None:
-                    self._json_response(200, {
-                        "job_id": job_id,
-                        "prompt": job["prompt"],
-                        "max_tokens": job["max_tokens"],
-                        "model": job["model"],
-                        "mode": job["mode"],
-                    })
-                    return
-
-        self._json_response(200, {})
-
-    def _handle_result(self):
-        """Browser posts inference results here."""
-        try:
-            data = self._read_body()
-        except Exception:
-            self._json_response(400, {"error": "Invalid JSON"})
-            return
-
-        job_id = data.get("job_id")
-        with jobs_lock:
-            job = jobs.get(job_id)
-        if not job:
-            self._json_response(404, {"error": "Job not found"})
-            return
-
-        job["result"] = data
-        job["event"].set()
-        self._json_response(200, {"ok": True})
-
-    def _handle_system(self):
-        self._json_response(200, get_system_stats())
+    def _handle_result(self, body: dict):
+        job_id = body.get("job_id")
+        if not isinstance(job_id, str):
+            raise BadRequest(HTTPStatus.BAD_REQUEST, "job_id must be a string")
+        if not self.broker.complete(job_id, parse_job_result(body)):
+            raise BadRequest(HTTPStatus.NOT_FOUND, "Job not found; it may have timed out")
+        self._send_json(HTTPStatus.OK, {"ok": True})
 
 
-# ---- CPU tracking (needs two samples to compute %) ----
-_prev_cpu = None
+def _is_token_count(value) -> bool:
+    return type(value) is int and value >= 0
 
 
-def _read_proc_stat():
-    """Read aggregate CPU times from /proc/stat."""
+def parse_job_result(body: dict) -> dict:
+    """Validate what the browser posts to /api/result."""
+    if isinstance(body.get("error"), str):
+        return {"error": body["error"]}
+    usage, route = body.get("usage"), body.get("route")
+    valid = (
+        isinstance(body.get("text"), str)
+        and isinstance(usage, dict)
+        and _is_token_count(usage.get("prompt_tokens"))
+        and _is_token_count(usage.get("completion_tokens"))
+        and isinstance(route, dict)
+    )
+    if not valid:
+        raise BadRequest(HTTPStatus.BAD_REQUEST, "result needs text, usage token counts and route, or an error")
+    return {
+        "text": body["text"],
+        "usage": {"prompt_tokens": usage["prompt_tokens"], "completion_tokens": usage["completion_tokens"]},
+        "route": route,
+    }
+
+
+# ---- System stats for the Metrics view ----
+_cpu_lock = threading.Lock()
+_prev_cpu: tuple[int, int] | None = None
+
+
+def _read_proc_stat() -> tuple[int, int] | None:
+    """Aggregate (idle, total) CPU times; None where /proc is unavailable (macOS, Windows)."""
     try:
         with open("/proc/stat") as f:
-            parts = f.readline().split()
-        times = list(map(int, parts[1:]))
-        idle = times[3] + (times[4] if len(times) > 4 else 0)  # idle + iowait
-        total = sum(times)
-        return idle, total
-    except Exception:
-        return None, None
+            times = [int(x) for x in f.readline().split()[1:]]
+    except FileNotFoundError:
+        return None
+    return times[3] + (times[4] if len(times) > 4 else 0), sum(times)  # idle + iowait
 
 
-def _cpu_percent():
-    """Return CPU usage % since last call (or None on first call / unsupported OS)."""
+def _cpu_percent() -> float | None:
+    """CPU usage since the previous call; None on the first call or without /proc."""
     global _prev_cpu
-    idle, total = _read_proc_stat()
-    if idle is None:
+    sample = _read_proc_stat()
+    with _cpu_lock:
+        previous, _prev_cpu = _prev_cpu, sample
+    if sample is None or previous is None:
         return None
-    if _prev_cpu is None:
-        _prev_cpu = (idle, total)
-        return None
-    prev_idle, prev_total = _prev_cpu
-    _prev_cpu = (idle, total)
-    d_total = total - prev_total
-    d_idle = idle - prev_idle
-    if d_total == 0:
-        return 0.0
-    return round((1.0 - d_idle / d_total) * 100, 1)
+    d_idle, d_total = sample[0] - previous[0], sample[1] - previous[1]
+    return round((1.0 - d_idle / d_total) * 100, 1) if d_total else 0.0
 
 
-def _mem_info():
-    """Read memory stats from /proc/meminfo."""
+def _mem_info() -> dict | None:
     try:
-        info = {}
         with open("/proc/meminfo") as f:
-            for line in f:
-                parts = line.split()
-                if parts[0].rstrip(":") in ("MemTotal", "MemAvailable", "MemFree"):
-                    info[parts[0].rstrip(":")] = int(parts[1]) * 1024  # kB -> bytes
-        total = info.get("MemTotal", 0)
-        avail = info.get("MemAvailable", info.get("MemFree", 0))
-        used = total - avail
-        pct = round(used / total * 100, 1) if total else 0
-        return {"total": total, "used": used, "available": avail, "percent": pct}
-    except Exception:
+            info = {name.rstrip(":"): int(value) * 1024  # kB -> bytes
+                    for name, value, *_ in (line.split() for line in f)}
+    except FileNotFoundError:
         return None
+    total = info["MemTotal"]
+    available = info.get("MemAvailable", info["MemFree"])
+    used = total - available
+    return {"total": total, "used": used, "available": available, "percent": round(used / total * 100, 1)}
 
 
-def _gpu_info():
-    """Try nvidia-smi for GPU stats."""
+def _gpu_info() -> list[dict] | None:
+    """NVIDIA GPU stats; None when nvidia-smi is missing or fails."""
     try:
         out = subprocess.check_output(
             ["nvidia-smi", "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu",
              "--format=csv,noheader,nounits"],
-            timeout=3, stderr=subprocess.DEVNULL,
-        ).decode().strip()
-        gpus = []
-        for line in out.split("\n"):
-            parts = [p.strip() for p in line.split(",")]
-            if len(parts) >= 5:
-                gpus.append({
-                    "name": parts[0],
-                    "utilization_percent": float(parts[1]),
-                    "memory_used_mb": float(parts[2]),
-                    "memory_total_mb": float(parts[3]),
-                    "memory_percent": round(float(parts[2]) / float(parts[3]) * 100, 1) if float(parts[3]) else 0,
-                    "temperature_c": float(parts[4]),
-                })
-        return gpus
-    except Exception:
+            timeout=3, stderr=subprocess.DEVNULL, text=True,
+        )
+    except (FileNotFoundError, subprocess.SubprocessError):
         return None
+    gpus = []
+    for line in out.strip().splitlines():
+        name, utilization, used, total, temperature = (part.strip() for part in line.split(","))
+        gpus.append({
+            "name": name,
+            "utilization_percent": float(utilization),
+            "memory_used_mb": float(used),
+            "memory_total_mb": float(total),
+            "memory_percent": round(float(used) / float(total) * 100, 1) if float(total) else 0,
+            "temperature_c": float(temperature),
+        })
+    return gpus
 
 
-def get_system_stats():
+def get_system_stats() -> dict:
     stats = {
         "platform": platform.platform(),
         "cpu_cores": os.cpu_count(),
         "cpu_percent": _cpu_percent(),
+        "load_avg": [round(x, 2) for x in os.getloadavg()] if hasattr(os, "getloadavg") else None,
     }
-    try:
-        load = os.getloadavg()
-        stats["load_avg"] = [round(x, 2) for x in load]
-    except (OSError, AttributeError):
-        stats["load_avg"] = None
-    mem = _mem_info()
-    if mem:
+    if (mem := _mem_info()) is not None:
         stats["memory"] = mem
-    gpu = _gpu_info()
-    if gpu:
+    if gpu := _gpu_info():
         stats["gpu"] = gpu
     return stats
 
 
-class ThreadedServer(http.server.HTTPServer):
-    """Handle each request in a new thread so /v1/chat/completions can block."""
-    def process_request(self, request, client_address):
-        t = threading.Thread(target=self.process_request_thread, args=(request, client_address))
-        t.daemon = True
-        t.start()
+def create_server(host: str, port: int, config: BridgeConfig = BridgeConfig()) -> http.server.ThreadingHTTPServer:
+    handler = type("SidecarHandler", (Handler,), {"broker": JobBroker(), "config": config})
+    return http.server.ThreadingHTTPServer((host, port), functools.partial(handler, directory=str(APP_DIR)))
 
-    def process_request_thread(self, request, client_address):
-        try:
-            self.finish_request(request, client_address)
-        except Exception:
-            self.handle_error(request, client_address)
-        finally:
-            self.shutdown_request(request)
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("port", nargs="?", type=int, default=8000)
+    parser.add_argument("--host", default="127.0.0.1",
+                        help="interface to bind (default: loopback only; containers need 0.0.0.0)")
+    args = parser.parse_args()
+    server = create_server(args.host, args.port)
+    url = f"http://localhost:{args.port}"
+    print(f"""
+  Sidecar server on {url}
+  ─────────────────────────────────────────
+  App:  {url}
+  API:  POST {url}/v1/chat/completions
+
+  The browser tab must be open with a model loaded for
+  the API to work (it routes requests to the browser).
+
+  curl {url}/v1/chat/completions \\
+    -H "Content-Type: application/json" \\
+    -d '{{"messages":[{{"role":"user","content":"Hello!"}}]}}'
+""")
+    server.serve_forever()
 
 
 if __name__ == "__main__":
-    import sys
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8000
-    print(f"\n  Sidecar server on http://localhost:{port}")
-    print(f"  ─────────────────────────────────────────")
-    print(f"  App:  http://localhost:{port}")
-    print(f"  API:  POST http://localhost:{port}/v1/chat/completions")
-    print(f"")
-    print(f"  The browser tab must be open with a model loaded for")
-    print(f"  the API to work (it routes requests to the browser).")
-    print(f"")
-    print(f"  Tip: Install the PWA from the browser for offline use.")
-    print(f"       The API bridge only needs this server running.")
-    print(f"")
-    print(f'  curl http://localhost:{port}/v1/chat/completions \\')
-    print(f'    -H "Content-Type: application/json" \\')
-    print(f'    -d \'{{"messages":[{{"role":"user","content":"Hello!"}}]}}\'\n')
-    ThreadedServer(("", port), Handler).serve_forever()
+    main()
