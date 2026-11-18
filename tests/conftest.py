@@ -11,12 +11,6 @@ sys.path.insert(0, str(TESTS_DIR.parent))
 from serve import BridgeConfig, create_server
 
 
-@pytest.fixture(scope="session")
-def browser_type_launch_args(browser_type_launch_args):
-    # The engine build needs a WebGPU adapter, which the default headless shell does not provide.
-    return {**browser_type_launch_args, "channel": "chromium"}
-
-
 @pytest.fixture
 def start_server():
     """Start the real server on a free port; returns (host, port)."""

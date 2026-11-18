@@ -1,11 +1,13 @@
 services:
   sidecar:
-    image: python:3.12-slim
+    image: python:3.15-slim
     ports:
       # Published on loopback only: the API has no authentication.
       - "127.0.0.1:${PORT:-8001}:8000"
     volumes:
       - .:/app:ro
     working_dir: /app
+    environment:
+      PYTHONUNBUFFERED: "1"
     command: python3 serve.py 8000 --host 0.0.0.0
     restart: unless-stopped

@@ -10,7 +10,7 @@ test('the service worker precaches every script and wasm file the app loads', ()
 
   const needed = [
     ...[...page.matchAll(/^import .* from '\.\/(.+?)';$/gm)].map(m => m[1]),
-    ...[...page.matchAll(/'\.\/(wllama\/esm\/.+?\.wasm)'/g)].map(m => m[1]),
+    ...[...page.matchAll(/'\.\/(vendor\/.+?\.wasm)'/g)].map(m => m[1]),
     page.match(/const WLLAMA_URL = '\.\/(.+?)';/)[1],
     page.match(/const WEBTORRENT_URL = '(.+?)';/)[1],
   ];

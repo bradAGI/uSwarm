@@ -15,5 +15,6 @@ wllama/models/
 wllama/examples/
 wllama/src/single-thread/
 wllama/src/multi-thread/
-sidecar-hype/node_modules/
+sidecar-hype/node_modules
+node_modules/
 .venv/

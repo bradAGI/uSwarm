@@ -70,7 +70,7 @@ def test_malformed_browser_results_are_rejected(body):
 
 # ---- HTTP ----
 
-@pytest.mark.parametrize("path", ["/", "/index.html", "/sw.js", "/lib/protocol.js", "/wllama/esm/index.js"])
+@pytest.mark.parametrize("path", ["/", "/index.html", "/sw.js", "/lib/protocol.js", "/vendor/wllama/index.js"])
 def test_app_files_are_served_cross_origin_isolated_and_without_cors(start_server, path):
     status, _, headers = call(start_server(), "GET", path)
     assert status == 200
@@ -82,7 +82,7 @@ def test_app_files_are_served_cross_origin_isolated_and_without_cors(start_serve
 
 @pytest.mark.parametrize("path", [
     "/.git/HEAD", "/.gitignore", "/serve.py", "/pyproject.toml", "/tests/test_server.py",
-    "/wllama/package.json", "/lib/", "/lib/../serve.py", "/lib/%2e%2e/serve.py", "/lib/..%2fserve.py",
+    "/wllama/esm/index.js", "/wllama/package.json", "/lib/", "/lib/../serve.py", "/lib/%2e%2e/serve.py", "/lib/..%2fserve.py",
     "//serve.py", "/index.html/../serve.py",
 ])
 def test_nothing_outside_the_app_is_served(start_server, path):

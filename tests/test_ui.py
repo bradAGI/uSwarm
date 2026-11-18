@@ -1,8 +1,7 @@
 """Drives the real app in a browser against the real server, with a real (tiny) model."""
-from pathlib import Path
-
 import json
 import re
+from pathlib import Path
 
 import pytest
 from playwright.sync_api import Browser, Page, expect
@@ -132,7 +131,7 @@ def test_invalid_settings_are_not_saved(page: Page, app):
 def test_a_peer_without_the_model_gets_an_answer_from_one_that_has_it(browser: Browser, start_server, tracker_url):
     _, port = start_server()
     base_url = f"http://localhost:{port}"
-    use_private_tracker = "localStorage.setItem('mt_settings', %s)" % json.dumps(json.dumps({"trackers": tracker_url}))
+    use_private_tracker = f"localStorage.setItem('mt_settings', {json.dumps(json.dumps({'trackers': tracker_url}))})"
 
     # Separate contexts have separate storage, so each page is a distinct peer.
     provider, consumer = (browser.new_context().new_page() for _ in range(2))

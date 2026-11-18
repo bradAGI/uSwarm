@@ -557,13 +557,9 @@ import { createSigner, createVerifier, generateKeyPair, identityFrom, importPeer
 import { EXTENSION_NAME, parseFrame, parseMessage } from './lib/protocol.js';
 import { sha1Hex } from './lib/sha1.js';
 
-const WLLAMA_URL = './wllama/esm/index.js';
-const WEBTORRENT_URL = 'https://cdn.jsdelivr.net/npm/webtorrent@2.8.5/dist/webtorrent.min.js';
-
-const WasmFromCDN = {
-  'single-thread/wllama.wasm': './wllama/esm/single-thread/wllama.wasm',
-  'multi-thread/wllama.wasm': './wllama/esm/multi-thread/wllama.wasm',
-};
+const WLLAMA_URL = './vendor/wllama/index.js';
+const WLLAMA_ASSETS = { default: './vendor/wllama/wasm/wllama.wasm' };
+const WEBTORRENT_URL = 'https://cdn.jsdelivr.net/npm/webtorrent@3.0.21/dist/webtorrent.min.js';
 
 // ============================================================
 // Utility Helpers
@@ -1222,6 +1218,7 @@ async function importModelFile(file) {
 // ============================================================
 // wllama — Inference Engine
 // ============================================================
+const FALLBACK_CTX_SIZE = 512;
 const loadedModels = new Map(); // modelId -> { instance, filename, ctx }
 function isModelLoaded(modelId) { return loadedModels.has(modelId); }
 function getAnyLoadedModelId() { return loadedModels.keys().next().value || null; }
@@ -1234,33 +1231,47 @@ async function validateGGUF(file) {
   }
 }
 
-// Formats a conversation with the model's chat template, dropping the oldest
-// turns until the prompt and the reply fit the context window.
-async function buildPrompt({ instance, ctx }, messages, maxTokens) {
-  let kept = messages;
-  for (;;) {
-    const prompt = await instance.formatChat(kept, true);
-    const promptTokens = (await instance.tokenize(prompt, true)).length;
-    const turns = kept.filter(m => m.role !== 'system').length;
-    if (promptTokens + maxTokens <= ctx || turns <= 1) return { prompt, promptTokens };
-    const oldestTurn = kept.findIndex(m => m.role !== 'system');
-    kept = kept.filter((_, i) => i !== oldestTurn);
+// The engine reports an oversized prompt only through this message.
+const CONTEXT_OVERFLOW = /exceeds the available context size/;
+
+async function completeChat(instance, messages, maxTokens, onText) {
+  const stream = await instance.createChatCompletion({
+    messages,
+    max_tokens: maxTokens,
+    temperature: settings.get('temperature'),
+    stream: true,
+  });
+  let text = '';
+  let timings;
+  for await (const chunk of stream) {
+    const piece = chunk.choices[0]?.delta.content;
+    if (piece) {
+      text += piece;
+      onText?.(text);
+    }
+    timings = chunk.timings ?? timings;
   }
+  return {
+    text,
+    usage: { completion_tokens: timings.predicted_n, prompt_tokens: timings.cache_n + timings.prompt_n },
+  };
 }
 
-// One chat completion on a loaded model. Must run inside inferenceQueue.
+// One chat completion on a loaded model; the engine applies the model's chat
+// template. When the conversation outgrows the context window the oldest turns
+// are dropped. Must run inside inferenceQueue.
 async function runChat(loaded, messages, maxTokens, onText) {
-  const { prompt, promptTokens } = await buildPrompt(loaded, messages, maxTokens);
-  let completionTokens = 0;
-  const text = await loaded.instance.createCompletion(prompt, {
-    nPredict: maxTokens,
-    sampling: { temp: settings.get('temperature') },
-    onNewToken: (token, piece, currentText) => {
-      completionTokens++;
-      onText?.(currentText);
-    },
-  });
-  return { text, usage: { completion_tokens: completionTokens, prompt_tokens: promptTokens } };
+  let kept = messages;
+  for (;;) {
+    try {
+      return await completeChat(loaded.instance, kept, maxTokens, onText);
+    } catch (e) {
+      const turns = kept.filter(m => m.role !== 'system').length;
+      if (!CONTEXT_OVERFLOW.test(e.message) || turns <= 1) throw e;
+      const oldestTurn = kept.findIndex(m => m.role !== 'system');
+      kept = kept.filter((_, i) => i !== oldestTurn);
+    }
+  }
 }
 
 async function loadModelForInference(modelId) {
@@ -1294,139 +1305,37 @@ async function loadModelForInference(modelId) {
   await db.updateModel(modelId, { state: 'LOADING' });
   refreshModels();
 
-  const nThreads = settings.get('wllama.threads') || 4;
-  const nCtx = settings.get('wllama.ctx_size') || 2048;
-  const nGpuLayers = settings.get('wllama.gpu_layers') ?? 99;
-
-  if (!hasWasmMemory64()) {
-    throw new Error(
-      'Your browser does not support WebAssembly Memory64, which the wllama engine requires. ' +
-      'Use Chrome or Edge 133+, or Firefox 134+.'
-    );
-  }
-
   // The engine is fetched on first use, so the app shell starts without it.
   const { Wllama } = await import(WLLAMA_URL).catch(e => {
     throw new Error(`The inference engine could not be loaded: ${e.message}`);
   });
 
-  let wllama = null;
-  const isMemoryError = (msg) => /memory|OOM|grow|alloc|bad_alloc|magic/i.test(msg);
-
-  const tryLoad = async (threads, ctx, gpuLayers) => {
-    console.log(`[wllama] tryLoad: threads=${threads}, ctx=${ctx}, gpu=${gpuLayers}, fileSize=${fmtSize(file.size)}`);
-    const instance = new Wllama(WasmFromCDN);
-    try {
-      await instance.loadModel([file], {
-        n_threads: threads,
-        n_ctx: ctx,
-        n_gpu_layers: gpuLayers,
-        progressCallback: ({ loaded, total }) => {
-          const pct = Math.round(loaded * 100 / total);
-          const notes = [];
-          if (threads < nThreads) notes.push('1 thread');
-          if (ctx < nCtx) notes.push(`ctx=${ctx}`);
-          if (gpuLayers !== nGpuLayers) notes.push('CPU-only');
-          showWllamaStatus(`Loading model... ${pct}%${notes.length ? ` (${notes.join(', ')})` : ''}`);
-        },
-      });
-      console.log(`[wllama] tryLoad SUCCESS: threads=${threads}, ctx=${ctx}, gpu=${gpuLayers}`);
-      return instance;
-    } catch (e) {
-      console.error(`[wllama] tryLoad FAILED: threads=${threads}, ctx=${ctx}, gpu=${gpuLayers}:`, e?.message || e);
-      await instance.exit().catch(exitError => console.warn('[wllama] cleanup after failed load:', exitError));
-      throw e;
-    }
-  };
-
-  // Build fallback strategies: [threads, ctx, gpuLayers]
-  // Multi-thread uses shared Memory64 which many browsers can't allocate,
-  // so single-thread (threads=1) fallbacks are critical.
-  const strategies = [
-    [nThreads, nCtx, nGpuLayers],                           // 1. user settings
-    ...(nGpuLayers > 0 ? [[nThreads, nCtx, 0]] : []),       // 2. disable GPU
-    ...(nThreads > 1 ? [[1, nCtx, nGpuLayers]] : []),       // 3. single-thread (avoids shared memory64)
-    ...(nThreads > 1 ? [[1, nCtx, 0]] : []),                // 4. single-thread + CPU
-    ...(nCtx > 512 ? [[1, 512, 0]] : []),                   // 5. single-thread + small ctx + CPU
+  const threads = settings.get('wllama.threads');
+  const ctx = settings.get('wllama.ctx_size');
+  const gpuLayers = settings.get('wllama.gpu_layers');
+  // Fall back to CPU, then to the smallest footprint, before giving up.
+  const attempts = [
+    { n_threads: threads, n_ctx: ctx, n_gpu_layers: gpuLayers },
+    ...(gpuLayers > 0 ? [{ n_threads: threads, n_ctx: ctx, n_gpu_layers: 0 }] : []),
+    ...(threads > 1 || ctx > FALLBACK_CTX_SIZE ? [{ n_threads: 1, n_ctx: Math.min(ctx, FALLBACK_CTX_SIZE), n_gpu_layers: 0 }] : []),
   ];
 
+  let wllama = null;
   let lastError = null;
-  let multiThreadFailed = false; // skip remaining multi-thread strategies if shared Memory64 fails
-  for (let i = 0; i < strategies.length; i++) {
-    const [threads, ctx, gpu] = strategies[i];
-
-    // Skip multi-thread strategies if we already know shared Memory64 isn't supported
-    if (multiThreadFailed && threads > 1) {
-      console.warn(`[wllama] Skipping strategy ${i + 1} (multi-thread) — shared Memory64 not available`);
-      continue;
-    }
-
+  for (const params of attempts) {
+    showWllamaStatus(`Loading model (threads=${params.n_threads}, ctx=${params.n_ctx}, gpu layers=${params.n_gpu_layers})...`);
+    const instance = new Wllama(WLLAMA_ASSETS);
     try {
-      wllama = await tryLoad(threads, ctx, gpu);
-      if (i > 0) {
-        const notes = [];
-        if (threads < nThreads) notes.push(`single-thread`);
-        if (ctx < nCtx) notes.push(`ctx reduced to ${ctx}`);
-        if (gpu !== nGpuLayers) notes.push('GPU offload disabled');
-        console.warn(`[wllama] Loaded with fallback: ${notes.join(', ')}`);
-      }
+      await instance.loadModel([file], params);
+      wllama = instance;
       break;
     } catch (e) {
       lastError = e;
-      const msg = e?.message || String(e);
-      console.warn(`[wllama] Strategy ${i + 1}/${strategies.length} failed (threads=${threads}, ctx=${ctx}, gpu=${gpu}):`, msg);
-
-      // Shared Memory64 not supported → skip all remaining multi-thread strategies
-      if (threads > 1 && /Cannot allocate WebAssembly\.Memory|shared Memory64/i.test(msg)) {
-        multiThreadFailed = true;
-      }
-
-      // BigInt error → retry same strategy single-threaded
-      if (threads > 1 && msg.includes('BigInt')) {
-        showWllamaStatus('BigInt error, retrying single-thread...');
-        try {
-          wllama = await tryLoad(1, ctx, gpu);
-          break;
-        } catch (e2) {
-          lastError = e2;
-        }
-      }
-
-      // Try next strategy — bad_alloc can masquerade as other errors
-      if (i < strategies.length - 1) {
-        const [nextThreads, nextCtx, nextGpu] = strategies[i + 1];
-        // Skip ahead if next is also multi-thread and we know it'll fail
-        if (multiThreadFailed && nextThreads > 1) continue;
-        const notes = [];
-        if (nextThreads < nThreads) notes.push('single-thread');
-        if (nextCtx < nCtx) notes.push(`ctx=${nextCtx}`);
-        if (nextGpu === 0 && nGpuLayers > 0) notes.push('CPU-only');
-        showWllamaStatus(`Retrying: ${notes.join(', ') || 'next strategy'}...`);
-        continue;
-      }
+      console.warn('[wllama] load failed with', params, e);
+      await instance.exit().catch(exitError => console.warn('[wllama] cleanup after failed load:', exitError));
     }
   }
-
-  if (!wllama) {
-    const msg = lastError?.message || String(lastError);
-    if (!(await navigator.gpu?.requestAdapter())) {
-      throw new Error(
-        'The model failed to load and this browser has no WebGPU adapter, which this engine build ' +
-        `appears to need even for CPU inference. Try a browser with WebGPU (Chrome or Edge 113+). Engine error: ${msg}`
-      );
-    }
-    if (isMemoryError(msg) || msg.includes('abort')) {
-      const sizeGB = (file.size / (1024 * 1024 * 1024)).toFixed(1);
-      throw new Error(
-        `Out of memory loading model (${fmtSize(file.size)}). ` +
-        `The ${sizeGB} GB model + tokenizer + KV cache exceeds available browser memory. ` +
-        `Try: (1) a smaller quantization like Q4_K_M or IQ4_XS, ` +
-        `(2) close other tabs to free memory, or ` +
-        `(3) use a smaller model.`
-      );
-    }
-    throw new Error(`Failed to load model: ${msg}`);
-  }
+  if (!wllama) throw new Error(`Failed to load model (${fmtSize(file.size)}): ${lastError.message}`);
 
   loadedModels.set(modelId, { instance: wllama, filename, ctx: wllama.getLoadedContextInfo().n_ctx });
   await db.updateModel(modelId, { state: 'LOADED' });
@@ -2564,31 +2473,9 @@ async function clearLogs() {
 // ============================================================
 // System Stats
 // ============================================================
-function hasWasmMemory64() {
-  try {
-    new WebAssembly.Module(new Uint8Array([
-      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
-      0x05, 0x04, 0x01, 0x05, 0x01, 0x01
-    ]));
-    return true;
-  } catch (e) {
-    if (e instanceof WebAssembly.CompileError) return false;
-    throw e;
-  }
-}
-
 async function detectWebGPU() {
   const el = document.getElementById('webgpu-status');
   if (!el) return;
-
-  // Check Memory64 support first
-  if (!hasWasmMemory64()) {
-    const memEl = document.getElementById('sys-mem');
-    if (memEl) {
-      memEl.textContent = 'WASM Memory64 is not supported here, so local inference is disabled. Use Chrome or Edge 133+, or Firefox 134+.';
-      memEl.className = 'status-msg err';
-    }
-  }
 
   if (!navigator.gpu) {
     el.textContent = 'WebGPU: not available (CPU inference only)';

@@ -27,7 +27,7 @@ APP_DIR = Path(__file__).resolve().parent
 # The only paths served from the repository; everything else (.git, tests, this file) is a 404.
 PUBLIC_FILES = {"/": "/index.html", "/index.html": "/index.html", "/manifest.json": "/manifest.json",
                 "/icon.svg": "/icon.svg", "/sw.js": "/sw.js", "/sidecar.png": "/sidecar.png"}
-PUBLIC_DIRS = ("/lib/", "/wllama/esm/")
+PUBLIC_DIRS = ("/lib/", "/vendor/")
 
 # Requests must name this machine in the Host header, which defeats DNS rebinding.
 LOCAL_HOSTNAMES = {"localhost", "127.0.0.1", "[::1]"}

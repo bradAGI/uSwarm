@@ -1,4 +1,4 @@
-const CACHE = 'sidecar-v5';
+const CACHE = 'sidecar-v6';
 
 // Everything the app needs to start and run inference offline. The WebTorrent
 // URL must match the one index.html imports.
@@ -12,10 +12,9 @@ const PRECACHE = [
   'lib/infer-queue.js',
   'lib/protocol.js',
   'lib/sha1.js',
-  'wllama/esm/index.js',
-  'wllama/esm/single-thread/wllama.wasm',
-  'wllama/esm/multi-thread/wllama.wasm',
-  'https://cdn.jsdelivr.net/npm/webtorrent@2.8.5/dist/webtorrent.min.js',
+  'vendor/wllama/index.js',
+  'vendor/wllama/wasm/wllama.wasm',
+  'https://cdn.jsdelivr.net/npm/webtorrent@3.0.21/dist/webtorrent.min.js',
 ];
 
 self.addEventListener('install', e => {
