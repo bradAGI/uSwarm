@@ -1,8 +1,11 @@
 """Drives the real app in a browser against the real server, with a real (tiny) model."""
 from pathlib import Path
 
+import json
+import re
+
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Browser, Page, expect
 
 MODEL = Path(__file__).parent / "fixtures" / "stories260K.gguf"
 CHAT = {"messages": [{"role": "user", "content": "Once upon a time"}], "max_tokens": 12}
@@ -21,12 +24,24 @@ STORED_MODELS = """async () => {
 }"""
 
 
+BALANCES = """async () => {
+  const open = indexedDB.open('Sidecar');
+  const db = await new Promise((resolve, reject) => { open.onsuccess = () => resolve(open.result); open.onerror = () => reject(open.error); });
+  const all = db.transaction('balances').objectStore('balances').getAll();
+  return new Promise((resolve, reject) => { all.onsuccess = () => resolve(all.result); all.onerror = () => reject(all.error); });
+}"""
+
+
+def open_app(page: Page, base_url: str):
+    page.goto(base_url)
+    page.locator("#disclaimer-accept-btn").click()
+
+
 @pytest.fixture
 def app(page: Page, start_server):
     _, port = start_server()
     base_url = f"http://localhost:{port}"
-    page.goto(base_url)
-    page.locator("#disclaimer-accept-btn").click()
+    open_app(page, base_url)
     return base_url
 
 
@@ -112,3 +127,39 @@ def test_invalid_settings_are_not_saved(page: Page, app):
     saved = page.evaluate("JSON.parse(localStorage.getItem('mt_settings'))")
     assert saved["wllama.ctx_size"] == 4096
     assert saved["refuse_threshold"] < 0
+
+
+def test_a_peer_without_the_model_gets_an_answer_from_one_that_has_it(browser: Browser, start_server, tracker_url):
+    _, port = start_server()
+    base_url = f"http://localhost:{port}"
+    use_private_tracker = "localStorage.setItem('mt_settings', %s)" % json.dumps(json.dumps({"trackers": tracker_url}))
+
+    # Separate contexts have separate storage, so each page is a distinct peer.
+    provider, consumer = (browser.new_context().new_page() for _ in range(2))
+    for page in (provider, consumer):
+        page.add_init_script(use_private_tracker)
+        open_app(page, base_url)
+
+    import_and_load_model(provider)
+    model_id = provider.evaluate(STORED_MODELS)["rows"][0]["model_id"]
+
+    open_view(consumer, "chat")
+    expect(consumer.locator(f'#chat-model option[value="{model_id}"]')).to_be_attached(timeout=LOAD_TIMEOUT_MS)
+    consumer.locator("#chat-model").select_option(model_id)
+    consumer.locator("#chat-max-tokens").fill("12")
+    consumer.locator("#chat-prompt").fill("Once upon a time")
+    consumer.locator("#chat-prompt").press("Enter")
+
+    # The sidebar ratio is redrawn from the balance table once each side has booked the exchange.
+    expect(consumer.locator("#sidebar-ratio")).to_contain_text(re.compile(r"↓[1-9]"), timeout=LOAD_TIMEOUT_MS)
+    expect(provider.locator("#sidebar-ratio")).to_contain_text(re.compile(r"↑[1-9]"), timeout=LOAD_TIMEOUT_MS)
+    [owed] = consumer.evaluate(BALANCES)
+    [earned] = provider.evaluate(BALANCES)
+
+    # Both sides book the same tokens against each other's key-derived id.
+    assert owed["served_tokens"] > 0
+    assert earned["received_tokens"] == owed["served_tokens"]
+    assert owed["peer_id"] != earned["peer_id"]
+    assert consumer.evaluate(STORED_MODELS) == {"rows": [], "files": []}
+    history = consumer.evaluate("JSON.parse(localStorage.getItem('mt_chat_history'))")
+    assert [m["role"] for m in history] == ["user", "assistant"]

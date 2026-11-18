@@ -1,0 +1,11 @@
+{
+  "name": "sidecar",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/js/*.test.js"
+  },
+  "devDependencies": {
+    "bittorrent-tracker": "^11.2.3"
+  }
+}
