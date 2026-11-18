@@ -6,7 +6,8 @@ import { esc } from '../../lib/html.js';
 import { billableTokens, creditsPerToken, weightTokens } from '../../lib/credits.js';
 import { InferenceQueue, PRIORITY } from '../../lib/infer-queue.js';
 import { sha1Hex, streamingSha1 } from '../../lib/sha1.js';
-import { parseMessage } from '../../lib/protocol.js';
+import { chatMessages, parseFrame, parseMessage } from '../../lib/protocol.js';
+import { createSigner, createVerifier, generateKeyPair, identityFrom, importPeerKey, newNonce } from '../../lib/identity.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
@@ -78,17 +79,16 @@ test('streaming SHA-1 matches the reference digest across padding and chunk boun
   }
 });
 
+const CHAT = [{ role: 'system', content: 'Be brief.' }, { role: 'user', content: 'Hello' }];
 const VALID_MESSAGES = [
-  { type: 'announce', peer_id: 'a1b2c3d4e5f60718', nickname: 'ada', can_infer: true, model_id: 'f'.repeat(40) },
-  { type: 'announce_ack', peer_id: 'a1b2c3d4e5f60718', nickname: '', can_infer: false, model_id: null },
-  { type: 'catalog_request' },
-  { type: 'catalog', nickname: 'ada', models: [{ model_id: 'f'.repeat(40), name: 'tiny.gguf', size_bytes: 1200, source_url: 'https://example.com/tiny.gguf', can_infer: true, license: 'mit' }] },
-  { type: 'request', job_id: 'job1', model_id: 'f'.repeat(40), prompt: 'Hello', max_tokens: 64 },
-  { type: 'response', job_id: 'job1', output_text: 'Hi', usage_est: { completion_tokens: 2, prompt_tokens: 1 } },
+  { type: 'announce', nickname: 'ada', can_infer: true, model_id: 'f'.repeat(40) },
+  { type: 'announce', nickname: '', can_infer: false, model_id: null },
+  { type: 'catalog', models: [{ model_id: 'f'.repeat(40), name: 'tiny.gguf', size_bytes: 1200, source_url: 'https://example.com/tiny.gguf', can_infer: true, license: 'mit' }] },
+  { type: 'request', job_id: 'job1', model_id: 'f'.repeat(40), messages: CHAT, max_tokens: 64 },
+  { type: 'response', job_id: 'job1', output_text: 'Hi', usage: { completion_tokens: 2, prompt_tokens: 1 } },
   { type: 'response', job_id: 'job1', error: 'Model not loaded' },
-  { type: 'ack', model_id: 'f'.repeat(40), completion_tokens: 2 },
   { type: 'interested' }, { type: 'not_interested' }, { type: 'choke' }, { type: 'unchoke' },
-  { type: 'leaderboard', nickname: 'ada', entries: [{ peer_id: 'b'.repeat(16), served_to_me: 10, nickname: 'bob' }], my_total_served: 5 },
+  { type: 'leaderboard', entries: [{ peer_id: 'b'.repeat(32), served_to_me: 10 }], my_total_served: 5 },
 ];
 
 test('every well-formed protocol message survives parsing unchanged', () => {
@@ -100,13 +100,14 @@ test('every well-formed protocol message survives parsing unchanged', () => {
 test('malformed or hostile protocol messages are rejected or stripped to safe types', () => {
   const rejected = [
     'not json', 'null', '[]', '42', '{}',
-    { type: 'constructor' }, { type: 'toString' }, { type: 'unknown' },
-    { type: 'announce' }, { type: 'announce', peer_id: 12345 }, { type: 'announce', peer_id: 'x'.repeat(65) },
+    { type: 'constructor' }, { type: 'toString' }, { type: 'unknown' }, { type: 'hello' },
     { type: 'catalog', models: 'all of them' },
-    { type: 'request', job_id: 'j', model_id: 'm', prompt: { toString: 1 }, max_tokens: 5 },
-    { type: 'request', job_id: 'j', model_id: 'm', prompt: 'hi', max_tokens: -1 },
-    { type: 'request', job_id: 'j', model_id: 'm', prompt: 'hi', max_tokens: 1.5 },
-    { type: 'request', job_id: 'j', model_id: 'm', prompt: '', max_tokens: 5 },
+    { type: 'request', job_id: 'j', model_id: 'm', messages: 'hi', max_tokens: 5 },
+    { type: 'request', job_id: 'j', model_id: 'm', messages: [], max_tokens: 5 },
+    { type: 'request', job_id: 'j', model_id: 'm', messages: [{ role: 'root', content: 'hi' }], max_tokens: 5 },
+    { type: 'request', job_id: 'j', model_id: 'm', messages: [{ role: 'user', content: ['hi'] }], max_tokens: 5 },
+    { type: 'request', job_id: 'j', model_id: 'm', messages: CHAT, max_tokens: -1 },
+    { type: 'request', job_id: 'j', model_id: 'm', messages: CHAT, max_tokens: 1.5 },
     { type: 'response', output_text: 'no job id' },
     { type: 'response', job_id: 'j', output_text: 7 },
   ];
@@ -128,5 +129,57 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
   const board = parseMessage(JSON.stringify({
     type: 'leaderboard', entries: [{ peer_id: 5 }, { peer_id: 'p', served_to_me: -1e30 }], my_total_served: 'lots',
   }));
-  assert.deepEqual(board, { type: 'leaderboard', nickname: '', entries: [{ peer_id: 'p', served_to_me: 0, nickname: '' }], my_total_served: 0 });
+  assert.deepEqual(board, { type: 'leaderboard', entries: [{ peer_id: 'p', served_to_me: 0 }], my_total_served: 0 });
+
+  assert.equal(chatMessages([{ role: 'user', content: 'x', extra: 1 }])[0].extra, undefined);
+});
+
+test('frames are either a hello or a signed envelope, nothing else', () => {
+  const hello = { type: 'hello', public_key: 'QUJD', nonce: 'bm9uY2U=' };
+  const signed = { type: 'signed', payload: '{"type":"choke"}', seq: 1, signature: 'c2ln' };
+  assert.deepEqual(parseFrame(JSON.stringify(hello)), hello);
+  assert.deepEqual(parseFrame(JSON.stringify(signed)), signed);
+  for (const bad of [
+    { type: 'announce' }, { type: 'hello', public_key: 'QUJD' }, { type: 'hello', public_key: 7, nonce: 'n' },
+    { ...signed, seq: 0 }, { ...signed, seq: 1.5 }, { ...signed, payload: {} }, { ...signed, signature: '' },
+  ]) assert.equal(parseFrame(JSON.stringify(bad)), null);
+});
+
+async function connect() {
+  const [alice, bob] = await Promise.all([generateKeyPair().then(identityFrom), generateKeyPair().then(identityFrom)]);
+  const bobNonce = newNonce();
+  const aliceAsSeenByBob = await importPeerKey(alice.publicKey);
+  return { alice, bob, bobNonce, aliceAsSeenByBob, sign: createSigner(alice.privateKey, bobNonce) };
+}
+
+test('a peer id is bound to its key, and signed frames verify only in order on their own connection', async () => {
+  const { alice, bob, bobNonce, aliceAsSeenByBob, sign } = await connect();
+  assert.equal(aliceAsSeenByBob.peerId, alice.peerId);
+  assert.notEqual(alice.peerId, bob.peerId);
+  assert.match(alice.peerId, /^[0-9a-f]{32}$/);
+
+  const verify = createVerifier(aliceAsSeenByBob.key, bobNonce);
+  const first = await sign('one');
+  const second = await sign('two');
+  assert.equal(await verify(first), 'one');
+  assert.equal(await verify(first), null, 'replay on the same connection');
+  assert.equal(await verify(second), 'two');
+
+  const otherConnection = createVerifier(aliceAsSeenByBob.key, newNonce());
+  assert.equal(await otherConnection(first), null, 'replay on another connection');
+});
+
+test('tampered or forged frames do not verify', async () => {
+  const { bob, bobNonce, aliceAsSeenByBob, sign } = await connect();
+  const frame = await sign('{"type":"request"}');
+  const fresh = () => createVerifier(aliceAsSeenByBob.key, bobNonce);
+
+  assert.equal(await fresh()({ ...frame, payload: '{"type":"choke"}' }), null);
+  assert.equal(await fresh()({ ...frame, seq: frame.seq + 1 }), null);
+  assert.equal(await fresh()({ ...frame, signature: 'not base64 !!' }), null);
+  const forged = await createSigner(bob.privateKey, bobNonce)('{"type":"request"}');
+  assert.equal(await fresh()(forged), null, 'signed by a different key');
+  assert.equal(await fresh()(frame), '{"type":"request"}');
+
+  for (const junk of ['', 'AAAA', 'not base64 !!']) assert.equal(await importPeerKey(junk), null);
 });

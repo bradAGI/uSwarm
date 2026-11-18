@@ -442,7 +442,6 @@ textarea { resize: vertical; min-height: 100px; font-family: var(--mono); font-s
     <div class="card">
       <h3>Balance Policy</h3>
       <div class="grid-2">
-        <div class="form-group"><label>Credit Line (tokens)</label><input type="number" id="s-credit_line"></div>
         <div class="form-group"><label>Refuse Threshold (tokens)</label><input type="number" id="s-refuse_threshold"></div>
       </div>
       <div class="form-group"><label>Temperature</label><input type="number" id="s-temperature" step="0.1"></div>
@@ -554,7 +553,8 @@ textarea { resize: vertical; min-height: 100px; font-family: var(--mono); font-s
 import { esc } from './lib/html.js';
 import { billableTokens, creditsPerToken, weightTokens } from './lib/credits.js';
 import { InferenceQueue, PRIORITY } from './lib/infer-queue.js';
-import { parseMessage } from './lib/protocol.js';
+import { createSigner, createVerifier, generateKeyPair, identityFrom, importPeerKey, newNonce } from './lib/identity.js';
+import { EXTENSION_NAME, parseFrame, parseMessage } from './lib/protocol.js';
 import { sha1Hex } from './lib/sha1.js';
 
 const WLLAMA_URL = './wllama/esm/index.js';
@@ -718,7 +718,6 @@ const bus = new EventBus();
 const SETTING_DEFAULTS = {
   'nickname': '',
   'trackers': 'wss://tracker.webtorrent.dev\nwss://tracker.openwebtorrent.com',
-  'credit_line': 512,
   'refuse_threshold': -2048,
   'temperature': 0,
   'unchoke_slots': 4,
@@ -726,19 +725,6 @@ const SETTING_DEFAULTS = {
   'wllama.threads': 4,
   'wllama.ctx_size': 2048,
   'wllama.gpu_layers': 99,
-};
-
-const SETTING_LABELS = {
-  'nickname': 'Nickname',
-  'trackers': 'WebSocket Tracker URLs',
-  'credit_line': 'Credit Line (tokens)',
-  'refuse_threshold': 'Refuse Threshold (tokens)',
-  'temperature': 'Temperature',
-  'unchoke_slots': 'Unchoke Slots',
-  'optimistic_unchoke_slots': 'Optimistic Unchoke Slots',
-  'wllama.threads': 'Threads',
-  'wllama.ctx_size': 'Context Size',
-  'wllama.gpu_layers': 'GPU Layers',
 };
 
 class SettingsStore {
@@ -756,10 +742,6 @@ class SettingsStore {
   set(key, value) { this._data[key] = value; }
   validate(data) {
     const errors = {};
-    if ('credit_line' in data) {
-      const v = Number(data.credit_line);
-      if (!Number.isInteger(v) || v <= 0) errors.credit_line = 'Must be a positive integer';
-    }
     if ('refuse_threshold' in data) {
       const v = Number(data.refuse_threshold);
       if (!Number.isInteger(v) || v >= 0) errors.refuse_threshold = 'Must be a negative integer';
@@ -823,7 +805,7 @@ class DB {
   }
   _open() {
     return new Promise((resolve, reject) => {
-      const req = indexedDB.open('Sidecar', 3);
+      const req = indexedDB.open('Sidecar', 4);
       req.onupgradeneeded = e => {
         const db = e.target.result;
         if (!db.objectStoreNames.contains('models'))
@@ -834,6 +816,8 @@ class DB {
           db.createObjectStore('reputation', { keyPath: 'peer_id' });
         if (!db.objectStoreNames.contains('logs'))
           db.createObjectStore('logs', { autoIncrement: true });
+        if (!db.objectStoreNames.contains('identity'))
+          db.createObjectStore('identity');
       };
       req.onsuccess = () => { this._db = req.result; resolve(); };
       req.onerror = () => reject(req.error);
@@ -898,20 +882,9 @@ class DB {
     }
     return this._wrap(store.put(row));
   }
-  async ensureBalance(peerId, modelId, creditLine) {
+  async clearBalances() {
     const store = await this._tx('balances', 'readwrite');
-    const key = [peerId, modelId];
-    const row = await this._wrap(store.get(key));
-    if (!row) {
-      return this._wrap(store.put({
-        peer_id: peerId, model_id: modelId,
-        served_tokens: 0, received_tokens: 0, balance: creditLine,
-      }));
-    }
-  }
-  async getBalance(peerId, modelId) {
-    const store = await this._tx('balances');
-    return this._wrap(store.get([peerId, modelId]));
+    return this._wrap(store.clear());
   }
   async listBalances() {
     const store = await this._tx('balances');
@@ -961,13 +934,33 @@ class DB {
     return this._wrap(store.clear());
   }
   async clearAll() {
-    const stores = ['models', 'balances', 'reputation', 'logs'];
-    const [s1, s2, s3, s4] = await this._txMulti(stores, 'readwrite');
-    await Promise.all([this._wrap(s1.clear()), this._wrap(s2.clear()), this._wrap(s3.clear()), this._wrap(s4.clear())]);
+    const stores = await this._txMulti(['models', 'balances', 'reputation', 'logs', 'identity'], 'readwrite');
+    await Promise.all(stores.map(store => this._wrap(store.clear())));
+  }
+
+  // Identity key pair (CryptoKey objects are stored as-is; the private key is non-extractable)
+  async getIdentityKeys() {
+    const store = await this._tx('identity');
+    return this._wrap(store.get('self'));
+  }
+  async saveIdentityKeys(keys) {
+    const store = await this._tx('identity', 'readwrite');
+    return this._wrap(store.put(keys, 'self'));
   }
 }
 
 const db = new DB();
+
+async function loadIdentity() {
+  let keys = await db.getIdentityKeys();
+  if (!keys) {
+    keys = await generateKeyPair();
+    await db.saveIdentityKeys(keys);
+  }
+  return identityFrom(keys);
+}
+const identity = await loadIdentity();
+const myPeerId = identity.peerId;
 
 // ============================================================
 // OPFS Helpers — model file storage
@@ -987,48 +980,45 @@ async function storeModelFile(infohash, filename, blob) {
   return fh;
 }
 
+// OPFS rejects with NotFoundError for a missing entry; any other failure is real.
+const ifMissing = fallback => e => {
+  if (e.name === 'NotFoundError') return fallback;
+  throw e;
+};
+
+async function modelsDirectory() {
+  const root = await getOPFSRoot();
+  return root.getDirectoryHandle('models', { create: true });
+}
+
 async function getModelFile(infohash, filename) {
-  try {
-    const root = await getOPFSRoot();
-    const dir = await root.getDirectoryHandle('models');
-    const subdir = await dir.getDirectoryHandle(infohash);
-    const fh = await subdir.getFileHandle(filename);
-    return await fh.getFile();
-  } catch { return null; }
+  const dir = await modelsDirectory();
+  return dir.getDirectoryHandle(infohash)
+    .then(subdir => subdir.getFileHandle(filename))
+    .then(fh => fh.getFile())
+    .catch(ifMissing(null));
 }
 
 async function deleteModelFile(infohash) {
-  try {
-    const root = await getOPFSRoot();
-    const dir = await root.getDirectoryHandle('models');
-    await dir.removeEntry(infohash, { recursive: true });
-  } catch {}
+  const dir = await modelsDirectory();
+  await dir.removeEntry(infohash, { recursive: true }).catch(ifMissing());
 }
 
 async function listOPFSModels() {
-  try {
-    const root = await getOPFSRoot();
-    const dir = await root.getDirectoryHandle('models');
-    const results = [];
-    for await (const [name] of dir) {
-      results.push(name);
-    }
-    return results;
-  } catch { return []; }
+  const names = [];
+  for await (const [name] of await modelsDirectory()) names.push(name);
+  return names;
 }
 
 // ============================================================
 // HuggingFace Helpers
 // ============================================================
 function parseHfRepoId(url) {
-  try {
-    const parsed = new URL(url);
-    const host = parsed.hostname.toLowerCase();
-    if (!['huggingface.co', 'www.huggingface.co', 'hf.co', 'www.hf.co'].includes(host)) return null;
-    const parts = parsed.pathname.split('/').filter(Boolean);
-    if (parts.length < 2) return null;
-    return `${parts[0]}/${parts[1]}`;
-  } catch { return null; }
+  if (!URL.canParse(url)) return null;
+  const parsed = new URL(url);
+  if (!['huggingface.co', 'www.huggingface.co', 'hf.co', 'www.hf.co'].includes(parsed.hostname.toLowerCase())) return null;
+  const parts = parsed.pathname.split('/').filter(Boolean);
+  return parts.length < 2 ? null : `${parts[0]}/${parts[1]}`;
 }
 
 async function hfListGgufFiles(repoId) {
@@ -1232,8 +1222,7 @@ async function importModelFile(file) {
 // ============================================================
 // wllama — Inference Engine
 // ============================================================
-const loadedModels = new Map(); // modelId -> { instance, filename }
-function getLoadedInstance(modelId) { return loadedModels.get(modelId)?.instance || null; }
+const loadedModels = new Map(); // modelId -> { instance, filename, ctx }
 function isModelLoaded(modelId) { return loadedModels.has(modelId); }
 function getAnyLoadedModelId() { return loadedModels.keys().next().value || null; }
 
@@ -1245,10 +1234,25 @@ async function validateGGUF(file) {
   }
 }
 
-// One completion on a loaded model. Must run inside inferenceQueue.
-async function runCompletion(instance, prompt, maxTokens, onText) {
+// Formats a conversation with the model's chat template, dropping the oldest
+// turns until the prompt and the reply fit the context window.
+async function buildPrompt({ instance, ctx }, messages, maxTokens) {
+  let kept = messages;
+  for (;;) {
+    const prompt = await instance.formatChat(kept, true);
+    const promptTokens = (await instance.tokenize(prompt, true)).length;
+    const turns = kept.filter(m => m.role !== 'system').length;
+    if (promptTokens + maxTokens <= ctx || turns <= 1) return { prompt, promptTokens };
+    const oldestTurn = kept.findIndex(m => m.role !== 'system');
+    kept = kept.filter((_, i) => i !== oldestTurn);
+  }
+}
+
+// One chat completion on a loaded model. Must run inside inferenceQueue.
+async function runChat(loaded, messages, maxTokens, onText) {
+  const { prompt, promptTokens } = await buildPrompt(loaded, messages, maxTokens);
   let completionTokens = 0;
-  const text = await instance.createCompletion(prompt, {
+  const text = await loaded.instance.createCompletion(prompt, {
     nPredict: maxTokens,
     sampling: { temp: settings.get('temperature') },
     onNewToken: (token, piece, currentText) => {
@@ -1256,8 +1260,7 @@ async function runCompletion(instance, prompt, maxTokens, onText) {
       onText?.(currentText);
     },
   });
-  const promptTokens = await instance.tokenize(prompt);
-  return { text, usage: { completion_tokens: completionTokens, prompt_tokens: promptTokens.length } };
+  return { text, usage: { completion_tokens: completionTokens, prompt_tokens: promptTokens } };
 }
 
 async function loadModelForInference(modelId) {
@@ -1406,6 +1409,12 @@ async function loadModelForInference(modelId) {
 
   if (!wllama) {
     const msg = lastError?.message || String(lastError);
+    if (!(await navigator.gpu?.requestAdapter())) {
+      throw new Error(
+        'The model failed to load and this browser has no WebGPU adapter, which this engine build ' +
+        `appears to need even for CPU inference. Try a browser with WebGPU (Chrome or Edge 113+). Engine error: ${msg}`
+      );
+    }
     if (isMemoryError(msg) || msg.includes('abort')) {
       const sizeGB = (file.size / (1024 * 1024 * 1024)).toFixed(1);
       throw new Error(
@@ -1419,7 +1428,7 @@ async function loadModelForInference(modelId) {
     throw new Error(`Failed to load model: ${msg}`);
   }
 
-  loadedModels.set(modelId, { instance: wllama, filename });
+  loadedModels.set(modelId, { instance: wllama, filename, ctx: wllama.getLoadedContextInfo().n_ctx });
   await db.updateModel(modelId, { state: 'LOADED' });
   showWllamaStatus(`${loadedModels.size} model(s) loaded`);
   db.addLog('wllama.loaded', { model_id: modelId, name: filename });
@@ -1445,7 +1454,7 @@ async function unloadModel(modelId) {
 function* peerExtensions() {
   for (const torrent of wtClient?.torrents ?? []) {
     for (const wire of torrent.wires ?? []) {
-      if (wire[MT_EXT_NAME]) yield wire[MT_EXT_NAME];
+      if (wire[EXTENSION_NAME]) yield wire[EXTENSION_NAME];
     }
   }
 }
@@ -1454,10 +1463,9 @@ function broadcast(msg) {
   for (const ext of peerExtensions()) ext._send(msg);
 }
 
-function announcement(type) {
+function announcement() {
   return {
-    type,
-    peer_id: myPeerId,
+    type: 'announce',
     nickname: settings.get('nickname') || '',
     can_infer: loadedModels.size > 0,
     model_id: getAnyLoadedModelId(),
@@ -1466,7 +1474,7 @@ function announcement(type) {
 
 // Re-announce capabilities to all connected peers (e.g. after loading a model)
 function announceToAllPeers() {
-  broadcast(announcement('announce'));
+  broadcast(announcement());
 }
 
 // ============================================================
@@ -1516,8 +1524,7 @@ function joinDiscoverySwarm() {
         wire.unchoke();
         wire.on('choke', () => wire.unchoke());
         console.log('[discovery] new wire:', addr);
-        setTimeout(updateDiscoverStatus, 500);
-        setTimeout(() => broadcastCatalog(), 2000);
+        bus.publish('peers.updated');
       });
       torrent.on('error', e => console.error('[discovery] torrent error:', e.message));
       if (torrent.discovery?.tracker) {
@@ -1540,7 +1547,6 @@ function joinDiscoverySwarm() {
   }
 }
 
-setInterval(updateDiscoverStatus, 3000);
 // Heartbeat: re-assert interested/unchoke on beacon wires to survive rechoke cycles
 setInterval(() => {
   if (!beaconTorrent) return;
@@ -1550,15 +1556,11 @@ setInterval(() => {
     wire.unchoke();
   }
 }, 30000);
-// Periodically re-broadcast catalog so late-seeded models get discovered by peers
-setInterval(() => { if (beaconTorrent && beaconTorrent.numPeers > 0) { broadcastCatalog(); broadcastLeaderboard(); } }, 15000);
 
 async function buildCatalogMessage() {
   const allModels = await db.listModels();
   return {
     type: 'catalog',
-    peer_id: myPeerId,
-    nickname: settings.get('nickname') || '',
     models: allModels.map(m => ({
       model_id: m.model_id,
       name: m.name,
@@ -1582,20 +1584,6 @@ function showWllamaStatus(msg) {
 // ============================================================
 // Wire Extension — mt_infer protocol (BEP 10)
 // ============================================================
-const MT_EXT_NAME = 'mt_infer';
-function loadPeerId() {
-  try {
-    const saved = sessionStorage.getItem('mt_peer_id');
-    if (saved) return saved;
-    const fresh = genId();
-    sessionStorage.setItem('mt_peer_id', fresh);
-    return fresh;
-  } catch (e) {
-    console.warn('[storage] session storage unavailable, using a one-off peer id:', e);
-    return genId();
-  }
-}
-const myPeerId = loadPeerId();
 const pendingJobs = new Map(); // job_id -> { resolve, reject, timeout }
 
 // Choke/Unchoke state
@@ -1655,8 +1643,7 @@ const leaderboardStore = {
   _vouches: new Map(),      // reporter_id -> [{ peer_id, served_to_me, nickname }]
   _selfReports: new Map(),  // peer_id -> { my_total_served, nickname }
 
-  record(reporter, { nickname, entries, my_total_served }) {
-    if (nickname) peerNicknames.set(reporter, nickname);
+  record(reporter, { entries, my_total_served }) {
     this._vouches.set(reporter, entries);
     this._selfReports.set(reporter, { my_total_served });
   },
@@ -1705,38 +1692,38 @@ async function buildLeaderboardReport() {
   }
   const entries = [...servedToMe]
     .filter(([, served]) => served > 0)
-    .map(([peer_id, served_to_me]) => ({ peer_id, served_to_me, nickname: peerNicknames.get(peer_id) || '' }));
-  return { nickname: settings.get('nickname') || '', entries, my_total_served: myTotalServed };
+    .map(([peer_id, served_to_me]) => ({ peer_id, served_to_me }));
+  return { entries, my_total_served: myTotalServed };
 }
 
+const leaderboardMessage = async () => ({ type: 'leaderboard', ...(await buildLeaderboardReport()) });
+
 async function broadcastLeaderboard() {
-  broadcast({ type: 'leaderboard', peer_id: myPeerId, ...(await buildLeaderboardReport()) });
+  broadcast(await leaderboardMessage());
 }
 
 function registerWireExtension(torrent) {
   torrent.on('wire', wire => {
-    wire.use(MtInfer);
+    wire.use(SidecarWire);
     wire.on('close', () => {
       failPendingJobs(wire);
-      const peerId = wire[MT_EXT_NAME]?.remotePeerId;
-      if (!peerId) return;
+      const peerId = wire[EXTENSION_NAME]?.remotePeerId;
       const stillConnected = [...peerExtensions()].some(ext => ext.wire !== wire && ext.remotePeerId === peerId);
-      if (!stillConnected) {
+      if (peerId && !stillConnected) {
         discoveryStore.removePeer(peerId);
         chokeState.delete(peerId);
         remoteChokeStatus.delete(peerId);
-        bus.publish('discovery.updated', {});
       }
+      bus.publish('peers.updated');
     });
   });
 }
 
 const MESSAGE_HANDLERS = {
+  announce: '_handleAnnounce',
   catalog: '_handleCatalog',
-  catalog_request: '_sendCatalog',
   request: '_handleRequest',
   response: '_handleResponse',
-  ack: '_handleAck',
   interested: '_handleInterested',
   not_interested: '_handleNotInterested',
   choke: '_handleChoke',
@@ -1744,54 +1731,81 @@ const MESSAGE_HANDLERS = {
   leaderboard: '_handleLeaderboard',
 };
 
-class MtInfer {
+// One instance per connection. The peer introduces its public key with an
+// unsigned `hello`; from then on every frame is signed, so each message is
+// attributed to the key holder and never to an id written inside the message.
+class SidecarWire {
   constructor(wire) {
     this.wire = wire;
     this.canInfer = false;
     this.modelId = null;
     this.remotePeerId = null;
-    wire[MT_EXT_NAME] = this;
+    this.localNonce = newNonce();
+    this.sign = null;
+    this.verify = null;
+    // Signing and verifying are asynchronous, but frames must keep their order.
+    this.inbound = Promise.resolve();
+    this.outbound = Promise.resolve();
+    wire[EXTENSION_NAME] = this;
   }
 
-  onExtendedHandshake() {
-    this._send(announcement('announce'));
-    this._send({ type: 'catalog_request', peer_id: myPeerId });
+  onExtendedHandshake(handshake) {
+    if (!handshake.m?.[EXTENSION_NAME]) return;
+    this._write({ type: 'hello', public_key: identity.publicKey, nonce: this.localNonce });
   }
 
   onMessage(buf) {
-    const msg = parseMessage(new TextDecoder().decode(buf));
-    if (!msg) {
-      console.warn('[mt_infer] dropped a malformed message');
+    const json = new TextDecoder().decode(buf);
+    this.inbound = this.inbound
+      .then(() => this._receive(json))
+      .catch(e => console.error('[wire] inbound frame failed:', e));
+  }
+
+  async _receive(json) {
+    const frame = parseFrame(json);
+    if (frame?.type === 'hello') {
+      await this._handleHello(frame);
       return;
     }
-    if (msg.type === 'announce' || msg.type === 'announce_ack') {
-      this._handleAnnounce(msg);
-    } else if (this.remotePeerId) {
-      Promise.resolve()
-        .then(() => this[MESSAGE_HANDLERS[msg.type]](msg))
-        .catch(e => console.error(`[mt_infer] ${msg.type} handler failed:`, e));
+    const payload = frame && this.verify ? await this.verify(frame) : null;
+    const msg = payload === null ? null : parseMessage(payload);
+    if (!msg) {
+      console.warn('[wire] dropped an invalid frame');
+      return;
     }
+    // Not awaited: a long inference must not hold up the frames behind it.
+    Promise.resolve()
+      .then(() => this[MESSAGE_HANDLERS[msg.type]](msg))
+      .catch(e => console.error(`[wire] ${msg.type} handler failed:`, e));
   }
 
-  _handleAnnounce(msg) {
-    // A peer is whoever it first announced itself as on this wire. Every later
-    // message is attributed to that identity, never to an id inside the message.
-    this.remotePeerId ??= msg.peer_id;
-    this.canInfer = msg.can_infer;
-    this.modelId = msg.model_id;
-    if (msg.nickname) peerNicknames.set(this.remotePeerId, msg.nickname);
-    chokeStateFor(this.remotePeerId);
-    if (msg.type === 'announce') {
-      this._send(announcement('announce_ack'));
-      this._sendCatalog();
-    }
-    bus.publish('discovery.updated', {});
+  async _handleHello({ public_key, nonce }) {
+    if (this.remotePeerId) return;
+    const peer = await importPeerKey(public_key);
+    // Another tab of this browser shares our key; there is nothing to exchange with ourselves.
+    if (!peer || peer.peerId === myPeerId) return;
+    this.remotePeerId = peer.peerId;
+    this.verify = createVerifier(peer.key, this.localNonce);
+    this.sign = createSigner(identity.privateKey, nonce);
+    chokeStateFor(peer.peerId);
+    this._send(announcement());
+    this._send(await buildCatalogMessage());
+    this._send(await leaderboardMessage());
+    bus.publish('peers.updated');
   }
 
-  async _handleRequest({ job_id, model_id, prompt, max_tokens }) {
+  _handleAnnounce({ nickname, can_infer, model_id }) {
+    this.canInfer = can_infer;
+    this.modelId = model_id;
+    if (nickname) peerNicknames.set(this.remotePeerId, nickname);
+    else peerNicknames.delete(this.remotePeerId);
+    bus.publish('peers.updated');
+  }
+
+  async _handleRequest({ job_id, model_id, messages, max_tokens }) {
     const peerId = this.remotePeerId;
-    const instance = getLoadedInstance(model_id);
-    if (!instance) {
+    const loaded = loadedModels.get(model_id);
+    if (!loaded) {
       this._send({ type: 'response', job_id, error: 'Model not loaded' });
       return;
     }
@@ -1805,19 +1819,18 @@ class MtInfer {
 
     try {
       const result = await inferenceQueue.run(state.choked ? PRIORITY.CHOKED : PRIORITY.UNCHOKED, async () => {
-        await db.ensureBalance(peerId, model_id, settings.get('credit_line'));
         const { balance } = await db.getGlobalBalance(peerId);
         if (balance < settings.get('refuse_threshold')) throw new Error('Balance below threshold');
         // A peer must not be able to tie the engine up beyond one context window.
-        return runCompletion(instance, prompt, Math.min(max_tokens, settings.get('wllama.ctx_size')));
+        return runChat(loaded, messages, Math.min(max_tokens, loaded.ctx));
       });
-      this._send({ type: 'response', job_id, output_text: result.text, usage_est: result.usage });
+      this._send({ type: 'response', job_id, output_text: result.text, usage: result.usage });
       const model = await db.getModel(model_id);
       await db.upsertBalance(peerId, model_id, 0, weightTokens(result.usage.completion_tokens, model?.size_bytes));
-      bus.publish('balance.updated', {});
+      bus.publish('balance.updated');
       db.addLog('infer.served', { peer_id: peerId, model_id, job_id, tokens: result.usage.completion_tokens });
     } catch (e) {
-      console.warn('[mt_infer] request not served:', e.message);
+      console.warn('[wire] request not served:', e.message);
       this._send({ type: 'response', job_id, error: e.message });
     }
   }
@@ -1830,50 +1843,49 @@ class MtInfer {
     else job.resolve(msg);
   }
 
-  _handleAck({ model_id, completion_tokens }) {
-    db.addLog('infer.ack', { peer_id: this.remotePeerId, model_id, completion_tokens });
-  }
-
-  _handleCatalog({ nickname, models }) {
-    if (nickname) peerNicknames.set(this.remotePeerId, nickname);
+  _handleCatalog({ models }) {
     discoveryStore.setPeerCatalog(this.remotePeerId, models);
-    bus.publish('discovery.updated', {});
-  }
-
-  async _sendCatalog() {
-    this._send(await buildCatalogMessage());
+    bus.publish('peers.updated');
   }
 
   _handleInterested() {
     chokeStateFor(this.remotePeerId).interested = true;
     runUnchokeAlgorithm();
+    bus.publish('peers.updated');
   }
 
   _handleNotInterested() {
     chokeStateFor(this.remotePeerId).interested = false;
+    bus.publish('peers.updated');
   }
 
   _handleChoke() {
     remoteChokeStatus.set(this.remotePeerId, { choked: true });
+    bus.publish('peers.updated');
   }
 
   _handleUnchoke() {
     remoteChokeStatus.set(this.remotePeerId, { choked: false });
+    bus.publish('peers.updated');
   }
 
   _handleLeaderboard(msg) {
     leaderboardStore.record(this.remotePeerId, msg);
   }
 
-  _send(data) {
-    try {
-      this.wire.extended(MT_EXT_NAME, new TextEncoder().encode(JSON.stringify(data)));
-    } catch (e) {
-      console.error(`[mt_infer] failed to send ${data.type}:`, e);
-    }
+  // Before the peer's hello there is no nonce to sign against; the full state is sent once it arrives.
+  _send(message) {
+    if (!this.sign) return;
+    this.outbound = this.outbound
+      .then(async () => this._write({ type: 'signed', ...(await this.sign(JSON.stringify(message))) }))
+      .catch(e => console.error(`[wire] failed to send ${message.type}:`, e));
+  }
+
+  _write(frame) {
+    this.wire.extended(EXTENSION_NAME, new TextEncoder().encode(JSON.stringify(frame)));
   }
 }
-MtInfer.prototype.name = MT_EXT_NAME;
+SidecarWire.prototype.name = EXTENSION_NAME;
 
 function sendToPeer(remotePeerId, msg) {
   for (const ext of peerExtensions()) {
@@ -1923,22 +1935,19 @@ async function runUnchokeAlgorithm() {
   const allUnchoked = new Set([...regularUnchoked, ...optimisticSet]);
 
   // Send choke/unchoke only on state transitions
+  let changed = false;
   for (const [peerId, state] of chokeState) {
     const shouldUnchoke = allUnchoked.has(peerId);
-    if (shouldUnchoke && state.choked) {
-      state.choked = false;
-      state.lastUnchoke = now;
-      sendToPeer(peerId, { type: 'unchoke', peer_id: myPeerId });
-      console.log('[choke] unchoked peer:', peerId.slice(0, 8));
-    } else if (!shouldUnchoke && !state.choked && state.interested) {
-      state.choked = true;
-      sendToPeer(peerId, { type: 'choke', peer_id: myPeerId });
-      console.log('[choke] choked peer:', peerId.slice(0, 8));
-    }
+    if (shouldUnchoke === !state.choked || (!shouldUnchoke && !state.interested)) continue;
+    state.choked = !shouldUnchoke;
+    if (shouldUnchoke) state.lastUnchoke = now;
+    sendToPeer(peerId, { type: shouldUnchoke ? 'unchoke' : 'choke' });
+    changed = true;
   }
+  if (changed) bus.publish('peers.updated');
 }
 
-// Run unchoke algorithm every 10s
+// Rechoking is periodic by design (as in BitTorrent): the optimistic slot rotates on a timer.
 setInterval(runUnchokeAlgorithm, 10000);
 
 class InferenceTimeout extends Error {}
@@ -1958,7 +1967,7 @@ function failPendingJobs(wire) {
 }
 
 // Send inference request to a peer via wire extension
-function requestPeerInference(wire, modelId, prompt, maxTokens) {
+function requestPeerInference(wire, modelId, messages, maxTokens) {
   // Scale timeout with token count: 5s per token, minimum 120s
   const timeoutMs = Math.max(120000, maxTokens * 5000);
   return new Promise((resolve, reject) => {
@@ -1968,14 +1977,7 @@ function requestPeerInference(wire, modelId, prompt, maxTokens) {
       reject(new InferenceTimeout(`Inference timeout after ${timeoutMs / 1000}s`));
     }, timeoutMs);
     pendingJobs.set(jobId, { resolve, reject, timeout, wire });
-    wire[MT_EXT_NAME]._send({
-      type: 'request',
-      job_id: jobId,
-      model_id: modelId,
-      prompt,
-      max_tokens: maxTokens,
-      peer_id: myPeerId,
-    });
+    wire[EXTENSION_NAME]._send({ type: 'request', job_id: jobId, model_id: modelId, messages, max_tokens: maxTokens });
   });
 }
 
@@ -2009,40 +2011,35 @@ async function knownModelSize(modelId) {
   return 0;
 }
 
-async function requestFromPeer(provider, modelId, prompt, maxTokens) {
+async function requestFromPeer(provider, modelId, messages, maxTokens) {
   let resp;
   try {
-    resp = await requestPeerInference(provider.wire, modelId, prompt, maxTokens);
+    resp = await requestPeerInference(provider.wire, modelId, messages, maxTokens);
   } catch (e) {
     await db.updateReputation(provider.peerId, e instanceof InferenceTimeout ? 'timeout_count' : 'failure_count');
     throw e;
   }
   await db.updateReputation(provider.peerId, 'success_count');
   const credits = weightTokens(
-    billableTokens(resp.usage_est.completion_tokens, maxTokens),
+    billableTokens(resp.usage.completion_tokens, maxTokens),
     await knownModelSize(modelId),
   );
   if (credits > 0) {
     await db.upsertBalance(provider.peerId, modelId, credits, 0);
-    bus.publish('balance.updated', {});
+    bus.publish('balance.updated');
   }
-  provider.wire[MT_EXT_NAME]._send({
-    type: 'ack', peer_id: myPeerId, model_id: modelId,
-    completion_tokens: credits,
-    prompt_tokens: resp.usage_est.prompt_tokens,
-  });
-  return { text: resp.output_text, usage: resp.usage_est, source: 'p2p', peer: provider.peerId };
+  return { text: resp.output_text, usage: resp.usage, source: 'p2p', peer: provider.peerId };
 }
 
-// Routes one prompt: peers first (unless mode is 'local'), then the locally loaded model.
-async function routeInference({ modelId, prompt, maxTokens, mode = 'auto', onStatus, onText }) {
+// Routes one conversation: peers first (unless mode is 'local'), then the locally loaded model.
+async function routeInference({ modelId, messages, maxTokens, mode = 'auto', onStatus, onText }) {
   if (mode !== 'local') {
     const providers = discoverProviders(modelId);
-    for (const p of providers) p.wire[MT_EXT_NAME]._send({ type: 'interested', peer_id: myPeerId });
+    for (const p of providers) p.wire[EXTENSION_NAME]._send({ type: 'interested' });
     for (const p of providers) {
       onStatus?.(`Requesting from ${displayPeerId(p.peerId)}...`);
       try {
-        return await requestFromPeer(p, modelId, prompt, maxTokens);
+        return await requestFromPeer(p, modelId, messages, maxTokens);
       } catch (e) {
         console.warn('[route] peer', p.peerId.slice(0, 8), 'failed:', e.message);
       }
@@ -2050,14 +2047,14 @@ async function routeInference({ modelId, prompt, maxTokens, mode = 'auto', onSta
     if (mode === 'p2p') throw new Error(providers.length ? 'P2P inference failed' : 'No P2P providers available');
   }
 
-  const instance = getLoadedInstance(modelId);
-  if (!instance) {
+  const loaded = loadedModels.get(modelId);
+  if (!loaded) {
     throw new Error(models.some(m => m.model_id === modelId)
       ? 'Model is downloaded but not loaded. Go to the Models tab, select it, and click "Load for Inference".'
       : 'No peers have this model loaded for inference right now. Try again later or download the model locally.');
   }
   onStatus?.('Generating locally...');
-  const result = await inferenceQueue.run(PRIORITY.LOCAL, () => runCompletion(instance, prompt, maxTokens, onText));
+  const result = await inferenceQueue.run(PRIORITY.LOCAL, () => runChat(loaded, messages, maxTokens, onText));
   return { ...result, source: 'local' };
 }
 
@@ -2118,6 +2115,7 @@ async function refreshModels() {
   models = await db.listModels();
   renderModelsTable();
   renderDiscoverTable();
+  bus.publish('models.updated');
 }
 
 async function renderModelsTable() {
@@ -2178,7 +2176,16 @@ function renderDiscoverTable() {
   });
 }
 
-bus.on('discovery.updated', () => { renderDiscoverTable(); populateChatModelSelect(); updateChatStatus(); });
+bus.on('peers.updated', () => {
+  renderDiscoverTable();
+  populateChatModelSelect();
+  updateChatStatus();
+  updateDiscoverStatus();
+  loadPeers();
+});
+bus.on('models.updated', () => { populateChatModelSelect(); updateChatStatus(); });
+bus.on('balance.updated', () => { renderModelsTable(); updateSidebarRatio(); broadcastLeaderboard(); });
+document.getElementById('chat-model').addEventListener('change', updateChatStatus);
 
 function selectModel(id) {
   selectedModelId = id;
@@ -2211,7 +2218,7 @@ async function loadForInference() {
     showDlStatus('Model loaded for inference', 'ok');
   } catch (e) {
     // Reset state on failure
-    await db.updateModel(selectedModelId, { state: 'READY' }).catch(() => {});
+    await db.updateModel(selectedModelId, { state: 'READY' });
     refreshModels();
     showDlStatus(e.message, 'err');
     showWllamaStatus('Load failed');
@@ -2350,11 +2357,16 @@ function appendChatBubble(role, content) {
   div.textContent = content;
   container.appendChild(div);
   container.scrollTop = container.scrollHeight;
-  return text => {
+  return (text, newRole = role) => {
     entry.content = text;
+    entry.role = newRole;
     // Switching views re-renders the list and detaches this bubble.
-    if (div.isConnected) div.textContent = text;
-    else renderChatMessages();
+    if (div.isConnected) {
+      div.textContent = text;
+      div.className = `chat-bubble ${newRole}`;
+    } else {
+      renderChatMessages();
+    }
     container.scrollTop = container.scrollHeight;
   };
 }
@@ -2428,9 +2440,6 @@ function updateChatStatus() {
   }
 }
 
-// Update chat status + model list periodically
-setInterval(() => { populateChatModelSelect(); updateChatStatus(); }, 3000);
-
 async function chatSendUnified() {
   const promptEl = document.getElementById('chat-prompt');
   const prompt = promptEl.value.trim();
@@ -2448,13 +2457,17 @@ async function chatSendUnified() {
 
   appendChatBubble('user', prompt);
   promptEl.value = '';
+  // Bubbles with the "system" role are app notices, not part of the conversation.
+  const messages = chatHistory
+    .filter(m => m.role !== 'system')
+    .map(({ role, content }) => ({ role, content }));
   const update = appendChatBubble('assistant', 'Thinking...');
   try {
-    const result = await routeInference({ modelId, prompt, maxTokens, onStatus: update, onText: update });
+    const result = await routeInference({ modelId, messages, maxTokens, onStatus: update, onText: update });
     update(result.text || '(empty response)');
     db.addLog(`chat.${result.source}`, { model_id: modelId, peer: result.peer, prompt: prompt.slice(0, 100) });
   } catch (e) {
-    update(e.message);
+    update(e.message, 'system');
   }
   saveChatHistory();
 }
@@ -2517,16 +2530,10 @@ async function factoryReset() {
   for (const t of [...(wtClient?.torrents ?? [])]) t.destroy();
   // Clear IndexedDB
   await db.clearAll();
-  // Clear OPFS
-  try {
-    const root = await getOPFSRoot();
-    const dir = await root.getDirectoryHandle('models');
-    for await (const [name] of dir) { await dir.removeEntry(name, { recursive: true }); }
-  } catch {}
-  // Clear localStorage
+  const dir = await modelsDirectory();
+  for (const name of await listOPFSModels()) await dir.removeEntry(name, { recursive: true });
   localStorage.removeItem('mt_settings');
   localStorage.removeItem(CHAT_HISTORY_KEY);
-  sessionStorage.removeItem('mt_peer_id');
   showSettingsStatus('Factory reset complete. Reloading...', 'ok');
   setTimeout(() => location.reload(), 500);
 }
@@ -2564,7 +2571,10 @@ function hasWasmMemory64() {
       0x05, 0x04, 0x01, 0x05, 0x01, 0x01
     ]));
     return true;
-  } catch { return false; }
+  } catch (e) {
+    if (e instanceof WebAssembly.CompileError) return false;
+    throw e;
+  }
 }
 
 async function detectWebGPU() {
@@ -2605,14 +2615,9 @@ async function detectWebGPU() {
 function getBrowserStats() {
   const stats = { cores: navigator.hardwareConcurrency || '?', gpu: null, memory: null };
   // GPU via WebGL
-  try {
-    const c = document.createElement('canvas');
-    const gl = c.getContext('webgl') || c.getContext('experimental-webgl');
-    if (gl) {
-      const ext = gl.getExtension('WEBGL_debug_renderer_info');
-      if (ext) stats.gpu = gl.getParameter(ext.UNMASKED_RENDERER_WEBGL);
-    }
-  } catch {}
+  const gl = document.createElement('canvas').getContext('webgl');
+  const rendererInfo = gl?.getExtension('WEBGL_debug_renderer_info');
+  if (rendererInfo) stats.gpu = gl.getParameter(rendererInfo.UNMASKED_RENDERER_WEBGL);
   // Device memory (Chrome only)
   if (navigator.deviceMemory) stats.memory = navigator.deviceMemory + ' GB';
   // JS heap (Chrome only)
@@ -2621,6 +2626,17 @@ function getBrowserStats() {
     stats.heap_limit = fmtSize(performance.memory.jsHeapSizeLimit);
   }
   return stats;
+}
+
+// Null when there is no backend (static hosting, offline PWA).
+async function fetchServerStats() {
+  try {
+    const resp = await fetch('/api/system');
+    return resp.ok ? await resp.json() : null;
+  } catch (e) {
+    if (e instanceof TypeError || e instanceof SyntaxError) return null;
+    throw e;
+  }
 }
 
 async function loadSystemStats() {
@@ -2639,9 +2655,8 @@ async function loadSystemStats() {
   }
 
   // Server-side stats
-  try {
-    const resp = await fetch('/api/system');
-    const sys = await resp.json();
+  const sys = await fetchServerStats();
+  if (sys) {
     const cpuEl = document.getElementById('sys-cpu');
     if (cpuEl) {
       let txt = `Platform: ${sys.platform}\nCores: ${sys.cpu_cores}`;
@@ -2661,7 +2676,7 @@ async function loadSystemStats() {
         ).join('\n\n');
       }
     }
-  } catch {}
+  }
 }
 
 // Poll system stats every 3s when Metrics view is active
@@ -2678,7 +2693,11 @@ async function loadMetrics() {
   const models = await db.listModels();
   const rep = await db.listReputation();
   let storageEstimate = null;
-  try { storageEstimate = await navigator.storage.estimate(); } catch {}
+  try {
+    storageEstimate = await navigator.storage.estimate();
+  } catch (e) {
+    console.warn('[metrics] storage estimate unavailable:', e);
+  }
   lastMetrics = {
     models: models.length,
     loaded_models: loadedModels.size ? [...loadedModels.keys()] : 'none',
@@ -2707,9 +2726,8 @@ async function loadBalances() {
 
 async function resetBalances() {
   if (!(await confirmAction('Clear all balance data?'))) return;
-  const store = await db._tx('balances', 'readwrite');
-  await db._wrap(store.clear());
-  bus.publish('balance.updated', {});
+  await db.clearBalances();
+  bus.publish('balance.updated');
   loadBalances();
 }
 
@@ -2862,26 +2880,15 @@ async function updateSidebarRatio() {
     el.style.color = weServed >= weRecv ? 'var(--green)' : 'var(--red)';
   }
 }
-setInterval(updateSidebarRatio, 10000);
-bus.on('balance.updated', updateSidebarRatio);
 bus.on('balance.updated', () => {
   if (document.getElementById('view-metrics')?.classList.contains('active')) loadBalances();
 });
 
-// Refresh models table and peers view periodically so badges/choke states stay current
-setInterval(() => {
-  if (document.getElementById('view-models').classList.contains('active')) {
-    renderModelsTable();
-  }
-  if (document.getElementById('view-peers').classList.contains('active')) {
-    loadPeers();
-  }
-}, 5000);
 
 // ============================================================
 // API Bridge — take jobs from /api/pending, run inference, post to /api/result
 // ============================================================
-const API_POLL_INTERVAL_MS = 2000;
+const API_RETRY_DELAY_MS = 5000;
 
 // The requested model by id or name; clients that send a name we don't know
 // (or none) get whichever model is loaded.
@@ -2905,10 +2912,11 @@ async function runApiJob(job) {
   try {
     const modelId = resolveApiModel(job.model);
     if (!modelId) throw new Error('No model loaded and no P2P providers available');
-    const result = await routeInference({ modelId, prompt: job.prompt, maxTokens: job.max_tokens, mode: job.mode });
+    const result = await routeInference({ modelId, messages: job.messages, maxTokens: job.max_tokens, mode: job.mode });
     outcome = {
       text: result.text,
-      usage: { ...result.usage, latency_ms: Math.round(performance.now() - startedAt), mode: result.source, peer: result.peer },
+      usage: result.usage,
+      route: { mode: result.source, peer: result.peer ?? null, latency_ms: Math.round(performance.now() - startedAt) },
     };
   } catch (e) {
     outcome = { error: e.message };
@@ -2916,16 +2924,16 @@ async function runApiJob(job) {
   await postApiResult({ job_id: job.job_id, ...outcome });
 }
 
+// The server holds this request open until a job arrives (204 when none did).
 // Resolves false when this origin has no API backend (static hosting, installed PWA).
 async function takeApiJob() {
   const resp = await fetch('/api/pending');
+  if (resp.status === 204) return true;
   if (!resp.ok || !(resp.headers.get('content-type') || '').includes('json')) return false;
-  const job = await resp.json();
-  if (job.job_id) await runApiJob(job);
+  await runApiJob(await resp.json());
   return true;
 }
 
-// One job at a time: the server keeps handing out a job until its result is posted.
 async function runApiBridge() {
   let connected = false;
   for (;;) {
@@ -2934,9 +2942,9 @@ async function runApiBridge() {
       connected = true;
     } catch (e) {
       if (!connected) return;
-      console.warn('[api] bridge error:', e.message);
+      console.warn('[api] bridge error, retrying:', e.message);
+      await new Promise(resolve => setTimeout(resolve, API_RETRY_DELAY_MS));
     }
-    await new Promise(resolve => setTimeout(resolve, API_POLL_INTERVAL_MS));
   }
 }
 runApiBridge();
