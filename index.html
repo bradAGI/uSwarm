@@ -342,7 +342,21 @@ td.muted { color: var(--text-muted); }
 <div id="loading-overlay" style="position:fixed;inset:0;background:var(--bg-base);display:flex;align-items:center;justify-content:center;z-index:200;flex-direction:column;gap:12px">
   <div class="brand">Side<span>car</span></div>
   <div class="hint">Starting up…</div>
+  <div class="status-msg err" id="startup-error" hidden></div>
 </div>
+<script>
+// A failure while the app module starts would otherwise leave the overlay up forever with no explanation.
+{
+  const report = reason => {
+    const box = document.getElementById('startup-error');
+    if (!box) return;
+    box.textContent = `Sidecar could not start: ${reason?.message ?? reason}`;
+    box.hidden = false;
+  };
+  addEventListener('error', e => report(e.error ?? e.message));
+  addEventListener('unhandledrejection', e => report(e.reason));
+}
+</script>
 
 <!-- Modal -->
 <div class="modal-backdrop" id="modal-backdrop" onclick="if(event.target===this)closeModal()">

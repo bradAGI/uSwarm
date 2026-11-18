@@ -160,3 +160,10 @@ def test_a_peer_without_the_model_gets_an_answer_from_one_that_has_it(browser: B
     assert consumer.evaluate(STORED_MODELS) == {"rows": [], "files": []}
     history = consumer.evaluate("JSON.parse(localStorage.getItem('mt_chat_history'))")
     assert [m["role"] for m in history] == ["user", "assistant"]
+
+
+def test_a_startup_failure_is_reported_instead_of_hanging(page: Page, start_server):
+    _, port = start_server()
+    page.add_init_script("indexedDB.open = () => { throw new DOMException('storage is blocked', 'SecurityError'); }")
+    page.goto(f"http://localhost:{port}")
+    expect(page.locator("#startup-error")).to_contain_text("storage is blocked")
