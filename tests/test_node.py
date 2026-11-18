@@ -57,7 +57,7 @@ def test_browser_peer_gets_an_answer_from_a_headless_node(page: Page, start_serv
         page.locator("#chat-prompt").press("Enter")
 
         served = json.loads(node.stdout.readline())
-        expect(page.locator("#sidebar-ratio")).to_contain_text(re.compile(r"↓[1-9]"), timeout=LOAD_TIMEOUT_MS)
+        expect(page.locator("#ratio")).to_contain_text(re.compile(r"↓[1-9]"), timeout=LOAD_TIMEOUT_MS)
         [owed] = page.evaluate(BALANCES)
     finally:
         node.terminate()

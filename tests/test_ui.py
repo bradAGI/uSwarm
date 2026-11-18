@@ -51,10 +51,9 @@ def open_view(page: Page, view: str):
 def import_and_load_model(page: Page):
     open_view(page, "models")
     page.locator("#gguf-file").set_input_files(MODEL)
-    row = page.locator("#models-tbody tr")
+    row = page.locator("#models-list [data-model-id]")
     expect(row).to_have_count(1)
-    row.click()
-    page.locator('button[onclick="loadForInference()"]').click()
+    row.locator('[data-action="load"]').click()
     # The click handler switches the status to "info" synchronously; "ok" then means the load finished.
     expect(page.locator("#dl-status")).to_have_class("status-msg ok", timeout=LOAD_TIMEOUT_MS)
     assert page.evaluate(STORED_MODELS)["rows"][0]["state"] == "LOADED"
@@ -98,10 +97,9 @@ def test_imported_model_serves_chat_and_the_api_then_deletes_cleanly(page: Page,
     assert [m["role"] for m in history] == ["user", "assistant", "user", "assistant"]
 
     open_view(page, "models")
-    page.locator("#models-tbody tr").click()
-    page.locator('button[onclick="deleteModel()"]').click()
+    page.locator('#models-list [data-action="delete"]').click()
     page.locator("#confirm-yes-btn").click()
-    expect(page.locator("#models-tbody tr")).to_have_count(0)
+    expect(page.locator("#models-list [data-model-id]")).to_have_count(0)
     assert page.evaluate(STORED_MODELS) == {"rows": [], "files": []}
 
 
@@ -149,9 +147,9 @@ def test_a_peer_without_the_model_gets_an_answer_from_one_that_has_it(browser: B
     consumer.locator("#chat-prompt").fill("Once upon a time")
     consumer.locator("#chat-prompt").press("Enter")
 
-    # The sidebar ratio is redrawn from the balance table once each side has booked the exchange.
-    expect(consumer.locator("#sidebar-ratio")).to_contain_text(re.compile(r"↓[1-9]"), timeout=LOAD_TIMEOUT_MS)
-    expect(provider.locator("#sidebar-ratio")).to_contain_text(re.compile(r"↑[1-9]"), timeout=LOAD_TIMEOUT_MS)
+    # The credit summary is redrawn from the balance table once each side has booked the exchange.
+    expect(consumer.locator("#ratio")).to_contain_text(re.compile(r"↓[1-9]"), timeout=LOAD_TIMEOUT_MS)
+    expect(provider.locator("#ratio")).to_contain_text(re.compile(r"↑[1-9]"), timeout=LOAD_TIMEOUT_MS)
     [owed] = consumer.evaluate(BALANCES)
     [earned] = provider.evaluate(BALANCES)
 
