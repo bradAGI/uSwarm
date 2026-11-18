@@ -551,10 +551,13 @@ textarea { resize: vertical; min-height: 100px; font-family: var(--mono); font-s
 
 <script type="module">
 import { esc } from './lib/html.js';
-import { billableTokens, creditsPerToken, weightTokens } from './lib/credits.js';
+import { DEFAULT_REFUSE_THRESHOLD, billableTokens, creditsPerToken, weightTokens } from './lib/credits.js';
 import { InferenceQueue, PRIORITY } from './lib/infer-queue.js';
-import { createSigner, createVerifier, generateKeyPair, identityFrom, importPeerKey, newNonce } from './lib/identity.js';
-import { EXTENSION_NAME, parseFrame, parseMessage } from './lib/protocol.js';
+import { generateKeyPair, identityFrom } from './lib/identity.js';
+import { joinBeacon } from './lib/beacon.js';
+import { BEACON_CONTENT, BEACON_NAME, DEFAULT_TRACKERS, ICE_SERVERS } from './lib/network.js';
+import { PeerWire } from './lib/peer-wire.js';
+import { EXTENSION_NAME } from './lib/protocol.js';
 import { sha1Hex } from './lib/sha1.js';
 
 const WLLAMA_URL = './vendor/wllama/index.js';
@@ -713,8 +716,8 @@ const bus = new EventBus();
 // ============================================================
 const SETTING_DEFAULTS = {
   'nickname': '',
-  'trackers': 'wss://tracker.webtorrent.dev\nwss://tracker.openwebtorrent.com',
-  'refuse_threshold': -2048,
+  'trackers': DEFAULT_TRACKERS.join('\n'),
+  'refuse_threshold': DEFAULT_REFUSE_THRESHOLD,
   'temperature': 0,
   'unchoke_slots': 4,
   'optimistic_unchoke_slots': 1,
@@ -1042,15 +1045,6 @@ function hfResolveUrl(repoId, filename) {
 // ============================================================
 // WebTorrent Client
 // ============================================================
-const ICE_SERVERS = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' },
-  { urls: 'stun:stun2.l.google.com:19302' },
-  { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
-  { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
-  { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' },
-  { urls: 'turn:freestun.net:3478', username: 'free', credential: 'free' },
-];
 
 // P2P is optional: without WebRTC or the WebTorrent library the app still runs local inference.
 async function createTorrentClient() {
@@ -1070,9 +1064,6 @@ wtClient?.on('error', err => {
   db.addLog('webtorrent.error', { error: err.message });
 });
 
-function getTrackerOpts() {
-  return { announce: settings.trackerList() };
-}
 
 // ============================================================
 // Torrent: Add via URL (download GGUF, store OPFS)
@@ -1369,7 +1360,7 @@ function* peerExtensions() {
 }
 
 function broadcast(msg) {
-  for (const ext of peerExtensions()) ext._send(msg);
+  for (const ext of peerExtensions()) ext.send(msg);
 }
 
 function announcement() {
@@ -1389,8 +1380,6 @@ function announceToAllPeers() {
 // ============================================================
 // Discovery Beacon — deterministic torrent all peers join
 // ============================================================
-const BEACON_NAME = 'sidecar-beacon-v1.txt';
-const BEACON_CONTENT = 'Sidecar Discovery Beacon v1';
 let beaconTorrent = null;
 
 function updateDiscoverStatus() {
@@ -1413,58 +1402,19 @@ function updateDiscoverStatus() {
   el.className = peers > 0 ? 'status-msg ok' : 'status-msg info';
 }
 
-function joinDiscoverySwarm() {
+async function joinDiscoverySwarm() {
   if (!wtClient) return;
-  const blob = new Blob([BEACON_CONTENT], { type: 'text/plain' });
-  const file = new File([blob], BEACON_NAME);
-  // All peers seed identical content → same infohash → same swarm
-  try {
-    wtClient.seed(file, { ...getTrackerOpts(), alwaysChokeSeeders: false }, torrent => {
-      beaconTorrent = torrent;
-      // Override interest logic — beacon torrent only exists for extension messaging
-      torrent._updateWireInterest = (wire) => { wire.interested(); };
-      console.log('[discovery] joined beacon swarm:', torrent.infoHash, 'magnet:', torrent.magnetURI.slice(0, 60));
-      console.log('[discovery] trackers:', torrent.announce?.join(', ') || 'none');
-      registerWireExtension(torrent);
-      updateDiscoverStatus();
-      torrent.on('wire', (wire, addr) => {
-        // Force wire alive for mt_infer extension messaging between seeders
-        wire.interested();
-        wire.unchoke();
-        wire.on('choke', () => wire.unchoke());
-        console.log('[discovery] new wire:', addr);
-        bus.publish('peers.updated');
-      });
-      torrent.on('error', e => console.error('[discovery] torrent error:', e.message));
-      if (torrent.discovery?.tracker) {
-        const tr = torrent.discovery.tracker;
-        tr.on('warning', w => console.warn('[discovery] tracker warning:', w.message || w));
-        tr.on('error', e => console.error('[discovery] tracker error:', e.message || e));
-        tr.on('update', d => console.log('[discovery] tracker update: peers:', d.complete + d.incomplete, 'complete:', d.complete, 'incomplete:', d.incomplete));
-        tr.on('peer', peer => {
-          console.log('[discovery] tracker found peer:', peer);
-          peer.on('error', e => console.warn('[peer-error]', e.message || e));
-          peer.on('connect', () => console.log('[peer] connected!'));
-          peer.on('close', () => console.log('[peer] closed'));
-        });
-      } else {
-        console.warn('[discovery] no tracker on torrent.discovery');
-      }
-    });
-  } catch (e) {
-    console.error('[discovery] failed to join beacon swarm:', e.message);
-  }
+  beaconTorrent = await joinBeacon(wtClient, {
+    input: new File([BEACON_CONTENT], BEACON_NAME),
+    trackers: settings.trackerList(),
+    Wire: BrowserWire,
+    onWire: () => bus.publish('peers.updated'),
+    onWireClosed,
+  });
+  beaconTorrent.on('error', e => console.error('[discovery] torrent error:', e.message));
+  console.log('[discovery] joined beacon swarm:', beaconTorrent.infoHash);
+  updateDiscoverStatus();
 }
-
-// Heartbeat: re-assert interested/unchoke on beacon wires to survive rechoke cycles
-setInterval(() => {
-  if (!beaconTorrent) return;
-  for (const wire of beaconTorrent.wires) {
-    if (wire.destroyed) continue;
-    wire.interested();
-    wire.unchoke();
-  }
-}, 30000);
 
 async function buildCatalogMessage() {
   const allModels = await db.listModels();
@@ -1611,99 +1561,35 @@ async function broadcastLeaderboard() {
   broadcast(await leaderboardMessage());
 }
 
-function registerWireExtension(torrent) {
-  torrent.on('wire', wire => {
-    wire.use(SidecarWire);
-    wire.on('close', () => {
-      failPendingJobs(wire);
-      const peerId = wire[EXTENSION_NAME]?.remotePeerId;
-      const stillConnected = [...peerExtensions()].some(ext => ext.wire !== wire && ext.remotePeerId === peerId);
-      if (peerId && !stillConnected) {
-        discoveryStore.removePeer(peerId);
-        chokeState.delete(peerId);
-        remoteChokeStatus.delete(peerId);
-      }
-      bus.publish('peers.updated');
-    });
-  });
+function onWireClosed(wire) {
+  failPendingJobs(wire);
+  const peerId = wire[EXTENSION_NAME]?.remotePeerId;
+  const stillConnected = [...peerExtensions()].some(ext => ext.wire !== wire && ext.remotePeerId === peerId);
+  if (peerId && !stillConnected) {
+    discoveryStore.removePeer(peerId);
+    chokeState.delete(peerId);
+    remoteChokeStatus.delete(peerId);
+  }
+  bus.publish('peers.updated');
 }
 
-const MESSAGE_HANDLERS = {
-  announce: '_handleAnnounce',
-  catalog: '_handleCatalog',
-  request: '_handleRequest',
-  response: '_handleResponse',
-  interested: '_handleInterested',
-  not_interested: '_handleNotInterested',
-  choke: '_handleChoke',
-  unchoke: '_handleUnchoke',
-  leaderboard: '_handleLeaderboard',
-};
+class BrowserWire extends PeerWire {
+  canInfer = false;
+  modelId = null;
 
-// One instance per connection. The peer introduces its public key with an
-// unsigned `hello`; from then on every frame is signed, so each message is
-// attributed to the key holder and never to an id written inside the message.
-class SidecarWire {
-  constructor(wire) {
-    this.wire = wire;
-    this.canInfer = false;
-    this.modelId = null;
-    this.remotePeerId = null;
-    this.localNonce = newNonce();
-    this.sign = null;
-    this.verify = null;
-    // Signing and verifying are asynchronous, but frames must keep their order.
-    this.inbound = Promise.resolve();
-    this.outbound = Promise.resolve();
-    wire[EXTENSION_NAME] = this;
+  get identity() {
+    return identity;
   }
 
-  onExtendedHandshake(handshake) {
-    if (!handshake.m?.[EXTENSION_NAME]) return;
-    this._write({ type: 'hello', public_key: identity.publicKey, nonce: this.localNonce });
-  }
-
-  onMessage(buf) {
-    const json = new TextDecoder().decode(buf);
-    this.inbound = this.inbound
-      .then(() => this._receive(json))
-      .catch(e => console.error('[wire] inbound frame failed:', e));
-  }
-
-  async _receive(json) {
-    const frame = parseFrame(json);
-    if (frame?.type === 'hello') {
-      await this._handleHello(frame);
-      return;
-    }
-    const payload = frame && this.verify ? await this.verify(frame) : null;
-    const msg = payload === null ? null : parseMessage(payload);
-    if (!msg) {
-      console.warn('[wire] dropped an invalid frame');
-      return;
-    }
-    // Not awaited: a long inference must not hold up the frames behind it.
-    Promise.resolve()
-      .then(() => this[MESSAGE_HANDLERS[msg.type]](msg))
-      .catch(e => console.error(`[wire] ${msg.type} handler failed:`, e));
-  }
-
-  async _handleHello({ public_key, nonce }) {
-    if (this.remotePeerId) return;
-    const peer = await importPeerKey(public_key);
-    // Another tab of this browser shares our key; there is nothing to exchange with ourselves.
-    if (!peer || peer.peerId === myPeerId) return;
-    this.remotePeerId = peer.peerId;
-    this.verify = createVerifier(peer.key, this.localNonce);
-    this.sign = createSigner(identity.privateKey, nonce);
-    chokeStateFor(peer.peerId);
-    this._send(announcement());
-    this._send(await buildCatalogMessage());
-    this._send(await leaderboardMessage());
+  async onReady() {
+    chokeStateFor(this.remotePeerId);
+    this.send(announcement());
+    this.send(await buildCatalogMessage());
+    this.send(await leaderboardMessage());
     bus.publish('peers.updated');
   }
 
-  _handleAnnounce({ nickname, can_infer, model_id }) {
+  onAnnounce({ nickname, can_infer, model_id }) {
     this.canInfer = can_infer;
     this.modelId = model_id;
     if (nickname) peerNicknames.set(this.remotePeerId, nickname);
@@ -1711,11 +1597,11 @@ class SidecarWire {
     bus.publish('peers.updated');
   }
 
-  async _handleRequest({ job_id, model_id, messages, max_tokens }) {
+  async onRequest({ job_id, model_id, messages, max_tokens }) {
     const peerId = this.remotePeerId;
     const loaded = loadedModels.get(model_id);
     if (!loaded) {
-      this._send({ type: 'response', job_id, error: 'Model not loaded' });
+      this.send({ type: 'response', job_id, error: 'Model not loaded' });
       return;
     }
 
@@ -1733,18 +1619,18 @@ class SidecarWire {
         // A peer must not be able to tie the engine up beyond one context window.
         return runChat(loaded, messages, Math.min(max_tokens, loaded.ctx));
       });
-      this._send({ type: 'response', job_id, output_text: result.text, usage: result.usage });
+      this.send({ type: 'response', job_id, output_text: result.text, usage: result.usage });
       const model = await db.getModel(model_id);
       await db.upsertBalance(peerId, model_id, 0, weightTokens(result.usage.completion_tokens, model?.size_bytes));
       bus.publish('balance.updated');
       db.addLog('infer.served', { peer_id: peerId, model_id, job_id, tokens: result.usage.completion_tokens });
     } catch (e) {
       console.warn('[wire] request not served:', e.message);
-      this._send({ type: 'response', job_id, error: e.message });
+      this.send({ type: 'response', job_id, error: e.message });
     }
   }
 
-  _handleResponse(msg) {
+  onResponse(msg) {
     const job = pendingJobs.get(msg.job_id);
     if (!job || job.wire !== this.wire) return;
     settlePendingJob(msg.job_id);
@@ -1752,54 +1638,41 @@ class SidecarWire {
     else job.resolve(msg);
   }
 
-  _handleCatalog({ models }) {
+  onCatalog({ models }) {
     discoveryStore.setPeerCatalog(this.remotePeerId, models);
     bus.publish('peers.updated');
   }
 
-  _handleInterested() {
+  onInterested() {
     chokeStateFor(this.remotePeerId).interested = true;
     runUnchokeAlgorithm();
     bus.publish('peers.updated');
   }
 
-  _handleNotInterested() {
+  onNotInterested() {
     chokeStateFor(this.remotePeerId).interested = false;
     bus.publish('peers.updated');
   }
 
-  _handleChoke() {
+  onChoke() {
     remoteChokeStatus.set(this.remotePeerId, { choked: true });
     bus.publish('peers.updated');
   }
 
-  _handleUnchoke() {
+  onUnchoke() {
     remoteChokeStatus.set(this.remotePeerId, { choked: false });
     bus.publish('peers.updated');
   }
 
-  _handleLeaderboard(msg) {
+  onLeaderboard(msg) {
     leaderboardStore.record(this.remotePeerId, msg);
   }
-
-  // Before the peer's hello there is no nonce to sign against; the full state is sent once it arrives.
-  _send(message) {
-    if (!this.sign) return;
-    this.outbound = this.outbound
-      .then(async () => this._write({ type: 'signed', ...(await this.sign(JSON.stringify(message))) }))
-      .catch(e => console.error(`[wire] failed to send ${message.type}:`, e));
-  }
-
-  _write(frame) {
-    this.wire.extended(EXTENSION_NAME, new TextEncoder().encode(JSON.stringify(frame)));
-  }
 }
-SidecarWire.prototype.name = EXTENSION_NAME;
 
 function sendToPeer(remotePeerId, msg) {
   for (const ext of peerExtensions()) {
     if (ext.remotePeerId === remotePeerId) {
-      ext._send(msg);
+      ext.send(msg);
       return;
     }
   }
@@ -1886,7 +1759,7 @@ function requestPeerInference(wire, modelId, messages, maxTokens) {
       reject(new InferenceTimeout(`Inference timeout after ${timeoutMs / 1000}s`));
     }, timeoutMs);
     pendingJobs.set(jobId, { resolve, reject, timeout, wire });
-    wire[EXTENSION_NAME]._send({ type: 'request', job_id: jobId, model_id: modelId, messages, max_tokens: maxTokens });
+    wire[EXTENSION_NAME].send({ type: 'request', job_id: jobId, model_id: modelId, messages, max_tokens: maxTokens });
   });
 }
 
@@ -1944,7 +1817,7 @@ async function requestFromPeer(provider, modelId, messages, maxTokens) {
 async function routeInference({ modelId, messages, maxTokens, mode = 'auto', onStatus, onText }) {
   if (mode !== 'local') {
     const providers = discoverProviders(modelId);
-    for (const p of providers) p.wire[EXTENSION_NAME]._send({ type: 'interested' });
+    for (const p of providers) p.wire[EXTENSION_NAME].send({ type: 'interested' });
     for (const p of providers) {
       onStatus?.(`Requesting from ${displayPeerId(p.peerId)}...`);
       try {
