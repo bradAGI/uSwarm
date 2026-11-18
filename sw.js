@@ -1,8 +1,20 @@
-const CACHE = 'sidecar-v3';
+const CACHE = 'sidecar-v4';
+
+// Everything the app needs to start and run inference offline. The WebTorrent
+// URL must match the one index.html imports.
 const PRECACHE = [
   'index.html',
   'manifest.json',
   'icon.svg',
+  'lib/credits.js',
+  'lib/html.js',
+  'lib/infer-queue.js',
+  'lib/protocol.js',
+  'lib/sha1.js',
+  'wllama/esm/index.js',
+  'wllama/esm/single-thread/wllama.wasm',
+  'wllama/esm/multi-thread/wllama.wasm',
+  'https://cdn.jsdelivr.net/npm/webtorrent@2.8.5/dist/webtorrent.min.js',
 ];
 
 self.addEventListener('install', e => {
@@ -20,20 +32,22 @@ self.addEventListener('activate', e => {
 });
 
 self.addEventListener('fetch', e => {
+  // The Cache API only stores GET responses
+  if (e.request.method !== 'GET') return;
+
   const url = new URL(e.request.url);
+  const sameOrigin = url.origin === self.location.origin;
+  if (!sameOrigin && !PRECACHE.includes(e.request.url)) return;
+  if (sameOrigin && (url.pathname.startsWith('/api/') || url.pathname.startsWith('/v1/'))) return;
 
-  // Only cache same-origin requests — let CDN resources (wllama, webtorrent) pass through
-  if (url.origin !== self.location.origin) return;
-
-  // Don't cache API routes
-  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/v1/')) return;
-
-  // Network-first for local assets, fall back to cache when offline
+  // Network-first, falling back to the cache when offline
   e.respondWith(
     fetch(e.request).then(resp => {
-      const clone = resp.clone();
-      caches.open(CACHE).then(c => c.put(e.request, clone));
+      if (resp.ok) {
+        const clone = resp.clone();
+        caches.open(CACHE).then(c => c.put(e.request, clone));
+      }
       return resp;
-    }).catch(() => caches.match(e.request))
+    }).catch(async networkError => (await caches.match(e.request)) ?? Promise.reject(networkError))
   );
 });

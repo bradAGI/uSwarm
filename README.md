@@ -85,11 +85,15 @@ Settings are editable from the Settings view and persisted to localStorage:
 Credits scale with model size: `credits_per_token = max(1, round(model_size / 1GB))`. A 7B model earns ~4x more credits per token than a 1B model. Balance is simply `weighted_served - weighted_received` — no hidden multipliers.
 
 > **WebGPU:** Chrome 113+ with WebGPU enabled gets hardware-accelerated inference. Falls back to CPU automatically in other browsers.
+>
+> **Local inference** needs WebAssembly Memory64: Chrome or Edge 133+, or Firefox 134+. Browsers without it can still chat through peers.
 
 ## Project Structure
 
 ```
-index.html          # Entire app (single file, no build step)
+index.html          # App UI and wiring (no build step)
+lib/                # Pure logic as ES modules: wire protocol, credits, SHA-1, inference queue
+tests/js/           # Unit tests for lib/ (node --test tests/js/*.test.js)
 serve.py            # Dev server with COOP/COEP headers + OpenAI API bridge
 docker-compose.yml  # One-command launcher (runs serve.py)
 sw.js               # Service worker for PWA offline support
