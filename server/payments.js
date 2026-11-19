@@ -161,7 +161,7 @@ export async function findSettlement({ rpcUrl, network, asset, from, to, value, 
 
 const journalKey = ({ direction, wallet, nonce }) => [direction, wallet.toLowerCase(), nonce.toLowerCase()].join(':');
 
-const csvField = value => (/[",\n]/.test(String(value)) ? `"${String(value).replaceAll('"', '""')}"` : String(value));
+export const csvField = value => (/[",\n]/.test(String(value)) ? `"${String(value).replaceAll('"', '""')}"` : String(value));
 
 // Every payment made or received, as JSON lines appended to a file only the owner can read.
 // An entry is

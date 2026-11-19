@@ -1,0 +1,74 @@
+// Whether a model is loaded in its engine's memory, as real engines report it, and how an
+// asking node uses that word from its peers.
+//
+// The Ollama test runs a real Ollama in a throwaway Docker container and downloads a
+// model into it, so it runs only when asked:
+//   SIDECAR_OLLAMA_DOCKER=1 node --test tests/js/loaded.test.js
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { copyFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+
+import { Engine, loadedModels } from '../../server/engines.js';
+import { CHAT, ENGINES, MODEL, MODEL_ID, freePort, request, scratchDir, sharing, startLlamaRouter, startNode, startRelay, startUntil, stateWhen } from './helpers.js';
+
+const TIMEOUT_MS = 300_000;
+const OLLAMA_TIMEOUT_MS = 900_000;
+const OLLAMA_IMAGE = 'ollama/ollama';
+// The smallest chat model in Ollama's library, about 90 MB.
+const OLLAMA_MODEL = 'smollm:135m';
+const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] };
+const run = promisify(execFile);
+
+const loadedHere = state => state.engines[0].models[0].loaded;
+const offersOf = state => state.network_models.find(model => model.model_id === MODEL_ID)?.offers ?? [];
+
+test('llama-server reports its model loaded, a router reports a model it unloaded, and an asker picks the warm one of two equal providers', { timeout: TIMEOUT_MS }, async t => {
+  const relay = await startRelay(t);
+  // Prices pinned, so the two providers ask the same and only being loaded tells them apart.
+  const swarm = { ...ALONE, nostr_relays: [relay.url], price_floor: 1, price_ceiling: 1 };
+
+  // A router holding a copy of the model: the same weights, so the same model to the network.
+  const modelsDir = await scratchDir();
+  await copyFile(MODEL, join(modelsDir, 'stories260K.gguf'));
+  const router = await startLlamaRouter(t, modelsDir);
+  const coldNode = await startNode(t, { ...swarm, ...sharing(router) });
+  // Asking the model whether it chats loaded it; unloaded, it is cold, which the node finds when it looks again.
+  await stateWhen(coldNode, state => loadedHere(state) === true);
+  await router.unload();
+  assert.equal((await request(coldNode, 'POST', '/api/refresh', {})).status, 200);
+  assert.equal(loadedHere(coldNode.sidecar.state()), false);
+
+  // The cold provider is met first, so without its word on being loaded the asker would go to it.
+  const asker = await startNode(t, swarm);
+  await stateWhen(asker, state => offersOf(state).length === 1);
+  assert.deepEqual(offersOf(asker.sidecar.state()).map(offer => offer.loaded), [false]);
+
+  const single = await ENGINES['llama-server'](t);
+  const warmNode = await startNode(t, { ...swarm, ...sharing(single) });
+  await stateWhen(warmNode, state => loadedHere(state) === true);
+  const seen = await stateWhen(asker, state => offersOf(state).length === 2);
+  const loadedBy = Object.fromEntries(offersOf(seen).map(offer => [offer.peer_id, offer.loaded]));
+  assert.deepEqual(loadedBy, { [coldNode.sidecar.peerId]: false, [warmNode.sidecar.peerId]: true });
+  assert.equal(new Set(offersOf(seen).map(offer => offer.price)).size, 1);
+
+  const reply = await request(asker, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID, mode: 'p2p' });
+  assert.equal(reply.status, 200, JSON.stringify(reply.body));
+  assert.equal(reply.body.sidecar.peer, warmNode.sidecar.peerId);
+});
+
+test('Ollama says which models it holds in memory: none until one is asked, then that one', {
+  timeout: OLLAMA_TIMEOUT_MS, skip: !process.env.SIDECAR_OLLAMA_DOCKER && 'set SIDECAR_OLLAMA_DOCKER=1 to run Ollama in Docker',
+}, async t => {
+  const port = await freePort();
+  const container = `sidecar-test-ollama-${port}`;
+  // Stopping the foreground client stops the container, and --rm then removes it.
+  await startUntil(t, 'docker', ['run', '--rm', '--name', container, '-p', `127.0.0.1:${port}:11434`, OLLAMA_IMAGE], 'stderr', 'Listening on');
+  await run('docker', ['exec', container, 'ollama', 'pull', OLLAMA_MODEL]);
+  const url = `http://127.0.0.1:${port}/v1`;
+  assert.deepEqual(await loadedModels(url), new Map([[OLLAMA_MODEL, false]]));
+  await new Engine(url).chat(OLLAMA_MODEL, CHAT.messages, 2);
+  assert.deepEqual(await loadedModels(url), new Map([[OLLAMA_MODEL, true]]));
+});

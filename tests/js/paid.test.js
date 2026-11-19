@@ -13,6 +13,7 @@ import { authorizationTypes } from '@x402/evm';
 import { formatUnits, toHex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 
+import { ACTIVITY_PERIODS, dayOf, summarize } from '../../lib/activity.js';
 import { worstCaseTokens } from '../../lib/credits.js';
 import { generateKeyPair, identityFrom } from '../../lib/identity.js';
 import { defaultPrice } from '../../lib/pricing.js';
@@ -197,6 +198,44 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     assert.deepEqual([account.served, account.standing, account.credit, account.prepaid], [served, 0, allowance, credits - served]);
     t.diagnostic(`with an allowance of ${allowance} credits the first request (${owed} credits) was served unpaid; the second was quoted ${credits} credits, `
       + `of which ${owed} paid for the first, ${second.body.sidecar.credits} for the second, and ${credits - served} stay as bought credit`);
+  });
+
+  test('each side\'s activity adds up, by day, by model and by peer, to exactly its ledger and its payment journal, and its export holds the same rows', async t => {
+    const m = await newMarket(t);
+    const seller = await m.provider();
+    const customer = await m.buyer();
+    await offering(customer.node, seller.node);
+    // The first request is paid for; the credit it buys covers the rest.
+    for (let i = 0; i < 3; i++) {
+      const reply = await ask(customer.node, m.modelId);
+      assert.equal(reply.status, 200, JSON.stringify(reply.body));
+    }
+    // Every reply is on a receipt both sides signed once the books and the receipts held agree.
+    const signedFor = ({ activity: { ledger, receipted } }) => ledger.served + ledger.used > 0 && ledger.served === receipted.served && ledger.used === receipted.used;
+
+    for (const [node, other] of [[seller.node, customer.node], [customer.node, seller.node]]) {
+      const state = await stateWhen(node, signedFor);
+      const now = Date.now();
+      const wallet = (await request(node, 'GET', '/api/wallet')).body;
+      const account = peerRow(state, idOf(other));
+      const books = { served: account.served, used: account.used, received_usd: wallet.earned_usd, paid_usd: wallet.spent_usd };
+      assert.deepEqual([state.totals.served, state.totals.used], [account.served, account.used]);
+      assert.ok(Number(books.received_usd) + Number(books.paid_usd) > 0, JSON.stringify(books));
+      for (const days of ACTIVITY_PERIODS) {
+        const summary = summarize(state.activity.rows, days, now);
+        assert.deepEqual(summary.totals, books);
+        assert.deepEqual(summary.by_peer, [{ peer_id: idOf(other), ...books }]);
+        assert.deepEqual(summary.by_model, [{ model_id: m.modelId, served: books.served, used: books.used, received_usd: '0', paid_usd: '0' }]);
+        assert.deepEqual(summary.by_day.at(-1), { day: dayOf(now), ...books });
+
+        const csv = await (await fetch(`${node.url}/api/activity/export?days=${days}`)).text();
+        const [header, ...lines] = csv.trimEnd().split('\n').map(line => line.split(','));
+        assert.deepEqual(
+          lines.map(line => Object.fromEntries(line.map((value, i) => [header[i], value]))),
+          state.activity.rows.map(row => Object.fromEntries(header.map(column => [column, String(row[column])]))));
+      }
+      assert.equal((await request(node, 'GET', '/api/activity/export?days=5')).status, 400);
+    }
   });
 
   test('nothing is paid while payments are off on either side, the wallet is short, the price is above the buyer\'s maximum, or a cap would be passed', async t => {

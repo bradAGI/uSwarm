@@ -1,10 +1,12 @@
 import { EventEmitter } from 'node:events';
 
+import { ACTIVITY_PERIODS, activityRows, dayOf, periodStart } from '../lib/activity.js';
 import { farAboveTypical } from '../lib/pricing.js';
-import { betterSupportedCopy } from '../lib/standard-copy.js';
+import { betterSupportedCopy, fetchOf } from '../lib/standard-copy.js';
 import { MAX_UNSIGNED_IN_A_ROW } from './accounting.js';
-import { EngineError } from './engines.js';
+import { EngineError, modelIdOf } from './engines.js';
 import { maySell, mayShare } from './licenses.js';
+import { csvField } from './payments.js';
 import { PeerDeclinedContent, PeerError, PeerUnavailable } from './peers.js';
 import { InvalidSettings } from './settings.js';
 
@@ -26,6 +28,11 @@ const CONTENT_REFUSED_STATUS = 422;
 const NETWORK_SETTINGS = ['nostr_relays', 'dht_bootstrap', 'iroh_relays'];
 
 const sameList = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
+
+// A model asked for by its id rather than by a name.
+const MODEL_ID = /^[0-9a-f]{64}$/;
+// The activity rows, in the order the export writes them.
+const ACTIVITY_COLUMNS = ['day', 'peer_id', 'model_id', 'served', 'used', 'received_usd', 'paid_usd'];
 
 // What a copy of a model calls itself, for telling the owner about another copy of that name.
 const labelOf = ({ declared_name, name }) => declared_name ?? name;
@@ -51,8 +58,11 @@ export class Sidecar extends EventEmitter {
   #sharing;
   #cashier;
   #shell;
+  #loaded;
+  // The activity rows as last worked out, for the day they were worked out on; dropped when the books change.
+  #activity = null;
 
-  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, shell }) {
+  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, loaded, shell }) {
     super();
     this.#identity = identity;
     this.#settings = settings;
@@ -65,8 +75,18 @@ export class Sidecar extends EventEmitter {
     this.#sharing = sharing;
     this.#cashier = cashier;
     this.#shell = shell;
-    network.on('changed', () => this.emit('changed'));
-    for (const event of ['changed', 'sold']) cashier.on(event, () => this.emit('changed'));
+    this.#loaded = loaded;
+    const booksChanged = () => {
+      this.#activity = null;
+      this.emit('changed');
+    };
+    network.on('changed', booksChanged);
+    for (const event of ['changed', 'sold']) cashier.on(event, booksChanged);
+    // Peers are told which models answer at once, so they can prefer this node for those.
+    loaded.on('changed', () => {
+      this.#network.republish();
+      this.emit('changed');
+    });
     sharing.on('changed', () => this.emit('changed'));
   }
 
@@ -95,6 +115,8 @@ export class Sidecar extends EventEmitter {
       // The rule the page explains: this many receipts in a row left unsigned and a peer is no longer served.
       unsigned_receipt_limit: MAX_UNSIGNED_IN_A_ROW,
       leaderboard: this.#network.leaderboard(),
+      activity: this.#activityState(),
+      wanted: this.#wanted(onNetwork),
       moderation: { error: this.#moderationError(settings.moderation_model), refusals: this.#moderator.refusals() },
       sharing: this.#sharing.state(),
       // What the desktop app around this node offers; null for a node on its own.
@@ -121,6 +143,7 @@ export class Sidecar extends EventEmitter {
     const supportersOf = offers => offers.map(({ peer_id, standing }) => ({ peer_id, standing }));
     return {
       ...model,
+      loaded: this.#loaded.of(model),
       share_requested: this.#settings.get('shared_models').includes(model.name),
       shared: this.#network.offers(model),
       price,
@@ -135,6 +158,53 @@ export class Sidecar extends EventEmitter {
       shareable: mayShare(license),
       sellable: maySell(license),
     };
+  }
+
+  // What this node earned and spent over the longest period the page offers, as rows by day,
+  // peer and model (lib/activity.js). `today` is the day the rows end on; `ledger` is the ledger's
+  // total and `receipted` the part of it on receipts held, which is all the rows can show.
+  #activityState() {
+    const now = Date.now();
+    const today = dayOf(now);
+    if (this.#activity?.today !== today) {
+      const receipts = this.#accounting.ownReceipts();
+      const selfId = this.#identity.peerId;
+      const sum = side => receipts.filter(receipt => receipt[side] === selfId).reduce((total, receipt) => total + receipt.credits, 0);
+      this.#activity = {
+        today,
+        rows: activityRows({ selfId, receipts, payments: this.#cashier.entries(), since: periodStart(Math.max(...ACTIVITY_PERIODS), now) }),
+        ledger: this.#accounting.totals(),
+        receipted: { served: sum('provider'), used: sum('consumer') },
+      };
+    }
+    return this.#activity;
+  }
+
+  // The activity of the `days` days up to today as CSV, one row per day, peer and model.
+  activityCsv(days) {
+    const { rows } = this.#activityState();
+    const from = dayOf(periodStart(days, Date.now()));
+    const lines = rows.filter(row => row.day >= from).map(row => ACTIVITY_COLUMNS.map(column => csvField(row[column])).join(','));
+    return `${[ACTIVITY_COLUMNS.join(','), ...lines].join('\n')}\n`;
+  }
+
+  // Models asked for that nobody served, other than those this node offers, with what is known
+  // of where to get each: an Ollama tag a peer gave, or the Hugging Face repository and
+  // revision its fingerprint names. Peers serving it now fill in what the demand left out.
+  #wanted(onNetwork) {
+    const offered = new Set(this.#registry.models().filter(model => this.#network.offers(model)).map(model => model.model_id));
+    return this.#network.wanted().filter(model => !offered.has(model.model_id)).map(model => {
+      const served = onNetwork.find(other => other.model_id === model.model_id);
+      const fingerprint = model.fingerprint ?? served?.fingerprint ?? null;
+      return {
+        ...model,
+        name: model.name ?? served?.name ?? null,
+        fingerprint,
+        ollama_tag: model.ollama_tag ?? served?.ollama_tag ?? null,
+        fetch: fingerprint && fetchOf(fingerprint),
+        served_by: served?.peers ?? 0,
+      };
+    });
   }
 
   // Why every peer request is being refused, when the moderation model cannot be asked at all.
@@ -162,6 +232,7 @@ export class Sidecar extends EventEmitter {
   // Asks the engines again what they serve, and tells peers.
   async refreshEngines() {
     await this.#registry.refresh(this.#settings.get('engines'));
+    await this.#loaded.check();
     // Does something only at the first listing after an upgrade from a version in which every model was shared.
     await this.#settings.carryOverSharing(this.#registry.models().map(model => model.name));
     this.#modelsChanged();
@@ -173,8 +244,10 @@ export class Sidecar extends EventEmitter {
   #modelsChanged() {
     this.#network.republish();
     this.emit('changed');
-    this.#registry.askToChat(model => this.#network.wouldOffer(model)).then(learned => {
+    this.#registry.askToChat(model => this.#network.wouldOffer(model)).then(async learned => {
       if (!learned) return;
+      // Answering loaded the model, so whether it is loaded is asked again.
+      await this.#loaded.check();
       this.#network.republish();
       this.emit('changed');
     });
@@ -221,9 +294,19 @@ export class Sidecar extends EventEmitter {
       if (mode === 'local') throw new ChatError(404, `No engine on this device serves "${model}"`);
       const onNetwork = this.#network.models();
       const remote = local?.model ?? onNetwork.find(m => m.model_id === model) ?? onNetwork.find(m => m.name === model);
-      if (!remote) throw new ChatError(404, `No engine or peer serves "${model}"`);
-      const result = await this.#network.chat(remote.model_id, messages, maxTokens, streamAs(remote.name));
-      return { ...result, model: remote.name, source: 'p2p' };
+      if (!remote) {
+        if (MODEL_ID.test(model)) this.#network.wantedHere(model);
+        else this.#network.wantedHere(modelIdOf(null, model), model);
+        throw new ChatError(404, `No engine or peer serves "${model}"`);
+      }
+      try {
+        const result = await this.#network.chat(remote.model_id, messages, maxTokens, streamAs(remote.name));
+        return { ...result, model: remote.name, source: 'p2p' };
+      } catch (e) {
+        // Nobody served it: that is demand, unless the content was declined, the asker left, or the model is held here.
+        if (e instanceof PeerError && !(e instanceof PeerDeclinedContent) && !signal?.aborted && !local) this.#network.wantedHere(remote.model_id);
+        throw e;
+      }
     } catch (e) {
       if (e instanceof PeerDeclinedContent) throw new ChatError(CONTENT_REFUSED_STATUS, e.message);
       if (e instanceof PeerUnavailable) throw new ChatError(503, e.message);
@@ -314,6 +397,7 @@ export class Sidecar extends EventEmitter {
   }
 
   async stop() {
+    this.#loaded.close();
     this.#sharing.stop();
     await this.#starter.stop();
     await this.#network.stop();

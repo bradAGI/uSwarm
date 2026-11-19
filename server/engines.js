@@ -126,6 +126,56 @@ export class Engine {
   }
 }
 
+// An engine on this machine answers at once; this bounds the wait on one that accepts and then says nothing.
+const LOADED_CHECK_TIMEOUT_MS = 5000;
+// What llama-server's router reports of a model it holds in memory.
+const ROUTER_LOADED = 'loaded';
+// Engines that keep every model they list in memory for as long as they run.
+const ALWAYS_LOADED_OWNERS = ['vllm', 'llamacpp'];
+
+// The JSON an engine answers a GET with, or null when it has no such endpoint or does not answer.
+async function askEngine(url, apiKey) {
+  try {
+    const response = await fetch(url, { headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {}, signal: AbortSignal.timeout(LOADED_CHECK_TIMEOUT_MS) });
+    if (!response.ok) {
+      await response.body?.cancel();
+      return null;
+    }
+    return await response.json();
+  } catch (e) {
+    if (e instanceof TypeError || e instanceof SyntaxError || e.name === 'TimeoutError') return null;
+    throw e;
+  }
+}
+
+// Which models the engine at `url` (its OpenAI base URL) holds in memory now, as a Map from
+// the name it lists a model under to true or false; null when the engine does not say.
+//  - llama-server in router mode states each model's `status`; on its own it serves the one
+//    model it loaded at start, and vLLM likewise keeps its model loaded while it runs.
+//  - Ollama lists what it holds in memory at /api/ps.
+//  - LM Studio lists each model's `loaded_instances` at /api/v1/models.
+//  - mlx_lm.server loads a model at its first request and says nothing about it.
+export async function loadedModels(url, apiKey) {
+  const api = url.replace(/\/+$/, '');
+  const root = api.replace(/\/v1$/, '');
+  const listed = await askEngine(`${api}/models`, apiKey);
+  const entries = Array.isArray(listed?.data) ? listed.data.filter(entry => typeof entry?.id === 'string') : [];
+  const answer = isLoaded => new Map(entries.map(entry => [entry.id, isLoaded(entry)]));
+  if (entries.some(entry => typeof entry.status?.value === 'string')) return answer(entry => entry.status?.value === ROUTER_LOADED);
+  if (entries.length && entries.every(entry => ALWAYS_LOADED_OWNERS.includes(entry.owned_by))) return answer(() => true);
+  const ollama = await askEngine(`${root}/api/ps`, apiKey);
+  if (Array.isArray(ollama?.models)) {
+    const loaded = new Set(ollama.models.map(model => model?.name));
+    return answer(entry => loaded.has(entry.id));
+  }
+  const lmStudio = await askEngine(`${root}/api/v1/models`, apiKey);
+  if (Array.isArray(lmStudio?.models)) {
+    const loaded = new Set(lmStudio.models.filter(model => model?.loaded_instances?.length).flatMap(model => [model.key, ...model.loaded_instances.map(instance => instance?.id)]));
+    return answer(entry => loaded.has(entry.id));
+  }
+  return null;
+}
+
 // The engines this node is configured with and the models each one serves. A model is
 // { model_id, former_id, name, fingerprint, verified, hashing, facts, can_chat }: `facts`
 // is what server/model-facts.js read of it, `verified` whether it has a fingerprint, and

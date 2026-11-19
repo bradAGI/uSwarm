@@ -13,6 +13,7 @@ import { maySell, mayShare } from './licenses.js';
 import { PaymentError } from './payments.js';
 import { ReceiptGossip } from './receipt-gossip.js';
 import { joinSwarm } from './swarm.js';
+import { WantedList } from './wanted.js';
 
 // A peer may stay silent this long: before its first fragment, which a long prompt delays, and between fragments.
 export const REPLY_INACTIVITY_TIMEOUT_MS = 120_000;
@@ -46,6 +47,8 @@ const partyOf = session => ({ peerId: session.remotePeerId, publicKey: session.p
 
 // The facts of a model that travel in a catalog entry.
 const ADVERTISED_FACTS = ['parameters', 'bits_per_weight', 'file_bytes', 'declared_name'];
+// Ollama pulls a model by the name it lists it under, so for a model read through Ollama that name is how others get it.
+const OLLAMA_SOURCE = 'ollama';
 
 // What most of the peers serving a model say of it, for a model this node does not hold:
 // the middle figure, or the commonest wording. Null when none of them says.
@@ -81,13 +84,16 @@ export class PeerNetwork extends EventEmitter {
   #paying = new Map(); // nonce of a payment of ours -> { session, answered, failed } while its provider has yet to answer
   #demand = new Map(); // model id -> the multiple of its default price that demand has pushed a model to
   #observed = new Map(); // peer id -> how its answers to our requests went; kept across reconnects, not restarts
+  #loaded;
+  #wanted;
 
   // `moderator` judges a peer's conversation before an engine reads it (server/moderation.js);
   // `licenses` gives the license record of one of this node's models (server/licenses.js); `receipts` is
   // the store `accounting` writes to, read here to pass receipts on; `cashier` sells credit to
   // peers and buys it from them where the owner allows (server/cashier.js). A peer that sends
-  // nothing for `replyInactivityMs` while it owes a reply is given up on.
-  constructor({ identity, settings, registry, accounting, receipts, remembered, moderator, licenses, cashier, replyInactivityMs = REPLY_INACTIVITY_TIMEOUT_MS }) {
+  // nothing for `replyInactivityMs` while it owes a reply is given up on. `loaded` says which local
+  // models an engine holds in memory (server/loaded-models.js).
+  constructor({ identity, settings, registry, accounting, receipts, remembered, moderator, licenses, cashier, loaded, replyInactivityMs = REPLY_INACTIVITY_TIMEOUT_MS }) {
     super();
     this.#identity = identity;
     this.#settings = settings;
@@ -100,6 +106,9 @@ export class PeerNetwork extends EventEmitter {
     this.#moderator = moderator;
     this.#licenses = licenses;
     this.#cashier = cashier;
+    this.#loaded = loaded;
+    this.#wanted = new WantedList(identity.peerId);
+    this.#wanted.on('changed', () => this.emit('changed'));
   }
 
   async start() {
@@ -165,7 +174,7 @@ export class PeerNetwork extends EventEmitter {
         fingerprint,
         verified,
         name: claimed('name'),
-        ...Object.fromEntries([...ADVERTISED_FACTS, 'license'].map(field => [field, claimed(field)])),
+        ...Object.fromEntries([...ADVERTISED_FACTS, 'license', 'ollama_tag'].map(field => [field, claimed(field)])),
         peers: served.length,
         price: Math.min(...prices),
         typical_price: typical,
@@ -173,11 +182,29 @@ export class PeerNetwork extends EventEmitter {
           peer_id: session.remotePeerId,
           nickname: session.nickname,
           price: model.price,
+          loaded: model.loaded,
           far_above_typical: farAboveTypical(model.price, typical),
           standing: this.#accounting.account(session.remotePeerId).standing,
         })).sort((a, b) => a.price - b.price),
       };
     }).sort((a, b) => b.peers - a.peers || (a.model_id < b.model_id ? -1 : 1));
+  }
+
+  // Models asked for that nobody served, here or by peers' account, from `WantedList.list`.
+  wanted() {
+    return this.#wanted.list();
+  }
+
+  // Notes that this node's owner asked for a model and nobody served it: by its id, and by the
+  // name asked for when that is all there was. Peers' catalogs fill in what they know of it.
+  wantedHere(modelId, name = null) {
+    this.#wanted.asked({ name, ...this.#knownAs(modelId) }, this.#identity.peerId);
+  }
+
+  // A model by its id, with what peers' catalogs say of how to find it.
+  #knownAs(modelId) {
+    const listed = this.models().find(model => model.model_id === modelId);
+    return listed ? { model_id: modelId, name: listed.name, fingerprint: listed.fingerprint, ollama_tag: listed.ollama_tag } : { model_id: modelId };
   }
 
   // Whether the owner offers a local model to peers and its license does not forbid it. Models start private.
@@ -213,7 +240,7 @@ export class PeerNetwork extends EventEmitter {
     const queue = rankProviders(serving.flatMap(session => {
       const offer = this.#affordable(session, modelId);
       const peerId = session.remotePeerId;
-      return offer ? [{ session, price: offer.price, standing: this.#accounting.standingWith(peerId), observations: this.#observations(peerId) }] : [];
+      return offer ? [{ session, price: offer.price, warm: offer.loaded, standing: this.#accounting.standingWith(peerId), observations: this.#observations(peerId) }] : [];
     }), performance.now()).map(candidate => candidate.session);
     if (!queue.length) throw new PeerError('Every peer that serves this model asks more than your price limit');
 
@@ -359,6 +386,8 @@ export class PeerNetwork extends EventEmitter {
         fingerprint: model.fingerprint,
         ...Object.fromEntries(ADVERTISED_FACTS.map(field => [field, model.facts[field]])),
         license: licenseKey(model.facts.license),
+        loaded: this.#loaded.of(model),
+        ollama_tag: model.facts.source === OLLAMA_SOURCE ? model.name : null,
       })),
     });
   }
@@ -488,6 +517,7 @@ export class PeerNetwork extends EventEmitter {
     this.#sessions.set(link, session);
     this.#introduce(session);
     this.#gossip.connected(session);
+    this.#wanted.connected(session);
     // A payment whose answer was lost, to a crash or a dropped connection, is asked about again.
     for (const query of this.#cashier.unsettled(session.remotePeerId)) session.send({ type: 'payment_query', ...query });
     this.emit('changed');
@@ -498,6 +528,7 @@ export class PeerNetwork extends EventEmitter {
   #disconnected(session) {
     if (!session || !this.#sessions.delete(session.link)) return;
     this.#gossip.disconnected(session);
+    this.#wanted.disconnected(session);
     for (const [jobId, job] of this.#pending) {
       if (job.session === session) this.#finish(jobId, null, new PeerError('Peer disconnected'));
     }
@@ -526,6 +557,7 @@ export class PeerNetwork extends EventEmitter {
     cancel: (session, { job_id }) => {
       for (const job of this.#serving) if (job.session === session && job.jobId === job_id) job.controller.abort();
     },
+    wanted: (session, { models }) => this.#wanted.claimed(session.remotePeerId, models),
     receipt_offer: (session, { job_id, offer }) => this.#countersign(session, job_id, offer),
     receipt_signed: async (session, { job_id, receipt }) => {
       if (await this.#accounting.countersigned(session.remotePeerId, job_id, receipt)) this.#gossip.advertise([await receiptId(receipt)], session);
@@ -571,7 +603,10 @@ export class PeerNetwork extends EventEmitter {
     };
     if (this.#accounting.withholdsReceipts(peerId)) return refuse(COUNTERSIGN_REFUSAL);
     const local = this.#findOffered(model_id);
-    if (!local) return refuse('Model not served here');
+    if (!local) {
+      this.#wanted.asked(this.#knownAs(model_id), peerId);
+      return refuse('Model not served here');
+    }
     // Refused as busy, so the asker moves on to another peer; demand is not counted against a node that is not serving.
     if (!this.admits()) return refuse(BUSY_REFUSAL);
     if (this.#serving.size >= this.#settings.get('max_concurrent')) {

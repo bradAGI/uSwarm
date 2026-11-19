@@ -120,6 +120,11 @@ export class ReceiptStore {
     return true;
   }
 
+  // Every receipt this node is a party to, as provider or consumer.
+  own() {
+    return [...this.#own.values()].flatMap(file => file.map(entry => this.#receipts.get(entry.id)));
+  }
+
   // Receipts this node earned as provider, newest first: what it most wants others to hold.
   offered(limit = MAX_RECEIPTS_PER_MESSAGE) {
     return newestIds(this.#provided, limit).map(id => this.#receipts.get(id));

@@ -87,6 +87,11 @@ export class Accounting extends EventEmitter {
     return this.#ledger.totals();
   }
 
+  // The receipts this node is a party to: its dealings, dated and by model, where both sides signed.
+  ownReceipts() {
+    return this.#receipts.own();
+  }
+
   get receiptsHeld() {
     return this.#receipts.size;
   }

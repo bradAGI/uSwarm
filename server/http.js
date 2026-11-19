@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 
+import { ACTIVITY_PERIODS } from '../lib/activity.js';
 import { chatMessages } from '../lib/protocol.js';
 import { PaymentError } from './payments.js';
 import { InvalidSettings } from './settings.js';
@@ -14,6 +15,7 @@ const APP_ROOT = new URL('..', import.meta.url);
 // The page gets these files and nothing else on disk.
 const STATIC_FILES = {
   '/': ['index.html', 'text/html; charset=utf-8'],
+  '/lib/activity.js': ['lib/activity.js', 'text/javascript; charset=utf-8'],
   '/icon.svg': ['icon.svg', 'image/svg+xml'],
   '/sidecar.png': ['sidecar.png', 'image/png'],
   '/lib/conversations.js': ['lib/conversations.js', 'text/javascript; charset=utf-8'],
@@ -28,8 +30,8 @@ const EVENT_STREAM_HEADERS = { 'Content-Type': 'text/event-stream', 'Cache-Contr
 const LOCAL_HOSTNAMES = ['localhost', '127.0.0.1', '[::1]'];
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 const WALLET_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
-// The export is offered as a file to keep, under a name that says what it is.
-const CSV_HEADERS = { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="sidecar-payments.csv"', 'Cache-Control': 'no-store' };
+// An export is offered as a file to keep, under a name that says what it is.
+const csvHeaders = name => ({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'no-store' });
 const DEFAULT_MAX_TOKENS = 512;
 
 class HttpError extends Error {
@@ -249,7 +251,12 @@ export function createHttpServer(sidecar) {
     assertLocalHost(request);
     assertOwnPage(request);
     const { pathname } = new URL(request.url, 'http://localhost');
-    if (request.method === 'GET' && pathname === '/api/payments/export') return response.writeHead(200, CSV_HEADERS).end(sidecar.paymentsCsv());
+    if (request.method === 'GET' && pathname === '/api/payments/export') return response.writeHead(200, csvHeaders('sidecar-payments.csv')).end(sidecar.paymentsCsv());
+    if (request.method === 'GET' && pathname === '/api/activity/export') {
+      const days = Number(new URL(request.url, 'http://localhost').searchParams.get('days'));
+      if (!ACTIVITY_PERIODS.includes(days)) throw new HttpError(400, `days must be one of: ${ACTIVITY_PERIODS.join(', ')}`);
+      return response.writeHead(200, csvHeaders(`sidecar-activity-${days}-days.csv`)).end(sidecar.activityCsv(days));
+    }
     if (request.method === 'GET' && pathname === '/api/events') return streamState(sidecar, request, response);
     if (request.method === 'POST' && pathname === '/v1/chat/completions') return answerChat(sidecar, request, response);
     if (request.method === 'POST' && pathname === '/api/starter/pull') return streamStarterPull(sidecar, request, response);

@@ -160,6 +160,26 @@ export const ENGINES = {
   },
 };
 
+// llama-server as a router over the GGUF files in `modelsDir` (an absolute path): it loads a
+// model at its first request and can be told to unload it. Resolves to { url, model, unload() },
+// `model` being the name it lists the first file under.
+export async function startLlamaRouter(t, modelsDir) {
+  const port = await freePort();
+  await startUntil(t, 'llama-server', ['--models-dir', modelsDir, '--host', '127.0.0.1', '--port', String(port)], 'stderr', 'listening on');
+  const url = `http://127.0.0.1:${port}/v1`;
+  const [{ id: model }] = (await (await fetch(`${url}/models`)).json()).data;
+  const unload = async () => {
+    const response = await fetch(`http://127.0.0.1:${port}/models/unload`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model }) });
+    if (!response.ok) throw new Error(`the router did not unload ${model}: ${response.status}`);
+    // The router answers before the model's process has ended, and announces nothing when it has.
+    for (;;) {
+      const [{ status }] = (await (await fetch(`${url}/models`)).json()).data;
+      if (status.value === 'unloaded') return;
+    }
+  };
+  return { url, model, unload };
+}
+
 // An engine that streams replies without ever reporting token usage (tests/usageless-engine.js),
 // waiting `pauseMs` between the pieces of a reply. Resolves to its OpenAI base URL.
 export async function startUsagelessEngine(t, pauseMs = 0) {

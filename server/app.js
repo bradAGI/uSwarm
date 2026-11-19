@@ -11,6 +11,7 @@ import { loadOrCreateIdentity } from './identity-store.js';
 import { Ledger } from './ledger.js';
 import { ModelFacts } from './model-facts.js';
 import { licenseOf, loadLicenseOverrides } from './licenses.js';
+import { LoadedModels } from './loaded-models.js';
 import { createModerator, loadBlockedTerms } from './moderation.js';
 import { PeerNetwork } from './peers.js';
 import { ReceiptStore } from './receipt-store.js';
@@ -59,6 +60,7 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
   const remembered = await RememberedPeers.open(join(dataDir, 'peers.json'));
   const facts = await ModelFacts.open(join(dataDir, 'model-facts.json'), { lookup: { baseUrl: hubUrl, enabled: () => settings.get('license_lookup') } });
   const registry = new EngineRegistry(apiKey, facts);
+  const loaded = new LoadedModels({ registry, apiKey });
   // Both files are the owner's own statements, read once: a change takes effect when the node starts again.
   const licenseOverrides = await loadLicenseOverrides(join(dataDir, 'licenses.json'));
   const licenses = model => licenseOf(model, licenseOverrides);
@@ -74,11 +76,11 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
   const accounting = new Accounting({ identity, ledger, receipts, settings, countersignTimeoutMs, bought: peerId => cashier.boughtBy(peerId) });
   // Credit counts from the moment the journal holds a settled payment, however the node came to know of it.
   cashier.on('sold', () => accounting.purchased());
-  const network = new PeerNetwork({ identity, settings, registry, accounting, receipts, remembered, moderator, licenses, cashier, replyInactivityMs });
+  const network = new PeerNetwork({ identity, settings, registry, accounting, receipts, remembered, moderator, licenses, cashier, loaded, replyInactivityMs });
   const sharing = new SharingGate(settings, shell);
   network.admits = () => sharing.admits();
   const starter = new Starter({ engineUrl: ollamaUrl });
-  const sidecar = new Sidecar({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, shell });
+  const sidecar = new Sidecar({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, loaded, shell });
 
   // A fingerprint that took time to work out changes the model's id, and a license that was looked up
   // changes what may be shared and sold; peers and the page are then told.
