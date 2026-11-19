@@ -12,11 +12,12 @@ Peer-to-peer inference over the engines you already run. Sidecar connects your i
 
 - **Bring your own engine** — Sidecar runs no models itself. It talks to any OpenAI-compatible server, so every model format your engine supports works
 - **Pick any model** — models from your engines and models peers serve appear in one list; a chat is answered locally when you have the model, by a peer when you do not
+- **A model is its exact weights** — two peers serve the same model only when they hold the same file, known by its fingerprint; nothing is guessed from a name
 - **The best peer, chosen for you** — your node ranks the peers that serve a model by how they have treated your own requests (answers, speed, recent failures), by price and by credit standing, moves on when one is busy or drops out, and tells you who answered
-- **Share what you choose** — every model is offered to peers until you mark it private, unless its license forbids sharing; a private model stays yours to chat with
+- **Share what you choose** — every model is private until you share it, and one whose license forbids sharing, or that cannot chat, is never offered; a private model stays yours to chat with
 - **A content check before strangers are served** — a built-in filter, your own blocked terms and, if you name one, a safety model judge every peer request before an engine reads it
 - **One credit for the whole network** — answering any peer earns credit and asking any peer spends it, with no central keeper, blockchain or token: both sides sign a receipt for every request, and each node works out for itself, from the receipts, how much to honor
-- **Posted prices** — every model has a price in credits per token, set from the size and compression its name states and moved by demand within bounds you choose; both sides bill the price that was posted when the request was made, and you see what peers typically ask
+- **Posted prices** — every model has a price in credits per token, set from the size of its weights and moved by demand within bounds you choose; both sides bill the price that was posted when the request was made, and you see what peers typically ask for the same model
 - **Leaderboard** — each node's own ranking, by the service that reached it, drawn from signed receipts and not from what a peer claims
 - **Signed peer identities** — every node holds a key pair; credits and receipts are tied to it
 - **Conversations** — several chats side by side, replies formatted as Markdown as they stream, a stop button, and a system prompt per conversation
@@ -69,7 +70,7 @@ Open **Models**. While this device has no model, the page offers a first one thr
 
 - **Ollama is not installed**: the page links to Ollama's download for your platform, and shows the install command where there is one (`brew install ollama` when Homebrew is present, Ollama's own install script on Linux). Sidecar never runs an installer for you. Come back to the window and it looks again.
 - **Ollama is installed but not running**: **Start Ollama** runs `ollama serve` as a child of the node, on Ollama's usual address. The node stops it again when it closes. An Ollama that is already running is used as it is and never stopped.
-- **Ollama is running**: pick one of the starter models. It is downloaded through Ollama's API with its progress shown, and can be canceled; Ollama keeps what it has and resumes from there. When it is done, Ollama is added to the node's engines and the model appears in the list.
+- **Ollama is running**: pick one of the starter models. It is downloaded through Ollama's API with its progress shown, and can be canceled; Ollama keeps what it has and resumes from there. When it is done, Ollama is added to the node's engines and the model appears in the list. It is private like any other model unless you tick **Share the model with peers** before the download, and you can change that in the list at any time.
 
 The starter models are small ones under Apache-2.0 or MIT, which let you serve them to other people:
 
@@ -81,7 +82,7 @@ The starter models are small ones under Apache-2.0 or MIT, which let you serve t
 | `granite3.3:2b` | IBM | 1.5 GB | Apache-2.0 |
 | `phi4-mini:3.8b` | Microsoft | 2.5 GB | MIT |
 
-The list lives in `server/starter-data.js`, with the registry entry each size was read from. If `llama-server` or LM Studio's `lms` is installed, the page says how to start it; those fetch models their own way.
+The list lives in `server/starter-data.js`, with the registry entry each size and license was read from. It is only what is offered for download: once a model is on the device, its size, license and identity are read from the model itself. If `llama-server` or LM Studio's `lms` is installed, the page says how to start it; those fetch models their own way.
 ### The desktop app in the background
 
 Closing the window does not stop the node: the app stays in the menu bar (macOS) or the tray (Windows, and Linux desktops that show one), and keeps serving peers. The icon's menu shows how many peers are connected and whether you are sharing, and offers **Open Sidecar**, **Pause sharing**, **Check for updates** and **Quit**. The same commands are in the application menu under **Node**, which is where to find them on a Linux desktop without a tray, such as GNOME without an indicator extension. Starting the app a second time brings the running one's window back.
@@ -191,7 +192,7 @@ To have it start when you sign in, create a task in Task Scheduler that runs tha
 
 ## Engines and model formats
 
-Sidecar finds engines running on this device at their usual addresses and lists them under **Settings**: tick the ones to use. An engine elsewhere, or on another port, is added by its address there or with `--engine` (repeat it for more than one). Sidecar lists whatever models each engine serves.
+Sidecar finds engines running on this device at their usual addresses and lists them under **Settings**: tick the ones to use. An engine elsewhere, or on another port, is added by its address there or with `--engine` (repeat it for more than one). Sidecar lists whatever models each engine serves. A model from a newly added engine is private: share it with the box in its row of the **Models** list, or share everything an engine lists with **Share all** under **Engines** there.
 
 | Engine | Model formats | Platforms | Start it | Address |
 |---|---|---|---|---|
@@ -213,7 +214,7 @@ curl http://localhost:8000/v1/chat/completions \
   -d '{"model":"qwen2.5:0.5b","messages":[{"role":"user","content":"Hello!"}]}'
 ```
 
-`model` is a model name or id from `GET /v1/models`; without one, the first model on this device answers. `"mode"` is `"auto"` (default: this device if it has the model, else a peer), `"local"`, or `"p2p"`. `max_tokens` defaults to 512. The response adds a `sidecar` object saying who answered: `mode` (`local` or `p2p`), for a peer its `peer` id and `nickname`, the `price` per token and the `credits` the request cost, prompt and reply, and `truncated`, which is `true` when the reply stopped before it was finished.
+`model` is a model name or id from `GET /v1/models`; without one, the first model on this device answers. An id names one exact model. A name can be shared by several: it then means the model on this device, else the one the most peers serve under that name. `"mode"` is `"auto"` (default: this device if it has the model, else a peer), `"local"`, or `"p2p"`. `max_tokens` defaults to 512. The response adds a `sidecar` object saying who answered: `mode` (`local` or `p2p`), for a peer its `peer` id and `nickname`, the `price` per token and the `credits` the request cost, prompt and reply, and `truncated`, which is `true` when the reply stopped before it was finished.
 
 With `"stream": true` the reply arrives as it is generated, as server-sent events in the OpenAI format: `chat.completion.chunk` objects with the text in `choices[0].delta.content`, a closing chunk with the `finish_reason` and the `sidecar` object, a chunk with `usage` if you asked for it with `"stream_options": {"include_usage": true}`, then `data: [DONE]`. A chat that fails before any text is answered with an ordinary error status: 404 when nobody serves the model, 503 when every peer was busy, 422 when every peer declined the request after its content check, 502 for any other failure of an engine or of the peers. One that fails after text has been sent ends where it stopped: its closing chunk has `finish_reason` `"length"` and `sidecar.truncated` `true`, and there is no `usage`, because no engine reported one. Closing the connection cancels the chat, streamed or not, and the engine stops generating, on your device or on the peer's.
 
@@ -221,7 +222,7 @@ The server listens on loopback only and has no authentication. `--host 0.0.0.0` 
 
 ## How it works
 
-1. Each node asks its engines which models they serve and offers those models to its peers, except the ones its owner keeps private
+1. Each node asks its engines which models they serve, works out which exact weights each one is, and offers its peers the models its owner has chosen to share
 2. Nodes find each other from memory, through each other, on public Nostr relays and in the BitTorrent DHT, and talk over QUIC, directly wherever the network allows it
 3. A chat for a model one of your engines serves is answered there; otherwise it goes to the best peer that serves it, and on to the next one if that peer is busy, refuses, has changed its price or drops out before it has sent any text. Before a node answers a peer it checks the conversation, and one the check declines never reaches an engine
 4. The reply is passed on piece by piece as the engine generates it. A peer that stops midway leaves the reply cut short: another peer's text is never joined onto it
@@ -229,7 +230,28 @@ The server listens on loopback only and has no authentication. `--host 0.0.0.0` 
 6. The provider signs a receipt for it, the consumer checks it against its own figures and signs it too, and both pass it on to their peers
 7. Every node works out from its own ledger and the receipts it holds how much credit each peer has with it, and ranks the peers it knows of
 
-A model's id is derived from its name, so two nodes serving `qwen2.5:0.5b` count as the same model, and the same weights under two different names do not.
+### What counts as the same model
+
+**A model is its exact weights.** Two peers serve the same model only when they hold the same file. Every model has a fingerprint, and its id on the network follows from the fingerprint alone, so the name an engine gives a model changes nothing: the same file under two names is one model, and two files under one name are two.
+
+The same model in another format or at another quantization is a separate entry, and that is deliberate. It answers differently. Measured on real models at temperature 0, the identical file agrees with itself on 99 to 100 percent of answers, and on 96 percent across two engines (llama-server and Ollama); an MLX 4-bit copy and a GGUF copy of the same small model agree on only 48 to 60 percent, no better than two neighboring models do. A request sent to "the same model" in another file would get another model's answer. Models' own metadata does not help either: only about one model in nine states which model it was converted from. So nothing is grouped by name, by family or by a rule such as "4-bit or better".
+
+Where the fingerprint comes from:
+
+| Engine | Fingerprint |
+|---|---|
+| llama-server | The SHA-256 of the GGUF file it loaded (for a model split over several files, of the files' SHA-256s) |
+| Ollama | The SHA-256 of the weights file, which Ollama states. The same GGUF in llama-server has the same fingerprint, so the two serve one model. The digest of the tag's manifest, which also covers the template and parameters, is shown beside it and is not part of the identity |
+| MLX, vLLM | The Hugging Face repository and the exact revision in the local cache |
+| LM Studio, an engine on another machine | None: the engine states nothing to tell the weights by |
+
+A model with no fingerprint goes by its name and is marked **not verified**. Two peers that give the same name for such a model are taken to serve the same one, because nothing better is known; it never counts as the same model as a fingerprinted one. A fingerprint a peer advertises is that peer's claim: nothing proves a peer runs the file it names.
+
+Reading a file of many gigabytes takes a while. Until that is done the model is offered under its name, marked not verified; its id then changes once, to the one that follows from its fingerprint, and never again. Requests already on their way are still served, the chat keeps its chosen model, and the hash is kept in `model-facts.json` so the file is read once.
+
+**Which copy others serve.** Each row of the Models list shows how many peers serve that exact model. When enough peers serve a different copy that calls itself by the same name as one of yours, and more than serve yours, the model's details say so and name that copy exactly: the Hugging Face repository and revision, or the file's SHA-256 and what peers call it. Peers count by their standing with you where any has some, so a crowd of new identities cannot make a copy look popular. It is a hint and nothing more: nothing is downloaded, replaced or ranked lower.
+
+**Can it chat?** Engines also list speech, embedding and other models. When you share a model, the node asks it for one token; a model that fails is marked **Cannot chat** and is not offered to peers. Only models you share are asked, because an engine loads a model to answer. The answer is remembered per fingerprint; sharing the model again asks once more.
 
 ### The chat
 
@@ -243,7 +265,7 @@ Your node scores every peer that serves the model and asks the best one first. T
 
 - **Success rate** of your last 20 requests to it. A peer you have never asked ranks between a proven one and a failing one, and a reply that stopped midway counts as a failure.
 - **Speed**, in billed tokens per second over those answers, timed from the first piece of each reply to its end. The wait before the first piece is left out: it grows with the length of your own prompt, so it says little about the peer.
-- **Price** it posts for this model: cheaper is better, and a peer asking more than `max_price` times the model's default price is not asked at all. Your node works that default out for itself from the model's name, so a peer cannot raise the limit by claiming a larger model.
+- **Price** it posts for this model: cheaper is better, and a peer asking more than you are willing to pay is not asked at all (see [Prices](#prices)).
 - **Standing**: your credit with the peer, as far as your node can tell from the receipts it holds. A peer you served, or whose own providers you served, is the likeliest to say yes.
 
 A peer that fails or says it is busy is held back for two seconds, doubling with each failure in a row up to five minutes, and its next answer clears that. While it is held back it is asked only after every other peer. The record is kept in memory and starts over when the node restarts. The Peers list shows each peer's success rate and speed, and every reply in the chat names who answered it.
@@ -280,21 +302,20 @@ The newcomer allowance is `refuse_threshold` without its sign, and what is left 
 
 ### Prices
 
-Every model a node offers has a price in credits per token, posted in the node's catalog. Provider and asker work out a model's default price from its name alone, with the same rule (`lib/pricing.js`). The name is what a model's id is derived from, so both hold it, and nothing else a provider says about a model, such as its size, is used.
+Every model a node offers has a price in credits per token, posted in the node's catalog.
 
-- **Size.** One credit for each started billion parameters. The count is the one the name states (`7b`, `0.5B`, `135M`, `8x7B`). For a well-known model whose usual name states none (`phi4`, `mistral-large`, `codestral`, `gemma3`, `llama3.3`, `deepseek-r1`, `gpt-oss` and others), it comes from a small table, `lib/model-sizes.js`, where each count cites the page it was read from.
-- **Compression.** The price is multiplied by the bits per weight over 16. What an engine spends on a token is the weights it reads through, their count times their width, so a model at 4 bits costs a quarter of the same model at 16. `Q8_0`, `8bit` and `Int8` halve the price; `Q4_K_M`, `4bit`, `AWQ` and `GPTQ` quarter it; `fp16`, `F16` and `F32` leave it whole. A name that states no width is taken at full precision, with one exception: a name in Ollama's `model:tag` form is taken as 4-bit, because that is what Ollama's library ships under its plain tags.
-- The result is rounded up to a whole credit and is never less than 1.
+**The default price** is one credit per token for each started gigabyte (10⁹ bytes) of the model's weights on disk, and never less than 1. The size is read from the model itself: the GGUF file, what Ollama reports, or the safetensors files in the Hugging Face cache. File size is the most direct measure of what serving costs, the memory an engine has to hold and read through for every token, and it already reflects both the parameter count and the quantization. A 4.7 GB file costs 5 credits per token, a 271 MB file 1, a 42.5 GB file 43. A model whose size cannot be read costs the base price of 1, and the page says its size is not known.
 
-So `meta-llama/Llama-3.3-70B-Instruct` costs 70, its `Q8_0` build 35, `llama3.3:70b` from Ollama 18, `phi4:latest` 4 and `qwen2.5:0.5b` 1.
+**What you pay.** Your node skips a peer whose price is too high, by two settings:
 
-The rule knows only what the name tells it. A model whose name states no size and that is not in the table costs 1, however large it is: buyers treat an unrecognized large model as a small one and skip a provider asking more than `max_price` credits per token for it. Likewise an Ollama tag that hides a full-precision build is priced as 4-bit. The way out is a name that says what the model is (most engines let you choose the name a model is served under), or an entry in the table: read the parameter count on the publisher's page, add it with that page as its source to `lib/model-sizes.js`, add a name that reaches it to `KNOWN_SIZES` in `tests/js/lib.test.js`, and send a pull request. Buyers recognize it once they run a version that has it.
+- `max_price`, a multiple. Where other peers serve the same exact model, a peer's price is measured against what those others typically ask (their median). A peer cannot move that by what it asks or by what it claims about the model: a provider that advertises a 400 GB model for a fingerprint others serve at 1 credit is held to 4. Where a peer is the only one serving a model there is no market to compare with, and the multiple is of the default price for the model's size: the size of your own copy if you hold the model, else the size the peer advertises, which is its claim and cannot be checked.
+- `max_price_credits`, a ceiling in credits per token that holds whatever anyone claims. It is the real protection against a lone provider, or a crowd of made-up ones, claiming a huge model.
 
 Demand moves the price. Each request a node has to turn away because all `max_concurrent` slots are full raises that model's price by half its default price, and each request it serves lowers it by a quarter, always between `price_floor` and `price_ceiling` times the default. Prices are whole credits. Nothing runs on a timer: a price changes only when a request arrives.
 
 A request carries the price its sender read from the catalog. The provider serves it only while that is still the posted price and otherwise refuses it as repriced; the asking node, which has received the new catalog by then, tries its other peers and then asks again at the new price. So both sides always multiply the same token count by the same price.
 
-Each node sees every price its peers post. Beside your own price, or the best one on offer for a model you do not have, the Models list shows the typical price: the median among the peers that serve the model, which one peer asking a great deal cannot move. A price more than twice the typical one is marked: yours in the list, each peer's in the model's details.
+Each node sees every price its peers post. Beside your own price, or the best one on offer for a model you do not have, the Models list shows the typical price: the median among the peers that serve that exact model, which one peer asking a great deal cannot move. A price more than twice the typical one is marked: yours in the list, each peer's in the model's details.
 
 ### Credits
 
@@ -318,7 +339,9 @@ Each provider judges for itself, so the asking node takes a declined request to 
 
 ### Model licenses
 
-Each model on your device is shown with what is known of its license: its name, whether sharing and paid serving are allowed, the conditions and notices it requires, and the source that was read. A model whose license forbids sharing is not offered to peers, and the app says so where you would share it. A model whose license nobody has read is still shared for credit, marked "license not verified". `licenses.json` in the data directory states terms of your own; see the [operator's guide](docs/OPERATORS.md). The state the node pushes carries, for each model, `shareable` and `sellable`; `sellable` is true only when the license allows paid serving, and nothing is sold yet.
+A model is under the license it declares: the `general.license` of its GGUF file, or the `license` of its model card in the Hugging Face cache. Nothing is inferred from a model's name. `server/license-terms.js` records, per license and never per model, whether sharing and paid serving are allowed, the conditions, and where the terms were read. Each model on your device is shown with that.
+
+A model whose license forbids sharing is not offered to peers, whatever you choose. A model that declares no license, or one nobody has read, is unknown: it can still be shared for credit, marked "license unknown", and is never sold. `licenses.json` in the data directory states terms of your own; see the [operator's guide](docs/OPERATORS.md). The state the node pushes carries, for each model, `shareable` and `sellable`; `sellable` is true only when the license allows paid serving, and nothing is sold yet.
 
 ### Finding and reaching peers
 
@@ -371,11 +394,12 @@ Edit these in the app, or pass them when starting a node. They are saved in `set
 | `moderation_model` | `--moderation-model` | (empty) | Name of a safety model one of your engines serves, asked about every peer request; while it cannot answer, peer requests are refused |
 | `price_floor` | `--price-floor` | `1` | Lowest price asked for a model, as a multiple of its default price |
 | `price_ceiling` | `--price-ceiling` | `4` | Highest price demand may push a model to, as a multiple of its default price; not below `price_floor` |
-| `max_price` | `--max-price` | `4` | Most you pay a peer, as a multiple of the model's default price; a peer that asks more is skipped |
+| `max_price` | `--max-price` | `4` | Most you pay a peer, as a multiple of what the other peers serving the same exact model typically ask, or of the model's default price where it is the only one; a peer that asks more is skipped |
+| `max_price_credits` | `--max-price-credits` | `256` | Most you pay a peer in credits per token, whatever the model and whatever the peer claims about it |
 | `nostr_relays` | `--nostr-relays` | nine public Nostr relays | Nostr relays (`ws` or `wss` URLs) where nodes find each other; empty to use none |
 | `dht_bootstrap` | `--dht-bootstrap` | two public entry points | Entry points to the BitTorrent DHT (`host:port`, IPv4), where nodes also find each other; empty to stay out of the DHT |
 | `iroh_relays` | `--iroh-relays` | iroh's four public relays | iroh relays (`http` or `https` URLs) that help nodes connect |
-| `private_models` | (none; the Models list or `PUT /api/settings`) | none | Names of your models that are not offered to peers (256 at most) |
+| `shared_models` | `--share` (repeat it), the Models list or `PUT /api/settings` | none | Names of your models, as their engines report them, that are offered to peers (256 at most). Every other model is private |
 | `share_when_idle` | (none; desktop app) | `false` | Serve peers only once keyboard and mouse have been untouched for `idle_minutes` |
 | `idle_minutes` | (none; desktop app) | `10` | Minutes away before peers are served, when `share_when_idle` is on |
 | `share_on_ac_only` | (none; desktop app) | `false` | Serve peers only while the machine is not on its battery |
@@ -384,7 +408,9 @@ Edit these in the app, or pass them when starting a node. They are saved in `set
 
 `npm start -- --help` lists the remaining options (`--port`, `--host`, `--data-dir`).
 
-The data directory also holds the identity key, the ledger (`ledger.json`) and the receipts (`receipts.jsonl`). Two more files in it are yours to write, and are read when the node starts: `blocked-terms.txt`, words and phrases the content check refuses (one per line, `#` for comments), and `licenses.json`, the license terms you hold for your models.
+Earlier versions shared every model except those in `private_models`. A settings file that still has that list keeps its meaning once: the first time the node starts and has asked its engines, every model they list that is not in the old list is put in `shared_models`, the file is rewritten without `private_models`, and one line in the log says how many models stay shared. A model that appears later is private. An engine that cannot be reached at that first start contributes no models, so its models end up private; share them again in the Models list.
+
+The data directory also holds the identity key, the ledger (`ledger.json`), the receipts (`receipts.jsonl`) and what was read of your model files (`model-facts.json`: headers, hashes, and whether a model answered a chat; delete it and it is worked out again). Two more files in it are yours to write, and are read when the node starts: `blocked-terms.txt`, words and phrases the content check refuses (one per line, `#` for comments), and `licenses.json`, the license terms you hold for your models.
 
 ## Operators
 
@@ -415,7 +441,7 @@ The payment tests settle on a real EVM chain that Hardhat runs inside the test p
 
 To run the desktop tests against a built app as well, build it with `npm run dist -- --dir` and name its executable: `SIDECAR_BUILT_APP=dist/mac-arm64/Sidecar.app/Contents/MacOS/Sidecar npm test`.
 
-The tests need `llama-server` on `PATH`. They reach no public server: nodes meet through a Nostr relay and a private DHT started on this machine, and connect without iroh relays. On Apple Silicon they also run MLX through `uvx`, which downloads a 135M-parameter model on first use.
+The tests need `llama-server` and `llama-gguf-split` on `PATH`, both part of llama.cpp. `SIDECAR_OLLAMA_DOCKER=1 npm test` also checks the Ollama fingerprint against a real Ollama in a throwaway Docker container, which downloads a 90 MB model. They reach no public server: nodes meet through a Nostr relay and a private DHT started on this machine, and connect without iroh relays. On Apple Silicon they also run MLX through `uvx`, which downloads a 135M-parameter model on first use.
 
 `npm run test:install` is kept apart because it needs Docker and the network. It installs from this working tree into Debian and Alpine containers, as root and as a user, starts the installed node, boots systemd in a container to run the service inside its sandbox, and removes everything again. The launchd agent is checked with `plutil` and never loaded.
 
