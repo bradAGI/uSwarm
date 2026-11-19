@@ -1,8 +1,9 @@
 import { readFile, rename, writeFile } from 'node:fs/promises';
 
 import { DEFAULT_REFUSE_THRESHOLD } from '../lib/credits.js';
-import { DEFAULT_TRACKERS } from '../lib/network.js';
 import { MAX_NICKNAME_LENGTH } from '../lib/protocol.js';
+import { DEFAULT_NOSTR_RELAYS } from './discovery.js';
+import { DEFAULT_IROH_RELAYS } from './swarm.js';
 
 const MAX_URLS = 16;
 export const MAX_PRIVATE_MODELS = 256;
@@ -11,7 +12,10 @@ export const DEFAULT_SETTINGS = {
   nickname: '',
   // Base URLs of OpenAI-compatible inference servers, e.g. http://localhost:11434/v1
   engines: [],
-  trackers: DEFAULT_TRACKERS,
+  // Nostr relays where nodes post their addresses to find each other.
+  nostr_relays: DEFAULT_NOSTR_RELAYS,
+  // iroh relays that help two nodes connect and carry their traffic while they cannot connect directly.
+  iroh_relays: DEFAULT_IROH_RELAYS,
   // A peer whose balance with us falls below this is refused.
   refuse_threshold: DEFAULT_REFUSE_THRESHOLD,
   // Most tokens one peer request may generate.
@@ -41,7 +45,8 @@ const positiveNumber = [v => Number.isFinite(v) && v > 0, 'Must be a positive nu
 const RULES = {
   nickname: [v => typeof v === 'string' && v.length <= MAX_NICKNAME_LENGTH, `Must be ${MAX_NICKNAME_LENGTH} characters or less`],
   engines: [urlList(['http:', 'https:']), 'Each engine must be an http or https URL'],
-  trackers: [urlList(['ws:', 'wss:']), 'Each tracker must be a ws or wss URL'],
+  nostr_relays: [urlList(['ws:', 'wss:']), 'Each Nostr relay must be a ws or wss URL'],
+  iroh_relays: [urlList(['http:', 'https:']), 'Each iroh relay must be an http or https URL'],
   refuse_threshold: [v => Number.isInteger(v) && v < 0, 'Must be a negative integer'],
   max_tokens: positiveInteger,
   max_concurrent: positiveInteger,

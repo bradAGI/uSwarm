@@ -1,4 +1,4 @@
-// Real pieces for the tests: a tracker, inference servers, and nodes on scratch directories.
+// Real pieces for the tests: a Nostr relay, inference servers, and nodes on scratch directories.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp } from 'node:fs/promises';
@@ -18,7 +18,7 @@ export const CHAT = { messages: [{ role: 'user', content: 'Once upon a time' }],
 
 export const scratchDir = () => mkdtemp(join(tmpdir(), 'sidecar-test-'));
 
-async function freePort() {
+export async function freePort() {
   const server = createServer().listen(0, '127.0.0.1');
   await once(server, 'listening');
   const { port } = server.address();
@@ -41,10 +41,10 @@ export async function startUntil(t, command, args, stream, readyText) {
   throw new Error(`${command} exited before it was ready`);
 }
 
-// A private WebSocket tracker, so tests never depend on public ones.
-export async function startTracker(t) {
-  const port = await startUntil(t, 'node', [join(ROOT, 'tests/tracker.js')], 'stdout', '');
-  return `ws://127.0.0.1:${port.trim()}`;
+// A private Nostr relay, so tests never depend on public ones. Listens on `port` when given, else on a free one.
+export async function startRelay(t, port = 0) {
+  const listening = await startUntil(t, 'node', [join(ROOT, 'tests/relay.js'), String(port)], 'stdout', '');
+  return `ws://127.0.0.1:${listening.trim()}`;
 }
 
 // Engines a user might run. Each resolves to { url, model }: its OpenAI base URL and the model name it serves.

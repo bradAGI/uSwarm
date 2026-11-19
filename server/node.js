@@ -22,7 +22,8 @@ const USAGE = `Usage: node server/node.js [options]
   --price-floor <x>        Lowest price asked for a model, as a multiple of its default price
   --price-ceiling <x>      Highest price demand may push a model to, as a multiple of its default price
   --max-price <x>          Most this node pays a peer, as a multiple of the model's default price
-  --trackers <a,b>         WebSocket trackers, comma separated
+  --nostr-relays <a,b>     Nostr relays where nodes find each other, comma separated ("" to find nobody)
+  --iroh-relays <a,b>      iroh relays that help nodes connect, comma separated ("" for direct connections only)
   --data-dir <dir>         Where the identity key, settings and ledger are kept (default: ~/.sidecar)
 
   Options given here are saved as settings; the Settings page changes the same values.
@@ -41,7 +42,8 @@ function readOptions() {
       'price-floor': { type: 'string' },
       'price-ceiling': { type: 'string' },
       'max-price': { type: 'string' },
-      trackers: { type: 'string' },
+      'nostr-relays': { type: 'string' },
+      'iroh-relays': { type: 'string' },
       'data-dir': { type: 'string', default: join(homedir(), '.sidecar') },
       help: { type: 'boolean', default: false },
     },
@@ -59,7 +61,8 @@ function readOptions() {
     price_floor: values['price-floor'] && Number(values['price-floor']),
     price_ceiling: values['price-ceiling'] && Number(values['price-ceiling']),
     max_price: values['max-price'] && Number(values['max-price']),
-    trackers: values.trackers?.split(',').filter(Boolean),
+    nostr_relays: values['nostr-relays']?.split(',').filter(Boolean),
+    iroh_relays: values['iroh-relays']?.split(',').filter(Boolean),
   };
   return {
     dataDir: values['data-dir'],
