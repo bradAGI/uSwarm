@@ -52,7 +52,8 @@ export async function startRelay(t, port = 0) {
 export const ENGINES = {
   'llama-server': async (t, model = MODEL) => {
     const port = await freePort();
-    await startUntil(t, 'llama-server', ['-m', model, '--host', '127.0.0.1', '--port', String(port)], 'stderr', 'listening on');
+    // --metrics: tests read from it how many tokens the engine has written.
+    await startUntil(t, 'llama-server', ['-m', model, '--metrics', '--host', '127.0.0.1', '--port', String(port)], 'stderr', 'listening on');
     return { url: `http://127.0.0.1:${port}/v1`, model };
   },
   mlx: async t => {
