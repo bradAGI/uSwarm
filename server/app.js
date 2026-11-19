@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { OLLAMA_URL } from './detect.js';
 import { Accounting } from './accounting.js';
 import { Cashier } from './cashier.js';
+import { Cluster } from './cluster.js';
 import { EngineError, EngineRegistry } from './engines.js';
 import { HUB_URL } from './hf-hub.js';
 import { createHttpServer } from './http.js';
@@ -80,7 +81,8 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
   const sharing = new SharingGate(settings, shell);
   network.admits = () => sharing.admits();
   const starter = new Starter({ engineUrl: ollamaUrl });
-  const sidecar = new Sidecar({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, loaded, shell });
+  const cluster = new Cluster({ settings, network });
+  const sidecar = new Sidecar({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, loaded, shell });
 
   // A fingerprint that took time to work out changes the model's id, and a license that was looked up
   // changes what may be shared and sold; peers and the page are then told.

@@ -43,6 +43,10 @@ The check lowers risk and guarantees nothing. The word filter is English only, m
 
 Every model is private until you share it: tick it in the Models list, use **Share all** on an engine, or start the node with `--share <name>`. A model is its exact weights, so the same model in another file or format is a separate entry. A model that cannot chat is not offered.
 
+## Clusters of your own machines
+
+A cluster lends one machine's memory to a model another of your machines runs, through llama.cpp's `rpc-server`, which has no authentication. Sidecar keeps it on loopback, starts it only for machines you paired, and lets only an authenticated tunnel reach it. It cannot encrypt that traffic or stop a device on your network from intercepting it: use a cluster only on a network you trust, never on public Wi-Fi, and forget a machine you no longer own. A model in a cluster is shared with peers only if you share it, like any other.
+
 ## Model licenses
 
 A model's license decides whether you may serve it and whether you may charge. Sidecar reads the license a model declares, never its name, and looks it up in `server/license-terms.js`. The Models view says where each was read.

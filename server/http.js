@@ -7,6 +7,7 @@ import { ACTIVITY_PERIODS } from '../lib/activity.js';
 import { chatMessages } from '../lib/protocol.js';
 import { PaymentError } from './payments.js';
 import { InvalidSettings } from './settings.js';
+import { ClusterError } from './cluster.js';
 import { CHAT_MODES, ChatError } from './sidecar.js';
 import { StarterError } from './starter.js';
 
@@ -227,6 +228,25 @@ export function createHttpServer(sidecar) {
       sidecar.cancelStarterPull();
       return sidecar.starterStatus();
     },
+    // Running one model across the owner's own machines. Each body is read, which is what keeps
+    // another website from posting here.
+    'POST /api/cluster/pairing': async request => {
+      await readJson(request);
+      return sidecar.openClusterPairing();
+    },
+    'POST /api/cluster/pair': async request => {
+      const { peer_id: peerId, code } = await readJson(request);
+      if (typeof peerId !== 'string' || typeof code !== 'string') throw new HttpError(400, 'peer_id and code must be strings');
+      return sidecar.pairClusterMachine(peerId, code);
+    },
+    'POST /api/cluster/start': async request => {
+      await readJson(request);
+      return sidecar.startClusterEngine();
+    },
+    'POST /api/cluster/stop': async request => {
+      await readJson(request);
+      return sidecar.stopClusterEngine();
+    },
     // Payments. Nothing here sends money: that happens only between nodes, within the owner's
     // limits. These show the wallet and the records, and take the owner's acceptance of the disclosure.
     'GET /api/wallet': () => sidecar.walletStatus(),
@@ -272,7 +292,7 @@ export function createHttpServer(sidecar) {
 
   return createServer((request, response) => {
     handle(request, response).catch(e => {
-      const status = e instanceof HttpError || e instanceof ChatError || e instanceof StarterError ? e.status
+      const status = e instanceof HttpError || e instanceof ChatError || e instanceof StarterError || e instanceof ClusterError ? e.status
         : e instanceof InvalidSettings ? 400
           // A payments request that cannot be met as things stand, such as accepting a disclosure that is no longer in force.
           : e instanceof PaymentError ? 409 : 500;
