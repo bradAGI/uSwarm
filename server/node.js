@@ -1,116 +1,70 @@
 #!/usr/bin/env node
-// Headless Sidecar peer: joins the swarm and serves one model from any
-// OpenAI-compatible inference server, with no browser involved.
-import { createHash } from 'node:crypto';
-import { mkdir } from 'node:fs/promises';
+// Runs a Sidecar node: the local page and API, the engines behind it, and its place in the swarm.
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
-import WebTorrent from 'webtorrent';
+import { startSidecar } from './app.js';
+import { InvalidSettings } from './settings.js';
 
-import { joinBeacon } from '../lib/beacon.js';
-import { DEFAULT_REFUSE_THRESHOLD } from '../lib/credits.js';
-import { BEACON_CONTENT, BEACON_NAME, DEFAULT_TRACKERS, ICE_SERVERS } from '../lib/network.js';
-import { loadOrCreateIdentity } from './identity-store.js';
-import { Ledger } from './ledger.js';
-import { createProviderWire } from './provider.js';
-import { seedModelFile } from './seeder.js';
-import { Upstream } from './upstream.js';
+const DEFAULT_PORT = 8000;
+const USAGE = `Usage: node server/node.js [options]
 
-const BYTES_PER_GB = 1e9;
-const USAGE = `Usage: node server/node.js --upstream <url> --model <name> [options]
-
-  --upstream <url>         OpenAI-compatible base URL, e.g. http://localhost:11434/v1 (Ollama),
-                           http://localhost:8000/v1 (vLLM), http://localhost:8080/v1 (llama-server)
-  --model <name>           Model name as the inference server knows it
-  --seed <file.gguf>       Also offer this model file for peers to download; repeat for more files
-  --model-size-gb <n>      Model size, which sets credits per token (default: 0, i.e. 1 credit per token)
+  --engine <url>           OpenAI-compatible base URL of an inference server; repeat for more, e.g.
+                           http://localhost:8000/v1 (vLLM), http://localhost:11434/v1 (Ollama),
+                           http://localhost:8080/v1 (llama-server, MLX)
+  --port <n>               Port for the page and the API (default: ${DEFAULT_PORT}; 0 picks a free one)
+  --host <address>         Interface to listen on (default: 127.0.0.1)
   --nickname <name>        Name shown to peers
-  --max-tokens <n>         Most tokens a single peer request may generate (default: 2048)
-  --refuse-threshold <n>   Stop serving a peer once its balance drops below this (default: ${DEFAULT_REFUSE_THRESHOLD})
-  --trackers <a,b>         WebSocket trackers, comma separated (default: the app's public trackers)
-  --data-dir <dir>         Where the identity key and ledger are kept (default: ~/.sidecar)
+  --max-tokens <n>         Most tokens a single peer request may generate
+  --refuse-threshold <n>   Stop serving a peer once its balance drops below this negative number
+  --trackers <a,b>         WebSocket trackers, comma separated
+  --data-dir <dir>         Where the identity key, settings and ledger are kept (default: ~/.sidecar)
 
-  SIDECAR_UPSTREAM_API_KEY is sent as a bearer token to the inference server when set.`;
+  Options given here are saved as settings; the Settings page changes the same values.
+  SIDECAR_ENGINE_API_KEY is sent as a bearer token to the engines when set.`;
 
 function readOptions() {
   const { values } = parseArgs({
     options: {
-      upstream: { type: 'string' },
-      model: { type: 'string' },
-      seed: { type: 'string', multiple: true, default: [] },
-      'model-size-gb': { type: 'string', default: '0' },
-      nickname: { type: 'string', default: '' },
-      'max-tokens': { type: 'string', default: '2048' },
-      'refuse-threshold': { type: 'string', default: String(DEFAULT_REFUSE_THRESHOLD) },
-      trackers: { type: 'string', default: DEFAULT_TRACKERS.join(',') },
+      engine: { type: 'string', multiple: true },
+      port: { type: 'string', default: String(DEFAULT_PORT) },
+      host: { type: 'string', default: '127.0.0.1' },
+      nickname: { type: 'string' },
+      'max-tokens': { type: 'string' },
+      'refuse-threshold': { type: 'string' },
+      trackers: { type: 'string' },
       'data-dir': { type: 'string', default: join(homedir(), '.sidecar') },
+      help: { type: 'boolean', default: false },
     },
   });
-  const numbers = {
-    modelSizeGb: Number(values['model-size-gb']),
-    maxTokens: Number(values['max-tokens']),
-    refuseThreshold: Number(values['refuse-threshold']),
+  if (values.help) {
+    console.log(USAGE);
+    process.exit(0);
+  }
+  const given = {
+    engines: values.engine,
+    nickname: values.nickname,
+    max_tokens: values['max-tokens'] && Number(values['max-tokens']),
+    refuse_threshold: values['refuse-threshold'] && Number(values['refuse-threshold']),
+    trackers: values.trackers?.split(',').filter(Boolean),
   };
-  const valid = values.upstream && values.model && numbers.modelSizeGb >= 0
-    && Number.isInteger(numbers.maxTokens) && numbers.maxTokens > 0 && numbers.refuseThreshold < 0;
-  if (!valid) throw new Error(USAGE);
-  return { ...values, ...numbers, trackers: values.trackers.split(',').filter(Boolean) };
+  return {
+    dataDir: values['data-dir'],
+    port: Number(values.port),
+    host: values.host,
+    settings: Object.fromEntries(Object.entries(given).filter(([, value]) => value !== undefined)),
+  };
 }
 
 async function main() {
-  const options = readOptions();
-  await mkdir(options['data-dir'], { recursive: true });
-  const identity = await loadOrCreateIdentity(join(options['data-dir'], 'identity.json'));
-  const ledger = await Ledger.open(join(options['data-dir'], 'ledger.json'));
-  const upstream = new Upstream({
-    baseUrl: options.upstream,
-    model: options.model,
-    apiKey: process.env.SIDECAR_UPSTREAM_API_KEY,
-  });
-  await upstream.assertServesModel();
-
-  // Peers only need an id that every node serving this model derives the same way.
-  const model = {
-    id: createHash('sha1').update(options.model).digest('hex'),
-    name: options.model,
-    sizeBytes: options.modelSizeGb * BYTES_PER_GB,
-  };
-  // One JSON object per line, so the output can be read by people and by programs.
-  const report = event => console.log(JSON.stringify(event));
-
-  const client = new WebTorrent({ dht: false, lsd: false, utp: false, tracker: { rtcConfig: { iceServers: ICE_SERVERS } } });
-  client.on('error', e => console.error('[p2p]', e.message));
-  const shared = [];
-  for (const path of options.seed) shared.push(await seedModelFile(client, path, options.trackers));
-  const beacon = Buffer.from(BEACON_CONTENT);
-  beacon.name = BEACON_NAME;
-  await joinBeacon(client, {
-    input: beacon,
-    trackers: options.trackers,
-    Wire: createProviderWire({
-      identity,
-      upstream,
-      ledger,
-      model,
-      shared,
-      nickname: options.nickname,
-      refuseThreshold: options.refuseThreshold,
-      maxTokens: options.maxTokens,
-      onServed: served => report({ event: 'served', ...served }),
-    }),
-  });
-  report({
-    event: 'ready',
-    peer_id: identity.peerId,
-    model_id: model.id,
-    model: model.name,
-    shared: shared.map(({ model_id, name }) => ({ model_id, name })),
-  });
+  const node = await startSidecar({ ...readOptions(), apiKey: process.env.SIDECAR_ENGINE_API_KEY });
+  // One JSON object on the first line, so a program that starts the node can find it.
+  console.log(JSON.stringify({ event: 'ready', peer_id: node.sidecar.peerId, url: node.url }));
+  console.log(`Sidecar is running. Open ${node.url}`);
 }
 
 main().catch(e => {
-  console.error(e.message);
+  console.error(e instanceof InvalidSettings ? `${e.message}\n\n${USAGE}` : e);
   process.exit(1);
 });

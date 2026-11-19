@@ -1,13 +1,16 @@
 services:
   sidecar:
-    image: python:3.15-slim
+    build: .
     ports:
       # Published on loopback only: the API has no authentication.
       - "127.0.0.1:${PORT:-8001}:8000"
     volumes:
-      - .:/app:ro
-    working_dir: /app
-    environment:
-      PYTHONUNBUFFERED: "1"
-    command: python3 serve.py 8000 --host 0.0.0.0
+      # The identity key, settings and ledger outlive the container.
+      - sidecar-data:/data
+    extra_hosts:
+      # Lets the node reach an engine on the host as http://host.docker.internal:<port>/v1
+      - "host.docker.internal:host-gateway"
     restart: unless-stopped
+
+volumes:
+  sidecar-data:

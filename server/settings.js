@@ -1,0 +1,90 @@
+import { readFile, rename, writeFile } from 'node:fs/promises';
+
+import { DEFAULT_REFUSE_THRESHOLD } from '../lib/credits.js';
+import { DEFAULT_TRACKERS } from '../lib/network.js';
+import { MAX_NICKNAME_LENGTH } from '../lib/protocol.js';
+
+const MAX_URLS = 16;
+
+export const DEFAULT_SETTINGS = {
+  nickname: '',
+  // Base URLs of OpenAI-compatible inference servers, e.g. http://localhost:11434/v1
+  engines: [],
+  trackers: DEFAULT_TRACKERS,
+  // A peer whose balance with us falls below this is refused.
+  refuse_threshold: DEFAULT_REFUSE_THRESHOLD,
+  // Most tokens one peer request may generate.
+  max_tokens: 2048,
+};
+
+function isUrl(value, protocols) {
+  if (typeof value !== 'string' || !URL.canParse(value)) return false;
+  return protocols.includes(new URL(value).protocol);
+}
+
+const urlList = protocols => value =>
+  Array.isArray(value) && value.length <= MAX_URLS && value.every(url => isUrl(url, protocols));
+
+const RULES = {
+  nickname: [v => typeof v === 'string' && v.length <= MAX_NICKNAME_LENGTH, `Must be ${MAX_NICKNAME_LENGTH} characters or less`],
+  engines: [urlList(['http:', 'https:']), 'Each engine must be an http or https URL'],
+  trackers: [urlList(['ws:', 'wss:']), 'Each tracker must be a ws or wss URL'],
+  refuse_threshold: [v => Number.isInteger(v) && v < 0, 'Must be a negative integer'],
+  max_tokens: [v => Number.isInteger(v) && v > 0, 'Must be a positive integer'],
+};
+
+export class InvalidSettings extends Error {
+  constructor(errors) {
+    super(`Invalid settings: ${Object.entries(errors).map(([key, reason]) => `${key}: ${reason}`).join('; ')}`);
+    this.errors = errors;
+  }
+}
+
+// Throws InvalidSettings unless every key in `patch` is a known setting with an acceptable value.
+export function validateSettings(patch) {
+  const errors = {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (!Object.hasOwn(RULES, key)) errors[key] = 'Unknown setting';
+    else if (!RULES[key][0](value)) errors[key] = RULES[key][1];
+  }
+  if (Object.keys(errors).length) throw new InvalidSettings(errors);
+}
+
+// Settings persisted as JSON. A change is validated as a whole and saved before it takes effect.
+export class SettingsStore {
+  #path;
+  #values;
+
+  constructor(path, values) {
+    this.#path = path;
+    this.#values = values;
+  }
+
+  static async open(path) {
+    let stored = {};
+    try {
+      stored = JSON.parse(await readFile(path, 'utf8'));
+    } catch (e) {
+      if (e.code !== 'ENOENT') throw e;
+    }
+    validateSettings(stored);
+    return new SettingsStore(path, { ...DEFAULT_SETTINGS, ...stored });
+  }
+
+  get(key) {
+    return this.#values[key];
+  }
+
+  all() {
+    return structuredClone(this.#values);
+  }
+
+  async update(patch) {
+    validateSettings(patch);
+    const next = { ...this.#values, ...structuredClone(patch) };
+    // Through a rename, so a crash never leaves half a file.
+    await writeFile(`${this.#path}.tmp`, JSON.stringify(next, null, 2));
+    await rename(`${this.#path}.tmp`, this.#path);
+    this.#values = next;
+  }
+}

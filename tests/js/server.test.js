@@ -1,13 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { generateKeyPair, identityFrom } from '../../lib/identity.js';
 import { WireSession } from '../../lib/peer-wire.js';
 import { loadOrCreateIdentity } from '../../server/identity-store.js';
+import { modelIdOf } from '../../server/engines.js';
+import { Leaderboard } from '../../server/leaderboard.js';
 import { Ledger } from '../../server/ledger.js';
+import { InvalidSettings, SettingsStore } from '../../server/settings.js';
 
 const scratchDir = () => mkdtemp(join(tmpdir(), 'sidecar-test-'));
 const newIdentity = () => generateKeyPair().then(identityFrom);
@@ -31,34 +34,35 @@ test('two sessions learn each other\'s key-derived id and deliver messages in or
   assert.equal(a.remotePeerId, bob.peerId);
   assert.equal(b.remotePeerId, alice.peerId);
 
-  a.send({ type: 'interested' });
+  a.send({ type: 'announce', nickname: 'a' });
   a.send({ type: 'request', job_id: 'j1', model_id: 'm', messages: [{ role: 'user', content: 'hi' }], max_tokens: 4 });
-  await a.send({ type: 'not_interested' });
+  await a.send({ type: 'catalog', models: [] });
   await b.receive('{}');
-  assert.deepEqual(inbox.b.map(m => m.type), ['interested', 'request', 'not_interested']);
+  assert.deepEqual(inbox.b.map(m => m.type), ['announce', 'request', 'catalog']);
 });
 
 test('nothing is sent or accepted before the hello, and altered frames are dropped', async () => {
   const [alice, bob] = await Promise.all([newIdentity(), newIdentity()]);
   let tamper = false;
   const { a, b, inbox, ready } = await connect(alice, bob, frame =>
-    tamper ? frame.replace('interested', 'unchoke') : frame);
+    tamper ? frame.replace('mallory', 'trusted') : frame);
+  const hi = nickname => ({ type: 'announce', nickname });
 
-  await a.send({ type: 'interested' });
-  await b.receive(JSON.stringify({ type: 'signed', payload: '{"type":"interested"}', seq: 1, signature: 'AAAA' }));
+  await a.send(hi('early'));
+  await b.receive(JSON.stringify({ type: 'signed', payload: JSON.stringify(hi('forged')), seq: 1, signature: 'AAAA' }));
   assert.deepEqual(inbox.b, []);
 
   a.hello();
   b.hello();
   await Promise.all([ready.a.promise, ready.b.promise]);
   tamper = true;
-  await a.send({ type: 'interested' });
+  await a.send(hi('mallory'));
   await b.receive('{}');
   assert.deepEqual(inbox.b, []);
   tamper = false;
-  await a.send({ type: 'choke' });
+  await a.send(hi('ada'));
   await b.receive('{}');
-  assert.deepEqual(inbox.b, [{ type: 'choke' }]);
+  assert.deepEqual(inbox.b, [hi('ada')]);
 });
 
 test('a session never pairs with its own key', async () => {
@@ -78,20 +82,49 @@ test('the node keeps the same peer id across restarts, in a file only its owner 
   const second = await loadOrCreateIdentity(path);
   assert.equal(second.peerId, first.peerId);
   assert.equal(second.publicKey, first.publicKey);
-  assert.equal((await stat(path)).mode & 0o777, 0o600);
+  // Windows has no owner-only mode bits to check.
+  if (process.platform !== 'win32') assert.equal((await stat(path)).mode & 0o777, 0o600);
 });
 
-test('the ledger survives a restart and a peer\'s balance is what it has been served, negated', async () => {
+test('the ledger survives a restart and a peer\'s balance is what it gave us minus what it took', async () => {
   const path = join(await scratchDir(), 'ledger.json');
   const ledger = await Ledger.open(path);
   assert.equal(ledger.balanceOf('peer-a'), 0);
-  ledger.recordServed('peer-a', 10);
-  ledger.recordServed('peer-b', 4);
-  await ledger.recordServed('peer-a', 5);
+  ledger.record('peer-a', { served: 10 });
+  ledger.record('peer-b', { used: 4 });
+  await ledger.record('peer-a', { served: 5, used: 2 });
 
   const reopened = await Ledger.open(path);
-  assert.equal(reopened.balanceOf('peer-a'), -15);
-  assert.equal(reopened.balanceOf('peer-b'), -4);
-  assert.equal(reopened.totalServed(), 19);
-  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { 'peer-a': 15, 'peer-b': 4 });
+  assert.equal(reopened.balanceOf('peer-a'), -13);
+  assert.equal(reopened.balanceOf('peer-b'), 4);
+  assert.deepEqual(reopened.totals(), { served: 15, used: 6 });
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { 'peer-a': { served: 15, used: 2 }, 'peer-b': { served: 0, used: 4 } });
+});
+
+test('only credits vouched for by someone else rank a peer, however much it claims', () => {
+  const board = new Leaderboard();
+  board.record('liar', { entries: [{ peer_id: 'liar', served_to_me: 1e9 }], my_total_served: 1e9 });
+  board.record('ann', { entries: [{ peer_id: 'bob', served_to_me: 30 }], my_total_served: 0 });
+  board.record('cat', { entries: [{ peer_id: 'bob', served_to_me: 12 }, { peer_id: 'ann', served_to_me: 5 }], my_total_served: 7 });
+  // A second report from the same peer replaces its first.
+  board.record('ann', { entries: [{ peer_id: 'bob', served_to_me: 40 }], my_total_served: 0 });
+
+  assert.deepEqual(board.rows(), [
+    { peer_id: 'bob', vouched: 52, vouchers: 2, self_reported: 0 },
+    { peer_id: 'ann', vouched: 5, vouchers: 1, self_reported: 0 },
+    { peer_id: 'liar', vouched: 0, vouchers: 0, self_reported: 1e9 },
+    { peer_id: 'cat', vouched: 0, vouchers: 0, self_reported: 7 },
+  ]);
+});
+
+test('stored settings that are no longer valid stop the node instead of being used', async () => {
+  const path = join(await scratchDir(), 'settings.json');
+  await writeFile(path, JSON.stringify({ refuse_threshold: 10 }));
+  await assert.rejects(SettingsStore.open(path), InvalidSettings);
+});
+
+test('the same model name gives the same id on every node', () => {
+  assert.equal(modelIdOf('qwen2.5:0.5b'), modelIdOf('qwen2.5:0.5b'));
+  assert.notEqual(modelIdOf('qwen2.5:0.5b'), modelIdOf('qwen2.5:1.5b'));
+  assert.match(modelIdOf('x'), /^[0-9a-f]{40}$/);
 });

@@ -1,0 +1,101 @@
+import { EventEmitter } from 'node:events';
+
+import { EngineError } from './engines.js';
+import { PeerError } from './peers.js';
+
+export const CHAT_MODES = ['auto', 'local', 'p2p'];
+
+// A chat that could not be answered, with the HTTP status that says why.
+export class ChatError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const sameList = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
+
+// The whole node behind one interface: engines on this device, the peer
+// network, settings and credits. Emits `changed` when its state does.
+export class Sidecar extends EventEmitter {
+  #identity;
+  #settings;
+  #ledger;
+  #registry;
+  #network;
+
+  constructor({ identity, settings, ledger, registry, network }) {
+    super();
+    this.#identity = identity;
+    this.#settings = settings;
+    this.#ledger = ledger;
+    this.#registry = registry;
+    this.#network = network;
+    network.on('changed', () => this.emit('changed'));
+  }
+
+  get peerId() {
+    return this.#identity.peerId;
+  }
+
+  state() {
+    const local = new Set(this.#registry.models().map(model => model.model_id));
+    return {
+      peer_id: this.#identity.peerId,
+      settings: this.#settings.all(),
+      engines: this.#registry.status(),
+      // A model an engine here serves is never listed as a network model.
+      network_models: this.#network.models().filter(model => !local.has(model.model_id)),
+      peers: this.#network.peers(),
+      totals: this.#ledger.totals(),
+      leaderboard: this.#network.leaderboard(),
+    };
+  }
+
+  // Asks the engines again what they serve, and tells peers.
+  async refreshEngines() {
+    await this.#registry.refresh(this.#settings.get('engines'));
+    this.#network.republish();
+    this.emit('changed');
+  }
+
+  async updateSettings(patch) {
+    const before = this.#settings.all();
+    await this.#settings.update(patch);
+    const after = this.#settings.all();
+    if (!sameList(before.trackers, after.trackers)) {
+      await this.#network.stop();
+      await this.#network.start();
+    }
+    if (!sameList(before.engines, after.engines)) await this.refreshEngines();
+    else this.#network.republish();
+    this.emit('changed');
+  }
+
+  // Answers from an engine on this device when one serves the model, else from a peer.
+  // `model` is a model id or name; without one, the first local model answers.
+  async chat({ model, messages, maxTokens, mode }) {
+    const local = model === undefined
+      ? this.#registry.models().map(m => this.#registry.find(m.model_id))[0]
+      : this.#registry.find(model);
+    if (model === undefined && !local) throw new ChatError(400, 'Name a model: no engine on this device serves one');
+    try {
+      if (local && mode !== 'p2p') {
+        const result = await local.engine.chat(local.model.name, messages, maxTokens);
+        return { ...result, model: local.model.name, source: 'local', peer: null };
+      }
+      if (mode === 'local') throw new ChatError(404, `No engine on this device serves "${model}"`);
+      const remote = local?.model ?? this.#network.models().find(m => m.model_id === model || m.name === model);
+      if (!remote) throw new ChatError(404, `No engine or peer serves "${model}"`);
+      const result = await this.#network.chat(remote.model_id, messages, maxTokens);
+      return { ...result, model: remote.name, source: 'p2p' };
+    } catch (e) {
+      if (e instanceof EngineError || e instanceof PeerError) throw new ChatError(502, e.message);
+      throw e;
+    }
+  }
+
+  stop() {
+    return this.#network.stop();
+  }
+}

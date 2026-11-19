@@ -1,15 +1,52 @@
 {
   "name": "sidecar",
+  "version": "3.0.0",
+  "description": "Peer-to-peer inference over the engines you already run",
   "private": true,
   "type": "module",
   "main": "desktop/main.js",
   "scripts": {
+    "start": "node server/node.js",
     "desktop": "electron .",
-    "test": "node --test tests/js/*.test.js"
+    "test": "node --test tests/js/*.test.js",
+    "dist": "electron-builder"
+  },
+  "build": {
+    "appId": "app.sidecar.desktop",
+    "productName": "Sidecar",
+    "files": [
+      "index.html",
+      "icon.svg",
+      "sidecar.png",
+      "lib/**",
+      "server/**",
+      "desktop/**"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.developer-tools"
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Development"
+    }
   },
   "devDependencies": {
     "bittorrent-tracker": "^11.2.3",
     "electron": "^45.4.1",
+    "electron-builder": "^26.18.0",
     "playwright": "^1.65.1"
   },
   "dependencies": {

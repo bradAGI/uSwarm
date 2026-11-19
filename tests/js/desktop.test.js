@@ -1,64 +1,59 @@
-// Drives the real desktop app: Electron, the real page, a real (tiny) model.
+// Drives the real desktop app: Electron, the node inside it, the real page, a real engine.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { _electron as electron } from 'playwright';
 
-import { PUBLIC_DIRS, PUBLIC_FILES, resolvePublicFile } from '../../desktop/public-files.js';
+import { ENGINES, ROOT, scratchDir } from './helpers.js';
 
-const ROOT = fileURLToPath(new URL('../..', import.meta.url));
-const MODEL = join(ROOT, 'tests/fixtures/stories260K.gguf');
-const LOAD_TIMEOUT_MS = 180_000;
+const TIMEOUT_MS = 300_000;
 
-test('only the app\'s own files resolve, however the path is dressed up', () => {
-  const resolve = pathname => resolvePublicFile('/app', `sidecar://app${pathname}`);
-  assert.equal(resolve('/'), '/app/index.html');
-  assert.equal(resolve('/lib/sha1.js'), '/app/lib/sha1.js');
-  for (const hidden of ['/serve.py', '/package.json', '/tests/fixtures/stories260K.gguf', '/lib/', '/lib/../serve.py',
-    '/vendor/../../etc/passwd', '/lib/%2e%2e/serve.py', '/../index.html/../serve.py', '/.git/config']) {
-    assert.equal(resolve(hidden), null, `${hidden} must not be served`);
-  }
-});
+test('the desktop app chats through an engine added in its settings, and keeps the settings', { timeout: TIMEOUT_MS }, async t => {
+  const engine = await ENGINES['llama-server'](t);
+  const profile = await scratchDir();
+  // Stored before first launch so the app never reaches for the public trackers.
+  await writeFile(join(profile, 'settings.json'), JSON.stringify({ trackers: ['ws://127.0.0.1:9'] }));
+  // Port 0: a free port, so the test never collides with a desktop app that is already open.
+  const app = await electron.launch({ args: [ROOT, `--user-data-dir=${profile}`], env: { ...process.env, SIDECAR_PORT: '0' } });
+  t.after(() => app.close());
+  const page = await app.firstWindow();
+  await page.locator('#disclaimer-accept-btn').click();
 
-test('the desktop app and the local server expose the same files', async () => {
-  const server = await readFile(join(ROOT, 'serve.py'), 'utf8');
-  const served = [...server.match(/^PUBLIC_FILES = \{(.*?)\}/ms)[1].matchAll(/: "\/(.+?)"/g)].map(m => m[1]);
-  const dirs = [...server.match(/^PUBLIC_DIRS = \((.*?)\)/m)[1].matchAll(/"\/(.+?)"/g)].map(m => m[1]);
-  assert.deepEqual([...new Set(served)].sort(), [...PUBLIC_FILES].sort());
-  assert.deepEqual(dirs.sort(), [...PUBLIC_DIRS].sort());
-});
+  await page.locator('#add-engine').click();
+  await page.locator('#s-engines').fill(engine.url);
+  await page.locator('#s-nickname').fill('ada');
+  await page.locator('#settings-form button').click();
+  await page.locator('#settings-status.ok').waitFor();
+  const stored = JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8'));
+  assert.deepEqual([stored.engines, stored.nickname], [[engine.url], 'ada']);
 
-test('the desktop app runs a model and answers a chat message', { timeout: 2 * LOAD_TIMEOUT_MS }, async () => {
-  const profile = await mkdtemp(join(tmpdir(), 'sidecar-desktop-'));
-  const app = await electron.launch({ args: [ROOT, `--user-data-dir=${profile}`] });
-  try {
-    const page = await app.firstWindow();
-    await page.locator('#disclaimer-accept-btn').click();
-    // Without cross-origin isolation the engine silently drops to one thread.
-    assert.equal(await page.evaluate(() => crossOriginIsolated), true);
-    assert.equal(await page.evaluate(() => fetch('/serve.py').then(r => r.status)), 404);
+  // The model the engine serves is listed, and opening it leads to a chat it answers.
+  await page.locator('#nav [data-filter="local"]').click();
+  await page.locator('#models-tbody tr').dblclick();
+  await page.locator('#chat-max-tokens').fill('12');
+  await page.locator('#chat-prompt').fill('Once upon a time');
+  await page.locator('#chat-prompt').press('Enter');
+  await page.locator('.chat-bubble.assistant:not(:text-is("Thinking…"))').waitFor({ timeout: TIMEOUT_MS });
+  const history = await page.evaluate(() => JSON.parse(localStorage.getItem('mt_chat_history')));
+  assert.deepEqual(history.map(m => m.role), ['user', 'assistant']);
+  assert.ok(history[1].content.length > 0);
 
-    await page.locator('#nav button[data-view="models"]').click();
-    await page.locator('#gguf-file').setInputFiles(MODEL);
-    await page.locator('#models-list [data-action="load"]').click();
-    await page.locator('#dl-status.ok').waitFor({ timeout: LOAD_TIMEOUT_MS });
+  // A chosen theme is still in force after the page loads again.
+  const theme = () => page.evaluate(() => document.documentElement.dataset.theme ?? 'system');
+  const before = await theme();
+  await page.locator('#theme-toggle').click();
+  const chosen = await theme();
+  assert.notEqual(chosen, before);
+  await page.reload();
+  await page.locator('#theme-toggle[data-theme]').waitFor();
+  assert.equal(await theme(), chosen);
 
-    await page.locator('#nav button[data-view="chat"]').click();
-    await page.locator('#chat-max-tokens').fill('12');
-    await page.locator('#chat-prompt').fill('Once upon a time');
-    await page.locator('#chat-prompt').press('Enter');
-    await page.waitForFunction(
-      () => JSON.parse(localStorage.getItem('mt_chat_history') ?? '[]').some(m => m.role === 'assistant'),
-      null, { timeout: LOAD_TIMEOUT_MS });
-    const history = await page.evaluate(() => JSON.parse(localStorage.getItem('mt_chat_history')));
-    assert.deepEqual(history.map(m => m.role), ['user', 'assistant']);
-    assert.ok(history[1].content.length > 0);
-  } finally {
-    await app.close();
-    await rm(profile, { recursive: true, force: true });
-  }
+  // Bad settings are refused and leave the stored ones alone.
+  await page.locator('#nav [data-view="settings"]').click();
+  await page.locator('#s-refuse_threshold').fill('5');
+  await page.locator('#settings-form button').click();
+  await page.locator('#settings-status.err').waitFor();
+  assert.deepEqual(JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8')), stored);
 });

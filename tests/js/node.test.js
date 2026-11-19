@@ -1,0 +1,129 @@
+// Real nodes, real inference servers, a real tracker: the wiring end to end.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
+import { join } from 'node:path';
+
+import { modelIdOf } from '../../server/engines.js';
+import { CHAT, ENGINES, ON_APPLE_SILICON, request, scratchDir, startNode, startTracker, stateWhen } from './helpers.js';
+
+const TIMEOUT_MS = 300_000;
+const UNUSED_TRACKER = ['ws://127.0.0.1:9'];
+const readJson = async path => JSON.parse(await readFile(path, 'utf8'));
+
+for (const [name, startEngine] of Object.entries(ENGINES)) {
+  const skip = name === 'mlx' && !ON_APPLE_SILICON && 'MLX runs only on Apple Silicon';
+  test(`a node answers a chat from ${name} and lists its model`, { timeout: TIMEOUT_MS, skip }, async t => {
+    const engine = await startEngine(t);
+    const node = await startNode(t, { engines: [engine.url], trackers: UNUSED_TRACKER });
+
+    // An engine may serve more than the one model (MLX lists everything it has cached).
+    const models = await request(node, 'GET', '/v1/models');
+    assert.deepEqual(models.body.data.filter(m => m.id === engine.model).map(m => [m.owned_by, m.sidecar.model_id]), [['local', modelIdOf(engine.model)]]);
+
+    for (const model of [engine.model, modelIdOf(engine.model)]) {
+      const reply = await request(node, 'POST', '/v1/chat/completions', { ...CHAT, model });
+      assert.equal(reply.status, 200, JSON.stringify(reply.body));
+      assert.equal(typeof reply.body.choices[0].message.content, 'string');
+      assert.ok(reply.body.usage.completion_tokens > 0 && reply.body.usage.completion_tokens <= CHAT.max_tokens);
+      assert.equal(reply.body.usage.total_tokens, reply.body.usage.prompt_tokens + reply.body.usage.completion_tokens);
+      assert.deepEqual(reply.body.sidecar, { mode: 'local', peer: null });
+    }
+  });
+}
+
+test('a node without the model is answered by a peer, both book the same credits, and the credit limit holds', { timeout: TIMEOUT_MS }, async t => {
+  const [engine, tracker] = await Promise.all([ENGINES['llama-server'](t), startTracker(t)]);
+  const providerDir = await scratchDir();
+  const provider = await startNode(t, { engines: [engine.url], trackers: [tracker], nickname: 'provider' }, providerDir);
+  const consumerDir = await scratchDir();
+  const consumer = await startNode(t, { trackers: [tracker] }, consumerDir);
+  const modelId = modelIdOf(engine.model);
+
+  const seen = await stateWhen(consumer, state => state.network_models.length > 0 && state.peers[0]?.nickname === 'provider');
+  assert.deepEqual(seen.network_models.map(m => [m.model_id, m.name, m.peers]), [[modelId, engine.model, 1]]);
+  assert.equal((await request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: modelId, mode: 'local' })).status, 404);
+
+  const reply = await request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: modelId });
+  assert.equal(reply.status, 200, JSON.stringify(reply.body));
+  assert.deepEqual(reply.body.sidecar, { mode: 'p2p', peer: provider.sidecar.peerId });
+
+  const earned = await stateWhen(provider, state => state.totals.served > 0);
+  const owed = consumer.sidecar.state();
+  assert.equal(owed.totals.used, earned.totals.served);
+  assert.equal(owed.totals.served, 0);
+  assert.deepEqual(await readJson(join(providerDir, 'ledger.json')), { [consumer.sidecar.peerId]: { served: earned.totals.served, used: 0 } });
+  assert.deepEqual(await readJson(join(consumerDir, 'ledger.json')), { [provider.sidecar.peerId]: { served: 0, used: owed.totals.used } });
+
+  // The consumer's vouch reaches the provider's leaderboard; the provider's own claim does not count as one.
+  const board = await stateWhen(provider, state => state.leaderboard.some(row => row.is_self && row.vouched > 0));
+  assert.deepEqual(board.leaderboard.find(row => row.is_self), {
+    peer_id: provider.sidecar.peerId, nickname: 'provider', vouched: earned.totals.served, vouchers: 1, self_reported: earned.totals.served, is_self: true,
+  });
+
+  // Once the consumer owes more than the provider allows, it is refused and nothing more is booked.
+  await request(provider, 'PUT', '/api/settings', { refuse_threshold: -1 });
+  const refused = await request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: modelId });
+  assert.equal(refused.status, 502);
+  assert.match(refused.body.error.message, /Balance below threshold/);
+  assert.equal(consumer.sidecar.state().totals.used, owed.totals.used);
+});
+
+test('settings apply at once, survive a restart, and bad ones change nothing', { timeout: TIMEOUT_MS }, async t => {
+  const engine = await ENGINES['llama-server'](t);
+  const dataDir = await scratchDir();
+  const node = await startNode(t, { trackers: UNUSED_TRACKER }, dataDir);
+  assert.equal((await request(node, 'POST', '/v1/chat/completions', CHAT)).status, 400);
+
+  const saved = await request(node, 'PUT', '/api/settings', { engines: [engine.url], nickname: 'ada' });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.body.engines.map(e => [e.url, e.error, e.models.map(m => m.name)]), [[engine.url, null, [engine.model]]]);
+  assert.equal((await request(node, 'POST', '/v1/chat/completions', CHAT)).status, 200);
+
+  const stored = await readFile(join(dataDir, 'settings.json'), 'utf8');
+  for (const bad of [{ refuse_threshold: 5 }, { max_tokens: 0 }, { engines: ['ftp://x'] }, { trackers: 'ws://x' }, { nickname: 'x'.repeat(25) }, { color: 'red' }]) {
+    const refused = await request(node, 'PUT', '/api/settings', { nickname: 'changed', ...bad });
+    assert.equal(refused.status, 400, JSON.stringify(bad));
+    assert.deepEqual(Object.keys(refused.body.error.errors), Object.keys(bad));
+  }
+  assert.equal(await readFile(join(dataDir, 'settings.json'), 'utf8'), stored);
+
+  const peerId = node.sidecar.peerId;
+  await node.close();
+  const restarted = await startNode(t, {}, dataDir);
+  assert.equal(restarted.sidecar.peerId, peerId);
+  assert.equal(restarted.sidecar.state().settings.nickname, 'ada');
+  assert.deepEqual(restarted.sidecar.state().engines.map(e => e.models.length), [1]);
+});
+
+test('an engine that cannot be reached is reported, not fatal', { timeout: TIMEOUT_MS }, async t => {
+  const node = await startNode(t, { engines: ['http://127.0.0.1:9/v1'], trackers: UNUSED_TRACKER });
+  const [engine] = node.sidecar.state().engines;
+  assert.match(engine.error, /Could not reach/);
+  assert.deepEqual(engine.models, []);
+  assert.equal((await request(node, 'POST', '/v1/chat/completions', { ...CHAT, model: 'anything' })).status, 404);
+});
+
+test('the local server answers only local, well-formed requests for what it publishes', { timeout: TIMEOUT_MS }, async t => {
+  const node = await startNode(t, { trackers: UNUSED_TRACKER });
+  const status = async (method, path, body, headers) => (await request(node, method, path, body, headers)).status;
+
+  // fetch will not send a false Host header, so this one request is made by hand.
+  const rebound = await new Promise((resolve, reject) => {
+    httpRequest(`${node.url}/api/state`, { headers: { Host: 'evil.example' } }, resolve).on('error', reject).end();
+  });
+  rebound.resume();
+  assert.equal(rebound.statusCode, 403);
+  assert.equal(await status('POST', '/v1/chat/completions', CHAT, { 'Content-Type': 'text/plain' }), 415);
+  assert.equal(await status('PUT', '/api/settings', { nickname: 'x' }, { 'Content-Type': 'text/plain' }), 415);
+  for (const hidden of ['/server/node.js', '/package.json', '/lib/protocol.js', '/lib/../package.json', '/%2e%2e/package.json', '/settings.json']) {
+    assert.equal(await status('GET', hidden), 404, hidden);
+  }
+  for (const bad of [{}, { messages: [] }, { messages: [{ role: 'root', content: 'x' }] }, { ...CHAT, max_tokens: -1 }, { ...CHAT, mode: 'fast' }, { ...CHAT, stream: true }, { ...CHAT, model: 7 }]) {
+    assert.equal(await status('POST', '/v1/chat/completions', bad), 400, JSON.stringify(bad));
+  }
+  const page = await fetch(node.url);
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get('content-type'), /^text\/html/);
+});

@@ -5,9 +5,8 @@ This file is loaded by every Ralph iteration. Update it with learnings.
 ## Project Commands
 
 ```bash
-test_cmd="npm test && uv run pytest"
-lint_cmd="uv run ruff check ."
-run_cmd="uv run serve.py"
+test_cmd="npm test"
+run_cmd="npm start"
 ```
 
 ## Patterns That Work
@@ -15,14 +14,13 @@ run_cmd="uv run serve.py"
 ## Patterns to Avoid
 
 ## Codebase Notes
- - The app is a static browser SPA: `index.html` holds the UI and wiring, `lib/*.js` the pure logic (ES modules, no build step).
- - `serve.py` (stdlib only) serves the app on http://localhost:8000 with COOP/COEP headers and bridges `/v1/chat/completions` to the open browser tab through `/api/pending` (long poll) and `/api/result`.
- - Inference runs in the browser with wllama 3.13.0, vendored in `vendor/wllama/`. Models live in OPFS, metadata and the peer key pair in IndexedDB, settings and chat history in localStorage.
- - Peers find each other through a WebTorrent beacon swarm and talk over the `sidecar_v2` wire extension: one unsigned `hello`, then signed frames (`lib/protocol.js`, `lib/identity.js`).
- - Every script and wasm file the page loads must be listed in `sw.js` PRECACHE and under a path `serve.py` allows; `tests/js/precache.test.js` and `tests/test_server.py` check both.
- - Browser tests (`tests/test_ui.py`) drive the real app with `tests/fixtures/stories260K.gguf`; the P2P test starts a local tracker from `tests/tracker.js` (needs `npm install`).
- - Model files travel as one torrent per model (`lib/model-swarm.js`). Pieces are read from and written to the model's own OPFS file through `lib/chunk-stores.js`; in-place writes need the worker in `lib/model-file-worker.js`. A download is kept only if its SHA-1 equals the model id.
- - A peer advertises each stored model as running (`can_infer`) or loadable on request (`can_load`), plus its free memory. `lib/capacity.js` decides what fits and what to unload; `loadForPeer` in `index.html` serializes those loads. The memory figure is the browser's coarse `navigator.deviceMemory`, not a measurement.
- - `server/node.js` is a headless peer (Node 22+) that serves one model from an OpenAI-compatible engine; it shares `lib/` with the browser. `--seed` offers GGUF files from disk. `tests/test_node.py` needs `llama-server` on PATH and, on Apple Silicon, runs `mlx_lm.server` too.
- - `desktop/main.js` is an Electron shell that serves the same files as `serve.py` over the `sidecar://` scheme (`npm run desktop`); the two allowlists are kept equal by `tests/js/desktop.test.js`. It has no API bridge. Do not use top-level await in it: Playwright's Electron loader deadlocks on it.
- - `wllama/` is the old 2.3.7 fork and is no longer loaded by the app.
+ - Sidecar runs no models. A node (`server/`, Node 22+) talks to OpenAI-compatible inference servers ("engines") and joins a peer network; `index.html` is a thin page that draws the state the node pushes over `/api/events` and posts chats and settings back.
+ - `server/app.js` wires a node together and starts it; `server/sidecar.js` is the facade the HTTP layer uses. `server/node.js` is the CLI, `desktop/main.js` the Electron shell that runs the same node in-process.
+ - `server/http.js` serves only the files in `STATIC_FILES`, answers only requests addressed to localhost, and accepts only JSON bodies. Add a file there if the page needs a new one.
+ - Peers find each other through a WebTorrent beacon swarm (`lib/beacon.js`) and talk over the `sidecar_v3` wire extension: one unsigned `hello`, then signed frames (`lib/protocol.js`, `lib/identity.js`, `lib/peer-wire.js`).
+ - A model id is the SHA-1 of the model's name as the engine reports it (`server/engines.js`).
+ - Two nodes that announce at the same moment deadlock in WebTorrent (each discards the other's answer as a duplicate peer); `retryUntilConnected` in `lib/beacon.js` re-announces after a random wait. This is why the peer-to-peer test takes a minute or two.
+ - ICE gathering in Node always takes five seconds: the WebRTC polyfill never sends the final null candidate, and simple-peer imports it directly, so it cannot be swapped out.
+ - Do not use top-level await in `desktop/main.js`: Playwright's Electron loader deadlocks on it.
+ - Tests (`tests/js/`) use real pieces only: `llama-server` with `tests/fixtures/stories260K.gguf`, MLX through `uvx` on Apple Silicon, a local tracker (`tests/tracker.js`), and the Electron app driven by Playwright. Starting the desktop app in a test needs `SIDECAR_PORT=0`.
+ - `wllama/` is an old fork from the in-browser engine and is no longer used.

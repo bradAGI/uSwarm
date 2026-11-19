@@ -1,0 +1,142 @@
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { fileURLToPath } from 'node:url';
+
+import { chatMessages } from '../lib/protocol.js';
+import { InvalidSettings } from './settings.js';
+import { CHAT_MODES, ChatError } from './sidecar.js';
+
+const APP_ROOT = new URL('..', import.meta.url);
+
+// The page gets these files and nothing else on disk.
+const STATIC_FILES = {
+  '/': ['index.html', 'text/html; charset=utf-8'],
+  '/icon.svg': ['icon.svg', 'image/svg+xml'],
+  '/sidecar.png': ['sidecar.png', 'image/png'],
+  '/lib/html.js': ['lib/html.js', 'text/javascript; charset=utf-8'],
+};
+
+// Requests must name this machine in the Host header, which defeats DNS rebinding.
+const LOCAL_HOSTNAMES = ['localhost', '127.0.0.1', '[::1]'];
+const MAX_BODY_BYTES = 4 * 1024 * 1024;
+const DEFAULT_MAX_TOKENS = 512;
+
+class HttpError extends Error {
+  constructor(status, message, details = {}) {
+    super(message);
+    this.status = status;
+    this.details = details;
+  }
+}
+
+function assertLocalHost(request) {
+  const host = request.headers.host ?? '';
+  const hostname = URL.canParse(`http://${host}`) ? new URL(`http://${host}`).hostname : null;
+  if (!LOCAL_HOSTNAMES.includes(hostname)) throw new HttpError(403, 'This server only answers requests addressed to localhost');
+}
+
+// Requiring JSON keeps other websites from posting here: a cross-site JSON request needs a
+// preflight, and this server grants none.
+async function readJson(request) {
+  if ((request.headers['content-type'] ?? '').split(';')[0].trim() !== 'application/json') {
+    throw new HttpError(415, 'Content-Type must be application/json');
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > MAX_BODY_BYTES) throw new HttpError(413, 'Request body is too large');
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch (e) {
+    if (e instanceof SyntaxError) throw new HttpError(400, 'Request body is not valid JSON');
+    throw e;
+  }
+}
+
+function chatRequest(body) {
+  const messages = chatMessages(body?.messages);
+  if (!messages) throw new HttpError(400, 'messages must be a non-empty list of { role, content } with text content');
+  const maxTokens = body.max_tokens ?? DEFAULT_MAX_TOKENS;
+  if (!Number.isInteger(maxTokens) || maxTokens <= 0) throw new HttpError(400, 'max_tokens must be a positive integer');
+  const mode = body.mode ?? CHAT_MODES[0];
+  if (!CHAT_MODES.includes(mode)) throw new HttpError(400, `mode must be one of: ${CHAT_MODES.join(', ')}`);
+  if (body.model !== undefined && typeof body.model !== 'string') throw new HttpError(400, 'model must be a string');
+  if (body.stream) throw new HttpError(400, 'Streaming is not supported');
+  return { model: body.model, messages, maxTokens, mode };
+}
+
+const completion = ({ text, usage, model, source, peer }) => ({
+  id: `chatcmpl-${randomUUID()}`,
+  object: 'chat.completion',
+  created: Math.floor(Date.now() / 1000),
+  model,
+  choices: [{ index: 0, message: { role: 'assistant', content: text }, finish_reason: 'stop' }],
+  usage: { ...usage, total_tokens: usage.prompt_tokens + usage.completion_tokens },
+  // Whether an engine on this device or a peer answered.
+  sidecar: { mode: source, peer },
+});
+
+function modelList({ engines, network_models }) {
+  const entry = owner => model => ({ id: model.name, object: 'model', owned_by: owner, sidecar: { model_id: model.model_id } });
+  return {
+    object: 'list',
+    data: [...engines.flatMap(engine => engine.models).map(entry('local')), ...network_models.map(entry('network'))],
+  };
+}
+
+function sendJson(response, status, body) {
+  response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
+}
+
+// Pushes the node's state to the page whenever it changes, so the page never polls.
+function streamState(sidecar, request, response) {
+  response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
+  const push = () => response.write(`data: ${JSON.stringify(sidecar.state())}\n\n`);
+  push();
+  sidecar.on('changed', push);
+  request.on('close', () => sidecar.off('changed', push));
+}
+
+// The local server: the page, the OpenAI-compatible API, and the page's own API.
+export function createHttpServer(sidecar) {
+  const routes = {
+    'GET /api/state': () => sidecar.state(),
+    'POST /api/refresh': async () => {
+      await sidecar.refreshEngines();
+      return sidecar.state();
+    },
+    'PUT /api/settings': async request => {
+      await sidecar.updateSettings(await readJson(request));
+      return sidecar.state();
+    },
+    'GET /v1/models': () => modelList(sidecar.state()),
+    'POST /v1/chat/completions': async request => completion(await sidecar.chat(chatRequest(await readJson(request)))),
+  };
+
+  async function handle(request, response) {
+    assertLocalHost(request);
+    const { pathname } = new URL(request.url, 'http://localhost');
+    if (request.method === 'GET' && pathname === '/api/events') return streamState(sidecar, request, response);
+    if (request.method === 'GET' && Object.hasOwn(STATIC_FILES, pathname)) {
+      const [file, type] = STATIC_FILES[pathname];
+      return response.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' })
+        .end(await readFile(fileURLToPath(new URL(file, APP_ROOT))));
+    }
+    const route = routes[`${request.method} ${pathname}`];
+    if (!route) throw new HttpError(404, 'Not found');
+    return sendJson(response, 200, await route(request));
+  }
+
+  return createServer((request, response) => {
+    handle(request, response).catch(e => {
+      const status = e instanceof HttpError || e instanceof ChatError ? e.status : e instanceof InvalidSettings ? 400 : 500;
+      if (status === 500) console.error('[http]', e);
+      const details = e instanceof InvalidSettings ? { errors: e.errors } : {};
+      sendJson(response, status, { error: { message: status === 500 ? 'Internal error' : e.message, ...details } });
+    });
+  });
+}

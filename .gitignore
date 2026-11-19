@@ -18,3 +18,4 @@ wllama/src/multi-thread/
 sidecar-hype/node_modules
 node_modules/
 .venv/
+dist/

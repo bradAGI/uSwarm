@@ -6,169 +6,146 @@
 
 > **Experimental** — this project is under active development and not yet stable.
 
-Decentralized AI inference in the browser. Run LLMs locally via WebAssembly/WebGPU or route to peers — no server required.
+Peer-to-peer inference over the engines you already run. Sidecar connects your inference servers (vLLM, Ollama, llama-server, LM Studio, MLX) to a network of peers: you chat with any model on the network, and peers chat with yours.
 
-- **Chat-first UI** — land on a clean chat interface, pick a model, start talking
-- **wllama** for GGUF inference in-browser via WASM, with WebGPU when the browser has it
-- **P2P inference** — pick any model on the network; a peer that runs it answers, or one that holds it and has the memory loads it for you
-- **Auto-routing** — tries P2P peers first, falls back to local inference
-- **P2P model files** — download a model from the peers that hold it, then share it onward
-- **Model-size credits** — larger models earn more credits per token
-- **Decentralized leaderboard** — peer-vouched contribution rankings
-- **Signed peer identities** — each browser holds a key pair; credits and vouches are tied to it
-- **Nicknames** — pick a name, visible to all peers
-- **Installable PWA** on Mac and Windows
+![Models on this device and on the network](docs/screenshots/models.png)
 
-## Getting Started
+- **Bring your own engine** — Sidecar runs no models itself. It talks to any OpenAI-compatible server, so every model format your engine supports works
+- **Pick any model** — models from your engines and models peers serve appear in one list; a chat is answered locally when you have the model, by a peer when you do not
+- **Credits** — answering a peer earns credits, asking a peer spends them, and each peer stops serving you once you owe more than its limit
+- **Leaderboard** — ranked by credits that other peers vouch for, not by what a peer claims
+- **Signed peer identities** — every node holds a key pair; credits and vouches are tied to it
+- **OpenAI-compatible API** on localhost, routed the same way as the app's own chats
+- **Desktop app or headless** — the same node runs in a window, in a terminal, or in Docker, on macOS, Windows and Linux
+- **Light and dark themes**
 
-### Quick start (no Docker)
+| | |
+|---|---|
+| ![Chat in the dark theme](docs/screenshots/chat-dark.png) | ![Connected peers](docs/screenshots/peers.png) |
+
+## Getting started
+
+Sidecar needs [Node.js](https://nodejs.org) 22 or newer.
 
 ```bash
 git clone https://github.com/bradAGI/sidecar.git
 cd sidecar
-uv run serve.py   # or python3 serve.py with Python 3.10 or newer
+npm install
 ```
 
-Open **http://localhost:8000** — serves the app with multi-threaded WASM headers and the OpenAI-compatible API. Needs Python 3.10+ and nothing else.
+Then start it one of three ways.
 
-The server listens on loopback only and has no authentication. `uv run serve.py 9000 --host 0.0.0.0` changes the port and interface, but requests must still be addressed to `localhost`.
-
-### Desktop app
-
-The same app runs in its own window with Electron, with no server to start. On a Mac it gets the GPU through WebGPU.
+**Desktop app**
 
 ```bash
-npm install
 npm run desktop
 ```
 
-The desktop app does not include the OpenAI-compatible API yet; use the local server for that.
-
-### With Docker
+**In a terminal**, with the page at http://localhost:8000
 
 ```bash
-docker compose up -d
+npm start -- --engine http://localhost:11434/v1
 ```
 
-Open **http://localhost:8001** — stop with `docker compose down`
+**In Docker**, with the page at http://localhost:8001
 
-### Install as PWA
+```bash
+docker compose up -d --build
+```
 
-After opening the app (from any of the above):
-- **Chrome/Edge**: Click the install icon in the address bar
-- **Safari (Mac)**: File > Add to Dock
+An engine running on the Docker host is reached as `http://host.docker.internal:<port>/v1`. Peer connections use WebRTC, which may not get through Docker's network on macOS and Windows; run the node directly there if peers do not appear.
 
-The PWA runs fully standalone from the browser cache — no server needed after install. Inference and storage work offline.
+### Installers
 
-## OpenAI-Compatible API
+`npm run dist` builds an installer for the platform it runs on: a `.dmg` on macOS, an NSIS installer on Windows, an AppImage on Linux. Build each one on its own platform.
 
-Run `serve.py` (directly or via Docker) to get an API endpoint at `/v1/chat/completions`. The browser tab must be open with a model loaded — the server routes requests to the browser's inference engine.
+## Engines and model formats
+
+Add an engine's address under **Settings**, or pass `--engine` (repeat it for more than one). Sidecar lists whatever models the engine serves.
+
+| Engine | Model formats | Platforms | Start it | Address |
+|---|---|---|---|---|
+| [vLLM](https://docs.vllm.ai) | Safetensors (Hugging Face), AWQ, GPTQ | Linux | `vllm serve <model>` | `http://localhost:8000/v1` |
+| [Ollama](https://ollama.com) | GGUF | macOS, Windows, Linux | `ollama serve` | `http://localhost:11434/v1` |
+| [llama-server](https://github.com/ggml-org/llama.cpp) | GGUF | macOS, Windows, Linux | `llama-server -m model.gguf` | `http://localhost:8080/v1` |
+| [LM Studio](https://lmstudio.ai) | GGUF, MLX | macOS, Windows, Linux | Start its local server | `http://localhost:1234/v1` |
+| [MLX](https://github.com/ml-explore/mlx-lm) | MLX | macOS on Apple Silicon | `mlx_lm.server --model <model>` | `http://localhost:8080/v1` |
+
+Anything else that speaks the OpenAI chat completions API works the same way. vLLM listens on port 8000 by default, which is also Sidecar's; give one of them another port (`npm start -- --port 8001`).
+
+Set `SIDECAR_ENGINE_API_KEY` if your engines need a bearer token.
+
+## OpenAI-compatible API
 
 ```bash
 curl http://localhost:8000/v1/chat/completions \
   -H "Content-Type: application/json" \
-  -d '{"messages":[{"role":"user","content":"Hello!"}]}'
+  -d '{"model":"qwen2.5:0.5b","messages":[{"role":"user","content":"Hello!"}]}'
 ```
 
-`messages` are passed to the model with its chat template applied. Supports `"mode": "auto"` (default), `"p2p"`, or `"local"`, plus `max_tokens` and `model` (a model name or id; anything else uses whichever model is loaded). Streaming is not supported. The response adds a `sidecar` object saying whether a peer or the local model answered.
+`model` is a model name or id from `GET /v1/models`; without one, the first model on this device answers. `"mode"` is `"auto"` (default: this device if it has the model, else a peer), `"local"`, or `"p2p"`. `max_tokens` defaults to 512. Streaming is not supported. The response adds a `sidecar` object saying whether an engine here or a peer answered.
 
-## Headless node (no browser)
+The server listens on loopback only and has no authentication. `--host 0.0.0.0` changes the interface, but requests must still be addressed to `localhost`.
 
-A server can join the network without a browser and serve a model from any OpenAI-compatible engine: Ollama, vLLM, llama-server, LM Studio, or MLX on Apple Silicon. Native engines are much faster than WebAssembly in a tab.
+## How it works
 
-```bash
-npm install
-node server/node.js --upstream http://localhost:11434/v1 --model llama3.1:8b --model-size-gb 4.9 --nickname my-server
-```
+1. Each node asks its engines which models they serve and offers those models to its peers
+2. Nodes find each other through WebSocket trackers and talk directly over WebRTC
+3. A chat for a model one of your engines serves is answered there; otherwise it goes to a peer that serves it, trying the peers that owe you the most first
+4. Both sides book the exchange: the provider's `served` and the consumer's `used` grow by the same credits
+5. Each node tells its peers what it has received from whom, and the leaderboard adds up those vouches
 
-`--upstream` is the engine's OpenAI base URL and `--model` the name it uses. The node keeps its identity key and a ledger of what it has served in `~/.sidecar`. It only provides: it never asks other peers for inference, so a peer that has used up its allowance (`--refuse-threshold`, default -2048 credits) is refused until you raise it. Run `node server/node.js` with no arguments for all options. Set `SIDECAR_UPSTREAM_API_KEY` if the engine needs a key.
+A model's id is derived from its name, so two nodes serving `qwen2.5:0.5b` count as the same model, and the same weights under two different names do not.
 
-The model ID a node advertises is derived from the model name, so browser peers holding the same model as a GGUF file are listed separately.
+### Credits
 
-On a Mac with Apple Silicon, MLX works as the engine through its own server:
+One token costs one credit, or `round(model size / 1 GB)` credits when the engine reports the model's size (llama-server does). A peer whose balance with you falls below your credit limit is refused until it has served you back.
 
-```bash
-uvx --from mlx-lm mlx_lm.server --model mlx-community/Qwen2.5-0.5B-Instruct-4bit --port 8080
-node server/node.js --upstream http://localhost:8080/v1 --model mlx-community/Qwen2.5-0.5B-Instruct-4bit
-```
+### Peer identity
 
-A node can also offer GGUF files for browser peers to download, read in place from disk. It is the dependable source in a swarm, since browser peers only share while their tab is open:
+Each node generates an ECDSA key pair on first run and keeps it in its data directory, readable only by you. The peer ID is derived from the public key, and every protocol message is signed, so a peer cannot spend another peer's credit or forge its vouches. Creating a fresh identity is free, so the leaderboard still cannot stop someone from running many peers that vouch for each other.
 
-```bash
-node server/node.js --upstream http://localhost:8080/v1 --model my-model --seed ~/models/tiny.gguf
-```
+## Settings
 
-## How It Works
+Edit these in the app, or pass them when starting a node. They are saved in `settings.json` in the data directory (`~/.sidecar`, or the app's own folder for the desktop app).
 
-1. **Add a model** via URL (HuggingFace) or local file import
-2. Models are stored in the browser's Origin Private File System (OPFS)
-3. **Models load on demand** — a stored model is loaded when you chat with it, or when a peer asks for it and it fits in the memory you allow. Models loaded for peers are unloaded, least recently used first, to make room; a model you loaded yourself stays
-4. **Share model files** — each stored model is offered to peers as a torrent; a peer that sees it under Models can download it from everyone who holds it, and the result is checked against the model's SHA-1 before it is kept
-5. **Chat** — select a model from the picker, type a message. The conversation so far is sent along. Peers that already run the model are asked first, then peers that would have to load it (most free memory first), then this device with streaming output
-6. **Leaderboard** ranks contributors by peer-vouched token service
+| Setting | Option | Default | Description |
+|---|---|---|---|
+| `nickname` | `--nickname` | (empty) | Your display name, visible to peers (24 characters at most) |
+| `engines` | `--engine` | none | Base URLs of your inference servers |
+| `refuse_threshold` | `--refuse-threshold` | `-2048` | Balance below which a peer's requests are refused |
+| `max_tokens` | `--max-tokens` | `2048` | Most tokens one peer request may generate |
+| `trackers` | `--trackers` | two public WebTorrent trackers | WebSocket trackers used to find peers |
 
-## Configuration
+`npm start -- --help` lists the remaining options (`--port`, `--host`, `--data-dir`).
 
-Settings are editable from the Settings view and persisted to localStorage:
-
-| Key | Default | Description |
-|-----|---------|-------------|
-| `nickname` | (empty) | Your display name visible to peers (max 24 chars) |
-| `trackers` | two public WebTorrent trackers | WebSocket trackers used to find peers, one per line |
-| `refuse_threshold` | `-2048` | Balance below which a peer's requests are refused; this is the credit a new peer starts with |
-| `unchoke_slots` | `4` | Number of peers given priority service |
-| `optimistic_unchoke_slots` | `1` | Slots reserved for new/random peers |
-| `share_models` | `true` | Offer stored model files for peers to download |
-| `serve_on_demand` | `true` | Load a stored model when a peer asks for it |
-| `serve_memory_gb` | `0` | Memory for running models, in GB; `0` uses half of what the browser reports for the device |
-| `wllama.threads` | `4` | WASM inference threads |
-| `wllama.ctx_size` | `2048` | Model context window size |
-| `wllama.gpu_layers` | `99` | GPU layers to offload (0 = CPU only) |
-
-## Credit System
-
-Credits scale with model size: `credits_per_token = max(1, round(model_size / 1GB))`. A 7B model earns ~4x more credits per token than a 1B model. Balance is simply `weighted_served - weighted_received` — no hidden multipliers.
-
-> **WebGPU:** browsers with WebGPU get hardware-accelerated inference. Others fall back to CPU automatically.
-
-## Peer identity
-
-Each browser profile generates an ECDSA key pair on first run and keeps it in IndexedDB. The peer ID is derived from the public key, and every protocol message is signed, so a peer cannot spend another peer's credit or forge its leaderboard vouches. Creating a fresh identity is free, so the leaderboard still cannot stop someone from running many peers that vouch for each other.
-
-## Project Structure
+## Project structure
 
 ```
-index.html          # App UI and wiring (no build step)
-desktop/            # Electron shell: the app in its own window
-lib/                # Logic shared by the browser app and the headless node, as ES modules
-server/             # Headless node: a peer that serves a model from an OpenAI-compatible engine
-vendor/wllama/      # wllama 3.13.0 engine build (from the @wllama/wllama npm package)
-serve.py            # Local server: COOP/COEP headers + OpenAI API bridge to the browser tab
-docker-compose.yml  # One-command launcher (runs serve.py)
-sw.js               # Service worker for PWA offline support
-manifest.json       # PWA manifest
-icon.svg            # App icon
-tests/              # Unit, server and browser-driven tests
+index.html          # The page: a view of the local node (no build step)
+server/             # The node: engines, peer network, ledger, settings, local HTTP server
+lib/                # Wire protocol, peer identity and credit rules
+desktop/            # Electron shell: the node and its page in one window
+Dockerfile          # The node as a container
+docker-compose.yml  # One-command launcher for it
+tests/              # Unit tests, and end-to-end tests with real engines and the real app
 ```
 
 ## Development
 
 ```bash
-npm install                        # local tracker used by the P2P test
-uv run playwright install chromium # once
-npm test                           # unit tests for lib/, and the desktop app driven end to end
-uv run pytest                      # server tests and browser tests against the real app
-                                   # (needs llama-server on PATH; on Apple Silicon it also runs MLX,
-                                   # which downloads a 135M-parameter model on first use)
-uv run ruff check .
+npm test   # unit tests, nodes against real engines, and the desktop app driven end to end
 ```
 
-## License & Disclaimer
+The tests need `llama-server` on `PATH`. On Apple Silicon they also run MLX through `uvx`, which downloads a 135M-parameter model on first use.
+
+## License & disclaimer
 
 This software is provided "as is", without warranty of any kind, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose, and noninfringement. In no event shall the authors or copyright holders be liable for any claim, damages, or other liability, whether in an action of contract, tort, or otherwise, arising from, out of, or in connection with the software or the use or other dealings in the software. Users are responsible for complying with the licenses of any models they use.
 
 By using Sidecar, you acknowledge that:
 - P2P connections expose your IP address to other peers
+- A prompt answered by a peer is read by that peer's machine
 - Model inference results are not guaranteed to be accurate or safe
 - The authors are not responsible for any content generated or transmitted through this software
 - You use this software entirely at your own risk

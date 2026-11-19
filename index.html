@@ -5,18 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#f1f4f4" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0e1618" media="(prefers-color-scheme: dark)">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <title>Sidecar</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&amp;family=Instrument+Sans:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
 <style>
-/* Layout: one top bar (mark, four underlined tabs, network pill) over a single centered column.
-   Petrol blue carries actions; headlamp amber is reserved for the mark and for warnings. */
-*,*::before,*::after { box-sizing: border-box; }
-body, body * { margin: 0; padding: 0; }
-
 :root {
   color-scheme: light dark;
   --bg-base: light-dark(#f1f4f4, #0e1618);
@@ -45,240 +37,164 @@ body, body * { margin: 0; padding: 0; }
   --display: 'Bricolage Grotesque', 'Instrument Sans', system-ui, sans-serif;
   --sans: 'Instrument Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
-  --radius: 14px;
-  --radius-control: 10px;
-  --gutter-left: max(16px, env(safe-area-inset-left, 0px));
-  --gutter-right: max(16px, env(safe-area-inset-right, 0px));
+  --radius: 6px;
+  --row: 30px;
 }
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
 
 [hidden] { display: none !important; }
-html, body { height: 100%; }
-body { display: flex; flex-direction: column; background: var(--bg-base); color: var(--text-primary); font: 400 15px/1.55 var(--sans); -webkit-font-smoothing: antialiased; }
+/* A desktop client: toolbar on top, sidebar on the left, dense tables in the middle, a status
+   bar along the bottom. The window never scrolls; panes scroll inside, and no bars are drawn. */
+*,*::before,*::after { box-sizing: border-box; }
+* { margin: 0; padding: 0; scrollbar-width: none; }
+::-webkit-scrollbar { display: none; }
+html, body { height: 100%; overflow: hidden; }
+body { display: grid; grid-template: auto minmax(0, 1fr) auto / 208px minmax(0, 1fr); background: var(--bg-base); color: var(--text-primary); font: 400 13px/1.45 var(--sans); -webkit-font-smoothing: antialiased; }
 button, input, select, textarea { font: inherit; color: inherit; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 ::selection { background: var(--accent-glow); }
+.mono { font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
+.muted { color: var(--text-muted); }
+.spacer { flex: 1; }
 
-/* --- Brand --- */
-.brand { display: flex; align-items: center; gap: 9px; font: 700 19px var(--display); letter-spacing: -0.02em; }
-.brand svg { width: 30px; height: 20px; color: var(--accent); }
-/* The mark's shapes live in a shared <symbol>, outside any .brand element. */
+/* --- Toolbar --- */
+#toolbar { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: var(--bg-surface); border-bottom: 1px solid var(--border); }
+.brand { display: flex; align-items: center; gap: 8px; width: 192px; font: 700 17px var(--display); letter-spacing: -0.02em; }
+.brand svg { width: 27px; height: 18px; color: var(--accent); }
 .mark-sidecar { fill: var(--amber); }
-
-/* --- Top bar --- */
-#topbar {
-  display: flex; align-items: stretch; flex-wrap: wrap; gap: 0 28px;
-  padding-left: var(--gutter-left); padding-right: var(--gutter-right);
-  background: var(--bg-base); border-bottom: 1px solid var(--border);
-}
-#topbar > .brand, #net-summary { align-self: center; }
-#nav { display: flex; gap: 22px; flex: 1; min-width: 0; overflow-x: auto; }
-#nav button {
-  padding: 18px 2px 16px; border: 0; border-bottom: 2px solid transparent; background: none;
-  color: var(--text-secondary); font-weight: 500; white-space: nowrap; cursor: pointer; transition: color 0.15s;
-}
-#nav button:hover { color: var(--text-primary); }
-#nav button[aria-current="page"] { border-bottom-color: var(--accent); color: var(--text-primary); font-weight: 600; }
-#net-summary {
-  display: flex; align-items: center; gap: 12px; padding: 6px 12px;
-  border: 1px solid var(--border); border-radius: 999px; background: var(--bg-surface);
-  font: 500 12px var(--mono); color: var(--text-secondary); font-variant-numeric: tabular-nums;
-}
-#peer-count { display: flex; align-items: center; gap: 7px; }
-#peer-count::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); }
-#peer-count[data-state="ok"]::before { background: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
-#ratio[data-state="low"] { color: var(--orange); }
-
-/* --- Views --- */
-#main { flex: 1; min-height: 0; overflow-y: auto; }
-.view {
-  display: flex; flex-direction: column; gap: 28px;
-  max-width: 860px; margin-inline: auto;
-  padding-block: 40px 56px; padding-left: var(--gutter-left); padding-right: var(--gutter-right);
-}
-.view-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
-.section { display: flex; flex-direction: column; gap: 12px; }
-h2 { font: 700 clamp(28px, 5vw, 36px)/1.1 var(--display); letter-spacing: -0.03em; text-wrap: balance; }
-h3 { font: 600 12px var(--sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); }
-h4 { font: 600 16px/1.3 var(--sans); letter-spacing: -0.01em; overflow-wrap: anywhere; }
-.lede { max-width: 62ch; color: var(--text-secondary); font-size: 16px; }
-.hint { max-width: 70ch; font-size: 13px; color: var(--text-muted); }
-.meta { font-size: 13px; color: var(--text-secondary); }
-
-/* --- Buttons --- */
-.btn {
-  padding: 8px 14px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--bg-surface);
-  font-weight: 500; font-size: 14px; white-space: nowrap; cursor: pointer; box-shadow: var(--shadow);
-  transition: background 0.15s, border-color 0.15s, transform 0.1s;
-}
+.btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); font-weight: 500; white-space: nowrap; cursor: pointer; }
 .btn:hover { border-color: var(--border-active); background: var(--bg-raised); }
-.btn:active { transform: translateY(1px); }
-.btn:disabled { opacity: 0.5; cursor: default; transform: none; }
+.btn:disabled { opacity: 0.45; cursor: default; }
 .btn-primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
 .btn-primary:hover { border-color: var(--accent-hover); background: var(--accent-hover); }
-.btn-danger { color: var(--red); }
-.btn-danger:hover { border-color: var(--red); background: var(--red-soft); }
-.btn-ghost { border-color: transparent; background: none; box-shadow: none; color: var(--text-secondary); }
-.btn-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 
-/* --- Model rows: one bordered list with hairlines between rows --- */
-.list { display: flex; flex-direction: column; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
-.item { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 18px; padding: 18px 20px; }
-.item + .item { border-top: 1px solid var(--border); }
-.item-main { display: flex; flex-direction: column; gap: 3px; flex: 1 1 220px; min-width: 0; }
-.item-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.empty { padding: 26px 20px; color: var(--text-muted); }
-.license { white-space: nowrap; }
-.license[data-tone="ok"] { color: var(--green); }
-.license[data-tone="warn"] { color: var(--orange); }
-.license[data-tone="muted"] { color: var(--text-muted); }
-.chip { display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px; border-radius: 999px; background: var(--bg-raised); color: var(--text-secondary); font-size: 12px; font-weight: 600; white-space: nowrap; }
-.chip::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.chip[data-tone="ok"] { background: var(--green-soft); color: var(--green); }
-.chip[data-tone="peer"] { background: var(--accent-glow); color: var(--accent); }
-.chip[data-tone="busy"] { background: var(--orange-soft); color: var(--orange); }
+/* --- Sidebar --- */
+#nav { display: flex; flex-direction: column; gap: 1px; padding: 8px 6px; background: var(--bg-surface); border-right: 1px solid var(--border); overflow-y: auto; }
+#nav button { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: var(--row); padding: 0 10px; border: 0; border-radius: var(--radius); background: none; font-weight: 500; text-align: left; white-space: nowrap; cursor: pointer; }
+#nav button:hover { background: var(--bg-raised); }
+#nav button[aria-current="page"] { background: var(--accent-glow); color: var(--accent); font-weight: 600; }
+#nav button.sub { padding-left: 26px; font-weight: 400; color: var(--text-secondary); }
+#nav .count { font: 500 11px var(--mono); color: var(--text-muted); }
+#nav h3 { padding: 12px 10px 4px; }
+h3 { font: 600 11px var(--sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); }
 
-/* --- Status and progress --- */
-.status-msg { font-size: 13px; color: var(--text-secondary); overflow-wrap: anywhere; }
-.status-msg:empty { display: none; }
-.status-msg.ok { color: var(--green); }
-.status-msg.err { color: var(--red); }
-.status-msg.warn { color: var(--orange); }
-.progress-bar { height: 6px; border-radius: 3px; background: var(--bg-raised); overflow: hidden; }
-.progress-bar .fill { width: 0; height: 100%; border-radius: 3px; background: var(--accent); transition: width 0.2s; }
+/* --- Main panes --- */
+#main { min-height: 0; overflow: hidden; }
+.view { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.scroll { flex: 1; min-height: 0; overflow: auto; }
 
-/* --- Network figures --- */
-.stats { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
-.stat { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 20px; }
-.stat + .stat { border-left: 1px solid var(--border); }
-.stat-value { font: 700 clamp(26px, 6vw, 40px)/1 var(--display); letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
-.stat-label { font-size: 13px; color: var(--text-secondary); }
+/* --- Tables: one row per model or peer, as in a transfer list --- */
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th { position: sticky; top: 0; z-index: 1; height: 26px; padding: 0 10px; background: var(--bg-raised); border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); color: var(--text-secondary); font-size: 11px; font-weight: 600; text-align: left; white-space: nowrap; }
+td { height: var(--row); padding: 0 10px; border-bottom: 1px solid var(--border); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 0; }
+td.fit, th.fit { width: 1%; max-width: none; }
+td.num, th.num { text-align: right; }
+tbody tr:nth-child(even) { background: color-mix(in srgb, var(--bg-surface) 55%, transparent); }
+tbody tr[data-model-id] { cursor: default; }
+tbody tr:hover { background: var(--bg-raised); }
+tbody tr[aria-selected="true"], tr[data-self] { background: var(--accent-glow); }
+.state { display: inline-flex; align-items: center; gap: 7px; }
+.state::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--text-muted); }
+.state[data-tone="ok"]::before { background: var(--green); }
+.state[data-tone="peer"]::before { background: var(--accent); }
+.state[data-tone="err"]::before { background: var(--red); }
+.state[data-tone="err"] { color: var(--red); }
+.empty { padding: 28px 16px; color: var(--text-muted); }
+.empty strong { color: var(--text-primary); }
+.empty p + p { margin-top: 6px; }
+code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font: 400 12px var(--mono); }
+/* Share of a peer's exchange that we served, as a transfer client shows progress. */
+.bar { position: relative; display: block; height: 14px; min-width: 70px; border-radius: 3px; background: var(--bg-raised); overflow: hidden; }
+.bar i { position: absolute; inset: 0 auto 0 0; background: var(--accent); opacity: 0.75; }
 
-/* --- Memory this device gives to models --- */
-.capacity { display: flex; flex-direction: column; gap: 10px; padding: 20px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
-.capacity-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
-.capacity-head strong { font: 700 20px var(--display); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
-
-/* --- Settings groups: title on the left, fields on the right, hairlines between groups --- */
-.card { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 16px 32px; padding-top: 28px; border-top: 1px solid var(--border); }
-.card > h3, .card > summary { grid-column: 1; font: 600 15px var(--sans); letter-spacing: -0.01em; text-transform: none; color: var(--text-primary); }
-.card > :not(h3, summary) { grid-column: 2; }
-details.card { display: block; }
-details.card > summary { margin-bottom: 0; }
-details.card[open] > summary { margin-bottom: 20px; }
-.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; }
-.grid > * { min-width: 0; }
-.form-group { display: flex; flex-direction: column; gap: 6px; }
-.check { display: flex; align-items: center; gap: 10px; color: var(--text-primary); cursor: pointer; }
-.check input { width: 18px; height: 18px; accent-color: var(--accent); }
-label { font-size: 13px; font-weight: 500; color: var(--text-secondary); }
-input, select, textarea {
-  width: 100%; min-width: 0; padding: 9px 12px;
-  background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-control);
-  transition: border-color 0.15s, box-shadow 0.15s;
-}
-input:hover, select:hover, textarea:hover { border-color: var(--border-active); }
-input:focus, select:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-glow); outline: none; }
-input[readonly] { background: var(--bg-raised); color: var(--text-secondary); font-family: var(--mono); font-size: 13px; }
-details > summary { font-weight: 600; cursor: pointer; }
-details[open] > summary { margin-bottom: 14px; }
-details > .stack { display: flex; flex-direction: column; gap: 16px; }
-
-/* --- Tables --- */
-.table-wrap { overflow-x: auto; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
-table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
-th { padding: 11px 16px; border-bottom: 1px solid var(--border); color: var(--text-muted); font-size: 12px; font-weight: 600; text-align: left; white-space: nowrap; }
-td { padding: 12px 16px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
-tr:last-child td { border-bottom: 0; }
-tr[data-self] { background: var(--accent-glow); }
-td.muted { color: var(--text-muted); }
-.state-ready { color: var(--green); }
-.state-error { color: var(--red); }
-.detail-json { padding: 12px 14px; border-radius: var(--radius-control); background: var(--bg-raised); color: var(--text-secondary); font: 400 12px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* --- Detail pane under the list --- */
+.pane { flex: none; height: 34%; min-height: 120px; display: flex; flex-direction: column; border-top: 1px solid var(--border-active); background: var(--bg-surface); }
+.tabs { display: flex; background: var(--bg-raised); border-bottom: 1px solid var(--border); }
+.tabs button { height: 28px; padding: 0 14px; border: 0; border-right: 1px solid var(--border); background: none; font-weight: 500; color: var(--text-secondary); cursor: pointer; }
+.tabs button[aria-selected="true"] { background: var(--bg-surface); color: var(--text-primary); font-weight: 600; box-shadow: inset 0 2px var(--accent); }
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 18px; padding: 12px 14px; }
+.facts dt { color: var(--text-muted); }
+.facts dd { overflow-wrap: anywhere; }
 
 /* --- Chat --- */
-#view-chat { height: 100%; max-width: 780px; gap: 14px; padding-block: 16px 20px; }
-.chat-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-/* The model picker: a button that opens a list grouped by where the model would run. */
+.strip { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--border); }
 .picker { position: relative; flex: 0 1 300px; min-width: 0; }
-.picker-button {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 9px 12px;
-  border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--bg-surface);
-  font-weight: 600; text-align: left; white-space: nowrap; cursor: pointer; box-shadow: var(--shadow); transition: border-color 0.15s;
-}
+.picker-button { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); font-weight: 600; text-align: left; white-space: nowrap; cursor: pointer; }
 .picker-button:hover, .picker-button[aria-expanded="true"] { border-color: var(--border-active); }
 .picker-button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.picker-button::after { content: ''; flex: none; width: 7px; height: 7px; margin: -4px 3px 0; border: solid var(--text-muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }
-.picker-menu {
-  position: absolute; top: calc(100% + 6px); left: 0; z-index: 20; display: flex; flex-direction: column;
-  width: min(380px, calc(100vw - 32px)); max-height: min(440px, 60vh); padding: 8px; overflow-y: auto;
-  background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-lift);
-}
-.picker-menu h3 { padding: 10px 10px 4px; }
-.picker-option { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 9px 10px; border: 0; border-radius: var(--radius-control); background: none; text-align: left; cursor: pointer; }
+.picker-button::after { content: ''; flex: none; width: 6px; height: 6px; margin: -3px 2px 0; border: solid var(--text-muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.picker-menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 20; display: flex; flex-direction: column; width: min(380px, calc(100vw - 20px)); max-height: 60vh; padding: 4px; overflow-y: auto; background: var(--bg-surface); border: 1px solid var(--border-active); border-radius: var(--radius); box-shadow: var(--shadow-lift); }
+.picker-menu h3 { padding: 8px 8px 4px; }
+.picker-option { display: flex; flex-direction: column; gap: 1px; width: 100%; padding: 6px 8px; border: 0; border-radius: 4px; background: none; text-align: left; cursor: pointer; }
 .picker-option:hover { background: var(--bg-raised); }
 .picker-option[aria-selected="true"] { background: var(--accent-glow); }
 .picker-name { font-weight: 600; overflow-wrap: anywhere; }
-.picker-meta { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text-secondary); }
-.picker-meta::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); }
-.picker-meta[data-tone="ok"]::before { background: var(--green); }
-.picker-meta[data-tone="peer"]::before { background: var(--accent); }
-.picker-meta[data-tone="busy"]::before { background: var(--orange); }
-.picker-empty { padding: 10px; font-size: 13px; color: var(--text-muted); }
-.picker-add { margin-top: 6px; color: var(--accent); font-weight: 600; }
-.spacer { flex: 1; }
-.chat-messages { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 18px; padding: 12px 2px; overflow-y: auto; }
-.chat-bubble { max-width: 100%; font-size: 16px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
-.chat-bubble.user { align-self: flex-end; max-width: 80%; padding: 10px 16px; border-radius: 18px 18px 4px 18px; background: var(--accent); color: var(--on-accent); }
+.picker-meta { font-size: 12px; color: var(--text-secondary); }
+.picker-empty { padding: 10px 8px; color: var(--text-muted); }
+.chat-messages { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 14px; padding: 16px max(16px, calc(50% - 380px)); overflow-y: auto; }
+.chat-bubble { max-width: 100%; font-size: 15px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-bubble.user { align-self: flex-end; max-width: 80%; padding: 8px 14px; border-radius: 14px 14px 3px 14px; background: var(--accent); color: var(--on-accent); }
 .chat-bubble.assistant { align-self: flex-start; }
-.chat-bubble.system { align-self: center; padding: 6px 14px; border-radius: 999px; background: var(--bg-raised); color: var(--text-secondary); font-size: 13px; }
-/* The welcome sits just above the composer, where the eye and the cursor already are. */
-.chat-welcome { display: flex; flex-direction: column; gap: 14px; margin-top: auto; padding-bottom: 8px; }
-.sample-prompts { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; margin-top: 8px; }
-.sample-prompt {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 16px;
-  border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface);
-  color: var(--text-secondary); font-size: 14px; text-align: left; cursor: pointer; box-shadow: var(--shadow);
-  transition: border-color 0.15s, color 0.15s;
-}
-.sample-prompt::after { content: '→'; color: var(--text-muted); transition: transform 0.15s, color 0.15s; }
+.chat-bubble.system { align-self: center; padding: 4px 12px; border-radius: 999px; background: var(--bg-raised); color: var(--text-secondary); font-size: 13px; }
+.chat-welcome { display: flex; flex-direction: column; gap: 10px; margin-top: auto; }
+.chat-welcome h2 { font: 700 26px/1.1 var(--display); letter-spacing: -0.03em; }
+.chat-welcome p { color: var(--text-secondary); font-size: 14px; }
+.sample-prompts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 6px; }
+.sample-prompt { padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); color: var(--text-secondary); text-align: left; cursor: pointer; }
 .sample-prompt:hover { border-color: var(--accent); color: var(--text-primary); }
-.sample-prompt:hover::after { color: var(--accent); transform: translateX(3px); }
-.composer { display: flex; flex-direction: column; gap: 6px; padding: 8px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 20px; box-shadow: var(--shadow-lift); transition: border-color 0.15s; }
+.composer { display: flex; align-items: flex-end; gap: 8px; margin: 0 max(10px, calc(50% - 386px)) 10px; padding: 6px; background: var(--bg-surface); border: 1px solid var(--border-active); border-radius: 10px; }
 .composer:focus-within { border-color: var(--accent); }
-.composer textarea { min-height: 48px; max-height: 180px; padding: 10px 10px 4px; border: 0; background: none; font-size: 16px; resize: none; field-sizing: content; }
-.composer textarea:focus { box-shadow: none; }
-.composer-foot { display: flex; align-items: center; gap: 8px; padding-left: 10px; }
-.composer-foot label { font-size: 12px; font-weight: 400; color: var(--text-muted); }
-.composer-foot input { width: 78px; padding: 4px 8px; border-radius: 8px; background: var(--bg-raised); border-color: transparent; font: 500 12px var(--mono); }
-.composer-foot .btn { padding: 9px 20px; border-radius: 12px; }
+.composer textarea { flex: 1; min-height: 28px; max-height: 160px; padding: 4px 6px; border: 0; background: none; font-size: 15px; resize: none; field-sizing: content; outline: none; }
+.composer label { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-muted); white-space: nowrap; }
+.composer input { width: 64px; height: 28px; padding: 0 6px; border: 1px solid transparent; border-radius: var(--radius); background: var(--bg-raised); font: 500 12px var(--mono); }
+
+/* --- Settings --- */
+#settings-form { display: grid; grid-template-columns: 220px minmax(0, 520px); gap: 10px 18px; align-content: start; padding: 16px; }
+#settings-form h3 { grid-column: 1 / -1; padding-top: 10px; border-top: 1px solid var(--border); }
+#settings-form h3:first-child { padding-top: 0; border-top: 0; }
+#settings-form label { align-self: center; color: var(--text-secondary); }
+#settings-form .hint { grid-column: 2; margin-top: -4px; }
+#settings-form .actions { grid-column: 2; display: flex; align-items: center; gap: 10px; }
+#settings-form input, #settings-form textarea { width: 100%; min-width: 0; padding: 5px 8px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); }
+#settings-form textarea { font: 400 12px/1.6 var(--mono); resize: none; field-sizing: content; }
+#settings-form input:focus, #settings-form textarea:focus { border-color: var(--accent); outline: none; }
+#settings-form input[readonly] { background: var(--bg-raised); color: var(--text-secondary); font: 400 12px var(--mono); }
+.hint { font-size: 12px; color: var(--text-muted); }
+.status-msg.ok { color: var(--green); }
+.status-msg.err { color: var(--red); }
+
+/* --- Status bar --- */
+#statusbar { grid-column: 1 / -1; display: flex; align-items: center; height: 24px; background: var(--bg-surface); border-top: 1px solid var(--border); font: 500 11px var(--mono); color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; }
+#statusbar > span { display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 12px; border-right: 1px solid var(--border); }
+#statusbar > .spacer { border: 0; }
+#statusbar > span:last-child { border-right: 0; border-left: 1px solid var(--border); overflow: hidden; text-overflow: ellipsis; }
+#peer-count::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--text-muted); }
+#peer-count[data-state="ok"]::before { background: var(--green); }
+#peer-count[data-state="offline"]::before { background: var(--red); }
+#ratio[data-state="low"] { color: var(--orange); }
 
 /* --- Dialog and loading --- */
-.modal-backdrop { position: fixed; inset: 0; z-index: 100; display: none; align-items: center; justify-content: center; padding: 16px; background: var(--scrim); backdrop-filter: blur(6px); }
+.modal-backdrop { position: fixed; inset: 0; z-index: 100; display: none; align-items: center; justify-content: center; padding: 16px; background: var(--scrim); }
 .modal-backdrop.open { display: flex; }
-.modal { display: flex; flex-direction: column; gap: 16px; width: min(500px, 100%); max-height: 100%; padding: 28px; overflow-y: auto; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 22px; box-shadow: var(--shadow-lift); }
-.modal h3 { font: 700 22px/1.15 var(--display); letter-spacing: -0.02em; text-transform: none; color: var(--text-primary); }
-.modal h3[data-tone="warn"] { color: var(--orange); }
-.prose { display: flex; flex-direction: column; gap: 12px; max-height: 60vh; overflow-y: auto; font-size: 14px; line-height: 1.65; color: var(--text-secondary); }
+.modal { display: flex; flex-direction: column; gap: 14px; width: min(460px, 100%); max-height: 100%; padding: 22px; overflow-y: auto; background: var(--bg-surface); border: 1px solid var(--border-active); border-radius: 10px; box-shadow: var(--shadow-lift); }
+.modal h3 { font: 700 20px/1.15 var(--display); letter-spacing: -0.02em; text-transform: none; color: var(--text-primary); }
+.prose { display: flex; flex-direction: column; gap: 10px; line-height: 1.6; color: var(--text-secondary); }
 .prose strong { color: var(--text-primary); }
-.divider { display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--text-muted); }
-.divider::before, .divider::after { content: ''; flex: 1; height: 1px; background: var(--border); }
-#loading-overlay { position: fixed; inset: 0; z-index: 200; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; background: var(--bg-base); text-align: center; }
-#loading-overlay .brand { font-size: 26px; }
-#loading-overlay .brand svg { width: 42px; height: 28px; }
+#loading-overlay { position: fixed; inset: 0; z-index: 200; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; background: var(--bg-base); text-align: center; }
+#loading-overlay .brand { width: auto; font-size: 24px; }
 
-/* Narrow screens: the tabs get their own full-width row, and settings groups stack. */
-@media (max-width: 620px) {
-  #topbar > .brand { flex: 1; padding-block: 12px; }
-  #nav { order: 3; flex-basis: 100%; gap: 0; }
-  #nav button { flex: 1; padding: 10px 4px 10px; }
-  .view { padding-block: 24px 40px; }
-  .card { grid-template-columns: minmax(0, 1fr); }
-  .card > h3, .card > :not(h3, summary) { grid-column: 1; }
-  .stat { padding: 14px 12px; }
+/* Narrow windows: the sidebar becomes a row of tabs and the lists keep only their main columns. */
+@media (max-width: 700px) {
+  body { grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr); }
+  .brand { width: auto; }
+  #toolbar .btn span, #nav h3, #nav button.sub, .wide { display: none; }
+  #nav { flex-direction: row; padding: 4px 6px; border-right: 0; border-bottom: 1px solid var(--border); overflow-x: auto; }
+  #nav button { flex: 1; justify-content: center; }
+  #settings-form { grid-template-columns: minmax(0, 1fr); }
+  #settings-form .hint, #settings-form .actions { grid-column: 1; }
+  .composer label span { display: none; }
 }
-
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
@@ -290,185 +206,111 @@ td.muted { color: var(--text-muted); }
   <circle class="mark-sidecar" cx="25" cy="13.5" r="4"/>
 </symbol></svg>
 
-<header id="topbar">
+<script>
+// Applied before the first paint, so a chosen theme never flashes the other one.
+{
+  let theme = null;
+  try {
+    theme = JSON.parse(localStorage.getItem('sidecar_theme'));
+  } catch (e) {
+    console.warn('[theme] could not read the saved theme:', e);
+  }
+  if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+}
+</script>
+
+<header id="toolbar">
   <div class="brand"><svg viewBox="0 0 30 20" aria-hidden="true"><use href="#mark"/></svg>Sidecar</div>
-  <nav id="nav" aria-label="Sections"></nav>
-  <div id="net-summary">
-    <span id="peer-count" data-state="idle">Connecting</span>
-    <span id="ratio" title="Credits served to peers and received from peers"></span>
-  </div>
+  <button class="btn" id="add-engine">＋ <span>Add engine</span></button>
+  <button class="btn" id="refresh-engines">⟳ <span>Check engines</span></button>
+  <button class="btn btn-primary" id="chat-selected" disabled>▶ <span>Chat with model</span></button>
+  <span class="spacer"></span>
+  <button class="btn" id="chat-clear">✕ <span>Clear chat</span></button>
+  <button class="btn" id="theme-toggle" title="Switch between light, dark and the system's theme">◐ <span id="theme-name"></span></button>
 </header>
 
+<nav id="nav" aria-label="Sections"></nav>
+
 <main id="main">
-  <!-- Chat -->
   <section class="view" id="view-chat">
-    <div class="chat-toolbar">
+    <div class="strip">
       <div class="picker">
         <button class="picker-button" id="chat-model" aria-label="Model" aria-haspopup="listbox" aria-expanded="false" aria-controls="model-menu"><span id="chat-model-name"></span></button>
         <div class="picker-menu" id="model-menu" role="listbox" aria-label="Model" hidden></div>
       </div>
-      <span class="chip" id="chat-status">No model yet</span>
-      <button class="btn btn-primary" id="chat-action" hidden></button>
-      <span class="spacer"></span>
-      <button class="btn btn-ghost" onclick="clearChatHistory()">Clear chat</button>
+      <span class="state" id="chat-status"></span>
     </div>
     <div class="chat-messages" id="chat-messages"></div>
-    <div class="composer">
+    <form class="composer" id="composer">
       <textarea id="chat-prompt" placeholder="Message the model. Enter sends, Shift+Enter adds a line." rows="1"></textarea>
-      <div class="composer-foot">
-        <label for="chat-max-tokens">Longest reply, in tokens</label>
-        <input type="number" id="chat-max-tokens" value="256" min="1">
-        <span class="spacer"></span>
-        <button class="btn btn-primary" onclick="chatSendUnified()">Send</button>
-      </div>
-    </div>
+      <label><span>Max tokens</span><input type="number" id="chat-max-tokens" value="256" min="1" aria-label="Longest reply, in tokens"></label>
+      <button class="btn btn-primary">Send</button>
+    </form>
   </section>
 
-  <!-- Models -->
   <section class="view" id="view-models" hidden>
-    <div class="view-head">
-      <h2>Models</h2>
-      <button class="btn btn-primary" onclick="openAddModelDialog()">Add model</button>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Name</th><th class="fit">Status</th><th class="wide">Source</th><th class="fit num wide">Size</th><th class="fit num">Peers</th></tr></thead>
+        <tbody id="models-tbody"></tbody>
+      </table>
+      <div class="empty" id="models-empty" hidden></div>
     </div>
-    <div class="progress-bar" id="dl-progress" hidden><div class="fill" id="dl-fill"></div></div>
-    <div class="status-msg" id="dl-status" role="status"></div>
-    <input type="file" id="gguf-file" accept=".gguf,*/*" hidden onchange="importFile(this)">
-    <div class="section">
-      <h3>On this device</h3>
-      <div class="list" id="models-list"></div>
-    </div>
-    <div class="section" id="suggested-section">
-      <h3>Suggested models</h3>
-      <div class="list" id="suggested-list"></div>
-      <p class="hint">Downloaded from Hugging Face into this browser. Smaller models answer faster; larger ones answer better.</p>
-    </div>
-    <div class="section">
-      <h3>Offered by peers</h3>
-      <div class="list" id="discover-list"></div>
+    <div class="pane">
+      <div class="tabs" id="model-tabs" role="tablist">
+        <button role="tab" data-tab="details">Details</button>
+        <button role="tab" data-tab="engines">Engines</button>
+      </div>
+      <div class="scroll" id="model-pane"></div>
     </div>
   </section>
 
-  <!-- Network -->
-  <section class="view" id="view-network" hidden>
-    <div class="view-head"><h2>Network</h2></div>
-    <p class="lede" id="discover-status">Joining the network…</p>
-    <div class="stats">
-      <div class="stat"><span class="stat-value" id="stat-peers">0</span><span class="stat-label">Peers connected</span></div>
-      <div class="stat"><span class="stat-value" id="stat-served">0</span><span class="stat-label">Credits served ↑</span></div>
-      <div class="stat"><span class="stat-value" id="stat-used">0</span><span class="stat-label">Credits used ↓</span></div>
-    </div>
-    <p class="hint">Answering a peer earns credits and asking a peer spends them. Peers stop serving you once you owe more than their limit.</p>
-    <div class="section">
-      <h3>This device</h3>
-      <div class="capacity">
-        <div class="capacity-head"><strong id="cap-used"></strong><span class="meta" id="cap-mode"></span></div>
-        <div class="progress-bar"><div class="fill" id="cap-fill"></div></div>
-        <p class="meta" id="cap-models"></p>
-      </div>
-      <p class="hint">A model you hold but have not loaded is loaded when a peer asks for it, if it fits in this memory. Models loaded for peers make way for one another; the ones you loaded yourself stay. Change the amount under Settings.</p>
-    </div>
-    <div class="section">
-      <h3>Connected peers</h3>
-      <div class="table-wrap"><table>
-        <thead><tr><th>Peer</th><th>Running</th><th>Can load</th><th>Free memory</th><th>Their service to you</th><th>Your service to them</th></tr></thead>
+  <section class="view" id="view-peers" hidden>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Peer</th><th class="wide">Models</th><th class="fit num">Served ↑</th><th class="fit num">Used ↓</th><th class="fit">Share served</th></tr></thead>
         <tbody id="peers-tbody"></tbody>
-      </table></div>
-      <p class="hint">Peers who have served you get priority when your model is busy. Everyone else waits in the standard queue.</p>
-    </div>
-    <div class="section">
-      <h3>Leaderboard</h3>
-      <div class="table-wrap"><table>
-        <thead><tr><th>#</th><th>Peer</th><th>Vouched credits</th><th>Self-reported</th><th>Vouchers</th></tr></thead>
-        <tbody id="leaderboard-tbody"></tbody>
-      </table></div>
-      <p class="hint">Vouched credits are confirmed by the peers who received them. Self-reported credits are a peer's own unverified claim.</p>
+      </table>
+      <div class="empty" id="peers-empty" hidden>No peers connected yet. Peers appear here as the trackers introduce them.</div>
     </div>
   </section>
 
-  <!-- Settings -->
+  <section class="view" id="view-leaderboard" hidden>
+    <div class="scroll">
+      <table>
+        <thead><tr><th class="fit num">#</th><th>Peer</th><th class="fit num">Vouched</th><th class="fit num wide">Claimed</th><th class="fit num">Vouchers</th></tr></thead>
+        <tbody id="leaderboard-tbody"></tbody>
+      </table>
+      <p class="empty">Vouched credits are confirmed by the peers who received them. Claimed credits are a peer's own unverified figure.</p>
+    </div>
+  </section>
+
   <section class="view" id="view-settings" hidden>
-    <div class="view-head"><h2>Settings</h2></div>
-    <div class="card">
+    <form id="settings-form" class="scroll" novalidate>
       <h3>You</h3>
-      <div class="grid">
-        <div class="form-group"><label for="s-nickname">Nickname, shown to peers</label><input type="text" id="s-nickname" maxlength="24" placeholder="Pick a nickname"></div>
-        <div class="form-group"><label for="s-peer-id">Your peer ID</label><input type="text" id="s-peer-id" readonly></div>
-      </div>
-    </div>
-    <div class="card">
-      <h3>Running models on this device</h3>
-      <div class="grid">
-        <div class="form-group"><label for="s-wllama.threads">CPU threads</label><input type="number" id="s-wllama.threads" min="1"></div>
-        <div class="form-group"><label for="s-wllama.ctx_size">Context size, in tokens</label><input type="number" id="s-wllama.ctx_size" min="128"></div>
-        <div class="form-group"><label for="s-wllama.gpu_layers">Layers on the GPU (0 = CPU only)</label><input type="number" id="s-wllama.gpu_layers" min="0"></div>
-      </div>
-      <div class="status-msg" id="webgpu-status">WebGPU: checking…</div>
-      <div class="status-msg" id="wllama-status">Engine idle</div>
-      <p class="hint">Changes apply the next time a model is loaded.</p>
-    </div>
-    <div class="card">
-      <h3>Sharing with peers</h3>
-      <div class="form-group">
-        <label for="s-refuse_threshold">Credit limit per peer (a negative number: how far a peer may go into debt before you stop serving it)</label>
-        <input type="number" id="s-refuse_threshold" max="-1">
-      </div>
-      <label class="check"><input type="checkbox" id="s-share_models"> Share my model files, so peers can download them from me</label>
-      <label class="check"><input type="checkbox" id="s-serve_on_demand"> Load a model I hold when a peer asks for it</label>
-      <div class="form-group">
-        <label for="s-serve_memory_gb">Memory for running models, in GB (0 = half of this device's memory)</label>
-        <input type="number" id="s-serve_memory_gb" min="0" step="any">
-      </div>
-      <details>
-        <summary>Advanced</summary>
-        <div class="stack">
-          <div class="grid">
-            <div class="form-group"><label for="s-unchoke_slots">Priority slots</label><input type="number" id="s-unchoke_slots" min="1"></div>
-            <div class="form-group"><label for="s-optimistic_unchoke_slots">Of which rotate to new peers</label><input type="number" id="s-optimistic_unchoke_slots" min="0"></div>
-          </div>
-          <div class="form-group"><label for="s-trackers">Trackers used to find peers, one per line</label><textarea id="s-trackers" rows="3"></textarea></div>
-        </div>
-      </details>
-    </div>
-    <div class="btn-row">
-      <button class="btn btn-primary" onclick="saveSettings()">Save settings</button>
-      <button class="btn" onclick="resetSettings()">Restore defaults</button>
-    </div>
-    <div class="status-msg" id="settings-status" role="status"></div>
-
-    <details class="card" id="diagnostics">
-      <summary>Diagnostics</summary>
-      <div class="stack">
-        <div class="grid">
-          <div class="detail-json" id="sys-browser">Browser: --</div>
-          <div class="detail-json" id="sys-gpu">GPU: --</div>
-          <div class="detail-json" id="sys-cpu">CPU: --</div>
-          <div class="detail-json" id="sys-mem">Memory: --</div>
-        </div>
-        <div class="detail-json" id="metrics-json"></div>
-        <div class="btn-row">
-          <button class="btn" onclick="copyMetrics()">Copy as JSON</button>
-          <span class="status-msg" id="metrics-status" role="status"></span>
-        </div>
-        <div class="view-head"><h3>Balances with peers</h3><button class="btn btn-danger" onclick="resetBalances()">Reset balances</button></div>
-        <div class="table-wrap"><table><thead><tr><th>Peer</th><th>Model</th><th>Served you</th><th>You served</th><th>Balance</th></tr></thead><tbody id="bal-tbody"></tbody></table></div>
-        <h3>Peer reliability</h3>
-        <div class="table-wrap"><table><thead><tr><th>Peer</th><th>Answered</th><th>Timed out</th><th>Failed</th><th>Last seen</th></tr></thead><tbody id="rep-tbody"></tbody></table></div>
-        <div class="view-head"><h3>Event log</h3><button class="btn btn-danger" onclick="clearLogs()">Clear log</button></div>
-        <div class="form-group"><label for="log-filter">Filter</label><input type="text" id="log-filter" placeholder="Event type or model ID" oninput="loadLogs()"></div>
-        <div class="table-wrap"><table><thead><tr><th>Time</th><th>Event</th><th>Details</th></tr></thead><tbody id="logs-tbody"></tbody></table></div>
-      </div>
-    </details>
-
-    <div class="card">
-      <h3>Start over</h3>
-      <p class="meta">Deletes every model, balance, log and setting in this browser, and your peer identity.</p>
-      <div class="btn-row"><button class="btn btn-danger" onclick="factoryReset()">Erase everything</button></div>
-    </div>
-    <p class="hint">You are responsible for making sure any model you download or serve to peers is one its license lets you use and share. Sidecar is provided as is, without warranty.</p>
+      <label for="s-nickname">Nickname, shown to peers</label><input type="text" id="s-nickname" maxlength="24" placeholder="Pick a nickname">
+      <label for="s-peer-id">Your peer ID</label><input type="text" id="s-peer-id" readonly>
+      <h3>Engines</h3>
+      <label for="s-engines">Inference servers, one address per line</label><textarea id="s-engines" rows="2" placeholder="http://localhost:8000/v1" spellcheck="false"></textarea>
+      <p class="hint">Any OpenAI-compatible server: vLLM, Ollama (<code>http://localhost:11434/v1</code>), llama-server, LM Studio, MLX.</p>
+      <h3>Serving peers</h3>
+      <label for="s-refuse_threshold">Credit limit per peer (negative)</label><input type="number" id="s-refuse_threshold" max="-1" step="1">
+      <label for="s-max_tokens">Longest reply to a peer, in tokens</label><input type="number" id="s-max_tokens" min="1" step="1">
+      <label for="s-trackers">Trackers, one per line</label><textarea id="s-trackers" rows="2" spellcheck="false"></textarea>
+      <div class="actions"><button class="btn btn-primary">Save settings</button><span class="status-msg" id="settings-status" role="status"></span></div>
+      <p class="hint">You are responsible for making sure any model you serve to peers is one its license lets you share. Sidecar is provided as is, without warranty.</p>
+    </form>
   </section>
 </main>
 
-<!-- Loading overlay -->
+<footer id="statusbar">
+  <span id="peer-count" data-state="idle">Connecting</span>
+  <span id="ratio" title="Credits served to peers and used from peers"></span>
+  <span id="engine-count"></span>
+  <span class="spacer"></span>
+  <span id="self-id" title="Your peer ID"></span>
+</footer>
+
 <div id="loading-overlay">
   <div class="brand"><svg viewBox="0 0 30 20" aria-hidden="true"><use href="#mark"/></svg>Sidecar</div>
   <div class="hint">Starting up…</div>
@@ -488,41 +330,35 @@ td.muted { color: var(--text-muted); }
 }
 </script>
 
-<!-- Modal -->
-<div class="modal-backdrop" id="modal-backdrop" onclick="if(event.target===this)closeModal()">
+<div class="modal-backdrop" id="modal-backdrop">
   <div class="modal" id="modal"></div>
 </div>
 
 <script type="module">
+// The page is a view of the local Sidecar node: it draws the state the node
+// pushes and sends chats and settings back. All inference and peer traffic
+// happen in the node.
 import { esc } from './lib/html.js';
-import { DEFAULT_REFUSE_THRESHOLD, billableTokens, creditsPerToken, weightTokens } from './lib/credits.js';
-import { InferenceQueue, PRIORITY } from './lib/infer-queue.js';
-import { generateKeyPair, identityFrom } from './lib/identity.js';
-import { joinBeacon } from './lib/beacon.js';
-import { evictionPlan, freeMemory, memoryBudget, memoryInUse, memoryNeeded, rankProviders } from './lib/capacity.js';
-import { BEACON_CONTENT, BEACON_NAME, DEFAULT_TRACKERS, ICE_SERVERS } from './lib/network.js';
-import { ModelSwarm } from './lib/model-swarm.js';
-import { mostSharedTorrent } from './lib/model-torrent.js';
-import { PeerWire } from './lib/peer-wire.js';
-import { EXTENSION_NAME } from './lib/protocol.js';
-import { sha1Hex } from './lib/sha1.js';
-import { SUGGESTED_MODELS } from './lib/suggested-models.js';
 
-const WLLAMA_URL = './vendor/wllama/index.js';
-const WLLAMA_ASSETS = { default: './vendor/wllama/wasm/wllama.wasm' };
-const WEBTORRENT_URL = 'https://cdn.jsdelivr.net/npm/webtorrent@3.0.21/dist/webtorrent.min.js';
+const $ = id => document.getElementById(id);
+const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+const peerName = ({ nickname, peer_id }) => (nickname ? `${nickname} (${peer_id.slice(0, 8)})` : peer_id.slice(0, 16));
 
-// ============================================================
-// Utility Helpers
-// ============================================================
-// localStorage can be blocked or full (private windows, sandboxed frames); the app must still run.
+const SIZE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
+// Empty when the engine did not report a size.
+function fmtSize(bytes) {
+  if (!bytes) return '';
+  const unit = Math.min(SIZE_UNITS.length - 1, Math.floor(Math.log10(bytes) / 3));
+  return `${(bytes / 10 ** (3 * unit)).toFixed(unit ? 1 : 0)} ${SIZE_UNITS[unit]}`;
+}
+
 const storage = {
   read(key, fallback) {
     try {
       const raw = localStorage.getItem(key);
       return raw === null ? fallback : JSON.parse(raw);
     } catch (e) {
-      console.warn(`[storage] cannot read ${key}:`, e);
+      console.warn(`[storage] could not read ${key}:`, e);
       return fallback;
     }
   },
@@ -530,1872 +366,306 @@ const storage = {
     try {
       localStorage.setItem(key, JSON.stringify(value));
     } catch (e) {
-      console.warn(`[storage] cannot write ${key}:`, e);
+      console.warn(`[storage] could not write ${key}:`, e);
     }
   },
 };
-const fmtSize = b => {
-  if (!b || b <= 0) return '-';
-  if (b > 1e9) return (b / 1e9).toFixed(1) + ' GB';
-  if (b > 1e6) return (b / 1e6).toFixed(1) + ' MB';
-  return (b / 1e3).toFixed(0) + ' KB';
-};
-const nowISO = () => new Date().toISOString();
-const genId = () => crypto.randomUUID().replace(/-/g, '').slice(0, 16);
 
-// ============================================================
-// License Registry & Helpers
-// ============================================================
-const LICENSE_INFO = {
-  'apache-2.0':   { name: 'Apache 2.0',   restricted: false, tone: 'ok' },
-  'mit':          { name: 'MIT',           restricted: false, tone: 'ok' },
-  'cc-by-4.0':    { name: 'CC BY 4.0',    restricted: false, tone: 'ok' },
-  'cc-by-sa-4.0': { name: 'CC BY-SA 4.0', restricted: false, tone: 'ok' },
-  'llama3.1':     { name: 'Llama 3.1',    restricted: true,  tone: 'warn' },
-  'llama3.2':     { name: 'Llama 3.2',    restricted: true,  tone: 'warn' },
-  'llama3.3':     { name: 'Llama 3.3',    restricted: true,  tone: 'warn' },
-  'llama3':       { name: 'Llama 3',      restricted: true,  tone: 'warn' },
-  'llama2':       { name: 'Llama 2',      restricted: true,  tone: 'warn' },
-  'gemma':        { name: 'Gemma',         restricted: true,  tone: 'warn' },
-  'cc-by-nc-4.0': { name: 'CC BY-NC 4.0', restricted: true,  tone: 'warn' },
-  'cc-by-nc-sa-4.0': { name: 'CC BY-NC-SA 4.0', restricted: true, tone: 'warn' },
-  'other':        { name: 'Other',         restricted: true,  tone: 'muted' },
-  'unknown':      { name: 'Unknown',       restricted: false, tone: 'muted' },
-};
-
-const licenseInfo = licenseId =>
-  Object.hasOwn(LICENSE_INFO, licenseId) ? LICENSE_INFO[licenseId] : LICENSE_INFO.unknown;
-
-function licenseBadge(licenseId) {
-  const info = licenseInfo(licenseId);
-  const icon = info.restricted ? '&#9888; ' : '';
-  return `<span class="license" data-tone="${info.tone}" title="${info.restricted ? 'Restricted license — check terms before sharing' : 'Permissive license'}">${icon}${esc(info.name)}</span>`;
-}
-
-async function fetchHfLicense(repoId) {
-  try {
-    const resp = await fetch(`https://huggingface.co/api/models/${repoId}`);
-    if (!resp.ok) return 'unknown';
-    const data = await resp.json();
-    return (data.cardData?.license || data.license || '').toLowerCase().trim() || 'unknown';
-  } catch (e) {
-    console.warn('[license] lookup failed:', e);
-    return 'unknown';
-  }
-}
-
-function showDisclaimerModal() {
-  if (storage.read('sidecar_disclaimer_accepted', null)) return;
-  const m = document.getElementById('modal');
-  m.innerHTML = `<h3>Before you start</h3>
-    <div class="prose">
-      <p><strong>Sidecar</strong> is a peer-to-peer tool for sharing and running AI model inference.
-      By using this application you acknowledge and agree to the following:</p>
-      <p><strong>1. Model License Compliance:</strong> You are solely responsible for ensuring
-      that any model you share, download, or use complies with its license terms. Many AI models
-      (e.g., Llama, Gemma) have licenses that restrict redistribution, commercial use, or impose
-      user-count limits.</p>
-      <p><strong>2. No Warranty:</strong> This software is provided "as is" without warranty of
-      any kind, express or implied. The developers assume no liability for any damages arising from
-      its use.</p>
-      <p><strong>3. User Responsibility:</strong> You agree not to use this tool to distribute
-      models you do not have the right to share. You will respect all applicable licenses, terms of
-      service, and laws.</p>
-      <p><strong>4. No Legal Advice:</strong> License badges shown in this app are informational
-      only and may not be accurate. Always verify model licenses directly from the source.</p>
-    </div>
-    <div class="btn-row">
-      <button class="btn btn-primary" id="disclaimer-accept-btn">I Understand &amp; Accept</button>
-    </div>`;
-  m.querySelector('#disclaimer-accept-btn').onclick = () => {
-    storage.write('sidecar_disclaimer_accepted', 1);
-    closeModal();
-  };
-  document.getElementById('modal-backdrop').classList.add('open');
-}
-
-function showRestrictedLicenseWarning(licenseName) {
-  return new Promise(resolve => {
-    const m = document.getElementById('modal');
-    m.innerHTML = `<h3 data-tone="warn">Restricted license</h3>
-      <p class="prose">
-        This model uses a <strong>${esc(licenseName)}</strong> license which may restrict
-        redistribution, commercial use, or have other conditions.
-      </p>
-      <p class="prose">
-        By sharing this model on the P2P network, you confirm that you have reviewed the license
-        and have the right to distribute it.
-      </p>
-      <div class="btn-row">
-        <button class="btn btn-primary" id="rl-accept">I Have the Right to Share</button>
-        <button class="btn" id="rl-cancel">Cancel</button>
-      </div>`;
-    m.querySelector('#rl-accept').onclick = () => { closeModal(); resolve(true); };
-    m.querySelector('#rl-cancel').onclick = () => { closeModal(); resolve(false); };
-    document.getElementById('modal-backdrop').classList.add('open');
+async function api(method, path, body) {
+  const response = await fetch(path, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : {},
+    body: body && JSON.stringify(body),
   });
+  const result = await response.json();
+  if (!response.ok) throw Object.assign(new Error(result.error.message), { errors: result.error.errors });
+  return result;
 }
 
 // ============================================================
-// EventBus — replaces ProgressBus + SSE
+// State pushed by the node
 // ============================================================
-class EventBus extends EventTarget {
-  publish(type, detail) {
-    this.dispatchEvent(new CustomEvent(type, { detail }));
-  }
-  on(type, fn) {
-    this.addEventListener(type, e => fn(e.detail));
-  }
-}
-const bus = new EventBus();
+let state = null;
 
-// ============================================================
-// SettingsStore — localStorage-backed
-// ============================================================
-const SETTING_DEFAULTS = {
-  'nickname': '',
-  'trackers': DEFAULT_TRACKERS.join('\n'),
-  'refuse_threshold': DEFAULT_REFUSE_THRESHOLD,
-  'temperature': 0,
-  'unchoke_slots': 4,
-  'optimistic_unchoke_slots': 1,
-  'share_models': true,
-  'serve_on_demand': true,
-  'serve_memory_gb': 0,
-  'wllama.threads': 4,
-  'wllama.ctx_size': 2048,
-  'wllama.gpu_layers': 99,
-};
-
-class SettingsStore {
-  constructor() {
-    this._data = { ...SETTING_DEFAULTS };
-    this._load();
-  }
-  _load() {
-    for (const [k, v] of Object.entries(storage.read('mt_settings', {}))) {
-      if (k in SETTING_DEFAULTS) this._data[k] = v;
+// Every model that can answer, local ones first. `source` says where it runs.
+function allModels() {
+  const byId = new Map();
+  for (const engine of state.engines) {
+    for (const model of engine.models) {
+      if (!byId.has(model.model_id)) byId.set(model.model_id, { ...model, local: true, source: engine.url, peers: 0, tone: 'ok', status: 'Ready here' });
     }
   }
-  get(key) { return this._data[key]; }
-  all() { return { ...this._data }; }
-  set(key, value) { this._data[key] = value; }
-  validate(data) {
-    const errors = {};
-    if ('refuse_threshold' in data) {
-      const v = Number(data.refuse_threshold);
-      if (!Number.isInteger(v) || v >= 0) errors.refuse_threshold = 'Must be a negative integer';
-    }
-    if ('temperature' in data && Number(data.temperature) !== 0) {
-      errors.temperature = 'Temperature must be 0 (deterministic policy)';
-    }
-    if ('unchoke_slots' in data) {
-      const v = Number(data.unchoke_slots);
-      if (!Number.isInteger(v) || v < 1) errors.unchoke_slots = 'Must be a positive integer';
-    }
-    if ('optimistic_unchoke_slots' in data) {
-      const v = Number(data.optimistic_unchoke_slots);
-      const slots = Number(data.unchoke_slots ?? this._data.unchoke_slots);
-      if (!Number.isInteger(v) || v < 0) errors.optimistic_unchoke_slots = 'Must be a non-negative integer';
-      else if (v >= slots) errors.optimistic_unchoke_slots = 'Must be less than unchoke_slots';
-    }
-    if ('serve_memory_gb' in data) {
-      const v = Number(data.serve_memory_gb);
-      if (!Number.isFinite(v) || v < 0) errors.serve_memory_gb = 'Must be zero or more';
-    }
-    if ('wllama.threads' in data) {
-      const v = Number(data['wllama.threads']);
-      if (!Number.isInteger(v) || v < 1) errors['wllama.threads'] = 'Must be a positive integer';
-    }
-    if ('wllama.ctx_size' in data) {
-      const v = Number(data['wllama.ctx_size']);
-      if (!Number.isInteger(v) || v < 128) errors['wllama.ctx_size'] = 'Must be >= 128';
-    }
-    if ('wllama.gpu_layers' in data) {
-      const v = Number(data['wllama.gpu_layers']);
-      if (!Number.isInteger(v) || v < 0) errors['wllama.gpu_layers'] = 'Must be a non-negative integer';
-    }
-    if ('nickname' in data && typeof data.nickname === 'string' && data.nickname.length > 24) {
-      errors.nickname = 'Must be 24 characters or less';
-    }
-    return errors;
+  for (const model of state.network_models) {
+    byId.set(model.model_id, { ...model, local: false, source: plural(model.peers, 'peer'), tone: 'peer', status: 'Ready via peers' });
   }
-  setAll(data) {
-    const errors = this.validate(data);
-    if (Object.keys(errors).length) throw errors;
-    for (const [k, v] of Object.entries(data)) this.set(k, v);
-  }
-  save() {
-    storage.write('mt_settings', this._data);
-  }
-  reset() {
-    this._data = { ...SETTING_DEFAULTS };
-    this.save();
-  }
-  trackerList() {
-    return (this._data.trackers || '').split('\n').map(s => s.trim()).filter(Boolean);
-  }
+  return [...byId.values()];
 }
 
-const settings = new SettingsStore();
-
-// ============================================================
-// DB — IndexedDB with stores: models, balances, reputation, logs
-// ============================================================
-class DB {
-  constructor() {
-    this._db = null;
-    this._ready = this._open();
-  }
-  _open() {
-    return new Promise((resolve, reject) => {
-      const req = indexedDB.open('Sidecar', 4);
-      req.onupgradeneeded = e => {
-        const db = e.target.result;
-        if (!db.objectStoreNames.contains('models'))
-          db.createObjectStore('models', { keyPath: 'model_id' });
-        if (!db.objectStoreNames.contains('balances'))
-          db.createObjectStore('balances', { keyPath: ['peer_id', 'model_id'] });
-        if (!db.objectStoreNames.contains('reputation'))
-          db.createObjectStore('reputation', { keyPath: 'peer_id' });
-        if (!db.objectStoreNames.contains('logs'))
-          db.createObjectStore('logs', { autoIncrement: true });
-        if (!db.objectStoreNames.contains('identity'))
-          db.createObjectStore('identity');
-      };
-      req.onsuccess = () => { this._db = req.result; resolve(); };
-      req.onerror = () => reject(req.error);
-    });
-  }
-  async _tx(store, mode = 'readonly') {
-    await this._ready;
-    return this._db.transaction(store, mode).objectStore(store);
-  }
-  async _txMulti(stores, mode = 'readonly') {
-    await this._ready;
-    const tx = this._db.transaction(stores, mode);
-    return stores.map(s => tx.objectStore(s));
-  }
-  _wrap(req) {
-    return new Promise((resolve, reject) => {
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-    });
-  }
-
-  // Models
-  async addModel(record) {
-    const store = await this._tx('models', 'readwrite');
-    return this._wrap(store.put(record));
-  }
-  async getModel(id) {
-    const store = await this._tx('models');
-    return this._wrap(store.get(id));
-  }
-  async listModels() {
-    const store = await this._tx('models');
-    return this._wrap(store.getAll());
-  }
-  async updateModel(id, updates) {
-    const store = await this._tx('models', 'readwrite');
-    const existing = await this._wrap(store.get(id));
-    if (!existing) return;
-    Object.assign(existing, updates);
-    return this._wrap(store.put(existing));
-  }
-  async deleteModel(id) {
-    const store = await this._tx('models', 'readwrite');
-    return this._wrap(store.delete(id));
-  }
-
-  // Balances
-  async upsertBalance(peerId, modelId, deltaServed = 0, deltaRecv = 0) {
-    const store = await this._tx('balances', 'readwrite');
-    const key = [peerId, modelId];
-    let row = await this._wrap(store.get(key));
-    if (row) {
-      row.served_tokens += deltaServed;
-      row.received_tokens += deltaRecv;
-      row.balance = row.served_tokens - row.received_tokens;
-    } else {
-      row = {
-        peer_id: peerId, model_id: modelId,
-        served_tokens: deltaServed, received_tokens: deltaRecv,
-        balance: deltaServed - deltaRecv,
-      };
-    }
-    return this._wrap(store.put(row));
-  }
-  async clearBalances() {
-    const store = await this._tx('balances', 'readwrite');
-    return this._wrap(store.clear());
-  }
-  async listBalances() {
-    const store = await this._tx('balances');
-    return this._wrap(store.getAll());
-  }
-  async getGlobalBalance(peerId) {
-    const all = await this.listBalances();
-    const peerBals = all.filter(b => b.peer_id === peerId);
-    const served_tokens = peerBals.reduce((sum, b) => sum + b.served_tokens, 0);
-    const received_tokens = peerBals.reduce((sum, b) => sum + b.received_tokens, 0);
-    const balance = served_tokens - received_tokens;
-    return { served_tokens, received_tokens, balance };
-  }
-
-  // Reputation
-  async updateReputation(peerId, field) {
-    const valid = ['success_count', 'timeout_count', 'failure_count', 'flagged_count'];
-    if (!valid.includes(field)) throw new Error(`Invalid reputation field: ${field}`);
-    const store = await this._tx('reputation', 'readwrite');
-    let row = await this._wrap(store.get(peerId));
-    if (!row) {
-      row = { peer_id: peerId, success_count: 0, timeout_count: 0, failure_count: 0, flagged_count: 0, last_seen: nowISO() };
-    }
-    row[field]++;
-    row.last_seen = nowISO();
-    return this._wrap(store.put(row));
-  }
-  async listReputation() {
-    const store = await this._tx('reputation');
-    return this._wrap(store.getAll());
-  }
-
-  // Logs
-  async addLog(type, data) {
-    const store = await this._tx('logs', 'readwrite');
-    return this._wrap(store.add({ ts: nowISO(), type, data }));
-  }
-  async listLogs(filter = '') {
-    const store = await this._tx('logs');
-    const all = await this._wrap(store.getAll());
-    if (!filter) return all.reverse();
-    const f = filter.toLowerCase();
-    return all.filter(l => JSON.stringify(l).toLowerCase().includes(f)).reverse();
-  }
-  async clearLogs() {
-    const store = await this._tx('logs', 'readwrite');
-    return this._wrap(store.clear());
-  }
-  async clearAll() {
-    const stores = await this._txMulti(['models', 'balances', 'reputation', 'logs', 'identity'], 'readwrite');
-    await Promise.all(stores.map(store => this._wrap(store.clear())));
-  }
-
-  // Identity key pair (CryptoKey objects are stored as-is; the private key is non-extractable)
-  async getIdentityKeys() {
-    const store = await this._tx('identity');
-    return this._wrap(store.get('self'));
-  }
-  async saveIdentityKeys(keys) {
-    const store = await this._tx('identity', 'readwrite');
-    return this._wrap(store.put(keys, 'self'));
-  }
-}
-
-const db = new DB();
-
-async function loadIdentity() {
-  let keys = await db.getIdentityKeys();
-  if (!keys) {
-    keys = await generateKeyPair();
-    await db.saveIdentityKeys(keys);
-  }
-  return identityFrom(keys);
-}
-const identity = await loadIdentity();
-const myPeerId = identity.peerId;
-
-// ============================================================
-// OPFS Helpers — model file storage
-// ============================================================
-async function getOPFSRoot() {
-  return navigator.storage.getDirectory();
-}
-
-async function storeModelFile(infohash, filename, blob) {
-  const root = await getOPFSRoot();
-  const dir = await root.getDirectoryHandle('models', { create: true });
-  const subdir = await dir.getDirectoryHandle(infohash, { create: true });
-  const fh = await subdir.getFileHandle(filename, { create: true });
-  const writable = await fh.createWritable();
-  await writable.write(blob);
-  await writable.close();
-  return fh;
-}
-
-// OPFS rejects with NotFoundError for a missing entry; any other failure is real.
-const ifMissing = fallback => e => {
-  if (e.name === 'NotFoundError') return fallback;
-  throw e;
-};
-
-async function modelsDirectory() {
-  const root = await getOPFSRoot();
-  return root.getDirectoryHandle('models', { create: true });
-}
-
-async function getModelFile(infohash, filename) {
-  const dir = await modelsDirectory();
-  return dir.getDirectoryHandle(infohash)
-    .then(subdir => subdir.getFileHandle(filename))
-    .then(fh => fh.getFile())
-    .catch(ifMissing(null));
-}
-
-async function deleteModelFile(infohash) {
-  const dir = await modelsDirectory();
-  await dir.removeEntry(infohash, { recursive: true }).catch(ifMissing());
-}
-
-async function listOPFSModels() {
-  const names = [];
-  for await (const [name] of await modelsDirectory()) names.push(name);
-  return names;
-}
-
-// ============================================================
-// HuggingFace Helpers
-// ============================================================
-function parseHfRepoId(url) {
-  if (!URL.canParse(url)) return null;
-  const parsed = new URL(url);
-  if (!['huggingface.co', 'www.huggingface.co', 'hf.co', 'www.hf.co'].includes(parsed.hostname.toLowerCase())) return null;
-  const parts = parsed.pathname.split('/').filter(Boolean);
-  return parts.length < 2 ? null : `${parts[0]}/${parts[1]}`;
-}
-
-async function hfListGgufFiles(repoId) {
-  const resp = await fetch(`https://huggingface.co/api/models/${repoId}?expand=siblings`);
-  if (!resp.ok) throw new Error(`HF API error: ${resp.status}`);
-  const data = await resp.json();
-  const siblings = data.siblings || [];
-  let files = siblings
-    .map(s => s.rfilename)
-    .filter(n => typeof n === 'string' && n.toLowerCase().endsWith('.gguf'));
-  if (!files.length) {
-    const tree = await fetch(`https://huggingface.co/api/models/${repoId}/tree/main`);
-    if (tree.ok) {
-      const items = await tree.json();
-      files = items.map(i => i.path).filter(p => typeof p === 'string' && p.toLowerCase().endsWith('.gguf'));
-    }
-  }
-  return [...new Set(files)].sort();
-}
-
-function hfResolveUrl(repoId, filename) {
-  return `https://huggingface.co/${repoId}/resolve/main/${filename.replace(/^\//, '')}?download=true`;
-}
-
-// ============================================================
-// WebTorrent Client
-// ============================================================
-
-// P2P is optional: without WebRTC or the WebTorrent library the app still runs local inference.
-async function createTorrentClient() {
-  if (!window.RTCPeerConnection) return null;
-  try {
-    const { default: WebTorrent } = await import(WEBTORRENT_URL);
-    return new WebTorrent({ tracker: { rtcConfig: { iceServers: ICE_SERVERS } } });
-  } catch (e) {
-    console.warn('[p2p] unavailable:', e);
-    return null;
-  }
-}
-
-const wtClient = await createTorrentClient();
-wtClient?.on('error', err => {
-  console.error('WebTorrent error:', err.message);
-  db.addLog('webtorrent.error', { error: err.message });
-});
-const modelSwarm = wtClient && new ModelSwarm(wtClient, () => settings.trackerList());
-
-// ============================================================
-// Model sharing — each model file is offered to peers as a torrent
-// ============================================================
-const downloadProgress = new Map(); // model_id -> percent of a download from peers
-
-const isShared = model => Boolean(modelSwarm?.isSharing(model.torrent_id));
-
-// Starts offering a stored model to peers. The first time, this hashes the whole file.
-async function shareModel(modelId) {
-  if (!modelSwarm || !settings.get('share_models')) return;
-  const model = await db.getModel(modelId);
-  if (isShared(model)) return;
-  const file = await getModelFile(modelId, model.name);
-  if (!file) throw new Error(`${model.name} has no file in storage`);
-  if (model.torrent_file) {
-    await modelSwarm.share(file, model.torrent_file);
-  } else {
-    const torrent = await modelSwarm.create(file, model.name);
-    await db.updateModel(modelId, { torrent_id: torrent.infoHash, torrent_file: torrent.torrentFile });
-  }
-  await refreshModels();
-  broadcastCatalog();
-}
-
-// Sharing is a background courtesy: a failure is logged and never blocks using the model.
-function shareInBackground(modelId) {
-  shareModel(modelId).catch(e => {
-    console.error('[share]', e);
-    db.addLog('share.error', { model_id: modelId, error: e.message });
-  });
-}
-
-async function applySharingSetting() {
-  for (const model of await db.listModels()) {
-    if (model.state === 'DOWNLOADING') continue;
-    if (settings.get('share_models')) shareInBackground(model.model_id);
-    else if (isShared(model)) await modelSwarm.stop(model.torrent_id);
-  }
-  await refreshModels();
-  broadcastCatalog();
-}
-
-async function discardModel(modelId) {
-  const model = await db.getModel(modelId);
-  if (model?.torrent_id) await modelSwarm?.stop(model.torrent_id);
-  await deleteModelFile(modelId);
-  await db.deleteModel(modelId);
-}
-
-async function downloadFromPeers(offered) {
-  const license = licenseInfo(offered.license);
-  if (license.restricted && !(await showRestrictedLicenseWarning(license.name))) return;
-  await db.addModel({
-    model_id: offered.model_id,
-    name: offered.name,
-    size_bytes: offered.size_bytes,
-    added_from: offered.source_url,
-    state: 'DOWNLOADING',
-    tags: [],
-    license: offered.license,
-    torrent_id: offered.torrent_id,
-  });
-  await refreshModels();
-  await runPeerDownload(offered.model_id, { resume: false });
-}
-
-// `resume` continues a download that an earlier session left unfinished.
-async function runPeerDownload(modelId, { resume }) {
-  const model = await db.getModel(modelId);
-  db.addLog('download.start', { model_id: modelId, torrent_id: model.torrent_id });
-  try {
-    const torrentFile = await modelSwarm.download({
-      torrentId: model.torrent_id,
-      path: ['models', modelId, model.name],
-      length: model.size_bytes,
-      resume,
-      onProgress: progress => {
-        const percent = Math.floor(progress * 100);
-        if (downloadProgress.get(modelId) === percent) return;
-        downloadProgress.set(modelId, percent);
-        renderModels();
-      },
-    });
-    const file = await getModelFile(modelId, model.name);
-    await validateGGUF(file);
-    // Torrent pieces prove the file matches the torrent, not that the torrent is this model.
-    if (await sha1Hex(file) !== modelId) throw new Error('The downloaded file is not the model that was announced');
-    await db.updateModel(modelId, { state: 'READY', torrent_file: torrentFile });
-    db.addLog('download.done', { model_id: modelId, size: file.size });
-    showDlStatus('Added: ' + model.name, 'ok');
-  } catch (e) {
-    await discardModel(modelId);
-    showDlStatus(`Download from peers failed: ${e.message}`, 'err');
-    db.addLog('download.error', { model_id: modelId, error: e.message });
-    return;
-  } finally {
-    downloadProgress.delete(modelId);
-    await refreshModels();
-  }
-  shareInBackground(modelId);
-}
-
-// Picks up where the last session stopped: unfinished downloads continue, stored models are shared again.
-async function resumeTransfers() {
-  if (!modelSwarm) return;
-  for (const model of await db.listModels()) {
-    if (model.state === 'DOWNLOADING') runPeerDownload(model.model_id, { resume: true });
-    else shareInBackground(model.model_id);
-  }
-}
-
-
-// ============================================================
-// Torrent: Add via URL (download GGUF, store OPFS)
-// ============================================================
-async function addModelUrl(url, filename) {
-  const urlPath = new URL(url, location.href).pathname.toLowerCase();
-  const isDirectGguf = urlPath.endsWith('.gguf');
-  const repoId = isDirectGguf ? null : parseHfRepoId(url);
-  if (repoId && !filename) {
-    // Need to pick a file
-    try {
-      const files = await hfListGgufFiles(repoId);
-      if (!files.length) throw new Error(`No GGUF files in ${repoId}`);
-      showFilePicker(repoId, files, url);
-      return;
-    } catch (e) { showDlStatus(e.message, 'err'); return; }
-  }
-  if (repoId && filename) {
-    url = hfResolveUrl(repoId, filename);
-  }
-
-  // Auto-detect license from HuggingFace if applicable
-  const hfRepo = repoId || parseHfRepoId(url);
-  const detectedLicense = hfRepo ? await fetchHfLicense(hfRepo) : 'unknown';
-  const license = licenseInfo(detectedLicense);
-  if (license.restricted && !(await showRestrictedLicenseWarning(license.name))) return;
-
-  const name = filename || url.split('/').pop().split('?')[0] || 'model.gguf';
-  closeModal();
-  showDlStatus('Downloading ' + name + '...', 'info');
-  db.addLog('download.start', { url, name });
-
-  // The OPFS directory is named after the content hash, which is only known
-  // once the download finishes, so the bytes land in a temp dir first.
-  const tmpId = 'tmp_' + genId();
-  let modelsDir = null;
-  try {
-    showProgress(0);
-    const resp = await fetch(url);
-    if (!resp.ok) throw new Error(`Download failed: ${resp.status} ${resp.statusText}`);
-    const total = parseInt(resp.headers.get('content-length') || '0', 10);
-    const root = await getOPFSRoot();
-    modelsDir = await root.getDirectoryHandle('models', { create: true });
-    const tmpDir = await modelsDir.getDirectoryHandle(tmpId, { create: true });
-    const fh = await tmpDir.getFileHandle(name, { create: true });
-    const writable = await fh.createWritable();
-    const reader = resp.body.getReader();
-    let loaded = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      await writable.write(value);
-      loaded += value.length;
-      const pct = total > 0 ? Math.round(loaded * 100 / total) : 0;
-      showDlStatus(`Downloading... ${pct}% (${fmtSize(loaded)}${total ? ' / ' + fmtSize(total) : ''})`, 'info');
-      showProgress(pct);
-    }
-    await writable.close();
-
-    const tmpFile = await fh.getFile();
-    await validateGGUF(tmpFile);
-    showDlStatus('Computing file hash...', 'info');
-    const infohash = await sha1Hex(tmpFile);
-    await storeModelFile(infohash, name, tmpFile);
-
-    await db.addModel({
-      model_id: infohash,
-      name,
-      size_bytes: loaded,
-      added_from: url,
-      state: 'READY',
-      tags: [],
-      license: detectedLicense,
-    });
-    db.addLog('download.done', { url, infohash, size: loaded, license: detectedLicense });
-    showDlStatus('Added: ' + name, 'ok');
-    await refreshModels();
-    broadcastCatalog();
-    shareInBackground(infohash);
-  } catch (e) {
-    showDlStatus('Error: ' + e.message, 'err');
-    db.addLog('download.error', { url, error: e.message });
-  } finally {
-    hideProgress();
-    // A failed download must not leave gigabytes behind; the temp dir may not exist yet.
-    await modelsDir?.removeEntry(tmpId, { recursive: true }).catch(e => {
-      if (e.name !== 'NotFoundError') throw e;
-    });
-  }
-}
-
-// ============================================================
-// Import a local GGUF file into OPFS
-// ============================================================
-async function pickAndImportFile() {
-  const fallbackInput = document.getElementById('gguf-file');
-  if (!window.showOpenFilePicker) { fallbackInput.click(); return; }
-  let handle;
-  try {
-    [handle] = await window.showOpenFilePicker({
-      types: [{ description: 'GGUF Models', accept: { 'application/octet-stream': ['.gguf'] } }],
-      multiple: false,
-    });
-  } catch (e) {
-    // The picker is refused in cross-origin frames; the classic file input still works there.
-    if (e.name !== 'AbortError') fallbackInput.click();
-    return;
-  }
-  await importModelFile(await handle.getFile());
-}
-
-async function importFile(input) {
-  const file = input.files[0];
-  if (!file) return;
-  await importModelFile(file);
-  input.value = '';
-}
-
-async function importModelFile(file) {
-  try {
-    await validateGGUF(file);
-    showDlStatus('Hashing ' + file.name + '...', 'info');
-    const infohash = await sha1Hex(file);
-    showDlStatus('Saving ' + file.name + '...', 'info');
-    await storeModelFile(infohash, file.name, file);
-    await db.addModel({
-      model_id: infohash,
-      name: file.name,
-      size_bytes: file.size,
-      added_from: 'local',
-      state: 'READY',
-      tags: [],
-      license: 'unknown',
-    });
-    db.addLog('model.import', { infohash, name: file.name, size: file.size });
-    showDlStatus('Imported: ' + file.name, 'ok');
-    await refreshModels();
-    broadcastCatalog();
-    shareInBackground(infohash);
-  } catch (e) {
-    showDlStatus('Error: ' + e.message, 'err');
-  }
-}
-
-// ============================================================
-// wllama — Inference Engine
-// ============================================================
-const FALLBACK_CTX_SIZE = 512;
-// modelId -> { instance, filename, ctx, sizeBytes, pinned, lastUsed, active }.
-// A `pinned` model was loaded by the owner and is never unloaded to make room;
-// `active` counts the jobs that hold the model.
-const loadedModels = new Map();
-function isModelLoaded(modelId) { return loadedModels.has(modelId); }
-function getAnyLoadedModelId() { return loadedModels.keys().next().value || null; }
-
-async function validateGGUF(file) {
-  const GGUF_MAGIC = 0x46554747; // 'GGUF' in little-endian
-  const header = await file.slice(0, 4).arrayBuffer();
-  if (header.byteLength < 4 || new DataView(header).getUint32(0, true) !== GGUF_MAGIC) {
-    throw new Error('Not a GGUF model file (bad magic bytes). The file may be corrupted or the URL may not point to a model.');
-  }
-}
-
-// The engine reports an oversized prompt only through this message.
-const CONTEXT_OVERFLOW = /exceeds the available context size/;
-
-async function completeChat(instance, messages, maxTokens, onText) {
-  const stream = await instance.createChatCompletion({
-    messages,
-    max_tokens: maxTokens,
-    temperature: settings.get('temperature'),
-    stream: true,
-  });
-  let text = '';
-  let timings;
-  for await (const chunk of stream) {
-    const piece = chunk.choices[0]?.delta.content;
-    if (piece) {
-      text += piece;
-      onText?.(text);
-    }
-    timings = chunk.timings ?? timings;
-  }
-  return {
-    text,
-    usage: { completion_tokens: timings.predicted_n, prompt_tokens: timings.cache_n + timings.prompt_n },
-  };
-}
-
-// One chat completion on a loaded model; the engine applies the model's chat
-// template. When the conversation outgrows the context window the oldest turns
-// are dropped. Must run inside inferenceQueue.
-async function runChat(loaded, messages, maxTokens, onText) {
-  let kept = messages;
-  for (;;) {
-    try {
-      return await completeChat(loaded.instance, kept, maxTokens, onText);
-    } catch (e) {
-      const turns = kept.filter(m => m.role !== 'system').length;
-      if (!CONTEXT_OVERFLOW.test(e.message) || turns <= 1) throw e;
-      const oldestTurn = kept.findIndex(m => m.role !== 'system');
-      kept = kept.filter((_, i) => i !== oldestTurn);
-    }
-  }
-}
-
-// Starts an engine on the file, falling back to CPU and then to the smallest footprint.
-async function startEngine(file) {
-  // The engine is fetched on first use, so the app shell starts without it.
-  const { Wllama } = await import(WLLAMA_URL).catch(e => {
-    throw new Error(`The inference engine could not be loaded: ${e.message}`);
-  });
-
-  const threads = settings.get('wllama.threads');
-  const ctx = settings.get('wllama.ctx_size');
-  const gpuLayers = settings.get('wllama.gpu_layers');
-  const attempts = [
-    { n_threads: threads, n_ctx: ctx, n_gpu_layers: gpuLayers },
-    ...(gpuLayers > 0 ? [{ n_threads: threads, n_ctx: ctx, n_gpu_layers: 0 }] : []),
-    ...(threads > 1 || ctx > FALLBACK_CTX_SIZE ? [{ n_threads: 1, n_ctx: Math.min(ctx, FALLBACK_CTX_SIZE), n_gpu_layers: 0 }] : []),
-  ];
-
-  let lastError = null;
-  for (const params of attempts) {
-    showWllamaStatus(`Loading model (threads=${params.n_threads}, ctx=${params.n_ctx}, gpu layers=${params.n_gpu_layers})...`);
-    const instance = new Wllama(WLLAMA_ASSETS);
-    try {
-      await instance.loadModel([file], params);
-      return instance;
-    } catch (e) {
-      lastError = e;
-      console.warn('[wllama] load failed with', params, e);
-      await instance.exit().catch(exitError => console.warn('[wllama] cleanup after failed load:', exitError));
-    }
-  }
-  throw new Error(`Failed to load model (${fmtSize(file.size)}): ${lastError.message}`);
-}
-
-async function loadModelForInference(modelId) {
-  const model = await db.getModel(modelId);
-  if (!model) throw new Error('Model not found');
-  if (model.state !== 'READY') throw new Error(`Model not ready (state: ${model.state})`);
-
-  const filename = model.name || modelId;
-  let file = await getModelFile(modelId, filename);
-  // If file not found, check other OPFS directories
-  if (!file) {
-    const opfsDirs = await listOPFSModels();
-    for (const dir of opfsDirs) {
-      const f = await getModelFile(dir, filename);
-      if (f) { file = f; break; }
-    }
-  }
-  if (!file) throw new Error('Model file not found in storage. Try re-adding the model.');
-
-  // Validate file before loading
-  if (file.size === 0) throw new Error('Model file is empty (0 bytes). Try re-downloading.');
-  if (file.size < 1024) throw new Error(`Model file too small (${file.size} bytes). File may be corrupted.`);
-  await validateGGUF(file);
-  console.log(`[wllama] Loading ${filename}, size: ${fmtSize(file.size)}`);
-
-  await db.updateModel(modelId, { state: 'LOADING' });
-  refreshModels();
-  let instance;
-  try {
-    instance = await startEngine(file);
-  } catch (e) {
-    await db.updateModel(modelId, { state: 'READY' });
-    refreshModels();
-    throw e;
-  }
-
-  loadedModels.set(modelId, {
-    instance, filename, ctx: instance.getLoadedContextInfo().n_ctx,
-    sizeBytes: file.size, pinned: false, lastUsed: Date.now(), active: 0,
-  });
-  await db.updateModel(modelId, { state: 'LOADED' });
-  showWllamaStatus(`${loadedModels.size} model(s) loaded`);
-  db.addLog('wllama.loaded', { model_id: modelId, name: filename });
-  refreshModels();
-  announceToAllPeers();
-  broadcastCatalog();
-  runUnchokeAlgorithm();
-}
-
-async function unloadModel(modelId) {
-  const entry = loadedModels.get(modelId);
-  if (!entry) return;
-  loadedModels.delete(modelId);
-  await entry.instance.exit().catch(e => console.warn('[wllama] exit failed:', e));
-  await db.updateModel(modelId, { state: 'READY' });
-  showWllamaStatus(loadedModels.size ? `${loadedModels.size} model(s) loaded` : 'Engine idle');
-  db.addLog('wllama.unloaded', { model_id: modelId });
-  refreshModels();
-  announceToAllPeers();
-  broadcastCatalog();
-}
-
-const pendingLoads = new Map(); // modelId -> the load in progress, shared by everyone waiting for it
-
-// Resolves to the loaded model, loading it first if need be.
-async function ensureLoaded(modelId, { pinned }) {
-  if (!loadedModels.has(modelId)) {
-    if (!pendingLoads.has(modelId)) {
-      pendingLoads.set(modelId, loadModelForInference(modelId).finally(() => pendingLoads.delete(modelId)));
-    }
-    await pendingLoads.get(modelId);
-  }
-  const loaded = loadedModels.get(modelId);
-  if (!loaded) throw new Error('Model was unloaded before it could be used');
-  loaded.pinned ||= pinned;
-  return loaded;
-}
-
-// A held model has work in hand and is not unloaded to make room.
-function hold(loaded) {
-  loaded.active++;
-  return loaded;
-}
-
-function release(loaded) {
-  loaded.active--;
-  loaded.lastUsed = Date.now();
-}
-
-// ============================================================
-// Capacity — the memory this device gives to models
-// ============================================================
-const memoryBudgetBytes = () =>
-  memoryBudget({ configuredGb: settings.get('serve_memory_gb'), deviceGb: navigator.deviceMemory });
-
-const loadedForCapacity = () => [...loadedModels].map(([model_id, m]) =>
-  ({ model_id, size_bytes: m.sizeBytes, lastUsed: m.lastUsed, evictable: !m.pinned && m.active === 0 }));
-
-// The models to unload so one of `sizeBytes` can be loaded for a peer; null when it cannot be.
-const planLoad = sizeBytes => settings.get('serve_on_demand')
-  ? evictionPlan(memoryNeeded(sizeBytes), memoryBudgetBytes(), loadedForCapacity())
-  : null;
-
-let peerLoads = Promise.resolve();
-
-// Loads for peers run one at a time, so two of them cannot claim the same free memory.
-// Resolves to the model, already held.
-function loadForPeer(modelId) {
-  const load = async () => {
-    if (!loadedModels.has(modelId) && !pendingLoads.has(modelId)) {
-      const model = await db.getModel(modelId);
-      const plan = model?.state === 'READY' ? planLoad(model.size_bytes) : null;
-      if (!plan) throw new Error('Model not available');
-      // Each unload drops its model from the table before it first yields, so no new job can take hold of one.
-      await Promise.all(plan.map(unloadModel));
-    }
-    return hold(await ensureLoaded(modelId, { pinned: false }));
-  };
-  peerLoads = peerLoads.then(load, load);
-  return peerLoads;
-}
-
-function* peerExtensions() {
-  for (const torrent of wtClient?.torrents ?? []) {
-    for (const wire of torrent.wires ?? []) {
-      if (wire[EXTENSION_NAME]) yield wire[EXTENSION_NAME];
-    }
-  }
-}
-
-function broadcast(msg) {
-  for (const ext of peerExtensions()) ext.send(msg);
-}
-
-function announcement() {
-  return {
-    type: 'announce',
-    nickname: settings.get('nickname') || '',
-    can_infer: loadedModels.size > 0,
-    model_id: getAnyLoadedModelId(),
-  };
-}
-
-// Re-announce capabilities to all connected peers (e.g. after loading a model)
-function announceToAllPeers() {
-  broadcast(announcement());
-}
-
-// ============================================================
-// Discovery Beacon — deterministic torrent all peers join
-// ============================================================
-let beaconTorrent = null;
-
-function updateDiscoverStatus() {
-  const count = new Set([...peerExtensions()].map(ext => ext.remotePeerId).filter(Boolean)).size;
-  const peers = `${count} peer${count === 1 ? '' : 's'}`;
-  const summary = document.getElementById('peer-count');
-  summary.textContent = wtClient ? peers : 'Offline';
-  summary.dataset.state = !wtClient ? 'offline' : count ? 'ok' : 'idle';
-  document.getElementById('stat-peers').textContent = count.toLocaleString();
-
-  let status = 'Joining the network…';
-  if (!wtClient) status = 'Peer-to-peer is unavailable in this browser context. Models on this device still work.';
-  else if (beaconTorrent) status = count ? `Connected to ${peers}. Models they serve are listed under Models.` : 'Connected to the network. Looking for peers…';
-  document.getElementById('discover-status').textContent = status;
-}
-
-async function joinDiscoverySwarm() {
-  if (!wtClient) {
-    updateDiscoverStatus();
-    return;
-  }
-  beaconTorrent = await joinBeacon(wtClient, {
-    input: new File([BEACON_CONTENT], BEACON_NAME),
-    trackers: settings.trackerList(),
-    Wire: BrowserWire,
-    onWire: () => bus.publish('peers.updated'),
-    onWireClosed,
-  });
-  beaconTorrent.on('error', e => console.error('[discovery] torrent error:', e.message));
-  console.log('[discovery] joined beacon swarm:', beaconTorrent.infoHash);
-  updateDiscoverStatus();
-}
-
-async function buildCatalogMessage() {
-  const allModels = await db.listModels();
-  return {
-    type: 'catalog',
-    models: allModels.filter(m => m.state !== 'DOWNLOADING').map(m => ({
-      model_id: m.model_id,
-      name: m.name,
-      size_bytes: m.size_bytes,
-      source_url: m.added_from || null,
-      can_infer: isModelLoaded(m.model_id),
-      can_load: m.state === 'READY' && Boolean(planLoad(m.size_bytes)),
-      license: m.license || 'unknown',
-      torrent_id: isShared(m) ? m.torrent_id : null,
-    })),
-    free_memory_bytes: settings.get('serve_on_demand') ? freeMemory(memoryBudgetBytes(), loadedForCapacity()) : 0,
-  };
-}
-
-async function broadcastCatalog() {
-  broadcast(await buildCatalogMessage());
-}
-
-function showWllamaStatus(msg) {
-  const el = document.getElementById('wllama-status');
-  if (el) el.textContent = msg;
-}
-
-// ============================================================
-// Wire Extension — mt_infer protocol (BEP 10)
-// ============================================================
-const pendingJobs = new Map(); // job_id -> { resolve, reject, timeout }
-
-// Choke/Unchoke state
-const chokeState = new Map();       // server-side: remotePeerId -> { choked, interested, lastUnchoke }
-const remoteChokeStatus = new Map(); // client-side: remotePeerId -> { choked } (their decisions about us)
-
-function chokeStateFor(peerId) {
-  if (!chokeState.has(peerId)) chokeState.set(peerId, { choked: true, interested: false, lastUnchoke: 0 });
-  return chokeState.get(peerId);
-}
-
-const inferenceQueue = new InferenceQueue();
-
-let lastOptimisticPeer = null;
-let lastOptimisticTime = 0;
-
-// ============================================================
-// Discovery Store — in-memory peer model catalogs
-// ============================================================
-// Peer nicknames: peer_id -> nickname
-const peerNicknames = new Map();
-
-function displayPeerId(peerId) {
-  if (!peerId) return 'unknown';
-  const nick = peerId === myPeerId ? settings.get('nickname') : peerNicknames.get(peerId);
-  return nick ? `${nick} (${peerId.slice(0, 8)})` : peerId.slice(0, 16);
-}
-
-const discoveryStore = {
-  _peers: new Map(), // peer_id -> { models: [...], freeBytes, lastSeen: ISO }
-  setPeerCatalog(peerId, { models, free_memory_bytes }) {
-    this._peers.set(peerId, { models, freeBytes: free_memory_bytes, lastSeen: nowISO() });
-  },
-  removePeer(peerId) {
-    this._peers.delete(peerId);
-  },
-  getDiscoveredModels(localModelIds = new Set()) {
-    const byId = new Map(); // model_id -> { info, peers, torrents }
-    for (const [peerId, { models }] of this._peers) {
-      for (const m of models) {
-        if (localModelIds.has(m.model_id)) continue;
-        if (!byId.has(m.model_id)) byId.set(m.model_id, { info: m, peers: new Set(), torrents: [] });
-        const offer = byId.get(m.model_id);
-        offer.peers.add(peerId);
-        offer.torrents.push(m.torrent_id);
-      }
-    }
-    return [...byId.values()].map(({ info, peers, torrents }) =>
-      ({ ...info, peerCount: peers.size, torrent_id: mostSharedTorrent(torrents) }));
-  },
-};
-
-// ============================================================
-// Leaderboard Store — aggregated peer vouches
-// ============================================================
-const leaderboardStore = {
-  _vouches: new Map(),      // reporter_id -> [{ peer_id, served_to_me, nickname }]
-  _selfReports: new Map(),  // peer_id -> { my_total_served, nickname }
-
-  record(reporter, { entries, my_total_served }) {
-    this._vouches.set(reporter, entries);
-    this._selfReports.set(reporter, { my_total_served });
-  },
-
-  compute() {
-    // Aggregate vouches: for each peer, sum what all reporters say that peer served them
-    const vouched = new Map(); // peer_id -> { total_vouched, voucher_count }
-    for (const [reporter, entries] of this._vouches) {
-      for (const e of entries) {
-        if (!e.peer_id || e.peer_id === reporter) continue;
-        if (!vouched.has(e.peer_id)) vouched.set(e.peer_id, { total: 0, vouchers: new Set() });
-        const v = vouched.get(e.peer_id);
-        v.total += (e.served_to_me || 0);
-        v.vouchers.add(reporter);
-      }
-    }
-
-    // Collect all known peers
-    const allPeers = new Set([...vouched.keys(), ...this._selfReports.keys(), myPeerId]);
-    const rows = [];
-    for (const peerId of allPeers) {
-      const v = vouched.get(peerId) || { total: 0, vouchers: new Set() };
-      const sr = this._selfReports.get(peerId);
-      rows.push({
-        peer_id: peerId,
-        nickname: peerNicknames.get(peerId) || '',
-        vouched_served: v.total,
-        voucher_count: v.vouchers.size,
-        self_reported: sr?.my_total_served || 0,
-        is_self: peerId === myPeerId,
-      });
-    }
-    return rows.sort((a, b) => b.vouched_served - a.vouched_served || b.self_reported - a.self_reported);
-  },
-};
-
-// What we can vouch for, from our own balance rows. In the row for peer X,
-// served_tokens is what X served us and received_tokens is what we served X.
-async function buildLeaderboardReport() {
-  const servedToMe = new Map();
-  let myTotalServed = 0;
-  for (const b of await db.listBalances()) {
-    if (b.peer_id === myPeerId) continue;
-    servedToMe.set(b.peer_id, (servedToMe.get(b.peer_id) || 0) + b.served_tokens);
-    myTotalServed += b.received_tokens;
-  }
-  const entries = [...servedToMe]
-    .filter(([, served]) => served > 0)
-    .map(([peer_id, served_to_me]) => ({ peer_id, served_to_me }));
-  return { entries, my_total_served: myTotalServed };
-}
-
-const leaderboardMessage = async () => ({ type: 'leaderboard', ...(await buildLeaderboardReport()) });
-
-async function broadcastLeaderboard() {
-  broadcast(await leaderboardMessage());
-}
-
-function onWireClosed(wire) {
-  failPendingJobs(wire);
-  const peerId = wire[EXTENSION_NAME]?.remotePeerId;
-  const stillConnected = [...peerExtensions()].some(ext => ext.wire !== wire && ext.remotePeerId === peerId);
-  if (peerId && !stillConnected) {
-    discoveryStore.removePeer(peerId);
-    chokeState.delete(peerId);
-    remoteChokeStatus.delete(peerId);
-  }
-  bus.publish('peers.updated');
-}
-
-async function assertCredit(peerId) {
-  const { balance } = await db.getGlobalBalance(peerId);
-  if (balance < settings.get('refuse_threshold')) throw new Error('Balance below threshold');
-}
-
-class BrowserWire extends PeerWire {
-  canInfer = false;
-  modelId = null;
-
-  get identity() {
-    return identity;
-  }
-
-  async onReady() {
-    chokeStateFor(this.remotePeerId);
-    this.send(announcement());
-    this.send(await buildCatalogMessage());
-    this.send(await leaderboardMessage());
-    bus.publish('peers.updated');
-  }
-
-  onAnnounce({ nickname, can_infer, model_id }) {
-    this.canInfer = can_infer;
-    this.modelId = model_id;
-    if (nickname) peerNicknames.set(this.remotePeerId, nickname);
-    else peerNicknames.delete(this.remotePeerId);
-    bus.publish('peers.updated');
-  }
-
-  async onRequest({ job_id, model_id, messages, max_tokens }) {
-    const peerId = this.remotePeerId;
-    let loaded;
-    try {
-      await assertCredit(peerId);
-      if (loadedModels.has(model_id)) {
-        loaded = hold(loadedModels.get(model_id));
-      } else {
-        this.send({ type: 'loading', job_id });
-        loaded = await loadForPeer(model_id);
-      }
-
-      // Peers may send a request without a prior `interested`.
-      const state = chokeStateFor(peerId);
-      if (!state.interested) {
-        state.interested = true;
-        runUnchokeAlgorithm();
-      }
-
-      const result = await inferenceQueue.run(state.choked ? PRIORITY.CHOKED : PRIORITY.UNCHOKED, async () => {
-        // The peer may have spent its credit on jobs that ran while this one waited.
-        await assertCredit(peerId);
-        // A peer must not be able to tie the engine up beyond one context window.
-        return runChat(loaded, messages, Math.min(max_tokens, loaded.ctx));
-      });
-      this.send({ type: 'response', job_id, output_text: result.text, usage: result.usage });
-      const model = await db.getModel(model_id);
-      await db.upsertBalance(peerId, model_id, 0, weightTokens(result.usage.completion_tokens, model?.size_bytes));
-      bus.publish('balance.updated');
-      db.addLog('infer.served', { peer_id: peerId, model_id, job_id, tokens: result.usage.completion_tokens });
-    } catch (e) {
-      console.warn('[wire] request not served:', e.message);
-      this.send({ type: 'response', job_id, error: e.message });
-    } finally {
-      if (loaded) release(loaded);
-    }
-  }
-
-  onLoading({ job_id }) {
-    const job = pendingJobs.get(job_id);
-    if (job?.wire === this.wire) job.onLoading();
-  }
-
-  onResponse(msg) {
-    const job = pendingJobs.get(msg.job_id);
-    if (!job || job.wire !== this.wire) return;
-    settlePendingJob(msg.job_id);
-    if (msg.error) job.reject(new Error(msg.error));
-    else job.resolve(msg);
-  }
-
-  onCatalog(catalog) {
-    discoveryStore.setPeerCatalog(this.remotePeerId, catalog);
-    bus.publish('peers.updated');
-  }
-
-  onInterested() {
-    chokeStateFor(this.remotePeerId).interested = true;
-    runUnchokeAlgorithm();
-    bus.publish('peers.updated');
-  }
-
-  onNotInterested() {
-    chokeStateFor(this.remotePeerId).interested = false;
-    bus.publish('peers.updated');
-  }
-
-  onChoke() {
-    remoteChokeStatus.set(this.remotePeerId, { choked: true });
-    bus.publish('peers.updated');
-  }
-
-  onUnchoke() {
-    remoteChokeStatus.set(this.remotePeerId, { choked: false });
-    bus.publish('peers.updated');
-  }
-
-  onLeaderboard(msg) {
-    leaderboardStore.record(this.remotePeerId, msg);
-    bus.publish('peers.updated');
-  }
-}
-
-function sendToPeer(remotePeerId, msg) {
-  for (const ext of peerExtensions()) {
-    if (ext.remotePeerId === remotePeerId) {
-      ext.send(msg);
-      return;
-    }
-  }
-}
-
-// Unchoke algorithm — runs every 10s + on interested receipt
-async function runUnchokeAlgorithm() {
-  const unchokeSlots = settings.get('unchoke_slots') || 4;
-  const optimisticSlots = settings.get('optimistic_unchoke_slots') || 1;
-  const regularSlots = Math.max(1, unchokeSlots - optimisticSlots);
-
-  // Gather all interested peers
-  const interested = [];
-  for (const [peerId, state] of chokeState) {
-    if (state.interested) interested.push(peerId);
-  }
-
-  if (!interested.length) return;
-
-  // Rank by tit-for-tat using global weighted balance
-  const peerScores = await Promise.all(interested.map(async peerId => {
-    const gb = await db.getGlobalBalance(peerId);
-    return { peerId, score: gb.served_tokens };
-  }));
-  peerScores.sort((a, b) => b.score - a.score);
-
-  // Top N get regular unchoke
-  const regularUnchoked = new Set(peerScores.slice(0, regularSlots).map(p => p.peerId));
-
-  // Optimistic unchoke: rotate every 30s
-  const now = Date.now();
-  const remaining = peerScores.filter(p => !regularUnchoked.has(p.peerId));
-  if (remaining.length && (now - lastOptimisticTime > 30000 || !lastOptimisticPeer || !remaining.some(p => p.peerId === lastOptimisticPeer))) {
-    lastOptimisticPeer = remaining[Math.floor(Math.random() * remaining.length)].peerId;
-    lastOptimisticTime = now;
-  }
-  const optimisticSet = new Set();
-  if (lastOptimisticPeer && remaining.some(p => p.peerId === lastOptimisticPeer)) {
-    optimisticSet.add(lastOptimisticPeer);
-  }
-
-  const allUnchoked = new Set([...regularUnchoked, ...optimisticSet]);
-
-  // Send choke/unchoke only on state transitions
-  let changed = false;
-  for (const [peerId, state] of chokeState) {
-    const shouldUnchoke = allUnchoked.has(peerId);
-    if (shouldUnchoke === !state.choked || (!shouldUnchoke && !state.interested)) continue;
-    state.choked = !shouldUnchoke;
-    if (shouldUnchoke) state.lastUnchoke = now;
-    sendToPeer(peerId, { type: shouldUnchoke ? 'unchoke' : 'choke' });
-    changed = true;
-  }
-  if (changed) bus.publish('peers.updated');
-}
-
-// Rechoking is periodic by design (as in BitTorrent): the optimistic slot rotates on a timer.
-setInterval(runUnchokeAlgorithm, 10000);
-
-class InferenceTimeout extends Error {}
-
-function settlePendingJob(jobId) {
-  clearTimeout(pendingJobs.get(jobId).timeout);
-  pendingJobs.delete(jobId);
-}
-
-// A closed wire can never answer, so fail its jobs now instead of waiting out the timeout.
-function failPendingJobs(wire) {
-  for (const [jobId, job] of pendingJobs) {
-    if (job.wire !== wire) continue;
-    settlePendingJob(jobId);
-    job.reject(new Error('Peer disconnected'));
-  }
-}
-
-// Sends an inference request to a peer. `onLoading` is called if the peer has to load the model first.
-function requestPeerInference(wire, modelId, messages, maxTokens, onLoading) {
-  // Scale timeout with token count: 5s per token, minimum 120s
-  const timeoutMs = Math.max(120000, maxTokens * 5000);
-  return new Promise((resolve, reject) => {
-    const jobId = genId();
-    const job = { resolve, reject, wire, timeout: null, onLoading: null };
-    const startClock = () => {
-      job.timeout = setTimeout(() => {
-        pendingJobs.delete(jobId);
-        reject(new InferenceTimeout(`Inference timeout after ${timeoutMs / 1000}s`));
-      }, timeoutMs);
-    };
-    // Loading restarts the clock once; a peer cannot hold a job open by repeating the notice.
-    job.onLoading = () => {
-      job.onLoading = () => {};
-      clearTimeout(job.timeout);
-      startClock();
-      onLoading();
-    };
-    startClock();
-    pendingJobs.set(jobId, job);
-    wire[EXTENSION_NAME].send({ type: 'request', job_id: jobId, model_id: modelId, messages, max_tokens: maxTokens });
-  });
-}
-
-// Peers that can answer for a model: those running it and those that would load it, best first.
-function discoverProviders(modelId) {
-  const seen = new Set();
-  const providers = [];
-  for (const ext of peerExtensions()) {
-    const peerId = ext.remotePeerId;
-    if (!peerId || seen.has(peerId)) continue;
-    seen.add(peerId);
-    const catalog = discoveryStore._peers.get(peerId);
-    const offer = catalog?.models.find(m => m.model_id === modelId);
-    const warm = Boolean(offer?.can_infer) || (ext.canInfer && ext.modelId === modelId);
-    if (!warm && !offer?.can_load) continue;
-    providers.push({
-      peerId, warm, wire: ext.wire,
-      choked: remoteChokeStatus.get(peerId)?.choked ?? true,
-      freeBytes: catalog?.freeBytes ?? 0,
-    });
-  }
-  return rankProviders(providers);
-}
-
-async function knownModelSize(modelId) {
-  const local = await db.getModel(modelId);
-  if (local?.size_bytes) return local.size_bytes;
-  for (const { models: peerModels } of discoveryStore._peers.values()) {
-    const found = peerModels.find(m => m.model_id === modelId);
-    if (found?.size_bytes) return found.size_bytes;
-  }
-  return 0;
-}
-
-async function requestFromPeer(provider, modelId, messages, maxTokens, onLoading) {
-  let resp;
-  try {
-    resp = await requestPeerInference(provider.wire, modelId, messages, maxTokens, onLoading);
-  } catch (e) {
-    await db.updateReputation(provider.peerId, e instanceof InferenceTimeout ? 'timeout_count' : 'failure_count');
-    throw e;
-  }
-  await db.updateReputation(provider.peerId, 'success_count');
-  const credits = weightTokens(
-    billableTokens(resp.usage.completion_tokens, maxTokens),
-    await knownModelSize(modelId),
-  );
-  if (credits > 0) {
-    await db.upsertBalance(provider.peerId, modelId, credits, 0);
-    bus.publish('balance.updated');
-  }
-  return { text: resp.output_text, usage: resp.usage, source: 'p2p', peer: provider.peerId };
-}
-
-// Routes one conversation: peers first (unless mode is 'local'), then this device,
-// loading the model here if it is held but not running.
-async function routeInference({ modelId, messages, maxTokens, mode = 'auto', onStatus, onText }) {
-  if (mode !== 'local') {
-    const providers = discoverProviders(modelId);
-    for (const p of providers) p.wire[EXTENSION_NAME].send({ type: 'interested' });
-    for (const p of providers) {
-      const name = displayPeerId(p.peerId);
-      onStatus?.(`Requesting from ${name}...`);
-      try {
-        return await requestFromPeer(p, modelId, messages, maxTokens, () => onStatus?.(`${name} is loading the model...`));
-      } catch (e) {
-        console.warn('[route] peer', p.peerId.slice(0, 8), 'failed:', e.message);
-      }
-    }
-    if (mode === 'p2p') throw new Error(providers.length ? 'P2P inference failed' : 'No P2P providers available');
-  }
-
-  let loaded = loadedModels.get(modelId);
-  if (!loaded) {
-    if (!models.some(m => m.model_id === modelId)) {
-      throw new Error('No peer can run this model right now. Try again later, or download it to this device.');
-    }
-    onStatus?.('Loading the model...');
-    loaded = await ensureLoaded(modelId, { pinned: true });
-  }
-  hold(loaded);
-  try {
-    onStatus?.('Generating locally...');
-    const result = await inferenceQueue.run(PRIORITY.LOCAL, () => runChat(loaded, messages, maxTokens, onText));
-    return { ...result, source: 'local' };
-  } finally {
-    release(loaded);
-  }
-}
-
-// ============================================================
-// UI State
-// ============================================================
-const VIEWS = { chat: 'Chat', models: 'Models', network: 'Network', settings: 'Settings' };
-
-const VIEW_LOADERS = {
-  chat: () => { renderChatMessages(); refreshModels(); },
-  models: () => refreshModels(),
-  network: () => { loadPeers(); loadLeaderboard(); renderCapacity(); },
-  settings: () => { loadSettingsUI(); loadDiagnostics(); },
-};
-
-const nav = document.getElementById('nav');
-for (const [view, label] of Object.entries(VIEWS)) {
-  const button = document.createElement('button');
-  button.textContent = label;
-  button.dataset.view = view;
-  button.onclick = () => switchView(view);
-  nav.appendChild(button);
-}
-
-function switchView(view) {
-  for (const el of document.querySelectorAll('.view')) el.hidden = el.id !== `view-${view}`;
-  for (const button of nav.children) button.setAttribute('aria-current', button.dataset.view === view ? 'page' : 'false');
-  VIEW_LOADERS[view]();
-}
-
-// Diagnostics are only refreshed while the panel is open and on screen.
-const diagnostics = document.getElementById('diagnostics');
-const diagnosticsVisible = () => diagnostics.open && !document.getElementById('view-settings').hidden;
-
-function loadDiagnostics() {
-  if (!diagnosticsVisible()) return;
-  loadMetrics();
-  loadBalances();
-  loadReputation();
-  loadSystemStats();
-  loadLogs();
-}
-diagnostics.addEventListener('toggle', loadDiagnostics);
-
-// ============================================================
-// Models View
-// ============================================================
-let models = [];
-
-async function refreshModels() {
-  models = await db.listModels();
+function applyState(next) {
+  const first = state === null;
+  state = next;
+  renderNav();
+  renderStatusBar();
+  renderModelPicker();
   renderModels();
-  renderSuggested();
-  renderDiscovered();
-  bus.publish('models.updated');
+  renderPeers();
+  renderLeaderboard();
+  if (first) {
+    fillSettings();
+    $('loading-overlay').remove();
+  }
 }
 
-const MODEL_STATES = {
-  READY: { label: 'Not loaded', tone: '' },
-  LOADING: { label: 'Loading…', tone: 'busy' },
-  DOWNLOADING: { label: 'Downloading', tone: 'busy' },
-  LOADED: { label: 'Loaded', tone: 'ok' },
+const events = new EventSource('/api/events');
+events.onmessage = e => applyState(JSON.parse(e.data));
+// The browser reconnects on its own; until then the status bar says the node is gone.
+events.onerror = () => {
+  $('peer-count').textContent = 'Node not running';
+  $('peer-count').dataset.state = 'offline';
 };
 
-const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
-
-function modelMeta(model) {
-  return `${fmtSize(model.size_bytes)} · ${licenseBadge(model.license || 'unknown')} · ${plural(creditsPerToken(model.size_bytes), 'credit')} per token`;
+function renderStatusBar() {
+  const count = state.peers.length;
+  $('peer-count').textContent = plural(count, 'peer');
+  $('peer-count').dataset.state = count ? 'ok' : 'idle';
+  const { served, used } = state.totals;
+  $('ratio').textContent = `↑ ${served.toLocaleString()}  ↓ ${used.toLocaleString()} credits`;
+  $('ratio').dataset.state = served >= used ? 'ok' : 'low';
+  const reachable = state.engines.filter(engine => !engine.error).length;
+  $('engine-count').textContent = `Engines ${reachable}/${state.engines.length}`;
+  $('self-id').textContent = peerName({ nickname: state.settings.nickname, peer_id: state.peer_id });
 }
+
+// ============================================================
+// Sidebar
+// ============================================================
+// Model filters are views of the same list; each sidebar entry names its view and, for models, its filter.
+const MODEL_FILTERS = { all: () => true, local: model => model.local, network: model => !model.local };
+const NAV = [
+  { view: 'chat', label: 'Chat' },
+  { heading: 'Models' },
+  { view: 'models', filter: 'all', label: 'All models', count: () => allModels().length },
+  { view: 'models', filter: 'local', label: 'On this device', sub: true, count: () => allModels().filter(MODEL_FILTERS.local).length },
+  { view: 'models', filter: 'network', label: 'On the network', sub: true, count: () => allModels().filter(MODEL_FILTERS.network).length },
+  { heading: 'Network' },
+  { view: 'peers', label: 'Peers', count: () => state.peers.length },
+  { view: 'leaderboard', label: 'Leaderboard' },
+  { heading: 'Node' },
+  { view: 'settings', label: 'Settings' },
+];
+let currentView = 'chat';
+let modelFilter = 'all';
+
+function renderNav() {
+  $('nav').innerHTML = NAV.map((item, index) => {
+    if (item.heading) return `<h3>${item.heading}</h3>`;
+    const current = item.view === currentView && (item.filter ?? modelFilter) === modelFilter;
+    const count = state && item.count ? `<span class="count">${item.count()}</span>` : '';
+    return `<button data-nav="${index}" data-view="${item.view}"${item.filter ? ` data-filter="${item.filter}"` : ''} class="${item.sub ? 'sub' : ''}" aria-current="${current ? 'page' : 'false'}">${item.label}${count}</button>`;
+  }).join('');
+}
+
+function switchView(view, filter = modelFilter) {
+  currentView = view;
+  modelFilter = filter;
+  for (const el of document.querySelectorAll('.view')) el.hidden = el.id !== `view-${view}`;
+  renderNav();
+  if (!state) return;
+  if (view === 'settings') fillSettings();
+  if (view === 'models') renderModels();
+}
+
+$('nav').addEventListener('click', e => {
+  const item = NAV[e.target.closest('[data-nav]')?.dataset.nav];
+  if (item) switchView(item.view, item.filter);
+});
+
+// ============================================================
+// Models
+// ============================================================
+const NO_MODEL_HELP = `<p><strong>No model yet.</strong> Start an inference server, then add its address with Add engine.</p>
+  <p>vLLM: <code>vllm serve Qwen/Qwen2.5-1.5B-Instruct</code> → <code>http://localhost:8000/v1</code></p>
+  <p>Ollama: <code>ollama serve</code> → <code>http://localhost:11434/v1</code></p>
+  <p>llama-server: <code>llama-server -m model.gguf</code> → <code>http://localhost:8080/v1</code></p>
+  <p>Models that connected peers serve appear here too.</p>`;
+
+let selectedModelId = '';
+let modelTab = 'details';
+
+const facts = pairs => `<dl class="facts">${pairs.map(([term, value]) => `<dt>${term}</dt><dd>${esc(value)}</dd>`).join('')}</dl>`;
+
+const MODEL_TABS = {
+  details() {
+    const model = allModels().find(m => m.model_id === selectedModelId);
+    if (!model) return '<p class="empty">Select a model to see where it runs.</p>';
+    return facts([
+      ['Name', model.name],
+      ['Status', model.status],
+      ['Runs on', model.local ? `This device, through ${model.source}` : `${model.source} on the network`],
+      ['Size', fmtSize(model.size_bytes) || 'Not reported by the engine'],
+      ['Model ID', model.model_id],
+    ]);
+  },
+  engines() {
+    if (!state.engines.length) return '<p class="empty">No engine is connected. Use Add engine.</p>';
+    return `<table><thead><tr><th>Address</th><th class="fit">Status</th><th class="fit num">Models</th></tr></thead><tbody>${state.engines.map(engine => `<tr data-engine="${esc(engine.url)}">
+        <td class="mono" title="${esc(engine.error ?? '')}">${esc(engine.url)}</td>
+        <td class="fit"><span class="state" data-tone="${engine.error ? 'err' : 'ok'}">${engine.error ? esc(engine.error) : 'Connected'}</span></td>
+        <td class="fit num">${engine.models.length}</td>
+      </tr>`).join('')}</tbody></table>`;
+  },
+};
 
 function renderModels() {
-  const list = document.getElementById('models-list');
-  if (!models.length) {
-    list.innerHTML = '<p class="empty">No models on this device yet. Add one to run it here, or chat with a model a peer is serving.</p>';
-    return;
-  }
-  list.innerHTML = models.map(m => {
-    const loaded = isModelLoaded(m.model_id);
-    const state = MODEL_STATES[m.state] ?? { label: m.state, tone: '' };
-    const downloading = m.state === 'DOWNLOADING';
-    const label = downloading ? `${state.label} ${downloadProgress.get(m.model_id) ?? 0}%` : state.label;
-    return `<article class="item" data-model-id="${esc(m.model_id)}">
-      <div class="item-main">
-        <h4>${esc(m.name)}</h4>
-        <p class="meta">${modelMeta(m)}${isShared(m) ? ' · Shared with peers' : ''}</p>
-      </div>
-      <span class="chip" data-tone="${state.tone}">${esc(label)}</span>
-      <div class="item-actions">
-        <button class="btn btn-primary" data-action="${loaded ? 'unload' : 'load'}"${m.state === 'LOADING' || downloading ? ' disabled' : ''}>${loaded ? 'Unload' : 'Load'}</button>
-        <button class="btn" data-action="license">License</button>
-        <button class="btn btn-danger" data-action="delete">Delete</button>
-      </div>
-    </article>`;
-  }).join('');
+  const models = allModels().filter(MODEL_FILTERS[modelFilter]);
+  if (!models.some(m => m.model_id === selectedModelId)) selectedModelId = '';
+  $('models-tbody').innerHTML = models.map(model => `<tr data-model-id="${esc(model.model_id)}">
+      <td title="${esc(model.name)}">${esc(model.name)}</td>
+      <td class="fit"><span class="state" data-tone="${model.tone}">${model.status}</span></td>
+      <td class="wide mono">${esc(model.source)}</td>
+      <td class="fit num wide">${fmtSize(model.size_bytes) || '—'}</td>
+      <td class="fit num">${model.local ? '—' : model.peers}</td>
+    </tr>`).join('');
+  $('models-empty').hidden = models.length > 0;
+  $('models-empty').innerHTML = allModels().length ? 'No model in this group.' : NO_MODEL_HELP;
+  renderModelSelection();
 }
 
-// Suggestions already on this device are left out; the row's position in the full list is its key.
-function renderSuggested() {
-  const owned = new Set(models.map(m => m.added_from));
-  const rows = SUGGESTED_MODELS.map((m, index) => owned.has(m.url) ? '' : `<article class="item" data-model-id="${index}">
-      <div class="item-main">
-        <h4>${esc(m.name)}</h4>
-        <p class="meta">${fmtSize(m.size_bytes)} · ${licenseBadge(m.license)} · ${esc(m.note)}</p>
-      </div>
-      <div class="item-actions"><button class="btn" data-action="download">Download</button></div>
-    </article>`).join('');
-  document.getElementById('suggested-list').innerHTML = rows;
-  document.getElementById('suggested-section').hidden = !rows;
+// Marks the selected row and fills the pane under the list. The rows themselves are left
+// in place, so a double-click still lands on the row its first click selected.
+function renderModelSelection() {
+  for (const row of $('models-tbody').children) row.setAttribute('aria-selected', String(row.dataset.modelId === selectedModelId));
+  $('chat-selected').disabled = !selectedModelId;
+  for (const tab of $('model-tabs').children) tab.setAttribute('aria-selected', String(tab.dataset.tab === modelTab));
+  $('model-pane').innerHTML = MODEL_TABS[modelTab]();
 }
 
-function discoveredModels() {
-  return discoveryStore.getDiscoveredModels(new Set(models.map(m => m.model_id)));
-}
-
-function renderDiscovered() {
-  const list = document.getElementById('discover-list');
-  const discovered = discoveredModels().sort((a, b) => b.peerCount - a.peerCount);
-  if (!discovered.length) {
-    list.innerHTML = '<p class="empty">Models that connected peers have will appear here.</p>';
-    return;
-  }
-  list.innerHTML = discovered.map(m => {
-    const available = availability(m.model_id);
-    return `<article class="item" data-model-id="${esc(m.model_id)}">
-      <div class="item-main">
-        <h4>${esc(m.name)}</h4>
-        <p class="meta">${modelMeta(m)} · ${plural(m.peerCount, 'peer')}</p>
-      </div>
-      <span class="chip" data-tone="${available?.tone ?? ''}">${esc(available?.label ?? 'No peer can run it')}</span>
-      <div class="item-actions">
-        ${available ? '<button class="btn btn-primary" data-action="chat">Chat</button>' : ''}
-        ${canDownload(m) ? '<button class="btn" data-action="download">Download</button>' : ''}
-      </div>
-    </article>`;
-  }).join('');
-}
-
-async function chatWith(modelId) {
-  switchView('chat');
-  await refreshModels();
+function chatWith(modelId) {
   selectChatModel(modelId);
+  switchView('chat');
 }
 
-// Peers are the first choice: several can send pieces at once, and the source link may be gone.
-const fromPeers = offered => Boolean(modelSwarm && offered.torrent_id);
-const canDownload = offered => fromPeers(offered) || Boolean(offered.source_url);
-
-function downloadDiscovered(modelId) {
-  const offered = discoveredModels().find(m => m.model_id === modelId);
-  return fromPeers(offered) ? downloadFromPeers(offered) : addModelUrl(offered.source_url);
-}
-
-async function deleteModel(modelId) {
-  if (!(await confirmAction('Delete this model from this device?'))) return;
-  await unloadModel(modelId);
-  await discardModel(modelId);
-  db.addLog('model.delete', { model_id: modelId });
-  showDlStatus('Model deleted', 'ok');
-  await refreshModels();
-  broadcastCatalog();
-}
-
-// Resolves to null on success, or to the reason the model could not be loaded.
-async function loadForInference(modelId) {
-  try {
-    showDlStatus('Loading model…', 'info');
-    await ensureLoaded(modelId, { pinned: true });
-    showDlStatus('Model loaded', 'ok');
-    return null;
-  } catch (e) {
-    showDlStatus(e.message, 'err');
-    showWllamaStatus('Load failed');
-    console.error('[wllama] load failed:', e);
-    db.addLog('wllama.error', { model_id: modelId, error: e.message, stack: e.stack });
-    return e.message;
-  }
-}
-
-// Each row carries its own buttons; one listener per list routes them.
-function routeRowActions(listId, actions) {
-  document.getElementById(listId).addEventListener('click', e => {
-    const action = e.target.closest('[data-action]')?.dataset.action;
-    if (action) actions[action](e.target.closest('[data-model-id]').dataset.modelId);
-  });
-}
-routeRowActions('models-list', { load: loadForInference, unload: unloadModel, license: openLicenseDialog, delete: deleteModel });
-routeRowActions('discover-list', { chat: chatWith, download: downloadDiscovered });
-routeRowActions('suggested-list', { download: index => addModelUrl(SUGGESTED_MODELS[index].url) });
-
-bus.on('peers.updated', () => {
-  renderDiscovered();
-  renderModelPicker();
-  updateDiscoverStatus();
-  loadPeers();
-  loadLeaderboard();
+$('models-tbody').addEventListener('click', e => {
+  selectedModelId = e.target.closest('[data-model-id]')?.dataset.modelId ?? '';
+  renderModelSelection();
 });
-bus.on('models.updated', () => { renderModelPicker(); renderCapacity(); });
-bus.on('balance.updated', () => { updateRatio(); broadcastLeaderboard(); loadLeaderboard(); loadDiagnostics(); });
-
-function showDlStatus(msg, type = 'info') {
-  const el = document.getElementById('dl-status');
-  el.textContent = msg;
-  el.className = 'status-msg ' + type;
-}
-function showProgress(pct) {
-  document.getElementById('dl-progress').hidden = false;
-  document.getElementById('dl-fill').style.width = pct + '%';
-}
-function hideProgress() {
-  document.getElementById('dl-progress').hidden = true;
-}
+$('models-tbody').addEventListener('dblclick', e => {
+  const row = e.target.closest('[data-model-id]');
+  if (row) chatWith(row.dataset.modelId);
+});
+$('model-tabs').addEventListener('click', e => {
+  modelTab = e.target.closest('[data-tab]')?.dataset.tab ?? modelTab;
+  renderModelSelection();
+});
+$('chat-selected').addEventListener('click', () => chatWith(selectedModelId));
+$('add-engine').addEventListener('click', () => {
+  switchView('settings');
+  $('s-engines').focus();
+});
+$('refresh-engines').addEventListener('click', async e => {
+  const button = e.currentTarget;
+  button.disabled = true;
+  try {
+    applyState(await api('POST', '/api/refresh', {}));
+  } finally {
+    button.disabled = false;
+  }
+});
 
 // ============================================================
-// Network View
+// Peers and leaderboard
 // ============================================================
-function loadPeers() {
-  const peers = new Map();
-  for (const ext of peerExtensions()) {
-    if (ext.remotePeerId && !peers.has(ext.remotePeerId)) peers.set(ext.remotePeerId, ext);
-  }
-  const tbody = document.getElementById('peers-tbody');
-  if (!peers.size) {
-    tbody.innerHTML = '<tr><td colspan="6" class="muted">No peers connected yet.</td></tr>';
-    return;
-  }
-  tbody.innerHTML = [...peers.keys()].map(peerId => {
-    const catalog = discoveryStore._peers.get(peerId);
-    const names = flag => (catalog?.models ?? []).filter(m => m[flag]).map(m => m.name).join(', ');
-    const theirService = remoteChokeStatus.get(peerId)?.choked === false ? 'Priority' : 'Standard queue';
-    const ours = chokeState.get(peerId);
-    const ourService = !ours?.interested ? 'Not requested' : ours.choked ? 'Standard queue' : 'Priority';
-    return `<tr>
-      <td>${esc(displayPeerId(peerId))}</td>
-      <td>${esc(names('can_infer') || 'Nothing right now')}</td>
-      <td>${esc(names('can_load') || 'Nothing')}</td>
-      <td>${catalog?.freeBytes ? fmtSize(catalog.freeBytes) : '—'}</td>
-      <td>${theirService}</td>
-      <td>${ourService}</td>
+function renderPeers() {
+  $('peers-tbody').innerHTML = state.peers.map(peer => {
+    const exchanged = peer.served + peer.used;
+    return `<tr data-peer-id="${esc(peer.peer_id)}">
+      <td>${esc(peerName(peer))}</td>
+      <td class="wide" title="${esc(peer.models.join(', '))}">${esc(peer.models.join(', ') || '—')}</td>
+      <td class="fit num">${peer.served.toLocaleString()}</td>
+      <td class="fit num">${peer.used.toLocaleString()}</td>
+      <td class="fit"><span class="bar"><i style="width:${exchanged ? (peer.served / exchanged) * 100 : 0}%"></i></span></td>
     </tr>`;
   }).join('');
+  $('peers-empty').hidden = state.peers.length > 0;
 }
 
-function renderCapacity() {
-  const budget = memoryBudgetBytes();
-  const used = memoryInUse(loadedForCapacity());
-  document.getElementById('cap-used').textContent = used ? `${fmtSize(used)} of ${fmtSize(budget)} in use` : `${fmtSize(budget)} free`;
-  document.getElementById('cap-mode').textContent = settings.get('serve_on_demand')
-    ? 'Loading models for peers on request'
-    : 'Not loading models for peers';
-  document.getElementById('cap-fill').style.width = `${Math.min(100, (used / budget) * 100)}%`;
-  const running = [...loadedModels.values()].map(m => m.filename);
-  document.getElementById('cap-models').textContent = running.length ? `Running: ${running.join(', ')}` : 'No model is running.';
+function renderLeaderboard() {
+  $('leaderboard-tbody').innerHTML = state.leaderboard.map((row, i) => `<tr${row.is_self ? ' data-self' : ''}>
+      <td class="fit num">${i + 1}</td>
+      <td>${esc(peerName(row))}${row.is_self ? ' (you)' : ''}</td>
+      <td class="fit num">${row.vouched.toLocaleString()}</td>
+      <td class="fit num wide muted">${row.self_reported.toLocaleString()}</td>
+      <td class="fit num">${row.vouchers}</td>
+    </tr>`).join('');
 }
 
 // ============================================================
-// Chat View
+// Chat
 // ============================================================
 const CHAT_HISTORY_KEY = 'mt_chat_history';
 const CHAT_MAX_HISTORY = 100;
 const savedChatHistory = storage.read(CHAT_HISTORY_KEY, []);
 let chatHistory = Array.isArray(savedChatHistory) ? savedChatHistory : [];
+let chatModelId = '';
+
+const SAMPLE_PROMPTS = [
+  'Explain quantum computing in simple terms',
+  'Write a short poem about the ocean',
+  'What are the pros and cons of remote work?',
+  'Help me brainstorm a creative project idea',
+];
 
 function saveChatHistory() {
   if (chatHistory.length > CHAT_MAX_HISTORY) chatHistory = chatHistory.slice(-CHAT_MAX_HISTORY);
   storage.write(CHAT_HISTORY_KEY, chatHistory);
 }
 
-const SAMPLE_PROMPTS = [
-  "Explain quantum computing in simple terms",
-  "Write a short poem about the ocean",
-  "What are the pros and cons of remote work?",
-  "Help me brainstorm a creative project idea",
-  "Summarize the theory of relativity",
-  "Give me a fun fact about space",
-];
-
-function renderChatWelcome(container) {
-  const prompts = SAMPLE_PROMPTS.map(p =>
-    `<button class="sample-prompt" onclick="useSamplePrompt(this.textContent)">${esc(p)}</button>`
-  ).join('');
-  container.innerHTML = `<div class="chat-welcome">
-    <h2>What would you like to ask?</h2>
-    <p class="lede">Pick any model. It answers from this device, or from a peer with the memory to run it.</p>
-    <div class="sample-prompts">${prompts}</div>
-  </div>`;
-}
-
-function useSamplePrompt(text) {
-  const promptEl = document.getElementById('chat-prompt');
-  if (promptEl) { promptEl.value = text; promptEl.focus(); }
-  chatSendUnified();
-}
-
 function renderChatMessages() {
-  const container = document.getElementById('chat-messages');
-  if (!container) return;
-  if (!chatHistory.length) { renderChatWelcome(container); return; }
-  container.innerHTML = chatHistory.map(m =>
-    `<div class="chat-bubble ${esc(m.role)}">${esc(m.content)}</div>`
-  ).join('');
+  const container = $('chat-messages');
+  if (!chatHistory.length) {
+    container.innerHTML = `<div class="chat-welcome">
+        <h2>What would you like to ask?</h2>
+        <p>Pick any model. It answers from an engine on this device, or from a peer that serves it.</p>
+        <div class="sample-prompts">${SAMPLE_PROMPTS.map(p => `<button class="sample-prompt">${esc(p)}</button>`).join('')}</div>
+      </div>`;
+    return;
+  }
+  container.innerHTML = chatHistory.map(m => `<div class="chat-bubble ${esc(m.role)}">${esc(m.content)}</div>`).join('');
   container.scrollTop = container.scrollHeight;
 }
 
 // Adds a message and returns a function that rewrites that same message, so
 // concurrent requests never write into each other's bubbles.
 function appendChatBubble(role, content) {
-  const entry = { role, content, ts: nowISO() };
+  const entry = { role, content };
   chatHistory.push(entry);
   saveChatHistory();
-  const container = document.getElementById('chat-messages');
-  container.querySelector('.chat-welcome')?.remove();
-  const div = document.createElement('div');
-  div.className = `chat-bubble ${role}`;
-  div.textContent = content;
-  container.appendChild(div);
-  container.scrollTop = container.scrollHeight;
+  renderChatMessages();
   return (text, newRole = role) => {
     entry.content = text;
     entry.role = newRole;
-    // Switching views re-renders the list and detaches this bubble.
-    if (div.isConnected) {
-      div.textContent = text;
-      div.className = `chat-bubble ${newRole}`;
-    } else {
-      renderChatMessages();
-    }
-    container.scrollTop = container.scrollHeight;
+    saveChatHistory();
+    renderChatMessages();
   };
-}
-
-function clearChatHistory() {
-  chatHistory = [];
-  saveChatHistory();
-  renderChatMessages();
-}
-
-// Where a model would answer from right now, or null when nothing can run it.
-// Peers are asked before this device, so they are reported first.
-function availability(modelId) {
-  const local = models.find(m => m.model_id === modelId);
-  if (isModelLoaded(modelId)) return { tone: 'ok', label: 'Ready on this device' };
-  if (local?.state === 'LOADING') return { tone: 'busy', label: 'Loading…' };
-  if (local?.state === 'DOWNLOADING') return { tone: 'busy', label: 'Downloading…' };
-  const providers = discoverProviders(modelId);
-  const warm = providers.filter(p => p.warm).length;
-  if (warm) return { tone: 'peer', label: `Ready via ${plural(warm, 'peer')}` };
-  if (providers.length) return { tone: '', label: `${plural(providers.length, 'peer')} can load it` };
-  return local ? { tone: '', label: 'Loads when you send' } : null;
-}
-
-let chatModelId = '';
-const modelButton = document.getElementById('chat-model');
-const modelMenu = document.getElementById('model-menu');
-
-function chatModelChoices() {
-  const group = (title, list) => ({
-    title,
-    choices: list.map(m => ({ ...m, availability: availability(m.model_id) })).filter(c => c.availability),
-  });
-  return [group('On this device', models), group('On the network', discoveredModels())].filter(g => g.choices.length);
 }
 
 // Lists every model that can answer, keeps the selection if it still can, and reports its state.
 function renderModelPicker() {
-  const groups = chatModelChoices();
-  const choices = groups.flatMap(g => g.choices);
-  if (!choices.some(c => c.model_id === chatModelId)) {
-    chatModelId = (choices.find(c => isModelLoaded(c.model_id)) ?? choices[0])?.model_id ?? '';
-  }
-  const selected = choices.find(c => c.model_id === chatModelId);
-  document.getElementById('chat-model-name').textContent = selected ? selected.name || selected.model_id : 'Choose a model';
+  const models = allModels();
+  if (!models.some(m => m.model_id === chatModelId)) chatModelId = models[0]?.model_id ?? '';
+  const selected = models.find(m => m.model_id === chatModelId);
+  $('chat-model-name').textContent = selected?.name ?? 'No model yet';
 
-  const option = c => `<button class="picker-option" role="option" data-model-id="${esc(c.model_id)}" aria-selected="${c.model_id === chatModelId}">
-      <span class="picker-name">${esc(c.name || c.model_id)}</span>
-      <span class="picker-meta" data-tone="${c.availability.tone}">${fmtSize(c.size_bytes)} · ${esc(c.availability.label)}</span>
+  const option = m => `<button type="button" class="picker-option" role="option" data-model-id="${esc(m.model_id)}" aria-selected="${m.model_id === chatModelId}">
+      <span class="picker-name">${esc(m.name)}</span>
+      <span class="picker-meta">${esc([fmtSize(m.size_bytes), m.status, m.local ? '' : m.source].filter(Boolean).join(' · '))}</span>
     </button>`;
-  modelMenu.innerHTML = groups.map(g => `<h3>${g.title}</h3>${g.choices.map(option).join('')}`).join('')
-    + (choices.length ? '' : '<p class="picker-empty">No model can answer yet. Add one to this device, or wait for a peer that holds one.</p>')
-    + '<button class="picker-option picker-add">Add a model…</button>';
+  const group = (title, list) => (list.length ? `<h3>${title}</h3>${list.map(option).join('')}` : '');
+  $('model-menu').innerHTML = group('On this device', models.filter(MODEL_FILTERS.local)) + group('On the network', models.filter(MODEL_FILTERS.network))
+    || '<p class="picker-empty">No model can answer yet. Add an engine, or wait for a peer that serves one.</p>';
 
-  const status = selected?.availability
-    ?? { tone: '', label: 'No model yet', action: 'Add a model', run: addModelFromChat };
-  const chip = document.getElementById('chat-status');
-  chip.textContent = status.label;
-  chip.dataset.tone = status.tone;
-  const button = document.getElementById('chat-action');
-  button.hidden = !status.action;
-  button.textContent = status.action ?? '';
-  button.onclick = status.run ?? null;
-}
-
-function addModelFromChat() {
-  switchView('models');
-  openAddModelDialog();
+  $('chat-status').textContent = selected ? (selected.local ? selected.status : `${selected.status} (${selected.source})`) : 'No engine or peer serves a model';
+  $('chat-status').dataset.tone = selected?.tone ?? '';
 }
 
 function selectChatModel(modelId) {
@@ -2404,17 +674,16 @@ function selectChatModel(modelId) {
 }
 
 function showModelMenu(open) {
-  modelMenu.hidden = !open;
-  modelButton.setAttribute('aria-expanded', String(open));
+  $('model-menu').hidden = !open;
+  $('chat-model').setAttribute('aria-expanded', String(open));
 }
 
-modelButton.addEventListener('click', () => showModelMenu(modelMenu.hidden));
-modelMenu.addEventListener('click', e => {
-  const option = e.target.closest('button');
+$('chat-model').addEventListener('click', () => showModelMenu($('model-menu').hidden));
+$('model-menu').addEventListener('click', e => {
+  const option = e.target.closest('[data-model-id]');
   if (!option) return;
   showModelMenu(false);
-  if (option.dataset.modelId) selectChatModel(option.dataset.modelId);
-  else addModelFromChat();
+  selectChatModel(option.dataset.modelId);
 });
 document.addEventListener('click', e => {
   if (!e.target.closest('.picker')) showModelMenu(false);
@@ -2422,508 +691,134 @@ document.addEventListener('click', e => {
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') showModelMenu(false);
 });
+$('chat-clear').addEventListener('click', () => {
+  chatHistory = [];
+  saveChatHistory();
+  renderChatMessages();
+});
 
-async function chatSendUnified() {
-  const promptEl = document.getElementById('chat-prompt');
-  const prompt = promptEl.value.trim();
+async function sendChat() {
+  const prompt = $('chat-prompt').value.trim();
   if (!prompt) return;
-  const maxTokens = parseInt(document.getElementById('chat-max-tokens').value, 10);
-  if (!(maxTokens > 0)) {
-    appendChatBubble('system', 'Max tokens must be a positive number.');
+  if (!chatModelId) {
+    appendChatBubble('system', 'No model can answer yet. Add an engine, or wait for a peer that serves one.');
     return;
   }
-  const modelId = chatModelId;
-  if (!modelId) {
-    appendChatBubble('system', 'No model selected. Add a model in the Models tab or wait for P2P peers.');
-    return;
-  }
-
   appendChatBubble('user', prompt);
-  promptEl.value = '';
+  $('chat-prompt').value = '';
   // Bubbles with the "system" role are app notices, not part of the conversation.
-  const messages = chatHistory
-    .filter(m => m.role !== 'system')
-    .map(({ role, content }) => ({ role, content }));
-  const update = appendChatBubble('assistant', 'Thinking...');
+  const messages = chatHistory.filter(m => m.role !== 'system').map(({ role, content }) => ({ role, content }));
+  const update = appendChatBubble('assistant', 'Thinking…');
   try {
-    const result = await routeInference({ modelId, messages, maxTokens, onStatus: update, onText: update });
-    update(result.text || '(empty response)');
-    db.addLog(`chat.${result.source}`, { model_id: modelId, peer: result.peer, prompt: prompt.slice(0, 100) });
+    const reply = await api('POST', '/v1/chat/completions', { model: chatModelId, messages, max_tokens: Number($('chat-max-tokens').value) });
+    update(reply.choices[0].message.content || '(empty response)');
   } catch (e) {
     update(e.message, 'system');
   }
-  saveChatHistory();
 }
 
-// Handle Enter key in chat input
-document.getElementById('chat-prompt').addEventListener('keydown', e => {
+$('composer').addEventListener('submit', e => {
+  e.preventDefault();
+  sendChat();
+});
+$('chat-prompt').addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
-    chatSendUnified();
+    sendChat();
   }
+});
+$('chat-messages').addEventListener('click', e => {
+  const sample = e.target.closest('.sample-prompt');
+  if (!sample) return;
+  $('chat-prompt').value = sample.textContent;
+  sendChat();
 });
 
 // ============================================================
-// Settings View
+// Settings
 // ============================================================
-function loadSettingsUI() {
-  const data = settings.all();
-  for (const key of Object.keys(SETTING_DEFAULTS)) {
-    const el = document.getElementById('s-' + key);
-    if (el?.type === 'checkbox') el.checked = data[key];
-    else if (el) el.value = data[key] ?? '';
-  }
-  const peerIdEl = document.getElementById('s-peer-id');
-  if (peerIdEl) peerIdEl.value = myPeerId;
-  showWllamaStatus(loadedModels.size ? `${loadedModels.size} model(s) loaded` : 'Engine idle');
+const lines = text => text.split('\n').map(line => line.trim()).filter(Boolean);
+
+// How each setting is shown in its field and read back from it.
+const SETTING_FIELDS = {
+  nickname: { show: value => value, read: text => text.trim() },
+  engines: { show: value => value.join('\n'), read: lines },
+  trackers: { show: value => value.join('\n'), read: lines },
+  refuse_threshold: { show: String, read: Number },
+  max_tokens: { show: String, read: Number },
+};
+
+function fillSettings() {
+  for (const [key, field] of Object.entries(SETTING_FIELDS)) $(`s-${key}`).value = field.show(state.settings[key]);
+  $('s-peer-id').value = state.peer_id;
 }
 
-function saveSettings() {
-  const data = {};
-  for (const key of Object.keys(SETTING_DEFAULTS)) {
-    const el = document.getElementById('s-' + key);
-    if (!el) continue;
-    if (typeof SETTING_DEFAULTS[key] === 'boolean') {
-      data[key] = el.checked;
-    } else if (typeof SETTING_DEFAULTS[key] === 'number') {
-      data[key] = Number(el.value) || 0;
-    } else {
-      data[key] = el.value;
-    }
-  }
+function showSettingsStatus(message, tone) {
+  $('settings-status').textContent = message;
+  $('settings-status').className = `status-msg ${tone}`;
+}
+
+$('settings-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const patch = Object.fromEntries(Object.entries(SETTING_FIELDS).map(([key, field]) => [key, field.read($(`s-${key}`).value)]));
   try {
-    settings.setAll(data);
-    settings.save();
-    announceToAllPeers();
-    broadcastCatalog();
-    renderCapacity();
-    applySharingSetting();
+    applyState(await api('PUT', '/api/settings', patch));
+    fillSettings();
     showSettingsStatus('Settings saved', 'ok');
-    db.addLog('settings.saved', {});
-  } catch (errors) {
-    const msgs = Object.entries(errors).map(([k, v]) => `${k}: ${v}`).join('; ');
-    showSettingsStatus(msgs, 'err');
+  } catch (err) {
+    const reasons = Object.entries(err.errors ?? {}).map(([key, reason]) => `${key}: ${reason}`).join('; ');
+    showSettingsStatus(reasons || err.message, 'err');
   }
-}
-
-function resetSettings() {
-  settings.reset();
-  loadSettingsUI();
-  showSettingsStatus('Settings reset to defaults', 'info');
-}
-
-async function factoryReset() {
-  if (!(await confirmAction('This will delete ALL data: models, balances, reputation, logs, settings, and peer ID. Continue?'))) return;
-  for (const modelId of [...loadedModels.keys()]) await unloadModel(modelId);
-  // Torrents hold their model files open until they are fully shut down.
-  await Promise.all([...(wtClient?.torrents ?? [])].map(t => new Promise(resolve => t.destroy(resolve))));
-  // Clear IndexedDB
-  await db.clearAll();
-  const dir = await modelsDirectory();
-  for (const name of await listOPFSModels()) await dir.removeEntry(name, { recursive: true });
-  localStorage.removeItem('mt_settings');
-  localStorage.removeItem(CHAT_HISTORY_KEY);
-  showSettingsStatus('Factory reset complete. Reloading...', 'ok');
-  setTimeout(() => location.reload(), 500);
-}
-
-function showSettingsStatus(msg, type) {
-  const el = document.getElementById('settings-status');
-  el.textContent = msg;
-  el.className = 'status-msg ' + type;
-}
-
-// ============================================================
-// Logs View
-// ============================================================
-async function loadLogs() {
-  const filter = document.getElementById('log-filter').value;
-  const logs = await db.listLogs(filter);
-  document.getElementById('logs-tbody').innerHTML = logs.map(l =>
-    `<tr><td>${esc(l.ts || '')}</td><td>${esc(l.type || '')}</td><td>${esc(JSON.stringify(l.data || {}))}</td></tr>`
-  ).join('') || '<tr><td colspan="3" class="muted">Nothing logged yet.</td></tr>';
-}
-
-async function clearLogs() {
-  if (!(await confirmAction('Clear all logs?'))) return;
-  await db.clearLogs();
-  loadLogs();
-}
-
-// ============================================================
-// System Stats
-// ============================================================
-async function detectWebGPU() {
-  const el = document.getElementById('webgpu-status');
-  if (!el) return;
-
-  if (!navigator.gpu) {
-    el.textContent = 'WebGPU: not available (CPU inference only)';
-    el.className = 'status-msg warn';
-    return;
-  }
-  try {
-    const adapter = await navigator.gpu.requestAdapter();
-    if (!adapter) {
-      el.textContent = 'WebGPU: no adapter found (CPU inference only)';
-      el.className = 'status-msg warn';
-      return;
-    }
-    const info = adapter.info || {};
-    const name = info.device || info.description || 'unknown device';
-    el.textContent = `WebGPU: available (${name})`;
-    el.className = 'status-msg ok';
-  } catch (e) {
-    el.textContent = `WebGPU: error (${e.message})`;
-    el.className = 'status-msg warn';
-  }
-}
-
-function getBrowserStats() {
-  const stats = { cores: navigator.hardwareConcurrency || '?', gpu: null, memory: null };
-  // GPU via WebGL
-  const gl = document.createElement('canvas').getContext('webgl');
-  const rendererInfo = gl?.getExtension('WEBGL_debug_renderer_info');
-  if (rendererInfo) stats.gpu = gl.getParameter(rendererInfo.UNMASKED_RENDERER_WEBGL);
-  // Device memory (Chrome only)
-  if (navigator.deviceMemory) stats.memory = navigator.deviceMemory + ' GB';
-  // JS heap (Chrome only)
-  if (performance.memory) {
-    stats.heap_used = fmtSize(performance.memory.usedJSHeapSize);
-    stats.heap_limit = fmtSize(performance.memory.jsHeapSizeLimit);
-  }
-  return stats;
-}
-
-// Null when there is no backend (static hosting, offline PWA).
-async function fetchServerStats() {
-  try {
-    const resp = await fetch('/api/system');
-    return resp.ok ? await resp.json() : null;
-  } catch (e) {
-    if (e instanceof TypeError || e instanceof SyntaxError) return null;
-    throw e;
-  }
-}
-
-async function loadSystemStats() {
-  // Browser-side stats
-  const browser = getBrowserStats();
-  const browserEl = document.getElementById('sys-browser');
-  if (browserEl) {
-    let txt = `Cores: ${browser.cores}`;
-    if (browser.memory) txt += ` | RAM: ${browser.memory}`;
-    if (browser.heap_used) txt += `\nJS Heap: ${browser.heap_used} / ${browser.heap_limit}`;
-    browserEl.textContent = txt;
-  }
-  if (browser.gpu) {
-    const gpuEl = document.getElementById('sys-gpu');
-    if (gpuEl && gpuEl.textContent === 'GPU: --') gpuEl.textContent = 'GPU: ' + browser.gpu;
-  }
-
-  // Server-side stats
-  const sys = await fetchServerStats();
-  if (sys) {
-    const cpuEl = document.getElementById('sys-cpu');
-    if (cpuEl) {
-      let txt = `Platform: ${sys.platform}\nCores: ${sys.cpu_cores}`;
-      if (sys.cpu_percent != null) txt += ` | Usage: ${sys.cpu_percent}%`;
-      if (sys.load_avg) txt += `\nLoad: ${sys.load_avg.join(', ')}`;
-      cpuEl.textContent = txt;
-    }
-    const memEl = document.getElementById('sys-mem');
-    if (memEl && sys.memory) {
-      memEl.textContent = `Total: ${fmtSize(sys.memory.total)} | Used: ${fmtSize(sys.memory.used)} (${sys.memory.percent}%)`;
-    }
-    if (sys.gpu && sys.gpu.length) {
-      const gpuEl = document.getElementById('sys-gpu');
-      if (gpuEl) {
-        gpuEl.textContent = sys.gpu.map(g =>
-          `${g.name}\nUtil: ${g.utilization_percent}% | VRAM: ${g.memory_used_mb}/${g.memory_total_mb} MB (${g.memory_percent}%) | ${g.temperature_c}°C`
-        ).join('\n\n');
-      }
-    }
-  }
-}
-
-// CPU and memory are gauges with no change event, so they are sampled while on screen.
-const SYSTEM_STATS_INTERVAL_MS = 3000;
-setInterval(() => {
-  if (diagnosticsVisible()) loadSystemStats();
-}, SYSTEM_STATS_INTERVAL_MS);
-
-// ============================================================
-// Metrics View
-// ============================================================
-let lastMetrics = {};
-
-async function loadMetrics() {
-  const models = await db.listModels();
-  const rep = await db.listReputation();
-  let storageEstimate = null;
-  try {
-    storageEstimate = await navigator.storage.estimate();
-  } catch (e) {
-    console.warn('[metrics] storage estimate unavailable:', e);
-  }
-  lastMetrics = {
-    models: models.length,
-    loaded_models: loadedModels.size ? [...loadedModels.keys()] : 'none',
-    webtorrent_torrents: wtClient?.torrents.length ?? 0,
-    reputation_entries: rep.length,
-    storage_usage: storageEstimate ? fmtSize(storageEstimate.usage) : 'N/A',
-    storage_quota: storageEstimate ? fmtSize(storageEstimate.quota) : 'N/A',
-  };
-  document.getElementById('metrics-json').textContent = JSON.stringify(lastMetrics, null, 2);
-}
-
-async function loadBalances() {
-  const bals = await db.listBalances();
-  document.getElementById('bal-tbody').innerHTML = bals.map(b => `<tr>
-    <td>${esc(displayPeerId(b.peer_id))}</td>
-    <td>${esc((b.model_id || '').slice(0, 12))}</td>
-    <td>${b.served_tokens}</td>
-    <td>${b.received_tokens}</td>
-    <td class="${b.balance >= 0 ? 'state-ready' : 'state-error'}">${b.balance}</td>
-  </tr>`).join('') || '<tr><td colspan="5" class="muted">No credits exchanged yet.</td></tr>';
-}
-
-async function resetBalances() {
-  if (!(await confirmAction('Clear all balance data?'))) return;
-  await db.clearBalances();
-  bus.publish('balance.updated');
-  loadBalances();
-}
-
-async function loadReputation() {
-  const rep = await db.listReputation();
-  document.getElementById('rep-tbody').innerHTML = rep.map(r =>
-    `<tr><td>${esc(displayPeerId(r.peer_id))}</td><td>${r.success_count}</td><td>${r.timeout_count}</td><td>${r.failure_count}</td><td>${esc(r.last_seen || '')}</td></tr>`
-  ).join('') || '<tr><td colspan="5" class="muted">No requests sent to peers yet.</td></tr>';
-}
-
-async function copyMetrics() {
-  const status = document.getElementById('metrics-status');
-  try {
-    await navigator.clipboard.writeText(JSON.stringify(lastMetrics, null, 2));
-    status.textContent = 'Copied';
-    status.className = 'status-msg ok';
-  } catch (e) {
-    status.textContent = `Could not copy: ${e.message}`;
-    status.className = 'status-msg err';
-  }
-}
-
-// ============================================================
-// Leaderboard View
-// ============================================================
-async function loadLeaderboard() {
-  // Our own observations count as one more report
-  leaderboardStore.record(myPeerId, await buildLeaderboardReport());
-  document.getElementById('leaderboard-tbody').innerHTML = leaderboardStore.compute().map((r, i) => `<tr${r.is_self ? ' data-self' : ''}>
-    <td>${i + 1}</td>
-    <td>${esc(displayPeerId(r.peer_id))}${r.is_self ? ' (you)' : ''}</td>
-    <td class="state-ready">${r.vouched_served.toLocaleString()}</td>
-    <td class="muted">${r.self_reported.toLocaleString()}</td>
-    <td>${r.voucher_count}</td>
-  </tr>`).join('');
-}
-
-// ============================================================
-// Modal
-// ============================================================
-function openAddModelDialog() {
-  const m = document.getElementById('modal');
-  m.innerHTML = `<h3>Add a model</h3>
-    <p class="hint">Models are GGUF files. They are kept in this browser's storage and are not uploaded anywhere.</p>
-    <div class="form-group">
-      <label for="modal-url">From a link</label>
-      <input type="url" id="modal-url" placeholder="Hugging Face repo or direct .gguf URL">
-    </div>
-    <div class="btn-row"><button class="btn btn-primary" id="modal-url-btn">Download</button></div>
-    <div class="divider">or</div>
-    <div class="btn-row">
-      <button class="btn" id="modal-file-btn">Choose a file on this device</button>
-      <button class="btn btn-ghost" id="modal-cancel-btn">Cancel</button>
-    </div>`;
-  m.querySelector('#modal-url-btn').onclick = () => {
-    const url = document.getElementById('modal-url').value.trim();
-    if (url) addModelUrl(url);
-  };
-  m.querySelector('#modal-file-btn').onclick = () => { closeModal(); pickAndImportFile(); };
-  m.querySelector('#modal-cancel-btn').onclick = closeModal;
-  document.getElementById('modal-backdrop').classList.add('open');
-}
-
-function openLicenseDialog(modelId) {
-  const model = models.find(x => x.model_id === modelId);
-  const m = document.getElementById('modal');
-  const licOpts = Object.entries(LICENSE_INFO).map(([k, v]) => `<option value="${k}">${v.name}${v.restricted ? ' (restricted)' : ''}</option>`).join('');
-  m.innerHTML = `<h3>License for ${esc(model.name.slice(0, 40))}</h3>
-    <p class="hint">Shown to peers who see this model. Check the model's source for its actual terms.</p>
-    <div class="form-group"><label for="modal-set-license">License</label><select id="modal-set-license">${licOpts}</select></div>
-    <div class="btn-row"><button class="btn btn-primary" id="modal-setlic-btn">Save</button><button class="btn btn-ghost" id="modal-cancel-btn">Cancel</button></div>`;
-  m.querySelector('#modal-set-license').value = licenseInfo(model.license) === LICENSE_INFO.unknown ? 'unknown' : model.license;
-  m.querySelector('#modal-setlic-btn').onclick = async () => {
-    await db.updateModel(modelId, { license: document.getElementById('modal-set-license').value });
-    closeModal();
-    await refreshModels();
-    broadcastCatalog();
-  };
-  m.querySelector('#modal-cancel-btn').onclick = closeModal;
-  document.getElementById('modal-backdrop').classList.add('open');
-}
-// Native confirm() is unavailable in sandboxed frames, so confirmations live in the page.
-function confirmAction(message) {
-  return new Promise(resolve => {
-    const m = document.getElementById('modal');
-    m.innerHTML = `<h3>Please confirm</h3>
-      <p class="prose">${esc(message)}</p>
-      <div class="btn-row">
-        <button class="btn btn-danger" id="confirm-yes-btn">Confirm</button>
-        <button class="btn" id="confirm-no-btn">Cancel</button>
-      </div>`;
-    m.querySelector('#confirm-yes-btn').onclick = () => { closeModal(); resolve(true); };
-    m.querySelector('#confirm-no-btn').onclick = () => { closeModal(); resolve(false); };
-    document.getElementById('modal-backdrop').classList.add('open');
-  });
-}
-
-function showFilePicker(repoId, files, origUrl) {
-  const m = document.getElementById('modal');
-  m.innerHTML = `<h3>Pick GGUF from ${esc(repoId)}</h3>
-    <div class="form-group"><label>File</label>
-      <select id="hf-file-select">${files.map(f => `<option value="${esc(f)}">${esc(f)}</option>`).join('')}</select>
-    </div>
-    <div class="btn-row">
-      <button class="btn btn-primary" id="hf-pick-btn">Download</button>
-      <button class="btn" id="hf-cancel-btn">Cancel</button>
-    </div>`;
-  m.querySelector('#hf-pick-btn').onclick = () => addModelUrl(origUrl, document.getElementById('hf-file-select').value);
-  m.querySelector('#hf-cancel-btn').onclick = closeModal;
-}
-
-function closeModal() { document.getElementById('modal-backdrop').classList.remove('open'); }
-
-// ============================================================
-// Expose to window (for onclick handlers in HTML)
-// ============================================================
-Object.assign(window, {
-  openAddModelDialog, chatSendUnified, clearChatHistory, useSamplePrompt, saveSettings, resetSettings,
-  factoryReset, loadLogs, clearLogs, resetBalances, copyMetrics, importFile,
 });
 
 // ============================================================
-// Init
+// Theme
 // ============================================================
+const THEME_KEY = 'sidecar_theme';
+const THEMES = { system: 'System', light: 'Light', dark: 'Dark' };
 
-// Reset stale model states — wllama doesn't persist across page loads
-async function resetStaleStates() {
-  const all = await db.listModels();
-  for (const m of all) {
-    if (m.state === 'LOADED' || m.state === 'LOADING') {
-      await db.updateModel(m.model_id, { state: 'READY' });
-    }
-  }
+// `system` follows the device; the other two pin the theme through the root's data-theme.
+function applyTheme(theme) {
+  if (theme === 'system') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = theme;
+  $('theme-name').textContent = THEMES[theme];
+  $('theme-toggle').dataset.theme = theme;
 }
 
-// Credits we have served to peers against credits peers have served to us
-async function updateRatio() {
-  let served = 0;
-  let received = 0;
-  for (const b of await db.listBalances()) {
-    if (b.peer_id === myPeerId) continue;
-    served += b.received_tokens;
-    received += b.served_tokens;
-  }
-  const el = document.getElementById('ratio');
-  el.textContent = `↑${served} ↓${received}`;
-  el.dataset.state = served >= received ? 'ok' : 'low';
-  document.getElementById('stat-served').textContent = served.toLocaleString();
-  document.getElementById('stat-used').textContent = received.toLocaleString();
-}
-
+$('theme-toggle').addEventListener('click', e => {
+  const names = Object.keys(THEMES);
+  const next = names[(names.indexOf(e.currentTarget.dataset.theme) + 1) % names.length];
+  storage.write(THEME_KEY, next);
+  applyTheme(next);
+});
+const savedTheme = storage.read(THEME_KEY, 'system');
+applyTheme(Object.hasOwn(THEMES, savedTheme) ? savedTheme : 'system');
 
 // ============================================================
-// API Bridge — take jobs from /api/pending, run inference, post to /api/result
+// First run
 // ============================================================
-const API_RETRY_DELAY_MS = 5000;
+const DISCLAIMER_KEY = 'sidecar_disclaimer_accepted';
 
-// The requested model by id or name; clients that send a name we don't know
-// (or none) get whichever model is loaded.
-function resolveApiModel(requested) {
-  const known = [...models, ...discoveryStore.getDiscoveredModels()];
-  const match = known.find(m => m.model_id === requested || m.name === requested);
-  return match?.model_id ?? getAnyLoadedModelId();
+function showDisclaimer() {
+  if (storage.read(DISCLAIMER_KEY, null)) return;
+  $('modal').innerHTML = `<h3>Before you start</h3>
+    <div class="prose">
+      <p><strong>Sidecar</strong> connects your inference servers to a peer-to-peer network. By using it you agree to the following.</p>
+      <p><strong>Peers see what you send.</strong> A prompt answered by a peer is read by that peer's machine, and peers learn your IP address.</p>
+      <p><strong>Model licenses are yours to follow.</strong> Serve a model to peers only if its license lets you.</p>
+      <p><strong>No warranty.</strong> The software is provided as is, and answers may be wrong.</p>
+    </div>
+    <div><button class="btn btn-primary" id="disclaimer-accept-btn">I understand</button></div>`;
+  $('disclaimer-accept-btn').onclick = () => {
+    storage.write(DISCLAIMER_KEY, 1);
+    $('modal-backdrop').classList.remove('open');
+  };
+  $('modal-backdrop').classList.add('open');
 }
 
-function postApiResult(body) {
-  return fetch('/api/result', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-}
-
-async function runApiJob(job) {
-  const startedAt = performance.now();
-  let outcome;
-  try {
-    const modelId = resolveApiModel(job.model);
-    if (!modelId) throw new Error('No model loaded and no P2P providers available');
-    const result = await routeInference({ modelId, messages: job.messages, maxTokens: job.max_tokens, mode: job.mode });
-    outcome = {
-      text: result.text,
-      usage: result.usage,
-      route: { mode: result.source, peer: result.peer ?? null, latency_ms: Math.round(performance.now() - startedAt) },
-    };
-  } catch (e) {
-    outcome = { error: e.message };
-  }
-  await postApiResult({ job_id: job.job_id, ...outcome });
-}
-
-// The server holds this request open until a job arrives (204 when none did).
-// Resolves false when this origin has no API backend (static hosting, installed PWA).
-async function takeApiJob() {
-  const resp = await fetch('/api/pending');
-  if (resp.status === 204) return true;
-  if (!resp.ok || !(resp.headers.get('content-type') || '').includes('json')) return false;
-  await runApiJob(await resp.json());
-  return true;
-}
-
-async function runApiBridge() {
-  let connected = false;
-  for (;;) {
-    try {
-      if (!(await takeApiJob())) return;
-      connected = true;
-    } catch (e) {
-      if (!connected) return;
-      console.warn('[api] bridge error, retrying:', e.message);
-      await new Promise(resolve => setTimeout(resolve, API_RETRY_DELAY_MS));
-    }
-  }
-}
-runApiBridge();
-
-document.getElementById('loading-overlay').remove();
 switchView('chat');
-showDisclaimerModal();
-detectWebGPU();
-resetStaleStates()
-  .then(() => { joinDiscoverySwarm(); resumeTransfers(); updateRatio(); })
-  .catch(e => console.warn('Init error:', e));
-db.addLog('app.start', { peerId: myPeerId });
-
-// Register service worker for PWA
-if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js').then(
-    reg => console.log('[pwa] service worker registered, scope:', reg.scope),
-    err => console.warn('[pwa] service worker registration failed:', err)
-  );
-}
+renderChatMessages();
+showDisclaimer();
 </script>
 </body>
 </html>

@@ -1,15 +1,15 @@
 import { readFile, rename, writeFile } from 'node:fs/promises';
 
-// Credits this node has served to each peer, persisted as JSON. The node only
-// ever provides, so a peer's balance is the negative of what it has been served.
+// Credits exchanged with each peer, persisted as JSON: what we `served` them
+// and what we `used` of theirs.
 export class Ledger {
   #path;
-  #served;
+  #accounts;
   #saving = Promise.resolve();
 
-  constructor(path, served) {
+  constructor(path, accounts) {
     this.#path = path;
-    this.#served = served;
+    this.#accounts = accounts;
   }
 
   static async open(path) {
@@ -21,19 +21,32 @@ export class Ledger {
     }
   }
 
+  account(peerId) {
+    return { served: 0, used: 0, ...this.#accounts.get(peerId) };
+  }
+
+  // A peer's standing with us: what it has given us minus what it has taken.
   balanceOf(peerId) {
-    return 0 - (this.#served.get(peerId) ?? 0);
+    const { served, used } = this.account(peerId);
+    return used - served;
   }
 
-  totalServed() {
-    return [...this.#served.values()].reduce((sum, credits) => sum + credits, 0);
+  accounts() {
+    return [...this.#accounts.keys()].map(peerId => ({ peer_id: peerId, ...this.account(peerId) }));
   }
 
-  recordServed(peerId, credits) {
-    this.#served.set(peerId, (this.#served.get(peerId) ?? 0) + credits);
+  totals() {
+    return this.accounts().reduce(
+      (sum, { served, used }) => ({ served: sum.served + served, used: sum.used + used }), { served: 0, used: 0 });
+  }
+
+  // Adds to one side of a peer's account: record(peer, { served: n }) or record(peer, { used: n }).
+  record(peerId, { served = 0, used = 0 }) {
+    const account = this.account(peerId);
+    this.#accounts.set(peerId, { served: account.served + served, used: account.used + used });
     // Writes are chained and go through a rename so a crash never leaves half a file.
     this.#saving = this.#saving.then(async () => {
-      const snapshot = JSON.stringify(Object.fromEntries(this.#served), null, 2);
+      const snapshot = JSON.stringify(Object.fromEntries(this.#accounts), null, 2);
       await writeFile(`${this.#path}.tmp`, snapshot);
       await rename(`${this.#path}.tmp`, this.#path);
     });
