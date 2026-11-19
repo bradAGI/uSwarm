@@ -266,6 +266,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 #peer-count[data-state="ok"]::before { background: var(--green); }
 #peer-count[data-state="offline"]::before { background: var(--red); }
 #ratio[data-state="low"] { color: var(--orange); }
+.standing[data-tone="err"] { color: var(--red); }
 
 /* --- Dialog and loading --- */
 .modal-backdrop { position: fixed; inset: 0; z-index: 100; display: none; align-items: center; justify-content: center; padding: 16px; background: var(--scrim); }
@@ -376,9 +377,10 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <section class="view" id="view-peers" hidden>
     <div class="scroll">
       <table>
-        <thead><tr><th>Peer</th><th class="wide">Models</th><th class="fit num">Served ↑</th><th class="fit num">Used ↓</th><th class="fit wide">Share served</th><th class="fit num" title="Share of your recent requests this peer answered">Success</th><th class="fit num" title="Tokens per second over its recent answers">Speed</th><th class="fit wide" title="How your node came to be connected to this peer">Found by</th></tr></thead>
+        <thead><tr><th>Peer</th><th class="wide">Models</th><th class="fit num">Served ↑</th><th class="fit num">Used ↓</th><th class="fit wide">Share served</th><th class="fit num" title="Its standing with you, in credits: the work it did for you or for peers that served you, less what you served it. After the dot, how many more credits your node would serve it right now.">Standing · credit</th><th class="fit num" title="Share of your recent requests this peer answered">Success</th><th class="fit num wide" title="Tokens per second over its recent answers">Speed</th><th class="fit wide" title="How your node came to be connected to this peer">Found by</th></tr></thead>
         <tbody id="peers-tbody"></tbody>
       </table>
+      <p class="empty" id="standing-note">Standing is worked out by your node from its own ledger and from receipts that both sides of a request signed. A peer earns it by serving you, or by serving a peer that served you; receipts between peers that never served anyone you dealt with count for nothing. Credit is what your node would serve the peer right now: its standing, plus the allowance every peer gets.</p>
       <div class="empty" id="peers-empty" hidden>No peers connected yet. Peers appear here as your node finds them: ones it remembers, ones on the Nostr relays and in the DHT, and the peers of those.</div>
       <p class="empty" id="moderation-note" hidden></p>
     </div>
@@ -387,10 +389,10 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <section class="view" id="view-leaderboard" hidden>
     <div class="scroll">
       <table>
-        <thead><tr><th class="fit num">#</th><th>Peer</th><th class="fit num">Vouched</th><th class="fit num wide">Claimed</th><th class="fit num">Vouchers</th></tr></thead>
+        <thead><tr><th class="fit num">#</th><th>Peer</th><th class="fit num" title="Credits of service that reached you: what the peer served you, or served a peer that served you">Reached you</th><th class="fit num wide" title="Everything the receipts your node holds say the peer served. Peers can sign receipts for each other at no cost, so this is shown and never ranked on.">Served</th><th class="fit num wide" title="Everything the receipts your node holds say the peer was served">Used</th></tr></thead>
         <tbody id="leaderboard-tbody"></tbody>
       </table>
-      <p class="empty">Vouched credits are confirmed by the peers who received them. Claimed credits are a peer's own unverified figure.</p>
+      <p class="empty" id="leaderboard-note"></p>
     </div>
   </section>
 
@@ -405,7 +407,10 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <div class="inline"><input type="url" id="engine-address" placeholder="http://192.168.1.20:8000/v1" spellcheck="false"><button type="button" class="btn" id="engine-add">Add</button></div>
       <p class="hint">Engines running on this device at their usual addresses are found for you: Ollama, LM Studio, llama.cpp, vLLM, MLX, Jan, KoboldCpp and others. Start one, then press Check engines.</p>
       <h3>Serving peers</h3>
-      <label for="s-refuse_threshold">Credit limit per peer (negative)</label><input type="number" id="s-refuse_threshold" max="-1" step="1">
+      <label for="s-refuse_threshold">Lowest balance for a newcomer (negative)</label><input type="number" id="s-refuse_threshold" max="-1" step="1">
+      <label for="s-unconfirmed_credit_cap">Most credit for work done for others</label><input type="number" id="s-unconfirmed_credit_cap" min="0" step="1">
+      <label for="s-newcomer_budget">Most owed by all newcomers together</label><input type="number" id="s-newcomer_budget" min="0" step="1">
+      <p class="hint">Credit is one for the whole network: a peer earns it by serving anyone and spends it with anyone. Your node decides for itself how much to honor. A peer you know nothing about may go as far below zero as the first number allows. A peer that served you, or served a peer that served you, may draw on that work as well; the part your node knows only from receipts is honored up to the second number at a time, because a peer could be spending the same work with several nodes at once. The third number is the most all peers together may owe you with nothing behind it, so a crowd of new identities gets one allowance and not one each. A peer that takes replies and leaves <span id="unsigned-limit"></span> receipts in a row unsigned is not served again until your node restarts.</p>
       <label for="s-max_tokens">Longest reply to a peer, in tokens</label><input type="number" id="s-max_tokens" min="1" step="1">
       <label for="s-max_concurrent">Peer requests served at once</label><input type="number" id="s-max_concurrent" min="1" step="1">
       <label for="s-moderation_model">Safety model that judges peer requests</label><input type="text" id="s-moderation_model" maxlength="256" placeholder="None. For example llama-guard3:1b" spellcheck="false">
@@ -415,7 +420,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <p class="hint">A model's default price is one credit per token for each started billion parameters its name states, and less for compressed weights: a 4-bit model costs a quarter. The price climbs toward the highest while peers are being turned away as busy, and falls back as requests are served. A prompt is billed at a quarter of the price of a reply.</p>
       <h3>Asking peers</h3>
       <label for="s-max_price">Most to pay, × default</label><input type="number" id="s-max_price" min="0" step="any">
-      <p class="hint">A peer asking more than this for a model is skipped. Your node works out the default price from the model's name, whatever size the peer claims. The best peer is chosen for you from its record with you, its speed, its price and its credit balance.</p>
+      <p class="hint">A peer asking more than this for a model is skipped. Your node works out the default price from the model's name, whatever size the peer claims. The best peer is chosen for you from its record with you, its speed, its price and your standing with it.</p>
       <h3>Network</h3>
       <label for="s-nostr_relays">Nostr relays where nodes find each other, one per line</label><textarea id="s-nostr_relays" rows="3" spellcheck="false"></textarea>
       <label for="s-dht_bootstrap">Entry points to the BitTorrent DHT, as host:port, one per line</label><textarea id="s-dht_bootstrap" rows="3" spellcheck="false"></textarea>
@@ -786,20 +791,25 @@ $('refresh-engines').addEventListener('click', async e => {
 // Both are null until this node has asked the peer for something.
 const fmtRate = rate => (rate === null ? '—' : `${Math.round(rate * 100)}%`);
 const fmtSpeed = speed => (speed === null ? '—' : `${speed.toFixed(speed < 10 ? 1 : 0)} tok/s`);
+// A standing is a balance: the sign says which way it leans.
+const fmtSigned = credits => `${credits > 0 ? '+' : ''}${credits.toLocaleString()}`;
 // Where the address came from that led to the connection; `inbound` is a peer that connected to this node.
 const FOUND_BY = { remembered: 'Memory', exchange: 'A peer', nostr: 'Nostr', dht: 'DHT', inbound: 'It found you' };
 
 function renderPeers() {
   $('peers-tbody').innerHTML = state.peers.map(peer => {
     const exchanged = peer.served + peer.used;
+    // A peer that leaves receipts unsigned is marked: what it is served can be shown to nobody else.
+    const unsigned = peer.unsigned_receipts ? ` data-tone="err" title="${plural(peer.unsigned_receipts, 'receipt')} in a row left unsigned"` : '';
     return `<tr data-peer-id="${esc(peer.peer_id)}">
       <td>${esc(peerName(peer))}</td>
       <td class="wide" title="${esc(peer.models.join(', '))}">${esc(peer.models.join(', ') || '—')}</td>
       <td class="fit num">${peer.served.toLocaleString()}</td>
       <td class="fit num">${peer.used.toLocaleString()}</td>
       <td class="fit wide"><span class="bar"><i style="width:${exchanged ? (peer.served / exchanged) * 100 : 0}%"></i></span></td>
+      <td class="fit num"><span class="standing"${unsigned}>${fmtSigned(peer.standing)} · ${peer.credit.toLocaleString()}</span></td>
       <td class="fit num">${fmtRate(peer.success_rate)}</td>
-      <td class="fit num">${fmtSpeed(peer.tokens_per_second)}</td>
+      <td class="fit num wide">${fmtSpeed(peer.tokens_per_second)}</td>
       <td class="fit wide">${FOUND_BY[peer.found_by]}</td>
     </tr>`;
   }).join('');
@@ -829,10 +839,13 @@ function renderLeaderboard() {
   $('leaderboard-tbody').innerHTML = state.leaderboard.map((row, i) => `<tr${row.is_self ? ' data-self' : ''}>
       <td class="fit num">${i + 1}</td>
       <td>${esc(peerName(row))}${row.is_self ? ' (you)' : ''}</td>
-      <td class="fit num">${row.vouched.toLocaleString()}</td>
-      <td class="fit num wide muted">${row.self_reported.toLocaleString()}</td>
-      <td class="fit num">${row.vouchers}</td>
+      <td class="fit num">${row.backed.toLocaleString()}</td>
+      <td class="fit num wide muted">${row.served.toLocaleString()}</td>
+      <td class="fit num wide muted">${row.consumed.toLocaleString()}</td>
     </tr>`).join('');
+  $('leaderboard-note').textContent = `This is the ranking as your node sees it, from its own ledger and the ${plural(state.receipts_held, 'signed receipt')} it holds. `
+    + 'A peer ranks by the service that reached you: what it served you, or served a peer that served you. Another node sees other receipts and was served by other peers, '
+    + 'so it ranks the same peers differently, and no ranking is the true one. Your own row counts everything you served.';
 }
 
 // ============================================================
@@ -1293,6 +1306,8 @@ const SETTING_FIELDS = {
   dht_bootstrap: { show: value => value.join('\n'), read: lines },
   iroh_relays: { show: value => value.join('\n'), read: lines },
   refuse_threshold: { show: String, read: Number },
+  unconfirmed_credit_cap: { show: String, read: Number },
+  newcomer_budget: { show: String, read: Number },
   max_tokens: { show: String, read: Number },
   max_concurrent: { show: String, read: Number },
   price_floor: { show: String, read: Number },
@@ -1346,6 +1361,7 @@ $('engine-add').addEventListener('click', async () => {
 function fillSettings() {
   for (const [key, field] of Object.entries(SETTING_FIELDS)) $(`s-${key}`).value = field.show(state.settings[key]);
   $('s-peer-id').value = state.peer_id;
+  $('unsigned-limit').textContent = state.unsigned_receipt_limit;
 }
 
 function showSettingsStatus(message, tone) {

@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 
 import { farAboveTypical } from '../lib/pricing.js';
+import { MAX_UNSIGNED_IN_A_ROW } from './accounting.js';
 import { EngineError } from './engines.js';
 import { maySell, mayShare } from './licenses.js';
 import { PeerDeclinedContent, PeerError, PeerUnavailable } from './peers.js';
@@ -67,6 +68,9 @@ export class Sidecar extends EventEmitter {
       network_models: onNetwork.filter(model => !local.has(model.model_id)),
       peers: this.#network.peers(),
       totals: this.#accounting.totals(),
+      receipts_held: this.#accounting.receiptsHeld,
+      // The rule the page explains: this many receipts in a row left unsigned and a peer is no longer served.
+      unsigned_receipt_limit: MAX_UNSIGNED_IN_A_ROW,
       leaderboard: this.#network.leaderboard(),
       moderation: { error: this.#moderationError(settings.moderation_model), refusals: this.#moderator.refusals() },
     };

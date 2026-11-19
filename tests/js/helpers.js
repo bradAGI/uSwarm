@@ -89,9 +89,10 @@ export const ENGINES = {
   },
 };
 
-// A node on its own scratch directory, listening on a free port.
-export async function startNode(t, settings, dataDir) {
-  const node = await startSidecar({ dataDir: dataDir ?? await scratchDir(), port: 0, settings });
+// A node on its own scratch directory, listening on a free port. `timeouts` shortens the waits
+// a node has for a peer that stays silent (`replyInactivityMs`, `countersignTimeoutMs`).
+export async function startNode(t, settings, dataDir, timeouts) {
+  const node = await startSidecar({ dataDir: dataDir ?? await scratchDir(), port: 0, settings, ...timeouts });
   t.after(() => node.close());
   return node;
 }
@@ -128,8 +129,8 @@ export async function pushedStateWhen(node, accept) {
 }
 
 // A peer driven by hand: it joins the swarm as a node does, with a key of its own, and says
-// only what a test makes it say. `links` are its connections, `inbox` what peers sent it,
-// and `until(accept)` resolves once `accept()` holds.
+// only what a test makes it say. `identity` is that key, `links` are its connections, `inbox`
+// what peers sent it, and `until(accept)` resolves once `accept()` holds.
 export async function joinAsPeer(t, relay) {
   const identity = await identityFrom(await generateKeyPair({ extractable: true }));
   const changed = new EventEmitter();
@@ -149,7 +150,7 @@ export async function joinAsPeer(t, relay) {
   const until = async accept => {
     while (!accept()) await once(changed, 'changed');
   };
-  return { links, inbox, until };
+  return { identity, links, inbox, until };
 }
 
 export async function request(node, method, path, body, headers = { 'Content-Type': 'application/json' }) {

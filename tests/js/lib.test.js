@@ -7,8 +7,10 @@ import { KNOWN_MODELS } from '../../lib/model-sizes.js';
 import { DEMAND_DECAY, DEMAND_RISE, bitsPerWeight, defaultPrice, farAboveTypical, parametersInName, parametersOf, postedPrice, steppedMultiplier, typicalPrice } from '../../lib/pricing.js';
 import { MAX_EXCHANGED_PEERS, MAX_FRAGMENT_LENGTH, UNMETERED_REFUSAL, chatMessages, parseFrame, parseMessage } from '../../lib/protocol.js';
 import { NO_OBSERVATIONS, afterFailure, afterSuccess, inCooldown, rankProviders, successRate, tokensPerSecond } from '../../lib/provider-score.js';
+import { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, receiptId } from '../../lib/receipts.js';
 import { sseEvents } from '../../lib/sse.js';
 import { createSigner, createVerifier, generateKeyPair, identityFrom, importPeerKey, newNonce } from '../../lib/identity.js';
+import { newIdentities, signedReceipt } from './receipt-fixtures.js';
 
 test('esc leaves no character that can break out of text or a quoted attribute', () => {
   for (const hostile of ['"><img src=x onerror=alert(1)>', "' onmouseover='x", '&lt;', '<script>', null, undefined, 42]) {
@@ -257,7 +259,7 @@ function provider(overrides = {}, history = []) {
     now += 1000;
     observations = outcome === 'fail' ? afterFailure(observations, now) : afterSuccess(observations, outcome.tokens, outcome.ms);
   }
-  return { price: 1, balance: 0, observations, ...overrides };
+  return { price: 1, standing: 0, observations, ...overrides };
 }
 const ok = { tokens: 20, ms: 1000 };
 const LONG_AFTER = 1e12;
@@ -301,25 +303,25 @@ test('providers are ranked by what was observed of them, their price and their s
     assert.equal(rankProviders([b, a], now)[0], a);
   };
   first(provider({ price: 1 }), provider({ price: 2 }));
-  first(provider({ balance: -100 }), provider({ balance: 0 }));
-  first(provider({ balance: 0 }), provider({ balance: 100 }));
+  first(provider({ standing: 100 }), provider({ standing: 0 }));
+  first(provider({ standing: 0 }), provider({ standing: -100 }));
   first(provider({}, [ok, ok, ok]), provider());
   first(provider(), provider({}, ['fail', 'fail', 'fail']));
   first(provider({}, [ok, ok, 'fail', ok]), provider({}, [ok, 'fail', 'fail', ok]));
   first(provider({}, [{ tokens: 80, ms: 1000 }]), provider({}, [{ tokens: 8, ms: 1000 }]));
   // A cheap, fast peer that owes us still waits its turn while it is cooling down.
-  const cooling = provider({ price: 1, balance: -1e6 }, [...Array(10).fill({ tokens: 500, ms: 1000 }), 'fail']);
-  first(provider({ price: 4, balance: 1e6 }, ['fail', ok]), cooling, cooling.observations.cooldownUntil - 1);
+  const cooling = provider({ price: 1, standing: 1e6 }, [...Array(10).fill({ tokens: 500, ms: 1000 }), 'fail']);
+  first(provider({ price: 4, standing: -1e6 }, ['fail', ok]), cooling, cooling.observations.cooldownUntil - 1);
   assert.deepEqual(rankProviders([], 0), []);
 });
 
-test('ranking keeps every provider, puts none that is cooling down ahead of one that is not, and prefers the cheaper and the one that owes us', () => {
+test('ranking keeps every provider, puts none that is cooling down ahead of one that is not, and prefers the cheaper and the one this node stands better with', () => {
   const random = generator(5);
   const outcomes = [ok, 'fail', { tokens: 200, ms: 1000 }, { tokens: 0, ms: 1000 }];
   const now = 60_000;
   for (let run = 0; run < 500; run++) {
     const candidates = Array.from({ length: 1 + Math.floor(random() * 6) }, () => provider(
-      { price: 1 + Math.floor(random() * 8), balance: Math.floor((random() - 0.5) * 8000) },
+      { price: 1 + Math.floor(random() * 8), standing: Math.floor((random() - 0.5) * 8000) },
       Array.from({ length: Math.floor(random() * 30) }, () => outcomes[Math.floor(random() * outcomes.length)])));
     const ranked = rankProviders(candidates, now);
     assert.equal(ranked.length, candidates.length);
@@ -330,9 +332,9 @@ test('ranking keeps every provider, puts none that is cooling down ahead of one 
     const costlier = { ...candidates[0], price: candidates[0].price + 1 };
     const withCostlier = rankProviders([costlier, ...candidates], now);
     assert.ok(withCostlier.indexOf(candidates[0]) < withCostlier.indexOf(costlier));
-    const debtor = { ...candidates[0], balance: candidates[0].balance - 500 };
-    const withDebtor = rankProviders([...candidates, debtor], now);
-    assert.ok(withDebtor.indexOf(debtor) < withDebtor.indexOf(candidates[0]));
+    const welcoming = { ...candidates[0], standing: candidates[0].standing + 500 };
+    const withWelcoming = rankProviders([...candidates, welcoming], now);
+    assert.ok(withWelcoming.indexOf(welcoming) < withWelcoming.indexOf(candidates[0]));
   }
 });
 
@@ -440,7 +442,7 @@ test('a request is billed for its prompt too: from the text both ends hold, capp
     }
 
     // The asking side bills from what crossed the wire and reaches the same figures.
-    const request = parseMessage(JSON.stringify({ type: 'request', job_id: 'j', model_id: 'm', messages, max_tokens: maxTokens, price: 1 }));
+    const request = parseMessage(JSON.stringify({ ...REQUEST, messages, max_tokens: maxTokens }));
     const response = parseMessage(JSON.stringify({ type: 'response', job_id: 'j', usage }));
     assert.deepEqual(billedRequest(request.messages, overTheWire(text, random), request.max_tokens, { usage: response.usage }), whole);
     assert.deepEqual(billedRequest(request.messages, overTheWire(text, random), request.max_tokens, { error: stopped }), cut);
@@ -476,18 +478,22 @@ test('server-sent events are read the same however the bytes are split', async (
 });
 
 const CHAT = [{ role: 'system', content: 'Be brief.' }, { role: 'user', content: 'Hello' }];
+const REQUEST = { type: 'request', job_id: 'j', model_id: 'm', messages: CHAT, max_tokens: 5, price: 1, nonce: 'n' };
 const VALID_MESSAGES = [
+  REQUEST,
   { type: 'announce', nickname: 'ada' },
   { type: 'announce', nickname: '' },
   { type: 'peers', peers: [{ peer_id: 'b'.repeat(32), address: 'endpointabc' }] },
   { type: 'catalog', models: [{ model_id: 'f'.repeat(40), name: 'qwen2.5:0.5b', size_bytes: 1200, price: 3 }] },
-  { type: 'request', job_id: 'job1', model_id: 'f'.repeat(40), messages: CHAT, max_tokens: 64, price: 3 },
+  { type: 'request', job_id: 'job1', model_id: 'f'.repeat(40), messages: CHAT, max_tokens: 64, price: 3, nonce: 'bm9uY2U=' },
   { type: 'fragment', job_id: 'job1', text: 'Hi' },
   { type: 'fragment', job_id: 'job1', text: 'x'.repeat(MAX_FRAGMENT_LENGTH) },
   { type: 'cancel', job_id: 'job1' },
   { type: 'response', job_id: 'job1', usage: { completion_tokens: 2, prompt_tokens: 1 } },
   { type: 'response', job_id: 'job1', error: 'Model not served here' },
-  { type: 'leaderboard', entries: [{ peer_id: 'b'.repeat(32), served_to_me: 10 }], my_total_served: 5 },
+  { type: 'receipt_summary', ids: ['a'.repeat(64)] },
+  { type: 'receipt_request', ids: [] },
+  { type: 'receipt_batch', receipts: [] },
 ];
 
 test('every well-formed protocol message survives parsing unchanged', () => {
@@ -496,18 +502,48 @@ test('every well-formed protocol message survives parsing unchanged', () => {
   }
 });
 
+test('receipts cross the wire whole, and a batch keeps only the well-formed ones', async () => {
+  const [provider, consumer] = await newIdentities(2);
+  const receipt = await signedReceipt(provider, consumer);
+  const { consumer_signature, ...offer } = receipt;
+  for (const message of [
+    { type: 'receipt_offer', job_id: 'job1', offer },
+    { type: 'receipt_signed', job_id: 'job1', receipt },
+    { type: 'receipt_summary', ids: [await receiptId(receipt)] },
+    { type: 'receipt_batch', receipts: [receipt] },
+  ]) assert.deepEqual(parseMessage(JSON.stringify(message)), message);
+  // An offer carries one signature and a receipt two; neither passes for the other.
+  assert.equal(parseMessage(JSON.stringify({ type: 'receipt_signed', job_id: 'job1', receipt: offer })), null);
+  assert.deepEqual(parseMessage(JSON.stringify({ type: 'receipt_offer', job_id: 'job1', offer: receipt })).offer, offer);
+  // A total that is not price times tokens is not a receipt, wherever it turns up.
+  const padded = { ...receipt, credits: receipt.credits + 1 };
+  assert.equal(parseMessage(JSON.stringify({ type: 'receipt_offer', job_id: 'job1', offer: padded })), null);
+  assert.deepEqual(parseMessage(JSON.stringify({ type: 'receipt_batch', receipts: [padded, receipt, null, 'x'] })).receipts, [receipt]);
+});
+
 test('malformed or hostile protocol messages are rejected or stripped to safe types', () => {
   const rejected = [
     'not json', 'null', '[]', '42', '{}',
     { type: 'constructor' }, { type: 'toString' }, { type: 'unknown' }, { type: 'hello' },
     { type: 'catalog', models: 'all of them' },
-    { type: 'request', job_id: 'j', model_id: 'm', messages: 'hi', max_tokens: 5, price: 1 },
-    { type: 'request', job_id: 'j', model_id: 'm', messages: [], max_tokens: 5, price: 1 },
-    { type: 'request', job_id: 'j', model_id: 'm', messages: [{ role: 'root', content: 'hi' }], max_tokens: 5, price: 1 },
-    { type: 'request', job_id: 'j', model_id: 'm', messages: [{ role: 'user', content: ['hi'] }], max_tokens: 5, price: 1 },
-    { type: 'request', job_id: 'j', model_id: 'm', messages: CHAT, max_tokens: -1, price: 1 },
-    { type: 'request', job_id: 'j', model_id: 'm', messages: CHAT, max_tokens: 1.5, price: 1 },
-    ...[undefined, 0, -1, 1.5, '1', 1e300].map(price => ({ type: 'request', job_id: 'j', model_id: 'm', messages: CHAT, max_tokens: 5, price })),
+    { ...REQUEST, messages: 'hi' },
+    { ...REQUEST, messages: [] },
+    { ...REQUEST, messages: [{ role: 'root', content: 'hi' }] },
+    { ...REQUEST, messages: [{ role: 'user', content: ['hi'] }] },
+    { ...REQUEST, max_tokens: -1 },
+    { ...REQUEST, max_tokens: 1.5 },
+    ...[undefined, 0, -1, 1.5, '1', 1e300].map(price => ({ ...REQUEST, price })),
+    // A request whose nonce could not stand in a receipt would be one no receipt can be made for.
+    ...[undefined, '', 7, 'two\nlines', 'x'.repeat(65)].map(nonce => ({ ...REQUEST, nonce })),
+    // Lists of receipts or of their ids are refused whole when malformed or over their limit, never cut to fit.
+    ...['receipt_summary', 'receipt_request'].flatMap(type => [
+      { type }, { type, ids: 'all' }, { type, ids: ['short'] }, { type, ids: Array.from({ length: MAX_RECEIPT_IDS + 1 }, (_, i) => i.toString(16).padStart(64, '0')) },
+    ]),
+    { type: 'receipt_batch' }, { type: 'receipt_batch', receipts: Array(MAX_RECEIPTS_PER_MESSAGE + 1).fill({}) },
+    { type: 'receipt_offer', job_id: 'j' }, { type: 'receipt_offer', job_id: 'j', offer: {} },
+    { type: 'receipt_signed', job_id: 'j', receipt: {} },
+    // The unsigned vouches this message carried are gone: only receipts say who served whom.
+    { type: 'leaderboard', entries: [], my_total_served: 5 },
     { type: 'response', usage: { completion_tokens: 2, prompt_tokens: 1 } },
     { type: 'response', job_id: 'j', error: 7 },
     { type: 'fragment', text: 'no job id' },
@@ -536,11 +572,6 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
   const partial = [null, 'x', { peer_id: 'p' }, { address: 'a' }, { peer_id: 'p', address: 7 }, { peer_id: 'p', address: '' }, { peer_id: 'p', address: 'a'.repeat(5000) }];
   assert.deepEqual(parseMessage(JSON.stringify({ type: 'peers', peers: partial })).peers, []);
   assert.equal(parseMessage(JSON.stringify({ type: 'peers', peers: 'everyone' })), null);
-
-  const board = parseMessage(JSON.stringify({
-    type: 'leaderboard', entries: [{ peer_id: 5 }, { peer_id: 'p', served_to_me: -1e30 }], my_total_served: 'lots',
-  }));
-  assert.deepEqual(board, { type: 'leaderboard', entries: [{ peer_id: 'p', served_to_me: 0 }], my_total_served: 0 });
 
   // A reply without a usable count is one nobody is billed for.
   assert.deepEqual(parseMessage(JSON.stringify({ type: 'response', job_id: 'j', usage: { completion_tokens: -3 } })).usage, { completion_tokens: 0, prompt_tokens: 0 });

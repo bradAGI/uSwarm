@@ -18,7 +18,12 @@ const USAGE = `Usage: node server/node.js [options]
   --nickname <name>        Name shown to peers
   --max-tokens <n>         Most tokens a single peer request may generate
   --max-concurrent <n>     Most peer requests served at once; further ones are refused as busy
-  --refuse-threshold <n>   Stop serving a peer once its balance drops below this negative number
+  --refuse-threshold=<n>   How far below zero a peer's balance may go with nothing behind it (a negative
+                           number); its size is the credit a newcomer gets
+  --unconfirmed-credit-cap <n>  Most extra credit a peer gets at a time for work it did for others, which
+                           this node knows only from receipts
+  --newcomer-budget <n>    Most all peers together may owe with nothing behind it; past it, newcomers
+                           get no credit
   --moderation-model <m>   Safety model on one of the engines that judges every peer request ("" for none)
   --price-floor <x>        Lowest price asked for a model, as a multiple of its default price
   --price-ceiling <x>      Highest price demand may push a model to, as a multiple of its default price
@@ -27,7 +32,7 @@ const USAGE = `Usage: node server/node.js [options]
   --dht-bootstrap <a,b>    Entry points to the BitTorrent DHT, where nodes also find each other, each as
                            host:port, comma separated ("" to stay out of the DHT)
   --iroh-relays <a,b>      iroh relays that help nodes connect, comma separated ("" for direct connections only)
-  --data-dir <dir>         Where the identity key, settings, ledger and remembered peers are kept
+  --data-dir <dir>         Where the identity key, settings, ledger, receipts and remembered peers are kept
                            (default: ~/.sidecar); the node also reads blocked-terms.txt and licenses.json
                            from it when it starts
 
@@ -44,6 +49,8 @@ function readOptions() {
       'max-tokens': { type: 'string' },
       'max-concurrent': { type: 'string' },
       'refuse-threshold': { type: 'string' },
+      'unconfirmed-credit-cap': { type: 'string' },
+      'newcomer-budget': { type: 'string' },
       'moderation-model': { type: 'string' },
       'price-floor': { type: 'string' },
       'price-ceiling': { type: 'string' },
@@ -65,6 +72,8 @@ function readOptions() {
     max_tokens: values['max-tokens'] && Number(values['max-tokens']),
     max_concurrent: values['max-concurrent'] && Number(values['max-concurrent']),
     refuse_threshold: values['refuse-threshold'] && Number(values['refuse-threshold']),
+    unconfirmed_credit_cap: values['unconfirmed-credit-cap'] && Number(values['unconfirmed-credit-cap']),
+    newcomer_budget: values['newcomer-budget'] && Number(values['newcomer-budget']),
     moderation_model: values['moderation-model'],
     price_floor: values['price-floor'] && Number(values['price-floor']),
     price_ceiling: values['price-ceiling'] && Number(values['price-ceiling']),

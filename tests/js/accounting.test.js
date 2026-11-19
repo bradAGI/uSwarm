@@ -1,0 +1,212 @@
+// The accounting of one node, on a real ledger, receipt store and settings file, with real keys.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { join } from 'node:path';
+
+import { generateKeyPair, identityFrom } from '../../lib/identity.js';
+import { receiptId, verifyReceipt } from '../../lib/receipts.js';
+import { Accounting, LEADERBOARD_ROWS, MAX_UNSIGNED_IN_A_ROW } from '../../server/accounting.js';
+import { Ledger } from '../../server/ledger.js';
+import { ReceiptStore } from '../../server/receipt-store.js';
+import { SettingsStore } from '../../server/settings.js';
+import { scratchDir } from './helpers.js';
+import { generator, newIdentities, signedReceipt } from './receipt-fixtures.js';
+
+const ALLOWANCE = 100;
+const LIMITS = { refuse_threshold: -ALLOWANCE, unconfirmed_credit_cap: 1000, newcomer_budget: 400 };
+
+// A node's books: `peer` is how it appears in a request, `accounting` what is under test.
+async function party(t, { limits = LIMITS, ...timeouts } = {}) {
+  const dir = await scratchDir();
+  const identity = await identityFrom(await generateKeyPair());
+  const settings = await SettingsStore.open(join(dir, 'settings.json'));
+  await settings.update(limits);
+  const ledger = await Ledger.open(join(dir, 'ledger.json'));
+  const receipts = await ReceiptStore.open(join(dir, 'receipts.jsonl'), identity.peerId);
+  const accounting = new Accounting({ identity, ledger, receipts, settings, ...timeouts });
+  t.after(() => accounting.close());
+  return { dir, identity, settings, ledger, receipts, accounting, peer: { peerId: identity.peerId, publicKey: identity.publicKey } };
+}
+
+let jobs = 0;
+// One request `provider` answered for `consumer`, as each side describes it to its own books.
+function exchange(provider, consumer, price = 2) {
+  const terms = { jobId: `job ${++jobs}`, modelId: 'model-a', price, nonce: `nonce ${jobs}` };
+  return { jobId: terms.jobId, served: { peer: consumer.peer, ...terms }, used: { peer: provider.peer, ...terms } };
+}
+const BILL = { reply: 10, total: 13 };
+
+// Books a request on both sides and has both sign its receipt. Resolves to the receipt.
+async function settle(provider, consumer, billed = BILL, price) {
+  const { jobId, served, used } = exchange(provider, consumer, price);
+  const offer = await provider.accounting.served(served, billed);
+  await consumer.accounting.used(used, billed);
+  const { receipt } = await consumer.accounting.offered(provider.peer.peerId, jobId, offer);
+  assert.equal(await provider.accounting.countersigned(consumer.peer.peerId, jobId, receipt), true);
+  return receipt;
+}
+
+test('a served request is booked by both sides and leaves one receipt that both hold and anyone can check', async t => {
+  const [provider, consumer] = await Promise.all([party(t), party(t)]);
+  const { jobId, served, used } = exchange(provider, consumer);
+  const offer = await provider.accounting.served(served, BILL);
+  await consumer.accounting.used(used, BILL);
+  const { receipt } = await consumer.accounting.offered(provider.peer.peerId, jobId, offer);
+
+  // A signature that is not the consumer's is turned away, and the offer stays open for the real one.
+  assert.equal(await provider.accounting.countersigned(consumer.peer.peerId, jobId, { ...receipt, consumer_signature: receipt.provider_signature }), false);
+  assert.equal(await provider.accounting.countersigned(consumer.peer.peerId, 'another job', receipt), false);
+  assert.equal(await provider.accounting.countersigned(consumer.peer.peerId, jobId, receipt), true);
+  // An offer is answered once: sent again, it finds nothing waiting for it.
+  assert.equal(await provider.accounting.countersigned(consumer.peer.peerId, jobId, receipt), false);
+  assert.equal(await consumer.accounting.offered(provider.peer.peerId, jobId, offer), null);
+
+  const id = await receiptId(receipt);
+  assert.deepEqual([provider.receipts.get(id), consumer.receipts.get(id)], [receipt, receipt]);
+  assert.ok(await verifyReceipt(receipt, Date.now()));
+  // The receipt says what the ledgers say: the price times the reply and the prompt's charge.
+  assert.deepEqual([receipt.price, receipt.completion_tokens, receipt.prompt_tokens, receipt.credits], [2, 10, 3, 26]);
+  assert.deepEqual(provider.ledger.account(consumer.peer.peerId), { served: 26, used: 0 });
+  assert.deepEqual(consumer.ledger.account(provider.peer.peerId), { served: 0, used: 26 });
+  assert.deepEqual([provider.accounting.receiptsHeld, consumer.accounting.receiptsHeld], [1, 1]);
+
+  // With nobody else involved a peer's standing is its balance, and each side estimates the other's view of it the same way.
+  const debtor = provider.accounting.account(consumer.peer.peerId);
+  assert.deepEqual(debtor, { served: 26, used: 0, standing: -26, credit: ALLOWANCE - 26, unsigned_receipts: 0 });
+  assert.equal(consumer.accounting.account(provider.peer.peerId).standing, 26);
+  assert.deepEqual([consumer.accounting.standingWith(provider.peer.peerId), provider.accounting.standingWith(consumer.peer.peerId)], [-26, 26]);
+});
+
+test('an offer that claims more than the consumer measured is not signed, and each side keeps its own books', async t => {
+  const [provider, consumer] = await Promise.all([party(t), party(t)]);
+  const { jobId, served, used } = exchange(provider, consumer);
+  const offer = await provider.accounting.served(served, { reply: 11, total: 14 });
+  await consumer.accounting.used(used, BILL);
+  assert.deepEqual(await consumer.accounting.offered(provider.peer.peerId, jobId, offer), { refused: 'completion_tokens' });
+  assert.deepEqual([provider.ledger.account(consumer.peer.peerId).served, consumer.ledger.account(provider.peer.peerId).used], [28, 26]);
+  assert.deepEqual([provider.accounting.receiptsHeld, consumer.accounting.receiptsHeld], [0, 0]);
+
+  // A price or a count that makes no valid receipt is booked all the same, with nothing to sign.
+  const tooMuch = exchange(provider, consumer, 2 ** 41);
+  assert.equal(await provider.accounting.served(tooMuch.served, BILL), null);
+  assert.equal(provider.ledger.account(consumer.peer.peerId).served, 28 + 2 ** 41 * BILL.total);
+});
+
+test('offers left unsigned are counted in a row, a signature clears the count, and at the limit the peer is no longer served', async t => {
+  // An offer lapses after a millisecond here; the test waits for the node to say so, never for the clock.
+  const [provider, consumer] = await Promise.all([party(t, { countersignTimeoutMs: 1 }), party(t)]);
+  const unsigned = () => provider.accounting.account(consumer.peer.peerId).unsigned_receipts;
+  const lapsedTo = async count => {
+    while (unsigned() < count) await once(provider.accounting, 'changed');
+    assert.equal(unsigned(), count);
+  };
+  for (let lapse = 1; lapse < MAX_UNSIGNED_IN_A_ROW; lapse++) {
+    await provider.accounting.served(exchange(provider, consumer).served, BILL);
+    await lapsedTo(lapse);
+    assert.equal(provider.accounting.withholdsReceipts(consumer.peer.peerId), false);
+  }
+  await provider.accounting.served(exchange(provider, consumer).served, BILL);
+  await lapsedTo(MAX_UNSIGNED_IN_A_ROW);
+  assert.equal(provider.accounting.withholdsReceipts(consumer.peer.peerId), true);
+  assert.equal(provider.accounting.receiptsHeld, 0);
+
+  // With time to answer, a job id used twice leaves the first offer unanswered, and signing the second clears the record.
+  const [patient, other] = await Promise.all([party(t), party(t)]);
+  const twice = exchange(patient, other);
+  await patient.accounting.served(twice.served, BILL);
+  const offer = await patient.accounting.served(twice.served, BILL);
+  assert.equal(patient.accounting.account(other.peer.peerId).unsigned_receipts, 1);
+  await other.accounting.used(twice.used, BILL);
+  const { receipt } = await other.accounting.offered(patient.peer.peerId, twice.jobId, offer);
+  assert.equal(await patient.accounting.countersigned(other.peer.peerId, twice.jobId, receipt), true);
+  assert.equal(patient.accounting.account(other.peer.peerId).unsigned_receipts, 0);
+});
+
+test('a peer may draw its allowance, plus its standing through peers this node was served by up to the cap, and never on receipts that lead nowhere', async t => {
+  const [node, middle] = await Promise.all([party(t), party(t)]);
+  const [earner, stranger, ...ring] = await newIdentities(4);
+  const line = peer => node.accounting.account(peer.peerId).credit;
+  const fresh = fields => ({ timestamp: Date.now(), ...fields });
+
+  // The middle peer served this node 26 credits; the earner served the middle peer 400.
+  await settle(middle, node);
+  assert.equal(line(earner), ALLOWANCE);
+  assert.equal(await node.accounting.learn(await signedReceipt(earner, middle.identity, fresh({ tokens: 200 }))), true);
+  // What reaches this node through the middle peer is the smaller of the two, and the line follows at once.
+  assert.deepEqual(node.accounting.account(earner.peerId), { served: 0, used: 0, standing: 26, credit: ALLOWANCE + 26, unsigned_receipts: 0 });
+  assert.equal(line(stranger), ALLOWANCE);
+
+  // Two identities that sign a fortune for each other get the allowance and nothing more.
+  await node.accounting.learn(await signedReceipt(ring[0], ring[1], fresh({ tokens: 1e6, price: 1000 })));
+  await node.accounting.learn(await signedReceipt(ring[1], ring[0], fresh({ tokens: 1e6, price: 1000 })));
+  assert.deepEqual(ring.map(line), [ALLOWANCE, ALLOWANCE]);
+  assert.deepEqual(ring.map(peer => node.accounting.account(peer.peerId).standing), [0, 0]);
+
+  // The line is what a reservation is held against: all of it, counting what is already held, and not a credit more.
+  assert.equal(node.accounting.reserve(earner.peerId, ALLOWANCE + 27), null);
+  const release = node.accounting.reserve(earner.peerId, ALLOWANCE + 20);
+  assert.equal(node.accounting.reserve(earner.peerId, 7), null);
+  assert.ok(node.accounting.reserve(earner.peerId, 6));
+  release();
+  assert.equal(node.accounting.reserve(stranger.peerId, ALLOWANCE + 1), null);
+
+  // Standing that rests on others' receipts counts only up to the cap.
+  await node.settings.update({ unconfirmed_credit_cap: 10 });
+  assert.equal(line(earner), ALLOWANCE + 10);
+  await node.settings.update({ unconfirmed_credit_cap: 0 });
+  assert.equal(line(earner), ALLOWANCE);
+
+  // Credit given on trust has one budget for everyone: once peers owe that much, a newcomer gets none.
+  await node.settings.update({ unconfirmed_credit_cap: LIMITS.unconfirmed_credit_cap });
+  const debtors = await Promise.all(Array.from({ length: 4 }, () => party(t)));
+  for (const debtor of debtors) await settle(node, debtor, { reply: 45, total: 50 });
+  assert.equal(line(stranger), 0);
+  assert.equal(line(earner), 26, 'what is backed does not come out of that budget');
+});
+
+test('the ranking is this node\'s own view, bounded, and always shows the node itself', async t => {
+  const node = await party(t);
+  const [first, ...others] = await newIdentities(LEADERBOARD_ROWS + 3);
+  for (const other of others) await node.accounting.learn(await signedReceipt(other, first, { timestamp: Date.now() }));
+  const rows = node.accounting.leaderboard();
+  // Nobody here has served this node, so all rank alike and the node's own row may fall inside the top or be added after it.
+  assert.ok(rows.length === LEADERBOARD_ROWS || rows.length === LEADERBOARD_ROWS + 1, `${rows.length} rows`);
+  assert.deepEqual(rows.filter(row => row.peer_id === node.peer.peerId), [{ peer_id: node.peer.peerId, backed: 0, served: 0, consumed: 0 }]);
+});
+
+test('standing is worked out once per peer and kept until a receipt or a booking changes it', async t => {
+  // A node that was served by twenty peers, in a network of a hundred with a thousand receipts between them.
+  const node = await party(t, { limits: { ...LIMITS, newcomer_budget: 1e9 } });
+  const random = generator(11);
+  const peers = await newIdentities(100);
+  const pick = () => peers[Math.floor(random() * peers.length)];
+  for (const provider of await Promise.all(Array.from({ length: 20 }, () => party(t)))) {
+    await settle(provider, node);
+    peers.push(provider.identity);
+  }
+  for (let i = 0; i < 1000; i++) {
+    const provider = pick();
+    const consumer = pick();
+    if (provider !== consumer) await node.accounting.learn(await signedReceipt(provider, consumer, { tokens: 1 + Math.floor(random() * 500), timestamp: Date.now() }));
+  }
+  const timed = work => {
+    const started = performance.now();
+    work();
+    return performance.now() - started;
+  };
+  const reserve = peer => node.accounting.reserve(peer.peerId, 1)?.();
+
+  // The first request after a change pays for the flow; the ones after it, from any peer already seen, do not.
+  const cold = peers.slice(0, 50).map(peer => timed(() => reserve(peer)));
+  const warm = peers.slice(0, 50).map(peer => timed(() => reserve(peer)));
+  const mean = times => times.reduce((sum, time) => sum + time, 0) / times.length;
+  t.diagnostic(`deciding whether to serve, ${node.accounting.receiptsHeld} receipts held: ${mean(cold).toFixed(3)} ms the first time for a peer (worst ${Math.max(...cold).toFixed(3)} ms), ${mean(warm).toFixed(4)} ms after that`);
+  assert.ok(mean(warm) < mean(cold));
+
+  // A new receipt is seen by the very next decision.
+  const [newcomer] = await newIdentities(1);
+  const before = node.accounting.account(newcomer.peerId).credit;
+  await node.accounting.learn(await signedReceipt(newcomer, peers.at(-1), { tokens: 5, timestamp: Date.now() }));
+  assert.equal(node.accounting.account(newcomer.peerId).credit, before + 10);
+});
