@@ -6,6 +6,8 @@ export class Ledger {
   #path;
   #accounts;
   #saving = Promise.resolve();
+  // peer id -> credits held for requests in flight. A restart ends those requests, so this is never saved.
+  #reserved = new Map();
 
   constructor(path, accounts) {
     this.#path = path;
@@ -29,6 +31,20 @@ export class Ledger {
   balanceOf(peerId) {
     const { served, used } = this.account(peerId);
     return used - served;
+  }
+
+  // Holds `credits` against a peer's balance until the returned function is called. Returns
+  // null when that, with everything already held for the peer, would take it below `limit`:
+  // requests checked one by one against the balance alone could overshoot it together.
+  reserve(peerId, credits, limit) {
+    const held = this.#reserved.get(peerId) ?? 0;
+    if (this.balanceOf(peerId) - held - credits < limit) return null;
+    this.#reserved.set(peerId, held + credits);
+    return () => {
+      const left = this.#reserved.get(peerId) - credits;
+      if (left) this.#reserved.set(peerId, left);
+      else this.#reserved.delete(peerId);
+    };
   }
 
   accounts() {

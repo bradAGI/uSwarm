@@ -99,7 +99,13 @@ A model's id is derived from its name, so two nodes serving `qwen2.5:0.5b` count
 
 ### Credits
 
-One token costs one credit, or `round(model size / 1 GB)` credits when the engine reports the model's size (llama-server does). A peer whose balance with you falls below your credit limit is refused until it has served you back.
+One token costs one credit, or `round(model size / 1 GB)` credits when the engine reports the model's size (llama-server does).
+
+Both sides count the tokens of a reply the same way, from what was delivered: the smallest of the tokens the engine reported, the `max_tokens` that were asked for, and the most the text itself can hold. That last bound is one token per 4 visible characters, one per 16 whitespace characters, and 4 to spare, so a provider gains nothing by reporting more than it sent or by padding a reply. Text that runs to more tokens than that, such as Chinese or Japanese, is billed below what the engine counted.
+
+Before a node serves a peer's request it sets aside the request's worst case, `max_tokens` at the model's rate, against that peer's balance. A request that could take the balance below the credit limit is refused, counting everything already set aside for the peer's other requests in flight, so a burst of requests cannot overshoot the limit together. When the reply is sent, the amount set aside is released and the actual cost is booked. A refused peer can ask for fewer tokens, or serve you back first.
+
+A node serves at most `max_concurrent` peer requests at once and refuses the rest as busy; the asking node moves on to the next peer that serves the model, and its API answers 503 when every one of them was busy. Your own chats are not counted.
 
 ### Peer identity
 
@@ -113,8 +119,9 @@ Edit these in the app, or pass them when starting a node. They are saved in `set
 |---|---|---|---|
 | `nickname` | `--nickname` | (empty) | Your display name, visible to peers (24 characters at most) |
 | `engines` | `--engine` | none | Base URLs of your inference servers |
-| `refuse_threshold` | `--refuse-threshold` | `-2048` | Balance below which a peer's requests are refused |
+| `refuse_threshold` | `--refuse-threshold` | `-2048` | Balance a peer's requests may not take it below, counting requests in flight at their worst case |
 | `max_tokens` | `--max-tokens` | `2048` | Most tokens one peer request may generate |
+| `max_concurrent` | `--max-concurrent` | `4` | Most peer requests served at once; set it through the option or `PUT /api/settings`, the Settings page does not show it yet |
 | `trackers` | `--trackers` | two public WebTorrent trackers | WebSocket trackers used to find peers |
 
 `npm start -- --help` lists the remaining options (`--port`, `--host`, `--data-dir`).

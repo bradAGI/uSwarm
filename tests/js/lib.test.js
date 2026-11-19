@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { esc } from '../../lib/html.js';
-import { billableTokens, creditsPerToken, weightTokens } from '../../lib/credits.js';
+import { billedTokens, creditsPerToken, textTokenBound, weightTokens } from '../../lib/credits.js';
 import { chatMessages, parseFrame, parseMessage } from '../../lib/protocol.js';
 import { createSigner, createVerifier, generateKeyPair, identityFrom, importPeerKey, newNonce } from '../../lib/identity.js';
 
@@ -20,10 +20,52 @@ test('credit weighting is the per-token rate times the token count, never below 
   }
 });
 
-test('a provider cannot be credited for more tokens than were requested', () => {
-  assert.equal(billableTokens(100, 256), 100);
-  assert.equal(billableTokens(1e12, 256), 256);
-  for (const bogus of [-5, 1.5, NaN, Infinity, '50', null, undefined]) assert.equal(billableTokens(bogus, 256), 0);
+// A fixed seed keeps a failure reproducible.
+function generator(seed) {
+  let state = seed;
+  return () => (state = (state * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+}
+
+const TEXT_PIECES = ['the', 'a', 'story', 'Once upon a time', '.', ' ', '\n', '\t', '    ', ' '.repeat(40), '。', '\u{1F642}', 'ß', ' ', '{"k": 1}', '\uD800'];
+const sampleText = random =>
+  Array.from({ length: Math.floor(random() * 40) }, () => TEXT_PIECES[Math.floor(random() * TEXT_PIECES.length)]).join('');
+const whitespaceIn = text => text.length - text.replace(/\s/g, '').length;
+
+test('the tokens a text can hold grow with its visible characters and barely with whitespace', () => {
+  const random = generator(1);
+  for (let i = 0; i < 2000; i++) {
+    const text = sampleText(random);
+    const whitespace = whitespaceIn(text);
+    const beyondEmpty = textTokenBound(text) - textTokenBound('');
+    assert.ok(Number.isInteger(beyondEmpty));
+    assert.ok(beyondEmpty >= (text.length - whitespace) / 4, 'every four visible characters count as a token');
+    assert.ok(beyondEmpty <= (text.length - whitespace) / 4 + whitespace / 16 + 2, 'nothing else counts for much');
+    const padding = Math.floor(random() * 500);
+    assert.ok(textTokenBound(text + ' '.repeat(padding)) - textTokenBound(text) <= Math.ceil(padding / 16));
+    assert.ok(textTokenBound(text + sampleText(random)) >= textTokenBound(text), 'more text never counts for less');
+  }
+});
+
+test('the billed count respects all three bounds, is the same on both ends of the wire, and cannot be padded', () => {
+  const random = generator(2);
+  for (let i = 0; i < 2000; i++) {
+    const text = sampleText(random);
+    const reported = Math.floor(random() * 300);
+    const maxTokens = 1 + Math.floor(random() * 300);
+    const billed = billedTokens(text, reported, maxTokens);
+    assert.ok(Number.isInteger(billed) && billed >= 0);
+    assert.equal(billed, Math.min(reported, maxTokens, textTokenBound(text)));
+
+    const received = parseMessage(JSON.stringify({
+      type: 'response', job_id: 'j', output_text: text, usage: { completion_tokens: reported, prompt_tokens: 0 },
+    }));
+    assert.equal(billedTokens(received.output_text, received.usage.completion_tokens, maxTokens), billed);
+
+    for (const padded of [text + ' '.repeat(5000), '\n'.repeat(5000) + text, text.repeat(50), sampleText(random).repeat(200)]) {
+      assert.ok(billedTokens(padded, 1e12, maxTokens) <= maxTokens);
+    }
+  }
+  for (const bogus of [-5, 1.5, NaN, Infinity, '50', null, undefined]) assert.equal(billedTokens('x'.repeat(4000), bogus, 256), 0);
 });
 
 const CHAT = [{ role: 'system', content: 'Be brief.' }, { role: 'user', content: 'Hello' }];

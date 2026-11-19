@@ -15,6 +15,8 @@ export const DEFAULT_SETTINGS = {
   refuse_threshold: DEFAULT_REFUSE_THRESHOLD,
   // Most tokens one peer request may generate.
   max_tokens: 2048,
+  // Most peer requests served at once, across all peers.
+  max_concurrent: 4,
 };
 
 function isUrl(value, protocols) {
@@ -25,12 +27,15 @@ function isUrl(value, protocols) {
 const urlList = protocols => value =>
   Array.isArray(value) && value.length <= MAX_URLS && value.every(url => isUrl(url, protocols));
 
+const positiveInteger = [v => Number.isInteger(v) && v > 0, 'Must be a positive integer'];
+
 const RULES = {
   nickname: [v => typeof v === 'string' && v.length <= MAX_NICKNAME_LENGTH, `Must be ${MAX_NICKNAME_LENGTH} characters or less`],
   engines: [urlList(['http:', 'https:']), 'Each engine must be an http or https URL'],
   trackers: [urlList(['ws:', 'wss:']), 'Each tracker must be a ws or wss URL'],
   refuse_threshold: [v => Number.isInteger(v) && v < 0, 'Must be a negative integer'],
-  max_tokens: [v => Number.isInteger(v) && v > 0, 'Must be a positive integer'],
+  max_tokens: positiveInteger,
+  max_concurrent: positiveInteger,
 };
 
 export class InvalidSettings extends Error {
