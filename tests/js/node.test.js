@@ -7,6 +7,7 @@ import { join } from 'node:path';
 
 import { billedTokens, weightTokens } from '../../lib/credits.js';
 import { CREDIT_REFUSAL } from '../../lib/protocol.js';
+import { KNOWN_ENGINES, detectEngines } from '../../server/detect.js';
 import { modelIdOf } from '../../server/engines.js';
 import { MAX_PRIVATE_MODELS } from '../../server/settings.js';
 import { CHAT, ENGINES, ON_APPLE_SILICON, ROOT, request, scratchDir, startNode, startTracker, startUntil, stateWhen } from './helpers.js';
@@ -178,4 +179,20 @@ test('the local server answers only local, well-formed requests for what it publ
   const page = await fetch(node.url);
   assert.equal(page.status, 200);
   assert.match(page.headers.get('content-type'), /^text\/html/);
+});
+
+test('engines running on this machine are found, and other Sidecar nodes are not mistaken for one', { timeout: TIMEOUT_MS }, async t => {
+  const engine = await ENGINES['llama-server'](t);
+  const node = await startNode(t, { engines: [engine.url], trackers: UNUSED_TRACKER });
+  const candidates = [
+    { name: 'running', url: engine.url },
+    { name: 'nothing there', url: 'http://127.0.0.1:9/v1' },
+    { name: 'a Sidecar node', url: `${node.url}/v1` },
+    { name: 'not an engine', url: node.url },
+  ];
+  assert.deepEqual(await detectEngines({ candidates }), [{ name: 'running', url: engine.url, models: [engine.model] }]);
+
+  // Every default address is one the settings would accept as an engine.
+  for (const { url } of KNOWN_ENGINES) assert.equal(new URL(url).protocol, 'http:');
+  assert.equal(new Set(KNOWN_ENGINES.map(known => known.url)).size, KNOWN_ENGINES.length);
 });
