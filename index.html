@@ -65,7 +65,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .brand { display: flex; align-items: center; gap: 8px; width: 192px; font: 700 17px var(--display); letter-spacing: -0.02em; }
 .brand svg { width: 27px; height: 18px; color: var(--accent); }
 .mark-sidecar { fill: var(--amber); }
-.btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); font-weight: 500; white-space: nowrap; cursor: pointer; }
+.btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); color: inherit; font-weight: 500; white-space: nowrap; cursor: pointer; }
 .btn:hover { border-color: var(--border-active); background: var(--bg-raised); }
 .btn:disabled { opacity: 0.45; cursor: default; }
 .btn-primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
@@ -78,6 +78,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 #nav button[aria-current="page"] { background: var(--accent-glow); color: var(--accent); font-weight: 600; }
 #nav button.sub { padding-left: 26px; font-weight: 400; color: var(--text-secondary); }
 #nav .count { font: 500 11px var(--mono); color: var(--text-muted); }
+#nav .short { display: none; }
 #nav h3 { padding: 12px 10px 4px; }
 h3 { font: 600 11px var(--sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); }
 
@@ -108,6 +109,10 @@ tbody tr[aria-selected="true"], tr[data-self] { background: var(--accent-glow); 
 .state[data-tone="unverified"]::before { background: var(--amber); }
 .state[data-tone="err"]::before { background: var(--red); }
 .state[data-tone="err"] { color: var(--red); }
+/* A share box and the word that says what the node does with it. */
+.share { display: flex; align-items: center; gap: 8px; }
+.share input { flex: none; width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
+.verified { color: var(--green); font-weight: 600; }
 .empty { padding: 28px 16px; color: var(--text-muted); }
 .empty strong { color: var(--text-primary); }
 .empty p + p { margin-top: 6px; }
@@ -132,6 +137,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .facts dt { color: var(--text-muted); }
 .facts dd { overflow-wrap: anywhere; }
 .facts a { color: var(--accent); }
+.facts .chat-action { margin-left: 4px; }
 
 /* --- Chat --- */
 .strip { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--border); }
@@ -242,36 +248,44 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   .chat-bubble.user { max-width: 92%; }
 }
 
-/* --- Settings --- */
+/* --- Settings and wallet: a label column and a field column --- */
 /* Rows keep their full height and the form scrolls; without this a tall form squeezes its rows to fit the window. */
-#settings-form { display: grid; grid-template-columns: 220px minmax(0, 520px); grid-auto-rows: max-content; gap: 10px 18px; align-content: start; padding: 16px; }
-#settings-form h3 { grid-column: 1 / -1; padding-top: 10px; border-top: 1px solid var(--border); }
-#settings-form > h3:first-child { padding-top: 0; border-top: 0; }
-/* A group that is laid out as if its fields were the form's own, so it can be hidden as one. */
-#desktop-settings:not([hidden]), #payments-fields:not([hidden]), #p-binding:not([hidden]), #wallet-panel { display: contents; }
-#settings-form h3 .btn { margin-left: 10px; height: 22px; text-transform: none; letter-spacing: 0; }
-#settings-form h4 { grid-column: 1 / -1; padding-top: 6px; color: var(--text-secondary); }
-#settings-form select { width: 100%; min-width: 0; padding: 5px 8px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); color: inherit; font: inherit; }
-#settings-form input[type="radio"] { flex: none; width: 16px; height: 16px; padding: 0; accent-color: var(--accent); }
-#settings-form .recent-payments { grid-column: 2; max-height: 240px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); }
-#settings-form .recent-payments .hint { padding: 8px 10px; }
-#settings-form label { align-self: center; color: var(--text-secondary); }
-#settings-form .hint { grid-column: 2; margin-top: -4px; }
-#settings-form .actions, #settings-form .payment-actions { grid-column: 2; display: flex; align-items: center; gap: 10px; }
-#settings-form input, #settings-form textarea { width: 100%; min-width: 0; padding: 5px 8px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); }
-#settings-form textarea { font: 400 12px/1.6 var(--mono); resize: none; field-sizing: content; }
-#settings-form input[type="checkbox"] { flex: none; width: 16px; height: 16px; padding: 0; accent-color: var(--accent); }
+.form { display: grid; grid-template-columns: 220px minmax(0, 520px); grid-auto-rows: max-content; gap: 10px 18px; align-content: start; padding: 16px; }
+.form h3 { grid-column: 1 / -1; padding-top: 10px; border-top: 1px solid var(--border); }
+.form > h3:first-child, .form > [data-section] > h3:first-child { padding-top: 0; border-top: 0; }
+/* A group is laid out as if its fields were the form's own, so it can be hidden as one. */
+.form .group:not([hidden]), #wallet-panel { display: contents; }
+.form select { width: 100%; min-width: 0; padding: 5px 8px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); color: inherit; font: inherit; }
+.form input[type="radio"] { flex: none; width: 16px; height: 16px; padding: 0; accent-color: var(--accent); }
+.form .recent-payments { grid-column: 2; max-height: 240px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); }
+.form .recent-payments .hint { padding: 8px 10px; }
+.form label { align-self: center; color: var(--text-secondary); }
+.form .hint, .form .payment-actions { grid-column: 2; }
+.form .hint { margin-top: -4px; }
+.form .payment-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.form input, .form textarea { width: 100%; min-width: 0; padding: 5px 8px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.form textarea { font: 400 12px/1.6 var(--mono); resize: none; field-sizing: content; }
+.form input[type="checkbox"] { flex: none; width: 16px; height: 16px; padding: 0; accent-color: var(--accent); }
+.form [aria-invalid="true"] { border-color: var(--red); }
 .choices { display: flex; flex-direction: column; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
-#settings-form .choice { display: flex; align-self: stretch; align-items: center; gap: 10px; min-height: 36px; padding: 4px 10px; cursor: pointer; }
-#settings-form .choice[hidden] { display: none; }
+.form .choice { display: flex; align-self: stretch; align-items: center; gap: 10px; min-height: 36px; padding: 4px 10px; cursor: pointer; }
+.form .choice[hidden] { display: none; }
 .choice + .choice { border-top: 1px solid var(--border); }
 .choice:hover { background: var(--bg-raised); }
 .choice-main { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; color: var(--text-primary); }
+.choice-main > span:not(.mono) { color: var(--text-secondary); font-size: 12px; }
 .choice-main .mono { color: var(--text-muted); overflow-wrap: anywhere; }
 .inline { display: flex; gap: 8px; }
-#settings-form input:focus, #settings-form textarea:focus { border-color: var(--accent); outline: none; }
-#settings-form input[readonly] { background: var(--bg-raised); color: var(--text-secondary); font: 400 12px var(--mono); }
+.form input:focus, .form textarea:focus, .form select:focus { border-color: var(--accent); outline: none; }
+.form input[readonly] { background: var(--bg-raised); color: var(--text-secondary); font: 400 12px var(--mono); }
 .hint { font-size: 12px; color: var(--text-muted); }
+/* What payments do right now, at the top of the wallet: off unless the owner switched them on. */
+.banner { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); color: var(--text-secondary); }
+.banner strong { color: var(--text-primary); }
+.banner .state { flex: none; font-weight: 600; color: var(--text-primary); }
+/* Save and its outcome, under the form and always in view. */
+.form-actions { flex: none; display: flex; align-items: center; gap: 10px; padding: 8px 16px; background: var(--bg-surface); border-top: 1px solid var(--border); }
+.form-actions .status-msg { min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
 .status-msg.ok { color: var(--green); }
 .status-msg.err { color: var(--red); }
 
@@ -291,6 +305,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .modal-backdrop { position: fixed; inset: 0; z-index: 100; display: none; align-items: center; justify-content: center; padding: 16px; background: var(--scrim); }
 .modal-backdrop.open { display: flex; }
 .modal { display: flex; flex-direction: column; gap: 14px; width: min(460px, 100%); max-height: 100%; padding: 22px; overflow-y: auto; background: var(--bg-surface); border: 1px solid var(--border-active); border-radius: 10px; box-shadow: var(--shadow-lift); }
+.modal:focus { outline: none; }
 .modal h3 { font: 700 20px/1.15 var(--display); letter-spacing: -0.02em; text-transform: none; color: var(--text-primary); }
 .prose { display: flex; flex-direction: column; gap: 10px; line-height: 1.6; color: var(--text-secondary); }
 .prose strong { color: var(--text-primary); }
@@ -301,12 +316,19 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 @media (max-width: 700px) {
   body { grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr); }
   .brand { width: auto; }
-  #toolbar .btn span, #nav h3, #nav button.sub, .wide { display: none; }
-  #nav { flex-direction: row; padding: 4px 6px; border-right: 0; border-bottom: 1px solid var(--border); overflow-x: auto; }
-  #nav button { flex: 1; justify-content: center; }
-  #settings-form { grid-template-columns: minmax(0, 1fr); }
-  #settings-form .hint, #settings-form .actions, #settings-form .payment-actions, #settings-form .recent-payments { grid-column: 1; }
+  #toolbar .btn:not(.labeled) span, #nav h3, #nav button.sub, #nav .long, .wide { display: none; }
+  #nav .short { display: inline; }
+  #nav { flex-direction: row; gap: 0; padding: 4px; border-right: 0; border-bottom: 1px solid var(--border); overflow-x: auto; }
+  #nav button { flex: 1; justify-content: center; gap: 5px; padding: 0 7px; }
+  .form { grid-template-columns: minmax(0, 1fr); }
+  .form .hint, .form .payment-actions, .form .recent-payments { grid-column: 1; }
+  .tabs button { padding: 0 10px; }
   .composer label span { display: none; }
+  /* The list and its details scroll as one, the details under the list, so names get the whole width. */
+  #view-models { overflow-y: auto; }
+  #view-models > .scroll, #view-models .pane .scroll { flex: none; overflow: visible; }
+  #view-models .pane { height: auto; min-height: 0; }
+  td.name { white-space: normal; overflow-wrap: anywhere; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
@@ -334,11 +356,11 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 
 <header id="toolbar">
   <div class="brand"><svg viewBox="0 0 30 20" aria-hidden="true"><use href="#mark"/></svg>Sidecar</div>
-  <button class="btn" id="add-engine">＋ <span>Add engine</span></button>
-  <button class="btn" id="refresh-engines">⟳ <span>Check engines</span></button>
-  <button class="btn btn-primary" id="chat-selected" disabled>▶ <span>Chat with model</span></button>
+  <button class="btn" id="add-engine" data-views="models settings" aria-label="Add engine">＋ <span>Add engine</span></button>
+  <button class="btn" id="refresh-engines" data-views="models settings" aria-label="Check engines" title="Ask the engines again what they serve, and look for new ones">⟳ <span>Check engines</span></button>
+  <button class="btn btn-primary" id="chat-selected" data-views="models" aria-label="Chat with model" disabled>▶ <span>Chat with model</span></button>
+  <button class="btn labeled" id="chat-clear" data-views="chat" title="Remove every message of this conversation">✕ <span>Clear chat</span></button>
   <span class="spacer"></span>
-  <button class="btn" id="chat-clear">✕ <span>Clear chat</span></button>
   <button class="btn" id="theme-toggle" title="Switch between light, dark and the system's theme">◐ <span id="theme-name"></span></button>
 </header>
 
@@ -379,7 +401,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <section class="view" id="view-models" hidden>
     <div class="scroll">
       <table>
-        <thead><tr><th title="What the model calls itself; hover a row for the name its engine or its peers give it">Name</th><th class="fit">Status</th><th class="fit wide" title="File format and bits per weight, read from the model">Format</th><th class="fit num wide">Size</th><th class="fit wide" title="The start of the fingerprint of the model's exact weights. Two peers serve the same model only when they hold the same weights.">Fingerprint</th><th class="fit num" title="Credits per token: yours or the best peer's, then what peers typically ask for this exact model">Price<span class="wide muted"> / typical</span></th><th class="fit num" title="Peers that serve this exact model">Peers</th><th class="fit wide" title="The license the model declares">License</th><th class="fit" title="Offer the model to peers. Models are private until you share them.">Share</th></tr></thead>
+        <thead><tr><th title="The name its engine, or its peers, give it">Name</th><th class="fit">Runs on</th><th class="fit wide" title="File format, where known, and bits per weight, read from the model">Format</th><th class="fit num wide">Size</th><th class="fit wide" title="Whether the model is known by its exact weights, not only by its name">Verified</th><th class="fit num" title="Credits per token: yours or the lowest a peer asks, then what peers typically ask for this exact model">Price<span class="wide muted"> / typical</span></th><th class="fit num wide" title="Other peers that serve this exact model">Peers</th><th class="fit wide" title="The license the model declares">License</th><th class="fit" title="Whether peers may use the model. Models are private until you share them.">Sharing</th></tr></thead>
         <tbody id="models-tbody"></tbody>
       </table>
       <div class="empty" id="models-empty" hidden></div>
@@ -396,11 +418,11 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <section class="view" id="view-peers" hidden>
     <div class="scroll">
       <table>
-        <thead><tr><th>Peer</th><th class="wide">Models</th><th class="fit num">Served ↑</th><th class="fit num">Used ↓</th><th class="fit wide">Share served</th><th class="fit num" title="Its standing with you, in credits: the work it did for you or for peers that served you, less what you served it. After the dot, how many more credits your node would serve it right now.">Standing · credit</th><th class="fit num wide" title="Credit this peer bought from you with money and has not used yet. It is good for models you may sell, on top of its credit, and is no part of its standing.">Prepaid</th><th class="fit num" title="Share of your recent requests this peer answered">Success</th><th class="fit num wide" title="Tokens per second over its recent answers">Speed</th><th class="fit wide" title="How your node came to be connected to this peer">Found by</th></tr></thead>
+        <thead><tr><th>Peer</th><th class="wide">Models</th><th class="fit num" title="Credits of work you did for this peer">Served ↑</th><th class="fit num" title="Credits of work this peer did for you">Used ↓</th><th class="fit wide">Share served</th><th class="fit num" title="Credits it earned by serving you, or a peer that served you, less what you served it">Standing</th><th class="fit num wide" title="Credits your node would serve it right now">Credit left</th><th class="fit num wide" title="Credit it bought from you with money and has not used yet">Prepaid</th><th class="fit num wide" title="Share of your recent requests this peer answered">Success</th><th class="fit num wide" title="Tokens per second over its recent answers">Speed</th><th class="fit wide" title="How your node came to be connected to this peer">Found by</th></tr></thead>
         <tbody id="peers-tbody"></tbody>
       </table>
-      <p class="empty" id="standing-note">Standing is worked out by your node from its own ledger and from receipts that both sides of a request signed. A peer earns it by serving you, or by serving a peer that served you; receipts between peers that never served anyone you dealt with count for nothing. Credit is what your node would serve the peer right now: its standing, plus the allowance every peer gets.</p>
-      <div class="empty" id="peers-empty" hidden>No peers connected yet. Peers appear here as your node finds them: ones it remembers, ones on the Nostr relays and in the DHT, and the peers of those.</div>
+      <p class="empty" id="standing-note">Standing comes from your own ledger and receipts both sides signed; credit left is that standing plus the allowance every peer gets.</p>
+      <div class="empty" id="peers-empty" hidden>No peers yet. They appear here as your node finds them.</div>
       <p class="empty" id="moderation-note" hidden></p>
     </div>
   </section>
@@ -416,97 +438,134 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   </section>
 
   <section class="view" id="view-settings" hidden>
-    <form id="settings-form" class="scroll" novalidate>
-      <h3>You</h3>
-      <label for="s-nickname">Nickname, shown to peers</label><input type="text" id="s-nickname" maxlength="24" placeholder="Pick a nickname">
-      <label for="s-peer-id">Your peer ID</label><input type="text" id="s-peer-id" readonly>
-      <h3>Engines</h3>
-      <label>Inference servers to use</label><div class="choices" id="engine-choices"></div>
-      <label for="engine-address">Another address</label>
-      <div class="inline"><input type="url" id="engine-address" placeholder="http://192.168.1.20:8000/v1" spellcheck="false"><button type="button" class="btn" id="engine-add">Add</button></div>
-      <p class="hint">Engines running on this device at their usual addresses are found for you: Ollama, LM Studio, llama.cpp, vLLM, MLX, Jan, KoboldCpp and others. Start one, then press Check engines.</p>
-      <label>Model licenses</label>
-      <div class="choices">
-        <label class="choice"><input type="checkbox" id="s-license_lookup"><span class="choice-main"><strong>Look up licenses on Hugging Face</strong><span>For a model from Hugging Face whose license is not on this device, your node asks huggingface.co once, sending the repository's name and revision and nothing about you or what you type.</span></span></label>
-      </div>
-      <h3>Serving peers</h3>
-      <label for="s-refuse_threshold">Lowest balance for a newcomer (negative)</label><input type="number" id="s-refuse_threshold" max="-1" step="1">
-      <label for="s-unconfirmed_credit_cap">Most credit for work done for others</label><input type="number" id="s-unconfirmed_credit_cap" min="0" step="1">
-      <label for="s-newcomer_budget">Most owed by all newcomers together</label><input type="number" id="s-newcomer_budget" min="0" step="1">
-      <p class="hint">Credit is one for the whole network: a peer earns it by serving anyone and spends it with anyone. Your node decides for itself how much to honor. A peer you know nothing about may go as far below zero as the first number allows. A peer that served you, or served a peer that served you, may draw on that work as well; the part your node knows only from receipts is honored up to the second number at a time, because a peer could be spending the same work with several nodes at once. The third number is the most all peers together may owe you with nothing behind it, so a crowd of new identities gets one allowance and not one each. A peer that takes replies and leaves <span id="unsigned-limit"></span> receipts in a row unsigned is not served again until your node restarts.</p>
-      <label for="s-max_tokens">Longest reply to a peer, in tokens</label><input type="number" id="s-max_tokens" min="1" step="1">
-      <label for="s-max_concurrent">Peer requests served at once</label><input type="number" id="s-max_concurrent" min="1" step="1">
-      <label for="s-moderation_model">Safety model that judges peer requests</label><input type="text" id="s-moderation_model" maxlength="256" placeholder="None. For example llama-guard3:1b" spellcheck="false">
-      <p class="hint">Before an engine reads a peer's request, a built-in filter and your own <code>blocked-terms.txt</code> check it. Name a safety model one of your engines serves (Llama Guard, ShieldGemma, Granite Guardian) and it is asked as well; while it cannot answer, every peer request is refused. Your own chats are not checked.</p>
-      <label for="s-price_floor">Lowest price, × default</label><input type="number" id="s-price_floor" min="0" step="any">
-      <label for="s-price_ceiling">Highest price, × default</label><input type="number" id="s-price_ceiling" min="0" step="any">
-      <p class="hint">A model's default price is one credit per token for each started gigabyte of its weights on disk, read from the model itself; a model whose size cannot be read costs one credit. The price climbs toward the highest while peers are being turned away as busy, and falls back as requests are served. A prompt is billed at a quarter of the price of a reply.</p>
-      <h3>Asking peers</h3>
-      <label for="s-max_price">Most to pay, × typical</label><input type="number" id="s-max_price" min="0" step="any">
-      <label for="s-max_price_credits">Most to pay, credits per token</label><input type="number" id="s-max_price_credits" min="1" step="1">
-      <p class="hint">A peer is skipped when it asks more than the first number times what the other peers serving the same exact model typically ask. Where it is the only one, there is nothing to compare with: the yardstick is then the default price for the size of your own copy if you hold the model, else for the size the peer claims, which nobody can check. The second number is a ceiling on any price, whatever a peer claims. The best peer is chosen for you from its record with you, its speed, its price and its credit balance.</p>
-      <div id="desktop-settings" hidden>
-        <h3>Desktop app</h3>
-        <label>Sharing and startup</label>
+    <div class="tabs" id="settings-tabs" role="tablist" aria-label="Settings sections">
+      <button type="button" role="tab" data-section="general">General</button>
+      <button type="button" role="tab" data-section="engines">Engines</button>
+      <button type="button" role="tab" data-section="sharing">Sharing</button>
+      <button type="button" role="tab" data-section="asking">Using peers</button>
+      <button type="button" role="tab" data-section="advanced">Advanced</button>
+    </div>
+    <form id="settings-form" class="form scroll" novalidate>
+      <div class="group" data-section="general" role="tabpanel">
+        <label for="s-nickname">Nickname</label><input type="text" id="s-nickname" maxlength="24" placeholder="Pick a nickname">
+        <p class="hint">Peers see it next to your peer ID.</p>
+        <label for="s-peer-id">Peer ID</label><input type="text" id="s-peer-id" readonly>
+        <label>Model licenses</label>
         <div class="choices">
-          <label class="choice"><input type="checkbox" id="d-share_when_idle"><span class="choice-main"><strong>Share only while I am away</strong><span>Peers are served once keyboard and mouse have been idle</span></span></label>
-          <label class="choice"><input type="checkbox" id="d-share_on_ac_only"><span class="choice-main"><strong>Share only on AC power</strong><span>Never while running on the battery</span></span></label>
-          <label class="choice"><input type="checkbox" id="d-auto_update"><span class="choice-main"><strong>Check for updates at launch</strong><span>A new version is downloaded and installed when you quit</span></span></label>
-          <label class="choice"><input type="checkbox" id="d-start_at_login"><span class="choice-main"><strong>Start at login</strong><span>Opens in the menu bar or tray, without a window</span></span></label>
+          <label class="choice"><input type="checkbox" id="s-license_lookup"><span class="choice-main"><strong>Look up licenses on Hugging Face</strong><span>Sends only a cached model's repository name and revision, never anything about you.</span></span></label>
         </div>
-        <label for="d-idle_minutes">Minutes away before sharing</label><input type="number" id="d-idle_minutes" min="0" step="1">
-        <p class="hint" id="app-version"></p>
-        <p class="hint">These apply as soon as you change them. Requests already being answered finish, your own chats are never held back, and Pause sharing in the menu bar or tray overrides the rules until you switch it back.</p>
+        <div class="group shell-only" hidden>
+          <label>Desktop app</label>
+          <div class="choices">
+            <label class="choice"><input type="checkbox" id="d-start_at_login"><span class="choice-main"><strong>Start at login</strong><span>In the menu bar or tray, without a window.</span></span></label>
+            <label class="choice"><input type="checkbox" id="d-auto_update"><span class="choice-main"><strong>Check for updates at launch</strong><span>A new version is installed when you quit.</span></span></label>
+          </div>
+          <p class="hint" id="app-version"></p>
+        </div>
       </div>
-      <h3>Payments <button type="button" class="btn" id="payments-toggle" aria-expanded="false" aria-controls="payments-fields">Show</button></h3>
-      <p class="hint">Optional, and off until you switch it on here. Free credit, earned by serving, stays the way peers trade. With payments, a peer that has no credit left with a provider can buy some from that provider in USDC, a dollar stablecoin, straight from its wallet to the provider's. Sidecar the project holds no funds or keys, moves no money and takes no fee. None of this is legal or tax advice.</p>
-      <div id="payments-fields" hidden>
-        <label>What your node may do</label>
-        <div class="choices">
-          <label class="choice"><input type="checkbox" id="p-accept_payments"><span class="choice-main"><strong>Accept payments</strong><span>Sell credit to a peer that has none left, for models whose license allows paid serving</span></span></label>
-          <label class="choice"><input type="checkbox" id="p-pay_automatically"><span class="choice-main"><strong>Pay automatically</strong><span>Buy credit from a provider that refuses for lack of it, within your limits</span></span></label>
-        </div>
-        <label for="p-payment_network">Network and token</label><select id="p-payment_network"></select>
-        <label for="p-payment_rpc_url">RPC server of that network</label>
-        <div class="inline"><input type="url" id="p-payment_rpc_url" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="p-rpc-remove">Remove</button></div>
-        <p class="hint" id="p-rpc-note"></p>
-        <h4>When you accept payments</h4>
-        <label for="p-payment_price">Price of 1,000 credits, in USDC</label><input type="text" inputmode="decimal" id="p-payment_price" spellcheck="false">
-        <p class="hint" id="p-price-note"></p>
-        <label for="p-payment_min_sale">Least asked for at a time, in USDC</label><input type="text" inputmode="decimal" id="p-payment_min_sale" spellcheck="false">
-        <p class="hint">A peer you extend credit to is served first and asked to pay afterwards, a little at a time; one you extend none buys a little ahead. Either way it is asked for about four requests' worth, and never for less than this amount, so that a payment is worth its transaction fee. Credit a peer bought is spent only on models you may sell, only with you, and is never part of its standing or of any ranking. Payments are final: nothing here can refund one.</p>
-        <label>Who settles what you are paid</label>
-        <div class="choices">
-          <label class="choice"><input type="radio" name="p-settler" value="facilitator"><span class="choice-main"><strong>A facilitator I choose</strong><span>A service that checks each payment, submits it and pays the gas</span></span></label>
-          <label class="choice"><input type="radio" name="p-settler" value="self"><span class="choice-main"><strong>This node itself</strong><span>Through your RPC server, from its own wallet, which then needs ETH for gas</span></span></label>
-        </div>
-        <label for="p-facilitator-url">Facilitator's address</label><input type="url" id="p-facilitator-url" placeholder="https://" spellcheck="false">
-        <p class="hint">Sidecar runs no facilitator and suggests none. The x402 documentation lists public ones (docs.x402.org, Facilitators); as read on 2026-11-19, the only one described as screening payers against sanctions lists needs an account of yours and signed requests, which this node cannot send. Whichever you choose sees every payment you receive, so read its terms. <strong>Settling by yourself screens nothing</strong> beyond the address list on this machine: the bundled copy of the US Treasury's list, and your own <code>sanctions.txt</code>.</p>
-        <label for="p-payment_pay_to">Receive at another address</label><input type="text" id="p-payment_pay_to" placeholder="Empty: your node's own wallet" spellcheck="false">
-        <div id="p-binding" hidden>
-          <label for="p-binding-statement">Sign this with that wallet</label><textarea id="p-binding-statement" rows="3" readonly></textarea>
-          <label for="p-payment_pay_to_signature">Its signature</label><input type="text" id="p-payment_pay_to_signature" placeholder="0x…" spellcheck="false">
-          <p class="hint">A buyer pays only an address that both your node and the wallet itself have signed for. Sign the text above as a message with the wallet you named (most wallets offer "sign message") and paste the signature. Your node never sees that wallet's key.</p>
-        </div>
-        <label for="p-sanctions_list_url">Sanctions list to fetch</label><input type="url" id="p-sanctions_list_url" placeholder="Empty: never fetched" spellcheck="false">
-        <p class="hint" id="p-sanctions-note"></p>
-        <h4>When you pay automatically</h4>
-        <label for="p-payment_max_price">Most for 1,000 credits, in USDC</label><input type="text" inputmode="decimal" id="p-payment_max_price" spellcheck="false">
-        <label for="p-payment_max_per_payment">Most in one payment, in USDC</label><input type="text" inputmode="decimal" id="p-payment_max_per_payment" spellcheck="false">
-        <label for="p-payment_max_per_day">Most in any 24 hours, in USDC</label><input type="text" inputmode="decimal" id="p-payment_max_per_day" spellcheck="false">
-        <p class="hint">Your node pays only after every peer that serves the model has been asked without paying, only on the network and in the token above, only to an address the provider has shown to be its own, and never a wallet on the address list. A payment buys credit with that one provider, not a particular answer: if its content check then declines your request, the credit stays with it. Payments are final.</p>
-        <div class="payment-actions"><button type="button" class="btn btn-primary" id="payments-save">Save payment settings</button><span class="status-msg" id="payments-status" role="status"></span></div>
-        <h4>Wallet</h4>
-        <div id="wallet-panel"></div>
+
+      <div class="group" data-section="engines" role="tabpanel" hidden>
+        <label>Engines to use</label><div class="choices" id="engine-choices"></div>
+        <p class="hint">Engines running here at their usual addresses are listed for you.</p>
+        <label for="engine-address">Add one by address</label>
+        <div class="inline"><input type="url" id="engine-address" placeholder="http://192.168.1.20:8000/v1" spellcheck="false"><button type="button" class="btn" id="engine-add">Add</button></div>
       </div>
-      <h3>Network</h3>
-      <label for="s-nostr_relays">Nostr relays where nodes find each other, one per line</label><textarea id="s-nostr_relays" rows="3" spellcheck="false"></textarea>
-      <label for="s-dht_bootstrap">Entry points to the BitTorrent DHT, as host:port, one per line</label><textarea id="s-dht_bootstrap" rows="3" spellcheck="false"></textarea>
-      <label for="s-iroh_relays">iroh relays that help nodes connect, one per line</label><textarea id="s-iroh_relays" rows="4" spellcheck="false"></textarea>
-      <p class="hint">Your node posts its network address on the Nostr relays and announces itself in the DHT. It also remembers the peers it has connected to, and peers tell each other whom they are connected to; an empty list turns that way of finding peers off. With no iroh relay, only peers that can reach you directly connect.</p>
-      <div class="actions"><button class="btn btn-primary">Save settings</button><span class="status-msg" id="settings-status" role="status"></span></div>
-      <p class="hint">Models are private until you share them in the Models list. You are responsible for making sure any model you serve to peers is one its license lets you share. Sidecar is provided as is, without warranty.</p>
+
+      <div class="group" data-section="sharing" role="tabpanel" hidden>
+        <div class="group shell-only" hidden>
+          <label>When to share</label>
+          <div class="choices">
+            <label class="choice"><input type="checkbox" id="d-share_when_idle"><span class="choice-main"><strong>Only while I am away</strong><span>Once keyboard and mouse have been idle.</span></span></label>
+            <label class="choice"><input type="checkbox" id="d-share_on_ac_only"><span class="choice-main"><strong>Only on AC power</strong><span>Never on the battery.</span></span></label>
+          </div>
+          <label for="d-idle_minutes">Minutes away before sharing</label><input type="number" id="d-idle_minutes" min="0" step="1">
+          <p class="hint">Your own chats are never held back, and Pause sharing in the menu bar or tray overrides these.</p>
+        </div>
+        <label for="s-max_tokens">Longest reply to a peer, in tokens</label><input type="number" id="s-max_tokens" min="1" step="1">
+        <label for="s-max_concurrent">Peer requests answered at once</label><input type="number" id="s-max_concurrent" min="1" step="1">
+        <label for="s-price_floor">Lowest price, × default</label><input type="number" id="s-price_floor" min="0" step="any">
+        <label for="s-price_ceiling">Highest price, × default</label><input type="number" id="s-price_ceiling" min="0" step="any">
+        <p class="hint">The default is one credit per token for each started gigabyte of the model's weights; demand moves it between these two.</p>
+        <label for="s-refuse_threshold">How far a new peer may go into debt, in credits</label><input type="number" id="s-refuse_threshold" min="1" step="1">
+        <p class="hint">Credit a peer you know nothing about may use before it has served anyone.</p>
+        <label for="s-moderation_model">Safety model for peer requests</label><input type="text" id="s-moderation_model" maxlength="256" placeholder="None, for example llama-guard3:1b" spellcheck="false">
+        <p class="hint">A model one of your engines serves; while it cannot answer, peer requests are refused.</p>
+      </div>
+
+      <div class="group" data-section="asking" role="tabpanel" hidden>
+        <label for="s-max_price">Most to pay, × typical price</label><input type="number" id="s-max_price" min="0" step="any">
+        <p class="hint">A peer asking more than this times what others ask for the same model is skipped.</p>
+        <label for="s-max_price_credits">Most to pay, in credits per token</label><input type="number" id="s-max_price_credits" min="1" step="1">
+        <p class="hint">A ceiling that holds whatever a peer claims about its model.</p>
+      </div>
+
+      <div class="group" data-section="advanced" role="tabpanel" hidden>
+        <h3>Credit</h3>
+        <label for="s-unconfirmed_credit_cap">Most credit for work done for others</label><input type="number" id="s-unconfirmed_credit_cap" min="0" step="1">
+        <p class="hint">Work your node knows of only from receipts counts up to this much at a time.</p>
+        <label for="s-newcomer_budget">Most all new peers may owe together</label><input type="number" id="s-newcomer_budget" min="0" step="1">
+        <p class="hint">New identities share this one allowance, however many there are.</p>
+        <label>Unsigned receipts</label><p class="muted">A peer that leaves <span id="unsigned-limit"></span> in a row unsigned is not served again until your node restarts.</p>
+        <h3>Finding peers</h3>
+        <label for="s-nostr_relays">Nostr relays, one per line</label><textarea id="s-nostr_relays" rows="3" spellcheck="false"></textarea>
+        <label for="s-dht_bootstrap">DHT entry points, as host:port, one per line</label><textarea id="s-dht_bootstrap" rows="3" spellcheck="false"></textarea>
+        <p class="hint">An empty list turns that way of finding peers off.</p>
+        <label for="s-iroh_relays">iroh relays, one per line</label><textarea id="s-iroh_relays" rows="4" spellcheck="false"></textarea>
+        <p class="hint">With none, only peers that can reach you directly connect.</p>
+      </div>
     </form>
+    <div class="form-actions"><button type="submit" form="settings-form" class="btn btn-primary" id="settings-save">Save settings</button><span class="status-msg" id="settings-status" role="status"></span></div>
+  </section>
+
+  <section class="view" id="view-wallet" hidden>
+    <form id="wallet-form" class="form scroll" novalidate>
+      <div class="banner" id="payments-banner"></div>
+
+      <h3>Wallet</h3>
+      <div id="wallet-panel"></div>
+
+      <h3>Switches</h3>
+      <label>What your node may do</label>
+      <div class="choices">
+        <label class="choice"><input type="checkbox" id="p-accept_payments"><span class="choice-main"><strong>Accept payments</strong><span>Sell credit to a peer that has none left, for models whose license allows it.</span></span></label>
+        <label class="choice"><input type="checkbox" id="p-pay_automatically"><span class="choice-main"><strong>Pay automatically</strong><span>Buy credit from a peer that refuses you for lack of it, within your limits.</span></span></label>
+      </div>
+      <p class="hint">Payments are final: nothing here can refund one.</p>
+
+      <h3>Network</h3>
+      <label for="p-payment_network">Network and token</label><select id="p-payment_network"></select>
+      <label for="p-payment_rpc_url">RPC server</label>
+      <div class="inline"><input type="url" id="p-payment_rpc_url" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="p-rpc-remove">Remove</button></div>
+      <p class="hint" id="p-rpc-note"></p>
+
+      <h3>When you accept payments</h3>
+      <label for="p-payment_price">Price of 1,000 credits, in USDC</label><input type="text" inputmode="decimal" id="p-payment_price" spellcheck="false">
+      <p class="hint" id="p-price-note"></p>
+      <label for="p-payment_min_sale">Smallest payment to ask for, in USDC</label><input type="text" inputmode="decimal" id="p-payment_min_sale" spellcheck="false">
+      <p class="hint">So that a payment is worth its transaction fee.</p>
+      <label>Who settles what you are paid</label>
+      <div class="choices">
+        <label class="choice"><input type="radio" name="p-settler" value="facilitator"><span class="choice-main"><strong>A facilitator I choose</strong><span>A service that checks, submits and pays the gas for each payment.</span></span></label>
+        <label class="choice"><input type="radio" name="p-settler" value="self"><span class="choice-main"><strong>This node itself</strong><span>Through your RPC server; the wallet then needs ETH for gas.</span></span></label>
+      </div>
+      <label for="p-payment_facilitator">Facilitator's address</label><input type="url" id="p-payment_facilitator" placeholder="https://" spellcheck="false">
+      <p class="hint">Sidecar suggests none; the one you choose sees every payment you receive.</p>
+      <label for="p-payment_pay_to">Be paid at another address</label><input type="text" id="p-payment_pay_to" placeholder="Empty: this node's own wallet" spellcheck="false">
+      <div class="group" id="p-binding" hidden>
+        <label for="p-binding-statement">Text to sign with that wallet</label><textarea id="p-binding-statement" rows="3" readonly></textarea>
+        <label for="p-payment_pay_to_signature">Its signature</label><input type="text" id="p-payment_pay_to_signature" placeholder="0x…" spellcheck="false">
+        <p class="hint">Use the wallet's "sign message"; your node never sees that wallet's key.</p>
+      </div>
+      <label for="p-sanctions_list_url">Sanctions list to fetch</label><input type="url" id="p-sanctions_list_url" placeholder="Empty: never fetched" spellcheck="false">
+      <p class="hint" id="p-sanctions-note"></p>
+
+      <h3>When you pay automatically</h3>
+      <label for="p-payment_max_price">Most for 1,000 credits, in USDC</label><input type="text" inputmode="decimal" id="p-payment_max_price" spellcheck="false">
+      <label for="p-payment_max_per_payment">Most in one payment, in USDC</label><input type="text" inputmode="decimal" id="p-payment_max_per_payment" spellcheck="false">
+      <label for="p-payment_max_per_day">Most in any 24 hours, in USDC</label><input type="text" inputmode="decimal" id="p-payment_max_per_day" spellcheck="false">
+      <p class="hint">Your node pays only after every peer that serves the model was asked first.</p>
+    </form>
+    <div class="form-actions"><button type="submit" form="wallet-form" class="btn btn-primary" id="payments-save">Save payment settings</button><span class="status-msg" id="payments-status" role="status"></span></div>
   </section>
 </main>
 
@@ -514,7 +573,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <span id="peer-count" data-state="idle">Connecting</span>
   <span id="ratio" title="Credits served to peers and used from peers"></span>
   <span id="sharing-state" title="Whether peers are being served"></span>
-  <span id="payments-state" title="What your node does with money. Change it under Settings, Payments." hidden></span>
+  <span id="payments-state" title="What your node does with money. Change it in Wallet." hidden></span>
   <span id="engine-count"></span>
   <span class="spacer"></span>
   <span id="self-id" title="Your peer ID"></span>
@@ -540,7 +599,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 </script>
 
 <div class="modal-backdrop" id="modal-backdrop">
-  <div class="modal" id="modal"></div>
+  <div class="modal" id="modal" role="dialog" aria-modal="true" tabindex="-1"></div>
 </div>
 
 <script type="module">
@@ -613,13 +672,20 @@ async function api(method, path, body) {
 // ============================================================
 let state = null;
 
-// How a model of this device stands with peers, as the list shows it.
-function localStatus(model) {
-  if (model.can_chat === false) return { tone: 'err', status: 'Cannot chat' };
-  if (!model.share_requested) return { tone: 'kept', status: 'Private' };
-  if (!model.shareable) return { tone: 'kept', status: 'Kept by its license' };
-  if (model.can_chat === null) return { tone: 'kept', status: 'Checking it can chat' };
-  return model.license.sharing === 'unknown' ? { tone: 'unverified', status: 'Shared, license unknown' } : { tone: 'ok', status: 'Shared' };
+// Where a model runs, as { tone, text }: here, or at peers.
+function runsOn(model) {
+  if (!model.local) return { tone: 'peer', text: plural(model.peers, 'peer') };
+  return model.can_chat === false ? { tone: 'err', text: 'Cannot chat' } : { tone: 'ok', text: 'This device' };
+}
+
+// Whether peers may use a model of this device, as { tone, text }. Null for a network model.
+function sharingOf(model) {
+  if (!model.local) return null;
+  if (!model.shareable) return { tone: 'kept', text: 'License forbids' };
+  if (!model.share_requested) return { tone: '', text: 'Private' };
+  if (model.can_chat === false) return { tone: 'err', text: 'Not shared' };
+  if (model.can_chat === null) return { tone: 'kept', text: 'Checking' };
+  return model.license.sharing === 'unknown' ? { tone: 'unverified', text: 'Shared, license unknown' } : { tone: 'ok', text: 'Shared' };
 }
 
 // One row per exact model, local ones first. `source` says where it runs. A local model's
@@ -628,12 +694,10 @@ function allModels() {
   const byId = new Map();
   for (const engine of state.engines) {
     for (const model of engine.models) {
-      if (!byId.has(model.model_id)) byId.set(model.model_id, { ...model.facts, ...model, local: true, source: engine.url, ...localStatus(model) });
+      if (!byId.has(model.model_id)) byId.set(model.model_id, { ...model.facts, ...model, local: true, source: engine.url });
     }
   }
-  for (const model of state.network_models) {
-    byId.set(model.model_id, { ...model, local: false, source: plural(model.peers, 'peer'), tone: 'peer', status: 'Ready via peers' });
-  }
+  for (const model of state.network_models) byId.set(model.model_id, { ...model, local: false, source: plural(model.peers, 'peer') });
   return [...byId.values()];
 }
 
@@ -656,8 +720,6 @@ function applyState(next) {
   if (first) {
     fillSettings();
     fillPayments();
-    // Collapsed while payments are off: most owners never need it.
-    showPayments(state.settings.accept_payments || state.settings.pay_automatically);
     $('loading-overlay').remove();
   }
 }
@@ -696,16 +758,18 @@ function renderStatusBar() {
 // ============================================================
 // Model filters are views of the same list; each sidebar entry names its view and, for models, its filter.
 const MODEL_FILTERS = { all: () => true, local: model => model.local, network: model => !model.local };
+// `short` is the label where the sidebar is a row of tabs.
 const NAV = [
   { view: 'chat', label: 'Chat' },
   { heading: 'Models' },
-  { view: 'models', filter: 'all', label: 'All models', count: () => allModels().length },
+  { view: 'models', filter: 'all', label: 'All models', short: 'Models', count: () => allModels().length },
   { view: 'models', filter: 'local', label: 'On this device', sub: true, count: () => allModels().filter(MODEL_FILTERS.local).length },
   { view: 'models', filter: 'network', label: 'On the network', sub: true, count: () => allModels().filter(MODEL_FILTERS.network).length },
   { heading: 'Network' },
   { view: 'peers', label: 'Peers', count: () => state.peers.length },
-  { view: 'leaderboard', label: 'Leaderboard' },
+  { view: 'leaderboard', label: 'Leaderboard', short: 'Ranking' },
   { heading: 'Node' },
+  { view: 'wallet', label: 'Wallet', count: () => (state.payments.accepting || state.payments.paying ? 'On' : 'Off') },
   { view: 'settings', label: 'Settings' },
 ];
 let currentView = 'chat';
@@ -716,7 +780,8 @@ function renderNav() {
     if (item.heading) return `<h3>${item.heading}</h3>`;
     const current = item.view === currentView && (item.filter ?? modelFilter) === modelFilter;
     const count = state && item.count ? `<span class="count">${item.count()}</span>` : '';
-    return `<button data-nav="${index}" data-view="${item.view}"${item.filter ? ` data-filter="${item.filter}"` : ''} class="${item.sub ? 'sub' : ''}" aria-current="${current ? 'page' : 'false'}">${item.label}${count}</button>`;
+    const label = item.short ? `<span class="long">${item.label}</span><span class="short">${item.short}</span>` : item.label;
+    return `<button data-nav="${index}" data-view="${item.view}"${item.filter ? ` data-filter="${item.filter}"` : ''} class="${item.sub ? 'sub' : ''}" aria-current="${current ? 'page' : 'false'}">${label}${count}</button>`;
   }).join('');
 }
 
@@ -724,12 +789,14 @@ function switchView(view, filter = modelFilter) {
   currentView = view;
   modelFilter = filter;
   for (const el of document.querySelectorAll('.view')) el.hidden = el.id !== `view-${view}`;
+  for (const el of document.querySelectorAll('#toolbar [data-views]')) el.hidden = !el.dataset.views.split(' ').includes(view);
   renderNav();
   if (!state) return;
   if (view === 'settings') {
     fillSettings();
     scanEngines();
   }
+  if (view === 'wallet') refreshWallet();
   if (view === 'models') {
     renderModels();
     if (needsStarter() && !pulling) loadStarter();
@@ -861,10 +928,8 @@ const PERMISSIONS = { allowed: 'Allowed by the license', forbidden: 'Forbidden b
 const FORMATS = { gguf: 'GGUF', safetensors: 'Safetensors' };
 const REVISION_KIND = 'hf-revision';
 
-// What a model calls itself, else what its engine or its peers call it.
-const labelOf = model => model.declared_name ?? model.name;
-
-const formatOf = model => [FORMATS[model.format], model.bits_per_weight && `${model.bits_per_weight.toFixed(1)} bpw`].filter(Boolean).join(' · ');
+// The file format where it was read, then the average bits per weight, as "GGUF 4.9-bit".
+const formatOf = model => [FORMATS[model.format], model.bits_per_weight && `${Number(model.bits_per_weight.toFixed(1))}-bit`].filter(Boolean).join(' ');
 
 // The license a model declares, by the name it is known under where the terms have been read.
 function licenseName(model) {
@@ -874,23 +939,25 @@ function licenseName(model) {
 }
 
 // Enough of a fingerprint to tell two copies apart at a glance: the start of the hash, or of the revision.
-const shortFingerprint = ({ kind, value }) => (kind === REVISION_KIND ? `@${value.slice(value.lastIndexOf('@') + 1)}` : value).slice(0, 10);
+const shortFingerprint = ({ kind, value }) => (kind === REVISION_KIND ? value.slice(0, value.lastIndexOf('@') + 11) : value.slice(0, 12));
 const fullFingerprint = ({ kind, value }) => `${kind}:${value}`;
 
-function fingerprintCell(model) {
-  if (model.verified) return `<span class="mono" title="${esc(fullFingerprint(model.fingerprint))}">${esc(shortFingerprint(model.fingerprint))}</span>`;
+function verifiedCell(model) {
+  if (model.verified) return '<span class="verified" title="Known by its exact weights" aria-label="Verified">✓</span>';
   return model.hashing
-    ? '<span class="muted" title="The file is being read to work out its fingerprint. Until then the model goes by its name.">reading file</span>'
-    : '<span class="muted" title="Nothing states which weights this is, so it goes by its name">not verified</span>';
+    ? '<span class="muted" title="Reading the file to work out its fingerprint">…</span>'
+    : '<span class="muted" title="Nothing states which weights this is, so it goes by its name" aria-label="Not verified">—</span>';
 }
 
 // How a model is known for what it is, as rows for the details pane.
 function identityFacts(model) {
-  const unverified = model.hashing
-    ? 'Being worked out: the file is being read. Until then the model goes by its name, and its ID will change once.'
-    : 'Identity not verified: nothing states which weights this is, so it goes by its name. Peers that give the same name are taken to serve the same model.';
+  const fingerprint = model.verified
+    ? `<span class="mono" title="${esc(fullFingerprint(model.fingerprint))}">${esc(shortFingerprint(model.fingerprint))}…</span> <button class="chat-action" data-copy="${esc(fullFingerprint(model.fingerprint))}">Copy</button>`
+    : model.hashing
+      ? 'Being read from the file. Until then the model goes by its name.'
+      : 'None: nothing states which weights this is, so it goes by its name.';
   return [
-    ['Fingerprint', model.verified ? `<span class="mono">${esc(fullFingerprint(model.fingerprint))}</span>` : unverified],
+    ['Fingerprint', fingerprint],
     ...(model.manifest_digest ? [['Ollama manifest', `<span class="mono">${esc(model.manifest_digest)}</span>`]] : []),
     ['Model ID', `<span class="mono">${esc(model.model_id)}</span>`],
   ];
@@ -922,7 +989,7 @@ function licenseFacts({ license, sellable, base_models: bases }) {
     ['Sharing', PERMISSIONS[license.sharing]],
     ['Paid serving', `${PERMISSIONS[license.paid_serving]}${sellable ? '' : '. This model will not be sold'}`],
     ['Conditions', license.conditions.map(esc).join('<br>') || 'None on record'],
-    ['License source', source],
+    ['Terms read from', source],
   ];
 }
 
@@ -952,13 +1019,12 @@ function copyNote({ better_supported: copy }) {
 const MODEL_TABS = {
   details() {
     const model = allModels().find(m => m.model_id === selectedModelId);
-    if (!model) return '<p class="empty">Select a model to see where it runs.</p>';
+    if (!model) return '<p class="empty">Select a model to see its details.</p>';
     const sharing = model.local ? `<div class="strip"><span>${sharingNote(model)}</span></div>${copyNote(model)}` : '';
     const size = fmtSize(model.file_bytes) || (model.local ? 'Not known, so the model is priced at the base price' : 'Not stated');
     return sharing + facts([
-      ['Name', esc(labelOf(model))],
       [model.local ? 'Engine\'s name' : 'Peers\' name', esc(model.name)],
-      ['Status', model.status],
+      ['Declared name', esc(model.declared_name ?? 'None')],
       ['Runs on', esc(model.local ? `This device, through ${model.source}` : `${model.source} on the network, by their account of it`)],
       ['Format', esc(formatOf(model)) || 'Not known'],
       ['Parameters', model.parameters ? model.parameters.toLocaleString() : 'Not known'],
@@ -980,28 +1046,35 @@ const MODEL_TABS = {
   },
 };
 
-// The control that offers a local model to peers or takes it back. A license that forbids sharing leaves nothing to choose.
+// The control that offers a local model to peers or takes it back, and what the node does
+// about it. A license that forbids sharing leaves nothing to choose.
 function shareCell(model) {
-  if (!model.local) return '';
-  return `<input type="checkbox" data-share="${esc(model.name)}" aria-label="Share ${esc(labelOf(model))} with peers"${model.share_requested ? ' checked' : ''}${model.shareable ? '' : ' disabled'}>`;
+  const sharing = sharingOf(model);
+  if (!sharing) return '';
+  const box = `<input type="checkbox" data-share="${esc(model.name)}" aria-label="Share ${esc(model.name)} with peers"${model.share_requested ? ' checked' : ''}${model.shareable ? '' : ' disabled'}>`;
+  return `<label class="share">${box}<span class="state wide" data-tone="${sharing.tone}">${sharing.text}</span></label>`;
 }
 
 function renderModels() {
   const models = allModels().filter(MODEL_FILTERS[modelFilter]);
   if (!models.some(m => m.model_id === selectedModelId)) selectedModelId = '';
-  part('models-tbody').html = models.map(model => `<tr data-model-id="${esc(model.model_id)}">
-      <td title="${esc(model.name)}">${esc(labelOf(model))}</td>
-      <td class="fit"><span class="state" data-tone="${model.tone}">${model.status}</span></td>
-      <td class="fit wide">${esc(formatOf(model)) || '—'}</td>
+  part('models-tbody').html = models.map(model => {
+    const where = runsOn(model);
+    const format = formatOf(model);
+    return `<tr data-model-id="${esc(model.model_id)}">
+      <td class="name" title="${esc(model.name)}">${esc(model.name)}</td>
+      <td class="fit"><span class="state" data-tone="${where.tone}">${where.text}</span></td>
+      <td class="fit wide"${model.bits_per_weight ? ` title="${model.bits_per_weight} bits per weight on average"` : ''}>${esc(format) || '—'}</td>
       <td class="fit num wide"${model.local && !model.file_bytes ? ' title="Size not known: priced at the base price"' : ''}>${fmtSize(model.file_bytes) || '—'}</td>
-      <td class="fit wide">${fingerprintCell(model)}</td>
+      <td class="fit wide">${verifiedCell(model)}</td>
       <td class="fit num">${priceCell(model)}</td>
-      <td class="fit num">${model.peers}</td>
+      <td class="fit num wide">${model.peers}</td>
       <td class="fit wide">${esc(licenseName(model)) || '<span class="muted">unknown</span>'}</td>
       <td class="fit">${shareCell(model)}</td>
-    </tr>`).join('');
+    </tr>`;
+  }).join('');
   $('models-empty').hidden = models.length > 0;
-  part('models-empty').html = models.length ? '' : needsStarter() ? starterPanel() : 'No model in this group.';
+  part('models-empty').html = models.length ? '' : needsStarter() ? starterPanel() : '<p>No peer serves a model yet. Models appear here as your node finds peers.</p>';
   renderModelSelection();
 }
 
@@ -1049,11 +1122,16 @@ $('model-tabs').addEventListener('click', e => {
   renderModelSelection();
 });
 $('chat-selected').addEventListener('click', () => chatWith(selectedModelId));
-// Saves which models are offered to peers, with the control that asked held still until the node has answered.
+// Saves which models are offered to peers, with the control that asked held still until the
+// node has answered. A refused change puts the list back as the node has it.
 async function shareModels(control, names) {
   control.disabled = true;
   try {
     applyState(await api('PUT', '/api/settings', { shared_models: names }));
+  } catch (err) {
+    console.error('[models] sharing not changed:', err.message);
+    drawnParts.delete('models-tbody');
+    renderModels();
   } finally {
     control.disabled = false;
   }
@@ -1065,6 +1143,8 @@ $('models-tbody').addEventListener('change', e => {
   shareModels(box, box.checked ? [...others, box.dataset.share] : others);
 });
 $('model-pane').addEventListener('click', e => {
+  const copy = e.target.closest('[data-copy]');
+  if (copy) return copyText(copy, copy.dataset.copy);
   const button = e.target.closest('[data-share-all]');
   if (!button) return;
   const engine = state.engines.find(listed => listed.url === button.dataset.shareAll);
@@ -1073,6 +1153,7 @@ $('model-pane').addEventListener('click', e => {
 });
 $('add-engine').addEventListener('click', () => {
   switchView('settings');
+  showSettingsSection('engines');
   $('engine-address').focus();
 });
 $('refresh-engines').addEventListener('click', async e => {
@@ -1108,9 +1189,10 @@ function renderPeers() {
       <td class="fit num">${peer.served.toLocaleString()}</td>
       <td class="fit num">${peer.used.toLocaleString()}</td>
       <td class="fit wide"><span class="bar"><i style="width:${exchanged ? (peer.served / exchanged) * 100 : 0}%"></i></span></td>
-      <td class="fit num"><span class="standing"${unsigned}>${fmtSigned(peer.standing)} · ${peer.credit.toLocaleString()}</span></td>
+      <td class="fit num"><span class="standing"${unsigned}>${fmtSigned(peer.standing)}</span></td>
+      <td class="fit num wide">${peer.credit.toLocaleString()}</td>
       <td class="fit num wide">${peer.prepaid.toLocaleString()}</td>
-      <td class="fit num">${fmtRate(peer.success_rate)}</td>
+      <td class="fit num wide">${fmtRate(peer.success_rate)}</td>
       <td class="fit num wide">${fmtSpeed(peer.tokens_per_second)}</td>
       <td class="fit wide">${FOUND_BY[peer.found_by]}</td>
     </tr>`;
@@ -1145,9 +1227,7 @@ function renderLeaderboard() {
       <td class="fit num wide muted">${row.served.toLocaleString()}</td>
       <td class="fit num wide muted">${row.consumed.toLocaleString()}</td>
     </tr>`).join('');
-  $('leaderboard-note').textContent = `This is the ranking as your node sees it, from its own ledger and the ${plural(state.receipts_held, 'signed receipt')} it holds. `
-    + 'A peer ranks by the service that reached you: what it served you, or served a peer that served you. Another node sees other receipts and was served by other peers, '
-    + 'so it ranks the same peers differently, and no ranking is the true one. Your own row counts everything you served.';
+  $('leaderboard-note').textContent = `Ranked by the service that reached you, as your node sees it from its ledger and the ${plural(state.receipts_held, 'signed receipt')} it holds. Other nodes rank differently, and your own row counts everything you served.`;
 }
 
 // ============================================================
@@ -1343,7 +1423,7 @@ function renderChatMessages() {
   if (!conversation.messages.length) {
     container.innerHTML = `<div class="chat-welcome">
         <h2>What would you like to ask?</h2>
-        <p>Pick any model. It answers from an engine on this device, or from a peer that serves it.</p>
+        <p>Pick a model above: one on this device, or one a peer serves. With none yet, open Models to set one up.</p>
         <div class="sample-prompts">${SAMPLE_PROMPTS.map(p => `<button class="sample-prompt">${esc(p)}</button>`).join('')}</div>
       </div>`;
     return;
@@ -1393,18 +1473,18 @@ const chatModel = (conversation = currentChat()) => conversationModel(conversati
 function renderModelPicker() {
   const models = chatModels();
   const selected = chatModel();
-  $('chat-model-name').textContent = selected ? labelOf(selected) : 'No model yet';
+  $('chat-model-name').textContent = selected ? selected.name : 'No model yet';
 
   const option = m => `<button type="button" class="picker-option" role="option" data-model-id="${esc(m.model_id)}" aria-selected="${m === selected}">
-      <span class="picker-name" title="${esc(m.name)}">${esc(labelOf(m))}</span>
-      <span class="picker-meta">${esc([formatOf(m), fmtSize(m.file_bytes), m.verified ? shortFingerprint(m.fingerprint) : 'not verified', m.status, ...(m.local ? [] : [m.source, perToken(m.price)])].filter(Boolean).join(' · '))}</span>
+      <span class="picker-name">${esc(m.name)}</span>
+      <span class="picker-meta">${esc([formatOf(m), fmtSize(m.file_bytes), !m.verified && 'not verified', ...(m.local ? [sharingOf(m).text] : [m.source, perToken(m.price)])].filter(Boolean).join(' · '))}</span>
     </button>`;
   const group = (title, list) => (list.length ? `<h3>${title}</h3>${list.map(option).join('')}` : '');
   part('model-menu').html = group('On this device', models.filter(MODEL_FILTERS.local)) + group('On the network', models.filter(MODEL_FILTERS.network))
     || `<p class="picker-empty">${NO_MODEL_NOTICE}</p>`;
 
-  $('chat-status').textContent = selected ? (selected.local ? selected.status : `${selected.status} (${selected.source})`) : 'No engine or peer serves a model';
-  $('chat-status').dataset.tone = selected?.tone ?? '';
+  $('chat-status').textContent = !selected ? 'No engine or peer serves a model' : selected.local ? 'On this device' : `Through ${selected.source}`;
+  $('chat-status').dataset.tone = selected ? runsOn(selected).tone : '';
 }
 
 function selectChatModel(modelId) {
@@ -1598,24 +1678,59 @@ $('chat-system').addEventListener('input', e => {
 // Settings
 // ============================================================
 const lines = text => text.split('\n').map(line => line.trim()).filter(Boolean);
+const AS_TEXT = { show: value => value, read: text => text.trim() };
+const AS_LINES = { show: value => value.join('\n'), read: lines };
+const AS_NUMBER = { show: String, read: Number };
 
-// How each setting is shown in its field and read back from it.
+// How each setting is shown in its field and read back from it, and, where the node's own
+// reason would not fit the field as shown, what the owner is told when the node refuses it.
 const SETTING_FIELDS = {
-  nickname: { show: value => value, read: text => text.trim() },
-  moderation_model: { show: value => value, read: text => text.trim() },
-  nostr_relays: { show: value => value.join('\n'), read: lines },
-  dht_bootstrap: { show: value => value.join('\n'), read: lines },
-  iroh_relays: { show: value => value.join('\n'), read: lines },
-  refuse_threshold: { show: String, read: Number },
-  unconfirmed_credit_cap: { show: String, read: Number },
-  newcomer_budget: { show: String, read: Number },
-  max_tokens: { show: String, read: Number },
-  max_concurrent: { show: String, read: Number },
-  price_floor: { show: String, read: Number },
-  price_ceiling: { show: String, read: Number },
-  max_price: { show: String, read: Number },
-  max_price_credits: { show: String, read: Number },
+  nickname: AS_TEXT,
+  moderation_model: AS_TEXT,
+  nostr_relays: AS_LINES,
+  dht_bootstrap: AS_LINES,
+  iroh_relays: AS_LINES,
+  // The node keeps the lowest balance a newcomer may reach, below zero; people think of the debt it may run up.
+  refuse_threshold: { show: value => String(-value), read: text => -Number(text), invalid: 'Enter a whole number of credits, 1 or more' },
+  unconfirmed_credit_cap: AS_NUMBER,
+  newcomer_budget: { ...AS_NUMBER, invalid: 'Enter a whole number of credits, no less than one new peer may owe' },
+  max_tokens: AS_NUMBER,
+  max_concurrent: AS_NUMBER,
+  price_floor: AS_NUMBER,
+  price_ceiling: AS_NUMBER,
+  max_price: AS_NUMBER,
+  max_price_credits: AS_NUMBER,
 };
+
+// The field that shows a setting, wherever it is on the page.
+const fieldOf = key => $(`s-${key}`) ?? $(`d-${key}`) ?? $(`p-${key}`);
+const nameOf = key => (fieldOf(key) ? document.querySelector(`label[for="${fieldOf(key).id}"]`)?.textContent ?? key : key);
+const SETTING_NAME = /\b[a-z]+(?:_[a-z]+)+\b/g;
+
+// A refusal from the node in the owner's terms: every refused field is marked and named by
+// its label, as is any setting a reason mentions. `overrides` replaces a reason by setting.
+function explainRefusal(err, overrides = {}) {
+  const errors = err.errors ?? {};
+  for (const key of Object.keys(errors)) fieldOf(key)?.setAttribute('aria-invalid', 'true');
+  const named = reason => reason.replace(SETTING_NAME, key => (fieldOf(key) ? `"${nameOf(key)}"` : key));
+  return Object.entries(errors).map(([key, reason]) => `${nameOf(key)}: ${overrides[key] ?? named(reason)}`).join('; ') || err.message;
+}
+
+const clearRefusal = form => {
+  for (const field of form.querySelectorAll('[aria-invalid]')) field.removeAttribute('aria-invalid');
+};
+
+function showSettingsSection(section) {
+  for (const tab of $('settings-tabs').children) tab.setAttribute('aria-selected', String(tab.dataset.section === section));
+  for (const group of $('settings-form').querySelectorAll(':scope > [data-section]')) group.hidden = group.dataset.section !== section;
+  $('settings-form').scrollTop = 0;
+}
+
+$('settings-tabs').addEventListener('click', e => {
+  const tab = e.target.closest('[data-section]');
+  if (tab) showSettingsSection(tab.dataset.section);
+});
+showSettingsSection('general');
 
 // Engines are chosen from what is running, not typed: a tick takes effect at once.
 let detectedEngines = [];
@@ -1667,6 +1782,7 @@ function fillSettings() {
   $('s-peer-id').value = state.peer_id;
   $('s-license_lookup').checked = state.settings.license_lookup;
   $('unsigned-limit').textContent = state.unsigned_receipt_limit;
+  clearRefusal($('settings-form'));
 }
 
 function showSettingsStatus(message, tone) {
@@ -1684,8 +1800,15 @@ $('settings-form').addEventListener('submit', async e => {
     if (state.moderation.error) showSettingsStatus(state.moderation.error, 'err');
     else showSettingsStatus('Settings saved', 'ok');
   } catch (err) {
-    const reasons = Object.entries(err.errors ?? {}).map(([key, reason]) => `${key}: ${reason}`).join('; ');
-    showSettingsStatus(reasons || err.message, 'err');
+    clearRefusal($('settings-form'));
+    const invalid = Object.fromEntries(Object.entries(SETTING_FIELDS).filter(([, field]) => field.invalid).map(([key, field]) => [key, field.invalid]));
+    showSettingsStatus(explainRefusal(err, invalid), 'err');
+    // The first refused field may be in another section: that section is opened on it.
+    const first = $('settings-form').querySelector('[aria-invalid]');
+    if (first) {
+      showSettingsSection(first.closest('[data-section]').dataset.section);
+      first.focus();
+    }
   }
 });
 
@@ -1720,7 +1843,7 @@ const UPDATE_NOTES = {
 const savingDesktop = new Set();
 
 function renderDesktopSettings() {
-  $('desktop-settings').hidden = !state.shell;
+  for (const group of document.querySelectorAll('.shell-only')) group.hidden = !state.shell;
   if (!state.shell) return;
   for (const key of DESKTOP_TOGGLES) if (!savingDesktop.has(`d-${key}`)) $(`d-${key}`).checked = state.settings[key];
   $('d-start_at_login').closest('.choice').hidden = !state.shell.can_start_at_login;
@@ -1730,8 +1853,9 @@ function renderDesktopSettings() {
   $('app-version').textContent = [`Version ${state.shell.version}.`, UPDATE_NOTES[status](version)].filter(Boolean).join(' ');
 }
 
-$('desktop-settings').addEventListener('change', async e => {
+$('settings-form').addEventListener('change', async e => {
   const field = e.target;
+  if (!field.id.startsWith('d-')) return;
   const value = field.type === 'checkbox' ? field.checked : field.valueAsNumber;
   savingDesktop.add(field.id);
   try {
@@ -1752,13 +1876,9 @@ $('desktop-settings').addEventListener('change', async e => {
 // Payments
 // ============================================================
 // Amounts are shown in whole tokens and kept by the node in base units (lib/money.js).
-const AMOUNT_FIELDS = {
-  payment_price: 'Price of 1,000 credits',
-  payment_min_sale: 'Least asked for at a time',
-  payment_max_price: 'Most for 1,000 credits',
-  payment_max_per_payment: 'Most in one payment',
-  payment_max_per_day: 'Most in any 24 hours',
-};
+const AMOUNT_FIELDS = ['payment_price', 'payment_min_sale', 'payment_max_price', 'payment_max_per_payment', 'payment_max_per_day'];
+// Each switch, by its setting, and what the node reports of it: whether that is being done now.
+const PAYMENT_SWITCHES = { accept_payments: 'accepting', pay_automatically: 'paying' };
 const PAYMENT_STATUS = {
   settled: 'Received',
   settling: 'Being settled, or interrupted: looked up on the chain',
@@ -1776,18 +1896,12 @@ function showPaymentsStatus(message, tone) {
   $('payments-status').className = `status-msg ${tone}`;
 }
 
-function showPayments(open) {
-  $('payments-fields').hidden = !open;
-  $('payments-toggle').textContent = open ? 'Hide' : 'Show';
-  $('payments-toggle').setAttribute('aria-expanded', String(open));
-  if (open) refreshWallet();
-}
-
 function renderPriceNote() {
   const units = toBaseUnits($('p-payment_price').value, tokenDecimals());
-  const meaning = units ? `At this price a million tokens cost $${perMillionTokens(units, tokenDecimals())} from a model priced at 1 credit per token, and that many times more from one priced higher.` : 'Enter what 1,000 credits cost.';
-  const unsaved = state.settings.payment_price === null ? ' The amount filled in is a round starting point, not a market rate, and is yours only once you save it.' : '';
-  $('p-price-note').textContent = meaning + unsaved;
+  const unsaved = state.settings.payment_price === null ? ', a suggested starting point and not a market rate' : '';
+  $('p-price-note').textContent = units
+    ? `A million tokens of a model priced at 1 credit per token cost $${perMillionTokens(units, tokenDecimals())}${unsaved}.`
+    : 'Enter what 1,000 credits cost.';
 }
 
 async function renderBinding() {
@@ -1803,9 +1917,7 @@ async function renderBinding() {
 
 function fillPayments() {
   const { settings, payments } = state;
-  $('p-accept_payments').checked = settings.accept_payments;
-  $('p-pay_automatically').checked = settings.pay_automatically;
-  for (const key of Object.keys(AMOUNT_FIELDS)) $(`p-${key}`).value = settings[key] === null ? '' : fromBaseUnits(settings[key], tokenDecimals());
+  for (const key of AMOUNT_FIELDS) $(`p-${key}`).value = settings[key] === null ? '' : fromBaseUnits(settings[key], tokenDecimals());
   if (settings.payment_price === null) $('p-payment_price').value = fromBaseUnits(payments.suggested_price, tokenDecimals());
   // A network set by hand in the settings file, such as a test chain, is kept as it is.
   const known = Object.entries(payments.networks).map(([id, network]) => [id, `${network.name}, USDC`]);
@@ -1817,32 +1929,31 @@ function fillPayments() {
   $('p-payment_rpc_url').placeholder = settings.payment_rpc_url ? `Saved: ${settings.payment_rpc_url}` : 'https://… (it may carry your API key)';
   $('p-rpc-remove').hidden = !settings.payment_rpc_url;
   $('p-rpc-note').textContent = settings.payment_rpc_url
-    ? 'Your node reads the wallet\'s balance here, and checks on the chain that a payment it made really settled before it calls it final.'
-    : 'None set: the balance cannot be shown, and a payment your node makes is recorded as unconfirmed, on the provider\'s word alone.';
+    ? 'Used to read the balance and to confirm on the chain the payments you make.'
+    : 'Without one, the balance is not shown and payments you make stay unconfirmed.';
   const self = settings.payment_facilitator === payments.self_facilitator;
   for (const radio of document.querySelectorAll('input[name="p-settler"]')) radio.checked = radio.value === (self ? 'self' : 'facilitator') && Boolean(settings.payment_facilitator);
-  $('p-facilitator-url').value = self ? '' : settings.payment_facilitator;
+  $('p-payment_facilitator').value = self ? '' : settings.payment_facilitator;
   $('p-sanctions_list_url').value = settings.sanctions_list_url;
   $('p-payment_pay_to').value = settings.payment_pay_to;
   $('p-payment_pay_to_signature').value = settings.payment_pay_to_signature;
+  clearRefusal($('wallet-form'));
   renderPriceNote();
   renderBinding();
 }
 
-// The settings as the fields have them. Throws when an amount is not one.
+// The payment settings as the fields have them, switches aside. Throws when an amount is not one.
 function paymentsPatch() {
   const patch = {
-    accept_payments: $('p-accept_payments').checked,
-    pay_automatically: $('p-pay_automatically').checked,
-    payment_facilitator: settler() === 'self' ? state.payments.self_facilitator : settler() === 'facilitator' ? $('p-facilitator-url').value.trim() : '',
+    payment_facilitator: settler() === 'self' ? state.payments.self_facilitator : settler() === 'facilitator' ? $('p-payment_facilitator').value.trim() : '',
     sanctions_list_url: $('p-sanctions_list_url').value.trim(),
     payment_pay_to: $('p-payment_pay_to').value.trim(),
     payment_pay_to_signature: $('p-payment_pay_to').value.trim() ? $('p-payment_pay_to_signature').value.trim() : '',
   };
-  for (const [key, label] of Object.entries(AMOUNT_FIELDS)) {
+  for (const key of AMOUNT_FIELDS) {
     const text = $(`p-${key}`).value.trim();
     patch[key] = key === 'payment_price' && !text ? null : toBaseUnits(text, tokenDecimals());
-    if (text && patch[key] === null) throw new Error(`${label}: enter an amount such as 0.05, with at most ${tokenDecimals()} decimals`);
+    if (text && patch[key] === null) throw new Error(`${nameOf(key)}: enter an amount such as 0.05, with at most ${tokenDecimals()} decimals`);
   }
   const network = state.payments.networks[$('p-payment_network').value];
   if (network) Object.assign(patch, { payment_network: $('p-payment_network').value, payment_asset: network.asset });
@@ -1850,61 +1961,86 @@ function paymentsPatch() {
   return patch;
 }
 
-async function savePayments(patch) {
+// Saves `patch`; `fromForm` says it holds every field, which are then shown as the node stored them.
+async function savePayments(patch, fromForm) {
+  clearRefusal($('wallet-form'));
   try {
     applyState(await api('PUT', '/api/settings', patch));
-    fillPayments();
-    refreshWallet();
-    showPaymentsStatus('Payment settings saved', 'ok');
   } catch (err) {
-    showPaymentsStatus(Object.values(err.errors ?? {}).join('; ') || err.message, 'err');
+    return showPaymentsStatus(explainRefusal(err), 'err');
   }
+  if (fromForm) fillPayments();
+  refreshWallet();
+  showPaymentsStatus('Payment settings saved', 'ok');
 }
 
 // Neither switch can be turned on before the owner has accepted the disclosure as the node holds it now.
 function showPaymentDisclosure(patch) {
   const { version, statements } = state.payments.disclosure;
-  $('modal').innerHTML = `<h3>Before payments are switched on</h3>
+  openModal(`<h3>Before payments are switched on</h3>
     <div class="prose">${statements.map(statement => `<p>${esc(statement)}</p>`).join('')}</div>
-    <div class="inline"><button class="btn btn-primary" id="payment-disclosure-accept">I understand and accept</button><button class="btn" id="payment-disclosure-cancel">Cancel</button></div>`;
-  const close = () => $('modal-backdrop').classList.remove('open');
-  $('payment-disclosure-cancel').onclick = close;
+    <div class="inline"><button class="btn btn-primary" id="payment-disclosure-accept">I understand and accept</button><button class="btn" id="payment-disclosure-cancel">Cancel</button></div>`, true);
+  $('payment-disclosure-cancel').onclick = closeModal;
   $('payment-disclosure-accept').onclick = async () => {
-    close();
+    closeModal();
     try {
       applyState(await api('POST', '/api/payments/disclosure', { version }));
     } catch (err) {
       return showPaymentsStatus(err.message, 'err');
     }
-    await savePayments(patch);
+    await savePayments(patch, true);
   };
-  $('modal-backdrop').classList.add('open');
 }
 
-$('payments-toggle').addEventListener('click', () => showPayments($('payments-fields').hidden));
+// Turning a switch on saves the payment fields with it, since the node accepts payments only
+// with a price and a settler; turning it off saves the switch alone.
+function setPaymentSwitch(key, on) {
+  if (!on) return savePayments({ [key]: false }, false);
+  let patch;
+  try {
+    patch = { ...paymentsPatch(), [key]: true };
+  } catch (err) {
+    return showPaymentsStatus(err.message, 'err');
+  }
+  const { disclosure } = state.payments;
+  if (disclosure.accepted?.version !== disclosure.version) return showPaymentDisclosure(patch);
+  return savePayments(patch, true);
+}
+
+for (const [key, doing] of Object.entries(PAYMENT_SWITCHES)) {
+  // The box shows what the node does, never what was asked of it: a click asks, and the box
+  // changes only when the node's state says the switch is on or off.
+  $(`p-${key}`).addEventListener('click', e => {
+    e.preventDefault();
+    setPaymentSwitch(key, !state.payments[doing]);
+  });
+}
 $('p-payment_price').addEventListener('input', renderPriceNote);
 $('p-payment_pay_to').addEventListener('change', renderBinding);
-$('p-rpc-remove').addEventListener('click', () => savePayments({ payment_rpc_url: '' }));
-$('payments-save').addEventListener('click', () => {
+$('p-rpc-remove').addEventListener('click', () => savePayments({ payment_rpc_url: '' }, true));
+$('wallet-form').addEventListener('submit', e => {
+  e.preventDefault();
   let patch;
   try {
     patch = paymentsPatch();
   } catch (err) {
     return showPaymentsStatus(err.message, 'err');
   }
-  const { disclosure } = state.payments;
-  const switchingOn = patch.accept_payments || patch.pay_automatically;
-  if (switchingOn && disclosure.accepted?.version !== disclosure.version) return showPaymentDisclosure(patch);
-  return savePayments(patch);
+  return savePayments(patch, true);
 });
 
-// The wallet is read from the node when its panel is open and something about it may have changed.
+// The wallet is read from the node when its view is open and something about it may have changed.
 let walletSeen = '';
 
 async function refreshWallet() {
-  const wallet = await api('GET', '/api/wallet');
+  let wallet;
+  try {
+    wallet = await api('GET', '/api/wallet');
+  } catch (err) {
+    return showPaymentsStatus(err.message, 'err');
+  }
   if (!wallet.address) {
-    part('wallet-panel').html = '<p class="hint">Your node has no wallet yet. One is created on this machine the first time you switch payments on.</p>';
+    part('wallet-panel').html = '<label>Address</label><p class="muted">No wallet yet. One is created on this machine when you first switch payments on.</p>';
     return;
   }
   const { settings, payments } = state;
@@ -1921,13 +2057,13 @@ async function refreshWallet() {
     </tr>`).join('');
   part('wallet-panel').html = `<label for="wallet-address">Address</label>
     <div class="inline"><input type="text" id="wallet-address" readonly value="${esc(wallet.address)}"><button type="button" class="btn" id="wallet-copy">Copy</button></div>
+    <p class="hint">Fund it with USDC on ${esc(networkName)}; tokens sent on any other network are lost.</p>
     <label for="wallet-balance">Balance</label><input type="text" id="wallet-balance" readonly value="${esc(balance)}">
-    <label for="wallet-totals">In your records</label><input type="text" id="wallet-totals" readonly value="$${esc(wallet.earned_usd)} earned, $${esc(wallet.spent_usd)} spent">
-    <p class="hint">To fund it, send USDC on ${esc(networkName)} to this address; tokens sent on another network are lost. To pay, it needs nothing else: the provider's side pays the gas. To settle by itself what you are paid, it needs a little ETH on that network.</p>
-    <p class="hint"><strong>This is a hot wallet, for small amounts.</strong> Its key is created on this machine and kept in the data directory, readable only by you. It is never sent anywhere. Whoever can read that directory can spend the wallet, and losing the directory loses the funds, unless you kept the recovery key.</p>
+    <label for="wallet-totals">Earned and spent</label><input type="text" id="wallet-totals" readonly value="$${esc(wallet.earned_usd)} earned, $${esc(wallet.spent_usd)} spent">
+    <label>Recent payments</label>
     <div class="recent-payments">${rows ? `<table><thead><tr><th class="fit">When</th><th class="fit"></th><th>Peer</th><th class="fit num">USD</th><th class="fit num">Credits</th><th class="fit">Status</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="hint">No payments yet.</p>'}</div>
     <div class="payment-actions"><a class="btn" id="payments-export" href="/api/payments/export" download>Export all payments (CSV)</a><button type="button" class="btn" id="wallet-recovery">Show recovery key</button></div>
-    <p class="hint">The export is every payment made and received, for your tax records.</p>`;
+    <p class="hint">A hot wallet for small amounts: whoever can read the data directory can spend it.</p>`;
 }
 
 function renderPayments() {
@@ -1935,42 +2071,64 @@ function renderPayments() {
   const doing = [payments.accepting && 'Selling credit', payments.paying && 'Paying automatically', payments.awaiting && `${plural(payments.awaiting, 'payment')} unanswered`].filter(Boolean);
   $('payments-state').hidden = doing.length === 0;
   $('payments-state').textContent = doing.join(' · ');
+  for (const [key, on] of Object.entries(PAYMENT_SWITCHES)) $(`p-${key}`).checked = payments[on];
+  part('payments-banner').html = doing.length
+    ? `<span class="state" data-tone="ok">On</span><span>${esc(doing.join(' · '))}.</span>`
+    : '<span class="state">Off</span><span><strong>Payments are off, and optional.</strong> Credit earned by serving is how peers trade; no money moves unless you switch it on below.</span>';
   const { addresses, refreshed_at: refreshedAt, error } = payments.sanctions;
-  $('p-sanctions-note').textContent = `While payments are on, your node fetches this list when it starts and once a day, and pays or accepts no wallet on it. ${addresses.toLocaleString()} addresses are listed on this machine now. `
-    + (refreshedAt ? `Last fetched ${new Date(refreshedAt).toLocaleString()}.` : 'Not fetched since the node started: the copy that came with Sidecar, and any fetched earlier, are in force.')
-    + (error ? ` The last attempt failed: ${error}` : '');
+  $('p-sanctions-note').textContent = `${addresses.toLocaleString()} addresses listed here, ${refreshedAt ? `last fetched ${new Date(refreshedAt).toLocaleString()}` : 'not fetched since the node started'}.`
+    + (error ? ` The last fetch failed: ${error}` : '');
   const seen = JSON.stringify([payments.wallet, payments.awaiting, totals]);
-  if (seen !== walletSeen && !$('payments-fields').hidden) refreshWallet();
+  if (seen !== walletSeen && currentView === 'wallet') refreshWallet();
   walletSeen = seen;
 }
 
 // The key is shown only to an owner who asked for it and was told what showing it means.
 function showRecoveryKey() {
-  $('modal').innerHTML = `<h3>Show the recovery key?</h3>
+  openModal(`<h3>Show the recovery key?</h3>
     <div class="prose">
       <p>The recovery key is the wallet. <strong>Anyone who sees it can take everything in it</strong>, and nobody can take that back.</p>
       <p>Show it only where nobody else can see your screen, write it down or keep it in a password manager, and never paste it into a website or a message.</p>
     </div>
     <textarea id="recovery-key" rows="3" readonly hidden></textarea>
-    <div class="inline"><button class="btn" id="recovery-confirm">Show the key</button><button class="btn btn-primary" id="recovery-close">Close</button></div>`;
-  $('recovery-close').onclick = () => {
-    $('modal').innerHTML = '';
-    $('modal-backdrop').classList.remove('open');
-  };
+    <div class="inline"><button class="btn" id="recovery-confirm">Show the key</button><button class="btn btn-primary" id="recovery-close">Close</button></div>`, true);
+  $('recovery-close').onclick = closeModal;
   $('recovery-confirm').onclick = async () => {
     $('recovery-key').value = (await api('POST', '/api/wallet/recovery-key', { confirm: true })).recovery_key;
     $('recovery-key').hidden = false;
     $('recovery-confirm').hidden = true;
   };
-  $('modal-backdrop').classList.add('open');
 }
 
-$('wallet-panel').addEventListener('click', async e => {
+$('wallet-panel').addEventListener('click', e => {
   if (e.target.id === 'wallet-recovery') showRecoveryKey();
-  if (e.target.id !== 'wallet-copy') return;
-  await navigator.clipboard.writeText($('wallet-address').value);
-  e.target.textContent = 'Copied';
-  setTimeout(() => { e.target.textContent = 'Copy'; }, COPIED_NOTICE_MS);
+  if (e.target.id === 'wallet-copy') copyText(e.target, $('wallet-address').value);
+});
+
+// ============================================================
+// Dialogs
+// ============================================================
+// One dialog at a time. Escape closes one that may be left unanswered, and the keyboard goes
+// back to where it was; the first-run notice must be answered.
+let modalDismissable = false;
+let modalOpener = null;
+
+function openModal(html, dismissable) {
+  modalOpener = document.activeElement;
+  modalDismissable = dismissable;
+  $('modal').innerHTML = html;
+  $('modal-backdrop').classList.add('open');
+  $('modal').focus();
+}
+
+function closeModal() {
+  $('modal-backdrop').classList.remove('open');
+  $('modal').innerHTML = '';
+  modalOpener?.focus();
+}
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && modalDismissable && $('modal-backdrop').classList.contains('open')) closeModal();
 });
 
 // ============================================================
@@ -2003,19 +2161,18 @@ const DISCLAIMER_KEY = 'sidecar_disclaimer_accepted';
 
 function showDisclaimer() {
   if (storage.read(DISCLAIMER_KEY, null)) return;
-  $('modal').innerHTML = `<h3>Before you start</h3>
+  openModal(`<h3>Before you start</h3>
     <div class="prose">
       <p><strong>Sidecar</strong> connects your inference servers to a peer-to-peer network. By using it you agree to the following.</p>
       <p><strong>Peers see what you send.</strong> A prompt answered by a peer is read by that peer's machine, and peers learn your IP address.</p>
       <p><strong>Model licenses are yours to follow.</strong> Serve a model to peers only if its license lets you.</p>
       <p><strong>No warranty.</strong> The software is provided as is, and answers may be wrong.</p>
     </div>
-    <div><button class="btn btn-primary" id="disclaimer-accept-btn">I understand</button></div>`;
+    <div><button class="btn btn-primary" id="disclaimer-accept-btn">I understand</button></div>`, false);
   $('disclaimer-accept-btn').onclick = () => {
     storage.write(DISCLAIMER_KEY, 1);
-    $('modal-backdrop').classList.remove('open');
+    closeModal();
   };
-  $('modal-backdrop').classList.add('open');
 }
 
 switchView('chat');
