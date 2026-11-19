@@ -1,25 +1,30 @@
-// Asks Hugging Face what the card of a repository declares, for a model whose card is
-// not on this device. This is the only place the node asks an outside service about a
-// model, so it says as little as it can: the repository's name and the revision held,
-// in the URL, under a client name every node shares. No token is sent, whatever the
-// environment or the Hugging Face cache holds, and no cookie.
+// Asks Hugging Face what the card of a repository declares: for a model whose card is not
+// on this device, and for the model a conversion names as its base, to see whether the
+// two agree. This is the only place the node asks an outside service about a model, so
+// it says as little as it can: the repository's name and a revision, in the URL, under a
+// client name every node shares. No token is sent, whatever the environment or the
+// Hugging Face cache holds, and no cookie.
 //
 // The question is the hub's own model information at one revision, cut down to the card:
-//   GET <hub>/api/models/<repository>/revision/<commit>?expand[]=cardData
+//   GET <hub>/api/models/<repository>/revision/<revision>?expand[]=cardData
 // The hub answers it with the card's front matter already parsed, for a gated repository
 // too, and at the revision asked: a license the publisher changed later is not the one
-// the weights held here came under, and is not read. A repository that moved is read
-// where the hub redirects to, on the hub only. One that is private, or gone, is
-// indistinguishable from one that never existed (the hub asks for a sign-in), and is a
-// failure like any other.
+// the weights held here came under, and is not read. A base model this device does not
+// hold has no revision to pin, and is asked about at CURRENT_REVISION. A repository that
+// moved is read where the hub redirects to, on the hub only. One that is private, or
+// gone, is indistinguishable from one that never existed (the hub asks for a sign-in),
+// and is a failure like any other.
 //
 // Every answer is input from a stranger: read up to a bound, taken only in the shapes a
 // card has, and never run or shown as markup. An answer is kept for good, since a
-// revision never changes; a failure is kept with its reason and tried again after a
-// wait that doubles each time.
+// commit never changes, and a base model's current card is shown with the day it was
+// read; a failure is kept with its reason and tried again after a wait that doubles
+// each time.
 import { EventEmitter } from 'node:events';
 
 export const HUB_URL = 'https://huggingface.co';
+// The revision asked for of a repository none of whose revisions this device holds.
+export const CURRENT_REVISION = 'main';
 // All a request says of its sender.
 const CLIENT_NAME = 'sidecar';
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -103,7 +108,7 @@ async function boundedText(response) {
 // What Hugging Face says the cards of repositories declare, each at one revision.
 // `records` is what an earlier run learned (see `records()`), `enabled()` the owner's
 // switch, read before every request, and `baseUrl` where the hub is. Emits `recorded`
-// with whether a card was read each time there is something new to keep.
+// each time there is something new to keep: a card read, or a failure.
 export class HubCards extends EventEmitter {
   #baseUrl;
   #timeoutMs;
@@ -125,20 +130,23 @@ export class HubCards extends EventEmitter {
     this.#records = new Map(Object.entries(records));
   }
 
-  // What the hub answered about `repo` at the commit `revision`, as { card, url, revision,
-  // checked_at }, or null while that is not known; asking is then started or left to its
-  // time, and `recorded` tells of the outcome. Both names come from the local cache's own
-  // directory names, which is what makes them safe to put in a URL.
+  // What the hub answered about `repo` at `revision`, a commit or CURRENT_REVISION: the
+  // card, as { card, url, revision, checked_at }; the last failure to read it, as
+  // { failure, url, revision, checked_at, attempts, retry_at }; or null when it was never
+  // asked. Until a card is read, asking is started or left to its time, and `recorded`
+  // tells of the outcome. Both names come from the local cache's directory names or from
+  // a card's `base_model` that matched the shape of a repository id, which is what makes
+  // them safe to put in a URL.
   cardOf(repo, revision) {
     // The hub takes a repository's name in any case, so one spelling stands for all.
     const key = `${repo.toLowerCase()}@${revision}`;
-    const record = this.#records.get(key);
+    const record = this.#records.get(key) ?? null;
     if (record?.card) return record;
     if (this.#enabled() && !this.#pending.has(key)) {
       this.#pending.add(key);
       this.#after(record ? Date.parse(record.retry_at) - Date.now() : 0, () => this.#enqueue({ key, repo, revision }));
     }
-    return null;
+    return record;
   }
 
   // Everything learned so far, to be stored and given back as `records` the next time.
@@ -208,7 +216,7 @@ export class HubCards extends EventEmitter {
       this.#pending.add(key);
       this.#after(wait, () => this.#enqueue({ key, repo, revision }));
     }
-    this.emit('recorded', Boolean(card));
+    this.emit('recorded');
   }
 
   #keep(key, record) {

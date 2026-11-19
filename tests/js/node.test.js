@@ -534,7 +534,7 @@ test('a model is shared and sold by the license its file declares, until its own
     'research-stories': ['Mistral Non-Production License', false, false, false, 'model-file'],
     'open-stories': ['Apache-2.0', true, true, true, 'model-file'],
     // No license declared: shared for credit, marked, and never sold.
-    'silent-stories': ['unknown', true, true, false, null],
+    'silent-stories': ['unknown', true, true, false, 'model-file'],
   });
   const researchModel = provider.sidecar.state().engines[0].models[0];
   assert.deepEqual(researchModel.license.declared, { id: 'other', name: 'mnpl', link: null });

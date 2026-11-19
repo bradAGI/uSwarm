@@ -18,7 +18,7 @@ import { Engine, modelIdOf } from '../../server/engines.js';
 import { readGguf } from '../../server/gguf-header.js';
 import { countWeights, findSnapshot, hubCacheDir, readConfig } from '../../server/hf-snapshot.js';
 import { LICENSE_TERMS, PERMISSIONS, UNKNOWN_TERMS, licenseKey, termsOf } from '../../server/license-terms.js';
-import { LICENSE_SOURCES } from '../../server/licenses.js';
+import { CHECK_STATUSES, LICENSE_SOURCES } from '../../server/licenses.js';
 import { ModelFacts, SOURCES } from '../../server/model-facts.js';
 import { BIG_ENDIAN_MODEL, ENGINES, MLX_MODEL, MODEL, MODEL_FINGERPRINT, MODEL_PARAMETERS, ON_APPLE_SILICON, ROOT, freePort, scratchDir, sha256OfFile, startNode, startUntil } from './helpers.js';
 
@@ -32,12 +32,19 @@ const OLLAMA_MANIFEST_TYPE = 'application/vnd.docker.distribution.manifest.v2+js
 const OLLAMA_WEIGHTS_TYPE = 'application/vnd.ollama.image.model';
 // The weights of SmolLM-135M-Instruct, as its publisher's files and every GGUF made from them count them.
 const SMOLLM_PARAMETERS = 134_515_008;
-const EVERY_FIELD = ['format', 'parameters', 'bits_per_weight', 'file_bytes', 'architecture', 'declared_name', 'license', 'license_source', 'license_lookup', 'base_models', 'fingerprint', 'manifest_digest'];
+const EVERY_FIELD = ['format', 'parameters', 'bits_per_weight', 'file_bytes', 'architecture', 'declared_name', 'license', 'license_check', 'base_models', 'base_licenses', 'fingerprint', 'manifest_digest'];
 const COMMIT = 'a'.repeat(40);
 const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] };
 const run = promisify(execFile);
 const sha256 = data => createHash('sha256').update(data).digest('hex');
 const readJson = async path => JSON.parse(await readFile(path, 'utf8'));
+const notLookedUp = reason => ({ status: 'not-looked-up', source: null, url: null, checked_at: null, failure: null, retry_at: null, reason });
+// Nothing at all was read of a model: every field is null, and its license says why it was not looked up.
+const assertNothingRead = (facts, reason, label) => {
+  assert.equal(facts.source, null, label);
+  assert.deepEqual(EVERY_FIELD.filter(field => field !== 'license_check' && facts[field] !== null), [], label);
+  assert.deepEqual(facts.license_check, notLookedUp(reason), label);
+};
 
 const HUB_CACHE = hubCacheDir();
 const MLX_SNAPSHOT = await findSnapshot(HUB_CACHE, MLX_MODEL);
@@ -79,10 +86,15 @@ function assertWellFormed(facts) {
   assert.ok(facts.source === null || SOURCES.includes(facts.source));
   assert.deepEqual(Object.keys(facts).sort(), ['source', 'hashing', ...EVERY_FIELD].sort());
   if (facts.license) assert.ok(facts.license.id !== null || facts.license.name !== null);
-  // A license always says where it was read, and nothing is cited for a license that is not there.
-  assert.equal(facts.license === null, facts.license_source === null);
-  if (facts.license) assert.ok(LICENSE_SOURCES.includes(facts.license_source));
-  assert.equal(facts.license_lookup !== null, facts.license_source === 'hugging-face');
+  // Every model says what was checked for its license: a license found says where, and only a lookup has a URL.
+  const check = facts.license_check;
+  assert.ok(CHECK_STATUSES.includes(check.status));
+  assert.equal(facts.license !== null, check.status === 'stated');
+  if (check.source !== null) assert.ok(LICENSE_SOURCES.includes(check.source));
+  assert.equal(check.url !== null, check.source === 'hugging-face' && check.status !== 'looking-up');
+  assert.equal(check.reason !== null, check.status === 'not-looked-up');
+  // A base's license is only ever compared with one the model declares.
+  if (facts.base_licenses) assert.ok(facts.license && facts.base_models.length === facts.base_licenses.length);
   if (facts.parameters !== null) assert.ok(Number.isSafeInteger(facts.parameters) && facts.parameters > 0);
   // Whatever fingerprint a node works out for itself is one a peer would accept on the wire.
   if (facts.fingerprint) assert.deepEqual(normalizeFingerprint(facts.fingerprint), facts.fingerprint);
@@ -130,9 +142,10 @@ test('a GGUF file gives the facts in its header, and its fingerprint once the fi
     architecture: header.metadata['general.architecture'],
     declared_name: header.metadata['general.name'],
     license: null,
-    license_source: null,
-    license_lookup: null,
+    // The file was read, and it states no license.
+    license_check: { status: 'none-stated', source: 'model-file', url: null, checked_at: null, failure: null, retry_at: null, reason: null },
     base_models: null,
+    base_licenses: null,
     manifest_digest: null,
   };
 
@@ -164,8 +177,7 @@ test('a file that is not a model, or is not there, gives no facts, no fingerprin
   const facts = await openFacts();
   for (const path of [join(ROOT, 'package.json'), join(await scratchDir(), 'absent.gguf'), ROOT]) {
     const nothing = await facts.ofGgufFile(path);
-    assert.equal(nothing.source, null, path);
-    assert.deepEqual(EVERY_FIELD.filter(field => nothing[field] !== null), [], path);
+    assertNothingRead(nothing, 'not-hugging-face', path);
     assert.equal(nothing.hashing, false, path);
   }
 });
@@ -382,9 +394,7 @@ test('an engine with nothing to tell a model by, an unreachable one and one on a
   assert.deepEqual(await namesOf({ url: `${node.url}/v1` }), [engine.model]);
 
   for (const unknown of [{ url: `${node.url}/v1` }, { url: `${node.url}/v1`, apiKey: 'secret' }, await nowhere()]) {
-    const nothing = await describedBy(facts, unknown, engine.model);
-    assert.equal(nothing.source, null);
-    assert.deepEqual(EVERY_FIELD.filter(field => nothing[field] !== null), []);
+    assertNothingRead(await describedBy(facts, unknown, engine.model), 'not-hugging-face', unknown.url);
   }
   // Only a loopback address is taken for this machine: the same engine, with a file that could be read,
   // reached through the any-address is one whose files are elsewhere. What it counted itself still stands.
@@ -392,6 +402,8 @@ test('an engine with nothing to tell a model by, an unreachable one and one on a
   assert.deepEqual(await namesOf(anyAddress), [engine.model]);
   const elsewhere = await describedBy(facts, anyAddress, engine.model);
   assert.deepEqual([elsewhere.source, elsewhere.parameters, elsewhere.fingerprint, elsewhere.hashing], ['engine', MODEL_PARAMETERS, null, false]);
+  // Nor is its license looked for: the file that would say it is on another machine.
+  assert.deepEqual(elsewhere.license_check, notLookedUp('remote-engine'));
   // Without the /v1 suffix there is no telling where the engine's own endpoints are.
   assert.equal((await describedBy(facts, { url: engine.url.replace(/\/v1$/, '') }, engine.model)).fingerprint, null);
 });
@@ -435,7 +447,7 @@ test('Ollama states the SHA-256 of the weights it holds, the same its registry p
   assert.deepEqual([facts.source, facts.format, facts.parameters, facts.architecture], ['ollama', 'gguf', SMOLLM_PARAMETERS, 'llama']);
   assert.ok(facts.bits_per_weight > 4 && facts.bits_per_weight < 8, String(facts.bits_per_weight));
   assert.ok(facts.file_bytes >= weights.size);
-  assert.deepEqual([facts.license, facts.license_source], [{ id: 'apache-2.0', name: null, link: null }, 'ollama']);
+  assert.deepEqual([facts.license, facts.license_check.status, facts.license_check.source], [{ id: 'apache-2.0', name: null, link: null }, 'stated', 'ollama']);
   assertWellFormed(facts);
   assert.equal(described.get('never-pulled:latest').source, null);
 });

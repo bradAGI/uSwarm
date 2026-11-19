@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
+import { isDeepStrictEqual } from 'node:util';
 
-import { PERMISSIONS, UNKNOWN_TERMS, termsOf } from './license-terms.js';
+import { PERMISSIONS, UNKNOWN_TERMS, licenseKey, termsOf } from './license-terms.js';
 
 const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isPermission = [value => PERMISSIONS.includes(value), `Must be one of ${PERMISSIONS.join(', ')}`];
@@ -16,11 +17,26 @@ const OVERRIDE_RULES = {
 
 export class InvalidLicenseOverrides extends Error {}
 
-// Where a license shown for a model can have come from: the model's own file, Ollama's
-// account of the file it holds, the model's card in the local Hugging Face cache, that
-// card as looked up on Hugging Face, or the owner's licenses.json.
+// Where a license shown for a model can have been looked for: the model's own file,
+// Ollama's account of the file it holds, the model's card in the local Hugging Face
+// cache, that card as looked up on Hugging Face, or the owner's licenses.json.
 const STATED_BY_OWNER = 'owner';
 export const LICENSE_SOURCES = ['model-file', 'ollama', 'local-card', 'hugging-face', STATED_BY_OWNER];
+
+// What came of looking for a model's license (the `status` of a check, see licenseOf):
+// a license was found; the source was read and states none; looking it up failed; the
+// lookup is under way; or nothing was looked at, for one of NOT_LOOKED_UP_REASONS.
+export const CHECK_STATUSES = ['stated', 'none-stated', 'failed', 'looking-up', 'not-looked-up'];
+// The owner turned lookups off; nothing this node can read says where the model came
+// from; or the engine is on another machine, whose files this node cannot read.
+export const NOT_LOOKED_UP_REASONS = ['lookup-off', 'not-hugging-face', 'remote-engine'];
+
+const NO_CHECK = Object.freeze({ status: null, source: null, url: null, checked_at: null, failure: null, retry_at: null, reason: null });
+const STATED_BY_OWNER_CHECK = Object.freeze({ ...NO_CHECK, status: 'stated', source: STATED_BY_OWNER });
+
+// From least to most strict: a permission forbidden by either license is forbidden.
+const STRICTNESS = ['allowed', 'unknown', 'forbidden'];
+const PERMISSION_FIELDS = ['paid_serving', 'sharing'];
 
 // A model is offered to peers unless its license is known to forbid it; one that declares
 // no license, or one nobody has read, is still shared. It is for sale only when its
@@ -28,23 +44,75 @@ export const LICENSE_SOURCES = ['model-file', 'ollama', 'local-card', 'hugging-f
 export const mayShare = record => record.sharing !== 'forbidden';
 export const maySell = record => record.paid_serving === 'allowed';
 
+const stricter = (a, b) => (STRICTNESS.indexOf(a) >= STRICTNESS.indexOf(b) ? a : b);
+
+// What a declared license lets the owner do, in a form two licenses can be compared by:
+// two that nobody has read are the same only when they are the same license.
+function meaningOf(license) {
+  const terms = termsOf(license);
+  if (terms === UNKNOWN_TERMS) return ['unread', licenseKey(license)];
+  return [...PERMISSION_FIELDS.map(field => terms[field]), [...terms.conditions].sort()];
+}
+
+// How the license a conversion declares compares with what the models it names as its
+// base declare, as { verdict, bases }: 'conflicting' when any base declares a license
+// that permits otherwise (in either permission or in its conditions), 'agrees' when every
+// base declares one that permits the same, and 'unconfirmed' when no base differs but one
+// states nothing or could not be read. Each of `bases` is the base's license record, with
+// `model` and its own `provenance`.
+function baseCheckOf(declared, baseLicenses) {
+  const bases = baseLicenses.map(({ model, license, check }) => {
+    const { text_url, ...terms } = termsOf(license);
+    return { model, ...terms, source_url: text_url, declared: license, provenance: check };
+  });
+  const own = meaningOf(declared);
+  const declaring = bases.filter(base => base.declared);
+  const verdict = declaring.some(base => !isDeepStrictEqual(meaningOf(base.declared), own))
+    ? 'conflicting'
+    : declaring.length === bases.length ? 'agrees' : 'unconfirmed';
+  return { verdict, bases };
+}
+
+// The terms that hold under every one of `records`: each permission at its strictest,
+// and every condition any of them sets.
+function strictestOf(records) {
+  return {
+    ...Object.fromEntries(PERMISSION_FIELDS.map(field => [field, records.map(record => record[field]).reduce(stricter)])),
+    conditions: [...new Set(records.flatMap(record => record.conditions))],
+  };
+}
+
 // What the license of one of this node's models allows, as { license, paid_serving,
-// sharing, conditions, source_url, declared, provenance }. It follows from the license
-// the model itself declares (`declared`, the { id, name, link } in its facts, or null),
-// unless `overrides` (see loadLicenseOverrides) lists the model: the owner's statement
-// then replaces the verdict whole, and what it leaves out is unknown. `provenance` says
-// who that is taken from, as { source, url, checked_at }: one of LICENSE_SOURCES, or null
-// when nobody states a license, and for one looked up, what was read and when.
+// sharing, conditions, source_url, declared, provenance, base_check }. It follows from the
+// license the model itself declares (`declared`, the { id, name, link } in its facts, or
+// null), unless `overrides` (see loadLicenseOverrides) lists the model: the owner's
+// statement then replaces the verdict whole, and what it leaves out is unknown.
+//
+// `provenance` is what was checked for the license, as { status, source, url, checked_at,
+// failure, retry_at, reason }: `status` one of CHECK_STATUSES; `source` one of
+// LICENSE_SOURCES, the source read or asked; for Hugging Face, the `url` asked and when
+// (`checked_at`); for a failed lookup, its `failure` and when it is tried again
+// (`retry_at`); for none, the `reason`, one of NOT_LOOKED_UP_REASONS. Every field that
+// does not apply is null. Only a license found decides anything: a source that states
+// none, a failed lookup and one never made all leave the permissions unknown.
 //
 // A license looked up on Hugging Face decides sharing and selling as a declared one
 // does: it is the same card of the same repository at the same revision, read from its
 // publisher instead of from the disk. Either way it is the word of whoever uploaded that
-// repository, which for a re-upload is not the model's author, and may be wrong.
+// repository, which for a re-upload is not the model's author, and may be wrong. So when
+// the card a license came from names the models it was made from, their own cards are
+// read too (`base_check`, see baseCheckOf; null otherwise), and where they differ the
+// stricter of each permission and every condition apply. A base never lends a license
+// to a conversion that declares none: that would be a guess about someone else's rights.
 export function licenseOf({ name, facts }, overrides = {}) {
-  const stated = Object.hasOwn(overrides, name) ? overrides[name] : null;
-  const { text_url, ...terms } = termsOf(stated ? null : facts.license);
-  const provenance = { source: stated ? STATED_BY_OWNER : facts.license_source, url: null, checked_at: null, ...(!stated && facts.license_lookup) };
-  return { ...terms, source_url: text_url, ...stated, declared: facts.license, provenance };
+  if (Object.hasOwn(overrides, name)) {
+    const { text_url, ...terms } = UNKNOWN_TERMS;
+    return { ...terms, source_url: text_url, ...overrides[name], declared: facts.license, provenance: STATED_BY_OWNER_CHECK, base_check: null };
+  }
+  const { text_url, ...terms } = termsOf(facts.license);
+  const baseCheck = facts.license && facts.base_licenses ? baseCheckOf(facts.license, facts.base_licenses) : null;
+  const applied = baseCheck ? strictestOf([terms, ...baseCheck.bases.filter(base => base.declared)]) : {};
+  return { ...terms, ...applied, source_url: text_url, declared: facts.license, provenance: facts.license_check, base_check: baseCheck };
 }
 
 // The owner's own statements about their models: a JSON object from model name, exactly

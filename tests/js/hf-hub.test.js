@@ -7,17 +7,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { startSidecar } from '../../server/app.js';
-import { HUB_URL, HubCards, MAX_CONCURRENT, RETRY_BASE_MS, RETRY_MAX_MS, cardFromModelInfo } from '../../server/hf-hub.js';
-import { findSnapshot, hubCacheDir } from '../../server/hf-snapshot.js';
-import { termsOf } from '../../server/license-terms.js';
-import { LICENSE_SOURCES } from '../../server/licenses.js';
+import { CURRENT_REVISION, HUB_URL, HubCards, MAX_CONCURRENT, RETRY_BASE_MS, RETRY_MAX_MS, cardFromModelInfo } from '../../server/hf-hub.js';
+import { MAX_BASE_MODELS, baseModelsOf, findSnapshot, hubCacheDir } from '../../server/hf-snapshot.js';
+import { LICENSE_TERMS, termsOf } from '../../server/license-terms.js';
+import { licenseOf } from '../../server/licenses.js';
 import { ModelFacts } from '../../server/model-facts.js';
 import { InvalidSettings, SettingsStore } from '../../server/settings.js';
-import { ENGINES, MLX_MODEL, ON_APPLE_SILICON, freePort, scratchDir, settled, stateWhen } from './helpers.js';
+import { ENGINES, MLX_MODEL, MODEL, ON_APPLE_SILICON, freePort, scratchDir, settled, startChatlessEngine, stateWhen } from './helpers.js';
 import { HUB_ANSWERS, startHubReplay, targetOf } from './hub-replay.js';
 
 const TIMEOUT_MS = 300_000;
@@ -40,12 +40,31 @@ const DECLARED = {
   other: { card: { license: 'other', license_name: null, license_link: null, base_model: null }, terms: 'unknown' },
   gated: { card: { license: 'gemma', license_name: null, license_link: null, base_model: 'google/gemma-2-2b' }, terms: 'Gemma Terms of Use' },
   'renamed-target': { card: { license: 'apache-2.0', license_name: null, license_link: null, base_model: null }, terms: 'Apache-2.0' },
+  // A conversion whose card at this revision declares neither a license nor a base.
+  'no-license-stated': { card: { license: null, license_name: null, license_link: null, base_model: null }, terms: 'unknown' },
+  // Conversions labeled with a license their base does not declare: real cards, found on the hub on 2026-11-19.
+  'relabeled-forbidding': {
+    card: { license: 'apache-2.0', license_name: null, license_link: 'https://mistral.ai/licences/MNPL-0.1.md', base_model: 'mistralai/Codestral-22B-v0.1' },
+    terms: 'Apache-2.0',
+  },
+  'relabeled-with-conditions': { card: { license: 'apache-2.0', license_name: null, license_link: null, base_model: 'NousResearch/Meta-Llama-3-8B' }, terms: 'Apache-2.0' },
+};
+// The current cards of the bases those conversions name, as a node that holds no revision of them asks for them.
+const BASES = {
+  'base-agreeing': { card: { license: 'apache-2.0', license_name: null, license_link: 'https://huggingface.co/Qwen/Qwen2.5-0.5B/blob/main/LICENSE', base_model: null }, terms: 'Apache-2.0' },
+  'base-forbidding': { card: { license: 'other', license_name: 'mnpl', license_link: 'https://mistral.ai/licences/MNPL-0.1.md', base_model: null }, terms: 'Mistral Non-Production License' },
+  'base-with-conditions': { card: { license: 'other', license_name: 'llama3', license_link: 'LICENSE', base_model: null }, terms: 'Meta Llama 3 Community License' },
 };
 const NOT_A_MODEL = ['renamed', 'missing-repo', 'missing-revision'];
-const KNOWN_LICENSES = 5;
+const KNOWN_LICENSES = 7;
+const NO_CHECK = { status: null, source: null, url: null, checked_at: null, failure: null, retry_at: null, reason: null };
+const LOOKING_UP = { ...NO_CHECK, status: 'looking-up', source: 'hugging-face' };
+const notLookedUp = reason => ({ ...NO_CHECK, status: 'not-looked-up', reason });
 // What Node's own HTTP client puts on a request; none of it tells one machine from another.
 const GENERIC_HEADERS = ['accept', 'accept-encoding', 'accept-language', 'connection', 'host', 'sec-fetch-mode', 'user-agent'];
 const HUB_TOKEN_VARIABLES = ['HF_TOKEN', 'HUGGING_FACE_HUB_TOKEN'];
+// What mlx_lm.server looks for in a cached repository before it lists it as a model.
+const MLX_LISTED_FILES = ['config.json', 'model.safetensors.index.json', 'tokenizer_config.json'];
 
 const readJson = async path => JSON.parse(await readFile(path, 'utf8'));
 const elapsed = record => Date.parse(record.retry_at) - Date.parse(record.checked_at);
@@ -60,7 +79,7 @@ function openCards(t, hub, options) {
 async function lookedUp(cards, name) {
   const { repo, revision } = targetOf(HUB_ANSWERS[name]);
   const recorded = once(cards, 'recorded');
-  assert.equal(cards.cardOf(repo, revision), null);
+  assert.equal(cards.cardOf(repo, revision)?.card, undefined);
   await recorded;
   return cards.records()[`${repo.toLowerCase()}@${revision}`];
 }
@@ -80,9 +99,24 @@ async function openFacts(t, hub, { path, hubCache, enabled = () => true } = {}) 
   return facts;
 }
 
+const isLookingUp = facts => [facts.license_check, ...(facts.base_licenses ?? []).map(base => base.check)].some(check => check.status === 'looking-up');
+
+// The facts of a cached repository once nothing about its license or its bases' is being looked up.
+async function settledFacts(facts, repo) {
+  for (;;) {
+    const changed = once(facts, 'changed');
+    const read = await facts.ofCachedRepo(repo);
+    if (!isLookingUp(read)) return read;
+    await changed;
+  }
+}
+
+// The URL a node pointed at `hub` asks for the current card of `repo`.
+const currentCardUrl = (hub, repo) => `${hub.url}/api/models/${repo}/revision/${CURRENT_REVISION}?expand[]=cardData`;
+
 test('the hub\'s answers about real repositories are read for what their cards declare', () => {
-  assert.deepEqual(Object.keys(HUB_ANSWERS).sort(), [...Object.keys(DECLARED), ...NOT_A_MODEL].sort());
-  for (const [name, { card }] of Object.entries(DECLARED)) assert.deepEqual(cardFromModelInfo(HUB_ANSWERS[name].body), card, name);
+  assert.deepEqual(Object.keys(HUB_ANSWERS).sort(), [...Object.keys(DECLARED), ...Object.keys(BASES), ...NOT_A_MODEL].sort());
+  for (const [name, { card }] of Object.entries({ ...DECLARED, ...BASES })) assert.deepEqual(cardFromModelInfo(HUB_ANSWERS[name].body), card, name);
   for (const name of NOT_A_MODEL) assert.equal(cardFromModelInfo(HUB_ANSWERS[name].body), null, name);
 });
 
@@ -110,20 +144,22 @@ test('a model with no card on this device gets the license its repository declar
 
     const learned = once(facts, 'changed');
     const before = await facts.ofCachedRepo(repo);
-    assert.deepEqual([before.license, before.license_source, before.license_lookup, before.base_models], [null, null, null, null], name);
+    assert.deepEqual([before.license, before.license_check, before.base_models, before.base_licenses], [null, LOOKING_UP, null, null], name);
     await learned;
     const read = await facts.ofCachedRepo(repo);
 
-    const path = answer.url.slice(HUB_URL.length);
     const bases = card.base_model && [card.base_model];
+    const checked = { ...NO_CHECK, status: card.license ? 'stated' : 'none-stated', source: 'hugging-face', url: hub.url + answer.url.slice(HUB_URL.length), checked_at: read.license_check.checked_at };
+    assert.deepEqual([read.license_check, read.base_models], [checked, bases], name);
+    assert.ok(Date.now() - Date.parse(read.license_check.checked_at) < TIMEOUT_MS, name);
     if (card.license === null) {
-      // Nothing is taken from the model it was made from: that would be a guess about someone else's rights.
-      assert.deepEqual([read.license, read.license_source, read.license_lookup, read.base_models], [null, null, null, bases], name);
+      // Nothing is taken from the model it was made from, nor asked of it: that would be a guess about someone else's rights.
+      assert.deepEqual([read.license, read.base_licenses], [null, null], name);
     } else {
       const link = URL.canParse(card.license_link ?? '') ? card.license_link : null;
       assert.deepEqual(read.license, { id: card.license, name: card.license_name, link }, name);
-      assert.deepEqual([read.license_source, read.license_lookup.url, read.base_models], ['hugging-face', hub.url + path, bases], name);
-      assert.ok(Date.now() - Date.parse(read.license_lookup.checked_at) < TIMEOUT_MS, name);
+      // The card's base is asked about next.
+      assert.deepEqual(read.base_licenses, bases && bases.map(model => ({ model, license: null, check: LOOKING_UP })), name);
     }
     assert.equal(termsOf(read.license).license, terms, name);
     if (terms !== 'unknown') known++;
@@ -131,7 +167,7 @@ test('a model with no card on this device gets the license its repository declar
   assert.equal(known, KNOWN_LICENSES);
 });
 
-test('a card on this device is read in place, and nothing is asked about it', async t => {
+test('a card on this device is read in place, and only the base it names is asked about', async t => {
   const hub = await startHubReplay(t);
   const target = targetOf(HUB_ANSWERS['named-license']);
   const hubCache = await scratchDir();
@@ -140,8 +176,15 @@ test('a card on this device is read in place, and nothing is asked about it', as
   const facts = await openFacts(t, hub, { hubCache });
 
   const read = await facts.ofCachedRepo(target.repo);
-  assert.deepEqual([read.license, read.license_source, read.license_lookup, read.base_models], [{ id: 'mit', name: null, link: null }, 'local-card', null, ['someone/base']]);
-  assert.deepEqual(await hub.seen(), []);
+  assert.deepEqual([read.license, read.license_check, read.base_models], [{ id: 'mit', name: null, link: null }, { ...NO_CHECK, status: 'stated', source: 'local-card' }, ['someone/base']]);
+  // Only the base it names is asked about, to compare.
+  assert.deepEqual((await hub.seen()).map(request => request.path), [`/api/models/someone/base/revision/${CURRENT_REVISION}?expand[]=cardData`]);
+
+  // A card here that states no license is an answer too, and nothing more is asked.
+  await writeFile(join(snapshot, 'README.md'), '---\nbase_model: someone/other-base\n---\n');
+  const silent = await facts.ofCachedRepo(target.repo);
+  assert.deepEqual([silent.license, silent.license_check, silent.base_licenses], [null, { ...NO_CHECK, status: 'none-stated', source: 'local-card' }, null]);
+  assert.equal((await hub.seen()).length, 1);
 });
 
 test('what was looked up is kept in the facts cache and never asked for again', async t => {
@@ -152,19 +195,115 @@ test('what was looked up is kept in the facts cache and never asked for again', 
   await cachedWithoutCard(hubCache, target);
   const path = join(await scratchDir(), 'model-facts.json');
   const facts = await openFacts(t, hub, { path, hubCache });
-  const learned = once(facts, 'changed');
-  await facts.ofCachedRepo(target.repo);
-  await learned;
-  const first = await facts.ofCachedRepo(target.repo);
+  const first = await settledFacts(facts, target.repo);
   await facts.close();
 
-  const [stored] = Object.values((await readJson(path)).lookups);
+  const [stored, base] = Object.values((await readJson(path)).lookups);
   assert.deepEqual([stored.card, stored.revision, stored.url], [DECLARED['conversion-with-license'].card, target.revision, hub.url + answer.url.slice(HUB_URL.length)]);
-  assert.equal(stored.checked_at, first.license_lookup.checked_at);
+  assert.equal(stored.checked_at, first.license_check.checked_at);
+  assert.deepEqual([base.card, base.revision, base.url], [BASES['base-agreeing'].card, CURRENT_REVISION, currentCardUrl(hub, 'Qwen/Qwen2.5-0.5B')]);
 
   const again = await openFacts(t, hub, { path, hubCache });
   assert.deepEqual(await again.ofCachedRepo(target.repo), first);
+  assert.equal((await hub.seen()).length, 2);
+});
+
+test('a conversion\'s license is compared with what the model it names as its base declares', async t => {
+  // The conversion, what its base's card makes of the license, and the permissions that follow.
+  const cases = [
+    ['conversion-with-license', 'Qwen/Qwen2.5-0.5B', 'agrees', ['allowed', 'allowed'], LICENSE_TERMS['apache-2.0'].conditions],
+    ['relabeled-forbidding', 'mistralai/Codestral-22B-v0.1', 'conflicting', ['forbidden', 'forbidden'], [...LICENSE_TERMS['apache-2.0'].conditions, ...LICENSE_TERMS.mnpl.conditions]],
+    ['relabeled-with-conditions', 'NousResearch/Meta-Llama-3-8B', 'conflicting', ['allowed', 'allowed'], [...LICENSE_TERMS['apache-2.0'].conditions, ...LICENSE_TERMS.llama3.conditions]],
+    // The hub has no card it will give for this base: the conversion's license stands, unconfirmed.
+    ['named-license', 'Qwen/Qwen2.5-3B', 'unconfirmed', ['forbidden', 'unknown'], LICENSE_TERMS['qwen-research'].conditions],
+  ];
+  for (const [name, base, verdict, [paid, sharing], conditions] of cases) {
+    const hub = await startHubReplay(t);
+    const target = targetOf(HUB_ANSWERS[name]);
+    const hubCache = await scratchDir();
+    await cachedWithoutCard(hubCache, target);
+    const facts = await openFacts(t, hub, { hubCache });
+
+    const read = await settledFacts(facts, target.repo);
+    const record = licenseOf({ name: target.repo, facts: read });
+    assert.deepEqual([record.license, record.base_check.verdict, record.paid_serving, record.sharing], [DECLARED[name].terms, verdict, paid, sharing], name);
+    assert.deepEqual(new Set(record.conditions), new Set(conditions), name);
+    const [checked] = record.base_check.bases;
+    assert.deepEqual([checked.model, checked.provenance.source, checked.provenance.url], [base, 'hugging-face', currentCardUrl(hub, base)], name);
+    if (verdict === 'unconfirmed') {
+      assert.equal(checked.provenance.status, 'failed', name);
+      assert.match(checked.provenance.failure, /sign-in/, name);
+      assert.equal(Date.parse(checked.provenance.retry_at) - Date.parse(checked.provenance.checked_at), RETRY_BASE_MS, name);
+    } else {
+      assert.equal(checked.provenance.status, 'stated', name);
+    }
+    // One request for the conversion and one for its base.
+    assert.equal((await hub.seen()).length, 2, name);
+  }
+});
+
+test('a base is read from this device where it can be, and otherwise asked about at the revision held, or at its current card', async t => {
+  const hub = await startHubReplay(t);
+  const target = targetOf(HUB_ANSWERS['conversion-with-license']);
+  const base = 'Qwen/Qwen2.5-0.5B';
+  const hubCache = await scratchDir();
+  await cachedWithoutCard(hubCache, target);
+  const baseSnapshot = await cachedWithoutCard(hubCache, { repo: base, revision: target.revision.replace(/^./, 'b') });
+  const facts = await openFacts(t, hub, { hubCache });
+
+  // Held without its card: asked about at the revision held, which the hub here has no card for.
+  const pinned = await settledFacts(facts, target.repo);
+  assert.equal((await hub.seen()).at(-1).path, `/api/models/${base}/revision/${target.revision.replace(/^./, 'b')}?expand[]=cardData`);
+  assert.equal(pinned.base_licenses[0].check.status, 'failed');
+
+  // Held with its card: read here, and nothing more is asked.
+  await writeFile(join(baseSnapshot, 'README.md'), '---\nlicense: apache-2.0\n---\n');
+  const local = await facts.ofCachedRepo(target.repo);
+  assert.deepEqual(local.base_licenses, [{ model: base, license: { id: 'apache-2.0', name: null, link: null }, check: { ...NO_CHECK, status: 'stated', source: 'local-card' } }]);
+  assert.equal(licenseOf({ name: target.repo, facts: local }).base_check.verdict, 'agrees');
+  assert.equal((await hub.seen()).length, 2);
+});
+
+test('a base is asked about only while lookups are on, and only once', async t => {
+  const hub = await startHubReplay(t);
+  const target = targetOf(HUB_ANSWERS['relabeled-forbidding']);
+  const hubCache = await scratchDir();
+  await cachedWithoutCard(hubCache, target);
+  const path = join(await scratchDir(), 'model-facts.json');
+  let enabled = true;
+  const facts = await openFacts(t, hub, { path, hubCache, enabled: () => enabled });
+
+  // The conversion's own card is read; then the owner turns lookups off before its base is asked about.
+  const learned = once(facts, 'changed');
+  await facts.ofCachedRepo(target.repo);
+  await learned;
+  enabled = false;
+  const off = await facts.ofCachedRepo(target.repo);
+  assert.deepEqual(off.base_licenses, [{ model: 'mistralai/Codestral-22B-v0.1', license: null, check: notLookedUp('lookup-off') }]);
+  const unconfirmed = licenseOf({ name: target.repo, facts: off });
+  assert.deepEqual([unconfirmed.base_check.verdict, unconfirmed.sharing], ['unconfirmed', 'allowed']);
   assert.equal((await hub.seen()).length, 1);
+
+  enabled = true;
+  const on = await settledFacts(facts, target.repo);
+  assert.equal(licenseOf({ name: target.repo, facts: on }).base_check.verdict, 'conflicting');
+  await facts.close();
+
+  const again = await openFacts(t, hub, { path, hubCache });
+  assert.deepEqual(await again.ofCachedRepo(target.repo), on);
+  assert.equal((await hub.seen()).length, 2);
+});
+
+test('the bases a card names are read whatever shape the card gives them in, and up to a bound', () => {
+  const self = 'someone/conversion';
+  assert.deepEqual(baseModelsOf({ base_model: ' Qwen/Qwen2.5-0.5B ' }, self), ['Qwen/Qwen2.5-0.5B']);
+  assert.deepEqual(baseModelsOf({
+    base_model: ['Qwen/Qwen2.5-0.5B', 'qwen/qwen2.5-0.5b', 'https://huggingface.co/google/gemma-2-2b', 'Someone/Conversion', 'not a repository', '../etc', 'someone/..', 7, null],
+  }, self), ['Qwen/Qwen2.5-0.5B', 'google/gemma-2-2b']);
+  assert.equal(baseModelsOf({ base_model: [self] }, self), null);
+  assert.equal(baseModelsOf({ license: 'mit' }, self), null);
+  const many = Array.from({ length: 20 }, (_, i) => `someone/base-${i}`);
+  assert.deepEqual(baseModelsOf({ base_model: many }, self), many.slice(0, MAX_BASE_MODELS));
 });
 
 test('a lookup sends the repository and its revision, and nothing that tells who asks', async t => {
@@ -232,7 +371,8 @@ test('a lookup that fails is recorded with its reason and not repeated until its
     assert.match(record.failure, reason);
     assert.deepEqual([record.card, record.attempts, record.revision, elapsed(record)], [undefined, 1, revision, RETRY_BASE_MS], String(reason));
     const asked = (await hub.seen()).length;
-    assert.equal(cards.cardOf(repo, revision), null);
+    // Until it is tried again, what is known is the failure.
+    assert.deepEqual(cards.cardOf(repo, revision), record);
     assert.equal((await hub.seen()).length, asked, String(reason));
   }
   assert.deepEqual(await elsewhere.seen(), []);
@@ -248,7 +388,7 @@ test('a failed lookup is tried again once its time has passed, each time after t
   const failedAt = (attempts, retryAt) => ({ [key]: { failure: 'earlier', url: null, revision, checked_at: new Date(0).toISOString(), attempts, retry_at: new Date(retryAt).toISOString() } });
 
   const waiting = openCards(t, hub, { records: failedAt(1, Date.now() + RETRY_BASE_MS) });
-  assert.equal(waiting.cardOf(repo, revision), null);
+  assert.equal(waiting.cardOf(repo, revision).failure, 'earlier');
   assert.deepEqual(await hub.seen(), []);
 
   const due = openCards(t, hub, { records: failedAt(1, Date.now() - SECOND_MS) });
@@ -306,43 +446,97 @@ test('only a few lookups are under way at once', async t => {
   assert.equal(hub.requests.length, MAX_CONCURRENT);
 });
 
-test('a node shows the license it looked up for an MLX model, asks nothing while lookups are off, and asks once', { timeout: TIMEOUT_MS, skip: !ON_APPLE_SILICON && 'MLX runs only on Apple Silicon' }, async t => {
-  const answer = HUB_ANSWERS.permissive;
-  const { repo, revision } = targetOf(answer);
-  assert.equal(repo, MLX_MODEL);
-  const snapshot = await findSnapshot(hubCacheDir(), MLX_MODEL);
-  if (snapshot?.commit !== revision) return t.skip(`the Hugging Face cache does not hold ${MLX_MODEL} at the revision the saved answer is about`);
-  if (await readFile(join(snapshot.dir, 'README.md'), 'utf8').catch(e => (e.code === 'ENOENT' ? null : Promise.reject(e))) !== null) return t.skip('the cache holds the model\'s card, so nothing is looked up');
+test('a node\'s state says, for every model, what was checked for its license and what its base declares', { timeout: TIMEOUT_MS, skip: !ON_APPLE_SILICON && 'MLX runs only on Apple Silicon' }, async t => {
+  const served = await findSnapshot(hubCacheDir(), MLX_MODEL);
+  if (!served) return t.skip(`the Hugging Face cache does not hold ${MLX_MODEL}`);
+  // A Hugging Face cache of the test's own. MLX loads the model it serves from there, at the
+  // revision the saved answer is about, and lists the other repositories in it beside it:
+  // each holds the files mlx_lm.server looks for, and none holds its card.
+  const hubCache = await scratchDir();
+  const servedTarget = targetOf(HUB_ANSWERS.permissive);
+  assert.equal(servedTarget.repo, MLX_MODEL);
+  const servedHere = await cachedWithoutCard(hubCache, servedTarget);
+  for (const file of await readdir(served.dir)) if (file !== 'README.md') await symlink(join(served.dir, file), join(servedHere, file));
+  const listed = ['conversion-with-license', 'no-license-stated', 'relabeled-forbidding', 'relabeled-with-conditions', 'missing-repo'];
+  for (const name of listed) {
+    const snapshot = await cachedWithoutCard(hubCache, targetOf(HUB_ANSWERS[name]));
+    for (const file of MLX_LISTED_FILES) await copyFile(join(served.dir, file), join(snapshot, file));
+  }
+  const environment = { HF_HUB_CACHE: hubCache, HF_HUB_OFFLINE: '1' };
+  const before = Object.fromEntries(Object.keys(environment).map(name => [name, process.env[name]]));
+  Object.assign(process.env, environment);
+  t.after(() => Object.entries(before).forEach(([name, value]) => (value === undefined ? delete process.env[name] : (process.env[name] = value))));
+
   const hub = await startHubReplay(t);
-  const engine = await ENGINES.mlx(t);
+  const [mlx, gguf, chatless] = await Promise.all([ENGINES.mlx(t), ENGINES['llama-server'](t, MODEL, { alias: 'stories' }), startChatlessEngine(t)]);
+  // The same MLX, by a name the node does not take for this machine, as an engine elsewhere on the network would be.
+  const remote = mlx.url.replace('127.0.0.1', 'localhost.');
   const dataDir = await scratchDir();
-  const ofModel = state => state.engines[0].models.find(model => model.name === MLX_MODEL);
-  const asksAbout = requests => requests.filter(request => request.path.startsWith(`/api/models/${MLX_MODEL}/`)).length;
   const start = async settings => {
     const node = await startSidecar({ dataDir, port: 0, hubUrl: hub.url, settings });
     t.after(() => node.close());
     return node;
   };
+  const modelsOf = state => Object.fromEntries(state.engines.flatMap(engine => engine.models.map(model => [engine.url === remote ? `remote ${model.name}` : model.name, model])));
+  const repoOf = name => targetOf(HUB_ANSWERS[name]).repo;
+  const fromMlx = [MLX_MODEL, ...listed.map(repoOf)];
+  const lookedUpUrl = name => hub.url + HUB_ANSWERS[name].url.slice(HUB_URL.length);
+  const pending = model => ['looking-up', 'not-looked-up'].includes(model.license.provenance.status)
+    || model.license.base_check?.bases.some(base => base.provenance.status === 'looking-up');
 
-  const node = await start({ ...ALONE, engines: [engine.url], license_lookup: false });
-  const unknown = ofModel(await stateWhen(node, settled));
-  assert.deepEqual([unknown.license.license, unknown.license.provenance, unknown.sellable], ['unknown', { source: null, url: null, checked_at: null }, false]);
+  // Off: nothing is asked, and each model says why its license was not looked up.
+  const node = await start({ ...ALONE, engines: [mlx.url, remote, gguf.url, chatless.url], license_lookup: false });
+  const off = modelsOf(await stateWhen(node, state => settled(state) && fromMlx.every(repo => modelsOf(state)[repo] && modelsOf(state)[`remote ${repo}`])));
+  for (const repo of fromMlx) {
+    assert.deepEqual([off[repo].license.provenance, off[repo].license.license, off[repo].sellable], [notLookedUp('lookup-off'), 'unknown', false], repo);
+    assert.deepEqual(off[`remote ${repo}`].license.provenance, notLookedUp('remote-engine'), repo);
+  }
+  assert.deepEqual(off[chatless.model].license.provenance, notLookedUp('not-hugging-face'));
+  assert.deepEqual(off.stories.license.provenance, { ...NO_CHECK, status: 'none-stated', source: 'model-file' });
   assert.deepEqual(await hub.seen(), []);
 
+  // On: every model's own card is read, then the card of the base it names.
   await node.sidecar.updateSettings({ license_lookup: true });
-  const found = ofModel(await stateWhen(node, state => ofModel(state).license.provenance.source !== null));
-  assert.deepEqual([found.license.license, found.license.declared, found.shareable, found.sellable], ['Apache-2.0', { id: 'apache-2.0', name: null, link: null }, true, true]);
-  assert.equal(found.license.provenance.source, 'hugging-face');
-  assert.ok(LICENSE_SOURCES.includes(found.license.provenance.source));
-  assert.equal(found.license.provenance.url, hub.url + answer.url.slice(HUB_URL.length));
-  assert.ok(Date.now() - Date.parse(found.license.provenance.checked_at) < TIMEOUT_MS);
-  assert.equal(asksAbout(await hub.seen()), 1);
+  const on = modelsOf(await stateWhen(node, state => fromMlx.every(repo => !pending(modelsOf(state)[repo]))));
+  const found = (name, status) => ({ ...NO_CHECK, status, source: 'hugging-face', url: lookedUpUrl(name), checked_at: on[repoOf(name)].license.provenance.checked_at });
+  const summary = model => [model.license.license, model.license.base_check?.verdict ?? null, model.license.sharing, model.license.paid_serving, model.shareable, model.sellable];
+
+  assert.deepEqual(on[MLX_MODEL].license.provenance, found('permissive', 'stated'));
+  assert.deepEqual(summary(on[MLX_MODEL]), ['Apache-2.0', null, 'allowed', 'allowed', true, true]);
+  assert.deepEqual(summary(on[repoOf('conversion-with-license')]), ['Apache-2.0', 'agrees', 'allowed', 'allowed', true, true]);
+  // Checked, and its page states no license: not the same as never checked, and nothing is allowed by it.
+  assert.deepEqual(on[repoOf('no-license-stated')].license.provenance, found('no-license-stated', 'none-stated'));
+  assert.deepEqual([...summary(on[repoOf('no-license-stated')]), on[repoOf('no-license-stated')].license.declared], ['unknown', null, 'unknown', 'unknown', true, false, null]);
+  // A relabeled conversion: both licenses are shown, each with where it was read, and the stricter applies.
+  const forbidding = on[repoOf('relabeled-forbidding')].license;
+  assert.deepEqual(summary(on[repoOf('relabeled-forbidding')]), ['Apache-2.0', 'conflicting', 'forbidden', 'forbidden', false, false]);
+  assert.deepEqual([forbidding.provenance, forbidding.base_check.bases.map(base => [base.model, base.license, base.provenance.status, base.provenance.url])], [
+    found('relabeled-forbidding', 'stated'),
+    [['mistralai/Codestral-22B-v0.1', 'Mistral Non-Production License', 'stated', currentCardUrl(hub, 'mistralai/Codestral-22B-v0.1')]],
+  ]);
+  const withConditions = on[repoOf('relabeled-with-conditions')];
+  assert.deepEqual(summary(withConditions), ['Apache-2.0', 'conflicting', 'allowed', 'allowed', true, true]);
+  for (const condition of LICENSE_TERMS.llama3.conditions) assert.ok(withConditions.license.conditions.includes(condition), condition);
+  // A lookup that failed says why, and when it is tried again.
+  const failed = on[repoOf('missing-repo')].license.provenance;
+  assert.deepEqual([failed.status, failed.source, failed.url, summary(on[repoOf('missing-repo')])], ['failed', 'hugging-face', lookedUpUrl('missing-repo'), ['unknown', null, 'unknown', 'unknown', true, false]]);
+  assert.match(failed.failure, /sign-in/);
+  assert.equal(Date.parse(failed.retry_at) - Date.parse(failed.checked_at), RETRY_BASE_MS);
+  // Each repository and each base was asked about once.
+  const asked = (await hub.seen()).map(request => request.path);
+  assert.equal(asked.length, fromMlx.length + 3);
+  assert.equal(new Set(asked).size, asked.length);
   await node.close();
 
+  // What was learned is kept, and the owner's own terms still win over a conflict.
+  await writeFile(join(dataDir, 'licenses.json'), JSON.stringify({ [repoOf('relabeled-forbidding')]: { license: 'Terms agreed with Mistral AI', sharing: 'allowed', paid_serving: 'allowed' } }));
   const again = await start({});
-  assert.deepEqual(ofModel(again.sidecar.state()).license, found.license);
+  const kept = modelsOf(await stateWhen(again, state => settled(state) && fromMlx.every(repo => modelsOf(state)[repo])));
+  for (const repo of fromMlx.filter(repo => repo !== repoOf('relabeled-forbidding'))) assert.deepEqual(kept[repo].license, on[repo].license, repo);
+  const owned = kept[repoOf('relabeled-forbidding')].license;
+  assert.deepEqual([owned.license, owned.sharing, owned.provenance.source, owned.base_check], ['Terms agreed with Mistral AI', 'allowed', 'owner', null]);
   await again.sidecar.refreshEngines();
-  assert.equal(asksAbout(await hub.seen()), 1);
+  assert.equal((await hub.seen()).length, asked.length);
 });
 
 test('huggingface.co itself answers a lookup as the saved answers say it does', { skip: !process.env.SIDECAR_LIVE_HUB && 'set SIDECAR_LIVE_HUB=1 to ask huggingface.co once' }, async t => {
@@ -351,4 +545,16 @@ test('huggingface.co itself answers a lookup as the saved answers say it does', 
 
   const record = await lookedUp(cards, 'permissive');
   assert.deepEqual([record.card, record.url], [DECLARED.permissive.card, HUB_ANSWERS.permissive.url]);
+});
+
+test('huggingface.co itself confirms a conversion\'s license from its base\'s card', { skip: !process.env.SIDECAR_LIVE_HUB && 'set SIDECAR_LIVE_HUB=1 to ask huggingface.co twice' }, async t => {
+  const target = targetOf(HUB_ANSWERS['conversion-with-license']);
+  const hubCache = await scratchDir();
+  await cachedWithoutCard(hubCache, target);
+  const facts = await ModelFacts.open(join(await scratchDir(), 'model-facts.json'), { hubCache, lookup: { enabled: () => true } });
+  t.after(() => facts.close());
+
+  const record = licenseOf({ name: target.repo, facts: await settledFacts(facts, target.repo) });
+  assert.deepEqual([record.license, record.base_check.verdict], ['Apache-2.0', 'agrees']);
+  assert.deepEqual(record.base_check.bases.map(base => [base.model, base.declared.id, base.provenance.url]), [['Qwen/Qwen2.5-0.5B', 'apache-2.0', `${HUB_URL}/api/models/Qwen/Qwen2.5-0.5B/revision/${CURRENT_REVISION}?expand[]=cardData`]]);
 });
