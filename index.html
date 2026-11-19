@@ -363,6 +363,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 // pushes and sends chats and settings back. All inference and peer traffic
 // happen in the node.
 import { esc } from './lib/html.js';
+import { sseEvents } from './lib/sse.js';
 
 const $ = id => document.getElementById(id);
 const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
@@ -678,13 +679,15 @@ function saveChatHistory() {
   storage.write(CHAT_HISTORY_KEY, chatHistory);
 }
 
-// The note under a reply: who answered it and, for a peer, what it cost. Empty for any other message.
-function answeredBy({ answered_by: answer }) {
-  if (!answer) return '';
-  const [tone, text] = answer.mode === 'local'
-    ? ['ok', 'Answered by this device']
-    : ['peer', `Answered by ${peerName({ nickname: answer.nickname, peer_id: answer.peer })} · ${plural(answer.credits, 'credit')} at ${answer.price} per token`];
-  return `<div class="state chat-note" data-tone="${tone}">${esc(text)}</div>`;
+const chatNote = (tone, text) => `<div class="state chat-note" data-tone="${tone}">${esc(text)}</div>`;
+
+// The notes under a reply: who answered it and, for a peer, what it cost, and whether it
+// stopped before it was finished. Empty for any other message.
+function replyNotes({ answered_by: answer, truncated }) {
+  const answered = !answer ? '' : answer.mode === 'local'
+    ? chatNote('ok', 'Answered by this device')
+    : chatNote('peer', `Answered by ${peerName({ nickname: answer.nickname, peer_id: answer.peer })} · ${plural(answer.credits, 'credit')} at ${answer.price} per token`);
+  return answered + (truncated ? chatNote('err', 'Cut short: the reply stopped before it was finished') : '');
 }
 
 function renderChatMessages() {
@@ -697,7 +700,7 @@ function renderChatMessages() {
       </div>`;
     return;
   }
-  container.innerHTML = chatHistory.map(m => `<div class="chat-bubble ${esc(m.role)}">${esc(m.content)}</div>${answeredBy(m)}`).join('');
+  container.innerHTML = chatHistory.map(m => `<div class="chat-bubble ${esc(m.role)}">${esc(m.content)}</div>${replyNotes(m)}`).join('');
   container.scrollTop = container.scrollHeight;
 }
 
@@ -775,12 +778,36 @@ async function sendChat() {
   // Bubbles with the "system" role are app notices, not part of the conversation.
   const messages = chatHistory.filter(m => m.role !== 'system').map(({ role, content }) => ({ role, content }));
   const update = appendChatBubble('assistant', 'Thinking…');
+  let text = '';
   try {
-    const reply = await api('POST', '/v1/chat/completions', { model: chatModelId, messages, max_tokens: Number($('chat-max-tokens').value) });
-    update({ content: reply.choices[0].message.content || '(empty response)', answered_by: reply.sidecar });
+    const answer = await streamChat({ model: chatModelId, messages, max_tokens: Number($('chat-max-tokens').value) }, piece => {
+      text += piece;
+      update({ content: text });
+    });
+    update({ content: text || '(empty response)', answered_by: answer, truncated: answer.truncated });
   } catch (e) {
-    update({ content: e.message, role: 'system' });
+    if (!text) return update({ content: e.message, role: 'system' });
+    // The connection to the node broke off: what arrived stays, marked as unfinished.
+    console.warn('[chat] reply cut short:', e);
+    update({ truncated: true });
   }
+}
+
+// Asks the node for a streamed reply, calls `onText` with each piece as it arrives, and
+// resolves to the node's account of who answered.
+async function streamChat(body, onText) {
+  const response = await fetch('/v1/chat/completions', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, stream: true }),
+  });
+  if (!response.ok) throw new Error((await response.json()).error.message);
+  let answer;
+  for await (const chunk of sseEvents(response.body)) {
+    const piece = chunk.choices[0]?.delta.content;
+    if (piece) onText(piece);
+    answer = chunk.sidecar ?? answer;
+  }
+  if (!answer) throw new Error('The node closed the reply without saying who answered');
+  return answer;
 }
 
 $('composer').addEventListener('submit', e => {

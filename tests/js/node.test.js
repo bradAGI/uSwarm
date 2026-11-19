@@ -5,20 +5,42 @@ import { readFile } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import { join } from 'node:path';
 
-import { billedTokens } from '../../lib/credits.js';
+import { billedTokens, interruptedTokens } from '../../lib/credits.js';
 import { defaultPrice } from '../../lib/pricing.js';
 import { CREDIT_REFUSAL } from '../../lib/protocol.js';
 import { KNOWN_ENGINES, detectEngines } from '../../server/detect.js';
 import { modelIdOf } from '../../server/engines.js';
 import { MAX_PRIVATE_MODELS } from '../../server/settings.js';
-import { CHAT, ENGINES, ON_APPLE_SILICON, ROOT, request, scratchDir, startNode, startTracker, startUntil, stateWhen } from './helpers.js';
+import { CHAT, ENGINES, ON_APPLE_SILICON, ROOT, openStream, request, scratchDir, startNode, startTracker, startUntil, stateWhen } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;
 // Requests sent at once, enough that some are still being served when others arrive.
 const BURST = 8;
 const UNUSED_TRACKER = ['ws://127.0.0.1:9'];
-const LOCAL_ANSWER = { mode: 'local', peer: null, nickname: null, price: 0, credits: 0 };
+// A reply long enough that it is still being generated when its first fragment has crossed to the asking node.
+const LONG_REPLY_TOKENS = 256;
+const LOCAL_ANSWER = { mode: 'local', peer: null, nickname: null, price: 0, credits: 0, truncated: false };
 const readJson = async path => JSON.parse(await readFile(path, 'utf8'));
+
+// Reads a streamed chat to its end: the text fragments in the order they came, and what the closing chunks said.
+async function streamedReply(node, body) {
+  const { status, chunks } = await openStream(node, body);
+  assert.equal(status, 200);
+  const reply = { fragments: [], finishes: [], usages: [], sidecar: undefined };
+  for await (const chunk of chunks) {
+    assert.equal(chunk.object, 'chat.completion.chunk');
+    const [choice] = chunk.choices;
+    if (choice?.delta.content) {
+      // Text that follows the closing chunk would mean the reply was held back and sent at the end.
+      assert.equal(reply.sidecar, undefined);
+      reply.fragments.push(choice.delta.content);
+    }
+    if (choice?.finish_reason) reply.finishes.push(choice.finish_reason);
+    if (chunk.usage) reply.usages.push(chunk.usage);
+    reply.sidecar = chunk.sidecar ?? reply.sidecar;
+  }
+  return reply;
+}
 
 for (const [name, startEngine] of Object.entries(ENGINES)) {
   const skip = name === 'mlx' && !ON_APPLE_SILICON && 'MLX runs only on Apple Silicon';
@@ -39,7 +61,17 @@ for (const [name, startEngine] of Object.entries(ENGINES)) {
       assert.ok(reply.body.usage.completion_tokens > 0 && reply.body.usage.completion_tokens <= CHAT.max_tokens);
       assert.equal(reply.body.usage.total_tokens, reply.body.usage.prompt_tokens + reply.body.usage.completion_tokens);
       assert.deepEqual(reply.body.sidecar, LOCAL_ANSWER);
+
+      // Streamed, the same reply arrives in pieces, and its usage only when asked for.
+      const streamed = await streamedReply(node, { ...CHAT, model, stream_options: { include_usage: true } });
+      assert.ok(streamed.fragments.length > 1, `${streamed.fragments.length} fragments`);
+      assert.equal(streamed.fragments.join(''), reply.body.choices[0].message.content);
+      assert.deepEqual(streamed.finishes, ['stop']);
+      assert.deepEqual(streamed.usages, [reply.body.usage]);
+      assert.deepEqual(streamed.sidecar, LOCAL_ANSWER);
     }
+    const unasked = await streamedReply(node, { ...CHAT, model: engine.model });
+    assert.deepEqual([unasked.usages, unasked.sidecar], [[], LOCAL_ANSWER]);
   });
 }
 
@@ -69,7 +101,8 @@ test('a node without the model is answered by a peer at its posted price, both b
   const reply = await ask(consumer);
   assert.equal(reply.status, 200, JSON.stringify(reply.body));
   const paid = basePrice * billedTokens(reply.body.choices[0].message.content, reply.body.usage.completion_tokens, CHAT.max_tokens);
-  assert.deepEqual(reply.body.sidecar, { mode: 'p2p', peer: provider.sidecar.peerId, nickname: 'provider', price: basePrice, credits: paid });
+  const answeredFor = credits => ({ mode: 'p2p', peer: provider.sidecar.peerId, nickname: 'provider', price: basePrice, credits, truncated: false });
+  assert.deepEqual(reply.body.sidecar, answeredFor(paid));
 
   const earned = await stateWhen(provider, state => state.totals.served > 0);
   const owed = consumer.sidecar.state();
@@ -152,6 +185,59 @@ test('a node without the model is answered by a peer at its posted price, both b
   await stateWhen(provider, state => state.leaderboard.find(row => row.is_self).vouched === used);
   assert.deepEqual(await readJson(join(providerDir, 'ledger.json')), { [consumer.sidecar.peerId]: { served: used, used: 0 } });
   assert.deepEqual(await readJson(join(consumerDir, 'ledger.json')), { [provider.sidecar.peerId]: { served: 0, used } });
+
+  // A peer's reply is streamed too: the same text as the reply that came whole, in pieces, at the same cost.
+  await request(provider, 'PUT', '/api/settings', { max_concurrent: 1, refuse_threshold: -(used + 4 * basePrice * LONG_REPLY_TOKENS) });
+  const streamed = await streamedReply(consumer, { ...CHAT, model: modelId, stream_options: { include_usage: true } });
+  assert.ok(streamed.fragments.length > 1, `${streamed.fragments.length} fragments`);
+  assert.equal(streamed.fragments.join(''), reply.body.choices[0].message.content);
+  assert.deepEqual([streamed.finishes, streamed.usages], [['stop'], [reply.body.usage]]);
+  assert.deepEqual(streamed.sidecar, answeredFor(paid));
+  assert.equal(consumer.sidecar.state().totals.used, used + paid);
+  await stateWhen(provider, state => state.totals.served === used + paid);
+
+  const successRateBefore = consumer.sidecar.state().peers[0].success_rate;
+
+  // A client that hangs up after the first fragment stops the reply at the provider, and both
+  // sides book the text that had crossed by then.
+  const hangUp = new AbortController();
+  const long = await openStream(consumer, { ...CHAT, model: modelId, max_tokens: LONG_REPLY_TOKENS }, hangUp.signal);
+  for await (const chunk of long.chunks) if (chunk.choices[0]?.delta.content) break;
+  hangUp.abort();
+  const afterHangUp = await stateWhen(provider, state => state.totals.served > used + paid);
+  await stateWhen(consumer, state => state.totals.used === afterHangUp.totals.served);
+
+  // The same from inside the node: a reply stopped midway is handed back marked as cut short,
+  // billed for its text alone.
+  const stop = new AbortController();
+  const seenFirst = [];
+  const cut = await consumer.sidecar.chat({
+    model: modelId, messages: CHAT.messages, maxTokens: LONG_REPLY_TOKENS, mode: 'auto', signal: stop.signal,
+    onText: text => {
+      seenFirst.push(text);
+      stop.abort();
+    },
+  });
+  assert.equal(seenFirst.length, 1, 'nothing is handed to a caller that has left');
+  assert.ok(cut.text.startsWith(seenFirst[0]));
+  assert.deepEqual([cut.truncated, cut.usage, cut.peer], [true, null, provider.sidecar.peerId]);
+  assert.equal(cut.credits, basePrice * interruptedTokens(cut.text, 'stopped', LONG_REPLY_TOKENS));
+  assert.ok(cut.credits > 0 && cut.credits < basePrice * LONG_REPLY_TOKENS, `${cut.credits} credits for a reply stopped at its first fragment`);
+  const usedAfterCuts = afterHangUp.totals.served + cut.credits;
+  assert.equal(consumer.sidecar.state().totals.used, usedAfterCuts);
+  await stateWhen(provider, state => state.totals.served === usedAfterCuts);
+  // Stopping a reply is not the provider's failure.
+  assert.equal(consumer.sidecar.state().peers[0].success_rate, successRateBefore);
+
+  // Neither stopped reply still holds the provider's only slot, or credit set aside for it: there
+  // is room for one request's worst case and not for anything more.
+  await request(provider, 'PUT', '/api/settings', { refuse_threshold: -(usedAfterCuts + 2 * basePrice * CHAT.max_tokens - 1) });
+  const next = await ask(consumer);
+  assert.equal(next.status, 200, JSON.stringify(next.body));
+  const settled = usedAfterCuts + next.body.sidecar.credits;
+  await stateWhen(provider, state => state.totals.served === settled);
+  assert.deepEqual(await readJson(join(providerDir, 'ledger.json')), { [consumer.sidecar.peerId]: { served: settled, used: 0 } });
+  assert.deepEqual(await readJson(join(consumerDir, 'ledger.json')), { [provider.sidecar.peerId]: { served: 0, used: settled } });
 });
 
 test('options given on the command line are saved as settings', { timeout: TIMEOUT_MS }, async t => {
@@ -215,7 +301,7 @@ test('the local server answers only local, well-formed requests for what it publ
   for (const hidden of ['/server/node.js', '/package.json', '/lib/protocol.js', '/lib/../package.json', '/%2e%2e/package.json', '/settings.json']) {
     assert.equal(await status('GET', hidden), 404, hidden);
   }
-  for (const bad of [{}, { messages: [] }, { messages: [{ role: 'root', content: 'x' }] }, { ...CHAT, max_tokens: -1 }, { ...CHAT, mode: 'fast' }, { ...CHAT, stream: true }, { ...CHAT, model: 7 }]) {
+  for (const bad of [{}, { messages: [] }, { messages: [{ role: 'root', content: 'x' }] }, { ...CHAT, max_tokens: -1 }, { ...CHAT, mode: 'fast' }, { ...CHAT, stream: 'yes' }, { ...CHAT, model: 7 }]) {
     assert.equal(await status('POST', '/v1/chat/completions', bad), 400, JSON.stringify(bad));
   }
   const page = await fetch(node.url);

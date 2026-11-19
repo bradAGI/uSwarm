@@ -86,7 +86,9 @@ curl http://localhost:8000/v1/chat/completions \
   -d '{"model":"qwen2.5:0.5b","messages":[{"role":"user","content":"Hello!"}]}'
 ```
 
-`model` is a model name or id from `GET /v1/models`; without one, the first model on this device answers. `"mode"` is `"auto"` (default: this device if it has the model, else a peer), `"local"`, or `"p2p"`. `max_tokens` defaults to 512. Streaming is not supported. The response adds a `sidecar` object saying who answered: `mode` (`local` or `p2p`) and, for a peer, its `peer` id and `nickname`, the `price` per token and the `credits` the reply cost.
+`model` is a model name or id from `GET /v1/models`; without one, the first model on this device answers. `"mode"` is `"auto"` (default: this device if it has the model, else a peer), `"local"`, or `"p2p"`. `max_tokens` defaults to 512. The response adds a `sidecar` object saying who answered: `mode` (`local` or `p2p`), for a peer its `peer` id and `nickname`, the `price` per token and the `credits` the reply cost, and `truncated`, which is `true` when the reply stopped before it was finished.
+
+With `"stream": true` the reply arrives as it is generated, as server-sent events in the OpenAI format: `chat.completion.chunk` objects with the text in `choices[0].delta.content`, a closing chunk with the `finish_reason` and the `sidecar` object, a chunk with `usage` if you asked for it with `"stream_options": {"include_usage": true}`, then `data: [DONE]`. A chat that fails before any text is answered with an ordinary error status. One that fails after text has been sent ends where it stopped: its closing chunk has `finish_reason` `"length"` and `sidecar.truncated` `true`, and there is no `usage`, because no engine reported one. Closing the connection cancels the chat, streamed or not, and the engine stops generating, on your device or on the peer's.
 
 The server listens on loopback only and has no authentication. `--host 0.0.0.0` changes the interface, but requests must still be addressed to `localhost`.
 
@@ -94,9 +96,10 @@ The server listens on loopback only and has no authentication. `--host 0.0.0.0` 
 
 1. Each node asks its engines which models they serve and offers those models to its peers, except the ones its owner keeps private
 2. Nodes find each other through WebSocket trackers and talk directly over WebRTC
-3. A chat for a model one of your engines serves is answered there; otherwise it goes to the best peer that serves it, and on to the next one if that peer is busy, refuses, has changed its price or drops out
-4. Both sides book the exchange at the price the provider posted: its `served` and the consumer's `used` grow by the same credits
-5. Each node tells its peers what it has received from whom, and the leaderboard adds up those vouches
+3. A chat for a model one of your engines serves is answered there; otherwise it goes to the best peer that serves it, and on to the next one if that peer is busy, refuses, has changed its price or drops out before it has sent any text
+4. The reply is passed on piece by piece as the engine generates it. A peer that stops midway leaves the reply cut short: another peer's text is never joined onto it
+5. Both sides book the exchange at the price the provider posted: its `served` and the consumer's `used` grow by the same credits
+6. Each node tells its peers what it has received from whom, and the leaderboard adds up those vouches
 
 A model's id is derived from its name, so two nodes serving `qwen2.5:0.5b` count as the same model, and the same weights under two different names do not.
 
@@ -104,8 +107,8 @@ A model's id is derived from its name, so two nodes serving `qwen2.5:0.5b` count
 
 Your node scores every peer that serves the model and asks the best one first. The score uses only what your node has seen for itself, never what a peer says about itself:
 
-- **Success rate** of your last 20 requests to it. A peer you have never asked ranks between a proven one and a failing one.
-- **Speed**, in billed tokens per second over those answers.
+- **Success rate** of your last 20 requests to it. A peer you have never asked ranks between a proven one and a failing one, and a reply that stopped midway counts as a failure.
+- **Speed**, in billed tokens per second over those answers, timed from the first piece of each reply to its end. The wait before the first piece is left out: it grows with the length of your own prompt, so it says little about the peer.
 - **Price** it posts for this model: cheaper is better, and a peer asking more than `max_price` times the model's default price is not asked at all.
 - **Standing**: a peer that owes you credits is the likeliest to say yes.
 
@@ -123,7 +126,9 @@ A request carries the price its sender read from the catalog. The provider serve
 
 Both sides count the tokens of a reply the same way, from what was delivered: the smallest of the tokens the engine reported, the `max_tokens` that were asked for, and the most the text itself can hold. That last bound is one token per 4 visible characters, one per 16 whitespace characters, and 4 to spare, so a provider gains nothing by reporting more than it sent or by padding a reply. Text that runs to more tokens than that, such as Chinese or Japanese, is billed below what the engine counted.
 
-Before a node serves a peer's request it sets aside the request's worst case, `max_tokens` at the posted price, against that peer's balance. A request that could take the balance below the credit limit is refused, counting everything already set aside for the peer's other requests in flight, so a burst of requests cannot overshoot the limit together. When the reply is sent, the amount set aside is released and the actual cost is booked. A refused peer can ask for fewer tokens, or serve you back first.
+A reply that stops early (the engine failed, you canceled, or the connection dropped) is billed for its text alone, at that same bound and never above `max_tokens`, since no engine count exists for it. The provider bills the text it sent and the consumer the text it received. Those are the same text whenever the connection outlives the reply, which includes a cancel: the consumer waits for the provider's closing message before it books anything. Only when the connection itself drops can they differ, by the pieces that were on their way at that moment, which the provider books and the consumer does not. A reply that produced no text costs nothing, and neither does one whose engine never reported its token usage: that reply ends as cut short on both sides.
+
+Before a node serves a peer's request it sets aside the request's worst case, `max_tokens` at the posted price, against that peer's balance. A request that could take the balance below the credit limit is refused, counting everything already set aside for the peer's other requests in flight, so a burst of requests cannot overshoot the limit together. When the reply ends, or the peer cancels or disconnects, the engine is stopped, the amount set aside is released and the actual cost is booked. A refused peer can ask for fewer tokens, or serve you back first.
 
 A node serves at most `max_concurrent` peer requests at once and refuses the rest as busy; the asking node moves on to the next peer that serves the model, and its API answers 503 when every one of them was busy or changing its price. Your own chats are not counted.
 

@@ -50,13 +50,32 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   await page.locator('#models-tbody tr').dblclick();
   await page.locator('#chat-max-tokens').fill('12');
   await page.locator('#chat-prompt').fill('Once upon a time');
+  // Everything the reply's bubble shows on the way to the finished reply.
+  await page.evaluate(() => {
+    window.shownReplies = new Set();
+    new MutationObserver(() => {
+      const bubble = document.querySelector('.chat-bubble.assistant');
+      if (bubble) window.shownReplies.add(bubble.textContent);
+    }).observe(document.querySelector('#chat-messages'), { childList: true, subtree: true });
+  });
   await page.locator('#chat-prompt').press('Enter');
-  await page.locator('.chat-bubble.assistant:not(:text-is("Thinking…"))').waitFor({ timeout: TIMEOUT_MS });
-  const history = await page.evaluate(() => JSON.parse(localStorage.getItem('mt_chat_history')));
+  const storedHistory = () => JSON.parse(localStorage.getItem('mt_chat_history'));
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('mt_chat_history'))?.[1]?.answered_by, null, { timeout: TIMEOUT_MS });
+  const history = await page.evaluate(storedHistory);
   assert.deepEqual(history.map(m => m.role), ['user', 'assistant']);
-  assert.ok(history[1].content.length > 0);
+  // The stored reply is the whole reply: the same text the node gives when asked for it in one piece.
+  const whole = await page.evaluate(async () => (await fetch('/v1/chat/completions', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messages: [{ role: 'user', content: 'Once upon a time' }], max_tokens: 12 }),
+  })).json());
+  assert.ok(whole.choices[0].message.content.length > 0);
+  assert.equal(history[1].content, whole.choices[0].message.content);
+  // It was shown while it was being generated: the bubble held the start of the reply before it held all of it.
+  const shown = await page.evaluate(() => [...window.shownReplies]);
+  assert.ok(shown.some(text => text.length > 0 && text.length < history[1].content.length && history[1].content.startsWith(text)), JSON.stringify(shown));
   // Who answered is kept with the reply, so it is still there when the history is drawn again.
-  assert.deepEqual(history[1].answered_by, { mode: 'local', peer: null, nickname: null, price: 0, credits: 0 });
+  assert.deepEqual(history[1].answered_by, { mode: 'local', peer: null, nickname: null, price: 0, credits: 0, truncated: false });
+  assert.equal(history[1].truncated, false);
 
   // Unticking an engine stops using it at once, and ticking it again brings it back.
   const engineBox = page.locator(`#engine-choices input[data-engine-url="${engine.url}"]`);

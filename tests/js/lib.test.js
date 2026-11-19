@@ -2,10 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { esc } from '../../lib/html.js';
-import { billedTokens, textTokenBound } from '../../lib/credits.js';
+import { billedTokens, interruptedTokens, textTokenBound } from '../../lib/credits.js';
 import { DEMAND_DECAY, DEMAND_RISE, defaultPrice, parametersInName, postedPrice, steppedMultiplier } from '../../lib/pricing.js';
-import { chatMessages, parseFrame, parseMessage } from '../../lib/protocol.js';
+import { MAX_FRAGMENT_LENGTH, UNMETERED_REFUSAL, chatMessages, parseFrame, parseMessage } from '../../lib/protocol.js';
 import { NO_OBSERVATIONS, afterFailure, afterSuccess, inCooldown, rankProviders, successRate, tokensPerSecond } from '../../lib/provider-score.js';
+import { sseEvents } from '../../lib/sse.js';
 import { createSigner, createVerifier, generateKeyPair, identityFrom, importPeerKey, newNonce } from '../../lib/identity.js';
 
 test('esc leaves no character that can break out of text or a quoted attribute', () => {
@@ -206,6 +207,16 @@ test('the tokens a text can hold grow with its visible characters and barely wit
   }
 });
 
+// A reply as it crosses the wire: fragments of any size, each parsed by the asking side.
+function overTheWire(text, random) {
+  let received = '';
+  for (let at = 0; at < text.length;) {
+    const piece = text.slice(at, at += 1 + Math.floor(random() * 40));
+    received += parseMessage(JSON.stringify({ type: 'fragment', job_id: 'j', text: piece })).text;
+  }
+  return received;
+}
+
 test('the billed count respects all three bounds, is the same on both ends of the wire, and cannot be padded', () => {
   const random = generator(2);
   for (let i = 0; i < 2000; i++) {
@@ -214,12 +225,10 @@ test('the billed count respects all three bounds, is the same on both ends of th
     const maxTokens = 1 + Math.floor(random() * 300);
     const billed = billedTokens(text, reported, maxTokens);
     assert.ok(Number.isInteger(billed) && billed >= 0);
-    assert.equal(billed, Math.min(reported, maxTokens, textTokenBound(text)));
+    assert.equal(billed, text ? Math.min(reported, maxTokens, textTokenBound(text)) : 0);
 
-    const received = parseMessage(JSON.stringify({
-      type: 'response', job_id: 'j', output_text: text, usage: { completion_tokens: reported, prompt_tokens: 0 },
-    }));
-    assert.equal(billedTokens(received.output_text, received.usage.completion_tokens, maxTokens), billed);
+    const { usage } = parseMessage(JSON.stringify({ type: 'response', job_id: 'j', usage: { completion_tokens: reported, prompt_tokens: 0 } }));
+    assert.equal(billedTokens(overTheWire(text, random), usage.completion_tokens, maxTokens), billed);
 
     for (const padded of [text + ' '.repeat(5000), '\n'.repeat(5000) + text, text.repeat(50), sampleText(random).repeat(200)]) {
       assert.ok(billedTokens(padded, 1e12, maxTokens) <= maxTokens);
@@ -228,13 +237,60 @@ test('the billed count respects all three bounds, is the same on both ends of th
   for (const bogus of [-5, 1.5, NaN, Infinity, '50', null, undefined]) assert.equal(billedTokens('x'.repeat(4000), bogus, 256), 0);
 });
 
+test('a reply that stopped early is billed for its text alone, the same on both ends, and never more than was asked for', () => {
+  const random = generator(3);
+  for (let i = 0; i < 2000; i++) {
+    const text = sampleText(random);
+    const maxTokens = 1 + Math.floor(random() * 300);
+    const billed = interruptedTokens(text, 'Peer disconnected', maxTokens);
+    assert.ok(Number.isInteger(billed) && billed >= 0 && billed <= maxTokens);
+    assert.equal(billed > 0, text.length > 0, 'text is billed, and nothing else is');
+    assert.equal(interruptedTokens(overTheWire(text, random), 'Peer disconnected', maxTokens), billed);
+    assert.ok(interruptedTokens(text + sampleText(random), 'Peer disconnected', maxTokens) >= billed, 'more text never costs less');
+    // Stopping a reply early never costs more than letting the engine finish and report the same text.
+    assert.ok(billed >= billedTokens(text, Math.floor(random() * 300), maxTokens) || text === '');
+    assert.equal(interruptedTokens(text, UNMETERED_REFUSAL, maxTokens), 0, 'a reply nobody could meter is free');
+  }
+});
+
+// A byte stream that hands out `text` in pieces of random size, as a network would.
+function inPieces(text, random) {
+  const bytes = new TextEncoder().encode(text);
+  let at = 0;
+  return new ReadableStream({
+    pull(controller) {
+      if (at >= bytes.length) return controller.close();
+      controller.enqueue(bytes.slice(at, at += 1 + Math.floor(random() * 12)));
+    },
+  });
+}
+
+test('server-sent events are read the same however the bytes are split', async () => {
+  const random = generator(4);
+  const events = [{ text: 'Once' }, { text: ' upon — a\ntime 🙂' }, { choices: [], usage: { completion_tokens: 3 } }];
+  const stream = [': keep-alive', '', ...events.flatMap(event => [`data: ${JSON.stringify(event)}`, '']), 'data: [DONE]', '', ''];
+  for (const newline of ['\n', '\r\n']) {
+    for (let i = 0; i < 50; i++) {
+      const read = [];
+      for await (const event of sseEvents(inPieces(stream.join(newline), random))) read.push(event);
+      assert.deepEqual(read, events);
+    }
+  }
+  await assert.rejects(async () => {
+    for await (const event of sseEvents(inPieces('data: {"cut', random))) assert.fail(`read ${event}`);
+  }, SyntaxError);
+});
+
 const CHAT = [{ role: 'system', content: 'Be brief.' }, { role: 'user', content: 'Hello' }];
 const VALID_MESSAGES = [
   { type: 'announce', nickname: 'ada' },
   { type: 'announce', nickname: '' },
   { type: 'catalog', models: [{ model_id: 'f'.repeat(40), name: 'qwen2.5:0.5b', size_bytes: 1200, parameters: 494032768, price: 3 }] },
   { type: 'request', job_id: 'job1', model_id: 'f'.repeat(40), messages: CHAT, max_tokens: 64, price: 3 },
-  { type: 'response', job_id: 'job1', output_text: 'Hi', usage: { completion_tokens: 2, prompt_tokens: 1 } },
+  { type: 'fragment', job_id: 'job1', text: 'Hi' },
+  { type: 'fragment', job_id: 'job1', text: 'x'.repeat(MAX_FRAGMENT_LENGTH) },
+  { type: 'cancel', job_id: 'job1' },
+  { type: 'response', job_id: 'job1', usage: { completion_tokens: 2, prompt_tokens: 1 } },
   { type: 'response', job_id: 'job1', error: 'Model not served here' },
   { type: 'leaderboard', entries: [{ peer_id: 'b'.repeat(32), served_to_me: 10 }], my_total_served: 5 },
 ];
@@ -257,8 +313,14 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
     { type: 'request', job_id: 'j', model_id: 'm', messages: CHAT, max_tokens: -1, price: 1 },
     { type: 'request', job_id: 'j', model_id: 'm', messages: CHAT, max_tokens: 1.5, price: 1 },
     ...[undefined, 0, -1, 1.5, '1', 1e300].map(price => ({ type: 'request', job_id: 'j', model_id: 'm', messages: CHAT, max_tokens: 5, price })),
-    { type: 'response', output_text: 'no job id' },
-    { type: 'response', job_id: 'j', output_text: 7 },
+    { type: 'response', usage: { completion_tokens: 2, prompt_tokens: 1 } },
+    { type: 'response', job_id: 'j', error: 7 },
+    { type: 'fragment', text: 'no job id' },
+    { type: 'fragment', job_id: 'j', text: 7 },
+    { type: 'fragment', job_id: 'j', text: '' },
+    // Cutting a fragment short would leave the two sides billing different text.
+    { type: 'fragment', job_id: 'j', text: 'x'.repeat(MAX_FRAGMENT_LENGTH + 1) },
+    { type: 'cancel' },
   ];
   for (const message of rejected) {
     assert.equal(parseMessage(typeof message === 'string' ? message : JSON.stringify(message)), null);
@@ -277,6 +339,9 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
     type: 'leaderboard', entries: [{ peer_id: 5 }, { peer_id: 'p', served_to_me: -1e30 }], my_total_served: 'lots',
   }));
   assert.deepEqual(board, { type: 'leaderboard', entries: [{ peer_id: 'p', served_to_me: 0 }], my_total_served: 0 });
+
+  // A reply without a usable count is one nobody is billed for.
+  assert.deepEqual(parseMessage(JSON.stringify({ type: 'response', job_id: 'j', usage: { completion_tokens: -3 } })).usage, { completion_tokens: 0, prompt_tokens: 0 });
 
   assert.equal(chatMessages([{ role: 'user', content: 'x', extra: 1 }])[0].extra, undefined);
 });
