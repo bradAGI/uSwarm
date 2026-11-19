@@ -303,6 +303,11 @@ td.muted { color: var(--text-muted); }
       <h3>On this device</h3>
       <div class="list" id="models-list"></div>
     </div>
+    <div class="section" id="suggested-section">
+      <h3>Suggested models</h3>
+      <div class="list" id="suggested-list"></div>
+      <p class="hint">Downloaded from Hugging Face into this browser. Smaller models answer faster; larger ones answer better.</p>
+    </div>
     <div class="section">
       <h3>Offered by peers</h3>
       <div class="list" id="discover-list"></div>
@@ -452,6 +457,7 @@ import { mostSharedTorrent } from './lib/model-torrent.js';
 import { PeerWire } from './lib/peer-wire.js';
 import { EXTENSION_NAME } from './lib/protocol.js';
 import { sha1Hex } from './lib/sha1.js';
+import { SUGGESTED_MODELS } from './lib/suggested-models.js';
 
 const WLLAMA_URL = './vendor/wllama/index.js';
 const WLLAMA_ASSETS = { default: './vendor/wllama/wasm/wllama.wasm' };
@@ -1886,6 +1892,7 @@ let models = [];
 async function refreshModels() {
   models = await db.listModels();
   renderModels();
+  renderSuggested();
   renderDiscovered();
   bus.publish('models.updated');
 }
@@ -1927,6 +1934,20 @@ function renderModels() {
       </div>
     </article>`;
   }).join('');
+}
+
+// Suggestions already on this device are left out; the row's position in the full list is its key.
+function renderSuggested() {
+  const owned = new Set(models.map(m => m.added_from));
+  const rows = SUGGESTED_MODELS.map((m, index) => owned.has(m.url) ? '' : `<article class="item" data-model-id="${index}">
+      <div class="item-main">
+        <h4>${esc(m.name)}</h4>
+        <p class="meta">${fmtSize(m.size_bytes)} · ${licenseBadge(m.license)} · ${esc(m.note)}</p>
+      </div>
+      <div class="item-actions"><button class="btn" data-action="download">Download</button></div>
+    </article>`).join('');
+  document.getElementById('suggested-list').innerHTML = rows;
+  document.getElementById('suggested-section').hidden = !rows;
 }
 
 function discoveredModels() {
@@ -2009,6 +2030,7 @@ function routeRowActions(listId, actions) {
 }
 routeRowActions('models-list', { load: loadForInference, unload: unloadModel, license: openLicenseDialog, delete: deleteModel });
 routeRowActions('discover-list', { chat: chatWith, download: downloadDiscovered });
+routeRowActions('suggested-list', { download: index => addModelUrl(SUGGESTED_MODELS[index].url) });
 
 bus.on('peers.updated', () => {
   renderDiscovered();

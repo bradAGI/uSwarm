@@ -1,4 +1,4 @@
-const CACHE = 'sidecar-v8';
+const CACHE = 'sidecar-v9';
 
 // Everything the app needs to start and run inference offline. The WebTorrent
 // URL must match the one index.html imports.
@@ -19,6 +19,7 @@ const PRECACHE = [
   'lib/peer-wire.js',
   'lib/protocol.js',
   'lib/sha1.js',
+  'lib/suggested-models.js',
   'vendor/wllama/index.js',
   'vendor/wllama/wasm/wllama.wasm',
   'https://cdn.jsdelivr.net/npm/webtorrent@3.0.21/dist/webtorrent.min.js',

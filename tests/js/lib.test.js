@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 
 import { esc } from '../../lib/html.js';
 import { billableTokens, creditsPerToken, weightTokens } from '../../lib/credits.js';
@@ -201,4 +202,16 @@ test('the torrent most peers share wins, and the choice does not depend on arriv
   assert.equal(mostSharedTorrent([b, a, null, a]), a);
   assert.equal(mostSharedTorrent([b, a]), mostSharedTorrent([a, b]));
   assert.equal(mostSharedTorrent([null, undefined]), null);
+});
+
+test('every suggested model is a distinct GGUF link that fits a browser tab', async () => {
+  const { SUGGESTED_MODELS } = await import('../../lib/suggested-models.js');
+  const page = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+  assert.equal(new Set(SUGGESTED_MODELS.map(m => m.url)).size, SUGGESTED_MODELS.length);
+  for (const model of SUGGESTED_MODELS) {
+    assert.match(model.url, /^https:\/\/huggingface\.co\/.+\.gguf$/);
+    // A WebAssembly tab cannot hold a single file past 2 GB.
+    assert.ok(model.size_bytes > 0 && model.size_bytes < 2 ** 31, `${model.name} is ${model.size_bytes} bytes`);
+    assert.ok(page.includes(`'${model.license}':`), `${model.license} is not in the app's license table`);
+  }
 });
