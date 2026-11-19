@@ -49,10 +49,10 @@ export async function startTracker(t) {
 
 // Engines a user might run. Each resolves to { url, model }: its OpenAI base URL and the model name it serves.
 export const ENGINES = {
-  'llama-server': async t => {
+  'llama-server': async (t, model = MODEL) => {
     const port = await freePort();
-    await startUntil(t, 'llama-server', ['-m', MODEL, '--host', '127.0.0.1', '--port', String(port)], 'stderr', 'listening on');
-    return { url: `http://127.0.0.1:${port}/v1`, model: MODEL };
+    await startUntil(t, 'llama-server', ['-m', model, '--host', '127.0.0.1', '--port', String(port)], 'stderr', 'listening on');
+    return { url: `http://127.0.0.1:${port}/v1`, model };
   },
   mlx: async t => {
     const port = await freePort();
