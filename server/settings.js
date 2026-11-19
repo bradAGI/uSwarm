@@ -60,6 +60,10 @@ export const DEFAULT_SETTINGS = {
   license_lookup: true,
   // Name of a safety model one of the engines serves, asked about every peer request before it is answered. Empty for none.
   moderation_model: '',
+  // Serve peers' requests that carry images. The built-in content check reads text only, so
+  // this stays off unless the safety model above looks at images too. The owner's own
+  // requests are never checked, and carry images whatever this says.
+  peer_images: false,
   // Most peer requests served at once, across all peers.
   max_concurrent: 4,
   // Demand moves each model's price between these two multiples of its default price.
@@ -178,6 +182,7 @@ const RULES = {
   newcomer_budget: credits,
   max_tokens: positiveInteger,
   moderation_model: [v => typeof v === 'string' && v.length <= MAX_NAME_LENGTH, `Must be a model name of ${MAX_NAME_LENGTH} characters or less`],
+  peer_images: boolean,
   max_concurrent: positiveInteger,
   price_floor: positiveNumber,
   price_ceiling: positiveNumber,

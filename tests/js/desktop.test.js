@@ -15,7 +15,7 @@ import { fromBaseUnits } from '../../lib/money.js';
 import { modelIdOf } from '../../server/engines.js';
 import { SHARING } from '../../server/sharing.js';
 import { startChain } from './chain.js';
-import { CHAT, ENGINES, MODEL_FINGERPRINT, MODEL_ID, ROOT, joinAsPeer, pushedStateWhen, request, scratchDir, sharing, startNode, startRelay, stateWhen } from './helpers.js';
+import { CHAT, ENGINES, MODEL, MODEL_FINGERPRINT, MODEL_ID, ROOT, joinAsPeer, pushedStateWhen, request, scratchDir, sharing, startNode, startRelay, stateWhen } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;
 // Port 0: a free port, so the test never collides with a desktop app that is already open.
@@ -28,6 +28,7 @@ const BUILT_APP = process.env.SIDECAR_BUILT_APP;
 // A node that announces itself nowhere and uses no iroh relay reaches no public server.
 const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] };
 const readJson = async path => JSON.parse(await readFile(path, 'utf8'));
+const GREEDY = ['--temp', '0'];
 
 // Starts the app on a profile that holds `settings`, stored before first launch so the app never
 // reaches for the public relays. Resolves to the app, its page and the node inside it.
@@ -86,7 +87,8 @@ async function quitFromMenu(app) {
 }
 
 test('the desktop app chats through an engine added in its settings, and keeps the settings', { timeout: TIMEOUT_MS }, async t => {
-  const engine = await ENGINES['llama-server'](t);
+  // The page leaves sampling to the engine, so the engine is set to sample greedily: the same request gets the same reply.
+  const engine = await ENGINES['llama-server'](t, MODEL, { options: GREEDY });
   const { app, page, profile, node } = await launchApp(t, ALONE);
   await acceptNotice(page);
 
@@ -259,7 +261,8 @@ const HOSTILE_REPLY = [
 ].join('\n\n');
 
 test('the desktop app keeps conversations apart, stops a reply on request and draws replies safely', { timeout: TIMEOUT_MS }, async t => {
-  const engine = await ENGINES['llama-server'](t);
+  // The page leaves sampling to the engine, so the engine is set to sample greedily: the same request gets the same reply.
+  const engine = await ENGINES['llama-server'](t, MODEL, { options: GREEDY });
   const { page } = await launchApp(t, { ...ALONE, engines: [engine.url] });
   await acceptNotice(page);
   const store = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)), CONVERSATIONS_KEY);
@@ -407,6 +410,43 @@ test('the desktop app keeps conversations apart, stops a reply on request and dr
   assert.deepEqual(reworded.messages, [...long.messages.slice(0, -1), turn('user', 'Tell me a short story')]);
   await storedMessageHas(0, 5, 'answered_by');
   assert.deepEqual((await store()).conversations[0].messages.map(m => m.role), ['user', 'assistant', 'user', 'assistant', 'user', 'assistant']);
+});
+
+// A thinking model's GGUF file (Qwen3-0.6B), for llama-server.
+const THINKING_MODEL = process.env.SIDECAR_THINKING_MODEL;
+
+test('a thinking model shows its reasoning apart from its answer, and a reply that was all thinking says so and is retried without thinking', { timeout: TIMEOUT_MS, skip: !THINKING_MODEL && 'set SIDECAR_THINKING_MODEL to a thinking model\'s GGUF file' }, async t => {
+  const engine = await ENGINES['llama-server'](t, THINKING_MODEL, { options: ['--jinja', '--reasoning-format', 'deepseek'] });
+  const { page } = await launchApp(t, { ...ALONE, engines: [engine.url] });
+  await acceptNotice(page);
+  const replyStored = () => page.waitForFunction(key => {
+    const reply = JSON.parse(localStorage.getItem(key)).conversations[0].messages[1];
+    return reply?.answered_by ? reply : null;
+  }, CONVERSATIONS_KEY, { timeout: TIMEOUT_MS }).then(handle => handle.jsonValue());
+  const nextChatRequest = () => page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/v1/chat/completions');
+
+  // Too few tokens for the model to finish thinking: the reply says so instead of showing nothing.
+  await page.locator('#chat-max-tokens').fill('32');
+  await page.locator('#chat-prompt').fill('Write a haiku about a motorcycle sidecar.');
+  await page.locator('#chat-prompt').press('Enter');
+  const spent = await replyStored();
+  assert.deepEqual([spent.content, spent.finish_reason, spent.reasoning.length > 0], ['', 'length', true]);
+  const reply = page.locator('#chat-messages .chat-message.assistant');
+  assert.equal(await reply.locator('.chat-thinking').isVisible(), true);
+  assert.equal(await reply.locator('.chat-thinking').getAttribute('open'), null, 'the reasoning starts folded away');
+  assert.equal(await reply.locator('.chat-thinking-text').textContent(), spent.reasoning);
+  assert.match(await reply.locator('.chat-bubble').textContent(), /used all 32 tokens thinking/);
+
+  // One click asks again with thinking off, and the reply that was all thinking is not sent back.
+  const retried = nextChatRequest();
+  await reply.locator('[data-act="retry-without-thinking"]').click();
+  const asked = (await retried).postDataJSON();
+  assert.deepEqual([asked.reasoning_effort, asked.messages.map(message => message.role)], ['none', ['user']]);
+  const answered = await replyStored();
+  assert.ok(answered.content.trim().length > 0, JSON.stringify(answered));
+  assert.equal(answered.reasoning, '');
+  assert.doesNotMatch(await reply.locator('.chat-bubble').textContent(), /No text in this reply|tokens thinking/);
+  assert.equal(await page.locator('#chat-thinking').isChecked(), false, 'the conversation keeps thinking off');
 });
 
 test('the app lives on without its window, admits one instance per profile, follows stored sharing rules and quits cleanly from the menu', { timeout: TIMEOUT_MS }, async t => {

@@ -89,7 +89,7 @@ test('nodes that join at the same moment get one link each way round, carry larg
     if (round === 0) t.diagnostic(`first contact through a Nostr relay: ${Math.round(performance.now() - started)} ms`);
 
     // Each asks the other, so a link that only one end believes in would lose a message.
-    const request = from => ({ type: 'request', job_id: `job-${round}`, model_id: 'model', messages: [{ role: 'user', content: `${from}${LARGE_TEXT}` }], max_tokens: 1, price: 1, nonce: `nonce-${round}` });
+    const request = from => ({ type: 'request', job_id: `job-${round}`, model_id: 'model', price: 1, nonce: `nonce-${round}`, request: { kind: 'chat', messages: [{ role: 'user', content: `${from}${LARGE_TEXT}` }], max_tokens: 1 } });
     for (const [from, to] of [[a, b], [b, a]]) {
       [...from.links][0].send(request(from.identity.peerId));
       await when(to, () => to.inbox.length > 0);

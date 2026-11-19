@@ -5,7 +5,7 @@ import {
   MAX_CONVERSATIONS, MAX_MESSAGES, MAX_STORED_LENGTH,
   conversationModel, conversationTitle, newConversation, requestMessages, restoreConversations, trimConversations,
 } from '../../lib/conversations.js';
-import { chatMessages } from '../../lib/protocol.js';
+import { inferenceRequest } from '../../lib/protocol.js';
 
 const turn = (role, content) => ({ role, content });
 
@@ -49,9 +49,10 @@ test('a title is the given name, else the start of the first message', () => {
   assert.equal(conversationTitle({ ...conversation, title: 'Named' }), 'Named');
 });
 
-test('a model is sent the system prompt first, then only the turns that have text', () => {
-  const conversation = { ...newConversation({ model_id: 'm' }), messages: [turn('user', 'a'), { ...turn('assistant', ''), stopped: true }, turn('error', 'failed'), turn('user', 'b'), { ...turn('assistant', 'c'), answered_by: {} }] };
-  const turns = [turn('user', 'a'), turn('user', 'b'), turn('assistant', 'c')];
+test('a model is sent the system prompt first, then only the turns that have text, never a reply\'s reasoning', () => {
+  const conversation = { ...newConversation({ model_id: 'm' }), messages: [turn('user', 'a'), { ...turn('assistant', ''), stopped: true }, turn('error', 'failed'), turn('user', 'b'), { ...turn('assistant', 'c'), answered_by: {}, reasoning: 'Let me think.' }, turn('user', 'd'), { ...turn('assistant', ''), reasoning: 'Thinking until the limit', finish_reason: 'length' }] };
+  // A reply's reasoning stays behind, and a reply that was all reasoning is not sent at all.
+  const turns = [turn('user', 'a'), turn('user', 'b'), turn('assistant', 'c'), turn('user', 'd')];
   assert.deepEqual(requestMessages(conversation), turns);
   assert.deepEqual(requestMessages({ ...conversation, system: '   ' }), turns);
   assert.deepEqual(requestMessages({ ...conversation, system: ' Be brief. ' }), [turn('system', 'Be brief.'), ...turns]);
@@ -63,7 +64,7 @@ test('the fullest conversation the store keeps is still one request the node acc
   trimConversations(store);
   assert.equal(conversation.messages.length, MAX_MESSAGES);
   assert.equal(conversation.messages.at(-1).content, `turn ${MAX_MESSAGES + 29}`);
-  assert.ok(chatMessages(requestMessages(conversation)), 'the node refuses a list of messages this long');
+  assert.doesNotThrow(() => inferenceRequest({ kind: 'chat', messages: requestMessages(conversation), max_tokens: 1 }), 'the node refuses a list of messages this long');
 });
 
 // A fixed seed keeps a failure reproducible.

@@ -408,18 +408,21 @@ test('an engine with nothing to tell a model by, an unreachable one and one on a
   assert.equal((await describedBy(facts, { url: engine.url.replace(/\/v1$/, '') }, engine.model)).fingerprint, null);
 });
 
-test('whether a fingerprinted model can chat is remembered across restarts, and can be forgotten', async () => {
+test('what a fingerprinted model can do is remembered across restarts, can be forgotten, and a partial record is asked again', async () => {
   const store = join(await scratchDir(), 'model-facts.json');
   const facts = await ModelFacts.open(store);
-  const [chats, speaks] = [modelIdOf(MODEL_FINGERPRINT), modelIdOf({ kind: 'sha256', value: 'b'.repeat(64) })];
-  assert.equal(facts.chatAbility(chats), null);
-  await facts.rememberChatAbility(chats, true);
-  await facts.rememberChatAbility(speaks, false);
+  const [chats, speaks, partial] = ['b', 'c', 'd'].map(fill => modelIdOf({ kind: 'sha256', value: fill.repeat(64) }));
+  const chatting = { chat: true, completions: true, embeddings: false, tools: true, images: false };
+  const silent = { chat: false, completions: false, embeddings: false, tools: false, images: false };
+  assert.equal(facts.capabilities(chats), null);
+  await facts.rememberCapabilities(chats, chatting);
+  await facts.rememberCapabilities(speaks, silent);
+  await facts.rememberCapabilities(partial, { chat: true });
 
   const restarted = await ModelFacts.open(store);
-  assert.deepEqual([restarted.chatAbility(chats), restarted.chatAbility(speaks)], [true, false]);
-  await restarted.rememberChatAbility(speaks, null);
-  assert.equal((await ModelFacts.open(store)).chatAbility(speaks), null);
+  assert.deepEqual([restarted.capabilities(chats), restarted.capabilities(speaks), restarted.capabilities(partial)], [chatting, silent, null]);
+  await restarted.rememberCapabilities(speaks, null);
+  assert.equal((await ModelFacts.open(store)).capabilities(speaks), null);
 });
 
 test('Ollama states the SHA-256 of the weights it holds, the same its registry publishes, and repeats what the file declares', {

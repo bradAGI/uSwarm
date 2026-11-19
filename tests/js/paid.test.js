@@ -26,7 +26,7 @@ import { priceOf } from '../../server/payments.js';
 import { InvalidSettings } from '../../server/settings.js';
 import { chainIdOf, loadOrCreateWallet } from '../../server/wallet.js';
 import { startChain } from './chain.js';
-import { CHAT, ENGINES, MODEL, MODEL_ID, ROOT, joinAsPeer, request, scratchDir, startNode, sharing, startNodeProcess, startRelay, startUntil, startUsagelessEngine, stateWhen } from './helpers.js';
+import { CHAT, ENGINES, MODEL, MODEL_ID, ROOT, chatRequest, joinAsPeer, request, scratchDir, startNode, sharing, startNodeProcess, startRelay, startUntil, startUsagelessEngine, stateWhen } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;
 // A node that announces itself nowhere and uses no iroh relay reaches no public server.
@@ -78,7 +78,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     const onChain = { payment_network: chain.network, payment_asset: asset, payment_rpc_url: chain.rpcUrl };
     // The price follows from the size of the weights, and the fixture is far below a gigabyte.
     const price = defaultPrice((await stat(MODEL)).size);
-    const worstCase = price * worstCaseTokens(CHAT.messages, CHAT.max_tokens);
+    const worstCase = price * worstCaseTokens(chatRequest());
 
     // A data directory whose owner says the model may be sold, or says nothing about it.
     async function dataDir({ forSale = true, sanctioned = [] } = {}) {
@@ -372,7 +372,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
 
     async function dealWith(customer) {
       const link = await linkTo(peer, customer.node);
-      link.send({ type: 'catalog', models: [{ model_id: modelIdOf(null, name), name, price }] });
+      link.send({ type: 'catalog', models: [{ model_id: modelIdOf(null, name), name, price, capabilities: ['chat'] }] });
       await stateWhen(customer.node, state => state.network_models.length > 0);
       // Has the node ask, refuses it with a quote, and resolves to the node's pending answer.
       const quoted = async (required, binding) => {
@@ -456,7 +456,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     const funds = BigInt(USDC);
     await chain.mint(m.asset.address, payer.address, funds);
 
-    link.send({ type: 'request', job_id: 'job-1', model_id: m.modelId, messages: CHAT.messages, max_tokens: CHAT.max_tokens, price: m.price, nonce: 'nonce-1' });
+    link.send({ type: 'request', job_id: 'job-1', model_id: m.modelId, price: m.price, nonce: 'nonce-1', request: chatRequest() });
     await peer.until(() => received(peer, 'response').length === 1);
     assert.equal(received(peer, 'response')[0].error, CREDIT_REFUSAL);
     const [{ required }] = received(peer, 'payment_required');

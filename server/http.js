@@ -1,15 +1,16 @@
-import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 
 import { ACTIVITY_PERIODS } from '../lib/activity.js';
-import { chatMessages } from '../lib/protocol.js';
+import { InvalidRequest } from '../lib/protocol.js';
+import * as anthropic from './anthropic-api.js';
+import { ClusterError } from './cluster.js';
 import { GroupError } from './groups.js';
+import * as openai from './openai-api.js';
 import { PaymentError } from './payments.js';
 import { InvalidSettings } from './settings.js';
-import { ClusterError } from './cluster.js';
-import { CHAT_MODES, ChatError } from './sidecar.js';
+import { ChatError } from './sidecar.js';
 import { StarterError } from './starter.js';
 
 const APP_ROOT = new URL('..', import.meta.url);
@@ -30,11 +31,21 @@ const EVENT_STREAM_HEADERS = { 'Content-Type': 'text/event-stream', 'Cache-Contr
 
 // Requests must name this machine in the Host header, which defeats DNS rebinding.
 const LOCAL_HOSTNAMES = ['localhost', '127.0.0.1', '[::1]'];
-const MAX_BODY_BYTES = 4 * 1024 * 1024;
+// Room for a request at its largest (MAX_REQUEST_CHARS in lib/protocol.js) in any client's wording.
+const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const WALLET_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 // An export is offered as a file to keep, under a name that says what it is.
 const csvHeaders = name => ({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'no-store' });
-const DEFAULT_MAX_TOKENS = 512;
+// The inference routes, each a translator from its API's wording to the node's one request
+// shape and back (server/openai-api.js, server/anthropic-api.js).
+const INFERENCE_ROUTES = {
+  '/v1/chat/completions': openai.chatCompletions,
+  '/v1/completions': openai.completions,
+  '/v1/embeddings': openai.embeddings,
+  '/v1/messages': anthropic.messages,
+};
+// Anthropic's SDKs name the version of the API they speak on every request, and OpenAI's never do.
+const speaksAnthropic = (request, pathname) => pathname === '/v1/messages' || request.headers['anthropic-version'] !== undefined;
 
 class HttpError extends Error {
   constructor(status, message, details = {}) {
@@ -89,72 +100,26 @@ async function readJson(request) {
   }
 }
 
-function chatRequest(body) {
-  const messages = chatMessages(body?.messages);
-  if (!messages) throw new HttpError(400, 'messages must be a non-empty list of { role, content } with text content');
-  const maxTokens = body.max_tokens ?? DEFAULT_MAX_TOKENS;
-  if (!Number.isInteger(maxTokens) || maxTokens <= 0) throw new HttpError(400, 'max_tokens must be a positive integer');
-  const mode = body.mode ?? CHAT_MODES[0];
-  if (!CHAT_MODES.includes(mode)) throw new HttpError(400, `mode must be one of: ${CHAT_MODES.join(', ')}`);
-  if (body.model !== undefined && typeof body.model !== 'string') throw new HttpError(400, 'model must be a string');
-  if (body.stream != null && typeof body.stream !== 'boolean') throw new HttpError(400, 'stream must be true or false');
-  return {
-    chat: { model: body.model, messages, maxTokens, mode },
-    stream: body.stream === true,
-    includeUsage: body.stream_options?.include_usage === true,
-  };
-}
-
-// What the closing part of a reply says, streamed or not. A reply that was cut short has no
-// usage, because no engine reported one, and ends with the reason OpenAI gives for an unfinished reply.
-const closing = ({ usage, source, peer, nickname, price, credits, truncated }) => ({
-  finish_reason: truncated ? 'length' : 'stop',
-  usage: usage && { ...usage, total_tokens: usage.prompt_tokens + usage.completion_tokens },
-  // Who answered: an engine on this device for nothing, or a peer at its price per token.
-  sidecar: { mode: source, peer, nickname, price, credits, truncated },
-});
-
-const newCompletion = object => ({ id: `chatcmpl-${randomUUID()}`, object, created: Math.floor(Date.now() / 1000) });
-
-function completion(result) {
-  const { finish_reason, usage, sidecar } = closing(result);
-  return {
-    ...newCompletion('chat.completion'),
-    model: result.model,
-    choices: [{ index: 0, message: { role: 'assistant', content: result.text }, finish_reason }],
-    ...(usage && { usage }),
-    sidecar,
-  };
-}
-
-// Answers in OpenAI's streaming format. Nothing is sent before the first text, so a chat
-// that fails before then is still answered with an ordinary error status.
-async function streamCompletion(sidecar, chat, includeUsage, response) {
-  const base = newCompletion('chat.completion.chunk');
-  const send = chunk => response.write(`data: ${JSON.stringify({ ...base, ...chunk })}\n\n`);
-  const result = await sidecar.chat({
-    ...chat,
-    onText: (content, model) => {
-      const delta = response.headersSent ? { content } : { role: 'assistant', content };
-      if (!response.headersSent) response.writeHead(200, EVENT_STREAM_HEADERS);
-      send({ model, choices: [{ index: 0, delta, finish_reason: null }] });
-    },
-  });
-  if (response.destroyed) return;
-  if (!response.headersSent) response.writeHead(200, EVENT_STREAM_HEADERS);
-  const { finish_reason, usage, sidecar: answeredBy } = closing(result);
-  send({ model: result.model, choices: [{ index: 0, delta: {}, finish_reason }], sidecar: answeredBy });
-  if (includeUsage && usage) send({ model: result.model, choices: [], usage });
-  response.end('data: [DONE]\n\n');
-}
-
-// A client that hangs up cancels its chat, down to the engine that is generating it.
-async function answerChat(sidecar, request, response) {
-  const { chat, stream, includeUsage } = chatRequest(await readJson(request));
+// Answers an inference route: `translate` reads the body into the node's request and says how
+// to write the reply, whole (`whole(result)`) or streamed (`chunks(send)`, then `delta` per piece
+// and `end(result)`). Nothing is streamed before the first piece of the reply, so a request that
+// fails before then is still answered with an ordinary error status. A client that hangs up
+// cancels its request, down to the engine that is answering it.
+async function answerInference(sidecar, request, response, translate, anthropicEvents) {
+  const { model, mode, stream, request: inference, whole, chunks } = translate(await readJson(request));
   const client = new AbortController();
   response.on('close', () => client.abort());
-  if (stream) return streamCompletion(sidecar, { ...chat, signal: client.signal }, includeUsage, response);
-  return sendJson(response, 200, completion(await sidecar.chat({ ...chat, signal: client.signal })));
+  const asked = { model, mode, request: inference, signal: client.signal };
+  if (!stream) return sendJson(response, 200, whole(await sidecar.infer(asked)));
+  const writer = chunks((data, event) => {
+    if (!response.headersSent) response.writeHead(200, EVENT_STREAM_HEADERS);
+    response.write(`${event ? `event: ${event}\n` : ''}data: ${JSON.stringify(data)}\n\n`);
+  });
+  const result = await sidecar.infer({ ...asked, onDelta: writer.delta });
+  if (response.destroyed) return;
+  writer.end(result);
+  // OpenAI's stream ends with a marker; Anthropic's with its message_stop event.
+  response.end(anthropicEvents ? '' : 'data: [DONE]\n\n');
 }
 
 // Reports the download of a starter model as server-sent events: its progress as it moves,
@@ -183,14 +148,6 @@ async function streamStarterPull(sidecar, request, response) {
   response.end('data: [DONE]\n\n');
 }
 
-function modelList({ engines, network_models }) {
-  const entry = owner => model => ({ id: model.name, object: 'model', owned_by: owner, sidecar: { model_id: model.model_id, verified: model.verified } });
-  return {
-    object: 'list',
-    data: [...engines.flatMap(engine => engine.models).map(entry('local')), ...network_models.map(entry('network'))],
-  };
-}
-
 function sendJson(response, status, body) {
   response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
 }
@@ -217,7 +174,8 @@ export function createHttpServer(sidecar) {
       await sidecar.updateSettings(await readJson(request));
       return sidecar.state();
     },
-    'GET /v1/models': () => modelList(sidecar.state()),
+    // One path for both kinds of client, each answered in its own shape.
+    'GET /v1/models': request => (speaksAnthropic(request, '/v1/models') ? anthropic : openai).modelList(sidecar.state()),
     'GET /api/starter': () => sidecar.starterStatus(),
     // The body says nothing; reading it is what keeps another website from posting here.
     'POST /api/starter/start': async request => {
@@ -306,7 +264,9 @@ export function createHttpServer(sidecar) {
       return response.writeHead(200, csvHeaders(`sidecar-activity-${days}-days.csv`)).end(sidecar.activityCsv(days));
     }
     if (request.method === 'GET' && pathname === '/api/events') return streamState(sidecar, request, response);
-    if (request.method === 'POST' && pathname === '/v1/chat/completions') return answerChat(sidecar, request, response);
+    if (request.method === 'POST' && Object.hasOwn(INFERENCE_ROUTES, pathname)) {
+      return answerInference(sidecar, request, response, INFERENCE_ROUTES[pathname], pathname === '/v1/messages');
+    }
     if (request.method === 'POST' && pathname === '/api/starter/pull') return streamStarterPull(sidecar, request, response);
     if (request.method === 'GET' && Object.hasOwn(STATIC_FILES, pathname)) {
       const [file, type] = STATIC_FILES[pathname];
@@ -321,14 +281,16 @@ export function createHttpServer(sidecar) {
   return createServer((request, response) => {
     handle(request, response).catch(e => {
       const status = e instanceof HttpError || e instanceof ChatError || e instanceof StarterError || e instanceof ClusterError ? e.status
-        : e instanceof InvalidSettings || e instanceof GroupError ? 400
+        : e instanceof InvalidSettings || e instanceof GroupError || e instanceof InvalidRequest ? 400
           // A payments request that cannot be met as things stand, such as accepting a disclosure that is no longer in force.
           : e instanceof PaymentError ? 409 : 500;
       if (status === 500) console.error('[http]', e);
       // A reply that has begun, or a client that has left, cannot be given an error status any more.
       if (response.headersSent || response.destroyed) return response.destroy();
-      const details = e instanceof InvalidSettings ? { errors: e.errors } : {};
-      sendJson(response, status, { error: { message: status === 500 ? 'Internal error' : e.message, ...details } });
+      const message = status === 500 ? 'Internal error' : e.message;
+      const { pathname } = new URL(request.url, 'http://localhost');
+      if (speaksAnthropic(request, pathname)) return sendJson(response, status, anthropic.errorBody(status, message));
+      sendJson(response, status, openai.errorBody(status, message, e instanceof InvalidSettings ? { errors: e.errors } : {}));
     });
   });
 }

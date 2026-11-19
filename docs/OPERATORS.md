@@ -21,13 +21,15 @@ Each node decides for itself what to honor: work done for it or for a peer that 
 
 ## The content check
 
-Before an engine reads a peer's request, your node checks the conversation. Your own chats are not checked.
+Before an engine reads a peer's request, your node checks all of its text: every message, tool call, tool result and tool description, a completion's prompt, and the inputs to embed. Your own requests are not checked.
 
 - A built-in word filter refuses requests that combine sexual content with indicators of minors (words, stated ages, school grades), however they are spelled.
 - Your own list: `blocked-terms.txt` in the data directory, one phrase per line, read at start.
 - Optionally, a safety model on one of your engines (Llama Guard, ShieldGemma, Granite Guardian 3.x), named in `moderation_model`. If no engine serves it, or it gives no clear verdict, peer requests are refused, and the Peers view says why.
 
 A refused peer learns only that the check declined, is not billed, and asks another provider. The Peers view counts refusals by category; their text is never shown, stored or logged.
+
+**Images are not inspected.** The word filter reads text only, so your node refuses peers' requests that carry images unless you turn on `peer_images` (`--peer-images`). Turn it on only if your safety model accepts images and you serve images to strangers knowingly; otherwise leave it off. Your own requests may carry images either way.
 
 The check lowers risk and guarantees nothing. The word filter is English only, misses rewording, and refuses some harmless requests. A safety model catches more and also errs.
 

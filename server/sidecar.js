@@ -2,12 +2,13 @@ import { EventEmitter } from 'node:events';
 
 import { ACTIVITY_PERIODS, activityRows, dayOf, periodStart } from '../lib/activity.js';
 import { farAboveTypical } from '../lib/pricing.js';
+import { Reply } from '../lib/protocol.js';
 import { betterSupportedCopy, fetchOf } from '../lib/standard-copy.js';
 import { MAX_UNSIGNED_IN_A_ROW } from './accounting.js';
 import { EngineError, modelIdOf } from './engines.js';
 import { maySell, mayShare } from './licenses.js';
 import { csvField } from './payments.js';
-import { PeerDeclinedContent, PeerError, PeerUnavailable } from './peers.js';
+import { PeerDeclinedContent, PeerError, PeerIncapable, PeerUnavailable } from './peers.js';
 import { InvalidSettings } from './settings.js';
 
 export const CHAT_MODES = ['auto', 'local', 'p2p'];
@@ -23,6 +24,9 @@ export class ChatError extends Error {
 // Answers a chat that every peer serving the model declined after its content check: the
 // request was well formed, and these peers will not process what it says.
 const CONTENT_REFUSED_STATUS = 422;
+// Answers a request that needs what no peer serving the model does with it (tools, images,
+// embeddings...): the client asked for something this model cannot give it here.
+const INCAPABLE_STATUS = 400;
 
 // Settings the swarm is joined with; it is joined afresh when one changes.
 const NETWORK_SETTINGS = ['nostr_relays', 'dht_bootstrap', 'iroh_relays'];
@@ -158,7 +162,8 @@ export class Sidecar extends EventEmitter {
   // when none serves it), and whether many serve another copy that goes by the same name
   // (`better_supported`). `share_requested` is the owner's choice and `shared` whether
   // peers are offered the model: not when its license forbids sharing (`shareable`) or it
-  // cannot chat. `sellable` says whether the model may be served for payment.
+  // showed it can do nothing a peer could ask of it (`capabilities`, null until it was asked).
+  // `sellable` says whether the model may be served for payment.
   #localModel({ former_id, ...model }, onNetwork) {
     const license = this.#licenses(model);
     const price = this.#network.price(model);
@@ -268,7 +273,7 @@ export class Sidecar extends EventEmitter {
   #modelsChanged() {
     this.#network.republish();
     this.emit('changed');
-    this.#registry.askToChat(model => this.#network.wouldOffer(model)).then(async learned => {
+    this.#registry.askCapabilities(model => this.#network.wouldOffer(model)).then(async learned => {
       if (!learned) return;
       // Answering loaded the model, so whether it is loaded is asked again.
       await this.#loaded.check();
@@ -290,7 +295,7 @@ export class Sidecar extends EventEmitter {
     } else if (before.public_network !== after.public_network) {
       await this.#network.reconsider();
     }
-    // Sharing a model again is the owner's way of having one that would not chat asked once more.
+    // Sharing a model again is the owner's way of having it asked once more what it can do.
     await this.#registry.askAgain(after.shared_models.filter(name => !before.shared_models.includes(name)));
     // Lookups that were turned on start when the models are described again.
     if (!sameList(before.engines, after.engines) || before.license_lookup !== after.license_lookup) await this.refreshEngines();
@@ -330,21 +335,23 @@ export class Sidecar extends EventEmitter {
     this.#modelsChanged();
   }
 
-  // Answers from an engine on this device when one serves the model, else from a peer.
-  // `model` is a model id or name; without one, the first local model answers. A name that
-  // several exact models go by means the one here, else the one the most peers serve.
-  // `onText(text, modelName)` is called with each piece of the reply as it is generated, and
-  // aborting `signal` stops the generation. A reply that failed after some of it had been
-  // handed over resolves with `truncated` set and no `usage`; one that failed before rejects.
-  async chat({ model, messages, maxTokens, mode, onText, signal }) {
+  // Answers a request (lib/protocol.js) from an engine on this device when one serves the
+  // model, else from a peer. `model` is a model id or name; without one, the first local model
+  // answers. A name that several exact models go by means the one here, else the one the most
+  // peers serve. `onDelta(delta, modelName)` is called with each piece of the reply as it is
+  // generated, and aborting `signal` stops the generation. Resolves to { reply, usage,
+  // finish_reason, truncated, model, source, peer, nickname, price, credits }, where `reply` is
+  // the Reply. A reply that failed after some of it had been handed over resolves with
+  // `truncated` set and no `usage`; one that failed before rejects.
+  async infer({ model, request, mode, onDelta, signal }) {
     const local = model === undefined
       ? this.#registry.entries()[0]
       : this.#registry.find(model);
     if (model === undefined && !local) throw new ChatError(400, 'Name a model: no engine on this device serves one');
-    const streamAs = name => ({ signal, onText: onText && (text => onText(text, name)) });
+    const streamAs = name => ({ signal, onDelta: delta => onDelta?.(delta, name) });
     try {
       if (local && mode !== 'p2p') {
-        const result = await this.#chatLocally(local, messages, maxTokens, streamAs(local.model.name));
+        const result = await this.#inferLocally(local, request, streamAs(local.model.name));
         return { ...result, model: local.model.name, source: 'local', peer: null, nickname: null, price: 0, credits: 0 };
       }
       if (mode === 'local') throw new ChatError(404, `No engine on this device serves "${model}"`);
@@ -356,15 +363,18 @@ export class Sidecar extends EventEmitter {
         throw new ChatError(404, `No engine or peer serves "${model}"`);
       }
       try {
-        const result = await this.#network.chat(remote.model_id, messages, maxTokens, streamAs(remote.name));
+        const result = await this.#network.infer(remote.model_id, request, streamAs(remote.name));
         return { ...result, model: remote.name, source: 'p2p' };
       } catch (e) {
-        // Nobody served it: that is demand, unless the content was declined, the asker left, or the model is held here.
-        if (e instanceof PeerError && !(e instanceof PeerDeclinedContent) && !signal?.aborted && !local) this.#network.wantedHere(remote.model_id);
+        // Nobody served it: that is demand, unless the content was declined, no peer could do what
+        // was asked, the asker left, or the model is held here.
+        const demand = e instanceof PeerError && !(e instanceof PeerDeclinedContent) && !(e instanceof PeerIncapable);
+        if (demand && !signal?.aborted && !local) this.#network.wantedHere(remote.model_id);
         throw e;
       }
     } catch (e) {
       if (e instanceof PeerDeclinedContent) throw new ChatError(CONTENT_REFUSED_STATUS, e.message);
+      if (e instanceof PeerIncapable) throw new ChatError(INCAPABLE_STATUS, e.message);
       if (e instanceof PeerUnavailable) throw new ChatError(503, e.message);
       if (e instanceof EngineError || e instanceof PeerError) throw new ChatError(502, e.message);
       throw e;
@@ -372,21 +382,21 @@ export class Sidecar extends EventEmitter {
   }
 
   // An engine that fails midway leaves a reply that is cut short, not one to throw away.
-  async #chatLocally({ engine, model }, messages, maxTokens, { onText, signal }) {
-    let text = '';
+  async #inferLocally({ engine, model }, request, { onDelta, signal }) {
+    const reply = new Reply();
     try {
-      const result = await engine.chat(model.name, messages, maxTokens, {
+      const { usage, finish_reason } = await engine.infer(model.name, request, {
         signal,
-        onText: piece => {
-          text += piece;
-          onText?.(piece);
+        onDelta: delta => {
+          reply.add(delta);
+          onDelta(delta);
         },
       });
-      return { ...result, truncated: false };
+      return { reply, usage, finish_reason, truncated: false };
     } catch (e) {
-      if (!(e instanceof EngineError) || !text) throw e;
+      if (!(e instanceof EngineError) || reply.empty) throw e;
       console.warn('[engine] reply cut short:', e.message);
-      return { text, usage: null, truncated: true };
+      return { reply, usage: null, finish_reason: null, truncated: true };
     }
   }
 

@@ -1,15 +1,41 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute, win32 } from 'node:path';
 
-import { UNMETERED_REFUSAL } from '../lib/protocol.js';
+import { FINISH_REASONS, UNMETERED_REFUSAL } from '../lib/protocol.js';
 import { sseEvents } from '../lib/sse.js';
 import { KNOWN_ENGINES, detectEngines } from './detect.js';
 
-const TEMPERATURE = 0; // the network's deterministic policy
-// What a model is asked to find out whether it chats at all, and how long it may take to
-// answer: an engine may have to load the model first.
-const CHAT_PROBE = [{ role: 'user', content: 'Hello' }];
-const CHAT_PROBE_TIMEOUT_MS = 300_000;
+// How long a model may take to answer a probe: an engine may have to load the model first.
+const PROBE_TIMEOUT_MS = 300_000;
+const PROBE_TEXT = 'Hello';
+// A 1x1 PNG: the smallest image a vision model is asked to look at.
+const PROBE_IMAGE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+const PROBE_TOOL = { type: 'function', function: { name: 'get_time', description: 'The current time', parameters: { type: 'object', properties: {} } } };
+const probeChat = (content, extra = {}) => ({ path: '/chat/completions', body: { messages: [{ role: 'user', content }], max_tokens: 1, stream: true, ...extra } });
+// What a model is asked, one token at most, to find out what it can do. An engine lists chat,
+// embedding, speech and vision models side by side, and nothing it says about a model tells
+// them apart; whether it takes tools or images depends on its template and on how the engine
+// was started. So each is asked of the model itself, and a refusal is a no. Tools and images
+// are asked only of a model that chats.
+const PROBES = {
+  chat: probeChat(PROBE_TEXT),
+  completions: { path: '/completions', body: { prompt: PROBE_TEXT, max_tokens: 1, stream: true } },
+  embeddings: { path: '/embeddings', body: { input: PROBE_TEXT } },
+  tools: probeChat(PROBE_TEXT, { tools: [PROBE_TOOL] }),
+  images: probeChat([{ type: 'text', text: PROBE_TEXT }, { type: 'image_url', image_url: { url: PROBE_IMAGE } }]),
+};
+const CHAT_ONLY = ['tools', 'images'];
+// What a model must be able to do, at least one of, to be of use to anyone.
+export const SERVICES = ['chat', 'completions', 'embeddings'];
+// Where engines put what a thinking model reasons before it answers: llama-server
+// (`--reasoning-format deepseek`) and vLLM in `reasoning_content`, mlx_lm.server and Ollama in
+// `reasoning`, and Ollama's own API in `thinking`.
+const REASONING_FIELDS = ['reasoning_content', 'reasoning', 'thinking'];
+// How engines are asked to answer without thinking. A chat template reads `enable_thinking`
+// (llama-server, mlx_lm.server, vLLM), and Ollama reads `reasoning_effort`. Each engine
+// ignores the field it does not know, and a model that cannot stop thinking simply thinks.
+const NO_THINKING = { chat_template_kwargs: { enable_thinking: false }, reasoning_effort: 'none' };
+const ENDPOINTS = { chat: '/chat/completions', completion: '/completions' };
 // Stands where a fingerprint's kind would, for a model that has none.
 const NAMED = 'name';
 
@@ -81,15 +107,23 @@ export class Engine {
     return data.map(model => model?.id).filter(id => typeof id === 'string');
   }
 
-  // Whether `model` answers a chat, found out by asking it for one token: an engine lists
-  // speech, embedding and other models beside the ones that chat, and nothing it says
-  // about a model tells them apart. Rejects with an EngineError when the engine could not
-  // be asked, which says nothing about the model.
-  async answersChat(model) {
+  // What `model` can do, as { chat, completions, embeddings, tools, images }, each found out by
+  // asking it (PROBES). Rejects with an EngineError when the engine could not be asked, which
+  // says nothing about the model.
+  async capabilities(model) {
+    const found = {};
+    for (const [capability, { path, body }] of Object.entries(PROBES)) {
+      found[capability] = CHAT_ONLY.includes(capability) && !found.chat ? false : await this.#answers(path, { model, ...body });
+    }
+    return found;
+  }
+
+  async #answers(path, body) {
     const heard = new AbortController();
-    const signal = AbortSignal.any([heard.signal, AbortSignal.timeout(CHAT_PROBE_TIMEOUT_MS)]);
+    const signal = AbortSignal.any([heard.signal, AbortSignal.timeout(PROBE_TIMEOUT_MS)]);
     try {
-      const response = await this.#request('/chat/completions', { model, messages: CHAT_PROBE, max_tokens: 1, temperature: TEMPERATURE, stream: true }, signal);
+      const response = await this.#request(path, body, signal);
+      if (!body.stream) return Array.isArray((await response.json()).data);
       for await (const chunk of sseEvents(response.body)) {
         if (chunk.error) return false;
         if (Array.isArray(chunk.choices) && chunk.choices.length) return true;
@@ -104,32 +138,63 @@ export class Engine {
     }
   }
 
-  // Generates a reply, calling `onText` with each piece of text as the engine produces it, and
-  // resolves to the whole text and the engine's token usage. Aborting `signal` closes the
-  // connection, which is what makes the engine stop generating.
-  async chat(model, messages, maxTokens, { onText, signal } = {}) {
-    const response = await this.#request('/chat/completions', {
-      model, messages, max_tokens: maxTokens, temperature: TEMPERATURE, stream: true, stream_options: { include_usage: true },
-    }, signal);
-    let text = '';
+  // Answers a request (lib/protocol.js) with `model`, calling `onDelta` with each piece of the
+  // reply as the engine produces it: { text }, { tool_call: { index, id, name, arguments } } or
+  // { embedding: { index, vector } }. Resolves to the engine's token usage and how the reply
+  // ended. Aborting `signal` closes the connection, which is what makes the engine stop.
+  async infer(model, { kind, thinking, ...fields }, { onDelta, signal }) {
+    const ended = kind === 'embedding'
+      ? await this.#embed(model, fields.input, onDelta, signal)
+      : await this.#generate(ENDPOINTS[kind], { model, ...fields, ...(thinking === false && NO_THINKING) }, onDelta, signal);
+    const { completion_tokens, prompt_tokens } = ended.usage ?? {};
+    // Billing a count the engine never gave would be billing a guess.
+    if (!isCount(completion_tokens) || !isCount(prompt_tokens)) throw new EngineError(UNMETERED_REFUSAL);
+    return { usage: { completion_tokens, prompt_tokens }, finish_reason: ended.finish_reason };
+  }
+
+  async #generate(path, body, onDelta, signal) {
+    const response = await this.#request(path, { ...body, stream: true, stream_options: { include_usage: true } }, signal);
     let usage;
+    let finish = null;
+    let calledTools = false;
     try {
       for await (const chunk of sseEvents(response.body)) {
         if (chunk.error) throw new EngineError(`${this.#baseUrl} stopped the reply: ${chunk.error.message ?? JSON.stringify(chunk.error)}`);
-        const piece = chunk.choices?.[0]?.delta?.content;
-        if (piece) {
-          text += piece;
-          onText?.(piece);
-        }
+        const choice = chunk.choices?.[0];
+        const text = choice?.delta?.content ?? choice?.text;
+        if (typeof text === 'string' && text) onDelta({ text });
+        const reasoning = REASONING_FIELDS.map(field => choice?.delta?.[field]).find(value => typeof value === 'string' && value);
+        if (reasoning) onDelta({ reasoning });
+        // An engine that sends whole calls at once may leave out their index.
+        (Array.isArray(choice?.delta?.tool_calls) ? choice.delta.tool_calls : []).forEach(({ index, id, function: call }, position) => {
+          calledTools = true;
+          onDelta({ tool_call: { index: index ?? position, id, name: call?.name, arguments: call?.arguments } });
+        });
+        finish = choice?.finish_reason ?? finish;
         usage = chunk.usage ?? usage;
       }
     } catch (e) {
       throw this.#failure(e, signal);
     }
-    const { completion_tokens, prompt_tokens } = usage ?? {};
-    // Billing a count the engine never gave would be billing a guess.
-    if (!isCount(completion_tokens) || !isCount(prompt_tokens)) throw new EngineError(UNMETERED_REFUSAL);
-    return { text, usage: { completion_tokens, prompt_tokens } };
+    // Some engines end a reply that called tools as if it had simply stopped.
+    const finish_reason = calledTools && finish !== 'length' ? 'tool_calls' : FINISH_REASONS.includes(finish) ? finish : FINISH_REASONS[0];
+    return { usage, finish_reason };
+  }
+
+  // The engine is asked for floats whatever the client wants: the vectors cross the wire as numbers.
+  async #embed(model, input, onDelta, signal) {
+    const response = await this.#request('/embeddings', { model, input, encoding_format: 'float' }, signal);
+    let answer;
+    try {
+      answer = await response.json();
+    } catch (e) {
+      throw this.#failure(e, signal);
+    }
+    if (!Array.isArray(answer?.data)) throw new EngineError(`${this.#baseUrl} did not answer with embeddings`);
+    // Embedding is reading: whatever the engine says, nothing was generated.
+    const usage = answer.usage && { prompt_tokens: answer.usage.prompt_tokens, completion_tokens: 0 };
+    if (isCount(usage?.prompt_tokens)) answer.data.forEach(({ index, embedding }, position) => onDelta({ embedding: { index: index ?? position, vector: embedding } }));
+    return { usage, finish_reason: FINISH_REASONS[0] };
   }
 }
 
@@ -184,14 +249,14 @@ export async function loadedModels(url, apiKey) {
 }
 
 // The engines this node is configured with and the models each one serves. A model is
-// { model_id, former_id, name, fingerprint, verified, hashing, facts, can_chat }: `facts`
+// { model_id, former_id, name, fingerprint, verified, hashing, facts, capabilities }: `facts`
 // is what server/model-facts.js read of it, `verified` whether it has a fingerprint, and
-// `can_chat` whether it answered a chat, null until it has been asked.
+// `capabilities` what it showed it can do when asked (Engine.capabilities), null until then.
 export class EngineRegistry {
   #apiKey;
   #facts;
   #engines = []; // { url, engine, error, models }
-  #asked = new Map(); // model id -> whether it answered a chat, as found out since this node started
+  #asked = new Map(); // model id -> its capabilities, as found out since this node started
   #asking = new Map(); // model id -> the question in flight
   #refreshing = Promise.resolve();
 
@@ -227,7 +292,7 @@ export class EngineRegistry {
       for (const model of models) {
         const was = before.get(key(url, model.name));
         // A model that was asked while its fingerprint was being worked out is the same model now that it has one.
-        if (was?.hashing && was.can_chat !== null && model.can_chat === null) await this.#learned(model, was.can_chat);
+        if (was?.hashing && was.capabilities !== null && model.capabilities === null) await this.#learned(model, was.capabilities);
       }
     }
   }
@@ -245,15 +310,15 @@ export class EngineRegistry {
       verified,
       hashing,
       facts,
-      can_chat: this.#asked.get(model_id) ?? (verified ? this.#facts.chatAbility(model_id) : null),
+      capabilities: this.#asked.get(model_id) ?? (verified ? this.#facts.capabilities(model_id) : null),
     };
   }
 
-  // Asks each model `wanted` picks, and that has not been asked yet, whether it can chat:
-  // only models about to be shared, because an engine loads a model to answer and may
-  // list many large ones. Resolves to whether anything was learned.
-  async askToChat(wanted) {
-    const due = this.entries().filter(({ model }) => model.can_chat === null && wanted(model));
+  // Asks each model `wanted` picks, and that has not been asked yet, what it can do: only
+  // models about to be shared, because an engine loads a model to answer and may list many
+  // large ones. Resolves to whether anything was learned.
+  async askCapabilities(wanted) {
+    const due = this.entries().filter(({ model }) => model.capabilities === null && wanted(model));
     const answers = await Promise.all(due.map(({ engine, model }) => {
       if (!this.#asking.has(model.model_id)) {
         this.#asking.set(model.model_id, this.#ask(engine, model).finally(() => this.#asking.delete(model.model_id)));
@@ -265,33 +330,33 @@ export class EngineRegistry {
 
   // Resolves to whether the engine gave an answer, yes or no.
   async #ask(engine, model) {
-    let able;
+    let capabilities;
     try {
-      able = await engine.answersChat(model.name);
+      capabilities = await engine.capabilities(model.name);
     } catch (e) {
       if (!(e instanceof EngineError)) throw e;
-      console.warn(`[engine] could not find out whether "${model.name}" can chat: ${e.message}`);
+      console.warn(`[engine] could not find out what "${model.name}" can do: ${e.message}`);
       return false;
     }
-    await this.#learned(model, able);
+    await this.#learned(model, capabilities);
     return true;
   }
 
-  async #learned({ model_id, verified }, able) {
-    this.#asked.set(model_id, able);
+  async #learned({ model_id, verified }, capabilities) {
+    this.#asked.set(model_id, capabilities);
     // An id that follows from a name could stand for other weights tomorrow, so only a fingerprinted model's answer is kept.
-    if (verified) await this.#facts.rememberChatAbility(model_id, able);
-    for (const listed of this.models()) if (listed.model_id === model_id) listed.can_chat = able;
+    if (verified) await this.#facts.rememberCapabilities(model_id, capabilities);
+    for (const listed of this.models()) if (listed.model_id === model_id) listed.capabilities = capabilities;
   }
 
-  // Forgets that the models with these names would not chat, so they are asked again:
-  // an engine also refuses a model it had no memory for at that moment.
+  // Forgets that the models with these names were found to do nothing peers could ask of
+  // them, so they are asked again: an engine also refuses a model it had no memory for at that moment.
   async askAgain(names) {
     for (const model of this.models()) {
-      if (model.can_chat !== false || !names.includes(model.name)) continue;
+      if (model.capabilities === null || SERVICES.some(service => model.capabilities[service]) || !names.includes(model.name)) continue;
       this.#asked.delete(model.model_id);
-      if (model.verified) await this.#facts.rememberChatAbility(model.model_id, null);
-      model.can_chat = null;
+      if (model.verified) await this.#facts.rememberCapabilities(model.model_id, null);
+      model.capabilities = null;
     }
   }
 

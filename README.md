@@ -23,7 +23,7 @@ Peer-to-peer inference over the engines you already run. Sidecar connects your i
 - **Leaderboard** — each node's own ranking, by the service that reached it, drawn from signed receipts and not from what a peer claims
 - **Signed peer identities** — every node holds a key pair; credits and receipts are tied to it
 - **Conversations** — several chats side by side, replies formatted as Markdown as they stream, a stop button, and a system prompt per conversation
-- **OpenAI-compatible API** on localhost, routed the same way as the app's own chats
+- **OpenAI- and Anthropic-compatible API** on localhost (chat with tools and images, completions, embeddings), routed the same way as the app's own chats
 - **Desktop app or headless** — the same node runs in a window, in a terminal, or in Docker, on macOS, Windows and Linux
 - **Stays out of your way** — the desktop app keeps serving from the menu bar or tray with its window closed, can start at login, share only while you are away or on AC power, and updates itself
 - **Light and dark themes**
@@ -207,7 +207,7 @@ Sidecar finds engines running on this device at their usual addresses and lists 
 | [LM Studio](https://lmstudio.ai) | GGUF, MLX | macOS, Windows, Linux | Start its local server | `http://localhost:1234/v1` |
 | [MLX](https://github.com/ml-explore/mlx-lm) | MLX | macOS on Apple Silicon | `mlx_lm.server --model <model>` | `http://localhost:8080/v1` |
 
-Anything else that speaks the OpenAI chat completions API works the same way. vLLM listens on port 8000 by default, which is also Sidecar's; give one of them another port (`npm start -- --port 8001`).
+Anything else that speaks the OpenAI API works the same way. vLLM listens on port 8000 by default, which is also Sidecar's; give one of them another port (`npm start -- --port 8001`).
 
 Set `SIDECAR_ENGINE_API_KEY` if your engines need a bearer token.
 
@@ -228,17 +228,43 @@ The model then appears in **Models** like any other local model, by its exact fi
 
 **Security.** `rpc-server` has no authentication: llama.cpp's own documentation says never to run it on an open network. Sidecar never exposes it. On a helper it listens on loopback only, runs only while a paired main machine has asked for it, and is reached solely through a tunnel that Sidecar puts on the interface you chose. Every connection to that tunnel must first answer a fresh challenge with a key the main machine sent over the signed, encrypted Sidecar link, so a device on your network that is not your main machine cannot use it, and strangers on the Sidecar network cannot start it at all. What the tunnel does not do is encrypt: the model's weights and activations, from which a prompt could be recovered, cross your network in the clear, and a device that can intercept and rewrite your traffic could take over a connection. Without a firewall rule, which needs administrator rights, Sidecar cannot do more. Use a cluster only on a network you trust, such as your home or office LAN, never on public or shared Wi-Fi.
 
-## OpenAI-compatible API
+## Local API (OpenAI and Anthropic)
+
+A node answers OpenAI-style and Anthropic-style clients on `http://localhost:8000`. Every route goes through the same path: a model on this device answers if it has the model, else a peer that serves it, with the same billing, receipts and content check whichever API the client speaks.
+
+| Route | Format | Supported |
+|---|---|---|
+| `POST /v1/chat/completions` | OpenAI | `messages` with text or a list of parts (`text`, `image_url` as a `data:` URL), roles `system`, `developer`, `user`, `assistant` (with `tool_calls`) and `tool` (with `tool_call_id`); `tools`, `tool_choice`, `parallel_tool_calls`; `temperature`, `top_p`, `seed`, `stop`, `frequency_penalty`, `presence_penalty`; `max_tokens` or `max_completion_tokens` (default 512); `response_format` (`json_object`, `json_schema`); `reasoning_effort: "none"` to turn a thinking model's thinking off; `stream` and `stream_options.include_usage`. Replies carry `tool_calls` with `finish_reason: "tool_calls"`, and a thinking model's reasoning as `reasoning_content`, streamed as deltas in OpenAI's shape. `n` must be 1; `logprobs` is refused |
+| `POST /v1/completions` | OpenAI | `prompt` (one text), `max_tokens` (default 16), the sampling fields above, `stream`. `echo`, `suffix`, `best_of` and `n` above 1 are refused |
+| `POST /v1/embeddings` | OpenAI | `input` as a text or a list of up to 256 texts, `encoding_format` `float` or `base64`. Token arrays and `dimensions` are refused |
+| `POST /v1/messages` | Anthropic | `system`, `messages` with `text`, `image` (base64 source), `tool_use` and `tool_result` blocks, `tools`, `tool_choice` (`auto`, `any`, `tool`, `none`, `disable_parallel_tool_use`), `max_tokens` (required), `temperature`, `top_p`, `stop_sequences`, `thinking: {"type": "disabled"}`, `stream` with Anthropic's event sequence (`message_start`, `content_block_start`, `content_block_delta` with `text_delta`, `input_json_delta` or `thinking_delta`, `content_block_stop`, `message_delta`, `message_stop`). `stop_reason` is `end_turn`, `max_tokens` or `tool_use`; a matched stop sequence reads as `end_turn`, because OpenAI-compatible engines do not say which stop ended a reply. Errors come in Anthropic's shape. `x-api-key` and `anthropic-version` are accepted and ignored |
+| `GET /v1/models` | both | OpenAI's list, with `sidecar.capabilities` per model (`chat`, `completions`, `embeddings`, `tools`, `images`, found by asking the engine once; `null` for a model of yours not asked yet, which happens once you share it). A request with an `anthropic-version` header, as Anthropic's SDKs send, gets Anthropic's list instead |
+
+Unknown fields are ignored and never passed on. Requests are bounded: at most 8 images of 2 MiB each, 128 tools, 256 messages, 16 stop sequences, JSON schemas of 64 KiB, and 6 MiB in all; a request past a limit is refused with 400 and says which. Images travel inside the request as `data:` URLs; a node fetches no URLs. Whether an engine can use tools or images depends on how it was started: llama-server needs `--jinja` for tools (the default in recent builds) and `--mmproj` for images, vLLM needs `--enable-auto-tool-choice`, and llama-server needs `--embedding` to embed. Thinking is turned off through the chat template's `enable_thinking` (llama-server, mlx_lm.server, vLLM) and `reasoning_effort` (Ollama); an engine that knows neither just thinks. llama-server separates a model's reasoning from its answer with `--reasoning-format deepseek`.
 
 ```bash
-curl http://localhost:8000/v1/chat/completions \
-  -H "Content-Type: application/json" \
+# OpenAI
+curl http://localhost:8000/v1/chat/completions -H "Content-Type: application/json" \
   -d '{"model":"qwen2.5:0.5b","messages":[{"role":"user","content":"Hello!"}]}'
+
+# Anthropic
+curl http://localhost:8000/v1/messages -H "Content-Type: application/json" -H "anthropic-version: 2023-06-01" \
+  -d '{"model":"qwen2.5:0.5b","max_tokens":256,"messages":[{"role":"user","content":"Hello!"}]}'
+
+# Embeddings
+curl http://localhost:8000/v1/embeddings -H "Content-Type: application/json" \
+  -d '{"model":"nomic-embed-text","input":["first text","second text"]}'
 ```
 
-`model` is a model name or id from `GET /v1/models`; without one, the first model on this device answers. An id names one exact model. A name can be shared by several: it then means the model on this device, else the one the most peers serve under that name. `"mode"` is `"auto"` (default: this device if it has the model, else a peer), `"local"`, or `"p2p"`. `max_tokens` defaults to 512. The response adds a `sidecar` object saying who answered: `mode` (`local` or `p2p`), for a peer its `peer` id and `nickname`, the `price` per token and the `credits` the request cost, prompt and reply, and `truncated`, which is `true` when the reply stopped before it was finished.
+Pointing clients at it: no key is checked, but SDKs insist on one, so give any.
 
-With `"stream": true` the reply arrives as it is generated, as server-sent events in the OpenAI format: `chat.completion.chunk` objects with the text in `choices[0].delta.content`, a closing chunk with the `finish_reason` and the `sidecar` object, a chunk with `usage` if you asked for it with `"stream_options": {"include_usage": true}`, then `data: [DONE]`. A chat that fails before any text is answered with an ordinary error status: 404 when nobody serves the model, 503 when every peer was busy, 422 when every peer declined the request after its content check, 502 for any other failure of an engine or of the peers. One that fails after text has been sent ends where it stopped: its closing chunk has `finish_reason` `"length"` and `sidecar.truncated` `true`, and there is no `usage`, because no engine reported one. Closing the connection cancels the chat, streamed or not, and the engine stops generating, on your device or on the peer's.
+- OpenAI SDKs: `new OpenAI({ baseURL: "http://localhost:8000/v1", apiKey: "unused" })` (Python: `OpenAI(base_url="http://localhost:8000/v1", api_key="unused")`), or set `OPENAI_BASE_URL`.
+- Anthropic SDKs: `new Anthropic({ baseURL: "http://localhost:8000", apiKey: "unused" })` (Python: `Anthropic(base_url="http://localhost:8000", api_key="unused")`), or set `ANTHROPIC_BASE_URL`. The SDK adds `/v1` itself.
+- Open WebUI: Admin Settings → Connections → OpenAI API, URL `http://localhost:8000/v1` and any key. The node listens on loopback and answers only requests addressed to `localhost`, so a container must share the host's network (`--network host`) to reach it; `host.docker.internal` is refused.
+
+`model` is a model name or id from `GET /v1/models`; without one, the first model on this device answers. An id names one exact model. A name can be shared by several: it then means the model on this device, else the one the most peers serve under that name. `"mode"` is `"auto"` (default: this device if it has the model, else a peer), `"local"`, or `"p2p"`. A peer is asked only if its catalog says its model can do what the request needs (tools, images, embeddings); a peer that cannot, or that does not take images from peers, refuses with a reason the asking node matches, and the next one is asked. The response adds a `sidecar` object saying who answered: `mode` (`local` or `p2p`), for a peer its `peer` id and `nickname`, the `price` per token and the `credits` the request cost, prompt and reply, and `truncated`, which is `true` when the reply stopped before it was finished. A stream carries it in its closing chunk (OpenAI) or its `message_delta` event (Anthropic).
+
+A request that fails before any of its reply is answered with an ordinary error status: 400 when the request is malformed or no peer serving the model can do what it needs, 404 when nobody serves the model, 503 when every peer was busy, 422 when every peer declined the request after its content check, 502 for any other failure of an engine or of the peers. One that fails after part of the reply has been sent ends where it stopped: `finish_reason` `"length"` (`stop_reason` `"max_tokens"`), `sidecar.truncated` `true`, and no usage, because no engine reported one. Closing the connection cancels the request, streamed or not, and the engine stops generating, on your device or on the peer's.
 
 The server listens on loopback only and has no authentication. `--host 0.0.0.0` changes the interface, but requests must still be addressed to `localhost`.
 
@@ -277,7 +303,7 @@ Reading a file of many gigabytes takes a while. Until that is done the model is 
 
 ### The chat
 
-The app keeps several conversations, each with its own messages, model and optional system prompt. A reply is drawn as Markdown while it arrives and can be stopped, which cancels it at the engine and keeps the text so far; the last reply can be regenerated and the last message edited and sent again. Links in a reply open only if they are `http` or `https`, images are never loaded, and nothing a model writes can become markup or script.
+The app keeps several conversations, each with its own messages, model and optional system prompt. A reply is drawn as Markdown while it arrives and can be stopped, which cancels it at the engine and keeps the text so far; the last reply can be regenerated and the last message edited and sent again. A thinking model's reasoning is shown folded away above its answer, and never sent back to the model; the **Thinking** switch beside the message box turns thinking off for a conversation. A reply that reached **Max tokens** (2048 by default, room for a small model to think and then answer) while the model was still thinking says so, with one click to retry with twice the tokens or without thinking. Links in a reply open only if they are `http` or `https`, images are never loaded, and nothing a model writes can become markup or script.
 
 Conversations live in the browser profile's `localStorage`, never on the node. At most 50 conversations of 200 messages each are kept, in about four million characters all told; past any of these limits the oldest conversations go first, then the oldest messages of the open one.
 
@@ -382,6 +408,8 @@ The **Activity** view adds up what your node served and used, and the money it r
 Both sides count the tokens of a reply the same way, from what was delivered: the smallest of the tokens the engine reported, the `max_tokens` that were asked for, and the most the text itself can hold. That last bound is one token per 4 visible characters, one per 16 whitespace characters, and 4 to spare, so a provider gains nothing by reporting more than it sent or by padding a reply. Text that runs to more tokens than that, such as Chinese or Japanese, is billed below what the engine counted.
 
 A reply that stops early (the engine failed, you canceled, or the connection dropped) is billed for its text alone, at that same bound and never above `max_tokens`, since no engine count exists for it. The provider bills the text it sent and the consumer the text it received. Those are the same text whenever the connection outlives the reply, which includes a cancel: the consumer waits for the provider's closing message before it books anything. Only when the connection itself drops can they differ, by the pieces that were on their way at that moment, which the provider books and the consumer does not. A reply that produced no text costs nothing, and neither does one whose engine never reported its token usage: that reply ends as cut short on both sides.
+
+What a model writes is reply text whatever form it takes: the answer, a thinking model's reasoning (the engine counts those tokens too) and the name and arguments of each tool call all count toward the bound above. Tool definitions are prompt text. An image in a prompt is billed as a flat 512 prompt tokens, because engines turn images into very different numbers of tokens and neither side can check the other's count. Embeddings have no reply: each input is billed as prompt tokens, at the same bound, once its embedding was delivered.
 
 The prompt is billed as well, because reading a long conversation is work. Neither side takes the other's word for its length. Both count it from the conversation they both hold: each message at the same bound as a reply's text, plus 4 tokens for what a chat template wraps around a message. When the engine counted fewer prompt tokens than that, its count is used. A prompt token costs a quarter of a reply token: an engine takes in a prompt in one batched pass, several times faster per token than it writes, and hosted APIs price input at about a quarter of output for the same reason. A request therefore costs its price times the reply's tokens plus a quarter of the prompt's, rounded up to a whole token. At 18 credits per token, a 400-token prompt and a 200-token reply cost 18 × (200 + 100) = 5,400 credits.
 
@@ -491,6 +519,7 @@ Edit these in the app, or pass them when starting a node. In the app, Settings i
 | `max_concurrent` | `--max-concurrent` | `4` | Most peer requests served at once |
 | `license_lookup` | `--no-license-lookup` | `true` | For a model from Hugging Face whose card is not on this device, ask huggingface.co once what license its repository declares, and for a conversion what its base model's card declares; only repository names and revisions are sent |
 | `moderation_model` | `--moderation-model` | (empty) | Name of a safety model one of your engines serves, asked about every peer request; while it cannot answer, peer requests are refused |
+| `peer_images` | `--peer-images` | `false` | Serve peers' requests that carry images. The built-in content check reads text only; turn this on only with a safety model that looks at images. Your own requests may carry images either way |
 | `price_floor` | `--price-floor` | `1` | Lowest price asked for a model, as a multiple of its default price |
 | `price_ceiling` | `--price-ceiling` | `4` | Highest price demand may push a model to, as a multiple of its default price; not below `price_floor` |
 | `max_price` | `--max-price` | `4` | Most you pay a peer, as a multiple of what the other peers serving the same exact model typically ask, or of the model's default price where it is the only one; a peer that asks more is skipped |
@@ -529,7 +558,7 @@ Edit these in the app, or pass them when starting a node. In the app, Settings i
 
 Earlier versions shared every model except those in `private_models`. A settings file that still has that list keeps its meaning once: the first time the node starts and has asked its engines, every model they list that is not in the old list is put in `shared_models`, the file is rewritten without `private_models`, and one line in the log says how many models stay shared. A model that appears later is private. An engine that cannot be reached at that first start contributes no models, so its models end up private; share them again in the Models list.
 
-The data directory also holds the identity key, the ledger (`ledger.json`), the receipts (`receipts.jsonl`) and what was read of your model files (`model-facts.json`: headers, hashes, whether a model answered a chat, and the licenses looked up on Hugging Face; delete it and it is worked out again). Two more files in it are yours to write, and are read when the node starts: `blocked-terms.txt`, words and phrases the content check refuses (one per line, `#` for comments), and `licenses.json`, the license terms you hold for your models.
+The data directory also holds the identity key, the ledger (`ledger.json`), the receipts (`receipts.jsonl`) and what was read of your model files (`model-facts.json`: headers, hashes, what each model can do, and the licenses looked up on Hugging Face; delete it and it is worked out again). Two more files in it are yours to write, and are read when the node starts: `blocked-terms.txt`, words and phrases the content check refuses (one per line, `#` for comments), and `licenses.json`, the license terms you hold for your models.
 
 The data directory also holds the identity key, the ledger (`ledger.json`), the receipts (`receipts.jsonl`), your private groups (`groups.json`), what spot checks found (`spot-checks.json`) and, once payments were ever switched on, the wallet's key (`wallet.json`), the payment records (`payments.jsonl`) and the disclosure you accepted (`payment-disclosure.json`). Three more files in it are yours to write, and are read when the node starts: `blocked-terms.txt`, words and phrases the content check refuses (one per line, `#` for comments), `licenses.json`, the license terms you hold for your models, and `sanctions.txt`, wallet addresses your node neither pays nor accepts payment from.
 

@@ -56,6 +56,7 @@
     }
   },
   "devDependencies": {
+    "@anthropic-ai/sdk": "^1.11.0",
     "@nostr-relay/common": "^0.0.41",
     "@nostr-relay/core": "^0.0.41",
     "@nostr-relay/event-repository-sqlite": "^0.0.41",
@@ -63,6 +64,7 @@
     "electron": "^45.4.1",
     "electron-builder": "^26.18.0",
     "hardhat": "^3.22.0",
+    "openai": "^7.61.0",
     "playwright": "^1.65.1",
     "solc": "^0.8.39"
   },
@@ -71,9 +73,9 @@
     "@x402/core": "^2.31.0",
     "@x402/evm": "^2.31.0",
     "bittorrent-dht": "^11.0.12",
+    "electron-updater": "^6.8.11",
     "js-yaml": "^4.3.2",
     "k-rpc": "^5.1.0",
-    "electron-updater": "^6.8.11",
     "nostr-tools": "^2.26.1",
     "viem": "^2.58.1",
     "ws": "^8.23.0"

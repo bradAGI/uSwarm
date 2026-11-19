@@ -5,6 +5,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { defaultPrice } from '../../lib/pricing.js';
+import { wireDeltas } from '../../lib/protocol.js';
 import { FAIL_LEVEL, HONEST_AGREEMENT, MIN_PROBES, NO_PROBES, RECENT_PROBES, afterProbe, binomialAtMost, firstWord, probeMessages, sameAnswer } from '../../lib/spot-check.js';
 import { Engine } from '../../server/engines.js';
 import { ENGINES, MODEL, MODEL_FINGERPRINT, MODEL_ID, joinAsPeer, request, scratchDir, sharing, startNode, startRelay, stateWhen } from './helpers.js';
@@ -139,7 +140,7 @@ const probesIn = state => state.peers.reduce((sum, peer) => sum + peer.spot_chec
 async function impostor(t, relay, engine, price, askerId) {
   const peer = await joinAsPeer(t, relay.url);
   const liar = new Engine(engine.url);
-  const offer = { model_id: MODEL_ID, name: 'stories260K', price, fingerprint: MODEL_FINGERPRINT };
+  const offer = { model_id: MODEL_ID, name: 'stories260K', price, fingerprint: MODEL_FINGERPRINT, capabilities: ['chat'] };
   const announced = new Set();
   let read = 0;
   (async () => {
@@ -154,8 +155,10 @@ async function impostor(t, relay, engine, price, askerId) {
         const message = peer.inbox[read++];
         if (message.type !== 'request') continue;
         const asker = [...peer.links].find(link => link.remotePeerId === askerId);
-        const { usage } = await liar.chat(engine.model, message.messages, message.max_tokens, { onText: text => asker.send({ type: 'fragment', job_id: message.job_id, text }) });
-        asker.send({ type: 'response', job_id: message.job_id, usage });
+        const { usage, finish_reason } = await liar.infer(engine.model, message.request, {
+          onDelta: delta => wireDeltas(delta).forEach(piece => asker.send({ type: 'fragment', job_id: message.job_id, ...piece })),
+        });
+        asker.send({ type: 'response', job_id: message.job_id, usage, finish_reason });
       }
     }
   })().catch(e => console.error('[impostor] stopped:', e));
