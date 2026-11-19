@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
+import { createServer } from 'node:net';
 import { join as joinPath } from 'node:path';
 
 import { EndpointAddr, EndpointTicket, SecretKey } from '@number0/iroh';
@@ -92,6 +93,22 @@ test('nodes that join at the same moment get one link each way round, carry larg
     await when(b, () => b.links.size === 0);
     await Promise.all([left, b.leave()]);
   }
+});
+
+test('a node that leaves while a relay has yet to answer its connection leaves quietly', { timeout: TIMEOUT_MS }, async t => {
+  // A server that takes the connection and never speaks: the WebSocket handshake stays open.
+  const reached = new EventEmitter();
+  const silent = createServer(socket => reached.emit('socket', socket)).listen(0, '127.0.0.1');
+  t.after(() => silent.close());
+  await once(silent, 'listening');
+  const secretKey = generateSecretKey();
+  const bulletin = joinBulletin({
+    relays: [`ws://127.0.0.1:${silent.address().port}`], self: getPublicKey(secretKey), announcement: announcer(secretKey, () => 'an address'), onAddress() {},
+  });
+  const [socket] = await once(reached, 'socket');
+  // An error nobody listens for would end the process, and with it this test.
+  bulletin.stop();
+  await once(socket, 'close');
 });
 
 test('a node hears of the others, never of itself, through a relay that came up after it started, beside a relay that never answers', { timeout: TIMEOUT_MS }, async t => {
