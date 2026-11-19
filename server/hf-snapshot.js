@@ -7,14 +7,18 @@ import { join } from 'node:path';
 
 import yaml from 'js-yaml';
 
-// `org/name`, or a bare name for the hub's oldest repositories.
-const REPO_ID = /^[\w.-]+(?:\/[\w.-]+)?$/;
+// `org/name`, or a bare name for the hub's oldest repositories: each part starts and ends
+// with a letter or digit, as the hub requires, so that no part is `.` or `..` in a URL.
+const REPO_ID = /^\w(?:[\w.-]*\w)?(?:\/\w(?:[\w.-]*\w)?)?$/;
+// A card may name its base by the address of its page instead of by its id.
+const HUB_PAGE = /^https:\/\/huggingface\.co\//i;
 const COMMIT = /^[0-9a-f]{40}$/;
 const FRONT_MATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 // A card's front matter is a few dozen lines; the prose after it can be long.
 const MAX_CARD_BYTES = 2 ** 18;
-// A merge names a handful of models; more than this is not a list anyone reads.
-const MAX_BASE_MODELS = 8;
+// A merge names a handful of models; more than this is not a list anyone reads, and each
+// may be looked up on the hub.
+export const MAX_BASE_MODELS = 8;
 const SAFETENSORS = /\.safetensors$/;
 const HEADER_LENGTH_BYTES = 8;
 // Headers of the largest models stay well under a megabyte.
@@ -92,11 +96,18 @@ export async function readCard(dir) {
   }
 }
 
-// The repositories a card says the model was made from, or null when it names none.
-// `card` is front matter from this device or from the hub, or null.
-export function baseModelsOf(card) {
-  const named = [card?.base_model].flat().filter(id => typeof id === 'string' && REPO_ID.test(id)).slice(0, MAX_BASE_MODELS);
-  return named.length ? named : null;
+// The repositories the card of `repoId` says it was made from, each once and never the
+// repository itself, or null when it names none. `card` is front matter from this device
+// or from the hub, or null; its `base_model` is one id or a list of them.
+export function baseModelsOf(card, repoId) {
+  const named = new Map();
+  for (const value of [card?.base_model].flat()) {
+    const id = typeof value === 'string' ? value.trim().replace(HUB_PAGE, '') : '';
+    // The hub takes a repository's name in any case, so one spelling stands for all.
+    const key = id.toLowerCase();
+    if (REPO_ID.test(id) && key !== repoId.toLowerCase() && !named.has(key)) named.set(key, id);
+  }
+  return named.size ? [...named.values()].slice(0, MAX_BASE_MODELS) : null;
 }
 
 // config.json as an object, or null when it is absent or is not a JSON object.

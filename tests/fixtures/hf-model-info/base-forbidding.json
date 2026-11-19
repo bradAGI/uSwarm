@@ -1,0 +1,7 @@
+{
+  "url": "https://huggingface.co/api/models/mistralai/Codestral-22B-v0.1/revision/main?expand[]=cardData",
+  "fetched": "2026-11-19",
+  "status": 200,
+  "location": null,
+  "body": "{\"_id\":\"6657117247425097c30d027a\",\"id\":\"mistralai/Codestral-22B-v0.1\",\"cardData\":{\"library_name\":\"vllm\",\"language\":[\"code\"],\"license\":\"other\",\"tags\":[\"code\",\"mistral-common\"],\"inference\":false,\"license_name\":\"mnpl\",\"license_link\":\"https://mistral.ai/licences/MNPL-0.1.md\",\"extra_gated_description\":\"If you want to learn more about how we process your personal data, please read our <a href=\\\"https://mistral.ai/terms/\\\">Privacy Policy</a>.\"}}"
+}

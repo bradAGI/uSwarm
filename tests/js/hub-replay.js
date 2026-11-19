@@ -22,7 +22,7 @@ export const HUB_ANSWERS = Object.fromEntries(await Promise.all(names.map(async 
 const pathOf = url => url.slice(new URL(url).origin.length);
 // The repository and revision a saved answer is about.
 export const targetOf = answer => {
-  const [, repo, revision] = /^\/api\/models\/(.+)\/revision\/([0-9a-f]+)\?/.exec(pathOf(answer.url));
+  const [, repo, revision] = /^\/api\/models\/(.+)\/revision\/([^/?]+)\?/.exec(pathOf(answer.url));
   return { repo, revision };
 };
 

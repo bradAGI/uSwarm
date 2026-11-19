@@ -1,0 +1,7 @@
+{
+  "url": "https://huggingface.co/api/models/mlx-community/Qwen3.5-4B-4bit/revision/0e7ffd5c629ef7719d4cbc04069232580bfa9d9c?expand[]=cardData",
+  "fetched": "2026-11-19",
+  "status": 200,
+  "location": null,
+  "body": "{\"_id\":\"69a5a6b2271bb6e2407199ce\",\"id\":\"mlx-community/Qwen3.5-4B-4bit\"}"
+}

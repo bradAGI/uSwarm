@@ -2,8 +2,9 @@
 // never guessed from a name: the metadata and tensor table of a GGUF file, what Ollama
 // reports of the file it holds, or the card, config and safetensors headers of a
 // repository in the local Hugging Face cache. One thing only is ever asked of the
-// network, and only when the owner allows it: the card of a cached repository whose
-// card was not downloaded with it (server/hf-hub.js).
+// network, and only when the owner allows it: a model card (server/hf-hub.js), of a
+// cached repository whose card was not downloaded with it, and of each model a card that
+// declares a license names as its base, when that card is not on this device either.
 //
 // A record of facts:
 //   source           where they were read: one of SOURCES, or null when nothing could be
@@ -15,12 +16,15 @@
 //   architecture     `general.architecture` or the config's `model_type`
 //   declared_name    `general.name`
 //   license          { id, name, link } as declared; see license-terms.js for what it allows
-//   license_source   where the license was read: 'model-file' (the GGUF header), 'ollama',
-//                    'local-card' (the card in the local cache) or 'hugging-face' (the
-//                    card of that repository and revision, looked up on the hub)
-//   license_lookup   for a license looked up, { url, checked_at }: what was read, and when
-//   base_models      the repositories the card names as what the model was made from;
-//                    shown to the owner, and never followed to find a license
+//   license_check    what was checked for the license, as { status, source, url,
+//                    checked_at, failure, retry_at, reason } (see licenseOf in licenses.js).
+//                    The source is 'model-file' (the GGUF header), 'ollama', 'local-card'
+//                    (the card in the local cache) or 'hugging-face' (the card of that
+//                    repository and revision, looked up on the hub). Never null.
+//   base_models      the repositories the card names as what the model was made from
+//   base_licenses    for a license read from a card that names base models, what each of
+//                    their cards declares, as [{ model, license, check }]: only ever
+//                    compared with the model's own license, never put in its place
 //   fingerprint      { kind, value } naming the exact weights, of a kind in lib/protocol.js
 //   hashing          true while a fingerprint is still being worked out
 //   manifest_digest  from Ollama, the digest of the tag's manifest, which covers the
@@ -45,13 +49,20 @@ import { readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 
 import { GgufError, readGguf } from './gguf-header.js';
-import { HubCards } from './hf-hub.js';
+import { CURRENT_REVISION, HubCards } from './hf-hub.js';
 import { baseModelsOf, countWeights, findSnapshot, hubCacheDir, readCard, readConfig } from './hf-snapshot.js';
 
 export const SOURCES = ['gguf-file', 'ollama', 'hf-cache', 'engine'];
 
-const FACT_FIELDS = ['format', 'parameters', 'bits_per_weight', 'file_bytes', 'architecture', 'declared_name', 'license', 'license_source', 'license_lookup', 'base_models', 'fingerprint', 'manifest_digest'];
-const NOTHING = Object.freeze({ source: null, ...Object.fromEntries(FACT_FIELDS.map(field => [field, null])), hashing: false });
+const FACT_FIELDS = ['format', 'parameters', 'bits_per_weight', 'file_bytes', 'architecture', 'declared_name', 'license', 'license_check', 'base_models', 'base_licenses', 'fingerprint', 'manifest_digest'];
+
+const NO_CHECK = Object.freeze({ status: null, source: null, url: null, checked_at: null, failure: null, retry_at: null, reason: null });
+const notLookedUp = reason => ({ ...NO_CHECK, status: 'not-looked-up', reason });
+// What reading `source` found: `license`, or that it states none. `answer` is the hub's, for a card looked up.
+const readFrom = (source, license, answer = null) => ({ ...NO_CHECK, status: license ? 'stated' : 'none-stated', source, url: answer?.url ?? null, checked_at: answer?.checked_at ?? null });
+const LOOKING_UP = Object.freeze({ ...NO_CHECK, status: 'looking-up', source: 'hugging-face' });
+
+const NOTHING = Object.freeze({ source: null, ...Object.fromEntries(FACT_FIELDS.map(field => [field, null])), license_check: notLookedUp('not-hugging-face'), hashing: false });
 
 // An engine on this machine answers at once; this bounds the wait on one that accepts and then says nothing.
 const ENGINE_TIMEOUT_MS = 5000;
@@ -101,7 +112,7 @@ function declaredInGguf(metadata, source) {
     architecture: text(metadata['general.architecture']),
     declared_name: text(metadata['general.name']),
     license,
-    license_source: license && source,
+    license_check: readFrom(source, license),
   };
 }
 
@@ -159,6 +170,7 @@ export class ModelFacts extends EventEmitter {
   #path;
   #hubCache;
   #hub; // null for facts that are read from this device alone
+  #mayAsk; // the owner's switch for asking the hub
   #lookups; // what the hub said in earlier runs, kept as it was while there is no hub to ask
   #files; // model file -> { size, mtime_ms, header, sha256 }
   #chat; // model id -> whether the model answered a chat
@@ -175,9 +187,11 @@ export class ModelFacts extends EventEmitter {
     this.#chat = new Map(Object.entries(chat));
     this.#lookups = lookups;
     this.#hub = lookup && new HubCards({ ...lookup, records: lookups });
-    this.#hub?.on('recorded', async answered => {
+    this.#mayAsk = () => Boolean(lookup?.enabled());
+    // A failure is worth showing as much as an answer.
+    this.#hub?.on('recorded', async () => {
       await this.#save();
-      if (answered) this.emit('changed');
+      this.emit('changed');
     });
   }
 
@@ -205,7 +219,12 @@ export class ModelFacts extends EventEmitter {
     const onThisMachine = LOOPBACK_HOST.test(new URL(api).hostname);
     const factsOf = (root && (await this.#ollama(root, apiKey) ?? await this.#llamaServer(root, api, apiKey, onThisMachine)))
       ?? (onThisMachine ? await this.#servedFromHubCache(api, apiKey) : () => NOTHING);
-    return new Map(await Promise.all(names.map(async name => [name, await factsOf(name)])));
+    const described = async name => {
+      const facts = await factsOf(name);
+      // Where a model on another machine came from cannot be read from here.
+      return onThisMachine || facts.license_check.status !== 'not-looked-up' ? facts : { ...facts, license_check: notLookedUp('remote-engine') };
+    };
+    return new Map(await Promise.all(names.map(async name => [name, await described(name)])));
   }
 
   // The facts of the GGUF model at `path`: one file, or any shard of a split model.
@@ -232,15 +251,17 @@ export class ModelFacts extends EventEmitter {
   async ofCachedRepo(repoId) {
     const snapshot = await findSnapshot(this.#hubCache, repoId);
     if (!snapshot) return NOTHING;
-    const [card, config] = await Promise.all([readCard(snapshot.dir), readConfig(snapshot.dir)]);
+    const [{ card, check }, config] = await Promise.all([this.#cardOf(repoId, snapshot), readConfig(snapshot.dir)]);
     const weights = await countWeights(snapshot.dir, config?.quantization);
-    const onDevice = licenseOnCard(card);
     // The card of this repository at this revision is its publisher's own statement about
     // these weights, wherever it is read, so a license looked up counts as much as one read
-    // from the cache. What the card says of the model it was made from is shown and no
-    // more: that model's license is someone else's statement about other weights.
-    const lookedUp = onDevice ? null : this.#hub?.cardOf(repoId, snapshot.commit) ?? null;
-    const license = onDevice ?? licenseOnCard(lookedUp?.card);
+    // from the cache. For a conversion that is the word of whoever converted it, so the
+    // cards of the models it names as its base are read as well, to compare: a base's
+    // license is someone else's statement about other weights, and never fills in for a
+    // license the conversion does not declare.
+    const license = licenseOnCard(card);
+    const bases = baseModelsOf(card, repoId);
+    const baseLicenses = license && bases ? await Promise.all(bases.map(base => this.#baseLicense(base))) : null;
     return record('hf-cache', {
       format: weights && 'safetensors',
       parameters: weights?.parameters ?? null,
@@ -248,12 +269,31 @@ export class ModelFacts extends EventEmitter {
       file_bytes: weights?.file_bytes ?? null,
       architecture: text(config?.model_type),
       license,
-      license_source: license && (onDevice ? 'local-card' : 'hugging-face'),
-      license_lookup: license && !onDevice ? { url: lookedUp.url, checked_at: lookedUp.checked_at } : null,
-      base_models: baseModelsOf(card) ?? baseModelsOf(lookedUp?.card),
+      license_check: check,
+      base_models: bases,
+      base_licenses: baseLicenses,
       // The hub takes a repository's name in any case, so one spelling stands for all.
       fingerprint: { kind: 'hf-revision', value: `${repoId.toLowerCase()}@${snapshot.commit}` },
     });
+  }
+
+  // What the card of `repo` declares, as { card, check }: read from `snapshot` when the
+  // card is there, and otherwise asked of the hub, at the snapshot's revision or, when this
+  // device holds none, at the current one. `card` is null until one is read.
+  async #cardOf(repo, snapshot) {
+    const onDevice = snapshot && await readCard(snapshot.dir);
+    if (onDevice) return { card: onDevice, check: readFrom('local-card', licenseOnCard(onDevice)) };
+    const answer = this.#hub?.cardOf(repo, snapshot?.commit ?? CURRENT_REVISION) ?? null;
+    if (answer?.card) return { card: answer.card, check: readFrom('hugging-face', licenseOnCard(answer.card), answer) };
+    if (!this.#mayAsk()) return { card: null, check: notLookedUp('lookup-off') };
+    if (!answer) return { card: null, check: LOOKING_UP };
+    const { url, checked_at, failure, retry_at } = answer;
+    return { card: null, check: { ...NO_CHECK, status: 'failed', source: 'hugging-face', url, checked_at, failure, retry_at } };
+  }
+
+  async #baseLicense(model) {
+    const { card, check } = await this.#cardOf(model, await findSnapshot(this.#hubCache, model));
+    return { model, license: licenseOnCard(card), check };
   }
 
   // Whether the model with this id answered a chat when it was last asked, or null when it never was.

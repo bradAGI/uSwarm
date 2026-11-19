@@ -1,0 +1,7 @@
+{
+  "url": "https://huggingface.co/api/models/lmstudio-community/Codestral-22B-v0.1-GGUF/revision/8bd73a9785dd53b68c7d69ece47fc212ddfbddfa?expand[]=cardData",
+  "fetched": "2026-11-19",
+  "status": 200,
+  "location": null,
+  "body": "{\"_id\":\"66577b9e5e2a89484874d6b6\",\"id\":\"lmstudio-community/Codestral-22B-v0.1-GGUF\",\"cardData\":{\"license_link\":\"https://mistral.ai/licences/MNPL-0.1.md\",\"tags\":[\"code\"],\"language\":[\"code\"],\"license\":\"apache-2.0\",\"quantized_by\":\"bartowski\",\"pipeline_tag\":\"text-generation\",\"lm_studio\":{\"param_count\":\"22b\",\"use_case\":\"coding\",\"release_date\":\"29-05-2024\",\"model_creator\":\"mistralai\",\"prompt_template\":\"Mistral Instruct\",\"system_prompt\":\"none\",\"base_model\":\"mistral\",\"original_repo\":\"mistralai/Codestral-22B-v0.1\"},\"base_model\":\"mistralai/Codestral-22B-v0.1\"}}"
+}

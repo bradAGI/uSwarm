@@ -512,7 +512,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <label for="s-peer-id">Peer ID</label><input type="text" id="s-peer-id" readonly>
         <label>Model licenses</label>
         <div class="choices">
-          <label class="choice"><input type="checkbox" id="s-license_lookup"><span class="choice-main"><strong>Look up licenses on Hugging Face</strong><span>Sends only a cached model's repository name and revision, never anything about you.</span></span></label>
+          <label class="choice"><input type="checkbox" id="s-license_lookup"><span class="choice-main"><strong>Look up licenses on Hugging Face</strong><span>Sends only a cached model's repository name and revision, never anything about you. For a conversion that names the model it was made from, a second request asks for that model's card, to check that the two licenses agree.</span></span></label>
         </div>
         <div class="group shell-only" hidden>
           <label>Desktop app</label>
@@ -1071,28 +1071,72 @@ function identityFacts(model) {
 }
 
 const HUGGING_FACE = 'https://huggingface.co';
-// Who the license shown for a local model is taken from, by the source the node gives.
-const LICENSE_ORIGINS = {
-  'model-file': () => 'Declared in the model file',
-  ollama: () => 'From Ollama',
-  'local-card': () => 'From the model\'s card in the local cache',
-  'hugging-face': ({ checked_at: checked }) => `From the model's page on Hugging Face (checked ${esc(new Date(checked).toLocaleDateString())})`,
-  owner: () => 'Stated by you in <code>licenses.json</code>',
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+// Where a license was looked for, by the source the node gives.
+const LICENSE_PLACES = {
+  'model-file': 'the model file',
+  ollama: 'Ollama',
+  'local-card': 'its card in the local cache',
+  'hugging-face': 'its page on Hugging Face',
+  owner: 'you, in <code>licenses.json</code>',
+};
+const NOT_LOOKED_UP = {
+  'lookup-off': 'license lookup is off',
+  'not-hugging-face': 'it is not a Hugging Face model',
+  'remote-engine': 'its engine runs on another machine',
+};
+// What came of looking for a license, in words, by its status.
+const CHECK_WORDS = {
+  stated: check => `Stated by ${LICENSE_PLACES[check.source]}${checkedOn(check)}`,
+  'none-stated': check => `${capitalized(LICENSE_PLACES[check.source])} states no license${checkedOn(check)}`,
+  failed: check => `Looking it up failed: ${esc(check.failure)}; trying again ${inTime(check.retry_at)}`,
+  'looking-up': () => 'Being looked up on Hugging Face',
+  'not-looked-up': check => `Not looked up: ${NOT_LOOKED_UP[check.reason]}`,
+};
+const BASE_VERDICTS = {
+  agrees: 'Confirmed: the model it was made from declares the same terms',
+  conflicting: 'Conflicting: the model it was made from declares a license that permits otherwise, so the stricter of the two applies',
+  unconfirmed: 'Not confirmed: the model it was made from could not confirm this license',
 };
 
-// What is known of a local model's license, as rows for the details pane. The models it
-// was made from are named for the owner to check; their licenses are not taken for this model's.
+const capitalized = text => text[0].toUpperCase() + text.slice(1);
+const checkedOn = ({ checked_at: at }) => (at ? ` (checked ${esc(new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }))})` : '');
+const hubLink = id => `<a href="${HUGGING_FACE}/${esc(id)}" target="_blank" rel="noopener">${esc(id)}</a>`;
+const declaredName = license => (license.declared ? esc(license.declared.name ?? license.declared.id) : null);
+const licenseText = license => (license.license === 'unknown'
+  ? `Not known. ${declaredName(license) ? `It declares ${declaredName(license)}, and nobody has read those terms` : 'No license is declared'}`
+  : esc(license.license));
+
+// How long until `at`, as "in 15 minutes".
+function inTime(at) {
+  const wait = Math.max(0, Date.parse(at) - Date.now());
+  const [unit, size] = wait >= DAY_MS ? ['day', DAY_MS] : wait >= HOUR_MS ? ['hour', HOUR_MS] : ['minute', MINUTE_MS];
+  const count = Math.max(1, Math.round(wait / size));
+  return `in ${count} ${unit}${count === 1 ? '' : 's'}`;
+}
+
+// A model a conversion was made from, with the license its own card declares and where that was read.
+const baseFact = base => [
+  'Base model',
+  `${hubLink(base.model)}: ${base.declared ? `${licenseText(base)}. ` : ''}${CHECK_WORDS[base.provenance.status](base.provenance)}`,
+];
+
+// What is known of a local model's license, as rows for the details pane. When the card it
+// came from names the models it was made from, what their cards declare is shown beside it;
+// it is never taken for this model's own.
 function licenseFacts({ license, sellable, base_models: bases }) {
-  const origin = LICENSE_ORIGINS[license.provenance.source]?.(license.provenance) ?? 'Nowhere: the model declares no license';
-  const madeFrom = (bases ?? []).map(id => `<a href="${HUGGING_FACE}/${esc(id)}" target="_blank" rel="noopener">${esc(id)}</a>`).join(', ');
   const source = /^https?:\/\//.test(license.source_url ?? '')
     ? `<a href="${esc(license.source_url)}" target="_blank" rel="noopener">${esc(license.source_url)}</a>`
     : esc(license.source_url ?? 'None on record');
-  const declared = license.declared ? esc(license.declared.name ?? license.declared.id) : 'none';
+  const madeFrom = license.base_check
+    ? [['Base model check', BASE_VERDICTS[license.base_check.verdict]], ...license.base_check.bases.map(baseFact)]
+    : bases ? [['Made from', `${bases.map(hubLink).join(', ')}. Its license may differ from this model's`]] : [];
   return [
-    ['License', license.license === 'unknown' ? `Not known. The model declares ${declared}, and nobody has read those terms` : esc(license.license)],
-    ['Where stated', origin],
-    ...(madeFrom ? [['Made from', `${madeFrom}. Its license may differ from this model's`]] : []),
+    ['License', licenseText(license)],
+    ['Where checked', CHECK_WORDS[license.provenance.status](license.provenance)],
+    ...madeFrom,
     ['Sharing', PERMISSIONS[license.sharing]],
     ['Paid serving', `${PERMISSIONS[license.paid_serving]}${sellable ? '' : '. This model will not be sold'}`],
     ['Conditions', license.conditions.map(esc).join('<br>') || 'None on record'],
