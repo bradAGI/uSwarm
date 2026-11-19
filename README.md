@@ -162,6 +162,10 @@ Edit these in the app, or pass them when starting a node. They are saved in `set
 
 `npm start -- --help` lists the remaining options (`--port`, `--host`, `--data-dir`).
 
+## Operators
+
+If you serve other people, read the [operator's guide](docs/OPERATORS.md): what a peer can see, what the content check does and does not do, what to do about illegal content, model licenses, taxes and sanctions.
+
 ## Project structure
 
 ```
