@@ -43,6 +43,14 @@ The check lowers risk and guarantees nothing. The word filter is English only, m
 
 Every model is private until you share it: tick it in the Models list, use **Share all** on an engine, or start the node with `--share <name>`. A model is its exact weights, so the same model in another file or format is a separate entry. A model that cannot chat is not offered.
 
+## Private groups
+
+A group (Settings, Groups) is an invite-only network: only peers on the roster you sign are served its models, and with **Stay in the public network** off your node meets nobody else. Limits: a removed member keeps the group's secret and can still learn members' addresses, though they refuse it; a member that was offline when you removed someone serves them until it hears; lose your identity key and nobody can change the roster again. Members read each other's prompts like any peer.
+
+## Spot checks
+
+Your node sometimes sends a provider a made-up prompt and compares the answer with another copy of the model; one that answers like other weights is no longer asked. Each probe is a billed request. A peer that relays probes to a real copy passes, and a few probes prove little either way.
+
 ## Model licenses
 
 A model's license decides whether you may serve it and whether you may charge. Sidecar reads the license a model declares, never its name, and looks it up in `server/license-terms.js`. The Models view says where each was read.
