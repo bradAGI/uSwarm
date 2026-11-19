@@ -1757,11 +1757,14 @@ showSettingsSection('general');
 // Engines are chosen from what is running, not typed: a tick takes effect at once.
 let detectedEngines = [];
 
+// The engines the owner chose. A cluster engine is run by the node, and is never one of them.
+const chosenEngines = () => state.engines.filter(engine => !engine.cluster);
+
 function renderEngineChoices() {
-  const configured = state.engines.map(engine => engine.url);
+  const configured = chosenEngines().map(engine => engine.url);
   const names = new Map(detectedEngines.map(engine => [engine.url, engine.name]));
   const rows = [
-    ...state.engines.map(engine => ({ url: engine.url, on: true, tone: engine.error ? 'err' : 'ok', status: engine.error ? 'Not reachable' : plural(engine.models.length, 'model') })),
+    ...chosenEngines().map(engine => ({ url: engine.url, on: true, tone: engine.error ? 'err' : 'ok', status: engine.error ? 'Not reachable' : plural(engine.models.length, 'model') })),
     ...detectedEngines.filter(engine => !configured.includes(engine.url))
       .map(engine => ({ url: engine.url, on: false, tone: '', status: `Found, ${plural(engine.models.length, 'model')}` })),
   ];
@@ -1795,7 +1798,7 @@ $('engine-choices').addEventListener('change', () => {
 $('engine-add').addEventListener('click', async () => {
   const url = $('engine-address').value.trim();
   if (!url) return;
-  await useEngines([...new Set([...state.engines.map(engine => engine.url), url])]);
+  await useEngines([...new Set([...chosenEngines().map(engine => engine.url), url])]);
   if (state.engines.some(engine => engine.url === url)) $('engine-address').value = '';
 });
 

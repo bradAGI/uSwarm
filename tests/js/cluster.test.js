@@ -301,6 +301,12 @@ test('the owner pairs two machines, lends one, and starts and stops the cluster 
   const running = (await stateOf(main)).cluster.engine;
   assert.deepEqual([running.status, running.helpers.map(h => h.peer_id)], ['running', [helper.peerId]]);
   assert.equal((await stateOf(helper)).cluster.helping.main, main.peerId);
+  // Choosing engines while the cluster runs never saves the cluster's own engine as one of them.
+  await pushedStateWhen(main, state => state.engines.some(engine => engine.url === running.url));
+  const added = 'http://127.0.0.1:9/v1';
+  await mainPage.locator('#engine-address').fill(added);
+  await answered(mainPage, '/api/settings', mainPage.locator('#engine-add').click());
+  assert.deepEqual((await stateOf(main)).settings.engines, [added]);
 
   await answered(mainPage, '/api/cluster/stop', mainPage.locator('#cluster-stop').click());
   assert.equal((await stateOf(main)).cluster.engine.status, 'stopped');
