@@ -298,6 +298,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <h3>Serving peers</h3>
       <label for="s-refuse_threshold">Credit limit per peer (negative)</label><input type="number" id="s-refuse_threshold" max="-1" step="1">
       <label for="s-max_tokens">Longest reply to a peer, in tokens</label><input type="number" id="s-max_tokens" min="1" step="1">
+      <label for="s-max_concurrent">Peer requests served at once</label><input type="number" id="s-max_concurrent" min="1" step="1">
       <label for="s-trackers">Trackers, one per line</label><textarea id="s-trackers" rows="2" spellcheck="false"></textarea>
       <div class="actions"><button class="btn btn-primary">Save settings</button><span class="status-msg" id="settings-status" role="status"></span></div>
       <p class="hint">You are responsible for making sure any model you serve to peers is one its license lets you share. Sidecar is provided as is, without warranty.</p>
@@ -768,6 +769,7 @@ const SETTING_FIELDS = {
   trackers: { show: value => value.join('\n'), read: lines },
   refuse_threshold: { show: String, read: Number },
   max_tokens: { show: String, read: Number },
+  max_concurrent: { show: String, read: Number },
 };
 
 function fillSettings() {

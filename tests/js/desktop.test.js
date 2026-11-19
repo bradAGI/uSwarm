@@ -24,10 +24,11 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   await page.locator('#add-engine').click();
   await page.locator('#s-engines').fill(engine.url);
   await page.locator('#s-nickname').fill('ada');
+  await page.locator('#s-max_concurrent').fill('2');
   await page.locator('#settings-form button').click();
   await page.locator('#settings-status.ok').waitFor();
   const stored = JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8'));
-  assert.deepEqual([stored.engines, stored.nickname], [[engine.url], 'ada']);
+  assert.deepEqual([stored.engines, stored.nickname, stored.max_concurrent], [[engine.url], 'ada', 2]);
 
   // The model the engine serves is listed, and opening it leads to a chat it answers.
   await page.locator('#nav [data-filter="local"]').click();

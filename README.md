@@ -122,7 +122,7 @@ Edit these in the app, or pass them when starting a node. They are saved in `set
 | `engines` | `--engine` | none | Base URLs of your inference servers |
 | `refuse_threshold` | `--refuse-threshold` | `-2048` | Balance a peer's requests may not take it below, counting requests in flight at their worst case |
 | `max_tokens` | `--max-tokens` | `2048` | Most tokens one peer request may generate |
-| `max_concurrent` | `--max-concurrent` | `4` | Most peer requests served at once; set it through the option or `PUT /api/settings`, the Settings page does not show it yet |
+| `max_concurrent` | `--max-concurrent` | `4` | Most peer requests served at once |
 | `trackers` | `--trackers` | two public WebTorrent trackers | WebSocket trackers used to find peers |
 | `private_models` | (none; the Models list or `PUT /api/settings`) | none | Names of your models that are not offered to peers (256 at most) |
 
