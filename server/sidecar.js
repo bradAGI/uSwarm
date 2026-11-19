@@ -58,6 +58,10 @@ export class Sidecar extends EventEmitter {
     };
   }
 
+  detectEngines(ownPort) {
+    return this.#registry.detect(ownPort);
+  }
+
   // Asks the engines again what they serve, and tells peers.
   async refreshEngines() {
     await this.#registry.refresh(this.#settings.get('engines'));

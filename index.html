@@ -155,7 +155,8 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .composer input { width: 64px; height: 28px; padding: 0 6px; border: 1px solid transparent; border-radius: var(--radius); background: var(--bg-raised); font: 500 12px var(--mono); }
 
 /* --- Settings --- */
-#settings-form { display: grid; grid-template-columns: 220px minmax(0, 520px); gap: 10px 18px; align-content: start; padding: 16px; }
+/* Rows keep their full height and the form scrolls; without this a tall form squeezes its rows to fit the window. */
+#settings-form { display: grid; grid-template-columns: 220px minmax(0, 520px); grid-auto-rows: max-content; gap: 10px 18px; align-content: start; padding: 16px; }
 #settings-form h3 { grid-column: 1 / -1; padding-top: 10px; border-top: 1px solid var(--border); }
 #settings-form h3:first-child { padding-top: 0; border-top: 0; }
 #settings-form label { align-self: center; color: var(--text-secondary); }
@@ -163,6 +164,14 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 #settings-form .actions { grid-column: 2; display: flex; align-items: center; gap: 10px; }
 #settings-form input, #settings-form textarea { width: 100%; min-width: 0; padding: 5px 8px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); }
 #settings-form textarea { font: 400 12px/1.6 var(--mono); resize: none; field-sizing: content; }
+#settings-form input[type="checkbox"] { flex: none; width: 16px; height: 16px; padding: 0; accent-color: var(--accent); }
+.choices { display: flex; flex-direction: column; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+#settings-form .choice { display: flex; align-self: stretch; align-items: center; gap: 10px; min-height: 36px; padding: 4px 10px; cursor: pointer; }
+.choice + .choice { border-top: 1px solid var(--border); }
+.choice:hover { background: var(--bg-raised); }
+.choice-main { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; color: var(--text-primary); }
+.choice-main .mono { color: var(--text-muted); overflow-wrap: anywhere; }
+.inline { display: flex; gap: 8px; }
 #settings-form input:focus, #settings-form textarea:focus { border-color: var(--accent); outline: none; }
 #settings-form input[readonly] { background: var(--bg-raised); color: var(--text-secondary); font: 400 12px var(--mono); }
 .hint { font-size: 12px; color: var(--text-muted); }
@@ -296,8 +305,10 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <label for="s-nickname">Nickname, shown to peers</label><input type="text" id="s-nickname" maxlength="24" placeholder="Pick a nickname">
       <label for="s-peer-id">Your peer ID</label><input type="text" id="s-peer-id" readonly>
       <h3>Engines</h3>
-      <label for="s-engines">Inference servers, one address per line</label><textarea id="s-engines" rows="2" placeholder="http://localhost:8000/v1" spellcheck="false"></textarea>
-      <p class="hint">Any OpenAI-compatible server: vLLM, Ollama (<code>http://localhost:11434/v1</code>), llama-server, LM Studio, MLX.</p>
+      <label>Inference servers to use</label><div class="choices" id="engine-choices"></div>
+      <label for="engine-address">Another address</label>
+      <div class="inline"><input type="url" id="engine-address" placeholder="http://192.168.1.20:8000/v1" spellcheck="false"><button type="button" class="btn" id="engine-add">Add</button></div>
+      <p class="hint">Engines running on this device at their usual addresses are found for you: Ollama, LM Studio, llama.cpp, vLLM, MLX, Jan, KoboldCpp and others. Start one, then press Check engines.</p>
       <h3>Serving peers</h3>
       <label for="s-refuse_threshold">Credit limit per peer (negative)</label><input type="number" id="s-refuse_threshold" max="-1" step="1">
       <label for="s-max_tokens">Longest reply to a peer, in tokens</label><input type="number" id="s-max_tokens" min="1" step="1">
@@ -426,6 +437,7 @@ function applyState(next) {
   renderModels();
   renderPeers();
   renderLeaderboard();
+  renderEngineChoices();
   if (first) {
     fillSettings();
     $('loading-overlay').remove();
@@ -487,7 +499,10 @@ function switchView(view, filter = modelFilter) {
   for (const el of document.querySelectorAll('.view')) el.hidden = el.id !== `view-${view}`;
   renderNav();
   if (!state) return;
-  if (view === 'settings') fillSettings();
+  if (view === 'settings') {
+    fillSettings();
+    scanEngines();
+  }
   if (view === 'models') renderModels();
 }
 
@@ -596,13 +611,14 @@ $('model-pane').addEventListener('click', async e => {
 });
 $('add-engine').addEventListener('click', () => {
   switchView('settings');
-  $('s-engines').focus();
+  $('engine-address').focus();
 });
 $('refresh-engines').addEventListener('click', async e => {
   const button = e.currentTarget;
   button.disabled = true;
   try {
     applyState(await api('POST', '/api/refresh', {}));
+    await scanEngines();
   } finally {
     button.disabled = false;
   }
@@ -792,7 +808,6 @@ const lines = text => text.split('\n').map(line => line.trim()).filter(Boolean);
 // How each setting is shown in its field and read back from it.
 const SETTING_FIELDS = {
   nickname: { show: value => value, read: text => text.trim() },
-  engines: { show: value => value.join('\n'), read: lines },
   trackers: { show: value => value.join('\n'), read: lines },
   refuse_threshold: { show: String, read: Number },
   max_tokens: { show: String, read: Number },
@@ -801,6 +816,49 @@ const SETTING_FIELDS = {
   price_ceiling: { show: String, read: Number },
   max_price: { show: String, read: Number },
 };
+
+// Engines are chosen from what is running, not typed: a tick takes effect at once.
+let detectedEngines = [];
+
+function renderEngineChoices() {
+  const configured = state.engines.map(engine => engine.url);
+  const names = new Map(detectedEngines.map(engine => [engine.url, engine.name]));
+  const rows = [
+    ...state.engines.map(engine => ({ url: engine.url, on: true, tone: engine.error ? 'err' : 'ok', status: engine.error ? 'Not reachable' : plural(engine.models.length, 'model') })),
+    ...detectedEngines.filter(engine => !configured.includes(engine.url))
+      .map(engine => ({ url: engine.url, on: false, tone: '', status: `Found, ${plural(engine.models.length, 'model')}` })),
+  ];
+  $('engine-choices').innerHTML = rows.map(row => `<label class="choice">
+      <input type="checkbox" data-engine-url="${esc(row.url)}"${row.on ? ' checked' : ''}>
+      <span class="choice-main"><strong>${esc(names.get(row.url) ?? 'Engine')}</strong><span class="mono">${esc(row.url)}</span></span>
+      <span class="state" data-tone="${row.tone}">${esc(row.status)}</span>
+    </label>`).join('') || '<p class="empty">No engine found running on this device. Start one, then press Check engines.</p>';
+}
+
+async function scanEngines() {
+  detectedEngines = await api('GET', '/api/engines');
+  renderEngineChoices();
+}
+
+async function useEngines(urls) {
+  try {
+    applyState(await api('PUT', '/api/settings', { engines: urls }));
+    showSettingsStatus('Engines updated', 'ok');
+  } catch (err) {
+    renderEngineChoices();
+    showSettingsStatus(Object.values(err.errors ?? {}).join('; ') || err.message, 'err');
+  }
+}
+
+$('engine-choices').addEventListener('change', () => {
+  useEngines([...$('engine-choices').querySelectorAll('input:checked')].map(box => box.dataset.engineUrl));
+});
+$('engine-add').addEventListener('click', async () => {
+  const url = $('engine-address').value.trim();
+  if (!url) return;
+  await useEngines([...new Set([...state.engines.map(engine => engine.url), url])]);
+  if (state.engines.some(engine => engine.url === url)) $('engine-address').value = '';
+});
 
 function fillSettings() {
   for (const [key, field] of Object.entries(SETTING_FIELDS)) $(`s-${key}`).value = field.show(state.settings[key]);

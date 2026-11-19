@@ -105,6 +105,7 @@ function streamState(sidecar, request, response) {
 export function createHttpServer(sidecar) {
   const routes = {
     'GET /api/state': () => sidecar.state(),
+    'GET /api/engines': request => sidecar.detectEngines(request.socket.localPort),
     'POST /api/refresh': async () => {
       await sidecar.refreshEngines();
       return sidecar.state();

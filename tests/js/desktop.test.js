@@ -22,13 +22,15 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   await page.locator('#disclaimer-accept-btn').click();
 
   await page.locator('#add-engine').click();
-  await page.locator('#s-engines').fill(engine.url);
+  await page.locator('#engine-address').fill(engine.url);
+  await page.locator('#engine-add').click();
+  await page.locator(`#engine-choices input[data-engine-url="${engine.url}"]:checked`).waitFor();
   await page.locator('#s-nickname').fill('ada');
   await page.locator('#s-max_concurrent').fill('2');
   await page.locator('#s-price_floor').fill('1.5');
   await page.locator('#s-price_ceiling').fill('6');
   await page.locator('#s-max_price').fill('2.5');
-  await page.locator('#settings-form button').click();
+  await page.locator('#settings-form .actions button').click();
   await page.locator('#settings-status.ok').waitFor();
   const stored = JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8'));
   assert.deepEqual([stored.engines, stored.nickname, stored.max_concurrent], [[engine.url], 'ada', 2]);
@@ -56,6 +58,18 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   // Who answered is kept with the reply, so it is still there when the history is drawn again.
   assert.deepEqual(history[1].answered_by, { mode: 'local', peer: null, nickname: null, price: 0, credits: 0 });
 
+  // Unticking an engine stops using it at once, and ticking it again brings it back.
+  const engineBox = page.locator(`#engine-choices input[data-engine-url="${engine.url}"]`);
+  await page.locator('#nav [data-view="settings"]').click();
+  await engineBox.uncheck();
+  await page.locator('#settings-status.ok').waitFor();
+  assert.deepEqual(JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8')).engines, []);
+  // The engine was never at a default address, so only its own row can bring it back.
+  await page.locator('#engine-address').fill(engine.url);
+  await page.locator('#engine-add').click();
+  await engineBox.and(page.locator(':checked')).waitFor();
+  assert.deepEqual(JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8')).engines, [engine.url]);
+
   // A chosen theme is still in force after the page loads again.
   const theme = () => page.evaluate(() => document.documentElement.dataset.theme ?? 'system');
   const before = await theme();
@@ -69,7 +83,7 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   // Bad settings are refused and leave the stored ones alone.
   await page.locator('#nav [data-view="settings"]').click();
   await page.locator('#s-refuse_threshold').fill('5');
-  await page.locator('#settings-form button').click();
+  await page.locator('#settings-form .actions button').click();
   await page.locator('#settings-status.err').waitFor();
   assert.deepEqual(JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8')), stored);
 });

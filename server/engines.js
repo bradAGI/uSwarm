@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 
+import { KNOWN_ENGINES, detectEngines } from './detect.js';
+
 const TEMPERATURE = 0; // the network's deterministic policy
 
 const isCount = value => Number.isInteger(value) && value >= 0;
@@ -82,6 +84,13 @@ export class EngineRegistry {
         return { url, engine, error: e.message, models: [] };
       }
     }));
+  }
+
+  // Engines found running at their default addresses. `ownPort` is left out: this node
+  // answers the same API there, and an empty Sidecar node looks just like an empty engine.
+  detect(ownPort) {
+    const candidates = KNOWN_ENGINES.filter(({ url }) => Number(new URL(url).port) !== ownPort);
+    return detectEngines({ candidates, apiKey: this.#apiKey });
   }
 
   status() {

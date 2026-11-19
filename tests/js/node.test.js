@@ -234,6 +234,12 @@ test('engines running on this machine are found, and other Sidecar nodes are not
   ];
   assert.deepEqual(await detectEngines({ candidates }), [{ name: 'running', url: engine.url, models: [engine.model] }]);
 
+  // Whatever else runs on this machine, the node never offers itself, even while it serves no model.
+  const empty = await startNode(t, { trackers: UNUSED_TRACKER });
+  const found = await request(empty, 'GET', '/api/engines');
+  assert.equal(found.status, 200);
+  for (const { url } of found.body) assert.notEqual(new URL(url).port, new URL(empty.url).port);
+
   // Every default address is one the settings would accept as an engine.
   for (const { url } of KNOWN_ENGINES) assert.equal(new URL(url).protocol, 'http:');
   assert.equal(new Set(KNOWN_ENGINES.map(known => known.url)).size, KNOWN_ENGINES.length);

@@ -64,7 +64,7 @@ An engine running on the Docker host is reached as `http://host.docker.internal:
 
 ## Engines and model formats
 
-Add an engine's address under **Settings**, or pass `--engine` (repeat it for more than one). Sidecar lists whatever models the engine serves.
+Sidecar finds engines running on this device at their usual addresses and lists them under **Settings**: tick the ones to use. An engine elsewhere, or on another port, is added by its address there or with `--engine` (repeat it for more than one). Sidecar lists whatever models each engine serves.
 
 | Engine | Model formats | Platforms | Start it | Address |
 |---|---|---|---|---|
