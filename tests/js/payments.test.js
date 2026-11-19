@@ -12,10 +12,10 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 
 import { generateKeyPair, identityFrom } from '../../lib/identity.js';
 import {
-  PaymentBuyer, PaymentError, PaymentJournal, PaymentProvider, priceOf, remoteFacilitator, selfFacilitator,
+  PaymentBuyer, PaymentError, PaymentJournal, PaymentProvider, chainHead, findSettlement, priceOf, remoteFacilitator, seenOnChain, selfFacilitator,
 } from '../../server/payments.js';
 import { BUNDLED_SNAPSHOT, Denylist, SanctionedAddress, updateOfacList } from '../../server/sanctions.js';
-import { chainIdOf, loadOrCreateWallet, verifyWalletBinding } from '../../server/wallet.js';
+import { bindingFor, bindingStatement, chainIdOf, loadOrCreateWallet, loadWallet, readWalletKey, verifyWalletBinding } from '../../server/wallet.js';
 import { startChain } from './chain.js';
 import { scratchDir } from './helpers.js';
 
@@ -23,10 +23,15 @@ const TIMEOUT_MS = 120_000;
 const USDC = 1_000_000n;
 const PRICE_PER_1000 = 50_000n;
 const NOBODY = new Denylist([]);
+// How long a buyer waits for a transaction its provider reported; one that was never sent is given up on after this.
+const CONFIRMATION_TIMEOUT_MS = 500;
 
 const newIdentity = () => generateKeyPair().then(identityFrom);
 const refusedFor = reason => error => error instanceof PaymentError && error.reason === reason;
-const received = journal => journal.entries().filter(entry => entry.direction === 'received');
+// Payments a provider's journal holds as settled: only these are credit.
+const received = journal => journal.entries().filter(entry => entry.direction === 'received' && entry.status === 'settled');
+// A payment as the buyer's journal holds it.
+const journaled = (journal, payload) => journal.find('paid', payload.payload.authorization.to, payload.payload.authorization.nonce);
 
 // Serves `handle(request body) -> response body` as JSON over HTTP on a free local port.
 async function serveJson(t, handle) {
@@ -57,14 +62,28 @@ describe('payments on a local chain', { timeout: TIMEOUT_MS }, () => {
     if (gas) await chain.fundGas(privateKeyToAccount(gasKey).address);
 
     const asset = { address: token, name: 'USD Coin', version: '2', decimals: 6 };
-    const facilitator = selfFacilitator({ network: chain.network, rpcUrl: chain.rpcUrl, privateKey: gasKey });
+    const facilitator = selfFacilitator({ network: chain.network, rpcUrl: chain.rpcUrl, account: privateKeyToAccount(gasKey) });
     const providerJournal = await PaymentJournal.open(join(providerDir, 'payments.jsonl'));
     const buyerJournal = await PaymentJournal.open(join(buyerDir, 'payments.jsonl'));
     return {
       providerDir, buyerDir, providerId, buyerId, providerWallet, buyerWallet, token, asset, facilitator, providerJournal, buyerJournal,
+      gasAccount: privateKeyToAccount(gasKey).address,
       terms: { network: chain.network, asset, payTo: providerWallet.address, pricePer1000: PRICE_PER_1000, maxTimeoutSeconds: 60 },
-      limits: { network: chain.network, asset, maxPricePer1000: PRICE_PER_1000, maxPerPayment: USDC, maxPerDay: 2n * USDC, maxTimeoutSeconds: 300 },
-      provider: new PaymentProvider({ peerId: providerId, facilitator, journal: providerJournal, denylist: providerDenylist }),
+      limits: { network: chain.network, asset, maxPricePer1000: PRICE_PER_1000, maxPerPayment: USDC, maxPerDay: 2n * USDC, maxTimeoutSeconds: 300, balance: null },
+      // Asks the chain whether `transaction` settled `payload`, as a buyer does before it believes a provider.
+      onChain: payload => transaction => seenOnChain({
+        rpcUrl: chain.rpcUrl, network: chain.network, asset: token, from: buyerWallet.address, to: payload.accepted.payTo,
+        value: payload.accepted.amount, nonce: payload.payload.authorization.nonce, transaction, timeoutMs: CONFIRMATION_TIMEOUT_MS,
+      }),
+      provider: new PaymentProvider({
+        peerId: providerId, facilitator, journal: providerJournal, denylist: providerDenylist,
+        newestBlock: () => chainHead({ rpcUrl: chain.rpcUrl, network: chain.network }),
+      }),
+      // Looks on the chain for the transfer a journal entry of the provider's was begun for.
+      settlementOf: entry => findSettlement({
+        rpcUrl: chain.rpcUrl, network: chain.network, asset: token, from: entry.wallet, to: entry.pay_to,
+        value: entry.amount, nonce: entry.nonce, fromBlock: entry.from_block,
+      }),
       buyer: new PaymentBuyer({ wallet: buyerWallet, journal: buyerJournal, denylist: NOBODY }),
       providerBalance: () => chain.balanceOf(token, providerWallet.address),
     };
@@ -74,6 +93,7 @@ describe('payments on a local chain', { timeout: TIMEOUT_MS }, () => {
   async function assertNothingSold(market) {
     assert.equal(await market.providerBalance(), 0n);
     assert.deepEqual(received(market.providerJournal), []);
+    assert.equal(market.providerJournal.creditsWith(market.buyerId).received, 0);
   }
 
   test('a payment moves tokens on chain and both sides journal the same sale', async () => {
@@ -89,12 +109,18 @@ describe('payments on a local chain', { timeout: TIMEOUT_MS }, () => {
     const receipt = await chain.reader.getTransactionReceipt({ hash: sale.transaction });
     assert.equal(receipt.status, 'success');
 
-    assert.equal(await m.buyer.confirm(payload, sale.settlement), 2000);
-    const [sold] = m.providerJournal.entries();
-    const [bought] = m.buyerJournal.entries();
+    assert.equal(await m.buyer.confirm(journaled(m.buyerJournal, payload), sale.settlement, m.onChain(payload)), 2000);
+    // The provider's entry says where and from when to look for the transfer, and the chain has it there.
+    const [{ pay_to, from_block, valid_before: collectableUntil, ...sold }] = m.providerJournal.entries();
+    const [{ valid_before, ...bought }] = m.buyerJournal.entries();
+    assert.ok(valid_before * 1000 > Date.now());
+    assert.deepEqual([pay_to, collectableUntil], [m.providerWallet.address, valid_before]);
+    assert.equal(await m.settlementOf({ ...sold, pay_to, from_block }), sale.transaction);
+    assert.equal(await m.settlementOf({ ...sold, pay_to, from_block, nonce: toHex(randomBytes(32)) }), null);
     assert.deepEqual(
       { ...sold, timestamp: null },
-      { ...bought, timestamp: null, direction: 'received', peer_id: m.buyerId, wallet: m.buyerWallet.address });
+      { ...bought, timestamp: null, direction: 'received', peer_id: m.buyerId, wallet: m.buyerWallet.address, status: 'settled' });
+    assert.equal(bought.status, 'confirmed');
     assert.deepEqual(
       { direction: bought.direction, peer_id: bought.peer_id, wallet: bought.wallet, amount: bought.amount, credits: bought.credits, usd: bought.usd, transaction: bought.transaction },
       { direction: 'paid', peer_id: m.providerId, wallet: m.providerWallet.address, amount: '100000', credits: 2000, usd: '0.1', transaction: sale.transaction });
@@ -228,6 +254,15 @@ describe('payments on a local chain', { timeout: TIMEOUT_MS }, () => {
     const payload = await m.buyer.pay(m.provider.quote(1000, m.terms), m.limits, m.providerId);
     await assert.rejects(m.provider.settle(payload, m.terms, m.buyerId), refusedFor('settlement_failed'));
     await assertNothingSold(m);
+    // The attempt is on record as begun, which is what a node that had crashed here would find. The chain shows nothing came of it.
+    const [begun] = m.providerJournal.entries();
+    assert.deepEqual([begun.status, begun.transaction, begun.credits], ['settling', '', 1000]);
+    assert.equal(await m.settlementOf(begun), null);
+    // It can be tried again: once there is gas, the same payment settles, once.
+    await chain.fundGas(m.gasAccount);
+    assert.equal((await m.provider.settle(payload, m.terms, m.buyerId)).credits, 1000);
+    await assert.rejects(m.provider.settle(payload, m.terms, m.buyerId), refusedFor('replay'));
+    assert.deepEqual([await m.providerBalance(), received(m.providerJournal).length, m.providerJournal.entries().length], [PRICE_PER_1000, 1, 1]);
   });
 
   test('a provider takes no payment from a sanctioned wallet, however the address is spelled', async () => {
@@ -255,6 +290,7 @@ describe('payments on a local chain', { timeout: TIMEOUT_MS }, () => {
 
     await refuses(quote, { ...m.limits, maxPricePer1000: PRICE_PER_1000 - 1n }, 'price_too_high');
     await refuses(quote, { ...m.limits, maxPerPayment: PRICE_PER_1000 - 1n }, 'over_payment_cap');
+    await refuses(quote, { ...m.limits, balance: PRICE_PER_1000 - 1n }, 'insufficient_funds');
     await refuses(quote, { ...m.limits, network: 'eip155:1' }, 'network_not_allowed');
     await refuses(quote, { ...m.limits, asset: { ...m.asset, address: m.providerWallet.address } }, 'asset_not_allowed');
     await refuses(quote, { ...m.limits, maxTimeoutSeconds: m.terms.maxTimeoutSeconds - 1 }, 'timeout_too_long');
@@ -285,7 +321,7 @@ describe('payments on a local chain', { timeout: TIMEOUT_MS }, () => {
     const limits = { ...m.limits, maxPerDay: 10n * USDC };
     for (let i = 0; i < 5; i++) {
       const payload = await m.buyer.pay(m.provider.quote(randomInt(1, 20_000), m.terms), limits, m.providerId);
-      await m.buyer.confirm(payload, (await m.provider.settle(payload, m.terms, m.buyerId)).settlement);
+      await m.buyer.confirm(journaled(m.buyerJournal, payload), (await m.provider.settle(payload, m.terms, m.buyerId)).settlement, m.onChain(payload));
     }
     const sum = (entries, field) => entries.reduce((total, entry) => total + BigInt(entry[field]), 0n);
     const sold = m.providerJournal.entries();
@@ -294,6 +330,24 @@ describe('payments on a local chain', { timeout: TIMEOUT_MS }, () => {
     assert.equal(sum(sold, 'credits'), sum(bought, 'credits'));
     assert.equal(sum(sold, 'amount'), await m.providerBalance());
     assert.deepEqual(sold.map(entry => entry.transaction), bought.map(entry => entry.transaction));
+  });
+
+  test('a buyer believes a reported settlement only when the chain shows that very transfer', async () => {
+    const m = await newMarket();
+    const first = await m.buyer.pay(m.provider.quote(1000, m.terms), m.limits, m.providerId);
+    const second = await m.buyer.pay(m.provider.quote(1000, m.terms), m.limits, m.providerId);
+    const { settlement } = await m.provider.settle(first, m.terms, m.buyerId);
+    const refusesAs = (payload, claimed) =>
+      assert.rejects(m.buyer.confirm(journaled(m.buyerJournal, payload), claimed, m.onChain(payload)), refusedFor('not_on_chain'));
+
+    // A transaction nobody sent, and a real one that settled another payment of the same amount to the same wallet.
+    await refusesAs(first, { ...settlement, transaction: toHex(randomBytes(32)) });
+    await refusesAs(second, settlement);
+    assert.deepEqual(m.buyerJournal.entries().map(entry => entry.status), ['signed', 'signed']);
+    await assert.rejects(m.buyer.confirm(journaled(m.buyerJournal, second), { success: false, errorReason: 'replay', transaction: '' }, m.onChain(second)), refusedFor('replay'));
+
+    assert.equal(await m.buyer.confirm(journaled(m.buyerJournal, first), settlement, m.onChain(first)), 1000);
+    assert.deepEqual(m.buyerJournal.entries().map(entry => entry.status), ['confirmed', 'signed']);
   });
 
   test('the wallet reads its token balance, and refuses an RPC server for another chain', async () => {
@@ -308,13 +362,15 @@ describe('payments on a local chain', { timeout: TIMEOUT_MS }, () => {
     const m = await newMarket();
     const unsettled = await m.buyer.pay(m.provider.quote(500, m.terms), m.limits, m.providerId);
     const payload = await m.buyer.pay(m.provider.quote(1500, m.terms), m.limits, m.providerId);
-    await m.buyer.confirm(payload, (await m.provider.settle(payload, m.terms, m.buyerId)).settlement);
+    // No RPC server to ask: the provider's word is kept, and marked as that.
+    await m.buyer.confirm(journaled(m.buyerJournal, payload), (await m.provider.settle(payload, m.terms, m.buyerId)).settlement, null);
 
     const path = join(m.buyerDir, 'payments.jsonl');
     const reopened = await PaymentJournal.open(path);
     assert.deepEqual(reopened.entries(), m.buyerJournal.entries());
     // A payment that was signed but never reported settled is kept, without a transaction.
-    assert.deepEqual(reopened.entries().map(entry => [entry.credits, isHash(entry.transaction)]), [[500, false], [1500, true]]);
+    assert.deepEqual(reopened.entries().map(entry => [entry.credits, isHash(entry.transaction), entry.status]), [[500, false, 'signed'], [1500, true, 'unconfirmed']]);
+    assert.deepEqual(reopened.unsettled(m.providerId).map(entry => entry.nonce), [unsettled.payload.authorization.nonce]);
     assert.equal(reopened.find('paid', m.providerWallet.address, unsettled.payload.authorization.nonce).transaction, '');
     assert.deepEqual(reopened.creditsWith(m.providerId), { paid: 1500, received: 0 });
     if (process.platform !== 'win32') assert.equal((await stat(path)).mode & 0o777, 0o600);
@@ -322,7 +378,13 @@ describe('payments on a local chain', { timeout: TIMEOUT_MS }, () => {
     const [header, ...rows] = reopened.toCsv().trimEnd().split('\n').map(line => line.split(','));
     assert.deepEqual(
       rows.map(row => Object.fromEntries(row.map((value, i) => [header[i], value]))),
-      reopened.entries().map(({ nonce, ...entry }) => ({ ...entry, credits: String(entry.credits) })));
+      reopened.entries().map(({ nonce, valid_before, ...entry }) => ({ ...entry, credits: String(entry.credits) })));
+
+    // Until it lapses, a signed payment counts as spent: it can still be collected.
+    assert.equal(reopened.paidSince(0), priceOf(2000, PRICE_PER_1000));
+    await reopened.record({ ...reopened.unsettled(m.providerId)[0], status: 'lapsed' });
+    assert.equal(reopened.paidSince(0), priceOf(1500, PRICE_PER_1000));
+    assert.deepEqual(reopened.unsettled(m.providerId), []);
   });
 });
 
@@ -340,6 +402,11 @@ test('the wallet keeps the same address across restarts, in a file only its owne
   const first = await loadOrCreateWallet(path);
   const second = await loadOrCreateWallet(path);
   assert.equal(second.address, first.address);
+  assert.equal((await loadWallet(path)).address, first.address);
+  // Nothing is created by looking: a node whose owner never turned payments on has no wallet.
+  const nowhere = join(await scratchDir(), 'wallet.json');
+  assert.deepEqual([await loadWallet(nowhere), await readWalletKey(nowhere)], [null, null]);
+  await assert.rejects(stat(nowhere), { code: 'ENOENT' });
   // Windows has no owner-only mode bits to check.
   if (process.platform !== 'win32') assert.equal((await stat(path)).mode & 0o777, 0o600);
 });
@@ -358,6 +425,11 @@ test('a wallet binding holds only for the peer and the wallet that both signed i
   const claimed = { ...await other.bind(mallory), address: wallet.address };
   assert.equal(await verifyWalletBinding(claimed, mallory.publicKey), false);
   assert.equal(await verifyWalletBinding({ ...binding, wallet_signature: (await other.bind(alice)).wallet_signature }, alice.publicKey), false);
+  // A wallet whose key the node does not hold is bound by signing the statement elsewhere.
+  const cold = privateKeyToAccount(generatePrivateKey());
+  const signedElsewhere = await cold.signMessage({ message: bindingStatement(alice.peerId, cold.address) });
+  assert.equal(await verifyWalletBinding(await bindingFor(alice, cold.address, signedElsewhere), alice.publicKey), true);
+  assert.equal(await verifyWalletBinding(await bindingFor(mallory, cold.address, signedElsewhere), mallory.publicKey), false);
   for (const junk of [null, {}, { ...binding, wallet_signature: `0x${'ab'.repeat(65)}` }, { ...binding, peer_signature: 7 }]) {
     assert.equal(await verifyWalletBinding(junk, alice.publicKey), false);
   }

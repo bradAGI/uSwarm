@@ -248,10 +248,16 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 #settings-form h3 { grid-column: 1 / -1; padding-top: 10px; border-top: 1px solid var(--border); }
 #settings-form > h3:first-child { padding-top: 0; border-top: 0; }
 /* A group that is laid out as if its fields were the form's own, so it can be hidden as one. */
-#desktop-settings:not([hidden]) { display: contents; }
+#desktop-settings:not([hidden]), #payments-fields:not([hidden]), #p-binding:not([hidden]), #wallet-panel { display: contents; }
+#settings-form h3 .btn { margin-left: 10px; height: 22px; text-transform: none; letter-spacing: 0; }
+#settings-form h4 { grid-column: 1 / -1; padding-top: 6px; color: var(--text-secondary); }
+#settings-form select { width: 100%; min-width: 0; padding: 5px 8px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); color: inherit; font: inherit; }
+#settings-form input[type="radio"] { flex: none; width: 16px; height: 16px; padding: 0; accent-color: var(--accent); }
+#settings-form .recent-payments { grid-column: 2; max-height: 240px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); }
+#settings-form .recent-payments .hint { padding: 8px 10px; }
 #settings-form label { align-self: center; color: var(--text-secondary); }
 #settings-form .hint { grid-column: 2; margin-top: -4px; }
-#settings-form .actions { grid-column: 2; display: flex; align-items: center; gap: 10px; }
+#settings-form .actions, #settings-form .payment-actions { grid-column: 2; display: flex; align-items: center; gap: 10px; }
 #settings-form input, #settings-form textarea { width: 100%; min-width: 0; padding: 5px 8px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); }
 #settings-form textarea { font: 400 12px/1.6 var(--mono); resize: none; field-sizing: content; }
 #settings-form input[type="checkbox"] { flex: none; width: 16px; height: 16px; padding: 0; accent-color: var(--accent); }
@@ -299,7 +305,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   #nav { flex-direction: row; padding: 4px 6px; border-right: 0; border-bottom: 1px solid var(--border); overflow-x: auto; }
   #nav button { flex: 1; justify-content: center; }
   #settings-form { grid-template-columns: minmax(0, 1fr); }
-  #settings-form .hint, #settings-form .actions { grid-column: 1; }
+  #settings-form .hint, #settings-form .actions, #settings-form .payment-actions, #settings-form .recent-payments { grid-column: 1; }
   .composer label span { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
@@ -390,7 +396,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <section class="view" id="view-peers" hidden>
     <div class="scroll">
       <table>
-        <thead><tr><th>Peer</th><th class="wide">Models</th><th class="fit num">Served ↑</th><th class="fit num">Used ↓</th><th class="fit wide">Share served</th><th class="fit num" title="Its standing with you, in credits: the work it did for you or for peers that served you, less what you served it. After the dot, how many more credits your node would serve it right now.">Standing · credit</th><th class="fit num" title="Share of your recent requests this peer answered">Success</th><th class="fit num wide" title="Tokens per second over its recent answers">Speed</th><th class="fit wide" title="How your node came to be connected to this peer">Found by</th></tr></thead>
+        <thead><tr><th>Peer</th><th class="wide">Models</th><th class="fit num">Served ↑</th><th class="fit num">Used ↓</th><th class="fit wide">Share served</th><th class="fit num" title="Its standing with you, in credits: the work it did for you or for peers that served you, less what you served it. After the dot, how many more credits your node would serve it right now.">Standing · credit</th><th class="fit num wide" title="Credit this peer bought from you with money and has not used yet. It is good for models you may sell, on top of its credit, and is no part of its standing.">Prepaid</th><th class="fit num" title="Share of your recent requests this peer answered">Success</th><th class="fit num wide" title="Tokens per second over its recent answers">Speed</th><th class="fit wide" title="How your node came to be connected to this peer">Found by</th></tr></thead>
         <tbody id="peers-tbody"></tbody>
       </table>
       <p class="empty" id="standing-note">Standing is worked out by your node from its own ledger and from receipts that both sides of a request signed. A peer earns it by serving you, or by serving a peer that served you; receipts between peers that never served anyone you dealt with count for nothing. Credit is what your node would serve the peer right now: its standing, plus the allowance every peer gets.</p>
@@ -452,6 +458,47 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <p class="hint" id="app-version"></p>
         <p class="hint">These apply as soon as you change them. Requests already being answered finish, your own chats are never held back, and Pause sharing in the menu bar or tray overrides the rules until you switch it back.</p>
       </div>
+      <h3>Payments <button type="button" class="btn" id="payments-toggle" aria-expanded="false" aria-controls="payments-fields">Show</button></h3>
+      <p class="hint">Optional, and off until you switch it on here. Free credit, earned by serving, stays the way peers trade. With payments, a peer that has no credit left with a provider can buy some from that provider in USDC, a dollar stablecoin, straight from its wallet to the provider's. Sidecar the project holds no funds or keys, moves no money and takes no fee. None of this is legal or tax advice.</p>
+      <div id="payments-fields" hidden>
+        <label>What your node may do</label>
+        <div class="choices">
+          <label class="choice"><input type="checkbox" id="p-accept_payments"><span class="choice-main"><strong>Accept payments</strong><span>Sell credit to a peer that has none left, for models whose license allows paid serving</span></span></label>
+          <label class="choice"><input type="checkbox" id="p-pay_automatically"><span class="choice-main"><strong>Pay automatically</strong><span>Buy credit from a provider that refuses for lack of it, within your limits</span></span></label>
+        </div>
+        <label for="p-payment_network">Network and token</label><select id="p-payment_network"></select>
+        <label for="p-payment_rpc_url">RPC server of that network</label>
+        <div class="inline"><input type="url" id="p-payment_rpc_url" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="p-rpc-remove">Remove</button></div>
+        <p class="hint" id="p-rpc-note"></p>
+        <h4>When you accept payments</h4>
+        <label for="p-payment_price">Price of 1,000 credits, in USDC</label><input type="text" inputmode="decimal" id="p-payment_price" spellcheck="false">
+        <p class="hint" id="p-price-note"></p>
+        <label for="p-payment_min_sale">Least asked for at a time, in USDC</label><input type="text" inputmode="decimal" id="p-payment_min_sale" spellcheck="false">
+        <p class="hint">A peer you extend credit to is served first and asked to pay afterwards, a little at a time; one you extend none buys a little ahead. Either way it is asked for about four requests' worth, and never for less than this amount, so that a payment is worth its transaction fee. Credit a peer bought is spent only on models you may sell, only with you, and is never part of its standing or of any ranking. Payments are final: nothing here can refund one.</p>
+        <label>Who settles what you are paid</label>
+        <div class="choices">
+          <label class="choice"><input type="radio" name="p-settler" value="facilitator"><span class="choice-main"><strong>A facilitator I choose</strong><span>A service that checks each payment, submits it and pays the gas</span></span></label>
+          <label class="choice"><input type="radio" name="p-settler" value="self"><span class="choice-main"><strong>This node itself</strong><span>Through your RPC server, from its own wallet, which then needs ETH for gas</span></span></label>
+        </div>
+        <label for="p-facilitator-url">Facilitator's address</label><input type="url" id="p-facilitator-url" placeholder="https://" spellcheck="false">
+        <p class="hint">Sidecar runs no facilitator and suggests none. The x402 documentation lists public ones (docs.x402.org, Facilitators); as read on 2026-11-19, the only one described as screening payers against sanctions lists needs an account of yours and signed requests, which this node cannot send. Whichever you choose sees every payment you receive, so read its terms. <strong>Settling by yourself screens nothing</strong> beyond the address list on this machine: the bundled copy of the US Treasury's list, and your own <code>sanctions.txt</code>.</p>
+        <label for="p-payment_pay_to">Receive at another address</label><input type="text" id="p-payment_pay_to" placeholder="Empty: your node's own wallet" spellcheck="false">
+        <div id="p-binding" hidden>
+          <label for="p-binding-statement">Sign this with that wallet</label><textarea id="p-binding-statement" rows="3" readonly></textarea>
+          <label for="p-payment_pay_to_signature">Its signature</label><input type="text" id="p-payment_pay_to_signature" placeholder="0x…" spellcheck="false">
+          <p class="hint">A buyer pays only an address that both your node and the wallet itself have signed for. Sign the text above as a message with the wallet you named (most wallets offer "sign message") and paste the signature. Your node never sees that wallet's key.</p>
+        </div>
+        <label for="p-sanctions_list_url">Sanctions list to fetch</label><input type="url" id="p-sanctions_list_url" placeholder="Empty: never fetched" spellcheck="false">
+        <p class="hint" id="p-sanctions-note"></p>
+        <h4>When you pay automatically</h4>
+        <label for="p-payment_max_price">Most for 1,000 credits, in USDC</label><input type="text" inputmode="decimal" id="p-payment_max_price" spellcheck="false">
+        <label for="p-payment_max_per_payment">Most in one payment, in USDC</label><input type="text" inputmode="decimal" id="p-payment_max_per_payment" spellcheck="false">
+        <label for="p-payment_max_per_day">Most in any 24 hours, in USDC</label><input type="text" inputmode="decimal" id="p-payment_max_per_day" spellcheck="false">
+        <p class="hint">Your node pays only after every peer that serves the model has been asked without paying, only on the network and in the token above, only to an address the provider has shown to be its own, and never a wallet on the address list. A payment buys credit with that one provider, not a particular answer: if its content check then declines your request, the credit stays with it. Payments are final.</p>
+        <div class="payment-actions"><button type="button" class="btn btn-primary" id="payments-save">Save payment settings</button><span class="status-msg" id="payments-status" role="status"></span></div>
+        <h4>Wallet</h4>
+        <div id="wallet-panel"></div>
+      </div>
       <h3>Network</h3>
       <label for="s-nostr_relays">Nostr relays where nodes find each other, one per line</label><textarea id="s-nostr_relays" rows="3" spellcheck="false"></textarea>
       <label for="s-dht_bootstrap">Entry points to the BitTorrent DHT, as host:port, one per line</label><textarea id="s-dht_bootstrap" rows="3" spellcheck="false"></textarea>
@@ -467,6 +514,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <span id="peer-count" data-state="idle">Connecting</span>
   <span id="ratio" title="Credits served to peers and used from peers"></span>
   <span id="sharing-state" title="Whether peers are being served"></span>
+  <span id="payments-state" title="What your node does with money. Change it under Settings, Payments." hidden></span>
   <span id="engine-count"></span>
   <span class="spacer"></span>
   <span id="self-id" title="Your peer ID"></span>
@@ -502,6 +550,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 import { conversationModel, conversationTitle, newConversation, requestMessages, restoreConversations, trimConversations } from './lib/conversations.js';
 import { esc } from './lib/html.js';
 import { markdownBlocks } from './lib/markdown.js';
+import { fromBaseUnits, perMillionTokens, toBaseUnits } from './lib/money.js';
 import { sseEvents } from './lib/sse.js';
 
 const $ = id => document.getElementById(id);
@@ -603,8 +652,12 @@ function applyState(next) {
   renderLeaderboard();
   renderEngineChoices();
   renderDesktopSettings();
+  renderPayments();
   if (first) {
     fillSettings();
+    fillPayments();
+    // Collapsed while payments are off: most owners never need it.
+    showPayments(state.settings.accept_payments || state.settings.pay_automatically);
     $('loading-overlay').remove();
   }
 }
@@ -1056,6 +1109,7 @@ function renderPeers() {
       <td class="fit num">${peer.used.toLocaleString()}</td>
       <td class="fit wide"><span class="bar"><i style="width:${exchanged ? (peer.served / exchanged) * 100 : 0}%"></i></span></td>
       <td class="fit num"><span class="standing"${unsigned}>${fmtSigned(peer.standing)} · ${peer.credit.toLocaleString()}</span></td>
+      <td class="fit num wide">${peer.prepaid.toLocaleString()}</td>
       <td class="fit num">${fmtRate(peer.success_rate)}</td>
       <td class="fit num wide">${fmtSpeed(peer.tokens_per_second)}</td>
       <td class="fit wide">${FOUND_BY[peer.found_by]}</td>
@@ -1692,6 +1746,231 @@ $('desktop-settings').addEventListener('change', async e => {
     renderDesktopSettings();
     showSettingsStatus(Object.values(err.errors ?? {}).join('; ') || err.message, 'err');
   }
+});
+
+// ============================================================
+// Payments
+// ============================================================
+// Amounts are shown in whole tokens and kept by the node in base units (lib/money.js).
+const AMOUNT_FIELDS = {
+  payment_price: 'Price of 1,000 credits',
+  payment_min_sale: 'Least asked for at a time',
+  payment_max_price: 'Most for 1,000 credits',
+  payment_max_per_payment: 'Most in one payment',
+  payment_max_per_day: 'Most in any 24 hours',
+};
+const PAYMENT_STATUS = {
+  settled: 'Received',
+  settling: 'Being settled, or interrupted: looked up on the chain',
+  not_settled: 'Never settled',
+  confirmed: 'Confirmed on the chain',
+  unconfirmed: 'Unconfirmed: the provider\'s word only',
+  signed: 'Waiting for the provider',
+  lapsed: 'Never collected',
+};
+const tokenDecimals = () => state.settings.payment_asset.decimals;
+const settler = () => document.querySelector('input[name="p-settler"]:checked')?.value;
+
+function showPaymentsStatus(message, tone) {
+  $('payments-status').textContent = message;
+  $('payments-status').className = `status-msg ${tone}`;
+}
+
+function showPayments(open) {
+  $('payments-fields').hidden = !open;
+  $('payments-toggle').textContent = open ? 'Hide' : 'Show';
+  $('payments-toggle').setAttribute('aria-expanded', String(open));
+  if (open) refreshWallet();
+}
+
+function renderPriceNote() {
+  const units = toBaseUnits($('p-payment_price').value, tokenDecimals());
+  const meaning = units ? `At this price a million tokens cost $${perMillionTokens(units, tokenDecimals())} from a model priced at 1 credit per token, and that many times more from one priced higher.` : 'Enter what 1,000 credits cost.';
+  const unsaved = state.settings.payment_price === null ? ' The amount filled in is a round starting point, not a market rate, and is yours only once you save it.' : '';
+  $('p-price-note').textContent = meaning + unsaved;
+}
+
+async function renderBinding() {
+  const address = $('p-payment_pay_to').value.trim();
+  $('p-binding').hidden = !address;
+  if (!address) return;
+  try {
+    $('p-binding-statement').value = (await api('GET', `/api/wallet/binding-statement?address=${encodeURIComponent(address)}`)).statement;
+  } catch (err) {
+    $('p-binding-statement').value = err.message;
+  }
+}
+
+function fillPayments() {
+  const { settings, payments } = state;
+  $('p-accept_payments').checked = settings.accept_payments;
+  $('p-pay_automatically').checked = settings.pay_automatically;
+  for (const key of Object.keys(AMOUNT_FIELDS)) $(`p-${key}`).value = settings[key] === null ? '' : fromBaseUnits(settings[key], tokenDecimals());
+  if (settings.payment_price === null) $('p-payment_price').value = fromBaseUnits(payments.suggested_price, tokenDecimals());
+  // A network set by hand in the settings file, such as a test chain, is kept as it is.
+  const known = Object.entries(payments.networks).map(([id, network]) => [id, `${network.name}, USDC`]);
+  const options = Object.hasOwn(payments.networks, settings.payment_network) ? known : [...known, [settings.payment_network, `${settings.payment_network}, ${settings.payment_asset.name}`]];
+  $('p-payment_network').innerHTML = options.map(([id, label]) => `<option value="${esc(id)}">${esc(label)}</option>`).join('');
+  $('p-payment_network').value = settings.payment_network;
+  // The node never sends the RPC address back whole: what is saved shows as a hint of itself.
+  $('p-payment_rpc_url').value = '';
+  $('p-payment_rpc_url').placeholder = settings.payment_rpc_url ? `Saved: ${settings.payment_rpc_url}` : 'https://… (it may carry your API key)';
+  $('p-rpc-remove').hidden = !settings.payment_rpc_url;
+  $('p-rpc-note').textContent = settings.payment_rpc_url
+    ? 'Your node reads the wallet\'s balance here, and checks on the chain that a payment it made really settled before it calls it final.'
+    : 'None set: the balance cannot be shown, and a payment your node makes is recorded as unconfirmed, on the provider\'s word alone.';
+  const self = settings.payment_facilitator === payments.self_facilitator;
+  for (const radio of document.querySelectorAll('input[name="p-settler"]')) radio.checked = radio.value === (self ? 'self' : 'facilitator') && Boolean(settings.payment_facilitator);
+  $('p-facilitator-url').value = self ? '' : settings.payment_facilitator;
+  $('p-sanctions_list_url').value = settings.sanctions_list_url;
+  $('p-payment_pay_to').value = settings.payment_pay_to;
+  $('p-payment_pay_to_signature').value = settings.payment_pay_to_signature;
+  renderPriceNote();
+  renderBinding();
+}
+
+// The settings as the fields have them. Throws when an amount is not one.
+function paymentsPatch() {
+  const patch = {
+    accept_payments: $('p-accept_payments').checked,
+    pay_automatically: $('p-pay_automatically').checked,
+    payment_facilitator: settler() === 'self' ? state.payments.self_facilitator : settler() === 'facilitator' ? $('p-facilitator-url').value.trim() : '',
+    sanctions_list_url: $('p-sanctions_list_url').value.trim(),
+    payment_pay_to: $('p-payment_pay_to').value.trim(),
+    payment_pay_to_signature: $('p-payment_pay_to').value.trim() ? $('p-payment_pay_to_signature').value.trim() : '',
+  };
+  for (const [key, label] of Object.entries(AMOUNT_FIELDS)) {
+    const text = $(`p-${key}`).value.trim();
+    patch[key] = key === 'payment_price' && !text ? null : toBaseUnits(text, tokenDecimals());
+    if (text && patch[key] === null) throw new Error(`${label}: enter an amount such as 0.05, with at most ${tokenDecimals()} decimals`);
+  }
+  const network = state.payments.networks[$('p-payment_network').value];
+  if (network) Object.assign(patch, { payment_network: $('p-payment_network').value, payment_asset: network.asset });
+  if ($('p-payment_rpc_url').value.trim()) patch.payment_rpc_url = $('p-payment_rpc_url').value.trim();
+  return patch;
+}
+
+async function savePayments(patch) {
+  try {
+    applyState(await api('PUT', '/api/settings', patch));
+    fillPayments();
+    refreshWallet();
+    showPaymentsStatus('Payment settings saved', 'ok');
+  } catch (err) {
+    showPaymentsStatus(Object.values(err.errors ?? {}).join('; ') || err.message, 'err');
+  }
+}
+
+// Neither switch can be turned on before the owner has accepted the disclosure as the node holds it now.
+function showPaymentDisclosure(patch) {
+  const { version, statements } = state.payments.disclosure;
+  $('modal').innerHTML = `<h3>Before payments are switched on</h3>
+    <div class="prose">${statements.map(statement => `<p>${esc(statement)}</p>`).join('')}</div>
+    <div class="inline"><button class="btn btn-primary" id="payment-disclosure-accept">I understand and accept</button><button class="btn" id="payment-disclosure-cancel">Cancel</button></div>`;
+  const close = () => $('modal-backdrop').classList.remove('open');
+  $('payment-disclosure-cancel').onclick = close;
+  $('payment-disclosure-accept').onclick = async () => {
+    close();
+    try {
+      applyState(await api('POST', '/api/payments/disclosure', { version }));
+    } catch (err) {
+      return showPaymentsStatus(err.message, 'err');
+    }
+    await savePayments(patch);
+  };
+  $('modal-backdrop').classList.add('open');
+}
+
+$('payments-toggle').addEventListener('click', () => showPayments($('payments-fields').hidden));
+$('p-payment_price').addEventListener('input', renderPriceNote);
+$('p-payment_pay_to').addEventListener('change', renderBinding);
+$('p-rpc-remove').addEventListener('click', () => savePayments({ payment_rpc_url: '' }));
+$('payments-save').addEventListener('click', () => {
+  let patch;
+  try {
+    patch = paymentsPatch();
+  } catch (err) {
+    return showPaymentsStatus(err.message, 'err');
+  }
+  const { disclosure } = state.payments;
+  const switchingOn = patch.accept_payments || patch.pay_automatically;
+  if (switchingOn && disclosure.accepted?.version !== disclosure.version) return showPaymentDisclosure(patch);
+  return savePayments(patch);
+});
+
+// The wallet is read from the node when its panel is open and something about it may have changed.
+let walletSeen = '';
+
+async function refreshWallet() {
+  const wallet = await api('GET', '/api/wallet');
+  if (!wallet.address) {
+    part('wallet-panel').html = '<p class="hint">Your node has no wallet yet. One is created on this machine the first time you switch payments on.</p>';
+    return;
+  }
+  const { settings, payments } = state;
+  const amount = units => `${fromBaseUnits(units, tokenDecimals())} ${esc(settings.payment_asset.name)}`;
+  const networkName = payments.networks[settings.payment_network]?.name ?? settings.payment_network;
+  const balance = wallet.balance !== null ? amount(wallet.balance) : wallet.balance_error ?? 'Not read: no RPC server is set';
+  const rows = wallet.payments.map(entry => `<tr>
+      <td class="fit">${esc(new Date(entry.timestamp).toLocaleString())}</td>
+      <td class="fit">${entry.direction === 'paid' ? 'Paid to' : 'Received from'}</td>
+      <td>${esc(entry.peer_id.slice(0, 16))}</td>
+      <td class="fit num">$${esc(entry.usd)}</td>
+      <td class="fit num">${entry.credits.toLocaleString()}</td>
+      <td class="fit">${PAYMENT_STATUS[entry.status]}</td>
+    </tr>`).join('');
+  part('wallet-panel').html = `<label for="wallet-address">Address</label>
+    <div class="inline"><input type="text" id="wallet-address" readonly value="${esc(wallet.address)}"><button type="button" class="btn" id="wallet-copy">Copy</button></div>
+    <label for="wallet-balance">Balance</label><input type="text" id="wallet-balance" readonly value="${esc(balance)}">
+    <label for="wallet-totals">In your records</label><input type="text" id="wallet-totals" readonly value="$${esc(wallet.earned_usd)} earned, $${esc(wallet.spent_usd)} spent">
+    <p class="hint">To fund it, send USDC on ${esc(networkName)} to this address; tokens sent on another network are lost. To pay, it needs nothing else: the provider's side pays the gas. To settle by itself what you are paid, it needs a little ETH on that network.</p>
+    <p class="hint"><strong>This is a hot wallet, for small amounts.</strong> Its key is created on this machine and kept in the data directory, readable only by you. It is never sent anywhere. Whoever can read that directory can spend the wallet, and losing the directory loses the funds, unless you kept the recovery key.</p>
+    <div class="recent-payments">${rows ? `<table><thead><tr><th class="fit">When</th><th class="fit"></th><th>Peer</th><th class="fit num">USD</th><th class="fit num">Credits</th><th class="fit">Status</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="hint">No payments yet.</p>'}</div>
+    <div class="payment-actions"><a class="btn" id="payments-export" href="/api/payments/export" download>Export all payments (CSV)</a><button type="button" class="btn" id="wallet-recovery">Show recovery key</button></div>
+    <p class="hint">The export is every payment made and received, for your tax records.</p>`;
+}
+
+function renderPayments() {
+  const { payments, totals } = state;
+  const doing = [payments.accepting && 'Selling credit', payments.paying && 'Paying automatically', payments.awaiting && `${plural(payments.awaiting, 'payment')} unanswered`].filter(Boolean);
+  $('payments-state').hidden = doing.length === 0;
+  $('payments-state').textContent = doing.join(' · ');
+  const { addresses, refreshed_at: refreshedAt, error } = payments.sanctions;
+  $('p-sanctions-note').textContent = `While payments are on, your node fetches this list when it starts and once a day, and pays or accepts no wallet on it. ${addresses.toLocaleString()} addresses are listed on this machine now. `
+    + (refreshedAt ? `Last fetched ${new Date(refreshedAt).toLocaleString()}.` : 'Not fetched since the node started: the copy that came with Sidecar, and any fetched earlier, are in force.')
+    + (error ? ` The last attempt failed: ${error}` : '');
+  const seen = JSON.stringify([payments.wallet, payments.awaiting, totals]);
+  if (seen !== walletSeen && !$('payments-fields').hidden) refreshWallet();
+  walletSeen = seen;
+}
+
+// The key is shown only to an owner who asked for it and was told what showing it means.
+function showRecoveryKey() {
+  $('modal').innerHTML = `<h3>Show the recovery key?</h3>
+    <div class="prose">
+      <p>The recovery key is the wallet. <strong>Anyone who sees it can take everything in it</strong>, and nobody can take that back.</p>
+      <p>Show it only where nobody else can see your screen, write it down or keep it in a password manager, and never paste it into a website or a message.</p>
+    </div>
+    <textarea id="recovery-key" rows="3" readonly hidden></textarea>
+    <div class="inline"><button class="btn" id="recovery-confirm">Show the key</button><button class="btn btn-primary" id="recovery-close">Close</button></div>`;
+  $('recovery-close').onclick = () => {
+    $('modal').innerHTML = '';
+    $('modal-backdrop').classList.remove('open');
+  };
+  $('recovery-confirm').onclick = async () => {
+    $('recovery-key').value = (await api('POST', '/api/wallet/recovery-key', { confirm: true })).recovery_key;
+    $('recovery-key').hidden = false;
+    $('recovery-confirm').hidden = true;
+  };
+  $('modal-backdrop').classList.add('open');
+}
+
+$('wallet-panel').addEventListener('click', async e => {
+  if (e.target.id === 'wallet-recovery') showRecoveryKey();
+  if (e.target.id !== 'wallet-copy') return;
+  await navigator.clipboard.writeText($('wallet-address').value);
+  e.target.textContent = 'Copied';
+  setTimeout(() => { e.target.textContent = 'Copy'; }, COPIED_NOTICE_MS);
 });
 
 // ============================================================

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 import { generateKeyPair, identityFrom } from '../../lib/identity.js';
 import { receiptId, verifyReceipt } from '../../lib/receipts.js';
-import { Accounting, LEADERBOARD_ROWS, MAX_UNSIGNED_IN_A_ROW } from '../../server/accounting.js';
+import { Accounting, LEADERBOARD_ROWS, MAX_UNSIGNED_IN_A_ROW, TOP_UP_REQUESTS } from '../../server/accounting.js';
 import { Ledger } from '../../server/ledger.js';
 import { ReceiptStore } from '../../server/receipt-store.js';
 import { SettingsStore } from '../../server/settings.js';
@@ -17,14 +17,15 @@ const ALLOWANCE = 100;
 const LIMITS = { refuse_threshold: -ALLOWANCE, unconfirmed_credit_cap: 1000, newcomer_budget: 400 };
 
 // A node's books: `peer` is how it appears in a request, `accounting` what is under test.
-async function party(t, { limits = LIMITS, ...timeouts } = {}) {
+// `options` are the rest of what an Accounting takes: its timeouts, and the credit peers bought.
+async function party(t, { limits = LIMITS, ...options } = {}) {
   const dir = await scratchDir();
   const identity = await identityFrom(await generateKeyPair());
   const settings = await SettingsStore.open(join(dir, 'settings.json'));
   await settings.update(limits);
   const ledger = await Ledger.open(join(dir, 'ledger.json'));
   const receipts = await ReceiptStore.open(join(dir, 'receipts.jsonl'), identity.peerId);
-  const accounting = new Accounting({ identity, ledger, receipts, settings, ...timeouts });
+  const accounting = new Accounting({ identity, ledger, receipts, settings, ...options });
   t.after(() => accounting.close());
   return { dir, identity, settings, ledger, receipts, accounting, peer: { peerId: identity.peerId, publicKey: identity.publicKey } };
 }
@@ -67,13 +68,13 @@ test('a served request is booked by both sides and leaves one receipt that both 
   assert.ok(await verifyReceipt(receipt, Date.now()));
   // The receipt says what the ledgers say: the price times the reply and the prompt's charge.
   assert.deepEqual([receipt.price, receipt.completion_tokens, receipt.prompt_tokens, receipt.credits], [2, 10, 3, 26]);
-  assert.deepEqual(provider.ledger.account(consumer.peer.peerId), { served: 26, used: 0 });
-  assert.deepEqual(consumer.ledger.account(provider.peer.peerId), { served: 0, used: 26 });
+  assert.deepEqual(provider.ledger.account(consumer.peer.peerId), { served: 26, used: 0, payable: 0 });
+  assert.deepEqual(consumer.ledger.account(provider.peer.peerId), { served: 0, used: 26, payable: 0 });
   assert.deepEqual([provider.accounting.receiptsHeld, consumer.accounting.receiptsHeld], [1, 1]);
 
   // With nobody else involved a peer's standing is its balance, and each side estimates the other's view of it the same way.
   const debtor = provider.accounting.account(consumer.peer.peerId);
-  assert.deepEqual(debtor, { served: 26, used: 0, standing: -26, credit: ALLOWANCE - 26, unsigned_receipts: 0 });
+  assert.deepEqual(debtor, { served: 26, used: 0, standing: -26, credit: ALLOWANCE - 26, prepaid: 0, unsigned_receipts: 0 });
   assert.equal(consumer.accounting.account(provider.peer.peerId).standing, 26);
   assert.deepEqual([consumer.accounting.standingWith(provider.peer.peerId), provider.accounting.standingWith(consumer.peer.peerId)], [-26, 26]);
 });
@@ -134,7 +135,7 @@ test('a peer may draw its allowance, plus its standing through peers this node w
   assert.equal(line(earner), ALLOWANCE);
   assert.equal(await node.accounting.learn(await signedReceipt(earner, middle.identity, fresh({ tokens: 200 }))), true);
   // What reaches this node through the middle peer is the smaller of the two, and the line follows at once.
-  assert.deepEqual(node.accounting.account(earner.peerId), { served: 0, used: 0, standing: 26, credit: ALLOWANCE + 26, unsigned_receipts: 0 });
+  assert.deepEqual(node.accounting.account(earner.peerId), { served: 0, used: 0, standing: 26, credit: ALLOWANCE + 26, prepaid: 0, unsigned_receipts: 0 });
   assert.equal(line(stranger), ALLOWANCE);
 
   // Two identities that sign a fortune for each other get the allowance and nothing more.
@@ -209,4 +210,78 @@ test('standing is worked out once per peer and kept until a receipt or a booking
   const before = node.accounting.account(newcomer.peerId).credit;
   await node.accounting.learn(await signedReceipt(newcomer, peers.at(-1), { tokens: 5, timestamp: Date.now() }));
   assert.equal(node.accounting.account(newcomer.peerId).credit, before + 10);
+});
+
+// A provider whose peers can buy credit: `buy(peer, credits)` is a payment that has settled.
+async function seller(t, limits = LIMITS) {
+  const sold = new Map();
+  const provider = await party(t, { limits, bought: peerId => sold.get(peerId) ?? 0 });
+  const buy = (peer, credits) => {
+    sold.set(peer.peer.peerId, (sold.get(peer.peer.peerId) ?? 0) + credits);
+    provider.accounting.purchased();
+  };
+  // Serves `credits` to a peer, of a model that may be sold or of one that may not.
+  const serve = (peer, credits, forSale) => provider.accounting.served(exchange(provider, peer, 1).served, { reply: credits, total: credits }, forSale);
+  const fits = (peer, credits, forSale) => {
+    const release = provider.accounting.reserve(peer.peer.peerId, credits, forSale);
+    release?.();
+    return Boolean(release);
+  };
+  const seen = peer => {
+    const { standing, credit, prepaid } = provider.accounting.account(peer.peer.peerId);
+    return { standing, credit, prepaid };
+  };
+  return { provider, buy, serve, fits, seen };
+}
+
+test('credit a peer bought pays for models that may be sold, first what it was already served, and never counts as standing', async t => {
+  const { provider, buy, serve, fits, seen } = await seller(t);
+  const buyer = await party(t);
+  const id = buyer.peer.peerId;
+  const ranking = () => provider.accounting.leaderboard().map(row => ({ ...row }));
+
+  // Served on trust first: it owes 60, and paying for exactly that is all it is asked for.
+  await serve(buyer, 60, true);
+  assert.deepEqual(seen(buyer), { standing: -60, credit: ALLOWANCE - 60, prepaid: 0 });
+  const request = ALLOWANCE / TOP_UP_REQUESTS;
+  assert.equal(provider.accounting.topUp(id, request), 60);
+  const ranked = ranking();
+  buy(buyer, 60);
+  assert.deepEqual(seen(buyer), { standing: 0, credit: ALLOWANCE, prepaid: 0 });
+  assert.equal(provider.accounting.topUp(id, request), 0);
+
+  // Bought ahead, it is credit for models that may be sold and for no others, and no standing at all.
+  buy(buyer, 140);
+  assert.deepEqual(seen(buyer), { standing: 0, credit: ALLOWANCE, prepaid: 140 });
+  assert.deepEqual([fits(buyer, ALLOWANCE + 140, true), fits(buyer, ALLOWANCE + 141, true)], [true, false]);
+  assert.deepEqual([fits(buyer, ALLOWANCE, false), fits(buyer, ALLOWANCE + 1, false)], [true, false]);
+  await serve(buyer, 100, true);
+  assert.deepEqual(seen(buyer), { standing: 0, credit: ALLOWANCE, prepaid: 40 });
+  await serve(buyer, 30, false);
+  assert.deepEqual(seen(buyer), { standing: -30, credit: ALLOWANCE - 30, prepaid: 40 });
+
+  // The ranking counts what was served and nothing that was bought.
+  assert.deepEqual(ranking(), ranked.map(row => (row.peer_id === provider.peer.peerId ? { ...row, backed: row.backed + 130 } : row)));
+  assert.deepEqual(provider.ledger.account(id), { served: 190, used: 0, payable: 160 });
+});
+
+test('a peer is asked to buy what its request needs a few times over, and enough to be served even where trust has run out', async t => {
+  // No credit on trust: a stranger buys ahead, for this request and the next few.
+  const strict = await seller(t, { ...LIMITS, refuse_threshold: -1 });
+  const stranger = await party(t);
+  const request = 25;
+  assert.equal(strict.provider.accounting.topUp(stranger.peer.peerId, request), TOP_UP_REQUESTS * request - 1);
+
+  // What all newcomers owe together has passed the budget, so paying off its own debt would
+  // not get this peer served: it is asked for that and for the request on top.
+  const { provider, buy, serve, fits } = await seller(t);
+  const [debtor, ...others] = await Promise.all(Array.from({ length: 4 }, () => party(t)));
+  await serve(debtor, ALLOWANCE, true);
+  for (const other of others) await serve(other, ALLOWANCE, false);
+  await provider.settings.update({ newcomer_budget: 3 * ALLOWANCE });
+  provider.accounting.purchased();
+  const asked = provider.accounting.topUp(debtor.peer.peerId, request);
+  assert.equal(asked, ALLOWANCE + TOP_UP_REQUESTS * request);
+  buy(debtor, asked);
+  assert.deepEqual([fits(debtor, TOP_UP_REQUESTS * request, true), fits(debtor, TOP_UP_REQUESTS * request + 1, true)], [true, false]);
 });

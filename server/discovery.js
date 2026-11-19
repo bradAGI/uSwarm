@@ -4,8 +4,21 @@ import WebSocket from 'ws';
 
 import { EXTENSION_NAME } from '../lib/protocol.js';
 
+// A relay connection that says so when it is closed before it was ever made. nostr-tools takes
+// its handlers off a socket before it closes it, and `ws` reports the closing of a socket that
+// is still connecting as an error event: with nobody listening, that event would end the
+// process of a node that is only leaving.
+class RelaySocket extends WebSocket {
+  close(...args) {
+    if (this.readyState === WebSocket.CONNECTING) {
+      this.once('error', error => console.warn(`[discovery] left ${this.url} before it answered: ${error.message}`));
+    }
+    super.close(...args);
+  }
+}
+
 // Node's own WebSocket sends nostr-tools into endless recursion when a relay refuses the connection.
-useWebSocketImplementation(WebSocket);
+useWebSocketImplementation(RelaySocket);
 
 // Run by different people, so no one of them can keep nodes from meeting.
 export const DEFAULT_NOSTR_RELAYS = [

@@ -4,6 +4,8 @@ import { DEFAULT_NEWCOMER_BUDGET, DEFAULT_REFUSE_THRESHOLD, DEFAULT_UNCONFIRMED_
 import { MAX_NAME_LENGTH, MAX_NICKNAME_LENGTH } from '../lib/protocol.js';
 import { DEFAULT_DHT_BOOTSTRAP } from './dht.js';
 import { DEFAULT_NOSTR_RELAYS } from './discovery.js';
+import { BASE, PAYMENT_NETWORKS } from './payment-networks.js';
+import { OFAC_SDN_URL } from './sanctions.js';
 import { DEFAULT_IROH_RELAYS } from './swarm.js';
 
 const MAX_URLS = 16;
@@ -11,6 +13,18 @@ const MAX_PORT = 65535;
 export const MAX_SHARED_MODELS = 256;
 // The setting that listed the models kept from peers, when every other model was shared.
 const LEGACY_PRIVATE_MODELS = 'private_models';
+const OWNER_ONLY = 0o600;
+// `payment_facilitator` when the node submits transfers itself instead of naming a facilitator's URL.
+export const SELF_FACILITATOR = 'self';
+// The price the page proposes to an owner who has named none, in base units of the payment
+// token per 1,000 credits: a tenth of a cent, which is one US dollar per million tokens of a
+// model priced at one credit per token. It is a round starting point, not a market rate.
+export const SUGGESTED_PAYMENT_PRICE = 1000;
+// The most any one amount of money in the settings may be: a million whole tokens of six decimals.
+const MAX_AMOUNT = 1e12;
+const MAX_TOKEN_DECIMALS = 36;
+const MAX_SIGNATURE_LENGTH = 2048;
+const MAX_TOKEN_LABEL_LENGTH = 64;
 
 export const DEFAULT_SETTINGS = {
   nickname: '',
@@ -57,6 +71,38 @@ export const DEFAULT_SETTINGS = {
   share_on_ac_only: false,
   // Look for a new version at every launch.
   auto_update: true,
+  // Payments. Both switches are off, and neither works until the owner has accepted the
+  // payments disclosure (server/cashier.js). Amounts of money are whole base units of the
+  // payment token: USDC has six decimals, so 1000000 is one dollar.
+  // Sell credit to a peer that has none left, for models whose license allows paid serving.
+  accept_payments: false,
+  // What 1,000 credits cost. Null until the owner names a price: none is assumed.
+  payment_price: null,
+  // The least a peer is asked to pay at a time, so that a payment is worth its transaction fee.
+  payment_min_sale: 10_000,
+  // An address to be paid at instead of the node's own wallet, with that wallet's signature of
+  // the statement that binds it to this node. Both empty for the node's own wallet.
+  payment_pay_to: '',
+  payment_pay_to_signature: '',
+  // Who verifies and settles the payments received: the URL of an x402 facilitator the owner
+  // chose, or `self` for the node itself, through `payment_rpc_url`. None is assumed.
+  payment_facilitator: '',
+  // The chain and the token payments are made in, both ways, as a CAIP-2 id and the token's
+  // address and EIP-712 domain. The page offers the entries of server/payment-networks.js.
+  payment_network: BASE,
+  payment_asset: PAYMENT_NETWORKS[BASE].asset,
+  // JSON-RPC server of that chain: for the wallet's balance, for checking that a payment made
+  // really settled, and for settling payments oneself. It may carry an API key.
+  payment_rpc_url: '',
+  // Where the list of sanctioned wallet addresses is fetched from, at start and once a day
+  // while payments are on. Empty to never fetch: the lists on this machine are then all there is.
+  sanctions_list_url: OFAC_SDN_URL,
+  // Buy credit from a provider that refuses for lack of it, within the three limits below.
+  pay_automatically: false,
+  // Most paid for 1,000 credits, for one payment, and in any 24 hours.
+  payment_max_price: 2 * SUGGESTED_PAYMENT_PRICE,
+  payment_max_per_payment: 100_000,
+  payment_max_per_day: 1_000_000,
 };
 
 function isUrl(value, protocols) {
@@ -78,6 +124,16 @@ const positiveInteger = [v => Number.isInteger(v) && v > 0, 'Must be a positive 
 const positiveNumber = [v => Number.isFinite(v) && v > 0, 'Must be a positive number'];
 const boolean = [v => typeof v === 'boolean', 'Must be true or false'];
 const credits = [v => Number.isSafeInteger(v) && v >= 0, 'Must be a whole number of credits, zero or more'];
+const isAmount = v => Number.isSafeInteger(v) && v > 0 && v <= MAX_AMOUNT;
+const amount = [isAmount, `Must be a whole number of base units of the payment token, from 1 to ${MAX_AMOUNT}`];
+const isAddress = v => typeof v === 'string' && /^0x[0-9a-fA-F]{40}$/.test(v);
+const isName = v => typeof v === 'string' && v.length > 0 && v.length <= MAX_TOKEN_LABEL_LENGTH;
+const ASSET_FIELDS = ['address', 'decimals', 'name', 'version'];
+
+function isAsset(v) {
+  if (v === null || typeof v !== 'object' || Object.keys(v).sort().join() !== ASSET_FIELDS.join()) return false;
+  return isAddress(v.address) && isName(v.name) && isName(v.version) && Number.isInteger(v.decimals) && v.decimals >= 0 && v.decimals <= MAX_TOKEN_DECIMALS;
+}
 
 const RULES = {
   nickname: [v => typeof v === 'string' && v.length <= MAX_NICKNAME_LENGTH, `Must be ${MAX_NICKNAME_LENGTH} characters or less`],
@@ -103,7 +159,33 @@ const RULES = {
   idle_minutes: [v => Number.isInteger(v) && v >= 0, 'Must be a whole number of minutes, zero or more'],
   share_on_ac_only: boolean,
   auto_update: boolean,
+  accept_payments: boolean,
+  payment_price: [v => v === null || isAmount(v), `${amount[1]}, or null for none`],
+  payment_min_sale: amount,
+  payment_pay_to: [v => v === '' || isAddress(v), 'Must be an address (0x and 40 hexadecimal digits), or empty for the node\'s own wallet'],
+  payment_pay_to_signature: [v => v === '' || (typeof v === 'string' && v.length <= MAX_SIGNATURE_LENGTH && /^0x[0-9a-fA-F]+$/.test(v)), 'Must be a signature in hexadecimal, or empty'],
+  payment_facilitator: [v => v === '' || v === SELF_FACILITATOR || isUrl(v, ['http:', 'https:']), `Must be an http or https URL, "${SELF_FACILITATOR}", or empty for none`],
+  payment_network: [v => typeof v === 'string' && /^eip155:[1-9]\d{0,15}$/.test(v), 'Must be a CAIP-2 id of an EVM chain, such as eip155:8453'],
+  payment_asset: [isAsset, 'Must be a token as { address, name, version, decimals }'],
+  payment_rpc_url: [v => v === '' || isUrl(v, ['http:', 'https:']), 'Must be an http or https URL, or empty for none'],
+  sanctions_list_url: [v => v === '' || isUrl(v, ['http:', 'https:']), 'Must be an http or https URL, or empty to never fetch the list'],
+  pay_automatically: boolean,
+  payment_max_price: amount,
+  payment_max_per_payment: amount,
+  payment_max_per_day: amount,
 };
+
+// What must hold between settings that are each acceptable, as [setting to blame, whether it holds, reason].
+const TOGETHER = [
+  ['price_ceiling', s => s.price_ceiling >= s.price_floor, 'Must be at least price_floor'],
+  // A budget smaller than one newcomer's credit would cut that credit short without saying so.
+  ['newcomer_budget', s => s.newcomer_budget >= -s.refuse_threshold, 'Must be at least the credit one newcomer gets (refuse_threshold, without its sign)'],
+  ['payment_price', s => !s.accept_payments || s.payment_price !== null, 'Name a price before accepting payments'],
+  ['payment_facilitator', s => !s.accept_payments || s.payment_facilitator !== '', 'Choose who settles payments before accepting them: a facilitator\'s URL, or yourself'],
+  ['payment_rpc_url', s => s.payment_facilitator !== SELF_FACILITATOR || s.payment_rpc_url !== '', 'Settling payments yourself needs an RPC server'],
+  ['payment_pay_to_signature', s => (s.payment_pay_to === '') === (s.payment_pay_to_signature === ''), 'An address to be paid at and its signature go together'],
+  ['payment_max_per_day', s => s.payment_max_per_day >= s.payment_max_per_payment, 'Must be at least the most paid in one payment'],
+];
 
 export class InvalidSettings extends Error {
   constructor(errors) {
@@ -121,9 +203,9 @@ function applySettings(current, patch) {
     else if (!RULES[key][0](value)) errors[key] = RULES[key][1];
   }
   const next = { ...current, ...structuredClone(patch) };
-  if (!Object.keys(errors).length && next.price_ceiling < next.price_floor) errors.price_ceiling = 'Must be at least price_floor';
-  // A budget smaller than one newcomer's credit would cut that credit short without saying so.
-  if (!Object.keys(errors).length && next.newcomer_budget < -next.refuse_threshold) errors.newcomer_budget = 'Must be at least the credit one newcomer gets (refuse_threshold, without its sign)';
+  if (!Object.keys(errors).length) {
+    for (const [key, holds, reason] of TOGETHER) if (!holds(next)) errors[key] = reason;
+  }
   if (Object.keys(errors).length) throw new InvalidSettings(errors);
   return next;
 }
@@ -166,6 +248,11 @@ export class SettingsStore {
     return structuredClone(this.#values);
   }
 
+  // The settings as `patch` would leave them, without saving anything. Throws InvalidSettings like `update`.
+  preview(patch) {
+    return applySettings(this.#values, patch);
+  }
+
   async update(patch) {
     await this.#save(applySettings(this.#values, patch));
   }
@@ -186,8 +273,8 @@ export class SettingsStore {
   async #save(next) {
     // Until the old list has been carried over it stays in the file, so a node that stops first loses nothing.
     const stored = this.#legacyPrivate ? { ...next, [LEGACY_PRIVATE_MODELS]: this.#legacyPrivate } : next;
-    // Through a rename, so a crash never leaves half a file.
-    await writeFile(`${this.#path}.tmp`, JSON.stringify(stored, null, 2));
+    // Through a rename, so a crash never leaves half a file. Readable by its owner only: an RPC URL can carry a key.
+    await writeFile(`${this.#path}.tmp`, JSON.stringify(stored, null, 2), { mode: OWNER_ONLY });
     await rename(`${this.#path}.tmp`, this.#path);
     this.#values = next;
   }

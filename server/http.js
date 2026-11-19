@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 
 import { chatMessages } from '../lib/protocol.js';
+import { PaymentError } from './payments.js';
 import { InvalidSettings } from './settings.js';
 import { CHAT_MODES, ChatError } from './sidecar.js';
 import { StarterError } from './starter.js';
@@ -18,6 +19,7 @@ const STATIC_FILES = {
   '/lib/conversations.js': ['lib/conversations.js', 'text/javascript; charset=utf-8'],
   '/lib/html.js': ['lib/html.js', 'text/javascript; charset=utf-8'],
   '/lib/markdown.js': ['lib/markdown.js', 'text/javascript; charset=utf-8'],
+  '/lib/money.js': ['lib/money.js', 'text/javascript; charset=utf-8'],
   '/lib/sse.js': ['lib/sse.js', 'text/javascript; charset=utf-8'],
 };
 const EVENT_STREAM_HEADERS = { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' };
@@ -25,6 +27,9 @@ const EVENT_STREAM_HEADERS = { 'Content-Type': 'text/event-stream', 'Cache-Contr
 // Requests must name this machine in the Host header, which defeats DNS rebinding.
 const LOCAL_HOSTNAMES = ['localhost', '127.0.0.1', '[::1]'];
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
+const WALLET_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+// The export is offered as a file to keep, under a name that says what it is.
+const CSV_HEADERS = { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="sidecar-payments.csv"', 'Cache-Control': 'no-store' };
 const DEFAULT_MAX_TOKENS = 512;
 
 class HttpError extends Error {
@@ -39,6 +44,24 @@ function assertLocalHost(request) {
   const host = request.headers.host ?? '';
   const hostname = URL.canParse(`http://${host}`) ? new URL(`http://${host}`).hostname : null;
   if (!LOCAL_HOSTNAMES.includes(hostname)) throw new HttpError(403, 'This server only answers requests addressed to localhost');
+}
+
+// A request that changes anything must come from this server's own page, or from no page at
+// all. Since a chat can spend the wallet and a setting can redirect what is earned, every
+// request that is not a GET is held to this, on top of two checks that were here before money
+// was: the Host check above, which stops a website that rebinds its name to 127.0.0.1, and
+// the JSON requirement below, which makes a browser ask permission (a preflight) that this
+// server never gives. Those two rest on each browser enforcing them without a gap. This one
+// reads what the browser itself states: it sends Origin with every cross-origin request and
+// with every same-origin request that is not a GET or HEAD, and a page cannot forge it. A
+// page on another port of this machine is another origin and is refused like any website.
+// A program that is not a browser sends no Origin; it runs as the owner and needs no page to
+// reach the data directory, so it is let through.
+function assertOwnPage(request) {
+  const { origin, host } = request.headers;
+  if (request.method !== 'GET' && origin !== undefined && origin !== `http://${host}`) {
+    throw new HttpError(403, 'This server takes changes only from its own page');
+  }
 }
 
 // Requiring JSON keeps other websites from posting here: a cross-site JSON request needs a
@@ -202,11 +225,31 @@ export function createHttpServer(sidecar) {
       sidecar.cancelStarterPull();
       return sidecar.starterStatus();
     },
+    // Payments. Nothing here sends money: that happens only between nodes, within the owner's
+    // limits. These show the wallet and the records, and take the owner's acceptance of the disclosure.
+    'GET /api/wallet': () => sidecar.walletStatus(),
+    'GET /api/payments': () => sidecar.payments(),
+    'GET /api/wallet/binding-statement': request => {
+      const address = new URL(request.url, 'http://localhost').searchParams.get('address') ?? '';
+      if (!WALLET_ADDRESS.test(address)) throw new HttpError(400, 'address must be 0x and 40 hexadecimal digits');
+      return { statement: sidecar.walletBindingStatement(address) };
+    },
+    'POST /api/payments/disclosure': async request => {
+      await sidecar.acceptPaymentDisclosure((await readJson(request)).version);
+      return sidecar.state();
+    },
+    // The one place the wallet's key leaves the node: to its owner's own page, when asked in so many words.
+    'POST /api/wallet/recovery-key': async request => {
+      if ((await readJson(request)).confirm !== true) throw new HttpError(400, 'confirm must be true');
+      return { recovery_key: await sidecar.walletRecoveryKey() };
+    },
   };
 
   async function handle(request, response) {
     assertLocalHost(request);
+    assertOwnPage(request);
     const { pathname } = new URL(request.url, 'http://localhost');
+    if (request.method === 'GET' && pathname === '/api/payments/export') return response.writeHead(200, CSV_HEADERS).end(sidecar.paymentsCsv());
     if (request.method === 'GET' && pathname === '/api/events') return streamState(sidecar, request, response);
     if (request.method === 'POST' && pathname === '/v1/chat/completions') return answerChat(sidecar, request, response);
     if (request.method === 'POST' && pathname === '/api/starter/pull') return streamStarterPull(sidecar, request, response);
@@ -222,7 +265,10 @@ export function createHttpServer(sidecar) {
 
   return createServer((request, response) => {
     handle(request, response).catch(e => {
-      const status = e instanceof HttpError || e instanceof ChatError || e instanceof StarterError ? e.status : e instanceof InvalidSettings ? 400 : 500;
+      const status = e instanceof HttpError || e instanceof ChatError || e instanceof StarterError ? e.status
+        : e instanceof InvalidSettings ? 400
+          // A payments request that cannot be met as things stand, such as accepting a disclosure that is no longer in force.
+          : e instanceof PaymentError ? 409 : 500;
       if (status === 500) console.error('[http]', e);
       // A reply that has begun, or a client that has left, cannot be given an error status any more.
       if (response.headersSent || response.destroyed) return response.destroy();

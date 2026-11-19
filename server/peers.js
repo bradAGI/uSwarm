@@ -9,7 +9,8 @@ import { NO_OBSERVATIONS, afterFailure, afterSuccess, rankProviders, successRate
 import { receiptId } from '../lib/receipts.js';
 import { modelIdOf } from './engines.js';
 import { licenseKey } from './license-terms.js';
-import { mayShare } from './licenses.js';
+import { maySell, mayShare } from './licenses.js';
+import { PaymentError } from './payments.js';
 import { ReceiptGossip } from './receipt-gossip.js';
 import { joinSwarm } from './swarm.js';
 
@@ -31,6 +32,14 @@ class PeerRepriced extends PeerUnavailable {}
 
 // The peer's content check declined the conversation; another peer's may not.
 export class PeerDeclinedContent extends PeerError {}
+
+// The peer refused for lack of credit and sells some: `quote` is the `payment_required` it sent first.
+class PeerWantsPayment extends PeerError {
+  constructor(message, quote) {
+    super(message);
+    this.quote = quote;
+  }
+}
 
 // The party a session's peer is in a receipt.
 const partyOf = session => ({ peerId: session.remotePeerId, publicKey: session.publicKey });
@@ -64,18 +73,21 @@ export class PeerNetwork extends EventEmitter {
   #remembered;
   #moderator;
   #licenses;
+  #cashier;
   #swarm = null;
   #sessions = new Map(); // link -> what we know of the peer on it: { link, remotePeerId, publicKey, send, nickname, models }
   #pending = new Map(); // job id -> a request of ours a peer is answering, see #request
   #serving = new Set(); // { session, jobId, controller } per peer request an engine is working on
+  #paying = new Map(); // nonce of a payment of ours -> { session, answered, failed } while its provider has yet to answer
   #demand = new Map(); // model id -> the multiple of its default price that demand has pushed a model to
   #observed = new Map(); // peer id -> how its answers to our requests went; kept across reconnects, not restarts
 
   // `moderator` judges a peer's conversation before an engine reads it (server/moderation.js);
   // `licenses` gives the license record of one of this node's models (server/licenses.js); `receipts` is
-  // the store `accounting` writes to, read here to pass receipts on. A peer that sends nothing
-  // for `replyInactivityMs` while it owes a reply is given up on.
-  constructor({ identity, settings, registry, accounting, receipts, remembered, moderator, licenses, replyInactivityMs = REPLY_INACTIVITY_TIMEOUT_MS }) {
+  // the store `accounting` writes to, read here to pass receipts on; `cashier` sells credit to
+  // peers and buys it from them where the owner allows (server/cashier.js). A peer that sends
+  // nothing for `replyInactivityMs` while it owes a reply is given up on.
+  constructor({ identity, settings, registry, accounting, receipts, remembered, moderator, licenses, cashier, replyInactivityMs = REPLY_INACTIVITY_TIMEOUT_MS }) {
     super();
     this.#identity = identity;
     this.#settings = settings;
@@ -87,6 +99,7 @@ export class PeerNetwork extends EventEmitter {
     this.#remembered = remembered;
     this.#moderator = moderator;
     this.#licenses = licenses;
+    this.#cashier = cashier;
   }
 
   async start() {
@@ -206,7 +219,11 @@ export class PeerNetwork extends EventEmitter {
 
     const failures = [];
     const repriced = new Set();
-    // The queue can grow while it is walked: a peer whose price moved is asked once more, after the others.
+    // What peers that refused for lack of credit offered to sell, and the peers a payment was
+    // tried with. Credit is bought only once every peer has been asked without it, and once per peer.
+    const quotes = new Map();
+    const paid = new Set();
+    // The queue can grow while it is walked: a peer whose price moved, or that sells credit, is asked once more, after the others.
     for (const session of queue) {
       if (signal?.aborted) throw new PeerError(CANCELED);
       const peerId = session.remotePeerId;
@@ -217,11 +234,29 @@ export class PeerNetwork extends EventEmitter {
       }
       let reply;
       try {
+        if (quotes.has(session) && !paid.has(session)) {
+          paid.add(session);
+          await this.#buyCredit(session, quotes.get(session));
+        }
         reply = await this.#request(session, modelId, messages, maxTokens, offer.price, { onText, signal });
       } catch (e) {
+        if (e instanceof PaymentError) {
+          failures.push(new PeerError(`No credit was bought from a peer (${e.reason}): ${e.message}`));
+          continue;
+        }
         // A caller that has left is not waiting for another peer, and its leaving says nothing about this one.
         if (!(e instanceof PeerError) || signal?.aborted) throw e;
         failures.push(e);
+        // A peer that sells credit is not held to have failed: it is paid, after the others, and asked again.
+        if (e instanceof PeerWantsPayment && this.#cashier.paying && !quotes.has(session)) {
+          quotes.set(session, e.quote);
+          queue.push(session);
+          continue;
+        }
+        if (e instanceof PeerWantsPayment && paid.has(session)) {
+          console.warn(`[p2p] ${peerId} was paid and refused again for lack of credit; it is not paid again until this node restarts`);
+          this.#cashier.notServedBy(peerId);
+        }
         // A peer that declined the content did what it is there to do, and the next one may judge otherwise.
         if (e instanceof PeerDeclinedContent) continue;
         // A stale price is this node's outdated view, so it does not count against the peer.
@@ -349,6 +384,8 @@ export class PeerNetwork extends EventEmitter {
       this.#pending.set(jobId, {
         session, resolve, reject, cancel, onText, signal, nonce,
         text: '', firstTextAt: null, timeout: null, maxLength: maxTokens * MAX_REPLY_CHARS_PER_TOKEN,
+        // The credit the peer offers to sell, if it says so before it refuses.
+        quote: null,
       });
       this.#awaitMore(jobId);
       // The job stays open after a cancel: the peer's closing message is what tells this node
@@ -393,8 +430,57 @@ export class PeerNetwork extends EventEmitter {
   }
 
   #settle(session, { job_id, usage = null, error }) {
-    if (this.#pending.get(job_id)?.session !== session) return;
-    this.#finish(job_id, usage, error === undefined ? null : new (REFUSALS.get(error) ?? PeerError)(error));
+    const job = this.#pending.get(job_id);
+    if (job?.session !== session) return;
+    const failure = error === undefined ? null
+      : error === CREDIT_REFUSAL && job.quote ? new PeerWantsPayment(error, job.quote)
+        : new (REFUSALS.get(error) ?? PeerError)(error);
+    this.#finish(job_id, usage, failure);
+  }
+
+  // Pays a peer for the credit it offered and resolves once the payment has settled and this
+  // node believes it. Throws PaymentError when no payment was made, or none this node can confirm.
+  async #buyCredit(session, quote) {
+    const payload = await this.#cashier.pay(partyOf(session), quote);
+    const { nonce } = payload.payload.authorization;
+    const settlement = await new Promise((answered, failed) => {
+      const timeout = setTimeout(() => failed(new PaymentError('no_answer', 'The peer did not say what became of the payment')), this.#replyInactivityMs);
+      this.#paying.set(nonce, { session, answered, failed, timeout });
+      session.send({ type: 'payment', payload });
+    }).finally(() => {
+      clearTimeout(this.#paying.get(nonce).timeout);
+      this.#paying.delete(nonce);
+    });
+    await this.#cashier.resolve(session.remotePeerId, nonce, settlement);
+    this.emit('changed');
+  }
+
+  // A provider's word on a payment of ours: the answer a payment in hand is waiting for, or
+  // the answer to what this node asked on connecting about one whose first answer was lost.
+  async #paymentAnswered(session, nonce, settlement) {
+    const waiting = this.#paying.get(nonce);
+    if (waiting?.session === session) return waiting.answered(settlement);
+    try {
+      await this.#cashier.resolve(session.remotePeerId, nonce, settlement);
+    } catch (e) {
+      if (!(e instanceof PaymentError)) throw e;
+      console.warn(`[p2p] a payment to ${session.remotePeerId} stays unconfirmed: ${e.reason}`);
+    }
+    this.emit('changed');
+  }
+
+  // Settles a peer's payment for credit, and tells it how that went.
+  async #sellCredit(session, payload) {
+    const settlement = await this.#cashier.settle(session.remotePeerId, payload);
+    session.send({ type: 'payment_response', nonce: payload.payload.authorization.nonce, settlement });
+  }
+
+  // Tells a peer about to be refused for lack of credit what credit it can buy, if any is sold:
+  // enough for a request of `credits` a few times over (`Accounting.topUp`).
+  async #offerCredit(session, jobId, credits) {
+    if (!this.#cashier.accepting) return;
+    const offer = await this.#cashier.quote(this.#accounting.topUp(session.remotePeerId, credits));
+    if (offer) session.send({ type: 'payment_required', job_id: jobId, ...offer });
   }
 
   #connected(link) {
@@ -402,6 +488,8 @@ export class PeerNetwork extends EventEmitter {
     this.#sessions.set(link, session);
     this.#introduce(session);
     this.#gossip.connected(session);
+    // A payment whose answer was lost, to a crash or a dropped connection, is asked about again.
+    for (const query of this.#cashier.unsettled(session.remotePeerId)) session.send({ type: 'payment_query', ...query });
     this.emit('changed');
   }
 
@@ -414,6 +502,9 @@ export class PeerNetwork extends EventEmitter {
       if (job.session === session) this.#finish(jobId, null, new PeerError('Peer disconnected'));
     }
     for (const job of this.#serving) if (job.session === session) job.controller.abort();
+    for (const payment of this.#paying.values()) {
+      if (payment.session === session) payment.failed(new PaymentError('no_answer', 'The peer disconnected before it said what became of the payment'));
+    }
     this.emit('changed');
   }
 
@@ -442,6 +533,15 @@ export class PeerNetwork extends EventEmitter {
     receipt_summary: (session, { ids }) => this.#gossip.summarized(session, ids),
     receipt_request: (session, { ids }) => this.#gossip.requested(session, ids),
     receipt_batch: (session, { receipts }) => this.#gossip.delivered(session, receipts),
+    payment_required: (session, { job_id, required, binding }) => {
+      const job = this.#pending.get(job_id);
+      if (job?.session === session) job.quote = { required, binding };
+    },
+    payment: (session, { payload }) => this.#sellCredit(session, payload),
+    payment_response: (session, { nonce, settlement }) => this.#paymentAnswered(session, nonce, settlement),
+    payment_query: async (session, { payer, nonce }) => {
+      session.send({ type: 'payment_response', nonce, settlement: await this.#cashier.lookup(session.remotePeerId, payer, nonce) });
+    },
   };
 
   // Whether peers are served right now. The node's sharing rules take this over.
@@ -482,9 +582,16 @@ export class PeerNetwork extends EventEmitter {
     // Both sides bill at the price in the request, so it is served only while that is the posted price.
     if (price !== this.price(local.model)) return refuse(PRICE_REFUSAL);
     const maxTokens = Math.min(max_tokens, this.#settings.get('max_tokens'));
+    // Credit bought with money pays only for a model whose license allows paid serving. Any other is served for credit alone.
+    const forSale = maySell(this.#licenses(local.model));
     // The prompt's cost is known before anything is generated, so it is set aside with the reply's worst case.
-    const release = this.#accounting.reserve(peerId, worstCaseTokens(messages, maxTokens) * price);
-    if (!release) return refuse(CREDIT_REFUSAL);
+    const worstCase = worstCaseTokens(messages, maxTokens) * price;
+    const release = this.#accounting.reserve(peerId, worstCase, forSale);
+    if (!release) {
+      // The offer goes out before the refusal, so the peer holds it by the time it is refused.
+      if (forSale) await this.#offerCredit(session, job_id, worstCase);
+      return refuse(CREDIT_REFUSAL);
+    }
 
     const job = { session, jobId: job_id, controller: new AbortController() };
     this.#serving.add(job);
@@ -533,7 +640,7 @@ export class PeerNetwork extends EventEmitter {
       return;
     }
     // The receipt names the model as the request did, the one id both sides hold.
-    const offer = await this.#accounting.served({ peer: partyOf(session), jobId: job_id, modelId: model_id, price, nonce }, billed);
+    const offer = await this.#accounting.served({ peer: partyOf(session), jobId: job_id, modelId: model_id, price, nonce }, billed, forSale);
     // Sent after the closing message, so the peer has everything it bills from before it is asked to sign.
     if (offer && this.#sessions.has(session.link)) session.send({ type: 'receipt_offer', job_id, offer });
     this.#noteDemand(local.model, false);
