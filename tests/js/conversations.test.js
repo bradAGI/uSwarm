@@ -1,0 +1,103 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  MAX_CONVERSATIONS, MAX_MESSAGES, MAX_STORED_LENGTH,
+  conversationTitle, newConversation, requestMessages, restoreConversations, trimConversations,
+} from '../../lib/conversations.js';
+import { chatMessages } from '../../lib/protocol.js';
+
+const turn = (role, content) => ({ role, content });
+
+test('a first run carries the old single history over as the first conversation', () => {
+  const answered = { mode: 'local', peer: null, nickname: null, price: 0, credits: 0, truncated: false };
+  const legacy = [turn('user', 'Hello there'), { ...turn('assistant', 'Hi'), answered_by: answered, truncated: false }, turn('system', 'No model can answer yet.')];
+  const store = restoreConversations(null, legacy);
+  assert.equal(store.conversations.length, 1);
+  assert.equal(store.current, store.conversations[0].id);
+  assert.deepEqual(store.conversations[0].messages, [legacy[0], legacy[1], turn('error', 'No model can answer yet.')]);
+  // The old notice is not mistaken for a system prompt.
+  assert.deepEqual(requestMessages(store.conversations[0]), [turn('user', 'Hello there'), turn('assistant', 'Hi')]);
+
+  // Once conversations are stored, an old history left behind is not read again.
+  const again = restoreConversations(structuredClone(store), [turn('user', 'stale')]);
+  assert.deepEqual(again, store);
+});
+
+test('a store always opens on a conversation', () => {
+  for (const legacy of [null, [], 'not a history']) {
+    const store = restoreConversations(null, legacy);
+    assert.deepEqual([store.conversations.length, store.conversations[0].messages, store.current], [1, [], store.conversations[0].id]);
+  }
+  const [kept, other] = [newConversation('m1'), newConversation('m2')];
+  assert.equal(restoreConversations({ current: other.id, conversations: [kept, other] }).current, other.id);
+  assert.equal(restoreConversations({ current: 'gone', conversations: [kept, other] }).current, kept.id);
+});
+
+test('a reply that was still arriving when the page closed comes back marked as cut short', () => {
+  const conversation = { ...newConversation('m'), messages: [turn('user', 'q'), { ...turn('assistant', 'half a rep'), pending: true }] };
+  const store = restoreConversations({ current: conversation.id, conversations: [conversation] });
+  assert.deepEqual(store.conversations[0].messages[1], { ...turn('assistant', 'half a rep'), truncated: true });
+});
+
+test('a title is the given name, else the start of the first message', () => {
+  const conversation = newConversation('m');
+  assert.equal(conversationTitle(conversation), 'New conversation');
+  conversation.messages.push(turn('error', 'No model'), turn('user', `  first line ${'long '.repeat(30)}\nsecond line`));
+  const title = conversationTitle(conversation);
+  assert.ok(title.startsWith('first line long') && title.length < 60 && !title.includes('second'), title);
+  assert.equal(conversationTitle({ ...conversation, title: 'Named' }), 'Named');
+});
+
+test('a model is sent the system prompt first, then only the turns that have text', () => {
+  const conversation = { ...newConversation('m'), messages: [turn('user', 'a'), { ...turn('assistant', ''), stopped: true }, turn('error', 'failed'), turn('user', 'b'), { ...turn('assistant', 'c'), answered_by: {} }] };
+  const turns = [turn('user', 'a'), turn('user', 'b'), turn('assistant', 'c')];
+  assert.deepEqual(requestMessages(conversation), turns);
+  assert.deepEqual(requestMessages({ ...conversation, system: '   ' }), turns);
+  assert.deepEqual(requestMessages({ ...conversation, system: ' Be brief. ' }), [turn('system', 'Be brief.'), ...turns]);
+});
+
+test('the fullest conversation the store keeps is still one request the node accepts', () => {
+  const conversation = { ...newConversation('m'), system: 'Be brief.', messages: Array.from({ length: MAX_MESSAGES + 30 }, (_, i) => turn(i % 2 ? 'assistant' : 'user', `turn ${i}`)) };
+  const store = { current: conversation.id, conversations: [conversation] };
+  trimConversations(store);
+  assert.equal(conversation.messages.length, MAX_MESSAGES);
+  assert.equal(conversation.messages.at(-1).content, `turn ${MAX_MESSAGES + 29}`);
+  assert.ok(chatMessages(requestMessages(conversation)), 'the node refuses a list of messages this long');
+});
+
+// A fixed seed keeps a failure reproducible.
+function generator(seed) {
+  let state = seed;
+  return () => (state = (state * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+}
+
+test('a trimmed store is within every limit, keeps the open conversation and drops the oldest first', () => {
+  const random = generator(11);
+  for (let run = 0; run < 12; run++) {
+    const conversations = Array.from({ length: 1 + Math.floor(random() * 2 * MAX_CONVERSATIONS) }, (_, i) => ({
+      ...newConversation('m'),
+      title: `c${i}`,
+      messages: Array.from({ length: Math.floor(random() * 6) }, (_, j) => turn('user', `${i}.${j} ${'x'.repeat(Math.floor(random() ** 4 * MAX_STORED_LENGTH / 20))}`)),
+    }));
+    const current = conversations[Math.floor(random() * conversations.length)];
+    const store = { current: current.id, conversations: [...conversations] };
+    trimConversations(store);
+
+    assert.ok(store.conversations.length <= MAX_CONVERSATIONS);
+    assert.ok(JSON.stringify(store).length <= MAX_STORED_LENGTH);
+    assert.ok(store.conversations.includes(current));
+    // What is left is the newest conversations, in their order, plus the open one.
+    const others = store.conversations.filter(c => c !== current);
+    assert.deepEqual(others, conversations.filter(c => c !== current).slice(0, others.length));
+  }
+});
+
+test('one conversation too large to store loses its earliest messages and keeps its latest', () => {
+  const conversation = { ...newConversation('m'), messages: Array.from({ length: 10 }, (_, i) => turn('user', `${i} ${'x'.repeat(MAX_STORED_LENGTH / 8)}`)) };
+  const store = { current: conversation.id, conversations: [conversation] };
+  trimConversations(store);
+  assert.ok(JSON.stringify(store).length <= MAX_STORED_LENGTH);
+  assert.ok(conversation.messages.length >= 6 && conversation.messages.length < 10, String(conversation.messages.length));
+  assert.ok(conversation.messages.at(-1).content.startsWith('9 '));
+});

@@ -19,6 +19,7 @@ Peer-to-peer inference over the engines you already run. Sidecar connects your i
 - **Posted prices** — every model has a price in credits per token, set from the size and compression its name states and moved by demand within bounds you choose; both sides bill the price that was posted when the request was made, and you see what peers typically ask
 - **Leaderboard** — ranked by credits that other peers vouch for, not by what a peer claims
 - **Signed peer identities** — every node holds a key pair; credits and vouches are tied to it
+- **Conversations** — several chats side by side, replies formatted as Markdown as they stream, a stop button, and a system prompt per conversation
 - **OpenAI-compatible API** on localhost, routed the same way as the app's own chats
 - **Desktop app or headless** — the same node runs in a window, in a terminal, or in Docker, on macOS, Windows and Linux
 - **Light and dark themes**
@@ -103,6 +104,12 @@ The server listens on loopback only and has no authentication. `--host 0.0.0.0` 
 6. Each node tells its peers what it has received from whom, and the leaderboard adds up those vouches
 
 A model's id is derived from its name, so two nodes serving `qwen2.5:0.5b` count as the same model, and the same weights under two different names do not.
+
+### The chat
+
+The app keeps several conversations, each with its own messages, model and optional system prompt. A reply is drawn as Markdown while it arrives and can be stopped, which cancels it at the engine and keeps the text so far; the last reply can be regenerated and the last message edited and sent again. Links in a reply open only if they are `http` or `https`, images are never loaded, and nothing a model writes can become markup or script.
+
+Conversations live in the browser profile's `localStorage`, never on the node. At most 50 conversations of 200 messages each are kept, in about four million characters all told; past any of these limits the oldest conversations go first, then the oldest messages of the open one.
 
 ### Choosing a peer
 
@@ -225,7 +232,7 @@ If you serve other people, read the [operator's guide](docs/OPERATORS.md): what 
 ```
 index.html          # The page: a view of the local node (no build step)
 server/             # The node: engines, peer network, ledger, settings, local HTTP server
-lib/                # Wire protocol, peer identity, and the credit, price and peer-ranking rules
+lib/                # Wire protocol, peer identity, the credit, price and peer-ranking rules, and the chat's Markdown and storage
 desktop/            # Electron shell: the node and its page in one window
 Dockerfile          # The node as a container
 docker-compose.yml  # One-command launcher for it

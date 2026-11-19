@@ -139,25 +139,99 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .picker-name { font-weight: 600; overflow-wrap: anywhere; }
 .picker-meta { font-size: 12px; color: var(--text-secondary); }
 .picker-empty { padding: 10px 8px; color: var(--text-muted); }
+/* The view is two columns: the conversations, then the open one. */
+#view-chat { position: relative; flex-direction: row; }
+.chat-list { flex: none; display: flex; flex-direction: column; width: 208px; background: var(--bg-surface); border-right: 1px solid var(--border); }
+.chat-list-head { display: flex; align-items: center; justify-content: space-between; height: 41px; padding: 0 6px 0 10px; border-bottom: 1px solid var(--border); }
+.chat-list ul { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 1px; padding: 6px; overflow-y: auto; list-style: none; }
+.chat-list-toggle { display: none; }
+.conversation { flex: none; display: flex; align-items: center; gap: 4px; height: var(--row); padding-right: 3px; border-radius: var(--radius); }
+.conversation:hover { background: var(--bg-raised); }
+.conversation[data-current] { background: var(--accent-glow); }
+.conversation-open { flex: 1; min-width: 0; height: 100%; padding: 0 4px 0 10px; border: 0; border-radius: var(--radius); background: none; font-weight: 500; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.conversation-open[aria-current="true"] { color: var(--accent); font-weight: 600; }
+/* A reply is being written in this conversation. */
+.conversation[data-busy] .conversation-open::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: var(--accent); }
+.conversation span { flex: 1; padding-left: 10px; color: var(--text-secondary); }
+.conversation input { flex: 1; min-width: 0; height: 26px; margin-left: 2px; padding: 0 7px; border: 1px solid var(--accent); border-radius: 4px; background: var(--bg-surface); outline: none; }
+.conversation .btn { height: 24px; padding: 0 8px; }
+.chat-danger { border-color: var(--red); color: var(--red); }
+.chat-danger:hover { border-color: var(--red); background: var(--red-soft); }
+.chat-icon { flex: none; width: 24px; height: 24px; border: 0; border-radius: 4px; background: none; color: var(--text-muted); cursor: pointer; }
+.chat-icon:hover { background: var(--bg-hover); color: var(--text-primary); }
+/* Rename and delete stay out of the way until their row is pointed at, focused or open. */
+.conversation .chat-icon { opacity: 0; }
+.conversation:hover .chat-icon, .conversation:focus-within .chat-icon, .conversation[data-current] .chat-icon { opacity: 1; }
+.chat-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+#chat-system-toggle[data-set]::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.chat-system { padding: 6px 10px; background: var(--bg-surface); border-bottom: 1px solid var(--border); }
+.chat-system textarea { display: block; width: 100%; min-height: 28px; max-height: 120px; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-base); resize: none; field-sizing: content; }
+.chat-system textarea:focus { border-color: var(--accent); outline: none; }
 .chat-messages { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 14px; padding: 16px max(16px, calc(50% - 380px)); overflow-y: auto; }
+.chat-message { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .chat-bubble { max-width: 100%; font-size: 15px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-bubble.user { align-self: flex-end; max-width: 80%; padding: 8px 14px; border-radius: 14px 14px 3px 14px; background: var(--accent); color: var(--on-accent); }
-.chat-bubble.assistant { align-self: flex-start; }
-/* Who answered, tucked under its reply. */
-.chat-note { align-self: flex-start; align-items: baseline; margin-top: -10px; font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
+.chat-bubble.assistant { white-space: normal; }
+.chat-bubble.error { align-self: flex-start; padding: 6px 12px; border-radius: var(--radius); background: var(--red-soft); color: var(--red); font-size: 13px; }
+/* Under a message: who answered it, how it ended, and what can be done with it. */
+.chat-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; font-size: 12px; color: var(--text-muted); }
+.chat-message.user .chat-meta { justify-content: flex-end; }
+.chat-note { overflow-wrap: anywhere; }
 .chat-note::before { flex: none; }
-.chat-bubble.system { align-self: center; padding: 4px 12px; border-radius: 999px; background: var(--bg-raised); color: var(--text-secondary); font-size: 13px; }
+.chat-action { margin: 0 -6px; padding: 1px 6px; border: 0; border-radius: 4px; background: none; color: var(--text-muted); font-size: 12px; font-weight: 500; cursor: pointer; }
+.chat-action:hover { background: var(--bg-raised); color: var(--text-primary); }
+.chat-announce { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .chat-welcome { display: flex; flex-direction: column; gap: 10px; margin-top: auto; }
 .chat-welcome h2 { font: 700 26px/1.1 var(--display); letter-spacing: -0.03em; }
 .chat-welcome p { color: var(--text-secondary); font-size: 14px; }
 .sample-prompts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 6px; }
 .sample-prompt { padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); color: var(--text-secondary); text-align: left; cursor: pointer; }
 .sample-prompt:hover { border-color: var(--accent); color: var(--text-primary); }
+.chat-editing { display: flex; align-items: baseline; gap: 12px; margin: 0 max(16px, calc(50% - 380px)) 4px; padding-top: 6px; font-size: 12px; color: var(--text-secondary); }
 .composer { display: flex; align-items: flex-end; gap: 8px; margin: 0 max(10px, calc(50% - 386px)) 10px; padding: 6px; background: var(--bg-surface); border: 1px solid var(--border-active); border-radius: 10px; }
 .composer:focus-within { border-color: var(--accent); }
 .composer textarea { flex: 1; min-height: 28px; max-height: 160px; padding: 4px 6px; border: 0; background: none; font-size: 15px; resize: none; field-sizing: content; outline: none; }
 .composer label { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-muted); white-space: nowrap; }
 .composer input { width: 64px; height: 28px; padding: 0 6px; border: 1px solid transparent; border-radius: var(--radius); background: var(--bg-raised); font: 500 12px var(--mono); }
+
+/* --- A reply's Markdown. Wide code and tables scroll inside their own block. --- */
+.md > * + * { margin-top: 10px; }
+.md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { font: 700 15px/1.3 var(--display); letter-spacing: -0.01em; text-transform: none; color: var(--text-primary); }
+.md h1 { font-size: 21px; }
+.md h2 { font-size: 18px; }
+.md h3 { font-size: 16px; }
+.md > h1:not(:first-child), .md > h2:not(:first-child), .md > h3:not(:first-child) { margin-top: 18px; }
+.md ul, .md ol { padding-left: 24px; }
+.md li + li, .md li > * { margin-top: 4px; }
+.md li::marker { color: var(--text-muted); }
+.md blockquote { padding-left: 12px; border-left: 3px solid var(--border-active); color: var(--text-secondary); }
+.md blockquote > * + * { margin-top: 8px; }
+.md hr { border: 0; border-top: 1px solid var(--border); }
+.md a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.md a:hover { color: var(--accent-hover); }
+.md code { font-size: 13px; }
+.md-code { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); overflow: hidden; }
+.md-code-head { display: flex; align-items: center; justify-content: space-between; height: 26px; padding: 0 3px 0 10px; background: var(--bg-raised); border-bottom: 1px solid var(--border); color: var(--text-secondary); font: 500 11px var(--mono); }
+.md-copy { height: 20px; padding: 0 8px; border: 0; border-radius: 4px; background: none; color: var(--text-secondary); font: 500 11px var(--sans); cursor: pointer; }
+.md-copy:hover { background: var(--bg-hover); color: var(--text-primary); }
+.md pre { padding: 10px 12px; overflow-x: auto; }
+.md pre code { padding: 0; background: none; font: 400 12.5px/1.55 var(--mono); white-space: pre; }
+.md-table { border: 1px solid var(--border); border-radius: var(--radius); overflow-x: auto; }
+.md-table table { font-size: 13px; }
+.md-table th, .md-table td { height: auto; max-width: none; padding: 5px 10px; line-height: 1.45; white-space: normal; overflow-wrap: normal; vertical-align: top; }
+.md-table th { position: static; white-space: nowrap; }
+.md-table th:last-child { border-right: 0; }
+.md-table tr:last-child td { border-bottom: 0; }
+.md-right { text-align: right; }
+.md-center { text-align: center; }
+
+/* Narrow windows: the conversations wait behind a button and open over the chat. */
+@media (max-width: 700px) {
+  .chat-list-toggle { display: inline-flex; }
+  .chat-list { display: none; position: absolute; inset: 0 auto 0 0; z-index: 15; width: min(280px, 86%); border-right-color: var(--border-active); box-shadow: var(--shadow-lift); }
+  .chat-list.open { display: flex; }
+  .chat-bubble.user { max-width: 92%; }
+}
 
 /* --- Settings --- */
 /* Rows keep their full height and the form scrolls; without this a tall form squeezes its rows to fit the window. */
@@ -252,19 +326,34 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 
 <main id="main">
   <section class="view" id="view-chat">
-    <div class="strip">
-      <div class="picker">
-        <button class="picker-button" id="chat-model" aria-label="Model" aria-haspopup="listbox" aria-expanded="false" aria-controls="model-menu"><span id="chat-model-name"></span></button>
-        <div class="picker-menu" id="model-menu" role="listbox" aria-label="Model" hidden></div>
+    <aside class="chat-list" id="chat-list" aria-label="Conversations">
+      <div class="chat-list-head"><h3>Conversations</h3><button class="btn" id="chat-new">＋ New</button></div>
+      <ul id="conversations"></ul>
+    </aside>
+    <div class="chat-main">
+      <div class="strip">
+        <button class="btn chat-list-toggle" id="chat-list-toggle" aria-label="Conversations" aria-expanded="false" aria-controls="chat-list">☰</button>
+        <div class="picker">
+          <button class="picker-button" id="chat-model" aria-label="Model" aria-haspopup="listbox" aria-expanded="false" aria-controls="model-menu"><span id="chat-model-name"></span></button>
+          <div class="picker-menu" id="model-menu" role="listbox" aria-label="Model" hidden></div>
+        </div>
+        <span class="state" id="chat-status"></span>
+        <span class="spacer"></span>
+        <button class="btn" id="chat-system-toggle" aria-expanded="false" aria-controls="chat-system-row">System prompt</button>
       </div>
-      <span class="state" id="chat-status"></span>
+      <div class="chat-system" id="chat-system-row" hidden>
+        <textarea id="chat-system" rows="2" maxlength="8000" aria-label="System prompt for this conversation" placeholder="Optional. Instructions the model is given before this conversation, such as a role or a tone."></textarea>
+      </div>
+      <div class="chat-messages" id="chat-messages" role="log" aria-live="off" aria-label="Messages" tabindex="0"></div>
+      <div class="chat-announce" id="chat-announce" role="status" aria-live="polite"></div>
+      <div class="chat-editing" id="chat-editing" hidden><span>Editing your last message. Sending replaces it and the reply.</span><button type="button" class="chat-action" id="chat-edit-cancel">Cancel</button></div>
+      <form class="composer" id="composer">
+        <textarea id="chat-prompt" aria-label="Message" placeholder="Message the model. Enter sends, Shift+Enter adds a line." rows="1"></textarea>
+        <label><span>Max tokens</span><input type="number" id="chat-max-tokens" value="256" min="1" aria-label="Longest reply, in tokens"></label>
+        <button class="btn btn-primary" id="chat-send">Send</button>
+        <button type="button" class="btn" id="chat-stop" hidden>■ Stop</button>
+      </form>
     </div>
-    <div class="chat-messages" id="chat-messages"></div>
-    <form class="composer" id="composer">
-      <textarea id="chat-prompt" placeholder="Message the model. Enter sends, Shift+Enter adds a line." rows="1"></textarea>
-      <label><span>Max tokens</span><input type="number" id="chat-max-tokens" value="256" min="1" aria-label="Longest reply, in tokens"></label>
-      <button class="btn btn-primary">Send</button>
-    </form>
   </section>
 
   <section class="view" id="view-models" hidden>
@@ -373,7 +462,9 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 // The page is a view of the local Sidecar node: it draws the state the node
 // pushes and sends chats and settings back. All inference and peer traffic
 // happen in the node.
+import { conversationTitle, newConversation, requestMessages, restoreConversations, trimConversations } from './lib/conversations.js';
 import { esc } from './lib/html.js';
+import { markdownBlocks } from './lib/markdown.js';
 import { sseEvents } from './lib/sse.js';
 
 const $ = id => document.getElementById(id);
@@ -747,12 +838,10 @@ function renderLeaderboard() {
 // ============================================================
 // Chat
 // ============================================================
-const CHAT_HISTORY_KEY = 'mt_chat_history';
-const CHAT_MAX_HISTORY = 100;
-const savedChatHistory = storage.read(CHAT_HISTORY_KEY, []);
-let chatHistory = Array.isArray(savedChatHistory) ? savedChatHistory : [];
-let chatModelId = '';
-
+const CONVERSATIONS_KEY = 'sidecar_conversations';
+const LEGACY_HISTORY_KEY = 'mt_chat_history';
+const COPIED_NOTICE_MS = 1500;
+const NO_MODEL_NOTICE = 'No model can answer yet. Add an engine, or wait for a peer that serves one.';
 const SAMPLE_PROMPTS = [
   'Explain quantum computing in simple terms',
   'Write a short poem about the ocean',
@@ -760,25 +849,183 @@ const SAMPLE_PROMPTS = [
   'Help me brainstorm a creative project idea',
 ];
 
-function saveChatHistory() {
-  if (chatHistory.length > CHAT_MAX_HISTORY) chatHistory = chatHistory.slice(-CHAT_MAX_HISTORY);
-  storage.write(CHAT_HISTORY_KEY, chatHistory);
+const chats = restoreConversations(storage.read(CONVERSATIONS_KEY, null), storage.read(LEGACY_HISTORY_KEY, null));
+// The reply being written in each busy conversation, by conversation id: aborting it stops the reply.
+const inFlight = new Map();
+// The row of the list being renamed or waiting for its delete to be confirmed: { id, mode }.
+let rowEdit = null;
+let editingLastMessage = false;
+// Whether the newest text is in view. A reader who has scrolled up is left where they are.
+let pinnedToEnd = true;
+
+const currentChat = () => chats.conversations.find(c => c.id === chats.current);
+const lastUserIndex = conversation => conversation.messages.findLastIndex(m => m.role === 'user');
+
+function saveChats() {
+  trimConversations(chats);
+  storage.write(CONVERSATIONS_KEY, chats);
 }
 
-const chatNote = (tone, text) => `<div class="state chat-note" data-tone="${tone}">${esc(text)}</div>`;
+saveChats();
+// The old single history goes only once the conversation made from it is safely stored.
+if (storage.read(CONVERSATIONS_KEY, null)) localStorage.removeItem(LEGACY_HISTORY_KEY);
+// A reply still arriving when the page closes is kept as far as it got.
+addEventListener('pagehide', saveChats);
 
-// The notes under a reply: who answered it and, for a peer, what it cost, and whether it
-// stopped before it was finished. Empty for any other message.
-function replyNotes({ answered_by: answer, truncated }) {
+// --- The list of conversations ---
+function renderConversations() {
+  $('conversations').innerHTML = chats.conversations.map(conversation => {
+    const title = esc(conversationTitle(conversation));
+    const current = conversation.id === chats.current;
+    const edit = rowEdit?.id === conversation.id ? rowEdit.mode : 'none';
+    const row = {
+      none: `<button class="conversation-open" data-act="open" aria-current="${current}">${title}</button>
+        <button class="chat-icon" data-act="rename" title="Rename" aria-label="Rename ${title}">✎</button>
+        <button class="chat-icon" data-act="confirm" title="Delete" aria-label="Delete ${title}">✕</button>`,
+      rename: `<input value="${title}" maxlength="80" aria-label="Name of this conversation">`,
+      delete: `<span>Delete?</span>
+        <button class="btn chat-danger" data-act="delete" aria-label="Delete ${title} for good">Delete</button>
+        <button class="btn" data-act="keep" aria-label="Keep ${title}">Keep</button>`,
+    }[edit];
+    return `<li class="conversation" data-id="${esc(conversation.id)}"${current ? ' data-current' : ''}${inFlight.has(conversation.id) ? ' data-busy' : ''}>${row}</li>`;
+  }).join('');
+}
+
+// Redraws the list with one row in `mode` (`rename`, `delete` or `none`) and moves the keyboard to `focus` in it.
+function editRow(id, mode, focus) {
+  rowEdit = mode === 'none' ? null : { id, mode };
+  renderConversations();
+  const target = $('conversations').querySelector(`[data-id="${CSS.escape(id)}"] ${focus}`);
+  target.focus();
+  if (mode === 'rename') target.select();
+}
+
+function showConversationList(open) {
+  $('chat-list').classList.toggle('open', open);
+  $('chat-list-toggle').setAttribute('aria-expanded', String(open));
+}
+
+function openConversation(id) {
+  chats.current = id;
+  rowEdit = null;
+  editingLastMessage = false;
+  pinnedToEnd = true;
+  saveChats();
+  showConversationList(false);
+  renderChat();
+}
+
+const CONVERSATION_ACTIONS = {
+  open: conversation => openConversation(conversation.id),
+  rename: conversation => editRow(conversation.id, 'rename', 'input'),
+  confirm: conversation => editRow(conversation.id, 'delete', '[data-act="keep"]'),
+  keep: conversation => editRow(conversation.id, 'none', '[data-act="confirm"]'),
+  delete(conversation) {
+    inFlight.get(conversation.id)?.abort();
+    chats.conversations.splice(chats.conversations.indexOf(conversation), 1);
+    if (!chats.conversations.length) chats.conversations.push(newConversation(conversation.model_id));
+    openConversation(currentChat()?.id ?? chats.conversations[0].id);
+    $('conversations').querySelector('[aria-current="true"]').focus();
+  },
+};
+
+// An empty name goes back to the start of the first message.
+function storeName(input) {
+  chats.conversations.find(c => c.id === rowEdit.id).title = input.value.trim();
+  saveChats();
+}
+
+$('conversations').addEventListener('click', e => {
+  const action = CONVERSATION_ACTIONS[e.target.closest('[data-act]')?.dataset.act];
+  const id = e.target.closest('[data-id]')?.dataset.id;
+  if (action) action(chats.conversations.find(c => c.id === id));
+});
+$('conversations').addEventListener('keydown', e => {
+  if (!rowEdit || (e.key !== 'Enter' && e.key !== 'Escape')) return;
+  // Enter on a button of the delete question presses that button, as anywhere else.
+  if (rowEdit.mode === 'delete' && e.key === 'Enter') return;
+  if (rowEdit.mode === 'rename' && e.key === 'Enter') storeName(e.target);
+  editRow(rowEdit.id, 'none', '[data-act="open"]');
+  e.preventDefault();
+  // Escape here ends the edit and nothing more: the list stays open.
+  e.stopPropagation();
+});
+// Leaving the field keeps the name, and leaves the keyboard wherever it went.
+$('conversations').addEventListener('focusout', e => {
+  if (rowEdit?.mode !== 'rename' || !e.target.matches('input')) return;
+  storeName(e.target);
+  rowEdit = null;
+  renderConversations();
+});
+$('chat-new').addEventListener('click', () => {
+  const open = currentChat();
+  // A conversation nothing was said in yet is the new one already.
+  if (open.messages.length) {
+    chats.conversations.unshift(newConversation(open.model_id));
+    openConversation(chats.conversations[0].id);
+  }
+  showConversationList(false);
+  $('chat-prompt').focus();
+});
+$('chat-list-toggle').addEventListener('click', () => showConversationList(!$('chat-list').classList.contains('open')));
+
+// --- Messages ---
+const chatNote = (tone, text) => `<span class="state chat-note" data-tone="${tone}">${esc(text)}</span>`;
+
+// The notes under a reply: who answered it and, for a peer, what it cost, and how it ended
+// if it did not finish. Empty for any other message.
+function replyNotes({ answered_by: answer, truncated, stopped }) {
   const answered = !answer ? '' : answer.mode === 'local'
     ? chatNote('ok', 'Answered by this device')
     : chatNote('peer', `Answered by ${peerName({ nickname: answer.nickname, peer_id: answer.peer })} · ${plural(answer.credits, 'credit')} for prompt and reply, at ${answer.price} per token`);
-  return answered + (truncated ? chatNote('err', 'Cut short: the reply stopped before it was finished') : '');
+  return answered
+    + (truncated ? chatNote('err', 'Cut short: the reply stopped before it was finished') : '')
+    + (stopped ? chatNote('', 'Stopped') : '');
+}
+
+const MESSAGE_LABELS = { user: 'You', assistant: 'Reply', error: 'Notice' };
+
+function messageHtml(conversation, message, index) {
+  const idle = !inFlight.has(conversation.id);
+  const lastUser = lastUserIndex(conversation);
+  const closes = index === conversation.messages.length - 1 && message.role !== 'user' && lastUser !== -1;
+  const actions = [
+    message.role === 'assistant' && message.content && !message.pending && ['copy', 'Copy'],
+    closes && idle && ['regenerate', message.role === 'error' ? 'Try again' : 'Regenerate'],
+    index === lastUser && idle && ['edit', 'Edit'],
+  ].filter(Boolean).map(([act, label]) => `<button class="chat-action" data-act="${act}">${label}</button>`).join('');
+  const bubble = message.role === 'assistant' ? '<div class="chat-bubble assistant md"></div>' : `<div class="chat-bubble ${message.role}">${esc(message.content)}</div>`;
+  const meta = replyNotes(message) + actions;
+  return `<article class="chat-message ${message.role}" data-index="${index}" aria-label="${MESSAGE_LABELS[message.role]}">${bubble}${meta && `<div class="chat-meta">${meta}</div>`}</article>`;
+}
+
+// What each reply's bubble shows now, block by block.
+const drawnBlocks = new WeakMap();
+
+// Draws a reply's Markdown, replacing only the blocks that changed: while a reply is
+// arriving its finished paragraphs and code blocks stay put, selection and scroll included.
+function drawReply(bubble, message) {
+  const blocks = message.content ? markdownBlocks(message.content) : [`<p class="muted">${message.pending ? 'Thinking…' : 'No text in this reply'}</p>`];
+  const drawn = drawnBlocks.get(bubble) ?? [];
+  blocks.forEach((html, index) => {
+    if (drawn[index] === html) return;
+    const holder = document.createElement('template');
+    holder.innerHTML = html;
+    if (bubble.children[index]) bubble.children[index].replaceWith(holder.content);
+    else bubble.append(holder.content);
+  });
+  while (bubble.children.length > blocks.length) bubble.lastElementChild.remove();
+  drawnBlocks.set(bubble, blocks);
+}
+
+function followNewText() {
+  if (pinnedToEnd) $('chat-messages').scrollTop = $('chat-messages').scrollHeight;
 }
 
 function renderChatMessages() {
+  const conversation = currentChat();
   const container = $('chat-messages');
-  if (!chatHistory.length) {
+  if (!conversation.messages.length) {
     container.innerHTML = `<div class="chat-welcome">
         <h2>What would you like to ask?</h2>
         <p>Pick any model. It answers from an engine on this device, or from a peer that serves it.</p>
@@ -786,45 +1033,71 @@ function renderChatMessages() {
       </div>`;
     return;
   }
-  container.innerHTML = chatHistory.map(m => `<div class="chat-bubble ${esc(m.role)}">${esc(m.content)}</div>${replyNotes(m)}`).join('');
-  container.scrollTop = container.scrollHeight;
+  container.innerHTML = conversation.messages.map((message, index) => messageHtml(conversation, message, index)).join('');
+  for (const bubble of container.querySelectorAll('.chat-bubble.assistant')) drawReply(bubble, conversation.messages[bubble.parentElement.dataset.index]);
+  followNewText();
 }
 
-// Adds a message and returns a function that rewrites that same message, so
-// concurrent requests never write into each other's bubbles.
-function appendChatBubble(role, content) {
-  const entry = { role, content };
-  chatHistory.push(entry);
-  saveChatHistory();
+// Send gives way to Stop only while the open conversation is being answered.
+function renderComposer() {
+  const busy = inFlight.has(chats.current);
+  $('chat-send').hidden = busy;
+  $('chat-stop').hidden = !busy;
+  $('chat-editing').hidden = !editingLastMessage;
+}
+
+function renderSystemPrompt() {
+  const { system } = currentChat();
+  if ($('chat-system').value !== system) $('chat-system').value = system;
+  $('chat-system-toggle').toggleAttribute('data-set', system.trim() !== '');
+}
+
+function renderChat() {
+  renderConversations();
+  renderSystemPrompt();
   renderChatMessages();
-  return changes => {
-    Object.assign(entry, changes);
-    saveChatHistory();
-    renderChatMessages();
-  };
+  renderComposer();
+  if (state) renderModelPicker();
 }
 
-// Lists every model that can answer, keeps the selection if it still can, and reports its state.
+// Stores a conversation that changed and redraws what shows it.
+function conversationChanged(conversation) {
+  saveChats();
+  // A row being renamed is left alone: redrawing the list would throw away what was typed.
+  if (!rowEdit) renderConversations();
+  if (conversation !== currentChat()) return;
+  renderChatMessages();
+  renderComposer();
+}
+
+// --- The model ---
+// The model a conversation talks to: the one it used last while that can still answer, else the first that can.
+function chatModel(conversation = currentChat()) {
+  const models = allModels();
+  return models.find(m => m.model_id === conversation.model_id) ?? models[0];
+}
+
+// Lists every model that can answer and reports the state of the open conversation's one.
 function renderModelPicker() {
   const models = allModels();
-  if (!models.some(m => m.model_id === chatModelId)) chatModelId = models[0]?.model_id ?? '';
-  const selected = models.find(m => m.model_id === chatModelId);
+  const selected = chatModel();
   $('chat-model-name').textContent = selected?.name ?? 'No model yet';
 
-  const option = m => `<button type="button" class="picker-option" role="option" data-model-id="${esc(m.model_id)}" aria-selected="${m.model_id === chatModelId}">
+  const option = m => `<button type="button" class="picker-option" role="option" data-model-id="${esc(m.model_id)}" aria-selected="${m === selected}">
       <span class="picker-name">${esc(m.name)}</span>
       <span class="picker-meta">${esc([fmtSize(m.size_bytes), m.status, ...(m.local ? [] : [m.source, perToken(m.price)])].filter(Boolean).join(' · '))}</span>
     </button>`;
   const group = (title, list) => (list.length ? `<h3>${title}</h3>${list.map(option).join('')}` : '');
   $('model-menu').innerHTML = group('On this device', models.filter(MODEL_FILTERS.local)) + group('On the network', models.filter(MODEL_FILTERS.network))
-    || '<p class="picker-empty">No model can answer yet. Add an engine, or wait for a peer that serves one.</p>';
+    || `<p class="picker-empty">${NO_MODEL_NOTICE}</p>`;
 
   $('chat-status').textContent = selected ? (selected.local ? selected.status : `${selected.status} (${selected.source})`) : 'No engine or peer serves a model';
   $('chat-status').dataset.tone = selected?.tone ?? '';
 }
 
 function selectChatModel(modelId) {
-  chatModelId = modelId;
+  currentChat().model_id = modelId;
+  saveChats();
   renderModelPicker();
 }
 
@@ -840,50 +1113,24 @@ $('model-menu').addEventListener('click', e => {
   showModelMenu(false);
   selectChatModel(option.dataset.modelId);
 });
+// The path is read as the click was made: a row that redrew itself has left the page by now.
 document.addEventListener('click', e => {
   if (!e.target.closest('.picker')) showModelMenu(false);
+  if (!e.composedPath().some(el => el === $('chat-list') || el === $('chat-list-toggle'))) showConversationList(false);
 });
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') showModelMenu(false);
-});
-$('chat-clear').addEventListener('click', () => {
-  chatHistory = [];
-  saveChatHistory();
-  renderChatMessages();
+  if (e.key !== 'Escape') return;
+  showModelMenu(false);
+  showConversationList(false);
 });
 
-async function sendChat() {
-  const prompt = $('chat-prompt').value.trim();
-  if (!prompt) return;
-  if (!chatModelId) {
-    appendChatBubble('system', 'No model can answer yet. Add an engine, or wait for a peer that serves one.');
-    return;
-  }
-  appendChatBubble('user', prompt);
-  $('chat-prompt').value = '';
-  // Bubbles with the "system" role are app notices, not part of the conversation.
-  const messages = chatHistory.filter(m => m.role !== 'system').map(({ role, content }) => ({ role, content }));
-  const update = appendChatBubble('assistant', 'Thinking…');
-  let text = '';
-  try {
-    const answer = await streamChat({ model: chatModelId, messages, max_tokens: Number($('chat-max-tokens').value) }, piece => {
-      text += piece;
-      update({ content: text });
-    });
-    update({ content: text || '(empty response)', answered_by: answer, truncated: answer.truncated });
-  } catch (e) {
-    if (!text) return update({ content: e.message, role: 'system' });
-    // The connection to the node broke off: what arrived stays, marked as unfinished.
-    console.warn('[chat] reply cut short:', e);
-    update({ truncated: true });
-  }
-}
-
+// --- Asking and answering ---
 // Asks the node for a streamed reply, calls `onText` with each piece as it arrives, and
-// resolves to the node's account of who answered.
-async function streamChat(body, onText) {
+// resolves to the node's account of who answered. Aborting `signal` hangs up, which stops
+// the reply all the way down to the engine writing it.
+async function streamChat(body, signal, onText) {
   const response = await fetch('/v1/chat/completions', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, stream: true }),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, stream: true }), signal,
   });
   if (!response.ok) throw new Error((await response.json()).error.message);
   let answer;
@@ -896,6 +1143,92 @@ async function streamChat(body, onText) {
   return answer;
 }
 
+// Has the conversation's model answer its messages as they stand.
+async function requestReply(conversation) {
+  const model = chatModel(conversation);
+  if (!model) {
+    conversation.messages.push({ role: 'error', content: NO_MODEL_NOTICE });
+    return conversationChanged(conversation);
+  }
+  conversation.model_id = model.model_id;
+  const body = { model: model.model_id, messages: requestMessages(conversation), max_tokens: Number($('chat-max-tokens').value) };
+  const reply = { role: 'assistant', content: '', pending: true };
+  conversation.messages.push(reply);
+  const stop = new AbortController();
+  inFlight.set(conversation.id, stop);
+  conversationChanged(conversation);
+  try {
+    const answer = await streamChat(body, stop.signal, piece => {
+      reply.content += piece;
+      if (conversation !== currentChat()) return;
+      drawReply($('chat-messages').lastElementChild.firstElementChild, reply);
+      followNewText();
+    });
+    Object.assign(reply, { answered_by: answer, truncated: answer.truncated });
+  } catch (e) {
+    if (stop.signal.aborted) reply.stopped = true;
+    else if (reply.content) {
+      // The connection to the node broke off: what arrived stays, marked as unfinished.
+      console.warn('[chat] reply cut short:', e);
+      reply.truncated = true;
+    } else Object.assign(reply, { role: 'error', content: e.message });
+  }
+  delete reply.pending;
+  inFlight.delete(conversation.id);
+  conversationChanged(conversation);
+  // Read out once, when it is whole: announcing each piece as it arrives would never let a screen reader finish.
+  if (conversation === currentChat()) $('chat-announce').textContent = reply.stopped ? 'Reply stopped' : reply.content;
+}
+
+function sendChat() {
+  const conversation = currentChat();
+  const prompt = $('chat-prompt').value.trim();
+  if (!prompt || inFlight.has(conversation.id)) return;
+  if (editingLastMessage) conversation.messages.length = lastUserIndex(conversation);
+  editingLastMessage = false;
+  conversation.messages.push({ role: 'user', content: prompt });
+  $('chat-prompt').value = '';
+  pinnedToEnd = true;
+  requestReply(conversation);
+}
+
+function stopEditing() {
+  editingLastMessage = false;
+  $('chat-prompt').value = '';
+  renderComposer();
+}
+
+async function copyText(button, text) {
+  const label = button.textContent;
+  button.disabled = true;
+  try {
+    await navigator.clipboard.writeText(text);
+    button.textContent = 'Copied';
+  } catch (e) {
+    console.warn('[chat] could not copy:', e);
+    button.textContent = 'Could not copy';
+  }
+  setTimeout(() => {
+    button.textContent = label;
+    button.disabled = false;
+  }, COPIED_NOTICE_MS);
+}
+
+const MESSAGE_ACTIONS = {
+  copy: (conversation, message, button) => copyText(button, message.content),
+  regenerate(conversation) {
+    conversation.messages.length = lastUserIndex(conversation) + 1;
+    pinnedToEnd = true;
+    requestReply(conversation);
+  },
+  edit(conversation, message) {
+    editingLastMessage = true;
+    $('chat-prompt').value = message.content;
+    renderComposer();
+    $('chat-prompt').focus();
+  },
+};
+
 $('composer').addEventListener('submit', e => {
   e.preventDefault();
   sendChat();
@@ -904,13 +1237,47 @@ $('chat-prompt').addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
     sendChat();
-  }
+  } else if (e.key === 'Escape' && editingLastMessage) stopEditing();
+});
+$('chat-edit-cancel').addEventListener('click', stopEditing);
+$('chat-stop').addEventListener('click', () => {
+  inFlight.get(chats.current).abort();
+  $('chat-prompt').focus();
+});
+$('chat-clear').addEventListener('click', () => {
+  const conversation = currentChat();
+  inFlight.get(conversation.id)?.abort();
+  conversation.messages = [];
+  editingLastMessage = false;
+  conversationChanged(conversation);
 });
 $('chat-messages').addEventListener('click', e => {
+  const conversation = currentChat();
   const sample = e.target.closest('.sample-prompt');
-  if (!sample) return;
-  $('chat-prompt').value = sample.textContent;
-  sendChat();
+  const codeCopy = e.target.closest('.md-copy');
+  const action = e.target.closest('[data-act]');
+  if (sample) {
+    $('chat-prompt').value = sample.textContent;
+    sendChat();
+  } else if (codeCopy) copyText(codeCopy, codeCopy.closest('.md-code').querySelector('code').textContent);
+  else if (action) MESSAGE_ACTIONS[action.dataset.act](conversation, conversation.messages[action.closest('[data-index]').dataset.index], action);
+});
+$('chat-messages').addEventListener('scroll', e => {
+  const { scrollHeight, scrollTop, clientHeight } = e.currentTarget;
+  pinnedToEnd = scrollHeight - scrollTop - clientHeight < 24;
+});
+// The pane shrinks when the composer grows or the system prompt opens: the newest text stays in view.
+new ResizeObserver(followNewText).observe($('chat-messages'));
+$('chat-system-toggle').addEventListener('click', e => {
+  const open = $('chat-system-row').hidden;
+  $('chat-system-row').hidden = !open;
+  e.currentTarget.setAttribute('aria-expanded', String(open));
+  if (open) $('chat-system').focus();
+});
+$('chat-system').addEventListener('input', e => {
+  currentChat().system = e.target.value;
+  saveChats();
+  renderSystemPrompt();
 });
 
 // ============================================================
@@ -1047,7 +1414,7 @@ function showDisclaimer() {
 }
 
 switchView('chat');
-renderChatMessages();
+renderChat();
 showDisclaimer();
 </script>
 </body>
