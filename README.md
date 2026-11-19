@@ -12,6 +12,7 @@ Decentralized AI inference in the browser. Run LLMs locally via WebAssembly/WebG
 - **wllama** for GGUF inference in-browser via WASM, with WebGPU when the browser has it
 - **P2P inference** — route prompts to peers running models you don't have loaded
 - **Auto-routing** — tries P2P peers first, falls back to local inference
+- **P2P model files** — download a model from the peers that hold it, then share it onward
 - **Model-size credits** — larger models earn more credits per token
 - **Decentralized leaderboard** — peer-vouched contribution rankings
 - **Signed peer identities** — each browser holds a key pair; credits and vouches are tied to it
@@ -62,7 +63,7 @@ curl http://localhost:8000/v1/chat/completions \
 
 ## Headless node (no browser)
 
-A server can join the network without a browser and serve a model from any OpenAI-compatible engine: Ollama, vLLM, llama-server, LM Studio. Native engines are much faster than WebAssembly in a tab.
+A server can join the network without a browser and serve a model from any OpenAI-compatible engine: Ollama, vLLM, llama-server, LM Studio, or MLX on Apple Silicon. Native engines are much faster than WebAssembly in a tab.
 
 ```bash
 npm install
@@ -73,13 +74,27 @@ node server/node.js --upstream http://localhost:11434/v1 --model llama3.1:8b --m
 
 The model ID a node advertises is derived from the model name, so browser peers holding the same model as a GGUF file are listed separately.
 
+On a Mac with Apple Silicon, MLX works as the engine through its own server:
+
+```bash
+uvx --from mlx-lm mlx_lm.server --model mlx-community/Qwen2.5-0.5B-Instruct-4bit --port 8080
+node server/node.js --upstream http://localhost:8080/v1 --model mlx-community/Qwen2.5-0.5B-Instruct-4bit
+```
+
+A node can also offer GGUF files for browser peers to download, read in place from disk. It is the dependable source in a swarm, since browser peers only share while their tab is open:
+
+```bash
+node server/node.js --upstream http://localhost:8080/v1 --model my-model --seed ~/models/tiny.gguf
+```
+
 ## How It Works
 
 1. **Add a model** via URL (HuggingFace) or local file import
 2. Models are stored in the browser's Origin Private File System (OPFS)
 3. **Load a model** for local inference or to serve other peers
-4. **Chat** — select a model from the picker, type a message. The conversation so far is sent along. Auto-routes to P2P peers first, falls back to local inference with streaming output
-5. **Leaderboard** ranks contributors by peer-vouched token service
+4. **Share model files** — each stored model is offered to peers as a torrent; a peer that sees it under Models can download it from everyone who holds it, and the result is checked against the model's SHA-1 before it is kept
+5. **Chat** — select a model from the picker, type a message. The conversation so far is sent along. Auto-routes to P2P peers first, falls back to local inference with streaming output
+6. **Leaderboard** ranks contributors by peer-vouched token service
 
 ## Configuration
 
@@ -92,6 +107,7 @@ Settings are editable from the Settings view and persisted to localStorage:
 | `refuse_threshold` | `-2048` | Balance below which a peer's requests are refused; this is the credit a new peer starts with |
 | `unchoke_slots` | `4` | Number of peers given priority service |
 | `optimistic_unchoke_slots` | `1` | Slots reserved for new/random peers |
+| `share_models` | `true` | Offer stored model files for peers to download |
 | `wllama.threads` | `4` | WASM inference threads |
 | `wllama.ctx_size` | `2048` | Model context window size |
 | `wllama.gpu_layers` | `99` | GPU layers to offload (0 = CPU only) |
@@ -128,6 +144,8 @@ npm install                        # local tracker used by the P2P test
 uv run playwright install chromium # once
 npm test                           # unit tests for lib/
 uv run pytest                      # server tests and browser tests against the real app
+                                   # (needs llama-server on PATH; on Apple Silicon it also runs MLX,
+                                   # which downloads a 135M-parameter model on first use)
 uv run ruff check .
 ```
 

@@ -15,6 +15,7 @@ import { BEACON_CONTENT, BEACON_NAME, DEFAULT_TRACKERS, ICE_SERVERS } from '../l
 import { loadOrCreateIdentity } from './identity-store.js';
 import { Ledger } from './ledger.js';
 import { createProviderWire } from './provider.js';
+import { seedModelFile } from './seeder.js';
 import { Upstream } from './upstream.js';
 
 const BYTES_PER_GB = 1e9;
@@ -23,6 +24,7 @@ const USAGE = `Usage: node server/node.js --upstream <url> --model <name> [optio
   --upstream <url>         OpenAI-compatible base URL, e.g. http://localhost:11434/v1 (Ollama),
                            http://localhost:8000/v1 (vLLM), http://localhost:8080/v1 (llama-server)
   --model <name>           Model name as the inference server knows it
+  --seed <file.gguf>       Also offer this model file for peers to download; repeat for more files
   --model-size-gb <n>      Model size, which sets credits per token (default: 0, i.e. 1 credit per token)
   --nickname <name>        Name shown to peers
   --max-tokens <n>         Most tokens a single peer request may generate (default: 2048)
@@ -37,6 +39,7 @@ function readOptions() {
     options: {
       upstream: { type: 'string' },
       model: { type: 'string' },
+      seed: { type: 'string', multiple: true, default: [] },
       'model-size-gb': { type: 'string', default: '0' },
       nickname: { type: 'string', default: '' },
       'max-tokens': { type: 'string', default: '2048' },
@@ -79,6 +82,8 @@ async function main() {
 
   const client = new WebTorrent({ dht: false, lsd: false, utp: false, tracker: { rtcConfig: { iceServers: ICE_SERVERS } } });
   client.on('error', e => console.error('[p2p]', e.message));
+  const shared = [];
+  for (const path of options.seed) shared.push(await seedModelFile(client, path, options.trackers));
   const beacon = Buffer.from(BEACON_CONTENT);
   beacon.name = BEACON_NAME;
   await joinBeacon(client, {
@@ -89,13 +94,20 @@ async function main() {
       upstream,
       ledger,
       model,
+      shared,
       nickname: options.nickname,
       refuseThreshold: options.refuseThreshold,
       maxTokens: options.maxTokens,
       onServed: served => report({ event: 'served', ...served }),
     }),
   });
-  report({ event: 'ready', peer_id: identity.peerId, model_id: model.id, model: model.name });
+  report({
+    event: 'ready',
+    peer_id: identity.peerId,
+    model_id: model.id,
+    model: model.name,
+    shared: shared.map(({ model_id, name }) => ({ model_id, name })),
+  });
 }
 
 main().catch(e => {

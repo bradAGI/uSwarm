@@ -21,5 +21,6 @@ run_cmd="python3 serve.py"
  - Peers find each other through a WebTorrent beacon swarm and talk over the `sidecar_v2` wire extension: one unsigned `hello`, then signed frames (`lib/protocol.js`, `lib/identity.js`).
  - Every script and wasm file the page loads must be listed in `sw.js` PRECACHE and under a path `serve.py` allows; `tests/js/precache.test.js` and `tests/test_server.py` check both.
  - Browser tests (`tests/test_ui.py`) drive the real app with `tests/fixtures/stories260K.gguf`; the P2P test starts a local tracker from `tests/tracker.js` (needs `npm install`).
- - `server/node.js` is a headless peer (Node 22+) that serves one model from an OpenAI-compatible engine; it shares `lib/` with the browser. `tests/test_node.py` needs `llama-server` on PATH.
+ - Model files travel as one torrent per model (`lib/model-swarm.js`). Pieces are read from and written to the model's own OPFS file through `lib/chunk-stores.js`; in-place writes need the worker in `lib/model-file-worker.js`. A download is kept only if its SHA-1 equals the model id.
+ - `server/node.js` is a headless peer (Node 22+) that serves one model from an OpenAI-compatible engine; it shares `lib/` with the browser. `--seed` offers GGUF files from disk. `tests/test_node.py` needs `llama-server` on PATH and, on Apple Silicon, runs `mlx_lm.server` too.
  - `wllama/` is the old 2.3.7 fork and is no longer loaded by the app.

@@ -2,8 +2,9 @@ import { weightTokens } from '../lib/credits.js';
 import { PeerWire } from '../lib/peer-wire.js';
 
 // Builds the wire class for a node that serves one model from an inference
-// server. `model` is { id, name, sizeBytes }.
-export function createProviderWire({ identity, upstream, ledger, model, nickname, refuseThreshold, maxTokens, onServed }) {
+// server. `model` is { id, name, sizeBytes }; `shared` holds the catalog
+// entries of model files the node offers for download.
+export function createProviderWire({ identity, upstream, ledger, model, shared, nickname, refuseThreshold, maxTokens, onServed }) {
   return class ProviderWire extends PeerWire {
     get identity() {
       return identity;
@@ -20,7 +21,8 @@ export function createProviderWire({ identity, upstream, ledger, model, nickname
           source_url: null,
           can_infer: true,
           license: 'unknown',
-        }],
+          torrent_id: null,
+        }, ...shared],
       });
       this.send({ type: 'leaderboard', entries: [], my_total_served: ledger.totalServed() });
     }
