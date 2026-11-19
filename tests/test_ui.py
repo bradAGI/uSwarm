@@ -167,3 +167,10 @@ def test_a_startup_failure_is_reported_instead_of_hanging(page: Page, start_serv
     page.add_init_script("indexedDB.open = () => { throw new DOMException('storage is blocked', 'SecurityError'); }")
     page.goto(f"http://localhost:{port}")
     expect(page.locator("#startup-error")).to_contain_text("storage is blocked")
+
+
+def test_the_network_status_says_when_peer_to_peer_is_unavailable(page: Page, start_server):
+    _, port = start_server()
+    page.add_init_script("delete window.RTCPeerConnection")
+    open_app(page, f"http://localhost:{port}")
+    expect(page.locator("#peer-count")).to_have_attribute("data-state", "offline")
