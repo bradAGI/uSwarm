@@ -2,11 +2,15 @@
   "name": "sidecar",
   "private": true,
   "type": "module",
+  "main": "desktop/main.js",
   "scripts": {
+    "desktop": "electron .",
     "test": "node --test tests/js/*.test.js"
   },
   "devDependencies": {
-    "bittorrent-tracker": "^11.2.3"
+    "bittorrent-tracker": "^11.2.3",
+    "electron": "^45.4.1",
+    "playwright": "^1.65.1"
   },
   "dependencies": {
     "webtorrent": "^3.0.21"

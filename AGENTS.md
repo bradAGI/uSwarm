@@ -23,4 +23,5 @@ run_cmd="uv run serve.py"
  - Browser tests (`tests/test_ui.py`) drive the real app with `tests/fixtures/stories260K.gguf`; the P2P test starts a local tracker from `tests/tracker.js` (needs `npm install`).
  - Model files travel as one torrent per model (`lib/model-swarm.js`). Pieces are read from and written to the model's own OPFS file through `lib/chunk-stores.js`; in-place writes need the worker in `lib/model-file-worker.js`. A download is kept only if its SHA-1 equals the model id.
  - `server/node.js` is a headless peer (Node 22+) that serves one model from an OpenAI-compatible engine; it shares `lib/` with the browser. `--seed` offers GGUF files from disk. `tests/test_node.py` needs `llama-server` on PATH and, on Apple Silicon, runs `mlx_lm.server` too.
+ - `desktop/main.js` is an Electron shell that serves the same files as `serve.py` over the `sidecar://` scheme (`npm run desktop`); the two allowlists are kept equal by `tests/js/desktop.test.js`. It has no API bridge. Do not use top-level await in it: Playwright's Electron loader deadlocks on it.
  - `wllama/` is the old 2.3.7 fork and is no longer loaded by the app.

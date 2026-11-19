@@ -33,6 +33,17 @@ Open **http://localhost:8000** — serves the app with multi-threaded WASM heade
 
 The server listens on loopback only and has no authentication. `uv run serve.py 9000 --host 0.0.0.0` changes the port and interface, but requests must still be addressed to `localhost`.
 
+### Desktop app
+
+The same app runs in its own window with Electron, with no server to start. On a Mac it gets the GPU through WebGPU.
+
+```bash
+npm install
+npm run desktop
+```
+
+The desktop app does not include the OpenAI-compatible API yet; use the local server for that.
+
 ### With Docker
 
 ```bash
@@ -126,6 +137,7 @@ Each browser profile generates an ECDSA key pair on first run and keeps it in In
 
 ```
 index.html          # App UI and wiring (no build step)
+desktop/            # Electron shell: the app in its own window
 lib/                # Logic shared by the browser app and the headless node, as ES modules
 server/             # Headless node: a peer that serves a model from an OpenAI-compatible engine
 vendor/wllama/      # wllama 3.13.0 engine build (from the @wllama/wllama npm package)
@@ -142,7 +154,7 @@ tests/              # Unit, server and browser-driven tests
 ```bash
 npm install                        # local tracker used by the P2P test
 uv run playwright install chromium # once
-npm test                           # unit tests for lib/
+npm test                           # unit tests for lib/, and the desktop app driven end to end
 uv run pytest                      # server tests and browser tests against the real app
                                    # (needs llama-server on PATH; on Apple Silicon it also runs MLX,
                                    # which downloads a 135M-parameter model on first use)
