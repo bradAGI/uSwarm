@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 import { OLLAMA_URL } from './detect.js';
 import { Accounting } from './accounting.js';
+import { Cashier } from './cashier.js';
 import { EngineError, EngineRegistry } from './engines.js';
 import { createHttpServer } from './http.js';
 import { loadOrCreateIdentity } from './identity-store.js';
@@ -12,7 +13,7 @@ import { createModerator, loadBlockedTerms } from './moderation.js';
 import { PeerNetwork } from './peers.js';
 import { ReceiptStore } from './receipt-store.js';
 import { RememberedPeers } from './remembered-peers.js';
-import { SettingsStore } from './settings.js';
+import { InvalidSettings, SettingsStore } from './settings.js';
 import { SharingGate } from './sharing.js';
 import { Sidecar } from './sidecar.js';
 import { Starter } from './starter.js';
@@ -23,8 +24,9 @@ const VERDICT_TOKENS = 16;
 // Starts a node: its engines, its place in the swarm and its local HTTP server.
 // `settings` are saved over the stored ones first. `ollamaUrl` is where a starter model is
 // fetched through Ollama. `replyInactivityMs` (how long a peer that owes a reply may stay
-// silent) and `countersignTimeoutMs` (how long a peer has to sign a receipt) are the node's
-// own defaults unless given. `shell` is what a desktop app around the node offers it, and is
+// silent), `countersignTimeoutMs` (how long a peer has to sign a receipt) and
+// `paymentConfirmationMs` (how long the chain has to show a payment a provider reported) are
+// the node's own defaults unless given. `shell` is what a desktop app around the node offers it, and is
 // absent for a node on its own:
 //   version           the app's version
 //   idleSeconds()     how long keyboard and mouse have been untouched
@@ -33,11 +35,18 @@ const VERDICT_TOKENS = 16;
 //   setLoginItem(on)  registers the app to start at login; absent where that cannot be done
 // The shell calls `sidecar.shellChanged()` when any of what it reports may have changed.
 // Resolves to { sidecar, url, close }.
-export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings: initial = {}, apiKey, ollamaUrl = OLLAMA_URL, replyInactivityMs, countersignTimeoutMs, shell = null }) {
+export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings: initial = {}, apiKey, ollamaUrl = OLLAMA_URL, replyInactivityMs, countersignTimeoutMs, paymentConfirmationMs, shell = null }) {
   await mkdir(dataDir, { recursive: true });
   const identity = await loadOrCreateIdentity(join(dataDir, 'identity.json'));
   const settings = await SettingsStore.open(join(dataDir, 'settings.json'));
-  if (Object.keys(initial).length) await settings.update(initial);
+  const cashier = await Cashier.open({ identity, settings, dataDir, confirmationTimeoutMs: paymentConfirmationMs });
+  if (Object.keys(initial).length) {
+    // Settings given at the start pass the same gate as those from the page: no payments without the accepted disclosure.
+    const objections = await cashier.objections(settings.preview(initial));
+    if (Object.keys(objections).length) throw new InvalidSettings(objections);
+    await settings.update(initial);
+    await cashier.sync();
+  }
   const ledger = await Ledger.open(join(dataDir, 'ledger.json'));
   const receipts = await ReceiptStore.open(join(dataDir, 'receipts.jsonl'), identity.peerId);
   const remembered = await RememberedPeers.open(join(dataDir, 'peers.json'));
@@ -54,12 +63,12 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
       return (await local.engine.chat(local.model.name, messages, VERDICT_TOKENS)).text;
     },
   });
-  const accounting = new Accounting({ identity, ledger, receipts, settings, countersignTimeoutMs });
-  const network = new PeerNetwork({ identity, settings, registry, accounting, receipts, remembered, moderator, licenses, replyInactivityMs });
+  const accounting = new Accounting({ identity, ledger, receipts, settings, countersignTimeoutMs, bought: peerId => cashier.boughtBy(peerId) });
+  const network = new PeerNetwork({ identity, settings, registry, accounting, receipts, remembered, moderator, licenses, cashier, replyInactivityMs });
   const sharing = new SharingGate(settings, shell);
   network.admits = () => sharing.admits();
   const starter = new Starter({ engineUrl: ollamaUrl });
-  const sidecar = new Sidecar({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, shell });
+  const sidecar = new Sidecar({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, shell });
 
   await registry.refresh(settings.get('engines'));
   await network.start();

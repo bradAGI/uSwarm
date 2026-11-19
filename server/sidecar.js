@@ -5,6 +5,7 @@ import { MAX_UNSIGNED_IN_A_ROW } from './accounting.js';
 import { EngineError } from './engines.js';
 import { maySell, mayShare } from './licenses.js';
 import { PeerDeclinedContent, PeerError, PeerUnavailable } from './peers.js';
+import { InvalidSettings } from './settings.js';
 
 export const CHAT_MODES = ['auto', 'local', 'p2p'];
 
@@ -25,6 +26,14 @@ const NETWORK_SETTINGS = ['nostr_relays', 'dht_bootstrap', 'iroh_relays'];
 
 const sameList = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
 
+// An RPC URL as the page may see it: enough to recognize, never the path, the query or the
+// front of the host name, any of which can be an API key.
+function maskedUrl(url) {
+  if (!url) return '';
+  const { protocol, hostname } = new URL(url);
+  return `${protocol}//…${hostname.split('.').slice(-2).join('.')}`;
+}
+
 // The whole node behind one interface: engines on this device, the peer
 // network, settings and credits. Emits `changed` when its state does.
 export class Sidecar extends EventEmitter {
@@ -37,9 +46,10 @@ export class Sidecar extends EventEmitter {
   #licenses;
   #starter;
   #sharing;
+  #cashier;
   #shell;
 
-  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, shell }) {
+  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, shell }) {
     super();
     this.#identity = identity;
     this.#settings = settings;
@@ -50,6 +60,7 @@ export class Sidecar extends EventEmitter {
     this.#licenses = licenses;
     this.#starter = starter;
     this.#sharing = sharing;
+    this.#cashier = cashier;
     this.#shell = shell;
     network.on('changed', () => this.emit('changed'));
     sharing.on('changed', () => this.emit('changed'));
@@ -66,7 +77,9 @@ export class Sidecar extends EventEmitter {
     const typical = new Map(onNetwork.map(model => [model.model_id, model.typical_price]));
     return {
       peer_id: this.#identity.peerId,
-      settings,
+      // The page never gets the RPC URL back whole: it can carry a key.
+      settings: { ...settings, payment_rpc_url: maskedUrl(settings.payment_rpc_url) },
+      payments: this.#cashier.state(),
       engines: this.#registry.status().map(engine => ({
         ...engine,
         models: engine.models.map(model => this.#localModel(model, typical.get(model.model_id) ?? null)),
@@ -140,7 +153,10 @@ export class Sidecar extends EventEmitter {
 
   async updateSettings(patch) {
     const before = this.#settings.all();
+    const objections = await this.#cashier.objections(this.#settings.preview(patch));
+    if (Object.keys(objections).length) throw new InvalidSettings(objections);
     await this.#settings.update(patch);
+    await this.#cashier.sync();
     const after = this.#settings.all();
     if (NETWORK_SETTINGS.some(key => !sameList(before[key], after[key]))) {
       await this.#network.stop();
@@ -199,6 +215,36 @@ export class Sidecar extends EventEmitter {
       console.warn('[engine] reply cut short:', e.message);
       return { text, usage: null, truncated: true };
     }
+  }
+
+  // The wallet and what the payment journal adds up to. Asks the RPC server for the balance.
+  walletStatus() {
+    return this.#cashier.status();
+  }
+
+  payments() {
+    return this.#cashier.entries();
+  }
+
+  // Every payment as CSV, for the owner's tax records.
+  paymentsCsv() {
+    return this.#cashier.csv();
+  }
+
+  // Records that the owner accepted the payments disclosure of `version`.
+  async acceptPaymentDisclosure(version) {
+    await this.#cashier.acceptDisclosure(version);
+    this.emit('changed');
+  }
+
+  // What a wallet at `address` signs to be the one this node is paid at.
+  walletBindingStatement(address) {
+    return this.#cashier.bindingStatement(address);
+  }
+
+  // The wallet's key. Whoever is shown it can spend the wallet.
+  walletRecoveryKey() {
+    return this.#cashier.recoveryKey();
   }
 
   starterStatus() {

@@ -28,15 +28,23 @@ const USAGE = `Usage: node server/node.js [options]
   --price-floor <x>        Lowest price asked for a model, as a multiple of its default price
   --price-ceiling <x>      Highest price demand may push a model to, as a multiple of its default price
   --max-price <x>          Most this node pays a peer, as a multiple of the model's default price
+  --payment-price <n>      What 1,000 credits cost a peer that buys them, in base units of the payment
+                           token (USDC: 1000000 is one dollar)
+  --payment-facilitator <url>  Who settles the payments received: an x402 facilitator's URL, or "self"
+  --payment-max-price <n>  Most this node pays for 1,000 credits, in base units
+  --payment-max-per-payment <n>  Most this node pays at a time, in base units
+  --payment-max-per-day <n>  Most this node pays in any 24 hours, in base units
   --nostr-relays <a,b>     Nostr relays where nodes find each other, comma separated ("" to use none)
   --dht-bootstrap <a,b>    Entry points to the BitTorrent DHT, where nodes also find each other, each as
                            host:port, comma separated ("" to stay out of the DHT)
   --iroh-relays <a,b>      iroh relays that help nodes connect, comma separated ("" for direct connections only)
   --data-dir <dir>         Where the identity key, settings, ledger, receipts and remembered peers are kept
-                           (default: ~/.sidecar); the node also reads blocked-terms.txt and licenses.json
-                           from it when it starts
+                           (default: ~/.sidecar); the node also reads blocked-terms.txt, licenses.json and
+                           sanctions.txt from it when it starts, and keeps its wallet and payment records there
 
   Options given here are saved as settings; the Settings page changes the same values.
+  Payments are switched on in the page, or through its API, after the disclosure there is accepted;
+  the RPC URL is set there too, because a command line is visible to every user of the machine.
   SIDECAR_ENGINE_API_KEY is sent as a bearer token to the engines when set.`;
 
 function readOptions() {
@@ -55,6 +63,11 @@ function readOptions() {
       'price-floor': { type: 'string' },
       'price-ceiling': { type: 'string' },
       'max-price': { type: 'string' },
+      'payment-price': { type: 'string' },
+      'payment-facilitator': { type: 'string' },
+      'payment-max-price': { type: 'string' },
+      'payment-max-per-payment': { type: 'string' },
+      'payment-max-per-day': { type: 'string' },
       'nostr-relays': { type: 'string' },
       'dht-bootstrap': { type: 'string' },
       'iroh-relays': { type: 'string' },
@@ -78,6 +91,11 @@ function readOptions() {
     price_floor: values['price-floor'] && Number(values['price-floor']),
     price_ceiling: values['price-ceiling'] && Number(values['price-ceiling']),
     max_price: values['max-price'] && Number(values['max-price']),
+    payment_price: values['payment-price'] && Number(values['payment-price']),
+    payment_facilitator: values['payment-facilitator'],
+    payment_max_price: values['payment-max-price'] && Number(values['payment-max-price']),
+    payment_max_per_payment: values['payment-max-per-payment'] && Number(values['payment-max-per-payment']),
+    payment_max_per_day: values['payment-max-per-day'] && Number(values['payment-max-per-day']),
     nostr_relays: values['nostr-relays']?.split(',').filter(Boolean),
     dht_bootstrap: values['dht-bootstrap']?.split(',').filter(Boolean),
     iroh_relays: values['iroh-relays']?.split(',').filter(Boolean),
