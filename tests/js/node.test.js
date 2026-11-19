@@ -2,19 +2,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import { join } from 'node:path';
 
 import { DEFAULT_REFUSE_THRESHOLD, billedRequest, worstCaseTokens } from '../../lib/credits.js';
 import { defaultPrice } from '../../lib/pricing.js';
 import { COUNTERSIGN_REFUSAL, CREDIT_REFUSAL } from '../../lib/protocol.js';
-import { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, countersign, receiptId, verifyReceipt } from '../../lib/receipts.js';
+import { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, countersign, receiptBody, receiptId, signAsProvider, verifyReceipt } from '../../lib/receipts.js';
 import { MAX_UNSIGNED_IN_A_ROW } from '../../server/accounting.js';
 import { KNOWN_ENGINES, detectEngines } from '../../server/detect.js';
 import { modelIdOf } from '../../server/engines.js';
 import { MAX_PRIVATE_MODELS } from '../../server/settings.js';
-import { CHAT, ENGINES, ON_APPLE_SILICON, ROOT, joinAsPeer, openStream, request, pushedStateWhen, scratchDir, startDht, startNode, startNodeProcess, startRelay, startUntil, stateWhen } from './helpers.js';
+import { CHAT, ENGINES, ON_APPLE_SILICON, ROOT, joinAsPeer, openStream, request, pushedStateWhen, scratchDir, startDht, startNode, startNodeProcess, startRelay, startUntil, startUsagelessEngine, stateWhen } from './helpers.js';
 import { signedReceipt } from './receipt-fixtures.js';
 
 const TIMEOUT_MS = 300_000;
@@ -524,6 +524,7 @@ async function linkTo(peer, node) {
   await peer.until(find);
   return find();
 }
+const missing = path => assert.rejects(stat(path), { code: 'ENOENT' });
 
 test('credit earned by serving one peer is honored by a peer of that peer, a stranger gets only the newcomer allowance, and both survive a restart', { timeout: TIMEOUT_MS }, async t => {
   const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
@@ -778,6 +779,125 @@ test('a peer that keeps taking replies without signing their receipts is served 
   assert.deepEqual(await readJson(join(providerDir, 'ledger.json')), { [takerId]: { served: owed, used: 0 } });
   assert.deepEqual(await receiptsIn(providerDir), [receipt]);
   assert.equal(provider.sidecar.state().receipts_held, 1);
+});
+
+test('a provider whose process is killed mid-reply leaves a reply cut short, billed for what arrived, with no receipt', { timeout: TIMEOUT_MS }, async t => {
+  // An engine slow enough that the reply is still being written when the process is told to die.
+  const [engineUrl, relay] = await Promise.all([startUsagelessEngine(t, 100), startRelay(t)]);
+  const [providerDir, consumerDir] = [await scratchDir(), await scratchDir()];
+  const provider = await startNodeProcess(t, providerDir, ['--engine', engineUrl, '--nostr-relays', relay.url, '--dht-bootstrap', '', '--iroh-relays', '']);
+  const consumer = await startNode(t, pinned(relay), consumerDir);
+  const { network_models: [{ name, price }] } = await stateWhen(consumer, state => state.network_models.length > 0);
+  const { max_tokens } = CHAT;
+
+  const { status, chunks } = await openStream(consumer, { ...CHAT, model: name });
+  assert.equal(status, 200);
+  let text = '';
+  let killed;
+  const closing = {};
+  for await (const chunk of chunks) {
+    const [choice] = chunk.choices;
+    if (choice?.delta.content) {
+      text += choice.delta.content;
+      killed ??= provider.stop();
+    }
+    if (choice?.finish_reason) Object.assign(closing, { finish: choice.finish_reason, ...chunk.sidecar });
+  }
+  await killed;
+
+  const credits = price * billedRequest(CHAT.messages, text, max_tokens, { error: 'the provider is gone' }).total;
+  assert.deepEqual(closing, { finish: 'length', mode: 'p2p', peer: provider.peerId, nickname: '', price, credits, truncated: true });
+  assert.ok(credits > 0);
+  // The consumer books the text it holds. Nobody offered a receipt for it, so there is none.
+  assert.deepEqual(await readJson(join(consumerDir, 'ledger.json')), { [provider.peerId]: { served: 0, used: credits } });
+  assert.equal(consumer.sidecar.state().receipts_held, 0);
+  await Promise.all([missing(join(consumerDir, 'receipts.jsonl')), missing(join(providerDir, 'receipts.jsonl'))]);
+});
+
+test('a provider that goes silent mid-reply is given up on, and one whose receipt claims more than it delivered gets no signature', { timeout: TIMEOUT_MS }, async t => {
+  const relay = await startRelay(t);
+  const consumerDir = await scratchDir();
+  const consumer = await startNode(t, pinned(relay), consumerDir, { replyInactivityMs: 300 });
+  const peer = await joinAsPeer(t, relay.url);
+  const link = await linkTo(peer, consumer);
+  const name = 'plain-model';
+  const price = defaultPrice(name);
+  link.send({ type: 'catalog', models: [{ model_id: modelIdOf(name), name, size_bytes: 0, price }] });
+  await stateWhen(consumer, state => state.network_models.length > 0);
+  const requests = () => peer.inbox.filter(message => message.type === 'request');
+  // Has the node ask, and resolves to the request as the peer received it and the node's pending answer.
+  const asked = async () => {
+    const before = requests().length;
+    const answer = request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: name });
+    await peer.until(() => requests().length > before);
+    return { asking: requests().at(-1), answer };
+  };
+  const rate = () => consumer.sidecar.state().peers[0].success_rate;
+  let used = 0;
+
+  // The peer sends the start of a reply and then nothing. The node waits no longer than it is set to, tells the peer to stop, and bills what came.
+  const stalled = await asked();
+  link.send({ type: 'fragment', job_id: stalled.asking.job_id, text: 'Once upon' });
+  const cut = await stalled.answer;
+  assert.equal(cut.status, 200, JSON.stringify(cut.body));
+  assert.deepEqual([cut.body.choices[0].message.content, cut.body.choices[0].finish_reason, cut.body.sidecar.truncated], ['Once upon', 'length', true]);
+  assert.equal(cut.body.sidecar.credits, price * billedRequest(CHAT.messages, 'Once upon', CHAT.max_tokens, { error: 'silence' }).total);
+  used += cut.body.sidecar.credits;
+  await peer.until(() => peer.inbox.some(message => message.type === 'cancel' && message.job_id === stalled.asking.job_id));
+  assert.equal(rate(), 0);
+
+  // Answers a request in full, then offers a receipt for `extra` more reply tokens than the reply is billed.
+  const usage = { completion_tokens: 5, prompt_tokens: 6 };
+  const text = 'Once upon a time there';
+  const answerAndClaim = async extra => {
+    const { asking, answer } = await asked();
+    link.send({ type: 'fragment', job_id: asking.job_id, text });
+    link.send({ type: 'response', job_id: asking.job_id, usage });
+    const reply = await answer;
+    assert.deepEqual([reply.status, reply.body.sidecar.truncated], [200, false]);
+    const billed = billedRequest(CHAT.messages, text, asking.max_tokens, { usage });
+    assert.equal(reply.body.sidecar.credits, price * billed.total);
+    used += reply.body.sidecar.credits;
+    const body = receiptBody({
+      provider: peer.identity, consumer: { peerId: idOf(consumer), publicKey: link.remotePublicKey }, modelId: asking.model_id, price,
+      promptTokens: billed.total - billed.reply, completionTokens: billed.reply + extra, nonce: asking.nonce, timestamp: Date.now(),
+    });
+    link.send({ type: 'receipt_offer', job_id: asking.job_id, offer: await signAsProvider(body, peer.identity.privateKey) });
+    return asking.job_id;
+  };
+
+  // A receipt for one token too many is not signed. The node keeps to what it worked out, and thinks less of the peer.
+  await answerAndClaim(1);
+  await stateWhen(consumer, () => rate() === 1 / 3);
+  // An honest one is signed, sent back and kept.
+  const honest = await answerAndClaim(0);
+  const signed = () => peer.inbox.filter(message => message.type === 'receipt_signed');
+  await peer.until(() => signed().length > 0);
+  assert.deepEqual(signed().map(message => message.job_id), [honest]);
+  assert.ok(await verifyReceipt(signed()[0].receipt, Date.now()));
+  await stateWhen(consumer, state => state.receipts_held === 1);
+  assert.deepEqual(await receiptsIn(consumerDir), [signed()[0].receipt]);
+  assert.deepEqual(await readJson(join(consumerDir, 'ledger.json')), { [peer.identity.peerId]: { served: 0, used } });
+});
+
+test('a reply from an engine that reports no token usage is handed over as cut short, and nobody is billed for it', { timeout: TIMEOUT_MS }, async t => {
+  const [engineUrl, relay] = await Promise.all([startUsagelessEngine(t), startRelay(t)]);
+  const provider = await startNode(t, { ...pinned(relay), engines: [engineUrl] });
+  const consumer = await startNode(t, pinned(relay));
+  const { network_models: [model] } = await stateWhen(consumer, state => state.network_models.length > 0);
+
+  // The text is real and has been passed on by the time the engine closes without a count, so it is kept; a count nobody gave is not billed.
+  for (const [node, mode] of [[consumer, 'p2p'], [provider, 'local']]) {
+    const reply = await request(node, 'POST', '/v1/chat/completions', { ...CHAT, model: model.name });
+    assert.equal(reply.status, 200, JSON.stringify(reply.body));
+    assert.ok(reply.body.choices[0].message.content.startsWith('Once upon a time'));
+    assert.deepEqual([reply.body.choices[0].finish_reason, reply.body.usage], ['length', undefined]);
+    assert.deepEqual([reply.body.sidecar.mode, reply.body.sidecar.truncated], [mode, true]);
+    assert.equal(reply.body.sidecar.credits ?? 0, 0);
+  }
+  const closed = await stateWhen(consumer, state => state.peers[0].success_rate === 0);
+  assert.deepEqual([closed.totals, provider.sidecar.state().totals], [NOTHING_BOOKED, NOTHING_BOOKED]);
+  assert.deepEqual([closed.receipts_held, provider.sidecar.state().receipts_held], [0, 0]);
 });
 
 // Nodes in processes of their own, because a node comes back at the address its peers remember only after its process has ended.

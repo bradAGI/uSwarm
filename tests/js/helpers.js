@@ -89,6 +89,13 @@ export const ENGINES = {
   },
 };
 
+// An engine that streams replies without ever reporting token usage (tests/usageless-engine.js),
+// waiting `pauseMs` between the pieces of a reply. Resolves to its OpenAI base URL.
+export async function startUsagelessEngine(t, pauseMs = 0) {
+  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/usageless-engine.js'), String(pauseMs)], 'stdout', '');
+  return `http://127.0.0.1:${line.trim()}/v1`;
+}
+
 // A node on its own scratch directory, listening on a free port. `timeouts` shortens the waits
 // a node has for a peer that stays silent (`replyInactivityMs`, `countersignTimeoutMs`).
 export async function startNode(t, settings, dataDir, timeouts) {
