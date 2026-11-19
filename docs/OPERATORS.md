@@ -63,10 +63,17 @@ To state your own terms, create `licenses.json` in the data directory, keyed by 
 
 An entry replaces the table's record. Fields left out count as unknown.
 
-## Taxes
+## Payments
 
-Income from serving is generally taxable. The app can export your payment records; keep them.
+Optional, and off. Not legal or tax advice.
 
-## Sanctions
+Sidecar is software you run. The project holds no key and no funds, routes no payment, takes no fee and runs no payment service: money goes from one user's wallet to another's.
 
-You are responsible for who you transact with. Receive payments through a facilitator that screens the parties.
+- **Disclosure.** Neither switch works until you accept the disclosure in the page. A node without a page accepts it through its API: `POST /api/payments/disclosure`, then `PUT /api/settings`.
+- **Finality.** A transfer cannot be reversed or charged back. Keep the limits small.
+- **Hot wallet.** The key is in `wallet.json` in the data directory. Whoever reads that directory can spend the wallet, and losing it loses the funds. Keep small amounts there and the recovery key somewhere safe, or be paid at a wallet you hold elsewhere.
+- **Taxes.** What you earn is generally taxable. The page exports every payment as CSV; keep it.
+- **Sanctions.** You are responsible for whom you transact with. Your node checks the other wallet against a list on your machine before paying or accepting: a dated copy of the addresses on the US Treasury's SDN list, plus your `sanctions.txt`. A match is refused and not retried. The list is narrow, goes stale, and knows nothing of people or places. Settling payments yourself screens nothing more; a facilitator that screens payers does.
+- **Facilitator.** None is set or suggested. The one you choose sees every payment you receive; read its terms.
+- **Licenses.** A model is sold only when its license is known to allow paid serving. The table can be wrong; the license is yours to read.
+- **Your own law.** Selling a service for digital assets is regulated differently from place to place.
