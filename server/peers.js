@@ -239,7 +239,7 @@ export class PeerNetwork extends EventEmitter {
       nickname: session.nickname,
       models: session.models.map(model => model.name),
       found_by: session.link.foundBy,
-      groups: session.groups,
+      groups: this.#groups.groupsOf(session.remotePeerId),
       ...this.#accounting.account(session.remotePeerId),
       success_rate: successRate(this.#observations(session.remotePeerId)),
       tokens_per_second: tokensPerSecond(this.#observations(session.remotePeerId)),
@@ -517,9 +517,11 @@ export class PeerNetwork extends EventEmitter {
 
   // What this node offers to the peer of a session, each with the engine behind it, one per
   // exact model: the models shared publicly, while this node is public, and those shared with
-  // each group the two have in common.
+  // each group the two have in common. The groups are read from the rosters this node holds now,
+  // not from the session: a roster changes in memory before it is saved and the sessions are
+  // brought up to date, and a member removed in that moment must already be refused.
   #offered(session) {
-    const inGroups = new Set(session.groups.flatMap(groupId => this.#groups.sharedWith(groupId)));
+    const inGroups = new Set(this.#groups.groupsOf(session.remotePeerId).flatMap(groupId => this.#groups.sharedWith(groupId)));
     const byId = new Map();
     for (const entry of this.#registry.entries()) {
       const { model } = entry;
