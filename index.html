@@ -493,6 +493,18 @@ import { markdownBlocks } from './lib/markdown.js';
 import { sseEvents } from './lib/sse.js';
 
 const $ = id => document.getElementById(id);
+
+// The node pushes its state often, and most pushes leave most of the page as it was. A part
+// is rebuilt only when what it shows has changed: rebuilding it anyway would replace the
+// element under the pointer in the middle of a click.
+const drawnParts = new Map();
+const part = id => ({
+  set html(value) {
+    if (drawnParts.get(id) === value) return;
+    drawnParts.set(id, value);
+    $(id).innerHTML = value;
+  },
+});
 const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 const peerName = ({ nickname, peer_id }) => (nickname ? `${nickname} (${peer_id.slice(0, 8)})` : peer_id.slice(0, 16));
 const perToken = price => `${plural(price, 'credit')} per token`;
@@ -627,7 +639,7 @@ let currentView = 'chat';
 let modelFilter = 'all';
 
 function renderNav() {
-  $('nav').innerHTML = NAV.map((item, index) => {
+  part('nav').html = NAV.map((item, index) => {
     if (item.heading) return `<h3>${item.heading}</h3>`;
     const current = item.view === currentView && (item.filter ?? modelFilter) === modelFilter;
     const count = state && item.count ? `<span class="count">${item.count()}</span>` : '';
@@ -827,7 +839,7 @@ const MODEL_TABS = {
 function renderModels() {
   const models = allModels().filter(MODEL_FILTERS[modelFilter]);
   if (!models.some(m => m.model_id === selectedModelId)) selectedModelId = '';
-  $('models-tbody').innerHTML = models.map(model => `<tr data-model-id="${esc(model.model_id)}">
+  part('models-tbody').html = models.map(model => `<tr data-model-id="${esc(model.model_id)}">
       <td title="${esc(model.name)}">${esc(model.name)}</td>
       <td class="fit"><span class="state" data-tone="${model.tone}">${model.status}</span></td>
       <td class="wide mono">${esc(model.source)}</td>
@@ -836,7 +848,7 @@ function renderModels() {
       <td class="fit num">${model.local ? '—' : model.peers}</td>
     </tr>`).join('');
   $('models-empty').hidden = models.length > 0;
-  $('models-empty').innerHTML = models.length ? '' : needsStarter() ? starterPanel() : 'No model in this group.';
+  part('models-empty').html = models.length ? '' : needsStarter() ? starterPanel() : 'No model in this group.';
   renderModelSelection();
 }
 
@@ -858,7 +870,7 @@ function renderModelSelection() {
   for (const row of $('models-tbody').children) row.setAttribute('aria-selected', String(row.dataset.modelId === selectedModelId));
   $('chat-selected').disabled = !selectedModelId;
   for (const tab of $('model-tabs').children) tab.setAttribute('aria-selected', String(tab.dataset.tab === modelTab));
-  $('model-pane').innerHTML = MODEL_TABS[modelTab]();
+  part('model-pane').html = MODEL_TABS[modelTab]();
 }
 
 function chatWith(modelId) {
@@ -917,7 +929,7 @@ const fmtSpeed = speed => (speed === null ? '—' : `${speed.toFixed(speed < 10 
 const FOUND_BY = { remembered: 'Memory', exchange: 'A peer', nostr: 'Nostr', dht: 'DHT', inbound: 'It found you' };
 
 function renderPeers() {
-  $('peers-tbody').innerHTML = state.peers.map(peer => {
+  part('peers-tbody').html = state.peers.map(peer => {
     const exchanged = peer.served + peer.used;
     return `<tr data-peer-id="${esc(peer.peer_id)}">
       <td>${esc(peerName(peer))}</td>
@@ -949,11 +961,11 @@ function renderModeration() {
     ? `Content check: ${plural(total, 'peer request')} refused since the node started (${counted.map(([category, count]) => `${count} ${REFUSAL_CAUSES[category]}`).join(', ')}).`
     : '';
   $('moderation-note').hidden = !error && !total;
-  $('moderation-note').innerHTML = (error ? `<span class="state" data-tone="err">${esc(error)}</span> ` : '') + tally;
+  part('moderation-note').html = (error ? `<span class="state" data-tone="err">${esc(error)}</span> ` : '') + tally;
 }
 
 function renderLeaderboard() {
-  $('leaderboard-tbody').innerHTML = state.leaderboard.map((row, i) => `<tr${row.is_self ? ' data-self' : ''}>
+  part('leaderboard-tbody').html = state.leaderboard.map((row, i) => `<tr${row.is_self ? ' data-self' : ''}>
       <td class="fit num">${i + 1}</td>
       <td>${esc(peerName(row))}${row.is_self ? ' (you)' : ''}</td>
       <td class="fit num">${row.vouched.toLocaleString()}</td>
@@ -1215,7 +1227,7 @@ function renderModelPicker() {
       <span class="picker-meta">${esc([fmtSize(m.size_bytes), m.status, ...(m.local ? [] : [m.source, perToken(m.price)])].filter(Boolean).join(' · '))}</span>
     </button>`;
   const group = (title, list) => (list.length ? `<h3>${title}</h3>${list.map(option).join('')}` : '');
-  $('model-menu').innerHTML = group('On this device', models.filter(MODEL_FILTERS.local)) + group('On the network', models.filter(MODEL_FILTERS.network))
+  part('model-menu').html = group('On this device', models.filter(MODEL_FILTERS.local)) + group('On the network', models.filter(MODEL_FILTERS.network))
     || `<p class="picker-empty">${NO_MODEL_NOTICE}</p>`;
 
   $('chat-status').textContent = selected ? (selected.local ? selected.status : `${selected.status} (${selected.source})`) : 'No engine or peer serves a model';
@@ -1438,7 +1450,7 @@ function renderEngineChoices() {
     ...detectedEngines.filter(engine => !configured.includes(engine.url))
       .map(engine => ({ url: engine.url, on: false, tone: '', status: `Found, ${plural(engine.models.length, 'model')}` })),
   ];
-  $('engine-choices').innerHTML = rows.map(row => `<label class="choice">
+  part('engine-choices').html = rows.map(row => `<label class="choice">
       <input type="checkbox" data-engine-url="${esc(row.url)}"${row.on ? ' checked' : ''}>
       <span class="choice-main"><strong>${esc(names.get(row.url) ?? 'Engine')}</strong><span class="mono">${esc(row.url)}</span></span>
       <span class="state" data-tone="${row.tone}">${esc(row.status)}</span>
@@ -1455,6 +1467,8 @@ async function useEngines(urls) {
     applyState(await api('PUT', '/api/settings', { engines: urls }));
     showSettingsStatus('Engines updated', 'ok');
   } catch (err) {
+    // The ticks on screen no longer match the node's engines, so the list is drawn afresh.
+    drawnParts.delete('engine-choices');
     renderEngineChoices();
     showSettingsStatus(Object.values(err.errors ?? {}).join('; ') || err.message, 'err');
   }

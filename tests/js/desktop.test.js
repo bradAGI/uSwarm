@@ -145,8 +145,9 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   // Unticking an engine stops using it at once, and ticking it again brings it back.
   const engineBox = page.locator(`#engine-choices input[data-engine-url="${engine.url}"]`);
   await page.locator('#nav [data-view="settings"]').click();
-  await engineBox.uncheck();
-  // The engine is at no default address, so once the node has dropped it nothing lists it.
+  // The engine is at no default address, so once the node has dropped it nothing lists it:
+  // the box is clicked, not "unchecked", because it is gone before its new state could be read.
+  await engineBox.click();
   await engineBox.waitFor({ state: 'detached' });
   assert.deepEqual(JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8')).engines, []);
   // The engine was never at a default address, so only its own row can bring it back.
