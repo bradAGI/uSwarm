@@ -48,8 +48,8 @@ export async function freePort() {
 }
 
 // Starts a process and resolves once a line of `stream` contains `readyText`, to { line, child }.
-export async function startUntil(t, command, args, stream, readyText) {
-  const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+export async function startUntil(t, command, args, stream, readyText, env = process.env) {
+  const child = spawn(command, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
   t.after(() => child.kill());
   const lines = createInterface({ input: child[stream] });
   child[stream === 'stdout' ? 'stderr' : 'stdout'].resume();
@@ -191,15 +191,16 @@ export async function startNode(t, settings, dataDir, timeouts) {
   return node;
 }
 
-// A node as its owner runs it: a process of its own, started from the command line on `dataDir`.
-// Resolves to { url, peerId, stop(), kill() }; a stopped node has left its peers and saved what
-// it knows, and a killed one was given no chance to do either.
-export async function startNodeProcess(t, dataDir, options) {
-  const { line, child } = await startUntil(t, process.execPath, [join(ROOT, 'server/node.js'), '--port', '0', '--data-dir', dataDir, ...options], 'stdout', '"ready"');
+// A node as its owner runs it: a process of its own, started from the command line on `dataDir`
+// with the environment `env`. Resolves to { url, peerId, pid, stop(), kill() }; a stopped node has
+// left its peers and saved what it knows, and a killed one was given no chance to do either.
+export async function startNodeProcess(t, dataDir, options, env) {
+  const { line, child } = await startUntil(t, process.execPath, [join(ROOT, 'server/node.js'), '--port', '0', '--data-dir', dataDir, ...options], 'stdout', '"ready"', env);
   const { url, peer_id: peerId } = JSON.parse(line);
   return {
     url,
     peerId,
+    pid: child.pid,
     async stop() {
       child.kill();
       await once(child, 'exit');

@@ -1,4 +1,6 @@
 import { readFile, rename, writeFile } from 'node:fs/promises';
+import { isIP } from 'node:net';
+import { isAbsolute } from 'node:path';
 
 import { DEFAULT_NEWCOMER_BUDGET, DEFAULT_REFUSE_THRESHOLD, DEFAULT_UNCONFIRMED_CREDIT_CAP } from '../lib/credits.js';
 import { MAX_NAME_LENGTH, MAX_NICKNAME_LENGTH } from '../lib/protocol.js';
@@ -25,6 +27,11 @@ const MAX_AMOUNT = 1e12;
 const MAX_TOKEN_DECIMALS = 36;
 const MAX_SIGNATURE_LENGTH = 2048;
 const MAX_TOKEN_LABEL_LENGTH = 64;
+const MAX_OWN_MACHINES = 64;
+const MAX_PATH_LENGTH = 4096;
+const PEER_ID = /^[0-9a-f]{32}$/;
+// Addresses that mean every interface at once, which a cluster helper never listens on.
+const EVERY_INTERFACE = ['0.0.0.0', '::'];
 
 export const DEFAULT_SETTINGS = {
   nickname: '',
@@ -103,6 +110,20 @@ export const DEFAULT_SETTINGS = {
   payment_max_price: 2 * SUGGESTED_PAYMENT_PRICE,
   payment_max_per_payment: 100_000,
   payment_max_per_day: 1_000_000,
+  // Running one large model across the owner's own machines (server/cluster.js).
+  // Peer ids of the owner's other machines, paired by code. Only these may use this machine as
+  // a cluster helper, or be used as one.
+  own_machines: [],
+  // Lend this machine's memory to a model one of the owner's other machines runs, through
+  // llama.cpp's rpc-server. It has no authentication of its own, so this needs an interface
+  // chosen by the owner and the owner's word that the network on it is trusted.
+  cluster_helper: false,
+  // The address of the interface a helper's tunnel listens on. Never every interface at once.
+  cluster_interface: '',
+  cluster_network_trusted: false,
+  // As the main machine: the helpers to spread a model across, and the GGUF file of that model.
+  cluster_helpers: [],
+  cluster_model: '',
 };
 
 function isUrl(value, protocols) {
@@ -119,6 +140,7 @@ function isHostAndPort(value) {
   return rest.length === 0 && /^[a-z0-9.-]+$/i.test(host) && /^[0-9]+$/.test(port ?? '') && Number(port) >= 1 && Number(port) <= MAX_PORT;
 }
 
+const isPeerIdList = v => Array.isArray(v) && v.length <= MAX_OWN_MACHINES && v.every(id => typeof id === 'string' && PEER_ID.test(id));
 const isModelList = v => Array.isArray(v) && v.length <= MAX_SHARED_MODELS && v.every(name => typeof name === 'string');
 const positiveInteger = [v => Number.isInteger(v) && v > 0, 'Must be a positive integer'];
 const positiveNumber = [v => Number.isFinite(v) && v > 0, 'Must be a positive number'];
@@ -173,6 +195,12 @@ const RULES = {
   payment_max_price: amount,
   payment_max_per_payment: amount,
   payment_max_per_day: amount,
+  own_machines: [isPeerIdList, `Must be a list of at most ${MAX_OWN_MACHINES} peer ids`],
+  cluster_helper: boolean,
+  cluster_interface: [v => v === '' || (isIP(v) !== 0 && !EVERY_INTERFACE.includes(v)), 'Must be the address of one network interface, or empty for none'],
+  cluster_network_trusted: boolean,
+  cluster_helpers: [isPeerIdList, `Must be a list of at most ${MAX_OWN_MACHINES} peer ids`],
+  cluster_model: [v => v === '' || (typeof v === 'string' && v.length <= MAX_PATH_LENGTH && isAbsolute(v)), 'Must be the full path of a GGUF file, or empty for none'],
 };
 
 // What must hold between settings that are each acceptable, as [setting to blame, whether it holds, reason].
@@ -185,6 +213,9 @@ const TOGETHER = [
   ['payment_rpc_url', s => s.payment_facilitator !== SELF_FACILITATOR || s.payment_rpc_url !== '', 'Settling payments yourself needs an RPC server'],
   ['payment_pay_to_signature', s => (s.payment_pay_to === '') === (s.payment_pay_to_signature === ''), 'An address to be paid at and its signature go together'],
   ['payment_max_per_day', s => s.payment_max_per_day >= s.payment_max_per_payment, 'Must be at least the most paid in one payment'],
+  ['cluster_interface', s => !s.cluster_helper || s.cluster_interface !== '', 'Choose the network interface other machines reach this one on before helping them'],
+  ['cluster_network_trusted', s => !s.cluster_helper || s.cluster_network_trusted, 'Confirm that the network is one you trust before helping other machines'],
+  ['cluster_helpers', s => s.cluster_helpers.every(id => s.own_machines.includes(id)), 'Every helper must be one of your own machines'],
 ];
 
 export class InvalidSettings extends Error {

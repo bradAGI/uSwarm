@@ -50,9 +50,10 @@ export class Sidecar extends EventEmitter {
   #starter;
   #sharing;
   #cashier;
+  #cluster;
   #shell;
 
-  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, shell }) {
+  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, shell }) {
     super();
     this.#identity = identity;
     this.#settings = settings;
@@ -64,11 +65,17 @@ export class Sidecar extends EventEmitter {
     this.#starter = starter;
     this.#sharing = sharing;
     this.#cashier = cashier;
+    this.#cluster = cluster;
     this.#shell = shell;
     network.on('changed', () => this.emit('changed'));
+    cluster.on('changed', () => this.emit('changed'));
+    // The cluster's engine is listed like any other once it runs, and dropped once it stops.
+    cluster.on('engines', this.#clusterEnginesChanged);
     for (const event of ['changed', 'sold']) cashier.on(event, () => this.emit('changed'));
     sharing.on('changed', () => this.emit('changed'));
   }
+
+  #clusterEnginesChanged = () => this.refreshEngines().catch(e => console.error('[cluster] could not list the engines again:', e));
 
   get peerId() {
     return this.#identity.peerId;
@@ -86,6 +93,8 @@ export class Sidecar extends EventEmitter {
       engines: this.#registry.status().map(engine => ({
         ...engine,
         models: engine.models.map(model => this.#localModel(model, onNetwork)),
+        // The helper machines a cluster engine spreads its model across; null for any other engine.
+        cluster: this.#cluster.engineAt(engine.url),
       })),
       // A model an engine here serves is never listed as a network model.
       network_models: onNetwork.filter(model => !local.has(model.model_id)),
@@ -97,6 +106,7 @@ export class Sidecar extends EventEmitter {
       leaderboard: this.#network.leaderboard(),
       moderation: { error: this.#moderationError(settings.moderation_model), refusals: this.#moderator.refusals() },
       sharing: this.#sharing.state(),
+      cluster: this.#cluster.state(),
       // What the desktop app around this node offers; null for a node on its own.
       shell: this.#shell && {
         version: this.#shell.version,
@@ -161,7 +171,7 @@ export class Sidecar extends EventEmitter {
 
   // Asks the engines again what they serve, and tells peers.
   async refreshEngines() {
-    await this.#registry.refresh(this.#settings.get('engines'));
+    await this.#registry.refresh([...this.#settings.get('engines'), ...this.#cluster.engineUrls()]);
     // Does something only at the first listing after an upgrade from a version in which every model was shared.
     await this.#settings.carryOverSharing(this.#registry.models().map(model => model.name));
     this.#modelsChanged();
@@ -197,6 +207,7 @@ export class Sidecar extends EventEmitter {
     if (!sameList(before.engines, after.engines) || before.license_lookup !== after.license_lookup) await this.refreshEngines();
     else this.#modelsChanged();
     if (before.start_at_login !== after.start_at_login) this.#shell?.setLoginItem?.(after.start_at_login);
+    await this.#cluster.settingsChanged();
     this.#sharing.refresh();
     this.emit('changed');
   }
@@ -313,8 +324,34 @@ export class Sidecar extends EventEmitter {
     this.#starter.cancel();
   }
 
+  // Shows a code for the owner to type on another of their machines, which pairs the two.
+  openClusterPairing() {
+    this.#cluster.openPairing();
+    return this.state();
+  }
+
+  // Pairs with the connected peer `peerId` by the code its page shows.
+  async pairClusterMachine(peerId, code) {
+    await this.#cluster.pair(peerId, code);
+    return this.state();
+  }
+
+  async startClusterEngine() {
+    await this.#cluster.startEngine();
+    return this.state();
+  }
+
+  async stopClusterEngine() {
+    await this.#cluster.stopEngine();
+    return this.state();
+  }
+
   async stop() {
     this.#sharing.stop();
+    // Before the network: the helpers are told to stop while they can still be reached. The
+    // engines are not listed again on the way out.
+    this.#cluster.off('engines', this.#clusterEnginesChanged);
+    await this.#cluster.stop();
     await this.#starter.stop();
     await this.#network.stop();
   }

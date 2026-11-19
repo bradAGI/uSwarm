@@ -126,6 +126,19 @@ export class PeerNetwork extends EventEmitter {
     await swarm.leave();
   }
 
+  // Lets another part of the node take the messages of a kind this class does not handle
+  // itself, as `handler(peerId, message)`.
+  handle(type, handler) {
+    this.#handlers[type] = (session, message) => handler(session.remotePeerId, message);
+  }
+
+  // Sends `message` to a connected peer, and says whether that peer was connected.
+  sendTo(peerId, message) {
+    const session = this.#byPeer().get(peerId);
+    session?.send(message);
+    return Boolean(session);
+  }
+
   // Tells every peer who we are and what we serve; call after either changes.
   republish() {
     for (const session of this.#sessions.values()) this.#introduce(session);
@@ -505,6 +518,7 @@ export class PeerNetwork extends EventEmitter {
     for (const payment of this.#paying.values()) {
       if (payment.session === session) payment.failed(new PaymentError('no_answer', 'The peer disconnected before it said what became of the payment'));
     }
+    if (!this.#byPeer().has(session.remotePeerId)) this.emit('gone', session.remotePeerId);
     this.emit('changed');
   }
 
