@@ -26,12 +26,12 @@ Decentralized AI inference in the browser. Run LLMs locally via WebAssembly/WebG
 ```bash
 git clone https://github.com/bradAGI/sidecar.git
 cd sidecar
-python3 serve.py
+uv run serve.py   # or python3 serve.py with Python 3.10 or newer
 ```
 
 Open **http://localhost:8000** — serves the app with multi-threaded WASM headers and the OpenAI-compatible API. Needs Python 3.10+ and nothing else.
 
-The server listens on loopback only and has no authentication. `python3 serve.py 9000 --host 0.0.0.0` changes the port and interface, but requests must still be addressed to `localhost`.
+The server listens on loopback only and has no authentication. `uv run serve.py 9000 --host 0.0.0.0` changes the port and interface, but requests must still be addressed to `localhost`.
 
 ### With Docker
 

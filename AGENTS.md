@@ -7,7 +7,7 @@ This file is loaded by every Ralph iteration. Update it with learnings.
 ```bash
 test_cmd="npm test && uv run pytest"
 lint_cmd="uv run ruff check ."
-run_cmd="python3 serve.py"
+run_cmd="uv run serve.py"
 ```
 
 ## Patterns That Work
