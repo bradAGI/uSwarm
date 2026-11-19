@@ -112,6 +112,18 @@ A node serves at most `max_concurrent` peer requests at once and refuses the res
 
 Each node generates an ECDSA key pair on first run and keeps it in its data directory, readable only by you. The peer ID is derived from the public key, and every protocol message is signed, so a peer cannot spend another peer's credit or forge its vouches. Creating a fresh identity is free, so the leaderboard still cannot stop someone from running many peers that vouch for each other.
 
+## Payments (optional)
+
+Payments are off, and nothing in a running node uses them yet. What exists so far is the core, as modules with tests; the peer protocol, the settings and the page do not know about it.
+
+The design: a node keeps one wallet of its own, and a peer that has run out of credit with a provider can buy credits from that provider in USDC with the [x402](https://docs.x402.org) protocol (`exact` scheme, an EIP-3009 transfer authorization). The buyer signs, a facilitator the provider chose submits the transfer, and the provider grants the credits once it has settled on chain.
+
+- `server/wallet.js`: the wallet. Its key is generated on first use and kept in the data directory, readable only by you; it never leaves your machine. The peer identity and the wallet sign a statement that binds them to each other.
+- `server/payments.js`: both sides of a payment as standard x402 v2 objects, and the payment journal (`payments.jsonl`, with a CSV export for tax records). A provider checks network, token, recipient, amount, expiry and replays itself before the facilitator sees a payment; a buyer pays only within a maximum price, a cap per payment and a cap per 24 hours.
+- `server/sanctions.js`: a denylist of wallet addresses checked before paying or accepting payment. It reads plain text files, one address per line, `#` for comments: your own, a snapshot shipped in `server/ofac-snapshot.txt`, and a fresh copy that `updateOfacList` downloads from the US Treasury's [SDN list](https://www.treasury.gov/ofac/downloads/sdn.xml).
+
+What it does not do: the project runs no facilitator, takes no fee, and never holds anyone's funds or keys. There is no default facilitator; the owner names one by URL, or settles through their own gas-funded account. Bought credits are recorded in the journal, apart from the credits earned by serving, so they stay out of the leaderboard. Credits cannot be transferred or cashed out. USDC is booked at one US dollar.
+
 ## Settings
 
 Edit these in the app, or pass them when starting a node. They are saved in `settings.json` in the data directory (`~/.sidecar`, or the app's own folder for the desktop app).
@@ -145,6 +157,8 @@ tests/              # Unit tests, and end-to-end tests with real engines and the
 ```bash
 npm test   # unit tests, nodes against real engines, and the desktop app driven end to end
 ```
+
+The payment tests settle on a real EVM chain that Hardhat runs inside the test process, with a USDC-like token compiled from `tests/fixtures/UsdcLikeToken.sol`. They need no testnet, funds or network.
 
 The tests need `llama-server` on `PATH`. On Apple Silicon they also run MLX through `uvx`, which downloads a 135M-parameter model on first use.
 

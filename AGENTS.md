@@ -26,3 +26,6 @@ run_cmd="npm start"
  - Do not use top-level await in `desktop/main.js`: Playwright's Electron loader deadlocks on it.
  - Tests (`tests/js/`) use real pieces only: `llama-server` with `tests/fixtures/stories260K.gguf`, MLX through `uvx` on Apple Silicon, a local tracker (`tests/tracker.js`), and the Electron app driven by Playwright. Starting the desktop app in a test needs `SIDECAR_PORT=0`.
  - `wllama/` is an old fork from the in-browser engine and is no longer used.
+ - Payments are optional and not wired into the node yet: `server/wallet.js` (the node's own wallet and its binding to the peer identity), `server/payments.js` (x402 v2 `exact` payments both ways, and the journal) and `server/sanctions.js` (address denylist) stand alone, with explicit inputs. Verify x402 APIs in `node_modules/@x402/*/dist` before using them; never call `new HTTPFacilitatorClient()` without a URL, because it falls back to a public facilitator.
+ - Bought credits live only in the payment journal, never in `server/ledger.js`: the leaderboard must count served work alone.
+ - Payment tests (`tests/js/payments.test.js`) run a Hardhat chain in process through `tests/js/chain.js` and compile the test token with `solc`. Keys are generated per test; no test may reach a public RPC server or facilitator.

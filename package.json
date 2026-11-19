@@ -48,9 +48,14 @@
     "bittorrent-tracker": "^11.2.3",
     "electron": "^45.4.1",
     "electron-builder": "^26.18.0",
-    "playwright": "^1.65.1"
+    "hardhat": "^3.22.0",
+    "playwright": "^1.65.1",
+    "solc": "^0.8.39"
   },
   "dependencies": {
+    "@x402/core": "^2.31.0",
+    "@x402/evm": "^2.31.0",
+    "viem": "^2.58.1",
     "webtorrent": "^3.0.21"
   }
 }

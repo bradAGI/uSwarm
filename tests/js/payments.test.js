@@ -1,0 +1,412 @@
+import { after, before, describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomBytes, randomInt } from 'node:crypto';
+import { once } from 'node:events';
+import { readFile, stat, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { join } from 'node:path';
+
+import { authorizationTypes } from '@x402/evm';
+import { isHash, toHex } from 'viem';
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
+
+import { generateKeyPair, identityFrom } from '../../lib/identity.js';
+import {
+  PaymentBuyer, PaymentError, PaymentJournal, PaymentProvider, priceOf, remoteFacilitator, selfFacilitator,
+} from '../../server/payments.js';
+import { BUNDLED_SNAPSHOT, Denylist, SanctionedAddress, updateOfacList } from '../../server/sanctions.js';
+import { chainIdOf, loadOrCreateWallet, verifyWalletBinding } from '../../server/wallet.js';
+import { startChain } from './chain.js';
+import { scratchDir } from './helpers.js';
+
+const TIMEOUT_MS = 120_000;
+const USDC = 1_000_000n;
+const PRICE_PER_1000 = 50_000n;
+const NOBODY = new Denylist([]);
+
+const newIdentity = () => generateKeyPair().then(identityFrom);
+const refusedFor = reason => error => error instanceof PaymentError && error.reason === reason;
+const received = journal => journal.entries().filter(entry => entry.direction === 'received');
+
+// Serves `handle(request body) -> response body` as JSON over HTTP on a free local port.
+async function serveJson(t, handle) {
+  const server = createServer(async (request, response) => {
+    const chunks = await Array.fromAsync(request);
+    const { status = 200, type = 'application/json', body } = await handle(request.url, Buffer.concat(chunks).toString());
+    response.writeHead(status, { 'Content-Type': type }).end(body);
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+describe('payments on a local chain', { timeout: TIMEOUT_MS }, () => {
+  let chain;
+  before(async () => { chain = await startChain(); });
+  after(() => chain.close());
+
+  // A provider and a buyer with funded wallets, each on its own data directory, and a fresh token.
+  async function newMarket({ buyerFunds = 10n * USDC, providerDenylist = NOBODY, gas = true } = {}) {
+    const [providerDir, buyerDir] = [await scratchDir(), await scratchDir()];
+    const [providerId, buyerId] = [(await newIdentity()).peerId, (await newIdentity()).peerId];
+    const providerWallet = await loadOrCreateWallet(join(providerDir, 'wallet.json'));
+    const buyerWallet = await loadOrCreateWallet(join(buyerDir, 'wallet.json'));
+    const token = await chain.deployToken();
+    await chain.mint(token, buyerWallet.address, buyerFunds);
+    const gasKey = generatePrivateKey();
+    if (gas) await chain.fundGas(privateKeyToAccount(gasKey).address);
+
+    const asset = { address: token, name: 'USD Coin', version: '2', decimals: 6 };
+    const facilitator = selfFacilitator({ network: chain.network, rpcUrl: chain.rpcUrl, privateKey: gasKey });
+    const providerJournal = await PaymentJournal.open(join(providerDir, 'payments.jsonl'));
+    const buyerJournal = await PaymentJournal.open(join(buyerDir, 'payments.jsonl'));
+    return {
+      providerDir, buyerDir, providerId, buyerId, providerWallet, buyerWallet, token, asset, facilitator, providerJournal, buyerJournal,
+      terms: { network: chain.network, asset, payTo: providerWallet.address, pricePer1000: PRICE_PER_1000, maxTimeoutSeconds: 60 },
+      limits: { network: chain.network, asset, maxPricePer1000: PRICE_PER_1000, maxPerPayment: USDC, maxPerDay: 2n * USDC, maxTimeoutSeconds: 300 },
+      provider: new PaymentProvider({ peerId: providerId, facilitator, journal: providerJournal, denylist: providerDenylist }),
+      buyer: new PaymentBuyer({ wallet: buyerWallet, journal: buyerJournal, denylist: NOBODY }),
+      providerBalance: () => chain.balanceOf(token, providerWallet.address),
+    };
+  }
+
+  // Asserts that the provider was neither paid nor recorded a sale.
+  async function assertNothingSold(market) {
+    assert.equal(await market.providerBalance(), 0n);
+    assert.deepEqual(received(market.providerJournal), []);
+  }
+
+  test('a payment moves tokens on chain and both sides journal the same sale', async () => {
+    const m = await newMarket();
+    const quote = m.provider.quote(2000, m.terms);
+    const payload = await m.buyer.pay(quote, m.limits, m.providerId);
+    const sale = await m.provider.settle(payload, m.terms, m.buyerId);
+
+    assert.equal(sale.credits, 2000);
+    assert.equal(sale.amount, '100000');
+    assert.equal(await m.providerBalance(), 100_000n);
+    assert.equal(await chain.balanceOf(m.token, m.buyerWallet.address), 10n * USDC - 100_000n);
+    const receipt = await chain.reader.getTransactionReceipt({ hash: sale.transaction });
+    assert.equal(receipt.status, 'success');
+
+    assert.equal(await m.buyer.confirm(payload, sale.settlement), 2000);
+    const [sold] = m.providerJournal.entries();
+    const [bought] = m.buyerJournal.entries();
+    assert.deepEqual(
+      { ...sold, timestamp: null },
+      { ...bought, timestamp: null, direction: 'received', peer_id: m.buyerId, wallet: m.buyerWallet.address });
+    assert.deepEqual(
+      { direction: bought.direction, peer_id: bought.peer_id, wallet: bought.wallet, amount: bought.amount, credits: bought.credits, usd: bought.usd, transaction: bought.transaction },
+      { direction: 'paid', peer_id: m.providerId, wallet: m.providerWallet.address, amount: '100000', credits: 2000, usd: '0.1', transaction: sale.transaction });
+    assert.deepEqual(m.providerJournal.creditsWith(m.buyerId), { paid: 0, received: 2000 });
+    assert.deepEqual(m.buyerJournal.creditsWith(m.providerId), { paid: 2000, received: 0 });
+  });
+
+  test('a payment settles through a facilitator reached over HTTP', async t => {
+    const m = await newMarket();
+    const url = await serveJson(t, async (path, body) => {
+      const { paymentPayload, paymentRequirements } = JSON.parse(body);
+      const answer = await m.facilitator[path.slice(1)](paymentPayload, paymentRequirements);
+      return { body: JSON.stringify(answer) };
+    });
+    const provider = new PaymentProvider({ peerId: m.providerId, facilitator: remoteFacilitator(url), journal: m.providerJournal, denylist: NOBODY });
+    const payload = await m.buyer.pay(provider.quote(1000, m.terms), m.limits, m.providerId);
+    const sale = await provider.settle(payload, m.terms, m.buyerId);
+    assert.equal(await m.providerBalance(), PRICE_PER_1000);
+    assert.ok(isHash(sale.transaction));
+  });
+
+  test('a facilitator must be chosen: none is assumed', () => {
+    assert.throws(() => remoteFacilitator(''), /facilitator URL is required/);
+  });
+
+  test('a payment is credited once, however often and however quickly it is sent again', async () => {
+    const m = await newMarket();
+    const first = await m.buyer.pay(m.provider.quote(1000, m.terms), m.limits, m.providerId);
+    await m.provider.settle(first, m.terms, m.buyerId);
+    await assert.rejects(m.provider.settle(first, m.terms, m.buyerId), refusedFor('replay'));
+
+    // After a restart the journal is all the provider remembers.
+    const restarted = new PaymentProvider({
+      peerId: m.providerId, facilitator: m.facilitator, denylist: NOBODY,
+      journal: await PaymentJournal.open(join(m.providerDir, 'payments.jsonl')),
+    });
+    await assert.rejects(restarted.settle(first, m.terms, m.buyerId), refusedFor('replay'));
+
+    const second = await m.buyer.pay(m.provider.quote(1000, m.terms), m.limits, m.providerId);
+    const outcomes = await Promise.allSettled([m.provider.settle(second, m.terms, m.buyerId), m.provider.settle(second, m.terms, m.buyerId)]);
+    assert.deepEqual(outcomes.map(outcome => outcome.status).sort(), ['fulfilled', 'rejected']);
+    // The copy is turned away here, before a second transaction could be sent for the chain to reject.
+    assert.ok(refusedFor('replay')(outcomes.find(outcome => outcome.status === 'rejected').reason));
+
+    assert.equal(await m.providerBalance(), 2n * PRICE_PER_1000);
+    assert.equal(received(m.providerJournal).length, 2);
+  });
+
+  test('a payment for less than the price is refused', async () => {
+    const m = await newMarket();
+    const cheap = { ...m.terms, pricePer1000: PRICE_PER_1000 / 2n };
+    const underpaid = await m.buyer.pay(m.provider.quote(1000, cheap), m.limits, m.providerId);
+    await assert.rejects(m.provider.settle(underpaid, m.terms, m.buyerId), refusedFor('wrong_amount'));
+    // Claiming the full price was accepted does not change what was signed.
+    const relabeled = { ...underpaid, accepted: { ...underpaid.accepted, amount: m.provider.quote(1000, m.terms).accepts[0].amount } };
+    await assert.rejects(m.provider.settle(relabeled, m.terms, m.buyerId), refusedFor('wrong_amount'));
+    // Nor does asking for more credits than were paid for.
+    const inflated = { ...underpaid, resource: m.provider.quote(4000, cheap).resource };
+    await assert.rejects(m.provider.settle(inflated, m.terms, m.buyerId), refusedFor('wrong_amount'));
+    await assertNothingSold(m);
+  });
+
+  test('a payment to someone else is refused', async () => {
+    const m = await newMarket();
+    const elsewhere = { ...m.terms, payTo: privateKeyToAccount(generatePrivateKey()).address };
+    const payload = await m.buyer.pay(m.provider.quote(1000, elsewhere), m.limits, m.providerId);
+    await assert.rejects(m.provider.settle(payload, m.terms, m.buyerId), refusedFor('wrong_pay_to'));
+    const relabeled = { ...payload, accepted: { ...payload.accepted, payTo: m.terms.payTo } };
+    await assert.rejects(m.provider.settle(relabeled, m.terms, m.buyerId), refusedFor('wrong_pay_to'));
+    await assertNothingSold(m);
+  });
+
+  test('a payment on another network or in another token is refused', async () => {
+    const m = await newMarket();
+    const otherNetwork = { ...m.terms, network: 'eip155:1' };
+    const offChain = await m.buyer.pay(m.provider.quote(1000, otherNetwork), { ...m.limits, network: otherNetwork.network }, m.providerId);
+    await assert.rejects(m.provider.settle(offChain, m.terms, m.buyerId), refusedFor('wrong_network'));
+
+    const otherAsset = { ...m.asset, address: await chain.deployToken() };
+    await chain.mint(otherAsset.address, m.buyerWallet.address, USDC);
+    const otherToken = await m.buyer.pay(m.provider.quote(1000, { ...m.terms, asset: otherAsset }), { ...m.limits, asset: otherAsset }, m.providerId);
+    await assert.rejects(m.provider.settle(otherToken, m.terms, m.buyerId), refusedFor('wrong_asset'));
+    // Relabeled as the right token, the signature no longer matches and the facilitator refuses it.
+    const relabeled = { ...otherToken, accepted: { ...otherToken.accepted, asset: m.token } };
+    await assert.rejects(m.provider.settle(relabeled, m.terms, m.buyerId), refusedFor('facilitator_refused'));
+    await assertNothingSold(m);
+    assert.equal(await chain.balanceOf(otherAsset.address, m.providerWallet.address), 0n);
+  });
+
+  test('a payment for another provider\'s credits is refused', async () => {
+    const m = await newMarket();
+    const other = new PaymentProvider({ peerId: m.buyerId, facilitator: m.facilitator, journal: m.providerJournal, denylist: NOBODY });
+    const payload = await m.buyer.pay(other.quote(1000, m.terms), m.limits, m.buyerId);
+    await assert.rejects(m.provider.settle(payload, m.terms, m.buyerId), refusedFor('wrong_resource'));
+    await assertNothingSold(m);
+  });
+
+  test('an expired authorization is refused', async () => {
+    const m = await newMarket();
+    const payer = privateKeyToAccount(generatePrivateKey());
+    await chain.mint(m.token, payer.address, USDC);
+    const quote = m.provider.quote(1000, m.terms);
+    const [accepted] = quote.accepts;
+    const authorization = {
+      from: payer.address, to: accepted.payTo, value: accepted.amount, validAfter: '0',
+      validBefore: String(Math.floor(Date.now() / 1000) - 1), nonce: toHex(randomBytes(32)),
+    };
+    const signature = await payer.signTypedData({
+      domain: { name: m.asset.name, version: m.asset.version, chainId: chainIdOf(chain.network), verifyingContract: m.token },
+      types: authorizationTypes,
+      primaryType: 'TransferWithAuthorization',
+      message: { ...authorization, value: BigInt(authorization.value), validAfter: 0n, validBefore: BigInt(authorization.validBefore) },
+    });
+    const payload = { x402Version: quote.x402Version, resource: quote.resource, accepted, payload: { authorization, signature } };
+    await assert.rejects(m.provider.settle(payload, m.terms, m.buyerId), refusedFor('expired'));
+    await assertNothingSold(m);
+  });
+
+  test('no credits are granted for a payment the payer cannot cover', async () => {
+    const m = await newMarket({ buyerFunds: PRICE_PER_1000 - 1n });
+    const payload = await m.buyer.pay(m.provider.quote(1000, m.terms), m.limits, m.providerId);
+    await assert.rejects(m.provider.settle(payload, m.terms, m.buyerId), refusedFor('facilitator_refused'));
+    await assertNothingSold(m);
+    // Once the payer has the money, the same payment goes through.
+    await chain.mint(m.token, m.buyerWallet.address, 1n);
+    assert.equal((await m.provider.settle(payload, m.terms, m.buyerId)).credits, 1000);
+  });
+
+  test('no credits are granted when the transfer cannot be submitted', async () => {
+    const m = await newMarket({ gas: false });
+    const payload = await m.buyer.pay(m.provider.quote(1000, m.terms), m.limits, m.providerId);
+    await assert.rejects(m.provider.settle(payload, m.terms, m.buyerId), refusedFor('settlement_failed'));
+    await assertNothingSold(m);
+  });
+
+  test('a provider takes no payment from a sanctioned wallet, however the address is spelled', async () => {
+    const buyerDir = await scratchDir();
+    const wallet = await loadOrCreateWallet(join(buyerDir, 'wallet.json'));
+    const m = await newMarket({ providerDenylist: new Denylist([wallet.address.toUpperCase().replace('0X', '0x')]) });
+    await chain.mint(m.token, wallet.address, USDC);
+    const buyer = new PaymentBuyer({ wallet, journal: await PaymentJournal.open(join(buyerDir, 'payments.jsonl')), denylist: NOBODY });
+    const payload = await buyer.pay(m.provider.quote(1000, m.terms), m.limits, m.providerId);
+    await assert.rejects(m.provider.settle(payload, m.terms, m.buyerId), SanctionedAddress);
+    await assertNothingSold(m);
+  });
+
+  test('a buyer signs nothing for a sanctioned wallet', async () => {
+    const m = await newMarket();
+    const buyer = new PaymentBuyer({ wallet: m.buyerWallet, journal: m.buyerJournal, denylist: new Denylist([m.providerWallet.address.toLowerCase()]) });
+    await assert.rejects(buyer.pay(m.provider.quote(1000, m.terms), m.limits, m.providerId), SanctionedAddress);
+    assert.deepEqual(m.buyerJournal.entries(), []);
+  });
+
+  test('a buyer pays only within its limits', async () => {
+    const m = await newMarket();
+    const refuses = (quote, limits, reason) => assert.rejects(m.buyer.pay(quote, limits, m.providerId), refusedFor(reason));
+    const quote = m.provider.quote(1000, m.terms);
+
+    await refuses(quote, { ...m.limits, maxPricePer1000: PRICE_PER_1000 - 1n }, 'price_too_high');
+    await refuses(quote, { ...m.limits, maxPerPayment: PRICE_PER_1000 - 1n }, 'over_payment_cap');
+    await refuses(quote, { ...m.limits, network: 'eip155:1' }, 'network_not_allowed');
+    await refuses(quote, { ...m.limits, asset: { ...m.asset, address: m.providerWallet.address } }, 'asset_not_allowed');
+    await refuses(quote, { ...m.limits, maxTimeoutSeconds: m.terms.maxTimeoutSeconds - 1 }, 'timeout_too_long');
+    await assert.rejects(m.buyer.pay(quote, m.limits, m.buyerId), refusedFor('wrong_resource'));
+    // A price that hides in a larger claim of credits than the amount buys is still too high.
+    await refuses({ ...quote, accepts: [{ ...quote.accepts[0], amount: String(2n * PRICE_PER_1000) }] }, m.limits, 'price_too_high');
+    assert.deepEqual(m.buyerJournal.entries(), []);
+
+    await m.buyer.pay(quote, m.limits, m.providerId);
+    assert.equal(m.buyerJournal.entries().length, 1);
+  });
+
+  test('a buyer stops at its daily cap, across restarts and for payments made at the same moment', async () => {
+    const m = await newMarket();
+    const limits = { ...m.limits, maxPerDay: 2n * PRICE_PER_1000 };
+    const quote = () => m.provider.quote(1000, m.terms);
+
+    await m.buyer.pay(quote(), limits, m.providerId);
+    const restarted = new PaymentBuyer({ wallet: m.buyerWallet, denylist: NOBODY, journal: await PaymentJournal.open(join(m.buyerDir, 'payments.jsonl')) });
+    const outcomes = await Promise.allSettled([restarted.pay(quote(), limits, m.providerId), restarted.pay(quote(), limits, m.providerId)]);
+    assert.deepEqual(outcomes.map(outcome => outcome.status).sort(), ['fulfilled', 'rejected']);
+    assert.ok(refusedFor('over_daily_cap')(outcomes.find(outcome => outcome.status === 'rejected').reason));
+    await assert.rejects(restarted.pay(m.provider.quote(1, m.terms), limits, m.providerId), refusedFor('over_daily_cap'));
+  });
+
+  test('what the provider received equals what the buyer paid, over any run of payments', async () => {
+    const m = await newMarket();
+    const limits = { ...m.limits, maxPerDay: 10n * USDC };
+    for (let i = 0; i < 5; i++) {
+      const payload = await m.buyer.pay(m.provider.quote(randomInt(1, 20_000), m.terms), limits, m.providerId);
+      await m.buyer.confirm(payload, (await m.provider.settle(payload, m.terms, m.buyerId)).settlement);
+    }
+    const sum = (entries, field) => entries.reduce((total, entry) => total + BigInt(entry[field]), 0n);
+    const sold = m.providerJournal.entries();
+    const bought = m.buyerJournal.entries();
+    assert.equal(sum(sold, 'amount'), sum(bought, 'amount'));
+    assert.equal(sum(sold, 'credits'), sum(bought, 'credits'));
+    assert.equal(sum(sold, 'amount'), await m.providerBalance());
+    assert.deepEqual(sold.map(entry => entry.transaction), bought.map(entry => entry.transaction));
+  });
+
+  test('the wallet reads its token balance, and refuses an RPC server for another chain', async () => {
+    const m = await newMarket({ buyerFunds: 3n * USDC });
+    const where = { rpcUrl: chain.rpcUrl, network: chain.network, asset: m.token };
+    assert.equal(await m.buyerWallet.balance(where), 3n * USDC);
+    assert.equal(await m.providerWallet.balance(where), 0n);
+    await assert.rejects(m.buyerWallet.balance({ ...where, network: 'eip155:8453' }), /serves chain/);
+  });
+
+  test('the journal survives a restart and exports every payment as CSV', async () => {
+    const m = await newMarket();
+    const unsettled = await m.buyer.pay(m.provider.quote(500, m.terms), m.limits, m.providerId);
+    const payload = await m.buyer.pay(m.provider.quote(1500, m.terms), m.limits, m.providerId);
+    await m.buyer.confirm(payload, (await m.provider.settle(payload, m.terms, m.buyerId)).settlement);
+
+    const path = join(m.buyerDir, 'payments.jsonl');
+    const reopened = await PaymentJournal.open(path);
+    assert.deepEqual(reopened.entries(), m.buyerJournal.entries());
+    // A payment that was signed but never reported settled is kept, without a transaction.
+    assert.deepEqual(reopened.entries().map(entry => [entry.credits, isHash(entry.transaction)]), [[500, false], [1500, true]]);
+    assert.equal(reopened.find('paid', m.providerWallet.address, unsettled.payload.authorization.nonce).transaction, '');
+    assert.deepEqual(reopened.creditsWith(m.providerId), { paid: 1500, received: 0 });
+    if (process.platform !== 'win32') assert.equal((await stat(path)).mode & 0o777, 0o600);
+
+    const [header, ...rows] = reopened.toCsv().trimEnd().split('\n').map(line => line.split(','));
+    assert.deepEqual(
+      rows.map(row => Object.fromEntries(row.map((value, i) => [header[i], value]))),
+      reopened.entries().map(({ nonce, ...entry }) => ({ ...entry, credits: String(entry.credits) })));
+  });
+});
+
+test('the price of credits is rounded up to a whole base unit, never down', () => {
+  for (let i = 0; i < 1000; i++) {
+    const [credits, pricePer1000] = [BigInt(randomInt(1, 1_000_000)), BigInt(randomInt(1, 1_000_000))];
+    const price = priceOf(credits, pricePer1000);
+    assert.ok(price * 1000n >= credits * pricePer1000);
+    assert.ok((price - 1n) * 1000n < credits * pricePer1000);
+  }
+});
+
+test('the wallet keeps the same address across restarts, in a file only its owner can read', async () => {
+  const path = join(await scratchDir(), 'wallet.json');
+  const first = await loadOrCreateWallet(path);
+  const second = await loadOrCreateWallet(path);
+  assert.equal(second.address, first.address);
+  // Windows has no owner-only mode bits to check.
+  if (process.platform !== 'win32') assert.equal((await stat(path)).mode & 0o777, 0o600);
+});
+
+test('a wallet binding holds only for the peer and the wallet that both signed it', async () => {
+  const [alice, mallory] = [await newIdentity(), await newIdentity()];
+  const wallet = await loadOrCreateWallet(join(await scratchDir(), 'wallet.json'));
+  const other = await loadOrCreateWallet(join(await scratchDir(), 'wallet.json'));
+  const binding = await wallet.bind(alice);
+
+  assert.equal(await verifyWalletBinding(binding, alice.publicKey), true);
+  assert.equal(await verifyWalletBinding(JSON.parse(JSON.stringify(binding)), alice.publicKey), true);
+  assert.equal(await verifyWalletBinding({ ...binding, address: other.address }, alice.publicKey), false);
+  assert.equal(await verifyWalletBinding(binding, mallory.publicKey), false);
+  // Mallory signs for Alice's wallet with her own identity, but cannot sign with the wallet.
+  const claimed = { ...await other.bind(mallory), address: wallet.address };
+  assert.equal(await verifyWalletBinding(claimed, mallory.publicKey), false);
+  assert.equal(await verifyWalletBinding({ ...binding, wallet_signature: (await other.bind(alice)).wallet_signature }, alice.publicKey), false);
+  for (const junk of [null, {}, { ...binding, wallet_signature: `0x${'ab'.repeat(65)}` }, { ...binding, peer_signature: 7 }]) {
+    assert.equal(await verifyWalletBinding(junk, alice.publicKey), false);
+  }
+});
+
+test('the denylist reads the owner\'s file and matches EVM addresses in any case', async () => {
+  const dir = await scratchDir();
+  const listed = privateKeyToAccount(generatePrivateKey()).address;
+  const alsoListed = privateKeyToAccount(generatePrivateKey()).address;
+  await writeFile(join(dir, 'sanctions.txt'), `# my own list\n\n${listed.toLowerCase()}\n  ${alsoListed}  \n`);
+  const denylist = await Denylist.load([join(dir, 'sanctions.txt'), join(dir, 'missing.txt')]);
+
+  assert.equal(denylist.size, 2);
+  assert.throws(() => denylist.assertAllowed(listed), SanctionedAddress);
+  assert.equal(denylist.has(alsoListed.toLowerCase()), true);
+  assert.equal(denylist.has(privateKeyToAccount(generatePrivateKey()).address), false);
+  assert.equal(denylist.has('# my own list'), false);
+});
+
+test('the bundled sanctions snapshot loads as a denylist of EVM addresses', async () => {
+  const lines = (await readFile(BUNDLED_SNAPSHOT, 'utf8')).split('\n').filter(line => line && !line.startsWith('#'));
+  assert.ok(lines.length > 0);
+  assert.ok(lines.every(line => /^0x[0-9a-f]{40}$/.test(line)));
+  assert.equal((await Denylist.load([BUNDLED_SNAPSHOT])).size, lines.length);
+});
+
+test('the sanctions updater keeps the EVM addresses of a published list and refuses a list without any', async t => {
+  const eth = privateKeyToAccount(generatePrivateKey()).address;
+  const usdc = privateKeyToAccount(generatePrivateKey()).address;
+  const id = (type, number) => `<id><uid>1</uid><idType>${type}</idType>\n        <idNumber>${number}</idNumber></id>`;
+  const lists = {
+    '/sdn.xml': `<?xml version="1.0" standalone="yes"?><sdnList><sdnEntry><idList>
+      ${id('Digital Currency Address - ETH', eth)}
+      ${id('Digital Currency Address - USDC', usdc)}
+      ${id('Digital Currency Address - ETH', eth.toLowerCase())}
+      ${id('Digital Currency Address - XBT', '1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2')}
+      ${id('Passport', '0x1234')}
+    </idList></sdnEntry></sdnList>`,
+    '/empty.xml': '<?xml version="1.0" standalone="yes"?><sdnList></sdnList>',
+  };
+  const url = await serveJson(t, path => (lists[path] ? { type: 'text/xml', body: lists[path] } : { status: 404, body: '' }));
+  const path = join(await scratchDir(), 'sanctions-ofac.txt');
+
+  assert.equal(await updateOfacList(path, `${url}/sdn.xml`), 2);
+  const denylist = await Denylist.load([path]);
+  assert.equal(denylist.size, 2);
+  assert.ok(denylist.has(eth) && denylist.has(usdc));
+
+  await assert.rejects(updateOfacList(path, `${url}/empty.xml`), /No digital currency addresses/);
+  await assert.rejects(updateOfacList(path, `${url}/gone.xml`), /HTTP 404/);
+  assert.equal((await Denylist.load([path])).size, 2);
+});
