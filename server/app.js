@@ -8,6 +8,7 @@ import { EngineError, EngineRegistry } from './engines.js';
 import { createHttpServer } from './http.js';
 import { loadOrCreateIdentity } from './identity-store.js';
 import { Ledger } from './ledger.js';
+import { ModelFacts } from './model-facts.js';
 import { licenseOf, loadLicenseOverrides } from './licenses.js';
 import { createModerator, loadBlockedTerms } from './moderation.js';
 import { PeerNetwork } from './peers.js';
@@ -50,10 +51,11 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
   const ledger = await Ledger.open(join(dataDir, 'ledger.json'));
   const receipts = await ReceiptStore.open(join(dataDir, 'receipts.jsonl'), identity.peerId);
   const remembered = await RememberedPeers.open(join(dataDir, 'peers.json'));
-  const registry = new EngineRegistry(apiKey);
+  const facts = await ModelFacts.open(join(dataDir, 'model-facts.json'));
+  const registry = new EngineRegistry(apiKey, facts);
   // Both files are the owner's own statements, read once: a change takes effect when the node starts again.
   const licenseOverrides = await loadLicenseOverrides(join(dataDir, 'licenses.json'));
-  const licenses = name => licenseOf(name, licenseOverrides);
+  const licenses = model => licenseOf(model, licenseOverrides);
   const moderator = createModerator({
     blockedTerms: await loadBlockedTerms(join(dataDir, 'blocked-terms.txt')),
     model: () => settings.get('moderation_model') || null,
@@ -70,12 +72,16 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
   const starter = new Starter({ engineUrl: ollamaUrl });
   const sidecar = new Sidecar({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, shell });
 
-  await registry.refresh(settings.get('engines'));
+  // A fingerprint that took time to work out changes the model's id, which peers and the page are then told.
+  const reidentify = () => sidecar.refreshEngines();
+  facts.on('changed', reidentify);
   await network.start();
+  await sidecar.refreshEngines();
   const server = createHttpServer(sidecar);
   await new Promise((resolve, reject) => server.once('error', reject).listen(port, host, resolve));
   let closing = null;
   const shutDown = async () => {
+    facts.off('changed', reidentify);
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
     await sidecar.stop();

@@ -154,11 +154,13 @@ async function answerChat(sidecar, request, response) {
 }
 
 // Reports the download of a starter model as server-sent events: its progress as it moves,
-// then how it ended, as { outcome } or { error }. Nothing is sent before the first progress,
+// then how it ended, as { outcome } or { error }. `share` in the request says whether the
+// model is to be offered to peers once it is there. Nothing is sent before the first progress,
 // so a download that cannot begin is answered with an ordinary error status. A client that
 // hangs up cancels its download.
 async function streamStarterPull(sidecar, request, response) {
-  const { model } = await readJson(request);
+  const { model, share } = await readJson(request);
+  if (share !== undefined && typeof share !== 'boolean') throw new HttpError(400, 'share must be true or false');
   const client = new AbortController();
   response.on('close', () => client.abort());
   const send = event => {
@@ -167,7 +169,7 @@ async function streamStarterPull(sidecar, request, response) {
   };
   let ending;
   try {
-    ending = { outcome: await sidecar.pullStarterModel(model, { onProgress: send, signal: client.signal }) };
+    ending = { outcome: await sidecar.pullStarterModel(model, { share: share === true, onProgress: send, signal: client.signal }) };
   } catch (e) {
     if (!(e instanceof StarterError) || !response.headersSent) throw e;
     ending = { error: { message: e.message } };
@@ -178,7 +180,7 @@ async function streamStarterPull(sidecar, request, response) {
 }
 
 function modelList({ engines, network_models }) {
-  const entry = owner => model => ({ id: model.name, object: 'model', owned_by: owner, sidecar: { model_id: model.model_id } });
+  const entry = owner => model => ({ id: model.name, object: 'model', owned_by: owner, sidecar: { model_id: model.model_id, verified: model.verified } });
   return {
     object: 'list',
     data: [...engines.flatMap(engine => engine.models).map(entry('local')), ...network_models.map(entry('network'))],

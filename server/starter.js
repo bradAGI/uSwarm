@@ -8,7 +8,7 @@ import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { createInterface } from 'node:readline';
 
-import { licenseOf } from './licenses.js';
+import { termsOf } from './license-terms.js';
 import { OLLAMA, OTHER_ENGINES, PERMISSIVE_LICENSES, STARTER_MODELS } from './starter-data.js';
 
 // A port with nothing behind it refuses at once; this bounds the wait on one that accepts and then says nothing.
@@ -29,9 +29,9 @@ export class StarterError extends Error {
   }
 }
 
-// The starter models whose license, by the node's own table, lets anyone serve them.
+// The starter models whose license, as recorded with each, lets anyone serve them.
 export const offeredModels = (models = STARTER_MODELS) => models
-  .map(model => ({ ...model, license: licenseOf(model.name).license }))
+  .map(model => ({ ...model, license: termsOf({ id: model.license }).license }))
   .filter(model => PERMISSIVE_LICENSES.includes(model.license));
 
 const locate = (location, { env, homeDir }) => location

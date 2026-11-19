@@ -1,43 +1,48 @@
-// What a model says about itself, read from the model and never guessed from its
-// name: the metadata and tensor table of a GGUF file, what Ollama reports of the
-// file it holds, or the card, config and safetensors headers of a repository in the
-// local Hugging Face cache. Nothing is looked up on the network, and no weights are read.
+// What is known of the models the engines serve, read from the models themselves and
+// never guessed from a name: the metadata and tensor table of a GGUF file, what Ollama
+// reports of the file it holds, or the card, config and safetensors headers of a
+// repository in the local Hugging Face cache. Nothing is looked up on the network.
 //
 // A record of facts:
 //   source           where they were read: one of SOURCES, or null when nothing could be
+//   format           'gguf' or 'safetensors'
 //   parameters       the model's weights, counted from its tensor shapes
 //   bits_per_weight  bytes of tensor data times 8 over `parameters`; from Ollama the
 //                    bytes are the whole file, header included
-//   file_bytes       its size on disk
+//   file_bytes       the size of the weights on disk
 //   architecture     `general.architecture` or the config's `model_type`
 //   declared_name    `general.name`
-//   base_model       { id, relation }: the model this copy declares it comes from, as a
-//                    lowercase Hugging Face `org/name`, and how, one of RELATIONS or
-//                    null when the copy does not say. `id` is null for a base that is
-//                    not one Hugging Face repository.
 //   license          { id, name, link } as declared; see license-terms.js for what it allows
-//   modified         false for a declared conversion, true for a declared fine-tune,
-//                    merge or adapter or an Ollama model built on another, else null
-//   fingerprint      { kind, value } naming these exact bytes: the SHA-256 of the
-//                    weights file when a content-addressed store states it, or the
-//                    commit of a cached repository
-//   missing          the fields above that could not be established, and `relation`
-//                    for a base whose relation is not declared
+//   fingerprint      { kind, value } naming the exact weights, of a kind in lib/protocol.js
+//   hashing          true while a fingerprint is still being worked out
+//   manifest_digest  from Ollama, the digest of the tag's manifest, which covers the
+//                    template and parameters as well as the weights
 // Every field the model does not state is null.
+//
+// A model is its exact weights, so the fingerprint is the SHA-256 of the weights
+// wherever one can be had, and two engines that hold the same file give the same one:
+//  - llama-server names the file it loaded. A file kept under its own SHA-256, as the
+//    Hugging Face cache keeps weights, is taken at that name; any other is read through
+//    here, in the background, and has no fingerprint until that is done.
+//  - Ollama keeps weights under their SHA-256 and names that file in the Modelfile it
+//    shows. Its template and parameters are not part of the identity.
+//  - mlx_lm.server and vLLM serve a Hugging Face repository from the local cache; the
+//    fingerprint is the repository and the commit the cache holds for `main`.
+//  - LM Studio's API states no hash, path or revision, and an engine on another machine
+//    has files this node cannot read: those models have no fingerprint.
+import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { createReadStream } from 'node:fs';
 import { readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 
 import { GgufError, readGguf } from './gguf-header.js';
 import { countWeights, findSnapshot, hubCacheDir, readCard, readConfig } from './hf-snapshot.js';
 
-// Part of every key, so a change to the rule starts new groups instead of merging old ones with new.
-export const SCHEME_VERSION = 1;
 export const SOURCES = ['gguf-file', 'ollama', 'hf-cache', 'engine'];
-// `conversion` is the same weights in another format or at another precision; the rest are other weights.
-export const RELATIONS = ['conversion', 'finetune', 'merge', 'adapter'];
 
-const FACT_FIELDS = ['parameters', 'bits_per_weight', 'file_bytes', 'architecture', 'declared_name', 'base_model', 'license', 'modified', 'fingerprint'];
-const NOTHING = Object.fromEntries(FACT_FIELDS.map(field => [field, null]));
+const FACT_FIELDS = ['format', 'parameters', 'bits_per_weight', 'file_bytes', 'architecture', 'declared_name', 'license', 'fingerprint', 'manifest_digest'];
+const NOTHING = Object.freeze({ source: null, ...Object.fromEntries(FACT_FIELDS.map(field => [field, null])), hashing: false });
 
 // An engine on this machine answers at once; this bounds the wait on one that accepts and then says nothing.
 const ENGINE_TIMEOUT_MS = 5000;
@@ -46,32 +51,24 @@ const MAX_CACHED_FILES = 256;
 const BITS_PER_BYTE = 8;
 const BITS_DECIMALS = 1000;
 
-// A model repository on the Hugging Face hub, by its address or by its id.
-const HUB_MODEL = /^(?:https?:\/\/(?:www\.)?(?:huggingface\.co|hf\.co)\/)?([\w.-]+\/[\w.-]+?)\/?$/;
-// How a model card names each relation.
-const CARD_RELATIONS = { quantized: 'conversion', finetune: 'finetune', merge: 'merge', adapter: 'adapter' };
-// The GGUF `general.type` of a file that holds an adapter and not a model.
-const ADAPTER_TYPE = 'adapter';
+const LOOPBACK_HOST = /^(localhost|127(\.\d{1,3}){3}|\[::1\])$/;
+// The OpenAI-compatible API sits under this path; an engine's own endpoints sit beside it.
+const OPENAI_SUFFIX = /\/v1$/;
+const SHA256_HEX = /^[0-9a-f]{64}$/;
 // A file kept under the SHA-256 of its content, as the Hugging Face cache and Ollama keep weights.
 const CONTENT_ADDRESSED = /[\\/]blobs[\\/](?:sha256-)?([0-9a-f]{64})$/;
-// The line of an Ollama Modelfile that names the weights.
+// The first line of an Ollama Modelfile that names a file: the weights. A projector or an adapter comes after it.
 const OLLAMA_WEIGHTS = /^FROM .*[\\/]sha256-([0-9a-f]{64})\s*$/m;
 
 const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value);
 const text = value => (typeof value === 'string' && value.trim() ? value.trim() : null);
 const count = value => (Number.isSafeInteger(value) && value > 0 ? value : null);
 const bitsPerWeight = (bytes, parameters) => (bytes && parameters ? Math.round(bytes * BITS_PER_BYTE * BITS_DECIMALS / parameters) / BITS_DECIMALS : null);
+const sha256Of = value => ({ kind: 'sha256', value });
 // A file that is not what it should be, or that the system would not let us read.
 const isUnreadable = e => e instanceof GgufError || e.syscall !== undefined;
 
-const hubId = reference => HUB_MODEL.exec(text(reference) ?? '')?.[1].toLowerCase() ?? null;
-
-function record(source, known) {
-  const facts = { source, ...NOTHING, ...known };
-  const missing = FACT_FIELDS.filter(field => facts[field] === null);
-  if (facts.base_model?.relation === null) missing.push('relation');
-  return { ...facts, missing };
-}
+const record = (source, known) => ({ ...NOTHING, source, ...known });
 
 function licenseFrom(id, name, link) {
   // A card may list several licenses; which one covers the weights it does not say.
@@ -80,35 +77,11 @@ function licenseFrom(id, name, link) {
   return license.id || license.name ? license : null;
 }
 
-const lineage = (id, relation) => ({ base_model: { id, relation }, modified: relation === null ? null : relation !== 'conversion' });
-const NO_LINEAGE = { base_model: null, modified: null };
-
-// A GGUF file's `general.base_model.*` is copied from the card of the model it was
-// made from, so it names that model's parent and says nothing of how this file
-// relates to it. Only `general.source.*` names the model the file was converted from.
-function lineageInGguf(metadata) {
-  const firstBase = hubId(metadata['general.base_model.0.repo_url']);
-  const source = hubId(metadata['general.source.repo_url']) ?? hubId(metadata['general.source.url']);
-  if (metadata['general.type'] === ADAPTER_TYPE) return lineage(firstBase, 'adapter');
-  if (source) return lineage(source, 'conversion');
-  if (metadata['general.base_model.count'] > 1) return lineage(null, 'merge');
-  return firstBase ? lineage(firstBase, null) : NO_LINEAGE;
-}
-
-function lineageInCard(card) {
-  const bases = [card?.base_model ?? []].flat();
-  if (!bases.length) return NO_LINEAGE;
-  const declared = card.base_model_relation;
-  // The hub reads a list of several bases as a merge.
-  const relation = Object.hasOwn(CARD_RELATIONS, declared) ? CARD_RELATIONS[declared] : bases.length > 1 ? 'merge' : null;
-  return lineage(bases.length === 1 ? hubId(bases[0]) : null, relation);
-}
-
 const declaredInGguf = metadata => ({
+  format: 'gguf',
   architecture: text(metadata['general.architecture']),
   declared_name: text(metadata['general.name']),
   license: licenseFrom(metadata['general.license'], metadata['general.license.name'], metadata['general.license.link']),
-  ...lineageInGguf(metadata),
 });
 
 // The JSON an engine answers with, or null when it has no such endpoint.
@@ -132,27 +105,50 @@ async function ask(url, apiKey, body) {
   }
 }
 
-// The canonical identity a model's own declarations give it: the base model's id when
-// the copy declares itself a conversion of it, else null. Copies with equal keys carry
-// the same weights at some precision, by their own account.
-export function groupKey(facts) {
-  const { base_model: base, modified } = facts;
-  if (modified !== false || base?.relation !== 'conversion' || !base.id) return null;
-  return `declared-v${SCHEME_VERSION}/${base.id}`;
+// The engine's own model entries by name; empty when it lists none.
+async function listing(api, apiKey) {
+  const listed = await ask(`${api}/models`, apiKey);
+  const entries = Array.isArray(listed?.data) ? listed.data : [];
+  return new Map(entries.filter(entry => typeof entry?.id === 'string').map(entry => [entry.id, entry]));
 }
 
-// Reads the facts of the models an engine serves. GGUF headers are remembered in the
-// file at `path` for as long as the model file keeps its size and modification time.
-export class ModelFacts {
+// The file a llama-server model is loaded from. A router lists each model with the command line it starts it with.
+function llamaModelPath(entry, props) {
+  const args = entry.status?.args;
+  if (!Array.isArray(args)) return props.model_path;
+  const flag = args.indexOf('--model');
+  return flag < 0 ? null : args[flag + 1];
+}
+
+// The repository an engine that serves from the Hugging Face cache loaded a model from, or null for any other engine.
+function servedRepo(entry) {
+  // vLLM lists a model under the name it was given to serve and keeps where it came from in `root`.
+  if (entry.owned_by === 'vllm') return entry.root;
+  // mlx_lm.server lists bare repository ids with no owner; an engine that names an owner keeps its files elsewhere.
+  return 'owned_by' in entry ? null : entry.id;
+}
+
+// Reads the facts of the models the engines serve, and remembers what cost something to
+// find out in the file at `path`: the header and the hash of each model file, for as
+// long as the file keeps its size and modification time, and whether a fingerprinted
+// model answered a chat. Emits `changed` when a fingerprint that was being worked out
+// is ready and describing the models again is worthwhile.
+export class ModelFacts extends EventEmitter {
   #path;
   #hubCache;
-  #headers; // model file -> { size, mtime_ms, header }
+  #files; // model file -> { size, mtime_ms, header, sha256 }
+  #chat; // model id -> whether the model answered a chat
+  #hashing = new Set(); // the files waiting to be read or being read
+  // One file at a time: several multi-gigabyte reads at once only slow each other down.
+  #queue = Promise.resolve();
   #saving = Promise.resolve();
 
-  constructor(path, hubCache, headers) {
+  constructor(path, hubCache, { files = {}, chat = {} }) {
+    super();
     this.#path = path;
     this.#hubCache = hubCache;
-    this.#headers = headers;
+    this.#files = new Map(Object.entries(files));
+    this.#chat = new Map(Object.entries(chat));
   }
 
   static async open(path, { hubCache = hubCacheDir() } = {}) {
@@ -162,118 +158,197 @@ export class ModelFacts {
     } catch (e) {
       if (e.code !== 'ENOENT') throw e;
     }
-    return new ModelFacts(path, hubCache, new Map(Object.entries(stored)));
+    return new ModelFacts(path, hubCache, stored);
   }
 
-  // The facts of the model an engine lists as `name`. `url` is the engine's OpenAI
-  // base URL. Always resolves to a record: an engine that cannot say and a file
-  // that cannot be read leave their fields null.
-  async factsOf({ url, apiKey }, name) {
+  // Resolves to a Map from each of `names`, the models an engine lists, to its facts.
+  // `url` is the engine's OpenAI base URL. Every name gets a record: an engine that cannot
+  // say and a file that cannot be read leave the fields null. Files and the Hugging Face
+  // cache are read only for an engine on this machine; what an engine states of itself is
+  // taken from any engine the owner chose.
+  async describe({ url, apiKey }, names) {
     const api = url.replace(/\/+$/, '');
-    const root = api.replace(/\/v1$/, '');
-    try {
-      return await this.#fromOllama(root, name, apiKey)
-        ?? await this.#fromLlamaServer(root, api, name, apiKey)
-        ?? await this.#fromHubCache(name)
-        ?? record(null, {});
-    } catch (e) {
-      if (!isUnreadable(e)) throw e;
-      return record(null, {});
-    }
+    const root = OPENAI_SUFFIX.test(api) ? api.replace(OPENAI_SUFFIX, '') : null;
+    const onThisMachine = LOOPBACK_HOST.test(new URL(api).hostname);
+    const factsOf = (root && (await this.#ollama(root, apiKey) ?? await this.#llamaServer(root, api, apiKey, onThisMachine)))
+      ?? (onThisMachine ? await this.#servedFromHubCache(api, apiKey) : () => NOTHING);
+    return new Map(await Promise.all(names.map(async name => [name, await factsOf(name)])));
   }
 
   // The facts of the GGUF model at `path`: one file, or any shard of a split model.
   async ofGgufFile(path) {
-    let header;
-    let stored;
     try {
-      header = await this.#header(path);
-      stored = await realpath(path);
+      const header = await this.#header(path);
+      const parameters = count(header.parameters);
+      const fingerprint = await this.#fingerprintOf(header.files, await realpath(path));
+      return record('gguf-file', {
+        parameters,
+        bits_per_weight: bitsPerWeight(header.tensor_bytes, parameters),
+        file_bytes: header.file_bytes,
+        ...declaredInGguf(header.metadata),
+        fingerprint,
+        hashing: !fingerprint && header.files.some(file => this.#hashing.has(file)),
+      });
     } catch (e) {
       if (!isUnreadable(e)) throw e;
-      return record(null, {});
+      return NOTHING;
     }
-    const [, sha256] = (header.files.length === 1 && CONTENT_ADDRESSED.exec(stored)) || [];
-    const parameters = count(header.parameters);
-    return record('gguf-file', {
-      parameters,
-      bits_per_weight: bitsPerWeight(header.tensor_bytes, parameters),
-      file_bytes: header.file_bytes,
-      ...declaredInGguf(header.metadata),
-      fingerprint: sha256 ? { kind: 'sha256', value: sha256 } : null,
-    });
   }
 
-  // A split model is remembered by the shard it was named by.
-  async #header(path) {
-    const { size, mtimeMs } = await stat(path);
-    const cached = this.#headers.get(path);
-    if (cached?.size === size && cached.mtime_ms === mtimeMs) return cached.header;
-    const header = await readGguf(path);
-    this.#headers.delete(path);
-    this.#headers.set(path, { size, mtime_ms: mtimeMs, header });
-    if (this.#headers.size > MAX_CACHED_FILES) this.#headers.delete(this.#headers.keys().next().value);
-    // Writes are chained and go through a rename so a crash never leaves half a file.
-    this.#saving = this.#saving.then(async () => {
-      await writeFile(`${this.#path}.tmp`, JSON.stringify(Object.fromEntries(this.#headers)));
-      await rename(`${this.#path}.tmp`, this.#path);
-    });
-    await this.#saving;
-    return header;
-  }
-
-  // Ollama repeats the GGUF metadata of the file it holds and adds its own count of the parameters.
-  async #fromOllama(root, name, apiKey) {
-    const shown = await ask(`${root}/api/show`, apiKey, { model: name });
-    if (!isObject(shown?.model_info)) return null;
-    const tags = await ask(`${root}/api/tags`, apiKey);
-    const listed = Array.isArray(tags?.models) ? tags.models.find(model => model?.name === name) : undefined;
-    const parameters = count(shown.model_info['general.parameter_count']);
-    const fileBytes = count(listed?.size);
-    const [, sha256] = OLLAMA_WEIGHTS.exec(text(shown.modelfile) ?? '') ?? [];
-    const declared = declaredInGguf(shown.model_info);
-    return record('ollama', {
-      parameters,
-      bits_per_weight: bitsPerWeight(fileBytes, parameters),
-      file_bytes: fileBytes,
-      ...declared,
-      // A Modelfile built on another model adds a prompt, a template or an adapter to it.
-      modified: text(shown.details?.parent_model) ? true : declared.modified,
-      fingerprint: sha256 ? { kind: 'sha256', value: sha256 } : null,
-    });
-  }
-
-  // llama-server says which file it loaded, and what it counted in it.
-  async #fromLlamaServer(root, api, name, apiKey) {
-    const props = await ask(`${root}/props`, apiKey);
-    if (!isObject(props)) return null;
-    const listing = await ask(`${api}/models`, apiKey);
-    const meta = Array.isArray(listing?.data) ? listing.data.find(model => model?.id === name)?.meta : undefined;
-    const parameters = count(meta?.n_params);
-    const path = text(props.model_path);
-    if (path && isAbsolute(path) && [path, props.model_alias].includes(name)) {
-      const facts = await this.ofGgufFile(path);
-      // A file that counts differently from what the engine loaded has been replaced since.
-      if (facts.source && (!parameters || facts.parameters === parameters)) return facts;
-    }
-    return parameters ? record('engine', { parameters, bits_per_weight: bitsPerWeight(count(meta.size), parameters) }) : null;
-  }
-
-  // vLLM and MLX serve a repository by its id, from the cache it was downloaded into.
-  async #fromHubCache(name) {
-    const snapshot = await findSnapshot(this.#hubCache, name);
-    if (!snapshot) return null;
+  // The facts of a repository in the Hugging Face cache, as it stands at the commit the cache holds for `main`.
+  async ofCachedRepo(repoId) {
+    const snapshot = await findSnapshot(this.#hubCache, repoId);
+    if (!snapshot) return NOTHING;
     const [card, config] = await Promise.all([readCard(snapshot.dir), readConfig(snapshot.dir)]);
     const weights = await countWeights(snapshot.dir, config?.quantization);
-    if (!card && !config && !weights) return null;
     return record('hf-cache', {
+      format: weights && 'safetensors',
       parameters: weights?.parameters ?? null,
       bits_per_weight: bitsPerWeight(weights?.tensor_bytes, weights?.parameters),
       file_bytes: weights?.file_bytes ?? null,
       architecture: text(config?.model_type),
       license: licenseFrom(card?.license, card?.license_name, card?.license_link),
-      ...lineageInCard(card),
-      fingerprint: { kind: 'hf-commit', value: snapshot.commit },
+      // The hub takes a repository's name in any case, so one spelling stands for all.
+      fingerprint: { kind: 'hf-revision', value: `${repoId.toLowerCase()}@${snapshot.commit}` },
     });
+  }
+
+  // Whether the model with this id answered a chat when it was last asked, or null when it never was.
+  chatAbility(modelId) {
+    return this.#chat.get(modelId) ?? null;
+  }
+
+  // Keeps the answer for a fingerprinted model, whose id names the same weights for good; null forgets it.
+  async rememberChatAbility(modelId, able) {
+    if (able === null) this.#chat.delete(modelId);
+    else this.#chat.set(modelId, able);
+    await this.#save();
+  }
+
+  // Writes are chained and go through a rename so a crash never leaves half a file.
+  #save() {
+    this.#saving = this.#saving.then(async () => {
+      await writeFile(`${this.#path}.tmp`, JSON.stringify({ files: Object.fromEntries(this.#files), chat: Object.fromEntries(this.#chat) }));
+      await rename(`${this.#path}.tmp`, this.#path);
+    });
+    return this.#saving;
+  }
+
+  // What is remembered of a file, which is nothing once its size or modification time has changed.
+  async #remembered(path) {
+    const { size, mtimeMs } = await stat(path);
+    const known = this.#files.get(path);
+    if (known?.size === size && known.mtime_ms === mtimeMs) return known;
+    const fresh = { size, mtime_ms: mtimeMs };
+    this.#files.delete(path);
+    this.#files.set(path, fresh);
+    if (this.#files.size > MAX_CACHED_FILES) this.#files.delete(this.#files.keys().next().value);
+    return fresh;
+  }
+
+  // A split model is remembered by the shard it was named by.
+  async #header(path) {
+    const file = await this.#remembered(path);
+    if (!file.header) {
+      file.header = await readGguf(path);
+      await this.#save();
+    }
+    return file.header;
+  }
+
+  // The fingerprint of the weights in `files`, or null while any of them is still to be read.
+  // `stored` is where the first of them really lies.
+  async #fingerprintOf(files, stored) {
+    const [, stated] = (files.length === 1 && CONTENT_ADDRESSED.exec(stored)) || [];
+    if (stated) return sha256Of(stated);
+    const digests = await Promise.all(files.map(file => this.#sha256(file)));
+    if (digests.includes(null)) return null;
+    if (files.length === 1) return sha256Of(digests[0]);
+    // Part names are left out so that a renamed set of the same parts keeps its fingerprint.
+    return { kind: 'sha256-parts', value: createHash('sha256').update(digests.join('\n')).digest('hex') };
+  }
+
+  // A file's SHA-256 when it is known for the file as it is now; otherwise null, with the reading started.
+  async #sha256(path) {
+    const file = await this.#remembered(path);
+    // A hash is given out once it has been stored, so a node never says more of a model than it would after a restart.
+    if (this.#hashing.has(path)) return null;
+    if (file.sha256) return file.sha256;
+    this.#hashing.add(path);
+    this.#queue = this.#queue.then(() => this.#hash(path, file));
+    return null;
+  }
+
+  async #hash(path, file) {
+    try {
+      const hash = createHash('sha256');
+      for await (const chunk of createReadStream(path)) hash.update(chunk);
+      const after = await stat(path);
+      // A file that changed while it was read has a hash that describes neither version; asking again starts over.
+      if (after.size === file.size && after.mtimeMs === file.mtime_ms) {
+        file.sha256 = hash.digest('hex');
+        await this.#save();
+      }
+    } catch (e) {
+      // A file that went away meanwhile has no fingerprint, which asking again will find out.
+      if (!isUnreadable(e)) throw e;
+    }
+    this.#hashing.delete(path);
+    this.emit('changed');
+  }
+
+  // Each of the three below resolves to a function from a model's name to its facts, or
+  // to null when the engine is not of that kind.
+
+  // Ollama repeats the GGUF metadata of the file it holds and adds its own count of the parameters.
+  async #ollama(root, apiKey) {
+    const tags = await ask(`${root}/api/tags`, apiKey);
+    if (!Array.isArray(tags?.models)) return null;
+    return async name => {
+      const listed = tags.models.find(model => model?.name === name);
+      const shown = listed && await ask(`${root}/api/show`, apiKey, { model: name });
+      if (!isObject(shown?.model_info)) return NOTHING;
+      const parameters = count(shown.model_info['general.parameter_count']);
+      const fileBytes = count(listed.size);
+      const [, weights] = OLLAMA_WEIGHTS.exec(text(shown.modelfile) ?? '') ?? [];
+      return record('ollama', {
+        parameters,
+        bits_per_weight: bitsPerWeight(fileBytes, parameters),
+        file_bytes: fileBytes,
+        ...declaredInGguf(shown.model_info),
+        fingerprint: weights ? sha256Of(weights) : null,
+        manifest_digest: SHA256_HEX.test(listed.digest ?? '') ? listed.digest : null,
+      });
+    };
+  }
+
+  // llama-server says which file it loaded, and what it counted in it.
+  async #llamaServer(root, api, apiKey, onThisMachine) {
+    const props = await ask(`${root}/props`, apiKey);
+    if (!isObject(props)) return null;
+    const entries = await listing(api, apiKey);
+    return async name => {
+      const entry = entries.get(name);
+      if (!entry) return NOTHING;
+      const parameters = count(entry.meta?.n_params);
+      const path = onThisMachine ? llamaModelPath(entry, props) : null;
+      // The engine resolves a relative path against a working directory this node cannot know.
+      if (typeof path === 'string' && isAbsolute(path)) {
+        const facts = await this.ofGgufFile(path);
+        // A file that counts differently from what the engine loaded has been replaced since.
+        if (facts.source && (!parameters || facts.parameters === parameters)) return facts;
+      }
+      const tensorBytes = count(entry.meta?.size);
+      return parameters ? record('engine', { parameters, bits_per_weight: bitsPerWeight(tensorBytes, parameters), file_bytes: tensorBytes }) : NOTHING;
+    };
+  }
+
+  // vLLM and MLX serve a repository by its id, from the cache it was downloaded into.
+  async #servedFromHubCache(api, apiKey) {
+    const entries = await listing(api, apiKey);
+    return name => {
+      const repo = entries.has(name) ? servedRepo(entries.get(name)) : null;
+      return typeof repo === 'string' ? this.ofCachedRepo(repo) : NOTHING;
+    };
   }
 }

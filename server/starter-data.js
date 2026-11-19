@@ -59,12 +59,15 @@ export const OTHER_ENGINES = [
 // but keeping the notices. A starter model under any other license is not offered.
 export const PERMISSIVE_LICENSES = ['Apache-2.0', 'MIT'];
 
+// What is offered for download, not what a model is taken to be: once a model is on the
+// device, its size, license and identity are read from the model itself.
 // `name` is the model's tag in Ollama's library. `size_bytes` is the sum of the layers and
-// the configuration in the tag's manifest at `source_url`, read on `verified_on`, when the
-// license layer of each was read too.
+// the configuration in the tag's manifest at `source_url`, read on `verified_on`, and
+// `license` the id of the license in the tag's license layer, read on the same day.
 export const STARTER_MODELS = [
   {
     name: 'smollm2:135m',
+    license: 'apache-2.0',
     publisher: 'Hugging Face',
     size_bytes: 270898672,
     source_url: `${REGISTRY}/smollm2/manifests/135m`,
@@ -72,6 +75,7 @@ export const STARTER_MODELS = [
   },
   {
     name: 'qwen3:0.6b',
+    license: 'apache-2.0',
     publisher: 'Alibaba',
     size_bytes: 522653767,
     source_url: `${REGISTRY}/qwen3/manifests/0.6b`,
@@ -79,6 +83,7 @@ export const STARTER_MODELS = [
   },
   {
     name: 'qwen3:1.7b',
+    license: 'apache-2.0',
     publisher: 'Alibaba',
     size_bytes: 1359293444,
     source_url: `${REGISTRY}/qwen3/manifests/1.7b`,
@@ -86,6 +91,7 @@ export const STARTER_MODELS = [
   },
   {
     name: 'granite3.3:2b',
+    license: 'apache-2.0',
     publisher: 'IBM',
     size_bytes: 1545321637,
     source_url: `${REGISTRY}/granite3.3/manifests/2b`,
@@ -93,6 +99,7 @@ export const STARTER_MODELS = [
   },
   {
     name: 'phi4-mini:3.8b',
+    license: 'mit',
     publisher: 'Microsoft',
     size_bytes: 2491876774,
     source_url: `${REGISTRY}/phi4-mini/manifests/3.8b`,

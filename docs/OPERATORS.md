@@ -39,13 +39,17 @@ The check lowers risk and guarantees nothing. The word filter is English only, m
 - Other countries have their own hotlines. INHOPE lists them: https://www.inhope.org/
 - Consult a lawyer about your own duties. Whether an individual operator has a legal duty to report is unsettled.
 
+## What you share
+
+Every model is private until you share it: tick it in the Models list, use **Share all** on an engine, or start the node with `--share <name>`. A model is its exact weights, so the same model in another file or format is a separate entry. A model that cannot chat is not offered.
+
 ## Model licenses
 
-A model's license decides whether you may serve it to others and whether you may charge. Sidecar's table (`server/license-data.js`) records per model whether sharing and paid serving are `allowed`, `forbidden` or `unknown`, with the conditions and the source read. The Models view shows it.
+A model's license decides whether you may serve it and whether you may charge. Sidecar reads the license a model declares (in its GGUF file or model card), never its name, and looks it up in `server/license-terms.js`.
 
 - A model whose license forbids sharing is not offered to peers.
-- A model the table does not recognize is `unknown`: still shared for credit, marked "license not verified", and not sold. Check its license yourself.
-- A fine-tune or re-upload takes the base model's license only if its name starts with the base model's.
+- A model that declares no license, or one nobody has read, is `unknown`: shared for credit if you share it, marked "license unknown", and not sold.
+- A declaration can be wrong, above all on re-uploads. You remain responsible.
 
 To state your own terms, create `licenses.json` in the data directory, keyed by the model's name as your engine reports it, and restart the node:
 
@@ -61,7 +65,7 @@ To state your own terms, create `licenses.json` in the data directory, keyed by 
 }
 ```
 
-An entry replaces the table's record. Fields left out count as unknown.
+An entry replaces what the model declares. Fields left out count as unknown.
 
 ## Payments
 

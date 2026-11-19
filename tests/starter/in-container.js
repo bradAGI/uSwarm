@@ -23,7 +23,7 @@ const assertOllamaGone = () => assert.rejects(ollamaVersion(), error => error.ca
 // Every event of a download, read to the end of the stream.
 async function pull(node, model) {
   const response = await fetch(`${node.url}/api/starter/pull`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model }),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model, share: true }),
   });
   assert.equal(response.status, 200);
   return Array.fromAsync(sseEvents(response.body));
@@ -53,9 +53,11 @@ async function nodeStartsOllamaAndServesAStarterModel() {
   assert.deepEqual([progress.at(-1).completed, progress.at(-1).total], [MODEL.size_bytes, MODEL.size_bytes]);
 
   // The engine was added without anyone typing its address, and its model is listed.
-  assert.deepEqual(JSON.parse(await readFile(join(dataDir, 'settings.json'), 'utf8')).engines, [OLLAMA_URL]);
+  const stored = JSON.parse(await readFile(join(dataDir, 'settings.json'), 'utf8'));
+  // The download asked for the model to be shared, which is the one way a starter model reaches peers.
+  assert.deepEqual([stored.engines, stored.shared_models], [[OLLAMA_URL], [MODEL.name]]);
   const [engine] = node.sidecar.state().engines;
-  assert.deepEqual([engine.url, engine.error, engine.models.map(model => model.name)], [OLLAMA_URL, null, [MODEL.name]]);
+  assert.deepEqual([engine.url, engine.error, engine.models.map(model => [model.name, model.share_requested])], [OLLAMA_URL, null, [[MODEL.name, true]]]);
   const after = (await request(node, 'GET', '/api/starter')).body;
   assert.deepEqual([after.pull, after.models.find(model => model.name === MODEL.name).pulled], [null, true]);
 

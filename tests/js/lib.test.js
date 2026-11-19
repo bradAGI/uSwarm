@@ -3,11 +3,10 @@ import assert from 'node:assert/strict';
 
 import { esc } from '../../lib/html.js';
 import { PROMPT_TOKENS_PER_REPLY_TOKEN, billedPromptTokens, billedRequest, billedTokens, interruptedTokens, promptTokenBound, textTokenBound, worstCaseTokens } from '../../lib/credits.js';
-import { KNOWN_MODELS } from '../../lib/model-sizes.js';
 import { fromBaseUnits, perMillionTokens, toBaseUnits } from '../../lib/money.js';
 import { MAX_PAYMENT_OPTIONS } from '../../lib/payment-wire.js';
-import { DEMAND_DECAY, DEMAND_RISE, bitsPerWeight, defaultPrice, farAboveTypical, parametersInName, parametersOf, postedPrice, steppedMultiplier, typicalPrice } from '../../lib/pricing.js';
-import { MAX_EXCHANGED_PEERS, MAX_FRAGMENT_LENGTH, UNMETERED_REFUSAL, chatMessages, parseFrame, parseMessage } from '../../lib/protocol.js';
+import { BASE_PRICE, DEMAND_DECAY, DEMAND_RISE, defaultPrice, farAboveTypical, postedPrice, steppedMultiplier, typicalPrice, withinPriceLimit } from '../../lib/pricing.js';
+import { FINGERPRINT_KINDS, MAX_EXCHANGED_PEERS, MAX_FRAGMENT_LENGTH, UNMETERED_REFUSAL, chatMessages, normalizeFingerprint, parseFrame, parseMessage } from '../../lib/protocol.js';
 import { NO_OBSERVATIONS, afterFailure, afterSuccess, inCooldown, rankProviders, successRate, tokensPerSecond } from '../../lib/provider-score.js';
 import { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, receiptId } from '../../lib/receipts.js';
 import { sseEvents } from '../../lib/sse.js';
@@ -26,180 +25,54 @@ function generator(seed) {
   return () => (state = (state * 1664525 + 1013904223) >>> 0) / 2 ** 32;
 }
 
-const NAMED_SIZES = [
-  ['qwen2.5:0.5b', 0.5e9],
-  ['qwen2.5:1.5b', 1.5e9],
-  ['llama3.1:70b', 70e9],
-  ['deepseek-r1:8b', 8e9],
-  ['gemma3:270m', 270e6],
-  ['mlx-community/SmolLM-135M-Instruct-4bit', 135e6],
-  ['Qwen/Qwen2.5-1.5B-Instruct', 1.5e9],
-  ['Qwen/Qwen2.5-7B-Instruct-AWQ', 7e9],
-  ['meta-llama/Llama-3.3-70B-Instruct', 70e9],
-  ['mistralai/Mistral-7B-Instruct-v0.3', 7e9],
-  ['mistralai/Mixtral-8x7B-Instruct-v0.1', 56e9],
-  ['/models/Llama-3.2-3B-Instruct-Q4_K_M.gguf', 3e9],
-  ['google/gemma-3-270m-it', 270e6],
-  ['HuggingFaceTB/SmolLM2-360M-Instruct', 360e6],
-  // A bit width, a context length and a version are not parameter counts.
-  ['mlx-community/Phi-3-mini-4k-instruct-8bit', 0],
-  ['tests/fixtures/stories260K.gguf', 0],
-  ['gpt-4o', 0],
-  ['nomic-embed-text-v1.5', 0],
-  ['', 0],
-];
+const GIGABYTE = 1e9;
 
-test('a model name gives up its parameter count, and nothing that only looks like one', () => {
-  for (const [name, parameters] of NAMED_SIZES) assert.equal(parametersInName(name), parameters, name);
-});
-
-// Names as engines and hubs give them, with the size of the well-known model each one means.
-const KNOWN_SIZES = [
-  ['phi4:latest', 14_659_507_200],
-  ['microsoft/phi-4', 14_659_507_200],
-  ['mlx-community/phi-4-4bit', 14_659_507_200],
-  ['/models/phi-4-Q4_K_M.gguf', 14_659_507_200],
-  ['phi4-mini:latest', 3_836_021_760],
-  ['microsoft/Phi-4-mini-instruct', 3_836_021_760],
-  ['phi3:latest', 3.82e9],
-  ['mistral-large:latest', 122_610_069_504],
-  ['mistralai/Mistral-Large-Instruct-2411', 122_610_069_504],
-  ['mistral-small:latest', 23.6e9],
-  ['mistral-nemo:latest', 12_247_782_400],
-  ['mistralai/Mistral-Nemo-Instruct-2407', 12_247_782_400],
-  ['mistral:instruct', 7.25e9],
-  ['mixtral:latest', 46.7e9],
-  ['codestral:latest', 22.2e9],
-  ['devstral:latest', 23.6e9],
-  ['gemma3:latest', 3.88e9],
-  ['gemma2:latest', 9.24e9],
-  ['llama3.3:latest', 70.6e9],
-  ['llama3.2:latest', 3.21e9],
-  ['llama3.1:latest', 8.03e9],
-  ['llama3:latest', 8.03e9],
-  ['llama2:latest', 6.74e9],
-  ['codellama:latest', 6.74e9],
-  ['tinyllama:latest', 1.1e9],
-  ['llava:latest', 7.24e9],
-  ['deepseek-r1:latest', 8.19e9],
-  ['gpt-oss:latest', 20.9e9],
-  ['qwen3:latest', 8.19e9],
-  ['qwen2.5-coder:latest', 7.62e9],
-  ['qwen2.5:latest', 7.62e9],
-  ['qwq:latest', 32_763_876_352],
-  // A size the name states is believed before the table is asked.
-  ['gemma3:27b', 27e9],
-  ['deepseek-r1:70b', 70e9],
-  ['openai/gpt-oss-120b', 120e9],
-  // A variant, a successor or a fine-tune is another model, and unknown until it is listed.
-  ['phi4-multimodal:latest', 0],
-  ['phi3:medium', 0],
-  ['gemma3n:latest', 0],
-  ['mistral-large-3', 0],
-  ['someone/my-phi4-finetune', 0],
-  ['llama3.3-abliterated:latest', 0],
-  ['tests/fixtures/stories260K.gguf', 0],
-  ['gpt-4o', 0],
-];
-
-test('a well-known model that states no size is looked up, and nothing that only resembles one', () => {
-  for (const [name, parameters] of KNOWN_SIZES) assert.equal(parametersOf(name), parameters, name);
-  for (const [name, parameters] of NAMED_SIZES) assert.equal(parametersOf(name), parameters, name);
-});
-
-test('every listed model has a size, a source that was read, and a name that reaches it', () => {
-  for (const { family, parameters, source } of KNOWN_MODELS) {
-    assert.ok(Number.isInteger(parameters) && parameters > 0, family);
-    assert.equal(new URL(source).protocol, 'https:', family);
-    assert.ok(KNOWN_SIZES.some(([, known]) => known === parameters), `no name in KNOWN_SIZES reaches ${family}`);
-  }
-});
-
-// Real names with the width of the weights each one states or implies.
-const NAMED_BITS = [
-  ['mlx-community/SmolLM-135M-Instruct-4bit', 4],
-  ['mlx-community/Phi-3-mini-4k-instruct-8bit', 8],
-  ['unsloth/Llama-3.2-3B-Instruct-bnb-4bit', 4],
-  ['/models/Llama-3.2-3B-Instruct-Q4_K_M.gguf', 4],
-  ['bartowski/Meta-Llama-3.1-8B-Instruct-GGUF/Meta-Llama-3.1-8B-Instruct-Q8_0.gguf', 8],
-  ['mradermacher/Llama-3.3-70B-Instruct-i1-GGUF/Llama-3.3-70B-Instruct.i1-IQ3_XS.gguf', 3],
-  ['Llama-3.2-3B-Instruct-f16.gguf', 16],
-  ['gemma-3-4b-it-BF16.gguf', 16],
-  ['model-F32.gguf', 16],
-  ['llama3.1:8b-instruct-q4_K_M', 4],
-  ['llama3.2:3b-instruct-q5_K_M', 5],
-  ['qwen2.5:7b-instruct-q6_K', 6],
-  ['llama3.1:8b-instruct-fp16', 16],
-  ['hf.co/bartowski/Llama-3.2-3B-Instruct-GGUF:Q8_0', 8],
-  ['Qwen/Qwen2.5-7B-Instruct-AWQ', 4],
-  ['TheBloke/Mistral-7B-Instruct-v0.2-GPTQ', 4],
-  ['Qwen/Qwen2.5-7B-Instruct-GPTQ-Int8', 8],
-  ['LoneStriker/Mistral-7B-Instruct-v0.2-4.0bpw-h6-exl2', 4],
-  // Ollama's plain tags are 4-bit builds.
-  ['llama3.3:70b', 4],
-  ['gpt-oss:20b', 4],
-  ['phi4:latest', 4],
-  // Nothing stated, and not in Ollama's form: weights as published.
-  ['meta-llama/Llama-3.3-70B-Instruct', 16],
-  ['Qwen/Qwen2.5-1.5B-Instruct', 16],
-  ['tests/fixtures/stories260K.gguf', 16],
-  ['C:\\models\\qwen2.5-7b-instruct.gguf', 16],
-  ['', 16],
-];
-
-test('a model name gives up how far its weights are compressed', () => {
-  for (const [name, bits] of NAMED_BITS) assert.equal(bitsPerWeight(name), bits, name);
-});
-
-test('the default price is one credit per started billion parameters, scaled by the width of the weights', () => {
+test('the default price is one credit per started gigabyte of weights, and the base price when the size is not known', () => {
   const prices = [
-    ['qwen2.5:0.5b', 1],
-    ['Qwen/Qwen2.5-1.5B-Instruct', 2],
-    ['meta-llama/Llama-3.3-70B-Instruct', 70],
-    ['bartowski/Llama-3.3-70B-Instruct-GGUF/Llama-3.3-70B-Instruct-Q8_0.gguf', 35],
-    ['llama3.3:70b-instruct-q4_K_M', 18],
-    ['llama3.3:70b', 18],
-    ['llama3.3:latest', 18],
-    ['Qwen/Qwen2.5-7B-Instruct-AWQ', 2],
-    ['microsoft/phi-4', 15],
-    ['phi4:latest', 4],
-    ['mlx-community/SmolLM-135M-Instruct-4bit', 1],
-    // A model whose name gives no size costs the base price.
-    ['tests/fixtures/stories260K.gguf', 1],
-    ['', 1],
+    [1, 1], [270_898_672, 1], [GIGABYTE, 1], [GIGABYTE + 1, 2], [4_683_073_184, 5], [42.5 * GIGABYTE, 43],
+    // A model that says nothing of its size costs what the smallest one does.
+    [null, BASE_PRICE], [0, BASE_PRICE], [undefined, BASE_PRICE],
   ];
-  for (const [name, price] of prices) assert.equal(defaultPrice(name), price, name);
+  for (const [bytes, price] of prices) assert.equal(defaultPrice(bytes), price, String(bytes));
 });
 
-// Ways a name states its width, widest first; a hub-style name without one is full precision.
-const WIDTHS = ['', '-fp16', '-8bit', '-Q6_K', '-Q5_K_M', '-Q4_K_M', '-AWQ', '-IQ3_XS', '-Q2_K'];
-
-test('a default price is a positive integer that never falls as the model grows and never rises as its weights shrink', () => {
+test('a default price is a positive integer that never falls as the file grows', () => {
   const random = generator(3);
-  const sizes = Array.from({ length: 400 }, () => Math.floor(10 ** (random() * 6))).sort((a, b) => a - b);
-  const previous = WIDTHS.map(() => 1);
-  for (const millions of sizes) {
-    let wider = Infinity;
-    for (const [index, width] of WIDTHS.entries()) {
-      const name = `org/model-${millions}M-Instruct${width}`;
-      const price = defaultPrice(name);
-      assert.ok(Number.isInteger(price) && price >= 1, `${name} costs ${price}`);
-      assert.ok(price >= previous[index], `${name} costs ${price}, less than a smaller model`);
-      assert.ok(price <= wider, `${name} costs ${price}, more than the same model with wider weights`);
-      assert.ok(price <= Math.max(1, Math.ceil(millions / 1000)), `${name} costs ${price}, more than its parameters allow`);
-      previous[index] = price;
-      wider = price;
-    }
+  const sizes = Array.from({ length: 400 }, () => Math.floor(10 ** (random() * 12))).sort((a, b) => a - b);
+  let smaller = BASE_PRICE;
+  for (const bytes of sizes) {
+    const price = defaultPrice(bytes);
+    assert.ok(Number.isInteger(price) && price >= BASE_PRICE, `${bytes} bytes cost ${price}`);
+    assert.ok(price >= smaller, `${bytes} bytes cost ${price}, less than a smaller file`);
+    assert.ok(price * GIGABYTE >= bytes && (price - 1) * GIGABYTE < Math.max(bytes, 1), `${bytes} bytes cost ${price}`);
+    smaller = price;
   }
 });
 
-test('a provider and an asker work out the same default price, whatever size the provider advertises', () => {
+test('a buyer measures a price against what the other providers of that exact model ask, and against its own ceiling', () => {
+  const limits = { multiple: 4, ceiling: 256 };
+  const within = (price, others, fileBytes = null) => withinPriceLimit(price, { ...limits, others, fileBytes });
+
+  // With a market, the size a provider claims counts for nothing: only what the others ask does.
+  assert.deepEqual([4, 5].map(price => within(price, [1, 1], 400 * GIGABYTE)), [true, false]);
+  assert.deepEqual([40, 41].map(price => within(price, [10])), [true, false]);
+  // Without one, the default price of the size at hand is the yardstick.
+  assert.deepEqual([8, 9].map(price => within(price, [], 1.5 * GIGABYTE)), [true, false]);
+  assert.deepEqual([4, 5].map(price => within(price, [])), [true, false]);
+  // The ceiling holds whatever the yardstick says.
+  assert.deepEqual([256, 257].map(price => within(price, [], 400 * GIGABYTE)), [true, false]);
+  assert.deepEqual([256, 257].map(price => within(price, [300, 300])), [true, false]);
+
   const random = generator(5);
-  for (const [name] of [...NAMED_SIZES, ...KNOWN_SIZES, ...NAMED_BITS]) {
-    if (!name) continue;
-    const inflated = { model_id: 'm', name, size_bytes: Math.floor(random() * 1e12), parameters: Math.floor(random() * 1e12), price: 1 + Math.floor(random() * 1000) };
-    const [seen] = parseMessage(JSON.stringify({ type: 'catalog', models: [inflated] })).models;
-    assert.equal(defaultPrice(seen.name), defaultPrice(name), name);
+  for (let run = 0; run < 500; run++) {
+    const honest = 1 + Math.floor(random() * 40);
+    const others = Array.from({ length: 2 + Math.floor(random() * 6) }, () => honest);
+    const asked = 1 + Math.floor(random() * 400);
+    const claimed = Math.floor(random() * 1e12);
+    // One provider cannot widen its own limit by what it claims or by what it asks.
+    assert.equal(within(asked, others, claimed), asked <= limits.ceiling && asked <= limits.multiple * honest);
+    // Dearer is never acceptable where cheaper is not.
+    if (!within(asked, others, claimed)) assert.equal(within(asked + 1, others, claimed), false);
   }
 });
 
@@ -230,7 +103,7 @@ test('demand moves a price only between its floor and ceiling, up when busy and 
   for (let run = 0; run < 200; run++) {
     const floor = 0.5 + random() * 3;
     const ceiling = floor + random() * 4;
-    const model = `org/model-${1 + Math.floor(random() * 400)}B`;
+    const model = Math.floor(random() * 400 * GIGABYTE);
     let multiplier = floor;
     for (let step = 0; step < 60; step++) {
       const busy = random() < 0.5;
@@ -250,7 +123,8 @@ test('demand moves a price only between its floor and ceiling, up when busy and 
   // Bounds that moved since the last request pull the multiplier back inside them.
   assert.equal(steppedMultiplier(4, false, 1, 2), 2);
   assert.equal(steppedMultiplier(1, true, 3, 4), 3);
-  assert.equal(postedPrice('meta-llama/Llama-3.1-70B-Instruct', 1.5), 105);
+  assert.equal(postedPrice(70 * GIGABYTE, 1.5), 105);
+  assert.equal(postedPrice(null, 0.2), BASE_PRICE);
 });
 
 // A provider as the ranking sees it; `history` lists outcomes, oldest first.
@@ -481,12 +355,17 @@ test('server-sent events are read the same however the bytes are split', async (
 
 const CHAT = [{ role: 'system', content: 'Be brief.' }, { role: 'user', content: 'Hello' }];
 const REQUEST = { type: 'request', job_id: 'j', model_id: 'm', messages: CHAT, max_tokens: 5, price: 1, nonce: 'n' };
+const FINGERPRINT = { kind: 'sha256', value: 'ab'.repeat(32) };
+const CATALOG_ENTRY = {
+  model_id: 'f'.repeat(64), name: 'qwen2.5:0.5b', price: 3, fingerprint: FINGERPRINT, verified: true,
+  parameters: 494_032_768, bits_per_weight: 6.44, file_bytes: 397_821_952, declared_name: 'Qwen2.5 0.5B Instruct', license: 'apache-2.0',
+};
 const VALID_MESSAGES = [
   REQUEST,
   { type: 'announce', nickname: 'ada' },
   { type: 'announce', nickname: '' },
   { type: 'peers', peers: [{ peer_id: 'b'.repeat(32), address: 'endpointabc' }] },
-  { type: 'catalog', models: [{ model_id: 'f'.repeat(40), name: 'qwen2.5:0.5b', size_bytes: 1200, price: 3 }] },
+  { type: 'catalog', models: [CATALOG_ENTRY, { ...CATALOG_ENTRY, fingerprint: null, verified: false, parameters: null, bits_per_weight: null, file_bytes: null, declared_name: null, license: null }] },
   { type: 'request', job_id: 'job1', model_id: 'f'.repeat(40), messages: CHAT, max_tokens: 64, price: 3, nonce: 'bm9uY2U=' },
   { type: 'fragment', job_id: 'job1', text: 'Hi' },
   { type: 'fragment', job_id: 'job1', text: 'x'.repeat(MAX_FRAGMENT_LENGTH) },
@@ -623,11 +502,32 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
 
   const catalog = parseMessage(JSON.stringify({
     type: 'catalog',
-    models: [null, 'x', { name: 'no id', price: 1 }, { model_id: '"><img src=x>', name: 9, size_bytes: '<b>', parameters: -4, price: 2, extra: 'dropped' },
+    models: [null, 'x', { name: 'no id', price: 1 },
+      {
+        model_id: '"><img src=x>', name: 9, price: 2, extra: 'dropped', verified: true, fingerprint: { kind: 'sha256', value: 'short' },
+        file_bytes: '<b>', parameters: -4, bits_per_weight: 1e300, declared_name: 'x'.repeat(5000), license: ['mit'],
+      },
       // A model nobody could bill for is not listed at all.
       ...[undefined, 0, -3, 2.5, '2', 1e300].map(price => ({ model_id: 'm', name: 'unpriced', price }))],
   }));
-  assert.deepEqual(catalog.models, [{ model_id: '"><img src=x>', name: '', size_bytes: 0, price: 2 }]);
+  // What is left of an entry is of the right type or absent, and an entry is fingerprinted only by a fingerprint that holds up.
+  assert.deepEqual(catalog.models, [{
+    model_id: '"><img src=x>', name: '', price: 2, fingerprint: null, verified: false,
+    parameters: null, bits_per_weight: null, file_bytes: null, declared_name: null, license: null,
+  }]);
+
+  const revision = `org/model@${'c'.repeat(40)}`;
+  for (const sound of [FINGERPRINT, { kind: 'sha256-parts', value: FINGERPRINT.value }, { kind: 'hf-revision', value: revision }, { kind: 'hf-revision', value: `gpt2@${'c'.repeat(40)}` }]) {
+    assert.deepEqual(normalizeFingerprint({ ...sound, extra: 'dropped' }), sound);
+    assert.ok(FINGERPRINT_KINDS.includes(sound.kind));
+  }
+  for (const unsound of [
+    null, 'sha256', [], {}, { kind: 'sha256' }, { kind: 'md5', value: FINGERPRINT.value }, { kind: 'constructor', value: FINGERPRINT.value },
+    { kind: 'sha256', value: FINGERPRINT.value.toUpperCase() }, { kind: 'sha256', value: `${FINGERPRINT.value}0` }, { kind: 'sha256', value: 7 },
+    // A repository is named in lowercase, so one revision never has two fingerprints.
+    { kind: 'hf-revision', value: revision.replace('org', 'Org') }, { kind: 'hf-revision', value: 'org/model' }, { kind: 'hf-revision', value: `org/model@${'c'.repeat(39)}` },
+    { kind: 'hf-revision', value: `../model@${'c'.repeat(40)}/x` }, { kind: 'sha256', value: revision },
+  ]) assert.equal(normalizeFingerprint(unsound), null, JSON.stringify(unsound));
   assert.deepEqual(parseMessage(JSON.stringify({ type: 'announce', nickname: 'x'.repeat(99) })).nickname, 'x'.repeat(24));
 
   // However many addresses a peer passes on, only so many are read, and only whole ones.

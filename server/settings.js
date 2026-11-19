@@ -9,7 +9,9 @@ import { DEFAULT_IROH_RELAYS } from './swarm.js';
 
 const MAX_URLS = 16;
 const MAX_PORT = 65535;
-export const MAX_PRIVATE_MODELS = 256;
+export const MAX_SHARED_MODELS = 256;
+// The setting that listed the models kept from peers, when every other model was shared.
+const LEGACY_PRIVATE_MODELS = 'private_models';
 const OWNER_ONLY = 0o600;
 // `payment_facilitator` when the node submits transfers itself instead of naming a facilitator's URL.
 export const SELF_FACILITATOR = 'self';
@@ -41,8 +43,8 @@ export const DEFAULT_SETTINGS = {
   newcomer_budget: DEFAULT_NEWCOMER_BUDGET,
   // Most tokens one peer request may generate.
   max_tokens: 2048,
-  // Names of models, as the engines report them, that are never offered to peers.
-  private_models: [],
+  // Names of models, as the engines report them, that are offered to peers. A model is private until its owner lists it here.
+  shared_models: [],
   // Name of a safety model one of the engines serves, asked about every peer request before it is answered. Empty for none.
   moderation_model: '',
   // Most peer requests served at once, across all peers.
@@ -50,8 +52,11 @@ export const DEFAULT_SETTINGS = {
   // Demand moves each model's price between these two multiples of its default price.
   price_floor: 1,
   price_ceiling: 4,
-  // A peer asking more than this multiple of a model's default price is never asked.
+  // A peer asking more than this multiple of what the other peers serving the same model typically
+  // ask is never asked; where it is the only one, the multiple is of the model's default price.
   max_price: 4,
+  // A peer asking more credits per token than this is never asked, whatever the model.
+  max_price_credits: 256,
   // The rest take effect only in the desktop app, which can register itself with the system,
   // tell how long the owner has been away, and update itself.
   start_at_login: false,
@@ -107,6 +112,7 @@ function isHostAndPort(value) {
   return rest.length === 0 && /^[a-z0-9.-]+$/i.test(host) && /^[0-9]+$/.test(port ?? '') && Number(port) >= 1 && Number(port) <= MAX_PORT;
 }
 
+const isModelList = v => Array.isArray(v) && v.length <= MAX_SHARED_MODELS && v.every(name => typeof name === 'string');
 const positiveInteger = [v => Number.isInteger(v) && v > 0, 'Must be a positive integer'];
 const positiveNumber = [v => Number.isFinite(v) && v > 0, 'Must be a positive number'];
 const boolean = [v => typeof v === 'boolean', 'Must be true or false'];
@@ -137,10 +143,8 @@ const RULES = {
   price_floor: positiveNumber,
   price_ceiling: positiveNumber,
   max_price: positiveNumber,
-  private_models: [
-    v => Array.isArray(v) && v.length <= MAX_PRIVATE_MODELS && v.every(name => typeof name === 'string'),
-    `Must be a list of at most ${MAX_PRIVATE_MODELS} model names`,
-  ],
+  max_price_credits: positiveInteger,
+  shared_models: [isModelList, `Must be a list of at most ${MAX_SHARED_MODELS} model names`],
   start_at_login: boolean,
   share_when_idle: boolean,
   // Zero is allowed: the owner is then always away long enough.
@@ -201,10 +205,12 @@ function applySettings(current, patch) {
 export class SettingsStore {
   #path;
   #values;
+  #legacyPrivate;
 
-  constructor(path, values) {
+  constructor(path, values, legacyPrivate) {
     this.#path = path;
     this.#values = values;
+    this.#legacyPrivate = legacyPrivate;
   }
 
   static async open(path) {
@@ -214,12 +220,15 @@ export class SettingsStore {
     } catch (e) {
       if (e.code !== 'ENOENT') throw e;
     }
+    const { [LEGACY_PRIVATE_MODELS]: legacyPrivate, ...current } = stored;
+    if (legacyPrivate !== undefined && !isModelList(legacyPrivate)) throw new InvalidSettings({ [LEGACY_PRIVATE_MODELS]: RULES.shared_models[1] });
     // A file written by another version may hold settings this one does not have. Those are
     // left out, so an upgrade never stops a node; a known setting with a bad value still does.
     const isKnown = key => Object.hasOwn(RULES, key);
-    const unknown = Object.keys(stored).filter(key => !isKnown(key));
+    const unknown = Object.keys(current).filter(key => !isKnown(key));
     if (unknown.length) console.warn(`[settings] ignored stored settings this version does not have: ${unknown.join(', ')}`);
-    return new SettingsStore(path, applySettings(DEFAULT_SETTINGS, Object.fromEntries(Object.entries(stored).filter(([key]) => isKnown(key)))));
+    const values = applySettings(DEFAULT_SETTINGS, Object.fromEntries(Object.entries(current).filter(([key]) => isKnown(key))));
+    return new SettingsStore(path, values, legacyPrivate ?? null);
   }
 
   get(key) {
@@ -236,9 +245,27 @@ export class SettingsStore {
   }
 
   async update(patch) {
-    const next = applySettings(this.#values, patch);
+    await this.#save(applySettings(this.#values, patch));
+  }
+
+  // A file from before sharing was chosen model by model lists the models kept private,
+  // and every other model was shared. That choice is carried over once: of `names`, the
+  // models the engines list now, those not kept private are shared, and the file is
+  // written in the new form. A model that appears later starts private like any other.
+  async carryOverSharing(names) {
+    if (!this.#legacyPrivate) return;
+    const kept = this.#legacyPrivate;
+    const shared = [...new Set([...this.#values.shared_models, ...names.filter(name => !kept.includes(name))])].slice(0, MAX_SHARED_MODELS);
+    this.#legacyPrivate = null;
+    await this.#save(applySettings(this.#values, { shared_models: shared }));
+    console.warn(`[settings] sharing is now chosen model by model: ${shared.length} of the ${names.length} models the engines list stay shared, the rest are private`);
+  }
+
+  async #save(next) {
+    // Until the old list has been carried over it stays in the file, so a node that stops first loses nothing.
+    const stored = this.#legacyPrivate ? { ...next, [LEGACY_PRIVATE_MODELS]: this.#legacyPrivate } : next;
     // Through a rename, so a crash never leaves half a file. Readable by its owner only: an RPC URL can carry a key.
-    await writeFile(`${this.#path}.tmp`, JSON.stringify(next, null, 2), { mode: OWNER_ONLY });
+    await writeFile(`${this.#path}.tmp`, JSON.stringify(stored, null, 2), { mode: OWNER_ONLY });
     await rename(`${this.#path}.tmp`, this.#path);
     this.#values = next;
   }

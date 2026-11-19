@@ -1,7 +1,9 @@
 // Real pieces for the tests: a Nostr relay, inference servers, and nodes on scratch directories.
 import { spawn } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
-import { mkdtemp } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,11 +15,20 @@ import DHT from 'bittorrent-dht';
 import { generateKeyPair, identityFrom } from '../../lib/identity.js';
 import { sseEvents } from '../../lib/sse.js';
 import { startSidecar } from '../../server/app.js';
+import { modelIdOf } from '../../server/engines.js';
 import { RememberedPeers } from '../../server/remembered-peers.js';
 import { joinSwarm } from '../../server/swarm.js';
 
 export const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 export const MODEL = join(ROOT, 'tests/fixtures/stories260K.gguf');
+export async function sha256OfFile(path) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest('hex');
+}
+// What every node that holds MODEL knows it by, whatever name its engine gives it.
+export const MODEL_FINGERPRINT = { kind: 'sha256', value: await sha256OfFile(MODEL) };
+export const MODEL_ID = modelIdOf(MODEL_FINGERPRINT);
 // What llama.cpp's own gguf-dump counts in MODEL's tensor table.
 export const MODEL_PARAMETERS = 292_800;
 // MODEL as llama.cpp's gguf-convert-endian writes it for big-endian machines.
@@ -78,13 +89,69 @@ export async function startDht(t, size = 3) {
   return entries;
 }
 
+const GGUF_STRING = 8;
+const GGUF_ARRAY = 9;
+const GGUF_ALIGNMENT = 32;
+// The width in bytes of each fixed-size GGUF value type.
+const GGUF_WIDTHS = { 0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8 };
+
+// Writes at `target` the model in the little-endian GGUF file `source` with other
+// metadata: the same tensors under a header in which each key of `metadata` (a string
+// value each) replaces the pair of that name or is added. It is another file, with other
+// bytes and another hash, that loads and answers like the first.
+export async function rewrittenGguf(source, target, metadata) {
+  const bytes = await readFile(source);
+  let at = 8;
+  const count = () => Number(bytes.readBigUInt64LE((at += 8) - 8));
+  const string = () => {
+    const length = count();
+    return bytes.toString('utf8', at, at += length);
+  };
+  const skip = type => {
+    if (type === GGUF_STRING) return void string();
+    if (type !== GGUF_ARRAY) return void (at += GGUF_WIDTHS[type]);
+    const itemType = bytes.readUInt32LE((at += 4) - 4);
+    for (let items = count(); items > 0; items--) skip(itemType);
+  };
+  const [tensors, pairs] = [count(), count()];
+  const kept = [];
+  for (let i = 0; i < pairs; i++) {
+    const start = at;
+    const key = string();
+    skip(bytes.readUInt32LE((at += 4) - 4));
+    if (!Object.hasOwn(metadata, key)) kept.push(bytes.subarray(start, at));
+  }
+  const tableStart = at;
+  for (let i = 0; i < tensors; i++) {
+    string();
+    at += 4 + 8 * bytes.readUInt32LE(at) + 4 + 8;
+  }
+  const lengthPrefixed = text => {
+    const length = Buffer.alloc(8);
+    length.writeBigUInt64LE(BigInt(Buffer.byteLength(text)));
+    return Buffer.concat([length, Buffer.from(text)]);
+  };
+  const stringType = Buffer.alloc(4);
+  stringType.writeUInt32LE(GGUF_STRING);
+  const added = Object.entries(metadata).flatMap(([key, value]) => [lengthPrefixed(key), stringType, lengthPrefixed(value)]);
+  const counts = Buffer.alloc(16);
+  counts.writeBigUInt64LE(BigInt(tensors));
+  counts.writeBigUInt64LE(BigInt(kept.length + Object.keys(metadata).length), 8);
+  const header = Buffer.concat([bytes.subarray(0, 8), counts, ...kept, ...added, bytes.subarray(tableStart, at)]);
+  const aligned = length => Math.ceil(length / GGUF_ALIGNMENT) * GGUF_ALIGNMENT;
+  await writeFile(target, Buffer.concat([header, Buffer.alloc(aligned(header.length) - header.length), bytes.subarray(aligned(at))]));
+  return target;
+}
+
 // Engines a user might run. Each resolves to { url, model }: its OpenAI base URL and the model name it serves.
 export const ENGINES = {
-  'llama-server': async (t, model = MODEL) => {
+  // `alias` is the name the model is served under, in place of its path; `options` are passed on to llama-server.
+  'llama-server': async (t, model = MODEL, { alias, options = [] } = {}) => {
     const port = await freePort();
     // --metrics: tests read from it how many tokens the engine has written.
-    await startUntil(t, 'llama-server', ['-m', model, '--metrics', '--host', '127.0.0.1', '--port', String(port)], 'stderr', 'listening on');
-    return { url: `http://127.0.0.1:${port}/v1`, model };
+    const named = alias ? ['--alias', alias] : [];
+    await startUntil(t, 'llama-server', ['-m', model, ...named, ...options, '--metrics', '--host', '127.0.0.1', '--port', String(port)], 'stderr', 'listening on');
+    return { url: `http://127.0.0.1:${port}/v1`, model: alias ?? model };
   },
   mlx: async t => {
     const port = await freePort();
@@ -100,11 +167,26 @@ export async function startUsagelessEngine(t, pauseMs = 0) {
   return `http://127.0.0.1:${line.trim()}/v1`;
 }
 
-// A node on its own scratch directory, listening on a free port. `timeouts` shortens the waits
-// a node has for a peer that stays silent (`replyInactivityMs`, `countersignTimeoutMs`).
+// Whether a node has found out what it was going to about its models: no fingerprint is
+// still being worked out, and every model its owner shares has been asked whether it can chat.
+export const settled = state => state.engines.every(engine => engine.models.every(model =>
+  !model.hashing && !(model.share_requested && model.shareable && model.can_chat === null)));
+
+// An engine whose one model, `model`, refuses every chat (tests/chatless-engine.js). Resolves to { url, model }.
+export async function startChatlessEngine(t) {
+  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/chatless-engine.js')], 'stdout', '');
+  return { url: `http://127.0.0.1:${line.trim()}/v1`, model: 'reads-aloud' };
+}
+
+// The settings of a node that uses an engine and offers its model to peers: models start private.
+export const sharing = engine => ({ engines: [engine.url], shared_models: [engine.model] });
+
+// A node on its own scratch directory, listening on a free port, once it has settled. `timeouts`
+// shortens the waits a node has for a peer that stays silent (`replyInactivityMs`, `countersignTimeoutMs`).
 export async function startNode(t, settings, dataDir, timeouts) {
   const node = await startSidecar({ dataDir: dataDir ?? await scratchDir(), port: 0, settings, ...timeouts });
   t.after(() => node.close());
+  await stateWhen(node, settled);
   return node;
 }
 

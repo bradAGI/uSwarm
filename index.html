@@ -94,6 +94,8 @@ td.fit, th.fit { width: 1%; max-width: none; }
 td.num, th.num { text-align: right; }
 tbody tr:nth-child(even) { background: color-mix(in srgb, var(--bg-surface) 55%, transparent); }
 tbody tr[data-model-id] { cursor: default; }
+td input[type="checkbox"] { display: block; width: 15px; height: 15px; margin: 0 auto; accent-color: var(--accent); }
+td .btn { height: 22px; padding: 0 8px; }
 tbody tr:hover { background: var(--bg-raised); }
 tbody tr[aria-selected="true"], tr[data-self] { background: var(--accent-glow); }
 .state { display: inline-flex; align-items: center; gap: 7px; }
@@ -102,7 +104,7 @@ tbody tr[aria-selected="true"], tr[data-self] { background: var(--accent-glow); 
 /* Ready, but kept from peers: the same green, hollow. */
 .state[data-tone="kept"]::before { background: none; box-shadow: inset 0 0 0 2px var(--green); }
 .state[data-tone="peer"]::before { background: var(--accent); }
-/* Shared, though nobody has read the model's license. */
+/* Shared, though the model declares no license or one nobody has read. */
 .state[data-tone="unverified"]::before { background: var(--amber); }
 .state[data-tone="err"]::before { background: var(--red); }
 .state[data-tone="err"] { color: var(--red); }
@@ -377,7 +379,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <section class="view" id="view-models" hidden>
     <div class="scroll">
       <table>
-        <thead><tr><th>Name</th><th class="fit">Status</th><th class="wide">Source</th><th class="fit num wide">Size</th><th class="fit num" title="Credits per token: yours or the best peer's, then what peers typically ask">Price<span class="wide muted"> / typical</span></th><th class="fit num">Peers</th></tr></thead>
+        <thead><tr><th title="What the model calls itself; hover a row for the name its engine or its peers give it">Name</th><th class="fit">Status</th><th class="fit wide" title="File format and bits per weight, read from the model">Format</th><th class="fit num wide">Size</th><th class="fit wide" title="The start of the fingerprint of the model's exact weights. Two peers serve the same model only when they hold the same weights.">Fingerprint</th><th class="fit num" title="Credits per token: yours or the best peer's, then what peers typically ask for this exact model">Price<span class="wide muted"> / typical</span></th><th class="fit num" title="Peers that serve this exact model">Peers</th><th class="fit wide" title="The license the model declares">License</th><th class="fit" title="Offer the model to peers. Models are private until you share them.">Share</th></tr></thead>
         <tbody id="models-tbody"></tbody>
       </table>
       <div class="empty" id="models-empty" hidden></div>
@@ -434,10 +436,11 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <p class="hint">Before an engine reads a peer's request, a built-in filter and your own <code>blocked-terms.txt</code> check it. Name a safety model one of your engines serves (Llama Guard, ShieldGemma, Granite Guardian) and it is asked as well; while it cannot answer, every peer request is refused. Your own chats are not checked.</p>
       <label for="s-price_floor">Lowest price, × default</label><input type="number" id="s-price_floor" min="0" step="any">
       <label for="s-price_ceiling">Highest price, × default</label><input type="number" id="s-price_ceiling" min="0" step="any">
-      <p class="hint">A model's default price is one credit per token for each started billion parameters its name states, and less for compressed weights: a 4-bit model costs a quarter. The price climbs toward the highest while peers are being turned away as busy, and falls back as requests are served. A prompt is billed at a quarter of the price of a reply.</p>
+      <p class="hint">A model's default price is one credit per token for each started gigabyte of its weights on disk, read from the model itself; a model whose size cannot be read costs one credit. The price climbs toward the highest while peers are being turned away as busy, and falls back as requests are served. A prompt is billed at a quarter of the price of a reply.</p>
       <h3>Asking peers</h3>
-      <label for="s-max_price">Most to pay, × default</label><input type="number" id="s-max_price" min="0" step="any">
-      <p class="hint">A peer asking more than this for a model is skipped. Your node works out the default price from the model's name, whatever size the peer claims. The best peer is chosen for you from its record with you, its speed, its price and its credit balance.</p>
+      <label for="s-max_price">Most to pay, × typical</label><input type="number" id="s-max_price" min="0" step="any">
+      <label for="s-max_price_credits">Most to pay, credits per token</label><input type="number" id="s-max_price_credits" min="1" step="1">
+      <p class="hint">A peer is skipped when it asks more than the first number times what the other peers serving the same exact model typically ask. Where it is the only one, there is nothing to compare with: the yardstick is then the default price for the size of your own copy if you hold the model, else for the size the peer claims, which nobody can check. The second number is a ceiling on any price, whatever a peer claims. The best peer is chosen for you from its record with you, its speed, its price and its credit balance.</p>
       <div id="desktop-settings" hidden>
         <h3>Desktop app</h3>
         <label>Sharing and startup</label>
@@ -496,7 +499,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <label for="s-iroh_relays">iroh relays that help nodes connect, one per line</label><textarea id="s-iroh_relays" rows="4" spellcheck="false"></textarea>
       <p class="hint">Your node posts its network address on the Nostr relays and announces itself in the DHT. It also remembers the peers it has connected to, and peers tell each other whom they are connected to; an empty list turns that way of finding peers off. With no iroh relay, only peers that can reach you directly connect.</p>
       <div class="actions"><button class="btn btn-primary">Save settings</button><span class="status-msg" id="settings-status" role="status"></span></div>
-      <p class="hint">You are responsible for making sure any model you serve to peers is one its license lets you share. Sidecar is provided as is, without warranty.</p>
+      <p class="hint">Models are private until you share them in the Models list. You are responsible for making sure any model you serve to peers is one its license lets you share. Sidecar is provided as is, without warranty.</p>
     </form>
   </section>
 </main>
@@ -538,7 +541,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 // The page is a view of the local Sidecar node: it draws the state the node
 // pushes and sends chats and settings back. All inference and peer traffic
 // happen in the node.
-import { conversationTitle, newConversation, requestMessages, restoreConversations, trimConversations } from './lib/conversations.js';
+import { conversationModel, conversationTitle, newConversation, requestMessages, restoreConversations, trimConversations } from './lib/conversations.js';
 import { esc } from './lib/html.js';
 import { markdownBlocks } from './lib/markdown.js';
 import { fromBaseUnits, perMillionTokens, toBaseUnits } from './lib/money.js';
@@ -604,17 +607,22 @@ async function api(method, path, body) {
 // ============================================================
 let state = null;
 
-// Every model that can answer, local ones first. `source` says where it runs.
+// How a model of this device stands with peers, as the list shows it.
+function localStatus(model) {
+  if (model.can_chat === false) return { tone: 'err', status: 'Cannot chat' };
+  if (!model.share_requested) return { tone: 'kept', status: 'Private' };
+  if (!model.shareable) return { tone: 'kept', status: 'Kept by its license' };
+  if (model.can_chat === null) return { tone: 'kept', status: 'Checking it can chat' };
+  return model.license.sharing === 'unknown' ? { tone: 'unverified', status: 'Shared, license unknown' } : { tone: 'ok', status: 'Shared' };
+}
+
+// One row per exact model, local ones first. `source` says where it runs. A local model's
+// facts are what this node read of its own copy; a network model's are what its peers claim.
 function allModels() {
   const byId = new Map();
   for (const engine of state.engines) {
     for (const model of engine.models) {
-      if (byId.has(model.model_id)) continue;
-      const sharing = !model.shareable ? { tone: 'kept', status: 'Kept by its license' }
-        : !model.shared ? { tone: 'kept', status: 'Ready here, private' }
-        : model.license.sharing === 'unknown' ? { tone: 'unverified', status: 'Shared, license not verified' }
-        : { tone: 'ok', status: 'Ready here, shared' };
-      byId.set(model.model_id, { ...model, local: true, source: engine.url, peers: 0, ...sharing });
+      if (!byId.has(model.model_id)) byId.set(model.model_id, { ...model.facts, ...model, local: true, source: engine.url, ...localStatus(model) });
     }
   }
   for (const model of state.network_models) {
@@ -622,6 +630,9 @@ function allModels() {
   }
   return [...byId.values()];
 }
+
+// The models a chat can be had with.
+const chatModels = () => allModels().filter(model => model.can_chat !== false);
 
 function applyState(next) {
   const first = state === null;
@@ -732,6 +743,8 @@ $('nav').addEventListener('click', e => {
 let starter = null;
 let pulling = null;
 let starterError = '';
+// Whether the model about to be downloaded is to be offered to peers: private, like any model, unless the owner says so.
+let shareStarter = false;
 
 const needsStarter = () => modelFilter !== 'network' && !allModels().some(MODEL_FILTERS.local);
 
@@ -761,7 +774,9 @@ function starterPanel() {
   const manual = `${others}<p>Any other OpenAI-compatible server works as well: start it and use Add engine. Models that connected peers serve appear here too.</p>`;
   if (ollama.running) {
     return `<p><strong>No model on this device yet.</strong> Ollama ${esc(ollama.version)} is running: pick a first model to download through it. Each of these has a license that lets you serve it to others.</p>
-      ${starterModels(starter)}${error}${manual}`;
+      ${starterModels(starter)}
+      <label class="starter-action"><input type="checkbox" id="starter-share"${shareStarter ? ' checked' : ''}${pulling ? ' disabled' : ''}><span>Share the model with peers once it is here. It stays private otherwise, and you can change that in this list at any time.</span></label>
+      ${error}${manual}`;
   }
   if (ollama.path) {
     return `<p><strong>No model on this device yet.</strong> Ollama is installed at <code>${esc(ollama.path)}</code> but is not running.</p>
@@ -800,7 +815,7 @@ async function starterAction(action) {
 async function pullStarterModel(model) {
   pulling = { model, completed: 0 };
   renderModels();
-  const response = await fetch('/api/starter/pull', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model }) });
+  const response = await fetch('/api/starter/pull', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model, share: shareStarter }) });
   if (!response.ok) throw new Error((await response.json()).error.message);
   for await (const event of sseEvents(response.body)) {
     if (event.error) throw new Error(event.error.message);
@@ -836,78 +851,144 @@ function priceFacts(model) {
   ];
 }
 
-const PERMISSIONS = { allowed: 'Allowed by the license', forbidden: 'Forbidden by the license', unknown: 'Not verified' };
+const PERMISSIONS = { allowed: 'Allowed by the license', forbidden: 'Forbidden by the license', unknown: 'Not known' };
+const FORMATS = { gguf: 'GGUF', safetensors: 'Safetensors' };
+const REVISION_KIND = 'hf-revision';
+
+// What a model calls itself, else what its engine or its peers call it.
+const labelOf = model => model.declared_name ?? model.name;
+
+const formatOf = model => [FORMATS[model.format], model.bits_per_weight && `${model.bits_per_weight.toFixed(1)} bpw`].filter(Boolean).join(' · ');
+
+// The license a model declares, by the name it is known under where the terms have been read.
+function licenseName(model) {
+  if (!model.local) return model.license ?? '';
+  const { license, declared } = model.license;
+  return license === 'unknown' ? declared?.name ?? declared?.id ?? '' : license;
+}
+
+// Enough of a fingerprint to tell two copies apart at a glance: the start of the hash, or of the revision.
+const shortFingerprint = ({ kind, value }) => (kind === REVISION_KIND ? `@${value.slice(value.lastIndexOf('@') + 1)}` : value).slice(0, 10);
+const fullFingerprint = ({ kind, value }) => `${kind}:${value}`;
+
+function fingerprintCell(model) {
+  if (model.verified) return `<span class="mono" title="${esc(fullFingerprint(model.fingerprint))}">${esc(shortFingerprint(model.fingerprint))}</span>`;
+  return model.hashing
+    ? '<span class="muted" title="The file is being read to work out its fingerprint. Until then the model goes by its name.">reading file</span>'
+    : '<span class="muted" title="Nothing states which weights this is, so it goes by its name">not verified</span>';
+}
+
+// How a model is known for what it is, as rows for the details pane.
+function identityFacts(model) {
+  const unverified = model.hashing
+    ? 'Being worked out: the file is being read. Until then the model goes by its name, and its ID will change once.'
+    : 'Identity not verified: nothing states which weights this is, so it goes by its name. Peers that give the same name are taken to serve the same model.';
+  return [
+    ['Fingerprint', model.verified ? `<span class="mono">${esc(fullFingerprint(model.fingerprint))}</span>` : unverified],
+    ...(model.manifest_digest ? [['Ollama manifest', `<span class="mono">${esc(model.manifest_digest)}</span>`]] : []),
+    ['Model ID', `<span class="mono">${esc(model.model_id)}</span>`],
+  ];
+}
 
 // What is known of a local model's license, as rows for the details pane.
 function licenseFacts({ license, sellable }) {
   const source = /^https?:\/\//.test(license.source_url ?? '')
     ? `<a href="${esc(license.source_url)}" target="_blank" rel="noopener">${esc(license.source_url)}</a>`
     : esc(license.source_url ?? 'None on record');
+  const declared = license.declared ? esc(license.declared.name ?? license.declared.id) : 'none';
   return [
-    ['License', license.license === 'unknown' ? 'Not verified: nobody has read a license for this model' : esc(license.license)],
+    ['License', license.license === 'unknown' ? `Not known. The model declares ${declared}, and nobody has read those terms` : esc(license.license)],
     ['Sharing', PERMISSIONS[license.sharing]],
     ['Paid serving', `${PERMISSIONS[license.paid_serving]}${sellable ? '' : '. This model will not be sold'}`],
     ['Conditions', license.conditions.map(esc).join('<br>') || 'None on record'],
-    ['License source', source + (license.verified_on ? `, read on ${esc(license.verified_on)}` : '')],
+    ['License source', source],
   ];
 }
 
-// What the owner is told about sharing a local model, beside the button that changes it.
+// What the owner is told about sharing a local model, beside the control that changes it.
 function sharingNote(model) {
   if (!model.shareable) {
     return `Its license (${esc(model.license.license)}) does not let you share this model with peers. If you hold other terms, state them in <code>licenses.json</code> in the data directory and start the node again.`;
   }
-  if (!model.shared) return 'Only you can use this model.';
+  if (model.can_chat === false) return 'This model did not answer a chat, so it is not offered to peers. Sharing it again asks it once more.';
+  if (!model.share_requested) return 'Only you can use this model.';
+  if (model.can_chat === null) return 'Asking the model for one token, to see that it can chat before peers are offered it.';
   return model.license.sharing === 'unknown'
-    ? 'Peers can use this model. Its license is not verified: make sure it lets you share it, or state its terms in <code>licenses.json</code> in the data directory.'
+    ? 'Peers can use this model. Its license is not known: make sure it lets you share it, or state its terms in <code>licenses.json</code> in the data directory.'
     : 'Peers can use this model.';
+}
+
+// Tells the owner of a copy few peers hold that many hold another one of the same name. Nothing is fetched for them.
+function copyNote({ better_supported: copy }) {
+  if (!copy) return '';
+  const where = copy.fetch
+    ? `It is the Hugging Face repository <code>${esc(copy.fetch.repo)}</code> at revision <code>${esc(copy.fetch.revision)}</code>.`
+    : `Peers call it <code>${esc(copy.name)}</code>, and a file you fetch is that copy if its fingerprint is <code>${esc(fullFingerprint(copy.fingerprint))}</code>.`;
+  const basis = copy.basis === 'count' ? ' None of them has served you yet, so this is only what the peers you are connected to say.' : '';
+  return `<div class="strip" id="copy-note"><span>${plural(copy.peers, 'peer')} serve${copy.peers === 1 ? 's' : ''} a different copy with the same name. ${where} Peers that hold the same copy can stand in for each other.${basis}</span></div>`;
 }
 
 const MODEL_TABS = {
   details() {
     const model = allModels().find(m => m.model_id === selectedModelId);
     if (!model) return '<p class="empty">Select a model to see where it runs.</p>';
-    const sharing = model.local ? `<div class="strip">
-        <span>${sharingNote(model)}</span>
-        <span class="spacer"></span>
-        <button class="btn" id="share-toggle" data-shared="${model.shared}"${model.shareable ? '' : ' disabled'}>${model.shared ? 'Keep private' : 'Share with peers'}</button>
-      </div>` : '';
+    const sharing = model.local ? `<div class="strip"><span>${sharingNote(model)}</span></div>${copyNote(model)}` : '';
+    const size = fmtSize(model.file_bytes) || (model.local ? 'Not known, so the model is priced at the base price' : 'Not stated');
     return sharing + facts([
-      ['Name', esc(model.name)],
+      ['Name', esc(labelOf(model))],
+      [model.local ? 'Engine\'s name' : 'Peers\' name', esc(model.name)],
       ['Status', model.status],
-      ['Runs on', esc(model.local ? `This device, through ${model.source}` : `${model.source} on the network`)],
-      ['Size', fmtSize(model.size_bytes) || 'Not reported by the engine'],
+      ['Runs on', esc(model.local ? `This device, through ${model.source}` : `${model.source} on the network, by their account of it`)],
+      ['Format', esc(formatOf(model)) || 'Not known'],
+      ['Parameters', model.parameters ? model.parameters.toLocaleString() : 'Not known'],
+      ['Size', size],
       ...priceFacts(model),
-      ...(model.local ? licenseFacts(model) : []),
-      ['Model ID', esc(model.model_id)],
+      ['Peers', `${model.peers} serve${model.peers === 1 ? 's' : ''} this exact model${model.local ? ' besides you' : ''}`],
+      ...(model.local ? licenseFacts(model) : [['License', esc(licenseName(model)) || 'None declared']]),
+      ...identityFacts(model),
     ]);
   },
   engines() {
     if (!state.engines.length) return '<p class="empty">No engine is connected. Use Add engine.</p>';
-    return `<table><thead><tr><th>Address</th><th class="fit">Status</th><th class="fit num">Models</th></tr></thead><tbody>${state.engines.map(engine => `<tr data-engine="${esc(engine.url)}">
+    return `<table><thead><tr><th>Address</th><th class="fit">Status</th><th class="fit num">Models</th><th class="fit"></th></tr></thead><tbody>${state.engines.map(engine => `<tr data-engine="${esc(engine.url)}">
         <td class="mono" title="${esc(engine.error ?? '')}">${esc(engine.url)}</td>
         <td class="fit"><span class="state" data-tone="${engine.error ? 'err' : 'ok'}">${engine.error ? esc(engine.error) : 'Connected'}</span></td>
         <td class="fit num">${engine.models.length}</td>
+        <td class="fit"><button class="btn" data-share-all="${esc(engine.url)}"${engine.models.some(model => model.shareable && !model.share_requested) ? '' : ' disabled'}>Share all</button></td>
       </tr>`).join('')}</tbody></table>`;
   },
 };
+
+// The control that offers a local model to peers or takes it back. A license that forbids sharing leaves nothing to choose.
+function shareCell(model) {
+  if (!model.local) return '';
+  return `<input type="checkbox" data-share="${esc(model.name)}" aria-label="Share ${esc(labelOf(model))} with peers"${model.share_requested ? ' checked' : ''}${model.shareable ? '' : ' disabled'}>`;
+}
 
 function renderModels() {
   const models = allModels().filter(MODEL_FILTERS[modelFilter]);
   if (!models.some(m => m.model_id === selectedModelId)) selectedModelId = '';
   part('models-tbody').html = models.map(model => `<tr data-model-id="${esc(model.model_id)}">
-      <td title="${esc(model.name)}">${esc(model.name)}</td>
+      <td title="${esc(model.name)}">${esc(labelOf(model))}</td>
       <td class="fit"><span class="state" data-tone="${model.tone}">${model.status}</span></td>
-      <td class="wide mono">${esc(model.source)}</td>
-      <td class="fit num wide">${fmtSize(model.size_bytes) || '—'}</td>
+      <td class="fit wide">${esc(formatOf(model)) || '—'}</td>
+      <td class="fit num wide"${model.local && !model.file_bytes ? ' title="Size not known: priced at the base price"' : ''}>${fmtSize(model.file_bytes) || '—'}</td>
+      <td class="fit wide">${fingerprintCell(model)}</td>
       <td class="fit num">${priceCell(model)}</td>
-      <td class="fit num">${model.local ? '—' : model.peers}</td>
+      <td class="fit num">${model.peers}</td>
+      <td class="fit wide">${esc(licenseName(model)) || '<span class="muted">unknown</span>'}</td>
+      <td class="fit">${shareCell(model)}</td>
     </tr>`).join('');
   $('models-empty').hidden = models.length > 0;
   part('models-empty').html = models.length ? '' : needsStarter() ? starterPanel() : 'No model in this group.';
   renderModelSelection();
 }
 
+$('models-empty').addEventListener('change', e => {
+  if (e.target.id !== 'starter-share') return;
+  shareStarter = e.target.checked;
+  renderModels();
+});
 $('models-empty').addEventListener('click', e => {
   const pull = e.target.closest('[data-starter-pull]');
   if (pull) starterAction(() => pullStarterModel(pull.dataset.starterPull));
@@ -947,18 +1028,27 @@ $('model-tabs').addEventListener('click', e => {
   renderModelSelection();
 });
 $('chat-selected').addEventListener('click', () => chatWith(selectedModelId));
-$('model-pane').addEventListener('click', async e => {
-  const button = e.target.closest('#share-toggle');
-  if (!button) return;
-  const { name, shared } = allModels().find(m => m.model_id === selectedModelId);
-  const kept = state.settings.private_models.filter(other => other !== name);
-  if (shared) kept.push(name);
-  button.disabled = true;
+// Saves which models are offered to peers, with the control that asked held still until the node has answered.
+async function shareModels(control, names) {
+  control.disabled = true;
   try {
-    applyState(await api('PUT', '/api/settings', { private_models: kept }));
+    applyState(await api('PUT', '/api/settings', { shared_models: names }));
   } finally {
-    button.disabled = false;
+    control.disabled = false;
   }
+}
+$('models-tbody').addEventListener('change', e => {
+  const box = e.target.closest('[data-share]');
+  if (!box) return;
+  const others = state.settings.shared_models.filter(name => name !== box.dataset.share);
+  shareModels(box, box.checked ? [...others, box.dataset.share] : others);
+});
+$('model-pane').addEventListener('click', e => {
+  const button = e.target.closest('[data-share-all]');
+  if (!button) return;
+  const engine = state.engines.find(listed => listed.url === button.dataset.shareAll);
+  const shareable = engine.models.filter(model => model.shareable).map(model => model.name);
+  shareModels(button, [...new Set([...state.settings.shared_models, ...shareable])]);
 });
 $('add-engine').addEventListener('click', () => {
   switchView('settings');
@@ -1127,7 +1217,7 @@ const CONVERSATION_ACTIONS = {
   delete(conversation) {
     inFlight.get(conversation.id)?.abort();
     chats.conversations.splice(chats.conversations.indexOf(conversation), 1);
-    if (!chats.conversations.length) chats.conversations.push(newConversation(conversation.model_id));
+    if (!chats.conversations.length) chats.conversations.push(newConversation(conversation));
     openConversation(currentChat()?.id ?? chats.conversations[0].id);
     $('conversations').querySelector('[aria-current="true"]').focus();
   },
@@ -1165,7 +1255,7 @@ $('chat-new').addEventListener('click', () => {
   const open = currentChat();
   // A conversation nothing was said in yet is the new one already.
   if (open.messages.length) {
-    chats.conversations.unshift(newConversation(open.model_id));
+    chats.conversations.unshift(newConversation(open));
     openConversation(chats.conversations[0].id);
   }
   showConversationList(false);
@@ -1275,21 +1365,18 @@ function conversationChanged(conversation) {
 }
 
 // --- The model ---
-// The model a conversation talks to: the one it used last while that can still answer, else the first that can.
-function chatModel(conversation = currentChat()) {
-  const models = allModels();
-  return models.find(m => m.model_id === conversation.model_id) ?? models[0];
-}
+// The model a conversation talks to, out of those that can answer.
+const chatModel = (conversation = currentChat()) => conversationModel(conversation, chatModels());
 
 // Lists every model that can answer and reports the state of the open conversation's one.
 function renderModelPicker() {
-  const models = allModels();
+  const models = chatModels();
   const selected = chatModel();
-  $('chat-model-name').textContent = selected?.name ?? 'No model yet';
+  $('chat-model-name').textContent = selected ? labelOf(selected) : 'No model yet';
 
   const option = m => `<button type="button" class="picker-option" role="option" data-model-id="${esc(m.model_id)}" aria-selected="${m === selected}">
-      <span class="picker-name">${esc(m.name)}</span>
-      <span class="picker-meta">${esc([fmtSize(m.size_bytes), m.status, ...(m.local ? [] : [m.source, perToken(m.price)])].filter(Boolean).join(' · '))}</span>
+      <span class="picker-name" title="${esc(m.name)}">${esc(labelOf(m))}</span>
+      <span class="picker-meta">${esc([formatOf(m), fmtSize(m.file_bytes), m.verified ? shortFingerprint(m.fingerprint) : 'not verified', m.status, ...(m.local ? [] : [m.source, perToken(m.price)])].filter(Boolean).join(' · '))}</span>
     </button>`;
   const group = (title, list) => (list.length ? `<h3>${title}</h3>${list.map(option).join('')}` : '');
   part('model-menu').html = group('On this device', models.filter(MODEL_FILTERS.local)) + group('On the network', models.filter(MODEL_FILTERS.network))
@@ -1300,7 +1387,8 @@ function renderModelPicker() {
 }
 
 function selectChatModel(modelId) {
-  currentChat().model_id = modelId;
+  const { name } = allModels().find(model => model.model_id === modelId);
+  Object.assign(currentChat(), { model_id: modelId, model_name: name });
   saveChats();
   renderModelPicker();
 }
@@ -1354,7 +1442,8 @@ async function requestReply(conversation) {
     conversation.messages.push({ role: 'error', content: NO_MODEL_NOTICE });
     return conversationChanged(conversation);
   }
-  conversation.model_id = model.model_id;
+  // The name goes with the id: a model keeps its name when its file has been read and its id changes.
+  Object.assign(conversation, { model_id: model.model_id, model_name: model.name });
   const body = { model: model.model_id, messages: requestMessages(conversation), max_tokens: Number($('chat-max-tokens').value) };
   const reply = { role: 'assistant', content: '', pending: true };
   conversation.messages.push(reply);
@@ -1504,6 +1593,7 @@ const SETTING_FIELDS = {
   price_floor: { show: String, read: Number },
   price_ceiling: { show: String, read: Number },
   max_price: { show: String, read: Number },
+  max_price_credits: { show: String, read: Number },
 };
 
 // Engines are chosen from what is running, not typed: a tick takes effect at once.

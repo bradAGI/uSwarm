@@ -1,7 +1,7 @@
 // Reads what a model in the local Hugging Face cache says about itself: the front
 // matter of its model card, its config.json, and the tensor shapes in the headers of
 // its safetensors files. The weights are never read, and nothing is fetched.
-import { open, readFile, readdir } from 'node:fs/promises';
+import { open, readFile, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -9,6 +9,7 @@ import yaml from 'js-yaml';
 
 // `org/name`, or a bare name for the hub's oldest repositories.
 const REPO_ID = /^[\w.-]+(?:\/[\w.-]+)?$/;
+const COMMIT = /^[0-9a-f]{40}$/;
 const FRONT_MATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 // A card's front matter is a few dozen lines; the prose after it can be long.
 const MAX_CARD_BYTES = 2 ** 18;
@@ -25,9 +26,9 @@ const VERIFIED_PACKINGS = [undefined, 'affine'];
 const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isAbsent = e => e.code === 'ENOENT' || e.code === 'ENOTDIR';
 
-// Where huggingface_hub keeps downloaded repositories, by its own rules.
+// Where huggingface_hub keeps downloaded repositories, by the rules it applies to its environment.
 export function hubCacheDir(env = process.env) {
-  return env.HF_HUB_CACHE ?? join(env.HF_HOME ?? join(homedir(), '.cache', 'huggingface'), 'hub');
+  return env.HF_HUB_CACHE ?? join(env.HF_HOME ?? join(env.XDG_CACHE_HOME ?? join(homedir(), '.cache'), 'huggingface'), 'hub');
 }
 
 async function openOrNull(path) {
@@ -48,13 +49,22 @@ async function readOrNull(path, encoding) {
   }
 }
 
-// The downloaded revision of `repoId` that `main` points to, as { dir, commit }, or null.
+// The downloaded revision of `repoId` that `main` points to, as { dir, commit }, or null
+// when the cache does not hold it. It names the revision; it does not vouch that the
+// cached files are whole, and a model an engine was started on at another revision is
+// not noticed.
 export async function findSnapshot(cacheDir, repoId) {
   if (!REPO_ID.test(repoId)) return null;
   const repo = join(cacheDir, `models--${repoId.replaceAll('/', '--')}`);
   const commit = (await readOrNull(join(repo, 'refs', 'main'), 'utf8'))?.trim();
-  if (!commit || !/^[0-9a-f]+$/.test(commit)) return null;
-  return { dir: join(repo, 'snapshots', commit), commit };
+  if (!COMMIT.test(commit ?? '')) return null;
+  const dir = join(repo, 'snapshots', commit);
+  try {
+    return (await stat(dir)).isDirectory() ? { dir, commit } : null;
+  } catch (e) {
+    if (isAbsent(e)) return null;
+    throw e;
+  }
 }
 
 // The card's front matter as an object, or null when there is no card or it declares nothing readable.

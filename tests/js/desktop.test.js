@@ -11,10 +11,9 @@ import { _electron as electron } from 'playwright';
 import { privateKeyToAccount } from 'viem/accounts';
 
 import { fromBaseUnits } from '../../lib/money.js';
-import { modelIdOf } from '../../server/engines.js';
 import { SHARING } from '../../server/sharing.js';
 import { startChain } from './chain.js';
-import { CHAT, ENGINES, ROOT, pushedStateWhen, request, scratchDir, startNode, startRelay, stateWhen } from './helpers.js';
+import { CHAT, ENGINES, MODEL_ID, ROOT, pushedStateWhen, request, scratchDir, sharing, startNode, startRelay, stateWhen } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;
 // Port 0: a free port, so the test never collides with a desktop app that is already open.
@@ -83,7 +82,7 @@ async function quitFromMenu(app) {
 
 test('the desktop app chats through an engine added in its settings, and keeps the settings', { timeout: TIMEOUT_MS }, async t => {
   const engine = await ENGINES['llama-server'](t);
-  const { app, page, profile } = await launchApp(t, ALONE);
+  const { app, page, profile, node } = await launchApp(t, ALONE);
   await acceptNotice(page);
 
   await page.locator('#add-engine').click();
@@ -111,15 +110,25 @@ test('the desktop app chats through an engine added in its settings, and keeps t
 
   // The model the engine serves is listed, and opening it leads to a chat it answers.
   await page.locator('#nav [data-filter="local"]').click();
-  // The owner keeps the selected model private, then shares it again; each choice is stored at once.
-  const privateModels = async () => JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8')).private_models;
-  await page.locator('#models-tbody tr').click();
-  await page.locator('#share-toggle[data-shared="true"]').click();
-  await page.locator('#share-toggle[data-shared="false"]').waitFor();
-  assert.deepEqual(await privateModels(), [engine.model]);
-  await page.locator('#share-toggle').click();
-  await page.locator('#share-toggle[data-shared="true"]').waitFor();
-  assert.deepEqual(await privateModels(), []);
+  // The model of a newly added engine is private. Its owner shares it from its row and takes it back;
+  // each choice is stored at once, and is what the node then does.
+  const sharedModels = async () => (await readJson(join(profile, 'settings.json'))).shared_models;
+  const choices = async from => (await stateOf(from)).engines[0].models.map(model => [model.share_requested, model.shared]);
+  const offered = state => state.engines[0]?.models[0]?.shared;
+  const share = page.locator('#models-tbody [data-share]');
+  assert.deepEqual([await share.isChecked(), await sharedModels(), await choices(node)], [false, [], [[false, false]]]);
+  await answered(page, share.check());
+  assert.deepEqual(await sharedModels(), [engine.model]);
+  // Peers are offered it once it has answered a chat.
+  await pushedStateWhen(node, offered);
+  await answered(page, share.uncheck());
+  assert.deepEqual([await sharedModels(), await choices(node)], [[], [[false, false]]]);
+  // An engine's every model is shared in one go from the engine's own row.
+  await page.locator('#model-tabs [data-tab="engines"]').click();
+  await answered(page, page.locator(`#model-pane [data-share-all="${engine.url}"]`).click());
+  assert.deepEqual(await sharedModels(), [engine.model]);
+  await pushedStateWhen(node, offered);
+  assert.equal(await share.isChecked(), true);
   await page.locator('#models-tbody tr').dblclick();
   await page.locator('#chat-max-tokens').fill('12');
   await page.locator('#chat-prompt').fill('Once upon a time');
@@ -175,22 +184,25 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   assert.equal(await theme(), chosen);
 
   // Bad settings are refused and leave the stored ones alone.
+  const beforeRefusal = await readJson(join(profile, 'settings.json'));
   await page.locator('#nav [data-view="settings"]').click();
   await page.locator('#s-refuse_threshold').fill('5');
   await page.locator('#settings-form .actions button').click();
   await page.locator('#settings-status.err').waitFor();
-  assert.deepEqual(JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8')), stored);
+  assert.deepEqual(await readJson(join(profile, 'settings.json')), beforeRefusal);
 
   // A license that forbids sharing takes the choice away: the model is kept from peers and its owner cannot offer it.
   await app.close();
   await writeFile(join(profile, 'licenses.json'), JSON.stringify({ [engine.model]: { license: 'Research only', sharing: 'forbidden' } }));
-  const { app: reopenedApp, page: reopened } = await openApp(t, profile);
+  const { app: reopenedApp, page: reopened, node: reopenedNode } = await openApp(t, profile);
   await acceptNotice(reopened);
   await reopened.locator('#nav [data-filter="local"]').click();
-  await reopened.locator('#models-tbody tr').click();
-  const toggle = reopened.locator('#share-toggle');
-  assert.deepEqual([await toggle.getAttribute('data-shared'), await toggle.isDisabled()], ['false', true]);
-  assert.deepEqual(await privateModels(), []);
+  const kept = reopened.locator('#models-tbody [data-share]');
+  await kept.waitFor();
+  assert.equal(await kept.isDisabled(), true);
+  // What the owner chose still stands in the settings, and peers are offered nothing.
+  const [{ share_requested, shareable, shared }] = (await stateOf(reopenedNode)).engines[0].models;
+  assert.deepEqual([await sharedModels(), share_requested, shareable, shared], [[engine.model], true, false, false]);
 
   // Quitting closes the node before the process ends: torn down while still running, the
   // connection library aborts, which the system reports to the user as a crash.
@@ -282,6 +294,8 @@ test('the desktop app keeps conversations apart, stops a reply on request and dr
   assert.deepEqual(two.conversations.map(c => c.messages.map(m => m.role)), [['user', 'assistant'], ['user', 'assistant', 'user', 'assistant']]);
   assert.deepEqual([two.current, newer.system, older.system], [newer.id, '', 'Answer in rhyme.']);
   assert.deepEqual([newer.model_id, older.model_id], [first.model, first.model]);
+  // The name is kept beside the id, which is what lets a conversation follow a model whose id changes.
+  assert.deepEqual([newer.model_name, older.model_name], [engine.model, engine.model]);
   await page.reload();
   await page.locator('#chat-messages [data-index="1"]').waitFor();
   assert.deepEqual(await store(), two);
@@ -402,11 +416,11 @@ test('the app lives on without its window, admits one instance per profile, foll
 test('peers are turned away as busy while sharing is paused or waiting for the owner to be away, and the owner\'s own chats go on', { timeout: TIMEOUT_MS }, async t => {
   const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
   const swarm = { ...ALONE, nostr_relays: [relay.url] };
-  const { app, page, profile, node: provider } = await launchApp(t, { ...swarm, engines: [engine.url] });
+  const { app, page, profile, node: provider } = await launchApp(t, { ...swarm, ...sharing(engine) });
   const consumer = await startNode(t, swarm);
   await stateWhen(consumer, state => state.network_models.length > 0);
 
-  const askPeer = () => request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: modelIdOf(engine.model) });
+  const askPeer = () => request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID });
   const askOwnEngine = () => request(provider, 'POST', '/v1/chat/completions', { ...CHAT, mode: 'local' });
   const postedPrice = async () => (await stateOf(provider)).engines[0].models[0].price;
   // The consumer knows no other peer, so a busy refusal is all it gets, and its API says 503.
@@ -471,7 +485,7 @@ test('payments are switched on in the page only through the disclosure, the page
   // A provider that gives no credit and sells it, at five cents for 1,000 credits.
   const providerDir = await scratchDir();
   await writeFile(join(providerDir, 'licenses.json'), JSON.stringify({ [engine.model]: { license: 'Terms that allow paid serving', sharing: 'allowed', paid_serving: 'allowed' } }));
-  const provider = await startNode(t, { ...swarm, engines: [engine.url], refuse_threshold: -1, payment_facilitator: 'self', payment_price: 50_000, payment_min_sale: 1 }, providerDir);
+  const provider = await startNode(t, { ...swarm, ...sharing(engine), refuse_threshold: -1, payment_facilitator: 'self', payment_price: 50_000, payment_min_sale: 1 }, providerDir);
   await accept(provider);
   await chain.fundGas((await request(provider, 'PUT', '/api/settings', { accept_payments: true })).body.payments.wallet);
 
@@ -501,7 +515,7 @@ test('payments are switched on in the page only through the disclosure, the page
 
   // The app has no credit with the provider: its chat is paid for from that wallet.
   await pushedStateWhen(node, state => state.network_models.length > 0);
-  const reply = await request(node, 'POST', '/v1/chat/completions', { ...CHAT, model: modelIdOf(engine.model) });
+  const reply = await request(node, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID });
   assert.equal(reply.status, 200, JSON.stringify(reply.body));
   const journal = (await request(node, 'GET', '/api/payments')).body;
   assert.deepEqual(journal.map(entry => [entry.direction, entry.status]), [['paid', 'confirmed']]);

@@ -7,10 +7,9 @@ import { join } from 'node:path';
 import { generateKeyPair, identityFrom } from '../../lib/identity.js';
 import { WireSession } from '../../lib/peer-wire.js';
 import { loadOrCreateIdentity } from '../../server/identity-store.js';
-import { modelIdOf } from '../../server/engines.js';
 import { Ledger } from '../../server/ledger.js';
 import { MAX_AGE_MS, MAX_REMEMBERED_PEERS, RememberedPeers } from '../../server/remembered-peers.js';
-import { InvalidSettings, SettingsStore } from '../../server/settings.js';
+import { InvalidSettings, MAX_SHARED_MODELS, SettingsStore } from '../../server/settings.js';
 
 const scratchDir = () => mkdtemp(join(tmpdir(), 'sidecar-test-'));
 const newIdentity = () => generateKeyPair().then(identityFrom);
@@ -214,17 +213,46 @@ test('remembered peers are bounded in number and in age, most recently met kept,
   assert.deepEqual((await RememberedPeers.open(path)).list(), [peer('recent')]);
 });
 
-test('every model is shared until its owner says otherwise, and the choice is stored', async () => {
+test('every model is private until its owner shares it, and the choice is stored', async () => {
   const path = join(await scratchDir(), 'settings.json');
   const settings = await SettingsStore.open(path);
-  assert.deepEqual(settings.get('private_models'), []);
-  await settings.update({ private_models: ['qwen2.5:0.5b'] });
-  assert.deepEqual((await SettingsStore.open(path)).get('private_models'), ['qwen2.5:0.5b']);
-  await assert.rejects(settings.update({ private_models: [null] }), InvalidSettings);
+  assert.deepEqual(settings.get('shared_models'), []);
+  await settings.update({ shared_models: ['qwen2.5:0.5b'] });
+  assert.deepEqual((await SettingsStore.open(path)).get('shared_models'), ['qwen2.5:0.5b']);
+  for (const bad of [[null], 'qwen2.5:0.5b', Array(MAX_SHARED_MODELS + 1).fill('m')]) await assert.rejects(settings.update({ shared_models: bad }), InvalidSettings);
+  // The list a node kept before sharing was chosen per model is no setting any more.
+  await assert.rejects(settings.update({ private_models: [] }), InvalidSettings);
 });
 
-test('the same model name gives the same id on every node', () => {
-  assert.equal(modelIdOf('qwen2.5:0.5b'), modelIdOf('qwen2.5:0.5b'));
-  assert.notEqual(modelIdOf('qwen2.5:0.5b'), modelIdOf('qwen2.5:1.5b'));
-  assert.match(modelIdOf('x'), /^[0-9a-f]{40}$/);
+test('a settings file from when every model was shared keeps that meaning once, and is then written in the new form', async () => {
+  const path = join(await scratchDir(), 'settings.json');
+  const stored = async () => JSON.parse(await readFile(path, 'utf8'));
+  await writeFile(path, JSON.stringify({ nickname: 'ada', private_models: ['kept'] }));
+
+  const settings = await SettingsStore.open(path);
+  // Nothing is shared before the engines have said what there is to share.
+  assert.deepEqual(settings.get('shared_models'), []);
+  // A change saved before then does not lose the old list: a node that stopped here would still carry it over.
+  await settings.update({ max_tokens: 64 });
+  assert.deepEqual([(await stored()).private_models, (await stored()).shared_models], [['kept'], []]);
+
+  await settings.carryOverSharing(['kept', 'shared-before', 'also-shared']);
+  assert.deepEqual(settings.get('shared_models'), ['shared-before', 'also-shared']);
+  const rewritten = await stored();
+  assert.deepEqual([rewritten.shared_models, rewritten.nickname, rewritten.max_tokens], [['shared-before', 'also-shared'], 'ada', 64]);
+  assert.ok(!Object.hasOwn(rewritten, 'private_models'));
+
+  // Once only: a model that appears afterwards starts private like any other, in this run and the next.
+  await settings.carryOverSharing(['kept', 'shared-before', 'also-shared', 'new-model']);
+  const reopened = await SettingsStore.open(path);
+  await reopened.carryOverSharing(['new-model']);
+  for (const store of [settings, reopened]) assert.deepEqual(store.get('shared_models'), ['shared-before', 'also-shared']);
+
+  // An old list that is not a list of names stops the node, as any bad setting does.
+  await writeFile(path, JSON.stringify({ private_models: 'everything' }));
+  await assert.rejects(SettingsStore.open(path), InvalidSettings);
+  // A new file has nothing to carry over.
+  const fresh = await SettingsStore.open(join(await scratchDir(), 'settings.json'));
+  await fresh.carryOverSharing(['a-model']);
+  assert.deepEqual(fresh.get('shared_models'), []);
 });

@@ -24,7 +24,7 @@ import { priceOf } from '../../server/payments.js';
 import { InvalidSettings } from '../../server/settings.js';
 import { chainIdOf, loadOrCreateWallet } from '../../server/wallet.js';
 import { startChain } from './chain.js';
-import { CHAT, ENGINES, ROOT, joinAsPeer, request, scratchDir, startNode, startNodeProcess, startRelay, startUntil, startUsagelessEngine, stateWhen } from './helpers.js';
+import { CHAT, ENGINES, MODEL_ID, ROOT, joinAsPeer, request, scratchDir, startNode, sharing, startNodeProcess, startRelay, startUntil, startUsagelessEngine, stateWhen } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;
 // A node that announces itself nowhere and uses no iroh relay reaches no public server.
@@ -87,7 +87,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     // A provider that accepts payments and settles them itself, its wallet holding the gas for that.
     async function provider({ dir, settings = {}, accept = true } = {}) {
       const node = await startNode(t, {
-        ...swarm, ...onChain, ...NO_CREDIT, engines: [engine.url], nickname: 'provider',
+        ...swarm, ...onChain, ...NO_CREDIT, ...sharing(engine), nickname: 'provider',
         payment_facilitator: 'self', payment_price: PRICE, payment_min_sale: 1, ...settings,
       }, dir ?? await dataDir());
       if (!accept) return { node, wallet: null };
@@ -105,7 +105,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     }
 
     const balance = wallet => chain.balanceOf(asset.address, wallet);
-    return { engine, relay, asset, swarm, onChain, price, worstCase, modelId: modelIdOf(engine.model), dataDir, provider, buyer, balance };
+    return { engine, relay, asset, swarm, onChain, price, worstCase, modelId: MODEL_ID, dataDir, provider, buyer, balance };
   }
 
   test('a node with no credit is quoted, pays from its wallet, is served and gets a receipt; the chain and both journals agree, and the credit it bought is nobody\'s standing', async t => {
@@ -326,7 +326,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
 
     async function dealWith(customer) {
       const link = await linkTo(peer, customer.node);
-      link.send({ type: 'catalog', models: [{ model_id: modelIdOf(name), name, size_bytes: 0, price }] });
+      link.send({ type: 'catalog', models: [{ model_id: modelIdOf(null, name), name, price }] });
       await stateWhen(customer.node, state => state.network_models.length > 0);
       // Has the node ask, refuses it with a quote, and resolves to the node's pending answer.
       const quoted = async (required, binding) => {

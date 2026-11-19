@@ -1,19 +1,6 @@
 import { readFile } from 'node:fs/promises';
 
-import { LICENSES, MODELS } from './license-data.js';
-
-export const PERMISSIONS = ['allowed', 'forbidden', 'unknown'];
-
-// What is said of a model nobody has read a license for. Callers treat unknown as "not for sale".
-export const UNKNOWN_LICENSE = Object.freeze({
-  family: 'unknown',
-  license: 'unknown',
-  paid_serving: 'unknown',
-  sharing: 'unknown',
-  conditions: Object.freeze([]),
-  source_url: null,
-  verified_on: null,
-});
+import { PERMISSIONS, UNKNOWN_TERMS, termsOf } from './license-terms.js';
 
 const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isPermission = [value => PERMISSIONS.includes(value), `Must be one of ${PERMISSIONS.join(', ')}`];
@@ -29,29 +16,21 @@ const OVERRIDE_RULES = {
 
 export class InvalidLicenseOverrides extends Error {}
 
-// A model is offered to peers unless its license is known to forbid it; one nobody has read
-// is still shared. It is for sale only when its license is known to allow that.
+// A model is offered to peers unless its license is known to forbid it; one that declares
+// no license, or one nobody has read, is still shared. It is for sale only when its
+// license is known to allow that.
 export const mayShare = record => record.sharing !== 'forbidden';
 export const maySell = record => record.paid_serving === 'allowed';
 
-// The model's own name: without the publisher or directory in front, without a .gguf ending.
-const baseName = name => name.toLowerCase().split(/[\\/]/).at(-1).replace(/\.gguf$/, '');
-
-function tableRecord(name) {
-  const entry = MODELS.find(model => model.match.test(baseName(name)));
-  if (!entry) return UNKNOWN_LICENSE;
-  if (entry.license === null) return { ...UNKNOWN_LICENSE, family: entry.family };
-  const { name: license, paid_serving, sharing, conditions } = LICENSES[entry.license];
-  return { family: entry.family, license, paid_serving, sharing, conditions, source_url: entry.source_url, verified_on: entry.verified_on };
-}
-
-// What the license of a model allows, by the model's name as an engine reports it.
-// `overrides` (see loadLicenseOverrides) has the last word for the names it lists:
-// an override replaces the table's verdict whole, and what it leaves out is unknown.
-export function licenseOf(name, overrides = {}) {
-  const record = tableRecord(name);
-  if (!Object.hasOwn(overrides, name)) return record;
-  return { ...UNKNOWN_LICENSE, family: record.family, ...overrides[name] };
+// What the license of one of this node's models allows, as { license, paid_serving,
+// sharing, conditions, source_url, declared }. It follows from the license the model
+// itself declares (`declared`, the { id, name, link } in its facts, or null), unless
+// `overrides` (see loadLicenseOverrides) lists the model: the owner's statement then
+// replaces the verdict whole, and what it leaves out is unknown.
+export function licenseOf({ name, facts }, overrides = {}) {
+  const stated = Object.hasOwn(overrides, name) ? overrides[name] : null;
+  const { text_url, ...terms } = termsOf(stated ? null : facts.license);
+  return { ...terms, source_url: text_url, ...stated, declared: facts.license };
 }
 
 // The owner's own statements about their models: a JSON object from model name, exactly

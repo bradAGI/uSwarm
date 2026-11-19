@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   MAX_CONVERSATIONS, MAX_MESSAGES, MAX_STORED_LENGTH,
-  conversationTitle, newConversation, requestMessages, restoreConversations, trimConversations,
+  conversationModel, conversationTitle, newConversation, requestMessages, restoreConversations, trimConversations,
 } from '../../lib/conversations.js';
 import { chatMessages } from '../../lib/protocol.js';
 
@@ -29,19 +29,19 @@ test('a store always opens on a conversation', () => {
     const store = restoreConversations(null, legacy);
     assert.deepEqual([store.conversations.length, store.conversations[0].messages, store.current], [1, [], store.conversations[0].id]);
   }
-  const [kept, other] = [newConversation('m1'), newConversation('m2')];
+  const [kept, other] = [newConversation({ model_id: 'm1' }), newConversation({ model_id: 'm2' })];
   assert.equal(restoreConversations({ current: other.id, conversations: [kept, other] }).current, other.id);
   assert.equal(restoreConversations({ current: 'gone', conversations: [kept, other] }).current, kept.id);
 });
 
 test('a reply that was still arriving when the page closed comes back marked as cut short', () => {
-  const conversation = { ...newConversation('m'), messages: [turn('user', 'q'), { ...turn('assistant', 'half a rep'), pending: true }] };
+  const conversation = { ...newConversation({ model_id: 'm' }), messages: [turn('user', 'q'), { ...turn('assistant', 'half a rep'), pending: true }] };
   const store = restoreConversations({ current: conversation.id, conversations: [conversation] });
   assert.deepEqual(store.conversations[0].messages[1], { ...turn('assistant', 'half a rep'), truncated: true });
 });
 
 test('a title is the given name, else the start of the first message', () => {
-  const conversation = newConversation('m');
+  const conversation = newConversation({ model_id: 'm' });
   assert.equal(conversationTitle(conversation), 'New conversation');
   conversation.messages.push(turn('error', 'No model'), turn('user', `  first line ${'long '.repeat(30)}\nsecond line`));
   const title = conversationTitle(conversation);
@@ -50,7 +50,7 @@ test('a title is the given name, else the start of the first message', () => {
 });
 
 test('a model is sent the system prompt first, then only the turns that have text', () => {
-  const conversation = { ...newConversation('m'), messages: [turn('user', 'a'), { ...turn('assistant', ''), stopped: true }, turn('error', 'failed'), turn('user', 'b'), { ...turn('assistant', 'c'), answered_by: {} }] };
+  const conversation = { ...newConversation({ model_id: 'm' }), messages: [turn('user', 'a'), { ...turn('assistant', ''), stopped: true }, turn('error', 'failed'), turn('user', 'b'), { ...turn('assistant', 'c'), answered_by: {} }] };
   const turns = [turn('user', 'a'), turn('user', 'b'), turn('assistant', 'c')];
   assert.deepEqual(requestMessages(conversation), turns);
   assert.deepEqual(requestMessages({ ...conversation, system: '   ' }), turns);
@@ -58,7 +58,7 @@ test('a model is sent the system prompt first, then only the turns that have tex
 });
 
 test('the fullest conversation the store keeps is still one request the node accepts', () => {
-  const conversation = { ...newConversation('m'), system: 'Be brief.', messages: Array.from({ length: MAX_MESSAGES + 30 }, (_, i) => turn(i % 2 ? 'assistant' : 'user', `turn ${i}`)) };
+  const conversation = { ...newConversation({ model_id: 'm' }), system: 'Be brief.', messages: Array.from({ length: MAX_MESSAGES + 30 }, (_, i) => turn(i % 2 ? 'assistant' : 'user', `turn ${i}`)) };
   const store = { current: conversation.id, conversations: [conversation] };
   trimConversations(store);
   assert.equal(conversation.messages.length, MAX_MESSAGES);
@@ -76,7 +76,7 @@ test('a trimmed store is within every limit, keeps the open conversation and dro
   const random = generator(11);
   for (let run = 0; run < 12; run++) {
     const conversations = Array.from({ length: 1 + Math.floor(random() * 2 * MAX_CONVERSATIONS) }, (_, i) => ({
-      ...newConversation('m'),
+      ...newConversation({ model_id: 'm' }),
       title: `c${i}`,
       messages: Array.from({ length: Math.floor(random() * 6) }, (_, j) => turn('user', `${i}.${j} ${'x'.repeat(Math.floor(random() ** 4 * MAX_STORED_LENGTH / 20))}`)),
     }));
@@ -94,10 +94,28 @@ test('a trimmed store is within every limit, keeps the open conversation and dro
 });
 
 test('one conversation too large to store loses its earliest messages and keeps its latest', () => {
-  const conversation = { ...newConversation('m'), messages: Array.from({ length: 10 }, (_, i) => turn('user', `${i} ${'x'.repeat(MAX_STORED_LENGTH / 8)}`)) };
+  const conversation = { ...newConversation({ model_id: 'm' }), messages: Array.from({ length: 10 }, (_, i) => turn('user', `${i} ${'x'.repeat(MAX_STORED_LENGTH / 8)}`)) };
   const store = { current: conversation.id, conversations: [conversation] };
   trimConversations(store);
   assert.ok(JSON.stringify(store).length <= MAX_STORED_LENGTH);
   assert.ok(conversation.messages.length >= 6 && conversation.messages.length < 10, String(conversation.messages.length));
   assert.ok(conversation.messages.at(-1).content.startsWith('9 '));
+});
+
+test('a conversation keeps its model by id, follows it by name when the id has changed, and otherwise takes the first that can answer', () => {
+  const [first, renamed, second] = [{ model_id: 'a', name: 'alpha' }, { model_id: 'b2', name: 'beta' }, { model_id: 'c', name: 'beta' }];
+  const models = [first, renamed, second];
+  const talkingTo = (model_id, model_name) => conversationModel({ ...newConversation({ model_id, model_name }) }, models);
+
+  assert.equal(talkingTo('c', 'beta'), second);
+  // The model was known by its name when it was chosen and is known by its weights now: same name, new id.
+  assert.equal(talkingTo('b1', 'beta'), renamed);
+  assert.equal(talkingTo('gone', 'nowhere'), first);
+  // A conversation stored before names were kept has only an id to go by.
+  assert.equal(conversationModel({ model_id: 'gone' }, models), first);
+  assert.equal(talkingTo('', ''), first);
+  assert.equal(conversationModel(newConversation(), []), undefined);
+  // A new conversation takes over the model of the one it was started from.
+  const next = newConversation({ ...newConversation({ model_id: 'c', model_name: 'beta' }), messages: ['kept out'] });
+  assert.deepEqual([next.model_id, next.model_name, next.messages], ['c', 'beta', []]);
 });

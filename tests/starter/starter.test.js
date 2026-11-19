@@ -12,8 +12,8 @@ import { _electron as electron } from 'playwright';
 
 import { sseEvents } from '../../lib/sse.js';
 import { startSidecar } from '../../server/app.js';
-import { licenseOf } from '../../server/licenses.js';
 import { STARTER_MODELS } from '../../server/starter-data.js';
+import { offeredModels } from '../../server/starter.js';
 import { CHAT, ROOT, request, scratchDir } from '../js/helpers.js';
 
 const exec = promisify(execFile);
@@ -47,13 +47,14 @@ async function startOllama(t) {
 }
 
 test('each starter model has the size and the license its registry entry has today', { timeout: TIMEOUT_MS }, async () => {
-  for (const model of STARTER_MODELS) {
+  assert.equal(offeredModels().length, STARTER_MODELS.length);
+  for (const model of offeredModels()) {
     const manifest = await (await fetch(model.source_url, { headers: { Accept: MANIFEST_TYPE } })).json();
     const size = [...manifest.layers, manifest.config].reduce((total, layer) => total + layer.size, 0);
     assert.equal(model.size_bytes, size, model.name);
     const license = manifest.layers.find(layer => layer.mediaType === LICENSE_LAYER);
     const text = await (await fetch(model.source_url.replace(/manifests\/.*/, `blobs/${license.digest}`))).text();
-    assert.ok(text.includes(LICENSE_TITLES[licenseOf(model.name).license]), model.name);
+    assert.ok(text.includes(LICENSE_TITLES[model.license]), model.name);
   }
 });
 
@@ -127,6 +128,11 @@ test('a download can be canceled, and the page downloads a starter model with it
   assert.deepEqual((await settings()).engines, [engineUrl]);
   const [engine] = node.sidecar.state().engines;
   assert.deepEqual([engine.url, engine.error, engine.models.map(model => model.name)], [engineUrl, null, [MODEL.name]]);
+  // The offer to share it was left unticked, so the model is private like any other. What it is, is read from
+  // the model itself: Ollama states the weights it holds and the license they declare.
+  const [{ share_requested, shared, verified, fingerprint, shareable, sellable }] = engine.models;
+  assert.deepEqual([(await settings()).shared_models, share_requested, shared], [[], false, false]);
+  assert.deepEqual([verified, fingerprint.kind, shareable, sellable], [true, 'sha256', true, true]);
   // With a model on the device, the offer is gone.
   assert.equal(await page.locator('[data-starter-pull]').count(), 0);
 
