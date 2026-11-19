@@ -138,6 +138,9 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .chat-bubble { max-width: 100%; font-size: 15px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-bubble.user { align-self: flex-end; max-width: 80%; padding: 8px 14px; border-radius: 14px 14px 3px 14px; background: var(--accent); color: var(--on-accent); }
 .chat-bubble.assistant { align-self: flex-start; }
+/* Who answered, tucked under its reply. */
+.chat-note { align-self: flex-start; align-items: baseline; margin-top: -10px; font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
+.chat-note::before { flex: none; }
 .chat-bubble.system { align-self: center; padding: 4px 12px; border-radius: 999px; background: var(--bg-raised); color: var(--text-secondary); font-size: 13px; }
 .chat-welcome { display: flex; flex-direction: column; gap: 10px; margin-top: auto; }
 .chat-welcome h2 { font: 700 26px/1.1 var(--display); letter-spacing: -0.03em; }
@@ -253,7 +256,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <section class="view" id="view-models" hidden>
     <div class="scroll">
       <table>
-        <thead><tr><th>Name</th><th class="fit">Status</th><th class="wide">Source</th><th class="fit num wide">Size</th><th class="fit num">Peers</th></tr></thead>
+        <thead><tr><th>Name</th><th class="fit">Status</th><th class="wide">Source</th><th class="fit num wide">Size</th><th class="fit num" title="Credits per token">Price</th><th class="fit num">Peers</th></tr></thead>
         <tbody id="models-tbody"></tbody>
       </table>
       <div class="empty" id="models-empty" hidden></div>
@@ -270,7 +273,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <section class="view" id="view-peers" hidden>
     <div class="scroll">
       <table>
-        <thead><tr><th>Peer</th><th class="wide">Models</th><th class="fit num">Served ↑</th><th class="fit num">Used ↓</th><th class="fit">Share served</th></tr></thead>
+        <thead><tr><th>Peer</th><th class="wide">Models</th><th class="fit num">Served ↑</th><th class="fit num">Used ↓</th><th class="fit wide">Share served</th><th class="fit num" title="Share of your recent requests this peer answered">Success</th><th class="fit num" title="Tokens per second over its recent answers">Speed</th></tr></thead>
         <tbody id="peers-tbody"></tbody>
       </table>
       <div class="empty" id="peers-empty" hidden>No peers connected yet. Peers appear here as the trackers introduce them.</div>
@@ -299,6 +302,13 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <label for="s-refuse_threshold">Credit limit per peer (negative)</label><input type="number" id="s-refuse_threshold" max="-1" step="1">
       <label for="s-max_tokens">Longest reply to a peer, in tokens</label><input type="number" id="s-max_tokens" min="1" step="1">
       <label for="s-max_concurrent">Peer requests served at once</label><input type="number" id="s-max_concurrent" min="1" step="1">
+      <label for="s-price_floor">Lowest price, × default</label><input type="number" id="s-price_floor" min="0" step="any">
+      <label for="s-price_ceiling">Highest price, × default</label><input type="number" id="s-price_ceiling" min="0" step="any">
+      <p class="hint">A model's default price is one credit per token for each started billion parameters. The price climbs toward the highest while peers are being turned away as busy, and falls back as requests are served.</p>
+      <h3>Asking peers</h3>
+      <label for="s-max_price">Most to pay, × default</label><input type="number" id="s-max_price" min="0" step="any">
+      <p class="hint">A peer asking more than this for a model is skipped. The best peer is chosen for you from its record with you, its speed, its price and its credit balance.</p>
+      <h3>Network</h3>
       <label for="s-trackers">Trackers, one per line</label><textarea id="s-trackers" rows="2" spellcheck="false"></textarea>
       <div class="actions"><button class="btn btn-primary">Save settings</button><span class="status-msg" id="settings-status" role="status"></span></div>
       <p class="hint">You are responsible for making sure any model you serve to peers is one its license lets you share. Sidecar is provided as is, without warranty.</p>
@@ -346,6 +356,7 @@ import { esc } from './lib/html.js';
 const $ = id => document.getElementById(id);
 const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 const peerName = ({ nickname, peer_id }) => (nickname ? `${nickname} (${peer_id.slice(0, 8)})` : peer_id.slice(0, 16));
+const perToken = price => `${plural(price, 'credit')} per token`;
 
 const SIZE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
 // Empty when the engine did not report a size.
@@ -513,6 +524,7 @@ const MODEL_TABS = {
       ['Status', model.status],
       ['Runs on', model.local ? `This device, through ${model.source}` : `${model.source} on the network`],
       ['Size', fmtSize(model.size_bytes) || 'Not reported by the engine'],
+      ['Price', model.local ? `${perToken(model.price)}, asked of peers` : `From ${perToken(model.price)}`],
       ['Model ID', model.model_id],
     ]);
   },
@@ -534,6 +546,7 @@ function renderModels() {
       <td class="fit"><span class="state" data-tone="${model.tone}">${model.status}</span></td>
       <td class="wide mono">${esc(model.source)}</td>
       <td class="fit num wide">${fmtSize(model.size_bytes) || '—'}</td>
+      <td class="fit num">${model.price}</td>
       <td class="fit num">${model.local ? '—' : model.peers}</td>
     </tr>`).join('');
   $('models-empty').hidden = models.length > 0;
@@ -598,6 +611,10 @@ $('refresh-engines').addEventListener('click', async e => {
 // ============================================================
 // Peers and leaderboard
 // ============================================================
+// Both are null until this node has asked the peer for something.
+const fmtRate = rate => (rate === null ? '—' : `${Math.round(rate * 100)}%`);
+const fmtSpeed = speed => (speed === null ? '—' : `${speed.toFixed(speed < 10 ? 1 : 0)} tok/s`);
+
 function renderPeers() {
   $('peers-tbody').innerHTML = state.peers.map(peer => {
     const exchanged = peer.served + peer.used;
@@ -606,7 +623,9 @@ function renderPeers() {
       <td class="wide" title="${esc(peer.models.join(', '))}">${esc(peer.models.join(', ') || '—')}</td>
       <td class="fit num">${peer.served.toLocaleString()}</td>
       <td class="fit num">${peer.used.toLocaleString()}</td>
-      <td class="fit"><span class="bar"><i style="width:${exchanged ? (peer.served / exchanged) * 100 : 0}%"></i></span></td>
+      <td class="fit wide"><span class="bar"><i style="width:${exchanged ? (peer.served / exchanged) * 100 : 0}%"></i></span></td>
+      <td class="fit num">${fmtRate(peer.success_rate)}</td>
+      <td class="fit num">${fmtSpeed(peer.tokens_per_second)}</td>
     </tr>`;
   }).join('');
   $('peers-empty').hidden = state.peers.length > 0;
@@ -643,6 +662,15 @@ function saveChatHistory() {
   storage.write(CHAT_HISTORY_KEY, chatHistory);
 }
 
+// The note under a reply: who answered it and, for a peer, what it cost. Empty for any other message.
+function answeredBy({ answered_by: answer }) {
+  if (!answer) return '';
+  const [tone, text] = answer.mode === 'local'
+    ? ['ok', 'Answered by this device']
+    : ['peer', `Answered by ${peerName({ nickname: answer.nickname, peer_id: answer.peer })} · ${plural(answer.credits, 'credit')} at ${answer.price} per token`];
+  return `<div class="state chat-note" data-tone="${tone}">${esc(text)}</div>`;
+}
+
 function renderChatMessages() {
   const container = $('chat-messages');
   if (!chatHistory.length) {
@@ -653,7 +681,7 @@ function renderChatMessages() {
       </div>`;
     return;
   }
-  container.innerHTML = chatHistory.map(m => `<div class="chat-bubble ${esc(m.role)}">${esc(m.content)}</div>`).join('');
+  container.innerHTML = chatHistory.map(m => `<div class="chat-bubble ${esc(m.role)}">${esc(m.content)}</div>${answeredBy(m)}`).join('');
   container.scrollTop = container.scrollHeight;
 }
 
@@ -664,9 +692,8 @@ function appendChatBubble(role, content) {
   chatHistory.push(entry);
   saveChatHistory();
   renderChatMessages();
-  return (text, newRole = role) => {
-    entry.content = text;
-    entry.role = newRole;
+  return changes => {
+    Object.assign(entry, changes);
     saveChatHistory();
     renderChatMessages();
   };
@@ -681,7 +708,7 @@ function renderModelPicker() {
 
   const option = m => `<button type="button" class="picker-option" role="option" data-model-id="${esc(m.model_id)}" aria-selected="${m.model_id === chatModelId}">
       <span class="picker-name">${esc(m.name)}</span>
-      <span class="picker-meta">${esc([fmtSize(m.size_bytes), m.status, m.local ? '' : m.source].filter(Boolean).join(' · '))}</span>
+      <span class="picker-meta">${esc([fmtSize(m.size_bytes), m.status, ...(m.local ? [] : [m.source, perToken(m.price)])].filter(Boolean).join(' · '))}</span>
     </button>`;
   const group = (title, list) => (list.length ? `<h3>${title}</h3>${list.map(option).join('')}` : '');
   $('model-menu').innerHTML = group('On this device', models.filter(MODEL_FILTERS.local)) + group('On the network', models.filter(MODEL_FILTERS.network))
@@ -734,9 +761,9 @@ async function sendChat() {
   const update = appendChatBubble('assistant', 'Thinking…');
   try {
     const reply = await api('POST', '/v1/chat/completions', { model: chatModelId, messages, max_tokens: Number($('chat-max-tokens').value) });
-    update(reply.choices[0].message.content || '(empty response)');
+    update({ content: reply.choices[0].message.content || '(empty response)', answered_by: reply.sidecar });
   } catch (e) {
-    update(e.message, 'system');
+    update({ content: e.message, role: 'system' });
   }
 }
 
@@ -770,6 +797,9 @@ const SETTING_FIELDS = {
   refuse_threshold: { show: String, read: Number },
   max_tokens: { show: String, read: Number },
   max_concurrent: { show: String, read: Number },
+  price_floor: { show: String, read: Number },
+  price_ceiling: { show: String, read: Number },
+  max_price: { show: String, read: Number },
 };
 
 function fillSettings() {

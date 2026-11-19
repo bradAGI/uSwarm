@@ -2,8 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { esc } from '../../lib/html.js';
-import { billedTokens, creditsPerToken, textTokenBound, weightTokens } from '../../lib/credits.js';
+import { billedTokens, textTokenBound } from '../../lib/credits.js';
+import { DEMAND_DECAY, DEMAND_RISE, defaultPrice, parametersInName, postedPrice, steppedMultiplier } from '../../lib/pricing.js';
 import { chatMessages, parseFrame, parseMessage } from '../../lib/protocol.js';
+import { NO_OBSERVATIONS, afterFailure, afterSuccess, inCooldown, rankProviders, successRate, tokensPerSecond } from '../../lib/provider-score.js';
 import { createSigner, createVerifier, generateKeyPair, identityFrom, importPeerKey, newNonce } from '../../lib/identity.js';
 
 test('esc leaves no character that can break out of text or a quoted attribute', () => {
@@ -12,19 +14,177 @@ test('esc leaves no character that can break out of text or a quoted attribute',
   }
 });
 
-test('credit weighting is the per-token rate times the token count, never below 1 per token', () => {
-  for (const size of [0, undefined, 1, 4e8, 1.4e9, 1.5e9, 7.2e9, 4e10]) {
-    const rate = creditsPerToken(size);
-    assert.ok(Number.isInteger(rate) && rate >= 1);
-    for (const tokens of [0, 1, 17, 4096]) assert.equal(weightTokens(tokens, size), tokens * rate);
-  }
-});
-
 // A fixed seed keeps a failure reproducible.
 function generator(seed) {
   let state = seed;
   return () => (state = (state * 1664525 + 1013904223) >>> 0) / 2 ** 32;
 }
+
+const NAMED_SIZES = [
+  ['qwen2.5:0.5b', 0.5e9],
+  ['qwen2.5:1.5b', 1.5e9],
+  ['llama3.1:70b', 70e9],
+  ['deepseek-r1:8b', 8e9],
+  ['gemma3:270m', 270e6],
+  ['mlx-community/SmolLM-135M-Instruct-4bit', 135e6],
+  ['Qwen/Qwen2.5-1.5B-Instruct', 1.5e9],
+  ['Qwen/Qwen2.5-7B-Instruct-AWQ', 7e9],
+  ['meta-llama/Llama-3.3-70B-Instruct', 70e9],
+  ['mistralai/Mistral-7B-Instruct-v0.3', 7e9],
+  ['mistralai/Mixtral-8x7B-Instruct-v0.1', 56e9],
+  ['/models/Llama-3.2-3B-Instruct-Q4_K_M.gguf', 3e9],
+  ['google/gemma-3-270m-it', 270e6],
+  ['HuggingFaceTB/SmolLM2-360M-Instruct', 360e6],
+  // A bit width, a context length and a version are not parameter counts.
+  ['mlx-community/Phi-3-mini-4k-instruct-8bit', 0],
+  ['tests/fixtures/stories260K.gguf', 0],
+  ['gpt-4o', 0],
+  ['nomic-embed-text-v1.5', 0],
+  ['', 0],
+];
+
+test('a model name gives up its parameter count, and nothing that only looks like one', () => {
+  for (const [name, parameters] of NAMED_SIZES) assert.equal(parametersInName(name), parameters, name);
+});
+
+test('the default price follows engine metadata, then the name, then the file size, else 1', () => {
+  const price = (name, parameters = 0, size_bytes = 0) => defaultPrice({ name, parameters, size_bytes });
+  assert.equal(price('qwen2.5:0.5b'), 1);
+  assert.equal(price('Qwen/Qwen2.5-1.5B-Instruct'), 2);
+  assert.equal(price('llama3.1:70b'), 70);
+  assert.equal(price('model.gguf', 7.2e9), 8, 'metadata alone');
+  assert.equal(price('llama3.1:70b', 8e9, 1e12), 8, 'metadata before the name');
+  assert.equal(price('llama3.1:70b', 0, 1e12), 70, 'the name before the file size');
+  assert.equal(price('model.gguf', 0, 4.5e9), 5, 'the file size as a last resort');
+  assert.equal(price('model.gguf'), 1);
+});
+
+test('a default price is a positive integer that never falls as the parameter count grows', () => {
+  const random = generator(3);
+  const counts = Array.from({ length: 2000 }, () => Math.floor(10 ** (random() * 13))).sort((a, b) => a - b);
+  let previous = 1;
+  for (const parameters of [0, ...counts]) {
+    const price = defaultPrice({ name: '', parameters, size_bytes: 0 });
+    assert.ok(Number.isInteger(price) && price >= previous, `${parameters} parameters cost ${price} after ${previous}`);
+    assert.equal(defaultPrice({ name: '', parameters: 0, size_bytes: parameters }), price, 'a size is priced like a parameter count');
+    previous = price;
+  }
+});
+
+test('demand moves a price only between its floor and ceiling, up when busy and back down when served', () => {
+  const random = generator(4);
+  for (let run = 0; run < 200; run++) {
+    const floor = 0.5 + random() * 3;
+    const ceiling = floor + random() * 4;
+    const model = { name: '', parameters: Math.floor(10 ** (random() * 12)), size_bytes: 0 };
+    let multiplier = floor;
+    for (let step = 0; step < 60; step++) {
+      const busy = random() < 0.5;
+      const next = steppedMultiplier(multiplier, busy, floor, ceiling);
+      assert.ok(next >= floor && next <= ceiling);
+      const [before, after] = [postedPrice(model, multiplier), postedPrice(model, next)];
+      assert.ok(Number.isInteger(after) && after >= 1);
+      assert.ok(busy ? next >= multiplier && after >= before : next <= multiplier && after <= before);
+      multiplier = next;
+    }
+    // Enough refusals reach the ceiling, and enough served requests come all the way back.
+    for (let i = 0; i < (ceiling - floor) / DEMAND_RISE + 1; i++) multiplier = steppedMultiplier(multiplier, true, floor, ceiling);
+    assert.equal(multiplier, ceiling);
+    for (let i = 0; i < (ceiling - floor) / DEMAND_DECAY + 1; i++) multiplier = steppedMultiplier(multiplier, false, floor, ceiling);
+    assert.equal(multiplier, floor);
+  }
+  // Bounds that moved since the last request pull the multiplier back inside them.
+  assert.equal(steppedMultiplier(4, false, 1, 2), 2);
+  assert.equal(steppedMultiplier(1, true, 3, 4), 3);
+  assert.equal(postedPrice({ name: 'llama3.1:70b', parameters: 0, size_bytes: 0 }, 1.5), 105);
+});
+
+// A provider as the ranking sees it; `history` lists outcomes, oldest first.
+function provider(overrides = {}, history = []) {
+  let observations = NO_OBSERVATIONS;
+  let now = 0;
+  for (const outcome of history) {
+    now += 1000;
+    observations = outcome === 'fail' ? afterFailure(observations, now) : afterSuccess(observations, outcome.tokens, outcome.ms);
+  }
+  return { price: 1, balance: 0, observations, ...overrides };
+}
+const ok = { tokens: 20, ms: 1000 };
+const LONG_AFTER = 1e12;
+
+test('what a node saw of a peer gives its success rate, its speed and its cooldown', () => {
+  assert.equal(successRate(NO_OBSERVATIONS), null);
+  assert.equal(tokensPerSecond(NO_OBSERVATIONS), null);
+  assert.equal(inCooldown(NO_OBSERVATIONS, 0), false);
+
+  const mixed = provider({}, [ok, 'fail', { tokens: 60, ms: 1000 }, ok]).observations;
+  assert.equal(successRate(mixed), 0.75);
+  assert.equal(tokensPerSecond(mixed), 100 / 3);
+  assert.equal(tokensPerSecond(provider({}, ['fail']).observations), null);
+  assert.equal(tokensPerSecond(afterSuccess(NO_OBSERVATIONS, 5, 0)), null, 'an instant reply measures nothing');
+
+  // Each failure in a row keeps the peer back for longer, up to a limit; one success clears it.
+  let failing = NO_OBSERVATIONS;
+  let previousWait = 0;
+  for (let i = 0; i < 40; i++) {
+    failing = afterFailure(failing, 1000);
+    assert.ok(inCooldown(failing, 1000));
+    const wait = failing.cooldownUntil - 1000;
+    assert.ok(wait >= previousWait && wait <= 3_600_000, `a wait of ${wait} ms after ${i + 1} failures`);
+    previousWait = wait;
+  }
+  const firstWait = afterFailure(NO_OBSERVATIONS, 1000).cooldownUntil - 1000;
+  assert.ok(previousWait > firstWait);
+  assert.equal(inCooldown(failing, LONG_AFTER), false);
+  const cleared = afterSuccess(failing, 20, 1000);
+  assert.equal(inCooldown(cleared, 1000), false);
+  assert.equal(afterFailure(cleared, 1000).cooldownUntil - 1000, firstWait);
+
+  // Only recent requests count.
+  const recovered = provider({}, [...Array(50).fill('fail'), ...Array(50).fill(ok)]).observations;
+  assert.equal(successRate(recovered), 1);
+});
+
+test('providers are ranked by what was observed of them, their price and their standing', () => {
+  const first = (a, b, now = LONG_AFTER) => {
+    assert.equal(rankProviders([a, b], now)[0], a);
+    assert.equal(rankProviders([b, a], now)[0], a);
+  };
+  first(provider({ price: 1 }), provider({ price: 2 }));
+  first(provider({ balance: -100 }), provider({ balance: 0 }));
+  first(provider({ balance: 0 }), provider({ balance: 100 }));
+  first(provider({}, [ok, ok, ok]), provider());
+  first(provider(), provider({}, ['fail', 'fail', 'fail']));
+  first(provider({}, [ok, ok, 'fail', ok]), provider({}, [ok, 'fail', 'fail', ok]));
+  first(provider({}, [{ tokens: 80, ms: 1000 }]), provider({}, [{ tokens: 8, ms: 1000 }]));
+  // A cheap, fast peer that owes us still waits its turn while it is cooling down.
+  const cooling = provider({ price: 1, balance: -1e6 }, [...Array(10).fill({ tokens: 500, ms: 1000 }), 'fail']);
+  first(provider({ price: 4, balance: 1e6 }, ['fail', ok]), cooling, cooling.observations.cooldownUntil - 1);
+  assert.deepEqual(rankProviders([], 0), []);
+});
+
+test('ranking keeps every provider, puts none that is cooling down ahead of one that is not, and prefers the cheaper and the one that owes us', () => {
+  const random = generator(5);
+  const outcomes = [ok, 'fail', { tokens: 200, ms: 1000 }, { tokens: 0, ms: 1000 }];
+  const now = 60_000;
+  for (let run = 0; run < 500; run++) {
+    const candidates = Array.from({ length: 1 + Math.floor(random() * 6) }, () => provider(
+      { price: 1 + Math.floor(random() * 8), balance: Math.floor((random() - 0.5) * 8000) },
+      Array.from({ length: Math.floor(random() * 30) }, () => outcomes[Math.floor(random() * outcomes.length)])));
+    const ranked = rankProviders(candidates, now);
+    assert.equal(ranked.length, candidates.length);
+    assert.deepEqual(new Set(ranked), new Set(candidates));
+    const cooling = ranked.map(candidate => inCooldown(candidate.observations, now));
+    assert.deepEqual(cooling, [...cooling].sort(), 'cooling providers come last');
+
+    const costlier = { ...candidates[0], price: candidates[0].price + 1 };
+    const withCostlier = rankProviders([costlier, ...candidates], now);
+    assert.ok(withCostlier.indexOf(candidates[0]) < withCostlier.indexOf(costlier));
+    const debtor = { ...candidates[0], balance: candidates[0].balance - 500 };
+    const withDebtor = rankProviders([...candidates, debtor], now);
+    assert.ok(withDebtor.indexOf(debtor) < withDebtor.indexOf(candidates[0]));
+  }
+});
 
 const TEXT_PIECES = ['the', 'a', 'story', 'Once upon a time', '.', ' ', '\n', '\t', '    ', ' '.repeat(40), '。', '\u{1F642}', 'ß', ' ', '{"k": 1}', '\uD800'];
 const sampleText = random =>
@@ -72,8 +232,8 @@ const CHAT = [{ role: 'system', content: 'Be brief.' }, { role: 'user', content:
 const VALID_MESSAGES = [
   { type: 'announce', nickname: 'ada' },
   { type: 'announce', nickname: '' },
-  { type: 'catalog', models: [{ model_id: 'f'.repeat(40), name: 'qwen2.5:0.5b', size_bytes: 1200 }] },
-  { type: 'request', job_id: 'job1', model_id: 'f'.repeat(40), messages: CHAT, max_tokens: 64 },
+  { type: 'catalog', models: [{ model_id: 'f'.repeat(40), name: 'qwen2.5:0.5b', size_bytes: 1200, parameters: 494032768, price: 3 }] },
+  { type: 'request', job_id: 'job1', model_id: 'f'.repeat(40), messages: CHAT, max_tokens: 64, price: 3 },
   { type: 'response', job_id: 'job1', output_text: 'Hi', usage: { completion_tokens: 2, prompt_tokens: 1 } },
   { type: 'response', job_id: 'job1', error: 'Model not served here' },
   { type: 'leaderboard', entries: [{ peer_id: 'b'.repeat(32), served_to_me: 10 }], my_total_served: 5 },
@@ -90,12 +250,13 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
     'not json', 'null', '[]', '42', '{}',
     { type: 'constructor' }, { type: 'toString' }, { type: 'unknown' }, { type: 'hello' },
     { type: 'catalog', models: 'all of them' },
-    { type: 'request', job_id: 'j', model_id: 'm', messages: 'hi', max_tokens: 5 },
-    { type: 'request', job_id: 'j', model_id: 'm', messages: [], max_tokens: 5 },
-    { type: 'request', job_id: 'j', model_id: 'm', messages: [{ role: 'root', content: 'hi' }], max_tokens: 5 },
-    { type: 'request', job_id: 'j', model_id: 'm', messages: [{ role: 'user', content: ['hi'] }], max_tokens: 5 },
-    { type: 'request', job_id: 'j', model_id: 'm', messages: CHAT, max_tokens: -1 },
-    { type: 'request', job_id: 'j', model_id: 'm', messages: CHAT, max_tokens: 1.5 },
+    { type: 'request', job_id: 'j', model_id: 'm', messages: 'hi', max_tokens: 5, price: 1 },
+    { type: 'request', job_id: 'j', model_id: 'm', messages: [], max_tokens: 5, price: 1 },
+    { type: 'request', job_id: 'j', model_id: 'm', messages: [{ role: 'root', content: 'hi' }], max_tokens: 5, price: 1 },
+    { type: 'request', job_id: 'j', model_id: 'm', messages: [{ role: 'user', content: ['hi'] }], max_tokens: 5, price: 1 },
+    { type: 'request', job_id: 'j', model_id: 'm', messages: CHAT, max_tokens: -1, price: 1 },
+    { type: 'request', job_id: 'j', model_id: 'm', messages: CHAT, max_tokens: 1.5, price: 1 },
+    ...[undefined, 0, -1, 1.5, '1', 1e300].map(price => ({ type: 'request', job_id: 'j', model_id: 'm', messages: CHAT, max_tokens: 5, price })),
     { type: 'response', output_text: 'no job id' },
     { type: 'response', job_id: 'j', output_text: 7 },
   ];
@@ -105,9 +266,11 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
 
   const catalog = parseMessage(JSON.stringify({
     type: 'catalog',
-    models: [null, 'x', { name: 'no id' }, { model_id: '"><img src=x>', name: 9, size_bytes: '<b>', extra: 'dropped' }],
+    models: [null, 'x', { name: 'no id', price: 1 }, { model_id: '"><img src=x>', name: 9, size_bytes: '<b>', parameters: -4, price: 2, extra: 'dropped' },
+      // A model nobody could bill for is not listed at all.
+      ...[undefined, 0, -3, 2.5, '2', 1e300].map(price => ({ model_id: 'm', name: 'unpriced', price }))],
   }));
-  assert.deepEqual(catalog.models, [{ model_id: '"><img src=x>', name: '', size_bytes: 0 }]);
+  assert.deepEqual(catalog.models, [{ model_id: '"><img src=x>', name: '', size_bytes: 0, parameters: 0, price: 2 }]);
   assert.deepEqual(parseMessage(JSON.stringify({ type: 'announce', nickname: 'x'.repeat(99) })).nickname, 'x'.repeat(24));
 
   const board = parseMessage(JSON.stringify({

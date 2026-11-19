@@ -69,15 +69,15 @@ function chatRequest(body) {
   return { model: body.model, messages, maxTokens, mode };
 }
 
-const completion = ({ text, usage, model, source, peer }) => ({
+const completion = ({ text, usage, model, source, peer, nickname, price, credits }) => ({
   id: `chatcmpl-${randomUUID()}`,
   object: 'chat.completion',
   created: Math.floor(Date.now() / 1000),
   model,
   choices: [{ index: 0, message: { role: 'assistant', content: text }, finish_reason: 'stop' }],
   usage: { ...usage, total_tokens: usage.prompt_tokens + usage.completion_tokens },
-  // Whether an engine on this device or a peer answered.
-  sidecar: { mode: source, peer },
+  // Who answered: an engine on this device for nothing, or a peer at its price per token.
+  sidecar: { mode: source, peer, nickname, price, credits },
 });
 
 function modelList({ engines, network_models }) {

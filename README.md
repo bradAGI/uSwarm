@@ -12,8 +12,10 @@ Peer-to-peer inference over the engines you already run. Sidecar connects your i
 
 - **Bring your own engine** — Sidecar runs no models itself. It talks to any OpenAI-compatible server, so every model format your engine supports works
 - **Pick any model** — models from your engines and models peers serve appear in one list; a chat is answered locally when you have the model, by a peer when you do not
+- **The best peer, chosen for you** — your node ranks the peers that serve a model by how they have treated your own requests (answers, speed, recent failures), by price and by credit standing, moves on when one is busy or drops out, and tells you who answered
 - **Share what you choose** — every model is offered to peers until you mark it private; a private model stays yours to chat with
 - **Credits** — answering a peer earns credits, asking a peer spends them, and each peer stops serving you once you owe more than its limit
+- **Posted prices** — every model has a price in credits per token, set from its size and moved by demand within bounds you choose; both sides bill the price that was posted when the request was made
 - **Leaderboard** — ranked by credits that other peers vouch for, not by what a peer claims
 - **Signed peer identities** — every node holds a key pair; credits and vouches are tied to it
 - **OpenAI-compatible API** on localhost, routed the same way as the app's own chats
@@ -84,7 +86,7 @@ curl http://localhost:8000/v1/chat/completions \
   -d '{"model":"qwen2.5:0.5b","messages":[{"role":"user","content":"Hello!"}]}'
 ```
 
-`model` is a model name or id from `GET /v1/models`; without one, the first model on this device answers. `"mode"` is `"auto"` (default: this device if it has the model, else a peer), `"local"`, or `"p2p"`. `max_tokens` defaults to 512. Streaming is not supported. The response adds a `sidecar` object saying whether an engine here or a peer answered.
+`model` is a model name or id from `GET /v1/models`; without one, the first model on this device answers. `"mode"` is `"auto"` (default: this device if it has the model, else a peer), `"local"`, or `"p2p"`. `max_tokens` defaults to 512. Streaming is not supported. The response adds a `sidecar` object saying who answered: `mode` (`local` or `p2p`) and, for a peer, its `peer` id and `nickname`, the `price` per token and the `credits` the reply cost.
 
 The server listens on loopback only and has no authentication. `--host 0.0.0.0` changes the interface, but requests must still be addressed to `localhost`.
 
@@ -92,21 +94,38 @@ The server listens on loopback only and has no authentication. `--host 0.0.0.0` 
 
 1. Each node asks its engines which models they serve and offers those models to its peers, except the ones its owner keeps private
 2. Nodes find each other through WebSocket trackers and talk directly over WebRTC
-3. A chat for a model one of your engines serves is answered there; otherwise it goes to a peer that serves it, trying the peers that owe you the most first
-4. Both sides book the exchange: the provider's `served` and the consumer's `used` grow by the same credits
+3. A chat for a model one of your engines serves is answered there; otherwise it goes to the best peer that serves it, and on to the next one if that peer is busy, refuses, has changed its price or drops out
+4. Both sides book the exchange at the price the provider posted: its `served` and the consumer's `used` grow by the same credits
 5. Each node tells its peers what it has received from whom, and the leaderboard adds up those vouches
 
 A model's id is derived from its name, so two nodes serving `qwen2.5:0.5b` count as the same model, and the same weights under two different names do not.
 
-### Credits
+### Choosing a peer
 
-One token costs one credit, or `round(model size / 1 GB)` credits when the engine reports the model's size (llama-server does).
+Your node scores every peer that serves the model and asks the best one first. The score uses only what your node has seen for itself, never what a peer says about itself:
+
+- **Success rate** of your last 20 requests to it. A peer you have never asked ranks between a proven one and a failing one.
+- **Speed**, in billed tokens per second over those answers.
+- **Price** it posts for this model: cheaper is better, and a peer asking more than `max_price` times the model's default price is not asked at all.
+- **Standing**: a peer that owes you credits is the likeliest to say yes.
+
+A peer that fails or says it is busy is held back for two seconds, doubling with each failure in a row up to five minutes, and its next answer clears that. While it is held back it is asked only after every other peer. The record is kept in memory and starts over when the node restarts. The Peers list shows each peer's success rate and speed, and every reply in the chat names who answered it.
+
+### Prices
+
+Every model a node offers has a price in credits per token, posted in the node's catalog. The default is one credit for each started billion parameters, never less than 1: 1 for `qwen2.5:0.5b`, 2 for a 1.5B model, 70 for a 70B model. The parameter count is taken from the engine when it reports one (llama-server does), else from a count in the model's name such as `7b`, `0.5B` or `135M`, else from the file size at one byte per parameter; a model that gives none of these costs 1.
+
+Demand moves the price. Each request a node has to turn away because all `max_concurrent` slots are full raises that model's price by half its default price, and each request it serves lowers it by a quarter, always between `price_floor` and `price_ceiling` times the default. Prices are whole credits. Nothing runs on a timer: a price changes only when a request arrives.
+
+A request carries the price its sender read from the catalog. The provider serves it only while that is still the posted price and otherwise refuses it as repriced; the asking node, which has received the new catalog by then, tries its other peers and then asks again at the new price. So both sides always multiply the same token count by the same price.
+
+### Credits
 
 Both sides count the tokens of a reply the same way, from what was delivered: the smallest of the tokens the engine reported, the `max_tokens` that were asked for, and the most the text itself can hold. That last bound is one token per 4 visible characters, one per 16 whitespace characters, and 4 to spare, so a provider gains nothing by reporting more than it sent or by padding a reply. Text that runs to more tokens than that, such as Chinese or Japanese, is billed below what the engine counted.
 
-Before a node serves a peer's request it sets aside the request's worst case, `max_tokens` at the model's rate, against that peer's balance. A request that could take the balance below the credit limit is refused, counting everything already set aside for the peer's other requests in flight, so a burst of requests cannot overshoot the limit together. When the reply is sent, the amount set aside is released and the actual cost is booked. A refused peer can ask for fewer tokens, or serve you back first.
+Before a node serves a peer's request it sets aside the request's worst case, `max_tokens` at the posted price, against that peer's balance. A request that could take the balance below the credit limit is refused, counting everything already set aside for the peer's other requests in flight, so a burst of requests cannot overshoot the limit together. When the reply is sent, the amount set aside is released and the actual cost is booked. A refused peer can ask for fewer tokens, or serve you back first.
 
-A node serves at most `max_concurrent` peer requests at once and refuses the rest as busy; the asking node moves on to the next peer that serves the model, and its API answers 503 when every one of them was busy. Your own chats are not counted.
+A node serves at most `max_concurrent` peer requests at once and refuses the rest as busy; the asking node moves on to the next peer that serves the model, and its API answers 503 when every one of them was busy or changing its price. Your own chats are not counted.
 
 ### Peer identity
 
@@ -123,6 +142,9 @@ Edit these in the app, or pass them when starting a node. They are saved in `set
 | `refuse_threshold` | `--refuse-threshold` | `-2048` | Balance a peer's requests may not take it below, counting requests in flight at their worst case |
 | `max_tokens` | `--max-tokens` | `2048` | Most tokens one peer request may generate |
 | `max_concurrent` | `--max-concurrent` | `4` | Most peer requests served at once |
+| `price_floor` | `--price-floor` | `1` | Lowest price asked for a model, as a multiple of its default price |
+| `price_ceiling` | `--price-ceiling` | `4` | Highest price demand may push a model to, as a multiple of its default price; not below `price_floor` |
+| `max_price` | `--max-price` | `4` | Most you pay a peer, as a multiple of the model's default price; a peer that asks more is skipped |
 | `trackers` | `--trackers` | two public WebTorrent trackers | WebSocket trackers used to find peers |
 | `private_models` | (none; the Models list or `PUT /api/settings`) | none | Names of your models that are not offered to peers (256 at most) |
 
@@ -133,7 +155,7 @@ Edit these in the app, or pass them when starting a node. They are saved in `set
 ```
 index.html          # The page: a view of the local node (no build step)
 server/             # The node: engines, peer network, ledger, settings, local HTTP server
-lib/                # Wire protocol, peer identity and credit rules
+lib/                # Wire protocol, peer identity, and the credit, price and peer-ranking rules
 desktop/            # Electron shell: the node and its page in one window
 Dockerfile          # The node as a container
 docker-compose.yml  # One-command launcher for it

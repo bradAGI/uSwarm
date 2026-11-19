@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 const TEMPERATURE = 0; // the network's deterministic policy
 
-const isTokenCount = value => Number.isInteger(value) && value >= 0;
+const isCount = value => Number.isInteger(value) && value >= 0;
 
 // Peers need an id that every node serving a model derives the same way from its name.
 export const modelIdOf = name => createHash('sha1').update(name).digest('hex');
@@ -46,15 +46,16 @@ export class Engine {
     return data.filter(model => typeof model?.id === 'string').map(model => ({
       model_id: modelIdOf(model.id),
       name: model.id,
-      // llama-server reports the file size; most engines report nothing, which counts as the base rate.
-      size_bytes: isTokenCount(model.meta?.size) ? model.meta.size : 0,
+      // llama-server reports both; most engines report neither, and 0 stands for unknown.
+      size_bytes: isCount(model.meta?.size) ? model.meta.size : 0,
+      parameters: isCount(model.meta?.n_params) ? model.meta.n_params : 0,
     }));
   }
 
   async chat(model, messages, maxTokens) {
     const completion = await this.#request('/chat/completions', { model, messages, max_tokens: maxTokens, temperature: TEMPERATURE });
     const { completion_tokens, prompt_tokens } = completion.usage ?? {};
-    if (!isTokenCount(completion_tokens) || !isTokenCount(prompt_tokens)) {
+    if (!isCount(completion_tokens) || !isCount(prompt_tokens)) {
       throw new EngineError('The inference server did not report token usage');
     }
     return { text: completion.choices?.[0]?.message?.content ?? '', usage: { completion_tokens, prompt_tokens } };

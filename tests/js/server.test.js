@@ -35,7 +35,7 @@ test('two sessions learn each other\'s key-derived id and deliver messages in or
   assert.equal(b.remotePeerId, alice.peerId);
 
   a.send({ type: 'announce', nickname: 'a' });
-  a.send({ type: 'request', job_id: 'j1', model_id: 'm', messages: [{ role: 'user', content: 'hi' }], max_tokens: 4 });
+  a.send({ type: 'request', job_id: 'j1', model_id: 'm', messages: [{ role: 'user', content: 'hi' }], max_tokens: 4, price: 1 });
   await a.send({ type: 'catalog', models: [] });
   await b.receive('{}');
   assert.deepEqual(inbox.b.map(m => m.type), ['announce', 'request', 'catalog']);
@@ -160,6 +160,29 @@ test('only credits vouched for by someone else rank a peer, however much it clai
 test('stored settings that are no longer valid stop the node instead of being used', async () => {
   const path = join(await scratchDir(), 'settings.json');
   await writeFile(path, JSON.stringify({ refuse_threshold: 10 }));
+  await assert.rejects(SettingsStore.open(path), InvalidSettings);
+});
+
+test('price settings are multiples of the default price, and the ceiling never sits below the floor', async () => {
+  const path = join(await scratchDir(), 'settings.json');
+  const settings = await SettingsStore.open(path);
+  const prices = store => ['price_floor', 'price_ceiling', 'max_price'].map(key => store.get(key));
+  assert.deepEqual(prices(settings), [1, 4, 4]);
+
+  const refusedFor = key => e => e instanceof InvalidSettings && Object.keys(e.errors).join() === key;
+  for (const key of ['price_floor', 'price_ceiling', 'max_price']) {
+    for (const bad of [0, -1, '2', null, NaN, Infinity]) await assert.rejects(settings.update({ [key]: bad }), refusedFor(key), `${key}: ${bad}`);
+  }
+  for (const crossed of [{ price_floor: 5 }, { price_ceiling: 0.5 }, { price_floor: 3, price_ceiling: 2 }]) {
+    await assert.rejects(settings.update(crossed), refusedFor('price_ceiling'), JSON.stringify(crossed));
+  }
+  assert.deepEqual(prices(settings), [1, 4, 4]);
+
+  await settings.update({ price_floor: 1.5, price_ceiling: 6, max_price: 2.5 });
+  await settings.update({ price_floor: 6 });
+  assert.deepEqual(prices(await SettingsStore.open(path)), [6, 6, 2.5]);
+
+  await writeFile(path, JSON.stringify({ price_ceiling: 0.5 }));
   await assert.rejects(SettingsStore.open(path), InvalidSettings);
 });
 

@@ -20,6 +20,11 @@ export const DEFAULT_SETTINGS = {
   private_models: [],
   // Most peer requests served at once, across all peers.
   max_concurrent: 4,
+  // Demand moves each model's price between these two multiples of its default price.
+  price_floor: 1,
+  price_ceiling: 4,
+  // A peer asking more than this multiple of a model's default price is never asked.
+  max_price: 4,
 };
 
 function isUrl(value, protocols) {
@@ -31,6 +36,7 @@ const urlList = protocols => value =>
   Array.isArray(value) && value.length <= MAX_URLS && value.every(url => isUrl(url, protocols));
 
 const positiveInteger = [v => Number.isInteger(v) && v > 0, 'Must be a positive integer'];
+const positiveNumber = [v => Number.isFinite(v) && v > 0, 'Must be a positive number'];
 
 const RULES = {
   nickname: [v => typeof v === 'string' && v.length <= MAX_NICKNAME_LENGTH, `Must be ${MAX_NICKNAME_LENGTH} characters or less`],
@@ -39,6 +45,9 @@ const RULES = {
   refuse_threshold: [v => Number.isInteger(v) && v < 0, 'Must be a negative integer'],
   max_tokens: positiveInteger,
   max_concurrent: positiveInteger,
+  price_floor: positiveNumber,
+  price_ceiling: positiveNumber,
+  max_price: positiveNumber,
   private_models: [
     v => Array.isArray(v) && v.length <= MAX_PRIVATE_MODELS && v.every(name => typeof name === 'string'),
     `Must be a list of at most ${MAX_PRIVATE_MODELS} model names`,
@@ -52,14 +61,18 @@ export class InvalidSettings extends Error {
   }
 }
 
-// Throws InvalidSettings unless every key in `patch` is a known setting with an acceptable value.
-export function validateSettings(patch) {
+// Returns `current` with `patch` applied. Throws InvalidSettings unless every key in `patch` is
+// a known setting with an acceptable value and the result still makes sense as a whole.
+function applySettings(current, patch) {
   const errors = {};
   for (const [key, value] of Object.entries(patch)) {
     if (!Object.hasOwn(RULES, key)) errors[key] = 'Unknown setting';
     else if (!RULES[key][0](value)) errors[key] = RULES[key][1];
   }
+  const next = { ...current, ...structuredClone(patch) };
+  if (!Object.keys(errors).length && next.price_ceiling < next.price_floor) errors.price_ceiling = 'Must be at least price_floor';
   if (Object.keys(errors).length) throw new InvalidSettings(errors);
+  return next;
 }
 
 // Settings persisted as JSON. A change is validated as a whole and saved before it takes effect.
@@ -79,8 +92,7 @@ export class SettingsStore {
     } catch (e) {
       if (e.code !== 'ENOENT') throw e;
     }
-    validateSettings(stored);
-    return new SettingsStore(path, { ...DEFAULT_SETTINGS, ...stored });
+    return new SettingsStore(path, applySettings(DEFAULT_SETTINGS, stored));
   }
 
   get(key) {
@@ -92,8 +104,7 @@ export class SettingsStore {
   }
 
   async update(patch) {
-    validateSettings(patch);
-    const next = { ...this.#values, ...structuredClone(patch) };
+    const next = applySettings(this.#values, patch);
     // Through a rename, so a crash never leaves half a file.
     await writeFile(`${this.#path}.tmp`, JSON.stringify(next, null, 2));
     await rename(`${this.#path}.tmp`, this.#path);
