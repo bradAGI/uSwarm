@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 
 import { esc } from '../../lib/html.js';
 import { PROMPT_TOKENS_PER_REPLY_TOKEN, billedPromptTokens, billedRequest, billedTokens, interruptedTokens, promptTokenBound, textTokenBound, worstCaseTokens } from '../../lib/credits.js';
-import { fromBaseUnits, perMillionTokens, toBaseUnits } from '../../lib/money.js';
+import { ACTIVITY_PERIODS, activityRows, dayOf, summarize } from '../../lib/activity.js';
+import { fromBaseUnits, perMillionTokens, sumDecimals, toBaseUnits } from '../../lib/money.js';
 import { MAX_PAYMENT_OPTIONS } from '../../lib/payment-wire.js';
 import { BASE_PRICE, DEMAND_DECAY, DEMAND_RISE, defaultPrice, farAboveTypical, postedPrice, steppedMultiplier, typicalPrice, withinPriceLimit } from '../../lib/pricing.js';
-import { FINGERPRINT_KINDS, MAX_EXCHANGED_PEERS, MAX_FRAGMENT_LENGTH, UNMETERED_REFUSAL, chatMessages, normalizeFingerprint, parseFrame, parseMessage } from '../../lib/protocol.js';
+import { FINGERPRINT_KINDS, MAX_EXCHANGED_PEERS, MAX_WANTED_MODELS, MAX_FRAGMENT_LENGTH, UNMETERED_REFUSAL, chatMessages, normalizeFingerprint, parseFrame, parseMessage } from '../../lib/protocol.js';
 import { NO_OBSERVATIONS, afterFailure, afterSuccess, inCooldown, rankProviders, successRate, tokensPerSecond } from '../../lib/provider-score.js';
 import { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, receiptId } from '../../lib/receipts.js';
 import { sseEvents } from '../../lib/sse.js';
@@ -214,6 +215,20 @@ test('ranking keeps every provider, puts none that is cooling down ahead of one 
   }
 });
 
+test('a peer that says it has the model loaded wins a tie and nothing more', () => {
+  const now = LONG_AFTER;
+  const cold = provider({ price: 2 });
+  const warm = { ...provider({ price: 2 }), warm: true };
+  assert.deepEqual([rankProviders([cold, warm], now)[0], rankProviders([warm, cold], now)[0]], [warm, warm]);
+  // Unknown is not warm.
+  const unknown = { ...cold, warm: null };
+  assert.equal(rankProviders([unknown, warm], now)[0], warm);
+  // A cheaper or better-proven cold peer still comes first.
+  assert.equal(rankProviders([warm, provider({ price: 1 })], now)[0].price, 1);
+  const proven = provider({ price: 2 }, [ok, ok, ok]);
+  assert.equal(rankProviders([warm, proven], now)[0], proven);
+});
+
 const TEXT_PIECES = ['the', 'a', 'story', 'Once upon a time', '.', ' ', '\n', '\t', '    ', ' '.repeat(40), '。', '\u{1F642}', 'ß', ' ', '{"k": 1}', '\uD800'];
 const sampleText = random =>
   Array.from({ length: Math.floor(random() * 40) }, () => TEXT_PIECES[Math.floor(random() * TEXT_PIECES.length)]).join('');
@@ -359,13 +374,17 @@ const FINGERPRINT = { kind: 'sha256', value: 'ab'.repeat(32) };
 const CATALOG_ENTRY = {
   model_id: 'f'.repeat(64), name: 'qwen2.5:0.5b', price: 3, fingerprint: FINGERPRINT, verified: true,
   parameters: 494_032_768, bits_per_weight: 6.44, file_bytes: 397_821_952, declared_name: 'Qwen2.5 0.5B Instruct', license: 'apache-2.0',
+  loaded: true, ollama_tag: 'qwen2.5:0.5b',
 };
+const WANTED_ENTRY = { model_id: 'f'.repeat(64), name: 'qwen2.5:0.5b', fingerprint: FINGERPRINT, ollama_tag: 'hf.co/org/model:Q4_K_M' };
 const VALID_MESSAGES = [
   REQUEST,
   { type: 'announce', nickname: 'ada' },
   { type: 'announce', nickname: '' },
   { type: 'peers', peers: [{ peer_id: 'b'.repeat(32), address: 'endpointabc' }] },
-  { type: 'catalog', models: [CATALOG_ENTRY, { ...CATALOG_ENTRY, fingerprint: null, verified: false, parameters: null, bits_per_weight: null, file_bytes: null, declared_name: null, license: null }] },
+  { type: 'catalog', models: [CATALOG_ENTRY, { ...CATALOG_ENTRY, fingerprint: null, verified: false, parameters: null, bits_per_weight: null, file_bytes: null, declared_name: null, license: null, loaded: false, ollama_tag: null }] },
+  { type: 'wanted', models: [WANTED_ENTRY, { model_id: 'e'.repeat(64), name: null, fingerprint: null, ollama_tag: null }] },
+  { type: 'wanted', models: [] },
   { type: 'request', job_id: 'job1', model_id: 'f'.repeat(40), messages: CHAT, max_tokens: 64, price: 3, nonce: 'bm9uY2U=' },
   { type: 'fragment', job_id: 'job1', text: 'Hi' },
   { type: 'fragment', job_id: 'job1', text: 'x'.repeat(MAX_FRAGMENT_LENGTH) },
@@ -495,6 +514,8 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
     // Cutting a fragment short would leave the two sides billing different text.
     { type: 'fragment', job_id: 'j', text: 'x'.repeat(MAX_FRAGMENT_LENGTH + 1) },
     { type: 'cancel' },
+    // A list of wanted models is refused whole when it is not a list or is over its limit.
+    { type: 'wanted' }, { type: 'wanted', models: 'all' }, { type: 'wanted', models: Array(MAX_WANTED_MODELS + 1).fill(WANTED_ENTRY) },
   ];
   for (const message of rejected) {
     assert.equal(parseMessage(typeof message === 'string' ? message : JSON.stringify(message)), null);
@@ -506,6 +527,7 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
       {
         model_id: '"><img src=x>', name: 9, price: 2, extra: 'dropped', verified: true, fingerprint: { kind: 'sha256', value: 'short' },
         file_bytes: '<b>', parameters: -4, bits_per_weight: 1e300, declared_name: 'x'.repeat(5000), license: ['mit'],
+        loaded: 'yes', ollama_tag: 'x; rm -rf /',
       },
       // A model nobody could bill for is not listed at all.
       ...[undefined, 0, -3, 2.5, '2', 1e300].map(price => ({ model_id: 'm', name: 'unpriced', price }))],
@@ -513,8 +535,17 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
   // What is left of an entry is of the right type or absent, and an entry is fingerprinted only by a fingerprint that holds up.
   assert.deepEqual(catalog.models, [{
     model_id: '"><img src=x>', name: '', price: 2, fingerprint: null, verified: false,
-    parameters: null, bits_per_weight: null, file_bytes: null, declared_name: null, license: null,
+    parameters: null, bits_per_weight: null, file_bytes: null, declared_name: null, license: null, loaded: null, ollama_tag: null,
   }]);
+
+  // A wanted entry keeps only an id of the right shape and what is well formed beside it, once per model.
+  const wanted = parseMessage(JSON.stringify({
+    type: 'wanted',
+    models: [null, 'x', { model_id: 'short' }, { model_id: 'F'.repeat(64) },
+      { model_id: 'd'.repeat(64), name: 'x'.repeat(5000), fingerprint: { kind: 'md5', value: 'a' }, ollama_tag: '../../etc:passwd tag', extra: 1 },
+      { ...WANTED_ENTRY }, { ...WANTED_ENTRY, name: 'again' }],
+  }));
+  assert.deepEqual(wanted.models, [{ model_id: 'd'.repeat(64), name: null, fingerprint: null, ollama_tag: null }, { ...WANTED_ENTRY, name: 'again' }]);
 
   const revision = `org/model@${'c'.repeat(40)}`;
   for (const sound of [FINGERPRINT, { kind: 'sha256-parts', value: FINGERPRINT.value }, { kind: 'hf-revision', value: revision }, { kind: 'hf-revision', value: `gpt2@${'c'.repeat(40)}` }]) {
@@ -591,4 +622,60 @@ test('tampered or forged frames do not verify', async () => {
   assert.equal(await fresh()(frame), '{"type":"request"}');
 
   for (const junk of ['', 'AAAA', 'not base64 !!']) assert.equal(await importPeerKey(junk), null);
+});
+
+test('decimal amounts add up exactly, however they are grouped', () => {
+  const random = generator(9);
+  for (let run = 0; run < 300; run++) {
+    const units = Array.from({ length: Math.floor(random() * 12) }, () => Math.floor(random() * 1e9));
+    const decimals = units.map(() => Math.floor(random() * 7));
+    const values = units.map((unit, i) => fromBaseUnits(unit, decimals[i]));
+    const exact = units.reduce((sum, unit, i) => sum + BigInt(unit) * 10n ** BigInt(6 - decimals[i]), 0n);
+    assert.equal(sumDecimals(values), fromBaseUnits(exact, 6));
+    const cut = Math.floor(random() * (values.length + 1));
+    assert.equal(sumDecimals([sumDecimals(values.slice(0, cut)), sumDecimals(values.slice(cut))]), sumDecimals(values));
+  }
+  assert.equal(sumDecimals([]), '0');
+});
+
+test('activity adds up the same by day, by model and by peer, and counts only the period, own receipts and settled payments', () => {
+  const random = generator(11);
+  const self = 's'.repeat(32);
+  const peers = ['a', 'b', 'c'].map(letter => letter.repeat(32));
+  const models = ['1', '2'].map(digit => digit.repeat(64));
+  const now = Date.parse('2026-03-15T12:00:00Z');
+  const DAY = 24 * 60 * 60 * 1000;
+  for (let run = 0; run < 50; run++) {
+    const at = () => now - Math.floor(random() * 100 * DAY);
+    const receipts = Array.from({ length: 40 }, () => {
+      const peer = peers[Math.floor(random() * peers.length)];
+      const provided = random() < 0.5;
+      return { provider: provided ? self : peer, consumer: provided ? peer : self, model_id: models[Math.floor(random() * models.length)], credits: 1 + Math.floor(random() * 500), timestamp: at() };
+    });
+    const payments = Array.from({ length: 10 }, () => ({
+      timestamp: new Date(at()).toISOString(), direction: random() < 0.5 ? 'paid' : 'received', peer_id: peers[Math.floor(random() * peers.length)],
+      usd: fromBaseUnits(Math.floor(random() * 1e6), 6), transaction: random() < 0.8 ? '0xabc' : '',
+    }));
+    const rows = activityRows({ selfId: self, receipts, payments, since: 0 });
+    for (const days of ACTIVITY_PERIODS) {
+      const summary = summarize(rows, days, now);
+      const from = now - (days - 1) * DAY;
+      const inPeriod = time => dayOf(time) >= dayOf(from);
+      const counted = receipts.filter(receipt => inPeriod(receipt.timestamp));
+      const settled = payments.filter(entry => entry.transaction && inPeriod(Date.parse(entry.timestamp)));
+      const expected = {
+        served: counted.filter(r => r.provider === self).reduce((sum, r) => sum + r.credits, 0),
+        used: counted.filter(r => r.consumer === self).reduce((sum, r) => sum + r.credits, 0),
+        received_usd: sumDecimals(settled.filter(e => e.direction === 'received').map(e => e.usd)),
+        paid_usd: sumDecimals(settled.filter(e => e.direction === 'paid').map(e => e.usd)),
+      };
+      assert.deepEqual(summary.totals, expected);
+      assert.equal(summary.by_day.length, days);
+      for (const groups of [summary.by_day, summary.by_peer]) {
+        const sum = field => (field.endsWith('usd') ? sumDecimals(groups.map(g => g[field])) : groups.reduce((total, g) => total + g[field], 0));
+        assert.deepEqual({ served: sum('served'), used: sum('used'), received_usd: sum('received_usd'), paid_usd: sum('paid_usd') }, expected);
+      }
+      assert.equal(summary.by_model.reduce((sum, g) => sum + g.served + g.used, 0), expected.served + expected.used);
+    }
+  }
 });
