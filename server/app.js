@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { OLLAMA_URL } from './detect.js';
 import { Accounting } from './accounting.js';
 import { EngineError, EngineRegistry } from './engines.js';
+import { HUB_URL } from './hf-hub.js';
 import { createHttpServer } from './http.js';
 import { loadOrCreateIdentity } from './identity-store.js';
 import { Ledger } from './ledger.js';
@@ -23,7 +24,8 @@ const VERDICT_TOKENS = 16;
 
 // Starts a node: its engines, its place in the swarm and its local HTTP server.
 // `settings` are saved over the stored ones first. `ollamaUrl` is where a starter model is
-// fetched through Ollama. `replyInactivityMs` (how long a peer that owes a reply may stay
+// fetched through Ollama, and `hubUrl` where Hugging Face is asked for the license of a model whose
+// card is not on this device. `replyInactivityMs` (how long a peer that owes a reply may stay
 // silent) and `countersignTimeoutMs` (how long a peer has to sign a receipt) are the node's
 // own defaults unless given. `shell` is what a desktop app around the node offers it, and is
 // absent for a node on its own:
@@ -34,7 +36,7 @@ const VERDICT_TOKENS = 16;
 //   setLoginItem(on)  registers the app to start at login; absent where that cannot be done
 // The shell calls `sidecar.shellChanged()` when any of what it reports may have changed.
 // Resolves to { sidecar, url, close }.
-export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings: initial = {}, apiKey, ollamaUrl = OLLAMA_URL, replyInactivityMs, countersignTimeoutMs, shell = null }) {
+export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings: initial = {}, apiKey, ollamaUrl = OLLAMA_URL, hubUrl = HUB_URL, replyInactivityMs, countersignTimeoutMs, shell = null }) {
   await mkdir(dataDir, { recursive: true });
   const identity = await loadOrCreateIdentity(join(dataDir, 'identity.json'));
   const settings = await SettingsStore.open(join(dataDir, 'settings.json'));
@@ -42,7 +44,7 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
   const ledger = await Ledger.open(join(dataDir, 'ledger.json'));
   const receipts = await ReceiptStore.open(join(dataDir, 'receipts.jsonl'), identity.peerId);
   const remembered = await RememberedPeers.open(join(dataDir, 'peers.json'));
-  const facts = await ModelFacts.open(join(dataDir, 'model-facts.json'));
+  const facts = await ModelFacts.open(join(dataDir, 'model-facts.json'), { lookup: { baseUrl: hubUrl, enabled: () => settings.get('license_lookup') } });
   const registry = new EngineRegistry(apiKey, facts);
   // Both files are the owner's own statements, read once: a change takes effect when the node starts again.
   const licenseOverrides = await loadLicenseOverrides(join(dataDir, 'licenses.json'));
@@ -63,7 +65,8 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
   const starter = new Starter({ engineUrl: ollamaUrl });
   const sidecar = new Sidecar({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, shell });
 
-  // A fingerprint that took time to work out changes the model's id, which peers and the page are then told.
+  // A fingerprint that took time to work out changes the model's id, and a license that was looked up
+  // changes what may be shared and sold; peers and the page are then told.
   const reidentify = () => sidecar.refreshEngines();
   facts.on('changed', reidentify);
   await network.start();
@@ -73,6 +76,7 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
   let closing = null;
   const shutDown = async () => {
     facts.off('changed', reidentify);
+    await facts.close();
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
     await sidecar.stop();

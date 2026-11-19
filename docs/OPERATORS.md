@@ -45,13 +45,15 @@ Every model is private until you share it: tick it in the Models list, use **Sha
 
 ## Model licenses
 
-A model's license decides whether you may serve it and whether you may charge. Sidecar reads the license a model declares (in its GGUF file or model card), never its name, and looks it up in `server/license-terms.js`.
+A model's license decides whether you may serve it and whether you may charge. Sidecar reads the license a model declares, never its name, and looks it up in `server/license-terms.js`. The Models view says where each was read.
 
-- A model whose license forbids sharing is not offered to peers.
-- A model that declares no license, or one nobody has read, is `unknown`: shared for credit if you share it, marked "license unknown", and not sold.
-- A declaration can be wrong, above all on re-uploads. You remain responsible.
+- For a Hugging Face model whose card is not on your device, the node asks huggingface.co once, sending only the repository's name and revision: no token, nothing about you or your prompts. Settings or `--no-license-lookup` turns this off.
+- What it finds counts like a declared license: it is the publisher's own statement about that repository.
+- A re-upload, such as a community conversion, states its own license, which may differ from the original's and may be wrong. You remain responsible.
+- A license that forbids sharing keeps the model from peers.
+- No license, or one nobody has read, is `unknown`: shared for credit, marked "license unknown", not sold.
 
-To state your own terms, create `licenses.json` in the data directory, keyed by the model's name as your engine reports it, and restart the node:
+To state your own terms, write `licenses.json` in the data directory, keyed by the model's name as your engine reports it, and restart:
 
 ```json
 {

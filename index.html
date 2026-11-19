@@ -419,6 +419,10 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <label for="engine-address">Another address</label>
       <div class="inline"><input type="url" id="engine-address" placeholder="http://192.168.1.20:8000/v1" spellcheck="false"><button type="button" class="btn" id="engine-add">Add</button></div>
       <p class="hint">Engines running on this device at their usual addresses are found for you: Ollama, LM Studio, llama.cpp, vLLM, MLX, Jan, KoboldCpp and others. Start one, then press Check engines.</p>
+      <label>Model licenses</label>
+      <div class="choices">
+        <label class="choice"><input type="checkbox" id="s-license_lookup"><span class="choice-main"><strong>Look up licenses on Hugging Face</strong><span>For a model from Hugging Face whose license is not on this device, your node asks huggingface.co once, sending the repository's name and revision and nothing about you or what you type.</span></span></label>
+      </div>
       <h3>Serving peers</h3>
       <label for="s-refuse_threshold">Lowest balance for a newcomer (negative)</label><input type="number" id="s-refuse_threshold" max="-1" step="1">
       <label for="s-unconfirmed_credit_cap">Most credit for work done for others</label><input type="number" id="s-unconfirmed_credit_cap" min="0" step="1">
@@ -839,14 +843,29 @@ function identityFacts(model) {
   ];
 }
 
-// What is known of a local model's license, as rows for the details pane.
-function licenseFacts({ license, sellable }) {
+const HUGGING_FACE = 'https://huggingface.co';
+// Who the license shown for a local model is taken from, by the source the node gives.
+const LICENSE_ORIGINS = {
+  'model-file': () => 'Declared in the model file',
+  ollama: () => 'From Ollama',
+  'local-card': () => 'From the model\'s card in the local cache',
+  'hugging-face': ({ checked_at: checked }) => `From the model's page on Hugging Face (checked ${esc(new Date(checked).toLocaleDateString())})`,
+  owner: () => 'Stated by you in <code>licenses.json</code>',
+};
+
+// What is known of a local model's license, as rows for the details pane. The models it
+// was made from are named for the owner to check; their licenses are not taken for this model's.
+function licenseFacts({ license, sellable, base_models: bases }) {
+  const origin = LICENSE_ORIGINS[license.provenance.source]?.(license.provenance) ?? 'Nowhere: the model declares no license';
+  const madeFrom = (bases ?? []).map(id => `<a href="${HUGGING_FACE}/${esc(id)}" target="_blank" rel="noopener">${esc(id)}</a>`).join(', ');
   const source = /^https?:\/\//.test(license.source_url ?? '')
     ? `<a href="${esc(license.source_url)}" target="_blank" rel="noopener">${esc(license.source_url)}</a>`
     : esc(license.source_url ?? 'None on record');
   const declared = license.declared ? esc(license.declared.name ?? license.declared.id) : 'none';
   return [
     ['License', license.license === 'unknown' ? `Not known. The model declares ${declared}, and nobody has read those terms` : esc(license.license)],
+    ['Where stated', origin],
+    ...(madeFrom ? [['Made from', `${madeFrom}. Its license may differ from this model's`]] : []),
     ['Sharing', PERMISSIONS[license.sharing]],
     ['Paid serving', `${PERMISSIONS[license.paid_serving]}${sellable ? '' : '. This model will not be sold'}`],
     ['Conditions', license.conditions.map(esc).join('<br>') || 'None on record'],
@@ -1592,6 +1611,7 @@ $('engine-add').addEventListener('click', async () => {
 function fillSettings() {
   for (const [key, field] of Object.entries(SETTING_FIELDS)) $(`s-${key}`).value = field.show(state.settings[key]);
   $('s-peer-id').value = state.peer_id;
+  $('s-license_lookup').checked = state.settings.license_lookup;
   $('unsigned-limit').textContent = state.unsigned_receipt_limit;
 }
 
@@ -1612,6 +1632,17 @@ $('settings-form').addEventListener('submit', async e => {
   } catch (err) {
     const reasons = Object.entries(err.errors ?? {}).map(([key, reason]) => `${key}: ${reason}`).join('; ');
     showSettingsStatus(reasons || err.message, 'err');
+  }
+});
+
+// Takes effect as soon as it is changed, so that nothing more is asked after the owner says no.
+$('s-license_lookup').addEventListener('change', async ({ target }) => {
+  try {
+    applyState(await api('PUT', '/api/settings', { license_lookup: target.checked }));
+    showSettingsStatus('Settings saved', 'ok');
+  } catch (err) {
+    target.checked = state.settings.license_lookup;
+    showSettingsStatus(err.message, 'err');
   }
 });
 

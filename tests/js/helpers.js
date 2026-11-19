@@ -184,7 +184,8 @@ export const sharing = engine => ({ engines: [engine.url], shared_models: [engin
 // A node on its own scratch directory, listening on a free port, once it has settled. `timeouts`
 // shortens the waits a node has for a peer that stays silent (`replyInactivityMs`, `countersignTimeoutMs`).
 export async function startNode(t, settings, dataDir, timeouts) {
-  const node = await startSidecar({ dataDir: dataDir ?? await scratchDir(), port: 0, settings, ...timeouts });
+  // A test node asks no public server anything, so licenses are not looked up on Hugging Face.
+  const node = await startSidecar({ dataDir: dataDir ?? await scratchDir(), port: 0, settings: { license_lookup: false, ...settings }, ...timeouts });
   t.after(() => node.close());
   await stateWhen(node, settled);
   return node;

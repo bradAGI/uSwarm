@@ -32,6 +32,9 @@ export const DEFAULT_SETTINGS = {
   max_tokens: 2048,
   // Names of models, as the engines report them, that are offered to peers. A model is private until its owner lists it here.
   shared_models: [],
+  // For a model from Hugging Face whose card is not on this device, ask huggingface.co once what
+  // license the repository declares. Only the repository's name and revision are sent.
+  license_lookup: true,
   // Name of a safety model one of the engines serves, asked about every peer request before it is answered. Empty for none.
   moderation_model: '',
   // Most peer requests served at once, across all peers.
@@ -93,6 +96,7 @@ const RULES = {
   max_price: positiveNumber,
   max_price_credits: positiveInteger,
   shared_models: [isModelList, `Must be a list of at most ${MAX_SHARED_MODELS} model names`],
+  license_lookup: boolean,
   start_at_login: boolean,
   share_when_idle: boolean,
   // Zero is allowed: the owner is then always away long enough.

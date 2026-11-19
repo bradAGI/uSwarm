@@ -339,9 +339,23 @@ Each provider judges for itself, so the asking node takes a declined request to 
 
 ### Model licenses
 
-A model is under the license it declares: the `general.license` of its GGUF file, or the `license` of its model card in the Hugging Face cache. Nothing is inferred from a model's name. `server/license-terms.js` records, per license and never per model, whether sharing and paid serving are allowed, the conditions, and where the terms were read. Each model on your device is shown with that.
+A model is under the license it declares: the `general.license` of its GGUF file, or the `license` of its model card. Nothing is inferred from a model's name. `server/license-terms.js` records, per license and never per model, whether sharing and paid serving are allowed, the conditions, and where the terms were read. Each model on your device is shown with that.
 
 A model whose license forbids sharing is not offered to peers, whatever you choose. A model that declares no license, or one nobody has read, is unknown: it can still be shared for credit, marked "license unknown", and is never sold. `licenses.json` in the data directory states terms of your own; see the [operator's guide](docs/OPERATORS.md). The state the node pushes carries, for each model, `shareable` and `sellable`; `sellable` is true only when the license allows paid serving, and nothing is sold yet.
+
+**Looking a license up.** MLX and vLLM serve a Hugging Face repository from the local cache, and the cache often holds the weights without the model card. For such a model the node asks Hugging Face what the card declares:
+
+```
+GET https://huggingface.co/api/models/<repository>/revision/<commit>?expand[]=cardData
+```
+
+- **What is sent:** the repository's name and the commit the cache holds, to huggingface.co, under the client name `sidecar`. No token is sent, even when one is in the environment or the Hugging Face cache, and nothing about you, your other models or your chats. This is the only request the node makes to an outside service about a model.
+- **When:** once per repository and revision, in the background, two at a time; neither starting nor serving waits for it. The answer is kept in `model-facts.json` with the URL read, the revision and the time, and is not asked for again. A lookup that fails is kept with its reason and tried again after 15 minutes, then after twice as long each time, up to a week; a rate limit is waited out for as long as Hugging Face says.
+- **Which license:** the one the card declared at the revision you hold, not what the repository says today. A gated repository answers like any other. A renamed one is read where Hugging Face redirects to, and a redirect to any other site is not followed. A private or deleted repository cannot be read, and its model stays unknown.
+- **Conversions:** a re-upload such as an `mlx-community` conversion is under the license its own card declares. When it declares none, the model is unknown: the license of the model it names as its `base_model` is never taken in its place, and the details pane links that model so you can check.
+- **Turning it off:** untick **Look up licenses on Hugging Face** in Settings, set `license_lookup` to `false`, or start the node with `--no-license-lookup`. What was already learned is kept.
+
+A license looked up decides sharing and selling exactly as a declared one does, since it is the same card read from its publisher instead of from your disk. The details pane of each model says where its license was read: the model file, Ollama, the card in the local cache, the model's page on Hugging Face with the date it was checked, or your `licenses.json`, which always wins. The state carries the same as `license.provenance` (`source`, `url`, `checked_at`).
 
 ### Finding and reaching peers
 
@@ -391,6 +405,7 @@ Edit these in the app, or pass them when starting a node. They are saved in `set
 | `newcomer_budget` | `--newcomer-budget` | `16384` | Most all peers together may owe you with nothing behind it; past it, newcomers get no credit. Not below the credit one newcomer gets |
 | `max_tokens` | `--max-tokens` | `2048` | Most tokens one peer request may generate |
 | `max_concurrent` | `--max-concurrent` | `4` | Most peer requests served at once |
+| `license_lookup` | `--no-license-lookup` | `true` | For a model from Hugging Face whose card is not on this device, ask huggingface.co once what license its repository declares; only the repository's name and revision are sent |
 | `moderation_model` | `--moderation-model` | (empty) | Name of a safety model one of your engines serves, asked about every peer request; while it cannot answer, peer requests are refused |
 | `price_floor` | `--price-floor` | `1` | Lowest price asked for a model, as a multiple of its default price |
 | `price_ceiling` | `--price-ceiling` | `4` | Highest price demand may push a model to, as a multiple of its default price; not below `price_floor` |
@@ -410,7 +425,7 @@ Edit these in the app, or pass them when starting a node. They are saved in `set
 
 Earlier versions shared every model except those in `private_models`. A settings file that still has that list keeps its meaning once: the first time the node starts and has asked its engines, every model they list that is not in the old list is put in `shared_models`, the file is rewritten without `private_models`, and one line in the log says how many models stay shared. A model that appears later is private. An engine that cannot be reached at that first start contributes no models, so its models end up private; share them again in the Models list.
 
-The data directory also holds the identity key, the ledger (`ledger.json`), the receipts (`receipts.jsonl`) and what was read of your model files (`model-facts.json`: headers, hashes, and whether a model answered a chat; delete it and it is worked out again). Two more files in it are yours to write, and are read when the node starts: `blocked-terms.txt`, words and phrases the content check refuses (one per line, `#` for comments), and `licenses.json`, the license terms you hold for your models.
+The data directory also holds the identity key, the ledger (`ledger.json`), the receipts (`receipts.jsonl`) and what was read of your model files (`model-facts.json`: headers, hashes, whether a model answered a chat, and the licenses looked up on Hugging Face; delete it and it is worked out again). Two more files in it are yours to write, and are read when the node starts: `blocked-terms.txt`, words and phrases the content check refuses (one per line, `#` for comments), and `licenses.json`, the license terms you hold for your models.
 
 ## Operators
 

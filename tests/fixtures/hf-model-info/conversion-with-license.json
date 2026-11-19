@@ -1,0 +1,7 @@
+{
+  "url": "https://huggingface.co/api/models/mlx-community/Qwen2.5-0.5B-Instruct-4bit/revision/a5339a4131f135d0fdc6a5c8b5bbed2753bbe0f3?expand[]=cardData",
+  "fetched": "2026-11-19",
+  "status": 200,
+  "location": null,
+  "body": "{\"_id\":\"66eb1e67d32bb9589c729246\",\"id\":\"mlx-community/Qwen2.5-0.5B-Instruct-4bit\",\"cardData\":{\"base_model\":\"Qwen/Qwen2.5-0.5B\",\"language\":[\"en\"],\"license\":\"apache-2.0\",\"license_link\":\"https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/blob/main/LICENSE\",\"pipeline_tag\":\"text-generation\",\"tags\":[\"chat\",\"mlx\"]}}"
+}

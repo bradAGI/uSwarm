@@ -1,0 +1,7 @@
+{
+  "url": "https://huggingface.co/api/models/mlx-community/SmolLM-135M-Instruct-4bit/revision/642e06afe3fab57fd6cc518637c471af0a569e1e?expand[]=cardData",
+  "fetched": "2026-11-19",
+  "status": 200,
+  "location": null,
+  "body": "{\"_id\":\"6696e0d58b2b1bd619807170\",\"id\":\"mlx-community/SmolLM-135M-Instruct-4bit\",\"cardData\":{\"language\":[\"en\"],\"library_name\":\"transformers\",\"license\":\"apache-2.0\",\"tags\":[\"mlx\"]}}"
+}

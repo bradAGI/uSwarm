@@ -1,0 +1,7 @@
+{
+  "url": "https://huggingface.co/api/models/google/gemma-2-2b-it/revision/299a8560bedf22ed1c72a8a11e7dce4a7f9f51f8?expand[]=cardData",
+  "fetched": "2026-11-19",
+  "status": 200,
+  "location": null,
+  "body": "{\"_id\":\"669650bb11dbbf600cf4dcf0\",\"id\":\"google/gemma-2-2b-it\",\"cardData\":{\"license\":\"gemma\",\"library_name\":\"transformers\",\"pipeline_tag\":\"text-generation\",\"extra_gated_heading\":\"Access Gemma on Hugging Face\",\"extra_gated_prompt\":\"To access Gemma on Hugging Face, you’re required to review and agree to Google’s usage license. To do this, please ensure you’re logged in to Hugging Face and click below. Requests are processed immediately.\",\"extra_gated_button_content\":\"Acknowledge license\",\"tags\":[\"conversational\"],\"base_model\":\"google/gemma-2-2b\"}}"
+}

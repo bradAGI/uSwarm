@@ -1,0 +1,7 @@
+{
+  "url": "https://huggingface.co/api/models/mlx-community/DeepSeek-R1-Distill-Qwen-1.5B-4bit/revision/933185be1b8f81d9a21dcfa15ff73470d3545240?expand[]=cardData",
+  "fetched": "2026-11-19",
+  "status": 200,
+  "location": null,
+  "body": "{\"_id\":\"678e60f5e5386b5aa1828f34\",\"id\":\"mlx-community/DeepSeek-R1-Distill-Qwen-1.5B-4bit\",\"cardData\":{\"base_model\":\"deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B\",\"tags\":[\"mlx\"]}}"
+}

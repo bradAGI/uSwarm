@@ -26,6 +26,8 @@ const USAGE = `Usage: node server/node.js [options]
                            this node knows only from receipts
   --newcomer-budget <n>    Most all peers together may owe with nothing behind it; past it, newcomers
                            get no credit
+  --no-license-lookup      Never ask huggingface.co for the license of a model whose card is not on this
+                           device. Asking sends the repository's name and revision, and nothing else
   --moderation-model <m>   Safety model on one of the engines that judges every peer request ("" for none)
   --price-floor <x>        Lowest price asked for a model, as a multiple of its default price
   --price-ceiling <x>      Highest price demand may push a model to, as a multiple of its default price
@@ -57,6 +59,7 @@ function readOptions() {
       'unconfirmed-credit-cap': { type: 'string' },
       'newcomer-budget': { type: 'string' },
       'moderation-model': { type: 'string' },
+      'no-license-lookup': { type: 'boolean' },
       'price-floor': { type: 'string' },
       'price-ceiling': { type: 'string' },
       'max-price': { type: 'string' },
@@ -82,6 +85,8 @@ function readOptions() {
     unconfirmed_credit_cap: values['unconfirmed-credit-cap'] && Number(values['unconfirmed-credit-cap']),
     newcomer_budget: values['newcomer-budget'] && Number(values['newcomer-budget']),
     moderation_model: values['moderation-model'],
+    // Given, it turns lookups off; left out, the stored choice stands.
+    license_lookup: values['no-license-lookup'] ? false : undefined,
     price_floor: values['price-floor'] && Number(values['price-floor']),
     price_ceiling: values['price-ceiling'] && Number(values['price-ceiling']),
     max_price: values['max-price'] && Number(values['max-price']),

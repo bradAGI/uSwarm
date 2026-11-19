@@ -102,6 +102,10 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   assert.deepEqual([stored.price_floor, stored.price_ceiling, stored.max_price], [1.5, 6, 2.5]);
   assert.deepEqual([stored.nostr_relays, stored.dht_bootstrap, stored.iroh_relays], [[], ['127.0.0.1:9', 'localhost:10'], []]);
   assert.equal(stored.moderation_model, engine.model);
+  // Looking licenses up on Hugging Face is on until its owner turns it off, which holds at once.
+  assert.equal(stored.license_lookup, true);
+  await answered(page, page.locator('#s-license_lookup').uncheck());
+  assert.equal((await readJson(join(profile, 'settings.json'))).license_lookup, false);
 
   // The model the engine serves is listed, and opening it leads to a chat it answers.
   await page.locator('#nav [data-filter="local"]').click();

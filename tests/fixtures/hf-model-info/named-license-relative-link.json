@@ -1,0 +1,7 @@
+{
+  "url": "https://huggingface.co/api/models/deepseek-ai/deepseek-coder-1.3b-instruct/revision/e063262dac8366fc1f28a4da0ff3c50ea66259ca?expand[]=cardData",
+  "fetched": "2026-11-19",
+  "status": 200,
+  "location": null,
+  "body": "{\"_id\":\"653e537c06a7bb4b1d90eff1\",\"id\":\"deepseek-ai/deepseek-coder-1.3b-instruct\",\"cardData\":{\"license\":\"other\",\"license_name\":\"deepseek\",\"license_link\":\"LICENSE\"}}"
+}

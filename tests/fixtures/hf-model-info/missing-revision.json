@@ -1,0 +1,7 @@
+{
+  "url": "https://huggingface.co/api/models/mlx-community/SmolLM-135M-Instruct-4bit/revision/0000000000000000000000000000000000000000?expand[]=cardData",
+  "fetched": "2026-11-19",
+  "status": 404,
+  "location": null,
+  "body": "{\"error\":\"Invalid rev id: 0000000000000000000000000000000000000000\"}"
+}

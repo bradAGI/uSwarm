@@ -1,7 +1,9 @@
 // What is known of the models the engines serve, read from the models themselves and
 // never guessed from a name: the metadata and tensor table of a GGUF file, what Ollama
 // reports of the file it holds, or the card, config and safetensors headers of a
-// repository in the local Hugging Face cache. Nothing is looked up on the network.
+// repository in the local Hugging Face cache. One thing only is ever asked of the
+// network, and only when the owner allows it: the card of a cached repository whose
+// card was not downloaded with it (server/hf-hub.js).
 //
 // A record of facts:
 //   source           where they were read: one of SOURCES, or null when nothing could be
@@ -13,6 +15,12 @@
 //   architecture     `general.architecture` or the config's `model_type`
 //   declared_name    `general.name`
 //   license          { id, name, link } as declared; see license-terms.js for what it allows
+//   license_source   where the license was read: 'model-file' (the GGUF header), 'ollama',
+//                    'local-card' (the card in the local cache) or 'hugging-face' (the
+//                    card of that repository and revision, looked up on the hub)
+//   license_lookup   for a license looked up, { url, checked_at }: what was read, and when
+//   base_models      the repositories the card names as what the model was made from;
+//                    shown to the owner, and never followed to find a license
 //   fingerprint      { kind, value } naming the exact weights, of a kind in lib/protocol.js
 //   hashing          true while a fingerprint is still being worked out
 //   manifest_digest  from Ollama, the digest of the tag's manifest, which covers the
@@ -37,11 +45,12 @@ import { readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 
 import { GgufError, readGguf } from './gguf-header.js';
-import { countWeights, findSnapshot, hubCacheDir, readCard, readConfig } from './hf-snapshot.js';
+import { HubCards } from './hf-hub.js';
+import { baseModelsOf, countWeights, findSnapshot, hubCacheDir, readCard, readConfig } from './hf-snapshot.js';
 
 export const SOURCES = ['gguf-file', 'ollama', 'hf-cache', 'engine'];
 
-const FACT_FIELDS = ['format', 'parameters', 'bits_per_weight', 'file_bytes', 'architecture', 'declared_name', 'license', 'fingerprint', 'manifest_digest'];
+const FACT_FIELDS = ['format', 'parameters', 'bits_per_weight', 'file_bytes', 'architecture', 'declared_name', 'license', 'license_source', 'license_lookup', 'base_models', 'fingerprint', 'manifest_digest'];
 const NOTHING = Object.freeze({ source: null, ...Object.fromEntries(FACT_FIELDS.map(field => [field, null])), hashing: false });
 
 // An engine on this machine answers at once; this bounds the wait on one that accepts and then says nothing.
@@ -55,6 +64,7 @@ const LOOPBACK_HOST = /^(localhost|127(\.\d{1,3}){3}|\[::1\])$/;
 // The OpenAI-compatible API sits under this path; an engine's own endpoints sit beside it.
 const OPENAI_SUFFIX = /\/v1$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
+const WEB_LINK = /^https?:\/\//i;
 // A file kept under the SHA-256 of its content, as the Hugging Face cache and Ollama keep weights.
 const CONTENT_ADDRESSED = /[\\/]blobs[\\/](?:sha256-)?([0-9a-f]{64})$/;
 // The first line of an Ollama Modelfile that names a file: the weights. A projector or an adapter comes after it.
@@ -70,19 +80,30 @@ const isUnreadable = e => e instanceof GgufError || e.syscall !== undefined;
 
 const record = (source, known) => ({ ...NOTHING, source, ...known });
 
+// A link is kept only when it can be followed from anywhere: cards also give paths within their repository.
+const webLink = value => (WEB_LINK.test(value ?? '') && URL.canParse(value) ? value : null);
+
+// The one way a declared license is read, wherever it was declared.
 function licenseFrom(id, name, link) {
   // A card may list several licenses; which one covers the weights it does not say.
   const [only] = Array.isArray(id) && id.length === 1 ? id : [id];
-  const license = { id: text(only)?.toLowerCase() ?? null, name: text(name), link: text(link) };
+  const license = { id: text(only)?.toLowerCase() ?? null, name: text(name), link: webLink(text(link)) };
   return license.id || license.name ? license : null;
 }
 
-const declaredInGguf = metadata => ({
-  format: 'gguf',
-  architecture: text(metadata['general.architecture']),
-  declared_name: text(metadata['general.name']),
-  license: licenseFrom(metadata['general.license'], metadata['general.license.name'], metadata['general.license.link']),
-});
+const licenseOnCard = card => licenseFrom(card?.license, card?.license_name, card?.license_link);
+
+// `source` is where the metadata was read, which is then where its license was.
+function declaredInGguf(metadata, source) {
+  const license = licenseFrom(metadata['general.license'], metadata['general.license.name'], metadata['general.license.link']);
+  return {
+    format: 'gguf',
+    architecture: text(metadata['general.architecture']),
+    declared_name: text(metadata['general.name']),
+    license,
+    license_source: license && source,
+  };
+}
 
 // The JSON an engine answers with, or null when it has no such endpoint.
 async function ask(url, apiKey, body) {
@@ -131,11 +152,14 @@ function servedRepo(entry) {
 // Reads the facts of the models the engines serve, and remembers what cost something to
 // find out in the file at `path`: the header and the hash of each model file, for as
 // long as the file keeps its size and modification time, and whether a fingerprinted
-// model answered a chat. Emits `changed` when a fingerprint that was being worked out
-// is ready and describing the models again is worthwhile.
+// model answered a chat, and what Hugging Face said of a card. Emits `changed` when a
+// fingerprint that was being worked out is ready, or a card that was asked for has been
+// read, and describing the models again is worthwhile.
 export class ModelFacts extends EventEmitter {
   #path;
   #hubCache;
+  #hub; // null for facts that are read from this device alone
+  #lookups; // what the hub said in earlier runs, kept as it was while there is no hub to ask
   #files; // model file -> { size, mtime_ms, header, sha256 }
   #chat; // model id -> whether the model answered a chat
   #hashing = new Set(); // the files waiting to be read or being read
@@ -143,22 +167,31 @@ export class ModelFacts extends EventEmitter {
   #queue = Promise.resolve();
   #saving = Promise.resolve();
 
-  constructor(path, hubCache, { files = {}, chat = {} }) {
+  constructor(path, hubCache, lookup, { files = {}, chat = {}, lookups = {} }) {
     super();
     this.#path = path;
     this.#hubCache = hubCache;
     this.#files = new Map(Object.entries(files));
     this.#chat = new Map(Object.entries(chat));
+    this.#lookups = lookups;
+    this.#hub = lookup && new HubCards({ ...lookup, records: lookups });
+    this.#hub?.on('recorded', async answered => {
+      await this.#save();
+      if (answered) this.emit('changed');
+    });
   }
 
-  static async open(path, { hubCache = hubCacheDir() } = {}) {
+  // `lookup` allows asking Hugging Face for a card that is not on this device, as
+  // { enabled, baseUrl }: the owner's switch, read before every request, and where the hub
+  // is when it is not the real one. Without it nothing is ever asked.
+  static async open(path, { hubCache = hubCacheDir(), lookup = null } = {}) {
     let stored = {};
     try {
       stored = JSON.parse(await readFile(path, 'utf8'));
     } catch (e) {
       if (e.code !== 'ENOENT') throw e;
     }
-    return new ModelFacts(path, hubCache, stored);
+    return new ModelFacts(path, hubCache, lookup, stored);
   }
 
   // Resolves to a Map from each of `names`, the models an engine lists, to its facts.
@@ -185,7 +218,7 @@ export class ModelFacts extends EventEmitter {
         parameters,
         bits_per_weight: bitsPerWeight(header.tensor_bytes, parameters),
         file_bytes: header.file_bytes,
-        ...declaredInGguf(header.metadata),
+        ...declaredInGguf(header.metadata, 'model-file'),
         fingerprint,
         hashing: !fingerprint && header.files.some(file => this.#hashing.has(file)),
       });
@@ -201,13 +234,23 @@ export class ModelFacts extends EventEmitter {
     if (!snapshot) return NOTHING;
     const [card, config] = await Promise.all([readCard(snapshot.dir), readConfig(snapshot.dir)]);
     const weights = await countWeights(snapshot.dir, config?.quantization);
+    const onDevice = licenseOnCard(card);
+    // The card of this repository at this revision is its publisher's own statement about
+    // these weights, wherever it is read, so a license looked up counts as much as one read
+    // from the cache. What the card says of the model it was made from is shown and no
+    // more: that model's license is someone else's statement about other weights.
+    const lookedUp = onDevice ? null : this.#hub?.cardOf(repoId, snapshot.commit) ?? null;
+    const license = onDevice ?? licenseOnCard(lookedUp?.card);
     return record('hf-cache', {
       format: weights && 'safetensors',
       parameters: weights?.parameters ?? null,
       bits_per_weight: bitsPerWeight(weights?.tensor_bytes, weights?.parameters),
       file_bytes: weights?.file_bytes ?? null,
       architecture: text(config?.model_type),
-      license: licenseFrom(card?.license, card?.license_name, card?.license_link),
+      license,
+      license_source: license && (onDevice ? 'local-card' : 'hugging-face'),
+      license_lookup: license && !onDevice ? { url: lookedUp.url, checked_at: lookedUp.checked_at } : null,
+      base_models: baseModelsOf(card) ?? baseModelsOf(lookedUp?.card),
       // The hub takes a repository's name in any case, so one spelling stands for all.
       fingerprint: { kind: 'hf-revision', value: `${repoId.toLowerCase()}@${snapshot.commit}` },
     });
@@ -225,10 +268,17 @@ export class ModelFacts extends EventEmitter {
     await this.#save();
   }
 
+  // Stops asking the hub, and resolves once what was learned is on disk.
+  close() {
+    this.#hub?.close();
+    return this.#saving;
+  }
+
   // Writes are chained and go through a rename so a crash never leaves half a file.
   #save() {
     this.#saving = this.#saving.then(async () => {
-      await writeFile(`${this.#path}.tmp`, JSON.stringify({ files: Object.fromEntries(this.#files), chat: Object.fromEntries(this.#chat) }));
+      const kept = { files: Object.fromEntries(this.#files), chat: Object.fromEntries(this.#chat), lookups: this.#hub?.records() ?? this.#lookups };
+      await writeFile(`${this.#path}.tmp`, JSON.stringify(kept));
       await rename(`${this.#path}.tmp`, this.#path);
     });
     return this.#saving;
@@ -315,7 +365,7 @@ export class ModelFacts extends EventEmitter {
         parameters,
         bits_per_weight: bitsPerWeight(fileBytes, parameters),
         file_bytes: fileBytes,
-        ...declaredInGguf(shown.model_info),
+        ...declaredInGguf(shown.model_info, 'ollama'),
         fingerprint: weights ? sha256Of(weights) : null,
         manifest_digest: SHA256_HEX.test(listed.digest ?? '') ? listed.digest : null,
       });

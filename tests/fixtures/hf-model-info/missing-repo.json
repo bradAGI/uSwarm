@@ -1,0 +1,7 @@
+{
+  "url": "https://huggingface.co/api/models/no-such-org-xyz/no-such-model-xyz/revision/0000000000000000000000000000000000000000?expand[]=cardData",
+  "fetched": "2026-11-19",
+  "status": 401,
+  "location": null,
+  "body": "{\"error\":\"Invalid username or password.\"}"
+}

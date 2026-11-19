@@ -18,6 +18,7 @@ import { Engine, modelIdOf } from '../../server/engines.js';
 import { readGguf } from '../../server/gguf-header.js';
 import { countWeights, findSnapshot, hubCacheDir, readConfig } from '../../server/hf-snapshot.js';
 import { LICENSE_TERMS, PERMISSIONS, UNKNOWN_TERMS, licenseKey, termsOf } from '../../server/license-terms.js';
+import { LICENSE_SOURCES } from '../../server/licenses.js';
 import { ModelFacts, SOURCES } from '../../server/model-facts.js';
 import { BIG_ENDIAN_MODEL, ENGINES, MLX_MODEL, MODEL, MODEL_FINGERPRINT, MODEL_PARAMETERS, ON_APPLE_SILICON, ROOT, freePort, scratchDir, sha256OfFile, startNode, startUntil } from './helpers.js';
 
@@ -31,7 +32,7 @@ const OLLAMA_MANIFEST_TYPE = 'application/vnd.docker.distribution.manifest.v2+js
 const OLLAMA_WEIGHTS_TYPE = 'application/vnd.ollama.image.model';
 // The weights of SmolLM-135M-Instruct, as its publisher's files and every GGUF made from them count them.
 const SMOLLM_PARAMETERS = 134_515_008;
-const EVERY_FIELD = ['format', 'parameters', 'bits_per_weight', 'file_bytes', 'architecture', 'declared_name', 'license', 'fingerprint', 'manifest_digest'];
+const EVERY_FIELD = ['format', 'parameters', 'bits_per_weight', 'file_bytes', 'architecture', 'declared_name', 'license', 'license_source', 'license_lookup', 'base_models', 'fingerprint', 'manifest_digest'];
 const COMMIT = 'a'.repeat(40);
 const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] };
 const run = promisify(execFile);
@@ -78,6 +79,10 @@ function assertWellFormed(facts) {
   assert.ok(facts.source === null || SOURCES.includes(facts.source));
   assert.deepEqual(Object.keys(facts).sort(), ['source', 'hashing', ...EVERY_FIELD].sort());
   if (facts.license) assert.ok(facts.license.id !== null || facts.license.name !== null);
+  // A license always says where it was read, and nothing is cited for a license that is not there.
+  assert.equal(facts.license === null, facts.license_source === null);
+  if (facts.license) assert.ok(LICENSE_SOURCES.includes(facts.license_source));
+  assert.equal(facts.license_lookup !== null, facts.license_source === 'hugging-face');
   if (facts.parameters !== null) assert.ok(Number.isSafeInteger(facts.parameters) && facts.parameters > 0);
   // Whatever fingerprint a node works out for itself is one a peer would accept on the wire.
   if (facts.fingerprint) assert.deepEqual(normalizeFingerprint(facts.fingerprint), facts.fingerprint);
@@ -125,6 +130,9 @@ test('a GGUF file gives the facts in its header, and its fingerprint once the fi
     architecture: header.metadata['general.architecture'],
     declared_name: header.metadata['general.name'],
     license: null,
+    license_source: null,
+    license_lookup: null,
+    base_models: null,
     manifest_digest: null,
   };
 
@@ -427,7 +435,7 @@ test('Ollama states the SHA-256 of the weights it holds, the same its registry p
   assert.deepEqual([facts.source, facts.format, facts.parameters, facts.architecture], ['ollama', 'gguf', SMOLLM_PARAMETERS, 'llama']);
   assert.ok(facts.bits_per_weight > 4 && facts.bits_per_weight < 8, String(facts.bits_per_weight));
   assert.ok(facts.file_bytes >= weights.size);
-  assert.deepEqual(facts.license, { id: 'apache-2.0', name: null, link: null });
+  assert.deepEqual([facts.license, facts.license_source], [{ id: 'apache-2.0', name: null, link: null }, 'ollama']);
   assertWellFormed(facts);
   assert.equal(described.get('never-pulled:latest').source, null);
 });

@@ -1,6 +1,6 @@
 // Reads what a model in the local Hugging Face cache says about itself: the front
 // matter of its model card, its config.json, and the tensor shapes in the headers of
-// its safetensors files. The weights are never read, and nothing is fetched.
+// its safetensors files. The weights are never read, and nothing is fetched here.
 import { open, readFile, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -13,6 +13,8 @@ const COMMIT = /^[0-9a-f]{40}$/;
 const FRONT_MATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 // A card's front matter is a few dozen lines; the prose after it can be long.
 const MAX_CARD_BYTES = 2 ** 18;
+// A merge names a handful of models; more than this is not a list anyone reads.
+const MAX_BASE_MODELS = 8;
 const SAFETENSORS = /\.safetensors$/;
 const HEADER_LENGTH_BYTES = 8;
 // Headers of the largest models stay well under a megabyte.
@@ -88,6 +90,13 @@ export async function readCard(dir) {
     if (e instanceof yaml.YAMLException) return null;
     throw e;
   }
+}
+
+// The repositories a card says the model was made from, or null when it names none.
+// `card` is front matter from this device or from the hub, or null.
+export function baseModelsOf(card) {
+  const named = [card?.base_model].flat().filter(id => typeof id === 'string' && REPO_ID.test(id)).slice(0, MAX_BASE_MODELS);
+  return named.length ? named : null;
 }
 
 // config.json as an object, or null when it is absent or is not a JSON object.

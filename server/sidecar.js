@@ -177,7 +177,8 @@ export class Sidecar extends EventEmitter {
     }
     // Sharing a model again is the owner's way of having one that would not chat asked once more.
     await this.#registry.askAgain(after.shared_models.filter(name => !before.shared_models.includes(name)));
-    if (!sameList(before.engines, after.engines)) await this.refreshEngines();
+    // Lookups that were turned on start when the models are described again.
+    if (!sameList(before.engines, after.engines) || before.license_lookup !== after.license_lookup) await this.refreshEngines();
     else this.#modelsChanged();
     if (before.start_at_login !== after.start_at_login) this.#shell?.setLoginItem?.(after.start_at_login);
     this.#sharing.refresh();

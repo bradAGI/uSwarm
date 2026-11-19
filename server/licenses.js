@@ -16,6 +16,12 @@ const OVERRIDE_RULES = {
 
 export class InvalidLicenseOverrides extends Error {}
 
+// Where a license shown for a model can have come from: the model's own file, Ollama's
+// account of the file it holds, the model's card in the local Hugging Face cache, that
+// card as looked up on Hugging Face, or the owner's licenses.json.
+const STATED_BY_OWNER = 'owner';
+export const LICENSE_SOURCES = ['model-file', 'ollama', 'local-card', 'hugging-face', STATED_BY_OWNER];
+
 // A model is offered to peers unless its license is known to forbid it; one that declares
 // no license, or one nobody has read, is still shared. It is for sale only when its
 // license is known to allow that.
@@ -23,14 +29,22 @@ export const mayShare = record => record.sharing !== 'forbidden';
 export const maySell = record => record.paid_serving === 'allowed';
 
 // What the license of one of this node's models allows, as { license, paid_serving,
-// sharing, conditions, source_url, declared }. It follows from the license the model
-// itself declares (`declared`, the { id, name, link } in its facts, or null), unless
-// `overrides` (see loadLicenseOverrides) lists the model: the owner's statement then
-// replaces the verdict whole, and what it leaves out is unknown.
+// sharing, conditions, source_url, declared, provenance }. It follows from the license
+// the model itself declares (`declared`, the { id, name, link } in its facts, or null),
+// unless `overrides` (see loadLicenseOverrides) lists the model: the owner's statement
+// then replaces the verdict whole, and what it leaves out is unknown. `provenance` says
+// who that is taken from, as { source, url, checked_at }: one of LICENSE_SOURCES, or null
+// when nobody states a license, and for one looked up, what was read and when.
+//
+// A license looked up on Hugging Face decides sharing and selling as a declared one
+// does: it is the same card of the same repository at the same revision, read from its
+// publisher instead of from the disk. Either way it is the word of whoever uploaded that
+// repository, which for a re-upload is not the model's author, and may be wrong.
 export function licenseOf({ name, facts }, overrides = {}) {
   const stated = Object.hasOwn(overrides, name) ? overrides[name] : null;
   const { text_url, ...terms } = termsOf(stated ? null : facts.license);
-  return { ...terms, source_url: text_url, ...stated, declared: facts.license };
+  const provenance = { source: stated ? STATED_BY_OWNER : facts.license_source, url: null, checked_at: null, ...(!stated && facts.license_lookup) };
+  return { ...terms, source_url: text_url, ...stated, declared: facts.license, provenance };
 }
 
 // The owner's own statements about their models: a JSON object from model name, exactly

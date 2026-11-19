@@ -1,0 +1,7 @@
+{
+  "url": "https://huggingface.co/api/models/Qwen/Qwen2.5-3B-Instruct/revision/aa8e72537993ba99e69dfaafa59ed015b17504d1?expand[]=cardData",
+  "fetched": "2026-11-19",
+  "status": 200,
+  "location": null,
+  "body": "{\"_id\":\"66e98d74d4219fc3f1db215f\",\"id\":\"Qwen/Qwen2.5-3B-Instruct\",\"cardData\":{\"license\":\"other\",\"license_name\":\"qwen-research\",\"license_link\":\"https://huggingface.co/Qwen/Qwen2.5-3B-Instruct/blob/main/LICENSE\",\"language\":[\"en\"],\"pipeline_tag\":\"text-generation\",\"base_model\":\"Qwen/Qwen2.5-3B\",\"tags\":[\"chat\"],\"library_name\":\"transformers\"}}"
+}

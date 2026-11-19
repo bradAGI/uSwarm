@@ -1,0 +1,7 @@
+{
+  "url": "https://huggingface.co/api/models/google-bert/bert-base-uncased/revision/86b5e0934494bd15c9632b12f734a8a67f723594?expand[]=cardData",
+  "fetched": "2026-11-19",
+  "status": 200,
+  "location": null,
+  "body": "{\"_id\":\"621ffdc036468d709f174338\",\"id\":\"google-bert/bert-base-uncased\",\"cardData\":{\"language\":\"en\",\"tags\":[\"exbert\"],\"license\":\"apache-2.0\",\"datasets\":[\"bookcorpus\",\"wikipedia\"]}}"
+}

@@ -525,16 +525,16 @@ test('a model is shared and sold by the license its file declares, until its own
   const everything = { engines: engines.map(engine => engine.url), shared_models: engines.map(engine => engine.model) };
   const dataDir = await scratchDir();
   const verdicts = node => Object.fromEntries(node.sidecar.state().engines.flatMap(engine => engine.models)
-    .map(model => [model.name, [model.license.license, model.shared, model.shareable, model.sellable]]));
+    .map(model => [model.name, [model.license.license, model.shared, model.shareable, model.sellable, model.license.provenance.source]]));
 
   const provider = await startNode(t, { ...swarm, ...everything, nickname: 'keeper' }, dataDir);
   const consumer = await startNode(t, swarm);
   // The owner asked for all three to be shared; the license of each decides what comes of it.
   assert.deepEqual(verdicts(provider), {
-    'research-stories': ['Mistral Non-Production License', false, false, false],
-    'open-stories': ['Apache-2.0', true, true, true],
+    'research-stories': ['Mistral Non-Production License', false, false, false, 'model-file'],
+    'open-stories': ['Apache-2.0', true, true, true, 'model-file'],
     // No license declared: shared for credit, marked, and never sold.
-    'silent-stories': ['unknown', true, true, false],
+    'silent-stories': ['unknown', true, true, false, null],
   });
   const researchModel = provider.sidecar.state().engines[0].models[0];
   assert.deepEqual(researchModel.license.declared, { id: 'other', name: 'mnpl', link: null });
@@ -555,7 +555,7 @@ test('a model is shared and sold by the license its file declares, until its own
     'research-stories': { license: 'Negotiated terms', sharing: 'allowed', paid_serving: 'allowed', conditions, source_url: 'https://example.com/terms' },
   }));
   const restated = await startNode(t, {}, dataDir);
-  assert.deepEqual(verdicts(restated)['research-stories'], ['Negotiated terms', true, true, true]);
+  assert.deepEqual(verdicts(restated)['research-stories'], ['Negotiated terms', true, true, true, 'owner']);
   const { license } = restated.sidecar.state().engines[0].models[0];
   assert.deepEqual([license.conditions, license.source_url, license.declared], [conditions, 'https://example.com/terms', { id: 'other', name: 'mnpl', link: null }]);
   await stateWhen(consumer, seen => seen.network_models.some(model => model.model_id === researchModel.model_id));
@@ -564,10 +564,10 @@ test('a model is shared and sold by the license its file declares, until its own
 test('options given on the command line are saved as settings', { timeout: TIMEOUT_MS }, async t => {
   const dataDir = await scratchDir();
   const options = ['--port', '0', '--data-dir', dataDir, '--nostr-relays', '', '--dht-bootstrap', '127.0.0.1:9,localhost:10', '--iroh-relays', 'http://127.0.0.1:9', '--max-tokens', '64', '--max-concurrent', '3',
-    '--price-floor', '1.5', '--price-ceiling', '6', '--max-price', '2.5', '--max-price-credits', '99', '--share', 'one-model', '--share', 'another/model', '--moderation-model', 'llama-guard3:1b', '--refuse-threshold=-500', '--unconfirmed-credit-cap', '300', '--newcomer-budget', '900'];
+    '--price-floor', '1.5', '--price-ceiling', '6', '--max-price', '2.5', '--max-price-credits', '99', '--share', 'one-model', '--share', 'another/model', '--moderation-model', 'llama-guard3:1b', '--refuse-threshold=-500', '--unconfirmed-credit-cap', '300', '--newcomer-budget', '900', '--no-license-lookup'];
   await startUntil(t, process.execPath, [join(ROOT, 'server/node.js'), ...options], 'stdout', '"ready"');
   const saved = await readJson(join(dataDir, 'settings.json'));
-  const expected = { max_tokens: 64, max_concurrent: 3, price_floor: 1.5, price_ceiling: 6, max_price: 2.5, max_price_credits: 99, shared_models: ['one-model', 'another/model'], moderation_model: 'llama-guard3:1b', refuse_threshold: -500, unconfirmed_credit_cap: 300, newcomer_budget: 900, nostr_relays: [], dht_bootstrap: ['127.0.0.1:9', 'localhost:10'], iroh_relays: ['http://127.0.0.1:9'] };
+  const expected = { max_tokens: 64, max_concurrent: 3, price_floor: 1.5, price_ceiling: 6, max_price: 2.5, max_price_credits: 99, shared_models: ['one-model', 'another/model'], moderation_model: 'llama-guard3:1b', refuse_threshold: -500, unconfirmed_credit_cap: 300, newcomer_budget: 900, license_lookup: false, nostr_relays: [], dht_bootstrap: ['127.0.0.1:9', 'localhost:10'], iroh_relays: ['http://127.0.0.1:9'] };
   assert.deepEqual(Object.fromEntries(Object.keys(expected).map(key => [key, saved[key]])), expected);
 });
 
