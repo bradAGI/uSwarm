@@ -591,6 +591,39 @@ test('payments are switched on in the page only through the disclosure, the page
     journal.map(({ nonce, valid_before, ...entry }) => ({ ...entry, credits: String(entry.credits) })));
 });
 
+test('an owner makes a private group in the page, invites a peer, shares a model with it alone, and removes the peer', { timeout: TIMEOUT_MS }, async t => {
+  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
+  const swarm = { ...ALONE, nostr_relays: [relay.url] };
+  const friend = await startNode(t, { ...swarm, public_network: false });
+  const ask = () => request(friend, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID, mode: 'p2p' });
+  const { page, node } = await launchApp(t, { ...swarm, engines: [engine.url] });
+  await acceptNotice(page);
+  await page.locator('#nav [data-view="settings"]').click();
+  await settingsSection(page, 'groups');
+
+  await answered(page, page.locator('#g-public_network').uncheck());
+  await page.locator('#g-new-name').fill('Team');
+  await page.locator('#g-create').click();
+  const [group] = (await pushedStateWhen(node, state => state.groups.length === 1)).groups;
+  await page.locator(`[data-group="${group.group_id}"] [data-group-model="${engine.model}"]`).check();
+  await pushedStateWhen(node, state => state.groups[0].shared_models.includes(engine.model));
+  await page.locator('#g-invite-peer').fill(friend.sidecar.peerId);
+  await page.locator('#g-invite').click();
+  await page.locator('#g-copy-invite:not([disabled])').waitFor();
+  const invite = await page.locator('#g-invite-out').inputValue();
+  assert.equal((await request(friend, 'POST', '/api/groups/join', { invite })).status, 200);
+
+  // The model reaches the member, though it is shared with nobody else.
+  const owner = await stateOf(node);
+  assert.deepEqual([owner.settings.public_network, owner.settings.shared_models], [false, []]);
+  await stateWhen(friend, state => state.network_models.some(model => model.model_id === MODEL_ID));
+  assert.equal((await ask()).status, 200);
+
+  await page.locator(`[data-group="${group.group_id}"] [data-group-remove="${friend.sidecar.peerId}"]`).click();
+  await pushedStateWhen(node, state => state.groups[0].members.length === 1);
+  assert.notEqual((await ask()).status, 200);
+});
+
 test('the built app starts, updates enabled but not checking when told not to, and quits cleanly', { timeout: TIMEOUT_MS, skip: !BUILT_APP && 'set SIDECAR_BUILT_APP to the built executable' }, async t => {
   const { app, node } = await launchApp(t, { ...ALONE, auto_update: false }, BUILT_APP);
   const { shell } = await stateOf(node);
