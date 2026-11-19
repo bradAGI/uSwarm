@@ -14,7 +14,7 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   const engine = await ENGINES['llama-server'](t);
   const profile = await scratchDir();
   // Stored before first launch so the app never reaches for the public relays.
-  await writeFile(join(profile, 'settings.json'), JSON.stringify({ nostr_relays: [], iroh_relays: [] }));
+  await writeFile(join(profile, 'settings.json'), JSON.stringify({ nostr_relays: [], dht_bootstrap: [], iroh_relays: [] }));
   // Port 0: a free port, so the test never collides with a desktop app that is already open.
   const app = await electron.launch({ args: [ROOT, `--user-data-dir=${profile}`], env: { ...process.env, SIDECAR_PORT: '0' } });
   t.after(() => app.close());
@@ -30,11 +30,14 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   await page.locator('#s-price_floor').fill('1.5');
   await page.locator('#s-price_ceiling').fill('6');
   await page.locator('#s-max_price').fill('2.5');
+  // Entry points nobody answers at: the app joins the DHT in earnest and reaches no public server.
+  await page.locator('#s-dht_bootstrap').fill('127.0.0.1:9\nlocalhost:10');
   await page.locator('#settings-form .actions button').click();
   await page.locator('#settings-status.ok').waitFor();
   const stored = JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8'));
   assert.deepEqual([stored.engines, stored.nickname, stored.max_concurrent], [[engine.url], 'ada', 2]);
   assert.deepEqual([stored.price_floor, stored.price_ceiling, stored.max_price], [1.5, 6, 2.5]);
+  assert.deepEqual([stored.nostr_relays, stored.dht_bootstrap, stored.iroh_relays], [[], ['127.0.0.1:9', 'localhost:10'], []]);
 
   // The model the engine serves is listed, and opening it leads to a chat it answers.
   await page.locator('#nav [data-filter="local"]').click();

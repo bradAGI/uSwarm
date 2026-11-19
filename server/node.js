@@ -22,9 +22,12 @@ const USAGE = `Usage: node server/node.js [options]
   --price-floor <x>        Lowest price asked for a model, as a multiple of its default price
   --price-ceiling <x>      Highest price demand may push a model to, as a multiple of its default price
   --max-price <x>          Most this node pays a peer, as a multiple of the model's default price
-  --nostr-relays <a,b>     Nostr relays where nodes find each other, comma separated ("" to find nobody)
+  --nostr-relays <a,b>     Nostr relays where nodes find each other, comma separated ("" to use none)
+  --dht-bootstrap <a,b>    Entry points to the BitTorrent DHT, where nodes also find each other, each as
+                           host:port, comma separated ("" to stay out of the DHT)
   --iroh-relays <a,b>      iroh relays that help nodes connect, comma separated ("" for direct connections only)
-  --data-dir <dir>         Where the identity key, settings and ledger are kept (default: ~/.sidecar)
+  --data-dir <dir>         Where the identity key, settings, ledger and remembered peers are kept
+                           (default: ~/.sidecar)
 
   Options given here are saved as settings; the Settings page changes the same values.
   SIDECAR_ENGINE_API_KEY is sent as a bearer token to the engines when set.`;
@@ -43,6 +46,7 @@ function readOptions() {
       'price-ceiling': { type: 'string' },
       'max-price': { type: 'string' },
       'nostr-relays': { type: 'string' },
+      'dht-bootstrap': { type: 'string' },
       'iroh-relays': { type: 'string' },
       'data-dir': { type: 'string', default: join(homedir(), '.sidecar') },
       help: { type: 'boolean', default: false },
@@ -62,6 +66,7 @@ function readOptions() {
     price_ceiling: values['price-ceiling'] && Number(values['price-ceiling']),
     max_price: values['max-price'] && Number(values['max-price']),
     nostr_relays: values['nostr-relays']?.split(',').filter(Boolean),
+    dht_bootstrap: values['dht-bootstrap']?.split(',').filter(Boolean),
     iroh_relays: values['iroh-relays']?.split(',').filter(Boolean),
   };
   return {
@@ -77,9 +82,13 @@ async function main() {
   // One JSON object on the first line, so a program that starts the node can find it.
   console.log(JSON.stringify({ event: 'ready', peer_id: node.sidecar.peerId, url: node.url }));
   console.log(`Sidecar is running. Open ${node.url}`);
+  // Asked to stop, the node leaves its peers and finishes writing what it remembers of them.
+  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => node.close().then(() => process.exit(0)).catch(fail));
 }
 
-main().catch(e => {
+function fail(e) {
   console.error(e instanceof InvalidSettings ? `${e.message}\n\n${USAGE}` : e);
   process.exit(1);
-});
+}
+
+main().catch(fail);

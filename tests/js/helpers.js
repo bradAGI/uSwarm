@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
+import DHT from 'bittorrent-dht';
+
 import { startSidecar } from '../../server/app.js';
 
 export const ROOT = fileURLToPath(new URL('../..', import.meta.url));
@@ -26,7 +28,7 @@ export async function freePort() {
   return port;
 }
 
-// Starts a process and resolves once a line of `stream` contains `readyText`.
+// Starts a process and resolves once a line of `stream` contains `readyText`, to { line, child }.
 export async function startUntil(t, command, args, stream, readyText) {
   const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
   t.after(() => child.kill());
@@ -35,16 +37,37 @@ export async function startUntil(t, command, args, stream, readyText) {
   for await (const line of lines) {
     if (line.includes(readyText)) {
       lines.on('line', () => {});
-      return line;
+      return { line, child };
     }
   }
   throw new Error(`${command} exited before it was ready`);
 }
 
 // A private Nostr relay, so tests never depend on public ones. Listens on `port` when given, else on a free one.
+// Resolves to { url, stop() }; a stopped relay has dropped its connections and answers no more.
 export async function startRelay(t, port = 0) {
-  const listening = await startUntil(t, 'node', [join(ROOT, 'tests/relay.js'), String(port)], 'stdout', '');
-  return `ws://127.0.0.1:${listening.trim()}`;
+  const { line, child } = await startUntil(t, 'node', [join(ROOT, 'tests/relay.js'), String(port)], 'stdout', '');
+  return {
+    url: `ws://127.0.0.1:${line.trim()}`,
+    async stop() {
+      child.kill();
+      await once(child, 'exit');
+    },
+  };
+}
+
+// A private DHT of real nodes on this machine, so tests never reach the public one.
+// Resolves to its entry points, each as host:port.
+export async function startDht(t, size = 3) {
+  const entries = [];
+  for (let i = 0; i < size; i++) {
+    const dht = new DHT({ bootstrap: entries.length ? [...entries] : false });
+    t.after(() => new Promise(resolve => dht.destroy(resolve)));
+    dht.listen(0, '127.0.0.1');
+    await once(dht, 'listening');
+    entries.push(`127.0.0.1:${dht.address().port}`);
+  }
+  return entries;
 }
 
 // Engines a user might run. Each resolves to { url, model }: its OpenAI base URL and the model name it serves.
@@ -66,6 +89,37 @@ export async function startNode(t, settings, dataDir) {
   const node = await startSidecar({ dataDir: dataDir ?? await scratchDir(), port: 0, settings });
   t.after(() => node.close());
   return node;
+}
+
+// A node as its owner runs it: a process of its own, started from the command line on `dataDir`.
+// Resolves to { url, peerId, stop() }; a stopped node has left its peers and saved what it knows.
+export async function startNodeProcess(t, dataDir, options) {
+  const { line, child } = await startUntil(t, process.execPath, [join(ROOT, 'server/node.js'), '--port', '0', '--data-dir', dataDir, ...options], 'stdout', '"ready"');
+  const { url, peer_id: peerId } = JSON.parse(line);
+  return {
+    url,
+    peerId,
+    async stop() {
+      child.kill();
+      await once(child, 'exit');
+    },
+  };
+}
+
+// Resolves with the state a node pushes to its page once `accept(state)` holds.
+export async function pushedStateWhen(node, accept) {
+  const response = await fetch(`${node.url}/api/events`);
+  let pending = '';
+  // Returning from the loop ends the request.
+  for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+    const events = (pending + chunk).split('\n\n');
+    pending = events.pop();
+    for (const event of events) {
+      const state = JSON.parse(event.slice('data: '.length));
+      if (accept(state)) return state;
+    }
+  }
+  throw new Error('the node stopped before its state was as expected');
 }
 
 export async function request(node, method, path, body, headers = { 'Content-Type': 'application/json' }) {

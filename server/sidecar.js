@@ -14,7 +14,7 @@ export class ChatError extends Error {
 }
 
 // Settings the swarm is joined with; it is joined afresh when one changes.
-const NETWORK_SETTINGS = ['nostr_relays', 'iroh_relays'];
+const NETWORK_SETTINGS = ['nostr_relays', 'dht_bootstrap', 'iroh_relays'];
 
 const sameList = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
 

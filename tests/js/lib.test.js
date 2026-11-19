@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { esc } from '../../lib/html.js';
 import { billedTokens, textTokenBound } from '../../lib/credits.js';
 import { DEMAND_DECAY, DEMAND_RISE, defaultPrice, parametersInName, postedPrice, steppedMultiplier } from '../../lib/pricing.js';
-import { chatMessages, parseFrame, parseMessage } from '../../lib/protocol.js';
+import { MAX_EXCHANGED_PEERS, chatMessages, parseFrame, parseMessage } from '../../lib/protocol.js';
 import { NO_OBSERVATIONS, afterFailure, afterSuccess, inCooldown, rankProviders, successRate, tokensPerSecond } from '../../lib/provider-score.js';
 import { createSigner, createVerifier, generateKeyPair, identityFrom, importPeerKey, newNonce } from '../../lib/identity.js';
 
@@ -232,6 +232,7 @@ const CHAT = [{ role: 'system', content: 'Be brief.' }, { role: 'user', content:
 const VALID_MESSAGES = [
   { type: 'announce', nickname: 'ada' },
   { type: 'announce', nickname: '' },
+  { type: 'peers', peers: [{ peer_id: 'b'.repeat(32), address: 'endpointabc' }] },
   { type: 'catalog', models: [{ model_id: 'f'.repeat(40), name: 'qwen2.5:0.5b', size_bytes: 1200, parameters: 494032768, price: 3 }] },
   { type: 'request', job_id: 'job1', model_id: 'f'.repeat(40), messages: CHAT, max_tokens: 64, price: 3 },
   { type: 'response', job_id: 'job1', output_text: 'Hi', usage: { completion_tokens: 2, prompt_tokens: 1 } },
@@ -272,6 +273,13 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
   }));
   assert.deepEqual(catalog.models, [{ model_id: '"><img src=x>', name: '', size_bytes: 0, parameters: 0, price: 2 }]);
   assert.deepEqual(parseMessage(JSON.stringify({ type: 'announce', nickname: 'x'.repeat(99) })).nickname, 'x'.repeat(24));
+
+  // However many addresses a peer passes on, only so many are read, and only whole ones.
+  const passedOn = Array.from({ length: 1000 }, (_, i) => ({ peer_id: `p${i}`, address: `a${i}` }));
+  assert.deepEqual(parseMessage(JSON.stringify({ type: 'peers', peers: passedOn })).peers, passedOn.slice(0, MAX_EXCHANGED_PEERS));
+  const partial = [null, 'x', { peer_id: 'p' }, { address: 'a' }, { peer_id: 'p', address: 7 }, { peer_id: 'p', address: '' }, { peer_id: 'p', address: 'a'.repeat(5000) }];
+  assert.deepEqual(parseMessage(JSON.stringify({ type: 'peers', peers: partial })).peers, []);
+  assert.equal(parseMessage(JSON.stringify({ type: 'peers', peers: 'everyone' })), null);
 
   const board = parseMessage(JSON.stringify({
     type: 'leaderboard', entries: [{ peer_id: 5 }, { peer_id: 'p', served_to_me: -1e30 }], my_total_served: 'lots',

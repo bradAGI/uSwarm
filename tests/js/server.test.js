@@ -10,6 +10,7 @@ import { loadOrCreateIdentity } from '../../server/identity-store.js';
 import { modelIdOf } from '../../server/engines.js';
 import { Leaderboard } from '../../server/leaderboard.js';
 import { Ledger } from '../../server/ledger.js';
+import { MAX_AGE_MS, MAX_REMEMBERED_PEERS, RememberedPeers } from '../../server/remembered-peers.js';
 import { InvalidSettings, SettingsStore } from '../../server/settings.js';
 
 const scratchDir = () => mkdtemp(join(tmpdir(), 'sidecar-test-'));
@@ -161,6 +162,21 @@ test('stored settings that are no longer valid stop the node instead of being us
   const path = join(await scratchDir(), 'settings.json');
   await writeFile(path, JSON.stringify({ refuse_threshold: 10 }));
   await assert.rejects(SettingsStore.open(path), InvalidSettings);
+  // A setting this version does not have does not excuse a bad value for one it has.
+  await writeFile(path, JSON.stringify({ trackers: [], max_tokens: 0 }));
+  await assert.rejects(SettingsStore.open(path), InvalidSettings);
+});
+
+test('a settings file from another version opens: settings that do not exist here are dropped, the rest are kept', async () => {
+  const path = join(await scratchDir(), 'settings.json');
+  await writeFile(path, JSON.stringify({ nickname: 'ada', trackers: ['wss://tracker.example'], max_tokens: 64 }));
+  const settings = await SettingsStore.open(path);
+  assert.deepEqual(settings.all(), { ...(await SettingsStore.open(join(await scratchDir(), 'settings.json'))).all(), nickname: 'ada', max_tokens: 64 });
+
+  // The next save leaves them out of the file, and the owner still cannot add a setting that does not exist.
+  await settings.update({ nickname: 'bob' });
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), settings.all());
+  await assert.rejects(settings.update({ trackers: [] }), e => e instanceof InvalidSettings && e.errors.trackers === 'Unknown setting');
 });
 
 test('price settings are multiples of the default price, and the ceiling never sits below the floor', async () => {
@@ -184,6 +200,24 @@ test('price settings are multiples of the default price, and the ceiling never s
 
   await writeFile(path, JSON.stringify({ price_ceiling: 0.5 }));
   await assert.rejects(SettingsStore.open(path), InvalidSettings);
+});
+
+test('remembered peers are bounded in number and in age, most recently met kept, and survive a reopen', async () => {
+  const path = join(await scratchDir(), 'peers.json');
+  const remembered = await RememberedPeers.open(path);
+  assert.deepEqual(remembered.list(), []);
+  const peer = i => ({ address: `address ${i}`, peer_id: `peer ${i}` });
+  for (let i = 0; i <= MAX_REMEMBERED_PEERS; i++) remembered.record(`endpoint ${i}`, peer(i));
+  // Met again at a new address: one entry for the endpoint, now the most recent.
+  await remembered.record('endpoint 1', peer('1 again'));
+  const expected = [...Array.from({ length: MAX_REMEMBERED_PEERS - 1 }, (_, i) => peer(i + 2)), peer('1 again')];
+  assert.deepEqual(remembered.list(), expected);
+  assert.deepEqual((await RememberedPeers.open(path)).list(), expected);
+  await assert.rejects(stat(`${path}.tmp`), { code: 'ENOENT' });
+
+  const now = Date.now();
+  await writeFile(path, JSON.stringify({ old: { ...peer('old'), seen: now - MAX_AGE_MS - 1000 }, recent: { ...peer('recent'), seen: now - MAX_AGE_MS + 60_000 } }));
+  assert.deepEqual((await RememberedPeers.open(path)).list(), [peer('recent')]);
 });
 
 test('every model is shared until its owner says otherwise, and the choice is stored', async () => {
