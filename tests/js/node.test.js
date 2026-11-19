@@ -2,19 +2,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { copyFile, readdir, readFile, stat, truncate, writeFile } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 
 import { DEFAULT_REFUSE_THRESHOLD, billedRequest, worstCaseTokens } from '../../lib/credits.js';
 import { defaultPrice } from '../../lib/pricing.js';
 import { COUNTERSIGN_REFUSAL, CREDIT_REFUSAL } from '../../lib/protocol.js';
+import { MIN_SUPPORT } from '../../lib/standard-copy.js';
 import { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, countersign, receiptBody, receiptId, signAsProvider, verifyReceipt } from '../../lib/receipts.js';
 import { MAX_UNSIGNED_IN_A_ROW } from '../../server/accounting.js';
 import { KNOWN_ENGINES, detectEngines } from '../../server/detect.js';
 import { modelIdOf } from '../../server/engines.js';
-import { MAX_PRIVATE_MODELS } from '../../server/settings.js';
-import { CHAT, ENGINES, ON_APPLE_SILICON, ROOT, joinAsPeer, openStream, request, pushedStateWhen, scratchDir, startDht, startNode, startNodeProcess, startRelay, startUntil, startUsagelessEngine, stateWhen } from './helpers.js';
+import { startSidecar } from '../../server/app.js';
+import { MAX_SHARED_MODELS } from '../../server/settings.js';
+import { CHAT, ENGINES, MODEL, MODEL_FINGERPRINT, MODEL_ID, ON_APPLE_SILICON, ROOT, joinAsPeer, openStream, request, pushedStateWhen, rewrittenGguf, scratchDir, settled, sha256OfFile, sharing, startChatlessEngine, startDht, startNode, startNodeProcess, startRelay, startUntil, startUsagelessEngine, stateWhen } from './helpers.js';
 import { signedReceipt } from './receipt-fixtures.js';
 
 const TIMEOUT_MS = 300_000;
@@ -27,6 +29,10 @@ const LONG_REPLY_TOKENS = 256;
 const LOCAL_ANSWER = { mode: 'local', peer: null, nickname: null, price: 0, credits: 0, truncated: false };
 const readJson = async path => JSON.parse(await readFile(path, 'utf8'));
 const NOTHING_BOOKED = { served: 0, used: 0 };
+// What MODEL costs per token with nobody queuing for it.
+const MODEL_PRICE = defaultPrice((await stat(MODEL)).size);
+// The kind of fingerprint each engine's model is known by.
+const FINGERPRINT_KINDS = { 'llama-server': 'sha256', mlx: 'hf-revision' };
 
 // The receipts a node keeps on disk, in the order it stored them.
 const receiptsIn = async dataDir => (await readFile(join(dataDir, 'receipts.jsonl'), 'utf8')).trimEnd().split('\n').map(line => JSON.parse(line));
@@ -74,11 +80,17 @@ for (const [name, startEngine] of Object.entries(ENGINES)) {
 
     // An engine may serve more than the one model (MLX lists everything it has cached).
     const models = await request(node, 'GET', '/v1/models');
-    assert.deepEqual(models.body.data.filter(m => m.id === engine.model).map(m => [m.owned_by, m.sidecar.model_id]), [['local', modelIdOf(engine.model)]]);
     const listed = node.sidecar.state().engines[0].models.find(m => m.name === engine.model);
-    assert.equal(listed.price, defaultPrice(listed.name));
+    // The model is known by its weights, not by what the engine calls it, and is private until its owner shares it.
+    assert.deepEqual([listed.verified, listed.fingerprint.kind, listed.model_id], [true, FINGERPRINT_KINDS[name], modelIdOf(listed.fingerprint)]);
+    if (name === 'llama-server') assert.deepEqual([listed.fingerprint, listed.model_id], [MODEL_FINGERPRINT, MODEL_ID]);
+    assert.deepEqual([listed.share_requested, listed.shared, listed.can_chat], [false, false, null]);
+    assert.deepEqual(models.body.data.filter(m => m.id === engine.model).map(m => [m.owned_by, m.sidecar]), [['local', { model_id: listed.model_id, verified: true }]]);
+    // Its price follows from the size of its weights.
+    assert.ok(listed.facts.file_bytes > 0 && listed.facts.parameters > 0);
+    assert.equal(listed.price, defaultPrice(listed.facts.file_bytes));
 
-    for (const model of [engine.model, modelIdOf(engine.model)]) {
+    for (const model of [engine.model, listed.model_id]) {
       const reply = await request(node, 'POST', '/v1/chat/completions', { ...CHAT, model });
       assert.equal(reply.status, 200, JSON.stringify(reply.body));
       assert.equal(typeof reply.body.choices[0].message.content, 'string');
@@ -103,20 +115,25 @@ test('a node without the model is answered by a peer at its posted price, both b
   const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
   const swarm = { ...ALONE, nostr_relays: [relay.url] };
   const providerDir = await scratchDir();
-  const provider = await startNode(t, { ...swarm, engines: [engine.url], nickname: 'provider' }, providerDir);
+  const provider = await startNode(t, { ...swarm, ...sharing(engine), nickname: 'provider' }, providerDir);
   const consumerDir = await scratchDir();
   const consumer = await startNode(t, swarm, consumerDir);
-  const modelId = modelIdOf(engine.model);
+  const modelId = MODEL_ID;
 
   const seen = await stateWhen(consumer, state => state.network_models.length > 0 && state.peers[0]?.nickname === 'provider');
-  // The model's name sets the price the provider posts, and the consumer sees that price.
+  // The size of the model sets the price the provider posts, and the consumer sees that price.
   const offered = provider.sidecar.state().engines[0].models[0];
-  const basePrice = defaultPrice(offered.name);
+  const basePrice = defaultPrice(offered.facts.file_bytes);
   // The most a request of CHAT can cost: its reply at full length, and its prompt.
   const worstCase = basePrice * worstCaseTokens(CHAT.messages, CHAT.max_tokens);
-  // Nobody has read a license for this model: it is shared for credit, marked as unverified, and not for sale.
+  // The model declares no license: it is shared for credit, marked as unknown, and not for sale.
   assert.deepEqual([offered.license.sharing, offered.shared, offered.shareable, offered.sellable], ['unknown', true, true, false]);
-  assert.deepEqual(seen.network_models.map(m => [m.model_id, m.name, m.peers, m.price]), [[modelId, engine.model, 1, basePrice]]);
+  assert.deepEqual(seen.network_models.map(m => [m.model_id, m.verified, m.fingerprint, m.name, m.peers, m.price]), [[modelId, true, MODEL_FINGERPRINT, engine.model, 1, basePrice]]);
+  // What the consumer is shown of the model is what the provider read of its copy.
+  const [claimed] = seen.network_models;
+  assert.deepEqual(
+    [claimed.file_bytes, claimed.parameters, claimed.bits_per_weight, claimed.declared_name, claimed.license],
+    [offered.facts.file_bytes, offered.facts.parameters, offered.facts.bits_per_weight, offered.facts.declared_name, null]);
   assert.deepEqual([seen.peers[0].success_rate, seen.peers[0].tokens_per_second], [null, null]);
   assert.equal((await request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: modelId, mode: 'local' })).status, 404);
 
@@ -166,20 +183,20 @@ test('a node without the model is answered by a peer at its posted price, both b
   assert.deepEqual([debtor.standing, debtor.credit, debtor.unsigned_receipts], [-paid, -DEFAULT_REFUSE_THRESHOLD - paid, 0]);
 
   // The consumer asks before the provider's new catalog can reach it, so it is the provider's own check that refuses.
-  await provider.sidecar.updateSettings({ private_models: [engine.model] });
+  await provider.sidecar.updateSettings({ shared_models: [] });
   await assert.rejects(consumer.sidecar.chat({ model: modelId, messages: CHAT.messages, maxTokens: CHAT.max_tokens, mode: 'auto' }), /Model not served here/);
   await stateWhen(consumer, state => state.network_models.length === 0);
   assert.deepEqual(consumer.sidecar.state().peers.map(peer => peer.models), [[]]);
   assert.equal((await request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: modelId })).status, 404);
   assert.equal(consumer.sidecar.state().totals.used, owed.totals.used);
   assert.equal(consumer.sidecar.state().peers[0].success_rate, 0.5);
-  assert.deepEqual((await readJson(join(providerDir, 'settings.json'))).private_models, [engine.model]);
+  assert.deepEqual((await readJson(join(providerDir, 'settings.json'))).shared_models, []);
 
   // Its owner keeps it, and sharing it again puts it back in front of peers.
   assert.deepEqual(provider.sidecar.state().engines[0].models.map(m => [m.name, m.shared]), [[engine.model, false]]);
   assert.ok((await request(provider, 'GET', '/v1/models')).body.data.some(m => m.id === engine.model && m.owned_by === 'local'));
   assert.deepEqual((await request(provider, 'POST', '/v1/chat/completions', { ...CHAT, model: modelId })).body.sidecar, LOCAL_ANSWER);
-  const shared = await request(provider, 'PUT', '/api/settings', { private_models: [] });
+  const shared = await request(provider, 'PUT', '/api/settings', { shared_models: [engine.model] });
   assert.deepEqual(shared.body.engines[0].models.map(m => m.shared), [true]);
   await stateWhen(consumer, state => state.network_models.some(m => m.model_id === modelId));
 
@@ -304,10 +321,10 @@ test('a peer request that fails the content check is refused before any engine r
   const swarm = { ...ALONE, nostr_relays: [relay.url] };
   const strictDir = await scratchDir();
   await writeFile(join(strictDir, 'blocked-terms.txt'), '# The owner\'s own list.\nquokka\n');
-  const strict = await startNode(t, { ...swarm, engines: [engine.url], nickname: 'strict', max_concurrent: 1 }, strictDir);
+  const strict = await startNode(t, { ...swarm, ...sharing(engine), nickname: 'strict', max_concurrent: 1 }, strictDir);
   const consumerDir = await scratchDir();
   const consumer = await startNode(t, swarm, consumerDir);
-  const modelId = modelIdOf(engine.model);
+  const modelId = MODEL_ID;
   const { network_models: [{ price }] } = await stateWhen(consumer, state => state.network_models.length > 0);
 
   const ask = (content, node = consumer) =>
@@ -358,7 +375,7 @@ test('a peer request that fails the content check is refused before any engine r
 
   // A provider that judges otherwise still answers: the cheaper, stricter one is asked first and declines.
   await request(strict, 'PUT', '/api/settings', { refuse_threshold: DEFAULT_REFUSE_THRESHOLD });
-  const open = await startNode(t, { ...swarm, engines: [engine.url], nickname: 'open', price_floor: 2, price_ceiling: 2 });
+  const open = await startNode(t, { ...swarm, ...sharing(engine), nickname: 'open', price_floor: 2, price_ceiling: 2 });
   await stateWhen(consumer, state => state.network_models[0].peers === 2);
   const answered = await ask(blocked);
   assert.equal(answered.status, 200, JSON.stringify(answered.body));
@@ -373,40 +390,93 @@ test('a peer request that fails the content check is refused before any engine r
   }
 });
 
-test('what a peer may charge is measured against the price its model\'s name gives, whatever size it advertises', { timeout: TIMEOUT_MS }, async t => {
+test('a lone provider is held to the default price of the size it claims and to the buyer\'s ceiling, and an entry that does not fit its own id is not believed', { timeout: TIMEOUT_MS }, async t => {
   const relay = await startRelay(t);
   const consumer = await startNode(t, { ...ALONE, nostr_relays: [relay.url] });
   const peer = await joinAsPeer(t, relay.url);
   await peer.until(() => peer.links.size > 0);
   const [link] = peer.links;
   const name = 'plain-model';
-  const limit = consumer.sidecar.state().settings.max_price * defaultPrice(name);
-  const offer = price => link.send({
+  const { max_price, max_price_credits } = consumer.sidecar.state().settings;
+  const elsewhere = { kind: 'sha256', value: 'e'.repeat(64) };
+  const offer = (price, file_bytes) => link.send({
     type: 'catalog',
     models: [
-      { model_id: modelIdOf(name), name, size_bytes: 400e9, parameters: 400e9, price },
-      // A model's id comes from its name, so a model cannot be listed under a name that prices higher than its own.
-      { model_id: modelIdOf('another-plain-model'), name: 'grand-model-400b', size_bytes: 0, parameters: 0, price },
+      { model_id: modelIdOf(null, name), name, file_bytes, price },
+      // A model's id follows from its fingerprint, or from its name without one: no entry can borrow another's.
+      { model_id: modelIdOf(null, 'another-model'), name: 'borrowed-name', price },
+      { model_id: MODEL_ID, name: 'borrowed-weights', fingerprint: elsewhere, price },
+      { model_id: modelIdOf(elsewhere), name: 'unfingerprinted', price },
     ],
   });
   const requests = () => peer.inbox.filter(message => message.type === 'request');
   const ask = () => request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: name });
+  const seenAt = price => stateWhen(consumer, state => state.network_models[0]?.price === price);
 
-  offer(limit + 1);
-  const seen = await stateWhen(consumer, state => state.network_models.length > 0);
-  assert.deepEqual(seen.network_models.map(model => [model.name, model.price]), [[name, limit + 1]]);
+  // Nobody else serves the model, so the size the peer claims is all there is to go by: three gigabytes, three credits.
+  const limit = max_price * defaultPrice(3e9);
+  offer(limit + 1, 3e9);
+  const seen = await seenAt(limit + 1);
+  assert.deepEqual(seen.network_models.map(model => [model.name, model.verified, model.file_bytes, model.price]), [[name, false, 3e9, limit + 1]]);
+  assert.equal((await ask()).status, 502);
+  // A claim of any size buys no more than the ceiling the buyer set.
+  offer(max_price_credits + 1, 400e9);
+  await seenAt(max_price_credits + 1);
   assert.equal((await ask()).status, 502);
   assert.deepEqual(requests(), []);
 
   // At the limit the peer is asked, at the price it posted.
-  offer(limit);
-  await stateWhen(consumer, state => state.network_models[0].price === limit);
+  offer(limit, 3e9);
+  await seenAt(limit);
   const asking = ask();
   await peer.until(() => requests().length > 0);
-  const [{ job_id, price, nonce }] = requests();
-  assert.equal(price, limit);
+  const [{ job_id, model_id, price, nonce }] = requests();
+  assert.deepEqual([model_id, price], [modelIdOf(null, name), limit]);
   assert.ok(nonce, 'every request carries the nonce its receipt will be known by');
   link.send({ type: 'response', job_id, error: 'Not today' });
+  assert.equal((await asking).status, 502);
+});
+
+test('a provider that claims a larger model than the one others also serve is held to what the others ask', { timeout: TIMEOUT_MS }, async t => {
+  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
+  const swarm = { ...ALONE, nostr_relays: [relay.url], price_floor: 1, price_ceiling: 1 };
+  const honest = await Promise.all(['one', 'two'].map(nickname => startNode(t, { ...swarm, ...sharing(engine), nickname })));
+  const consumer = await startNode(t, swarm);
+  const liar = await joinAsPeer(t, relay.url);
+  const find = () => [...liar.links].find(link => link.remotePeerId === consumer.sidecar.peerId);
+  await liar.until(find);
+  const { max_price, max_price_credits } = consumer.sidecar.state().settings;
+  // The very model the others serve, said to be four hundred times its size, at a price that size would justify.
+  const claim = price => find().send({ type: 'catalog', models: [{ model_id: MODEL_ID, name: engine.model, fingerprint: MODEL_FINGERPRINT, file_bytes: 400e9, parameters: 400e9, price }] });
+  const requests = () => liar.inbox.filter(message => message.type === 'request');
+  const ask = () => request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID });
+  const offerOf = (state, price) => state.network_models[0]?.offers.find(offer => offer.peer_id === liar.identity.peerId && offer.price === price);
+
+  const dear = max_price_credits - 1;
+  assert.ok(dear <= max_price * defaultPrice(400e9), 'alone, the claim would have carried this price');
+  claim(dear);
+  const { network_models: [model] } = await stateWhen(consumer, state => state.network_models[0]?.peers === 3 && offerOf(state, dear));
+  // One peer's claim moves neither what the model is shown to be nor what it typically costs.
+  const [{ facts: own }] = honest[0].sidecar.state().engines[0].models;
+  assert.deepEqual([model.file_bytes, model.parameters, model.typical_price, model.price], [own.file_bytes, own.parameters, MODEL_PRICE, MODEL_PRICE]);
+  assert.equal(offerOf({ network_models: [model] }, dear).far_above_typical, true);
+  // Nor what a node that holds the model knows of its own copy.
+  const holder = await stateWhen(honest[0], state => state.engines[0].models[0].peers === 1);
+  assert.deepEqual(holder.engines[0].models[0].facts, own);
+
+  // With the honest providers not serving, the dear one is the only one left, and is still not asked.
+  for (const node of honest) node.sidecar.toggleSharing();
+  assert.equal((await ask()).status, 503);
+  assert.deepEqual(requests(), []);
+
+  // At the most the buyer pays over what the others ask, it is asked.
+  const fair = max_price * MODEL_PRICE;
+  claim(fair);
+  await stateWhen(consumer, state => offerOf(state, fair));
+  const asking = ask();
+  await liar.until(() => requests().length > 0);
+  assert.deepEqual([requests()[0].model_id, requests()[0].price], [MODEL_ID, fair]);
+  find().send({ type: 'response', job_id: requests()[0].job_id, error: 'Not today' });
   assert.equal((await asking).status, 502);
 });
 
@@ -414,10 +484,10 @@ test('each model shows what peers typically ask for it, and a price far above th
   const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
   const swarm = { ...ALONE, nostr_relays: [relay.url] };
   const provider = (nickname, multiple) =>
-    startNode(t, { ...swarm, engines: [engine.url], nickname, price_floor: multiple, price_ceiling: multiple });
+    startNode(t, { ...swarm, ...sharing(engine), nickname, price_floor: multiple, price_ceiling: multiple });
   const [fair, dear] = await Promise.all([provider('fair', 1), provider('dear', 4), provider('also fair', 1)]);
   const consumer = await startNode(t, swarm);
-  const base = defaultPrice(engine.model);
+  const base = MODEL_PRICE;
 
   const { network_models: [model] } = await stateWhen(consumer, state => state.network_models[0]?.peers === 3);
   assert.deepEqual([model.price, model.typical_price], [base, base]);
@@ -437,46 +507,67 @@ test('each model shows what peers typically ask for it, and a price far above th
   assert.deepEqual(await own(fair), [base, 2.5 * base, false]);
 });
 
-test('a model whose license forbids sharing is kept from peers until its owner states other terms', { timeout: TIMEOUT_MS }, async t => {
-  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
+test('a model is shared and sold by the license its file declares, until its owner states other terms', { timeout: TIMEOUT_MS }, async t => {
+  const files = await scratchDir();
+  // The same weights in files that declare a license, as a publisher's GGUF does.
+  const [research, permissive] = await Promise.all([
+    rewrittenGguf(MODEL, join(files, 'research.gguf'), { 'general.license': 'other', 'general.license.name': 'mnpl' }),
+    rewrittenGguf(MODEL, join(files, 'permissive.gguf'), { 'general.license': 'apache-2.0' }),
+  ]);
+  const [kept, open, silent, relay] = await Promise.all([
+    ENGINES['llama-server'](t, research, { alias: 'research-stories' }),
+    ENGINES['llama-server'](t, permissive, { alias: 'open-stories' }),
+    ENGINES['llama-server'](t, MODEL, { alias: 'silent-stories' }),
+    startRelay(t),
+  ]);
   const swarm = { ...ALONE, nostr_relays: [relay.url] };
-  const modelId = modelIdOf(engine.model);
+  const engines = [kept, open, silent];
+  const everything = { engines: engines.map(engine => engine.url), shared_models: engines.map(engine => engine.model) };
   const dataDir = await scratchDir();
-  const state = terms => writeFile(join(dataDir, 'licenses.json'), JSON.stringify({ [engine.model]: terms }));
-  const listed = node => node.sidecar.state().engines[0].models[0];
+  const verdicts = node => Object.fromEntries(node.sidecar.state().engines.flatMap(engine => engine.models)
+    .map(model => [model.name, [model.license.license, model.shared, model.shareable, model.sellable]]));
 
-  await state({ license: 'Research only', sharing: 'forbidden', paid_serving: 'forbidden' });
-  const provider = await startNode(t, { ...swarm, engines: [engine.url] }, dataDir);
+  const provider = await startNode(t, { ...swarm, ...everything, nickname: 'keeper' }, dataDir);
   const consumer = await startNode(t, swarm);
-  const kept = listed(provider);
-  assert.deepEqual([kept.shared, kept.shareable, kept.sellable], [false, false, false]);
-  assert.deepEqual([kept.license.license, kept.license.sharing], ['Research only', 'forbidden']);
-  // A node sends its name before its catalog, each time either changes: by the time its second name is in, its first catalog is too.
-  await stateWhen(consumer, seen => seen.peers.length > 0);
-  await provider.sidecar.updateSettings({ nickname: 'keeper' });
-  const met = await stateWhen(consumer, seen => seen.peers[0].nickname === 'keeper');
-  assert.deepEqual([met.network_models, met.peers.map(peer => peer.models)], [[], [[]]]);
-  // Its owner still chats with it, and cannot share it by any setting.
-  assert.deepEqual((await request(provider, 'POST', '/v1/chat/completions', { ...CHAT, model: modelId })).body.sidecar, LOCAL_ANSWER);
-  assert.deepEqual((await request(provider, 'PUT', '/api/settings', { private_models: [] })).body.engines[0].models.map(m => m.shared), [false]);
+  // The owner asked for all three to be shared; the license of each decides what comes of it.
+  assert.deepEqual(verdicts(provider), {
+    'research-stories': ['Mistral Non-Production License', false, false, false],
+    'open-stories': ['Apache-2.0', true, true, true],
+    // No license declared: shared for credit, marked, and never sold.
+    'silent-stories': ['unknown', true, true, false],
+  });
+  const researchModel = provider.sidecar.state().engines[0].models[0];
+  assert.deepEqual(researchModel.license.declared, { id: 'other', name: 'mnpl', link: null });
+  assert.ok(researchModel.license.conditions.length > 0 && URL.canParse(researchModel.license.source_url));
+
+  // Peers are offered the two, each with the license it declares, and never the third.
+  const met = await stateWhen(consumer, seen => seen.network_models.length === 2);
+  assert.deepEqual(met.network_models.map(model => model.license).sort(), ['apache-2.0', null]);
+  assert.deepEqual(met.peers.map(peer => [...peer.models].sort()), [['open-stories', 'silent-stories']]);
+  assert.equal((await request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: researchModel.model_id })).status, 404);
+  // Its owner still chats with it.
+  assert.deepEqual((await request(provider, 'POST', '/v1/chat/completions', { ...CHAT, model: 'research-stories' })).body.sidecar, LOCAL_ANSWER);
 
   // Terms the owner holds replace the verdict, with what they require.
   await provider.close();
   const conditions = ['Display "Built with Stories"'];
-  await state({ license: 'Negotiated terms', sharing: 'allowed', paid_serving: 'allowed', conditions, source_url: 'https://example.com/terms' });
-  const restated = listed(await startNode(t, {}, dataDir));
-  assert.deepEqual([restated.shared, restated.shareable, restated.sellable], [true, true, true]);
-  assert.deepEqual([restated.license.license, restated.license.conditions, restated.license.source_url], ['Negotiated terms', conditions, 'https://example.com/terms']);
-  await stateWhen(consumer, seen => seen.network_models.some(model => model.model_id === modelId));
+  await writeFile(join(dataDir, 'licenses.json'), JSON.stringify({
+    'research-stories': { license: 'Negotiated terms', sharing: 'allowed', paid_serving: 'allowed', conditions, source_url: 'https://example.com/terms' },
+  }));
+  const restated = await startNode(t, {}, dataDir);
+  assert.deepEqual(verdicts(restated)['research-stories'], ['Negotiated terms', true, true, true]);
+  const { license } = restated.sidecar.state().engines[0].models[0];
+  assert.deepEqual([license.conditions, license.source_url, license.declared], [conditions, 'https://example.com/terms', { id: 'other', name: 'mnpl', link: null }]);
+  await stateWhen(consumer, seen => seen.network_models.some(model => model.model_id === researchModel.model_id));
 });
 
 test('options given on the command line are saved as settings', { timeout: TIMEOUT_MS }, async t => {
   const dataDir = await scratchDir();
   const options = ['--port', '0', '--data-dir', dataDir, '--nostr-relays', '', '--dht-bootstrap', '127.0.0.1:9,localhost:10', '--iroh-relays', 'http://127.0.0.1:9', '--max-tokens', '64', '--max-concurrent', '3',
-    '--price-floor', '1.5', '--price-ceiling', '6', '--max-price', '2.5', '--moderation-model', 'llama-guard3:1b', '--refuse-threshold=-500', '--unconfirmed-credit-cap', '300', '--newcomer-budget', '900'];
+    '--price-floor', '1.5', '--price-ceiling', '6', '--max-price', '2.5', '--max-price-credits', '99', '--share', 'one-model', '--share', 'another/model', '--moderation-model', 'llama-guard3:1b', '--refuse-threshold=-500', '--unconfirmed-credit-cap', '300', '--newcomer-budget', '900'];
   await startUntil(t, process.execPath, [join(ROOT, 'server/node.js'), ...options], 'stdout', '"ready"');
   const saved = await readJson(join(dataDir, 'settings.json'));
-  const expected = { max_tokens: 64, max_concurrent: 3, price_floor: 1.5, price_ceiling: 6, max_price: 2.5, moderation_model: 'llama-guard3:1b', refuse_threshold: -500, unconfirmed_credit_cap: 300, newcomer_budget: 900, nostr_relays: [], dht_bootstrap: ['127.0.0.1:9', 'localhost:10'], iroh_relays: ['http://127.0.0.1:9'] };
+  const expected = { max_tokens: 64, max_concurrent: 3, price_floor: 1.5, price_ceiling: 6, max_price: 2.5, max_price_credits: 99, shared_models: ['one-model', 'another/model'], moderation_model: 'llama-guard3:1b', refuse_threshold: -500, unconfirmed_credit_cap: 300, newcomer_budget: 900, nostr_relays: [], dht_bootstrap: ['127.0.0.1:9', 'localhost:10'], iroh_relays: ['http://127.0.0.1:9'] };
   assert.deepEqual(Object.fromEntries(Object.keys(expected).map(key => [key, saved[key]])), expected);
 });
 
@@ -486,15 +577,15 @@ test('settings apply at once, survive a restart, and bad ones change nothing', {
   const node = await startNode(t, ALONE, dataDir);
   assert.equal((await request(node, 'POST', '/v1/chat/completions', CHAT)).status, 400);
 
-  const saved = await request(node, 'PUT', '/api/settings', { engines: [engine.url], nickname: 'ada', private_models: [engine.model] });
+  const saved = await request(node, 'PUT', '/api/settings', { engines: [engine.url], nickname: 'ada', shared_models: [engine.model] });
   assert.equal(saved.status, 200);
   assert.deepEqual(saved.body.engines.map(e => [e.url, e.error, e.models.map(m => m.name)]), [[engine.url, null, [engine.model]]]);
   assert.equal((await request(node, 'POST', '/v1/chat/completions', CHAT)).status, 200);
 
   const stored = await readFile(join(dataDir, 'settings.json'), 'utf8');
   for (const bad of [{ refuse_threshold: 5 }, { unconfirmed_credit_cap: -1 }, { unconfirmed_credit_cap: 1.5 }, { newcomer_budget: '9' }, { newcomer_budget: 100 }, { max_tokens: 0 }, { max_concurrent: 0 }, { max_concurrent: 1.5 }, { engines: ['ftp://x'] }, { nostr_relays: 'ws://x' }, { nostr_relays: ['https://x'] }, { iroh_relays: ['wss://x'] }, { dht_bootstrap: 'x:1' }, { dht_bootstrap: ['x'] }, { dht_bootstrap: ['x:0'] }, { dht_bootstrap: ['x:65536'] }, { dht_bootstrap: ['http://x:1'] }, { nickname: 'x'.repeat(25) }, { color: 'red' },
-    { price_floor: 0 }, { price_ceiling: 0.5 }, { max_price: '4' }, { moderation_model: null }, { moderation_model: 'x'.repeat(257) },
-    { private_models: engine.model }, { private_models: [7] }, { private_models: Array(MAX_PRIVATE_MODELS + 1).fill(engine.model) }]) {
+    { price_floor: 0 }, { price_ceiling: 0.5 }, { max_price: '4' }, { max_price_credits: 0 }, { max_price_credits: 1.5 }, { moderation_model: null }, { moderation_model: 'x'.repeat(257) },
+    { shared_models: engine.model }, { shared_models: [7] }, { shared_models: Array(MAX_SHARED_MODELS + 1).fill(engine.model) }, { private_models: [] }]) {
     const refused = await request(node, 'PUT', '/api/settings', { nickname: 'changed', ...bad });
     assert.equal(refused.status, 400, JSON.stringify(bad));
     assert.deepEqual(Object.keys(refused.body.error.errors), Object.keys(bad));
@@ -506,7 +597,7 @@ test('settings apply at once, survive a restart, and bad ones change nothing', {
   const restarted = await startNode(t, {}, dataDir);
   assert.equal(restarted.sidecar.peerId, peerId);
   assert.equal(restarted.sidecar.state().settings.nickname, 'ada');
-  assert.deepEqual(restarted.sidecar.state().engines.map(e => e.models.map(m => m.shared)), [[false]]);
+  assert.deepEqual(restarted.sidecar.state().engines.map(e => e.models.map(m => m.shared)), [[true]]);
 });
 
 // Nodes that share one engine and one relay, at a pinned price so that credit figures are exact.
@@ -529,13 +620,13 @@ const missing = path => assert.rejects(stat(path), { code: 'ENOENT' });
 test('credit earned by serving one peer is honored by a peer of that peer, a stranger gets only the newcomer allowance, and both survive a restart', { timeout: TIMEOUT_MS }, async t => {
   const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
   const swarm = { ...pinned(relay), engines: [engine.url] };
-  const modelId = modelIdOf(engine.model);
-  const price = defaultPrice(engine.model);
-  const kept = { private_models: [engine.model] };
-  const shared = { private_models: [] };
+  const modelId = MODEL_ID;
+  const price = MODEL_PRICE;
+  const kept = { shared_models: [] };
+  const shared = { shared_models: [engine.model] };
   // Less than any request costs, so that C serves nobody on trust alone.
   const allowance = 1;
-  const a = await startNode(t, { ...swarm, nickname: 'a' });
+  const a = await startNode(t, { ...swarm, ...shared, nickname: 'a' });
   const b = await startNode(t, { ...swarm, ...kept, nickname: 'b' });
   const cDir = await scratchDir();
   const c = await startNode(t, { ...swarm, ...kept, nickname: 'c', refuse_threshold: -allowance }, cDir);
@@ -602,16 +693,16 @@ test('credit earned by serving one peer is honored by a peer of that peer, a str
 test('standing earned once is honored by each provider only up to its cap at a time, and what was spent with one counts with the other once its receipt arrives', { timeout: TIMEOUT_MS }, async t => {
   const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
   const swarm = { ...pinned(relay), engines: [engine.url] };
-  const modelId = modelIdOf(engine.model);
-  const kept = { private_models: [engine.model] };
-  const shared = { private_models: [] };
+  const modelId = MODEL_ID;
+  const kept = { shared_models: [] };
+  const shared = { shared_models: [engine.model] };
   // The spender's requests: long enough that the others arrive while the first is still being generated.
   const spendTokens = 96;
-  const worstCase = defaultPrice(engine.model) * worstCaseTokens(CHAT.messages, spendTokens);
+  const worstCase = MODEL_PRICE * worstCaseTokens(CHAT.messages, spendTokens);
   // Each provider's line for the spender holds one such request and not two, whatever its standing.
   const allowance = 1;
   const cautious = { ...swarm, ...kept, refuse_threshold: -allowance, unconfirmed_credit_cap: worstCase - allowance };
-  const spender = await startNode(t, { ...swarm, nickname: 'spender' });
+  const spender = await startNode(t, { ...swarm, ...shared, nickname: 'spender' });
   const middle = await startNode(t, { ...swarm, ...kept, nickname: 'middle' });
   const providers = await Promise.all(['one', 'two'].map(nickname => startNode(t, { ...cautious, nickname })));
   const creditsOf = replies => replies.reduce((sum, reply) => {
@@ -666,7 +757,7 @@ test('receipts that colluding peers sign for each other buy them no credit, and 
   const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
   const allowance = 1;
   const honestDir = await scratchDir();
-  const honest = await startNode(t, { ...pinned(relay), engines: [engine.url], refuse_threshold: -allowance }, honestDir);
+  const honest = await startNode(t, { ...pinned(relay), ...sharing(engine), refuse_threshold: -allowance }, honestDir);
   const [mallory, accomplice] = await Promise.all([joinAsPeer(t, relay.url), joinAsPeer(t, relay.url)]);
   const [link] = await Promise.all([linkTo(mallory, honest), linkTo(accomplice, honest)]);
   const minted = fields => signedReceipt(mallory.identity, accomplice.identity, { timestamp: Date.now(), ...fields });
@@ -731,7 +822,7 @@ test('receipts that colluding peers sign for each other buy them no credit, and 
 test('a peer that keeps taking replies without signing their receipts is served a stated number of times and then refused', { timeout: TIMEOUT_MS }, async t => {
   const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
   const providerDir = await scratchDir();
-  const provider = await startNode(t, { ...pinned(relay), engines: [engine.url] }, providerDir, { countersignTimeoutMs: 500 });
+  const provider = await startNode(t, { ...pinned(relay), ...sharing(engine) }, providerDir, { countersignTimeoutMs: 500 });
   const taker = await joinAsPeer(t, relay.url);
   const takerId = taker.identity.peerId;
   const link = await linkTo(taker, provider);
@@ -785,7 +876,7 @@ test('a provider whose process is killed mid-reply leaves a reply cut short, bil
   // An engine slow enough that the reply is still being written when the process is told to die.
   const [engineUrl, relay] = await Promise.all([startUsagelessEngine(t, 100), startRelay(t)]);
   const [providerDir, consumerDir] = [await scratchDir(), await scratchDir()];
-  const provider = await startNodeProcess(t, providerDir, ['--engine', engineUrl, '--nostr-relays', relay.url, '--dht-bootstrap', '', '--iroh-relays', '']);
+  const provider = await startNodeProcess(t, providerDir, ['--engine', engineUrl, '--share', 'unmetered-stories', '--nostr-relays', relay.url, '--dht-bootstrap', '', '--iroh-relays', '']);
   const consumer = await startNode(t, pinned(relay), consumerDir);
   const { network_models: [{ name, price }] } = await stateWhen(consumer, state => state.network_models.length > 0);
   const { max_tokens } = CHAT;
@@ -821,8 +912,8 @@ test('a provider that goes silent mid-reply is given up on, and one whose receip
   const peer = await joinAsPeer(t, relay.url);
   const link = await linkTo(peer, consumer);
   const name = 'plain-model';
-  const price = defaultPrice(name);
-  link.send({ type: 'catalog', models: [{ model_id: modelIdOf(name), name, size_bytes: 0, price }] });
+  const price = defaultPrice(null);
+  link.send({ type: 'catalog', models: [{ model_id: modelIdOf(null, name), name, price }] });
   await stateWhen(consumer, state => state.network_models.length > 0);
   const requests = () => peer.inbox.filter(message => message.type === 'request');
   // Has the node ask, and resolves to the request as the peer received it and the node's pending answer.
@@ -882,7 +973,7 @@ test('a provider that goes silent mid-reply is given up on, and one whose receip
 
 test('a reply from an engine that reports no token usage is handed over as cut short, and nobody is billed for it', { timeout: TIMEOUT_MS }, async t => {
   const [engineUrl, relay] = await Promise.all([startUsagelessEngine(t), startRelay(t)]);
-  const provider = await startNode(t, { ...pinned(relay), engines: [engineUrl] });
+  const provider = await startNode(t, { ...pinned(relay), engines: [engineUrl], shared_models: ['unmetered-stories'] });
   const consumer = await startNode(t, pinned(relay));
   const { network_models: [model] } = await stateWhen(consumer, state => state.network_models.length > 0);
 
@@ -1004,4 +1095,204 @@ test('engines running on this machine are found, and other Sidecar nodes are not
   // Every default address is one the settings would accept as an engine.
   for (const { url } of KNOWN_ENGINES) assert.equal(new URL(url).protocol, 'http:');
   assert.equal(new Set(KNOWN_ENGINES.map(known => known.url)).size, KNOWN_ENGINES.length);
+});
+
+// Large enough that reading it through takes far longer than asking an engine for one token.
+const PADDED_BYTES = 2 ** 30;
+
+// A copy of MODEL with zeros after its tensors, which an engine loads as it loads MODEL.
+// The zeros are a hole in the file and take no room on disk.
+async function paddedModel() {
+  const path = join(await scratchDir(), 'padded.gguf');
+  await copyFile(MODEL, path);
+  await truncate(path, PADDED_BYTES);
+  return path;
+}
+
+test('a model is offered under its name while its file is being read and under its fingerprint from then on, and a request on its way across the change is still served', { timeout: TIMEOUT_MS }, async t => {
+  const path = await paddedModel();
+  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t, path, { alias: 'stories' }), startRelay(t)]);
+  const asker = await joinAsPeer(t, relay.url);
+  const dataDir = await scratchDir();
+  const settings = { ...pinned(relay), ...sharing(engine) };
+  const provider = await startNode(t, settings, dataDir);
+  const fingerprint = { kind: 'sha256', value: await sha256OfFile(path) };
+  const [named, fingerprinted] = [modelIdOf(null, 'stories'), modelIdOf(fingerprint)];
+
+  // What the peer was told, in order: the model by its name, marked as unverified, then by its weights.
+  const link = await linkTo(asker, provider);
+  await asker.until(() => asker.inbox.some(message => message.type === 'catalog' && message.models.some(model => model.verified)));
+  const offers = asker.inbox.filter(message => message.type === 'catalog').flatMap(message => message.models)
+    .map(model => JSON.stringify([model.model_id, model.verified, model.fingerprint, model.name]));
+  assert.deepEqual([...new Set(offers)].map(offer => JSON.parse(offer)), [[named, false, null, 'stories'], [fingerprinted, true, fingerprint, 'stories']]);
+  const [listed] = provider.sidecar.state().engines[0].models;
+  assert.deepEqual([listed.model_id, listed.verified, listed.hashing, listed.shared], [fingerprinted, true, false, true]);
+  const { price } = asker.inbox.findLast(message => message.type === 'catalog').models[0];
+
+  // A request that names the model as it was known before is one that left before the change arrived: it is
+  // served, and its receipt names the model as the request did. One by the fingerprint is served the same way.
+  const from = (type, job_id) => asker.inbox.find(message => message.type === type && message.job_id === job_id);
+  for (const [job_id, model_id] of [['by name id', named], ['by fingerprint id', fingerprinted]]) {
+    link.send({ type: 'request', job_id, model_id, messages: CHAT.messages, max_tokens: CHAT.max_tokens, price, nonce: `nonce ${job_id}` });
+    await asker.until(() => from('receipt_offer', job_id));
+    assert.ok(from('response', job_id).usage.completion_tokens > 0);
+    assert.equal(from('receipt_offer', job_id).offer.model_id, model_id);
+  }
+  // A model nobody was offered is not served under any id, the name included.
+  link.send({ type: 'request', job_id: 'by name', model_id: 'stories', messages: CHAT.messages, max_tokens: CHAT.max_tokens, price, nonce: 'nonce by name' });
+  await asker.until(() => from('response', 'by name'));
+  assert.equal(from('response', 'by name').error, 'Model not served here');
+
+  // The fingerprint is kept: a node that starts again knows the model by it at once, and that it can chat.
+  await provider.close();
+  const again = await startSidecar({ dataDir, port: 0, settings });
+  t.after(() => again.close());
+  const [known] = again.sidecar.state().engines[0].models;
+  assert.deepEqual([known.model_id, known.verified, known.hashing, known.can_chat, known.shared], [fingerprinted, true, false, true, true]);
+});
+
+test('nodes that hold the same file under different names serve one model, another file under the same name is another model, and a model nobody fingerprinted never passes for either', { timeout: TIMEOUT_MS }, async t => {
+  const otherFile = await rewrittenGguf(MODEL, join(await scratchDir(), 'other.gguf'), { 'general.description': 'The same tensors under another header' });
+  const [byPath, byAlias, unread, other, relay] = await Promise.all([
+    ENGINES['llama-server'](t),
+    ENGINES['llama-server'](t, MODEL, { alias: 'stories' }),
+    // An engine started on a relative path gives this node no file to read, as LM Studio and remote engines give none.
+    ENGINES['llama-server'](t, relative(process.cwd(), MODEL), { alias: 'stories' }),
+    ENGINES['llama-server'](t, otherFile, { alias: 'stories' }),
+    startRelay(t),
+  ]);
+  const serving = (engine, nickname) => startNode(t, { ...pinned(relay), ...sharing(engine), nickname });
+  const [pathNode, aliasNode, unreadOne, unreadTwo, otherNode] = await Promise.all([
+    serving(byPath, 'path'), serving(byAlias, 'alias'), serving(unread, 'unread one'), serving(unread, 'unread two'), serving(other, 'other'),
+  ]);
+  const consumerDir = await scratchDir();
+  const consumer = await startNode(t, pinned(relay), consumerDir);
+  const [unverifiedId, otherId] = [modelIdOf(null, 'stories'), modelIdOf({ kind: 'sha256', value: await sha256OfFile(otherFile) })];
+  const servedBy = { [MODEL_ID]: [pathNode, aliasNode], [unverifiedId]: [unreadOne, unreadTwo], [otherId]: [otherNode] };
+
+  const seen = await stateWhen(consumer, state => state.network_models.length === 3
+    && state.network_models.every(model => model.peers === servedBy[model.model_id]?.length));
+  // One row per exact model, the most widely served first.
+  assert.deepEqual(seen.network_models.map(model => [model.model_id, model.verified, model.peers]).sort(), [
+    [MODEL_ID, true, 2], [unverifiedId, false, 2], [otherId, true, 1],
+  ].sort());
+  assert.equal(seen.network_models.at(-1).model_id, otherId);
+  for (const model of seen.network_models) {
+    assert.deepEqual(model.offers.map(offer => offer.peer_id).sort(), servedBy[model.model_id].map(idOf).sort());
+  }
+  // Each node shows how many others serve its own exact model.
+  const others = await Promise.all([pathNode, unreadOne, otherNode].map(node => stateWhen(node, state => state.peers.filter(peer => peer.models.length > 0).length === 4)));
+  assert.deepEqual(others.map(state => [state.engines[0].models[0].verified, state.engines[0].models[0].peers]), [[true, 1], [false, 1], [true, 0]]);
+
+  // Requests for the one model are routed between the two nodes that hold the file, whatever each calls it.
+  const ask = model => request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model });
+  const first = await ask(MODEL_ID);
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  const [answered, standby] = first.body.sidecar.peer === idOf(pathNode) ? [pathNode, aliasNode] : [aliasNode, pathNode];
+  assert.equal(first.body.sidecar.peer, idOf(answered));
+  answered.sidecar.toggleSharing();
+  const second = await ask(MODEL_ID);
+  assert.equal(second.status, 200, JSON.stringify(second.body));
+  assert.equal(second.body.sidecar.peer, idOf(standby));
+
+  // The other file is asked for by its own id and answered by the one node that holds it.
+  assert.equal((await ask(otherId)).body.sidecar.peer, idOf(otherNode));
+  // A name that several exact models go by means the one the most peers serve under it: here the unverified one.
+  const byName = await ask('stories');
+  assert.ok([unreadOne, unreadTwo].map(idOf).includes(byName.body.sidecar.peer), JSON.stringify(byName.body));
+
+  // Every reply is booked under the id of the exact model that gave it.
+  await stateWhen(consumer, state => state.receipts_held === 4);
+  assert.deepEqual((await receiptsIn(consumerDir)).map(receipt => receipt.model_id), [MODEL_ID, MODEL_ID, otherId, unverifiedId]);
+});
+
+test('a model that cannot chat is found out when its owner shares it, never before, and is not offered to peers', { timeout: TIMEOUT_MS }, async t => {
+  const [engine, speech, relay] = await Promise.all([ENGINES['llama-server'](t), startChatlessEngine(t), startRelay(t)]);
+  const swarm = { ...ALONE, nostr_relays: [relay.url] };
+  const dataDir = await scratchDir();
+  const provider = await startNode(t, { ...swarm, engines: [engine.url, speech.url] }, dataDir);
+  const models = node => Object.fromEntries(node.sidecar.state().engines.flatMap(listed => listed.models)
+    .map(model => [model.name, [model.can_chat, model.share_requested, model.shared]]));
+
+  // Nothing is asked of a model that stays private: an engine would have to load it to answer.
+  assert.deepEqual(models(provider), { [engine.model]: [null, false, false], [speech.model]: [null, false, false] });
+  await provider.sidecar.updateSettings({ shared_models: [engine.model, speech.model] });
+  await stateWhen(provider, settled);
+  assert.deepEqual(models(provider), { [engine.model]: [true, true, true], [speech.model]: [false, true, false] });
+
+  const consumer = await startNode(t, swarm);
+  const seen = await stateWhen(consumer, state => state.network_models.length > 0);
+  assert.deepEqual([seen.network_models.map(model => model.model_id), seen.peers.map(peer => peer.models)], [[MODEL_ID], [[engine.model]]]);
+  assert.equal((await request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: speech.model })).status, 404);
+
+  // What was learned of a fingerprinted model is kept: after a restart it is offered at once.
+  await provider.close();
+  const again = await startSidecar({ dataDir, port: 0 });
+  t.after(() => again.close());
+  assert.deepEqual(models(again)[engine.model], [true, true, true]);
+  // A model known only by its name is asked again, because the name may stand for other weights by now.
+  await stateWhen(again, settled);
+  assert.deepEqual(models(again)[speech.model], [false, true, false]);
+});
+
+test('models start private, and a node that shared every model before sharing was a choice keeps sharing exactly those', { timeout: TIMEOUT_MS }, async t => {
+  const [first, second, later, relay] = await Promise.all([
+    ENGINES['llama-server'](t), ENGINES['llama-server'](t, MODEL, { alias: 'kept-stories' }), ENGINES['llama-server'](t, MODEL, { alias: 'later-stories' }), startRelay(t),
+  ]);
+  const swarm = { ...ALONE, nostr_relays: [relay.url] };
+  const chosen = node => Object.fromEntries(node.sidecar.state().engines.flatMap(engine => engine.models).map(model => [model.name, [model.share_requested, model.shared]]));
+
+  // A new node offers nothing until its owner says so.
+  const fresh = await startNode(t, { ...swarm, engines: [first.url, second.url], nickname: 'fresh' });
+  assert.deepEqual(chosen(fresh), { [first.model]: [false, false], 'kept-stories': [false, false] });
+
+  // The settings of a node from before: every model was shared but the ones listed.
+  const dataDir = await scratchDir();
+  const settingsFile = join(dataDir, 'settings.json');
+  await writeFile(settingsFile, JSON.stringify({ ...swarm, nickname: 'upgraded', engines: [first.url, second.url], private_models: ['kept-stories'] }));
+  const upgraded = await startNode(t, {}, dataDir);
+  assert.deepEqual(chosen(upgraded), { [first.model]: [true, true], 'kept-stories': [false, false] });
+  const rewritten = await readJson(settingsFile);
+  assert.deepEqual([rewritten.shared_models, Object.hasOwn(rewritten, 'private_models'), rewritten.nickname], [[first.model], false, 'upgraded']);
+  const consumer = await startNode(t, swarm);
+  const seen = await stateWhen(consumer, state => state.network_models.length > 0);
+  assert.deepEqual(seen.network_models[0].offers.map(offer => offer.nickname), ['upgraded']);
+
+  // That happened once. A model that turns up afterwards is private like any other, now and after a restart.
+  await upgraded.sidecar.updateSettings({ engines: [first.url, second.url, later.url] });
+  await stateWhen(upgraded, settled);
+  assert.deepEqual(chosen(upgraded)['later-stories'], [false, false]);
+  await upgraded.close();
+  const restarted = await startNode(t, {}, dataDir);
+  assert.deepEqual(chosen(restarted), { [first.model]: [true, true], 'kept-stories': [false, false], 'later-stories': [false, false] });
+});
+
+test('an owner whose copy no peer serves is told when enough peers serve another copy that goes by the same name', { timeout: TIMEOUT_MS }, async t => {
+  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
+  const node = await startNode(t, { ...pinned(relay), ...sharing(engine) });
+  const own = () => node.sidecar.state().engines[0].models[0];
+  const { facts: { declared_name } } = own();
+  assert.deepEqual([typeof declared_name, own().peers, own().better_supported], ['string', 0, null]);
+
+  const revision = 'c'.repeat(40);
+  const copy = { kind: 'hf-revision', value: `storytellers/stories-260k@${revision}` };
+  const entry = { model_id: modelIdOf(copy), name: 'storytellers/stories-260k', price: 1, fingerprint: copy, declared_name };
+  const peers = await Promise.all(Array.from({ length: MIN_SUPPORT }, () => joinAsPeer(t, relay.url)));
+  const offer = async (peer, models) => (await linkTo(peer, node)).send({ type: 'catalog', models });
+
+  // Too few peers to speak of, and a crowd behind a model that calls itself something else, say nothing.
+  const unrelated = { kind: 'sha256', value: 'd'.repeat(64) };
+  const stranger = { model_id: modelIdOf(unrelated), name: 'elsewhere/unrelated', price: 1, fingerprint: unrelated, declared_name: 'Another model' };
+  const servedBy = (state, { model_id }) => state.network_models.find(model => model.model_id === model_id)?.peers;
+  await Promise.all(peers.map((peer, i) => offer(peer, i ? [entry, stranger] : [stranger])));
+  await stateWhen(node, state => servedBy(state, stranger) === MIN_SUPPORT && servedBy(state, entry) === MIN_SUPPORT - 1);
+  assert.equal(own().better_supported, null);
+
+  await offer(peers[0], [entry, stranger]);
+  const told = await stateWhen(node, state => state.engines[0].models[0].better_supported);
+  // The copy is named exactly: the repository and the revision to fetch. Nothing is fetched or replaced.
+  assert.deepEqual(told.engines[0].models[0].better_supported, {
+    model_id: entry.model_id, name: entry.name, fingerprint: copy, peers: MIN_SUPPORT, basis: 'count', fetch: { repo: 'storytellers/stories-260k', revision },
+  });
+  assert.deepEqual([own().model_id, own().shared], [MODEL_ID, true]);
 });

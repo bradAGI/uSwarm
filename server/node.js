@@ -13,6 +13,8 @@ const USAGE = `Usage: node server/node.js [options]
   --engine <url>           OpenAI-compatible base URL of an inference server; repeat for more, e.g.
                            http://localhost:8000/v1 (vLLM), http://localhost:11434/v1 (Ollama),
                            http://localhost:8080/v1 (llama-server, MLX)
+  --share <model>          Name of a model, as its engine reports it, to offer to peers; repeat for more.
+                           A model is private until it is shared here or in the Models list
   --port <n>               Port for the page and the API (default: ${DEFAULT_PORT}; 0 picks a free one)
   --host <address>         Interface to listen on (default: 127.0.0.1)
   --nickname <name>        Name shown to peers
@@ -27,7 +29,9 @@ const USAGE = `Usage: node server/node.js [options]
   --moderation-model <m>   Safety model on one of the engines that judges every peer request ("" for none)
   --price-floor <x>        Lowest price asked for a model, as a multiple of its default price
   --price-ceiling <x>      Highest price demand may push a model to, as a multiple of its default price
-  --max-price <x>          Most this node pays a peer, as a multiple of the model's default price
+  --max-price <x>          Most this node pays a peer, as a multiple of what the other peers serving the
+                           same model typically ask, or of the model's default price where it is the only one
+  --max-price-credits <n>  Most this node pays a peer in credits per token, whatever the model
   --nostr-relays <a,b>     Nostr relays where nodes find each other, comma separated ("" to use none)
   --dht-bootstrap <a,b>    Entry points to the BitTorrent DHT, where nodes also find each other, each as
                            host:port, comma separated ("" to stay out of the DHT)
@@ -43,6 +47,7 @@ function readOptions() {
   const { values } = parseArgs({
     options: {
       engine: { type: 'string', multiple: true },
+      share: { type: 'string', multiple: true },
       port: { type: 'string', default: String(DEFAULT_PORT) },
       host: { type: 'string', default: '127.0.0.1' },
       nickname: { type: 'string' },
@@ -55,6 +60,7 @@ function readOptions() {
       'price-floor': { type: 'string' },
       'price-ceiling': { type: 'string' },
       'max-price': { type: 'string' },
+      'max-price-credits': { type: 'string' },
       'nostr-relays': { type: 'string' },
       'dht-bootstrap': { type: 'string' },
       'iroh-relays': { type: 'string' },
@@ -68,6 +74,7 @@ function readOptions() {
   }
   const given = {
     engines: values.engine,
+    shared_models: values.share,
     nickname: values.nickname,
     max_tokens: values['max-tokens'] && Number(values['max-tokens']),
     max_concurrent: values['max-concurrent'] && Number(values['max-concurrent']),
@@ -78,6 +85,7 @@ function readOptions() {
     price_floor: values['price-floor'] && Number(values['price-floor']),
     price_ceiling: values['price-ceiling'] && Number(values['price-ceiling']),
     max_price: values['max-price'] && Number(values['max-price']),
+    max_price_credits: values['max-price-credits'] && Number(values['max-price-credits']),
     nostr_relays: values['nostr-relays']?.split(',').filter(Boolean),
     dht_bootstrap: values['dht-bootstrap']?.split(',').filter(Boolean),
     iroh_relays: values['iroh-relays']?.split(',').filter(Boolean),

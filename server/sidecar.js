@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 
 import { farAboveTypical } from '../lib/pricing.js';
+import { betterSupportedCopy } from '../lib/standard-copy.js';
 import { MAX_UNSIGNED_IN_A_ROW } from './accounting.js';
 import { EngineError } from './engines.js';
 import { maySell, mayShare } from './licenses.js';
@@ -24,6 +25,9 @@ const CONTENT_REFUSED_STATUS = 422;
 const NETWORK_SETTINGS = ['nostr_relays', 'dht_bootstrap', 'iroh_relays'];
 
 const sameList = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
+
+// What a copy of a model calls itself, for telling the owner about another copy of that name.
+const labelOf = ({ declared_name, name }) => declared_name ?? name;
 
 // The whole node behind one interface: engines on this device, the peer
 // network, settings and credits. Emits `changed` when its state does.
@@ -63,13 +67,12 @@ export class Sidecar extends EventEmitter {
     const local = new Set(this.#registry.models().map(model => model.model_id));
     const settings = this.#settings.all();
     const onNetwork = this.#network.models();
-    const typical = new Map(onNetwork.map(model => [model.model_id, model.typical_price]));
     return {
       peer_id: this.#identity.peerId,
       settings,
       engines: this.#registry.status().map(engine => ({
         ...engine,
-        models: engine.models.map(model => this.#localModel(model, typical.get(model.model_id) ?? null)),
+        models: engine.models.map(model => this.#localModel(model, onNetwork)),
       })),
       // A model an engine here serves is never listed as a network model.
       network_models: onNetwork.filter(model => !local.has(model.model_id)),
@@ -90,19 +93,31 @@ export class Sidecar extends EventEmitter {
     };
   }
 
-  // A model of this device as the page shows it: its price beside what peers typically ask for
-  // the same model (`typicalPrice`, null when none serves it), what its license says, and what
-  // follows from it. `shareable` is false when the license forbids sharing, whatever the owner
-  // chose; `sellable` says whether the model may be served for payment.
-  #localModel(model, typicalPrice) {
-    const license = this.#licenses(model.name);
+  // A model of this device as the page shows it. Everything said of the model itself is
+  // what this node read of its own copy; `onNetwork` adds only what peers do: how many
+  // serve the same exact model (`peers`), what they typically ask (`typical_price`, null
+  // when none serves it), and whether many serve another copy that goes by the same name
+  // (`better_supported`). `share_requested` is the owner's choice and `shared` whether
+  // peers are offered the model: not when its license forbids sharing (`shareable`) or it
+  // cannot chat. `sellable` says whether the model may be served for payment.
+  #localModel({ former_id, ...model }, onNetwork) {
+    const license = this.#licenses(model);
     const price = this.#network.price(model);
+    const served = onNetwork.find(other => other.model_id === model.model_id);
+    const typicalPrice = served?.typical_price ?? null;
+    const supportersOf = offers => offers.map(({ peer_id, standing }) => ({ peer_id, standing }));
     return {
       ...model,
+      share_requested: this.#settings.get('shared_models').includes(model.name),
       shared: this.#network.offers(model),
       price,
       typical_price: typicalPrice,
       far_above_typical: farAboveTypical(price, typicalPrice),
+      peers: served?.peers ?? 0,
+      better_supported: betterSupportedCopy(
+        { model_id: model.model_id, label: labelOf({ ...model.facts, name: model.name }), supporters: supportersOf(served?.offers ?? []) },
+        onNetwork.map(other => ({ ...other, label: labelOf(other), supporters: supportersOf(other.offers) })),
+      ),
       license,
       shareable: mayShare(license),
       sellable: maySell(license),
@@ -134,8 +149,22 @@ export class Sidecar extends EventEmitter {
   // Asks the engines again what they serve, and tells peers.
   async refreshEngines() {
     await this.#registry.refresh(this.#settings.get('engines'));
+    // Does something only at the first listing after an upgrade from a version in which every model was shared.
+    await this.#settings.carryOverSharing(this.#registry.models().map(model => model.name));
+    this.#modelsChanged();
+  }
+
+  // Tells peers and the page what this node now serves, and finds out whether the models
+  // about to be shared can chat. Asking a model can take as long as loading it, so
+  // nothing waits for the answers: a model is offered once its answer is in.
+  #modelsChanged() {
     this.#network.republish();
     this.emit('changed');
+    this.#registry.askToChat(model => this.#network.wouldOffer(model)).then(learned => {
+      if (!learned) return;
+      this.#network.republish();
+      this.emit('changed');
+    });
   }
 
   async updateSettings(patch) {
@@ -146,21 +175,24 @@ export class Sidecar extends EventEmitter {
       await this.#network.stop();
       await this.#network.start();
     }
+    // Sharing a model again is the owner's way of having one that would not chat asked once more.
+    await this.#registry.askAgain(after.shared_models.filter(name => !before.shared_models.includes(name)));
     if (!sameList(before.engines, after.engines)) await this.refreshEngines();
-    else this.#network.republish();
+    else this.#modelsChanged();
     if (before.start_at_login !== after.start_at_login) this.#shell?.setLoginItem?.(after.start_at_login);
     this.#sharing.refresh();
     this.emit('changed');
   }
 
   // Answers from an engine on this device when one serves the model, else from a peer.
-  // `model` is a model id or name; without one, the first local model answers.
+  // `model` is a model id or name; without one, the first local model answers. A name that
+  // several exact models go by means the one here, else the one the most peers serve.
   // `onText(text, modelName)` is called with each piece of the reply as it is generated, and
   // aborting `signal` stops the generation. A reply that failed after some of it had been
   // handed over resolves with `truncated` set and no `usage`; one that failed before rejects.
   async chat({ model, messages, maxTokens, mode, onText, signal }) {
     const local = model === undefined
-      ? this.#registry.models().map(m => this.#registry.find(m.model_id))[0]
+      ? this.#registry.entries()[0]
       : this.#registry.find(model);
     if (model === undefined && !local) throw new ChatError(400, 'Name a model: no engine on this device serves one');
     const streamAs = name => ({ signal, onText: onText && (text => onText(text, name)) });
@@ -170,7 +202,8 @@ export class Sidecar extends EventEmitter {
         return { ...result, model: local.model.name, source: 'local', peer: null, nickname: null, price: 0, credits: 0 };
       }
       if (mode === 'local') throw new ChatError(404, `No engine on this device serves "${model}"`);
-      const remote = local?.model ?? this.#network.models().find(m => m.model_id === model || m.name === model);
+      const onNetwork = this.#network.models();
+      const remote = local?.model ?? onNetwork.find(m => m.model_id === model) ?? onNetwork.find(m => m.name === model);
       if (!remote) throw new ChatError(404, `No engine or peer serves "${model}"`);
       const result = await this.#network.chat(remote.model_id, messages, maxTokens, streamAs(remote.name));
       return { ...result, model: remote.name, source: 'p2p' };
@@ -211,13 +244,21 @@ export class Sidecar extends EventEmitter {
   }
 
   // Downloads a starter model and, once it is there, serves it: its engine joins the
-  // node's engines unless it is one of them already. Resolves to 'ready' or 'canceled'.
-  async pullStarterModel(name, { onProgress, signal }) {
+  // node's engines unless it is one of them already, and the model is offered to peers
+  // if the owner asked for that with `share`. Resolves to 'ready' or 'canceled'.
+  async pullStarterModel(name, { share, onProgress, signal }) {
     const outcome = await this.#starter.pull(name, { onProgress, signal });
     if (outcome !== 'ready') return outcome;
-    const engines = this.#settings.get('engines');
-    if (engines.includes(this.#starter.engineUrl)) await this.refreshEngines();
-    else await this.updateSettings({ engines: [...engines, this.#starter.engineUrl] });
+    const { engines, shared_models: shared } = this.#settings.all();
+    const engineUrl = this.#starter.engineUrl;
+    const known = engines.includes(engineUrl);
+    const patch = {
+      ...(!known && { engines: [...engines, engineUrl] }),
+      ...(share && !shared.includes(name) && { shared_models: [...shared, name] }),
+    };
+    if (Object.keys(patch).length) await this.updateSettings(patch);
+    // A new engine was asked what it serves when it was added; a known one has not been asked since the download.
+    if (known) await this.refreshEngines();
     return outcome;
   }
 

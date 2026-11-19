@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 
 import { _electron as electron } from 'playwright';
 
-import { licenseOf } from '../../server/licenses.js';
+import { termsOf } from '../../server/license-terms.js';
 import { OLLAMA, PERMISSIVE_LICENSES, STARTER_MODELS } from '../../server/starter-data.js';
 import { findBinary, offeredModels } from '../../server/starter.js';
 import { startSidecar } from '../../server/app.js';
@@ -57,17 +57,17 @@ test('an engine\'s program is found on PATH first, then where its installer puts
   assert.equal(await findBinary(engine, where), join(root, 'path/engine'));
 });
 
-test('every starter model is one the license table lets anyone serve, and nothing else is ever offered', () => {
+test('every starter model is under a license that lets anyone serve it, and nothing else is ever offered', () => {
   assert.deepEqual(offeredModels().map(model => model.name), STARTER_MODELS.map(model => model.name));
   for (const model of offeredModels()) {
-    const license = licenseOf(model.name);
-    assert.deepEqual([license.paid_serving, license.sharing], ['allowed', 'allowed'], model.name);
+    const terms = termsOf({ id: STARTER_MODELS.find(listed => listed.name === model.name).license });
+    assert.deepEqual([terms.paid_serving, terms.sharing, terms.license], ['allowed', 'allowed', model.license], model.name);
     assert.ok(PERMISSIVE_LICENSES.includes(model.license), model.name);
     assert.ok(Number.isInteger(model.size_bytes) && model.size_bytes > 0, model.name);
     assert.ok(URL.canParse(model.source_url) && !Number.isNaN(Date.parse(model.verified_on)), model.name);
   }
-  // Licenses with use restrictions, a research-only license, and a model nobody has read a license for.
-  const restricted = ['gemma3:1b', 'llama3.2:1b', 'qwen2.5:3b', 'mystery:1b'].map(name => ({ name }));
+  // Licenses with use restrictions, a research-only license, one nobody has read, and none at all: the name decides nothing.
+  const restricted = ['gemma', 'llama3.2', 'qwen-research', 'no-such-license', undefined].map(license => ({ name: 'smollm2:135m', license }));
   assert.deepEqual(offeredModels(restricted), []);
 });
 
@@ -95,6 +95,7 @@ test('with no Ollama answering, the node says what is installed and refuses what
   };
   assert.equal(await refused('/api/starter/pull', { model: 'not-a-starter-model' }), 400);
   assert.equal(await refused('/api/starter/pull', {}), 400);
+  assert.equal(await refused('/api/starter/pull', { model: STARTER_MODELS[0].name, share: 'yes' }), 400);
   // Ollama cannot be reached: an ordinary error, not a stream that never says so.
   assert.equal(await refused('/api/starter/pull', { model: STARTER_MODELS[0].name }), 502);
   assert.equal(await refused('/api/starter/cancel', {}), 409);

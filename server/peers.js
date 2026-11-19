@@ -3,11 +3,12 @@ import { EventEmitter } from 'node:events';
 
 import { billedRequest, worstCaseTokens } from '../lib/credits.js';
 import { newNonce } from '../lib/identity.js';
-import { boundedMultiplier, defaultPrice, farAboveTypical, postedPrice, steppedMultiplier, typicalPrice } from '../lib/pricing.js';
+import { boundedMultiplier, farAboveTypical, postedPrice, steppedMultiplier, typicalPrice, withinPriceLimit } from '../lib/pricing.js';
 import { BUSY_REFUSAL, CONTENT_REFUSAL, COUNTERSIGN_REFUSAL, CREDIT_REFUSAL, MAX_FRAGMENT_LENGTH, PRICE_REFUSAL } from '../lib/protocol.js';
 import { NO_OBSERVATIONS, afterFailure, afterSuccess, rankProviders, successRate, tokensPerSecond } from '../lib/provider-score.js';
 import { receiptId } from '../lib/receipts.js';
 import { modelIdOf } from './engines.js';
+import { licenseKey } from './license-terms.js';
 import { mayShare } from './licenses.js';
 import { ReceiptGossip } from './receipt-gossip.js';
 import { joinSwarm } from './swarm.js';
@@ -34,6 +35,20 @@ export class PeerDeclinedContent extends PeerError {}
 // The party a session's peer is in a receipt.
 const partyOf = session => ({ peerId: session.remotePeerId, publicKey: session.publicKey });
 
+// The facts of a model that travel in a catalog entry.
+const ADVERTISED_FACTS = ['parameters', 'bits_per_weight', 'file_bytes', 'declared_name'];
+
+// What most of the peers serving a model say of it, for a model this node does not hold:
+// the middle figure, or the commonest wording. Null when none of them says.
+function commonClaim(claims) {
+  const made = claims.filter(claim => claim !== null);
+  if (!made.length) return null;
+  if (typeof made[0] === 'number') return typicalPrice(made);
+  const uses = new Map();
+  for (const claim of made) uses.set(claim, (uses.get(claim) ?? 0) + 1);
+  return [...uses].sort(([a, usesA], [b, usesB]) => usesB - usesA || (a < b ? -1 : 1))[0][0];
+}
+
 const REFUSALS = new Map([[BUSY_REFUSAL, PeerUnavailable], [PRICE_REFUSAL, PeerRepriced], [CONTENT_REFUSAL, PeerDeclinedContent]]);
 
 // This node's place in the swarm: it answers peers from the local engines and
@@ -57,7 +72,7 @@ export class PeerNetwork extends EventEmitter {
   #observed = new Map(); // peer id -> how its answers to our requests went; kept across reconnects, not restarts
 
   // `moderator` judges a peer's conversation before an engine reads it (server/moderation.js);
-  // `licenses` gives a model's license record by its name (server/licenses.js); `receipts` is
+  // `licenses` gives the license record of one of this node's models (server/licenses.js); `receipts` is
   // the store `accounting` writes to, read here to pass receipts on. A peer that sends nothing
   // for `replyInactivityMs` while it owes a reply is given up on.
   constructor({ identity, settings, registry, accounting, receipts, remembered, moderator, licenses, replyInactivityMs = REPLY_INACTIVITY_TIMEOUT_MS }) {
@@ -115,39 +130,56 @@ export class PeerNetwork extends EventEmitter {
     }));
   }
 
-  // Models peers serve, each with how many peers serve it, the lowest and the typical price
-  // among them, and every peer's own offer.
+  // Models peers serve, one per exact model, most widely served first: how many peers
+  // serve it, the lowest and the typical price among them, and every peer's own offer
+  // with that peer's standing here. What is said of the model itself (its names, size,
+  // license and fingerprint) is what those peers claim, never something this node checked.
   models() {
     const byId = new Map();
     for (const session of this.#byPeer().values()) {
       for (const model of session.models) {
-        if (!byId.has(model.model_id)) byId.set(model.model_id, { ...model, offers: [] });
-        byId.get(model.model_id).offers.push({ peer_id: session.remotePeerId, nickname: session.nickname, price: model.price });
+        if (!byId.has(model.model_id)) byId.set(model.model_id, []);
+        byId.get(model.model_id).push({ session, model });
       }
     }
-    return [...byId.values()].map(model => {
-      const prices = model.offers.map(offer => offer.price);
+    return [...byId.values()].map(served => {
+      const [{ model: { model_id, fingerprint, verified } }] = served;
+      const claimed = field => commonClaim(served.map(({ model }) => model[field]));
+      const prices = served.map(({ model }) => model.price);
       const typical = typicalPrice(prices);
       return {
-        ...model,
-        peers: prices.length,
+        model_id,
+        fingerprint,
+        verified,
+        name: claimed('name'),
+        ...Object.fromEntries([...ADVERTISED_FACTS, 'license'].map(field => [field, claimed(field)])),
+        peers: served.length,
         price: Math.min(...prices),
         typical_price: typical,
-        offers: model.offers
-          .map(offer => ({ ...offer, far_above_typical: farAboveTypical(offer.price, typical) }))
-          .sort((a, b) => a.price - b.price),
+        offers: served.map(({ session, model }) => ({
+          peer_id: session.remotePeerId,
+          nickname: session.nickname,
+          price: model.price,
+          far_above_typical: farAboveTypical(model.price, typical),
+          standing: this.#accounting.account(session.remotePeerId).standing,
+        })).sort((a, b) => a.price - b.price),
       };
-    });
+    }).sort((a, b) => b.peers - a.peers || (a.model_id < b.model_id ? -1 : 1));
   }
 
-  // Whether peers may use a local model: its owner has not kept it private, and its license does not forbid sharing.
+  // Whether the owner offers a local model to peers and its license does not forbid it. Models start private.
+  wouldOffer(model) {
+    return this.#settings.get('shared_models').includes(model.name) && mayShare(this.#licenses(model));
+  }
+
+  // Whether peers may use a local model: its owner shares it, its license lets them, and it has answered a chat.
   offers(model) {
-    return !this.#settings.get('private_models').includes(model.name) && mayShare(this.#licenses(model.name));
+    return this.wouldOffer(model) && model.can_chat === true;
   }
 
   // What this node asks per token for one of its models right now.
   price(model) {
-    return postedPrice(model.name, this.#multiplier(model.model_id));
+    return postedPrice(model.facts.file_bytes, this.#multiplier(model.model_id));
   }
 
   // The ranking as this node sees it, from its own dealings and the receipts it holds.
@@ -227,11 +259,21 @@ export class PeerNetwork extends EventEmitter {
   }
 
   // The peer's current offer for a model, unless it asks more than this node's owner will pay.
-  // The limit is a multiple of the default price this node works out for itself from the
-  // model's name, so a peer gains nothing by advertising a larger model than it serves.
+  // The size of this node's own copy, when it holds one, is believed over the size the peer claims.
   #affordable(session, modelId) {
     const offer = session.models.find(model => model.model_id === modelId);
-    return offer && offer.price <= this.#settings.get('max_price') * defaultPrice(offer.name) ? offer : null;
+    if (!offer) return null;
+    const others = [...this.#byPeer().values()]
+      .filter(other => other.remotePeerId !== session.remotePeerId)
+      .flatMap(other => other.models.filter(model => model.model_id === modelId).map(model => model.price));
+    const own = this.#registry.models().find(model => model.model_id === modelId);
+    const within = withinPriceLimit(offer.price, {
+      others,
+      fileBytes: own ? own.facts.file_bytes : offer.file_bytes,
+      multiple: this.#settings.get('max_price'),
+      ceiling: this.#settings.get('max_price_credits'),
+    });
+    return within ? offer : null;
   }
 
   #observations(peerId) {
@@ -263,19 +305,32 @@ export class PeerNetwork extends EventEmitter {
     return new Map([...this.#sessions.values()].map(session => [session.remotePeerId, session]));
   }
 
-  // What this node offers to peers, and the engine behind one of those models.
-  #offeredModels() {
-    return this.#registry.models().filter(model => this.offers(model));
+  // What this node offers to peers, each with the engine behind it, one per exact model.
+  #offered() {
+    const byId = new Map();
+    for (const entry of this.#registry.entries()) {
+      if (this.offers(entry.model) && !byId.has(entry.model.model_id)) byId.set(entry.model.model_id, entry);
+    }
+    return [...byId.values()];
   }
 
   #sendCatalog(session) {
-    session.send({ type: 'catalog', models: this.#offeredModels().map(model => ({ ...model, price: this.price(model) })) });
+    session.send({
+      type: 'catalog',
+      models: this.#offered().map(({ model }) => ({
+        model_id: model.model_id,
+        name: model.name,
+        price: this.price(model),
+        fingerprint: model.fingerprint,
+        ...Object.fromEntries(ADVERTISED_FACTS.map(field => [field, model.facts[field]])),
+        license: licenseKey(model.facts.license),
+      })),
+    });
   }
 
   // Answers from the catalog, so a peer is never served a model it was not offered.
   #findOffered(modelId) {
-    const local = this.#registry.find(modelId);
-    return local && this.#offeredModels().some(model => model.model_id === local.model.model_id) ? local : null;
+    return this.#offered().find(({ model }) => model.model_id === modelId || model.former_id === modelId) ?? null;
   }
 
   #introduce(session) {
@@ -369,8 +424,9 @@ export class PeerNetwork extends EventEmitter {
       this.emit('changed');
     },
     catalog: (session, { models }) => {
-      // A model is priced by its name, so an entry whose id is not that of its name is not believed.
-      session.models = models.filter(model => model.model_id === modelIdOf(model.name));
+      // A model's id follows from the fingerprint the peer gives for it, or from its name when
+      // it gives none, so no entry can pass for another model than the one it describes.
+      session.models = models.filter(model => model.model_id === modelIdOf(model.fingerprint, model.name));
       this.emit('changed');
     },
     request: (session, request) => this.#serve(session, request),
@@ -476,7 +532,7 @@ export class PeerNetwork extends EventEmitter {
       if (!failure) this.#noteDemand(local.model, false);
       return;
     }
-    // The receipt names the model as the request did, the one spelling both sides hold.
+    // The receipt names the model as the request did, the one id both sides hold.
     const offer = await this.#accounting.served({ peer: partyOf(session), jobId: job_id, modelId: model_id, price, nonce }, billed);
     // Sent after the closing message, so the peer has everything it bills from before it is asked to sign.
     if (offer && this.#sessions.has(session.link)) session.send({ type: 'receipt_offer', job_id, offer });

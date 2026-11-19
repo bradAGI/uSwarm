@@ -186,11 +186,17 @@ export const UNKNOWN_TERMS = Object.freeze({
   text_url: null,
 });
 
+// The key a declared license is looked up by, and what a peer is told the model is under:
+// the id, or for the id `other` the name beside it. Null when the model declares neither.
+export function licenseKey(license) {
+  const declared = license?.id === NAMED_ELSEWHERE ? license.name : license?.id;
+  return typeof declared === 'string' && declared.trim() ? declared.trim().toLowerCase() : null;
+}
+
 // What the license a model declares allows. `license` is the { id, name, link } of
 // the model's facts, or null.
 export function termsOf(license) {
-  const declared = license?.id === NAMED_ELSEWHERE ? license.name : license?.id;
-  const key = typeof declared === 'string' ? declared.trim().toLowerCase() : '';
+  const key = licenseKey(license) ?? '';
   if (!Object.hasOwn(LICENSE_TERMS, key)) return UNKNOWN_TERMS;
   const { name, ...terms } = LICENSE_TERMS[key];
   return { license: name, ...terms };
