@@ -277,8 +277,10 @@ test('the owner pairs two machines, lends one, and starts and stops the cluster 
   const [helperPage, mainPage] = [await openEnginesSettings(t, helper), await openEnginesSettings(t, main)];
 
   // Helping is refused until an interface is chosen and the network is vouched for, and then taken.
-  await answered(helperPage, '/api/settings', helperPage.locator('#c-cluster_helper').check());
+  // A click, not check(): the refused tick is taken back, which check() would report as a failure.
+  await answered(helperPage, '/api/settings', helperPage.locator('#c-cluster_helper').click());
   assert.equal((await stateOf(helper)).settings.cluster_helper, false);
+  await helperPage.locator('#c-cluster_helper:not(:checked)').waitFor();
   await answered(helperPage, '/api/settings', helperPage.locator('#c-cluster_network_trusted').check());
   await answered(helperPage, '/api/settings', helperPage.locator('#c-cluster_interface').selectOption('127.0.0.1'));
   await answered(helperPage, '/api/settings', helperPage.locator('#c-cluster_helper').check());
