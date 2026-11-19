@@ -40,7 +40,8 @@ export class PeerNetwork extends EventEmitter {
   async start() {
     this.#swarm = await joinSwarm({
       identity: this.#identity,
-      trackers: this.#settings.get('trackers'),
+      nostrRelays: this.#settings.get('nostr_relays'),
+      irohRelays: this.#settings.get('iroh_relays'),
       onPeer: link => this.#connected(link),
       onMessage: (link, message) => this.#handlers[message.type](this.#sessions.get(link), message),
       onPeerGone: link => this.#disconnected(this.#sessions.get(link)),

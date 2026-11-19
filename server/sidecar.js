@@ -13,6 +13,9 @@ export class ChatError extends Error {
   }
 }
 
+// Settings the swarm is joined with; it is joined afresh when one changes.
+const NETWORK_SETTINGS = ['nostr_relays', 'iroh_relays'];
+
 const sameList = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
 
 // The whole node behind one interface: engines on this device, the peer
@@ -67,7 +70,7 @@ export class Sidecar extends EventEmitter {
     const before = this.#settings.all();
     await this.#settings.update(patch);
     const after = this.#settings.all();
-    if (!sameList(before.trackers, after.trackers)) {
+    if (NETWORK_SETTINGS.some(key => !sameList(before[key], after[key]))) {
       await this.#network.stop();
       await this.#network.start();
     }

@@ -273,7 +273,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <thead><tr><th>Peer</th><th class="wide">Models</th><th class="fit num">Served ↑</th><th class="fit num">Used ↓</th><th class="fit">Share served</th></tr></thead>
         <tbody id="peers-tbody"></tbody>
       </table>
-      <div class="empty" id="peers-empty" hidden>No peers connected yet. Peers appear here as the trackers introduce them.</div>
+      <div class="empty" id="peers-empty" hidden>No peers connected yet. Peers appear here as the Nostr relays introduce them.</div>
     </div>
   </section>
 
@@ -299,7 +299,10 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <label for="s-refuse_threshold">Credit limit per peer (negative)</label><input type="number" id="s-refuse_threshold" max="-1" step="1">
       <label for="s-max_tokens">Longest reply to a peer, in tokens</label><input type="number" id="s-max_tokens" min="1" step="1">
       <label for="s-max_concurrent">Peer requests served at once</label><input type="number" id="s-max_concurrent" min="1" step="1">
-      <label for="s-trackers">Trackers, one per line</label><textarea id="s-trackers" rows="2" spellcheck="false"></textarea>
+      <h3>Network</h3>
+      <label for="s-nostr_relays">Nostr relays where nodes find each other, one per line</label><textarea id="s-nostr_relays" rows="3" spellcheck="false"></textarea>
+      <label for="s-iroh_relays">iroh relays that help nodes connect, one per line</label><textarea id="s-iroh_relays" rows="4" spellcheck="false"></textarea>
+      <p class="hint">Your node posts its network address on the Nostr relays. With no iroh relay, only peers that can reach you directly connect.</p>
       <div class="actions"><button class="btn btn-primary">Save settings</button><span class="status-msg" id="settings-status" role="status"></span></div>
       <p class="hint">You are responsible for making sure any model you serve to peers is one its license lets you share. Sidecar is provided as is, without warranty.</p>
     </form>
@@ -766,7 +769,8 @@ const lines = text => text.split('\n').map(line => line.trim()).filter(Boolean);
 const SETTING_FIELDS = {
   nickname: { show: value => value, read: text => text.trim() },
   engines: { show: value => value.join('\n'), read: lines },
-  trackers: { show: value => value.join('\n'), read: lines },
+  nostr_relays: { show: value => value.join('\n'), read: lines },
+  iroh_relays: { show: value => value.join('\n'), read: lines },
   refuse_threshold: { show: String, read: Number },
   max_tokens: { show: String, read: Number },
   max_concurrent: { show: String, read: Number },

@@ -1,4 +1,4 @@
-// Real nodes, real inference servers, a real tracker: the wiring end to end.
+// Real nodes, real inference servers, a real Nostr relay: the wiring end to end.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -9,19 +9,20 @@ import { billedTokens, weightTokens } from '../../lib/credits.js';
 import { CREDIT_REFUSAL } from '../../lib/protocol.js';
 import { modelIdOf } from '../../server/engines.js';
 import { MAX_PRIVATE_MODELS } from '../../server/settings.js';
-import { CHAT, ENGINES, ON_APPLE_SILICON, ROOT, request, scratchDir, startNode, startTracker, startUntil, stateWhen } from './helpers.js';
+import { CHAT, ENGINES, ON_APPLE_SILICON, ROOT, request, scratchDir, startNode, startRelay, startUntil, stateWhen } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;
 // Requests sent at once, enough that some are still being served when others arrive.
 const BURST = 8;
-const UNUSED_TRACKER = ['ws://127.0.0.1:9'];
+// A node that announces itself nowhere and uses no iroh relay reaches no public server.
+const ALONE = { nostr_relays: [], iroh_relays: [] };
 const readJson = async path => JSON.parse(await readFile(path, 'utf8'));
 
 for (const [name, startEngine] of Object.entries(ENGINES)) {
   const skip = name === 'mlx' && !ON_APPLE_SILICON && 'MLX runs only on Apple Silicon';
   test(`a node answers a chat from ${name} and lists its model`, { timeout: TIMEOUT_MS, skip }, async t => {
     const engine = await startEngine(t);
-    const node = await startNode(t, { engines: [engine.url], trackers: UNUSED_TRACKER });
+    const node = await startNode(t, { ...ALONE, engines: [engine.url] });
 
     // An engine may serve more than the one model (MLX lists everything it has cached).
     const models = await request(node, 'GET', '/v1/models');
@@ -39,11 +40,12 @@ for (const [name, startEngine] of Object.entries(ENGINES)) {
 }
 
 test('a node without the model is answered by a peer, both book the same credits, and the provider\'s limits hold under a burst', { timeout: TIMEOUT_MS }, async t => {
-  const [engine, tracker] = await Promise.all([ENGINES['llama-server'](t), startTracker(t)]);
+  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
+  const swarm = { nostr_relays: [relay], iroh_relays: [] };
   const providerDir = await scratchDir();
-  const provider = await startNode(t, { engines: [engine.url], trackers: [tracker], nickname: 'provider' }, providerDir);
+  const provider = await startNode(t, { ...swarm, engines: [engine.url], nickname: 'provider' }, providerDir);
   const consumerDir = await scratchDir();
-  const consumer = await startNode(t, { trackers: [tracker] }, consumerDir);
+  const consumer = await startNode(t, swarm, consumerDir);
   const modelId = modelIdOf(engine.model);
 
   const seen = await stateWhen(consumer, state => state.network_models.length > 0 && state.peers[0]?.nickname === 'provider');
@@ -115,16 +117,16 @@ test('a node without the model is answered by a peer, both book the same credits
 
 test('options given on the command line are saved as settings', { timeout: TIMEOUT_MS }, async t => {
   const dataDir = await scratchDir();
-  const options = ['--port', '0', '--data-dir', dataDir, '--trackers', UNUSED_TRACKER[0], '--max-tokens', '64', '--max-concurrent', '3'];
+  const options = ['--port', '0', '--data-dir', dataDir, '--nostr-relays', '', '--iroh-relays', 'http://127.0.0.1:9', '--max-tokens', '64', '--max-concurrent', '3'];
   await startUntil(t, process.execPath, [join(ROOT, 'server/node.js'), ...options], 'stdout', '"ready"');
-  const { max_tokens, max_concurrent } = await readJson(join(dataDir, 'settings.json'));
-  assert.deepEqual({ max_tokens, max_concurrent }, { max_tokens: 64, max_concurrent: 3 });
+  const { max_tokens, max_concurrent, nostr_relays, iroh_relays } = await readJson(join(dataDir, 'settings.json'));
+  assert.deepEqual({ max_tokens, max_concurrent, nostr_relays, iroh_relays }, { max_tokens: 64, max_concurrent: 3, nostr_relays: [], iroh_relays: ['http://127.0.0.1:9'] });
 });
 
 test('settings apply at once, survive a restart, and bad ones change nothing', { timeout: TIMEOUT_MS }, async t => {
   const engine = await ENGINES['llama-server'](t);
   const dataDir = await scratchDir();
-  const node = await startNode(t, { trackers: UNUSED_TRACKER }, dataDir);
+  const node = await startNode(t, ALONE, dataDir);
   assert.equal((await request(node, 'POST', '/v1/chat/completions', CHAT)).status, 400);
 
   const saved = await request(node, 'PUT', '/api/settings', { engines: [engine.url], nickname: 'ada', private_models: [engine.model] });
@@ -133,7 +135,7 @@ test('settings apply at once, survive a restart, and bad ones change nothing', {
   assert.equal((await request(node, 'POST', '/v1/chat/completions', CHAT)).status, 200);
 
   const stored = await readFile(join(dataDir, 'settings.json'), 'utf8');
-  for (const bad of [{ refuse_threshold: 5 }, { max_tokens: 0 }, { max_concurrent: 0 }, { max_concurrent: 1.5 }, { engines: ['ftp://x'] }, { trackers: 'ws://x' }, { nickname: 'x'.repeat(25) }, { color: 'red' },
+  for (const bad of [{ refuse_threshold: 5 }, { max_tokens: 0 }, { max_concurrent: 0 }, { max_concurrent: 1.5 }, { engines: ['ftp://x'] }, { nostr_relays: 'ws://x' }, { nostr_relays: ['https://x'] }, { iroh_relays: ['wss://x'] }, { nickname: 'x'.repeat(25) }, { color: 'red' },
     { private_models: engine.model }, { private_models: [7] }, { private_models: Array(MAX_PRIVATE_MODELS + 1).fill(engine.model) }]) {
     const refused = await request(node, 'PUT', '/api/settings', { nickname: 'changed', ...bad });
     assert.equal(refused.status, 400, JSON.stringify(bad));
@@ -150,7 +152,7 @@ test('settings apply at once, survive a restart, and bad ones change nothing', {
 });
 
 test('an engine that cannot be reached is reported, not fatal', { timeout: TIMEOUT_MS }, async t => {
-  const node = await startNode(t, { engines: ['http://127.0.0.1:9/v1'], trackers: UNUSED_TRACKER });
+  const node = await startNode(t, { ...ALONE, engines: ['http://127.0.0.1:9/v1'] });
   const [engine] = node.sidecar.state().engines;
   assert.match(engine.error, /Could not reach/);
   assert.deepEqual(engine.models, []);
@@ -158,7 +160,7 @@ test('an engine that cannot be reached is reported, not fatal', { timeout: TIMEO
 });
 
 test('the local server answers only local, well-formed requests for what it publishes', { timeout: TIMEOUT_MS }, async t => {
-  const node = await startNode(t, { trackers: UNUSED_TRACKER });
+  const node = await startNode(t, ALONE);
   const status = async (method, path, body, headers) => (await request(node, method, path, body, headers)).status;
 
   // fetch will not send a false Host header, so this one request is made by hand.

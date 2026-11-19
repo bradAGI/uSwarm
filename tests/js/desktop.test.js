@@ -13,8 +13,8 @@ const TIMEOUT_MS = 300_000;
 test('the desktop app chats through an engine added in its settings, and keeps the settings', { timeout: TIMEOUT_MS }, async t => {
   const engine = await ENGINES['llama-server'](t);
   const profile = await scratchDir();
-  // Stored before first launch so the app never reaches for the public trackers.
-  await writeFile(join(profile, 'settings.json'), JSON.stringify({ trackers: ['ws://127.0.0.1:9'] }));
+  // Stored before first launch so the app never reaches for the public relays.
+  await writeFile(join(profile, 'settings.json'), JSON.stringify({ nostr_relays: [], iroh_relays: [] }));
   // Port 0: a free port, so the test never collides with a desktop app that is already open.
   const app = await electron.launch({ args: [ROOT, `--user-data-dir=${profile}`], env: { ...process.env, SIDECAR_PORT: '0' } });
   t.after(() => app.close());
