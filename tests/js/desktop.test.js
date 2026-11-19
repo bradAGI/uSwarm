@@ -476,7 +476,8 @@ test('payments are switched on in the page only through the disclosure, the page
   t.after(() => chain.close());
   const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
   const asset = { address: await chain.deployToken(), name: 'USD Coin', version: '2', decimals: 6 };
-  const swarm = { ...ALONE, nostr_relays: [relay.url], price_floor: 1, price_ceiling: 1, payment_network: chain.network, payment_asset: asset, payment_rpc_url: chain.rpcUrl };
+  // No sanctions list is fetched: the public one is not for a test to reach.
+  const swarm = { ...ALONE, nostr_relays: [relay.url], price_floor: 1, price_ceiling: 1, payment_network: chain.network, payment_asset: asset, payment_rpc_url: chain.rpcUrl, sanctions_list_url: '' };
   const accept = async node => {
     const { version } = (await stateOf(node)).payments.disclosure;
     assert.equal((await request(node, 'POST', '/api/payments/disclosure', { version })).status, 200);

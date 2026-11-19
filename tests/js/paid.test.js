@@ -3,9 +3,10 @@
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { EventEmitter, once } from 'node:events';
 import { watch } from 'node:fs';
 import { readFile, stat, writeFile } from 'node:fs/promises';
-import { request as httpRequest } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
 import { join } from 'node:path';
 
 import { authorizationTypes } from '@x402/evm';
@@ -24,11 +25,12 @@ import { priceOf } from '../../server/payments.js';
 import { InvalidSettings } from '../../server/settings.js';
 import { chainIdOf, loadOrCreateWallet } from '../../server/wallet.js';
 import { startChain } from './chain.js';
-import { CHAT, ENGINES, MODEL_ID, ROOT, joinAsPeer, request, scratchDir, startNode, sharing, startNodeProcess, startRelay, startUntil, startUsagelessEngine, stateWhen } from './helpers.js';
+import { CHAT, ENGINES, MODEL, MODEL_ID, ROOT, joinAsPeer, request, scratchDir, startNode, sharing, startNodeProcess, startRelay, startUntil, startUsagelessEngine, stateWhen } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;
 // A node that announces itself nowhere and uses no iroh relay reaches no public server.
-const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] };
+// Nor does it fetch the public sanctions list: a test that wants one fetched serves its own.
+const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [], sanctions_list_url: '' };
 const USDC = 1_000_000;
 // What 1,000 credits cost in these tests: five cents.
 const PRICE = 50_000;
@@ -73,7 +75,8 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     const asset = { address: await chain.deployToken(), name: 'USD Coin', version: '2', decimals: 6 };
     const swarm = { ...ALONE, nostr_relays: [relay.url], price_floor: 1, price_ceiling: 1 };
     const onChain = { payment_network: chain.network, payment_asset: asset, payment_rpc_url: chain.rpcUrl };
-    const price = defaultPrice(engine.model);
+    // The price follows from the size of the weights, and the fixture is far below a gigabyte.
+    const price = defaultPrice((await stat(MODEL)).size);
     const worstCase = price * worstCaseTokens(CHAT.messages, CHAT.max_tokens);
 
     // A data directory whose owner says the model may be sold, or says nothing about it.
@@ -85,11 +88,11 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     }
 
     // A provider that accepts payments and settles them itself, its wallet holding the gas for that.
-    async function provider({ dir, settings = {}, accept = true } = {}) {
+    async function provider({ dir, settings = {}, accept = true, timeouts } = {}) {
       const node = await startNode(t, {
         ...swarm, ...onChain, ...NO_CREDIT, ...sharing(engine), nickname: 'provider',
         payment_facilitator: 'self', payment_price: PRICE, payment_min_sale: 1, ...settings,
-      }, dir ?? await dataDir());
+      }, dir ?? await dataDir(), timeouts);
       if (!accept) return { node, wallet: null };
       const wallet = await withPayments(node, { accept_payments: true });
       await chain.fundGas(wallet);
@@ -128,9 +131,12 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     assert.equal(await m.balance(seller.wallet), amount);
     assert.equal(await m.balance(customer.wallet), BigInt(funds) - amount);
     const [[sold], [bought]] = await Promise.all([journalOf(seller.node), journalOf(customer.node)]);
-    const { timestamp: soldAt, ...sale } = sold;
+    // The provider's entry also says where the money went and from which block the chain can be asked about it.
+    const { timestamp: soldAt, pay_to, from_block, valid_before: collectableUntil, ...sale } = sold;
     const { timestamp: boughtAt, valid_before, ...purchase } = bought;
     assert.deepEqual(sale, { ...purchase, direction: 'received', peer_id: idOf(customer.node), wallet: customer.wallet, status: 'settled' });
+    assert.deepEqual([pay_to, collectableUntil], [seller.wallet, valid_before]);
+    assert.ok(BigInt(from_block) <= (await chain.reader.getTransactionReceipt({ hash: sale.transaction })).blockNumber);
     assert.deepEqual(
       [purchase.direction, purchase.peer_id, purchase.wallet, purchase.amount, purchase.credits, purchase.network, purchase.asset, purchase.status],
       ['paid', idOf(seller.node), seller.wallet, amount.toString(), credits, chain.network, m.asset.address, 'confirmed']);
@@ -313,7 +319,8 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     const wallet = await loadOrCreateWallet(join(await scratchDir(), 'wallet.json'));
     const elsewhere = await loadOrCreateWallet(join(await scratchDir(), 'wallet.json'));
     const name = 'plain-model';
-    const price = defaultPrice(name);
+    // A model of no known size.
+    const price = defaultPrice(null);
     const terms = { network: chain.network, asset: m.asset, payTo: wallet.address, pricePer1000: PRICE, maxTimeoutSeconds: 60 };
     const quoteFor = overrides => ({
       x402Version: 2,
@@ -465,9 +472,9 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     const stalled = await startUsagelessEngine(t, TIMEOUT_MS);
     const providerDir = await m.dataDir();
     await writeFile(join(providerDir, 'settings.json'), JSON.stringify({
-      ...m.onChain, ...NO_CREDIT, payment_facilitator: 'self', payment_price: PRICE, payment_min_sale: 1, price_floor: 1, price_ceiling: 1,
+      ...m.onChain, ...NO_CREDIT, payment_facilitator: 'self', payment_price: PRICE, payment_min_sale: 1, price_floor: 1, price_ceiling: 1, sanctions_list_url: '',
     }));
-    const reach = ['--nostr-relays', m.relay.url, '--dht-bootstrap', '', '--iroh-relays', ''];
+    const reach = ['--share', m.engine.model, '--nostr-relays', m.relay.url, '--dht-bootstrap', '', '--iroh-relays', ''];
     const provider = await startNodeProcess(t, providerDir, ['--engine', m.engine.url, '--engine', stalled, '--moderation-model', 'unmetered-stories', ...reach]);
     const providerWallet = await withPayments(provider, { accept_payments: true });
     await chain.fundGas(providerWallet);
@@ -477,12 +484,15 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     const sells = state => state.network_models.some(model => model.model_id === m.modelId);
     await stateWhen(customer.node, sells);
 
-    // The journal is written once the transfer has settled. The process is killed the moment the file is there.
-    const journaled = new Promise(resolve => {
+    // The journal says `settled` once the transfer has settled. The process is killed the moment the file says so.
+    const journaled = new Promise((resolve, reject) => {
       const watcher = watch(providerDir, (event, file) => {
         if (file !== 'payments.jsonl') return;
-        watcher.close();
-        resolve();
+        readFile(join(providerDir, file), 'utf8').then(text => {
+          if (!text.includes('"status":"settled"')) return;
+          watcher.close();
+          resolve();
+        }, reject);
       });
     });
     const first = ask(customer.node, m.modelId);
@@ -508,6 +518,123 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     assert.deepEqual([sold.credits, sold.transaction, bought.credits, bought.status], [credits, bought.transaction, credits, 'confirmed']);
     const account = peerRow((await request(back, 'GET', '/api/state')).body, idOf(customer.node));
     assert.equal(account.prepaid, credits - reply.body.sidecar.credits);
+  });
+
+  // A real HTTP server between a provider and the chain. It passes every JSON-RPC request on,
+  // and after it has passed on the transaction of a settlement it answers nothing more until
+  // `resume()`: the transfer is on the chain, and the provider has not been told. `sent`
+  // resolves at that moment.
+  async function interruptibleRpc(t) {
+    const passed = new EventEmitter();
+    let silent = false;
+    const server = createServer(async (incoming, outgoing) => {
+      const body = Buffer.concat(await Array.fromAsync(incoming)).toString();
+      if (silent) return;
+      const answer = await fetch(chain.rpcUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+      const text = await answer.text();
+      if (body.includes('eth_sendRawTransaction')) {
+        silent = true;
+        passed.emit('sent');
+        return;
+      }
+      outgoing.writeHead(answer.status, { 'Content-Type': 'application/json' }).end(text);
+    }).listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    t.after(() => {
+      server.closeAllConnections();
+      server.close();
+    });
+    return { url: `http://127.0.0.1:${server.address().port}`, sent: once(passed, 'sent'), resume: () => { silent = false; } };
+  }
+
+  test('a provider killed after the transfer settled and before its journal said so finds the transfer on the chain when it is back, and credits the buyer once', async t => {
+    const m = await newMarket(t);
+    const rpc = await interruptibleRpc(t);
+    const providerDir = await m.dataDir();
+    await writeFile(join(providerDir, 'settings.json'), JSON.stringify({
+      ...m.onChain, ...NO_CREDIT, payment_rpc_url: rpc.url, payment_facilitator: 'self', payment_price: PRICE, payment_min_sale: 1,
+      price_floor: 1, price_ceiling: 1, sanctions_list_url: '',
+    }));
+    const options = ['--engine', m.engine.url, '--share', m.engine.model, '--nostr-relays', m.relay.url, '--dht-bootstrap', '', '--iroh-relays', ''];
+    const provider = await startNodeProcess(t, providerDir, options);
+    const providerWallet = await withPayments(provider, { accept_payments: true });
+    await chain.fundGas(providerWallet);
+    const funds = 10 * USDC;
+    const customer = await m.buyer({ funds, timeouts: { replyInactivityMs: 2000 } });
+    const sells = state => state.network_models.some(model => model.model_id === m.modelId);
+    await stateWhen(customer.node, sells);
+    const journalOnDisk = async () => (await readFile(join(providerDir, 'payments.jsonl'), 'utf8')).trimEnd().split('\n').map(line => JSON.parse(line));
+
+    // The transfer reaches the chain and the provider never hears: it is killed while it waits.
+    const first = ask(customer.node, m.modelId);
+    await rpc.sent;
+    const credits = TOP_UP_REQUESTS * m.worstCase - 1;
+    const amount = priceOf(credits, PRICE);
+    assert.deepEqual([await m.balance(providerWallet), await m.balance(customer.wallet)], [amount, BigInt(funds) - amount]);
+    await provider.kill();
+    // All its journal holds is that it began: no transaction, and no credit.
+    assert.deepEqual((await journalOnDisk()).map(entry => [entry.status, entry.transaction, entry.credits]), [['settling', '', credits]]);
+    assert.equal((await first).status, 502);
+    await stateWhen(customer.node, state => !sells(state));
+
+    // Back, with the chain answering again, it looks the transfer up and holds the payment as settled.
+    rpc.resume();
+    const back = await startNodeProcess(t, providerDir, options);
+    await stateWhen(customer.node, state => sells(state) && state.payments.awaiting === 0);
+    const reply = await ask(customer.node, m.modelId);
+    assert.equal(reply.status, 200, JSON.stringify(reply.body));
+
+    assert.deepEqual([await m.balance(providerWallet), await m.balance(customer.wallet)], [amount, BigInt(funds) - amount]);
+    const [[sold, ...moreSold], [bought, ...moreBought]] = await Promise.all([journalOf(back), journalOf(customer.node)]);
+    assert.deepEqual([moreSold, moreBought], [[], []]);
+    assert.deepEqual([sold.status, sold.credits, sold.transaction, bought.status], ['settled', credits, bought.transaction, 'confirmed']);
+    assert.equal((await chain.reader.getTransactionReceipt({ hash: sold.transaction })).status, 'success');
+    const account = peerRow((await request(back, 'GET', '/api/state')).body, idOf(customer.node));
+    assert.equal(account.prepaid, credits - reply.body.sidecar.credits);
+  });
+
+  test('the sanctions list is fetched when payments come on and again on a timer, and a fetch that fails leaves the lists on the machine in force', async t => {
+    const m = await newMarket(t);
+    // A real HTTP server with a list in the publisher's format, which the test adds to.
+    const listing = addresses => `<?xml version="1.0" standalone="yes"?><sdnList><sdnEntry><idList>${
+      addresses.map(address => `<id><idType>Digital Currency Address - ETH</idType><idNumber>${address}</idNumber></id>`).join('')}</idList></sdnEntry></sdnList>`;
+    const someone = privateKeyToAccount(generatePrivateKey()).address;
+    let published = [someone];
+    const publisher = createServer((incoming, outgoing) => {
+      if (incoming.url !== '/sdn.xml') return outgoing.writeHead(404).end();
+      return outgoing.writeHead(200, { 'Content-Type': 'text/xml' }).end(listing(published));
+    }).listen(0, '127.0.0.1');
+    await once(publisher, 'listening');
+    t.after(() => publisher.close());
+    const source = `http://127.0.0.1:${publisher.address().port}`;
+    const listed = state => state.payments.sanctions;
+
+    // Before payments are on nothing is fetched: the list is the one that came with the node.
+    const lone = await startNode(t, { ...ALONE, sanctions_list_url: `${source}/gone.xml` });
+    const bundled = listed(lone.sidecar.state()).addresses;
+    assert.ok(bundled > 0);
+    assert.deepEqual([listed(lone.sidecar.state()).refreshed_at, listed(lone.sidecar.state()).error], [null, null]);
+    // A source that does not answer with a list stops nothing: payments come on, and the bundled list stays.
+    await withPayments(lone, { pay_automatically: true });
+    const failed = listed(await stateWhen(lone, state => listed(state).error));
+    assert.deepEqual([failed.addresses, failed.refreshed_at, lone.sidecar.state().payments.paying], [bundled, null, true]);
+
+    // A provider fetches the list as payments come on, and again when its timer says so.
+    const buyerDir = await scratchDir();
+    const buyerWallet = (await loadOrCreateWallet(join(buyerDir, 'wallet.json'))).address;
+    const seller = await m.provider({ settings: { sanctions_list_url: `${source}/sdn.xml` }, timeouts: { sanctionsRefreshMs: 100 } });
+    const fetched = listed(await stateWhen(seller.node, state => listed(state).refreshed_at));
+    assert.deepEqual([fetched.addresses, fetched.error], [bundled + 1, null]);
+    published = [someone, buyerWallet];
+    await stateWhen(seller.node, state => listed(state).addresses === bundled + 2);
+
+    // The wallet that was added since is refused, as one on the owner's own list is.
+    const customer = await m.buyer({ dir: buyerDir });
+    await offering(customer.node, seller.node);
+    const reply = await ask(customer.node, m.modelId);
+    assert.equal(reply.status, 502);
+    assert.ok(reply.body.error.message.includes(`(${SANCTIONED_REFUSAL})`), reply.body.error.message);
+    assert.deepEqual([await m.balance(seller.wallet), await journalOf(seller.node)], [0n, []]);
   });
 
   test('payments stay off until the disclosure in force is accepted, however they are switched on', async t => {
@@ -622,7 +749,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     const [header, ...rows] = (await exported.text()).trimEnd().split('\n').map(line => line.split(','));
     assert.deepEqual(
       rows.map(row => Object.fromEntries(row.map((value, i) => [header[i], value]))),
-      (await journalOf(seller.node)).map(({ nonce, ...entry }) => ({ ...entry, credits: String(entry.credits) })));
+      (await journalOf(seller.node)).map(({ nonce, pay_to, from_block, valid_before, ...entry }) => ({ ...entry, credits: String(entry.credits) })));
 
     // The RPC URL's key reaches neither the page nor anything the page can fetch, and the settings file is the owner's alone.
     const pages = await Promise.all(['/api/state', '/api/wallet', '/api/payments'].map(async path => (await fetch(seller.node.url + path)).text()));

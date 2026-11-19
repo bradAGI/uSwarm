@@ -66,6 +66,7 @@ export class Sidecar extends EventEmitter {
     this.#cashier = cashier;
     this.#shell = shell;
     network.on('changed', () => this.emit('changed'));
+    for (const event of ['changed', 'sold']) cashier.on(event, () => this.emit('changed'));
     sharing.on('changed', () => this.emit('changed'));
   }
 

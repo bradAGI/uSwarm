@@ -5,6 +5,7 @@ import { MAX_NAME_LENGTH, MAX_NICKNAME_LENGTH } from '../lib/protocol.js';
 import { DEFAULT_DHT_BOOTSTRAP } from './dht.js';
 import { DEFAULT_NOSTR_RELAYS } from './discovery.js';
 import { BASE, PAYMENT_NETWORKS } from './payment-networks.js';
+import { OFAC_SDN_URL } from './sanctions.js';
 import { DEFAULT_IROH_RELAYS } from './swarm.js';
 
 const MAX_URLS = 16;
@@ -90,6 +91,9 @@ export const DEFAULT_SETTINGS = {
   // JSON-RPC server of that chain: for the wallet's balance, for checking that a payment made
   // really settled, and for settling payments oneself. It may carry an API key.
   payment_rpc_url: '',
+  // Where the list of sanctioned wallet addresses is fetched from, at start and once a day
+  // while payments are on. Empty to never fetch: the lists on this machine are then all there is.
+  sanctions_list_url: OFAC_SDN_URL,
   // Buy credit from a provider that refuses for lack of it, within the three limits below.
   pay_automatically: false,
   // Most paid for 1,000 credits, for one payment, and in any 24 hours.
@@ -160,6 +164,7 @@ const RULES = {
   payment_network: [v => typeof v === 'string' && /^eip155:[1-9]\d{0,15}$/.test(v), 'Must be a CAIP-2 id of an EVM chain, such as eip155:8453'],
   payment_asset: [isAsset, 'Must be a token as { address, name, version, decimals }'],
   payment_rpc_url: [v => v === '' || isUrl(v, ['http:', 'https:']), 'Must be an http or https URL, or empty for none'],
+  sanctions_list_url: [v => v === '' || isUrl(v, ['http:', 'https:']), 'Must be an http or https URL, or empty to never fetch the list'],
   pay_automatically: boolean,
   payment_max_price: amount,
   payment_max_per_payment: amount,

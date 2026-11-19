@@ -484,6 +484,8 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
           <label for="p-payment_pay_to_signature">Its signature</label><input type="text" id="p-payment_pay_to_signature" placeholder="0x…" spellcheck="false">
           <p class="hint">A buyer pays only an address that both your node and the wallet itself have signed for. Sign the text above as a message with the wallet you named (most wallets offer "sign message") and paste the signature. Your node never sees that wallet's key.</p>
         </div>
+        <label for="p-sanctions_list_url">Sanctions list to fetch</label><input type="url" id="p-sanctions_list_url" placeholder="Empty: never fetched" spellcheck="false">
+        <p class="hint" id="p-sanctions-note"></p>
         <h4>When you pay automatically</h4>
         <label for="p-payment_max_price">Most for 1,000 credits, in USDC</label><input type="text" inputmode="decimal" id="p-payment_max_price" spellcheck="false">
         <label for="p-payment_max_per_payment">Most in one payment, in USDC</label><input type="text" inputmode="decimal" id="p-payment_max_per_payment" spellcheck="false">
@@ -1728,6 +1730,8 @@ const AMOUNT_FIELDS = {
 };
 const PAYMENT_STATUS = {
   settled: 'Received',
+  settling: 'Being settled, or interrupted: looked up on the chain',
+  not_settled: 'Never settled',
   confirmed: 'Confirmed on the chain',
   unconfirmed: 'Unconfirmed: the provider\'s word only',
   signed: 'Waiting for the provider',
@@ -1787,6 +1791,7 @@ function fillPayments() {
   const self = settings.payment_facilitator === payments.self_facilitator;
   for (const radio of document.querySelectorAll('input[name="p-settler"]')) radio.checked = radio.value === (self ? 'self' : 'facilitator') && Boolean(settings.payment_facilitator);
   $('p-facilitator-url').value = self ? '' : settings.payment_facilitator;
+  $('p-sanctions_list_url').value = settings.sanctions_list_url;
   $('p-payment_pay_to').value = settings.payment_pay_to;
   $('p-payment_pay_to_signature').value = settings.payment_pay_to_signature;
   renderPriceNote();
@@ -1799,6 +1804,7 @@ function paymentsPatch() {
     accept_payments: $('p-accept_payments').checked,
     pay_automatically: $('p-pay_automatically').checked,
     payment_facilitator: settler() === 'self' ? state.payments.self_facilitator : settler() === 'facilitator' ? $('p-facilitator-url').value.trim() : '',
+    sanctions_list_url: $('p-sanctions_list_url').value.trim(),
     payment_pay_to: $('p-payment_pay_to').value.trim(),
     payment_pay_to_signature: $('p-payment_pay_to').value.trim() ? $('p-payment_pay_to_signature').value.trim() : '',
   };
@@ -1890,7 +1896,7 @@ async function refreshWallet() {
     <p class="hint"><strong>This is a hot wallet, for small amounts.</strong> Its key is created on this machine and kept in the data directory, readable only by you. It is never sent anywhere. Whoever can read that directory can spend the wallet, and losing the directory loses the funds, unless you kept the recovery key.</p>
     <div class="recent-payments">${rows ? `<table><thead><tr><th class="fit">When</th><th class="fit"></th><th>Peer</th><th class="fit num">USD</th><th class="fit num">Credits</th><th class="fit">Status</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="hint">No payments yet.</p>'}</div>
     <div class="payment-actions"><a class="btn" id="payments-export" href="/api/payments/export" download>Export all payments (CSV)</a><button type="button" class="btn" id="wallet-recovery">Show recovery key</button></div>
-    <p class="hint">The export is every payment made and received, for your tax records. ${wallet.denylisted_addresses.toLocaleString()} addresses are on this machine's sanctions list.</p>`;
+    <p class="hint">The export is every payment made and received, for your tax records.</p>`;
 }
 
 function renderPayments() {
@@ -1898,6 +1904,10 @@ function renderPayments() {
   const doing = [payments.accepting && 'Selling credit', payments.paying && 'Paying automatically', payments.awaiting && `${plural(payments.awaiting, 'payment')} unanswered`].filter(Boolean);
   $('payments-state').hidden = doing.length === 0;
   $('payments-state').textContent = doing.join(' · ');
+  const { addresses, refreshed_at: refreshedAt, error } = payments.sanctions;
+  $('p-sanctions-note').textContent = `While payments are on, your node fetches this list when it starts and once a day, and pays or accepts no wallet on it. ${addresses.toLocaleString()} addresses are listed on this machine now. `
+    + (refreshedAt ? `Last fetched ${new Date(refreshedAt).toLocaleString()}.` : 'Not fetched since the node started: the copy that came with Sidecar, and any fetched earlier, are in force.')
+    + (error ? ` The last attempt failed: ${error}` : '');
   const seen = JSON.stringify([payments.wallet, payments.awaiting, totals]);
   if (seen !== walletSeen && !$('payments-fields').hidden) refreshWallet();
   walletSeen = seen;

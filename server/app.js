@@ -26,7 +26,8 @@ const VERDICT_TOKENS = 16;
 // `settings` are saved over the stored ones first. `ollamaUrl` is where a starter model is
 // fetched through Ollama. `replyInactivityMs` (how long a peer that owes a reply may stay
 // silent), `countersignTimeoutMs` (how long a peer has to sign a receipt) and
-// `paymentConfirmationMs` (how long the chain has to show a payment a provider reported) are
+// `paymentConfirmationMs` (how long the chain has to show a payment a provider reported) and
+// `sanctionsRefreshMs` (how often the sanctions list is fetched afresh) are
 // the node's own defaults unless given. `shell` is what a desktop app around the node offers it, and is
 // absent for a node on its own:
 //   version           the app's version
@@ -36,11 +37,11 @@ const VERDICT_TOKENS = 16;
 //   setLoginItem(on)  registers the app to start at login; absent where that cannot be done
 // The shell calls `sidecar.shellChanged()` when any of what it reports may have changed.
 // Resolves to { sidecar, url, close }.
-export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings: initial = {}, apiKey, ollamaUrl = OLLAMA_URL, replyInactivityMs, countersignTimeoutMs, paymentConfirmationMs, shell = null }) {
+export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings: initial = {}, apiKey, ollamaUrl = OLLAMA_URL, replyInactivityMs, countersignTimeoutMs, paymentConfirmationMs, sanctionsRefreshMs, shell = null }) {
   await mkdir(dataDir, { recursive: true });
   const identity = await loadOrCreateIdentity(join(dataDir, 'identity.json'));
   const settings = await SettingsStore.open(join(dataDir, 'settings.json'));
-  const cashier = await Cashier.open({ identity, settings, dataDir, confirmationTimeoutMs: paymentConfirmationMs });
+  const cashier = await Cashier.open({ identity, settings, dataDir, confirmationTimeoutMs: paymentConfirmationMs, sanctionsRefreshMs });
   if (Object.keys(initial).length) {
     // Settings given at the start pass the same gate as those from the page: no payments without the accepted disclosure.
     const objections = await cashier.objections(settings.preview(initial));
@@ -66,6 +67,8 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
     },
   });
   const accounting = new Accounting({ identity, ledger, receipts, settings, countersignTimeoutMs, bought: peerId => cashier.boughtBy(peerId) });
+  // Credit counts from the moment the journal holds a settled payment, however the node came to know of it.
+  cashier.on('sold', () => accounting.purchased());
   const network = new PeerNetwork({ identity, settings, registry, accounting, receipts, remembered, moderator, licenses, cashier, replyInactivityMs });
   const sharing = new SharingGate(settings, shell);
   network.admits = () => sharing.admits();
@@ -86,6 +89,7 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
     await new Promise(resolve => server.close(resolve));
     await sidecar.stop();
     accounting.close();
+    cashier.close();
   };
   return {
     sidecar,

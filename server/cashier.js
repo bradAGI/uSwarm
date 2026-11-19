@@ -6,6 +6,7 @@
 // Money moves from the buyer's wallet straight to the address the provider named. This node
 // holds its own wallet and nobody else's funds, and the only parties to a payment are the two
 // peers and the facilitator the provider's owner chose.
+import { EventEmitter } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -13,8 +14,10 @@ import { BaseError, formatUnits, isAddressEqual, parseUnits } from 'viem';
 
 import { PAYMENT_DISCLOSURE } from './payment-disclosure.js';
 import { PAYMENT_NETWORKS } from './payment-networks.js';
-import { PaymentBuyer, PaymentError, PaymentJournal, PaymentProvider, remoteFacilitator, seenOnChain, selfFacilitator } from './payments.js';
-import { BUNDLED_SNAPSHOT, Denylist, SanctionedAddress } from './sanctions.js';
+import {
+  PaymentBuyer, PaymentError, PaymentJournal, PaymentProvider, chainHead, findSettlement, remoteFacilitator, seenOnChain, selfFacilitator,
+} from './payments.js';
+import { BUNDLED_SNAPSHOT, Denylist, SanctionedAddress, updateOfacList } from './sanctions.js';
 import { SELF_FACILITATOR, SUGGESTED_PAYMENT_PRICE } from './settings.js';
 import { WrongChain, bindingFor, bindingStatement, loadOrCreateWallet, loadWallet, readWalletKey, verifyWalletBinding } from './wallet.js';
 
@@ -23,6 +26,8 @@ import { WrongChain, bindingFor, bindingStatement, loadOrCreateWallet, loadWalle
 export const SANCTIONED_REFUSAL = 'sanctioned_address';
 // The provider holds no record of the payment.
 export const UNKNOWN_PAYMENT = 'unknown_payment';
+// The provider began to settle the payment and does not know yet how that ended.
+export const PENDING_SETTLEMENT = 'settlement_pending';
 // The provider was paid and still refused for lack of credit. It is not paid again while this node runs.
 export const UNSERVED_REFUSAL = 'paid_and_not_served';
 
@@ -35,6 +40,8 @@ const MAX_PAYMENT_VALIDITY_SECONDS = 300;
 const LAPSE_GRACE_SECONDS = 60;
 // How long a buyer waits for the chain to show a transaction its provider reported.
 export const CONFIRMATION_TIMEOUT_MS = 30_000;
+// How often the sanctions list is fetched afresh while payments are on. Its publisher adds to it on no schedule.
+export const SANCTIONS_REFRESH_MS = 24 * 60 * 60 * 1000;
 // Payments asked about on one connection; the rest wait for the next.
 const MAX_QUERIES_PER_CONNECTION = 16;
 const RECENT_PAYMENTS = 20;
@@ -56,24 +63,38 @@ async function readAcceptance(path) {
 const refused = (network, errorReason) => ({ success: false, transaction: '', network, errorReason });
 const settled = entry => ({ success: true, transaction: entry.transaction, network: entry.network, payer: entry.wallet });
 
-export class Cashier {
+// Emits `sold` when a payment a peer made has settled, and `changed` when anything else the page shows about payments has.
+export class Cashier extends EventEmitter {
   #identity;
   #settings;
   #walletPath;
   #disclosurePath;
   #journal;
   #denylist;
+  // The files the denylist is read from, and the one of them a refresh writes.
+  #denylists;
+  #fetchedList;
+  #sanctionsRefreshMs;
+  #refreshing = null;
+  #sanctions = { refreshed_at: null, error: null };
   #wallet;
   #accepted;
   #confirmationTimeoutMs;
   #provider;
+  #listed;
+  // Payments begun and being looked up on the chain right now, by nonce, so each is looked up once at a time.
+  #reconciling = new Map();
   // One buyer for the life of the node: it makes payments one at a time, so the daily cap holds.
   #payer = null;
   // peer id -> why it is not paid again while this node runs: a sanctions list refused a
   // payment with it, either way, or it took a payment and did not serve.
   #barred = new Map();
 
-  constructor({ identity, settings, walletPath, disclosurePath, journal, denylist, wallet, accepted, confirmationTimeoutMs }) {
+  constructor({ identity, settings, walletPath, disclosurePath, journal, denylist, denylists, fetchedList, wallet, accepted, confirmationTimeoutMs, sanctionsRefreshMs }) {
+    super();
+    this.#denylists = denylists;
+    this.#fetchedList = fetchedList;
+    this.#sanctionsRefreshMs = sanctionsRefreshMs;
     this.#identity = identity;
     this.#settings = settings;
     this.#walletPath = walletPath;
@@ -88,18 +109,28 @@ export class Cashier {
       verify: (...args) => this.#facilitator().verify(...args),
       settle: (...args) => this.#facilitator().settle(...args),
     };
-    this.#provider = new PaymentProvider({ peerId: identity.peerId, facilitator, journal, denylist });
+    // The list is replaced whole when it is refreshed, so it is asked through this object each time.
+    const listed = { assertAllowed: address => this.#denylist.assertAllowed(address) };
+    this.#listed = listed;
+    const newestBlock = async () => {
+      const rpcUrl = this.#settings.get('payment_rpc_url');
+      return rpcUrl ? this.#asked(() => chainHead({ rpcUrl, network: this.#settings.get('payment_network') })) : null;
+    };
+    this.#provider = new PaymentProvider({ peerId: identity.peerId, facilitator, journal, denylist: listed, newestBlock });
   }
 
   // Reads what the data directory holds: the journal, the owner's sanctions lists beside the
   // bundled one, the wallet if one was ever created, and the disclosure the owner accepted.
-  static async open({ identity, settings, dataDir, confirmationTimeoutMs = CONFIRMATION_TIMEOUT_MS }) {
+  static async open({ identity, settings, dataDir, confirmationTimeoutMs = CONFIRMATION_TIMEOUT_MS, sanctionsRefreshMs = SANCTIONS_REFRESH_MS }) {
     const walletPath = join(dataDir, 'wallet.json');
     const disclosurePath = join(dataDir, 'payment-disclosure.json');
+    const fetchedList = join(dataDir, 'sanctions-ofac.txt');
+    // The bundled list is always read, so a node that never reached the publisher still has one.
+    const denylists = [join(dataDir, 'sanctions.txt'), fetchedList, BUNDLED_SNAPSHOT];
     const cashier = new Cashier({
-      identity, settings, walletPath, disclosurePath, confirmationTimeoutMs,
+      identity, settings, walletPath, disclosurePath, confirmationTimeoutMs, sanctionsRefreshMs, denylists, fetchedList,
       journal: await PaymentJournal.open(join(dataDir, 'payments.jsonl')),
-      denylist: await Denylist.load([join(dataDir, 'sanctions.txt'), join(dataDir, 'sanctions-ofac.txt'), BUNDLED_SNAPSHOT]),
+      denylist: await Denylist.load(denylists),
       wallet: await loadWallet(walletPath),
       accepted: await readAcceptance(disclosurePath),
     });
@@ -124,9 +155,73 @@ export class Cashier {
     return this.#on('pay_automatically');
   }
 
-  // Call after the settings changed: the wallet is created the first time a switch is on.
+  // Call after the settings changed: the first time a switch is on, the wallet is created, the
+  // sanctions list starts being kept fresh, and payments left half settled are looked into.
+  // None of the last two is waited for: a node starts whether or not anyone answers.
   async sync() {
-    if (this.#agreed && SWITCHES.some(key => this.#settings.get(key))) this.#wallet ??= await loadOrCreateWallet(this.#walletPath);
+    if (!this.#agreed || !SWITCHES.some(key => this.#settings.get(key))) return;
+    this.#wallet ??= await loadOrCreateWallet(this.#walletPath);
+    if (this.#refreshing) return;
+    this.#refreshing = setInterval(() => this.#refreshSanctions(), this.#sanctionsRefreshMs);
+    this.#refreshing.unref();
+    this.#refreshSanctions();
+    this.#reconcileAll();
+  }
+
+  close() {
+    clearInterval(this.#refreshing);
+  }
+
+  // Fetches the publisher's list anew and reads the denylist again. When that fails, for
+  // whatever reason, the lists already on this machine stay in force and the owner is told.
+  async #refreshSanctions() {
+    const url = this.#settings.get('sanctions_list_url');
+    if (!url || !SWITCHES.some(key => this.#settings.get(key))) return;
+    try {
+      await updateOfacList(this.#fetchedList, url);
+      this.#denylist = await Denylist.load(this.#denylists);
+      this.#sanctions = { refreshed_at: new Date().toISOString(), error: null };
+    } catch (e) {
+      console.warn('[payments] the sanctions list was not refreshed; the lists on this machine stay in force:', e.message);
+      this.#sanctions = { ...this.#sanctions, error: e.message };
+    }
+    this.emit('changed');
+  }
+
+  // Looks into every payment this node began to settle and never saw the end of.
+  async #reconcileAll() {
+    for (const entry of this.#journal.entries().filter(({ status }) => status === 'settling')) {
+      try {
+        await this.#reconciled(entry);
+      } catch (e) {
+        if (!(e instanceof PaymentError)) throw e;
+        console.warn(`[payments] a payment begun with ${entry.peer_id} could not be looked up on the chain: ${e.message}`);
+      }
+    }
+  }
+
+  // What the journal holds for a payment that was begun, after asking the chain how it ended:
+  // `settled` with its transaction, `not_settled` once it can no longer happen, or the entry
+  // as it was when the chain does not say yet or there is nothing to ask it with.
+  #reconciled(entry) {
+    const rpcUrl = this.#settings.get('payment_rpc_url');
+    if (!rpcUrl || entry.from_block === null) return entry;
+    const lookup = async () => {
+      const transaction = await this.#asked(() => findSettlement({
+        rpcUrl, network: entry.network, asset: entry.asset, from: entry.wallet, to: entry.pay_to,
+        value: entry.amount, nonce: entry.nonce, fromBlock: entry.from_block,
+      }));
+      // Not on the chain: it still can be until the authorization has expired, and a moment longer.
+      if (!transaction && Date.now() / 1000 <= entry.valid_before + LAPSE_GRACE_SECONDS) return entry;
+      const resolved = { ...entry, transaction: transaction ?? '', status: transaction ? 'settled' : 'not_settled' };
+      await this.#journal.record(resolved);
+      this.emit(transaction ? 'sold' : 'changed');
+      return resolved;
+    };
+    if (!this.#reconciling.has(entry.nonce)) {
+      this.#reconciling.set(entry.nonce, lookup().finally(() => this.#reconciling.delete(entry.nonce)));
+    }
+    return this.#reconciling.get(entry.nonce);
   }
 
   // What stands in the way of the settings `next`, which are valid in themselves, as
@@ -184,6 +279,9 @@ export class Cashier {
       wallet: this.#wallet?.address ?? null,
       // Payments this node signed and has not heard the end of; each is asked about when its provider connects.
       awaiting: this.#journal.entries().filter(entry => entry.status === 'signed').length,
+      // The sanctions list: how many addresses are on it, when it was last fetched since the
+      // node started, and why the last fetch failed, if it did.
+      sanctions: { ...this.#sanctions, addresses: this.#denylist.size },
       disclosure: { ...PAYMENT_DISCLOSURE, accepted: this.#accepted },
       suggested_price: SUGGESTED_PAYMENT_PRICE,
       networks: PAYMENT_NETWORKS,
@@ -214,7 +312,6 @@ export class Cashier {
       spent_usd: total('paid'),
       earned_usd: total('received'),
       payments: entries.slice(-RECENT_PAYMENTS).reverse(),
-      denylisted_addresses: this.#denylist.size,
     };
   }
 
@@ -237,10 +334,12 @@ export class Cashier {
     const { network } = payload.accepted;
     if (!this.accepting) return refused(network, 'payments_off');
     const { from, nonce } = payload.payload.authorization;
-    const known = this.#journal.find('received', from, nonce);
-    if (known) return known.peer_id === peerId ? settled(known) : refused(network, 'replay');
     try {
-      return (await this.#provider.settle(payload, this.#terms(), peerId)).settlement;
+      const known = await this.#known(from, nonce);
+      if (known?.status === 'settled') return known.peer_id === peerId ? settled(known) : refused(network, 'replay');
+      const { settlement } = await this.#provider.settle(payload, this.#terms(), peerId);
+      this.emit('sold');
+      return settlement;
     } catch (e) {
       if (e instanceof SanctionedAddress) return refused(network, SANCTIONED_REFUSAL);
       if (e instanceof PaymentError) return refused(network, e.reason);
@@ -251,10 +350,25 @@ export class Cashier {
     }
   }
 
-  // What became of a payment `peerId` says it made from the wallet `payer`, from the journal alone.
-  lookup(peerId, payer, nonce) {
-    const known = this.#journal.find('received', payer, nonce);
-    return known?.peer_id === peerId ? settled(known) : refused(this.#settings.get('payment_network'), UNKNOWN_PAYMENT);
+  // What became of a payment `peerId` says it made from the wallet `payer`: from the journal,
+  // and for one that was begun and not seen to end, from the chain.
+  async lookup(peerId, payer, nonce) {
+    const network = this.#settings.get('payment_network');
+    let known;
+    try {
+      known = await this.#known(payer, nonce);
+    } catch (e) {
+      if (!(e instanceof PaymentError)) throw e;
+      return refused(network, PENDING_SETTLEMENT);
+    }
+    if (known?.peer_id !== peerId || known.status === 'not_settled') return refused(network, UNKNOWN_PAYMENT);
+    return known.status === 'settled' ? settled(known) : refused(network, PENDING_SETTLEMENT);
+  }
+
+  // The journal's entry for a payment received, brought up to date with the chain when it was only begun.
+  async #known(payer, nonce) {
+    const entry = this.#journal.find('received', payer, nonce);
+    return entry?.status === 'settling' ? this.#reconciled(entry) : entry;
   }
 
   // The buyer's side.
@@ -320,7 +434,7 @@ export class Cashier {
   }
 
   #buyer() {
-    this.#payer ??= new PaymentBuyer({ wallet: this.#wallet, journal: this.#journal, denylist: this.#denylist });
+    this.#payer ??= new PaymentBuyer({ wallet: this.#wallet, journal: this.#journal, denylist: this.#listed });
     return this.#payer;
   }
 

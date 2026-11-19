@@ -469,10 +469,9 @@ export class PeerNetwork extends EventEmitter {
     this.emit('changed');
   }
 
-  // Settles a peer's payment for credit, and tells it how that went. Credit counts from the moment the journal holds the payment.
+  // Settles a peer's payment for credit, and tells it how that went.
   async #sellCredit(session, payload) {
     const settlement = await this.#cashier.settle(session.remotePeerId, payload);
-    if (settlement.success) this.#accounting.purchased();
     session.send({ type: 'payment_response', nonce: payload.payload.authorization.nonce, settlement });
   }
 
@@ -540,8 +539,8 @@ export class PeerNetwork extends EventEmitter {
     },
     payment: (session, { payload }) => this.#sellCredit(session, payload),
     payment_response: (session, { nonce, settlement }) => this.#paymentAnswered(session, nonce, settlement),
-    payment_query: (session, { payer, nonce }) => {
-      session.send({ type: 'payment_response', nonce, settlement: this.#cashier.lookup(session.remotePeerId, payer, nonce) });
+    payment_query: async (session, { payer, nonce }) => {
+      session.send({ type: 'payment_response', nonce, settlement: await this.#cashier.lookup(session.remotePeerId, payer, nonce) });
     },
   };
 
