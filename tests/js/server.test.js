@@ -123,6 +123,15 @@ test('stored settings that are no longer valid stop the node instead of being us
   await assert.rejects(SettingsStore.open(path), InvalidSettings);
 });
 
+test('every model is shared until its owner says otherwise, and the choice is stored', async () => {
+  const path = join(await scratchDir(), 'settings.json');
+  const settings = await SettingsStore.open(path);
+  assert.deepEqual(settings.get('private_models'), []);
+  await settings.update({ private_models: ['qwen2.5:0.5b'] });
+  assert.deepEqual((await SettingsStore.open(path)).get('private_models'), ['qwen2.5:0.5b']);
+  await assert.rejects(settings.update({ private_models: [null] }), InvalidSettings);
+});
+
 test('the same model name gives the same id on every node', () => {
   assert.equal(modelIdOf('qwen2.5:0.5b'), modelIdOf('qwen2.5:0.5b'));
   assert.notEqual(modelIdOf('qwen2.5:0.5b'), modelIdOf('qwen2.5:1.5b'));

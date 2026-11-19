@@ -6,6 +6,7 @@ import { request as httpRequest } from 'node:http';
 import { join } from 'node:path';
 
 import { modelIdOf } from '../../server/engines.js';
+import { MAX_PRIVATE_MODELS } from '../../server/settings.js';
 import { CHAT, ENGINES, ON_APPLE_SILICON, request, scratchDir, startNode, startTracker, stateWhen } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;
@@ -62,6 +63,23 @@ test('a node without the model is answered by a peer, both book the same credits
     peer_id: provider.sidecar.peerId, nickname: 'provider', vouched: earned.totals.served, vouchers: 1, self_reported: earned.totals.served, is_self: true,
   });
 
+  // The consumer asks before the provider's new catalog can reach it, so it is the provider's own check that refuses.
+  await provider.sidecar.updateSettings({ private_models: [engine.model] });
+  await assert.rejects(consumer.sidecar.chat({ model: modelId, messages: CHAT.messages, maxTokens: CHAT.max_tokens, mode: 'auto' }), /Model not served here/);
+  await stateWhen(consumer, state => state.network_models.length === 0);
+  assert.deepEqual(consumer.sidecar.state().peers.map(peer => peer.models), [[]]);
+  assert.equal((await request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: modelId })).status, 404);
+  assert.equal(consumer.sidecar.state().totals.used, owed.totals.used);
+  assert.deepEqual((await readJson(join(providerDir, 'settings.json'))).private_models, [engine.model]);
+
+  // Its owner keeps it, and sharing it again puts it back in front of peers.
+  assert.deepEqual(provider.sidecar.state().engines[0].models.map(m => [m.name, m.shared]), [[engine.model, false]]);
+  assert.ok((await request(provider, 'GET', '/v1/models')).body.data.some(m => m.id === engine.model && m.owned_by === 'local'));
+  assert.deepEqual((await request(provider, 'POST', '/v1/chat/completions', { ...CHAT, model: modelId })).body.sidecar, { mode: 'local', peer: null });
+  const shared = await request(provider, 'PUT', '/api/settings', { private_models: [] });
+  assert.deepEqual(shared.body.engines[0].models.map(m => m.shared), [true]);
+  await stateWhen(consumer, state => state.network_models.some(m => m.model_id === modelId));
+
   // Once the consumer owes more than the provider allows, it is refused and nothing more is booked.
   await request(provider, 'PUT', '/api/settings', { refuse_threshold: -1 });
   const refused = await request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: modelId });
@@ -76,13 +94,14 @@ test('settings apply at once, survive a restart, and bad ones change nothing', {
   const node = await startNode(t, { trackers: UNUSED_TRACKER }, dataDir);
   assert.equal((await request(node, 'POST', '/v1/chat/completions', CHAT)).status, 400);
 
-  const saved = await request(node, 'PUT', '/api/settings', { engines: [engine.url], nickname: 'ada' });
+  const saved = await request(node, 'PUT', '/api/settings', { engines: [engine.url], nickname: 'ada', private_models: [engine.model] });
   assert.equal(saved.status, 200);
   assert.deepEqual(saved.body.engines.map(e => [e.url, e.error, e.models.map(m => m.name)]), [[engine.url, null, [engine.model]]]);
   assert.equal((await request(node, 'POST', '/v1/chat/completions', CHAT)).status, 200);
 
   const stored = await readFile(join(dataDir, 'settings.json'), 'utf8');
-  for (const bad of [{ refuse_threshold: 5 }, { max_tokens: 0 }, { engines: ['ftp://x'] }, { trackers: 'ws://x' }, { nickname: 'x'.repeat(25) }, { color: 'red' }]) {
+  for (const bad of [{ refuse_threshold: 5 }, { max_tokens: 0 }, { engines: ['ftp://x'] }, { trackers: 'ws://x' }, { nickname: 'x'.repeat(25) }, { color: 'red' },
+    { private_models: engine.model }, { private_models: [7] }, { private_models: Array(MAX_PRIVATE_MODELS + 1).fill(engine.model) }]) {
     const refused = await request(node, 'PUT', '/api/settings', { nickname: 'changed', ...bad });
     assert.equal(refused.status, 400, JSON.stringify(bad));
     assert.deepEqual(Object.keys(refused.body.error.errors), Object.keys(bad));
@@ -94,7 +113,7 @@ test('settings apply at once, survive a restart, and bad ones change nothing', {
   const restarted = await startNode(t, {}, dataDir);
   assert.equal(restarted.sidecar.peerId, peerId);
   assert.equal(restarted.sidecar.state().settings.nickname, 'ada');
-  assert.deepEqual(restarted.sidecar.state().engines.map(e => e.models.length), [1]);
+  assert.deepEqual(restarted.sidecar.state().engines.map(e => e.models.map(m => m.shared)), [[false]]);
 });
 
 test('an engine that cannot be reached is reported, not fatal', { timeout: TIMEOUT_MS }, async t => {

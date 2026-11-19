@@ -127,11 +127,14 @@ export class PeerNetwork extends EventEmitter {
 
   // What this node offers to peers, and the engine behind one of those models.
   #offeredModels() {
-    return this.#registry.models();
+    const kept = this.#settings.get('private_models');
+    return this.#registry.models().filter(model => !kept.includes(model.name));
   }
 
+  // Answers from the catalog, so a peer is never served a model it was not offered.
   #findOffered(modelId) {
-    return this.#registry.find(modelId);
+    const local = this.#registry.find(modelId);
+    return local && this.#offeredModels().some(model => model.model_id === local.model.model_id) ? local : null;
   }
 
   #report() {

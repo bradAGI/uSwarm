@@ -97,6 +97,8 @@ tbody tr[aria-selected="true"], tr[data-self] { background: var(--accent-glow); 
 .state { display: inline-flex; align-items: center; gap: 7px; }
 .state::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--text-muted); }
 .state[data-tone="ok"]::before { background: var(--green); }
+/* Ready, but kept from peers: the same green, hollow. */
+.state[data-tone="kept"]::before { background: none; box-shadow: inset 0 0 0 2px var(--green); }
 .state[data-tone="peer"]::before { background: var(--accent); }
 .state[data-tone="err"]::before { background: var(--red); }
 .state[data-tone="err"] { color: var(--red); }
@@ -392,7 +394,9 @@ function allModels() {
   const byId = new Map();
   for (const engine of state.engines) {
     for (const model of engine.models) {
-      if (!byId.has(model.model_id)) byId.set(model.model_id, { ...model, local: true, source: engine.url, peers: 0, tone: 'ok', status: 'Ready here' });
+      if (byId.has(model.model_id)) continue;
+      const sharing = model.shared ? { tone: 'ok', status: 'Ready here, shared' } : { tone: 'kept', status: 'Ready here, private' };
+      byId.set(model.model_id, { ...model, local: true, source: engine.url, peers: 0, ...sharing });
     }
   }
   for (const model of state.network_models) {
@@ -498,7 +502,12 @@ const MODEL_TABS = {
   details() {
     const model = allModels().find(m => m.model_id === selectedModelId);
     if (!model) return '<p class="empty">Select a model to see where it runs.</p>';
-    return facts([
+    const sharing = model.local ? `<div class="strip">
+        <span>${model.shared ? 'Peers can use this model.' : 'Only you can use this model.'}</span>
+        <span class="spacer"></span>
+        <button class="btn" id="share-toggle" data-shared="${model.shared}">${model.shared ? 'Keep private' : 'Share with peers'}</button>
+      </div>` : '';
+    return sharing + facts([
       ['Name', model.name],
       ['Status', model.status],
       ['Runs on', model.local ? `This device, through ${model.source}` : `${model.source} on the network`],
@@ -558,6 +567,19 @@ $('model-tabs').addEventListener('click', e => {
   renderModelSelection();
 });
 $('chat-selected').addEventListener('click', () => chatWith(selectedModelId));
+$('model-pane').addEventListener('click', async e => {
+  const button = e.target.closest('#share-toggle');
+  if (!button) return;
+  const { name, shared } = allModels().find(m => m.model_id === selectedModelId);
+  const kept = state.settings.private_models.filter(other => other !== name);
+  if (shared) kept.push(name);
+  button.disabled = true;
+  try {
+    applyState(await api('PUT', '/api/settings', { private_models: kept }));
+  } finally {
+    button.disabled = false;
+  }
+});
 $('add-engine').addEventListener('click', () => {
   switchView('settings');
   $('s-engines').focus();

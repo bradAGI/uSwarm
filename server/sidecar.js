@@ -40,10 +40,14 @@ export class Sidecar extends EventEmitter {
 
   state() {
     const local = new Set(this.#registry.models().map(model => model.model_id));
+    const settings = this.#settings.all();
     return {
       peer_id: this.#identity.peerId,
-      settings: this.#settings.all(),
-      engines: this.#registry.status(),
+      settings,
+      engines: this.#registry.status().map(engine => ({
+        ...engine,
+        models: engine.models.map(model => ({ ...model, shared: !settings.private_models.includes(model.name) })),
+      })),
       // A model an engine here serves is never listed as a network model.
       network_models: this.#network.models().filter(model => !local.has(model.model_id)),
       peers: this.#network.peers(),

@@ -12,6 +12,7 @@ Peer-to-peer inference over the engines you already run. Sidecar connects your i
 
 - **Bring your own engine** — Sidecar runs no models itself. It talks to any OpenAI-compatible server, so every model format your engine supports works
 - **Pick any model** — models from your engines and models peers serve appear in one list; a chat is answered locally when you have the model, by a peer when you do not
+- **Share what you choose** — every model is offered to peers until you mark it private; a private model stays yours to chat with
 - **Credits** — answering a peer earns credits, asking a peer spends them, and each peer stops serving you once you owe more than its limit
 - **Leaderboard** — ranked by credits that other peers vouch for, not by what a peer claims
 - **Signed peer identities** — every node holds a key pair; credits and vouches are tied to it
@@ -89,7 +90,7 @@ The server listens on loopback only and has no authentication. `--host 0.0.0.0` 
 
 ## How it works
 
-1. Each node asks its engines which models they serve and offers those models to its peers
+1. Each node asks its engines which models they serve and offers those models to its peers, except the ones its owner keeps private
 2. Nodes find each other through WebSocket trackers and talk directly over WebRTC
 3. A chat for a model one of your engines serves is answered there; otherwise it goes to a peer that serves it, trying the peers that owe you the most first
 4. Both sides book the exchange: the provider's `served` and the consumer's `used` grow by the same credits
@@ -116,6 +117,7 @@ Edit these in the app, or pass them when starting a node. They are saved in `set
 | `refuse_threshold` | `--refuse-threshold` | `-2048` | Balance below which a peer's requests are refused |
 | `max_tokens` | `--max-tokens` | `2048` | Most tokens one peer request may generate |
 | `trackers` | `--trackers` | two public WebTorrent trackers | WebSocket trackers used to find peers |
+| `private_models` | (none; the Models list or `PUT /api/settings`) | none | Names of your models that are not offered to peers (256 at most) |
 
 `npm start -- --help` lists the remaining options (`--port`, `--host`, `--data-dir`).
 

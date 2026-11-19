@@ -31,6 +31,15 @@ test('the desktop app chats through an engine added in its settings, and keeps t
 
   // The model the engine serves is listed, and opening it leads to a chat it answers.
   await page.locator('#nav [data-filter="local"]').click();
+  // The owner keeps the selected model private, then shares it again; each choice is stored at once.
+  const privateModels = async () => JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8')).private_models;
+  await page.locator('#models-tbody tr').click();
+  await page.locator('#share-toggle[data-shared="true"]').click();
+  await page.locator('#share-toggle[data-shared="false"]').waitFor();
+  assert.deepEqual(await privateModels(), [engine.model]);
+  await page.locator('#share-toggle').click();
+  await page.locator('#share-toggle[data-shared="true"]').waitFor();
+  assert.deepEqual(await privateModels(), []);
   await page.locator('#models-tbody tr').dblclick();
   await page.locator('#chat-max-tokens').fill('12');
   await page.locator('#chat-prompt').fill('Once upon a time');

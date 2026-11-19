@@ -5,6 +5,7 @@ import { DEFAULT_TRACKERS } from '../lib/network.js';
 import { MAX_NICKNAME_LENGTH } from '../lib/protocol.js';
 
 const MAX_URLS = 16;
+export const MAX_PRIVATE_MODELS = 256;
 
 export const DEFAULT_SETTINGS = {
   nickname: '',
@@ -15,6 +16,8 @@ export const DEFAULT_SETTINGS = {
   refuse_threshold: DEFAULT_REFUSE_THRESHOLD,
   // Most tokens one peer request may generate.
   max_tokens: 2048,
+  // Names of models, as the engines report them, that are never offered to peers.
+  private_models: [],
 };
 
 function isUrl(value, protocols) {
@@ -31,6 +34,10 @@ const RULES = {
   trackers: [urlList(['ws:', 'wss:']), 'Each tracker must be a ws or wss URL'],
   refuse_threshold: [v => Number.isInteger(v) && v < 0, 'Must be a negative integer'],
   max_tokens: [v => Number.isInteger(v) && v > 0, 'Must be a positive integer'],
+  private_models: [
+    v => Array.isArray(v) && v.length <= MAX_PRIVATE_MODELS && v.every(name => typeof name === 'string'),
+    `Must be a list of at most ${MAX_PRIVATE_MODELS} model names`,
+  ],
 };
 
 export class InvalidSettings extends Error {
