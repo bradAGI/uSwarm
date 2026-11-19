@@ -18,6 +18,8 @@ Peer-to-peer inference over the engines you already run. Sidecar connects your i
 - **A content check before strangers are served** — a built-in filter, your own blocked terms and, if you name one, a safety model judge every peer request before an engine reads it
 - **One credit for the whole network** — answering any peer earns credit and asking any peer spends it, with no central keeper, blockchain or token: both sides sign a receipt for every request, and each node works out for itself, from the receipts, how much to honor
 - **Posted prices** — every model has a price in credits per token, set from the size of its weights and moved by demand within bounds you choose; both sides bill the price that was posted when the request was made, and you see what peers typically ask for the same model
+- **Activity** — what your node earned and spent, by day, model and peer over the last 7, 30 or 90 days, in credits and, where payments are on, in dollars, worked out from the receipts and the payment journal it already keeps, and exported as CSV
+- **Wanted** — models you or your peers asked for and nobody served, how many peers want each, and the exact Ollama tag or Hugging Face revision to get it by where a peer stated one; nothing is ever downloaded for you
 - **Leaderboard** — each node's own ranking, by the service that reached it, drawn from signed receipts and not from what a peer claims
 - **Signed peer identities** — every node holds a key pair; credits and receipts are tied to it
 - **Conversations** — several chats side by side, replies formatted as Markdown as they stream, a stop button, and a system prompt per conversation
@@ -271,6 +273,16 @@ Your node scores every peer that serves the model and asks the best one first. T
 - **Price** it posts for this model: cheaper is better, and a peer asking more than you are willing to pay is not asked at all (see [Prices](#prices)).
 - **Standing**: your credit with the peer, as far as your node can tell from the receipts it holds. A peer you served, or whose own providers you served, is the likeliest to say yes.
 
+Between two peers that score the same, the one that says it has the model **loaded** now goes first: it answers without spending seconds or minutes reading the weights. It is the peer's own word, so it settles a tie and never outweighs anything above. Each node finds out from its engines, which announce nothing, by asking them every 30 seconds and whenever it lists their models or has just asked a model to chat, and tells its peers when the answer changes. The Models list shows each model as warm, cold, or unknown:
+
+| Engine | Loaded or not |
+|---|---|
+| llama-server | Loaded while it runs; in router mode, as it reports each model's status |
+| vLLM | Loaded while it runs |
+| Ollama | The models it lists at `/api/ps` |
+| LM Studio | The models with loaded instances at `/api/v1/models` |
+| MLX (`mlx_lm.server`) and any other | Unknown: it does not say |
+
 A peer that fails or says it is busy is held back for two seconds, doubling with each failure in a row up to five minutes, and its next answer clears that. While it is held back it is asked only after every other peer. The record is kept in memory and starts over when the node restarts. The Peers list shows each peer's success rate and speed, and every reply in the chat names who answered it.
 
 ### One credit, no keeper
@@ -303,6 +315,14 @@ The newcomer allowance is `refuse_threshold` without its sign, and what is left 
 - A node keeps the newest 1,024 receipts per peer it dealt with and 50,000 others, and asks one peer for at most 512 at once and 32 a second after that. Older service slowly stops counting with others.
 - If the two sides bill a reply differently, which happens when a consumer gives up on a reply the provider is still writing, the consumer does not sign, and that request has no receipt.
 
+### What the network wants
+
+When a chat asks for a model nobody serves (no peer lists it, or every peer that does refused or failed), or a peer asks your node for a model it does not offer, your node notes that demand: the model, its name, fingerprint and Ollama tag where known, how often it was asked for, by which peers and when. It tells its peers the 32 models it most recently saw wanted, in a `wanted` message sent at most every 10 seconds and only when the list has changed.
+
+What a peer says it wants is its claim. Each peer counts once per model however often it asks or repeats itself, a new list from a peer replaces its last one, a list over 32 models is refused whole, one that comes less than 5 seconds after the last is dropped, and one peer can put at most 32 models on your node's own list. Demand not seen again for 24 hours is forgotten.
+
+The **Wanted** filter of the Models view lists what is wanted that your node does not offer, most wanted first: how many peers want it, how many requests reached you, and, where it is known, the exact identifier to get it by: `ollama pull <tag>` for a tag a peer stated, or the Hugging Face repository and revision a fingerprint names. Nothing is ever downloaded for you.
+
 ### Prices
 
 Every model a node offers has a price in credits per token, posted in the node's catalog.
@@ -319,6 +339,10 @@ Demand moves the price. Each request a node has to turn away because all `max_co
 A request carries the price its sender read from the catalog. The provider serves it only while that is still the posted price and otherwise refuses it as repriced; the asking node, which has received the new catalog by then, tries its other peers and then asks again at the new price. So both sides always multiply the same token count by the same price.
 
 Each node sees every price its peers post. Beside your own price, or the best one on offer for a model you do not have, the Models list shows the typical price: the median among the peers that serve that exact model, which one peer asking a great deal cannot move. A price more than twice the typical one is marked: yours in the list, each peer's in the model's details.
+
+### Activity
+
+The **Activity** view adds up what your node served and used, and the money it received and paid, over the last 7, 30 or 90 days: totals, a chart by day (UTC), and a table by model, by peer or by day. Credits come from the receipts both sides signed, payments from the journal once settled, so the figures are your ledger's and your journal's, split by day and model. Your ledger may hold a little more than the receipts show: a reply a peer left unsigned, or one older than the receipts kept; the view says how much. **Export CSV** writes the period's rows, one per day, peer and model: `day`, `peer_id`, `model_id` (empty for a payment), `served`, `used`, `received_usd`, `paid_usd`.
 
 ### Credits
 
