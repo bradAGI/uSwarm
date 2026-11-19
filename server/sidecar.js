@@ -29,17 +29,17 @@ const sameList = (a, b) => a.length === b.length && a.every((value, i) => value 
 export class Sidecar extends EventEmitter {
   #identity;
   #settings;
-  #ledger;
+  #accounting;
   #registry;
   #network;
   #moderator;
   #licenses;
 
-  constructor({ identity, settings, ledger, registry, network, moderator, licenses }) {
+  constructor({ identity, settings, accounting, registry, network, moderator, licenses }) {
     super();
     this.#identity = identity;
     this.#settings = settings;
-    this.#ledger = ledger;
+    this.#accounting = accounting;
     this.#registry = registry;
     this.#network = network;
     this.#moderator = moderator;
@@ -66,7 +66,7 @@ export class Sidecar extends EventEmitter {
       // A model an engine here serves is never listed as a network model.
       network_models: onNetwork.filter(model => !local.has(model.model_id)),
       peers: this.#network.peers(),
-      totals: this.#ledger.totals(),
+      totals: this.#accounting.totals(),
       leaderboard: this.#network.leaderboard(),
       moderation: { error: this.#moderationError(settings.moderation_model), refusals: this.#moderator.refusals() },
     };

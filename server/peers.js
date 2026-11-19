@@ -38,7 +38,7 @@ export class PeerNetwork extends EventEmitter {
   #identity;
   #settings;
   #registry;
-  #ledger;
+  #accounting;
   #remembered;
   #moderator;
   #licenses;
@@ -52,12 +52,12 @@ export class PeerNetwork extends EventEmitter {
 
   // `moderator` judges a peer's conversation before an engine reads it (server/moderation.js);
   // `licenses` gives a model's license record by its name (server/licenses.js).
-  constructor({ identity, settings, registry, ledger, remembered, moderator, licenses }) {
+  constructor({ identity, settings, registry, accounting, remembered, moderator, licenses }) {
     super();
     this.#identity = identity;
     this.#settings = settings;
     this.#registry = registry;
-    this.#ledger = ledger;
+    this.#accounting = accounting;
     this.#remembered = remembered;
     this.#moderator = moderator;
     this.#licenses = licenses;
@@ -94,7 +94,7 @@ export class PeerNetwork extends EventEmitter {
       nickname: session.nickname,
       models: session.models.map(model => model.name),
       found_by: session.link.foundBy,
-      ...this.#ledger.account(session.remotePeerId),
+      ...this.#accounting.account(session.remotePeerId),
       success_rate: successRate(this.#observations(session.remotePeerId)),
       tokens_per_second: tokensPerSecond(this.#observations(session.remotePeerId)),
     }));
@@ -137,7 +137,7 @@ export class PeerNetwork extends EventEmitter {
 
   leaderboard() {
     const selfId = this.#identity.peerId;
-    this.#leaderboard.record(selfId, this.#report());
+    this.#leaderboard.record(selfId, this.#accounting.report());
     const nicknames = new Map([...this.#sessions.values()].map(session => [session.remotePeerId, session.nickname]));
     nicknames.set(selfId, this.#settings.get('nickname'));
     return this.#leaderboard.rows().map(row => ({ ...row, nickname: nicknames.get(row.peer_id) ?? '', is_self: row.peer_id === selfId }));
@@ -153,7 +153,7 @@ export class PeerNetwork extends EventEmitter {
     const queue = rankProviders(serving.flatMap(session => {
       const offer = this.#affordable(session, modelId);
       const peerId = session.remotePeerId;
-      return offer ? [{ session, price: offer.price, balance: this.#ledger.balanceOf(peerId), observations: this.#observations(peerId) }] : [];
+      return offer ? [{ session, price: offer.price, balance: this.#accounting.balanceOf(peerId), observations: this.#observations(peerId) }] : [];
     }), performance.now()).map(candidate => candidate.session);
     if (!queue.length) throw new PeerError('Every peer that serves this model asks more than your price limit');
 
@@ -200,7 +200,7 @@ export class PeerNetwork extends EventEmitter {
         console.warn('[p2p] reply cut short:', failure.message);
       }
       if (credits > 0) {
-        await this.#ledger.record(peerId, { used: credits });
+        await this.#accounting.used(peerId, credits);
         this.#accountsChanged();
       }
       return { text, usage, truncated: Boolean(failure), peer: peerId, nickname: session.nickname, price: offer.price, credits };
@@ -265,22 +265,14 @@ export class PeerNetwork extends EventEmitter {
     return local && this.#offeredModels().some(model => model.model_id === local.model.model_id) ? local : null;
   }
 
-  #report() {
-    return {
-      entries: this.#ledger.accounts().filter(account => account.used > 0)
-        .map(account => ({ peer_id: account.peer_id, served_to_me: account.used })),
-      my_total_served: this.#ledger.totals().served,
-    };
-  }
-
   #introduce(session) {
     session.send({ type: 'announce', nickname: this.#settings.get('nickname') });
     this.#sendCatalog(session);
-    session.send({ type: 'leaderboard', ...this.#report() });
+    session.send({ type: 'leaderboard', ...this.#accounting.report() });
   }
 
   #accountsChanged() {
-    for (const session of this.#sessions.values()) session.send({ type: 'leaderboard', ...this.#report() });
+    for (const session of this.#sessions.values()) session.send({ type: 'leaderboard', ...this.#accounting.report() });
     this.emit('changed');
   }
 
@@ -400,7 +392,7 @@ export class PeerNetwork extends EventEmitter {
     if (price !== this.price(local.model)) return refuse(PRICE_REFUSAL);
     const maxTokens = Math.min(max_tokens, this.#settings.get('max_tokens'));
     // The prompt's cost is known before anything is generated, so it is set aside with the reply's worst case.
-    const release = this.#ledger.reserve(peerId, worstCaseTokens(messages, maxTokens) * price, this.#settings.get('refuse_threshold'));
+    const release = this.#accounting.reserve(peerId, worstCaseTokens(messages, maxTokens) * price);
     if (!release) return refuse(CREDIT_REFUSAL);
 
     const job = { session, jobId: job_id, controller: new AbortController() };
@@ -446,7 +438,7 @@ export class PeerNetwork extends EventEmitter {
     if (this.#sessions.has(session.link)) session.send(failure ? { type: 'response', job_id, error: failure } : { type: 'response', job_id, usage });
     if (failure && !tokens) return;
     // Booked in the same turn the reservation is released, so the peer's standing never looks better than it is.
-    await this.#ledger.record(peerId, { served: price * tokens });
+    await this.#accounting.served(peerId, price * tokens);
     this.#noteDemand(local.model, false);
     this.#accountsChanged();
   }

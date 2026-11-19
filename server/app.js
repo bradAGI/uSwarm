@@ -1,6 +1,7 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { Accounting } from './accounting.js';
 import { EngineError, EngineRegistry } from './engines.js';
 import { createHttpServer } from './http.js';
 import { loadOrCreateIdentity } from './identity-store.js';
@@ -37,8 +38,9 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
       return (await local.engine.chat(local.model.name, messages, VERDICT_TOKENS)).text;
     },
   });
-  const network = new PeerNetwork({ identity, settings, registry, ledger, remembered, moderator, licenses });
-  const sidecar = new Sidecar({ identity, settings, ledger, registry, network, moderator, licenses });
+  const accounting = new Accounting({ ledger, settings });
+  const network = new PeerNetwork({ identity, settings, registry, accounting, remembered, moderator, licenses });
+  const sidecar = new Sidecar({ identity, settings, accounting, registry, network, moderator, licenses });
 
   await registry.refresh(settings.get('engines'));
   await network.start();
