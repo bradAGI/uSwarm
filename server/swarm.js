@@ -109,8 +109,9 @@ class Link {
     this.#read().catch(e => this.#failed('read', e));
   }
 
+  // A connection that has closed already, from either end, is left as it is.
   close(reason) {
-    this.#connection.close(0n, bytes(reason));
+    if (this.#connection.closeReason() === null) this.#connection.close(0n, bytes(reason));
   }
 
   async #read() {
