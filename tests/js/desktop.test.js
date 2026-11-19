@@ -54,6 +54,9 @@ async function acceptNotice(page) {
   if (await notice.isVisible()) await notice.click();
 }
 
+// Opens one section of the Settings view.
+const settingsSection = (page, section) => page.locator(`#settings-tabs [data-section="${section}"]`).click();
+
 // Chooses a command from the application menu, which carries the same items as the tray menu.
 const choose = (app, id) => app.evaluate(({ Menu }, itemId) => Menu.getApplicationMenu().getMenuItemById(itemId).click(), id);
 const windowsVisible = app => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(window => window.isVisible()));
@@ -85,30 +88,47 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   const { app, page, profile, node } = await launchApp(t, ALONE);
   await acceptNotice(page);
 
+  // Adding an engine is offered where engines matter, and leads to the field that adds one.
+  await page.locator('#nav [data-filter="all"]').click();
   await page.locator('#add-engine').click();
   await page.locator('#engine-address').fill(engine.url);
   await page.locator('#engine-add').click();
   await page.locator(`#engine-choices input[data-engine-url="${engine.url}"]:checked`).waitFor();
+  // Fields from every section are filled, each reached through its own section, and one save stores them all.
+  await settingsSection(page, 'general');
   await page.locator('#s-nickname').fill('ada');
+  await settingsSection(page, 'sharing');
   await page.locator('#s-max_concurrent').fill('2');
-  await page.locator('#s-unconfirmed_credit_cap').fill('512');
-  await page.locator('#s-newcomer_budget').fill('4096');
   await page.locator('#s-price_floor').fill('1.5');
   await page.locator('#s-price_ceiling').fill('6');
+  await page.locator('#s-moderation_model').fill(engine.model);
+  // The newcomer allowance is stored below zero and shown as the debt a new peer may run up.
+  const storedThreshold = (await stateOf(node)).settings.refuse_threshold;
+  assert.equal(await page.locator('#s-refuse_threshold').inputValue(), String(-storedThreshold));
+  await page.locator('#s-refuse_threshold').fill('1000');
+  await settingsSection(page, 'asking');
   await page.locator('#s-max_price').fill('2.5');
+  await settingsSection(page, 'advanced');
+  await page.locator('#s-unconfirmed_credit_cap').fill('512');
+  await page.locator('#s-newcomer_budget').fill('4096');
   // Entry points nobody answers at: the app joins the DHT in earnest and reaches no public server.
   await page.locator('#s-dht_bootstrap').fill('127.0.0.1:9\nlocalhost:10');
-  await page.locator('#s-moderation_model').fill(engine.model);
   // The status already reads as saved from adding the engine, so the node's answer is what is waited for.
-  await answered(page, page.locator('#settings-form .actions button').click());
+  await answered(page, page.locator('#settings-save').click());
   const stored = JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8'));
   assert.deepEqual([stored.engines, stored.nickname, stored.max_concurrent], [[engine.url], 'ada', 2]);
-  assert.deepEqual([stored.unconfirmed_credit_cap, stored.newcomer_budget], [512, 4096]);
+  assert.deepEqual([stored.refuse_threshold, stored.unconfirmed_credit_cap, stored.newcomer_budget], [-1000, 512, 4096]);
   assert.deepEqual([stored.price_floor, stored.price_ceiling, stored.max_price], [1.5, 6, 2.5]);
   assert.deepEqual([stored.nostr_relays, stored.dht_bootstrap, stored.iroh_relays], [[], ['127.0.0.1:9', 'localhost:10'], []]);
   assert.equal(stored.moderation_model, engine.model);
+  // What was stored is what the fields show once drawn again from the node.
+  await page.locator('#nav [data-view="chat"]').click();
+  await page.locator('#nav [data-view="settings"]').click();
+  await settingsSection(page, 'sharing');
+  assert.equal(await page.locator('#s-refuse_threshold').inputValue(), '1000');
   // Looking licenses up on Hugging Face is on until its owner turns it off, which holds at once.
   assert.equal(stored.license_lookup, true);
+  await settingsSection(page, 'general');
   await answered(page, page.locator('#s-license_lookup').uncheck());
   assert.equal((await readJson(join(profile, 'settings.json'))).license_lookup, false);
 
@@ -166,6 +186,7 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   // Unticking an engine stops using it at once, and ticking it again brings it back.
   const engineBox = page.locator(`#engine-choices input[data-engine-url="${engine.url}"]`);
   await page.locator('#nav [data-view="settings"]').click();
+  await settingsSection(page, 'engines');
   // The engine is at no default address, so once the node has dropped it nothing lists it:
   // the box is clicked, not "unchecked", because it is gone before its new state could be read.
   await engineBox.click();
@@ -187,13 +208,17 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   await page.locator('#theme-toggle[data-theme]').waitFor();
   assert.equal(await theme(), chosen);
 
-  // Bad settings are refused and leave the stored ones alone.
+  // Bad settings are refused and leave the stored ones alone. No debt at all would be a balance
+  // of zero, which the node refuses; the section holding the refused field is opened on it.
   const beforeRefusal = await readJson(join(profile, 'settings.json'));
   await page.locator('#nav [data-view="settings"]').click();
-  await page.locator('#s-refuse_threshold').fill('5');
-  await page.locator('#settings-form .actions button').click();
+  await settingsSection(page, 'sharing');
+  await page.locator('#s-refuse_threshold').fill('0');
+  await settingsSection(page, 'general');
+  await page.locator('#settings-save').click();
   await page.locator('#settings-status.err').waitFor();
   assert.deepEqual(await readJson(join(profile, 'settings.json')), beforeRefusal);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 's-refuse_threshold');
 
   // A license that forbids sharing takes the choice away: the model is kept from peers and its owner cannot offer it.
   await app.close();
@@ -453,6 +478,7 @@ test('peers are turned away as busy while sharing is paused or waiting for the o
   const statusShown = status => page.locator(`#sharing-state[data-state="${status}"]`).waitFor();
   await acceptNotice(page);
   await page.locator('#nav [data-view="settings"]').click();
+  await settingsSection(page, 'sharing');
   await page.locator('#d-idle_minutes').fill(String(NEVER_IDLE_MINUTES));
   await answered(page, page.locator('#d-idle_minutes').blur());
   await answered(page, page.locator('#d-share_when_idle').check());
@@ -463,10 +489,12 @@ test('peers are turned away as busy while sharing is paused or waiting for the o
   await statusShown(SHARING.ACTIVE);
   await assertServed();
 
+  await settingsSection(page, 'general');
   await answered(page, page.locator('#d-auto_update').uncheck());
   const kept = await readJson(join(profile, 'settings.json'));
   assert.deepEqual([kept.share_when_idle, kept.idle_minutes, kept.auto_update, kept.start_at_login], [true, 0, false, false]);
   // A number the node refuses is put back, and nothing is stored.
+  await settingsSection(page, 'sharing');
   await page.locator('#d-idle_minutes').fill('-3');
   await answered(page, page.locator('#d-idle_minutes').blur());
   await page.locator('#settings-status.err').waitFor();
@@ -496,20 +524,47 @@ test('payments are switched on in the page only through the disclosure, the page
 
   const { page, profile, node } = await launchApp(t, swarm);
   await acceptNotice(page);
-  await page.locator('#nav [data-view="settings"]').click();
-  await page.locator('#payments-toggle').click();
-  await page.locator('#p-pay_automatically').check();
+  await page.locator('#nav [data-view="wallet"]').click();
   await page.locator('#p-payment_max_price').fill('0.05');
-  await page.locator('#payments-save').click();
+  // The switch shows only what the node does. Every frame it is drawn in is sampled from here
+  // until just before the disclosure is accepted, all of which time the node has it off.
+  const payingSwitch = page.locator('#p-pay_automatically');
+  await page.evaluate(() => {
+    window.switchShown = [];
+    const sample = () => {
+      if (!window.switchShown) return;
+      window.switchShown.push(document.getElementById('p-pay_automatically').checked);
+      requestAnimationFrame(sample);
+    };
+    sample();
+  });
+  const stopSampling = () => page.evaluate(() => {
+    const shown = window.switchShown;
+    window.switchShown = null;
+    return shown;
+  });
 
-  // Saving shows the disclosure. Until it is accepted nothing is switched on and no wallet exists.
+  // Switching on shows the disclosure. Until it is accepted nothing is switched on, no wallet
+  // exists, and the switch still shows off; canceling leaves everything as it was.
+  await payingSwitch.click();
   await page.locator('#payment-disclosure-accept').waitFor();
   const before = await stateOf(node);
   assert.deepEqual([before.settings.pay_automatically, before.payments.paying, before.payments.wallet, before.payments.disclosure.accepted], [false, false, null, null]);
   await assert.rejects(readFile(join(profile, 'wallet.json')), { code: 'ENOENT' });
+  assert.equal(await payingSwitch.isChecked(), false);
+  await page.locator('#payment-disclosure-cancel').click();
+  await page.locator('#payment-disclosure-accept').waitFor({ state: 'detached' });
+  assert.equal(await payingSwitch.isChecked(), false);
+  assert.equal((await stateOf(node)).settings.pay_automatically, false);
+  await payingSwitch.click();
+  await page.locator('#payment-disclosure-accept').waitFor();
+  const frames = await stopSampling();
+  assert.ok(frames.length > 0 && frames.every(checked => !checked), JSON.stringify(frames));
   await answered(page, page.locator('#payment-disclosure-accept').click());
   const on = await stateOf(node);
   assert.deepEqual([on.settings.pay_automatically, on.settings.payment_max_price, on.payments.paying, on.payments.disclosure.accepted.version], [true, 50_000, true, on.payments.disclosure.version]);
+  // Once the node reports it on, the switch shows on.
+  await page.locator('#p-pay_automatically:checked').waitFor();
 
   // The address the page shows is that of the key in the profile, and its balance is the chain's.
   await page.locator('#wallet-address').waitFor();

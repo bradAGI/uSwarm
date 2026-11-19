@@ -87,10 +87,13 @@ The list lives in `server/starter-data.js`, with the registry entry each size an
 
 Closing the window does not stop the node: the app stays in the menu bar (macOS) or the tray (Windows, and Linux desktops that show one), and keeps serving peers. The icon's menu shows how many peers are connected and whether you are sharing, and offers **Open Sidecar**, **Pause sharing**, **Check for updates** and **Quit**. The same commands are in the application menu under **Node**, which is where to find them on a Linux desktop without a tray, such as GNOME without an indicator extension. Starting the app a second time brings the running one's window back.
 
-Under **Settings → Desktop app**:
+Under **Settings → Sharing**:
 
-- **Share only while I am away** serves peers only once keyboard and mouse have been untouched for the number of minutes you set; a locked screen counts as away at once.
-- **Share only on AC power** never serves peers while the machine runs on its battery.
+- **Only while I am away** serves peers only once keyboard and mouse have been untouched for the number of minutes you set; a locked screen counts as away at once.
+- **Only on AC power** never serves peers while the machine runs on its battery.
+
+Under **Settings → General**:
+
 - **Start at login** opens the app in the menu bar or tray, without a window, when you log in. It is offered by an installed app on macOS and Windows only; Sidecar does not set up autostart on Linux.
 - **Check for updates at launch** is on by default.
 
@@ -192,7 +195,7 @@ To have it start when you sign in, create a task in Task Scheduler that runs tha
 
 ## Engines and model formats
 
-Sidecar finds engines running on this device at their usual addresses and lists them under **Settings**: tick the ones to use. An engine elsewhere, or on another port, is added by its address there or with `--engine` (repeat it for more than one). Sidecar lists whatever models each engine serves. A model from a newly added engine is private: share it with the box in its row of the **Models** list, or share everything an engine lists with **Share all** under **Engines** there.
+Sidecar finds engines running on this device at their usual addresses and lists them under **Settings → Engines**: tick the ones to use. An engine elsewhere, or on another port, is added by its address there or with `--engine` (repeat it for more than one). Sidecar lists whatever models each engine serves. A model from a newly added engine is private: share it with the box in its row of the **Models** list, or share everything an engine lists with **Share all** under **Engines** there.
 
 | Engine | Model formats | Platforms | Start it | Address |
 |---|---|---|---|---|
@@ -353,7 +356,7 @@ GET https://huggingface.co/api/models/<repository>/revision/<commit>?expand[]=ca
 - **When:** once per repository and revision, in the background, two at a time; neither starting nor serving waits for it. The answer is kept in `model-facts.json` with the URL read, the revision and the time, and is not asked for again. A lookup that fails is kept with its reason and tried again after 15 minutes, then after twice as long each time, up to a week; a rate limit is waited out for as long as Hugging Face says.
 - **Which license:** the one the card declared at the revision you hold, not what the repository says today. A gated repository answers like any other. A renamed one is read where Hugging Face redirects to, and a redirect to any other site is not followed. A private or deleted repository cannot be read, and its model stays unknown.
 - **Conversions:** a re-upload such as an `mlx-community` conversion is under the license its own card declares. When it declares none, the model is unknown: the license of the model it names as its `base_model` is never taken in its place, and the details pane links that model so you can check.
-- **Turning it off:** untick **Look up licenses on Hugging Face** in Settings, set `license_lookup` to `false`, or start the node with `--no-license-lookup`. What was already learned is kept.
+- **Turning it off:** untick **Look up licenses on Hugging Face** under Settings → General, set `license_lookup` to `false`, or start the node with `--no-license-lookup`. What was already learned is kept.
 
 A license looked up decides sharing and selling exactly as a declared one does, since it is the same card read from its publisher instead of from your disk. The details pane of each model says where its license was read: the model file, Ollama, the card in the local cache, the model's page on Hugging Face with the date it was checked, or your `licenses.json`, which always wins. The state carries the same as `license.provenance` (`source`, `url`, `checked_at`).
 
@@ -384,7 +387,7 @@ Each node generates an ECDSA key pair on first run and keeps it in its data dire
 
 Payments are off. Credit earned by serving stays the way peers trade, and nothing about it changes when payments are on. They add one thing: a node that has no credit left with a provider can buy some from that provider, in USDC on Base, straight from its own wallet to the provider's. None of this is legal or tax advice; read the [operator's guide](docs/OPERATORS.md) first.
 
-There are two switches under Settings, Payments, and they are separate: **accept payments** (sell credit) and **pay automatically** (buy it). Neither can be turned on until you have accepted the disclosure the page shows; the node stores which text you accepted and when, and asks again when the text changes.
+Payments have their own view, **Wallet**, which says plainly whether they are on. It holds two switches, and they are separate: **accept payments** (sell credit) and **pay automatically** (buy it). Neither can be turned on until you have accepted the disclosure the page shows, and a switch shows on only once the node says it is; the node stores which text you accepted and when, and asks again when the text changes.
 
 **How a payment goes.** A request that would pass a peer's credit line is refused, as always. A provider that accepts payments first sends the peer standard [x402](https://docs.x402.org) terms (`exact` scheme, an EIP-3009 transfer authorization): so many credits, at its price in USDC per 1,000 credits, to its address, with a signed binding that shows the address belongs to that peer. A node that pays automatically asks every other provider first, and pays only if nobody answers without payment and the terms are within its limits. It signs, the provider's facilitator submits the transfer, the provider records the credit once the transfer has settled, and the node asks again.
 
@@ -395,7 +398,7 @@ There are two switches under Settings, Payments, and they are separate: **accept
 - **Finality.** A transfer cannot be reversed. A payment whose answer was lost is asked about again when the two nodes next connect, and the provider answers from its journal, so it is neither lost nor made twice. A provider notes each payment in its journal before it has it settled; one that stops in between looks the transfer up on the chain when it is back, which needs an RPC server.
 - **Checking the provider.** With an RPC server set, your node checks on the chain that the transaction the provider reports really used your authorization, before it calls the payment final. Without one it records the payment as unconfirmed, and the page says so.
 
-**The wallet.** Each node has one, created on your machine the first time a switch is on, its key in `wallet.json` in the data directory, readable only by you. It is a hot wallet for small amounts: whoever can read the data directory can spend it, and losing the directory loses the funds. The page shows its address, its balance, what you have spent and earned, the latest payments, and an export of every payment as CSV. It shows the recovery key only after you confirm.
+**The wallet.** Each node has one, created on your machine the first time a switch is on, its key in `wallet.json` in the data directory, readable only by you. It is a hot wallet for small amounts: whoever can read the data directory can spend it, and losing the directory loses the funds. The Wallet view shows its address, its balance, what you have spent and earned, the latest payments, and an export of every payment as CSV. It shows the recovery key only after you confirm.
 
 **Who settles.** A facilitator is a service that checks a payment, submits it and pays the gas. The project runs none, and none is set by default: you name one by URL, or let your node submit transfers itself through your RPC server, from its own wallet, which then needs ETH for gas. Settling by yourself screens nobody beyond the address list on your machine.
 
@@ -405,13 +408,13 @@ What the project does not do: it holds nobody's funds or keys, routes no payment
 
 ## Settings
 
-Edit these in the app, or pass them when starting a node. They are saved in `settings.json` in the data directory (`~/.sidecar`, or the app's own folder for the desktop app).
+Edit these in the app, or pass them when starting a node. In the app, Settings is split into General, Engines, Sharing, Using peers and Advanced (credit caps and the ways of finding peers); payment settings are in the Wallet view. They are saved in `settings.json` in the data directory (`~/.sidecar`, or the app's own folder for the desktop app).
 
 | Setting | Option | Default | Description |
 |---|---|---|---|
 | `nickname` | `--nickname` | (empty) | Your display name, visible to peers (24 characters at most) |
 | `engines` | `--engine` | none | Base URLs of your inference servers |
-| `refuse_threshold` | `--refuse-threshold=<n>` | `-2048` | How far below zero a peer's balance may go with nothing behind it; without its sign, the credit a newcomer gets. Requests in flight count at their worst case |
+| `refuse_threshold` | `--refuse-threshold=<n>` | `-2048` | How far below zero a peer's balance may go with nothing behind it; without its sign, the credit a newcomer gets, which is how the page shows it ("How far a new peer may go into debt"). Requests in flight count at their worst case |
 | `unconfirmed_credit_cap` | `--unconfirmed-credit-cap` | `2048` | Most extra credit a peer gets at a time for work it did for others, which your node knows only from receipts; `0` honors only what a peer did for you |
 | `newcomer_budget` | `--newcomer-budget` | `16384` | Most all peers together may owe you with nothing behind it; past it, newcomers get no credit. Not below the credit one newcomer gets |
 | `max_tokens` | `--max-tokens` | `2048` | Most tokens one peer request may generate |
