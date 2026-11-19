@@ -1,17 +1,47 @@
-// Desktop shell: runs a Sidecar node inside the app and shows its page in a window.
+// Desktop shell: runs a Sidecar node inside the app, shows its page in a window, and keeps the
+// node running from the menu bar or tray while no window is open.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { app, BrowserWindow, shell } from 'electron';
+import { app, BrowserWindow, powerMonitor, shell } from 'electron';
 
 import { startSidecar } from '../server/app.js';
+import { createMenus } from './menus.js';
+import { Updates } from './updates.js';
 
 const APP_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const ICON = path.join(APP_ROOT, 'build/icon.png');
 const WINDOW_SIZE = { width: 1240, height: 860, minWidth: 380, minHeight: 560 };
 
-function openWindow(appUrl) {
-  const window = new BrowserWindow({
+// A fixed port keeps the page's origin, and with it the chat history, the same from one
+// launch to the next. SIDECAR_PORT overrides it; 0 picks a free port.
+const DEFAULT_PORT = 47600;
+const port = Number(process.env.SIDECAR_PORT ?? DEFAULT_PORT);
+
+// Windows starts the app at login with this argument, so that it opens in the tray.
+// macOS takes no arguments for a login item and says instead how the app was opened.
+const HIDDEN_FLAG = '--hidden';
+const startsHidden = () =>
+  process.argv.includes(HIDDEN_FLAG) || (process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin);
+// Run from source, the login item would be the bare Electron binary, which is not this app.
+// Electron cannot register a login item on Linux.
+const CAN_START_AT_LOGIN = app.isPackaged && ['darwin', 'win32'].includes(process.platform);
+// What the system reports that can change whether peers are served. Linux reports only the last two.
+const POWER_EVENTS = ['lock-screen', 'unlock-screen', 'on-ac', 'on-battery', 'suspend', 'resume'];
+
+let window = null;
+let tray = null;
+// Set once the app is on its way out, when closing the window stops meaning "hide it".
+let quitting = false;
+
+function showWindow(appUrl) {
+  if (window) {
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
+    return;
+  }
+  window = new BrowserWindow({
     ...WINDOW_SIZE,
     title: app.name,
     icon: ICON,
@@ -25,39 +55,89 @@ function openWindow(appUrl) {
   window.webContents.on('will-navigate', (event, url) => {
     if (!url.startsWith(appUrl)) event.preventDefault();
   });
+  // Closing the window leaves the node serving peers; the page stays loaded for the next time.
+  window.on('close', event => {
+    if (quitting) return;
+    event.preventDefault();
+    window.hide();
+  });
+  window.on('closed', () => {
+    window = null;
+  });
   window.loadURL(appUrl);
 }
 
-// A fixed port keeps the page's origin, and with it the chat history, the same from one
-// launch to the next. SIDECAR_PORT overrides it; 0 picks a free port.
-const DEFAULT_PORT = 47600;
-const port = Number(process.env.SIDECAR_PORT ?? DEFAULT_PORT);
+// What the node may ask of the app around it, see `startSidecar`.
+function shellFor(updates) {
+  // A locked screen means the owner is away, however recently a key was pressed to lock it.
+  let locked = false;
+  powerMonitor.on('lock-screen', () => {
+    locked = true;
+  });
+  powerMonitor.on('unlock-screen', () => {
+    locked = false;
+  });
+  return {
+    version: app.getVersion(),
+    idleSeconds: () => (locked ? Infinity : powerMonitor.getSystemIdleTime()),
+    onBattery: () => powerMonitor.isOnBatteryPower(),
+    updates: () => updates.state(),
+    ...(CAN_START_AT_LOGIN && {
+      setLoginItem: openAtLogin => app.setLoginItemSettings({ openAtLogin, args: [HIDDEN_FLAG] }),
+    }),
+  };
+}
 
+async function run() {
+  await app.whenReady();
+  const updates = new Updates();
+  const node = await startSidecar({
+    dataDir: app.getPath('userData'), port, apiKey: process.env.SIDECAR_ENGINE_API_KEY, shell: shellFor(updates),
+  });
+  const { sidecar } = node;
+  for (const event of POWER_EVENTS) powerMonitor.on(event, () => sidecar.shellChanged());
+  updates.on('changed', () => sidecar.shellChanged());
+
+  // The connection library aborts the process if it is torn down while still running, so every
+  // way out goes through here: the node is closed first, and only then does `leave` end the app.
+  let closing = null;
+  let nodeClosed = false;
+  const shutDown = leave => {
+    quitting = true;
+    closing ??= node.close().finally(() => {
+      nodeClosed = true;
+      leave();
+    });
+  };
+  app.on('before-quit', event => {
+    if (nodeClosed) return;
+    event.preventDefault();
+    shutDown(() => app.exit(0));
+  });
+
+  const openWindow = () => showWindow(node.url);
+  tray = createMenus(sidecar, APP_ROOT, {
+    openWindow,
+    toggleSharing: () => sidecar.toggleSharing(),
+    checkForUpdates: () => updates.check(),
+    restartToUpdate: () => shutDown(() => updates.install()),
+    quit: () => app.quit(),
+  });
+  // A packaged app carries its icon; run from source, macOS would show Electron's.
+  if (process.platform === 'darwin' && !app.isPackaged) app.dock.setIcon(ICON);
+  app.on('activate', openWindow);
+  app.on('second-instance', openWindow);
+  if (!startsHidden()) openWindow();
+  if (sidecar.state().settings.auto_update) updates.check();
+}
+
+// One node per profile: a second launch hands over to the first, which shows its window.
 // No top-level await here: Playwright's Electron loader deadlocks on it.
-app.whenReady()
-  .then(() => startSidecar({ dataDir: app.getPath('userData'), port, apiKey: process.env.SIDECAR_ENGINE_API_KEY }))
-  .then(node => {
-    // A packaged app carries its icon; run from source, macOS would show Electron's.
-    if (process.platform === 'darwin' && !app.isPackaged) app.dock.setIcon(ICON);
-    openWindow(node.url);
-    app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) openWindow(node.url);
-    });
-    // The connection library aborts the process if it is torn down while still running,
-    // so the node is closed first and the app exits only once that is done.
-    let closing = null;
-    app.on('before-quit', event => {
-      if (closing) return;
-      event.preventDefault();
-      closing = node.close().finally(() => app.exit(0));
-    });
-  })
-  .catch(e => {
+if (app.requestSingleInstanceLock()) {
+  run().catch(e => {
     console.error(e);
     app.exit(1);
   });
-
-// On macOS an app stays in the Dock after its last window closes.
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
-});
+} else {
+  app.quit();
+}

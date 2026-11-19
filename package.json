@@ -3,13 +3,17 @@
   "version": "3.0.0",
   "description": "Peer-to-peer inference over the engines you already run",
   "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bradAGI/sidecar.git"
+  },
   "type": "module",
   "main": "desktop/main.js",
   "scripts": {
     "start": "node server/node.js",
     "desktop": "electron .",
     "test": "node --test tests/js/*.test.js",
-    "dist": "electron-builder"
+    "dist": "electron-builder --publish never"
   },
   "build": {
     "appId": "app.sidecar.desktop",
@@ -21,14 +25,16 @@
       "lib/**",
       "server/**",
       "desktop/**",
-      "build/icon.png"
+      "build/icon.png",
+      "build/tray*.png"
     ],
     "directories": {
       "output": "dist"
     },
     "mac": {
       "target": [
-        "dmg"
+        "dmg",
+        "zip"
       ],
       "category": "public.app-category.developer-tools"
     },
@@ -42,6 +48,9 @@
         "AppImage"
       ],
       "category": "Development"
+    },
+    "publish": {
+      "provider": "github"
     }
   },
   "devDependencies": {
@@ -59,6 +68,7 @@
     "@number0/iroh": "^1.2.0",
     "@x402/core": "^2.31.0",
     "@x402/evm": "^2.31.0",
+    "electron-updater": "^6.8.11",
     "nostr-tools": "^2.26.1",
     "viem": "^2.58.1",
     "ws": "^8.23.0"

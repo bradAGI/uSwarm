@@ -26,15 +26,20 @@ export class Sidecar extends EventEmitter {
   #ledger;
   #registry;
   #network;
+  #sharing;
+  #shell;
 
-  constructor({ identity, settings, ledger, registry, network }) {
+  constructor({ identity, settings, ledger, registry, network, sharing, shell }) {
     super();
     this.#identity = identity;
     this.#settings = settings;
     this.#ledger = ledger;
     this.#registry = registry;
     this.#network = network;
+    this.#sharing = sharing;
+    this.#shell = shell;
     network.on('changed', () => this.emit('changed'));
+    sharing.on('changed', () => this.emit('changed'));
   }
 
   get peerId() {
@@ -58,7 +63,25 @@ export class Sidecar extends EventEmitter {
       peers: this.#network.peers(),
       totals: this.#ledger.totals(),
       leaderboard: this.#network.leaderboard(),
+      sharing: this.#sharing.state(),
+      // What the desktop app around this node offers; null for a node on its own.
+      shell: this.#shell && {
+        version: this.#shell.version,
+        can_start_at_login: Boolean(this.#shell.setLoginItem),
+        updates: this.#shell.updates(),
+      },
     };
+  }
+
+  // The owner's switch between sharing and not, which outranks the sharing rules.
+  toggleSharing() {
+    this.#sharing.toggle();
+  }
+
+  // The desktop app calls this when what it reports about the machine or its updater has changed.
+  shellChanged() {
+    this.#sharing.refresh();
+    this.emit('changed');
   }
 
   detectEngines(ownPort) {
@@ -82,6 +105,8 @@ export class Sidecar extends EventEmitter {
     }
     if (!sameList(before.engines, after.engines)) await this.refreshEngines();
     else this.#network.republish();
+    if (before.start_at_login !== after.start_at_login) this.#shell?.setLoginItem?.(after.start_at_login);
+    this.#sharing.refresh();
     this.emit('changed');
   }
 
@@ -133,6 +158,7 @@ export class Sidecar extends EventEmitter {
   }
 
   stop() {
+    this.#sharing.stop();
     return this.#network.stop();
   }
 }

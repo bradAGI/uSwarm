@@ -1,0 +1,76 @@
+// The app outside its window: an icon in the menu bar or tray, and the same commands in the
+// application menu for desktops that show no tray.
+import path from 'node:path';
+
+import { Menu, Tray } from 'electron';
+
+import { SHARING } from '../server/sharing.js';
+import { UPDATES } from './updates.js';
+
+// The name people know the app by. `app.name` is the package name, which also names the profile folder.
+const APP_TITLE = 'Sidecar';
+const SHARING_LABELS = {
+  [SHARING.ACTIVE]: 'Sharing with peers',
+  [SHARING.PAUSED]: 'Sharing paused',
+  [SHARING.WAITING_FOR_IDLE]: 'Sharing once you are away',
+  [SHARING.WAITING_FOR_POWER]: 'Sharing once on AC power',
+};
+
+// What the owner's switch would do next, see SharingGate.toggle.
+function toggleLabel({ status, override }) {
+  if (override === SHARING.PAUSED) return 'Resume sharing';
+  if (override === SHARING.ACTIVE) return 'Follow the sharing rules again';
+  return status === SHARING.ACTIVE ? 'Pause sharing' : 'Share now';
+}
+
+function updateItem({ status, version }, { checkForUpdates, restartToUpdate }) {
+  if (status === UPDATES.READY) return { label: `Restart to update to ${version}`, click: restartToUpdate };
+  if (status === UPDATES.DOWNLOADING) return { label: `Downloading version ${version}`, enabled: false };
+  if (status === UPDATES.CHECKING) return { label: 'Checking for updates', enabled: false };
+  const label = status === UPDATES.FAILED ? 'Update check failed. Check again' : 'Check for updates';
+  return { label, enabled: status !== UPDATES.DISABLED, click: checkForUpdates };
+}
+
+const peersLabel = count => `${count} ${count === 1 ? 'peer' : 'peers'} connected`;
+
+// Shows the tray icon and keeps both menus in step with the node. `commands` are what the
+// items do: openWindow, toggleSharing, checkForUpdates, restartToUpdate and quit.
+// Returns the tray, which the caller must keep: an icon whose object is collected disappears.
+export function createMenus(sidecar, appRoot, commands) {
+  // macOS tints a template image to suit the menu bar; the file name is what marks it as one.
+  const tray = new Tray(path.join(appRoot, process.platform === 'darwin' ? 'build/trayTemplate.png' : 'build/tray.png'));
+  // Where the icon has no menu on the primary click, that click opens the window.
+  tray.on('click', commands.openWindow);
+
+  let drawn = null;
+  const draw = () => {
+    const { peers, sharing, shell } = sidecar.state();
+    // The node reports every change; the menus are rebuilt only when what they show changes,
+    // since replacing a menu closes it under the owner's pointer.
+    const facts = JSON.stringify([peers.length, sharing, shell.updates]);
+    if (facts === drawn) return;
+    drawn = facts;
+    const items = [
+      { label: peersLabel(peers.length), enabled: false },
+      { label: SHARING_LABELS[sharing.status], enabled: false },
+      { type: 'separator' },
+      { id: 'open', label: `Open ${APP_TITLE}`, click: commands.openWindow },
+      { id: 'toggle-sharing', label: toggleLabel(sharing), click: commands.toggleSharing },
+      { id: 'update', ...updateItem(shell.updates, commands) },
+      { type: 'separator' },
+      { id: 'quit', label: `Quit ${APP_TITLE}`, click: commands.quit },
+    ];
+    tray.setToolTip(`${APP_TITLE}: ${SHARING_LABELS[sharing.status]}`);
+    tray.setContextMenu(Menu.buildFromTemplate(items));
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
+      { label: 'Node', submenu: items },
+      { role: 'editMenu' },
+      { role: 'viewMenu' },
+      { role: 'windowMenu' },
+    ]));
+  };
+  sidecar.on('changed', draw);
+  draw();
+  return tray;
+}

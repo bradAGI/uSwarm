@@ -20,6 +20,7 @@ Peer-to-peer inference over the engines you already run. Sidecar connects your i
 - **Signed peer identities** — every node holds a key pair; credits and vouches are tied to it
 - **OpenAI-compatible API** on localhost, routed the same way as the app's own chats
 - **Desktop app or headless** — the same node runs in a window, in a terminal, or in Docker, on macOS, Windows and Linux
+- **Stays out of your way** — the desktop app keeps serving from the menu bar or tray with its window closed, can start at login, share only while you are away or on AC power, and updates itself
 - **Light and dark themes**
 
 | | |
@@ -58,9 +59,35 @@ docker compose up -d --build
 
 An engine running on the Docker host is reached as `http://host.docker.internal:<port>/v1`. Behind Docker's network a node may reach some peers only through a relay, which is slower than a direct connection; run the node directly if that matters.
 
+### The desktop app in the background
+
+Closing the window does not stop the node: the app stays in the menu bar (macOS) or the tray (Windows, and Linux desktops that show one), and keeps serving peers. The icon's menu shows how many peers are connected and whether you are sharing, and offers **Open Sidecar**, **Pause sharing**, **Check for updates** and **Quit**. The same commands are in the application menu under **Node**, which is where to find them on a Linux desktop without a tray, such as GNOME without an indicator extension. Starting the app a second time brings the running one's window back.
+
+Under **Settings → Desktop app**:
+
+- **Share only while I am away** serves peers only once keyboard and mouse have been untouched for the number of minutes you set; a locked screen counts as away at once.
+- **Share only on AC power** never serves peers while the machine runs on its battery.
+- **Start at login** opens the app in the menu bar or tray, without a window, when you log in. It is offered by an installed app on macOS and Windows only; Sidecar does not set up autostart on Linux.
+- **Check for updates at launch** is on by default.
+
+While a rule holds peers off, a peer that asks is told the node is busy and moves on to another; a request already being answered is finished, and your own chats are never held back. **Pause sharing** and **Share now** in the menu override the rules until you choose the item again, or until the app restarts.
+
 ### Installers
 
-`npm run dist` builds an installer for the platform it runs on: a `.dmg` on macOS, an NSIS installer on Windows, an AppImage on Linux. Build each one on its own platform.
+`npm run dist` builds the installers for the platform it runs on, into `dist/`: a `.dmg` and a `.zip` on macOS, an NSIS installer on Windows, an AppImage on Linux. Build each one on its own platform. It never uploads anything.
+
+### Updates
+
+An installed app looks for a newer release on this repository's [GitHub Releases](https://github.com/bradAGI/sidecar/releases) at launch and when you choose **Check for updates**, downloads it in the background, and installs it when you quit or choose **Restart to update**. It uses [electron-updater](https://www.npmjs.com/package/electron-updater); the feed is the `repository` in `package.json`. An app run from source never checks.
+
+The code for this is in place, but updates only reach anyone once all of the following are done, none of which the build does by itself:
+
+- **Publish a release for every version.** Raise `version` in `package.json`, build on each platform, and attach to a published (not draft, not pre-release) GitHub release tagged `v<version>` everything the build wrote next to the installers: the `.dmg`, the `.zip`, the `.exe`, the `.AppImage`, their `.blockmap` files, and the `latest-mac.yml`, `latest.yml` and `latest-linux.yml` that tell an installed app what the newest version is. `npx electron-builder --publish always` with a `GH_TOKEN` uploads them for you. The repository must be public, or every installed app would need a token.
+- **macOS: sign and notarize.** macOS refuses to install an update into an app that is not signed, and the new version must be signed with the same Developer ID certificate. electron-builder signs with a Developer ID Application certificate it finds in the keychain. Notarization is not configured: without it Gatekeeper blocks the first launch of a downloaded build. Give electron-builder notarization credentials (`APPLE_API_KEY`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER`, or `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`) when building a release. macOS updates are taken from the `.zip`, so it must be on the release beside the `.dmg`.
+- **Windows: sign the installer.** With a code-signing certificate configured for electron-builder, an installed app accepts only updates signed by the same publisher. Unsigned builds update too, but nothing then proves where an update came from, and SmartScreen warns on every install.
+- **Linux** updates only the AppImage, and only when it is run from a place the user can write to.
+
+The Docker image and a node run from a terminal do not update themselves.
 
 ## Engines and model formats
 
@@ -174,6 +201,11 @@ Edit these in the app, or pass them when starting a node. They are saved in `set
 | `nostr_relays` | `--nostr-relays` | three public Nostr relays | Nostr relays (`ws` or `wss` URLs) where nodes find each other |
 | `iroh_relays` | `--iroh-relays` | iroh's four public relays | iroh relays (`http` or `https` URLs) that help nodes connect |
 | `private_models` | (none; the Models list or `PUT /api/settings`) | none | Names of your models that are not offered to peers (256 at most) |
+| `share_when_idle` | (none; desktop app) | `false` | Serve peers only once keyboard and mouse have been untouched for `idle_minutes` |
+| `idle_minutes` | (none; desktop app) | `10` | Minutes away before peers are served, when `share_when_idle` is on |
+| `share_on_ac_only` | (none; desktop app) | `false` | Serve peers only while the machine is not on its battery |
+| `start_at_login` | (none; installed desktop app on macOS and Windows) | `false` | Start the app at login, in the menu bar or tray |
+| `auto_update` | (none; installed desktop app) | `true` | Look for a new version at every launch |
 
 `npm start -- --help` lists the remaining options (`--port`, `--host`, `--data-dir`).
 
@@ -187,7 +219,7 @@ If you serve other people, read the [operator's guide](docs/OPERATORS.md): what 
 index.html          # The page: a view of the local node (no build step)
 server/             # The node: engines, peer network, ledger, settings, local HTTP server
 lib/                # Wire protocol, peer identity, and the credit, price and peer-ranking rules
-desktop/            # Electron shell: the node and its page in one window
+desktop/            # Electron shell: the node, its page in a window, the tray and the updater
 Dockerfile          # The node as a container
 docker-compose.yml  # One-command launcher for it
 tests/              # Unit tests, and end-to-end tests with real engines and the real app
@@ -200,6 +232,8 @@ npm test   # unit tests, nodes against real engines, and the desktop app driven 
 ```
 
 The payment tests settle on a real EVM chain that Hardhat runs inside the test process, with a USDC-like token compiled from `tests/fixtures/UsdcLikeToken.sol`. They need no testnet, funds or network.
+
+To run the desktop tests against a built app as well, build it with `npm run dist -- --dir` and name its executable: `SIDECAR_BUILT_APP=dist/mac-arm64/Sidecar.app/Contents/MacOS/Sidecar npm test`.
 
 The tests need `llama-server` on `PATH`. They reach no public server: nodes meet through a Nostr relay started on this machine and connect without iroh relays. On Apple Silicon they also run MLX through `uvx`, which downloads a 135M-parameter model on first use.
 
