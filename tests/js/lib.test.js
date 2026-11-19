@@ -7,6 +7,7 @@ import { billableTokens, creditsPerToken, weightTokens } from '../../lib/credits
 import { InferenceQueue, PRIORITY } from '../../lib/infer-queue.js';
 import { sha1Hex, streamingSha1 } from '../../lib/sha1.js';
 import { chatMessages, parseFrame, parseMessage } from '../../lib/protocol.js';
+import { modelPieceLength, mostSharedTorrent } from '../../lib/model-torrent.js';
 import { createSigner, createVerifier, generateKeyPair, identityFrom, importPeerKey, newNonce } from '../../lib/identity.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -83,7 +84,7 @@ const CHAT = [{ role: 'system', content: 'Be brief.' }, { role: 'user', content:
 const VALID_MESSAGES = [
   { type: 'announce', nickname: 'ada', can_infer: true, model_id: 'f'.repeat(40) },
   { type: 'announce', nickname: '', can_infer: false, model_id: null },
-  { type: 'catalog', models: [{ model_id: 'f'.repeat(40), name: 'tiny.gguf', size_bytes: 1200, source_url: 'https://example.com/tiny.gguf', can_infer: true, license: 'mit' }] },
+  { type: 'catalog', models: [{ model_id: 'f'.repeat(40), name: 'tiny.gguf', size_bytes: 1200, source_url: 'https://example.com/tiny.gguf', can_infer: true, license: 'mit', torrent_id: 'a'.repeat(40) }] },
   { type: 'request', job_id: 'job1', model_id: 'f'.repeat(40), messages: CHAT, max_tokens: 64 },
   { type: 'response', job_id: 'job1', output_text: 'Hi', usage: { completion_tokens: 2, prompt_tokens: 1 } },
   { type: 'response', job_id: 'job1', error: 'Model not loaded' },
@@ -119,11 +120,11 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
     type: 'catalog',
     models: [
       null, 'x', { name: 'no id' },
-      { model_id: '"><img src=x>', name: 9, size_bytes: '<b>', source_url: 'javascript:alert(1)', can_infer: 'yes', license: {} },
+      { model_id: '"><img src=x>', name: 9, size_bytes: '<b>', source_url: 'javascript:alert(1)', can_infer: 'yes', license: {}, torrent_id: 'magnet:?xt=urn:btih:x' },
     ],
   }));
   assert.deepEqual(catalog.models, [
-    { model_id: '"><img src=x>', name: '', size_bytes: 0, source_url: null, can_infer: false, license: 'unknown' },
+    { model_id: '"><img src=x>', name: '', size_bytes: 0, source_url: null, can_infer: false, license: 'unknown', torrent_id: null },
   ]);
 
   const board = parseMessage(JSON.stringify({
@@ -182,4 +183,22 @@ test('tampered or forged frames do not verify', async () => {
   assert.equal(await fresh()(frame), '{"type":"request"}');
 
   for (const junk of ['', 'AAAA', 'not base64 !!']) assert.equal(await importPeerKey(junk), null);
+});
+
+test('piece length is a bounded power of two that never shrinks as the file grows', () => {
+  let previous = 0;
+  for (let size = 1; size < 2 ** 40; size = size * 3 + 1) {
+    const piece = modelPieceLength(size);
+    assert.equal(Math.log2(piece) % 1, 0, `${piece} is not a power of two`);
+    assert.ok(piece >= 256 * 1024 && piece <= 4 * 1024 * 1024, `${piece} is out of bounds`);
+    assert.ok(piece >= previous, 'piece length shrank');
+    previous = piece;
+  }
+});
+
+test('the torrent most peers share wins, and the choice does not depend on arrival order', () => {
+  const [a, b] = ['a'.repeat(40), 'b'.repeat(40)];
+  assert.equal(mostSharedTorrent([b, a, null, a]), a);
+  assert.equal(mostSharedTorrent([b, a]), mostSharedTorrent([a, b]));
+  assert.equal(mostSharedTorrent([null, undefined]), null);
 });

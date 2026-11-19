@@ -174,3 +174,63 @@ def test_the_network_status_says_when_peer_to_peer_is_unavailable(page: Page, st
     page.add_init_script("delete window.RTCPeerConnection")
     open_app(page, f"http://localhost:{port}")
     expect(page.locator("#peer-count")).to_have_attribute("data-state", "offline")
+
+
+def test_a_model_file_travels_peer_to_peer_and_is_shared_onward(browser: Browser, start_server, tracker_url):
+    _, port = start_server()
+    base_url = f"http://localhost:{port}"
+    use_private_tracker = f"localStorage.setItem('mt_settings', {json.dumps(json.dumps({'trackers': tracker_url}))})"
+
+    def new_peer():
+        page = browser.new_context().new_page()
+        page.add_init_script(use_private_tracker)
+        open_app(page, base_url)
+        open_view(page, "models")
+        return page
+
+    def download_from_peers(page):
+        page.locator('#discover-list [data-action="download"]').click(timeout=LOAD_TIMEOUT_MS)
+        expect(page.locator('#models-list [data-action="load"]')).to_be_enabled(timeout=LOAD_TIMEOUT_MS)
+        return page.evaluate(STORED_MODELS)
+
+    first = new_peer()
+    first.locator("#gguf-file").set_input_files(MODEL)
+    expect(first.locator("#models-list [data-model-id]")).to_have_count(1)
+    [original] = first.evaluate(STORED_MODELS)["rows"]
+
+    second = new_peer()
+    received = download_from_peers(second)
+    assert [(m["model_id"], m["size_bytes"], m["state"]) for m in received["rows"]] == [
+        (original["model_id"], MODEL.stat().st_size, "READY")]
+    assert received["files"] == [original["model_id"]]
+
+    # The copy is intact enough to run, not just the right size.
+    second.locator('#models-list [data-action="load"]').click()
+    expect(second.locator("#dl-status")).to_have_class("status-msg ok", timeout=LOAD_TIMEOUT_MS)
+    assert second.evaluate(STORED_MODELS)["rows"][0]["state"] == "LOADED"
+
+    # With the original holder gone, the second peer is the only source left.
+    first.context.close()
+    third = new_peer()
+    assert download_from_peers(third)["rows"][0]["model_id"] == original["model_id"]
+
+
+def test_peers_are_not_offered_a_download_when_sharing_is_off(browser: Browser, start_server, tracker_url):
+    _, port = start_server()
+    base_url = f"http://localhost:{port}"
+
+    def new_peer(**settings):
+        page = browser.new_context().new_page()
+        stored = json.dumps(json.dumps({"trackers": tracker_url, **settings}))
+        page.add_init_script(f"localStorage.setItem('mt_settings', {stored})")
+        open_app(page, base_url)
+        open_view(page, "models")
+        return page
+
+    holder = new_peer(share_models=False)
+    holder.locator("#gguf-file").set_input_files(MODEL)
+    expect(holder.locator("#models-list [data-model-id]")).to_have_count(1)
+
+    other = new_peer()
+    expect(other.locator("#discover-list [data-model-id]")).to_have_count(1, timeout=LOAD_TIMEOUT_MS)
+    expect(other.locator('#discover-list [data-action="download"]')).to_have_count(0)

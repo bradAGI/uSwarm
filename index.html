@@ -165,6 +165,8 @@ details.card[open] > summary { margin-bottom: 20px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; }
 .grid > * { min-width: 0; }
 .form-group { display: flex; flex-direction: column; gap: 6px; }
+.check { display: flex; align-items: center; gap: 10px; color: var(--text-primary); cursor: pointer; }
+.check input { width: 18px; height: 18px; accent-color: var(--accent); }
 label { font-size: 13px; font-weight: 500; color: var(--text-secondary); }
 input, select, textarea {
   width: 100%; min-width: 0; padding: 9px 12px;
@@ -362,6 +364,7 @@ td.muted { color: var(--text-muted); }
         <label for="s-refuse_threshold">Credit limit per peer (a negative number: how far a peer may go into debt before you stop serving it)</label>
         <input type="number" id="s-refuse_threshold" max="-1">
       </div>
+      <label class="check"><input type="checkbox" id="s-share_models"> Share my model files, so peers can download them from me</label>
       <details>
         <summary>Advanced</summary>
         <div class="stack">
@@ -444,6 +447,8 @@ import { InferenceQueue, PRIORITY } from './lib/infer-queue.js';
 import { generateKeyPair, identityFrom } from './lib/identity.js';
 import { joinBeacon } from './lib/beacon.js';
 import { BEACON_CONTENT, BEACON_NAME, DEFAULT_TRACKERS, ICE_SERVERS } from './lib/network.js';
+import { ModelSwarm } from './lib/model-swarm.js';
+import { mostSharedTorrent } from './lib/model-torrent.js';
 import { PeerWire } from './lib/peer-wire.js';
 import { EXTENSION_NAME } from './lib/protocol.js';
 import { sha1Hex } from './lib/sha1.js';
@@ -599,6 +604,7 @@ const SETTING_DEFAULTS = {
   'temperature': 0,
   'unchoke_slots': 4,
   'optimistic_unchoke_slots': 1,
+  'share_models': true,
   'wllama.threads': 4,
   'wllama.ctx_size': 2048,
   'wllama.gpu_layers': 99,
@@ -941,6 +947,118 @@ wtClient?.on('error', err => {
   console.error('WebTorrent error:', err.message);
   db.addLog('webtorrent.error', { error: err.message });
 });
+const modelSwarm = wtClient && new ModelSwarm(wtClient, () => settings.trackerList());
+
+// ============================================================
+// Model sharing — each model file is offered to peers as a torrent
+// ============================================================
+const downloadProgress = new Map(); // model_id -> percent of a download from peers
+
+const isShared = model => Boolean(modelSwarm?.isSharing(model.torrent_id));
+
+// Starts offering a stored model to peers. The first time, this hashes the whole file.
+async function shareModel(modelId) {
+  if (!modelSwarm || !settings.get('share_models')) return;
+  const model = await db.getModel(modelId);
+  if (isShared(model)) return;
+  const file = await getModelFile(modelId, model.name);
+  if (!file) throw new Error(`${model.name} has no file in storage`);
+  if (model.torrent_file) {
+    await modelSwarm.share(file, model.torrent_file);
+  } else {
+    const torrent = await modelSwarm.create(file, model.name);
+    await db.updateModel(modelId, { torrent_id: torrent.infoHash, torrent_file: torrent.torrentFile });
+  }
+  await refreshModels();
+  broadcastCatalog();
+}
+
+// Sharing is a background courtesy: a failure is logged and never blocks using the model.
+function shareInBackground(modelId) {
+  shareModel(modelId).catch(e => {
+    console.error('[share]', e);
+    db.addLog('share.error', { model_id: modelId, error: e.message });
+  });
+}
+
+async function applySharingSetting() {
+  for (const model of await db.listModels()) {
+    if (model.state === 'DOWNLOADING') continue;
+    if (settings.get('share_models')) shareInBackground(model.model_id);
+    else if (isShared(model)) await modelSwarm.stop(model.torrent_id);
+  }
+  await refreshModels();
+  broadcastCatalog();
+}
+
+async function discardModel(modelId) {
+  const model = await db.getModel(modelId);
+  if (model?.torrent_id) await modelSwarm?.stop(model.torrent_id);
+  await deleteModelFile(modelId);
+  await db.deleteModel(modelId);
+}
+
+async function downloadFromPeers(offered) {
+  const license = licenseInfo(offered.license);
+  if (license.restricted && !(await showRestrictedLicenseWarning(license.name))) return;
+  await db.addModel({
+    model_id: offered.model_id,
+    name: offered.name,
+    size_bytes: offered.size_bytes,
+    added_from: offered.source_url,
+    state: 'DOWNLOADING',
+    tags: [],
+    license: offered.license,
+    torrent_id: offered.torrent_id,
+  });
+  await refreshModels();
+  await runPeerDownload(offered.model_id, { resume: false });
+}
+
+// `resume` continues a download that an earlier session left unfinished.
+async function runPeerDownload(modelId, { resume }) {
+  const model = await db.getModel(modelId);
+  db.addLog('download.start', { model_id: modelId, torrent_id: model.torrent_id });
+  try {
+    const torrentFile = await modelSwarm.download({
+      torrentId: model.torrent_id,
+      path: ['models', modelId, model.name],
+      length: model.size_bytes,
+      resume,
+      onProgress: progress => {
+        const percent = Math.floor(progress * 100);
+        if (downloadProgress.get(modelId) === percent) return;
+        downloadProgress.set(modelId, percent);
+        renderModels();
+      },
+    });
+    const file = await getModelFile(modelId, model.name);
+    await validateGGUF(file);
+    // Torrent pieces prove the file matches the torrent, not that the torrent is this model.
+    if (await sha1Hex(file) !== modelId) throw new Error('The downloaded file is not the model that was announced');
+    await db.updateModel(modelId, { state: 'READY', torrent_file: torrentFile });
+    db.addLog('download.done', { model_id: modelId, size: file.size });
+    showDlStatus('Added: ' + model.name, 'ok');
+  } catch (e) {
+    await discardModel(modelId);
+    showDlStatus(`Download from peers failed: ${e.message}`, 'err');
+    db.addLog('download.error', { model_id: modelId, error: e.message });
+    return;
+  } finally {
+    downloadProgress.delete(modelId);
+    await refreshModels();
+  }
+  shareInBackground(modelId);
+}
+
+// Picks up where the last session stopped: unfinished downloads continue, stored models are shared again.
+async function resumeTransfers() {
+  if (!modelSwarm) return;
+  for (const model of await db.listModels()) {
+    if (model.state === 'DOWNLOADING') runPeerDownload(model.model_id, { resume: true });
+    else shareInBackground(model.model_id);
+  }
+}
 
 
 // ============================================================
@@ -1020,6 +1138,7 @@ async function addModelUrl(url, filename) {
     showDlStatus('Added: ' + name, 'ok');
     await refreshModels();
     broadcastCatalog();
+    shareInBackground(infohash);
   } catch (e) {
     showDlStatus('Error: ' + e.message, 'err');
     db.addLog('download.error', { url, error: e.message });
@@ -1079,6 +1198,7 @@ async function importModelFile(file) {
     showDlStatus('Imported: ' + file.name, 'ok');
     await refreshModels();
     broadcastCatalog();
+    shareInBackground(infohash);
   } catch (e) {
     showDlStatus('Error: ' + e.message, 'err');
   }
@@ -1295,13 +1415,14 @@ async function buildCatalogMessage() {
   const allModels = await db.listModels();
   return {
     type: 'catalog',
-    models: allModels.map(m => ({
+    models: allModels.filter(m => m.state !== 'DOWNLOADING').map(m => ({
       model_id: m.model_id,
       name: m.name,
       size_bytes: m.size_bytes,
       source_url: m.added_from || null,
       can_infer: isModelLoaded(m.model_id),
       license: m.license || 'unknown',
+      torrent_id: isShared(m) ? m.torrent_id : null,
     })),
   };
 }
@@ -1355,18 +1476,18 @@ const discoveryStore = {
     this._peers.delete(peerId);
   },
   getDiscoveredModels(localModelIds = new Set()) {
-    const byId = new Map(); // model_id -> { ...modelInfo, peers: Set }
+    const byId = new Map(); // model_id -> { info, peers, torrents }
     for (const [peerId, { models }] of this._peers) {
       for (const m of models) {
         if (localModelIds.has(m.model_id)) continue;
-        if (!byId.has(m.model_id)) {
-          byId.set(m.model_id, { ...m, peers: new Set([peerId]) });
-        } else {
-          byId.get(m.model_id).peers.add(peerId);
-        }
+        if (!byId.has(m.model_id)) byId.set(m.model_id, { info: m, peers: new Set(), torrents: [] });
+        const offer = byId.get(m.model_id);
+        offer.peers.add(peerId);
+        offer.torrents.push(m.torrent_id);
       }
     }
-    return [...byId.values()].map(m => ({ ...m, peerCount: m.peers.size }));
+    return [...byId.values()].map(({ info, peers, torrents }) =>
+      ({ ...info, peerCount: peers.size, torrent_id: mostSharedTorrent(torrents) }));
   },
 };
 
@@ -1772,6 +1893,7 @@ async function refreshModels() {
 const MODEL_STATES = {
   READY: { label: 'Not loaded', tone: '' },
   LOADING: { label: 'Loading…', tone: 'busy' },
+  DOWNLOADING: { label: 'Downloading', tone: 'busy' },
   LOADED: { label: 'Loaded', tone: 'ok' },
 };
 
@@ -1790,14 +1912,16 @@ function renderModels() {
   list.innerHTML = models.map(m => {
     const loaded = isModelLoaded(m.model_id);
     const state = MODEL_STATES[m.state] ?? { label: m.state, tone: '' };
+    const downloading = m.state === 'DOWNLOADING';
+    const label = downloading ? `${state.label} ${downloadProgress.get(m.model_id) ?? 0}%` : state.label;
     return `<article class="item" data-model-id="${esc(m.model_id)}">
       <div class="item-main">
         <h4>${esc(m.name)}</h4>
-        <p class="meta">${modelMeta(m)}</p>
+        <p class="meta">${modelMeta(m)}${isShared(m) ? ' · Shared with peers' : ''}</p>
       </div>
-      <span class="chip" data-tone="${state.tone}">${esc(state.label)}</span>
+      <span class="chip" data-tone="${state.tone}">${esc(label)}</span>
       <div class="item-actions">
-        <button class="btn btn-primary" data-action="${loaded ? 'unload' : 'load'}"${m.state === 'LOADING' ? ' disabled' : ''}>${loaded ? 'Unload' : 'Load'}</button>
+        <button class="btn btn-primary" data-action="${loaded ? 'unload' : 'load'}"${m.state === 'LOADING' || downloading ? ' disabled' : ''}>${loaded ? 'Unload' : 'Load'}</button>
         <button class="btn" data-action="license">License</button>
         <button class="btn btn-danger" data-action="delete">Delete</button>
       </div>
@@ -1826,7 +1950,7 @@ function renderDiscovered() {
       <span class="chip" data-tone="${servable ? 'peer' : ''}">${servable ? 'Ready to chat' : 'No peer has it loaded'}</span>
       <div class="item-actions">
         ${servable ? '<button class="btn btn-primary" data-action="chat">Chat</button>' : ''}
-        ${m.source_url ? '<button class="btn" data-action="download">Download</button>' : ''}
+        ${canDownload(m) ? '<button class="btn" data-action="download">Download</button>' : ''}
       </div>
     </article>`;
   }).join('');
@@ -1839,15 +1963,19 @@ async function chatWith(modelId) {
   updateChatStatus();
 }
 
+// Peers are the first choice: several can send pieces at once, and the source link may be gone.
+const fromPeers = offered => Boolean(modelSwarm && offered.torrent_id);
+const canDownload = offered => fromPeers(offered) || Boolean(offered.source_url);
+
 function downloadDiscovered(modelId) {
-  return addModelUrl(discoveredModels().find(m => m.model_id === modelId).source_url);
+  const offered = discoveredModels().find(m => m.model_id === modelId);
+  return fromPeers(offered) ? downloadFromPeers(offered) : addModelUrl(offered.source_url);
 }
 
 async function deleteModel(modelId) {
   if (!(await confirmAction('Delete this model from this device?'))) return;
   await unloadModel(modelId);
-  await deleteModelFile(modelId);
-  await db.deleteModel(modelId);
+  await discardModel(modelId);
   db.addLog('model.delete', { model_id: modelId });
   showDlStatus('Model deleted', 'ok');
   await refreshModels();
@@ -2054,6 +2182,7 @@ function updateChatStatus() {
   if (isModelLoaded(modelId)) status = { tone: 'ok', label: 'Ready on this device' };
   else if (providers) status = { tone: 'peer', label: `Ready via ${plural(providers, 'peer')}` };
   else if (local?.state === 'LOADING') status = { tone: 'busy', label: 'Loading model…' };
+  else if (local?.state === 'DOWNLOADING') status = { tone: 'busy', label: 'Downloading model…' };
   else if (local) status = { tone: '', label: 'Not loaded yet', action: 'Load model', run: () => loadFromChat(modelId) };
   else if (modelId) status = { tone: '', label: 'No peer is serving this model right now' };
   else status = { tone: '', label: 'No model yet', action: 'Add a model', run: () => { switchView('models'); openAddModelDialog(); } };
@@ -2119,7 +2248,8 @@ function loadSettingsUI() {
   const data = settings.all();
   for (const key of Object.keys(SETTING_DEFAULTS)) {
     const el = document.getElementById('s-' + key);
-    if (el) el.value = data[key] ?? '';
+    if (el?.type === 'checkbox') el.checked = data[key];
+    else if (el) el.value = data[key] ?? '';
   }
   const peerIdEl = document.getElementById('s-peer-id');
   if (peerIdEl) peerIdEl.value = myPeerId;
@@ -2131,7 +2261,9 @@ function saveSettings() {
   for (const key of Object.keys(SETTING_DEFAULTS)) {
     const el = document.getElementById('s-' + key);
     if (!el) continue;
-    if (typeof SETTING_DEFAULTS[key] === 'number') {
+    if (typeof SETTING_DEFAULTS[key] === 'boolean') {
+      data[key] = el.checked;
+    } else if (typeof SETTING_DEFAULTS[key] === 'number') {
       data[key] = parseInt(el.value) || 0;
     } else {
       data[key] = el.value;
@@ -2141,7 +2273,7 @@ function saveSettings() {
     settings.setAll(data);
     settings.save();
     announceToAllPeers();
-    broadcastCatalog();
+    applySharingSetting();
     showSettingsStatus('Settings saved', 'ok');
     db.addLog('settings.saved', {});
   } catch (errors) {
@@ -2159,7 +2291,8 @@ function resetSettings() {
 async function factoryReset() {
   if (!(await confirmAction('This will delete ALL data: models, balances, reputation, logs, settings, and peer ID. Continue?'))) return;
   for (const modelId of [...loadedModels.keys()]) await unloadModel(modelId);
-  for (const t of [...(wtClient?.torrents ?? [])]) t.destroy();
+  // Torrents hold their model files open until they are fully shut down.
+  await Promise.all([...(wtClient?.torrents ?? [])].map(t => new Promise(resolve => t.destroy(resolve))));
   // Clear IndexedDB
   await db.clearAll();
   const dir = await modelsDirectory();
@@ -2556,7 +2689,7 @@ switchView('chat');
 showDisclaimerModal();
 detectWebGPU();
 resetStaleStates()
-  .then(() => { joinDiscoverySwarm(); updateRatio(); })
+  .then(() => { joinDiscoverySwarm(); resumeTransfers(); updateRatio(); })
   .catch(e => console.warn('Init error:', e));
 db.addLog('app.start', { peerId: myPeerId });
 
