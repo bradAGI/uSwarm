@@ -1,0 +1,7 @@
+{
+  "url": "https://huggingface.co/api/models/mlx-community/Hermes-2-Pro-Llama-3-8B-4bit/revision/817b2706f3a705739e5dffe4a196d054c9bd8363?expand[]=cardData",
+  "fetched": "2026-11-19",
+  "status": 200,
+  "location": null,
+  "body": "{\"_id\":\"6632e23899b1fa106111aa63\",\"id\":\"mlx-community/Hermes-2-Pro-Llama-3-8B-4bit\",\"cardData\":{\"language\":[\"en\"],\"license\":\"apache-2.0\",\"tags\":[\"Llama-3\",\"instruct\",\"finetune\",\"chatml\",\"DPO\",\"RLHF\",\"gpt4\",\"synthetic data\",\"distillation\",\"function calling\",\"json mode\",\"axolotl\",\"mlx\"],\"base_model\":\"NousResearch/Meta-Llama-3-8B\",\"datasets\":[\"teknium/OpenHermes-2.5\"],\"widget\":[{\"example_title\":\"Hermes 2 Pro\",\"messages\":[{\"role\":\"system\",\"content\":\"You are a sentient, superintelligent artificial general intelligence, here to teach and assist me.\"},{\"role\":\"user\",\"content\":\"Write a short story about Goku discovering kirby has teamed up with Majin Buu to destroy the world.\"}]}],\"model-index\":[{\"name\":\"Hermes-2-Pro-Llama-3-8B\",\"results\":[]}]}}"
+}

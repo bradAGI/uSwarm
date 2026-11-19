@@ -1,0 +1,7 @@
+{
+  "url": "https://huggingface.co/api/models/Qwen/Qwen2.5-0.5B/revision/main?expand[]=cardData",
+  "fetched": "2026-11-19",
+  "status": 200,
+  "location": null,
+  "body": "{\"_id\":\"66e6cfeb6998c3d86c14e163\",\"id\":\"Qwen/Qwen2.5-0.5B\",\"cardData\":{\"license\":\"apache-2.0\",\"license_link\":\"https://huggingface.co/Qwen/Qwen2.5-0.5B/blob/main/LICENSE\",\"language\":[\"en\"],\"pipeline_tag\":\"text-generation\",\"library_name\":\"transformers\"}}"
+}
