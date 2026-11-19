@@ -103,6 +103,10 @@ test('the ledger survives a restart and a peer\'s balance is what it gave us min
   assert.equal(balanceOf(reopened, 'peer-b'), 4);
   assert.deepEqual(reopened.totals(), { served: 15, used: 6 });
   assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { 'peer-a': { served: 15, used: 2 }, 'peer-b': { served: 0, used: 4 } });
+  // What was served of models that may be sold is kept apart, and is in the file only once there is some.
+  await reopened.record('peer-a', { served: 7, payable: 7 });
+  assert.deepEqual((await Ledger.open(path)).account('peer-a'), { served: 22, used: 2, payable: 7 });
+  assert.deepEqual((await Ledger.open(path)).account('peer-b'), { served: 0, used: 4, payable: 0 });
 });
 
 test('reservations keep a peer within its line however its requests interleave, and are never persisted', async () => {
@@ -143,8 +147,9 @@ test('reservations keep a peer within its line however its requests interleave, 
   assert.ok(ledger.reserve('peer', room, room));
 
   await saved;
-  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { peer: ledger.account('peer') });
-  assert.ok((await Ledger.open(path)).reserve('peer', room, room), 'a restart holds nothing');
+  const reopened = await Ledger.open(path);
+  assert.deepEqual(reopened.account('peer'), ledger.account('peer'));
+  assert.ok(reopened.reserve('peer', room, room), 'a restart holds nothing');
 });
 
 test('stored settings that are no longer valid stop the node instead of being used', async () => {
