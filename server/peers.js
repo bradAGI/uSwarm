@@ -3,9 +3,10 @@ import { EventEmitter } from 'node:events';
 
 import { billedTokens, interruptedTokens } from '../lib/credits.js';
 import { boundedMultiplier, defaultPrice, postedPrice, steppedMultiplier } from '../lib/pricing.js';
-import { BUSY_REFUSAL, CREDIT_REFUSAL, MAX_FRAGMENT_LENGTH, PRICE_REFUSAL } from '../lib/protocol.js';
+import { BUSY_REFUSAL, CONTENT_REFUSAL, CREDIT_REFUSAL, MAX_FRAGMENT_LENGTH, PRICE_REFUSAL } from '../lib/protocol.js';
 import { NO_OBSERVATIONS, afterFailure, afterSuccess, rankProviders, successRate, tokensPerSecond } from '../lib/provider-score.js';
 import { Leaderboard } from './leaderboard.js';
+import { mayShare } from './licenses.js';
 import { joinSwarm } from './swarm.js';
 
 // A peer may stay silent this long: before its first fragment, which a long prompt delays, and between fragments.
@@ -24,7 +25,10 @@ export class PeerUnavailable extends PeerError {}
 // The peer's price moved after the request's price was read from its catalog.
 class PeerRepriced extends PeerUnavailable {}
 
-const REFUSALS = new Map([[BUSY_REFUSAL, PeerUnavailable], [PRICE_REFUSAL, PeerRepriced]]);
+// The peer's content check declined the conversation; another peer's may not.
+export class PeerDeclinedContent extends PeerError {}
+
+const REFUSALS = new Map([[BUSY_REFUSAL, PeerUnavailable], [PRICE_REFUSAL, PeerRepriced], [CONTENT_REFUSAL, PeerDeclinedContent]]);
 
 // This node's place in the swarm: it answers peers from the local engines and
 // asks peers for models the local engines do not serve. Emits `changed`
@@ -34,6 +38,8 @@ export class PeerNetwork extends EventEmitter {
   #settings;
   #registry;
   #ledger;
+  #moderator;
+  #licenses;
   #swarm = null;
   #sessions = new Map(); // link -> what we know of the peer on it: { remotePeerId, send, nickname, models }
   #pending = new Map(); // job id -> a request of ours a peer is answering, see #request
@@ -42,12 +48,16 @@ export class PeerNetwork extends EventEmitter {
   #observed = new Map(); // peer id -> how its answers to our requests went; kept across reconnects, not restarts
   #leaderboard = new Leaderboard();
 
-  constructor({ identity, settings, registry, ledger }) {
+  // `moderator` judges a peer's conversation before an engine reads it (server/moderation.js);
+  // `licenses` gives a model's license record by its name (server/licenses.js).
+  constructor({ identity, settings, registry, ledger, moderator, licenses }) {
     super();
     this.#identity = identity;
     this.#settings = settings;
     this.#registry = registry;
     this.#ledger = ledger;
+    this.#moderator = moderator;
+    this.#licenses = licenses;
   }
 
   async start() {
@@ -98,6 +108,11 @@ export class PeerNetwork extends EventEmitter {
     return [...byId.values()];
   }
 
+  // Whether peers may use a local model: its owner has not kept it private, and its license does not forbid sharing.
+  offers(model) {
+    return !this.#settings.get('private_models').includes(model.name) && mayShare(this.#licenses(model.name));
+  }
+
   // What this node asks per token for one of its models right now.
   price(model) {
     return postedPrice(model, this.#multiplier(model.model_id));
@@ -143,6 +158,8 @@ export class PeerNetwork extends EventEmitter {
         // A caller that has left is not waiting for another peer, and its leaving says nothing about this one.
         if (!(e instanceof PeerError) || signal?.aborted) throw e;
         failures.push(e);
+        // A peer that declined the content did what it is there to do, and the next one may judge otherwise.
+        if (e instanceof PeerDeclinedContent) continue;
         // A stale price is this node's outdated view, so it does not count against the peer.
         if (!(e instanceof PeerRepriced)) {
           this.#observe(peerId, seen => afterFailure(seen, performance.now()));
@@ -172,6 +189,9 @@ export class PeerNetwork extends EventEmitter {
         this.#accountsChanged();
       }
       return { text, usage, truncated: Boolean(failure), peer: peerId, nickname: session.nickname, price: offer.price, credits };
+    }
+    if (failures.every(e => e instanceof PeerDeclinedContent)) {
+      throw new PeerDeclinedContent('Every peer that serves this model declined the request after checking its content');
     }
     // Peers that were only busy or repricing free up by themselves, so the caller is told when nothing else stood in the way.
     const Failure = failures.every(e => e instanceof PeerUnavailable) ? PeerUnavailable : PeerError;
@@ -215,8 +235,7 @@ export class PeerNetwork extends EventEmitter {
 
   // What this node offers to peers, and the engine behind one of those models.
   #offeredModels() {
-    const kept = this.#settings.get('private_models');
-    return this.#registry.models().filter(model => !kept.includes(model.name));
+    return this.#registry.models().filter(model => this.offers(model));
   }
 
   #sendCatalog(session) {
@@ -370,23 +389,34 @@ export class PeerNetwork extends EventEmitter {
     let sent = '';
     let usage;
     let failure = null;
+    let declined = false;
     try {
-      ({ usage } = await local.engine.chat(local.model.name, messages, maxTokens, {
-        signal: job.controller.signal,
-        // Forwarded at once and never batched: text this node holds back is text the peer
-        // would not have if the connection dropped, though this node generated it.
-        onText: text => {
-          for (let at = 0; at < text.length; at += MAX_FRAGMENT_LENGTH) {
-            session.send({ type: 'fragment', job_id, text: text.slice(at, at + MAX_FRAGMENT_LENGTH) });
-          }
-          sent += text;
-        },
-      }));
+      // The slot and the credit are held while the conversation is judged, so a safety model is
+      // asked no more often than the engines are. No engine sees a conversation that is declined.
+      declined = !(await this.#moderator.check(messages)).allowed;
+      if (!declined) {
+        ({ usage } = await local.engine.chat(local.model.name, messages, maxTokens, {
+          signal: job.controller.signal,
+          // Forwarded at once and never batched: text this node holds back is text the peer
+          // would not have if the connection dropped, though this node generated it.
+          onText: text => {
+            for (let at = 0; at < text.length; at += MAX_FRAGMENT_LENGTH) {
+              session.send({ type: 'fragment', job_id, text: text.slice(at, at + MAX_FRAGMENT_LENGTH) });
+            }
+            sent += text;
+          },
+        }));
+      }
     } catch (e) {
       failure = job.controller.signal.aborted ? CANCELED : e.message;
     } finally {
       this.#serving.delete(job);
       release();
+    }
+    if (declined) {
+      // The moderator has counted the refusal by category for the owner; nothing of the conversation is logged or kept.
+      this.emit('changed');
+      return refuse(CONTENT_REFUSAL);
     }
     // Billed against the request's own `max_tokens`, the one number both sides hold. When this
     // node's limit is lower, a reply that stopped early can cost a little more than was set

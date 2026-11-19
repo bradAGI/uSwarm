@@ -13,7 +13,8 @@ Peer-to-peer inference over the engines you already run. Sidecar connects your i
 - **Bring your own engine** — Sidecar runs no models itself. It talks to any OpenAI-compatible server, so every model format your engine supports works
 - **Pick any model** — models from your engines and models peers serve appear in one list; a chat is answered locally when you have the model, by a peer when you do not
 - **The best peer, chosen for you** — your node ranks the peers that serve a model by how they have treated your own requests (answers, speed, recent failures), by price and by credit standing, moves on when one is busy or drops out, and tells you who answered
-- **Share what you choose** — every model is offered to peers until you mark it private; a private model stays yours to chat with
+- **Share what you choose** — every model is offered to peers until you mark it private, unless its license forbids sharing; a private model stays yours to chat with
+- **A content check before strangers are served** — a built-in filter, your own blocked terms and, if you name one, a safety model judge every peer request before an engine reads it
 - **Credits** — answering a peer earns credits, asking a peer spends them, and each peer stops serving you once you owe more than its limit
 - **Posted prices** — every model has a price in credits per token, set from its size and moved by demand within bounds you choose; both sides bill the price that was posted when the request was made
 - **Leaderboard** — ranked by credits that other peers vouch for, not by what a peer claims
@@ -96,7 +97,7 @@ The server listens on loopback only and has no authentication. `--host 0.0.0.0` 
 
 1. Each node asks its engines which models they serve and offers those models to its peers, except the ones its owner keeps private
 2. Nodes find each other on public Nostr relays and talk over QUIC, directly wherever the network allows it
-3. A chat for a model one of your engines serves is answered there; otherwise it goes to the best peer that serves it, and on to the next one if that peer is busy, refuses, has changed its price or drops out before it has sent any text
+3. A chat for a model one of your engines serves is answered there; otherwise it goes to the best peer that serves it, and on to the next one if that peer is busy, refuses, has changed its price or drops out before it has sent any text. Before a node answers a peer it checks the conversation, and one the check declines never reaches an engine
 4. The reply is passed on piece by piece as the engine generates it. A peer that stops midway leaves the reply cut short: another peer's text is never joined onto it
 5. Both sides book the exchange at the price the provider posted: its `served` and the consumer's `used` grow by the same credits
 6. Each node tells its peers what it has received from whom, and the leaderboard adds up those vouches
@@ -131,6 +132,16 @@ A reply that stops early (the engine failed, you canceled, or the connection dro
 Before a node serves a peer's request it sets aside the request's worst case, `max_tokens` at the posted price, against that peer's balance. A request that could take the balance below the credit limit is refused, counting everything already set aside for the peer's other requests in flight, so a burst of requests cannot overshoot the limit together. When the reply ends, or the peer cancels or disconnects, the engine is stopped, the amount set aside is released and the actual cost is booked. A refused peer can ask for fewer tokens, or serve you back first.
 
 A node serves at most `max_concurrent` peer requests at once and refuses the rest as busy; the asking node moves on to the next peer that serves the model, and its API answers 503 when every one of them was busy or changing its price. Your own chats are not counted.
+
+### The content check
+
+A node checks every conversation a peer sends before any engine reads it: a built-in word filter against sexual content involving minors, the owner's `blocked-terms.txt`, and the safety model named in `moderation_model` if there is one. The owner's own chats are not checked. A request the check declines is answered with a refusal that says only that; the engine is never called, nothing is billed on either side, and nothing of the conversation is logged or stored. If the safety model is served by no engine or gives no clear verdict, every peer request is refused until that is put right.
+
+Each provider judges for itself, so the asking node takes a declined request to the next peer that serves the model, and a refusal for content does not count against the peer that gave it. When every peer that serves the model declined, the API answers **422** and says so; nothing a peer disliked about the request is passed on. The Peers view shows how many requests your own node refused, by category, and never their text.
+
+### Model licenses
+
+Each model on your device is shown with what is known of its license: its name, whether sharing and paid serving are allowed, the conditions and notices it requires, and the source that was read. A model whose license forbids sharing is not offered to peers, and the app says so where you would share it. A model whose license nobody has read is still shared for credit, marked "license not verified". `licenses.json` in the data directory states terms of your own; see the [operator's guide](docs/OPERATORS.md). The state the node pushes carries, for each model, `shareable` and `sellable`; `sellable` is true only when the license allows paid serving, and nothing is sold yet.
 
 ### Finding and reaching peers
 
@@ -168,6 +179,7 @@ Edit these in the app, or pass them when starting a node. They are saved in `set
 | `refuse_threshold` | `--refuse-threshold` | `-2048` | Balance a peer's requests may not take it below, counting requests in flight at their worst case |
 | `max_tokens` | `--max-tokens` | `2048` | Most tokens one peer request may generate |
 | `max_concurrent` | `--max-concurrent` | `4` | Most peer requests served at once |
+| `moderation_model` | `--moderation-model` | (empty) | Name of a safety model one of your engines serves, asked about every peer request; while it cannot answer, peer requests are refused |
 | `price_floor` | `--price-floor` | `1` | Lowest price asked for a model, as a multiple of its default price |
 | `price_ceiling` | `--price-ceiling` | `4` | Highest price demand may push a model to, as a multiple of its default price; not below `price_floor` |
 | `max_price` | `--max-price` | `4` | Most you pay a peer, as a multiple of the model's default price; a peer that asks more is skipped |
@@ -176,6 +188,8 @@ Edit these in the app, or pass them when starting a node. They are saved in `set
 | `private_models` | (none; the Models list or `PUT /api/settings`) | none | Names of your models that are not offered to peers (256 at most) |
 
 `npm start -- --help` lists the remaining options (`--port`, `--host`, `--data-dir`).
+
+Two more files in the data directory are yours to write, and are read when the node starts: `blocked-terms.txt`, words and phrases the content check refuses (one per line, `#` for comments), and `licenses.json`, the license terms you hold for your models.
 
 ## Operators
 

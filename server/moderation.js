@@ -115,11 +115,11 @@ export async function loadBlockedTerms(path) {
 
 // The check a node runs before it answers a stranger.
 //   blockedTerms  the operator's words and phrases (see loadBlockedTerms)
-//   model         name of a safety model one of the operator's engines serves, if any
+//   model         () => name of a safety model one of the operator's engines serves, or null;
+//                 read at every check, so the operator's choice holds from the next request on
 //   classify      async (model, messages) => the model's answer as text; must throw
 //                 EngineError when the model cannot be asked
-export function createModerator({ blockedTerms = [], model = null, classify } = {}) {
-  if (model !== null && typeof classify !== 'function') throw new TypeError('A moderation model needs a classify function');
+export function createModerator({ blockedTerms = [], model = () => null, classify } = {}) {
   const minors = compile(MINOR_TERMS);
   const sexual = compile(SEXUAL_TERMS);
   const unreadable = blockedTerms.find(term => wordsOf(term).length === 0);
@@ -132,7 +132,8 @@ export function createModerator({ blockedTerms = [], model = null, classify } = 
     return { allowed: false, category, reason };
   };
 
-  async function askModel(conversation) {
+  async function askModel(model, conversation) {
+    if (typeof classify !== 'function') throw new TypeError('A moderation model needs a classify function');
     let answer;
     try {
       // One user turn: safety models differ in the roles they accept, and all of them judge a user turn.
@@ -154,7 +155,8 @@ export function createModerator({ blockedTerms = [], model = null, classify } = 
       const seen = read(conversation);
       if (mentions(sexual, seen) && (mentions(minors, seen) || statesMinorAge(conversation))) return refuse('csam');
       if (blocked && mentions(blocked, seen)) return refuse('blocked_term');
-      return model === null ? { allowed: true } : askModel(conversation);
+      const safetyModel = model();
+      return safetyModel === null ? { allowed: true } : askModel(safetyModel, conversation);
     },
 
     // Refusals since the node started, by category.

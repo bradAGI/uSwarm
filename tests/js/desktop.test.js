@@ -16,10 +16,14 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   // Stored before first launch so the app never reaches for the public relays.
   await writeFile(join(profile, 'settings.json'), JSON.stringify({ nostr_relays: [], iroh_relays: [] }));
   // Port 0: a free port, so the test never collides with a desktop app that is already open.
-  const app = await electron.launch({ args: [ROOT, `--user-data-dir=${profile}`], env: { ...process.env, SIDECAR_PORT: '0' } });
-  t.after(() => app.close());
-  const page = await app.firstWindow();
-  await page.locator('#disclaimer-accept-btn').click();
+  const launch = async () => {
+    const launched = await electron.launch({ args: [ROOT, `--user-data-dir=${profile}`], env: { ...process.env, SIDECAR_PORT: '0' } });
+    t.after(() => launched.close());
+    const window = await launched.firstWindow();
+    await window.locator('#disclaimer-accept-btn').click();
+    return { app: launched, page: window };
+  };
+  const { app, page } = await launch();
 
   await page.locator('#add-engine').click();
   await page.locator('#engine-address').fill(engine.url);
@@ -30,11 +34,13 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   await page.locator('#s-price_floor').fill('1.5');
   await page.locator('#s-price_ceiling').fill('6');
   await page.locator('#s-max_price').fill('2.5');
+  await page.locator('#s-moderation_model').fill(engine.model);
   await page.locator('#settings-form .actions button').click();
   await page.locator('#settings-status.ok').waitFor();
   const stored = JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8'));
   assert.deepEqual([stored.engines, stored.nickname, stored.max_concurrent], [[engine.url], 'ada', 2]);
   assert.deepEqual([stored.price_floor, stored.price_ceiling, stored.max_price], [1.5, 6, 2.5]);
+  assert.equal(stored.moderation_model, engine.model);
 
   // The model the engine serves is listed, and opening it leads to a chat it answers.
   await page.locator('#nav [data-filter="local"]').click();
@@ -106,4 +112,14 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   await page.locator('#settings-form .actions button').click();
   await page.locator('#settings-status.err').waitFor();
   assert.deepEqual(JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8')), stored);
+
+  // A license that forbids sharing takes the choice away: the model is kept from peers and its owner cannot offer it.
+  await app.close();
+  await writeFile(join(profile, 'licenses.json'), JSON.stringify({ [engine.model]: { license: 'Research only', sharing: 'forbidden' } }));
+  const { page: reopened } = await launch();
+  await reopened.locator('#nav [data-filter="local"]').click();
+  await reopened.locator('#models-tbody tr').click();
+  const toggle = reopened.locator('#share-toggle');
+  assert.deepEqual([await toggle.getAttribute('data-shared'), await toggle.isDisabled()], ['false', true]);
+  assert.deepEqual(await privateModels(), []);
 });

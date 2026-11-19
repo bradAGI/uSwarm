@@ -100,6 +100,8 @@ tbody tr[aria-selected="true"], tr[data-self] { background: var(--accent-glow); 
 /* Ready, but kept from peers: the same green, hollow. */
 .state[data-tone="kept"]::before { background: none; box-shadow: inset 0 0 0 2px var(--green); }
 .state[data-tone="peer"]::before { background: var(--accent); }
+/* Shared, though nobody has read the model's license. */
+.state[data-tone="unverified"]::before { background: var(--amber); }
 .state[data-tone="err"]::before { background: var(--red); }
 .state[data-tone="err"] { color: var(--red); }
 .empty { padding: 28px 16px; color: var(--text-muted); }
@@ -118,6 +120,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 18px; padding: 12px 14px; }
 .facts dt { color: var(--text-muted); }
 .facts dd { overflow-wrap: anywhere; }
+.facts a { color: var(--accent); }
 
 /* --- Chat --- */
 .strip { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--border); }
@@ -286,6 +289,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <tbody id="peers-tbody"></tbody>
       </table>
       <div class="empty" id="peers-empty" hidden>No peers connected yet. Peers appear here as the Nostr relays introduce them.</div>
+      <p class="empty" id="moderation-note" hidden></p>
     </div>
   </section>
 
@@ -313,6 +317,8 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <label for="s-refuse_threshold">Credit limit per peer (negative)</label><input type="number" id="s-refuse_threshold" max="-1" step="1">
       <label for="s-max_tokens">Longest reply to a peer, in tokens</label><input type="number" id="s-max_tokens" min="1" step="1">
       <label for="s-max_concurrent">Peer requests served at once</label><input type="number" id="s-max_concurrent" min="1" step="1">
+      <label for="s-moderation_model">Safety model that judges peer requests</label><input type="text" id="s-moderation_model" maxlength="256" placeholder="None. For example llama-guard3:1b" spellcheck="false">
+      <p class="hint">Before an engine reads a peer's request, a built-in filter and your own <code>blocked-terms.txt</code> check it. Name a safety model one of your engines serves (Llama Guard, ShieldGemma, Granite Guardian) and it is asked as well; while it cannot answer, every peer request is refused. Your own chats are not checked.</p>
       <label for="s-price_floor">Lowest price, × default</label><input type="number" id="s-price_floor" min="0" step="any">
       <label for="s-price_ceiling">Highest price, × default</label><input type="number" id="s-price_ceiling" min="0" step="any">
       <p class="hint">A model's default price is one credit per token for each started billion parameters. The price climbs toward the highest while peers are being turned away as busy, and falls back as requests are served.</p>
@@ -421,7 +427,10 @@ function allModels() {
   for (const engine of state.engines) {
     for (const model of engine.models) {
       if (byId.has(model.model_id)) continue;
-      const sharing = model.shared ? { tone: 'ok', status: 'Ready here, shared' } : { tone: 'kept', status: 'Ready here, private' };
+      const sharing = !model.shareable ? { tone: 'kept', status: 'Kept by its license' }
+        : !model.shared ? { tone: 'kept', status: 'Ready here, private' }
+        : model.license.sharing === 'unknown' ? { tone: 'unverified', status: 'Shared, license not verified' }
+        : { tone: 'ok', status: 'Ready here, shared' };
       byId.set(model.model_id, { ...model, local: true, source: engine.url, peers: 0, ...sharing });
     }
   }
@@ -439,6 +448,7 @@ function applyState(next) {
   renderModelPicker();
   renderModels();
   renderPeers();
+  renderModeration();
   renderLeaderboard();
   renderEngineChoices();
   if (first) {
@@ -526,24 +536,53 @@ const NO_MODEL_HELP = `<p><strong>No model yet.</strong> Start an inference serv
 let selectedModelId = '';
 let modelTab = 'details';
 
-const facts = pairs => `<dl class="facts">${pairs.map(([term, value]) => `<dt>${term}</dt><dd>${esc(value)}</dd>`).join('')}</dl>`;
+// Values are HTML: anything an engine, a peer or a file named goes through esc first.
+const facts = pairs => `<dl class="facts">${pairs.map(([term, value]) => `<dt>${term}</dt><dd>${value}</dd>`).join('')}</dl>`;
+
+const PERMISSIONS = { allowed: 'Allowed by the license', forbidden: 'Forbidden by the license', unknown: 'Not verified' };
+
+// What is known of a local model's license, as rows for the details pane.
+function licenseFacts({ license, sellable }) {
+  const source = /^https?:\/\//.test(license.source_url ?? '')
+    ? `<a href="${esc(license.source_url)}" target="_blank" rel="noopener">${esc(license.source_url)}</a>`
+    : esc(license.source_url ?? 'None on record');
+  return [
+    ['License', license.license === 'unknown' ? 'Not verified: nobody has read a license for this model' : esc(license.license)],
+    ['Sharing', PERMISSIONS[license.sharing]],
+    ['Paid serving', `${PERMISSIONS[license.paid_serving]}${sellable ? '' : '. This model will not be sold'}`],
+    ['Conditions', license.conditions.map(esc).join('<br>') || 'None on record'],
+    ['License source', source + (license.verified_on ? `, read on ${esc(license.verified_on)}` : '')],
+  ];
+}
+
+// What the owner is told about sharing a local model, beside the button that changes it.
+function sharingNote(model) {
+  if (!model.shareable) {
+    return `Its license (${esc(model.license.license)}) does not let you share this model with peers. If you hold other terms, state them in <code>licenses.json</code> in the data directory and start the node again.`;
+  }
+  if (!model.shared) return 'Only you can use this model.';
+  return model.license.sharing === 'unknown'
+    ? 'Peers can use this model. Its license is not verified: make sure it lets you share it, or state its terms in <code>licenses.json</code> in the data directory.'
+    : 'Peers can use this model.';
+}
 
 const MODEL_TABS = {
   details() {
     const model = allModels().find(m => m.model_id === selectedModelId);
     if (!model) return '<p class="empty">Select a model to see where it runs.</p>';
     const sharing = model.local ? `<div class="strip">
-        <span>${model.shared ? 'Peers can use this model.' : 'Only you can use this model.'}</span>
+        <span>${sharingNote(model)}</span>
         <span class="spacer"></span>
-        <button class="btn" id="share-toggle" data-shared="${model.shared}">${model.shared ? 'Keep private' : 'Share with peers'}</button>
+        <button class="btn" id="share-toggle" data-shared="${model.shared}"${model.shareable ? '' : ' disabled'}>${model.shared ? 'Keep private' : 'Share with peers'}</button>
       </div>` : '';
     return sharing + facts([
-      ['Name', model.name],
+      ['Name', esc(model.name)],
       ['Status', model.status],
-      ['Runs on', model.local ? `This device, through ${model.source}` : `${model.source} on the network`],
+      ['Runs on', esc(model.local ? `This device, through ${model.source}` : `${model.source} on the network`)],
       ['Size', fmtSize(model.size_bytes) || 'Not reported by the engine'],
       ['Price', model.local ? `${perToken(model.price)}, asked of peers` : `From ${perToken(model.price)}`],
-      ['Model ID', model.model_id],
+      ...(model.local ? licenseFacts(model) : []),
+      ['Model ID', esc(model.model_id)],
     ]);
   },
   engines() {
@@ -648,6 +687,25 @@ function renderPeers() {
     </tr>`;
   }).join('');
   $('peers-empty').hidden = state.peers.length > 0;
+}
+
+// How often the content check refused a peer, by what refused it. Counts only: the node keeps no flagged text to show.
+const REFUSAL_CAUSES = {
+  csam: 'by the built-in filter',
+  blocked_term: 'by your blocked terms',
+  moderation_model: 'by the safety model',
+  moderation_failed: 'because the safety model gave no verdict',
+};
+
+function renderModeration() {
+  const { error, refusals } = state.moderation;
+  const counted = Object.entries(refusals).filter(([, count]) => count > 0);
+  const total = counted.reduce((sum, [, count]) => sum + count, 0);
+  const tally = total
+    ? `Content check: ${plural(total, 'peer request')} refused since the node started (${counted.map(([category, count]) => `${count} ${REFUSAL_CAUSES[category]}`).join(', ')}).`
+    : '';
+  $('moderation-note').hidden = !error && !total;
+  $('moderation-note').innerHTML = (error ? `<span class="state" data-tone="err">${esc(error)}</span> ` : '') + tally;
 }
 
 function renderLeaderboard() {
@@ -837,6 +895,7 @@ const lines = text => text.split('\n').map(line => line.trim()).filter(Boolean);
 // How each setting is shown in its field and read back from it.
 const SETTING_FIELDS = {
   nickname: { show: value => value, read: text => text.trim() },
+  moderation_model: { show: value => value, read: text => text.trim() },
   nostr_relays: { show: value => value.join('\n'), read: lines },
   iroh_relays: { show: value => value.join('\n'), read: lines },
   refuse_threshold: { show: String, read: Number },
@@ -906,7 +965,9 @@ $('settings-form').addEventListener('submit', async e => {
   try {
     applyState(await api('PUT', '/api/settings', patch));
     fillSettings();
-    showSettingsStatus('Settings saved', 'ok');
+    // Saved either way; a safety model no engine serves stops all serving, so that is what the owner reads.
+    if (state.moderation.error) showSettingsStatus(state.moderation.error, 'err');
+    else showSettingsStatus('Settings saved', 'ok');
   } catch (err) {
     const reasons = Object.entries(err.errors ?? {}).map(([key, reason]) => `${key}: ${reason}`).join('; ');
     showSettingsStatus(reasons || err.message, 'err');

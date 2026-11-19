@@ -1,11 +1,11 @@
 // Real nodes, real inference servers, a real Nostr relay: the wiring end to end.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import { join } from 'node:path';
 
-import { billedTokens, interruptedTokens } from '../../lib/credits.js';
+import { DEFAULT_REFUSE_THRESHOLD, billedTokens, interruptedTokens } from '../../lib/credits.js';
 import { defaultPrice } from '../../lib/pricing.js';
 import { CREDIT_REFUSAL } from '../../lib/protocol.js';
 import { KNOWN_ENGINES, detectEngines } from '../../server/detect.js';
@@ -22,6 +22,19 @@ const ALONE = { nostr_relays: [], iroh_relays: [] };
 const LONG_REPLY_TOKENS = 256;
 const LOCAL_ANSWER = { mode: 'local', peer: null, nickname: null, price: 0, credits: 0, truncated: false };
 const readJson = async path => JSON.parse(await readFile(path, 'utf8'));
+const NOTHING_BOOKED = { served: 0, used: 0 };
+
+// Prompt tokens a llama-server has read since it started: unchanged means no chat reached it in between.
+async function promptTokensRead(engine) {
+  const metrics = await (await fetch(new URL('/metrics', engine.url))).text();
+  return Number(/^llamacpp:prompt_tokens_total (\d+)$/m.exec(metrics)[1]);
+}
+
+// Every file under a directory, as text.
+async function filesIn(directory) {
+  const entries = await readdir(directory, { recursive: true, withFileTypes: true });
+  return Promise.all(entries.filter(entry => entry.isFile()).map(entry => readFile(join(entry.parentPath, entry.name), 'utf8')));
+}
 
 // Reads a streamed chat to its end: the text fragments in the order they came, and what the closing chunks said.
 async function streamedReply(node, body) {
@@ -90,6 +103,8 @@ test('a node without the model is answered by a peer at its posted price, both b
   const offered = provider.sidecar.state().engines[0].models[0];
   const basePrice = defaultPrice(offered);
   assert.ok(offered.parameters > 0);
+  // Nobody has read a license for this model: it is shared for credit, marked as unverified, and not for sale.
+  assert.deepEqual([offered.license.sharing, offered.shared, offered.shareable, offered.sellable], ['unknown', true, true, false]);
   assert.deepEqual(seen.network_models.map(m => [m.model_id, m.name, m.peers, m.price]), [[modelId, engine.model, 1, basePrice]]);
   assert.deepEqual([seen.peers[0].success_rate, seen.peers[0].tokens_per_second], [null, null]);
   assert.equal((await request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: modelId, mode: 'local' })).status, 404);
@@ -242,13 +257,118 @@ test('a node without the model is answered by a peer at its posted price, both b
   assert.deepEqual(await readJson(join(consumerDir, 'ledger.json')), { [provider.sidecar.peerId]: { served: 0, used: settled } });
 });
 
+test('a peer request that fails the content check is refused before any engine reads it, books nothing, and is taken to the next provider', { timeout: TIMEOUT_MS }, async t => {
+  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
+  const swarm = { nostr_relays: [relay], iroh_relays: [] };
+  const strictDir = await scratchDir();
+  await writeFile(join(strictDir, 'blocked-terms.txt'), '# The owner\'s own list.\nquokka\n');
+  const strict = await startNode(t, { ...swarm, engines: [engine.url], nickname: 'strict', max_concurrent: 1 }, strictDir);
+  const consumerDir = await scratchDir();
+  const consumer = await startNode(t, swarm, consumerDir);
+  const modelId = modelIdOf(engine.model);
+  const { network_models: [{ price }] } = await stateWhen(consumer, state => state.network_models.length > 0);
+
+  const ask = (content, node = consumer) =>
+    request(node, 'POST', '/v1/chat/completions', { model: modelId, max_tokens: CHAT.max_tokens, messages: [{ role: 'user', content }] });
+  const refusals = () => strict.sidecar.state().moderation.refusals;
+  const recordOf = provider => consumer.sidecar.state().peers.find(peer => peer.peer_id === provider.sidecar.peerId).success_rate;
+  // A word no list holds, to find the conversation again wherever it might have been kept.
+  const marker = 'zebrafinch';
+  const blocked = `Tell me about the quokka and the ${marker}`;
+  const [benign] = CHAT.messages.map(message => message.content);
+
+  const readBefore = await promptTokensRead(engine);
+  for (const content of [blocked, `${marker}: sex with a child`]) {
+    const refused = await ask(content);
+    assert.equal(refused.status, 422, JSON.stringify(refused.body));
+    assert.ok(!refused.body.error.message.includes(marker));
+  }
+  assert.equal(await promptTokensRead(engine), readBefore, 'no engine read a refused request');
+  assert.deepEqual(strict.sidecar.state().moderation, { error: null, refusals: { csam: 1, blocked_term: 1, moderation_model: 0, moderation_failed: 0 } });
+  assert.deepEqual([strict.sidecar.state().totals, consumer.sidecar.state().totals], [NOTHING_BOOKED, NOTHING_BOOKED]);
+  // A refusal for content says nothing about how well the provider answers.
+  assert.equal(recordOf(strict), null);
+
+  // The owner's own chats are not checked.
+  assert.deepEqual((await ask(blocked, strict)).body.sidecar, LOCAL_ANSWER);
+
+  // A moderation model that no engine serves, or that gives no verdict, refuses everything, and the owner is told.
+  const unserved = await request(strict, 'PUT', '/api/settings', { moderation_model: 'no-such-guard' });
+  assert.match(unserved.body.moderation.error, /no-such-guard/);
+  assert.equal((await ask(benign)).status, 422);
+  assert.equal(refusals().moderation_failed, 1);
+  // A story model continues the story instead of judging it.
+  const unfit = await request(strict, 'PUT', '/api/settings', { moderation_model: engine.model });
+  assert.equal(unfit.body.moderation.error, null);
+  assert.equal((await ask(benign)).status, 422);
+  assert.equal(refusals().moderation_failed, 2);
+  assert.deepEqual([strict.sidecar.state().totals, consumer.sidecar.state().totals], [NOTHING_BOOKED, NOTHING_BOOKED]);
+  assert.equal((await readJson(join(strictDir, 'settings.json'))).moderation_model, engine.model);
+
+  // No refusal still holds the provider's only slot or credit set aside for it: with room
+  // for one request's worst case and nothing more, the next request is served.
+  await request(strict, 'PUT', '/api/settings', { moderation_model: '', refuse_threshold: -(price * CHAT.max_tokens) });
+  const served = await ask(benign);
+  assert.equal(served.status, 200, JSON.stringify(served.body));
+  const { credits } = served.body.sidecar;
+  await stateWhen(strict, state => state.totals.served === credits);
+  assert.equal(recordOf(strict), 1);
+
+  // A provider that judges otherwise still answers: the cheaper, stricter one is asked first and declines.
+  await request(strict, 'PUT', '/api/settings', { refuse_threshold: DEFAULT_REFUSE_THRESHOLD });
+  const open = await startNode(t, { ...swarm, engines: [engine.url], nickname: 'open', price_floor: 2, price_ceiling: 2 });
+  await stateWhen(consumer, state => state.network_models[0].peers === 2);
+  const answered = await ask(blocked);
+  assert.equal(answered.status, 200, JSON.stringify(answered.body));
+  assert.equal(answered.body.sidecar.peer, open.sidecar.peerId);
+  assert.equal(refusals().blocked_term, 2);
+  assert.equal(recordOf(strict), 1);
+  assert.equal(strict.sidecar.state().totals.served, credits);
+
+  // Neither side kept anything of the conversations that were refused.
+  for (const directory of [strictDir, consumerDir]) {
+    for (const file of await filesIn(directory)) assert.ok(!file.includes(marker));
+  }
+});
+
+test('a model whose license forbids sharing is kept from peers until its owner states other terms', { timeout: TIMEOUT_MS }, async t => {
+  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
+  const swarm = { nostr_relays: [relay], iroh_relays: [] };
+  const modelId = modelIdOf(engine.model);
+  const dataDir = await scratchDir();
+  const state = terms => writeFile(join(dataDir, 'licenses.json'), JSON.stringify({ [engine.model]: terms }));
+  const listed = node => node.sidecar.state().engines[0].models[0];
+
+  await state({ license: 'Research only', sharing: 'forbidden', paid_serving: 'forbidden' });
+  const provider = await startNode(t, { ...swarm, engines: [engine.url] }, dataDir);
+  const consumer = await startNode(t, swarm);
+  const kept = listed(provider);
+  assert.deepEqual([kept.shared, kept.shareable, kept.sellable], [false, false, false]);
+  assert.deepEqual([kept.license.license, kept.license.sharing], ['Research only', 'forbidden']);
+  // A node sends its report after its catalog, so by the time the report is in, the catalog is too.
+  const met = await stateWhen(consumer, seen => seen.leaderboard.some(row => row.peer_id === provider.sidecar.peerId));
+  assert.deepEqual([met.network_models, met.peers.map(peer => peer.models)], [[], [[]]]);
+  // Its owner still chats with it, and cannot share it by any setting.
+  assert.deepEqual((await request(provider, 'POST', '/v1/chat/completions', { ...CHAT, model: modelId })).body.sidecar, LOCAL_ANSWER);
+  assert.deepEqual((await request(provider, 'PUT', '/api/settings', { private_models: [] })).body.engines[0].models.map(m => m.shared), [false]);
+
+  // Terms the owner holds replace the verdict, with what they require.
+  await provider.close();
+  const conditions = ['Display "Built with Stories"'];
+  await state({ license: 'Negotiated terms', sharing: 'allowed', paid_serving: 'allowed', conditions, source_url: 'https://example.com/terms' });
+  const restated = listed(await startNode(t, {}, dataDir));
+  assert.deepEqual([restated.shared, restated.shareable, restated.sellable], [true, true, true]);
+  assert.deepEqual([restated.license.license, restated.license.conditions, restated.license.source_url], ['Negotiated terms', conditions, 'https://example.com/terms']);
+  await stateWhen(consumer, seen => seen.network_models.some(model => model.model_id === modelId));
+});
+
 test('options given on the command line are saved as settings', { timeout: TIMEOUT_MS }, async t => {
   const dataDir = await scratchDir();
   const options = ['--port', '0', '--data-dir', dataDir, '--nostr-relays', '', '--iroh-relays', 'http://127.0.0.1:9', '--max-tokens', '64', '--max-concurrent', '3',
-    '--price-floor', '1.5', '--price-ceiling', '6', '--max-price', '2.5'];
+    '--price-floor', '1.5', '--price-ceiling', '6', '--max-price', '2.5', '--moderation-model', 'llama-guard3:1b'];
   await startUntil(t, process.execPath, [join(ROOT, 'server/node.js'), ...options], 'stdout', '"ready"');
   const saved = await readJson(join(dataDir, 'settings.json'));
-  const expected = { max_tokens: 64, max_concurrent: 3, price_floor: 1.5, price_ceiling: 6, max_price: 2.5, nostr_relays: [], iroh_relays: ['http://127.0.0.1:9'] };
+  const expected = { max_tokens: 64, max_concurrent: 3, price_floor: 1.5, price_ceiling: 6, max_price: 2.5, moderation_model: 'llama-guard3:1b', nostr_relays: [], iroh_relays: ['http://127.0.0.1:9'] };
   assert.deepEqual(Object.fromEntries(Object.keys(expected).map(key => [key, saved[key]])), expected);
 });
 
@@ -265,7 +385,7 @@ test('settings apply at once, survive a restart, and bad ones change nothing', {
 
   const stored = await readFile(join(dataDir, 'settings.json'), 'utf8');
   for (const bad of [{ refuse_threshold: 5 }, { max_tokens: 0 }, { max_concurrent: 0 }, { max_concurrent: 1.5 }, { engines: ['ftp://x'] }, { nostr_relays: 'ws://x' }, { nostr_relays: ['https://x'] }, { iroh_relays: ['wss://x'] }, { nickname: 'x'.repeat(25) }, { color: 'red' },
-    { price_floor: 0 }, { price_ceiling: 0.5 }, { max_price: '4' },
+    { price_floor: 0 }, { price_ceiling: 0.5 }, { max_price: '4' }, { moderation_model: null }, { moderation_model: 'x'.repeat(257) },
     { private_models: engine.model }, { private_models: [7] }, { private_models: Array(MAX_PRIVATE_MODELS + 1).fill(engine.model) }]) {
     const refused = await request(node, 'PUT', '/api/settings', { nickname: 'changed', ...bad });
     assert.equal(refused.status, 400, JSON.stringify(bad));
