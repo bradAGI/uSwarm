@@ -11,6 +11,7 @@ import { createModerator, loadBlockedTerms } from './moderation.js';
 import { PeerNetwork } from './peers.js';
 import { RememberedPeers } from './remembered-peers.js';
 import { SettingsStore } from './settings.js';
+import { SharingGate } from './sharing.js';
 import { Sidecar } from './sidecar.js';
 import { Starter } from './starter.js';
 
@@ -19,8 +20,16 @@ const VERDICT_TOKENS = 16;
 
 // Starts a node: its engines, its place in the swarm and its local HTTP server.
 // `settings` are saved over the stored ones first. `ollamaUrl` is where a starter model is
-// fetched through Ollama. Resolves to { sidecar, url, close }.
-export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings: initial = {}, apiKey, ollamaUrl = OLLAMA_URL }) {
+// fetched through Ollama. `shell` is what a desktop app around the node
+// offers it, and is absent for a node on its own:
+//   version           the app's version
+//   idleSeconds()     how long keyboard and mouse have been untouched
+//   onBattery()       whether the machine runs on its battery
+//   updates()         { status, version } of the app's own updater
+//   setLoginItem(on)  registers the app to start at login; absent where that cannot be done
+// The shell calls `sidecar.shellChanged()` when any of what it reports may have changed.
+// Resolves to { sidecar, url, close }.
+export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings: initial = {}, apiKey, ollamaUrl = OLLAMA_URL, shell = null }) {
   await mkdir(dataDir, { recursive: true });
   const identity = await loadOrCreateIdentity(join(dataDir, 'identity.json'));
   const settings = await SettingsStore.open(join(dataDir, 'settings.json'));
@@ -41,8 +50,10 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
     },
   });
   const network = new PeerNetwork({ identity, settings, registry, ledger, remembered, moderator, licenses });
+  const sharing = new SharingGate(settings, shell);
+  network.admits = () => sharing.admits();
   const starter = new Starter({ engineUrl: ollamaUrl });
-  const sidecar = new Sidecar({ identity, settings, ledger, registry, network, moderator, licenses, starter });
+  const sidecar = new Sidecar({ identity, settings, ledger, registry, network, moderator, licenses, starter, sharing, shell });
 
   await registry.refresh(settings.get('engines'));
   await network.start();

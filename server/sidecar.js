@@ -35,8 +35,10 @@ export class Sidecar extends EventEmitter {
   #moderator;
   #licenses;
   #starter;
+  #sharing;
+  #shell;
 
-  constructor({ identity, settings, ledger, registry, network, moderator, licenses, starter }) {
+  constructor({ identity, settings, ledger, registry, network, moderator, licenses, starter, sharing, shell }) {
     super();
     this.#identity = identity;
     this.#settings = settings;
@@ -46,7 +48,10 @@ export class Sidecar extends EventEmitter {
     this.#moderator = moderator;
     this.#licenses = licenses;
     this.#starter = starter;
+    this.#sharing = sharing;
+    this.#shell = shell;
     network.on('changed', () => this.emit('changed'));
+    sharing.on('changed', () => this.emit('changed'));
   }
 
   get peerId() {
@@ -71,6 +76,13 @@ export class Sidecar extends EventEmitter {
       totals: this.#ledger.totals(),
       leaderboard: this.#network.leaderboard(),
       moderation: { error: this.#moderationError(settings.moderation_model), refusals: this.#moderator.refusals() },
+      sharing: this.#sharing.state(),
+      // What the desktop app around this node offers; null for a node on its own.
+      shell: this.#shell && {
+        version: this.#shell.version,
+        can_start_at_login: Boolean(this.#shell.setLoginItem),
+        updates: this.#shell.updates(),
+      },
     };
   }
 
@@ -100,6 +112,17 @@ export class Sidecar extends EventEmitter {
       : null;
   }
 
+  // The owner's switch between sharing and not, which outranks the sharing rules.
+  toggleSharing() {
+    this.#sharing.toggle();
+  }
+
+  // The desktop app calls this when what it reports about the machine or its updater has changed.
+  shellChanged() {
+    this.#sharing.refresh();
+    this.emit('changed');
+  }
+
   detectEngines(ownPort) {
     return this.#registry.detect(ownPort);
   }
@@ -121,6 +144,8 @@ export class Sidecar extends EventEmitter {
     }
     if (!sameList(before.engines, after.engines)) await this.refreshEngines();
     else this.#network.republish();
+    if (before.start_at_login !== after.start_at_login) this.#shell?.setLoginItem?.(after.start_at_login);
+    this.#sharing.refresh();
     this.emit('changed');
   }
 
@@ -197,6 +222,7 @@ export class Sidecar extends EventEmitter {
   }
 
   async stop() {
+    this.#sharing.stop();
     await this.#starter.stop();
     await this.#network.stop();
   }

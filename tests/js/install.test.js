@@ -19,8 +19,8 @@ test('the installer copies everything the packaged desktop app ships of the node
   const script = await readFile(INSTALLER, 'utf8');
   const installed = script.match(/^APP_FILES="(.*)"$/m)[1].split(' ');
   const { build } = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8'));
-  // The desktop shell and its icon are the only parts a headless node does without.
-  const shipped = build.files.map(pattern => pattern.replace(/\/\*\*$/, '')).filter(file => !['desktop', 'build/icon.png'].includes(file));
+  // The desktop shell and its icons are the only parts a headless node does without.
+  const shipped = build.files.map(pattern => pattern.replace(/\/\*\*$/, '')).filter(file => file !== 'desktop' && !file.startsWith('build/'));
   assert.deepEqual(shipped.filter(file => !installed.includes(file)), []);
   assert.ok(installed.includes('package.json') && installed.includes('package-lock.json'));
 });

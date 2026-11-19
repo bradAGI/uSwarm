@@ -1,38 +1,85 @@
 // Drives the real desktop app: Electron, the node inside it, the real page, a real engine.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import electronBinary from 'electron';
 import { _electron as electron } from 'playwright';
 
-import { ENGINES, ROOT, scratchDir } from './helpers.js';
+import { modelIdOf } from '../../server/engines.js';
+import { SHARING } from '../../server/sharing.js';
+import { CHAT, ENGINES, ROOT, request, scratchDir, startNode, startRelay, stateWhen } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;
+// Port 0: a free port, so the test never collides with a desktop app that is already open.
+const APP_ENV = { ...process.env, SIDECAR_PORT: '0' };
+// An idle time no machine reaches, so the idle rule holds peers off however long this one has sat untouched.
+const NEVER_IDLE_MINUTES = 10_000_000;
+// A built app to test as well, e.g. dist/mac-arm64/Sidecar.app/Contents/MacOS/Sidecar after `npm run dist -- --dir`.
+const BUILT_APP = process.env.SIDECAR_BUILT_APP;
 
-// Starts the app on a fresh profile that holds `settings`, and resolves once its first-run notice is accepted.
-async function launch(t, settings = {}) {
+// A node that announces itself nowhere and uses no iroh relay reaches no public server.
+const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] };
+const readJson = async path => JSON.parse(await readFile(path, 'utf8'));
+
+// Starts the app on a profile that holds `settings`, stored before first launch so the app never
+// reaches for the public relays. Resolves to the app, its page and the node inside it.
+async function launchApp(t, settings, executablePath) {
   const profile = await scratchDir();
-  // Stored before first launch so the app never reaches for the public relays.
-  await writeFile(join(profile, 'settings.json'), JSON.stringify({ nostr_relays: [], dht_bootstrap: [], iroh_relays: [], ...settings }));
-  return { profile, ...(await open(t, profile)) };
+  await writeFile(join(profile, 'settings.json'), JSON.stringify(settings));
+  return { profile, ...(await openApp(t, profile, executablePath)) };
 }
 
-// Opens the app on an existing profile; the first-run notice is only shown the first time.
-async function open(t, profile) {
-  // Port 0: a free port, so the test never collides with a desktop app that is already open.
-  const app = await electron.launch({ args: [ROOT, `--user-data-dir=${profile}`], env: { ...process.env, SIDECAR_PORT: '0' } });
+// Opens the app on a profile that already exists.
+async function openApp(t, profile, executablePath) {
+  const args = [...(executablePath ? [] : [ROOT]), `--user-data-dir=${profile}`];
+  const app = await electron.launch({ args, executablePath, env: APP_ENV });
   t.after(() => app.close());
   const page = await app.firstWindow();
+  return { app, page, node: { url: new URL(page.url()).origin } };
+}
+
+// The first-run notice is kept per page address, and a free port gives each launch a new one,
+// so it may or may not be showing.
+async function acceptNotice(page) {
   const notice = page.locator('#disclaimer-accept-btn');
   await page.locator('#nav').waitFor();
   if (await notice.isVisible()) await notice.click();
-  return { app, page };
+}
+
+// Chooses a command from the application menu, which carries the same items as the tray menu.
+const choose = (app, id) => app.evaluate(({ Menu }, itemId) => Menu.getApplicationMenu().getMenuItemById(itemId).click(), id);
+const windowsVisible = app => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(window => window.isVisible()));
+const closeWindow = app => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+const stateOf = async node => (await request(node, 'GET', '/api/state')).body;
+
+// Resolves once the node has answered the settings change that `action` sends.
+async function answered(page, action) {
+  await Promise.all([
+    page.waitForResponse(response => response.request().method() === 'PUT' && response.url().endsWith('/api/settings')),
+    action,
+  ]);
+}
+
+// Quits as the owner does from the tray, and resolves to how the process ended. Closing the node
+// comes first: torn down while still running, the connection library aborts, which the system
+// reports to the user as a crash.
+async function quitFromMenu(app) {
+  const exited = once(app.process(), 'exit');
+  await app.evaluate(({ Menu }) => {
+    setImmediate(() => Menu.getApplicationMenu().getMenuItemById('quit').click());
+  });
+  const [code, signal] = await exited;
+  return { code, signal };
 }
 
 test('the desktop app chats through an engine added in its settings, and keeps the settings', { timeout: TIMEOUT_MS }, async t => {
   const engine = await ENGINES['llama-server'](t);
-  const { app, page, profile } = await launch(t);
+  const { app, page, profile } = await launchApp(t, ALONE);
+  await acceptNotice(page);
 
   await page.locator('#add-engine').click();
   await page.locator('#engine-address').fill(engine.url);
@@ -46,10 +93,8 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   // Entry points nobody answers at: the app joins the DHT in earnest and reaches no public server.
   await page.locator('#s-dht_bootstrap').fill('127.0.0.1:9\nlocalhost:10');
   await page.locator('#s-moderation_model').fill(engine.model);
-  // The node answers the save only after writing the file, so its answer is the moment to read it.
-  const saved = page.waitForResponse(response => response.request().method() === 'PUT' && response.url().endsWith('/api/settings'));
-  await page.locator('#settings-form .actions button').click();
-  assert.equal((await saved).status(), 200);
+  // The status already reads as saved from adding the engine, so the node's answer is what is waited for.
+  await answered(page, page.locator('#settings-form .actions button').click());
   const stored = JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8'));
   assert.deepEqual([stored.engines, stored.nickname, stored.max_concurrent], [[engine.url], 'ada', 2]);
   assert.deepEqual([stored.price_floor, stored.price_ceiling, stored.max_price], [1.5, 6, 2.5]);
@@ -130,7 +175,8 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   // A license that forbids sharing takes the choice away: the model is kept from peers and its owner cannot offer it.
   await app.close();
   await writeFile(join(profile, 'licenses.json'), JSON.stringify({ [engine.model]: { license: 'Research only', sharing: 'forbidden' } }));
-  const { app: reopenedApp, page: reopened } = await open(t, profile);
+  const { app: reopenedApp, page: reopened } = await openApp(t, profile);
+  await acceptNotice(reopened);
   await reopened.locator('#nav [data-filter="local"]').click();
   await reopened.locator('#models-tbody tr').click();
   const toggle = reopened.locator('#share-toggle');
@@ -162,7 +208,8 @@ const HOSTILE_REPLY = [
 
 test('the desktop app keeps conversations apart, stops a reply on request and draws replies safely', { timeout: TIMEOUT_MS }, async t => {
   const engine = await ENGINES['llama-server'](t);
-  const { page } = await launch(t, { engines: [engine.url] });
+  const { page } = await launchApp(t, { ...ALONE, engines: [engine.url] });
+  await acceptNotice(page);
   const store = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)), CONVERSATIONS_KEY);
   // Resolves once the stored message at that place has the field, which is when its reply has ended that way.
   const storedMessageHas = (conversation, message, field) => page.waitForFunction(
@@ -306,4 +353,105 @@ test('the desktop app keeps conversations apart, stops a reply on request and dr
   assert.deepEqual(reworded.messages, [...long.messages.slice(0, -1), turn('user', 'Tell me a short story')]);
   await storedMessageHas(0, 5, 'answered_by');
   assert.deepEqual((await store()).conversations[0].messages.map(m => m.role), ['user', 'assistant', 'user', 'assistant', 'user', 'assistant']);
+});
+
+test('the app lives on without its window, admits one instance per profile, follows stored sharing rules and quits cleanly from the menu', { timeout: TIMEOUT_MS }, async t => {
+  const stored = { ...ALONE, share_when_idle: true, idle_minutes: NEVER_IDLE_MINUTES, auto_update: false };
+  const { app, profile, node } = await launchApp(t, stored);
+
+  // Run from source there is nothing to update and no app to register at login, and the page is told so.
+  const { version } = await readJson(join(ROOT, 'package.json'));
+  const launched = await stateOf(node);
+  assert.deepEqual(launched.shell, { version, can_start_at_login: false, updates: { status: 'disabled', version: null } });
+  // The rule stored before launch is in force from the start; the owner's switch overrides it and gives way again.
+  assert.deepEqual(launched.sharing, { status: SHARING.WAITING_FOR_IDLE, override: null });
+  await choose(app, 'toggle-sharing');
+  assert.deepEqual((await stateOf(node)).sharing, { status: SHARING.ACTIVE, override: SHARING.ACTIVE });
+  await choose(app, 'toggle-sharing');
+  assert.deepEqual((await stateOf(node)).sharing, { status: SHARING.WAITING_FOR_IDLE, override: null });
+
+  // Closing the window hides it: the node keeps answering, and the window comes back.
+  await closeWindow(app);
+  assert.deepEqual(await windowsVisible(app), [false]);
+  assert.equal((await stateOf(node)).peer_id, launched.peer_id);
+  await choose(app, 'open');
+  assert.deepEqual(await windowsVisible(app), [true]);
+
+  // A second launch on the same profile ends at once and brings the first one's window back.
+  await closeWindow(app);
+  const visibleOnceAsked = app.evaluate(({ app, BrowserWindow }) => new Promise(resolve => {
+    app.once('second-instance', () => resolve(BrowserWindow.getAllWindows().map(window => window.isVisible())));
+  }));
+  const second = spawn(electronBinary, [ROOT, `--user-data-dir=${profile}`], { env: APP_ENV, stdio: 'ignore' });
+  assert.deepEqual(await once(second, 'exit'), [0, null]);
+  assert.deepEqual(await visibleOnceAsked, [true]);
+  assert.equal((await stateOf(node)).peer_id, launched.peer_id);
+
+  assert.deepEqual(await quitFromMenu(app), { code: 0, signal: null });
+});
+
+test('peers are turned away as busy while sharing is paused or waiting for the owner to be away, and the owner\'s own chats go on', { timeout: TIMEOUT_MS }, async t => {
+  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
+  const swarm = { ...ALONE, nostr_relays: [relay.url] };
+  const { app, page, profile, node: provider } = await launchApp(t, { ...swarm, engines: [engine.url] });
+  const consumer = await startNode(t, swarm);
+  await stateWhen(consumer, state => state.network_models.length > 0);
+
+  const askPeer = () => request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: modelIdOf(engine.model) });
+  const askOwnEngine = () => request(provider, 'POST', '/v1/chat/completions', { ...CHAT, mode: 'local' });
+  const postedPrice = async () => (await stateOf(provider)).engines[0].models[0].price;
+  // The consumer knows no other peer, so a busy refusal is all it gets, and its API says 503.
+  const assertHeldOff = async () => {
+    const price = await postedPrice();
+    assert.equal((await askPeer()).status, 503);
+    assert.equal((await askOwnEngine()).body.sidecar.mode, 'local');
+    // Turning peers away by choice is not demand, and must not raise the price.
+    assert.equal(await postedPrice(), price);
+  };
+  const assertServed = async () => {
+    const reply = await askPeer();
+    assert.equal(reply.status, 200, JSON.stringify(reply.body));
+    assert.equal(reply.body.sidecar.mode, 'p2p');
+  };
+
+  await assertServed();
+  await choose(app, 'toggle-sharing');
+  assert.equal((await stateOf(provider)).sharing.status, SHARING.PAUSED);
+  await assertHeldOff();
+  await choose(app, 'toggle-sharing');
+  await assertServed();
+
+  // The idle rule, set in the page. The app reads the machine's real idle time; only the
+  // threshold is chosen here, once out of reach and once already met.
+  const statusShown = status => page.locator(`#sharing-state[data-state="${status}"]`).waitFor();
+  await acceptNotice(page);
+  await page.locator('#nav [data-view="settings"]').click();
+  await page.locator('#d-idle_minutes').fill(String(NEVER_IDLE_MINUTES));
+  await answered(page, page.locator('#d-idle_minutes').blur());
+  await answered(page, page.locator('#d-share_when_idle').check());
+  await statusShown(SHARING.WAITING_FOR_IDLE);
+  await assertHeldOff();
+  await page.locator('#d-idle_minutes').fill('0');
+  await answered(page, page.locator('#d-idle_minutes').blur());
+  await statusShown(SHARING.ACTIVE);
+  await assertServed();
+
+  await answered(page, page.locator('#d-auto_update').uncheck());
+  const kept = await readJson(join(profile, 'settings.json'));
+  assert.deepEqual([kept.share_when_idle, kept.idle_minutes, kept.auto_update, kept.start_at_login], [true, 0, false, false]);
+  // A number the node refuses is put back, and nothing is stored.
+  await page.locator('#d-idle_minutes').fill('-3');
+  await answered(page, page.locator('#d-idle_minutes').blur());
+  await page.locator('#settings-status.err').waitFor();
+  assert.equal(await page.locator('#d-idle_minutes').inputValue(), '0');
+  assert.deepEqual(await readJson(join(profile, 'settings.json')), kept);
+});
+
+test('the built app starts, updates enabled but not checking when told not to, and quits cleanly', { timeout: TIMEOUT_MS, skip: !BUILT_APP && 'set SIDECAR_BUILT_APP to the built executable' }, async t => {
+  const { app, node } = await launchApp(t, { ...ALONE, auto_update: false }, BUILT_APP);
+  const { shell } = await stateOf(node);
+  assert.equal(await app.evaluate(({ app }) => app.isPackaged), true);
+  // A packaged app can update itself and start at login; with automatic checks off it has not gone looking.
+  assert.deepEqual([shell.can_start_at_login, shell.updates], [true, { status: 'idle', version: null }]);
+  assert.deepEqual(await quitFromMenu(app), { code: 0, signal: null });
 });

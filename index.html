@@ -244,7 +244,9 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 /* Rows keep their full height and the form scrolls; without this a tall form squeezes its rows to fit the window. */
 #settings-form { display: grid; grid-template-columns: 220px minmax(0, 520px); grid-auto-rows: max-content; gap: 10px 18px; align-content: start; padding: 16px; }
 #settings-form h3 { grid-column: 1 / -1; padding-top: 10px; border-top: 1px solid var(--border); }
-#settings-form h3:first-child { padding-top: 0; border-top: 0; }
+#settings-form > h3:first-child { padding-top: 0; border-top: 0; }
+/* A group that is laid out as if its fields were the form's own, so it can be hidden as one. */
+#desktop-settings:not([hidden]) { display: contents; }
 #settings-form label { align-self: center; color: var(--text-secondary); }
 #settings-form .hint { grid-column: 2; margin-top: -4px; }
 #settings-form .actions { grid-column: 2; display: flex; align-items: center; gap: 10px; }
@@ -253,6 +255,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 #settings-form input[type="checkbox"] { flex: none; width: 16px; height: 16px; padding: 0; accent-color: var(--accent); }
 .choices { display: flex; flex-direction: column; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
 #settings-form .choice { display: flex; align-self: stretch; align-items: center; gap: 10px; min-height: 36px; padding: 4px 10px; cursor: pointer; }
+#settings-form .choice[hidden] { display: none; }
 .choice + .choice { border-top: 1px solid var(--border); }
 .choice:hover { background: var(--bg-raised); }
 .choice-main { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; color: var(--text-primary); }
@@ -273,6 +276,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 #peer-count[data-state="ok"]::before { background: var(--green); }
 #peer-count[data-state="offline"]::before { background: var(--red); }
 #ratio[data-state="low"] { color: var(--orange); }
+#sharing-state:not([data-state="active"]) { color: var(--orange); }
 
 /* --- Dialog and loading --- */
 .modal-backdrop { position: fixed; inset: 0; z-index: 100; display: none; align-items: center; justify-content: center; padding: 16px; background: var(--scrim); }
@@ -423,6 +427,19 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <h3>Asking peers</h3>
       <label for="s-max_price">Most to pay, × default</label><input type="number" id="s-max_price" min="0" step="any">
       <p class="hint">A peer asking more than this for a model is skipped. Your node works out the default price from the model's name, whatever size the peer claims. The best peer is chosen for you from its record with you, its speed, its price and its credit balance.</p>
+      <div id="desktop-settings" hidden>
+        <h3>Desktop app</h3>
+        <label>Sharing and startup</label>
+        <div class="choices">
+          <label class="choice"><input type="checkbox" id="d-share_when_idle"><span class="choice-main"><strong>Share only while I am away</strong><span>Peers are served once keyboard and mouse have been idle</span></span></label>
+          <label class="choice"><input type="checkbox" id="d-share_on_ac_only"><span class="choice-main"><strong>Share only on AC power</strong><span>Never while running on the battery</span></span></label>
+          <label class="choice"><input type="checkbox" id="d-auto_update"><span class="choice-main"><strong>Check for updates at launch</strong><span>A new version is downloaded and installed when you quit</span></span></label>
+          <label class="choice"><input type="checkbox" id="d-start_at_login"><span class="choice-main"><strong>Start at login</strong><span>Opens in the menu bar or tray, without a window</span></span></label>
+        </div>
+        <label for="d-idle_minutes">Minutes away before sharing</label><input type="number" id="d-idle_minutes" min="0" step="1">
+        <p class="hint" id="app-version"></p>
+        <p class="hint">These apply as soon as you change them. Requests already being answered finish, your own chats are never held back, and Pause sharing in the menu bar or tray overrides the rules until you switch it back.</p>
+      </div>
       <h3>Network</h3>
       <label for="s-nostr_relays">Nostr relays where nodes find each other, one per line</label><textarea id="s-nostr_relays" rows="3" spellcheck="false"></textarea>
       <label for="s-dht_bootstrap">Entry points to the BitTorrent DHT, as host:port, one per line</label><textarea id="s-dht_bootstrap" rows="3" spellcheck="false"></textarea>
@@ -437,6 +454,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 <footer id="statusbar">
   <span id="peer-count" data-state="idle">Connecting</span>
   <span id="ratio" title="Credits served to peers and used from peers"></span>
+  <span id="sharing-state" title="Whether peers are being served"></span>
   <span id="engine-count"></span>
   <span class="spacer"></span>
   <span id="self-id" title="Your peer ID"></span>
@@ -552,6 +570,7 @@ function applyState(next) {
   renderModeration();
   renderLeaderboard();
   renderEngineChoices();
+  renderDesktopSettings();
   if (first) {
     fillSettings();
     $('loading-overlay').remove();
@@ -566,6 +585,13 @@ events.onerror = () => {
   $('peer-count').dataset.state = 'offline';
 };
 
+const SHARING_LABELS = {
+  active: 'Sharing',
+  paused: 'Sharing paused',
+  waiting_for_idle: 'Sharing once you are away',
+  waiting_for_power: 'Sharing once on AC power',
+};
+
 function renderStatusBar() {
   const count = state.peers.length;
   $('peer-count').textContent = plural(count, 'peer');
@@ -573,6 +599,8 @@ function renderStatusBar() {
   const { served, used } = state.totals;
   $('ratio').textContent = `↑ ${served.toLocaleString()}  ↓ ${used.toLocaleString()} credits`;
   $('ratio').dataset.state = served >= used ? 'ok' : 'low';
+  $('sharing-state').textContent = SHARING_LABELS[state.sharing.status];
+  $('sharing-state').dataset.state = state.sharing.status;
   const reachable = state.engines.filter(engine => !engine.error).length;
   $('engine-count').textContent = `Engines ${reachable}/${state.engines.length}`;
   $('self-id').textContent = peerName({ nickname: state.settings.nickname, peer_id: state.peer_id });
@@ -1464,6 +1492,46 @@ $('settings-form').addEventListener('submit', async e => {
   } catch (err) {
     const reasons = Object.entries(err.errors ?? {}).map(([key, reason]) => `${key}: ${reason}`).join('; ');
     showSettingsStatus(reasons || err.message, 'err');
+  }
+});
+
+// ============================================================
+// Desktop app settings
+// ============================================================
+// Only the desktop app can do these, so a node run on its own shows none of them.
+// Each takes effect as soon as it is changed.
+const DESKTOP_TOGGLES = ['share_when_idle', 'share_on_ac_only', 'auto_update', 'start_at_login'];
+const UPDATE_NOTES = {
+  disabled: () => 'Updates are off when run from source.',
+  idle: () => '',
+  checking: () => 'Checking for updates.',
+  downloading: version => `Downloading version ${version}.`,
+  ready: version => `Version ${version} is installed when you quit, or now with Restart to update in the menu bar or tray.`,
+  failed: () => 'The last update check failed.',
+};
+
+function renderDesktopSettings() {
+  $('desktop-settings').hidden = !state.shell;
+  if (!state.shell) return;
+  for (const key of DESKTOP_TOGGLES) $(`d-${key}`).checked = state.settings[key];
+  $('d-start_at_login').closest('.choice').hidden = !state.shell.can_start_at_login;
+  // A pushed state must not overwrite a number that is being typed.
+  if (document.activeElement !== $('d-idle_minutes')) $('d-idle_minutes').value = state.settings.idle_minutes;
+  const { status, version } = state.shell.updates;
+  $('app-version').textContent = [`Version ${state.shell.version}.`, UPDATE_NOTES[status](version)].filter(Boolean).join(' ');
+}
+
+$('desktop-settings').addEventListener('change', async e => {
+  const field = e.target;
+  const value = field.type === 'checkbox' ? field.checked : field.valueAsNumber;
+  try {
+    applyState(await api('PUT', '/api/settings', { [field.id.slice('d-'.length)]: value }));
+    showSettingsStatus('Settings saved', 'ok');
+  } catch (err) {
+    // Blurred first, so that a refused number is replaced by the stored one.
+    field.blur();
+    renderDesktopSettings();
+    showSettingsStatus(Object.values(err.errors ?? {}).join('; ') || err.message, 'err');
   }
 });
 

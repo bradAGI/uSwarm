@@ -35,6 +35,16 @@ export const DEFAULT_SETTINGS = {
   price_ceiling: 4,
   // A peer asking more than this multiple of a model's default price is never asked.
   max_price: 4,
+  // The rest take effect only in the desktop app, which can register itself with the system,
+  // tell how long the owner has been away, and update itself.
+  start_at_login: false,
+  // Peers are served only once keyboard and mouse have been untouched for `idle_minutes`.
+  share_when_idle: false,
+  idle_minutes: 10,
+  // Peers are served only while the machine is not running on its battery.
+  share_on_ac_only: false,
+  // Look for a new version at every launch.
+  auto_update: true,
 };
 
 function isUrl(value, protocols) {
@@ -53,6 +63,7 @@ function isHostAndPort(value) {
 
 const positiveInteger = [v => Number.isInteger(v) && v > 0, 'Must be a positive integer'];
 const positiveNumber = [v => Number.isFinite(v) && v > 0, 'Must be a positive number'];
+const boolean = [v => typeof v === 'boolean', 'Must be true or false'];
 
 const RULES = {
   nickname: [v => typeof v === 'string' && v.length <= MAX_NICKNAME_LENGTH, `Must be ${MAX_NICKNAME_LENGTH} characters or less`],
@@ -71,6 +82,12 @@ const RULES = {
     v => Array.isArray(v) && v.length <= MAX_PRIVATE_MODELS && v.every(name => typeof name === 'string'),
     `Must be a list of at most ${MAX_PRIVATE_MODELS} model names`,
   ],
+  start_at_login: boolean,
+  share_when_idle: boolean,
+  // Zero is allowed: the owner is then always away long enough.
+  idle_minutes: [v => Number.isInteger(v) && v >= 0, 'Must be a whole number of minutes, zero or more'],
+  share_on_ac_only: boolean,
+  auto_update: boolean,
 };
 
 export class InvalidSettings extends Error {

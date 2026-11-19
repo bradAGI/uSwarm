@@ -382,6 +382,9 @@ export class PeerNetwork extends EventEmitter {
     },
   };
 
+  // Whether peers are served right now. The node's sharing rules take this over.
+  admits = () => true;
+
   // Answers a peer from a local engine, within what this node allows.
   async #serve(session, { job_id, model_id, messages, max_tokens, price }) {
     const peerId = session.remotePeerId;
@@ -391,6 +394,8 @@ export class PeerNetwork extends EventEmitter {
     };
     const local = this.#findOffered(model_id);
     if (!local) return refuse('Model not served here');
+    // Refused as busy, so the asker moves on to another peer; demand is not counted against a node that is not serving.
+    if (!this.admits()) return refuse(BUSY_REFUSAL);
     if (this.#serving.size >= this.#settings.get('max_concurrent')) {
       // The raised price goes out before the refusal, so the peer holds it by the time it asks again.
       this.#noteDemand(local.model, true);
