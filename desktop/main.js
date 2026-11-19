@@ -7,13 +7,14 @@ import { app, BrowserWindow, shell } from 'electron';
 import { startSidecar } from '../server/app.js';
 
 const APP_ROOT = fileURLToPath(new URL('..', import.meta.url));
+const ICON = path.join(APP_ROOT, 'build/icon.png');
 const WINDOW_SIZE = { width: 1240, height: 860, minWidth: 380, minHeight: 560 };
 
 function openWindow(appUrl) {
   const window = new BrowserWindow({
     ...WINDOW_SIZE,
     title: app.name,
-    icon: path.join(APP_ROOT, 'sidecar.png'),
+    icon: ICON,
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
   // The window only ever shows the app; other links open in the browser.
@@ -36,6 +37,8 @@ const port = Number(process.env.SIDECAR_PORT ?? DEFAULT_PORT);
 app.whenReady()
   .then(() => startSidecar({ dataDir: app.getPath('userData'), port, apiKey: process.env.SIDECAR_ENGINE_API_KEY }))
   .then(node => {
+    // A packaged app carries its icon; run from source, macOS would show Electron's.
+    if (process.platform === 'darwin' && !app.isPackaged) app.dock.setIcon(ICON);
     openWindow(node.url);
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) openWindow(node.url);

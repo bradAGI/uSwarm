@@ -20,7 +20,8 @@
       "sidecar.png",
       "lib/**",
       "server/**",
-      "desktop/**"
+      "desktop/**",
+      "build/icon.png"
     ],
     "directories": {
       "output": "dist"

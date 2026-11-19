@@ -1,8 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="80" fill="#0c0e12"/>
-  <rect x="24" y="24" width="464" height="464" rx="60" fill="none" stroke="#1a1e27" stroke-width="4"/>
-  <text x="256" y="310" text-anchor="middle" font-family="'Courier New',monospace" font-weight="700" font-size="180" fill="#4f8cff">SC</text>
-  <circle cx="400" cy="120" r="24" fill="#34d399" opacity="0.9"/>
-  <circle cx="400" cy="120" r="12" fill="#0c0e12"/>
-  <circle cx="400" cy="120" r="6" fill="#34d399"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#12707f"/>
+      <stop offset="1" stop-color="#083743"/>
+    </linearGradient>
+  </defs>
+  <!-- The tile sits inside the canvas with the margin desktop platforms expect around an app icon. -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#ground)"/>
+  <rect x="103" y="103" width="818" height="818" rx="183" fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="6"/>
+  <!-- The mark: a wheel with its sidecar. -->
+  <g transform="translate(227 322) scale(19)">
+    <circle cx="9.5" cy="10" r="7.5" fill="none" stroke="#ffffff" stroke-width="3"/>
+    <path d="M17 13.5h6" fill="none" stroke="#ffffff" stroke-width="2.4"/>
+    <circle cx="25" cy="13.5" r="4" fill="#f5b63f"/>
+  </g>
 </svg>
