@@ -13,7 +13,8 @@ import { scratchDir } from './helpers.js';
 import { newIdentities, newIdentity, signedReceipt } from './receipt-fixtures.js';
 
 // A node as far as receipts go: its store, its gossip, and `changed`, emitted whenever it stores a receipt.
-async function node() {
+// `shows(peer, receipt)` is whether it lets a peer see a receipt.
+async function node(shows = () => true) {
   const identity = await newIdentity();
   const receipts = await ReceiptStore.open(join(await scratchDir(), 'receipts.jsonl'), identity.peerId);
   const changed = new EventEmitter();
@@ -25,12 +26,14 @@ async function node() {
   const holds = async count => {
     while (receipts.size < count) await once(changed, 'changed');
   };
-  return { identity, receipts, learn, holds, gossip: new ReceiptGossip({ receipts, learn }) };
+  return { identity, receipts, learn, holds, gossip: new ReceiptGossip({ receipts, learn, shows }) };
 }
 
-// Connects two nodes as a link does. Resolves to each end's session and to `sent`, every message that crossed, by sender.
+// Connects two nodes as a link does. Resolves to each end's session, to `sent`, every message that crossed, by
+// sender, and to `crossed`, which emits `message` as each one arrives.
 async function connect(a, b) {
   const sent = new Map([[a, []], [b, []]]);
+  const crossed = new EventEmitter();
   const ends = new Map();
   const end = (self, other) => new Promise(ready => {
     const session = new WireSession({
@@ -39,6 +42,7 @@ async function connect(a, b) {
       onReady: () => ready(session),
       onMessage: message => {
         sent.get(other).push(message);
+        crossed.emit('message');
         const handle = { receipt_summary: m => self.gossip.summarized(session, m.ids), receipt_request: m => self.gossip.requested(session, m.ids), receipt_batch: m => self.gossip.delivered(session, m.receipts) };
         return handle[message.type](message);
       },
@@ -50,7 +54,7 @@ async function connect(a, b) {
   const [toB, toA] = await Promise.all(opening);
   a.gossip.connected(toB);
   b.gossip.connected(toA);
-  return { toB, toA, sent };
+  return { toB, toA, sent, crossed };
 }
 
 const minted = async count => {
@@ -109,4 +113,25 @@ test('a peer cannot make a node check receipts it did not ask for, or ask for mo
   const open = new Set(requested());
   assert.ok(open.size > 2 && open.size - 2 <= RECEIPT_BURST, `${open.size} receipts asked for`);
   assert.equal(honest.receipts.size, 1);
+});
+
+test('a receipt a node does not let a peer see is never named to it nor sent, even when asked for by id', async () => {
+  const hiddenReceipts = await minted(3);
+  const hiddenParty = hiddenReceipts[0].provider;
+  const a = await node((peer, receipt) => receipt.provider !== hiddenParty && receipt.consumer !== hiddenParty);
+  const b = await node();
+  const shown = await minted(2);
+  for (const receipt of [...hiddenReceipts, ...shown]) await a.learn(receipt);
+  const hidden = await Promise.all(hiddenReceipts.map(receiptId));
+
+  const { toA, sent, crossed } = await connect(a, b);
+  await b.holds(shown.length);
+  // Asked by id for the hidden ones and then for one it may see, A answers in order: once the second answer is in, the first was nothing.
+  a.gossip.advertise(hidden);
+  await toA.send({ type: 'receipt_request', ids: hidden });
+  await toA.send({ type: 'receipt_request', ids: [await receiptId(shown[0])] });
+  while (sent.get(a).filter(m => m.type === 'receipt_batch').length < 2) await once(crossed, 'message');
+  const named = sent.get(a).flatMap(m => m.ids ?? (m.receipts ?? []).map(r => r.provider));
+  assert.ok(!named.some(entry => hidden.includes(entry) || entry === hiddenParty), 'nothing of the hidden receipts crossed');
+  assert.deepEqual(ids(b.receipts), (await Promise.all(shown.map(receiptId))).sort());
 });

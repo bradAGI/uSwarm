@@ -32,15 +32,18 @@ class Allowance {
 // off the path that serves requests.
 //
 // `receipts` is the store, read here and never written; `learn(receipt)` stores a receipt
-// if it verifies and resolves to whether it was added. A peer is anything with `send(message)`.
+// if it verifies and resolves to whether it was added. A peer is anything with `send(message)`,
+// and is named or sent only the receipts `shows(peer, receipt)` lets it see.
 export class ReceiptGossip {
   #receipts;
   #learn;
+  #shows;
   #peers = new Map(); // peer -> { asked, receiving, sending, working }
 
-  constructor({ receipts, learn }) {
+  constructor({ receipts, learn, shows }) {
     this.#receipts = receipts;
     this.#learn = learn;
+    this.#shows = shows;
   }
 
   connected(peer) {
@@ -70,7 +73,7 @@ export class ReceiptGossip {
 
   // A peer asked for receipts: it gets the ones held here, as many as one message and its allowance carry.
   requested(peer, ids) {
-    const held = this.#receipts.select(ids);
+    const held = this.#receipts.select(ids).filter(receipt => this.#shows(peer, receipt));
     const receipts = held.slice(0, this.#peers.get(peer).sending.take(held.length));
     if (receipts.length) peer.send({ type: 'receipt_batch', receipts });
   }
@@ -98,6 +101,7 @@ export class ReceiptGossip {
   }
 
   #name(peer, ids) {
-    if (ids.length) peer.send({ type: 'receipt_summary', ids });
+    const shown = ids.filter(id => this.#shows(peer, this.#receipts.get(id)));
+    if (shown.length) peer.send({ type: 'receipt_summary', ids: shown });
   }
 }
