@@ -4,7 +4,7 @@ import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { watch } from 'node:fs';
-import { stat, writeFile } from 'node:fs/promises';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import { join } from 'node:path';
 
@@ -18,13 +18,13 @@ import { defaultPrice } from '../../lib/pricing.js';
 import { CREDIT_REFUSAL } from '../../lib/protocol.js';
 import { TOP_UP_REQUESTS } from '../../server/accounting.js';
 import { startSidecar } from '../../server/app.js';
-import { SANCTIONED_REFUSAL } from '../../server/cashier.js';
+import { SANCTIONED_REFUSAL, UNSERVED_REFUSAL } from '../../server/cashier.js';
 import { modelIdOf } from '../../server/engines.js';
 import { priceOf } from '../../server/payments.js';
 import { InvalidSettings } from '../../server/settings.js';
 import { chainIdOf, loadOrCreateWallet } from '../../server/wallet.js';
 import { startChain } from './chain.js';
-import { CHAT, ENGINES, joinAsPeer, request, scratchDir, startNode, startNodeProcess, startRelay, startUsagelessEngine, stateWhen } from './helpers.js';
+import { CHAT, ENGINES, ROOT, joinAsPeer, request, scratchDir, startNode, startNodeProcess, startRelay, startUntil, startUsagelessEngine, stateWhen } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;
 // A node that announces itself nowhere and uses no iroh relay reaches no public server.
@@ -382,6 +382,20 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     assert.equal((await believed).status, 200);
     assert.deepEqual((await journalOf(trusting.node)).map(entry => entry.status), ['unconfirmed']);
 
+    // The peer took that payment, as far as the node can tell, and now refuses again with a new quote.
+    // The node does not pay twice in one request, and does not pay this peer again at all.
+    const unserved = blind.quoted(quoteFor(), bound);
+    await peer.until(() => received(peer, 'payment').length === 3);
+    const paidFor = received(peer, 'request').length;
+    claim(blind.link, received(peer, 'payment')[2]);
+    await peer.until(() => received(peer, 'request').length > paidFor);
+    const retried = received(peer, 'request').at(-1);
+    blind.link.send({ type: 'payment_required', job_id: retried.job_id, required: quoteFor(), binding: bound });
+    blind.link.send({ type: 'response', job_id: retried.job_id, error: CREDIT_REFUSAL });
+    assert.equal((await unserved).status, 502);
+    await refusedFor(blind.quoted(quoteFor(), bound), UNSERVED_REFUSAL);
+    assert.equal(received(peer, 'payment').length, 3);
+
     // Whatever was claimed, no token moved.
     assert.deepEqual(await Promise.all([wallet.address, checking.wallet, trusting.wallet].map(m.balance)), [0n, BigInt(funds), BigInt(funds)]);
   });
@@ -642,5 +656,15 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     });
     rebound.resume();
     assert.equal(rebound.statusCode, 403);
+  });
+
+  test('payment values given on the command line are saved as settings, and the switches are not among them', async t => {
+    const dataDir = await scratchDir();
+    const options = ['--port', '0', '--data-dir', dataDir, '--nostr-relays', '', '--dht-bootstrap', '', '--iroh-relays', '',
+      '--payment-price', '1500', '--payment-facilitator', 'https://facilitator.example', '--payment-max-price', '3000', '--payment-max-per-payment', '5000', '--payment-max-per-day', '6000'];
+    await startUntil(t, process.execPath, [join(ROOT, 'server/node.js'), ...options], 'stdout', '"ready"');
+    const saved = JSON.parse(await readFile(join(dataDir, 'settings.json'), 'utf8'));
+    const expected = { payment_price: 1500, payment_facilitator: 'https://facilitator.example', payment_max_price: 3000, payment_max_per_payment: 5000, payment_max_per_day: 6000, accept_payments: false, pay_automatically: false };
+    assert.deepEqual(Object.fromEntries(Object.keys(expected).map(key => [key, saved[key]])), expected);
   });
 });

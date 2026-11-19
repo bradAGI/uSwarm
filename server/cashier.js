@@ -23,6 +23,8 @@ import { WrongChain, bindingFor, bindingStatement, loadOrCreateWallet, loadWalle
 export const SANCTIONED_REFUSAL = 'sanctioned_address';
 // The provider holds no record of the payment.
 export const UNKNOWN_PAYMENT = 'unknown_payment';
+// The provider was paid and still refused for lack of credit. It is not paid again while this node runs.
+export const UNSERVED_REFUSAL = 'paid_and_not_served';
 
 // How long a provider gives a buyer's signed payment to settle, and the longest a buyer lets
 // one stay collectable. Short, so an authorization nobody collected is soon worth nothing.
@@ -67,8 +69,9 @@ export class Cashier {
   #provider;
   // One buyer for the life of the node: it makes payments one at a time, so the daily cap holds.
   #payer = null;
-  // Peers a payment was refused with for sanctions, either way. Not asked or paid again while this node runs.
-  #barred = new Set();
+  // peer id -> why it is not paid again while this node runs: a sanctions list refused a
+  // payment with it, either way, or it took a payment and did not serve.
+  #barred = new Map();
 
   constructor({ identity, settings, walletPath, disclosurePath, journal, denylist, wallet, accepted, confirmationTimeoutMs }) {
     this.#identity = identity;
@@ -261,7 +264,7 @@ export class Cashier {
   // sanctions list or the provider's wallet binding say no; nothing is signed then.
   async pay({ peerId, publicKey }, { required, binding }) {
     if (!this.paying) throw new PaymentError('payments_off', 'Paying automatically is off');
-    if (this.#barred.has(peerId)) throw new PaymentError(SANCTIONED_REFUSAL, 'A payment with this peer was refused over a sanctions list');
+    if (this.#barred.has(peerId)) throw new PaymentError(this.#barred.get(peerId), 'This peer is not paid again until the node restarts');
     const bound = await verifyWalletBinding(binding, publicKey);
     if (!bound || !required.accepts.every(option => isAddressEqual(option.payTo, binding.address))) {
       throw new PaymentError('wrong_binding', 'The address to pay is not shown to belong to this peer');
@@ -279,9 +282,15 @@ export class Cashier {
       return await this.#buyer().pay(required, limits, peerId);
     } catch (e) {
       if (!(e instanceof SanctionedAddress)) throw e;
-      this.#barred.add(peerId);
+      this.#barred.set(peerId, SANCTIONED_REFUSAL);
       throw new PaymentError(SANCTIONED_REFUSAL, e.message);
     }
+  }
+
+  // Call when a provider that was just paid refused the request again for lack of credit.
+  // Whatever the reason, payments are final, so it gets no second one on this node's own decision.
+  notServedBy(peerId) {
+    this.#barred.set(peerId, UNSERVED_REFUSAL);
   }
 
   // Takes a provider's answer about the payment this node signed for it with `nonce`, and
@@ -290,7 +299,7 @@ export class Cashier {
   async resolve(peerId, nonce, settlement) {
     const entry = this.#journal.paidTo(peerId, nonce);
     if (entry?.status !== 'signed') throw new PaymentError(UNKNOWN_PAYMENT, 'No payment of this node\'s is waiting for that answer');
-    if (settlement.errorReason === SANCTIONED_REFUSAL) this.#barred.add(peerId);
+    if (settlement.errorReason === SANCTIONED_REFUSAL) this.#barred.set(peerId, SANCTIONED_REFUSAL);
     if (settlement.errorReason === UNKNOWN_PAYMENT && Date.now() / 1000 > entry.valid_before + LAPSE_GRACE_SECONDS) {
       await this.#journal.record({ ...entry, status: 'lapsed' });
     }
@@ -304,6 +313,8 @@ export class Cashier {
 
   // What to ask `peerId` about on connecting: payments signed for it whose answer never came.
   unsettled(peerId) {
+    // A journal whose wallet file is gone has nobody to ask on behalf of.
+    if (!this.#wallet) return [];
     return this.#journal.unsettled(peerId).slice(0, MAX_QUERIES_PER_CONNECTION)
       .map(entry => ({ payer: this.#wallet.address, nonce: entry.nonce }));
   }

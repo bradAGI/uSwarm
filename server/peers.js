@@ -221,6 +221,10 @@ export class PeerNetwork extends EventEmitter {
           queue.push(session);
           continue;
         }
+        if (e instanceof PeerWantsPayment && paid.has(session)) {
+          console.warn(`[p2p] ${peerId} was paid and refused again for lack of credit; it is not paid again until this node restarts`);
+          this.#cashier.notServedBy(peerId);
+        }
         // A peer that declined the content did what it is there to do, and the next one may judge otherwise.
         if (e instanceof PeerDeclinedContent) continue;
         // A stale price is this node's outdated view, so it does not count against the peer.
