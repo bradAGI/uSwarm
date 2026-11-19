@@ -469,6 +469,26 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <p class="hint">Engines running here at their usual addresses are listed for you.</p>
         <label for="engine-address">Add one by address</label>
         <div class="inline"><input type="url" id="engine-address" placeholder="http://192.168.1.20:8000/v1" spellcheck="false"><button type="button" class="btn" id="engine-add">Add</button></div>
+
+        <h3>Cluster: one model across your own machines</h3>
+        <p class="banner" id="cluster-warning"><span>llama.cpp's <code>rpc-server</code> has no password of its own. Sidecar starts it only for machines you paired, and only an authenticated tunnel reaches it, but the model's data crosses your network unencrypted. Use a cluster on a network you trust, such as your home or office LAN, never on public Wi-Fi.</span></p>
+        <label>Network</label>
+        <div class="choices"><label class="choice"><input type="checkbox" id="c-cluster_network_trusted" data-cluster-setting="cluster_network_trusted"><span class="choice-main"><strong>My machines share a network I trust</strong><span>Needed to help or to start a cluster.</span></span></label></div>
+        <label>Your machines</label><div class="choices" id="cluster-machines"></div>
+        <label for="cluster-pair-peer">Pair a machine</label>
+        <div class="inline"><select id="cluster-pair-peer" aria-label="Connected machine"></select><input type="text" id="cluster-pair-code" placeholder="Code it shows" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="cluster-pair">Pair</button></div>
+        <p class="hint">Press Show a code on the other machine, then type that code here.</p>
+        <label>Pairing code</label>
+        <div class="inline"><button type="button" class="btn" id="cluster-show-code">Show a code</button><strong class="mono" id="cluster-code"></strong></div>
+        <label>Help my other machines</label>
+        <div class="choices"><label class="choice"><input type="checkbox" id="c-cluster_helper" data-cluster-setting="cluster_helper"><span class="choice-main"><strong>Lend this machine's memory</strong><span id="cluster-helping"></span></span></label></div>
+        <label for="c-cluster_interface">Listen on</label><select id="c-cluster_interface" data-cluster-setting="cluster_interface"></select>
+        <p class="hint">The network your other machines reach this one on. rpc-server itself listens on this machine alone.</p>
+        <label>Helpers for this machine</label><div class="choices" id="cluster-helpers"></div>
+        <label for="c-cluster_model">Model file</label><input type="text" id="c-cluster_model" data-cluster-setting="cluster_model" placeholder="/models/model.gguf" spellcheck="false">
+        <label>Cluster engine</label>
+        <div class="inline"><span class="state" id="cluster-engine-state"></span><button type="button" class="btn" id="cluster-start">Start</button><button type="button" class="btn" id="cluster-stop">Stop</button></div>
+        <p class="hint" id="cluster-engine-note"></p>
       </div>
 
       <div class="group" data-section="sharing" role="tabpanel" hidden>
@@ -694,7 +714,7 @@ function allModels() {
   const byId = new Map();
   for (const engine of state.engines) {
     for (const model of engine.models) {
-      if (!byId.has(model.model_id)) byId.set(model.model_id, { ...model.facts, ...model, local: true, source: engine.url });
+      if (!byId.has(model.model_id)) byId.set(model.model_id, { ...model.facts, ...model, local: true, source: engine.url, cluster: engine.cluster });
     }
   }
   for (const model of state.network_models) byId.set(model.model_id, { ...model, local: false, source: plural(model.peers, 'peer') });
@@ -715,6 +735,7 @@ function applyState(next) {
   renderModeration();
   renderLeaderboard();
   renderEngineChoices();
+  renderCluster();
   renderDesktopSettings();
   renderPayments();
   if (first) {
@@ -1026,6 +1047,7 @@ const MODEL_TABS = {
       [model.local ? 'Engine\'s name' : 'Peers\' name', esc(model.name)],
       ['Declared name', esc(model.declared_name ?? 'None')],
       ['Runs on', esc(model.local ? `This device, through ${model.source}` : `${model.source} on the network, by their account of it`)],
+      ...(model.cluster ? [['Spread across', `This device and ${model.cluster.helpers.map(helper => esc(machineName(helper.peer_id))).join(', ')}, your own machines`]] : []),
       ['Format', esc(formatOf(model)) || 'Not known'],
       ['Parameters', model.parameters ? model.parameters.toLocaleString() : 'Not known'],
       ['Size', size],
@@ -1776,6 +1798,111 @@ $('engine-add').addEventListener('click', async () => {
   await useEngines([...new Set([...state.engines.map(engine => engine.url), url])]);
   if (state.engines.some(engine => engine.url === url)) $('engine-address').value = '';
 });
+
+// ============================================================
+// Cluster: one model across the owner's own machines
+// ============================================================
+const ENGINE_STATES = { stopped: ['', 'Stopped'], starting: ['kept', 'Starting'], running: ['ok', 'Running'], failed: ['err', 'Failed'] };
+const MEBIBYTE = 1024 * 1024;
+// One of the owner's machines by the nickname it goes by, when it is connected.
+const machineName = peerId => peerName({ peer_id: peerId, nickname: state.peers.find(peer => peer.peer_id === peerId)?.nickname ?? '' });
+// Fields whose change is on its way to the node, which a pushed state must not put back.
+const savingCluster = new Set();
+
+function renderCluster() {
+  const { cluster, settings } = state;
+  part('cluster-machines').html = cluster.machines.map(machine => `<div class="choice">
+      <span class="choice-main"><strong>${esc(machineName(machine.peer_id))}</strong><span class="mono">${esc(machine.peer_id)}</span></span>
+      <span class="state" data-tone="${machine.connected ? 'ok' : ''}">${machine.connected ? 'Connected' : 'Not connected'}</span>
+      <button type="button" class="btn" data-forget="${esc(machine.peer_id)}">Forget</button>
+    </div>`).join('') || '<p class="empty">None yet. Pair one below.</p>';
+  const strangers = state.peers.filter(peer => !settings.own_machines.includes(peer.peer_id));
+  part('cluster-pair-peer').html = strangers.map(peer => `<option value="${esc(peer.peer_id)}">${esc(peerName(peer))}</option>`).join('')
+    || '<option value="">No other machine is connected</option>';
+  $('cluster-code').textContent = cluster.pairing ? `${cluster.pairing.code}, until ${new Date(cluster.pairing.expires_at).toLocaleTimeString()}` : '';
+
+  const choices = [...cluster.interfaces];
+  if (settings.cluster_interface && !choices.some(choice => choice.address === settings.cluster_interface)) choices.push({ name: 'gone', address: settings.cluster_interface, internal: false });
+  part('c-cluster_interface').html = `<option value="">Choose an interface</option>${choices.map(choice =>
+    `<option value="${esc(choice.address)}">${esc(choice.name)} ${esc(choice.address)}${choice.internal ? ' (this machine only)' : ''}</option>`).join('')}`;
+  for (const key of ['cluster_network_trusted', 'cluster_helper']) if (!savingCluster.has(key)) $(`c-${key}`).checked = settings[key];
+  for (const key of ['cluster_interface', 'cluster_model']) if (!savingCluster.has(key) && document.activeElement !== $(`c-${key}`)) $(`c-${key}`).value = settings[key];
+  $('cluster-helping').textContent = cluster.helping
+    ? `Lending to ${machineName(cluster.helping.main)}, reached at ${cluster.helping.address}`
+    : settings.cluster_helper ? 'Ready for whichever of your machines asks' : 'Your machines cannot use this one';
+
+  part('cluster-helpers').html = cluster.machines.map(machine => `<label class="choice">
+      <input type="checkbox" data-cluster-helper="${esc(machine.peer_id)}"${settings.cluster_helpers.includes(machine.peer_id) ? ' checked' : ''}>
+      <span class="choice-main"><strong>${esc(machineName(machine.peer_id))}</strong></span>
+    </label>`).join('') || '<p class="empty">Pair a machine first.</p>';
+  const { engine } = cluster;
+  const [tone, label] = ENGINE_STATES[engine.status];
+  $('cluster-engine-state').dataset.tone = tone;
+  $('cluster-engine-state').textContent = label;
+  $('cluster-start').disabled = engine.status === 'running' || engine.status === 'starting';
+  $('cluster-stop').disabled = engine.status === 'stopped' || engine.status === 'failed';
+  const lenders = engine.helpers.map(helper => `${machineName(helper.peer_id)} (${fmtSize(helper.memory?.total_mib * MEBIBYTE) || 'memory not known'})`).join(', ');
+  $('cluster-engine-note').textContent = engine.status === 'running' ? `Serving ${engine.model} at ${engine.url}, across this machine and ${lenders}. It is listed with your models.`
+    : engine.error ?? 'Runs the model file with llama-server, spread over this machine and the helpers you chose.';
+}
+
+// Each cluster setting takes effect as soon as it is changed.
+async function saveCluster(patch, keys = Object.keys(patch)) {
+  for (const key of keys) savingCluster.add(key);
+  try {
+    applyState(await api('PUT', '/api/settings', patch));
+    showSettingsStatus('Settings saved', 'ok');
+  } catch (err) {
+    showSettingsStatus(Object.values(err.errors ?? {}).join('; ') || err.message, 'err');
+  } finally {
+    for (const key of keys) savingCluster.delete(key);
+    // What is on screen is drawn again from the node, whether or not it took the change.
+    for (const id of ['cluster-helpers', 'cluster-machines']) drawnParts.delete(id);
+    renderCluster();
+  }
+}
+
+// A request about the cluster, with its outcome in the status line.
+async function clusterAction(path, body, done) {
+  try {
+    applyState(await api('POST', path, body));
+    if (done) showSettingsStatus(done, 'ok');
+  } catch (err) {
+    showSettingsStatus(err.message, 'err');
+  }
+}
+
+$('settings-form').addEventListener('change', e => {
+  const field = e.target;
+  const key = field.dataset.clusterSetting;
+  if (key) saveCluster({ [key]: field.type === 'checkbox' ? field.checked : field.value.trim() });
+  if (field.dataset.clusterHelper) {
+    saveCluster({ cluster_helpers: [...$('cluster-helpers').querySelectorAll('input:checked')].map(box => box.dataset.clusterHelper) });
+  }
+});
+$('cluster-machines').addEventListener('click', e => {
+  const peerId = e.target.closest('[data-forget]')?.dataset.forget;
+  if (!peerId) return;
+  const without = list => list.filter(id => id !== peerId);
+  saveCluster({ own_machines: without(state.settings.own_machines), cluster_helpers: without(state.settings.cluster_helpers) });
+});
+$('cluster-show-code').addEventListener('click', () => clusterAction('/api/cluster/pairing', {}));
+async function pairMachine() {
+  const peerId = $('cluster-pair-peer').value;
+  const code = $('cluster-pair-code').value.trim();
+  if (!peerId || !code) return showSettingsStatus('Choose a connected machine and type the code it shows', 'err');
+  await clusterAction('/api/cluster/pair', { peer_id: peerId, code }, 'Paired');
+  if (state.settings.own_machines.includes(peerId)) $('cluster-pair-code').value = '';
+}
+$('cluster-pair').addEventListener('click', pairMachine);
+$('cluster-pair-code').addEventListener('keydown', e => {
+  if (e.key !== 'Enter') return;
+  // Enter here pairs; it must not save the rest of the form.
+  e.preventDefault();
+  pairMachine();
+});
+$('cluster-start').addEventListener('click', () => clusterAction('/api/cluster/start', {}, 'Cluster started'));
+$('cluster-stop').addEventListener('click', () => clusterAction('/api/cluster/stop', {}, 'Cluster stopped'));
 
 function fillSettings() {
   for (const [key, field] of Object.entries(SETTING_FIELDS)) $(`s-${key}`).value = field.show(state.settings[key]);

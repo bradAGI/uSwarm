@@ -9,6 +9,8 @@ import { chmod, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 
+import { _electron as electron } from 'playwright';
+
 import { parseMessage } from '../../lib/protocol.js';
 import { MAX_PAIRING_ATTEMPTS, Pairing } from '../../server/cluster.js';
 import { findProgram } from '../../server/cluster-programs.js';
@@ -250,4 +252,58 @@ test('a peer that is not one of the owner\'s machines is refused, cannot pair wi
   const state = await stateOf(helper);
   assert.deepEqual([state.settings.own_machines, state.cluster.helping], [[], null]);
   assert.deepEqual(await descendants(helper.pid), []);
+});
+
+// The page of a node, in an Electron window, opened on Settings, Engines.
+async function openEnginesSettings(t, node) {
+  const app = await electron.launch({ args: [join(ROOT, 'tests/js/page-window.js'), node.url] });
+  t.after(() => app.close());
+  const page = await app.firstWindow();
+  await page.locator('#disclaimer-accept-btn').click();
+  await page.locator('#nav [data-view="settings"]').click();
+  await page.locator('#settings-tabs [data-section="engines"]').click();
+  return page;
+}
+
+// Resolves once the node has answered the request to `path` that `action` sends.
+async function answered(page, path, action) {
+  await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname === path), action]);
+}
+
+test('the owner pairs two machines, lends one, and starts and stops the cluster from the page', { timeout: TIMEOUT_MS }, async t => {
+  const relay = await startRelay(t);
+  const [helper, main] = [await startMachine(t, relay), await startMachine(t, relay)];
+  await Promise.all([meets(main, helper), meets(helper, main)]);
+  const [helperPage, mainPage] = [await openEnginesSettings(t, helper), await openEnginesSettings(t, main)];
+
+  // Helping is refused until an interface is chosen and the network is vouched for, and then taken.
+  await answered(helperPage, '/api/settings', helperPage.locator('#c-cluster_helper').check());
+  assert.equal((await stateOf(helper)).settings.cluster_helper, false);
+  await answered(helperPage, '/api/settings', helperPage.locator('#c-cluster_network_trusted').check());
+  await answered(helperPage, '/api/settings', helperPage.locator('#c-cluster_interface').selectOption('127.0.0.1'));
+  await answered(helperPage, '/api/settings', helperPage.locator('#c-cluster_helper').check());
+  const { settings } = await stateOf(helper);
+  assert.deepEqual([settings.cluster_helper, settings.cluster_interface, settings.cluster_network_trusted], [true, '127.0.0.1', true]);
+
+  // The code one page shows pairs the machine the other page names.
+  await answered(helperPage, '/api/cluster/pairing', helperPage.locator('#cluster-show-code').click());
+  const { code } = (await stateOf(helper)).cluster.pairing;
+  await mainPage.locator('#cluster-pair-peer').selectOption(helper.peerId);
+  await mainPage.locator('#cluster-pair-code').fill(code.toLowerCase());
+  await answered(mainPage, '/api/cluster/pair', mainPage.locator('#cluster-pair-code').press('Enter'));
+  assert.deepEqual([(await stateOf(main)).settings.own_machines, (await stateOf(helper)).settings.own_machines], [[helper.peerId], [main.peerId]]);
+
+  await answered(mainPage, '/api/settings', mainPage.locator('#c-cluster_network_trusted').check());
+  await answered(mainPage, '/api/settings', mainPage.locator(`[data-cluster-helper="${helper.peerId}"]`).check());
+  await mainPage.locator('#c-cluster_model').fill(MODEL);
+  await answered(mainPage, '/api/settings', mainPage.locator('#c-cluster_model').press('Tab'));
+  await answered(mainPage, '/api/cluster/start', mainPage.locator('#cluster-start').click());
+  const running = (await stateOf(main)).cluster.engine;
+  assert.deepEqual([running.status, running.helpers.map(h => h.peer_id)], ['running', [helper.peerId]]);
+  assert.equal((await stateOf(helper)).cluster.helping.main, main.peerId);
+
+  await answered(mainPage, '/api/cluster/stop', mainPage.locator('#cluster-stop').click());
+  assert.equal((await stateOf(main)).cluster.engine.status, 'stopped');
+  assert.equal((await stateOf(helper)).cluster.helping, null);
+  assert.ok(!alive(running.pid));
 });
