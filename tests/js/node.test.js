@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { copyFile, readdir, readFile, stat, truncate, writeFile } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
-import { join, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 
 import { DEFAULT_REFUSE_THRESHOLD, billedRequest, worstCaseTokens } from '../../lib/credits.js';
 import { defaultPrice } from '../../lib/pricing.js';
@@ -128,7 +128,10 @@ test('a node without the model is answered by a peer at its posted price, both b
   const worstCase = basePrice * worstCaseTokens(CHAT.messages, CHAT.max_tokens);
   // The model declares no license: it is shared for credit, marked as unknown, and not for sale.
   assert.deepEqual([offered.license.sharing, offered.shared, offered.shareable, offered.sellable], ['unknown', true, true, false]);
-  assert.deepEqual(seen.network_models.map(m => [m.model_id, m.verified, m.fingerprint, m.name, m.peers, m.price]), [[modelId, true, MODEL_FINGERPRINT, engine.model, 1, basePrice]]);
+  // An engine started on a file names the model by its path; peers are told the file's name
+  // only, since the path would show them how the owner's disk is laid out, user name and all.
+  assert.deepEqual(seen.network_models.map(m => [m.model_id, m.verified, m.fingerprint, m.name, m.peers, m.price]), [[modelId, true, MODEL_FINGERPRINT, basename(engine.model), 1, basePrice]]);
+  assert.ok(!JSON.stringify(seen).includes(dirname(engine.model)), 'no peer is told where the owner keeps a model');
   // What the consumer is shown of the model is what the provider read of its copy.
   const [claimed] = seen.network_models;
   assert.deepEqual(
@@ -1222,7 +1225,8 @@ test('a model that cannot chat is found out when its owner shares it, never befo
 
   const consumer = await startNode(t, swarm);
   const seen = await stateWhen(consumer, state => state.network_models.length > 0);
-  assert.deepEqual([seen.network_models.map(model => model.model_id), seen.peers.map(peer => peer.models)], [[MODEL_ID], [[engine.model]]]);
+  // Peers know the model by its file's name, never by where the owner keeps it.
+  assert.deepEqual([seen.network_models.map(model => model.model_id), seen.peers.map(peer => peer.models)], [[MODEL_ID], [[basename(engine.model)]]]);
   assert.equal((await request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: speech.model })).status, 404);
 
   // What was learned of a fingerprinted model is kept: after a restart it is offered at once.

@@ -14,7 +14,7 @@ import { dirname, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 
 import { normalizeFingerprint } from '../../lib/protocol.js';
-import { Engine, modelIdOf } from '../../server/engines.js';
+import { Engine, modelIdOf, publicName } from '../../server/engines.js';
 import { readGguf } from '../../server/gguf-header.js';
 import { countWeights, findSnapshot, hubCacheDir, readConfig } from '../../server/hf-snapshot.js';
 import { LICENSE_TERMS, PERMISSIONS, UNKNOWN_TERMS, licenseKey, termsOf } from '../../server/license-terms.js';
@@ -438,4 +438,16 @@ test('Ollama states the SHA-256 of the weights it holds, the same its registry p
   assert.deepEqual([facts.license, facts.license_source], [{ id: 'apache-2.0', name: null, link: null }, 'ollama']);
   assertWellFormed(facts);
   assert.equal(described.get('never-pulled:latest').source, null);
+});
+
+test('a model named by a file path is told to peers by the file name, and every other name is told as it is', () => {
+  const files = ['/Users/someone/models/a.gguf', '/home/someone/x/b.gguf', 'C:\\Users\\someone\\models\\c.gguf', 'D:/llm/d.gguf', '\\\\server\\share\\e.gguf'];
+  for (const path of files) {
+    const told = publicName(path);
+    assert.ok(path.endsWith(told) && told.length > 0, path);
+    assert.ok(!/[\\/]/.test(told), `${path} became ${told}`);
+  }
+  for (const name of ['mlx-community/Qwen3-0.6B-4bit', 'qwen3:8b', 'stories', 'models/relative.gguf', 'org/repo@main']) {
+    assert.equal(publicName(name), name);
+  }
 });

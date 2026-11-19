@@ -7,7 +7,7 @@ import { boundedMultiplier, farAboveTypical, postedPrice, steppedMultiplier, typ
 import { BUSY_REFUSAL, CONTENT_REFUSAL, COUNTERSIGN_REFUSAL, CREDIT_REFUSAL, MAX_FRAGMENT_LENGTH, PRICE_REFUSAL } from '../lib/protocol.js';
 import { NO_OBSERVATIONS, afterFailure, afterSuccess, rankProviders, successRate, tokensPerSecond } from '../lib/provider-score.js';
 import { receiptId } from '../lib/receipts.js';
-import { modelIdOf } from './engines.js';
+import { modelIdOf, publicName } from './engines.js';
 import { licenseKey } from './license-terms.js';
 import { maySell, mayShare } from './licenses.js';
 import { PaymentError } from './payments.js';
@@ -381,7 +381,7 @@ export class PeerNetwork extends EventEmitter {
       type: 'catalog',
       models: this.#offered().map(({ model }) => ({
         model_id: model.model_id,
-        name: model.name,
+        name: publicName(model.name),
         price: this.price(model),
         fingerprint: model.fingerprint,
         ...Object.fromEntries(ADVERTISED_FACTS.map(field => [field, model.facts[field]])),

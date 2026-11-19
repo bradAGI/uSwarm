@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isAbsolute, win32 } from 'node:path';
 
 import { UNMETERED_REFUSAL } from '../lib/protocol.js';
 import { sseEvents } from '../lib/sse.js';
@@ -20,6 +21,12 @@ const isCount = value => Number.isInteger(value) && value >= 0;
 // there is, and equal names are taken for the same model. The two never share an id.
 export const modelIdOf = (fingerprint, name) =>
   createHash('sha256').update(fingerprint ? `${fingerprint.kind}\n${fingerprint.value}` : `${NAMED}\n${name}`).digest('hex');
+
+// The name peers are told a model by. An engine started on a file (llama-server without
+// --alias) names the model by its absolute path, which would show every peer how the owner's
+// disk is laid out, user name included; the file's own name is all a peer needs.
+// win32.basename splits on both separators, so it serves paths from either kind of system.
+export const publicName = name => (isAbsolute(name) || win32.isAbsolute(name) ? win32.basename(name) : name);
 
 export class EngineError extends Error {}
 
@@ -226,7 +233,7 @@ export class EngineRegistry {
   }
 
   #model(name, { fingerprint, hashing, ...facts }, before) {
-    const model_id = modelIdOf(fingerprint, name);
+    const model_id = modelIdOf(fingerprint, publicName(name));
     const verified = fingerprint !== null;
     return {
       model_id,
