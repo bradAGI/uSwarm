@@ -368,15 +368,24 @@ Each node generates an ECDSA key pair on first run and keeps it in its data dire
 
 ## Payments (optional)
 
-Payments are off, and nothing in a running node uses them yet. What exists so far is the core, as modules with tests; the peer protocol, the settings and the page do not know about it.
+Payments are off. Credit earned by serving stays the way peers trade, and nothing about it changes when payments are on. They add one thing: a node that has no credit left with a provider can buy some from that provider, in USDC on Base, straight from its own wallet to the provider's. None of this is legal or tax advice; read the [operator's guide](docs/OPERATORS.md) first.
 
-The design: a node keeps one wallet of its own, and a peer that has run out of credit with a provider can buy credits from that provider in USDC with the [x402](https://docs.x402.org) protocol (`exact` scheme, an EIP-3009 transfer authorization). The buyer signs, a facilitator the provider chose submits the transfer, and the provider grants the credits once it has settled on chain.
+There are two switches under Settings, Payments, and they are separate: **accept payments** (sell credit) and **pay automatically** (buy it). Neither can be turned on until you have accepted the disclosure the page shows; the node stores which text you accepted and when, and asks again when the text changes.
 
-- `server/wallet.js`: the wallet. Its key is generated on first use and kept in the data directory, readable only by you; it never leaves your machine. The peer identity and the wallet sign a statement that binds them to each other.
-- `server/payments.js`: both sides of a payment as standard x402 v2 objects, and the payment journal (`payments.jsonl`, with a CSV export for tax records). A provider checks network, token, recipient, amount, expiry and replays itself before the facilitator sees a payment; a buyer pays only within a maximum price, a cap per payment and a cap per 24 hours.
-- `server/sanctions.js`: a denylist of wallet addresses checked before paying or accepting payment. It reads plain text files, one address per line, `#` for comments: your own, a snapshot shipped in `server/ofac-snapshot.txt`, and a fresh copy that `updateOfacList` downloads from the US Treasury's [SDN list](https://www.treasury.gov/ofac/downloads/sdn.xml).
+**How a payment goes.** A request that would pass a peer's credit line is refused, as always. A provider that accepts payments first sends the peer standard [x402](https://docs.x402.org) terms (`exact` scheme, an EIP-3009 transfer authorization): so many credits, at its price in USDC per 1,000 credits, to its address, with a signed binding that shows the address belongs to that peer. A node that pays automatically asks every other provider first, and pays only if nobody answers without payment and the terms are within its limits. It signs, the provider's facilitator submits the transfer, the provider records the credit once the transfer has settled, and the node asks again.
 
-What it does not do: the project runs no facilitator, takes no fee, and never holds anyone's funds or keys. There is no default facilitator; the owner names one by URL, or settles through their own gas-funded account. Bought credits are recorded in the journal, apart from the credits earned by serving, so they stay out of the leaderboard. Credits cannot be transferred or cashed out. USDC is booked at one US dollar.
+- **How much is asked.** Enough for the request in hand four times over, and at least `payment_min_sale`. What is bought pays first for what the peer was already served, so a peer you extend credit to is served first and pays afterwards, a little at a time; one you extend none buys a little ahead.
+- **The buyer's limits.** A maximum price per 1,000 credits, a cap per payment, a cap per 24 hours, one network and one token, the wallet's balance, and the sanctions list. Past any of them nothing is signed. A provider that was paid and still refuses for lack of credit is not paid again until the node restarts.
+- **What bought credit is.** Credit with that one provider, for models whose license allows paid serving. It is recorded apart from credit earned by serving, is never standing and is on no leaderboard, and cannot be moved to another peer or turned back into money. A payment buys credit, not a particular answer: the content check applies to paid requests as to any other.
+- **Licenses.** A model is priced in money only when its license is known to allow paid serving. Any other is still served for credit.
+- **Finality.** A transfer cannot be reversed. A payment whose answer was lost is asked about again when the two nodes next connect, and the provider answers from its journal, so it is neither lost nor made twice.
+- **Checking the provider.** With an RPC server set, your node checks on the chain that the transaction the provider reports really used your authorization, before it calls the payment final. Without one it records the payment as unconfirmed, and the page says so.
+
+**The wallet.** Each node has one, created on your machine the first time a switch is on, its key in `wallet.json` in the data directory, readable only by you. It is a hot wallet for small amounts: whoever can read the data directory can spend it, and losing the directory loses the funds. The page shows its address, its balance, what you have spent and earned, the latest payments, and an export of every payment as CSV. It shows the recovery key only after you confirm.
+
+**Who settles.** A facilitator is a service that checks a payment, submits it and pays the gas. The project runs none, and none is set by default: you name one by URL, or let your node submit transfers itself through your RPC server, from its own wallet, which then needs ETH for gas. Settling by yourself screens nobody beyond the address list on your machine: `server/ofac-snapshot.txt`, a dated copy of the addresses on the US Treasury's [SDN list](https://www.treasury.gov/ofac/downloads/sdn.xml), plus your own `sanctions.txt` in the data directory (one address per line, read at start). A `sanctions-ofac.txt` beside it is read as well: `updateOfacList` in `server/sanctions.js` writes a current one from the Treasury's list, but nothing in the node runs it yet, so keeping the list fresh is up to you.
+
+What the project does not do: it holds nobody's funds or keys, routes no payment, takes no fee, and operates no facilitator. USDC is booked at one US dollar.
 
 ## Settings
 
@@ -399,6 +408,17 @@ Edit these in the app, or pass them when starting a node. They are saved in `set
 | `nostr_relays` | `--nostr-relays` | nine public Nostr relays | Nostr relays (`ws` or `wss` URLs) where nodes find each other; empty to use none |
 | `dht_bootstrap` | `--dht-bootstrap` | two public entry points | Entry points to the BitTorrent DHT (`host:port`, IPv4), where nodes also find each other; empty to stay out of the DHT |
 | `iroh_relays` | `--iroh-relays` | iroh's four public relays | iroh relays (`http` or `https` URLs) that help nodes connect |
+| `accept_payments` | (none; the page, after its disclosure) | `false` | Sell credit to a peer that has none left, for models whose license allows paid serving |
+| `payment_price` | `--payment-price` | none | What 1,000 credits cost, in base units of the token (USDC: `1000000` is one dollar). Required to accept payments. The page proposes `1000`: one dollar per million tokens of a model priced at one credit per token |
+| `payment_min_sale` | (none) | `10000` | The least a peer is asked to pay at a time, in base units |
+| `payment_facilitator` | `--payment-facilitator` | none | Who settles what you are paid: an x402 facilitator's URL, or `self`. Required to accept payments |
+| `payment_pay_to`, `payment_pay_to_signature` | (none; the page) | (empty) | An address to be paid at instead of the node's wallet, and that wallet's signature of the statement the page shows |
+| `payment_network`, `payment_asset` | (none; the page) | Base (`eip155:8453`) and its USDC | The chain and token of payments, both ways. The page also offers Base Sepolia, for testing |
+| `payment_rpc_url` | (none; the page) | (empty) | JSON-RPC server of that chain: for the balance, for checking payments made, and for settling by yourself. Never shown again in full |
+| `pay_automatically` | (none; the page, after its disclosure) | `false` | Buy credit from a provider that refuses for lack of it |
+| `payment_max_price` | `--payment-max-price` | `2000` | Most paid for 1,000 credits, in base units |
+| `payment_max_per_payment` | `--payment-max-per-payment` | `100000` | Most paid at a time, in base units (ten cents) |
+| `payment_max_per_day` | `--payment-max-per-day` | `1000000` | Most paid in any 24 hours, in base units (one dollar) |
 | `shared_models` | `--share` (repeat it), the Models list or `PUT /api/settings` | none | Names of your models, as their engines report them, that are offered to peers (256 at most). Every other model is private |
 | `share_when_idle` | (none; desktop app) | `false` | Serve peers only once keyboard and mouse have been untouched for `idle_minutes` |
 | `idle_minutes` | (none; desktop app) | `10` | Minutes away before peers are served, when `share_when_idle` is on |
@@ -412,9 +432,11 @@ Earlier versions shared every model except those in `private_models`. A settings
 
 The data directory also holds the identity key, the ledger (`ledger.json`), the receipts (`receipts.jsonl`) and what was read of your model files (`model-facts.json`: headers, hashes, and whether a model answered a chat; delete it and it is worked out again). Two more files in it are yours to write, and are read when the node starts: `blocked-terms.txt`, words and phrases the content check refuses (one per line, `#` for comments), and `licenses.json`, the license terms you hold for your models.
 
+The data directory also holds the identity key, the ledger (`ledger.json`) and the receipts (`receipts.jsonl`) and, once payments were ever switched on, the wallet's key (`wallet.json`), the payment records (`payments.jsonl`) and the disclosure you accepted (`payment-disclosure.json`). Three more files in it are yours to write, and are read when the node starts: `blocked-terms.txt`, words and phrases the content check refuses (one per line, `#` for comments), `licenses.json`, the license terms you hold for your models, and `sanctions.txt`, wallet addresses your node neither pays nor accepts payment from.
+
 ## Operators
 
-If you serve other people, read the [operator's guide](docs/OPERATORS.md): what a peer can see, what the content check does and does not do, what to do about illegal content, model licenses, taxes and sanctions.
+If you serve other people, read the [operator's guide](docs/OPERATORS.md): what a peer can see, what the content check does and does not do, what to do about illegal content, model licenses, and what taking or making payments makes you responsible for.
 
 ## Project structure
 

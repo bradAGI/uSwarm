@@ -8,8 +8,11 @@ import { join } from 'node:path';
 
 import electronBinary from 'electron';
 import { _electron as electron } from 'playwright';
+import { privateKeyToAccount } from 'viem/accounts';
 
+import { fromBaseUnits } from '../../lib/money.js';
 import { SHARING } from '../../server/sharing.js';
+import { startChain } from './chain.js';
 import { CHAT, ENGINES, MODEL_ID, ROOT, pushedStateWhen, request, scratchDir, sharing, startNode, startRelay, stateWhen } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;
@@ -42,10 +45,12 @@ async function openApp(t, profile, executablePath) {
 }
 
 // The first-run notice is kept per page address, and a free port gives each launch a new one,
-// so it may or may not be showing.
+// so it may or may not be showing. The page decides that in the same turn in which it first
+// draws the sidebar's entries, so those are what is waited for: the empty sidebar is there
+// before the page has run at all.
 async function acceptNotice(page) {
   const notice = page.locator('#disclaimer-accept-btn');
-  await page.locator('#nav').waitFor();
+  await page.locator('#nav button').first().waitFor();
   if (await notice.isVisible()) await notice.click();
 }
 
@@ -463,6 +468,67 @@ test('peers are turned away as busy while sharing is paused or waiting for the o
   await page.locator('#settings-status.err').waitFor();
   assert.equal(await page.locator('#d-idle_minutes').inputValue(), '0');
   assert.deepEqual(await readJson(join(profile, 'settings.json')), kept);
+});
+
+test('payments are switched on in the page only through the disclosure, the page shows the node\'s own wallet and its balance, and the export holds every payment', { timeout: TIMEOUT_MS }, async t => {
+  // A chain in this process: the app pays on it, and no public chain or server is involved.
+  const chain = await startChain();
+  t.after(() => chain.close());
+  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
+  const asset = { address: await chain.deployToken(), name: 'USD Coin', version: '2', decimals: 6 };
+  const swarm = { ...ALONE, nostr_relays: [relay.url], price_floor: 1, price_ceiling: 1, payment_network: chain.network, payment_asset: asset, payment_rpc_url: chain.rpcUrl };
+  const accept = async node => {
+    const { version } = (await stateOf(node)).payments.disclosure;
+    assert.equal((await request(node, 'POST', '/api/payments/disclosure', { version })).status, 200);
+  };
+
+  // A provider that gives no credit and sells it, at five cents for 1,000 credits.
+  const providerDir = await scratchDir();
+  await writeFile(join(providerDir, 'licenses.json'), JSON.stringify({ [engine.model]: { license: 'Terms that allow paid serving', sharing: 'allowed', paid_serving: 'allowed' } }));
+  const provider = await startNode(t, { ...swarm, ...sharing(engine), refuse_threshold: -1, payment_facilitator: 'self', payment_price: 50_000, payment_min_sale: 1 }, providerDir);
+  await accept(provider);
+  await chain.fundGas((await request(provider, 'PUT', '/api/settings', { accept_payments: true })).body.payments.wallet);
+
+  const { page, profile, node } = await launchApp(t, swarm);
+  await acceptNotice(page);
+  await page.locator('#nav [data-view="settings"]').click();
+  await page.locator('#payments-toggle').click();
+  await page.locator('#p-pay_automatically').check();
+  await page.locator('#p-payment_max_price').fill('0.05');
+  await page.locator('#payments-save').click();
+
+  // Saving shows the disclosure. Until it is accepted nothing is switched on and no wallet exists.
+  await page.locator('#payment-disclosure-accept').waitFor();
+  const before = await stateOf(node);
+  assert.deepEqual([before.settings.pay_automatically, before.payments.paying, before.payments.wallet, before.payments.disclosure.accepted], [false, false, null, null]);
+  await assert.rejects(readFile(join(profile, 'wallet.json')), { code: 'ENOENT' });
+  await answered(page, page.locator('#payment-disclosure-accept').click());
+  const on = await stateOf(node);
+  assert.deepEqual([on.settings.pay_automatically, on.settings.payment_max_price, on.payments.paying, on.payments.disclosure.accepted.version], [true, 50_000, true, on.payments.disclosure.version]);
+
+  // The address the page shows is that of the key in the profile, and its balance is the chain's.
+  await page.locator('#wallet-address').waitFor();
+  const shown = await page.locator('#wallet-address').inputValue();
+  assert.equal(shown, privateKeyToAccount((await readJson(join(profile, 'wallet.json'))).privateKey).address);
+  const funds = 10_000_000n;
+  await chain.mint(asset.address, shown, funds);
+
+  // The app has no credit with the provider: its chat is paid for from that wallet.
+  await pushedStateWhen(node, state => state.network_models.length > 0);
+  const reply = await request(node, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID });
+  assert.equal(reply.status, 200, JSON.stringify(reply.body));
+  const journal = (await request(node, 'GET', '/api/payments')).body;
+  assert.deepEqual(journal.map(entry => [entry.direction, entry.status]), [['paid', 'confirmed']]);
+  const left = await chain.balanceOf(asset.address, shown);
+  assert.equal(left, funds - BigInt(journal[0].amount));
+  await page.waitForFunction(balance => document.querySelector('#wallet-balance')?.value.startsWith(`${balance} `), fromBaseUnits(left, asset.decimals));
+
+  // What the page's export link gives is the journal, row for row.
+  const csv = await page.evaluate(async () => (await fetch(document.querySelector('#payments-export').href)).text());
+  const [header, ...rows] = csv.trimEnd().split('\n').map(line => line.split(','));
+  assert.deepEqual(
+    rows.map(row => Object.fromEntries(row.map((value, i) => [header[i], value]))),
+    journal.map(({ nonce, valid_before, ...entry }) => ({ ...entry, credits: String(entry.credits) })));
 });
 
 test('the built app starts, updates enabled but not checking when told not to, and quits cleanly', { timeout: TIMEOUT_MS, skip: !BUILT_APP && 'set SIDECAR_BUILT_APP to the built executable' }, async t => {

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 
 import { esc } from '../../lib/html.js';
 import { PROMPT_TOKENS_PER_REPLY_TOKEN, billedPromptTokens, billedRequest, billedTokens, interruptedTokens, promptTokenBound, textTokenBound, worstCaseTokens } from '../../lib/credits.js';
+import { fromBaseUnits, perMillionTokens, toBaseUnits } from '../../lib/money.js';
+import { MAX_PAYMENT_OPTIONS } from '../../lib/payment-wire.js';
 import { BASE_PRICE, DEMAND_DECAY, DEMAND_RISE, defaultPrice, farAboveTypical, postedPrice, steppedMultiplier, typicalPrice, withinPriceLimit } from '../../lib/pricing.js';
 import { FINGERPRINT_KINDS, MAX_EXCHANGED_PEERS, MAX_FRAGMENT_LENGTH, UNMETERED_REFUSAL, chatMessages, normalizeFingerprint, parseFrame, parseMessage } from '../../lib/protocol.js';
 import { NO_OBSERVATIONS, afterFailure, afterSuccess, inCooldown, rankProviders, successRate, tokensPerSecond } from '../../lib/provider-score.js';
@@ -398,6 +400,68 @@ test('receipts cross the wire whole, and a batch keeps only the well-formed ones
   const padded = { ...receipt, credits: receipt.credits + 1 };
   assert.equal(parseMessage(JSON.stringify({ type: 'receipt_offer', job_id: 'job1', offer: padded })), null);
   assert.deepEqual(parseMessage(JSON.stringify({ type: 'receipt_batch', receipts: [padded, receipt, null, 'x'] })).receipts, [receipt]);
+});
+
+test('payment messages cross the wire whole, and anything that is not exactly an x402 object is refused', () => {
+  const address = fill => `0x${fill.repeat(40)}`;
+  const hash = fill => `0x${fill.repeat(64)}`;
+  const accepted = { scheme: 'exact', network: 'eip155:8453', asset: address('a'), amount: '3150', payTo: address('b'), maxTimeoutSeconds: 120, extra: { name: 'USD Coin', version: '2' } };
+  const resource = { url: `sidecar://${'c'.repeat(32)}/credits/63`, description: '63 Sidecar credits' };
+  const required = { x402Version: 2, resource, accepts: [accepted] };
+  const authorization = { from: address('d'), to: address('b'), value: '3150', validAfter: '0', validBefore: '1795000000', nonce: hash('e') };
+  const payload = { x402Version: 2, resource, accepted, payload: { signature: `0x${'f'.repeat(130)}`, authorization } };
+  const binding = { address: address('b'), peer_signature: 'c2lnbmF0dXJl', wallet_signature: `0x${'1'.repeat(130)}` };
+  const settled = { success: true, transaction: hash('2'), network: 'eip155:8453', payer: address('d') };
+  const refused = { success: false, transaction: '', network: 'eip155:8453', errorReason: 'expired' };
+  const messages = {
+    payment_required: { type: 'payment_required', job_id: 'job1', required, binding },
+    payment: { type: 'payment', payload },
+    payment_response: { type: 'payment_response', nonce: hash('e'), settlement: settled },
+    payment_query: { type: 'payment_query', payer: address('d'), nonce: hash('e') },
+  };
+  const parsed = message => parseMessage(JSON.stringify(message));
+  for (const message of [...Object.values(messages), { ...messages.payment_response, settlement: refused }]) assert.deepEqual(parsed(message), message);
+  // What this node does not use is left behind, and what remains is still the standard's object.
+  assert.deepEqual(parsed({ ...messages.payment, payload: { ...payload, extensions: { x: 1 }, accepted: { ...accepted, extra: { ...accepted.extra, more: 'x'.repeat(1e5) } } } }), messages.payment);
+
+  const without = (object, key) => Object.fromEntries(Object.entries(object).filter(([name]) => name !== key));
+  const rejected = [
+    ...Object.keys(messages.payment_required).filter(key => key !== 'type').map(key => without(messages.payment_required, key)),
+    ...Object.keys(accepted).map(key => ({ ...messages.payment_required, required: { ...required, accepts: [without(accepted, key)] } })),
+    ...Object.keys(authorization).map(key => ({ type: 'payment', payload: { ...payload, payload: { ...payload.payload, authorization: without(authorization, key) } } })),
+    ...Object.keys(binding).map(key => ({ ...messages.payment_required, binding: without(binding, key) })),
+    { ...messages.payment_required, required: { ...required, x402Version: 1 } },
+    { ...messages.payment_required, required: { ...required, accepts: [] } },
+    // More ways to pay than a node will weigh are refused whole, never cut to the first few.
+    { ...messages.payment_required, required: { ...required, accepts: Array(MAX_PAYMENT_OPTIONS + 1).fill(accepted) } },
+    // An amount is a whole number of base units, as text: never a number that floating point could bend, never negative.
+    ...[3150, '-1', '1.5', '0x10', '9'.repeat(79)].map(amount => ({ ...messages.payment_required, required: { ...required, accepts: [{ ...accepted, amount }] } })),
+    ...['b'.repeat(40), address('g'), `${address('b')}00`].map(payTo => ({ ...messages.payment_required, required: { ...required, accepts: [{ ...accepted, payTo }] } })),
+    { type: 'payment', payload: { ...payload, payload: { authorization } } },
+    { type: 'payment', payload: { ...payload, payload: { ...payload.payload, signature: 'signed' } } },
+    { type: 'payment' },
+    // A settlement that succeeded names its transaction, and one that failed its reason.
+    { ...messages.payment_response, settlement: { ...settled, transaction: '' } },
+    { ...messages.payment_response, settlement: without(refused, 'errorReason') },
+    { ...messages.payment_response, settlement: { ...settled, success: 'yes' } },
+    { ...messages.payment_response, nonce: 'e' },
+    { ...messages.payment_query, payer: 'me' },
+    without(messages.payment_query, 'nonce'),
+  ];
+  for (const message of rejected) assert.equal(parsed(message), null, JSON.stringify(message).slice(0, 200));
+});
+
+test('amounts of a token are written and read back exactly, and a price reads as what a million tokens cost', () => {
+  assert.deepEqual([fromBaseUnits(50_000, 6), fromBaseUnits(1_000_000, 6), fromBaseUnits(0, 6), fromBaseUnits(1, 6), fromBaseUnits(12, 0)], ['0.05', '1', '0', '0.000001', '12']);
+  assert.deepEqual([toBaseUnits('0.05', 6), toBaseUnits(' 1 ', 6), toBaseUnits('0.000001', 6), toBaseUnits('12', 0)], [50_000, 1_000_000, 1, 12]);
+  // Not a number, negative, finer than the token's smallest part, or past what a number holds exactly.
+  for (const text of ['', 'abc', '-1', '1e3', '.5', '0.0000001', '1,5', '9'.repeat(17)]) assert.equal(toBaseUnits(text, 6), null, text);
+  for (let i = 0; i < 1000; i++) {
+    const [units, decimals] = [Math.floor(Math.random() * 1e12), Math.floor(Math.random() * 10)];
+    assert.equal(toBaseUnits(fromBaseUnits(units, decimals), decimals), units);
+  }
+  // A tenth of a cent per 1,000 credits is a dollar per million tokens at one credit per token, and three at three.
+  assert.deepEqual([perMillionTokens(1000, 6), perMillionTokens(1000, 6, 3), perMillionTokens(50, 6)], ['1', '3', '0.05']);
 });
 
 test('malformed or hostile protocol messages are rejected or stripped to safe types', () => {

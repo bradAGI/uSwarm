@@ -1,0 +1,366 @@
+// The node's dealings in money, both ways, behind the owner's two switches: selling credit to
+// peers that have none left (`accept_payments`) and buying it from providers that refuse for
+// lack of it (`pay_automatically`). Either works only once the owner has accepted the payments
+// disclosure as it stands today, whatever the settings file says.
+//
+// Money moves from the buyer's wallet straight to the address the provider named. This node
+// holds its own wallet and nobody else's funds, and the only parties to a payment are the two
+// peers and the facilitator the provider's owner chose.
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+import { BaseError, formatUnits, isAddressEqual, parseUnits } from 'viem';
+
+import { PAYMENT_DISCLOSURE } from './payment-disclosure.js';
+import { PAYMENT_NETWORKS } from './payment-networks.js';
+import { PaymentBuyer, PaymentError, PaymentJournal, PaymentProvider, remoteFacilitator, seenOnChain, selfFacilitator } from './payments.js';
+import { BUNDLED_SNAPSHOT, Denylist, SanctionedAddress } from './sanctions.js';
+import { SELF_FACILITATOR, SUGGESTED_PAYMENT_PRICE } from './settings.js';
+import { WrongChain, bindingFor, bindingStatement, loadOrCreateWallet, loadWallet, readWalletKey, verifyWalletBinding } from './wallet.js';
+
+// Reasons a payment is refused that the other side acts on, sent as a settlement's `errorReason`.
+// A wallet on a sanctions list: the peer is not paid, or taken payment from, again while this node runs.
+export const SANCTIONED_REFUSAL = 'sanctioned_address';
+// The provider holds no record of the payment.
+export const UNKNOWN_PAYMENT = 'unknown_payment';
+// The provider was paid and still refused for lack of credit. It is not paid again while this node runs.
+export const UNSERVED_REFUSAL = 'paid_and_not_served';
+
+// How long a provider gives a buyer's signed payment to settle, and the longest a buyer lets
+// one stay collectable. Short, so an authorization nobody collected is soon worth nothing.
+const PAYMENT_VALIDITY_SECONDS = 120;
+const MAX_PAYMENT_VALIDITY_SECONDS = 300;
+// A payment nobody collected is written off this long after it expired, not sooner: a
+// transfer sent just in time can take a moment to show.
+const LAPSE_GRACE_SECONDS = 60;
+// How long a buyer waits for the chain to show a transaction its provider reported.
+export const CONFIRMATION_TIMEOUT_MS = 30_000;
+// Payments asked about on one connection; the rest wait for the next.
+const MAX_QUERIES_PER_CONNECTION = 16;
+const RECENT_PAYMENTS = 20;
+const OWNER_ONLY = 0o600;
+const CREDITS_PER_PRICE = 1000n;
+// The `usd` of a journal entry has at most as many decimals as its token; sums are exact at this many.
+const USD_SUM_DECIMALS = 18;
+const SWITCHES = ['accept_payments', 'pay_automatically'];
+
+async function readAcceptance(path) {
+  try {
+    return JSON.parse(await readFile(path, 'utf8'));
+  } catch (e) {
+    if (e.code !== 'ENOENT') throw e;
+    return null;
+  }
+}
+
+const refused = (network, errorReason) => ({ success: false, transaction: '', network, errorReason });
+const settled = entry => ({ success: true, transaction: entry.transaction, network: entry.network, payer: entry.wallet });
+
+export class Cashier {
+  #identity;
+  #settings;
+  #walletPath;
+  #disclosurePath;
+  #journal;
+  #denylist;
+  #wallet;
+  #accepted;
+  #confirmationTimeoutMs;
+  #provider;
+  // One buyer for the life of the node: it makes payments one at a time, so the daily cap holds.
+  #payer = null;
+  // peer id -> why it is not paid again while this node runs: a sanctions list refused a
+  // payment with it, either way, or it took a payment and did not serve.
+  #barred = new Map();
+
+  constructor({ identity, settings, walletPath, disclosurePath, journal, denylist, wallet, accepted, confirmationTimeoutMs }) {
+    this.#identity = identity;
+    this.#settings = settings;
+    this.#walletPath = walletPath;
+    this.#disclosurePath = disclosurePath;
+    this.#journal = journal;
+    this.#denylist = denylist;
+    this.#wallet = wallet;
+    this.#accepted = accepted;
+    this.#confirmationTimeoutMs = confirmationTimeoutMs;
+    // The facilitator is the owner's choice at the moment of each payment, not at start.
+    const facilitator = {
+      verify: (...args) => this.#facilitator().verify(...args),
+      settle: (...args) => this.#facilitator().settle(...args),
+    };
+    this.#provider = new PaymentProvider({ peerId: identity.peerId, facilitator, journal, denylist });
+  }
+
+  // Reads what the data directory holds: the journal, the owner's sanctions lists beside the
+  // bundled one, the wallet if one was ever created, and the disclosure the owner accepted.
+  static async open({ identity, settings, dataDir, confirmationTimeoutMs = CONFIRMATION_TIMEOUT_MS }) {
+    const walletPath = join(dataDir, 'wallet.json');
+    const disclosurePath = join(dataDir, 'payment-disclosure.json');
+    const cashier = new Cashier({
+      identity, settings, walletPath, disclosurePath, confirmationTimeoutMs,
+      journal: await PaymentJournal.open(join(dataDir, 'payments.jsonl')),
+      denylist: await Denylist.load([join(dataDir, 'sanctions.txt'), join(dataDir, 'sanctions-ofac.txt'), BUNDLED_SNAPSHOT]),
+      wallet: await loadWallet(walletPath),
+      accepted: await readAcceptance(disclosurePath),
+    });
+    await cashier.sync();
+    return cashier;
+  }
+
+  get #agreed() {
+    return this.#accepted?.version === PAYMENT_DISCLOSURE.version;
+  }
+
+  #on(key) {
+    return this.#settings.get(key) && this.#agreed && Boolean(this.#wallet);
+  }
+
+  // Whether credit is sold to peers right now, and whether it is bought from them.
+  get accepting() {
+    return this.#on('accept_payments');
+  }
+
+  get paying() {
+    return this.#on('pay_automatically');
+  }
+
+  // Call after the settings changed: the wallet is created the first time a switch is on.
+  async sync() {
+    if (this.#agreed && SWITCHES.some(key => this.#settings.get(key))) this.#wallet ??= await loadOrCreateWallet(this.#walletPath);
+  }
+
+  // What stands in the way of the settings `next`, which are valid in themselves, as
+  // { setting: reason }: a switch without the accepted disclosure, or an address to be paid
+  // at that its own wallet has not bound to this node.
+  async objections(next) {
+    const errors = {};
+    for (const key of SWITCHES) if (next[key] && !this.#agreed) errors[key] = 'Accept the payments disclosure first';
+    if (next.payment_pay_to) {
+      const binding = await bindingFor(this.#identity, next.payment_pay_to, next.payment_pay_to_signature);
+      if (!await verifyWalletBinding(binding, this.#identity.publicKey)) {
+        errors.payment_pay_to_signature = 'Must be that wallet\'s signature of the binding statement';
+      }
+    }
+    return errors;
+  }
+
+  // Records that the owner accepted the disclosure, which must be the version in force.
+  async acceptDisclosure(version) {
+    if (version !== PAYMENT_DISCLOSURE.version) throw new PaymentError('wrong_disclosure', `The disclosure in force is version ${PAYMENT_DISCLOSURE.version}`);
+    const accepted = { version, accepted_at: new Date().toISOString() };
+    await writeFile(this.#disclosurePath, JSON.stringify(accepted, null, 2), { mode: OWNER_ONLY });
+    this.#accepted = accepted;
+    await this.sync();
+  }
+
+  // What a wallet signs to be bound to this node, for an owner who is paid at one the node does not hold.
+  bindingStatement(address) {
+    return bindingStatement(this.#identity.peerId, address);
+  }
+
+  // The wallet's key, for the owner to keep somewhere safe. Null when there is no wallet.
+  recoveryKey() {
+    return readWalletKey(this.#walletPath);
+  }
+
+  // Credit `peerId` has bought from this node in settled payments.
+  boughtBy(peerId) {
+    return this.#journal.creditsWith(peerId).received;
+  }
+
+  entries() {
+    return this.#journal.entries();
+  }
+
+  csv() {
+    return this.#journal.toCsv();
+  }
+
+  // The part of the payments state that is known without asking anyone.
+  state() {
+    return {
+      accepting: this.accepting,
+      paying: this.paying,
+      wallet: this.#wallet?.address ?? null,
+      // Payments this node signed and has not heard the end of; each is asked about when its provider connects.
+      awaiting: this.#journal.entries().filter(entry => entry.status === 'signed').length,
+      disclosure: { ...PAYMENT_DISCLOSURE, accepted: this.#accepted },
+      suggested_price: SUGGESTED_PAYMENT_PRICE,
+      networks: PAYMENT_NETWORKS,
+      self_facilitator: SELF_FACILITATOR,
+    };
+  }
+
+  // The wallet as the page shows it: its balance when an RPC server is set and answers
+  // (`balance_error` says why not), what the journal adds up to in US dollars, and the latest payments.
+  async status() {
+    const entries = this.#journal.entries();
+    const total = direction => formatUnits(
+      entries.filter(entry => entry.direction === direction && entry.transaction)
+        .reduce((sum, entry) => sum + parseUnits(entry.usd, USD_SUM_DECIMALS), 0n),
+      USD_SUM_DECIMALS);
+    let balance = null;
+    let balanceError = null;
+    try {
+      balance = await this.#balance();
+    } catch (e) {
+      if (!(e instanceof PaymentError)) throw e;
+      balanceError = e.message;
+    }
+    return {
+      address: this.#wallet?.address ?? null,
+      balance: balance?.toString() ?? null,
+      balance_error: balanceError,
+      spent_usd: total('paid'),
+      earned_usd: total('received'),
+      payments: entries.slice(-RECENT_PAYMENTS).reverse(),
+      denylisted_addresses: this.#denylist.size,
+    };
+  }
+
+  // The provider's side.
+
+  // What a peer is asked to pay for `credits` of credit, as `{ required, binding }`: the x402
+  // PaymentRequired and the proof that the address to pay is this node's. Null when nothing is sold.
+  async quote(credits) {
+    if (!this.accepting || credits <= 0) return null;
+    const terms = this.#terms();
+    // No payment is asked for less than the owner's minimum, which is there to be worth a transaction fee.
+    const least = (BigInt(this.#settings.get('payment_min_sale')) * CREDITS_PER_PRICE + terms.pricePer1000 - 1n) / terms.pricePer1000;
+    return { required: this.#provider.quote(Math.max(credits, Number(least)), terms), binding: await this.#binding() };
+  }
+
+  // Settles a peer's payment and resolves to its x402 SettlementResponse: successful only once
+  // the transfer has settled and is in the journal. The same payment sent again, after a lost
+  // answer or a restart, gets the answer it got before and is never settled twice.
+  async settle(peerId, payload) {
+    const { network } = payload.accepted;
+    if (!this.accepting) return refused(network, 'payments_off');
+    const { from, nonce } = payload.payload.authorization;
+    const known = this.#journal.find('received', from, nonce);
+    if (known) return known.peer_id === peerId ? settled(known) : refused(network, 'replay');
+    try {
+      return (await this.#provider.settle(payload, this.#terms(), peerId)).settlement;
+    } catch (e) {
+      if (e instanceof SanctionedAddress) return refused(network, SANCTIONED_REFUSAL);
+      if (e instanceof PaymentError) return refused(network, e.reason);
+      // The facilitator or the RPC server could not be reached. A viem error's full text can
+      // hold the RPC URL, which may carry a key, so only its short form is logged.
+      console.error('[payments] a payment could not be settled:', e instanceof BaseError ? e.shortMessage : e.message);
+      return refused(network, 'settlement_unavailable');
+    }
+  }
+
+  // What became of a payment `peerId` says it made from the wallet `payer`, from the journal alone.
+  lookup(peerId, payer, nonce) {
+    const known = this.#journal.find('received', payer, nonce);
+    return known?.peer_id === peerId ? settled(known) : refused(this.#settings.get('payment_network'), UNKNOWN_PAYMENT);
+  }
+
+  // The buyer's side.
+
+  // Signs the payment a provider asked for and resolves to the x402 PaymentPayload to send it.
+  // Throws PaymentError, with the reason, when the owner's limits, the wallet's balance, the
+  // sanctions list or the provider's wallet binding say no; nothing is signed then.
+  async pay({ peerId, publicKey }, { required, binding }) {
+    if (!this.paying) throw new PaymentError('payments_off', 'Paying automatically is off');
+    if (this.#barred.has(peerId)) throw new PaymentError(this.#barred.get(peerId), 'This peer is not paid again until the node restarts');
+    const bound = await verifyWalletBinding(binding, publicKey);
+    if (!bound || !required.accepts.every(option => isAddressEqual(option.payTo, binding.address))) {
+      throw new PaymentError('wrong_binding', 'The address to pay is not shown to belong to this peer');
+    }
+    const limits = {
+      network: this.#settings.get('payment_network'),
+      asset: this.#settings.get('payment_asset'),
+      maxPricePer1000: this.#settings.get('payment_max_price'),
+      maxPerPayment: this.#settings.get('payment_max_per_payment'),
+      maxPerDay: this.#settings.get('payment_max_per_day'),
+      maxTimeoutSeconds: MAX_PAYMENT_VALIDITY_SECONDS,
+      balance: await this.#balance(),
+    };
+    try {
+      return await this.#buyer().pay(required, limits, peerId);
+    } catch (e) {
+      if (!(e instanceof SanctionedAddress)) throw e;
+      this.#barred.set(peerId, SANCTIONED_REFUSAL);
+      throw new PaymentError(SANCTIONED_REFUSAL, e.message);
+    }
+  }
+
+  // Call when a provider that was just paid refused the request again for lack of credit.
+  // Whatever the reason, payments are final, so it gets no second one on this node's own decision.
+  notServedBy(peerId) {
+    this.#barred.set(peerId, UNSERVED_REFUSAL);
+  }
+
+  // Takes a provider's answer about the payment this node signed for it with `nonce`, and
+  // resolves to the credits bought once the answer is believed: where an RPC server is set,
+  // only if the chain shows the transfer. Throws PaymentError otherwise.
+  async resolve(peerId, nonce, settlement) {
+    const entry = this.#journal.paidTo(peerId, nonce);
+    if (entry?.status !== 'signed') throw new PaymentError(UNKNOWN_PAYMENT, 'No payment of this node\'s is waiting for that answer');
+    if (settlement.errorReason === SANCTIONED_REFUSAL) this.#barred.set(peerId, SANCTIONED_REFUSAL);
+    if (settlement.errorReason === UNKNOWN_PAYMENT && Date.now() / 1000 > entry.valid_before + LAPSE_GRACE_SECONDS) {
+      await this.#journal.record({ ...entry, status: 'lapsed' });
+    }
+    const rpcUrl = this.#settings.get('payment_rpc_url');
+    const onChain = rpcUrl && (transaction => this.#asked(() => seenOnChain({
+      rpcUrl, network: entry.network, asset: entry.asset, from: this.#wallet.address, to: entry.wallet,
+      value: entry.amount, nonce: entry.nonce, transaction, timeoutMs: this.#confirmationTimeoutMs,
+    })));
+    return this.#buyer().confirm(entry, settlement, onChain || null);
+  }
+
+  // What to ask `peerId` about on connecting: payments signed for it whose answer never came.
+  unsettled(peerId) {
+    // A journal whose wallet file is gone has nobody to ask on behalf of.
+    if (!this.#wallet) return [];
+    return this.#journal.unsettled(peerId).slice(0, MAX_QUERIES_PER_CONNECTION)
+      .map(entry => ({ payer: this.#wallet.address, nonce: entry.nonce }));
+  }
+
+  #buyer() {
+    this.#payer ??= new PaymentBuyer({ wallet: this.#wallet, journal: this.#journal, denylist: this.#denylist });
+    return this.#payer;
+  }
+
+  #terms() {
+    return {
+      network: this.#settings.get('payment_network'),
+      asset: this.#settings.get('payment_asset'),
+      payTo: this.#settings.get('payment_pay_to') || this.#wallet.address,
+      pricePer1000: BigInt(this.#settings.get('payment_price')),
+      maxTimeoutSeconds: PAYMENT_VALIDITY_SECONDS,
+    };
+  }
+
+  #binding() {
+    const payTo = this.#settings.get('payment_pay_to');
+    return payTo ? bindingFor(this.#identity, payTo, this.#settings.get('payment_pay_to_signature')) : this.#wallet.bind(this.#identity);
+  }
+
+  #facilitator() {
+    const choice = this.#settings.get('payment_facilitator');
+    if (choice !== SELF_FACILITATOR) return remoteFacilitator(choice);
+    return selfFacilitator({ network: this.#settings.get('payment_network'), rpcUrl: this.#settings.get('payment_rpc_url'), account: this.#wallet.account });
+  }
+
+  // The wallet's balance of the payment token, or null when there is no wallet or no RPC server to ask.
+  #balance() {
+    const rpcUrl = this.#settings.get('payment_rpc_url');
+    if (!this.#wallet || !rpcUrl) return null;
+    return this.#asked(() => this.#wallet.balance({ rpcUrl, network: this.#settings.get('payment_network'), asset: this.#settings.get('payment_asset').address }));
+  }
+
+  // Runs a question to the RPC server. One it could not answer becomes a PaymentError whose
+  // message is safe to show and log: a viem error's full text can hold the server's URL.
+  async #asked(question) {
+    try {
+      return await question();
+    } catch (e) {
+      if (e instanceof BaseError) throw new PaymentError('rpc_unavailable', `The RPC server did not answer: ${e.shortMessage}`);
+      if (e instanceof WrongChain) throw new PaymentError('rpc_unavailable', e.message);
+      throw e;
+    }
+  }
+}

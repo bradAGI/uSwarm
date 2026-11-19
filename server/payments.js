@@ -10,7 +10,8 @@
 // decimals, so 1 USDC is 1000000), given as a bigint or a decimal string.
 //   asset:  { address, name, version, decimals }  name and version are the token's EIP-712 domain
 //   terms:  { network, asset, payTo, pricePer1000, maxTimeoutSeconds }             what a provider asks
-//   limits: { network, asset, maxPricePer1000, maxPerPayment, maxPerDay, maxTimeoutSeconds }  what a buyer allows
+//   limits: { network, asset, maxPricePer1000, maxPerPayment, maxPerDay, maxTimeoutSeconds, balance }  what a buyer allows
+// `balance` is what the buyer's wallet holds, or null when that could not be read.
 import { appendFile, readFile } from 'node:fs/promises';
 
 import { x402Version } from '@x402/core';
@@ -20,17 +21,24 @@ import { isPaymentPayloadV2, isPaymentRequiredV2 } from '@x402/core/schemas';
 import { SettleError, VerifyError } from '@x402/core/types';
 import { toFacilitatorEvmSigner } from '@x402/evm';
 import { ExactEvmScheme } from '@x402/evm/exact/facilitator';
-import { createWalletClient, defineChain, formatUnits, http, isAddress, isAddressEqual, isHash, publicActions } from 'viem';
-import { privateKeyToAccount } from 'viem/accounts';
+import {
+  WaitForTransactionReceiptTimeoutError, createPublicClient, createWalletClient, defineChain, formatUnits, http, isAddress,
+  isAddressEqual, isHash, parseAbi, parseEventLogs, publicActions,
+} from 'viem';
 
-import { chainIdOf } from './wallet.js';
+import { WrongChain, chainIdOf } from './wallet.js';
 
 const OWNER_ONLY = 0o600;
 const SCHEME = 'exact';
 const CREDITS_PER_PRICE = 1000n;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RESOURCE = /^sidecar:\/\/([0-9a-f]+)\/credits\/([1-9]\d*)$/;
-const CSV_COLUMNS = ['timestamp', 'direction', 'peer_id', 'wallet', 'amount', 'credits', 'network', 'asset', 'transaction', 'usd'];
+const CSV_COLUMNS = ['timestamp', 'direction', 'peer_id', 'wallet', 'amount', 'credits', 'network', 'asset', 'transaction', 'usd', 'status'];
+// What a token's contract logs when a transfer authorization is used (EIP-3009) and when tokens move (ERC-20).
+const SETTLEMENT_EVENTS = parseAbi([
+  'event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)',
+  'event Transfer(address indexed from, address indexed to, uint256 value)',
+]);
 
 // A payment that was refused. `reason` is a stable code; the message is for people.
 export class PaymentError extends Error {
@@ -77,10 +85,9 @@ export function remoteFacilitator(url) {
   return new HTTPFacilitatorClient({ url });
 }
 
-// The owner's own facilitator, in this process: `privateKey` belongs to an account of the
-// owner's that holds the chain's native coin and pays the gas for every settlement.
-export function selfFacilitator({ network, rpcUrl, privateKey }) {
-  const account = privateKeyToAccount(privateKey);
+// The owner's own facilitator, in this process: `account` is a viem account of the owner's
+// that holds the chain's native coin and pays the gas for every settlement.
+export function selfFacilitator({ network, rpcUrl, account }) {
   const chain = defineChain({
     id: chainIdOf(network),
     name: network,
@@ -92,18 +99,47 @@ export function selfFacilitator({ network, rpcUrl, privateKey }) {
   return new x402Facilitator().register(network, new ExactEvmScheme(signer));
 }
 
+// Whether the chain behind `rpcUrl` shows that `transaction` carried out the transfer
+// authorization `nonce` of `from`, moving `value` of the token at `asset` to `to`. A provider's
+// word that it settled is checked with this. Waits up to `timeoutMs` for a transaction the
+// RPC server has not seen yet.
+export async function seenOnChain({ rpcUrl, network, asset, from, to, value, nonce, transaction, timeoutMs }) {
+  const client = createPublicClient({ transport: http(rpcUrl) });
+  const chainId = await client.getChainId();
+  if (chainId !== chainIdOf(network)) throw new WrongChain(chainId, network);
+  let receipt;
+  try {
+    receipt = await client.waitForTransactionReceipt({ hash: transaction, timeout: timeoutMs });
+  } catch (e) {
+    if (e instanceof WaitForTransactionReceiptTimeoutError) return false;
+    throw e;
+  }
+  if (receipt.status !== 'success') return false;
+  const logs = parseEventLogs({ abi: SETTLEMENT_EVENTS, logs: receipt.logs.filter(log => isAddressEqual(log.address, asset)) });
+  // Both, from the token itself: the transfer alone could be an earlier payment of the same amount.
+  const used = logs.some(({ eventName, args }) =>
+    eventName === 'AuthorizationUsed' && isAddressEqual(args.authorizer, from) && args.nonce.toLowerCase() === nonce.toLowerCase());
+  const moved = logs.some(({ eventName, args }) =>
+    eventName === 'Transfer' && isAddressEqual(args.from, from) && isAddressEqual(args.to, to) && args.value === BigInt(value));
+  return used && moved;
+}
+
 const journalKey = ({ direction, wallet, nonce }) => [direction, wallet.toLowerCase(), nonce.toLowerCase()].join(':');
 
 const csvField = value => (/[",\n]/.test(String(value)) ? `"${String(value).replaceAll('"', '""')}"` : String(value));
 
 // Every payment made or received, as JSON lines appended to a file only the owner can read.
 // An entry is
-//   { timestamp, direction, peer_id, wallet, amount, credits, network, asset, transaction, usd, nonce }
+//   { timestamp, direction, peer_id, wallet, amount, credits, network, asset, transaction, usd, status, nonce }
 // where `direction` is `paid` or `received`, `peer_id` and `wallet` are the other party's,
 // `amount` is in the token's base units and `nonce` is the transfer authorization's.
-// A `paid` entry is written when the payment is signed, with an empty `transaction`, and
-// written again with the transaction hash once the provider reports settlement; the later
-// line replaces the earlier one when the file is read.
+// A `received` entry is written once the transfer has settled, with the status `settled`.
+// A `paid` entry also carries `valid_before`, the second the authorization expires, and is
+// written more than once, the later line replacing the earlier when the file is read:
+//   signed       when the payment is signed, with an empty `transaction`
+//   confirmed    the provider reported the transaction and this node saw it on the chain
+//   unconfirmed  the provider reported the transaction and no RPC server was there to check it
+//   lapsed       the provider never collected it and it can no longer be collected
 //
 // Credits bought with money appear only here, never in the credit ledger, so the leaderboard,
 // which is built from the ledger, counts served work alone.
@@ -111,10 +147,23 @@ export class PaymentJournal {
   #path;
   #entries;
   #writing = Promise.resolve();
+  // peer id -> credits bought in settled payments, kept as entries come in: the credit line reads it on every request.
+  #credits = new Map();
 
   constructor(path, entries) {
     this.#path = path;
-    this.#entries = new Map(entries.map(entry => [journalKey(entry), entry]));
+    this.#entries = new Map();
+    for (const entry of entries) this.#keep(entry);
+  }
+
+  #keep(entry) {
+    const key = journalKey(entry);
+    const replaced = this.#entries.get(key);
+    this.#entries.set(key, entry);
+    const totals = this.#credits.get(entry.peer_id) ?? { paid: 0, received: 0 };
+    if (replaced?.transaction) totals[replaced.direction] -= replaced.credits;
+    if (entry.transaction) totals[entry.direction] += entry.credits;
+    this.#credits.set(entry.peer_id, totals);
   }
 
   static async open(path) {
@@ -130,7 +179,7 @@ export class PaymentJournal {
 
   // Resolves once the entry is on disk. It is visible to the other methods at once.
   record(entry) {
-    this.#entries.set(journalKey(entry), entry);
+    this.#keep(entry);
     // Appends are chained so lines never interleave, and flushed so a settled payment survives a crash.
     this.#writing = this.#writing.then(() =>
       appendFile(this.#path, `${JSON.stringify(entry)}\n`, { mode: OWNER_ONLY, flush: true }));
@@ -145,21 +194,27 @@ export class PaymentJournal {
     return this.#entries.get(journalKey({ direction, wallet, nonce }));
   }
 
+  // The payment this node signed for `peerId` with the authorization `nonce`, if any.
+  paidTo(peerId, nonce) {
+    return this.entries().find(entry => entry.direction === 'paid' && entry.peer_id === peerId && entry.nonce.toLowerCase() === nonce.toLowerCase());
+  }
+
+  // Payments signed for `peerId` whose outcome this node never learned.
+  unsettled(peerId) {
+    return this.entries().filter(entry => entry.direction === 'paid' && entry.peer_id === peerId && entry.status === 'signed');
+  }
+
   // Base units signed away since `time` (milliseconds), settled or not: a signed
-  // authorization can still be collected, so it counts as spent.
+  // authorization can still be collected, so it counts as spent until it has lapsed.
   paidSince(time) {
     return this.entries()
-      .filter(entry => entry.direction === 'paid' && Date.parse(entry.timestamp) >= time)
+      .filter(entry => entry.direction === 'paid' && entry.status !== 'lapsed' && Date.parse(entry.timestamp) >= time)
       .reduce((sum, entry) => sum + BigInt(entry.amount), 0n);
   }
 
   // Credits bought in settled payments: `paid` is what we bought from the peer, `received` what it bought from us.
   creditsWith(peerId) {
-    const totals = { paid: 0, received: 0 };
-    for (const entry of this.#entries.values()) {
-      if (entry.peer_id === peerId && entry.transaction) totals[entry.direction] += entry.credits;
-    }
-    return totals;
+    return { paid: 0, received: 0, ...this.#credits.get(peerId) };
   }
 
   // The journal as CSV, one row per payment, for tax records.
@@ -251,6 +306,7 @@ export class PaymentProvider {
         ...journalEntry('received', payerPeerId, authorization.from, expected, terms.asset, authorization),
         credits,
         transaction: settlement.transaction,
+        status: 'settled',
       });
       return { credits, amount: expected.amount, transaction: settlement.transaction, payer: authorization.from, settlement };
     } finally {
@@ -319,6 +375,7 @@ export class PaymentBuyer {
       throw new PaymentError('price_too_high', `${requirements.amount} for ${credits} credits is above the maximum price`);
     }
     if (amount > BigInt(limits.maxPerPayment)) throw new PaymentError('over_payment_cap', `${requirements.amount} is above the cap for one payment`);
+    if (limits.balance !== null && amount > BigInt(limits.balance)) throw new PaymentError('insufficient_funds', `The wallet holds less than ${requirements.amount}`);
     if (this.#journal.paidSince(Date.now() - DAY_MS) + amount > BigInt(limits.maxPerDay)) {
       throw new PaymentError('over_daily_cap', `${requirements.amount} would pass the daily spending cap`);
     }
@@ -334,20 +391,24 @@ export class PaymentBuyer {
       ...journalEntry('paid', providerPeerId, requirements.payTo, requirements, limits.asset, payload.payload.authorization),
       credits,
       transaction: '',
+      status: 'signed',
+      valid_before: Number(payload.payload.authorization.validBefore),
     });
     return payload;
   }
 
-  // Journals the provider's SettlementResponse for a payload from `pay`, and resolves to the
-  // credits bought. The response is the provider's word; the chain is not consulted.
-  async confirm(payload, settlement) {
-    const { authorization } = payload.payload;
-    const entry = this.#journal.find('paid', authorization.to, authorization.nonce);
-    if (!entry) throw new PaymentError('unknown_payment', 'This payment was not made by this wallet');
+  // Journals the provider's SettlementResponse for `entry`, a payment from `pay` as the journal
+  // holds it, and resolves to the credits bought. The response is only the provider's word:
+  // `onChain(transaction)` resolves to whether the chain shows the transfer, and a transfer it
+  // does not show is refused. Without `onChain` the payment is journaled as `unconfirmed`.
+  async confirm(entry, settlement, onChain) {
     if (!settlement?.success || !isHash(settlement.transaction)) {
-      throw new PaymentError('settlement_failed', `The provider did not settle the payment: ${settlement?.errorReason}`);
+      throw new PaymentError(settlement?.errorReason || 'settlement_failed', `The provider did not settle the payment: ${settlement?.errorReason}`);
     }
-    await this.#journal.record({ ...entry, transaction: settlement.transaction });
+    if (onChain && !await onChain(settlement.transaction)) {
+      throw new PaymentError('not_on_chain', 'The provider reported a transfer that the chain does not show');
+    }
+    await this.#journal.record({ ...entry, transaction: settlement.transaction, status: onChain ? 'confirmed' : 'unconfirmed' });
     return entry.credits;
   }
 }

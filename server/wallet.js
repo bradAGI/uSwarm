@@ -15,7 +15,24 @@ const TRANSFER_METHOD = 'eip3009';
 
 // Both keys sign the same sentence: the peer says "this wallet is mine" and the wallet says
 // "this peer is mine", so neither can be claimed by someone who holds only the other.
-const bindingStatement = (peerId, address) => [BINDING_CONTEXT, peerId, address.toLowerCase()].join('\n');
+export const bindingStatement = (peerId, address) => [BINDING_CONTEXT, peerId, address.toLowerCase()].join('\n');
+
+// The binding of `identity` to the wallet at `address`, given that wallet's signature of
+// `bindingStatement`. This is how an owner binds a wallet whose key the node does not hold:
+// they sign the statement with that wallet themselves.
+export async function bindingFor(identity, address, walletSignature) {
+  const statement = new TextEncoder().encode(bindingStatement(identity.peerId, address));
+  const peerSignature = await crypto.subtle.sign(PEER_SIGN_ALGORITHM, identity.privateKey, statement);
+  return { address, peer_signature: Buffer.from(peerSignature).toString('base64'), wallet_signature: walletSignature };
+}
+
+// The RPC server answers for another chain than the one asked about. The message leaves the
+// server's URL out: it can carry an API key, and the message reaches the page and the log.
+export class WrongChain extends Error {
+  constructor(chainId, network) {
+    super(`The RPC server serves chain ${chainId}, not ${network}`);
+  }
+}
 
 // The EVM chain id of a CAIP-2 network such as `eip155:8453`.
 export function chainIdOf(network) {
@@ -36,12 +53,17 @@ export class Wallet {
     return this.#account.address;
   }
 
+  // What signs for this wallet. It can sign and send transactions, and cannot reveal the key.
+  get account() {
+    return this.#account;
+  }
+
   // The wallet's balance of the token at `asset`, in the token's base units. Refuses an RPC
   // server for another chain, whose answer would be a balance the wallet cannot spend here.
   async balance({ rpcUrl, network, asset }) {
     const client = createPublicClient({ transport: http(rpcUrl) });
     const chainId = await client.getChainId();
-    if (chainId !== chainIdOf(network)) throw new Error(`${rpcUrl} serves chain ${chainId}, not ${network}`);
+    if (chainId !== chainIdOf(network)) throw new WrongChain(chainId, network);
     return client.readContract({ address: asset, abi: erc20Abi, functionName: 'balanceOf', args: [this.address] });
   }
 
@@ -57,29 +79,36 @@ export class Wallet {
 
   // A statement, signed by the peer identity and by the wallet, that the two belong together.
   async bind(identity) {
-    const statement = bindingStatement(identity.peerId, this.address);
-    const peerSignature = await crypto.subtle.sign(PEER_SIGN_ALGORITHM, identity.privateKey, new TextEncoder().encode(statement));
-    return {
-      address: this.address,
-      peer_signature: Buffer.from(peerSignature).toString('base64'),
-      wallet_signature: await this.#account.signMessage({ message: statement }),
-    };
+    const message = bindingStatement(identity.peerId, this.address);
+    return bindingFor(identity, this.address, await this.#account.signMessage({ message }));
   }
+}
+
+// The key in the wallet file, or null when there is no wallet yet. Whoever holds it holds the
+// funds: it is read out only for the wallet itself and when the owner asks to see it.
+export async function readWalletKey(path) {
+  try {
+    return JSON.parse(await readFile(path, 'utf8')).privateKey;
+  } catch (e) {
+    if (e.code !== 'ENOENT') throw e;
+    return null;
+  }
+}
+
+// The wallet kept at `path`, or null when none has been created.
+export async function loadWallet(path) {
+  const privateKey = await readWalletKey(path);
+  return privateKey && new Wallet(privateKey);
 }
 
 // The wallet's key lives in a file only its owner can read; losing it means losing the funds in it.
 export async function loadOrCreateWallet(path) {
-  let stored;
-  try {
-    stored = JSON.parse(await readFile(path, 'utf8'));
-  } catch (e) {
-    if (e.code !== 'ENOENT') throw e;
-    const privateKey = generatePrivateKey();
-    // `wx` fails rather than replace a key that appeared in the meantime.
-    await writeFile(path, JSON.stringify({ privateKey }), { mode: OWNER_ONLY, flag: 'wx' });
-    return new Wallet(privateKey);
-  }
-  return new Wallet(stored.privateKey);
+  const existing = await loadWallet(path);
+  if (existing) return existing;
+  const privateKey = generatePrivateKey();
+  // `wx` fails rather than replace a key that appeared in the meantime.
+  await writeFile(path, JSON.stringify({ privateKey }), { mode: OWNER_ONLY, flag: 'wx' });
+  return new Wallet(privateKey);
 }
 
 // Whether `binding` proves that the peer with this public key and the wallet at

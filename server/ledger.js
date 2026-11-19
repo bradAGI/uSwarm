@@ -1,7 +1,9 @@
 import { readFile, rename, writeFile } from 'node:fs/promises';
 
 // Credits exchanged with each peer, persisted as JSON: what we `served` them
-// and what we `used` of theirs.
+// and what we `used` of theirs. `payable` is the part of `served` that was of models
+// their owner may sell, which is all that credit bought with money can pay for; it
+// is written only once there is some.
 export class Ledger {
   #path;
   #accounts;
@@ -24,7 +26,7 @@ export class Ledger {
   }
 
   account(peerId) {
-    return { served: 0, used: 0, ...this.#accounts.get(peerId) };
+    return { served: 0, used: 0, payable: 0, ...this.#accounts.get(peerId) };
   }
 
   // Holds `credits` for a peer until the returned function is called. `line` is how many
@@ -52,9 +54,11 @@ export class Ledger {
   }
 
   // Adds to one side of a peer's account: record(peer, { served: n }) or record(peer, { used: n }).
-  record(peerId, { served = 0, used = 0 }) {
+  // `payable` says how much of what was served is of a model that may be sold.
+  record(peerId, { served = 0, used = 0, payable = 0 }) {
     const account = this.account(peerId);
-    this.#accounts.set(peerId, { served: account.served + served, used: account.used + used });
+    const sold = account.payable + payable;
+    this.#accounts.set(peerId, { served: account.served + served, used: account.used + used, ...(sold && { payable: sold }) });
     // Writes are chained and go through a rename so a crash never leaves half a file.
     this.#saving = this.#saving.then(async () => {
       const snapshot = JSON.stringify(Object.fromEntries(this.#accounts), null, 2);
