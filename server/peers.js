@@ -125,6 +125,15 @@ export class PeerNetwork extends EventEmitter {
     return new Map([...this.#wires].map(session => [session.remotePeerId, session]));
   }
 
+  // What this node offers to peers, and the engine behind one of those models.
+  #offeredModels() {
+    return this.#registry.models();
+  }
+
+  #findOffered(modelId) {
+    return this.#registry.find(modelId);
+  }
+
   #report() {
     return {
       entries: this.#ledger.accounts().filter(account => account.used > 0)
@@ -135,7 +144,7 @@ export class PeerNetwork extends EventEmitter {
 
   #introduce(session) {
     session.send({ type: 'announce', nickname: this.#settings.get('nickname') });
-    session.send({ type: 'catalog', models: this.#registry.models() });
+    session.send({ type: 'catalog', models: this.#offeredModels() });
     session.send({ type: 'leaderboard', ...this.#report() });
   }
 
@@ -180,7 +189,7 @@ export class PeerNetwork extends EventEmitter {
     let result;
     let local;
     try {
-      local = this.#registry.find(model_id);
+      local = this.#findOffered(model_id);
       if (!local) throw new PeerError('Model not served here');
       if (this.#ledger.balanceOf(peerId) < this.#settings.get('refuse_threshold')) throw new PeerError('Balance below threshold');
       result = await local.engine.chat(local.model.name, messages, Math.min(max_tokens, this.#settings.get('max_tokens')));
