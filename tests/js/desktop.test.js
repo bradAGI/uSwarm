@@ -87,6 +87,8 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   await page.locator(`#engine-choices input[data-engine-url="${engine.url}"]:checked`).waitFor();
   await page.locator('#s-nickname').fill('ada');
   await page.locator('#s-max_concurrent').fill('2');
+  await page.locator('#s-unconfirmed_credit_cap').fill('512');
+  await page.locator('#s-newcomer_budget').fill('4096');
   await page.locator('#s-price_floor').fill('1.5');
   await page.locator('#s-price_ceiling').fill('6');
   await page.locator('#s-max_price').fill('2.5');
@@ -97,6 +99,7 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   await answered(page, page.locator('#settings-form .actions button').click());
   const stored = JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8'));
   assert.deepEqual([stored.engines, stored.nickname, stored.max_concurrent], [[engine.url], 'ada', 2]);
+  assert.deepEqual([stored.unconfirmed_credit_cap, stored.newcomer_budget], [512, 4096]);
   assert.deepEqual([stored.price_floor, stored.price_ceiling, stored.max_price], [1.5, 6, 2.5]);
   assert.deepEqual([stored.nostr_relays, stored.dht_bootstrap, stored.iroh_relays], [[], ['127.0.0.1:9', 'localhost:10'], []]);
   assert.equal(stored.moderation_model, engine.model);

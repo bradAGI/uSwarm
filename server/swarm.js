@@ -77,6 +77,10 @@ class Link {
     return this.#session.remotePeerId;
   }
 
+  get remotePublicKey() {
+    return this.#session.remotePublicKey;
+  }
+
   get endpointId() {
     return this.#connection.remoteId().toString();
   }

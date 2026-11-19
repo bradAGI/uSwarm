@@ -1,6 +1,6 @@
 import { readFile, rename, writeFile } from 'node:fs/promises';
 
-import { DEFAULT_REFUSE_THRESHOLD } from '../lib/credits.js';
+import { DEFAULT_NEWCOMER_BUDGET, DEFAULT_REFUSE_THRESHOLD, DEFAULT_UNCONFIRMED_CREDIT_CAP } from '../lib/credits.js';
 import { MAX_NAME_LENGTH, MAX_NICKNAME_LENGTH } from '../lib/protocol.js';
 import { DEFAULT_DHT_BOOTSTRAP } from './dht.js';
 import { DEFAULT_NOSTR_RELAYS } from './discovery.js';
@@ -20,8 +20,12 @@ export const DEFAULT_SETTINGS = {
   dht_bootstrap: DEFAULT_DHT_BOOTSTRAP,
   // iroh relays that help two nodes connect and carry their traffic while they cannot connect directly.
   iroh_relays: DEFAULT_IROH_RELAYS,
-  // A peer whose balance with us falls below this is refused.
+  // How far below zero a peer's balance with us may go when nothing stands behind it; its negative is the credit a newcomer gets.
   refuse_threshold: DEFAULT_REFUSE_THRESHOLD,
+  // Most extra credit a peer gets for work it did for others, known to us only from receipts.
+  unconfirmed_credit_cap: DEFAULT_UNCONFIRMED_CREDIT_CAP,
+  // Most all peers together may owe us with nothing behind it; past it, newcomers get no credit.
+  newcomer_budget: DEFAULT_NEWCOMER_BUDGET,
   // Most tokens one peer request may generate.
   max_tokens: 2048,
   // Names of models, as the engines report them, that are never offered to peers.
@@ -64,6 +68,7 @@ function isHostAndPort(value) {
 const positiveInteger = [v => Number.isInteger(v) && v > 0, 'Must be a positive integer'];
 const positiveNumber = [v => Number.isFinite(v) && v > 0, 'Must be a positive number'];
 const boolean = [v => typeof v === 'boolean', 'Must be true or false'];
+const credits = [v => Number.isSafeInteger(v) && v >= 0, 'Must be a whole number of credits, zero or more'];
 
 const RULES = {
   nickname: [v => typeof v === 'string' && v.length <= MAX_NICKNAME_LENGTH, `Must be ${MAX_NICKNAME_LENGTH} characters or less`],
@@ -71,7 +76,9 @@ const RULES = {
   nostr_relays: [urlList(['ws:', 'wss:']), 'Each Nostr relay must be a ws or wss URL'],
   dht_bootstrap: [v => Array.isArray(v) && v.length <= MAX_URLS && v.every(isHostAndPort), 'Each DHT bootstrap node must be host:port'],
   iroh_relays: [urlList(['http:', 'https:']), 'Each iroh relay must be an http or https URL'],
-  refuse_threshold: [v => Number.isInteger(v) && v < 0, 'Must be a negative integer'],
+  refuse_threshold: [v => Number.isSafeInteger(v) && v < 0, 'Must be a negative integer'],
+  unconfirmed_credit_cap: credits,
+  newcomer_budget: credits,
   max_tokens: positiveInteger,
   moderation_model: [v => typeof v === 'string' && v.length <= MAX_NAME_LENGTH, `Must be a model name of ${MAX_NAME_LENGTH} characters or less`],
   max_concurrent: positiveInteger,
@@ -107,6 +114,8 @@ function applySettings(current, patch) {
   }
   const next = { ...current, ...structuredClone(patch) };
   if (!Object.keys(errors).length && next.price_ceiling < next.price_floor) errors.price_ceiling = 'Must be at least price_floor';
+  // A budget smaller than one newcomer's credit would cut that credit short without saying so.
+  if (!Object.keys(errors).length && next.newcomer_budget < -next.refuse_threshold) errors.newcomer_budget = 'Must be at least the credit one newcomer gets (refuse_threshold, without its sign)';
   if (Object.keys(errors).length) throw new InvalidSettings(errors);
   return next;
 }

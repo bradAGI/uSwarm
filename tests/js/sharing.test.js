@@ -97,7 +97,7 @@ test('the settings behind the rules accept only what the rules can use', async (
 });
 
 test('a node started on its own tells the page it has no shell, shares, and stores the desktop settings without acting on them', async t => {
-  const node = await startNode(t, { nostr_relays: [], iroh_relays: [] });
+  const node = await startNode(t, { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] });
   const { body } = await request(node, 'PUT', '/api/settings', { start_at_login: true, share_when_idle: true, idle_minutes: 5 });
   assert.equal(body.shell, null);
   assert.deepEqual(body.sharing, { status: SHARING.ACTIVE, override: null });

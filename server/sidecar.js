@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 
 import { farAboveTypical } from '../lib/pricing.js';
+import { MAX_UNSIGNED_IN_A_ROW } from './accounting.js';
 import { EngineError } from './engines.js';
 import { maySell, mayShare } from './licenses.js';
 import { PeerDeclinedContent, PeerError, PeerUnavailable } from './peers.js';
@@ -29,7 +30,7 @@ const sameList = (a, b) => a.length === b.length && a.every((value, i) => value 
 export class Sidecar extends EventEmitter {
   #identity;
   #settings;
-  #ledger;
+  #accounting;
   #registry;
   #network;
   #moderator;
@@ -38,11 +39,11 @@ export class Sidecar extends EventEmitter {
   #sharing;
   #shell;
 
-  constructor({ identity, settings, ledger, registry, network, moderator, licenses, starter, sharing, shell }) {
+  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, shell }) {
     super();
     this.#identity = identity;
     this.#settings = settings;
-    this.#ledger = ledger;
+    this.#accounting = accounting;
     this.#registry = registry;
     this.#network = network;
     this.#moderator = moderator;
@@ -73,7 +74,10 @@ export class Sidecar extends EventEmitter {
       // A model an engine here serves is never listed as a network model.
       network_models: onNetwork.filter(model => !local.has(model.model_id)),
       peers: this.#network.peers(),
-      totals: this.#ledger.totals(),
+      totals: this.#accounting.totals(),
+      receipts_held: this.#accounting.receiptsHeld,
+      // The rule the page explains: this many receipts in a row left unsigned and a peer is no longer served.
+      unsigned_receipt_limit: MAX_UNSIGNED_IN_A_ROW,
       leaderboard: this.#network.leaderboard(),
       moderation: { error: this.#moderationError(settings.moderation_model), refusals: this.#moderator.refusals() },
       sharing: this.#sharing.state(),

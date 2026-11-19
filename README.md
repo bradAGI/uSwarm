@@ -15,10 +15,10 @@ Peer-to-peer inference over the engines you already run. Sidecar connects your i
 - **The best peer, chosen for you** — your node ranks the peers that serve a model by how they have treated your own requests (answers, speed, recent failures), by price and by credit standing, moves on when one is busy or drops out, and tells you who answered
 - **Share what you choose** — every model is offered to peers until you mark it private, unless its license forbids sharing; a private model stays yours to chat with
 - **A content check before strangers are served** — a built-in filter, your own blocked terms and, if you name one, a safety model judge every peer request before an engine reads it
-- **Credits** — answering a peer earns credits, asking a peer spends them, and each peer stops serving you once you owe more than its limit
+- **One credit for the whole network** — answering any peer earns credit and asking any peer spends it, with no central keeper, blockchain or token: both sides sign a receipt for every request, and each node works out for itself, from the receipts, how much to honor
 - **Posted prices** — every model has a price in credits per token, set from the size and compression its name states and moved by demand within bounds you choose; both sides bill the price that was posted when the request was made, and you see what peers typically ask
-- **Leaderboard** — ranked by credits that other peers vouch for, not by what a peer claims
-- **Signed peer identities** — every node holds a key pair; credits and vouches are tied to it
+- **Leaderboard** — each node's own ranking, by the service that reached it, drawn from signed receipts and not from what a peer claims
+- **Signed peer identities** — every node holds a key pair; credits and receipts are tied to it
 - **Conversations** — several chats side by side, replies formatted as Markdown as they stream, a stop button, and a system prompt per conversation
 - **OpenAI-compatible API** on localhost, routed the same way as the app's own chats
 - **Desktop app or headless** — the same node runs in a window, in a terminal, or in Docker, on macOS, Windows and Linux
@@ -226,7 +226,8 @@ The server listens on loopback only and has no authentication. `--host 0.0.0.0` 
 3. A chat for a model one of your engines serves is answered there; otherwise it goes to the best peer that serves it, and on to the next one if that peer is busy, refuses, has changed its price or drops out before it has sent any text. Before a node answers a peer it checks the conversation, and one the check declines never reaches an engine
 4. The reply is passed on piece by piece as the engine generates it. A peer that stops midway leaves the reply cut short: another peer's text is never joined onto it
 5. Both sides book the exchange at the price the provider posted: its `served` and the consumer's `used` grow by the same credits
-6. Each node tells its peers what it has received from whom, and the leaderboard adds up those vouches
+6. The provider signs a receipt for it, the consumer checks it against its own figures and signs it too, and both pass it on to their peers
+7. Every node works out from its own ledger and the receipts it holds how much credit each peer has with it, and ranks the peers it knows of
 
 A model's id is derived from its name, so two nodes serving `qwen2.5:0.5b` count as the same model, and the same weights under two different names do not.
 
@@ -243,9 +244,39 @@ Your node scores every peer that serves the model and asks the best one first. T
 - **Success rate** of your last 20 requests to it. A peer you have never asked ranks between a proven one and a failing one, and a reply that stopped midway counts as a failure.
 - **Speed**, in billed tokens per second over those answers, timed from the first piece of each reply to its end. The wait before the first piece is left out: it grows with the length of your own prompt, so it says little about the peer.
 - **Price** it posts for this model: cheaper is better, and a peer asking more than `max_price` times the model's default price is not asked at all. Your node works that default out for itself from the model's name, so a peer cannot raise the limit by claiming a larger model.
-- **Standing**: a peer that owes you credits is the likeliest to say yes.
+- **Standing**: your credit with the peer, as far as your node can tell from the receipts it holds. A peer you served, or whose own providers you served, is the likeliest to say yes.
 
 A peer that fails or says it is busy is held back for two seconds, doubling with each failure in a row up to five minutes, and its next answer clears that. While it is held back it is asked only after every other peer. The record is kept in memory and starts over when the node restarts. The Peers list shows each peer's success rate and speed, and every reply in the chat names who answered it.
+
+### One credit, no keeper
+
+Credit is not a balance anyone holds for you. It is what each node, for itself, concludes from signed receipts.
+
+**Receipts.** Every request carries a fresh nonce. When a reply that costs something ends, cut short or not, the provider signs a receipt: both peers' ids and public keys, the model, the price, the billed prompt and reply tokens, the total, the nonce and the time. The consumer works the same receipt out from its own figures and signs it only if they agree. Both keep it (`receipts.jsonl` in the data directory) and pass it on: connected nodes tell each other which receipts they hold, ask for the ones they lack, and get them in bounded batches, each verified before it is stored. A reply that cost nothing has no receipt.
+
+**What everyone can see.** Receipts travel across the network and are meant to. Anyone can learn who served whom, how many tokens and credits, on which model and when. The prompt and the reply are never in a receipt.
+
+**Standing.** A peer's standing with your node is the service it gave that leads back to you, less what you served it: what it served you, plus what it served a peer that served you, as far as that peer's service to you covers it. That is two hops and no further. What a peer has been served elsewhere is covered first, so the same work is not counted in two places once the receipts are seen. Your node reads its own dealings from its own ledger, never from receipts, so the two cannot disagree.
+
+**Credit line.** How many more credits your node will serve a peer:
+
+```
+line = min(standing, its balance with you if positive + unconfirmed_credit_cap), at least 0
+     + min(newcomer allowance - how far its standing is below zero, what is left of newcomer_budget)
+```
+
+The newcomer allowance is `refuse_threshold` without its sign, and what is left of `newcomer_budget` is that budget less everything peers owe you that no service of theirs covers. A request is served only if its worst case, with everything already in flight for that peer, fits the line. The Peers view shows each peer's standing and line.
+
+**What this guarantees.** Two identities that sign receipts for each other gain nothing with a node neither has served, however large the receipts. A crowd of new identities gets one newcomer budget, not one allowance each. Nothing a peer says about itself counts: only receipts with both signatures, and your own ledger.
+
+**Known limits.**
+
+- Credit reaches two hops. Work for a peer three steps away from a node earns nothing there.
+- One real peer that served you can let fake identities behind it draw up to twice what it served you.
+- A peer can spend the same work with several nodes at once, before the receipts of its spending get around. Each node honors at most `unconfirmed_credit_cap` of such standing at a time, so this is brief and capped, not prevented. Two providers that never hear of each other's receipts would each honor it until the standing ran out.
+- A consumer can take a reply and not sign. The provider keeps its own ledger entry and has nothing to show others for that request. A peer that leaves three offers in a row unsigned for 30 seconds each is refused until the provider restarts; one signature in between clears the count.
+- A node keeps the newest 1,024 receipts per peer it dealt with and 50,000 others, and asks one peer for at most 512 at once and 32 a second after that. Older service slowly stops counting with others.
+- If the two sides bill a reply differently, which happens when a consumer gives up on a reply the provider is still writing, the consumer does not sign, and that request has no receipt.
 
 ### Prices
 
@@ -310,7 +341,7 @@ Whoever connects is then authenticated by its peer identity, below; an address p
 
 ### Peer identity
 
-Each node generates an ECDSA key pair on first run and keeps it in its data directory, readable only by you. The peer ID is derived from the public key, and every protocol message is signed, so a peer cannot spend another peer's credit or forge its vouches. Creating a fresh identity is free, so the leaderboard still cannot stop someone from running many peers that vouch for each other.
+Each node generates an ECDSA key pair on first run and keeps it in its data directory, readable only by you. The peer ID is derived from the public key, and every protocol message is signed, so a peer cannot spend another peer's credit, and a receipt needs both peers' keys. Creating a fresh identity is free, and identities can sign receipts for each other at no cost; such receipts are stored and shown, and earn nothing with anyone they did not serve.
 
 ## Payments (optional)
 
@@ -332,7 +363,9 @@ Edit these in the app, or pass them when starting a node. They are saved in `set
 |---|---|---|---|
 | `nickname` | `--nickname` | (empty) | Your display name, visible to peers (24 characters at most) |
 | `engines` | `--engine` | none | Base URLs of your inference servers |
-| `refuse_threshold` | `--refuse-threshold` | `-2048` | Balance a peer's requests may not take it below, counting requests in flight at their worst case |
+| `refuse_threshold` | `--refuse-threshold=<n>` | `-2048` | How far below zero a peer's balance may go with nothing behind it; without its sign, the credit a newcomer gets. Requests in flight count at their worst case |
+| `unconfirmed_credit_cap` | `--unconfirmed-credit-cap` | `2048` | Most extra credit a peer gets at a time for work it did for others, which your node knows only from receipts; `0` honors only what a peer did for you |
+| `newcomer_budget` | `--newcomer-budget` | `16384` | Most all peers together may owe you with nothing behind it; past it, newcomers get no credit. Not below the credit one newcomer gets |
 | `max_tokens` | `--max-tokens` | `2048` | Most tokens one peer request may generate |
 | `max_concurrent` | `--max-concurrent` | `4` | Most peer requests served at once |
 | `moderation_model` | `--moderation-model` | (empty) | Name of a safety model one of your engines serves, asked about every peer request; while it cannot answer, peer requests are refused |
@@ -351,7 +384,7 @@ Edit these in the app, or pass them when starting a node. They are saved in `set
 
 `npm start -- --help` lists the remaining options (`--port`, `--host`, `--data-dir`).
 
-Two more files in the data directory are yours to write, and are read when the node starts: `blocked-terms.txt`, words and phrases the content check refuses (one per line, `#` for comments), and `licenses.json`, the license terms you hold for your models.
+The data directory also holds the identity key, the ledger (`ledger.json`) and the receipts (`receipts.jsonl`). Two more files in it are yours to write, and are read when the node starts: `blocked-terms.txt`, words and phrases the content check refuses (one per line, `#` for comments), and `licenses.json`, the license terms you hold for your models.
 
 ## Operators
 
@@ -395,6 +428,7 @@ This software is provided "as is", without warranty of any kind, express or impl
 By using Sidecar, you acknowledge that:
 - Your node posts its IP addresses on public Nostr relays and announces itself in the BitTorrent DHT, where peers and anyone else can read them, and the peers you connect to pass your address on to their peers
 - A prompt answered by a peer is read by that peer's machine
+- Every request a peer answers for you, or you for a peer, leaves a signed receipt that travels across the network: who served whom, how much, on which model and when
 - Model inference results are not guaranteed to be accurate or safe
 - The authors are not responsible for any content generated or transmitted through this software
 - You use this software entirely at your own risk

@@ -2,6 +2,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { OLLAMA_URL } from './detect.js';
+import { Accounting } from './accounting.js';
 import { EngineError, EngineRegistry } from './engines.js';
 import { createHttpServer } from './http.js';
 import { loadOrCreateIdentity } from './identity-store.js';
@@ -9,6 +10,7 @@ import { Ledger } from './ledger.js';
 import { licenseOf, loadLicenseOverrides } from './licenses.js';
 import { createModerator, loadBlockedTerms } from './moderation.js';
 import { PeerNetwork } from './peers.js';
+import { ReceiptStore } from './receipt-store.js';
 import { RememberedPeers } from './remembered-peers.js';
 import { SettingsStore } from './settings.js';
 import { SharingGate } from './sharing.js';
@@ -20,8 +22,10 @@ const VERDICT_TOKENS = 16;
 
 // Starts a node: its engines, its place in the swarm and its local HTTP server.
 // `settings` are saved over the stored ones first. `ollamaUrl` is where a starter model is
-// fetched through Ollama. `shell` is what a desktop app around the node
-// offers it, and is absent for a node on its own:
+// fetched through Ollama. `replyInactivityMs` (how long a peer that owes a reply may stay
+// silent) and `countersignTimeoutMs` (how long a peer has to sign a receipt) are the node's
+// own defaults unless given. `shell` is what a desktop app around the node offers it, and is
+// absent for a node on its own:
 //   version           the app's version
 //   idleSeconds()     how long keyboard and mouse have been untouched
 //   onBattery()       whether the machine runs on its battery
@@ -29,12 +33,13 @@ const VERDICT_TOKENS = 16;
 //   setLoginItem(on)  registers the app to start at login; absent where that cannot be done
 // The shell calls `sidecar.shellChanged()` when any of what it reports may have changed.
 // Resolves to { sidecar, url, close }.
-export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings: initial = {}, apiKey, ollamaUrl = OLLAMA_URL, shell = null }) {
+export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings: initial = {}, apiKey, ollamaUrl = OLLAMA_URL, replyInactivityMs, countersignTimeoutMs, shell = null }) {
   await mkdir(dataDir, { recursive: true });
   const identity = await loadOrCreateIdentity(join(dataDir, 'identity.json'));
   const settings = await SettingsStore.open(join(dataDir, 'settings.json'));
   if (Object.keys(initial).length) await settings.update(initial);
   const ledger = await Ledger.open(join(dataDir, 'ledger.json'));
+  const receipts = await ReceiptStore.open(join(dataDir, 'receipts.jsonl'), identity.peerId);
   const remembered = await RememberedPeers.open(join(dataDir, 'peers.json'));
   const registry = new EngineRegistry(apiKey);
   // Both files are the owner's own statements, read once: a change takes effect when the node starts again.
@@ -49,11 +54,12 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
       return (await local.engine.chat(local.model.name, messages, VERDICT_TOKENS)).text;
     },
   });
-  const network = new PeerNetwork({ identity, settings, registry, ledger, remembered, moderator, licenses });
+  const accounting = new Accounting({ identity, ledger, receipts, settings, countersignTimeoutMs });
+  const network = new PeerNetwork({ identity, settings, registry, accounting, receipts, remembered, moderator, licenses, replyInactivityMs });
   const sharing = new SharingGate(settings, shell);
   network.admits = () => sharing.admits();
   const starter = new Starter({ engineUrl: ollamaUrl });
-  const sidecar = new Sidecar({ identity, settings, ledger, registry, network, moderator, licenses, starter, sharing, shell });
+  const sidecar = new Sidecar({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, shell });
 
   await registry.refresh(settings.get('engines'));
   await network.start();
@@ -64,6 +70,7 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
     await sidecar.stop();
+    accounting.close();
   };
   return {
     sidecar,

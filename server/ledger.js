@@ -27,18 +27,13 @@ export class Ledger {
     return { served: 0, used: 0, ...this.#accounts.get(peerId) };
   }
 
-  // A peer's standing with us: what it has given us minus what it has taken.
-  balanceOf(peerId) {
-    const { served, used } = this.account(peerId);
-    return used - served;
-  }
-
-  // Holds `credits` against a peer's balance until the returned function is called. Returns
-  // null when that, with everything already held for the peer, would take it below `limit`:
-  // requests checked one by one against the balance alone could overshoot it together.
-  reserve(peerId, credits, limit) {
+  // Holds `credits` for a peer until the returned function is called. `line` is how many
+  // credits the peer may still draw going by what is booked. Returns null when `credits`,
+  // with everything already held for the peer, would go past it: requests checked one by
+  // one against the booked figures alone could overshoot the line together.
+  reserve(peerId, credits, line) {
     const held = this.#reserved.get(peerId) ?? 0;
-    if (this.balanceOf(peerId) - held - credits < limit) return null;
+    if (held + credits > line) return null;
     this.#reserved.set(peerId, held + credits);
     return () => {
       const left = this.#reserved.get(peerId) - credits;

@@ -8,13 +8,14 @@ import { generateKeyPair, identityFrom } from '../../lib/identity.js';
 import { WireSession } from '../../lib/peer-wire.js';
 import { loadOrCreateIdentity } from '../../server/identity-store.js';
 import { modelIdOf } from '../../server/engines.js';
-import { Leaderboard } from '../../server/leaderboard.js';
 import { Ledger } from '../../server/ledger.js';
 import { MAX_AGE_MS, MAX_REMEMBERED_PEERS, RememberedPeers } from '../../server/remembered-peers.js';
 import { InvalidSettings, SettingsStore } from '../../server/settings.js';
 
 const scratchDir = () => mkdtemp(join(tmpdir(), 'sidecar-test-'));
 const newIdentity = () => generateKeyPair().then(identityFrom);
+// What a peer has given this node less what it has taken.
+const balanceOf = (ledger, peerId) => ledger.account(peerId).used - ledger.account(peerId).served;
 
 // Two sessions joined back to back, as the two ends of one connection.
 async function connect(identityA, identityB, tap = frame => frame) {
@@ -34,9 +35,11 @@ test('two sessions learn each other\'s key-derived id and deliver messages in or
   await Promise.all([ready.a.promise, ready.b.promise]);
   assert.equal(a.remotePeerId, bob.peerId);
   assert.equal(b.remotePeerId, alice.peerId);
+  // The key itself is kept too: a receipt that names the peer has to carry it.
+  assert.deepEqual([a.remotePublicKey, b.remotePublicKey], [bob.publicKey, alice.publicKey]);
 
   a.send({ type: 'announce', nickname: 'a' });
-  a.send({ type: 'request', job_id: 'j1', model_id: 'm', messages: [{ role: 'user', content: 'hi' }], max_tokens: 4, price: 1 });
+  a.send({ type: 'request', job_id: 'j1', model_id: 'm', messages: [{ role: 'user', content: 'hi' }], max_tokens: 4, price: 1, nonce: 'n1' });
   await a.send({ type: 'catalog', models: [] });
   await b.receive('{}');
   assert.deepEqual(inbox.b.map(m => m.type), ['announce', 'request', 'catalog']);
@@ -90,22 +93,24 @@ test('the node keeps the same peer id across restarts, in a file only its owner 
 test('the ledger survives a restart and a peer\'s balance is what it gave us minus what it took', async () => {
   const path = join(await scratchDir(), 'ledger.json');
   const ledger = await Ledger.open(path);
-  assert.equal(ledger.balanceOf('peer-a'), 0);
+  assert.equal(balanceOf(ledger, 'peer-a'), 0);
   ledger.record('peer-a', { served: 10 });
   ledger.record('peer-b', { used: 4 });
   await ledger.record('peer-a', { served: 5, used: 2 });
 
   const reopened = await Ledger.open(path);
-  assert.equal(reopened.balanceOf('peer-a'), -13);
-  assert.equal(reopened.balanceOf('peer-b'), 4);
+  assert.equal(balanceOf(reopened, 'peer-a'), -13);
+  assert.equal(balanceOf(reopened, 'peer-b'), 4);
   assert.deepEqual(reopened.totals(), { served: 15, used: 6 });
   assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { 'peer-a': { served: 15, used: 2 }, 'peer-b': { served: 0, used: 4 } });
 });
 
-test('reservations keep a peer at or above the limit however its requests interleave, and are never persisted', async () => {
+test('reservations keep a peer within its line however its requests interleave, and are never persisted', async () => {
   const path = join(await scratchDir(), 'ledger.json');
   const ledger = await Ledger.open(path);
   const limit = -100;
+  // How far the peer may still go, by the booked figures alone.
+  const line = () => balanceOf(ledger, 'peer') - limit;
   // A fixed seed keeps a failure reproducible.
   let seed = 7;
   const random = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32;
@@ -116,8 +121,8 @@ test('reservations keep a peer at or above the limit however its requests interl
   for (let step = 0; step < 400; step++) {
     if (random() < 0.6) {
       const credits = 1 + Math.floor(random() * 40);
-      const fits = ledger.balanceOf('peer') - held() - credits >= limit;
-      const release = ledger.reserve('peer', credits, limit);
+      const fits = held() + credits <= line();
+      const release = ledger.reserve('peer', credits, line());
       assert.equal(Boolean(release), fits);
       if (release) inFlight.push({ credits, release });
     } else if (inFlight.length) {
@@ -126,36 +131,20 @@ test('reservations keep a peer at or above the limit however its requests interl
       // A request costs anything up to what was held for it, and the peer sometimes pays some back.
       saved = ledger.record('peer', { served: Math.floor(random() * (credits + 1)), used: Math.floor(random() * 8) });
     }
-    assert.ok(ledger.balanceOf('peer') - held() >= limit);
+    assert.ok(held() <= line());
   }
   assert.ok(inFlight.length > 0 && ledger.account('peer').served > 0, 'the run reserved and booked something');
 
   // What one peer has in flight is not held against another.
-  assert.ok(ledger.reserve('other', -limit, limit));
+  assert.ok(ledger.reserve('other', -limit, -limit));
   for (const { release } of inFlight.splice(0)) release();
-  const room = ledger.balanceOf('peer') - limit;
-  assert.equal(ledger.reserve('peer', room + 1, limit), null);
-  assert.ok(ledger.reserve('peer', room, limit));
+  const room = line();
+  assert.equal(ledger.reserve('peer', room + 1, room), null);
+  assert.ok(ledger.reserve('peer', room, room));
 
   await saved;
   assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { peer: ledger.account('peer') });
-  assert.ok((await Ledger.open(path)).reserve('peer', room, limit), 'a restart holds nothing');
-});
-
-test('only credits vouched for by someone else rank a peer, however much it claims', () => {
-  const board = new Leaderboard();
-  board.record('liar', { entries: [{ peer_id: 'liar', served_to_me: 1e9 }], my_total_served: 1e9 });
-  board.record('ann', { entries: [{ peer_id: 'bob', served_to_me: 30 }], my_total_served: 0 });
-  board.record('cat', { entries: [{ peer_id: 'bob', served_to_me: 12 }, { peer_id: 'ann', served_to_me: 5 }], my_total_served: 7 });
-  // A second report from the same peer replaces its first.
-  board.record('ann', { entries: [{ peer_id: 'bob', served_to_me: 40 }], my_total_served: 0 });
-
-  assert.deepEqual(board.rows(), [
-    { peer_id: 'bob', vouched: 52, vouchers: 2, self_reported: 0 },
-    { peer_id: 'ann', vouched: 5, vouchers: 1, self_reported: 0 },
-    { peer_id: 'liar', vouched: 0, vouchers: 0, self_reported: 1e9 },
-    { peer_id: 'cat', vouched: 0, vouchers: 0, self_reported: 7 },
-  ]);
+  assert.ok((await Ledger.open(path)).reserve('peer', room, room), 'a restart holds nothing');
 });
 
 test('stored settings that are no longer valid stop the node instead of being used', async () => {
