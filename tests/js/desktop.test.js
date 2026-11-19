@@ -10,10 +10,12 @@ import electronBinary from 'electron';
 import { _electron as electron } from 'playwright';
 import { privateKeyToAccount } from 'viem/accounts';
 
+import { summarize } from '../../lib/activity.js';
 import { fromBaseUnits } from '../../lib/money.js';
+import { modelIdOf } from '../../server/engines.js';
 import { SHARING } from '../../server/sharing.js';
 import { startChain } from './chain.js';
-import { CHAT, ENGINES, MODEL_ID, ROOT, pushedStateWhen, request, scratchDir, sharing, startNode, startRelay, stateWhen } from './helpers.js';
+import { CHAT, ENGINES, MODEL_FINGERPRINT, MODEL_ID, ROOT, joinAsPeer, pushedStateWhen, request, scratchDir, sharing, startNode, startRelay, stateWhen } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;
 // Port 0: a free port, so the test never collides with a desktop app that is already open.
@@ -589,6 +591,47 @@ test('payments are switched on in the page only through the disclosure, the page
   assert.deepEqual(
     rows.map(row => Object.fromEntries(row.map((value, i) => [header[i], value]))),
     journal.map(({ nonce, valid_before, ...entry }) => ({ ...entry, credits: String(entry.credits) })));
+
+  // The Activity view shows what the ledger and the journal hold, for the period chosen, and
+  // its export is the node's rows for that period.
+  const signed = await pushedStateWhen(node, ({ activity: { ledger, receipted } }) => ledger.used > 0 && receipted.used === ledger.used);
+  await page.locator('#nav [data-view="activity"]').click();
+  await page.locator('#activity-periods [data-days="7"]').click();
+  const shownTotal = async key => (await page.locator(`#activity-totals [data-total="${key}"] strong`).textContent()).replace(/[$,]/g, '');
+  assert.deepEqual([await shownTotal('used'), await shownTotal('paid_usd')], [String(signed.totals.used), journal[0].usd]);
+  const exported = await page.evaluate(async () => {
+    const link = document.querySelector('#activity-export');
+    return { href: link.getAttribute('href'), csv: await (await fetch(link.href)).text() };
+  });
+  assert.equal(exported.href, '/api/activity/export?days=7');
+  const [columns, ...lines] = exported.csv.trimEnd().split('\n').map(line => line.split(','));
+  assert.deepEqual(lines.map(line => line.join(',')), signed.activity.rows.map(row => columns.map(column => row[column]).join(',')));
+  assert.deepEqual(summarize(signed.activity.rows, 7, Date.now()).totals, { served: 0, used: signed.totals.used, received_usd: '0', paid_usd: journal[0].usd });
+
+  // The Wanted filter lists what this node asked for and nobody serves, and what a peer says it
+  // wants, with the exact identifier to fetch each by where one is known.
+  const missing = 'model-nobody-serves';
+  assert.equal((await request(node, 'POST', '/v1/chat/completions', { ...CHAT, model: missing })).status, 404);
+  const claimant = await joinAsPeer(t, relay.url);
+  const appId = signed.peer_id;
+  await claimant.until(() => [...claimant.links].some(link => link.remotePeerId === appId));
+  const revision = { kind: 'hf-revision', value: `mlx-community/smollm-135m-instruct-4bit@${'3'.repeat(40)}` };
+  [...claimant.links].find(link => link.remotePeerId === appId).send({ type: 'wanted', models: [
+    { model_id: modelIdOf(null, 'qwen3:8b'), name: 'qwen3:8b', ollama_tag: 'qwen3:8b' },
+    { model_id: modelIdOf(revision), name: 'SmolLM', fingerprint: revision },
+    // Wanted here too, though a peer serves it: this node does not, and the owner may want to.
+    { model_id: MODEL_ID, name: 'served-elsewhere', fingerprint: MODEL_FINGERPRINT },
+  ] });
+  await pushedStateWhen(node, state => state.wanted.length === 4);
+  await page.locator('#nav [data-filter="wanted"]').click();
+  await page.locator(`#wanted-tbody [data-wanted-id="${modelIdOf(revision)}"]`).waitFor();
+  const wantedRows = await page.locator('#wanted-tbody [data-wanted-id]').evaluateAll(rows => rows.map(row => [row.dataset.wantedId, row.querySelector('[data-copy]')?.dataset.copy ?? null]));
+  assert.deepEqual(new Map(wantedRows), new Map([
+    [modelIdOf(null, missing), null],
+    [modelIdOf(null, 'qwen3:8b'), 'ollama pull qwen3:8b'],
+    [modelIdOf(revision), `mlx-community/smollm-135m-instruct-4bit@${'3'.repeat(40)}`],
+    [MODEL_ID, null],
+  ]));
 });
 
 test('the built app starts, updates enabled but not checking when told not to, and quits cleanly', { timeout: TIMEOUT_MS, skip: !BUILT_APP && 'set SIDECAR_BUILT_APP to the built executable' }, async t => {

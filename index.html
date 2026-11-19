@@ -128,6 +128,37 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .bar { position: relative; display: block; height: 14px; min-width: 70px; border-radius: 3px; background: var(--bg-raised); overflow: hidden; }
 .bar i { position: absolute; inset: 0 auto 0 0; background: var(--accent); opacity: 0.75; }
 
+/* A model held in its engine's memory answers at once; one that is not reads its weights first. */
+.state[data-tone="warm"]::before { background: var(--amber); }
+.state[data-tone="cold"]::before { background: none; box-shadow: inset 0 0 0 2px var(--text-muted); }
+/* The filters of the Models view, where the sidebar is a row of tabs and has no room for them. */
+.strip.model-filters { display: none; }
+.segmented { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.segmented button { height: 26px; padding: 0 10px; border: 0; border-right: 1px solid var(--border); background: var(--bg-surface); color: var(--text-secondary); font-weight: 500; cursor: pointer; }
+.segmented button:last-child { border-right: 0; }
+.segmented button[aria-pressed="true"] { background: var(--accent-glow); color: var(--accent); font-weight: 600; }
+.copyable { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
+.copyable code { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* --- Activity: totals, a chart by day, and a table --- */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1px; background: var(--border); border-bottom: 1px solid var(--border); }
+.tile { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; background: var(--bg-surface); }
+.tile strong { font: 600 20px var(--mono); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.tile span { font-size: 11px; color: var(--text-muted); }
+.tile[data-total="served"] strong { color: var(--accent); }
+.tile[data-total="used"] strong { color: var(--amber); }
+.chart { padding: 12px 14px 6px; background: var(--bg-surface); border-bottom: 1px solid var(--border); }
+.chart svg { display: block; width: 100%; height: 120px; }
+.chart .served { fill: var(--accent); }
+.chart .used { fill: var(--amber); }
+.chart .axis { stroke: var(--border-active); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font: 500 11px var(--mono); color: var(--text-muted); }
+.chart-legend .spacer { min-width: 8px; }
+.key::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 2px; background: currentColor; }
+.key.served { color: var(--accent); }
+.key.used { color: var(--amber); }
+.key span { color: var(--text-muted); }
+
 /* --- Detail pane under the list --- */
 .pane { flex: none; height: 34%; min-height: 120px; display: flex; flex-direction: column; border-top: 1px solid var(--border-active); background: var(--bg-surface); }
 .tabs { display: flex; background: var(--bg-raised); border-bottom: 1px solid var(--border); }
@@ -323,6 +354,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   .form { grid-template-columns: minmax(0, 1fr); }
   .form .hint, .form .payment-actions, .form .recent-payments { grid-column: 1; }
   .tabs button { padding: 0 10px; }
+  .strip.model-filters { display: flex; }
   .composer label span { display: none; }
   /* The list and its details scroll as one, the details under the list, so names get the whole width. */
   #view-models { overflow-y: auto; }
@@ -399,14 +431,20 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   </section>
 
   <section class="view" id="view-models" hidden>
+    <div class="strip model-filters"><div class="segmented" id="model-filters" role="group" aria-label="Which models"></div></div>
     <div class="scroll">
-      <table>
-        <thead><tr><th title="The name its engine, or its peers, give it">Name</th><th class="fit">Runs on</th><th class="fit wide" title="File format, where known, and bits per weight, read from the model">Format</th><th class="fit num wide">Size</th><th class="fit wide" title="Whether the model is known by its exact weights, not only by its name">Verified</th><th class="fit num" title="Credits per token: yours or the lowest a peer asks, then what peers typically ask for this exact model">Price<span class="wide muted"> / typical</span></th><th class="fit num wide" title="Other peers that serve this exact model">Peers</th><th class="fit wide" title="The license the model declares">License</th><th class="fit" title="Whether peers may use the model. Models are private until you share them.">Sharing</th></tr></thead>
+      <table id="models-table">
+        <thead><tr><th title="The name its engine, or its peers, give it">Name</th><th class="fit">Runs on</th><th class="fit wide" title="File format, where known, and bits per weight, read from the model">Format</th><th class="fit num wide">Size</th><th class="fit wide" title="Whether the model is known by its exact weights, not only by its name">Verified</th><th class="fit num" title="Credits per token: yours or the lowest a peer asks, then what peers typically ask for this exact model">Price<span class="wide muted"> / typical</span></th><th class="fit num wide" title="Other peers that serve this exact model">Peers</th><th class="fit wide" title="Whether an engine holds the model in memory now, so it answers without loading it first">Loaded</th><th class="fit wide" title="The license the model declares">License</th><th class="fit" title="Whether peers may use the model. Models are private until you share them.">Sharing</th></tr></thead>
         <tbody id="models-tbody"></tbody>
       </table>
       <div class="empty" id="models-empty" hidden></div>
+      <table id="wanted-table" hidden>
+        <thead><tr><th title="What those who want it call it">Model</th><th class="fit num" title="Distinct peers that asked your node for it or say they want it">Wanted by</th><th class="fit num wide" title="Requests for it that reached your node">Asked here</th><th class="fit wide">Last asked</th><th class="fit num wide" title="Peers that serve it now">Served by</th><th title="Where it can be had, as peers state it. Nothing is downloaded for you.">How to get it</th></tr></thead>
+        <tbody id="wanted-tbody"></tbody>
+      </table>
+      <div class="empty" id="wanted-empty" hidden><p>Nothing is wanted that you do not serve. Models appear here when you or your peers ask for one nobody serves.</p></div>
     </div>
-    <div class="pane">
+    <div class="pane" id="models-pane">
       <div class="tabs" id="model-tabs" role="tablist">
         <button role="tab" data-tab="details">Details</button>
         <button role="tab" data-tab="engines">Engines</button>
@@ -434,6 +472,25 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <tbody id="leaderboard-tbody"></tbody>
       </table>
       <p class="empty" id="leaderboard-note"></p>
+    </div>
+  </section>
+
+  <section class="view" id="view-activity" hidden>
+    <div class="strip">
+      <div class="segmented" id="activity-periods" role="group" aria-label="Period"></div>
+      <span class="spacer"></span>
+      <a class="btn" id="activity-export" download>Export CSV</a>
+    </div>
+    <div class="scroll">
+      <div class="tiles" id="activity-totals"></div>
+      <div class="chart" id="activity-chart"></div>
+      <div class="tabs" id="activity-tabs" role="tablist" aria-label="Group by">
+        <button role="tab" data-group="model">By model</button>
+        <button role="tab" data-group="peer">By peer</button>
+        <button role="tab" data-group="day">By day</button>
+      </div>
+      <table id="activity-table"></table>
+      <p class="empty" id="activity-note"></p>
     </div>
   </section>
 
@@ -606,6 +663,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 // The page is a view of the local Sidecar node: it draws the state the node
 // pushes and sends chats and settings back. All inference and peer traffic
 // happen in the node.
+import { ACTIVITY_PERIODS, DEFAULT_PERIOD, summarize } from './lib/activity.js';
 import { conversationModel, conversationTitle, newConversation, requestMessages, restoreConversations, trimConversations } from './lib/conversations.js';
 import { esc } from './lib/html.js';
 import { markdownBlocks } from './lib/markdown.js';
@@ -714,6 +772,7 @@ function applyState(next) {
   renderPeers();
   renderModeration();
   renderLeaderboard();
+  renderActivity();
   renderEngineChoices();
   renderDesktopSettings();
   renderPayments();
@@ -758,17 +817,21 @@ function renderStatusBar() {
 // ============================================================
 // Model filters are views of the same list; each sidebar entry names its view and, for models, its filter.
 const MODEL_FILTERS = { all: () => true, local: model => model.local, network: model => !model.local };
-// `short` is the label where the sidebar is a row of tabs.
+// Not a view of the models served: models asked for that nobody serves, listed on their own.
+const WANTED = 'wanted';
+// `short` is the label where the sidebar is a row of tabs, and `brief` a model filter's in the Models view's own strip there.
 const NAV = [
   { view: 'chat', label: 'Chat' },
   { heading: 'Models' },
-  { view: 'models', filter: 'all', label: 'All models', short: 'Models', count: () => allModels().length },
-  { view: 'models', filter: 'local', label: 'On this device', sub: true, count: () => allModels().filter(MODEL_FILTERS.local).length },
-  { view: 'models', filter: 'network', label: 'On the network', sub: true, count: () => allModels().filter(MODEL_FILTERS.network).length },
+  { view: 'models', filter: 'all', label: 'All models', short: 'Models', brief: 'All', count: () => allModels().length },
+  { view: 'models', filter: 'local', label: 'On this device', brief: 'Here', sub: true, count: () => allModels().filter(MODEL_FILTERS.local).length },
+  { view: 'models', filter: 'network', label: 'On the network', brief: 'Network', sub: true, count: () => allModels().filter(MODEL_FILTERS.network).length },
+  { view: 'models', filter: WANTED, label: 'Wanted', sub: true, count: () => state.wanted.length },
   { heading: 'Network' },
   { view: 'peers', label: 'Peers', count: () => state.peers.length },
   { view: 'leaderboard', label: 'Leaderboard', short: 'Ranking' },
   { heading: 'Node' },
+  { view: 'activity', label: 'Activity' },
   { view: 'wallet', label: 'Wallet', count: () => (state.payments.accepting || state.payments.paying ? 'On' : 'Off') },
   { view: 'settings', label: 'Settings' },
 ];
@@ -797,6 +860,7 @@ function switchView(view, filter = modelFilter) {
     scanEngines();
   }
   if (view === 'wallet') refreshWallet();
+  if (view === 'activity') renderActivity();
   if (view === 'models') {
     renderModels();
     if (needsStarter() && !pulling) loadStarter();
@@ -819,7 +883,7 @@ let starterError = '';
 // Whether the model about to be downloaded is to be offered to peers: private, like any model, unless the owner says so.
 let shareStarter = false;
 
-const needsStarter = () => modelFilter !== 'network' && !allModels().some(MODEL_FILTERS.local);
+const needsStarter = () => modelFilter !== 'network' && modelFilter !== WANTED && !allModels().some(MODEL_FILTERS.local);
 
 function starterModels({ models, pull }) {
   const active = pulling ?? pull;
@@ -942,6 +1006,24 @@ function licenseName(model) {
 const shortFingerprint = ({ kind, value }) => (kind === REVISION_KIND ? value.slice(0, value.lastIndexOf('@') + 11) : value.slice(0, 12));
 const fullFingerprint = ({ kind, value }) => `${kind}:${value}`;
 
+// Whether a model is held in an engine's memory, as { tone, text }: for a network model, how many
+// of the peers that serve it say so. Peers that do not say count as neither.
+function loadedOf(model) {
+  if (model.local) {
+    if (model.loaded === null) return { tone: '', text: '—' };
+    return model.loaded ? { tone: 'warm', text: 'Warm' } : { tone: 'cold', text: 'Cold' };
+  }
+  const warm = model.offers.filter(offer => offer.loaded === true).length;
+  if (warm) return { tone: 'warm', text: `${warm} of ${model.offers.length} warm` };
+  return model.offers.some(offer => offer.loaded === false) ? { tone: 'cold', text: 'Cold' } : { tone: '', text: '—' };
+}
+
+const LOADED_NOTES = {
+  warm: 'In an engine\'s memory now: it answers without loading first',
+  cold: 'Not in memory: the first answer waits while the engine loads it',
+  '': 'Not known: its engine does not say',
+};
+
 function verifiedCell(model) {
   if (model.verified) return '<span class="verified" title="Known by its exact weights" aria-label="Verified">✓</span>';
   return model.hashing
@@ -1031,6 +1113,7 @@ const MODEL_TABS = {
       ['Size', size],
       ...priceFacts(model),
       ['Peers', `${model.peers} serve${model.peers === 1 ? 's' : ''} this exact model${model.local ? ' besides you' : ''}`],
+      ['Loaded', `${esc(loadedOf(model).text)}. ${LOADED_NOTES[loadedOf(model).tone]}${model.local ? '' : ', by the peers\' account'}`],
       ...(model.local ? licenseFacts(model) : [['License', esc(licenseName(model)) || 'None declared']]),
       ...identityFacts(model),
     ]);
@@ -1055,7 +1138,61 @@ function shareCell(model) {
   return `<label class="share">${box}<span class="state wide" data-tone="${sharing.tone}">${sharing.text}</span></label>`;
 }
 
+// The Models view's filters as a strip, for windows where the sidebar has no room for them.
+function renderModelFilters() {
+  part('model-filters').html = NAV.filter(item => item.view === 'models').map(item =>
+    `<button type="button" data-filter="${item.filter}" aria-pressed="${item.filter === modelFilter}">${item.brief ?? item.label} <span class="muted">${item.count()}</span></button>`).join('');
+}
+
+$('model-filters').addEventListener('click', e => {
+  const filter = e.target.closest('[data-filter]')?.dataset.filter;
+  if (filter) switchView('models', filter);
+});
+
+// The exact identifier a wanted model can be had by, and how it is fetched: an Ollama tag
+// a peer stated, or the Hugging Face repository and revision its fingerprint names.
+function wantedSource(model) {
+  if (model.ollama_tag) return `ollama pull ${model.ollama_tag}`;
+  if (model.fetch) return `${model.fetch.repo}@${model.fetch.revision}`;
+  return null;
+}
+
+function renderWanted() {
+  part('wanted-tbody').html = state.wanted.map(model => {
+    const source = wantedSource(model);
+    const how = source
+      ? `<span class="copyable"><code title="${esc(source)}">${esc(source)}</code><button class="chat-action" data-copy="${esc(source)}">Copy</button></span>`
+      : `<span class="muted" title="${model.fingerprint ? esc(fullFingerprint(model.fingerprint)) : 'Asked for by name or id only'}">${model.fingerprint ? `A file with fingerprint ${esc(shortFingerprint(model.fingerprint))}…` : 'Not known'}</span>`;
+    const wantedBy = `${model.peers}${model.asked_here ? ' + you' : ''}`;
+    return `<tr data-wanted-id="${esc(model.model_id)}">
+      <td class="name" title="${esc(model.model_id)}">${esc(model.name ?? `${model.model_id.slice(0, 12)}…`)}</td>
+      <td class="fit num">${wantedBy}</td>
+      <td class="fit num wide">${model.requests}</td>
+      <td class="fit wide">${esc(new Date(model.last_asked).toLocaleString())}</td>
+      <td class="fit num wide">${model.served_by}</td>
+      <td>${how}</td>
+    </tr>`;
+  }).join('');
+  $('wanted-empty').hidden = state.wanted.length > 0;
+}
+
+$('wanted-tbody').addEventListener('click', e => {
+  const copy = e.target.closest('[data-copy]');
+  if (copy) copyText(copy, copy.dataset.copy);
+});
+
 function renderModels() {
+  renderModelFilters();
+  const wanted = modelFilter === WANTED;
+  for (const id of ['models-table', 'models-pane']) $(id).hidden = wanted;
+  $('wanted-table').hidden = !wanted;
+  if (wanted) {
+    $('models-empty').hidden = true;
+    selectedModelId = '';
+    $('chat-selected').disabled = true;
+    return renderWanted();
+  }
+  $('wanted-empty').hidden = true;
   const models = allModels().filter(MODEL_FILTERS[modelFilter]);
   if (!models.some(m => m.model_id === selectedModelId)) selectedModelId = '';
   part('models-tbody').html = models.map(model => {
@@ -1069,6 +1206,7 @@ function renderModels() {
       <td class="fit wide">${verifiedCell(model)}</td>
       <td class="fit num">${priceCell(model)}</td>
       <td class="fit num wide">${model.peers}</td>
+      <td class="fit wide"><span class="state" data-tone="${loadedOf(model).tone}" title="${LOADED_NOTES[loadedOf(model).tone]}">${esc(loadedOf(model).text)}</span></td>
       <td class="fit wide">${esc(licenseName(model)) || '<span class="muted">unknown</span>'}</td>
       <td class="fit">${shareCell(model)}</td>
     </tr>`;
@@ -1229,6 +1367,88 @@ function renderLeaderboard() {
     </tr>`).join('');
   $('leaderboard-note').textContent = `Ranked by the service that reached you, as your node sees it from its ledger and the ${plural(state.receipts_held, 'signed receipt')} it holds. Other nodes rank differently, and your own row counts everything you served.`;
 }
+
+// ============================================================
+// Activity
+// ============================================================
+// What the node earned and spent, added up in the page from the rows the node keeps (lib/activity.js).
+let activityDays = DEFAULT_PERIOD;
+let activityGroup = 'model';
+const CHART_HEIGHT = 100;
+const BAR_GAP = 0.2;
+
+const usd = amount => `$${amount}`;
+const hasMoney = sums => sums.received_usd !== '0' || sums.paid_usd !== '0';
+const modelLabel = modelId => allModels().find(model => model.model_id === modelId)?.name
+  ?? state.wanted.find(model => model.model_id === modelId)?.name ?? `${modelId.slice(0, 12)}…`;
+const peerLabel = peerId => peerName(state.peers.find(peer => peer.peer_id === peerId) ?? { peer_id: peerId });
+
+// Served above the line and used below it, one bar each per day. The bars stretch to the
+// width; the scale is the busiest day, so a quiet period still shows its shape.
+function activityChart(days) {
+  const top = Math.max(1, ...days.map(day => Math.max(day.served, day.used)));
+  const half = CHART_HEIGHT / 2;
+  const bar = (i, value, up, kind, day) => {
+    const height = (value / top) * half;
+    return value ? `<rect class="${kind}" x="${i + BAR_GAP / 2}" y="${up ? half - height : half}" width="${1 - BAR_GAP}" height="${height}"><title>${day}: ${value.toLocaleString()} ${kind}</title></rect>` : '';
+  };
+  const bars = days.map((day, i) => bar(i, day.served, true, 'served', day.day) + bar(i, day.used, false, 'used', day.day)).join('');
+  return `<svg viewBox="0 0 ${days.length} ${CHART_HEIGHT}" preserveAspectRatio="none" role="img" aria-label="Credits served and used per day">
+      <line class="axis" x1="0" x2="${days.length}" y1="${half}" y2="${half}"/>${bars}</svg>
+    <div class="chart-legend"><span class="key served">Served</span><span class="key used">Used</span><span class="spacer"></span><span>${days[0].day} to ${days.at(-1).day} (UTC) · busiest day ${top.toLocaleString()} credits</span></div>`;
+}
+
+const ACTIVITY_GROUPS = {
+  model: { title: 'Model', rows: summary => summary.by_model, label: row => esc(modelLabel(row.model_id)), money: false },
+  peer: { title: 'Peer', rows: summary => summary.by_peer, label: row => esc(peerLabel(row.peer_id)), money: true },
+  day: { title: 'Day (UTC)', rows: summary => summary.by_day.filter(day => day.served || day.used || hasMoney(day)).reverse(), label: row => row.day, money: true },
+};
+
+function renderActivity() {
+  if (currentView !== 'activity') return;
+  const { activity, payments } = state;
+  const summary = summarize(activity.rows, activityDays, Date.now());
+  const { totals } = summary;
+  // Money appears where payments are on or money has moved: otherwise it is a column of zeros.
+  const money = payments.accepting || payments.paying || activity.rows.some(hasMoney);
+  part('activity-periods').html = ACTIVITY_PERIODS.map(days => `<button type="button" data-days="${days}" aria-pressed="${days === activityDays}">${days} days</button>`).join('');
+  $('activity-export').href = `/api/activity/export?days=${activityDays}`;
+  const tiles = [
+    ['served', totals.served.toLocaleString(), 'Credits served to peers'],
+    ['used', totals.used.toLocaleString(), 'Credits used from peers'],
+    ...(money ? [['received_usd', usd(totals.received_usd), 'Received in payments'], ['paid_usd', usd(totals.paid_usd), 'Paid in payments']] : []),
+  ];
+  part('activity-totals').html = tiles.map(([key, value, label]) => `<div class="tile" data-total="${key}"><strong>${value}</strong><span>${label}</span></div>`).join('');
+  part('activity-chart').html = activityChart(summary.by_day);
+  for (const tab of $('activity-tabs').children) tab.setAttribute('aria-selected', String(tab.dataset.group === activityGroup));
+  const group = ACTIVITY_GROUPS[activityGroup];
+  const withMoney = money && group.money;
+  const rows = group.rows(summary);
+  part('activity-table').html = rows.length
+    ? `<thead><tr><th>${group.title}</th><th class="fit num">Served ↑</th><th class="fit num">Used ↓</th>${withMoney ? '<th class="fit num">Received</th><th class="fit num">Paid</th>' : ''}</tr></thead>
+      <tbody>${rows.map(row => `<tr><td>${group.label(row)}</td><td class="fit num">${row.served.toLocaleString()}</td><td class="fit num">${row.used.toLocaleString()}</td>${withMoney ? `<td class="fit num">${usd(row.received_usd)}</td><td class="fit num">${usd(row.paid_usd)}</td>` : ''}</tr>`).join('')}</tbody>`
+    : '';
+  const { ledger, receipted } = activity;
+  const unreceipted = { served: ledger.served - receipted.served, used: ledger.used - receipted.used };
+  $('activity-note').textContent = [
+    rows.length ? '' : `Nothing served, used, paid or received in the last ${activityDays} days.`,
+    'Credits are counted from the receipts both sides signed, payments once settled.',
+    unreceipted.served || unreceipted.used
+      ? `Your ledger also holds ${unreceipted.served.toLocaleString()} credits served and ${unreceipted.used.toLocaleString()} used that are on no receipt held here: a peer left it unsigned, or it is older than the receipts kept.`
+      : '',
+  ].filter(Boolean).join(' ');
+}
+
+$('activity-periods').addEventListener('click', e => {
+  const days = Number(e.target.closest('[data-days]')?.dataset.days);
+  if (!days) return;
+  activityDays = days;
+  renderActivity();
+});
+$('activity-tabs').addEventListener('click', e => {
+  activityGroup = e.target.closest('[data-group]')?.dataset.group ?? activityGroup;
+  renderActivity();
+});
 
 // ============================================================
 // Chat
