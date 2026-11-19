@@ -6,7 +6,7 @@ import { getPublicKey } from 'nostr-tools/pure';
 import { WireSession } from '../lib/peer-wire.js';
 import { EXTENSION_NAME, MAX_EXCHANGED_PEERS } from '../lib/protocol.js';
 import { joinDht } from './dht.js';
-import { announcer, joinBulletin } from './discovery.js';
+import { PUBLIC_CHANNEL, announcer, joinBulletin } from './discovery.js';
 
 // The relays iroh's makers run for everyone. A relay helps two endpoints connect
 // directly and carries their (encrypted) traffic for as long as they cannot.
@@ -28,17 +28,21 @@ export const MAX_INTRODUCTIONS_PER_PEER = 64;
 const bytes = data => Array.from(Buffer.from(data));
 const ALPN = bytes(EXTENSION_NAME);
 
-// The transport key, the announcement key and the ports follow from the identity, so a
+// The transport key, the announcement keys and the ports follow from the identity, so a
 // node keeps one address and one announcement from one run to the next, and a peer that
 // remembers where it was finds it there again.
-async function derive(identity, purpose, length) {
+async function deriver(identity) {
   const { d } = await crypto.subtle.exportKey('jwk', identity.privateKey);
-  return Buffer.from(hkdfSync('sha256', Buffer.from(d, 'base64url'), new Uint8Array(), purpose, length));
+  const derive = (purpose, length) => Buffer.from(hkdfSync('sha256', Buffer.from(d, 'base64url'), new Uint8Array(), purpose, length));
+  return {
+    key: purpose => new Uint8Array(derive(purpose, KEY_BYTES)),
+    port: purpose => FIRST_DYNAMIC_PORT + derive(purpose, PORT_BYTES).readUInt16BE() % DYNAMIC_PORTS,
+  };
 }
 
-const deriveKey = async (identity, purpose) => new Uint8Array(await derive(identity, purpose, KEY_BYTES));
-const derivePort = async (identity, purpose) =>
-  FIRST_DYNAMIC_PORT + (await derive(identity, purpose, PORT_BYTES)).readUInt16BE() % DYNAMIC_PORTS;
+// The public channel keeps the announcement key it always had. Every other channel has a key
+// of its own, so nothing a node announces on one can be linked to what it announces on another.
+const announcementKeyPurpose = channel => (channel.tag === PUBLIC_CHANNEL.tag ? 'sidecar nostr key' : `sidecar nostr key ${channel.tag}`);
 
 // The binding reports whatever iroh refuses or fails at (a bad address, the network,
 // the other end) with this code; anything else is a fault in this file.
@@ -95,8 +99,9 @@ class Link {
     return EndpointTicket.fromAddr(new EndpointAddr(this.#connection.remoteId(), relay, direct)).toString();
   }
 
+  // Resolves once the message is written.
   send(message) {
-    this.#session.send(message);
+    return this.#session.send(message);
   }
 
   start() {
@@ -104,8 +109,9 @@ class Link {
     this.#read().catch(e => this.#failed('read', e));
   }
 
+  // A connection that has closed already, from either end, is left as it is.
   close(reason) {
-    this.#connection.close(0n, bytes(reason));
+    if (this.#connection.closeReason() === null) this.#connection.close(0n, bytes(reason));
   }
 
   async #read() {
@@ -153,13 +159,23 @@ class Link {
 // An empty list turns its way off. Whatever its source, an address is only a hint:
 // the peer is authenticated on the connection, and only then remembered or passed on.
 //
-// Calls `onPeer(link)` when a connection is authenticated, `onMessage(link, message)`
+// On Nostr and the DHT a node announces itself, and looks for others, on each of the
+// `channels()` (server/discovery.js): the public network's, and a private group's for each
+// group it is in. Call `rediscover()` when they change. A peer is kept only if
+// `admits(peerId)` once it has authenticated, and two peers are told of each other only if
+// `mayIntroduce(peerId, otherPeerId)`.
+//
+// Calls `onPeer(link)` when a connection is authenticated and admitted, `onMessage(link, message)`
 // for each message, and `onPeerGone(link)` when it closes. `link.foundBy` is
 // `remembered`, `exchange`, `nostr` or `dht` for a peer this node dialed, after where
 // its address came from, and `inbound` for a peer that dialed this node.
-// Resolves to `{ leave() }`.
-export async function joinSwarm({ identity, nostrRelays, dhtBootstrap, irohRelays, remembered, onPeer, onMessage, onPeerGone }) {
-  const secretKey = Array.from(await deriveKey(identity, 'sidecar iroh key'));
+// Resolves to `{ leave(), rediscover() }`.
+export async function joinSwarm({
+  identity, nostrRelays, dhtBootstrap, irohRelays, remembered, onPeer, onMessage, onPeerGone,
+  channels = () => [PUBLIC_CHANNEL], admits = () => true, mayIntroduce = () => true,
+}) {
+  const derived = await deriver(identity);
+  const secretKey = Array.from(derived.key('sidecar iroh key'));
   const bind = address => {
     const builder = Endpoint.builder();
     presetMinimal(builder);
@@ -169,7 +185,7 @@ export async function joinSwarm({ identity, nostrRelays, dhtBootstrap, irohRelay
     if (address) builder.bindAddr(address);
     return builder.bind();
   };
-  const port = await derivePort(identity, 'sidecar iroh port');
+  const port = derived.port('sidecar iroh port');
   // Something else may hold the port, as an endpoint this process closed does until it exits. Then
   // any port does, and peers that remember this node have to find it again some other way.
   const endpoint = await bind(`0.0.0.0:${port}`).catch(e => ifIrohFailure(e, () => bind(null)));
@@ -203,13 +219,19 @@ export async function joinSwarm({ identity, nostrRelays, dhtBootstrap, irohRelay
       link.close('not the peer it was introduced as');
       return;
     }
+    if (!admits(link.remotePeerId)) {
+      link.close('not admitted');
+      return;
+    }
     const others = [...peers];
     peers.add(link);
     remember(link);
     // One connection leads to the rest of the network: the newcomer hears of the peers
-    // already here, longest connected first, and each of them hears of the newcomer.
-    introduce(link, others.slice(0, MAX_EXCHANGED_PEERS));
-    for (const other of others) introduce(other, [link]);
+    // already here, longest connected first, and each of them hears of the newcomer, as far
+    // as they may know of each other.
+    const acquainted = others.filter(other => mayIntroduce(link.remotePeerId, other.remotePeerId));
+    introduce(link, acquainted.slice(0, MAX_EXCHANGED_PEERS));
+    for (const other of acquainted) introduce(other, [link]);
     onPeer(link);
   }
 
@@ -320,22 +342,33 @@ export async function joinSwarm({ identity, nostrRelays, dhtBootstrap, irohRelay
   // Before any discovery service is asked, and whether or not one answers.
   for (const { address, peer_id } of remembered.list()) dial(address, 'remembered', peer_id);
 
-  const announcementKey = await deriveKey(identity, 'sidecar nostr key');
-  const announcing = {
-    self: getPublicKey(announcementKey),
-    announcement: announcer(announcementKey, () => EndpointTicket.fromAddr(endpoint.addr()).toString()),
+  // This node's place on each channel it is on: the key it announces with there, and its announcement.
+  // A place is kept for as long as its channel is, since its announcer orders what it signs.
+  const ownAddress = () => EndpointTicket.fromAddr(endpoint.addr()).toString();
+  const known = new Map(); // channel tag -> place
+  const placeOn = channel => {
+    if (!known.has(channel.tag)) {
+      const key = derived.key(announcementKeyPurpose(channel));
+      known.set(channel.tag, { channel, self: getPublicKey(key), announcement: announcer(key, channel, ownAddress) });
+    }
+    return known.get(channel.tag);
   };
+  let places = channels().map(placeOn);
   const services = [];
-  if (nostrRelays.length) services.push(joinBulletin({ ...announcing, relays: nostrRelays, onAddress: address => dial(address, 'nostr') }));
+  if (nostrRelays.length) services.push(joinBulletin({ places: () => places, relays: nostrRelays, onAddress: address => dial(address, 'nostr') }));
   if (dhtBootstrap.length) {
     services.push(await joinDht({
-      ...announcing, bootstrap: dhtBootstrap, port: await derivePort(identity, 'sidecar dht port'), onAddress: address => dial(address, 'dht'),
+      places: () => places, bootstrap: dhtBootstrap, port: derived.port('sidecar dht port'), onAddress: address => dial(address, 'dht'),
     }));
   }
   // Reports the address at once, and again whenever the endpoint learns a new way to be reached.
   const addressWatch = endpoint.watchAddr(e => (e ? console.error('[p2p] address watch failed:', e) : services.forEach(service => service.announce())));
 
   return {
+    rediscover() {
+      places = channels().map(placeOn);
+      for (const service of services) service.refresh();
+    },
     async leave() {
       left = true;
       await addressWatch.stop();

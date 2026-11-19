@@ -58,12 +58,13 @@ export class Sidecar extends EventEmitter {
   #sharing;
   #cashier;
   #cluster;
+  #groups;
   #shell;
   #loaded;
   // The activity rows as last worked out, for the day they were worked out on; dropped when the books change.
   #activity = null;
 
-  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, loaded, shell }) {
+  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, groups, loaded, shell }) {
     super();
     this.#identity = identity;
     this.#settings = settings;
@@ -76,6 +77,7 @@ export class Sidecar extends EventEmitter {
     this.#sharing = sharing;
     this.#cashier = cashier;
     this.#cluster = cluster;
+    this.#groups = groups;
     this.#shell = shell;
     this.#loaded = loaded;
     const booksChanged = () => {
@@ -105,6 +107,7 @@ export class Sidecar extends EventEmitter {
     const local = new Set(this.#registry.models().map(model => model.model_id));
     const settings = this.#settings.all();
     const onNetwork = this.#network.models();
+    const peers = this.#network.peers();
     return {
       peer_id: this.#identity.peerId,
       // The page never gets the RPC URL back whole: it can carry a key.
@@ -118,7 +121,18 @@ export class Sidecar extends EventEmitter {
       })),
       // A model an engine here serves is never listed as a network model.
       network_models: onNetwork.filter(model => !local.has(model.model_id)),
-      peers: this.#network.peers(),
+      peers,
+      groups: this.#groups.list().map(group => ({
+        ...group,
+        members: group.members.map(peerId => ({
+          peer_id: peerId,
+          nickname: peers.find(peer => peer.peer_id === peerId)?.nickname ?? '',
+          connected: peers.some(peer => peer.peer_id === peerId),
+          is_self: peerId === this.#identity.peerId,
+        })),
+      })),
+      // Connections from peers that are in none of this node's groups, closed while it is out of the public network.
+      refused_peers: this.#network.refused,
       totals: this.#accounting.totals(),
       receipts_held: this.#accounting.receiptsHeld,
       // The rule the page explains: this many receipts in a row left unsigned and a peer is no longer served.
@@ -273,6 +287,8 @@ export class Sidecar extends EventEmitter {
     if (NETWORK_SETTINGS.some(key => !sameList(before[key], after[key]))) {
       await this.#network.stop();
       await this.#network.start();
+    } else if (before.public_network !== after.public_network) {
+      await this.#network.reconsider();
     }
     // Sharing a model again is the owner's way of having one that would not chat asked once more.
     await this.#registry.askAgain(after.shared_models.filter(name => !before.shared_models.includes(name)));
@@ -283,6 +299,35 @@ export class Sidecar extends EventEmitter {
     await this.#cluster.settingsChanged();
     this.#sharing.refresh();
     this.emit('changed');
+  }
+
+  // Private groups (server/groups.js). Each change takes effect at once, for peers already
+  // connected too; the page is told through `changed`, which the network passes on.
+  createGroup(name) {
+    return this.#groups.create(name);
+  }
+
+  // The invite that lets `peerId` join, which adds it to the group first.
+  inviteToGroup(groupId, peerId) {
+    return this.#groups.invite(groupId, peerId);
+  }
+
+  removeFromGroup(groupId, peerId) {
+    return this.#groups.remove(groupId, peerId);
+  }
+
+  joinGroup(invite) {
+    return this.#groups.join(invite);
+  }
+
+  leaveGroup(groupId) {
+    return this.#groups.leave(groupId);
+  }
+
+  // The models offered to the group's members, by name as the engines report them. A model newly offered is asked whether it can chat.
+  async shareWithGroup(groupId, names) {
+    await this.#groups.share(groupId, names);
+    this.#modelsChanged();
   }
 
   // Answers from an engine on this device when one serves the model, else from a peer.

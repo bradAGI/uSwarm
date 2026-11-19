@@ -6,6 +6,7 @@ import { Accounting } from './accounting.js';
 import { Cashier } from './cashier.js';
 import { Cluster } from './cluster.js';
 import { EngineError, EngineRegistry } from './engines.js';
+import { Groups } from './groups.js';
 import { HUB_URL } from './hf-hub.js';
 import { createHttpServer } from './http.js';
 import { loadOrCreateIdentity } from './identity-store.js';
@@ -20,6 +21,7 @@ import { RememberedPeers } from './remembered-peers.js';
 import { InvalidSettings, SettingsStore } from './settings.js';
 import { SharingGate } from './sharing.js';
 import { Sidecar } from './sidecar.js';
+import { SpotChecks } from './spot-checks.js';
 import { Starter } from './starter.js';
 
 // Enough for any supported verdict; a safety model answers in a few tokens.
@@ -59,6 +61,8 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
   const ledger = await Ledger.open(join(dataDir, 'ledger.json'));
   const receipts = await ReceiptStore.open(join(dataDir, 'receipts.jsonl'), identity.peerId);
   const remembered = await RememberedPeers.open(join(dataDir, 'peers.json'));
+  const groups = await Groups.open(join(dataDir, 'groups.json'), identity);
+  const spotChecks = await SpotChecks.open(join(dataDir, 'spot-checks.json'), settings);
   const facts = await ModelFacts.open(join(dataDir, 'model-facts.json'), { lookup: { baseUrl: hubUrl, enabled: () => settings.get('license_lookup') } });
   const registry = new EngineRegistry(apiKey, facts);
   const loaded = new LoadedModels({ registry, apiKey });
@@ -77,12 +81,12 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
   const accounting = new Accounting({ identity, ledger, receipts, settings, countersignTimeoutMs, bought: peerId => cashier.boughtBy(peerId) });
   // Credit counts from the moment the journal holds a settled payment, however the node came to know of it.
   cashier.on('sold', () => accounting.purchased());
-  const network = new PeerNetwork({ identity, settings, registry, accounting, receipts, remembered, moderator, licenses, cashier, loaded, replyInactivityMs });
+  const network = new PeerNetwork({ identity, settings, registry, accounting, receipts, remembered, moderator, licenses, cashier, loaded, groups, spotChecks, replyInactivityMs });
   const sharing = new SharingGate(settings, shell);
   network.admits = () => sharing.admits();
   const starter = new Starter({ engineUrl: ollamaUrl });
   const cluster = new Cluster({ settings, network });
-  const sidecar = new Sidecar({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, loaded, shell });
+  const sidecar = new Sidecar({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, groups, loaded, shell });
 
   // A fingerprint that took time to work out changes the model's id, and a license that was looked up
   // changes what may be shared and sold; peers and the page are then told.

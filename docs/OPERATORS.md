@@ -47,6 +47,14 @@ Every model is private until you share it: tick it in the Models list, use **Sha
 
 A cluster lends one machine's memory to a model another of your machines runs, through llama.cpp's `rpc-server`, which has no authentication. Sidecar keeps it on loopback, starts it only for machines you paired, and lets only an authenticated tunnel reach it. It cannot encrypt that traffic or stop a device on your network from intercepting it: use a cluster only on a network you trust, never on public Wi-Fi, and forget a machine you no longer own. A model in a cluster is shared with peers only if you share it, like any other.
 
+## Private groups
+
+A group (Settings, Groups) is an invite-only network: only peers on the roster you sign are served its models, and with **Stay in the public network** off your node meets nobody else. Limits: a removed member keeps the group's secret and can still learn members' addresses, though they refuse it; a member that was offline when you removed someone serves them until it hears; lose your identity key and nobody can change the roster again. Members read each other's prompts like any peer.
+
+## Spot checks
+
+Your node sometimes sends a provider a made-up prompt and compares the answer with another copy of the model; one that answers like other weights is no longer asked. Each probe is a billed request. A peer that relays probes to a real copy passes, and a few probes prove little either way.
+
 ## Model licenses
 
 A model's license decides whether you may serve it and whether you may charge. Sidecar reads the license a model declares, never its name, and looks it up in `server/license-terms.js`. The Models view says what was checked: where a license was read, a source that states none, a failed lookup, or why nothing was looked up.

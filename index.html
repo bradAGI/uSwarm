@@ -161,8 +161,8 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 
 /* --- Detail pane under the list --- */
 .pane { flex: none; height: 34%; min-height: 120px; display: flex; flex-direction: column; border-top: 1px solid var(--border-active); background: var(--bg-surface); }
-.tabs { display: flex; background: var(--bg-raised); border-bottom: 1px solid var(--border); }
-.tabs button { height: 28px; padding: 0 14px; border: 0; border-right: 1px solid var(--border); background: none; font-weight: 500; color: var(--text-secondary); cursor: pointer; }
+.tabs { display: flex; overflow-x: auto; background: var(--bg-raised); border-bottom: 1px solid var(--border); }
+.tabs button { flex: none; height: 28px; padding: 0 14px; border: 0; border-right: 1px solid var(--border); background: none; font-weight: 500; color: var(--text-secondary); cursor: pointer; }
 .tabs button[aria-selected="true"] { background: var(--bg-surface); color: var(--text-primary); font-weight: 600; box-shadow: inset 0 2px var(--accent); }
 .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 18px; padding: 12px 14px; }
 .facts dt { color: var(--text-muted); }
@@ -307,6 +307,18 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .choice-main > span:not(.mono) { color: var(--text-secondary); font-size: 12px; }
 .choice-main .mono { color: var(--text-muted); overflow-wrap: anywhere; }
 .inline { display: flex; gap: 8px; }
+.groups-list { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 10px; }
+.group-card { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); overflow: hidden; }
+.group-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 10px; background: var(--bg-raised); border-bottom: 1px solid var(--border); }
+.group-head strong { overflow-wrap: anywhere; }
+.group-head .btn, .group-member .btn { height: 22px; padding: 0 8px; }
+.group-member { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 2px 10px; border-bottom: 1px solid var(--border); }
+.group-member .state { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-card .choices { border: 0; border-radius: 0; }
+.group-card .hint { padding: 6px 10px; }
+/* A short label beside a peer's name: its group, or a warning about it. */
+.tag { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--border); border-radius: 999px; font-size: 11px; line-height: 16px; color: var(--text-secondary); }
+.tag[data-tone="err"] { border-color: var(--red); color: var(--red); }
 .form input:focus, .form textarea:focus, .form select:focus { border-color: var(--accent); outline: none; }
 .form input[readonly] { background: var(--bg-raised); color: var(--text-secondary); font: 400 12px var(--mono); }
 .hint { font-size: 12px; color: var(--text-muted); }
@@ -503,6 +515,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <button type="button" role="tab" data-section="engines">Engines</button>
       <button type="button" role="tab" data-section="sharing">Sharing</button>
       <button type="button" role="tab" data-section="asking">Using peers</button>
+      <button type="button" role="tab" data-section="groups">Groups</button>
       <button type="button" role="tab" data-section="advanced">Advanced</button>
     </div>
     <form id="settings-form" class="form scroll" novalidate>
@@ -577,6 +590,33 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <p class="hint">A peer asking more than this times what others ask for the same model is skipped.</p>
         <label for="s-max_price_credits">Most to pay, in credits per token</label><input type="number" id="s-max_price_credits" min="1" step="1">
         <p class="hint">A ceiling that holds whatever a peer claims about its model.</p>
+        <label for="s-spot_check_every">Spot check one request in</label><input type="number" id="s-spot_check_every" min="0" step="1">
+        <p class="hint">Now and then a peer is sent a short made-up prompt, and its answer compared with another copy of the same model. A peer that answers like other weights is no longer asked. Each check costs credits like any request; 0 turns checks off.</p>
+        <label for="s-spot_checks_per_minute">Most spot checks a minute</label><input type="number" id="s-spot_checks_per_minute" min="0" max="60" step="1">
+      </div>
+
+      <div class="group" data-section="groups" role="tabpanel" hidden>
+        <label>Public network</label>
+        <div class="choices">
+          <label class="choice"><input type="checkbox" id="g-public_network"><span class="choice-main"><strong>Stay in the public network</strong><span>Off, your node announces itself only to your groups and turns away every peer that is not a member.</span></span></label>
+        </div>
+        <label for="g-own-id">Your peer ID</label>
+        <div class="inline"><input type="text" id="g-own-id" readonly><button type="button" class="btn" id="g-copy-id">Copy</button></div>
+        <p class="hint">To be invited, send it to the group's owner.</p>
+        <label for="g-invite-in">Join with an invite</label>
+        <div class="inline"><input type="text" id="g-invite-in" placeholder="sidecar-invite:…" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="g-join">Join</button></div>
+        <label for="g-new-name">New group</label>
+        <div class="inline"><input type="text" id="g-new-name" maxlength="48" placeholder="A name, such as Family"><button type="button" class="btn" id="g-create">Create</button></div>
+        <div class="groups-list" id="groups-list"></div>
+        <div class="group" id="g-inviting" hidden>
+          <h3>Invite a peer</h3>
+          <label for="g-invite-group">Group</label><select id="g-invite-group"></select>
+          <label for="g-invite-peer">Their peer ID</label>
+          <div class="inline"><input type="text" id="g-invite-peer" placeholder="32 hexadecimal characters" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="g-invite">Make invite</button></div>
+          <label for="g-invite-out">Invite</label>
+          <div class="inline"><input type="text" id="g-invite-out" readonly><button type="button" class="btn" id="g-copy-invite" disabled>Copy</button></div>
+          <p class="hint">It lets in only that peer. It holds the group's secret, so send it privately.</p>
+        </div>
       </div>
 
       <div class="group" data-section="advanced" role="tabpanel" hidden>
@@ -763,7 +803,7 @@ function runsOn(model) {
 function sharingOf(model) {
   if (!model.local) return null;
   if (!model.shareable) return { tone: 'kept', text: 'License forbids' };
-  if (!model.share_requested) return { tone: '', text: 'Private' };
+  if (!model.share_requested) return model.shared ? { tone: 'ok', text: 'Groups only' } : { tone: '', text: 'Private' };
   if (model.can_chat === false) return { tone: 'err', text: 'Not shared' };
   if (model.can_chat === null) return { tone: 'kept', text: 'Checking' };
   return model.license.sharing === 'unknown' ? { tone: 'unverified', text: 'Shared, license unknown' } : { tone: 'ok', text: 'Shared' };
@@ -799,6 +839,7 @@ function applyState(next) {
   renderEngineChoices();
   renderCluster();
   renderDesktopSettings();
+  renderGroups();
   renderPayments();
   if (first) {
     fillSettings();
@@ -999,13 +1040,21 @@ function priceCell({ price, typical_price: typical, far_above_typical: steep }) 
   return typical === null ? own : `${own} <span class="muted" title="What peers typically ask">/ ${typical}</span>`;
 }
 
+// What spot checks found of one peer's offer of a model.
+function offerChecks({ checks }) {
+  if (!checks) return '';
+  return checks.failed
+    ? ` <span class="steep" title="${esc(checkedText(checks))}">failed spot checks: not asked</span>`
+    : ` <span class="muted" title="${esc(checkedText(checks))}">${checks.agreed}/${checks.probes} checks</span>`;
+}
+
 // What peers ask for a model, as rows for the details pane.
 function priceFacts(model) {
   const typical = model.typical_price === null
     ? 'No peer serves this model'
     : `${perToken(model.typical_price)}, the median among the peers that serve it${model.far_above_typical ? '. <span class="steep">Yours is far above it</span>' : ''}`;
   const offers = model.local ? [] : [['Offers', model.offers.map(offer =>
-    `${esc(peerName(offer))}: ${offer.price}${offer.far_above_typical ? ' <span class="steep">far above typical</span>' : ''}`).join('<br>')]];
+    `${esc(peerName(offer))}: ${offer.price}${offer.far_above_typical ? ' <span class="steep">far above typical</span>' : ''}${offerChecks(offer)}`).join('<br>')]];
   return [
     ['Price', model.local ? `${perToken(model.price)}, asked of peers` : `From ${perToken(model.price)}`],
     ['Typical price', typical],
@@ -1150,8 +1199,9 @@ function sharingNote(model) {
     return `Its license (${esc(model.license.license)}) does not let you share this model with peers. If you hold other terms, state them in <code>licenses.json</code> in the data directory and start the node again.`;
   }
   if (model.can_chat === false) return 'This model did not answer a chat, so it is not offered to peers. Sharing it again asks it once more.';
-  if (!model.share_requested) return 'Only you can use this model.';
+  if (!model.share_requested) return model.shared ? 'Only the members of the groups you share it with in Settings, Groups, can use this model.' : 'Only you can use this model.';
   if (model.can_chat === null) return 'Asking the model for one token, to see that it can chat before peers are offered it.';
+  if (!state.settings.public_network) return 'You are out of the public network, so this model reaches only the groups you share it with in Settings, Groups.';
   return model.license.sharing === 'unknown'
     ? 'Peers can use this model. Its license is not known: make sure it lets you share it, or state its terms in <code>licenses.json</code> in the data directory.'
     : 'Peers can use this model.';
@@ -1386,13 +1436,25 @@ const fmtSigned = credits => `${credits > 0 ? '+' : ''}${credits.toLocaleString(
 // Where the address came from that led to the connection; `inbound` is a peer that connected to this node.
 const FOUND_BY = { remembered: 'Memory', exchange: 'A peer', nostr: 'Nostr', dht: 'DHT', inbound: 'It found you' };
 
+// How spot checks of a peer went for a model, in words.
+const checkedText = ({ agreed, probes, credits }) => `${agreed} of ${plural(probes, 'spot check')} answered like this model (${plural(credits, 'credit')} spent on them)`;
+
+// Tags beside a peer's name: the groups it is in with you, and any model it failed spot checks for.
+function peerTags(peer) {
+  const names = new Map(state.groups.map(group => [group.group_id, group.name]));
+  const groups = peer.groups.map(groupId => `<span class="tag" title="In this group with you">${esc(names.get(groupId) ?? 'Group')}</span>`).join('');
+  const failed = peer.spot_checks.filter(check => check.failed);
+  const titles = failed.map(check => checkedText(check)).join('; ');
+  return groups + (failed.length ? `<span class="tag" data-tone="err" title="${esc(titles)}. Not asked for that model until it answers like it again.">Failed checks</span>` : '');
+}
+
 function renderPeers() {
   part('peers-tbody').html = state.peers.map(peer => {
     const exchanged = peer.served + peer.used;
     // A peer that leaves receipts unsigned is marked: what it is served can be shown to nobody else.
     const unsigned = peer.unsigned_receipts ? ` data-tone="err" title="${plural(peer.unsigned_receipts, 'receipt')} in a row left unsigned"` : '';
     return `<tr data-peer-id="${esc(peer.peer_id)}">
-      <td>${esc(peerName(peer))}</td>
+      <td>${esc(peerName(peer))}${peerTags(peer)}</td>
       <td class="wide" title="${esc(peer.models.join(', '))}">${esc(peer.models.join(', ') || '—')}</td>
       <td class="fit num">${peer.served.toLocaleString()}</td>
       <td class="fit num">${peer.used.toLocaleString()}</td>
@@ -1990,6 +2052,8 @@ const SETTING_FIELDS = {
   price_ceiling: AS_NUMBER,
   max_price: AS_NUMBER,
   max_price_credits: AS_NUMBER,
+  spot_check_every: AS_NUMBER,
+  spot_checks_per_minute: AS_NUMBER,
 };
 
 // The field that shows a setting, wherever it is on the page.
@@ -2219,6 +2283,99 @@ $('s-license_lookup').addEventListener('change', async ({ target }) => {
     target.checked = state.settings.license_lookup;
     showSettingsStatus(err.message, 'err');
   }
+});
+
+// ============================================================
+// Private groups
+// ============================================================
+// The group whose Leave was pressed once, waiting for the second press that confirms it.
+let leavingGroup = '';
+// Set while a change of the public network switch is on its way, so a state pushed meanwhile does not undo the tick.
+let savingPublic = false;
+
+function groupCard(group) {
+  const ownerId = group.owner_id;
+  const members = group.members.map(member => {
+    const tone = member.is_self || member.connected ? 'ok' : '';
+    const who = member.is_self ? 'You' : peerName(member);
+    const role = member.peer_id === ownerId ? ' <span class="tag">Owner</span>' : '';
+    const remove = group.owner && !member.is_self ? `<button type="button" class="btn" data-group-remove="${esc(member.peer_id)}">Remove</button>` : '';
+    return `<div class="group-member"><span class="state" data-tone="${tone}" title="${esc(member.peer_id)}">${esc(who)}${role}</span>${remove}</div>`;
+  }).join('');
+  const shareable = state.engines.flatMap(engine => engine.models).filter(model => model.shareable);
+  const models = shareable.map(model => `<label class="choice"><input type="checkbox" data-group-model="${esc(model.name)}"${group.shared_models.includes(model.name) ? ' checked' : ''}><span class="choice-main"><strong>${esc(model.name)}</strong></span></label>`).join('');
+  const leave = leavingGroup === group.group_id
+    ? `<button type="button" class="btn" data-group-leave-confirm>${group.owner ? 'Leave; nobody can change its members again' : 'Leave for good'}</button><button type="button" class="btn" data-group-stay>Stay</button>`
+    : '<button type="button" class="btn" data-group-leave>Leave</button>';
+  return `<section class="group-card" data-group="${esc(group.group_id)}">
+      <div class="group-head"><strong>${esc(group.name)}</strong><span class="muted">${group.owner ? 'Yours' : 'Member'} · ${plural(group.members.length, 'member')}</span><span class="spacer"></span>${leave}</div>
+      ${members}
+      ${models ? `<div class="choices">${models}</div><p class="hint">Models shared with this group's members, whether or not they are shared with the public network.</p>` : '<p class="hint">No model of yours can be shared yet.</p>'}
+    </section>`;
+}
+
+function renderGroups() {
+  $('g-own-id').value = state.peer_id;
+  if (!savingPublic) $('g-public_network').checked = state.settings.public_network;
+  part('groups-list').html = state.groups.map(groupCard).join('');
+  const owned = state.groups.filter(group => group.owner);
+  $('g-inviting').hidden = !owned.length;
+  part('g-invite-group').html = owned.map(group => `<option value="${esc(group.group_id)}">${esc(group.name)}</option>`).join('');
+}
+
+async function groupAction(method, path, body, done) {
+  try {
+    const result = await api(method, path, body);
+    if (result.peer_id) applyState(result);
+    showSettingsStatus(done, 'ok');
+    return result;
+  } catch (err) {
+    showSettingsStatus(err.message, 'err');
+    return null;
+  }
+}
+
+$('g-public_network').addEventListener('change', async ({ target }) => {
+  savingPublic = true;
+  const saved = await groupAction('PUT', '/api/settings', { public_network: target.checked }, target.checked ? 'Back in the public network' : 'Out of the public network: only your groups reach you');
+  savingPublic = false;
+  if (!saved) target.checked = state.settings.public_network;
+});
+$('g-copy-id').addEventListener('click', e => copyText(e.currentTarget, state.peer_id));
+$('g-create').addEventListener('click', async () => {
+  if (await groupAction('POST', '/api/groups', { name: $('g-new-name').value }, 'Group created. Invite peers below')) $('g-new-name').value = '';
+});
+$('g-join').addEventListener('click', async () => {
+  if (await groupAction('POST', '/api/groups/join', { invite: $('g-invite-in').value.trim() }, 'Joined. Its members appear in Peers as your node meets them')) $('g-invite-in').value = '';
+});
+$('g-invite').addEventListener('click', async () => {
+  const made = await groupAction('POST', '/api/groups/invite', { group_id: $('g-invite-group').value, peer_id: $('g-invite-peer').value.trim().toLowerCase() }, 'Invite made. Copy it and send it to that peer privately');
+  $('g-invite-out').value = made?.invite ?? '';
+  $('g-copy-invite').disabled = !made;
+});
+$('g-copy-invite').addEventListener('click', e => copyText(e.currentTarget, $('g-invite-out').value));
+$('groups-list').addEventListener('click', async e => {
+  const card = e.target.closest('[data-group]');
+  if (!card) return;
+  const groupId = card.dataset.group;
+  const remove = e.target.closest('[data-group-remove]');
+  if (remove) await groupAction('POST', '/api/groups/remove', { group_id: groupId, peer_id: remove.dataset.groupRemove }, 'Removed. That peer is served nothing more');
+  else if (e.target.closest('[data-group-leave]')) leavingGroup = groupId;
+  else if (e.target.closest('[data-group-stay]')) leavingGroup = '';
+  else if (e.target.closest('[data-group-leave-confirm]')) {
+    leavingGroup = '';
+    await groupAction('POST', '/api/groups/leave', { group_id: groupId }, 'You left the group');
+  } else return;
+  renderGroups();
+});
+$('groups-list').addEventListener('change', async e => {
+  const card = e.target.closest('[data-group]');
+  if (!card || !e.target.dataset.groupModel) return;
+  const names = [...card.querySelectorAll('[data-group-model]:checked')].map(box => box.dataset.groupModel);
+  await groupAction('PUT', '/api/groups/models', { group_id: card.dataset.group, shared_models: names }, 'Sharing with the group updated');
+  // A refused change leaves the boxes as the node has them.
+  drawnParts.delete('groups-list');
+  renderGroups();
 });
 
 // ============================================================

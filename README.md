@@ -290,6 +290,8 @@ Your node scores every peer that serves the model and asks the best one first. T
 - **Price** it posts for this model: cheaper is better, and a peer asking more than you are willing to pay is not asked at all (see [Prices](#prices)).
 - **Standing**: your credit with the peer, as far as your node can tell from the receipts it holds. A peer you served, or whose own providers you served, is the likeliest to say yes.
 
+A peer that failed its spot checks for the model (below) is not asked for it at all.
+
 Between two peers that score the same, the one that says it has the model **loaded** now goes first: it answers without spending seconds or minutes reading the weights. It is the peer's own word, so it settles a tie and never outweighs anything above. Each node finds out from its engines, which announce nothing, by asking them every 30 seconds and whenever it lists their models or has just asked a model to chat, and tells its peers when the answer changes. The Models list shows each model as warm, cold, or unknown:
 
 | Engine | Loaded or not |
@@ -301,6 +303,20 @@ Between two peers that score the same, the one that says it has the model **load
 | MLX (`mlx_lm.server`) and any other | Unknown: it does not say |
 
 A peer that fails or says it is busy is held back for two seconds, doubling with each failure in a row up to five minutes, and its next answer clears that. While it is held back it is asked only after every other peer. The record is kept in memory and starts over when the node restarts. The Peers list shows each peer's success rate and speed, and every reply in the chat names who answered it.
+
+### Spot checks
+
+A model is its exact weights, so two honest peers that serve the same fingerprint answer the same short prompt at temperature 0 with the same first word almost every time: 99 to 100% for the same engine, about 96% across two different engines, in our measurements. Different weights agree far less. Your node uses this to catch a peer that claims a fingerprint and serves something else.
+
+After about one in `spot_check_every` requests to the network for a model (50 by default; never more than `spot_checks_per_minute`, 2 by default), your node sends one of the model's providers, chosen at random, a short prompt made up on the spot from templates ("Continue: The fox carried the lamp and…"), asks for four tokens, and compares the first word of the answer with another source of the same fingerprint. With a copy of the model on your own engines, that copy is the source, and it is right by definition. Without one, it is another provider; when the two disagree a third breaks the tie and whoever stands alone is counted as wrong; with no third, nothing is recorded against either. Your own prompts are never used as probes.
+
+A provider is marked "failed checks" for that model when its agreement over its last 50 probes is too low to be an honest copy's bad luck: a one-sided binomial test against 80% agreement, below anything honest copies reached, at a 0.1% level, and only after at least 12 probes, so one or two unlucky probes condemn nobody. A marked provider is not asked for that model, shown in the Peers list and in the model's details, and cleared once its recent probes agree again (the same test at 5%, so it does not flap). The counts are kept in `spot-checks.json` in the data directory.
+
+What this does not do:
+
+- A probe is an ordinary request and costs credits like one, on both sides' ledgers; a probe that needs a tie-breaker costs three.
+- A peer that passes probes on to a real copy elsewhere, or learns the templates (they are in this repository) and answers what looks like one from a real copy, passes. So does a set of colluding peers that all serve the same wrong weights, when you hold no copy yourself.
+- Samples are small and the first word is a coarse signal. The thresholds were chosen from one experiment on small models; a pair of different models that happen to agree often can take many probes to tell apart.
 
 ### One credit, no keeper
 
@@ -420,6 +436,19 @@ A node listens on two UDP ports that follow from its identity and so stay the sa
 
 Whoever connects is then authenticated by its peer identity, below; an address proves nothing by itself, wherever it came from. That does not stop someone from running many nodes, so a flood of real but useless nodes can still crowd the list of remembered peers.
 
+### Private groups
+
+A node can also be in private groups: invite-only networks of named peers, such as friends, a team or a company, with no server of their own. A group is two things:
+
+- **A secret** of 32 random bytes. The place members announce themselves at (a Nostr `d` tag and a DHT key) and the key that seals their announcements (AES-GCM) both follow from it, and each node announces under a Nostr key of its own for each group. Without the secret, a group's announcements cannot be read or linked to the public network or to each other.
+- **A roster**: the peer IDs of its members, signed by the node that created the group, its owner. A peer is a member only if its authenticated peer ID is on the newest roster your node holds; knowing the secret lets nobody in.
+
+To invite someone, they send you their peer ID (Settings, Groups); you make an invite for it, which adds them to the roster, and send them the invite. It holds the group's name, its secret, your public key and the roster, and no private key: whoever holds it can neither join as anyone else nor change who is in the group. Only the owner changes the roster. Members pass the newest roster to each other when they meet. Removing a member takes effect at once on your node: it is served nothing more and let go. Other members stop serving it as soon as the new roster reaches them, and the removed node leaves the group when it reads it.
+
+A node can be in the public network and in groups at once, or, with `public_network` off, in its groups alone: it then announces itself only on its groups' channels and closes every connection from a peer that is not a member, once that peer has said who it is. Models are shared separately: `shared_models` for the public network, and a list per group. Each peer is offered the models shared with the groups it is in with you, plus your public ones while you are public, and nothing else; a request for any other model is refused before an engine sees it. Peer exchange and receipts follow the same lines: your node introduces two peers, or passes on a receipt naming a peer, only when they are in a group together or both are outside all of your groups. Credit works as everywhere else.
+
+Limits: a removed member keeps the secret, so it can still read the group's announcements and learn members' addresses, though every member that has the new roster refuses it. A member that was offline when someone was removed serves them until it meets another member. The owner's identity key is the group's: if it is lost, nobody can change the roster again. Within a group, members see each other's receipts and nicknames as on the public network. Groups are kept in `groups.json` in the data directory, readable only by you, since it holds the secrets.
+
 ### Peer identity
 
 Each node generates an ECDSA key pair on first run and keeps it in its data directory, readable only by you. The peer ID is derived from the public key, and every protocol message is signed, so a peer cannot spend another peer's credit, and a receipt needs both peers' keys. Creating a fresh identity is free, and identities can sign receipts for each other at no cost; such receipts are stored and shown, and earn nothing with anyone they did not serve.
@@ -449,7 +478,7 @@ What the project does not do: it holds nobody's funds or keys, routes no payment
 
 ## Settings
 
-Edit these in the app, or pass them when starting a node. In the app, Settings is split into General, Engines, Sharing, Using peers and Advanced (credit caps and the ways of finding peers); payment settings are in the Wallet view. They are saved in `settings.json` in the data directory (`~/.sidecar`, or the app's own folder for the desktop app).
+Edit these in the app, or pass them when starting a node. In the app, Settings is split into General, Engines, Sharing, Using peers, Groups and Advanced (credit caps and the ways of finding peers); payment settings are in the Wallet view. They are saved in `settings.json` in the data directory (`~/.sidecar`, or the app's own folder for the desktop app).
 
 | Setting | Option | Default | Description |
 |---|---|---|---|
@@ -466,6 +495,9 @@ Edit these in the app, or pass them when starting a node. In the app, Settings i
 | `price_ceiling` | `--price-ceiling` | `4` | Highest price demand may push a model to, as a multiple of its default price; not below `price_floor` |
 | `max_price` | `--max-price` | `4` | Most you pay a peer, as a multiple of what the other peers serving the same exact model typically ask, or of the model's default price where it is the only one; a peer that asks more is skipped |
 | `max_price_credits` | `--max-price-credits` | `256` | Most you pay a peer in credits per token, whatever the model and whatever the peer claims about it |
+| `public_network` | `--no-public-network` | `true` | Be in the public network as well as in your private groups; off, announce only to your groups and refuse every peer that is not a member |
+| `spot_check_every` | `--spot-check-every` | `50` | About one spot check per this many requests to the network for a model; `0` for none. Each check is billed like a request |
+| `spot_checks_per_minute` | (none) | `2` | Most spot checks started in any minute, from 0 to 60 |
 | `nostr_relays` | `--nostr-relays` | nine public Nostr relays | Nostr relays (`ws` or `wss` URLs) where nodes find each other; empty to use none |
 | `dht_bootstrap` | `--dht-bootstrap` | two public entry points | Entry points to the BitTorrent DHT (`host:port`, IPv4), where nodes also find each other; empty to stay out of the DHT |
 | `iroh_relays` | `--iroh-relays` | iroh's four public relays | iroh relays (`http` or `https` URLs) that help nodes connect |
@@ -499,7 +531,7 @@ Earlier versions shared every model except those in `private_models`. A settings
 
 The data directory also holds the identity key, the ledger (`ledger.json`), the receipts (`receipts.jsonl`) and what was read of your model files (`model-facts.json`: headers, hashes, whether a model answered a chat, and the licenses looked up on Hugging Face; delete it and it is worked out again). Two more files in it are yours to write, and are read when the node starts: `blocked-terms.txt`, words and phrases the content check refuses (one per line, `#` for comments), and `licenses.json`, the license terms you hold for your models.
 
-The data directory also holds the identity key, the ledger (`ledger.json`) and the receipts (`receipts.jsonl`) and, once payments were ever switched on, the wallet's key (`wallet.json`), the payment records (`payments.jsonl`) and the disclosure you accepted (`payment-disclosure.json`). Three more files in it are yours to write, and are read when the node starts: `blocked-terms.txt`, words and phrases the content check refuses (one per line, `#` for comments), `licenses.json`, the license terms you hold for your models, and `sanctions.txt`, wallet addresses your node neither pays nor accepts payment from.
+The data directory also holds the identity key, the ledger (`ledger.json`), the receipts (`receipts.jsonl`), your private groups (`groups.json`), what spot checks found (`spot-checks.json`) and, once payments were ever switched on, the wallet's key (`wallet.json`), the payment records (`payments.jsonl`) and the disclosure you accepted (`payment-disclosure.json`). Three more files in it are yours to write, and are read when the node starts: `blocked-terms.txt`, words and phrases the content check refuses (one per line, `#` for comments), `licenses.json`, the license terms you hold for your models, and `sanctions.txt`, wallet addresses your node neither pays nor accepts payment from.
 
 ## Operators
 

@@ -32,6 +32,8 @@ const MAX_PATH_LENGTH = 4096;
 const PEER_ID = /^[0-9a-f]{32}$/;
 // Addresses that mean every interface at once, which a cluster helper never listens on.
 const EVERY_INTERFACE = ['0.0.0.0', '::'];
+// Probes cost credits, so no setting may spend them faster than this.
+const MAX_SPOT_CHECKS_PER_MINUTE = 60;
 
 export const DEFAULT_SETTINGS = {
   nickname: '',
@@ -68,6 +70,14 @@ export const DEFAULT_SETTINGS = {
   max_price: 4,
   // A peer asking more credits per token than this is never asked, whatever the model.
   max_price_credits: 256,
+  // Whether this node is in the public network as well as in its private groups (server/groups.js).
+  // Off, it announces itself only to its groups and refuses every peer that is not a member.
+  public_network: true,
+  // Check now and then that a peer answers like the model it claims (server/spot-checks.js):
+  // about one probe in this many requests to the network for a model, 0 for none, and never
+  // more than `spot_checks_per_minute`. A probe is billed like any request.
+  spot_check_every: 50,
+  spot_checks_per_minute: 2,
   // The rest take effect only in the desktop app, which can register itself with the system,
   // tell how long the owner has been away, and update itself.
   start_at_login: false,
@@ -173,6 +183,9 @@ const RULES = {
   price_ceiling: positiveNumber,
   max_price: positiveNumber,
   max_price_credits: positiveInteger,
+  public_network: boolean,
+  spot_check_every: [v => Number.isSafeInteger(v) && v >= 0, 'Must be a whole number of requests, or 0 for no spot checks'],
+  spot_checks_per_minute: [v => Number.isInteger(v) && v >= 0 && v <= MAX_SPOT_CHECKS_PER_MINUTE, `Must be a whole number from 0 to ${MAX_SPOT_CHECKS_PER_MINUTE}`],
   shared_models: [isModelList, `Must be a list of at most ${MAX_SHARED_MODELS} model names`],
   license_lookup: boolean,
   start_at_login: boolean,

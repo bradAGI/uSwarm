@@ -192,7 +192,7 @@ test('providers are ranked by what was observed of them, their price and their s
   assert.deepEqual(rankProviders([], 0), []);
 });
 
-test('ranking keeps every provider, puts none that is cooling down ahead of one that is not, and prefers the cheaper and the one this node stands better with', () => {
+test('ranking leaves out every provider that failed spot checks and keeps every other, puts none that is cooling down ahead of one that is not, and prefers the cheaper and the one this node stands better with', () => {
   const random = generator(5);
   const outcomes = [ok, 'fail', { tokens: 200, ms: 1000 }, { tokens: 0, ms: 1000 }];
   const now = 60_000;
@@ -200,8 +200,8 @@ test('ranking keeps every provider, puts none that is cooling down ahead of one 
     const candidates = Array.from({ length: 1 + Math.floor(random() * 6) }, () => provider(
       { price: 1 + Math.floor(random() * 8), standing: Math.floor((random() - 0.5) * 8000) },
       Array.from({ length: Math.floor(random() * 30) }, () => outcomes[Math.floor(random() * outcomes.length)])));
-    const ranked = rankProviders(candidates, now);
-    assert.equal(ranked.length, candidates.length);
+    const failed = candidates.map(candidate => ({ ...candidate, failedChecks: true }));
+    const ranked = rankProviders([...failed.filter(() => random() < 0.5), ...candidates], now);
     assert.deepEqual(new Set(ranked), new Set(candidates));
     const cooling = ranked.map(candidate => inCooldown(candidate.observations, now));
     assert.deepEqual(cooling, [...cooling].sort(), 'cooling providers come last');

@@ -7,6 +7,7 @@ import { boundedMultiplier, farAboveTypical, postedPrice, steppedMultiplier, typ
 import { BUSY_REFUSAL, CONTENT_REFUSAL, COUNTERSIGN_REFUSAL, CREDIT_REFUSAL, MAX_FRAGMENT_LENGTH, PRICE_REFUSAL } from '../lib/protocol.js';
 import { NO_OBSERVATIONS, afterFailure, afterSuccess, rankProviders, successRate, tokensPerSecond } from '../lib/provider-score.js';
 import { receiptId } from '../lib/receipts.js';
+import { PUBLIC_CHANNEL } from './discovery.js';
 import { modelIdOf, publicName } from './engines.js';
 import { licenseKey } from './license-terms.js';
 import { maySell, mayShare } from './licenses.js';
@@ -63,9 +64,22 @@ function commonClaim(claims) {
 
 const REFUSALS = new Map([[BUSY_REFUSAL, PeerUnavailable], [PRICE_REFUSAL, PeerRepriced], [CONTENT_REFUSAL, PeerDeclinedContent]]);
 
+// How long a peer that is no longer admitted keeps its connection, for the news to reach it before the connection closes.
+const REMOVAL_NOTICE_MS = 5_000;
+// The circle of a peer that is in none of this node's groups. Group ids are hexadecimal, so none is this.
+const PUBLIC_CIRCLE = 'public';
+
 // This node's place in the swarm: it answers peers from the local engines and
 // asks peers for models the local engines do not serve. Emits `changed`
 // whenever what it knows about peers or credits changes.
+//
+// A node is in the public network unless its owner turns `public_network` off, and in each
+// of its private groups (server/groups.js). Each peer is seen in its circle: the groups this
+// node shares with it, or the public network for a peer in none of them. A peer is offered
+// the models shared publicly, while this node is public, and the models shared with each group
+// in its circle, and nothing else. Two peers hear of each other from this node, and receipts
+// of one peer's dealings reach another, only when their circles meet, so nothing of a group
+// reaches the public network through a member that is in both.
 export class PeerNetwork extends EventEmitter {
   #identity;
   #settings;
@@ -77,10 +91,14 @@ export class PeerNetwork extends EventEmitter {
   #moderator;
   #licenses;
   #cashier;
+  #groups;
+  #spotChecks;
   #swarm = null;
-  #sessions = new Map(); // link -> what we know of the peer on it: { link, remotePeerId, publicKey, send, nickname, models }
+  // Connections closed because their peer is not admitted, since this node started.
+  refused = 0;
+  #sessions = new Map(); // link -> what we know of the peer on it: { link, remotePeerId, publicKey, send, nickname, models, groups }
   #pending = new Map(); // job id -> a request of ours a peer is answering, see #request
-  #serving = new Set(); // { session, jobId, controller } per peer request an engine is working on
+  #serving = new Set(); // { session, jobId, modelId, controller } per peer request an engine is working on
   #paying = new Map(); // nonce of a payment of ours -> { session, answered, failed } while its provider has yet to answer
   #demand = new Map(); // model id -> the multiple of its default price that demand has pushed a model to
   #observed = new Map(); // peer id -> how its answers to our requests went; kept across reconnects, not restarts
@@ -92,14 +110,15 @@ export class PeerNetwork extends EventEmitter {
   // the store `accounting` writes to, read here to pass receipts on; `cashier` sells credit to
   // peers and buys it from them where the owner allows (server/cashier.js). A peer that sends
   // nothing for `replyInactivityMs` while it owes a reply is given up on. `loaded` says which local
-  // models an engine holds in memory (server/loaded-models.js).
-  constructor({ identity, settings, registry, accounting, receipts, remembered, moderator, licenses, cashier, loaded, replyInactivityMs = REPLY_INACTIVITY_TIMEOUT_MS }) {
+  // models an engine holds in memory (server/loaded-models.js). `groups` are the private groups
+  // this node is in, and `spotChecks` what it found out about the peers it asks (server/spot-checks.js).
+  constructor({ identity, settings, registry, accounting, receipts, remembered, moderator, licenses, cashier, loaded, groups, spotChecks, replyInactivityMs = REPLY_INACTIVITY_TIMEOUT_MS }) {
     super();
     this.#identity = identity;
     this.#settings = settings;
     this.#registry = registry;
     this.#accounting = accounting;
-    this.#gossip = new ReceiptGossip({ receipts, learn: receipt => accounting.learn(receipt) });
+    this.#gossip = new ReceiptGossip({ receipts, learn: receipt => accounting.learn(receipt), shows: (session, receipt) => this.#shows(session, receipt) });
     this.#replyInactivityMs = replyInactivityMs;
     accounting.on('changed', () => this.emit('changed'));
     this.#remembered = remembered;
@@ -109,6 +128,10 @@ export class PeerNetwork extends EventEmitter {
     this.#loaded = loaded;
     this.#wanted = new WantedList(identity.peerId);
     this.#wanted.on('changed', () => this.emit('changed'));
+    this.#groups = groups;
+    this.#spotChecks = spotChecks;
+    groups.on('changed', () => this.reconsider());
+    spotChecks.on('changed', () => this.emit('changed'));
   }
 
   async start() {
@@ -118,6 +141,14 @@ export class PeerNetwork extends EventEmitter {
       dhtBootstrap: this.#settings.get('dht_bootstrap'),
       irohRelays: this.#settings.get('iroh_relays'),
       remembered: this.#remembered,
+      channels: () => [...(this.#settings.get('public_network') ? [PUBLIC_CHANNEL] : []), ...this.#groups.channels()],
+      admits: peerId => {
+        if (this.#admits(peerId)) return true;
+        this.refused++;
+        this.emit('changed');
+        return false;
+      },
+      mayIntroduce: (peerId, otherPeerId) => this.#acquainted(peerId, otherPeerId),
       onPeer: link => this.#connected(link),
       onMessage: (link, message) => {
         // A message can still be on its way in when this node has let go of the peer that sent it.
@@ -153,15 +184,66 @@ export class PeerNetwork extends EventEmitter {
     for (const session of this.#sessions.values()) this.#introduce(session);
   }
 
+  // Applies what this node's groups and `public_network` now say: where it announces itself,
+  // who each peer is to it, and what each is offered. A member that was removed is served
+  // nothing more from this moment, is sent the roster that removed it, and, unless it is
+  // still a peer of this node's in the public network, is let go.
+  reconsider() {
+    this.#swarm?.rediscover();
+    const held = this.#groups.groupsOf(this.#identity.peerId);
+    for (const session of [...this.#sessions.values()]) {
+      const before = session.groups;
+      session.groups = this.#groups.groupsOf(session.remotePeerId);
+      for (const job of this.#serving) {
+        if (job.session === session && !this.#findOffered(job.modelId, session)) job.controller.abort();
+      }
+      const removedFrom = before.filter(groupId => !session.groups.includes(groupId) && held.includes(groupId));
+      for (const groupId of [...session.groups, ...removedFrom]) session.send({ type: 'group_roster', roster: this.#groups.rosterOf(groupId) });
+      if (this.#admits(session.remotePeerId)) {
+        this.#sendCatalog(session);
+        continue;
+      }
+      // Forgotten at once, so it is neither served nor asked; the connection stays open a little
+      // longer, for the roster that removed it to arrive. A member that reads it leaves first.
+      this.#disconnected(session);
+      setTimeout(() => session.link.close('not admitted'), REMOVAL_NOTICE_MS).unref();
+    }
+    this.emit('changed');
+  }
+
+  // Whether a peer is let in: anyone while this node is in the public network, else only a member of one of its groups.
+  #admits(peerId) {
+    return this.#settings.get('public_network') || this.#groups.groupsOf(peerId).length > 0;
+  }
+
+  #circle(peerId) {
+    const groups = this.#groups.groupsOf(peerId);
+    return groups.length ? groups : [PUBLIC_CIRCLE];
+  }
+
+  // Whether two peers may hear of each other from this node: they are in a group together, or neither is in any of its groups.
+  #acquainted(peerId, otherPeerId) {
+    const theirs = this.#circle(otherPeerId);
+    return this.#circle(peerId).some(circle => theirs.includes(circle));
+  }
+
+  // Whether a receipt may be passed to a peer: everyone it names is someone that peer may hear of from this node.
+  #shows(session, { provider, consumer }) {
+    const self = this.#identity.peerId;
+    return [provider, consumer].every(party => party === self || party === session.remotePeerId || this.#acquainted(session.remotePeerId, party));
+  }
+
   peers() {
     return [...this.#byPeer().values()].map(session => ({
       peer_id: session.remotePeerId,
       nickname: session.nickname,
       models: session.models.map(model => model.name),
       found_by: session.link.foundBy,
+      groups: session.groups,
       ...this.#accounting.account(session.remotePeerId),
       success_rate: successRate(this.#observations(session.remotePeerId)),
       tokens_per_second: tokensPerSecond(this.#observations(session.remotePeerId)),
+      spot_checks: this.#spotChecks.ofPeer(session.remotePeerId),
     }));
   }
 
@@ -198,6 +280,7 @@ export class PeerNetwork extends EventEmitter {
           loaded: model.loaded,
           far_above_typical: farAboveTypical(model.price, typical),
           standing: this.#accounting.account(session.remotePeerId).standing,
+          checks: this.#spotChecks.of(session.remotePeerId, model_id),
         })).sort((a, b) => a.price - b.price),
       };
     }).sort((a, b) => b.peers - a.peers || (a.model_id < b.model_id ? -1 : 1));
@@ -220,14 +303,19 @@ export class PeerNetwork extends EventEmitter {
     return listed ? { model_id: modelId, name: listed.name, fingerprint: listed.fingerprint, ollama_tag: listed.ollama_tag } : { model_id: modelId };
   }
 
-  // Whether the owner offers a local model to peers and its license does not forbid it. Models start private.
+  // Whether the owner offers a local model to anyone, publicly or in a group, and its license does not forbid it. Models start private.
   wouldOffer(model) {
-    return this.#settings.get('shared_models').includes(model.name) && mayShare(this.#licenses(model));
+    return mayShare(this.#licenses(model)) && (this.#sharedPublicly(model) || this.#groups.list().some(group => group.shared_models.includes(model.name)));
   }
 
-  // Whether peers may use a local model: its owner shares it, its license lets them, and it has answered a chat.
+  // Whether some peers may use a local model: its owner shares it, its license lets them, and it has answered a chat.
   offers(model) {
     return this.wouldOffer(model) && model.can_chat === true;
+  }
+
+  // A model shared publicly reaches nobody while this node is out of the public network.
+  #sharedPublicly(model) {
+    return this.#settings.get('public_network') && this.#settings.get('shared_models').includes(model.name);
   }
 
   // What this node asks per token for one of its models right now.
@@ -246,16 +334,27 @@ export class PeerNetwork extends EventEmitter {
   // Asks the peers that serve the model, best first, until one answers. `onText` gets each
   // piece of the reply as it arrives, and aborting `signal` cancels the request at the peer.
   // Once a peer has sent text the reply is that peer's alone: if it then stops, what arrived
-  // is returned as `truncated` instead of being continued with another peer's text.
+  // is returned as `truncated` instead of being continued with another peer's text. Every
+  // request may be followed by a spot check of a provider of the model (server/spot-checks.js).
   async chat(modelId, messages, maxTokens, { onText, signal } = {}) {
-    const serving = [...this.#byPeer().values()].filter(session => session.models.some(model => model.model_id === modelId));
+    try {
+      return await this.#chat(modelId, messages, maxTokens, { onText, signal });
+    } finally {
+      this.#spotCheck(modelId);
+    }
+  }
+
+  async #chat(modelId, messages, maxTokens, { onText, signal }) {
+    const serving = this.#providersOf(modelId);
     if (!serving.length) throw new PeerError('No peer serves this model right now');
-    const queue = rankProviders(serving.flatMap(session => {
+    const affordable = serving.flatMap(session => {
       const offer = this.#affordable(session, modelId);
       const peerId = session.remotePeerId;
-      return offer ? [{ session, price: offer.price, warm: offer.loaded, standing: this.#accounting.standingWith(peerId), observations: this.#observations(peerId) }] : [];
-    }), performance.now()).map(candidate => candidate.session);
-    if (!queue.length) throw new PeerError('Every peer that serves this model asks more than your price limit');
+      return offer ? [{ session, price: offer.price, warm: offer.loaded, standing: this.#accounting.standingWith(peerId), observations: this.#observations(peerId), failedChecks: this.#spotChecks.failed(peerId, modelId) }] : [];
+    });
+    if (!affordable.length) throw new PeerError('Every peer that serves this model asks more than your price limit');
+    const queue = rankProviders(affordable, performance.now()).map(candidate => candidate.session);
+    if (!queue.length) throw new PeerError('Every peer that serves this model within your price limit failed spot checks: its answers are not those of this model');
 
     const failures = [];
     const repriced = new Set();
@@ -308,22 +407,8 @@ export class PeerNetwork extends EventEmitter {
         }
         continue;
       }
-      const { text, usage, failure, jobId, nonce } = reply;
-      const billed = billedRequest(messages, text, maxTokens, failure ? { error: failure.message } : { usage });
-      const credits = billed.total * offer.price;
-      if (!failure) {
-        // Speed is measured in the tokens the reply is billed for, not in the count the peer reports,
-        // and from the first fragment on: the wait before it grows with the prompt this node sent,
-        // so it would make a peer look slow for the questions it was asked.
-        this.#observe(peerId, seen => afterSuccess(seen, billed.reply, reply.generationMs));
-      } else if (!signal?.aborted) {
-        // A reply that stopped midway is a failure however much of it arrived.
-        this.#observe(peerId, seen => afterFailure(seen, performance.now()));
-        console.warn('[p2p] reply cut short:', failure.message);
-      }
-      // A reply that cost nothing leaves no trace: nothing is booked and no receipt is expected.
-      if (credits > 0) await this.#accounting.used({ peer: partyOf(session), jobId, modelId, price: offer.price, nonce }, billed);
-      return { text, usage, truncated: Boolean(failure), peer: peerId, nickname: session.nickname, price: offer.price, credits };
+      const credits = await this.#book(session, modelId, messages, maxTokens, offer.price, reply, signal);
+      return { text: reply.text, usage: reply.usage, truncated: Boolean(reply.failure), peer: peerId, nickname: session.nickname, price: offer.price, credits };
     }
     if (failures.every(e => e instanceof PeerDeclinedContent)) {
       throw new PeerDeclinedContent('Every peer that serves this model declined the request after checking its content');
@@ -331,6 +416,56 @@ export class PeerNetwork extends EventEmitter {
     // Peers that were only busy or repricing free up by themselves, so the caller is told when nothing else stood in the way.
     const Failure = failures.every(e => e instanceof PeerUnavailable) ? PeerUnavailable : PeerError;
     throw new Failure(`No peer answered: ${failures.map(e => e.message).join('; ')}`);
+  }
+
+  // The sessions of the peers that offer a model, one per peer.
+  #providersOf(modelId) {
+    return [...this.#byPeer().values()].filter(session => session.models.some(model => model.model_id === modelId));
+  }
+
+  // Books a reply a peer gave this node at `price`, and notes how the peer did. Resolves to what it cost.
+  async #book(session, modelId, messages, maxTokens, price, reply, signal) {
+    const { text, usage, failure, jobId, nonce } = reply;
+    const peerId = session.remotePeerId;
+    const billed = billedRequest(messages, text, maxTokens, failure ? { error: failure.message } : { usage });
+    const credits = billed.total * price;
+    if (!failure) {
+      // Speed is measured in the tokens the reply is billed for, not in the count the peer reports,
+      // and from the first fragment on: the wait before it grows with the prompt this node sent,
+      // so it would make a peer look slow for the questions it was asked.
+      this.#observe(peerId, seen => afterSuccess(seen, billed.reply, reply.generationMs));
+    } else if (!signal?.aborted) {
+      // A reply that stopped midway is a failure however much of it arrived.
+      this.#observe(peerId, seen => afterFailure(seen, performance.now()));
+      console.warn('[p2p] reply cut short:', failure.message);
+    }
+    // A reply that cost nothing leaves no trace: nothing is booked and no receipt is expected.
+    if (credits > 0) await this.#accounting.used({ peer: partyOf(session), jobId, modelId, price, nonce }, billed);
+    return credits;
+  }
+
+  // Lets the spot checks probe a provider of a model now and then, against this node's own copy when it holds one.
+  #spotCheck(modelId) {
+    const providers = this.#providersOf(modelId).map(session => ({ peerId: session.remotePeerId, ask: (messages, maxTokens) => this.#probe(session, modelId, messages, maxTokens) }));
+    const own = this.#registry.entries().find(({ model }) => model.model_id === modelId && model.can_chat !== false);
+    this.#spotChecks.consider(modelId, providers, own && (async (messages, maxTokens) => (await own.engine.chat(own.model.name, messages, maxTokens)).text));
+  }
+
+  // Asks one provider a probe as it would ask any request, and bills it the same way. Resolves to
+  // { text, credits }, or to null when the provider did not answer it whole. A probe that fails
+  // is not held against the provider: the requests it serves for the owner are what count.
+  async #probe(session, modelId, messages, maxTokens) {
+    const offer = this.#affordable(session, modelId);
+    if (!offer || !this.#sessions.has(session.link)) return null;
+    let reply;
+    try {
+      reply = await this.#request(session, modelId, messages, maxTokens, offer.price, {});
+    } catch (e) {
+      if (!(e instanceof PeerError)) throw e;
+      return null;
+    }
+    const credits = await this.#book(session, modelId, messages, maxTokens, offer.price, reply);
+    return reply.failure ? null : { text: reply.text, credits };
   }
 
   // The peer's current offer for a model, unless it asks more than this node's owner will pay.
@@ -380,11 +515,16 @@ export class PeerNetwork extends EventEmitter {
     return new Map([...this.#sessions.values()].map(session => [session.remotePeerId, session]));
   }
 
-  // What this node offers to peers, each with the engine behind it, one per exact model.
-  #offered() {
+  // What this node offers to the peer of a session, each with the engine behind it, one per
+  // exact model: the models shared publicly, while this node is public, and those shared with
+  // each group the two have in common.
+  #offered(session) {
+    const inGroups = new Set(session.groups.flatMap(groupId => this.#groups.sharedWith(groupId)));
     const byId = new Map();
     for (const entry of this.#registry.entries()) {
-      if (this.offers(entry.model) && !byId.has(entry.model.model_id)) byId.set(entry.model.model_id, entry);
+      const { model } = entry;
+      const toThisPeer = this.#sharedPublicly(model) || inGroups.has(model.name);
+      if (toThisPeer && mayShare(this.#licenses(model)) && model.can_chat === true && !byId.has(model.model_id)) byId.set(model.model_id, entry);
     }
     return [...byId.values()];
   }
@@ -392,7 +532,7 @@ export class PeerNetwork extends EventEmitter {
   #sendCatalog(session) {
     session.send({
       type: 'catalog',
-      models: this.#offered().map(({ model }) => ({
+      models: this.#offered(session).map(({ model }) => ({
         model_id: model.model_id,
         name: publicName(model.name),
         price: this.price(model),
@@ -406,8 +546,8 @@ export class PeerNetwork extends EventEmitter {
   }
 
   // Answers from the catalog, so a peer is never served a model it was not offered.
-  #findOffered(modelId) {
-    return this.#offered().find(({ model }) => model.model_id === modelId || model.former_id === modelId) ?? null;
+  #findOffered(modelId, session) {
+    return this.#offered(session).find(({ model }) => model.model_id === modelId || model.former_id === modelId) ?? null;
   }
 
   #introduce(session) {
@@ -526,8 +666,13 @@ export class PeerNetwork extends EventEmitter {
   }
 
   #connected(link) {
-    const session = { link, remotePeerId: link.remotePeerId, publicKey: link.remotePublicKey, send: message => link.send(message), nickname: '', models: [] };
+    const session = {
+      link, remotePeerId: link.remotePeerId, publicKey: link.remotePublicKey, send: message => link.send(message), nickname: '', models: [],
+      groups: this.#groups.groupsOf(link.remotePeerId),
+    };
     this.#sessions.set(link, session);
+    // A member may have missed a change of the roster while it was away.
+    for (const groupId of session.groups) session.send({ type: 'group_roster', roster: this.#groups.rosterOf(groupId) });
     this.#introduce(session);
     this.#gossip.connected(session);
     this.#wanted.connected(session);
@@ -588,6 +733,10 @@ export class PeerNetwork extends EventEmitter {
     payment_query: async (session, { payer, nonce }) => {
       session.send({ type: 'payment_response', nonce, settlement: await this.#cashier.lookup(session.remotePeerId, payer, nonce) });
     },
+    // A newer roster changes the groups (`changed`), which passes it on to the other members connected here.
+    group_roster: (session, { roster }) => {
+      if (session.groups.includes(roster.group_id)) return this.#groups.adopt(roster);
+    },
   };
 
   // Whether peers are served right now. The node's sharing rules take this over.
@@ -616,7 +765,7 @@ export class PeerNetwork extends EventEmitter {
       session.send({ type: 'response', job_id, error: reason });
     };
     if (this.#accounting.withholdsReceipts(peerId)) return refuse(COUNTERSIGN_REFUSAL);
-    const local = this.#findOffered(model_id);
+    const local = this.#findOffered(model_id, session);
     if (!local) {
       this.#wanted.asked(this.#knownAs(model_id), peerId);
       return refuse('Model not served here');
@@ -642,7 +791,7 @@ export class PeerNetwork extends EventEmitter {
       return refuse(CREDIT_REFUSAL);
     }
 
-    const job = { session, jobId: job_id, controller: new AbortController() };
+    const job = { session, jobId: job_id, modelId: local.model.model_id, controller: new AbortController() };
     this.#serving.add(job);
     let sent = '';
     let usage;
