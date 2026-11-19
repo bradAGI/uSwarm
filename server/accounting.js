@@ -216,10 +216,13 @@ export class Accounting extends EventEmitter {
     });
   }
 
+  // What is worked out from the ledger is dropped at once, since the ledger in memory has
+  // changed; the change is announced only once it is on disk, so nothing shown or acted on
+  // is a booking a crash could still lose.
   #book(peerId, entry) {
     const saved = this.#ledger.record(peerId, entry);
-    this.#changed();
-    return saved;
+    this.#forget();
+    return saved.then(() => this.emit('changed'));
   }
 
   #lapsed(key, peerId) {
@@ -231,11 +234,15 @@ export class Accounting extends EventEmitter {
   }
 
   #changed() {
+    this.#forget();
+    this.emit('changed');
+  }
+
+  #forget() {
     this.#standings.clear();
     this.#dealingsNow = null;
     this.#owedOnTrust = null;
     this.#ranking = null;
-    this.emit('changed');
   }
 
   #standing(evaluator, subject) {
