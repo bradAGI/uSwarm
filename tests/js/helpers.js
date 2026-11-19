@@ -1,6 +1,6 @@
 // Real pieces for the tests: a Nostr relay, inference servers, and nodes on scratch directories.
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { mkdtemp } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -8,8 +8,10 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
+import { generateKeyPair, identityFrom } from '../../lib/identity.js';
 import { sseEvents } from '../../lib/sse.js';
 import { startSidecar } from '../../server/app.js';
+import { joinSwarm } from '../../server/swarm.js';
 
 export const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 export const MODEL = join(ROOT, 'tests/fixtures/stories260K.gguf');
@@ -68,6 +70,29 @@ export async function startNode(t, settings, dataDir) {
   const node = await startSidecar({ dataDir: dataDir ?? await scratchDir(), port: 0, settings });
   t.after(() => node.close());
   return node;
+}
+
+// A peer driven by hand: it joins the swarm as a node does, with a key of its own, and says
+// only what a test makes it say. `links` are its connections, `inbox` what peers sent it,
+// and `until(accept)` resolves once `accept()` holds.
+export async function joinAsPeer(t, relay) {
+  const identity = await identityFrom(await generateKeyPair({ extractable: true }));
+  const changed = new EventEmitter();
+  const links = new Set();
+  const inbox = [];
+  const swarm = await joinSwarm({
+    identity,
+    nostrRelays: [relay],
+    irohRelays: [],
+    onPeer: link => changed.emit('changed', links.add(link)),
+    onMessage: (link, message) => changed.emit('changed', inbox.push(message)),
+    onPeerGone: link => changed.emit('changed', links.delete(link)),
+  });
+  t.after(() => swarm.leave());
+  const until = async accept => {
+    while (!accept()) await once(changed, 'changed');
+  };
+  return { links, inbox, until };
 }
 
 export async function request(node, method, path, body, headers = { 'Content-Type': 'application/json' }) {

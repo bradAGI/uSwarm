@@ -5,13 +5,13 @@ import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import { join } from 'node:path';
 
-import { DEFAULT_REFUSE_THRESHOLD, billedTokens, interruptedTokens } from '../../lib/credits.js';
+import { DEFAULT_REFUSE_THRESHOLD, billedRequest, worstCaseTokens } from '../../lib/credits.js';
 import { defaultPrice } from '../../lib/pricing.js';
 import { CREDIT_REFUSAL } from '../../lib/protocol.js';
 import { KNOWN_ENGINES, detectEngines } from '../../server/detect.js';
 import { modelIdOf } from '../../server/engines.js';
 import { MAX_PRIVATE_MODELS } from '../../server/settings.js';
-import { CHAT, ENGINES, ON_APPLE_SILICON, ROOT, openStream, request, scratchDir, startNode, startRelay, startUntil, stateWhen } from './helpers.js';
+import { CHAT, ENGINES, ON_APPLE_SILICON, ROOT, joinAsPeer, openStream, request, scratchDir, startNode, startRelay, startUntil, stateWhen } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;
 // Requests sent at once, enough that some are still being served when others arrive.
@@ -66,7 +66,7 @@ for (const [name, startEngine] of Object.entries(ENGINES)) {
     const models = await request(node, 'GET', '/v1/models');
     assert.deepEqual(models.body.data.filter(m => m.id === engine.model).map(m => [m.owned_by, m.sidecar.model_id]), [['local', modelIdOf(engine.model)]]);
     const listed = node.sidecar.state().engines[0].models.find(m => m.name === engine.model);
-    assert.equal(listed.price, defaultPrice(listed));
+    assert.equal(listed.price, defaultPrice(listed.name));
 
     for (const model of [engine.model, modelIdOf(engine.model)]) {
       const reply = await request(node, 'POST', '/v1/chat/completions', { ...CHAT, model });
@@ -99,10 +99,11 @@ test('a node without the model is answered by a peer at its posted price, both b
   const modelId = modelIdOf(engine.model);
 
   const seen = await stateWhen(consumer, state => state.network_models.length > 0 && state.peers[0]?.nickname === 'provider');
-  // The engine's own parameter count sets the price the provider posts, and the consumer sees that price.
+  // The model's name sets the price the provider posts, and the consumer sees that price.
   const offered = provider.sidecar.state().engines[0].models[0];
-  const basePrice = defaultPrice(offered);
-  assert.ok(offered.parameters > 0);
+  const basePrice = defaultPrice(offered.name);
+  // The most a request of CHAT can cost: its reply at full length, and its prompt.
+  const worstCase = basePrice * worstCaseTokens(CHAT.messages, CHAT.max_tokens);
   // Nobody has read a license for this model: it is shared for credit, marked as unverified, and not for sale.
   assert.deepEqual([offered.license.sharing, offered.shared, offered.shareable, offered.sellable], ['unknown', true, true, false]);
   assert.deepEqual(seen.network_models.map(m => [m.model_id, m.name, m.peers, m.price]), [[modelId, engine.model, 1, basePrice]]);
@@ -117,7 +118,9 @@ test('a node without the model is answered by a peer at its posted price, both b
 
   const reply = await ask(consumer);
   assert.equal(reply.status, 200, JSON.stringify(reply.body));
-  const paid = basePrice * billedTokens(reply.body.choices[0].message.content, reply.body.usage.completion_tokens, CHAT.max_tokens);
+  const bill = billedRequest(CHAT.messages, reply.body.choices[0].message.content, CHAT.max_tokens, { usage: reply.body.usage });
+  assert.ok(bill.reply > 0 && bill.total > bill.reply, 'the prompt is billed on top of the reply');
+  const paid = basePrice * bill.total;
   const answeredFor = credits => ({ mode: 'p2p', peer: provider.sidecar.peerId, nickname: 'provider', price: basePrice, credits, truncated: false });
   assert.deepEqual(reply.body.sidecar, answeredFor(paid));
 
@@ -184,13 +187,13 @@ test('a node without the model is answered by a peer at its posted price, both b
   assert.equal(consumer.sidecar.state().network_models[0].price, 2 * basePrice);
   const repriced = await consumer.sidecar.chat({ model: modelId, messages: CHAT.messages, maxTokens: CHAT.max_tokens, mode: 'auto' });
   assert.equal(repriced.price, basePrice);
-  assert.equal(repriced.credits, basePrice * billedTokens(repriced.text, repriced.usage.completion_tokens, CHAT.max_tokens));
+  assert.equal(repriced.credits, basePrice * billedRequest(CHAT.messages, repriced.text, CHAT.max_tokens, { usage: repriced.usage }).total);
   assert.equal(consumer.sidecar.state().totals.used, usedAtDoublePrice + repriced.credits);
   assert.equal(postedPrice(), basePrice);
 
   // With room for one request's worst case but not two, a burst cannot take the consumer past the limit together.
   const usedBefore = consumer.sidecar.state().totals.used;
-  const refuse_threshold = -(usedBefore + 2 * basePrice * CHAT.max_tokens - 1);
+  const refuse_threshold = -(usedBefore + 2 * worstCase - 1);
   await request(provider, 'PUT', '/api/settings', { max_concurrent: BURST, refuse_threshold });
   const crowd = await burst(consumer);
   assert.deepEqual(statuses(crowd), [200, 502]);
@@ -238,7 +241,7 @@ test('a node without the model is answered by a peer at its posted price, both b
   assert.equal(seenFirst.length, 1, 'nothing is handed to a caller that has left');
   assert.ok(cut.text.startsWith(seenFirst[0]));
   assert.deepEqual([cut.truncated, cut.usage, cut.peer], [true, null, provider.sidecar.peerId]);
-  assert.equal(cut.credits, basePrice * interruptedTokens(cut.text, 'stopped', LONG_REPLY_TOKENS));
+  assert.equal(cut.credits, basePrice * billedRequest(CHAT.messages, cut.text, LONG_REPLY_TOKENS, { error: 'stopped' }).total);
   assert.ok(cut.credits > 0 && cut.credits < basePrice * LONG_REPLY_TOKENS, `${cut.credits} credits for a reply stopped at its first fragment`);
   const usedAfterCuts = afterHangUp.totals.served + cut.credits;
   assert.equal(consumer.sidecar.state().totals.used, usedAfterCuts);
@@ -248,11 +251,19 @@ test('a node without the model is answered by a peer at its posted price, both b
 
   // Neither stopped reply still holds the provider's only slot, or credit set aside for it: there
   // is room for one request's worst case and not for anything more.
-  await request(provider, 'PUT', '/api/settings', { refuse_threshold: -(usedAfterCuts + 2 * basePrice * CHAT.max_tokens - 1) });
+  await request(provider, 'PUT', '/api/settings', { refuse_threshold: -(usedAfterCuts + 2 * worstCase - 1) });
   const next = await ask(consumer);
   assert.equal(next.status, 200, JSON.stringify(next.body));
   const settled = usedAfterCuts + next.body.sidecar.credits;
   await stateWhen(provider, state => state.totals.served === settled);
+
+  // What is set aside before serving includes the prompt: room for the longest reply alone is not enough.
+  assert.ok(worstCase - 1 >= basePrice * CHAT.max_tokens);
+  await request(provider, 'PUT', '/api/settings', { refuse_threshold: -(settled + worstCase - 1) });
+  const short = await ask(consumer);
+  assert.equal(short.status, 502);
+  assert.ok(short.body.error.message.includes(CREDIT_REFUSAL));
+  assert.equal(consumer.sidecar.state().totals.used, settled);
   assert.deepEqual(await readJson(join(providerDir, 'ledger.json')), { [consumer.sidecar.peerId]: { served: settled, used: 0 } });
   assert.deepEqual(await readJson(join(consumerDir, 'ledger.json')), { [provider.sidecar.peerId]: { served: 0, used: settled } });
 });
@@ -307,7 +318,7 @@ test('a peer request that fails the content check is refused before any engine r
 
   // No refusal still holds the provider's only slot or credit set aside for it: with room
   // for one request's worst case and nothing more, the next request is served.
-  await request(strict, 'PUT', '/api/settings', { moderation_model: '', refuse_threshold: -(price * CHAT.max_tokens) });
+  await request(strict, 'PUT', '/api/settings', { moderation_model: '', refuse_threshold: -(price * worstCaseTokens(CHAT.messages, CHAT.max_tokens)) });
   const served = await ask(benign);
   assert.equal(served.status, 200, JSON.stringify(served.body));
   const { credits } = served.body.sidecar;
@@ -329,6 +340,69 @@ test('a peer request that fails the content check is refused before any engine r
   for (const directory of [strictDir, consumerDir]) {
     for (const file of await filesIn(directory)) assert.ok(!file.includes(marker));
   }
+});
+
+test('what a peer may charge is measured against the price its model\'s name gives, whatever size it advertises', { timeout: TIMEOUT_MS }, async t => {
+  const relay = await startRelay(t);
+  const consumer = await startNode(t, { nostr_relays: [relay], iroh_relays: [] });
+  const peer = await joinAsPeer(t, relay);
+  await peer.until(() => peer.links.size > 0);
+  const [link] = peer.links;
+  const name = 'plain-model';
+  const limit = consumer.sidecar.state().settings.max_price * defaultPrice(name);
+  const offer = price => link.send({
+    type: 'catalog',
+    models: [
+      { model_id: modelIdOf(name), name, size_bytes: 400e9, parameters: 400e9, price },
+      // A model's id comes from its name, so a model cannot be listed under a name that prices higher than its own.
+      { model_id: modelIdOf('another-plain-model'), name: 'grand-model-400b', size_bytes: 0, parameters: 0, price },
+    ],
+  });
+  const requests = () => peer.inbox.filter(message => message.type === 'request');
+  const ask = () => request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: name });
+
+  offer(limit + 1);
+  const seen = await stateWhen(consumer, state => state.network_models.length > 0);
+  assert.deepEqual(seen.network_models.map(model => [model.name, model.price]), [[name, limit + 1]]);
+  assert.equal((await ask()).status, 502);
+  assert.deepEqual(requests(), []);
+
+  // At the limit the peer is asked, at the price it posted.
+  offer(limit);
+  await stateWhen(consumer, state => state.network_models[0].price === limit);
+  const asking = ask();
+  await peer.until(() => requests().length > 0);
+  const [{ job_id, price }] = requests();
+  assert.equal(price, limit);
+  link.send({ type: 'response', job_id, error: 'Not today' });
+  assert.equal((await asking).status, 502);
+});
+
+test('each model shows what peers typically ask for it, and a price far above that is marked', { timeout: TIMEOUT_MS }, async t => {
+  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
+  const swarm = { nostr_relays: [relay], iroh_relays: [] };
+  const provider = (nickname, multiple) =>
+    startNode(t, { ...swarm, engines: [engine.url], nickname, price_floor: multiple, price_ceiling: multiple });
+  const [fair, dear] = await Promise.all([provider('fair', 1), provider('dear', 4), provider('also fair', 1)]);
+  const consumer = await startNode(t, swarm);
+  const base = defaultPrice(engine.model);
+
+  const { network_models: [model] } = await stateWhen(consumer, state => state.network_models[0]?.peers === 3);
+  assert.deepEqual([model.price, model.typical_price], [base, base]);
+  assert.deepEqual(
+    model.offers.map(offer => [offer.nickname, offer.price, offer.far_above_typical]).sort(),
+    [['also fair', base, false], ['dear', 4 * base, true], ['fair', base, false]],
+  );
+  assert.deepEqual(model.offers.map(offer => offer.peer_id).sort(), consumer.sidecar.state().peers.map(peer => peer.peer_id).sort());
+
+  // A provider is shown the same about its own model: what the other peers ask, and whether it asks far more.
+  const own = async node => {
+    const state = await stateWhen(node, seen => seen.peers.filter(peer => peer.models.length > 0).length === 2);
+    const [{ price, typical_price, far_above_typical }] = state.engines[0].models;
+    return [price, typical_price, far_above_typical];
+  };
+  assert.deepEqual(await own(dear), [4 * base, base, true]);
+  assert.deepEqual(await own(fair), [base, 2.5 * base, false]);
 });
 
 test('a model whose license forbids sharing is kept from peers until its owner states other terms', { timeout: TIMEOUT_MS }, async t => {

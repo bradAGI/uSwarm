@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 
+import { farAboveTypical } from '../lib/pricing.js';
 import { EngineError } from './engines.js';
 import { maySell, mayShare } from './licenses.js';
 import { PeerDeclinedContent, PeerError, PeerUnavailable } from './peers.js';
@@ -53,15 +54,17 @@ export class Sidecar extends EventEmitter {
   state() {
     const local = new Set(this.#registry.models().map(model => model.model_id));
     const settings = this.#settings.all();
+    const onNetwork = this.#network.models();
+    const typical = new Map(onNetwork.map(model => [model.model_id, model.typical_price]));
     return {
       peer_id: this.#identity.peerId,
       settings,
       engines: this.#registry.status().map(engine => ({
         ...engine,
-        models: engine.models.map(model => this.#localModel(model)),
+        models: engine.models.map(model => this.#localModel(model, typical.get(model.model_id) ?? null)),
       })),
       // A model an engine here serves is never listed as a network model.
-      network_models: this.#network.models().filter(model => !local.has(model.model_id)),
+      network_models: onNetwork.filter(model => !local.has(model.model_id)),
       peers: this.#network.peers(),
       totals: this.#ledger.totals(),
       leaderboard: this.#network.leaderboard(),
@@ -69,15 +72,19 @@ export class Sidecar extends EventEmitter {
     };
   }
 
-  // A model of this device as the page shows it: what its license says, and what follows from it.
-  // `shareable` is false when the license forbids sharing, whatever the owner chose; `sellable`
-  // says whether the model may be served for payment.
-  #localModel(model) {
+  // A model of this device as the page shows it: its price beside what peers typically ask for
+  // the same model (`typicalPrice`, null when none serves it), what its license says, and what
+  // follows from it. `shareable` is false when the license forbids sharing, whatever the owner
+  // chose; `sellable` says whether the model may be served for payment.
+  #localModel(model, typicalPrice) {
     const license = this.#licenses(model.name);
+    const price = this.#network.price(model);
     return {
       ...model,
       shared: this.#network.offers(model),
-      price: this.#network.price(model),
+      price,
+      typical_price: typicalPrice,
+      far_above_typical: farAboveTypical(price, typicalPrice),
       license,
       shareable: mayShare(license),
       sellable: maySell(license),

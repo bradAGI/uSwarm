@@ -56,6 +56,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 ::selection { background: var(--accent-glow); }
 .mono { font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
 .muted { color: var(--text-muted); }
+/* A price far above what peers typically ask. */
+.steep { color: var(--orange); font-weight: 600; }
 .spacer { flex: 1; }
 
 /* --- Toolbar --- */
@@ -268,7 +270,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <section class="view" id="view-models" hidden>
     <div class="scroll">
       <table>
-        <thead><tr><th>Name</th><th class="fit">Status</th><th class="wide">Source</th><th class="fit num wide">Size</th><th class="fit num" title="Credits per token">Price</th><th class="fit num">Peers</th></tr></thead>
+        <thead><tr><th>Name</th><th class="fit">Status</th><th class="wide">Source</th><th class="fit num wide">Size</th><th class="fit num" title="Credits per token: yours or the best peer's, then what peers typically ask">Price<span class="wide muted"> / typical</span></th><th class="fit num">Peers</th></tr></thead>
         <tbody id="models-tbody"></tbody>
       </table>
       <div class="empty" id="models-empty" hidden></div>
@@ -321,10 +323,10 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <p class="hint">Before an engine reads a peer's request, a built-in filter and your own <code>blocked-terms.txt</code> check it. Name a safety model one of your engines serves (Llama Guard, ShieldGemma, Granite Guardian) and it is asked as well; while it cannot answer, every peer request is refused. Your own chats are not checked.</p>
       <label for="s-price_floor">Lowest price, × default</label><input type="number" id="s-price_floor" min="0" step="any">
       <label for="s-price_ceiling">Highest price, × default</label><input type="number" id="s-price_ceiling" min="0" step="any">
-      <p class="hint">A model's default price is one credit per token for each started billion parameters. The price climbs toward the highest while peers are being turned away as busy, and falls back as requests are served.</p>
+      <p class="hint">A model's default price is one credit per token for each started billion parameters its name states, and less for compressed weights: a 4-bit model costs a quarter. The price climbs toward the highest while peers are being turned away as busy, and falls back as requests are served. A prompt is billed at a quarter of the price of a reply.</p>
       <h3>Asking peers</h3>
       <label for="s-max_price">Most to pay, × default</label><input type="number" id="s-max_price" min="0" step="any">
-      <p class="hint">A peer asking more than this for a model is skipped. The best peer is chosen for you from its record with you, its speed, its price and its credit balance.</p>
+      <p class="hint">A peer asking more than this for a model is skipped. Your node works out the default price from the model's name, whatever size the peer claims. The best peer is chosen for you from its record with you, its speed, its price and its credit balance.</p>
       <h3>Network</h3>
       <label for="s-nostr_relays">Nostr relays where nodes find each other, one per line</label><textarea id="s-nostr_relays" rows="3" spellcheck="false"></textarea>
       <label for="s-iroh_relays">iroh relays that help nodes connect, one per line</label><textarea id="s-iroh_relays" rows="4" spellcheck="false"></textarea>
@@ -539,6 +541,26 @@ let modelTab = 'details';
 // Values are HTML: anything an engine, a peer or a file named goes through esc first.
 const facts = pairs => `<dl class="facts">${pairs.map(([term, value]) => `<dt>${term}</dt><dd>${value}</dd>`).join('')}</dl>`;
 
+// A model's price beside what peers typically ask for it; one far above that is marked.
+function priceCell({ price, typical_price: typical, far_above_typical: steep }) {
+  const own = steep ? `<span class="steep" title="Far above what peers typically ask">${price}</span>` : price;
+  return typical === null ? own : `${own} <span class="muted" title="What peers typically ask">/ ${typical}</span>`;
+}
+
+// What peers ask for a model, as rows for the details pane.
+function priceFacts(model) {
+  const typical = model.typical_price === null
+    ? 'No peer serves this model'
+    : `${perToken(model.typical_price)}, the median among the peers that serve it${model.far_above_typical ? '. <span class="steep">Yours is far above it</span>' : ''}`;
+  const offers = model.local ? [] : [['Offers', model.offers.map(offer =>
+    `${esc(peerName(offer))}: ${offer.price}${offer.far_above_typical ? ' <span class="steep">far above typical</span>' : ''}`).join('<br>')]];
+  return [
+    ['Price', model.local ? `${perToken(model.price)}, asked of peers` : `From ${perToken(model.price)}`],
+    ['Typical price', typical],
+    ...offers,
+  ];
+}
+
 const PERMISSIONS = { allowed: 'Allowed by the license', forbidden: 'Forbidden by the license', unknown: 'Not verified' };
 
 // What is known of a local model's license, as rows for the details pane.
@@ -580,7 +602,7 @@ const MODEL_TABS = {
       ['Status', model.status],
       ['Runs on', esc(model.local ? `This device, through ${model.source}` : `${model.source} on the network`)],
       ['Size', fmtSize(model.size_bytes) || 'Not reported by the engine'],
-      ['Price', model.local ? `${perToken(model.price)}, asked of peers` : `From ${perToken(model.price)}`],
+      ...priceFacts(model),
       ...(model.local ? licenseFacts(model) : []),
       ['Model ID', esc(model.model_id)],
     ]);
@@ -603,7 +625,7 @@ function renderModels() {
       <td class="fit"><span class="state" data-tone="${model.tone}">${model.status}</span></td>
       <td class="wide mono">${esc(model.source)}</td>
       <td class="fit num wide">${fmtSize(model.size_bytes) || '—'}</td>
-      <td class="fit num">${model.price}</td>
+      <td class="fit num">${priceCell(model)}</td>
       <td class="fit num">${model.local ? '—' : model.peers}</td>
     </tr>`).join('');
   $('models-empty').hidden = models.length > 0;
@@ -746,7 +768,7 @@ const chatNote = (tone, text) => `<div class="state chat-note" data-tone="${tone
 function replyNotes({ answered_by: answer, truncated }) {
   const answered = !answer ? '' : answer.mode === 'local'
     ? chatNote('ok', 'Answered by this device')
-    : chatNote('peer', `Answered by ${peerName({ nickname: answer.nickname, peer_id: answer.peer })} · ${plural(answer.credits, 'credit')} at ${answer.price} per token`);
+    : chatNote('peer', `Answered by ${peerName({ nickname: answer.nickname, peer_id: answer.peer })} · ${plural(answer.credits, 'credit')} for prompt and reply, at ${answer.price} per token`);
   return answered + (truncated ? chatNote('err', 'Cut short: the reply stopped before it was finished') : '');
 }
 

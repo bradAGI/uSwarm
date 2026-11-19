@@ -60,9 +60,8 @@ export class Engine {
     return data.filter(model => typeof model?.id === 'string').map(model => ({
       model_id: modelIdOf(model.id),
       name: model.id,
-      // llama-server reports both; most engines report neither, and 0 stands for unknown.
+      // llama-server reports it; most engines do not, and 0 stands for unknown.
       size_bytes: isCount(model.meta?.size) ? model.meta.size : 0,
-      parameters: isCount(model.meta?.n_params) ? model.meta.n_params : 0,
     }));
   }
 
