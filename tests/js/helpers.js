@@ -18,6 +18,10 @@ import { joinSwarm } from '../../server/swarm.js';
 
 export const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 export const MODEL = join(ROOT, 'tests/fixtures/stories260K.gguf');
+// What llama.cpp's own gguf-dump counts in MODEL's tensor table.
+export const MODEL_PARAMETERS = 292_800;
+// MODEL as llama.cpp's gguf-convert-endian writes it for big-endian machines.
+export const BIG_ENDIAN_MODEL = join(ROOT, 'tests/fixtures/stories260K-be.gguf');
 export const MLX_MODEL = 'mlx-community/SmolLM-135M-Instruct-4bit';
 export const ON_APPLE_SILICON = process.platform === 'darwin' && process.arch === 'arm64';
 export const CHAT = { messages: [{ role: 'user', content: 'Once upon a time' }], max_tokens: 12 };
