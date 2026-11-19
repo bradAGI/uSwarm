@@ -349,8 +349,11 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   .brand { width: auto; }
   #toolbar .btn:not(.labeled) span, #nav h3, #nav button.sub, #nav .long, .wide { display: none; }
   #nav .short { display: inline; }
-  #nav { flex-direction: row; gap: 0; padding: 4px; border-right: 0; border-bottom: 1px solid var(--border); overflow-x: auto; }
-  #nav button { flex: 1; justify-content: center; gap: 5px; padding: 0 7px; }
+  /* Wraps rather than scrolls: a view cut off at the edge of a narrow window looks absent. */
+  #nav { flex-direction: row; flex-wrap: wrap; gap: 0; padding: 4px; border-right: 0; border-bottom: 1px solid var(--border); }
+  #nav button { flex: 1; justify-content: center; gap: 5px; padding: 0 4px; }
+  /* The Wallet view says whether payments are on; dropping the word here keeps every tab on one row. */
+  #nav .status { display: none; }
   .form { grid-template-columns: minmax(0, 1fr); }
   .form .hint, .form .payment-actions, .form .recent-payments { grid-column: 1; }
   .tabs button { padding: 0 10px; }
@@ -832,7 +835,7 @@ const NAV = [
   { view: 'leaderboard', label: 'Leaderboard', short: 'Ranking' },
   { heading: 'Node' },
   { view: 'activity', label: 'Activity' },
-  { view: 'wallet', label: 'Wallet', count: () => (state.payments.accepting || state.payments.paying ? 'On' : 'Off') },
+  { view: 'wallet', label: 'Wallet', status: () => (state.payments.accepting || state.payments.paying ? 'On' : 'Off') },
   { view: 'settings', label: 'Settings' },
 ];
 let currentView = 'chat';
@@ -842,7 +845,8 @@ function renderNav() {
   part('nav').html = NAV.map((item, index) => {
     if (item.heading) return `<h3>${item.heading}</h3>`;
     const current = item.view === currentView && (item.filter ?? modelFilter) === modelFilter;
-    const count = state && item.count ? `<span class="count">${item.count()}</span>` : '';
+    const count = state && item.count ? `<span class="count">${item.count()}</span>`
+      : state && item.status ? `<span class="count status">${item.status()}</span>` : '';
     const label = item.short ? `<span class="long">${item.label}</span><span class="short">${item.short}</span>` : item.label;
     return `<button data-nav="${index}" data-view="${item.view}"${item.filter ? ` data-filter="${item.filter}"` : ''} class="${item.sub ? 'sub' : ''}" aria-current="${current ? 'page' : 'false'}">${label}${count}</button>`;
   }).join('');
