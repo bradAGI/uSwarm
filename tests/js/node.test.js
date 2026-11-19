@@ -11,13 +11,13 @@ import { CREDIT_REFUSAL } from '../../lib/protocol.js';
 import { KNOWN_ENGINES, detectEngines } from '../../server/detect.js';
 import { modelIdOf } from '../../server/engines.js';
 import { MAX_PRIVATE_MODELS } from '../../server/settings.js';
-import { CHAT, ENGINES, ON_APPLE_SILICON, ROOT, openStream, request, scratchDir, startNode, startRelay, startUntil, stateWhen } from './helpers.js';
+import { CHAT, ENGINES, ON_APPLE_SILICON, ROOT, openStream, request, pushedStateWhen, scratchDir, startDht, startNode, startNodeProcess, startRelay, startUntil, stateWhen } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;
 // Requests sent at once, enough that some are still being served when others arrive.
 const BURST = 8;
 // A node that announces itself nowhere and uses no iroh relay reaches no public server.
-const ALONE = { nostr_relays: [], iroh_relays: [] };
+const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] };
 // A reply long enough that it is still being generated when its first fragment has crossed to the asking node.
 const LONG_REPLY_TOKENS = 256;
 const LOCAL_ANSWER = { mode: 'local', peer: null, nickname: null, price: 0, credits: 0, truncated: false };
@@ -78,7 +78,7 @@ for (const [name, startEngine] of Object.entries(ENGINES)) {
 
 test('a node without the model is answered by a peer at its posted price, both book the same credits, and the provider\'s limits hold under a burst', { timeout: TIMEOUT_MS }, async t => {
   const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
-  const swarm = { nostr_relays: [relay], iroh_relays: [] };
+  const swarm = { ...ALONE, nostr_relays: [relay.url] };
   const providerDir = await scratchDir();
   const provider = await startNode(t, { ...swarm, engines: [engine.url], nickname: 'provider' }, providerDir);
   const consumerDir = await scratchDir();
@@ -244,11 +244,11 @@ test('a node without the model is answered by a peer at its posted price, both b
 
 test('options given on the command line are saved as settings', { timeout: TIMEOUT_MS }, async t => {
   const dataDir = await scratchDir();
-  const options = ['--port', '0', '--data-dir', dataDir, '--nostr-relays', '', '--iroh-relays', 'http://127.0.0.1:9', '--max-tokens', '64', '--max-concurrent', '3',
+  const options = ['--port', '0', '--data-dir', dataDir, '--nostr-relays', '', '--dht-bootstrap', '127.0.0.1:9,localhost:10', '--iroh-relays', 'http://127.0.0.1:9', '--max-tokens', '64', '--max-concurrent', '3',
     '--price-floor', '1.5', '--price-ceiling', '6', '--max-price', '2.5'];
   await startUntil(t, process.execPath, [join(ROOT, 'server/node.js'), ...options], 'stdout', '"ready"');
   const saved = await readJson(join(dataDir, 'settings.json'));
-  const expected = { max_tokens: 64, max_concurrent: 3, price_floor: 1.5, price_ceiling: 6, max_price: 2.5, nostr_relays: [], iroh_relays: ['http://127.0.0.1:9'] };
+  const expected = { max_tokens: 64, max_concurrent: 3, price_floor: 1.5, price_ceiling: 6, max_price: 2.5, nostr_relays: [], dht_bootstrap: ['127.0.0.1:9', 'localhost:10'], iroh_relays: ['http://127.0.0.1:9'] };
   assert.deepEqual(Object.fromEntries(Object.keys(expected).map(key => [key, saved[key]])), expected);
 });
 
@@ -264,7 +264,7 @@ test('settings apply at once, survive a restart, and bad ones change nothing', {
   assert.equal((await request(node, 'POST', '/v1/chat/completions', CHAT)).status, 200);
 
   const stored = await readFile(join(dataDir, 'settings.json'), 'utf8');
-  for (const bad of [{ refuse_threshold: 5 }, { max_tokens: 0 }, { max_concurrent: 0 }, { max_concurrent: 1.5 }, { engines: ['ftp://x'] }, { nostr_relays: 'ws://x' }, { nostr_relays: ['https://x'] }, { iroh_relays: ['wss://x'] }, { nickname: 'x'.repeat(25) }, { color: 'red' },
+  for (const bad of [{ refuse_threshold: 5 }, { max_tokens: 0 }, { max_concurrent: 0 }, { max_concurrent: 1.5 }, { engines: ['ftp://x'] }, { nostr_relays: 'ws://x' }, { nostr_relays: ['https://x'] }, { iroh_relays: ['wss://x'] }, { dht_bootstrap: 'x:1' }, { dht_bootstrap: ['x'] }, { dht_bootstrap: ['x:0'] }, { dht_bootstrap: ['x:65536'] }, { dht_bootstrap: ['http://x:1'] }, { nickname: 'x'.repeat(25) }, { color: 'red' },
     { price_floor: 0 }, { price_ceiling: 0.5 }, { max_price: '4' },
     { private_models: engine.model }, { private_models: [7] }, { private_models: Array(MAX_PRIVATE_MODELS + 1).fill(engine.model) }]) {
     const refused = await request(node, 'PUT', '/api/settings', { nickname: 'changed', ...bad });
@@ -279,6 +279,59 @@ test('settings apply at once, survive a restart, and bad ones change nothing', {
   assert.equal(restarted.sidecar.peerId, peerId);
   assert.equal(restarted.sidecar.state().settings.nickname, 'ada');
   assert.deepEqual(restarted.sidecar.state().engines.map(e => e.models.map(m => m.shared)), [[false]]);
+});
+
+// Nodes in processes of their own, because a node comes back at the address its peers remember only after its process has ended.
+const NO_DISCOVERY = ['--nostr-relays', '', '--dht-bootstrap', '', '--iroh-relays', ''];
+const foundBy = (state, other) => state.peers.find(peer => peer.peer_id === other.peerId)?.found_by;
+const meets = (node, ...others) => pushedStateWhen(node, state => others.every(other => foundBy(state, other)));
+
+test('nodes find each other through the DHT, and from memory after both restart with every way of finding peers turned off', { timeout: TIMEOUT_MS }, async t => {
+  const dht = await startDht(t);
+  const dirs = [await scratchDir(), await scratchDir()];
+  const start = options => Promise.all(dirs.map(dir => startNodeProcess(t, dir, options)));
+
+  let started = performance.now();
+  const first = await start(['--nostr-relays', '', '--dht-bootstrap', dht.join(','), '--iroh-relays', '']);
+  const metBy = (await Promise.all([meets(first[0], first[1]), meets(first[1], first[0])])).map((state, i) => foundBy(state, first[1 - i]));
+  t.diagnostic(`two new node processes met through the DHT ${Math.round(performance.now() - started)} ms after they were started`);
+  assert.ok(metBy.includes('dht'), `found by ${metBy}`);
+  await Promise.all(first.map(node => node.stop()));
+  assert.deepEqual(Object.values(await readJson(join(dirs[0], 'peers.json'))).map(peer => peer.peer_id), [first[1].peerId]);
+
+  started = performance.now();
+  const again = await start(NO_DISCOVERY);
+  assert.deepEqual(again.map(node => node.peerId), first.map(node => node.peerId));
+  const remetBy = (await Promise.all([meets(again[0], again[1]), meets(again[1], again[0])])).map((state, i) => foundBy(state, again[1 - i]));
+  t.diagnostic(`two restarted node processes met from memory ${Math.round(performance.now() - started)} ms after they were started`);
+  // Each dialed the other from memory, and both kept the one connection that came of it.
+  assert.deepEqual(remetBy.sort(), ['inbound', 'remembered']);
+});
+
+test('peers pass each other on: two nodes that each know only a third end up connected, with every way of finding peers turned off', { timeout: TIMEOUT_MS }, async t => {
+  const relay = await startRelay(t);
+  const dirs = { a: await scratchDir(), hub: await scratchDir(), c: await scratchDir() };
+  const onRelay = ['--nostr-relays', relay.url, '--dht-bootstrap', '', '--iroh-relays', ''];
+
+  // The hub meets A, and after A has gone it meets C: A and C have never heard of each other.
+  const hub = await startNodeProcess(t, dirs.hub, onRelay);
+  for (const dir of [dirs.a, dirs.c]) {
+    const stranger = await startNodeProcess(t, dir, onRelay);
+    await Promise.all([meets(stranger, hub), meets(hub, stranger)]);
+    await stranger.stop();
+    assert.deepEqual(Object.values(await readJson(join(dir, 'peers.json'))).map(peer => peer.peer_id), [hub.peerId]);
+  }
+  await Promise.all([hub.stop(), relay.stop()]);
+
+  const started = performance.now();
+  const [a, b, c] = await Promise.all([dirs.a, dirs.hub, dirs.c].map(dir => startNodeProcess(t, dir, NO_DISCOVERY)));
+  const [stateA, , stateC] = await Promise.all([meets(a, b, c), meets(b, a, c), meets(c, a, b)]);
+  t.diagnostic(`two node processes met through a peer they both remembered ${Math.round(performance.now() - started)} ms after they were started`);
+  assert.deepEqual([foundBy(stateA, c), foundBy(stateC, a)].sort(), ['exchange', 'inbound']);
+
+  // What a peer passed on is remembered once it has been verified, like any other peer.
+  await a.stop();
+  assert.deepEqual(Object.values(await readJson(join(dirs.a, 'peers.json'))).map(peer => peer.peer_id).sort(), [b.peerId, c.peerId].sort());
 });
 
 test('an engine that cannot be reached is reported, not fatal', { timeout: TIMEOUT_MS }, async t => {

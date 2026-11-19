@@ -34,6 +34,7 @@ export class PeerNetwork extends EventEmitter {
   #settings;
   #registry;
   #ledger;
+  #remembered;
   #swarm = null;
   #sessions = new Map(); // link -> what we know of the peer on it: { remotePeerId, send, nickname, models }
   #pending = new Map(); // job id -> a request of ours a peer is answering, see #request
@@ -42,19 +43,22 @@ export class PeerNetwork extends EventEmitter {
   #observed = new Map(); // peer id -> how its answers to our requests went; kept across reconnects, not restarts
   #leaderboard = new Leaderboard();
 
-  constructor({ identity, settings, registry, ledger }) {
+  constructor({ identity, settings, registry, ledger, remembered }) {
     super();
     this.#identity = identity;
     this.#settings = settings;
     this.#registry = registry;
     this.#ledger = ledger;
+    this.#remembered = remembered;
   }
 
   async start() {
     this.#swarm = await joinSwarm({
       identity: this.#identity,
       nostrRelays: this.#settings.get('nostr_relays'),
+      dhtBootstrap: this.#settings.get('dht_bootstrap'),
       irohRelays: this.#settings.get('iroh_relays'),
+      remembered: this.#remembered,
       onPeer: link => this.#connected(link),
       onMessage: (link, message) => this.#handlers[message.type](this.#sessions.get(link), message),
       onPeerGone: link => this.#disconnected(this.#sessions.get(link)),
@@ -78,6 +82,7 @@ export class PeerNetwork extends EventEmitter {
       peer_id: session.remotePeerId,
       nickname: session.nickname,
       models: session.models.map(model => model.name),
+      found_by: session.link.foundBy,
       ...this.#ledger.account(session.remotePeerId),
       success_rate: successRate(this.#observations(session.remotePeerId)),
       tokens_per_second: tokensPerSecond(this.#observations(session.remotePeerId)),

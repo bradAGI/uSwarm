@@ -2,10 +2,12 @@ import { readFile, rename, writeFile } from 'node:fs/promises';
 
 import { DEFAULT_REFUSE_THRESHOLD } from '../lib/credits.js';
 import { MAX_NICKNAME_LENGTH } from '../lib/protocol.js';
+import { DEFAULT_DHT_BOOTSTRAP } from './dht.js';
 import { DEFAULT_NOSTR_RELAYS } from './discovery.js';
 import { DEFAULT_IROH_RELAYS } from './swarm.js';
 
 const MAX_URLS = 16;
+const MAX_PORT = 65535;
 export const MAX_PRIVATE_MODELS = 256;
 
 export const DEFAULT_SETTINGS = {
@@ -14,6 +16,8 @@ export const DEFAULT_SETTINGS = {
   engines: [],
   // Nostr relays where nodes post their addresses to find each other.
   nostr_relays: DEFAULT_NOSTR_RELAYS,
+  // Entry points to the BitTorrent DHT, the other place where nodes find each other, each as host:port.
+  dht_bootstrap: DEFAULT_DHT_BOOTSTRAP,
   // iroh relays that help two nodes connect and carry their traffic while they cannot connect directly.
   iroh_relays: DEFAULT_IROH_RELAYS,
   // A peer whose balance with us falls below this is refused.
@@ -39,6 +43,12 @@ function isUrl(value, protocols) {
 const urlList = protocols => value =>
   Array.isArray(value) && value.length <= MAX_URLS && value.every(url => isUrl(url, protocols));
 
+// A host name or IPv4 address, then a port: the DHT speaks IPv4 only.
+function isHostAndPort(value) {
+  const [host, port, ...rest] = typeof value === 'string' ? value.split(':') : [];
+  return rest.length === 0 && /^[a-z0-9.-]+$/i.test(host) && /^[0-9]+$/.test(port ?? '') && Number(port) >= 1 && Number(port) <= MAX_PORT;
+}
+
 const positiveInteger = [v => Number.isInteger(v) && v > 0, 'Must be a positive integer'];
 const positiveNumber = [v => Number.isFinite(v) && v > 0, 'Must be a positive number'];
 
@@ -46,6 +56,7 @@ const RULES = {
   nickname: [v => typeof v === 'string' && v.length <= MAX_NICKNAME_LENGTH, `Must be ${MAX_NICKNAME_LENGTH} characters or less`],
   engines: [urlList(['http:', 'https:']), 'Each engine must be an http or https URL'],
   nostr_relays: [urlList(['ws:', 'wss:']), 'Each Nostr relay must be a ws or wss URL'],
+  dht_bootstrap: [v => Array.isArray(v) && v.length <= MAX_URLS && v.every(isHostAndPort), 'Each DHT bootstrap node must be host:port'],
   iroh_relays: [urlList(['http:', 'https:']), 'Each iroh relay must be an http or https URL'],
   refuse_threshold: [v => Number.isInteger(v) && v < 0, 'Must be a negative integer'],
   max_tokens: positiveInteger,
@@ -97,7 +108,12 @@ export class SettingsStore {
     } catch (e) {
       if (e.code !== 'ENOENT') throw e;
     }
-    return new SettingsStore(path, applySettings(DEFAULT_SETTINGS, stored));
+    // A file written by another version may hold settings this one does not have. Those are
+    // left out, so an upgrade never stops a node; a known setting with a bad value still does.
+    const isKnown = key => Object.hasOwn(RULES, key);
+    const unknown = Object.keys(stored).filter(key => !isKnown(key));
+    if (unknown.length) console.warn(`[settings] ignored stored settings this version does not have: ${unknown.join(', ')}`);
+    return new SettingsStore(path, applySettings(DEFAULT_SETTINGS, Object.fromEntries(Object.entries(stored).filter(([key]) => isKnown(key)))));
   }
 
   get(key) {

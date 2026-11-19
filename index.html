@@ -282,10 +282,10 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <section class="view" id="view-peers" hidden>
     <div class="scroll">
       <table>
-        <thead><tr><th>Peer</th><th class="wide">Models</th><th class="fit num">Served ↑</th><th class="fit num">Used ↓</th><th class="fit wide">Share served</th><th class="fit num" title="Share of your recent requests this peer answered">Success</th><th class="fit num" title="Tokens per second over its recent answers">Speed</th></tr></thead>
+        <thead><tr><th>Peer</th><th class="wide">Models</th><th class="fit num">Served ↑</th><th class="fit num">Used ↓</th><th class="fit wide">Share served</th><th class="fit num" title="Share of your recent requests this peer answered">Success</th><th class="fit num" title="Tokens per second over its recent answers">Speed</th><th class="fit wide" title="How your node came to be connected to this peer">Found by</th></tr></thead>
         <tbody id="peers-tbody"></tbody>
       </table>
-      <div class="empty" id="peers-empty" hidden>No peers connected yet. Peers appear here as the Nostr relays introduce them.</div>
+      <div class="empty" id="peers-empty" hidden>No peers connected yet. Peers appear here as your node finds them: ones it remembers, ones on the Nostr relays and in the DHT, and the peers of those.</div>
     </div>
   </section>
 
@@ -321,8 +321,9 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <p class="hint">A peer asking more than this for a model is skipped. The best peer is chosen for you from its record with you, its speed, its price and its credit balance.</p>
       <h3>Network</h3>
       <label for="s-nostr_relays">Nostr relays where nodes find each other, one per line</label><textarea id="s-nostr_relays" rows="3" spellcheck="false"></textarea>
+      <label for="s-dht_bootstrap">Entry points to the BitTorrent DHT, as host:port, one per line</label><textarea id="s-dht_bootstrap" rows="3" spellcheck="false"></textarea>
       <label for="s-iroh_relays">iroh relays that help nodes connect, one per line</label><textarea id="s-iroh_relays" rows="4" spellcheck="false"></textarea>
-      <p class="hint">Your node posts its network address on the Nostr relays. With no iroh relay, only peers that can reach you directly connect.</p>
+      <p class="hint">Your node posts its network address on the Nostr relays and announces itself in the DHT. It also remembers the peers it has connected to, and peers tell each other whom they are connected to; an empty list turns that way of finding peers off. With no iroh relay, only peers that can reach you directly connect.</p>
       <div class="actions"><button class="btn btn-primary">Save settings</button><span class="status-msg" id="settings-status" role="status"></span></div>
       <p class="hint">You are responsible for making sure any model you serve to peers is one its license lets you share. Sidecar is provided as is, without warranty.</p>
     </form>
@@ -633,6 +634,8 @@ $('refresh-engines').addEventListener('click', async e => {
 // Both are null until this node has asked the peer for something.
 const fmtRate = rate => (rate === null ? '—' : `${Math.round(rate * 100)}%`);
 const fmtSpeed = speed => (speed === null ? '—' : `${speed.toFixed(speed < 10 ? 1 : 0)} tok/s`);
+// Where the address came from that led to the connection; `inbound` is a peer that connected to this node.
+const FOUND_BY = { remembered: 'Memory', exchange: 'A peer', nostr: 'Nostr', dht: 'DHT', inbound: 'It found you' };
 
 function renderPeers() {
   $('peers-tbody').innerHTML = state.peers.map(peer => {
@@ -645,6 +648,7 @@ function renderPeers() {
       <td class="fit wide"><span class="bar"><i style="width:${exchanged ? (peer.served / exchanged) * 100 : 0}%"></i></span></td>
       <td class="fit num">${fmtRate(peer.success_rate)}</td>
       <td class="fit num">${fmtSpeed(peer.tokens_per_second)}</td>
+      <td class="fit wide">${FOUND_BY[peer.found_by]}</td>
     </tr>`;
   }).join('');
   $('peers-empty').hidden = state.peers.length > 0;
@@ -838,6 +842,7 @@ const lines = text => text.split('\n').map(line => line.trim()).filter(Boolean);
 const SETTING_FIELDS = {
   nickname: { show: value => value, read: text => text.trim() },
   nostr_relays: { show: value => value.join('\n'), read: lines },
+  dht_bootstrap: { show: value => value.join('\n'), read: lines },
   iroh_relays: { show: value => value.join('\n'), read: lines },
   refuse_threshold: { show: String, read: Number },
   max_tokens: { show: String, read: Number },

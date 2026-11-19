@@ -6,6 +6,7 @@ import { createHttpServer } from './http.js';
 import { loadOrCreateIdentity } from './identity-store.js';
 import { Ledger } from './ledger.js';
 import { PeerNetwork } from './peers.js';
+import { RememberedPeers } from './remembered-peers.js';
 import { SettingsStore } from './settings.js';
 import { Sidecar } from './sidecar.js';
 
@@ -17,8 +18,9 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
   const settings = await SettingsStore.open(join(dataDir, 'settings.json'));
   if (Object.keys(initial).length) await settings.update(initial);
   const ledger = await Ledger.open(join(dataDir, 'ledger.json'));
+  const remembered = await RememberedPeers.open(join(dataDir, 'peers.json'));
   const registry = new EngineRegistry(apiKey);
-  const network = new PeerNetwork({ identity, settings, registry, ledger });
+  const network = new PeerNetwork({ identity, settings, registry, ledger, remembered });
   const sidecar = new Sidecar({ identity, settings, ledger, registry, network });
 
   await registry.refresh(settings.get('engines'));

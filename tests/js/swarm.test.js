@@ -1,14 +1,19 @@
-// The connection layer on its own: real QUIC endpoints on this machine and a real local Nostr relay.
+// The connection layer on its own: real QUIC endpoints on this machine, a real local Nostr relay and a real private DHT.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
+import { join as joinPath } from 'node:path';
 
-import { generateSecretKey } from 'nostr-tools/pure';
+import { EndpointAddr, EndpointTicket, SecretKey } from '@number0/iroh';
+import { generateSecretKey, getPublicKey } from 'nostr-tools/pure';
 
 import { generateKeyPair, identityFrom } from '../../lib/identity.js';
-import { joinBulletin } from '../../server/discovery.js';
-import { joinSwarm } from '../../server/swarm.js';
-import { freePort, startRelay } from './helpers.js';
+import { MAX_EXCHANGED_PEERS } from '../../lib/protocol.js';
+import { announcer, joinBulletin } from '../../server/discovery.js';
+import { RememberedPeers } from '../../server/remembered-peers.js';
+import { MAX_INTRODUCTIONS_PER_PEER, joinSwarm } from '../../server/swarm.js';
+import { freePort, scratchDir, startDht, startRelay } from './helpers.js';
 
 const TIMEOUT_MS = 120_000;
 // Joining at the same moment is a race, so it is run more than once.
@@ -17,35 +22,62 @@ const LARGE_TEXT = 'x'.repeat(1_500_000);
 
 const newIdentity = async () => identityFrom(await generateKeyPair({ extractable: true }));
 
-// A member of the swarm that records what the layer above would see.
-async function join(t, relay) {
+// A member of the swarm that records what the layer above would see. It uses no iroh relay, and only the discovery it is given.
+async function join(t, { nostrRelays = [], dhtBootstrap = [] } = {}) {
   const identity = await newIdentity();
+  const path = joinPath(await scratchDir(), 'peers.json');
   const member = new EventEmitter();
   const links = new Set();
+  const met = new Set(); // the id of every peer that ever authenticated
   const inbox = [];
   const swarm = await joinSwarm({
     identity,
-    nostrRelays: [relay],
+    nostrRelays,
+    dhtBootstrap,
     irohRelays: [],
-    onPeer: link => member.emit('changed', links.add(link)),
+    remembered: await RememberedPeers.open(path),
+    onPeer: link => member.emit('changed', links.add(link), met.add(link.remotePeerId)),
     onMessage: (link, message) => member.emit('changed', inbox.push({ from: link.remotePeerId, message })),
-    onPeerGone: link => member.emit('changed', links.delete(link)),
+    onPeerGone: link => member.emit('changed', links.delete(link), member.lost++),
   });
   let leaving = null;
   const leave = () => (leaving ??= swarm.leave());
   t.after(leave);
-  return Object.assign(member, { identity, links, inbox, leave });
+  // What the member would dial after a restart; complete once it has left.
+  const remembered = async () => (await RememberedPeers.open(path)).list();
+  return Object.assign(member, { identity, links, met, inbox, lost: 0, leave, remembered });
 }
 
 async function when(member, accept) {
   while (!accept()) await once(member, 'changed');
 }
 
+const linkTo = (member, other) => [...member.links].find(link => link.remotePeerId === other.identity.peerId);
+const linked = (member, ...others) => when(member, () => others.every(other => linkTo(member, other)));
+const peerIds = members => members.map(member => member.identity.peerId).sort();
+
+// Where a member that is alone on `relay` can be reached, as a passer-by that connected to it learned.
+async function introductionTo(t, relay) {
+  const witness = await join(t, { nostrRelays: [relay] });
+  await when(witness, () => witness.links.size > 0);
+  await witness.leave();
+  const [introduction] = await witness.remembered();
+  return introduction;
+}
+
+// An address nobody answers at, for a peer that does not exist.
+const nobody = () => ({
+  peer_id: randomBytes(16).toString('hex'),
+  address: EndpointTicket.fromAddr(new EndpointAddr(SecretKey.generate().public(), null, ['127.0.0.1:9'])).toString(),
+});
+
 test('nodes that join at the same moment get one link each way round, carry large messages, and notice a leaver', { timeout: TIMEOUT_MS }, async t => {
   const relay = await startRelay(t);
   for (let round = 0; round < ROUNDS; round++) {
-    const [a, b] = await Promise.all([join(t, relay), join(t, relay)]);
+    const started = performance.now();
+    const [a, b] = await Promise.all([join(t, { nostrRelays: [relay.url] }), join(t, { nostrRelays: [relay.url] })]);
     await Promise.all([a, b].map(member => when(member, () => member.links.size > 0)));
+    if (round === 0) t.diagnostic(`first contact through a Nostr relay: ${Math.round(performance.now() - started)} ms`);
 
     // Each asks the other, so a link that only one end believes in would lose a message.
     const request = from => ({ type: 'request', job_id: `job-${round}`, model_id: 'model', messages: [{ role: 'user', content: `${from}${LARGE_TEXT}` }], max_tokens: 1, price: 1 });
@@ -62,13 +94,17 @@ test('nodes that join at the same moment get one link each way round, carry larg
   }
 });
 
-test('a node hears of the others, never of itself, through a relay that came up after it started', { timeout: TIMEOUT_MS }, async t => {
-  const port = await freePort();
-  const relays = [`ws://127.0.0.1:${port}`];
+test('a node hears of the others, never of itself, through a relay that came up after it started, beside a relay that never answers', { timeout: TIMEOUT_MS }, async t => {
+  const [port, deadPort] = [await freePort(), await freePort()];
+  const relays = [`ws://127.0.0.1:${deadPort}`, `ws://127.0.0.1:${port}`];
   const heard = new EventEmitter();
   const members = ['a', 'b'].map(name => {
     const seen = [];
-    const bulletin = joinBulletin({ relays, secretKey: generateSecretKey(), address: () => `address of ${name}`, onAddress: address => heard.emit('address', seen.push(address)), refreshMs: 200 });
+    const secretKey = generateSecretKey();
+    const bulletin = joinBulletin({
+      relays, self: getPublicKey(secretKey), announcement: announcer(secretKey, () => `address of ${name}`),
+      onAddress: address => heard.emit('address', seen.push(address)), refreshMs: 200,
+    });
     t.after(() => bulletin.stop());
     bulletin.announce();
     return { seen };
@@ -77,4 +113,73 @@ test('a node hears of the others, never of itself, through a relay that came up 
   await startRelay(t, port);
   while (members.some(member => member.seen.length === 0)) await once(heard, 'address');
   assert.deepEqual(members.map(member => [...new Set(member.seen)]), [['address of b'], ['address of a']]);
+});
+
+test('two fresh nodes find each other through the DHT alone', { timeout: TIMEOUT_MS }, async t => {
+  const dhtBootstrap = await startDht(t);
+  const a = await join(t, { dhtBootstrap });
+  const started = performance.now();
+  const b = await join(t, { dhtBootstrap });
+  await Promise.all([linked(a, b), linked(b, a)]);
+  t.diagnostic(`first contact through the DHT: ${Math.round(performance.now() - started)} ms`);
+  assert.ok([linkTo(a, b).foundBy, linkTo(b, a).foundBy].includes('dht'));
+});
+
+test('an address a peer passes on is neither remembered nor passed on until the peer it names has authenticated there', { timeout: TIMEOUT_MS }, async t => {
+  const [relay, relayC, relayHonest] = [await startRelay(t), await startRelay(t), await startRelay(t)];
+  const [a, b, c, honest] = await Promise.all([relay, relay, relayC, relayHonest].map(({ url }) => join(t, { nostrRelays: [url] })));
+  const [toC, toHonest] = [await introductionTo(t, relayC.url), await introductionTo(t, relayHonest.url)];
+  await Promise.all([linked(a, b), linked(b, a)]);
+
+  // A real address under a false name, something that is no address, and then an honest introduction.
+  linkTo(a, b).send({ type: 'peers', peers: [{ peer_id: 'f'.repeat(32), address: toC.address }, { peer_id: toC.peer_id, address: 'not an address' }] });
+  linkTo(a, b).send({ type: 'peers', peers: [toHonest] });
+  await linked(b, honest);
+  assert.equal(linkTo(b, honest).foundBy, 'exchange');
+
+  // A newcomer hears from B of the peers B has verified, and of nobody else.
+  const newcomer = await join(t, { nostrRelays: [relay.url] });
+  await linked(newcomer, a, b, honest);
+  for (const member of [b, newcomer]) assert.ok(!member.met.has(c.identity.peerId));
+
+  await Promise.all([b.leave(), newcomer.leave()]);
+  assert.deepEqual((await b.remembered()).map(peer => peer.peer_id).sort(), peerIds([a, honest, newcomer]));
+  assert.deepEqual((await newcomer.remembered()).map(peer => peer.peer_id).sort(), peerIds([a, b, honest]));
+});
+
+test('one peer can start only so many dials: per message, and over the life of its link', { timeout: TIMEOUT_MS }, async t => {
+  const [relay, relayC, relayD] = [await startRelay(t), await startRelay(t), await startRelay(t)];
+  const [a, b, other, c, d] = await Promise.all([relay, relay, relay, relayC, relayD].map(({ url }) => join(t, { nostrRelays: [url] })));
+  const [toC, toD] = [await introductionTo(t, relayC.url), await introductionTo(t, relayD.url)];
+  await Promise.all([linked(a, b), linked(b, a, other), linked(other, b)]);
+
+  // C comes after as many addresses as one message may carry, and again after as many as one peer may have dialed.
+  const full = () => Array.from({ length: MAX_EXCHANGED_PEERS }, nobody);
+  linkTo(a, b).send({ type: 'peers', peers: [...full(), toC] });
+  for (let sent = MAX_EXCHANGED_PEERS; sent < MAX_INTRODUCTIONS_PER_PEER; sent += MAX_EXCHANGED_PEERS) linkTo(a, b).send({ type: 'peers', peers: full() });
+  linkTo(a, b).send({ type: 'peers', peers: [toC] });
+  linkTo(a, b).send({ type: 'announce', nickname: 'done' });
+  await when(b, () => b.inbox.some(({ message }) => message.nickname === 'done'));
+
+  // Another peer's introductions still count, so the limit is each peer's own. D is dialed after C would have been.
+  linkTo(other, b).send({ type: 'peers', peers: [toD] });
+  await linked(b, d);
+  assert.ok(!b.met.has(c.identity.peerId));
+  linkTo(other, b).send({ type: 'peers', peers: [toC] });
+  await linked(b, c);
+});
+
+test('losing the Nostr relay breaks no connection, and a node that joins afterwards still finds the others', { timeout: TIMEOUT_MS }, async t => {
+  const [relay, dhtBootstrap] = [await startRelay(t), await startDht(t)];
+  const discovery = { nostrRelays: [relay.url], dhtBootstrap };
+  const [a, b] = await Promise.all([join(t, discovery), join(t, discovery)]);
+  await Promise.all([linked(a, b), linked(b, a)]);
+
+  await relay.stop();
+  const started = performance.now();
+  const late = await join(t, discovery);
+  await Promise.all([linked(late, a, b), linked(a, late), linked(b, late)]);
+  t.diagnostic(`first contact with the relay gone: ${Math.round(performance.now() - started)} ms, by ${[a, b].map(member => linkTo(late, member).foundBy).join(' and ')}`);
+  assert.deepEqual([a.lost, b.lost], [0, 0]);
+  assert.ok([a, b].every(member => ['dht', 'exchange', 'inbound'].includes(linkTo(late, member).foundBy)));
 });
