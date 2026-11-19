@@ -27,7 +27,7 @@ async function freePort() {
 }
 
 // Starts a process and resolves once a line of `stream` contains `readyText`.
-async function startUntil(t, command, args, stream, readyText) {
+export async function startUntil(t, command, args, stream, readyText) {
   const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
   t.after(() => child.kill());
   const lines = createInterface({ input: child[stream] });

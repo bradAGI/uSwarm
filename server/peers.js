@@ -4,10 +4,10 @@ import { EventEmitter } from 'node:events';
 import WebTorrent from 'webtorrent';
 
 import { joinBeacon } from '../lib/beacon.js';
-import { billableTokens, weightTokens } from '../lib/credits.js';
+import { billedTokens, weightTokens } from '../lib/credits.js';
 import { BEACON_CONTENT, BEACON_NAME, ICE_SERVERS } from '../lib/network.js';
 import { PeerWire } from '../lib/peer-wire.js';
-import { EXTENSION_NAME } from '../lib/protocol.js';
+import { BUSY_REFUSAL, CREDIT_REFUSAL, EXTENSION_NAME } from '../lib/protocol.js';
 import { Leaderboard } from './leaderboard.js';
 
 // A peer gets this long to answer, and longer for long replies.
@@ -15,6 +15,9 @@ const REQUEST_TIMEOUT_FLOOR_MS = 120_000;
 const REQUEST_TIMEOUT_PER_TOKEN_MS = 5_000;
 
 export class PeerError extends Error {}
+
+// The peer had no free slot; asking again later may succeed.
+export class PeerBusy extends PeerError {}
 
 // This node's place in the swarm: it answers peers from the local engines and
 // asks peers for models the local engines do not serve. Emits `changed`
@@ -27,6 +30,7 @@ export class PeerNetwork extends EventEmitter {
   #client = null;
   #wires = new Set(); // authenticated connections
   #pending = new Map(); // job id -> { resolve, reject, timeout, wire }
+  #serving = 0; // peer requests an engine is working on
   #leaderboard = new Leaderboard();
 
   constructor({ identity, settings, registry, ledger }) {
@@ -106,18 +110,20 @@ export class PeerNetwork extends EventEmitter {
         response = await this.#request(session, modelId, messages, maxTokens);
       } catch (e) {
         if (!(e instanceof PeerError)) throw e;
-        failures.push(e.message);
+        failures.push(e);
         continue;
       }
       const { size_bytes } = session.models.find(model => model.model_id === modelId);
-      const credits = weightTokens(billableTokens(response.usage.completion_tokens, maxTokens), size_bytes);
+      const credits = weightTokens(billedTokens(response.output_text, response.usage.completion_tokens, maxTokens), size_bytes);
       if (credits > 0) {
         await this.#ledger.record(session.remotePeerId, { used: credits });
         this.#accountsChanged();
       }
       return { text: response.output_text, usage: response.usage, peer: session.remotePeerId };
     }
-    throw new PeerError(`No peer answered: ${failures.join('; ')}`);
+    // Busy providers free up by themselves, so the caller is told when nothing else stood in the way.
+    const Failure = failures.every(e => e instanceof PeerBusy) ? PeerBusy : PeerError;
+    throw new Failure(`No peer answered: ${failures.map(e => e.message).join('; ')}`);
   }
 
   // One connection per peer, however many wires it has open to us.
@@ -174,7 +180,7 @@ export class PeerNetwork extends EventEmitter {
     if (!job || job.session !== session) return;
     clearTimeout(job.timeout);
     this.#pending.delete(message.job_id);
-    if (message.error) job.reject(new PeerError(message.error));
+    if (message.error) job.reject(new (message.error === BUSY_REFUSAL ? PeerBusy : PeerError)(message.error));
     else job.resolve(message);
   }
 
@@ -187,22 +193,34 @@ export class PeerNetwork extends EventEmitter {
     this.emit('changed');
   }
 
+  // Answers a peer from a local engine, within what this node allows.
   async #serve(session, { job_id, model_id, messages, max_tokens }) {
     const peerId = session.remotePeerId;
+    const refuse = reason => {
+      console.warn('[p2p] request not served:', reason);
+      session.send({ type: 'response', job_id, error: reason });
+    };
+    const local = this.#findOffered(model_id);
+    if (!local) return refuse('Model not served here');
+    if (this.#serving >= this.#settings.get('max_concurrent')) return refuse(BUSY_REFUSAL);
+    const maxTokens = Math.min(max_tokens, this.#settings.get('max_tokens'));
+    const credits = tokens => weightTokens(tokens, local.model.size_bytes);
+    const release = this.#ledger.reserve(peerId, credits(maxTokens), this.#settings.get('refuse_threshold'));
+    if (!release) return refuse(CREDIT_REFUSAL);
+
+    this.#serving++;
     let result;
-    let local;
     try {
-      local = this.#findOffered(model_id);
-      if (!local) throw new PeerError('Model not served here');
-      if (this.#ledger.balanceOf(peerId) < this.#settings.get('refuse_threshold')) throw new PeerError('Balance below threshold');
-      result = await local.engine.chat(local.model.name, messages, Math.min(max_tokens, this.#settings.get('max_tokens')));
+      result = await local.engine.chat(local.model.name, messages, maxTokens);
     } catch (e) {
-      console.warn('[p2p] request not served:', e.message);
-      session.send({ type: 'response', job_id, error: e.message });
-      return;
+      return refuse(e.message);
+    } finally {
+      this.#serving--;
+      release();
     }
     session.send({ type: 'response', job_id, output_text: result.text, usage: result.usage });
-    await this.#ledger.record(peerId, { served: weightTokens(result.usage.completion_tokens, local.model.size_bytes) });
+    // Booked in the same turn the reservation is released, so the peer's standing never looks better than it is.
+    await this.#ledger.record(peerId, { served: credits(billedTokens(result.text, result.usage.completion_tokens, maxTokens)) });
     this.#accountsChanged();
   }
 

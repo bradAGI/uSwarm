@@ -19,6 +19,7 @@ run_cmd="npm start"
  - `server/http.js` serves only the files in `STATIC_FILES`, answers only requests addressed to localhost, and accepts only JSON bodies. Add a file there if the page needs a new one.
  - Peers find each other through a WebTorrent beacon swarm (`lib/beacon.js`) and talk over the `sidecar_v3` wire extension: one unsigned `hello`, then signed frames (`lib/protocol.js`, `lib/identity.js`, `lib/peer-wire.js`).
  - A model id is the SHA-1 of the model's name as the engine reports it (`server/engines.js`).
+ - Provider and consumer bill a reply with the same function, `billedTokens` in `lib/credits.js`, from the delivered text; change the rule there only. `PeerNetwork.#serve` reserves a request's worst case in the ledger (in memory) and caps concurrent peer requests; `BUSY_REFUSAL` and `CREDIT_REFUSAL` in `lib/protocol.js` are matched verbatim across the wire.
  - Two nodes that announce at the same moment deadlock in WebTorrent (each discards the other's answer as a duplicate peer); `retryUntilConnected` in `lib/beacon.js` re-announces after a random wait. This is why the peer-to-peer test takes a minute or two.
  - ICE gathering in Node always takes five seconds: the WebRTC polyfill never sends the final null candidate, and simple-peer imports it directly, so it cannot be swapped out.
  - Do not use top-level await in `desktop/main.js`: Playwright's Electron loader deadlocks on it.

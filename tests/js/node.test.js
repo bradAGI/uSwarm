@@ -5,11 +5,15 @@ import { readFile } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import { join } from 'node:path';
 
+import { billedTokens, weightTokens } from '../../lib/credits.js';
+import { CREDIT_REFUSAL } from '../../lib/protocol.js';
 import { modelIdOf } from '../../server/engines.js';
 import { MAX_PRIVATE_MODELS } from '../../server/settings.js';
-import { CHAT, ENGINES, ON_APPLE_SILICON, request, scratchDir, startNode, startTracker, stateWhen } from './helpers.js';
+import { CHAT, ENGINES, ON_APPLE_SILICON, ROOT, request, scratchDir, startNode, startTracker, startUntil, stateWhen } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;
+// Requests sent at once, enough that some are still being served when others arrive.
+const BURST = 8;
 const UNUSED_TRACKER = ['ws://127.0.0.1:9'];
 const readJson = async path => JSON.parse(await readFile(path, 'utf8'));
 
@@ -34,7 +38,7 @@ for (const [name, startEngine] of Object.entries(ENGINES)) {
   });
 }
 
-test('a node without the model is answered by a peer, both book the same credits, and the credit limit holds', { timeout: TIMEOUT_MS }, async t => {
+test('a node without the model is answered by a peer, both book the same credits, and the provider\'s limits hold under a burst', { timeout: TIMEOUT_MS }, async t => {
   const [engine, tracker] = await Promise.all([ENGINES['llama-server'](t), startTracker(t)]);
   const providerDir = await scratchDir();
   const provider = await startNode(t, { engines: [engine.url], trackers: [tracker], nickname: 'provider' }, providerDir);
@@ -46,13 +50,19 @@ test('a node without the model is answered by a peer, both book the same credits
   assert.deepEqual(seen.network_models.map(m => [m.model_id, m.name, m.peers]), [[modelId, engine.model, 1]]);
   assert.equal((await request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: modelId, mode: 'local' })).status, 404);
 
-  const reply = await request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: modelId });
+  const ask = node => request(node, 'POST', '/v1/chat/completions', { ...CHAT, model: modelId });
+  const burst = node => Promise.all(Array.from({ length: BURST }, () => ask(node)));
+  const statuses = replies => [...new Set(replies.map(r => r.status))].sort();
+  const credits = tokens => weightTokens(tokens, seen.network_models[0].size_bytes);
+
+  const reply = await ask(consumer);
   assert.equal(reply.status, 200, JSON.stringify(reply.body));
   assert.deepEqual(reply.body.sidecar, { mode: 'p2p', peer: provider.sidecar.peerId });
 
   const earned = await stateWhen(provider, state => state.totals.served > 0);
   const owed = consumer.sidecar.state();
   assert.equal(owed.totals.used, earned.totals.served);
+  assert.equal(owed.totals.used, credits(billedTokens(reply.body.choices[0].message.content, reply.body.usage.completion_tokens, CHAT.max_tokens)));
   assert.equal(owed.totals.served, 0);
   assert.deepEqual(await readJson(join(providerDir, 'ledger.json')), { [consumer.sidecar.peerId]: { served: earned.totals.served, used: 0 } });
   assert.deepEqual(await readJson(join(consumerDir, 'ledger.json')), { [provider.sidecar.peerId]: { served: 0, used: owed.totals.used } });
@@ -80,12 +90,35 @@ test('a node without the model is answered by a peer, both book the same credits
   assert.deepEqual(shared.body.engines[0].models.map(m => m.shared), [true]);
   await stateWhen(consumer, state => state.network_models.some(m => m.model_id === modelId));
 
-  // Once the consumer owes more than the provider allows, it is refused and nothing more is booked.
-  await request(provider, 'PUT', '/api/settings', { refuse_threshold: -1 });
-  const refused = await request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: modelId });
-  assert.equal(refused.status, 502);
-  assert.match(refused.body.error.message, /Balance below threshold/);
-  assert.equal(consumer.sidecar.state().totals.used, owed.totals.used);
+  // Serving one peer request at a time, the provider turns the rest of a burst away as busy,
+  // while its own user's chats are all answered.
+  await request(provider, 'PUT', '/api/settings', { max_concurrent: 1 });
+  const [queued, own] = await Promise.all([burst(consumer), burst(provider)]);
+  assert.deepEqual(statuses(queued), [200, 503]);
+  assert.deepEqual(statuses(own), [200]);
+
+  // With room for one request's worst case but not two, a burst cannot take the consumer past the limit together.
+  const usedBefore = consumer.sidecar.state().totals.used;
+  const refuse_threshold = -(usedBefore + 2 * credits(CHAT.max_tokens) - 1);
+  await request(provider, 'PUT', '/api/settings', { max_concurrent: BURST, refuse_threshold });
+  const crowd = await burst(consumer);
+  assert.deepEqual(statuses(crowd), [200, 502]);
+  for (const refused of crowd.filter(r => r.status === 502)) assert.ok(refused.body.error.message.includes(CREDIT_REFUSAL));
+  const { used } = consumer.sidecar.state().totals;
+  assert.ok(used > usedBefore && -used >= refuse_threshold, `${used} credits used against a limit of ${refuse_threshold}`);
+
+  // Refused requests are booked by neither side: once the consumer's last vouch arrives, the ledgers still mirror each other.
+  await stateWhen(provider, state => state.leaderboard.find(row => row.is_self).vouched === used);
+  assert.deepEqual(await readJson(join(providerDir, 'ledger.json')), { [consumer.sidecar.peerId]: { served: used, used: 0 } });
+  assert.deepEqual(await readJson(join(consumerDir, 'ledger.json')), { [provider.sidecar.peerId]: { served: 0, used } });
+});
+
+test('options given on the command line are saved as settings', { timeout: TIMEOUT_MS }, async t => {
+  const dataDir = await scratchDir();
+  const options = ['--port', '0', '--data-dir', dataDir, '--trackers', UNUSED_TRACKER[0], '--max-tokens', '64', '--max-concurrent', '3'];
+  await startUntil(t, process.execPath, [join(ROOT, 'server/node.js'), ...options], 'stdout', '"ready"');
+  const { max_tokens, max_concurrent } = await readJson(join(dataDir, 'settings.json'));
+  assert.deepEqual({ max_tokens, max_concurrent }, { max_tokens: 64, max_concurrent: 3 });
 });
 
 test('settings apply at once, survive a restart, and bad ones change nothing', { timeout: TIMEOUT_MS }, async t => {
@@ -100,7 +133,7 @@ test('settings apply at once, survive a restart, and bad ones change nothing', {
   assert.equal((await request(node, 'POST', '/v1/chat/completions', CHAT)).status, 200);
 
   const stored = await readFile(join(dataDir, 'settings.json'), 'utf8');
-  for (const bad of [{ refuse_threshold: 5 }, { max_tokens: 0 }, { engines: ['ftp://x'] }, { trackers: 'ws://x' }, { nickname: 'x'.repeat(25) }, { color: 'red' },
+  for (const bad of [{ refuse_threshold: 5 }, { max_tokens: 0 }, { max_concurrent: 0 }, { max_concurrent: 1.5 }, { engines: ['ftp://x'] }, { trackers: 'ws://x' }, { nickname: 'x'.repeat(25) }, { color: 'red' },
     { private_models: engine.model }, { private_models: [7] }, { private_models: Array(MAX_PRIVATE_MODELS + 1).fill(engine.model) }]) {
     const refused = await request(node, 'PUT', '/api/settings', { nickname: 'changed', ...bad });
     assert.equal(refused.status, 400, JSON.stringify(bad));

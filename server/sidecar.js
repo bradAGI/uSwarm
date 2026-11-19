@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 
 import { EngineError } from './engines.js';
-import { PeerError } from './peers.js';
+import { PeerBusy, PeerError } from './peers.js';
 
 export const CHAT_MODES = ['auto', 'local', 'p2p'];
 
@@ -94,6 +94,7 @@ export class Sidecar extends EventEmitter {
       const result = await this.#network.chat(remote.model_id, messages, maxTokens);
       return { ...result, model: remote.name, source: 'p2p' };
     } catch (e) {
+      if (e instanceof PeerBusy) throw new ChatError(503, e.message);
       if (e instanceof EngineError || e instanceof PeerError) throw new ChatError(502, e.message);
       throw e;
     }

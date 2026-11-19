@@ -17,6 +17,7 @@ const USAGE = `Usage: node server/node.js [options]
   --host <address>         Interface to listen on (default: 127.0.0.1)
   --nickname <name>        Name shown to peers
   --max-tokens <n>         Most tokens a single peer request may generate
+  --max-concurrent <n>     Most peer requests served at once; further ones are refused as busy
   --refuse-threshold <n>   Stop serving a peer once its balance drops below this negative number
   --trackers <a,b>         WebSocket trackers, comma separated
   --data-dir <dir>         Where the identity key, settings and ledger are kept (default: ~/.sidecar)
@@ -32,6 +33,7 @@ function readOptions() {
       host: { type: 'string', default: '127.0.0.1' },
       nickname: { type: 'string' },
       'max-tokens': { type: 'string' },
+      'max-concurrent': { type: 'string' },
       'refuse-threshold': { type: 'string' },
       trackers: { type: 'string' },
       'data-dir': { type: 'string', default: join(homedir(), '.sidecar') },
@@ -46,6 +48,7 @@ function readOptions() {
     engines: values.engine,
     nickname: values.nickname,
     max_tokens: values['max-tokens'] && Number(values['max-tokens']),
+    max_concurrent: values['max-concurrent'] && Number(values['max-concurrent']),
     refuse_threshold: values['refuse-threshold'] && Number(values['refuse-threshold']),
     trackers: values.trackers?.split(',').filter(Boolean),
   };
