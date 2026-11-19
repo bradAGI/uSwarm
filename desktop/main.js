@@ -43,6 +43,14 @@ app.whenReady()
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) openWindow(node.url);
     });
+    // The connection library aborts the process if it is torn down while still running,
+    // so the node is closed first and the app exits only once that is done.
+    let closing = null;
+    app.on('before-quit', event => {
+      if (closing) return;
+      event.preventDefault();
+      closing = node.close().finally(() => app.exit(0));
+    });
   })
   .catch(e => {
     console.error(e);

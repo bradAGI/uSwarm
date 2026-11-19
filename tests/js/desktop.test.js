@@ -106,4 +106,12 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   await page.locator('#settings-form .actions button').click();
   await page.locator('#settings-status.err').waitFor();
   assert.deepEqual(JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8')), stored);
+
+  // Quitting closes the node before the process ends: torn down while still running, the
+  // connection library aborts, which the system reports to the user as a crash.
+  const exited = new Promise(resolve => app.process().once('exit', (code, signal) => resolve({ code, signal })));
+  await app.evaluate(({ app }) => {
+    setImmediate(() => app.quit());
+  });
+  assert.deepEqual(await exited, { code: 0, signal: null });
 });
