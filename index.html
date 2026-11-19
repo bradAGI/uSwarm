@@ -105,6 +105,13 @@ tbody tr[aria-selected="true"], tr[data-self] { background: var(--accent-glow); 
 .empty { padding: 28px 16px; color: var(--text-muted); }
 .empty strong { color: var(--text-primary); }
 .empty p + p { margin-top: 6px; }
+/* The offer of a first model, where the list of models is empty. */
+#models-empty { max-width: 760px; }
+#models-empty > * + * { margin-top: 8px; }
+#models-empty table { border: 1px solid var(--border); color: var(--text-primary); }
+#models-empty th { position: static; }
+.starter-action { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+a.btn { text-decoration: none; }
 code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font: 400 12px var(--mono); }
 /* Share of a peer's exchange that we served, as a transfer client shows progress. */
 .bar { position: relative; display: block; height: 14px; min-width: 70px; border-radius: 3px; background: var(--bg-raised); overflow: hidden; }
@@ -506,7 +513,10 @@ function switchView(view, filter = modelFilter) {
     fillSettings();
     scanEngines();
   }
-  if (view === 'models') renderModels();
+  if (view === 'models') {
+    renderModels();
+    if (needsStarter() && !pulling) loadStarter();
+  }
 }
 
 $('nav').addEventListener('click', e => {
@@ -517,11 +527,88 @@ $('nav').addEventListener('click', e => {
 // ============================================================
 // Models
 // ============================================================
-const NO_MODEL_HELP = `<p><strong>No model yet.</strong> Start an inference server, then add its address with Add engine.</p>
-  <p>vLLM: <code>vllm serve Qwen/Qwen2.5-1.5B-Instruct</code> → <code>http://localhost:8000/v1</code></p>
-  <p>Ollama: <code>ollama serve</code> → <code>http://localhost:11434/v1</code></p>
-  <p>llama-server: <code>llama-server -m model.gguf</code> → <code>http://localhost:8080/v1</code></p>
-  <p>Models that connected peers serve appear here too.</p>`;
+// A device with no model of its own is offered a first one through Ollama. `starter` is
+// what the node last said about it, `pulling` the progress of the download this page began.
+let starter = null;
+let pulling = null;
+let starterError = '';
+
+const needsStarter = () => modelFilter !== 'network' && !allModels().some(MODEL_FILTERS.local);
+
+function starterModels({ models, pull }) {
+  const active = pulling ?? pull;
+  return `<table><thead><tr><th>Starter model</th><th class="wide fit">From</th><th class="wide fit">License</th><th class="fit num">Size</th><th class="fit"></th></tr></thead><tbody>${models.map(model => {
+    const share = Math.min(100, 100 * (active?.completed ?? 0) / model.size_bytes);
+    const action = active?.model === model.name
+      ? `<span class="bar" data-starter-progress="${active.completed}"><i style="width:${share}%"></i></span><button class="btn" data-starter-cancel>Cancel</button>`
+      : `<button class="btn" data-starter-pull="${esc(model.name)}"${active ? ' disabled' : ''}>${model.pulled ? 'Use' : 'Download'}</button>`;
+    return `<tr>
+        <td title="${esc(model.name)}">${esc(model.name)}</td>
+        <td class="wide fit">${esc(model.publisher)}</td>
+        <td class="wide fit">${esc(model.license)}</td>
+        <td class="fit num">${fmtSize(model.size_bytes)}</td>
+        <td class="fit"><span class="starter-action">${action}</span></td>
+      </tr>`;
+  }).join('')}</tbody></table>`;
+}
+
+function starterPanel() {
+  if (!starter) return `<p>${esc(starterError) || 'Looking for an inference server on this device.'}</p>`;
+  const { ollama, other_engines } = starter;
+  const error = starterError ? `<p class="status-msg err">${esc(starterError)}</p>` : '';
+  const others = other_engines.map(engine =>
+    `<p>${esc(engine.name)} is installed here: start it with <code>${esc(engine.start_command)}</code>, then press Check engines.</p>`).join('');
+  const manual = `${others}<p>Any other OpenAI-compatible server works as well: start it and use Add engine. Models that connected peers serve appear here too.</p>`;
+  if (ollama.running) {
+    return `<p><strong>No model on this device yet.</strong> Ollama ${esc(ollama.version)} is running: pick a first model to download through it. Each of these has a license that lets you serve it to others.</p>
+      ${starterModels(starter)}${error}${manual}`;
+  }
+  if (ollama.path) {
+    return `<p><strong>No model on this device yet.</strong> Ollama is installed at <code>${esc(ollama.path)}</code> but is not running.</p>
+      <p class="starter-action"><button class="btn btn-primary" id="starter-start">Start Ollama</button><span>Runs <code>ollama serve</code> until Sidecar closes.</span></p>
+      ${error}${manual}`;
+  }
+  const command = ollama.install_command ? `<p>Or install it in a terminal: <code>${esc(ollama.install_command)}</code></p>` : '';
+  const download = ollama.download_url
+    ? `<p class="starter-action"><a class="btn btn-primary" id="starter-download" href="${esc(ollama.download_url)}" target="_blank" rel="noopener">Get Ollama</a><button class="btn" id="starter-check">Look again</button></p>`
+    : '';
+  return `<p><strong>No model on this device yet.</strong> Sidecar runs no models itself; it needs an inference server. The quickest way to a first model is Ollama, which is free: install it, come back to this window, and Sidecar offers to start it and download a small model.</p>
+    ${download}${command}${error}${manual}`;
+}
+
+async function loadStarter() {
+  try {
+    starter = await api('GET', '/api/starter');
+  } catch (e) {
+    starterError = e.message;
+  }
+  renderModels();
+}
+
+// Runs one starter action; what goes wrong is shown in the panel, and the panel is drawn afresh either way.
+async function starterAction(action) {
+  starterError = '';
+  try {
+    await action();
+  } catch (e) {
+    starterError = e.message;
+  }
+  pulling = null;
+  await loadStarter();
+}
+
+async function pullStarterModel(model) {
+  pulling = { model, completed: 0 };
+  renderModels();
+  const response = await fetch('/api/starter/pull', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model }) });
+  if (!response.ok) throw new Error((await response.json()).error.message);
+  for await (const event of sseEvents(response.body)) {
+    if (event.error) throw new Error(event.error.message);
+    if (event.outcome) return;
+    pulling = event;
+    renderModels();
+  }
+}
 
 let selectedModelId = '';
 let modelTab = 'details';
@@ -568,9 +655,21 @@ function renderModels() {
       <td class="fit num">${model.local ? '—' : model.peers}</td>
     </tr>`).join('');
   $('models-empty').hidden = models.length > 0;
-  $('models-empty').innerHTML = allModels().length ? 'No model in this group.' : NO_MODEL_HELP;
+  $('models-empty').innerHTML = models.length ? '' : needsStarter() ? starterPanel() : 'No model in this group.';
   renderModelSelection();
 }
+
+$('models-empty').addEventListener('click', e => {
+  const pull = e.target.closest('[data-starter-pull]');
+  if (pull) starterAction(() => pullStarterModel(pull.dataset.starterPull));
+  else if (e.target.closest('[data-starter-cancel]')) starterAction(() => api('POST', '/api/starter/cancel', {}));
+  else if (e.target.closest('#starter-start')) starterAction(() => api('POST', '/api/starter/start', {}));
+  else if (e.target.closest('#starter-check')) starterAction(async () => {});
+});
+// Coming back to the window is when an engine installed meanwhile can be found.
+window.addEventListener('focus', () => {
+  if (currentView === 'models' && needsStarter() && !pulling) loadStarter();
+});
 
 // Marks the selected row and fills the pane under the list. The rows themselves are left
 // in place, so a double-click still lands on the row its first click selected.

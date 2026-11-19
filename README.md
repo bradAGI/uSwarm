@@ -60,6 +60,26 @@ An engine running on the Docker host is reached as `http://host.docker.internal:
 
 To keep a node running in the background on a server, see [Run on a server](#run-on-a-server).
 
+### No engine yet?
+
+Open **Models**. While this device has no model, the page offers a first one through [Ollama](https://ollama.com):
+
+- **Ollama is not installed**: the page links to Ollama's download for your platform, and shows the install command where there is one (`brew install ollama` when Homebrew is present, Ollama's own install script on Linux). Sidecar never runs an installer for you. Come back to the window and it looks again.
+- **Ollama is installed but not running**: **Start Ollama** runs `ollama serve` as a child of the node, on Ollama's usual address. The node stops it again when it closes. An Ollama that is already running is used as it is and never stopped.
+- **Ollama is running**: pick one of the starter models. It is downloaded through Ollama's API with its progress shown, and can be canceled; Ollama keeps what it has and resumes from there. When it is done, Ollama is added to the node's engines and the model appears in the list.
+
+The starter models are small ones under Apache-2.0 or MIT, which let you serve them to other people:
+
+| Model | From | Download | License |
+|---|---|---|---|
+| `smollm2:135m` | Hugging Face | 271 MB | Apache-2.0 |
+| `qwen3:0.6b` | Alibaba | 523 MB | Apache-2.0 |
+| `qwen3:1.7b` | Alibaba | 1.4 GB | Apache-2.0 |
+| `granite3.3:2b` | IBM | 1.5 GB | Apache-2.0 |
+| `phi4-mini:3.8b` | Microsoft | 2.5 GB | MIT |
+
+The list lives in `server/starter-data.js`, with the registry entry each size was read from. If `llama-server` or LM Studio's `lms` is installed, the page says how to start it; those fetch models their own way.
+
 ### Installers
 
 `npm run dist` builds an installer for the platform it runs on: a `.dmg` on macOS, an NSIS installer on Windows, an AppImage on Linux. Build each one on its own platform.
@@ -278,6 +298,7 @@ tests/              # Unit tests, and end-to-end tests with real engines and the
 ```bash
 npm test               # unit tests, nodes against real engines, and the desktop app driven end to end
 npm run test:install   # the installer, run for real in Linux containers and in a scratch home on a Mac
+npm run test:starter   # the first-model offer against a real Ollama in containers
 ```
 
 The payment tests settle on a real EVM chain that Hardhat runs inside the test process, with a USDC-like token compiled from `tests/fixtures/UsdcLikeToken.sol`. They need no testnet, funds or network.
@@ -285,6 +306,8 @@ The payment tests settle on a real EVM chain that Hardhat runs inside the test p
 The tests need `llama-server` on `PATH`. They reach no public server: nodes meet through a Nostr relay started on this machine and connect without iroh relays. On Apple Silicon they also run MLX through `uvx`, which downloads a 135M-parameter model on first use.
 
 `npm run test:install` is kept apart because it needs Docker and the network. It installs from this working tree into Debian and Alpine containers, as root and as a user, starts the installed node, boots systemd in a container to run the service inside its sandbox, and removes everything again. The launchd agent is checked with `plutil` and never loaded.
+
+`npm run test:starter` needs Docker and the network too. It pulls the `ollama/ollama` image, has a node start, use and stop a real Ollama inside a container, cancels a download, downloads `smollm2:135m` (271 MB, twice) through the page, chats with it, and compares the starter list with Ollama's registry. `npm test` covers the rest on the machine it runs on: what the starter finds installed, what it refuses, and what the page offers without Ollama.
 
 ## License & disclaimer
 

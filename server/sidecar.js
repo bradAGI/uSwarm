@@ -26,14 +26,16 @@ export class Sidecar extends EventEmitter {
   #ledger;
   #registry;
   #network;
+  #starter;
 
-  constructor({ identity, settings, ledger, registry, network }) {
+  constructor({ identity, settings, ledger, registry, network, starter }) {
     super();
     this.#identity = identity;
     this.#settings = settings;
     this.#ledger = ledger;
     this.#registry = registry;
     this.#network = network;
+    this.#starter = starter;
     network.on('changed', () => this.emit('changed'));
   }
 
@@ -132,7 +134,32 @@ export class Sidecar extends EventEmitter {
     }
   }
 
-  stop() {
-    return this.#network.stop();
+  starterStatus() {
+    return this.#starter.status();
+  }
+
+  async startStarterEngine() {
+    await this.#starter.start();
+    return this.#starter.status();
+  }
+
+  // Downloads a starter model and, once it is there, serves it: its engine joins the
+  // node's engines unless it is one of them already. Resolves to 'ready' or 'canceled'.
+  async pullStarterModel(name, { onProgress, signal }) {
+    const outcome = await this.#starter.pull(name, { onProgress, signal });
+    if (outcome !== 'ready') return outcome;
+    const engines = this.#settings.get('engines');
+    if (engines.includes(this.#starter.engineUrl)) await this.refreshEngines();
+    else await this.updateSettings({ engines: [...engines, this.#starter.engineUrl] });
+    return outcome;
+  }
+
+  cancelStarterPull() {
+    this.#starter.cancel();
+  }
+
+  async stop() {
+    await this.#starter.stop();
+    await this.#network.stop();
   }
 }
