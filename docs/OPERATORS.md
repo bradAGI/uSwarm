@@ -45,11 +45,12 @@ Every model is private until you share it: tick it in the Models list, use **Sha
 
 ## Model licenses
 
-A model's license decides whether you may serve it and whether you may charge. Sidecar reads the license a model declares, never its name, and looks it up in `server/license-terms.js`. The Models view says where each was read.
+A model's license decides whether you may serve it and whether you may charge. Sidecar reads the license a model declares, never its name, and looks it up in `server/license-terms.js`. The Models view says what was checked: where a license was read, a source that states none, a failed lookup, or why nothing was looked up.
 
 - For a Hugging Face model whose card is not on your device, the node asks huggingface.co once, sending only the repository's name and revision: no token, nothing about you or your prompts. Settings or `--no-license-lookup` turns this off.
 - What it finds counts like a declared license: it is the publisher's own statement about that repository.
-- A re-upload, such as a community conversion, states its own license, which may differ from the original's and may be wrong. You remain responsible.
+- A re-upload, such as a community conversion, states its own license, which may be wrong. When it also names the model it was made from, the node reads that model's card too: a second request to huggingface.co per base model, with only its name and revision, unless the card is on your device.
+- If the two permit different things, the model is "conflicting" and the stricter applies: forbidden beats unknown beats allowed, and both sets of conditions hold. A base that states nothing leaves the conversion's license unconfirmed; it never supplies a missing one. You remain responsible.
 - A license that forbids sharing keeps the model from peers.
 - No license, or one nobody has read, is `unknown`: shared for credit, marked "license unknown", not sold.
 
@@ -67,7 +68,7 @@ To state your own terms, write `licenses.json` in the data directory, keyed by t
 }
 ```
 
-An entry replaces what the model declares. Fields left out count as unknown.
+An entry replaces what the model declares, and any conflict with its base. Fields left out count as unknown.
 
 ## Payments
 
