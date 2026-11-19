@@ -1,0 +1,353 @@
+// Optional payments: a peer with no credit left can buy credits from a provider in a
+// dollar stablecoin, using the x402 protocol's `exact` scheme. The buyer signs a transfer
+// authorization, a facilitator the provider chose submits it, and the provider grants the
+// credits once the transfer has settled on chain.
+//
+// The PaymentRequired, PaymentPayload and SettlementResponse objects here are the standard
+// x402 v2 ones, unchanged, so they can travel inside peer messages or over plain HTTP.
+//
+// Shapes shared by both sides. Amounts are integers in the token's base units (USDC has six
+// decimals, so 1 USDC is 1000000), given as a bigint or a decimal string.
+//   asset:  { address, name, version, decimals }  name and version are the token's EIP-712 domain
+//   terms:  { network, asset, payTo, pricePer1000, maxTimeoutSeconds }             what a provider asks
+//   limits: { network, asset, maxPricePer1000, maxPerPayment, maxPerDay, maxTimeoutSeconds }  what a buyer allows
+import { appendFile, readFile } from 'node:fs/promises';
+
+import { x402Version } from '@x402/core';
+import { x402Facilitator } from '@x402/core/facilitator';
+import { HTTPFacilitatorClient } from '@x402/core/http';
+import { isPaymentPayloadV2, isPaymentRequiredV2 } from '@x402/core/schemas';
+import { SettleError, VerifyError } from '@x402/core/types';
+import { toFacilitatorEvmSigner } from '@x402/evm';
+import { ExactEvmScheme } from '@x402/evm/exact/facilitator';
+import { createWalletClient, defineChain, formatUnits, http, isAddress, isAddressEqual, isHash, publicActions } from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
+
+import { chainIdOf } from './wallet.js';
+
+const OWNER_ONLY = 0o600;
+const SCHEME = 'exact';
+const CREDITS_PER_PRICE = 1000n;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const RESOURCE = /^sidecar:\/\/([0-9a-f]+)\/credits\/([1-9]\d*)$/;
+const CSV_COLUMNS = ['timestamp', 'direction', 'peer_id', 'wallet', 'amount', 'credits', 'network', 'asset', 'transaction', 'usd'];
+
+// A payment that was refused. `reason` is a stable code; the message is for people.
+export class PaymentError extends Error {
+  constructor(reason, message) {
+    super(message);
+    this.reason = reason;
+  }
+}
+
+// What `credits` cost at `pricePer1000`, rounded up to a whole base unit. Buyer and provider
+// both use this, so a price at exactly the buyer's maximum is never refused over rounding.
+export function priceOf(credits, pricePer1000) {
+  return (BigInt(credits) * BigInt(pricePer1000) + CREDITS_PER_PRICE - 1n) / CREDITS_PER_PRICE;
+}
+
+// The resource a payment is for names the provider and the number of credits, so a payload
+// says by itself what was bought and from whom.
+const resourceUrl = (peerId, credits) => `sidecar://${peerId}/credits/${credits}`;
+
+function parseResource(resource) {
+  const match = RESOURCE.exec(resource?.url ?? '');
+  if (!match || !Number.isSafeInteger(Number(match[2]))) {
+    throw new PaymentError('wrong_resource', 'The payment does not name a number of credits');
+  }
+  return { peerId: match[1], credits: Number(match[2]) };
+}
+
+const requirementsFor = (credits, terms) => ({
+  scheme: SCHEME,
+  network: terms.network,
+  asset: terms.asset.address,
+  amount: priceOf(credits, terms.pricePer1000).toString(),
+  payTo: terms.payTo,
+  maxTimeoutSeconds: terms.maxTimeoutSeconds,
+  extra: { name: terms.asset.name, version: terms.asset.version },
+});
+
+const sameAddress = (a, b) => isAddress(a) && isAddress(b) && isAddressEqual(a, b);
+
+// A facilitator someone else runs, at a URL the owner chose. There is deliberately no default:
+// x402's own client falls back to a public facilitator when it is given no URL.
+export function remoteFacilitator(url) {
+  if (!url) throw new Error('A facilitator URL is required');
+  return new HTTPFacilitatorClient({ url });
+}
+
+// The owner's own facilitator, in this process: `privateKey` belongs to an account of the
+// owner's that holds the chain's native coin and pays the gas for every settlement.
+export function selfFacilitator({ network, rpcUrl, privateKey }) {
+  const account = privateKeyToAccount(privateKey);
+  const chain = defineChain({
+    id: chainIdOf(network),
+    name: network,
+    nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+    rpcUrls: { default: { http: [rpcUrl] } },
+  });
+  const client = createWalletClient({ account, chain, transport: http(rpcUrl) }).extend(publicActions);
+  const signer = toFacilitatorEvmSigner({ ...client, address: account.address });
+  return new x402Facilitator().register(network, new ExactEvmScheme(signer));
+}
+
+const journalKey = ({ direction, wallet, nonce }) => [direction, wallet.toLowerCase(), nonce.toLowerCase()].join(':');
+
+const csvField = value => (/[",\n]/.test(String(value)) ? `"${String(value).replaceAll('"', '""')}"` : String(value));
+
+// Every payment made or received, as JSON lines appended to a file only the owner can read.
+// An entry is
+//   { timestamp, direction, peer_id, wallet, amount, credits, network, asset, transaction, usd, nonce }
+// where `direction` is `paid` or `received`, `peer_id` and `wallet` are the other party's,
+// `amount` is in the token's base units and `nonce` is the transfer authorization's.
+// A `paid` entry is written when the payment is signed, with an empty `transaction`, and
+// written again with the transaction hash once the provider reports settlement; the later
+// line replaces the earlier one when the file is read.
+//
+// Credits bought with money appear only here, never in the credit ledger, so the leaderboard,
+// which is built from the ledger, counts served work alone.
+export class PaymentJournal {
+  #path;
+  #entries;
+  #writing = Promise.resolve();
+
+  constructor(path, entries) {
+    this.#path = path;
+    this.#entries = new Map(entries.map(entry => [journalKey(entry), entry]));
+  }
+
+  static async open(path) {
+    let text;
+    try {
+      text = await readFile(path, 'utf8');
+    } catch (e) {
+      if (e.code !== 'ENOENT') throw e;
+      return new PaymentJournal(path, []);
+    }
+    return new PaymentJournal(path, text.split('\n').filter(Boolean).map(line => JSON.parse(line)));
+  }
+
+  // Resolves once the entry is on disk. It is visible to the other methods at once.
+  record(entry) {
+    this.#entries.set(journalKey(entry), entry);
+    // Appends are chained so lines never interleave, and flushed so a settled payment survives a crash.
+    this.#writing = this.#writing.then(() =>
+      appendFile(this.#path, `${JSON.stringify(entry)}\n`, { mode: OWNER_ONLY, flush: true }));
+    return this.#writing;
+  }
+
+  entries() {
+    return [...this.#entries.values()];
+  }
+
+  find(direction, wallet, nonce) {
+    return this.#entries.get(journalKey({ direction, wallet, nonce }));
+  }
+
+  // Base units signed away since `time` (milliseconds), settled or not: a signed
+  // authorization can still be collected, so it counts as spent.
+  paidSince(time) {
+    return this.entries()
+      .filter(entry => entry.direction === 'paid' && Date.parse(entry.timestamp) >= time)
+      .reduce((sum, entry) => sum + BigInt(entry.amount), 0n);
+  }
+
+  // Credits bought in settled payments: `paid` is what we bought from the peer, `received` what it bought from us.
+  creditsWith(peerId) {
+    const totals = { paid: 0, received: 0 };
+    for (const entry of this.#entries.values()) {
+      if (entry.peer_id === peerId && entry.transaction) totals[entry.direction] += entry.credits;
+    }
+    return totals;
+  }
+
+  // The journal as CSV, one row per payment, for tax records.
+  toCsv() {
+    const rows = this.entries().map(entry => CSV_COLUMNS.map(column => csvField(entry[column])).join(','));
+    return `${[CSV_COLUMNS.join(','), ...rows].join('\n')}\n`;
+  }
+}
+
+// The fields every journal entry takes from the payment itself.
+const journalEntry = (direction, peerId, wallet, requirements, asset, authorization) => ({
+  timestamp: new Date().toISOString(),
+  direction,
+  peer_id: peerId,
+  wallet,
+  amount: requirements.amount,
+  network: requirements.network,
+  asset: requirements.asset,
+  // The token is a dollar stablecoin and is valued at exactly one US dollar per whole token.
+  usd: formatUnits(BigInt(requirements.amount), asset.decimals),
+  nonce: authorization.nonce,
+});
+
+// The provider's side: asks for payment and turns a settled payment into credits.
+export class PaymentProvider {
+  #peerId;
+  #facilitator;
+  #journal;
+  #denylist;
+  // Authorizations being settled right now, so the same one sent twice at once settles once.
+  #settling = new Set();
+
+  // `facilitator` comes from `remoteFacilitator` or `selfFacilitator`.
+  constructor({ peerId, facilitator, journal, denylist }) {
+    this.#peerId = peerId;
+    this.#facilitator = facilitator;
+    this.#journal = journal;
+    this.#denylist = denylist;
+  }
+
+  // The PaymentRequired for `credits` credits at the provider's price.
+  quote(credits, terms) {
+    if (!Number.isSafeInteger(credits) || credits <= 0) throw new PaymentError('wrong_resource', 'Credits must be a positive integer');
+    return {
+      x402Version,
+      resource: { url: resourceUrl(this.#peerId, credits), description: `${credits} Sidecar credits` },
+      accepts: [requirementsFor(credits, terms)],
+    };
+  }
+
+  // Verifies and settles a PaymentPayload from the peer `payerPeerId`. Resolves, only after the
+  // transfer has settled, to { credits, amount, transaction, payer, settlement }, where
+  // `settlement` is the facilitator's SettlementResponse. Throws PaymentError or SanctionedAddress.
+  async settle(payload, terms, payerPeerId) {
+    if (!isPaymentPayloadV2(payload)) throw new PaymentError('malformed', 'Not an x402 v2 payment payload');
+    const { credits, peerId } = parseResource(payload.resource);
+    if (peerId !== this.#peerId) throw new PaymentError('wrong_resource', 'The payment is for another provider');
+    const authorization = payload.payload?.authorization;
+    if (!authorization || !isAddress(authorization.from) || !isHash(authorization.nonce)
+      || !/^\d+$/.test(authorization.value) || !/^\d+$/.test(authorization.validBefore)) {
+      throw new PaymentError('malformed', 'The payment carries no transfer authorization');
+    }
+
+    // The payload is checked against what this provider asks now, never against what the payload claims was asked.
+    const expected = requirementsFor(credits, terms);
+    const { accepted } = payload;
+    if (accepted.scheme !== SCHEME) throw new PaymentError('wrong_scheme', `Only the ${SCHEME} scheme is accepted`);
+    if (accepted.network !== expected.network) throw new PaymentError('wrong_network', `Payment must be on ${expected.network}`);
+    if (!sameAddress(accepted.asset, expected.asset)) throw new PaymentError('wrong_asset', `Payment must be in ${expected.asset}`);
+    if (!sameAddress(accepted.payTo, expected.payTo) || !sameAddress(authorization.to, expected.payTo)) {
+      throw new PaymentError('wrong_pay_to', `Payment must go to ${expected.payTo}`);
+    }
+    if (accepted.amount !== expected.amount || authorization.value !== expected.amount) {
+      throw new PaymentError('wrong_amount', `${credits} credits cost ${expected.amount}`);
+    }
+    if (BigInt(authorization.validBefore) * 1000n <= BigInt(Date.now())) {
+      throw new PaymentError('expired', 'The transfer authorization has expired');
+    }
+    this.#denylist.assertAllowed(authorization.from);
+
+    const key = journalKey({ direction: 'received', wallet: authorization.from, nonce: authorization.nonce });
+    if (this.#settling.has(key) || this.#journal.find('received', authorization.from, authorization.nonce)) {
+      throw new PaymentError('replay', 'This payment has already been used');
+    }
+    this.#settling.add(key);
+    try {
+      const settlement = await this.#settleThroughFacilitator(payload, expected);
+      await this.#journal.record({
+        ...journalEntry('received', payerPeerId, authorization.from, expected, terms.asset, authorization),
+        credits,
+        transaction: settlement.transaction,
+      });
+      return { credits, amount: expected.amount, transaction: settlement.transaction, payer: authorization.from, settlement };
+    } finally {
+      this.#settling.delete(key);
+    }
+  }
+
+  async #settleThroughFacilitator(payload, requirements) {
+    let verified;
+    let settlement;
+    try {
+      verified = await this.#facilitator.verify(payload, requirements);
+      if (verified.isValid) settlement = await this.#facilitator.settle(payload, requirements);
+    } catch (e) {
+      // A remote facilitator answers a refusal with an HTTP error, which its client throws.
+      if (e instanceof VerifyError || e instanceof SettleError) throw new PaymentError('facilitator_refused', e.message);
+      throw e;
+    }
+    if (!verified.isValid) {
+      throw new PaymentError('facilitator_refused', `The facilitator rejected the payment: ${verified.invalidReason}`);
+    }
+    if (!settlement.success || !isHash(settlement.transaction)) {
+      throw new PaymentError('settlement_failed', `The payment did not settle: ${settlement.errorReason}`);
+    }
+    return settlement;
+  }
+}
+
+// The buyer's side: pays what a provider asks when that is within the owner's limits.
+export class PaymentBuyer {
+  #wallet;
+  #journal;
+  #denylist;
+  // One payment at a time, so two cannot both fit under the daily cap that only one fits under.
+  #turn = Promise.resolve();
+
+  constructor({ wallet, journal, denylist }) {
+    this.#wallet = wallet;
+    this.#journal = journal;
+    this.#denylist = denylist;
+  }
+
+  // Signs a PaymentPayload for a PaymentRequired from the peer `providerPeerId` and journals
+  // the spend. Throws PaymentError when the request is outside `limits`, SanctionedAddress
+  // when the recipient is denylisted.
+  pay(paymentRequired, limits, providerPeerId) {
+    const paying = this.#turn.then(() => this.#pay(paymentRequired, limits, providerPeerId));
+    // The next payment waits for this one whether or not it succeeded; the caller gets the failure.
+    this.#turn = paying.catch(() => {});
+    return paying;
+  }
+
+  async #pay(paymentRequired, limits, providerPeerId) {
+    if (!isPaymentRequiredV2(paymentRequired)) throw new PaymentError('malformed', 'Not an x402 v2 payment request');
+    const { credits, peerId } = parseResource(paymentRequired.resource);
+    if (peerId !== providerPeerId) throw new PaymentError('wrong_resource', 'The request is for credits with another peer');
+
+    const onNetwork = paymentRequired.accepts.filter(option => option.scheme === SCHEME && option.network === limits.network);
+    if (!onNetwork.length) throw new PaymentError('network_not_allowed', `Payments are only made on ${limits.network}`);
+    const requirements = onNetwork.find(option => sameAddress(option.asset, limits.asset.address));
+    if (!requirements) throw new PaymentError('asset_not_allowed', `Payments are only made in ${limits.asset.address}`);
+
+    if (!/^[1-9]\d*$/.test(requirements.amount)) throw new PaymentError('malformed', 'The amount is not a positive integer');
+    const amount = BigInt(requirements.amount);
+    if (amount > priceOf(credits, limits.maxPricePer1000)) {
+      throw new PaymentError('price_too_high', `${requirements.amount} for ${credits} credits is above the maximum price`);
+    }
+    if (amount > BigInt(limits.maxPerPayment)) throw new PaymentError('over_payment_cap', `${requirements.amount} is above the cap for one payment`);
+    if (this.#journal.paidSince(Date.now() - DAY_MS) + amount > BigInt(limits.maxPerDay)) {
+      throw new PaymentError('over_daily_cap', `${requirements.amount} would pass the daily spending cap`);
+    }
+    // The authorization can be collected for this long, so the provider may not stretch it.
+    if (requirements.maxTimeoutSeconds > limits.maxTimeoutSeconds) {
+      throw new PaymentError('timeout_too_long', `The payment would stay valid for ${requirements.maxTimeoutSeconds} seconds`);
+    }
+    if (!isAddress(requirements.payTo)) throw new PaymentError('malformed', 'The recipient is not an address');
+    this.#denylist.assertAllowed(requirements.payTo);
+
+    const payload = { ...await this.#wallet.signPayment(requirements), resource: paymentRequired.resource };
+    await this.#journal.record({
+      ...journalEntry('paid', providerPeerId, requirements.payTo, requirements, limits.asset, payload.payload.authorization),
+      credits,
+      transaction: '',
+    });
+    return payload;
+  }
+
+  // Journals the provider's SettlementResponse for a payload from `pay`, and resolves to the
+  // credits bought. The response is the provider's word; the chain is not consulted.
+  async confirm(payload, settlement) {
+    const { authorization } = payload.payload;
+    const entry = this.#journal.find('paid', authorization.to, authorization.nonce);
+    if (!entry) throw new PaymentError('unknown_payment', 'This payment was not made by this wallet');
+    if (!settlement?.success || !isHash(settlement.transaction)) {
+      throw new PaymentError('settlement_failed', `The provider did not settle the payment: ${settlement?.errorReason}`);
+    }
+    await this.#journal.record({ ...entry, transaction: settlement.transaction });
+    return entry.credits;
+  }
+}
