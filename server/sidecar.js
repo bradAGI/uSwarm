@@ -1,7 +1,9 @@
 import { EventEmitter } from 'node:events';
 
+import { farAboveTypical } from '../lib/pricing.js';
 import { EngineError } from './engines.js';
-import { PeerError, PeerUnavailable } from './peers.js';
+import { maySell, mayShare } from './licenses.js';
+import { PeerDeclinedContent, PeerError, PeerUnavailable } from './peers.js';
 
 export const CHAT_MODES = ['auto', 'local', 'p2p'];
 
@@ -12,6 +14,10 @@ export class ChatError extends Error {
     this.status = status;
   }
 }
+
+// Answers a chat that every peer serving the model declined after its content check: the
+// request was well formed, and these peers will not process what it says.
+const CONTENT_REFUSED_STATUS = 422;
 
 // Settings the swarm is joined with; it is joined afresh when one changes.
 const NETWORK_SETTINGS = ['nostr_relays', 'dht_bootstrap', 'iroh_relays'];
@@ -26,14 +32,18 @@ export class Sidecar extends EventEmitter {
   #ledger;
   #registry;
   #network;
+  #moderator;
+  #licenses;
 
-  constructor({ identity, settings, ledger, registry, network }) {
+  constructor({ identity, settings, ledger, registry, network, moderator, licenses }) {
     super();
     this.#identity = identity;
     this.#settings = settings;
     this.#ledger = ledger;
     this.#registry = registry;
     this.#network = network;
+    this.#moderator = moderator;
+    this.#licenses = licenses;
     network.on('changed', () => this.emit('changed'));
   }
 
@@ -44,21 +54,48 @@ export class Sidecar extends EventEmitter {
   state() {
     const local = new Set(this.#registry.models().map(model => model.model_id));
     const settings = this.#settings.all();
+    const onNetwork = this.#network.models();
+    const typical = new Map(onNetwork.map(model => [model.model_id, model.typical_price]));
     return {
       peer_id: this.#identity.peerId,
       settings,
       engines: this.#registry.status().map(engine => ({
         ...engine,
-        models: engine.models.map(model => ({
-          ...model, shared: !settings.private_models.includes(model.name), price: this.#network.price(model),
-        })),
+        models: engine.models.map(model => this.#localModel(model, typical.get(model.model_id) ?? null)),
       })),
       // A model an engine here serves is never listed as a network model.
-      network_models: this.#network.models().filter(model => !local.has(model.model_id)),
+      network_models: onNetwork.filter(model => !local.has(model.model_id)),
       peers: this.#network.peers(),
       totals: this.#ledger.totals(),
       leaderboard: this.#network.leaderboard(),
+      moderation: { error: this.#moderationError(settings.moderation_model), refusals: this.#moderator.refusals() },
     };
+  }
+
+  // A model of this device as the page shows it: its price beside what peers typically ask for
+  // the same model (`typicalPrice`, null when none serves it), what its license says, and what
+  // follows from it. `shareable` is false when the license forbids sharing, whatever the owner
+  // chose; `sellable` says whether the model may be served for payment.
+  #localModel(model, typicalPrice) {
+    const license = this.#licenses(model.name);
+    const price = this.#network.price(model);
+    return {
+      ...model,
+      shared: this.#network.offers(model),
+      price,
+      typical_price: typicalPrice,
+      far_above_typical: farAboveTypical(price, typicalPrice),
+      license,
+      shareable: mayShare(license),
+      sellable: maySell(license),
+    };
+  }
+
+  // Why every peer request is being refused, when the moderation model cannot be asked at all.
+  #moderationError(model) {
+    return model && !this.#registry.find(model)
+      ? `No engine serves the moderation model "${model}", so every peer request is refused until one does`
+      : null;
   }
 
   detectEngines(ownPort) {
@@ -107,6 +144,7 @@ export class Sidecar extends EventEmitter {
       const result = await this.#network.chat(remote.model_id, messages, maxTokens, streamAs(remote.name));
       return { ...result, model: remote.name, source: 'p2p' };
     } catch (e) {
+      if (e instanceof PeerDeclinedContent) throw new ChatError(CONTENT_REFUSED_STATUS, e.message);
       if (e instanceof PeerUnavailable) throw new ChatError(503, e.message);
       if (e instanceof EngineError || e instanceof PeerError) throw new ChatError(502, e.message);
       throw e;

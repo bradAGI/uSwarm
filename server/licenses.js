@@ -29,6 +29,11 @@ const OVERRIDE_RULES = {
 
 export class InvalidLicenseOverrides extends Error {}
 
+// A model is offered to peers unless its license is known to forbid it; one nobody has read
+// is still shared. It is for sale only when its license is known to allow that.
+export const mayShare = record => record.sharing !== 'forbidden';
+export const maySell = record => record.paid_serving === 'allowed';
+
 // The model's own name: without the publisher or directory in front, without a .gguf ending.
 const baseName = name => name.toLowerCase().split(/[\\/]/).at(-1).replace(/\.gguf$/, '');
 

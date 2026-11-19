@@ -1,6 +1,6 @@
 // Real pieces for the tests: a Nostr relay, inference servers, and nodes on scratch directories.
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { mkdtemp } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -10,8 +10,11 @@ import { fileURLToPath } from 'node:url';
 
 import DHT from 'bittorrent-dht';
 
+import { generateKeyPair, identityFrom } from '../../lib/identity.js';
 import { sseEvents } from '../../lib/sse.js';
 import { startSidecar } from '../../server/app.js';
+import { RememberedPeers } from '../../server/remembered-peers.js';
+import { joinSwarm } from '../../server/swarm.js';
 
 export const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 export const MODEL = join(ROOT, 'tests/fixtures/stories260K.gguf');
@@ -75,7 +78,8 @@ export async function startDht(t, size = 3) {
 export const ENGINES = {
   'llama-server': async (t, model = MODEL) => {
     const port = await freePort();
-    await startUntil(t, 'llama-server', ['-m', model, '--host', '127.0.0.1', '--port', String(port)], 'stderr', 'listening on');
+    // Its metrics let a test tell whether a request ever reached the engine.
+    await startUntil(t, 'llama-server', ['-m', model, '--host', '127.0.0.1', '--port', String(port), '--metrics'], 'stderr', 'listening on');
     return { url: `http://127.0.0.1:${port}/v1`, model };
   },
   mlx: async t => {
@@ -121,6 +125,31 @@ export async function pushedStateWhen(node, accept) {
     }
   }
   throw new Error('the node stopped before its state was as expected');
+}
+
+// A peer driven by hand: it joins the swarm as a node does, with a key of its own, and says
+// only what a test makes it say. `links` are its connections, `inbox` what peers sent it,
+// and `until(accept)` resolves once `accept()` holds.
+export async function joinAsPeer(t, relay) {
+  const identity = await identityFrom(await generateKeyPair({ extractable: true }));
+  const changed = new EventEmitter();
+  const links = new Set();
+  const inbox = [];
+  const swarm = await joinSwarm({
+    identity,
+    nostrRelays: [relay],
+    dhtBootstrap: [],
+    irohRelays: [],
+    remembered: await RememberedPeers.open(join(await scratchDir(), 'peers.json')),
+    onPeer: link => changed.emit('changed', links.add(link)),
+    onMessage: (link, message) => changed.emit('changed', inbox.push(message)),
+    onPeerGone: link => changed.emit('changed', links.delete(link)),
+  });
+  t.after(() => swarm.leave());
+  const until = async accept => {
+    while (!accept()) await once(changed, 'changed');
+  };
+  return { links, inbox, until };
 }
 
 export async function request(node, method, path, body, headers = { 'Content-Type': 'application/json' }) {

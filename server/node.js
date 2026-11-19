@@ -19,6 +19,7 @@ const USAGE = `Usage: node server/node.js [options]
   --max-tokens <n>         Most tokens a single peer request may generate
   --max-concurrent <n>     Most peer requests served at once; further ones are refused as busy
   --refuse-threshold <n>   Stop serving a peer once its balance drops below this negative number
+  --moderation-model <m>   Safety model on one of the engines that judges every peer request ("" for none)
   --price-floor <x>        Lowest price asked for a model, as a multiple of its default price
   --price-ceiling <x>      Highest price demand may push a model to, as a multiple of its default price
   --max-price <x>          Most this node pays a peer, as a multiple of the model's default price
@@ -27,7 +28,8 @@ const USAGE = `Usage: node server/node.js [options]
                            host:port, comma separated ("" to stay out of the DHT)
   --iroh-relays <a,b>      iroh relays that help nodes connect, comma separated ("" for direct connections only)
   --data-dir <dir>         Where the identity key, settings, ledger and remembered peers are kept
-                           (default: ~/.sidecar)
+                           (default: ~/.sidecar); the node also reads blocked-terms.txt and licenses.json
+                           from it when it starts
 
   Options given here are saved as settings; the Settings page changes the same values.
   SIDECAR_ENGINE_API_KEY is sent as a bearer token to the engines when set.`;
@@ -42,6 +44,7 @@ function readOptions() {
       'max-tokens': { type: 'string' },
       'max-concurrent': { type: 'string' },
       'refuse-threshold': { type: 'string' },
+      'moderation-model': { type: 'string' },
       'price-floor': { type: 'string' },
       'price-ceiling': { type: 'string' },
       'max-price': { type: 'string' },
@@ -62,6 +65,7 @@ function readOptions() {
     max_tokens: values['max-tokens'] && Number(values['max-tokens']),
     max_concurrent: values['max-concurrent'] && Number(values['max-concurrent']),
     refuse_threshold: values['refuse-threshold'] && Number(values['refuse-threshold']),
+    moderation_model: values['moderation-model'],
     price_floor: values['price-floor'] && Number(values['price-floor']),
     price_ceiling: values['price-ceiling'] && Number(values['price-ceiling']),
     max_price: values['max-price'] && Number(values['max-price']),

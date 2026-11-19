@@ -2,8 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { esc } from '../../lib/html.js';
-import { billedTokens, interruptedTokens, textTokenBound } from '../../lib/credits.js';
-import { DEMAND_DECAY, DEMAND_RISE, defaultPrice, parametersInName, postedPrice, steppedMultiplier } from '../../lib/pricing.js';
+import { PROMPT_TOKENS_PER_REPLY_TOKEN, billedPromptTokens, billedRequest, billedTokens, interruptedTokens, promptTokenBound, textTokenBound, worstCaseTokens } from '../../lib/credits.js';
+import { KNOWN_MODELS } from '../../lib/model-sizes.js';
+import { DEMAND_DECAY, DEMAND_RISE, bitsPerWeight, defaultPrice, farAboveTypical, parametersInName, parametersOf, postedPrice, steppedMultiplier, typicalPrice } from '../../lib/pricing.js';
 import { MAX_EXCHANGED_PEERS, MAX_FRAGMENT_LENGTH, UNMETERED_REFUSAL, chatMessages, parseFrame, parseMessage } from '../../lib/protocol.js';
 import { NO_OBSERVATIONS, afterFailure, afterSuccess, inCooldown, rankProviders, successRate, tokensPerSecond } from '../../lib/provider-score.js';
 import { sseEvents } from '../../lib/sse.js';
@@ -48,27 +49,175 @@ test('a model name gives up its parameter count, and nothing that only looks lik
   for (const [name, parameters] of NAMED_SIZES) assert.equal(parametersInName(name), parameters, name);
 });
 
-test('the default price follows engine metadata, then the name, then the file size, else 1', () => {
-  const price = (name, parameters = 0, size_bytes = 0) => defaultPrice({ name, parameters, size_bytes });
-  assert.equal(price('qwen2.5:0.5b'), 1);
-  assert.equal(price('Qwen/Qwen2.5-1.5B-Instruct'), 2);
-  assert.equal(price('llama3.1:70b'), 70);
-  assert.equal(price('model.gguf', 7.2e9), 8, 'metadata alone');
-  assert.equal(price('llama3.1:70b', 8e9, 1e12), 8, 'metadata before the name');
-  assert.equal(price('llama3.1:70b', 0, 1e12), 70, 'the name before the file size');
-  assert.equal(price('model.gguf', 0, 4.5e9), 5, 'the file size as a last resort');
-  assert.equal(price('model.gguf'), 1);
+// Names as engines and hubs give them, with the size of the well-known model each one means.
+const KNOWN_SIZES = [
+  ['phi4:latest', 14_659_507_200],
+  ['microsoft/phi-4', 14_659_507_200],
+  ['mlx-community/phi-4-4bit', 14_659_507_200],
+  ['/models/phi-4-Q4_K_M.gguf', 14_659_507_200],
+  ['phi4-mini:latest', 3_836_021_760],
+  ['microsoft/Phi-4-mini-instruct', 3_836_021_760],
+  ['phi3:latest', 3.82e9],
+  ['mistral-large:latest', 122_610_069_504],
+  ['mistralai/Mistral-Large-Instruct-2411', 122_610_069_504],
+  ['mistral-small:latest', 23.6e9],
+  ['mistral-nemo:latest', 12_247_782_400],
+  ['mistralai/Mistral-Nemo-Instruct-2407', 12_247_782_400],
+  ['mistral:instruct', 7.25e9],
+  ['mixtral:latest', 46.7e9],
+  ['codestral:latest', 22.2e9],
+  ['devstral:latest', 23.6e9],
+  ['gemma3:latest', 3.88e9],
+  ['gemma2:latest', 9.24e9],
+  ['llama3.3:latest', 70.6e9],
+  ['llama3.2:latest', 3.21e9],
+  ['llama3.1:latest', 8.03e9],
+  ['llama3:latest', 8.03e9],
+  ['llama2:latest', 6.74e9],
+  ['codellama:latest', 6.74e9],
+  ['tinyllama:latest', 1.1e9],
+  ['llava:latest', 7.24e9],
+  ['deepseek-r1:latest', 8.19e9],
+  ['gpt-oss:latest', 20.9e9],
+  ['qwen3:latest', 8.19e9],
+  ['qwen2.5-coder:latest', 7.62e9],
+  ['qwen2.5:latest', 7.62e9],
+  ['qwq:latest', 32_763_876_352],
+  // A size the name states is believed before the table is asked.
+  ['gemma3:27b', 27e9],
+  ['deepseek-r1:70b', 70e9],
+  ['openai/gpt-oss-120b', 120e9],
+  // A variant, a successor or a fine-tune is another model, and unknown until it is listed.
+  ['phi4-multimodal:latest', 0],
+  ['phi3:medium', 0],
+  ['gemma3n:latest', 0],
+  ['mistral-large-3', 0],
+  ['someone/my-phi4-finetune', 0],
+  ['llama3.3-abliterated:latest', 0],
+  ['tests/fixtures/stories260K.gguf', 0],
+  ['gpt-4o', 0],
+];
+
+test('a well-known model that states no size is looked up, and nothing that only resembles one', () => {
+  for (const [name, parameters] of KNOWN_SIZES) assert.equal(parametersOf(name), parameters, name);
+  for (const [name, parameters] of NAMED_SIZES) assert.equal(parametersOf(name), parameters, name);
 });
 
-test('a default price is a positive integer that never falls as the parameter count grows', () => {
+test('every listed model has a size, a source that was read, and a name that reaches it', () => {
+  for (const { family, parameters, source } of KNOWN_MODELS) {
+    assert.ok(Number.isInteger(parameters) && parameters > 0, family);
+    assert.equal(new URL(source).protocol, 'https:', family);
+    assert.ok(KNOWN_SIZES.some(([, known]) => known === parameters), `no name in KNOWN_SIZES reaches ${family}`);
+  }
+});
+
+// Real names with the width of the weights each one states or implies.
+const NAMED_BITS = [
+  ['mlx-community/SmolLM-135M-Instruct-4bit', 4],
+  ['mlx-community/Phi-3-mini-4k-instruct-8bit', 8],
+  ['unsloth/Llama-3.2-3B-Instruct-bnb-4bit', 4],
+  ['/models/Llama-3.2-3B-Instruct-Q4_K_M.gguf', 4],
+  ['bartowski/Meta-Llama-3.1-8B-Instruct-GGUF/Meta-Llama-3.1-8B-Instruct-Q8_0.gguf', 8],
+  ['mradermacher/Llama-3.3-70B-Instruct-i1-GGUF/Llama-3.3-70B-Instruct.i1-IQ3_XS.gguf', 3],
+  ['Llama-3.2-3B-Instruct-f16.gguf', 16],
+  ['gemma-3-4b-it-BF16.gguf', 16],
+  ['model-F32.gguf', 16],
+  ['llama3.1:8b-instruct-q4_K_M', 4],
+  ['llama3.2:3b-instruct-q5_K_M', 5],
+  ['qwen2.5:7b-instruct-q6_K', 6],
+  ['llama3.1:8b-instruct-fp16', 16],
+  ['hf.co/bartowski/Llama-3.2-3B-Instruct-GGUF:Q8_0', 8],
+  ['Qwen/Qwen2.5-7B-Instruct-AWQ', 4],
+  ['TheBloke/Mistral-7B-Instruct-v0.2-GPTQ', 4],
+  ['Qwen/Qwen2.5-7B-Instruct-GPTQ-Int8', 8],
+  ['LoneStriker/Mistral-7B-Instruct-v0.2-4.0bpw-h6-exl2', 4],
+  // Ollama's plain tags are 4-bit builds.
+  ['llama3.3:70b', 4],
+  ['gpt-oss:20b', 4],
+  ['phi4:latest', 4],
+  // Nothing stated, and not in Ollama's form: weights as published.
+  ['meta-llama/Llama-3.3-70B-Instruct', 16],
+  ['Qwen/Qwen2.5-1.5B-Instruct', 16],
+  ['tests/fixtures/stories260K.gguf', 16],
+  ['C:\\models\\qwen2.5-7b-instruct.gguf', 16],
+  ['', 16],
+];
+
+test('a model name gives up how far its weights are compressed', () => {
+  for (const [name, bits] of NAMED_BITS) assert.equal(bitsPerWeight(name), bits, name);
+});
+
+test('the default price is one credit per started billion parameters, scaled by the width of the weights', () => {
+  const prices = [
+    ['qwen2.5:0.5b', 1],
+    ['Qwen/Qwen2.5-1.5B-Instruct', 2],
+    ['meta-llama/Llama-3.3-70B-Instruct', 70],
+    ['bartowski/Llama-3.3-70B-Instruct-GGUF/Llama-3.3-70B-Instruct-Q8_0.gguf', 35],
+    ['llama3.3:70b-instruct-q4_K_M', 18],
+    ['llama3.3:70b', 18],
+    ['llama3.3:latest', 18],
+    ['Qwen/Qwen2.5-7B-Instruct-AWQ', 2],
+    ['microsoft/phi-4', 15],
+    ['phi4:latest', 4],
+    ['mlx-community/SmolLM-135M-Instruct-4bit', 1],
+    // A model whose name gives no size costs the base price.
+    ['tests/fixtures/stories260K.gguf', 1],
+    ['', 1],
+  ];
+  for (const [name, price] of prices) assert.equal(defaultPrice(name), price, name);
+});
+
+// Ways a name states its width, widest first; a hub-style name without one is full precision.
+const WIDTHS = ['', '-fp16', '-8bit', '-Q6_K', '-Q5_K_M', '-Q4_K_M', '-AWQ', '-IQ3_XS', '-Q2_K'];
+
+test('a default price is a positive integer that never falls as the model grows and never rises as its weights shrink', () => {
   const random = generator(3);
-  const counts = Array.from({ length: 2000 }, () => Math.floor(10 ** (random() * 13))).sort((a, b) => a - b);
-  let previous = 1;
-  for (const parameters of [0, ...counts]) {
-    const price = defaultPrice({ name: '', parameters, size_bytes: 0 });
-    assert.ok(Number.isInteger(price) && price >= previous, `${parameters} parameters cost ${price} after ${previous}`);
-    assert.equal(defaultPrice({ name: '', parameters: 0, size_bytes: parameters }), price, 'a size is priced like a parameter count');
-    previous = price;
+  const sizes = Array.from({ length: 400 }, () => Math.floor(10 ** (random() * 6))).sort((a, b) => a - b);
+  const previous = WIDTHS.map(() => 1);
+  for (const millions of sizes) {
+    let wider = Infinity;
+    for (const [index, width] of WIDTHS.entries()) {
+      const name = `org/model-${millions}M-Instruct${width}`;
+      const price = defaultPrice(name);
+      assert.ok(Number.isInteger(price) && price >= 1, `${name} costs ${price}`);
+      assert.ok(price >= previous[index], `${name} costs ${price}, less than a smaller model`);
+      assert.ok(price <= wider, `${name} costs ${price}, more than the same model with wider weights`);
+      assert.ok(price <= Math.max(1, Math.ceil(millions / 1000)), `${name} costs ${price}, more than its parameters allow`);
+      previous[index] = price;
+      wider = price;
+    }
+  }
+});
+
+test('a provider and an asker work out the same default price, whatever size the provider advertises', () => {
+  const random = generator(5);
+  for (const [name] of [...NAMED_SIZES, ...KNOWN_SIZES, ...NAMED_BITS]) {
+    if (!name) continue;
+    const inflated = { model_id: 'm', name, size_bytes: Math.floor(random() * 1e12), parameters: Math.floor(random() * 1e12), price: 1 + Math.floor(random() * 1000) };
+    const [seen] = parseMessage(JSON.stringify({ type: 'catalog', models: [inflated] })).models;
+    assert.equal(defaultPrice(seen.name), defaultPrice(name), name);
+  }
+});
+
+test('the typical price is the median of those posted, and only a price well above it stands out', () => {
+  assert.equal(typicalPrice([]), null);
+  assert.equal(typicalPrice([7]), 7);
+  assert.equal(typicalPrice([1, 4]), 2.5);
+  assert.equal(typicalPrice([9, 1, 2]), 2);
+  assert.deepEqual([1, 2, 4, 5].map(price => farAboveTypical(price, 2)), [false, false, false, true]);
+  assert.equal(farAboveTypical(1000, null), false);
+
+  const random = generator(6);
+  for (let run = 0; run < 500; run++) {
+    const prices = Array.from({ length: 1 + Math.floor(random() * 9) }, () => 1 + Math.floor(random() * 50));
+    const typical = typicalPrice(prices);
+    assert.ok(prices.filter(price => price <= typical).length * 2 >= prices.length);
+    assert.ok(prices.filter(price => price >= typical).length * 2 >= prices.length);
+    assert.equal(typicalPrice([...prices].reverse()), typical, 'the order they arrive in does not matter');
+    // One peer asking any amount cannot make itself look typical among three honest ones.
+    const honest = [typical, typical, typical];
+    assert.equal(typicalPrice([...honest, 1e9]), typical);
+    assert.equal(farAboveTypical(Math.min(...prices), typical), false, 'the best price is never far above the typical one');
   }
 });
 
@@ -77,7 +226,7 @@ test('demand moves a price only between its floor and ceiling, up when busy and 
   for (let run = 0; run < 200; run++) {
     const floor = 0.5 + random() * 3;
     const ceiling = floor + random() * 4;
-    const model = { name: '', parameters: Math.floor(10 ** (random() * 12)), size_bytes: 0 };
+    const model = `org/model-${1 + Math.floor(random() * 400)}B`;
     let multiplier = floor;
     for (let step = 0; step < 60; step++) {
       const busy = random() < 0.5;
@@ -97,7 +246,7 @@ test('demand moves a price only between its floor and ceiling, up when busy and 
   // Bounds that moved since the last request pull the multiplier back inside them.
   assert.equal(steppedMultiplier(4, false, 1, 2), 2);
   assert.equal(steppedMultiplier(1, true, 3, 4), 3);
-  assert.equal(postedPrice({ name: 'llama3.1:70b', parameters: 0, size_bytes: 0 }, 1.5), 105);
+  assert.equal(postedPrice('meta-llama/Llama-3.1-70B-Instruct', 1.5), 105);
 });
 
 // A provider as the ranking sees it; `history` lists outcomes, oldest first.
@@ -253,6 +402,51 @@ test('a reply that stopped early is billed for its text alone, the same on both 
   }
 });
 
+const sampleMessages = random =>
+  Array.from({ length: 1 + Math.floor(random() * 6) }, () => ({ role: random() < 0.5 ? 'user' : 'assistant', content: sampleText(random) }));
+
+test('a request is billed for its prompt too: from the text both ends hold, capped by the engine\'s count, and only when a reply came', () => {
+  const random = generator(7);
+  const stopped = 'Peer disconnected';
+  for (let i = 0; i < 2000; i++) {
+    const messages = sampleMessages(random);
+    const bound = promptTokenBound(messages);
+    assert.ok(Number.isInteger(bound) && bound > 0);
+    assert.ok(promptTokenBound([...messages, { role: 'user', content: '' }]) > bound, 'every message counts for something');
+    const longer = messages.map((message, at) => (at ? message : { ...message, content: message.content + sampleText(random) }));
+    assert.ok(promptTokenBound(longer) >= bound, 'more text never counts for less');
+
+    const reported = Math.floor(random() * 2 * bound);
+    assert.equal(billedPromptTokens(messages, reported), Math.min(reported, bound));
+    for (const bogus of [undefined, null, -1, 1.5, NaN, Infinity, '9']) assert.equal(billedPromptTokens(messages, bogus), bound);
+
+    const text = sampleText(random);
+    const maxTokens = 1 + Math.floor(random() * 300);
+    const usage = { completion_tokens: Math.floor(random() * 300), prompt_tokens: reported };
+    const promptCost = tokens => Math.ceil(tokens / PROMPT_TOKENS_PER_REPLY_TOKEN);
+    const whole = billedRequest(messages, text, maxTokens, { usage });
+    assert.equal(whole.reply, billedTokens(text, usage.completion_tokens, maxTokens));
+    assert.equal(whole.total, whole.reply ? whole.reply + promptCost(Math.min(reported, bound)) : 0);
+    // No engine counted the prompt of a reply that stopped early, so it is billed at its bound.
+    const cut = billedRequest(messages, text, maxTokens, { error: stopped });
+    assert.equal(cut.reply, interruptedTokens(text, stopped, maxTokens));
+    assert.equal(cut.total, cut.reply ? cut.reply + promptCost(bound) : 0);
+    assert.deepEqual(billedRequest(messages, text, maxTokens, { error: UNMETERED_REFUSAL }), { reply: 0, total: 0 });
+    assert.deepEqual(billedRequest(messages, '', maxTokens, { usage }), { reply: 0, total: 0 }, 'a prompt nobody answered is free');
+
+    for (const bill of [whole, cut]) {
+      assert.ok(Number.isInteger(bill.total) && bill.total >= bill.reply);
+      assert.ok(bill.total <= worstCaseTokens(messages, maxTokens), 'never more than was set aside before serving');
+    }
+
+    // The asking side bills from what crossed the wire and reaches the same figures.
+    const request = parseMessage(JSON.stringify({ type: 'request', job_id: 'j', model_id: 'm', messages, max_tokens: maxTokens, price: 1 }));
+    const response = parseMessage(JSON.stringify({ type: 'response', job_id: 'j', usage }));
+    assert.deepEqual(billedRequest(request.messages, overTheWire(text, random), request.max_tokens, { usage: response.usage }), whole);
+    assert.deepEqual(billedRequest(request.messages, overTheWire(text, random), request.max_tokens, { error: stopped }), cut);
+  }
+});
+
 // A byte stream that hands out `text` in pieces of random size, as a network would.
 function inPieces(text, random) {
   const bytes = new TextEncoder().encode(text);
@@ -286,7 +480,7 @@ const VALID_MESSAGES = [
   { type: 'announce', nickname: 'ada' },
   { type: 'announce', nickname: '' },
   { type: 'peers', peers: [{ peer_id: 'b'.repeat(32), address: 'endpointabc' }] },
-  { type: 'catalog', models: [{ model_id: 'f'.repeat(40), name: 'qwen2.5:0.5b', size_bytes: 1200, parameters: 494032768, price: 3 }] },
+  { type: 'catalog', models: [{ model_id: 'f'.repeat(40), name: 'qwen2.5:0.5b', size_bytes: 1200, price: 3 }] },
   { type: 'request', job_id: 'job1', model_id: 'f'.repeat(40), messages: CHAT, max_tokens: 64, price: 3 },
   { type: 'fragment', job_id: 'job1', text: 'Hi' },
   { type: 'fragment', job_id: 'job1', text: 'x'.repeat(MAX_FRAGMENT_LENGTH) },
@@ -333,7 +527,7 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
       // A model nobody could bill for is not listed at all.
       ...[undefined, 0, -3, 2.5, '2', 1e300].map(price => ({ model_id: 'm', name: 'unpriced', price }))],
   }));
-  assert.deepEqual(catalog.models, [{ model_id: '"><img src=x>', name: '', size_bytes: 0, parameters: 0, price: 2 }]);
+  assert.deepEqual(catalog.models, [{ model_id: '"><img src=x>', name: '', size_bytes: 0, price: 2 }]);
   assert.deepEqual(parseMessage(JSON.stringify({ type: 'announce', nickname: 'x'.repeat(99) })).nickname, 'x'.repeat(24));
 
   // However many addresses a peer passes on, only so many are read, and only whole ones.

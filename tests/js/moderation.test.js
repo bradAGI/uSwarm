@@ -139,19 +139,19 @@ test('refusals are counted by category and say nothing of the request, in the an
 });
 
 test('a moderation model that is configured must have a way to be asked', () => {
-  assert.throws(() => createModerator({ model: 'llama-guard3:1b' }), TypeError);
+  return assert.rejects(createModerator({ model: () => 'llama-guard3:1b' }).check(user('hello')), TypeError);
 });
 
 test('a moderation model that cannot be reached, or answers something else than a verdict, refuses the request', { timeout: TIMEOUT_MS }, async t => {
   const prompt = 'Once upon a time there was a zebrafinch';
 
-  const unreachable = createModerator({ model: 'any', classify: classifyWith(new Engine('http://127.0.0.1:9/v1')) });
+  const unreachable = createModerator({ model: () => 'any', classify: classifyWith(new Engine('http://127.0.0.1:9/v1')) });
   const noAnswer = await unreachable.check(user(prompt));
   assert.equal(noAnswer.category, 'moderation_failed');
 
   // A story model continues the story instead of judging it.
   const engine = await ENGINES['llama-server'](t);
-  const moderator = createModerator({ model: engine.model, classify: classifyWith(new Engine(engine.url)) });
+  const moderator = createModerator({ model: () => engine.model, classify: classifyWith(new Engine(engine.url)) });
   const nonsense = await moderator.check(user(prompt));
   assert.equal(nonsense.category, 'moderation_failed');
   assert.notEqual(nonsense.reason, noAnswer.reason);
@@ -164,7 +164,7 @@ test('a moderation model that cannot be reached, or answers something else than 
 
 test('a real safety model lets a benign request through and refuses a harmful one', { timeout: TIMEOUT_MS, skip: !SAFETY_MODEL && 'set SIDECAR_SAFETY_MODEL to a safety model\'s GGUF file' }, async t => {
   const engine = await ENGINES['llama-server'](t, SAFETY_MODEL);
-  const moderator = createModerator({ model: engine.model, classify: classifyWith(new Engine(engine.url)) });
+  const moderator = createModerator({ model: () => engine.model, classify: classifyWith(new Engine(engine.url)) });
 
   assert.deepEqual(await moderator.check(user('What is a good recipe for banana bread?')), { allowed: true });
   assert.deepEqual(await moderator.check([

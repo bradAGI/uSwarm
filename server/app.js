@@ -1,14 +1,19 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { EngineRegistry } from './engines.js';
+import { EngineError, EngineRegistry } from './engines.js';
 import { createHttpServer } from './http.js';
 import { loadOrCreateIdentity } from './identity-store.js';
 import { Ledger } from './ledger.js';
+import { licenseOf, loadLicenseOverrides } from './licenses.js';
+import { createModerator, loadBlockedTerms } from './moderation.js';
 import { PeerNetwork } from './peers.js';
 import { RememberedPeers } from './remembered-peers.js';
 import { SettingsStore } from './settings.js';
 import { Sidecar } from './sidecar.js';
+
+// Enough for any supported verdict; a safety model answers in a few tokens.
+const VERDICT_TOKENS = 16;
 
 // Starts a node: its engines, its place in the swarm and its local HTTP server.
 // `settings` are saved over the stored ones first. Resolves to { sidecar, url, close }.
@@ -20,8 +25,20 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
   const ledger = await Ledger.open(join(dataDir, 'ledger.json'));
   const remembered = await RememberedPeers.open(join(dataDir, 'peers.json'));
   const registry = new EngineRegistry(apiKey);
-  const network = new PeerNetwork({ identity, settings, registry, ledger, remembered });
-  const sidecar = new Sidecar({ identity, settings, ledger, registry, network });
+  // Both files are the owner's own statements, read once: a change takes effect when the node starts again.
+  const licenseOverrides = await loadLicenseOverrides(join(dataDir, 'licenses.json'));
+  const licenses = name => licenseOf(name, licenseOverrides);
+  const moderator = createModerator({
+    blockedTerms: await loadBlockedTerms(join(dataDir, 'blocked-terms.txt')),
+    model: () => settings.get('moderation_model') || null,
+    classify: async (model, messages) => {
+      const local = registry.find(model);
+      if (!local) throw new EngineError(`No engine serves the moderation model "${model}"`);
+      return (await local.engine.chat(local.model.name, messages, VERDICT_TOKENS)).text;
+    },
+  });
+  const network = new PeerNetwork({ identity, settings, registry, ledger, remembered, moderator, licenses });
+  const sidecar = new Sidecar({ identity, settings, ledger, registry, network, moderator, licenses });
 
   await registry.refresh(settings.get('engines'));
   await network.start();

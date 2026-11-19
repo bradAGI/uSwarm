@@ -1,7 +1,7 @@
 import { readFile, rename, writeFile } from 'node:fs/promises';
 
 import { DEFAULT_REFUSE_THRESHOLD } from '../lib/credits.js';
-import { MAX_NICKNAME_LENGTH } from '../lib/protocol.js';
+import { MAX_NAME_LENGTH, MAX_NICKNAME_LENGTH } from '../lib/protocol.js';
 import { DEFAULT_DHT_BOOTSTRAP } from './dht.js';
 import { DEFAULT_NOSTR_RELAYS } from './discovery.js';
 import { DEFAULT_IROH_RELAYS } from './swarm.js';
@@ -26,6 +26,8 @@ export const DEFAULT_SETTINGS = {
   max_tokens: 2048,
   // Names of models, as the engines report them, that are never offered to peers.
   private_models: [],
+  // Name of a safety model one of the engines serves, asked about every peer request before it is answered. Empty for none.
+  moderation_model: '',
   // Most peer requests served at once, across all peers.
   max_concurrent: 4,
   // Demand moves each model's price between these two multiples of its default price.
@@ -60,6 +62,7 @@ const RULES = {
   iroh_relays: [urlList(['http:', 'https:']), 'Each iroh relay must be an http or https URL'],
   refuse_threshold: [v => Number.isInteger(v) && v < 0, 'Must be a negative integer'],
   max_tokens: positiveInteger,
+  moderation_model: [v => typeof v === 'string' && v.length <= MAX_NAME_LENGTH, `Must be a model name of ${MAX_NAME_LENGTH} characters or less`],
   max_concurrent: positiveInteger,
   price_floor: positiveNumber,
   price_ceiling: positiveNumber,
