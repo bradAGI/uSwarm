@@ -1,0 +1,71 @@
+// The installer, run for real: in disposable Linux containers, and on a Mac inside a scratch
+// home directory. Needs Docker and the network (npm, and the container images on first use).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile, spawn } from 'node:child_process';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const exec = promisify(execFile);
+const ROOT = fileURLToPath(new URL('../..', import.meta.url));
+const TIMEOUT_MS = 900_000;
+// Debian, with systemd and git added by tests/install/Dockerfile.
+const DEBIAN = 'sidecar-install-test:debian';
+// Another family: musl instead of glibc, BusyBox account tools, no systemd.
+const ALPINE = 'node:22-alpine';
+const SHELLCHECK = 'koalaman/shellcheck:stable';
+// The tree is mounted read-only: the installer may write nowhere in it.
+const MOUNT = ['-v', `${ROOT}:/src:ro`];
+const CHECK = ['node', '/src/tests/install/check.js'];
+
+const docker = (...args) => exec('docker', args, { maxBuffer: 64 * 1024 * 1024 });
+
+// Runs a check and fails with its whole output, which is where the reason is.
+async function passes(run) {
+  try {
+    await run();
+  } catch (e) {
+    if (e.stdout === undefined) throw e;
+    assert.fail(`${e.message}\n${e.stdout}\n${e.stderr}`);
+  }
+}
+
+test.before(() => docker('build', '-q', '-t', DEBIAN, join(ROOT, 'tests/install')), { timeout: TIMEOUT_MS });
+
+test('the installer is clean POSIX shell', { timeout: TIMEOUT_MS }, () =>
+  passes(() => docker('run', '--rm', ...MOUNT, SHELLCHECK, '--shell=sh', '/src/scripts/install.sh')));
+
+for (const [image, source] of [[DEBIAN, 'dir'], [DEBIAN, 'git'], [ALPINE, 'tarball']]) {
+  test(`a machine-wide install from a ${source} on ${image} runs, upgrades and is removed whole`, { timeout: TIMEOUT_MS }, () =>
+    passes(() => docker('run', '--rm', ...MOUNT, image, ...CHECK, 'system', source)));
+}
+
+for (const image of [DEBIAN, ALPINE]) {
+  test(`a per-user install on ${image} runs and is removed whole`, { timeout: TIMEOUT_MS }, () =>
+    passes(() => docker('run', '--rm', '--user', 'node', ...MOUNT, image, ...CHECK, 'user')));
+}
+
+test('under a running systemd the service starts as its own user, inside its sandbox', { timeout: TIMEOUT_MS }, async t => {
+  const { stdout } = await docker('run', '-d', '-t', '--privileged', '--cgroupns=private', '--tmpfs', '/run', '--tmpfs', '/run/lock', '--tmpfs', '/tmp',
+    ...MOUNT, DEBIAN, '/lib/systemd/systemd', '--show-status=true');
+  const container = stdout.trim();
+  t.after(() => docker('rm', '-f', container));
+  // systemd reports each step of its start on the console, which is the container's log.
+  const log = spawn('docker', ['logs', '-f', container], { stdio: ['ignore', 'pipe', 'inherit'] });
+  for await (const line of createInterface({ input: log.stdout })) {
+    if (line.includes('multi-user.target')) break;
+  }
+  log.kill();
+  await passes(() => docker('exec', container, ...CHECK, 'booted'));
+});
+
+test('a per-user install on macOS runs from a scratch home and is removed whole', { timeout: TIMEOUT_MS, skip: process.platform !== 'darwin' && 'macOS only' }, async () => {
+  const home = await mkdtemp(join(tmpdir(), 'sidecar-home-'));
+  // XDG variables of the real session would lead the installer out of the scratch home.
+  const { XDG_DATA_HOME, XDG_CONFIG_HOME, ...env } = process.env;
+  await passes(() => exec('node', [join(ROOT, 'tests/install/check.js'), 'user'], { env: { ...env, HOME: home } }));
+});

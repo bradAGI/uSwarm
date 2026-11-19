@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { chatMessages } from '../lib/protocol.js';
 import { InvalidSettings } from './settings.js';
 import { CHAT_MODES, ChatError } from './sidecar.js';
+import { StarterError } from './starter.js';
 
 const APP_ROOT = new URL('..', import.meta.url);
 
@@ -129,6 +130,30 @@ async function answerChat(sidecar, request, response) {
   return sendJson(response, 200, completion(await sidecar.chat({ ...chat, signal: client.signal })));
 }
 
+// Reports the download of a starter model as server-sent events: its progress as it moves,
+// then how it ended, as { outcome } or { error }. Nothing is sent before the first progress,
+// so a download that cannot begin is answered with an ordinary error status. A client that
+// hangs up cancels its download.
+async function streamStarterPull(sidecar, request, response) {
+  const { model } = await readJson(request);
+  const client = new AbortController();
+  response.on('close', () => client.abort());
+  const send = event => {
+    if (!response.headersSent) response.writeHead(200, EVENT_STREAM_HEADERS);
+    response.write(`data: ${JSON.stringify(event)}\n\n`);
+  };
+  let ending;
+  try {
+    ending = { outcome: await sidecar.pullStarterModel(model, { onProgress: send, signal: client.signal }) };
+  } catch (e) {
+    if (!(e instanceof StarterError) || !response.headersSent) throw e;
+    ending = { error: { message: e.message } };
+  }
+  if (response.destroyed) return;
+  send(ending);
+  response.end('data: [DONE]\n\n');
+}
+
 function modelList({ engines, network_models }) {
   const entry = owner => model => ({ id: model.name, object: 'model', owned_by: owner, sidecar: { model_id: model.model_id } });
   return {
@@ -164,6 +189,17 @@ export function createHttpServer(sidecar) {
       return sidecar.state();
     },
     'GET /v1/models': () => modelList(sidecar.state()),
+    'GET /api/starter': () => sidecar.starterStatus(),
+    // The body says nothing; reading it is what keeps another website from posting here.
+    'POST /api/starter/start': async request => {
+      await readJson(request);
+      return sidecar.startStarterEngine();
+    },
+    'POST /api/starter/cancel': async request => {
+      await readJson(request);
+      sidecar.cancelStarterPull();
+      return sidecar.starterStatus();
+    },
   };
 
   async function handle(request, response) {
@@ -171,6 +207,7 @@ export function createHttpServer(sidecar) {
     const { pathname } = new URL(request.url, 'http://localhost');
     if (request.method === 'GET' && pathname === '/api/events') return streamState(sidecar, request, response);
     if (request.method === 'POST' && pathname === '/v1/chat/completions') return answerChat(sidecar, request, response);
+    if (request.method === 'POST' && pathname === '/api/starter/pull') return streamStarterPull(sidecar, request, response);
     if (request.method === 'GET' && Object.hasOwn(STATIC_FILES, pathname)) {
       const [file, type] = STATIC_FILES[pathname];
       return response.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' })
@@ -183,7 +220,7 @@ export function createHttpServer(sidecar) {
 
   return createServer((request, response) => {
     handle(request, response).catch(e => {
-      const status = e instanceof HttpError || e instanceof ChatError ? e.status : e instanceof InvalidSettings ? 400 : 500;
+      const status = e instanceof HttpError || e instanceof ChatError || e instanceof StarterError ? e.status : e instanceof InvalidSettings ? 400 : 500;
       if (status === 500) console.error('[http]', e);
       // A reply that has begun, or a client that has left, cannot be given an error status any more.
       if (response.headersSent || response.destroyed) return response.destroy();

@@ -1,6 +1,7 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { OLLAMA_URL } from './detect.js';
 import { EngineError, EngineRegistry } from './engines.js';
 import { createHttpServer } from './http.js';
 import { loadOrCreateIdentity } from './identity-store.js';
@@ -11,13 +12,15 @@ import { PeerNetwork } from './peers.js';
 import { RememberedPeers } from './remembered-peers.js';
 import { SettingsStore } from './settings.js';
 import { Sidecar } from './sidecar.js';
+import { Starter } from './starter.js';
 
 // Enough for any supported verdict; a safety model answers in a few tokens.
 const VERDICT_TOKENS = 16;
 
 // Starts a node: its engines, its place in the swarm and its local HTTP server.
-// `settings` are saved over the stored ones first. Resolves to { sidecar, url, close }.
-export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings: initial = {}, apiKey }) {
+// `settings` are saved over the stored ones first. `ollamaUrl` is where a starter model is
+// fetched through Ollama. Resolves to { sidecar, url, close }.
+export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings: initial = {}, apiKey, ollamaUrl = OLLAMA_URL }) {
   await mkdir(dataDir, { recursive: true });
   const identity = await loadOrCreateIdentity(join(dataDir, 'identity.json'));
   const settings = await SettingsStore.open(join(dataDir, 'settings.json'));
@@ -38,7 +41,8 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
     },
   });
   const network = new PeerNetwork({ identity, settings, registry, ledger, remembered, moderator, licenses });
-  const sidecar = new Sidecar({ identity, settings, ledger, registry, network, moderator, licenses });
+  const starter = new Starter({ engineUrl: ollamaUrl });
+  const sidecar = new Sidecar({ identity, settings, ledger, registry, network, moderator, licenses, starter });
 
   await registry.refresh(settings.get('engines'));
   await network.start();

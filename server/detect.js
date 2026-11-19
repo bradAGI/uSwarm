@@ -1,11 +1,15 @@
 // Finds inference servers already running on this machine, so the owner picks
 // from a list instead of typing addresses.
 
+export const OLLAMA_URL = 'http://localhost:11434/v1';
+
 // Where each engine listens when started with its defaults.
 export const KNOWN_ENGINES = [
-  { name: 'Ollama', url: 'http://localhost:11434/v1' },
+  { name: 'Ollama', url: OLLAMA_URL },
   { name: 'LM Studio', url: 'http://localhost:1234/v1' },
-  { name: 'llama-server, MLX or LocalAI', url: 'http://localhost:8080/v1' },
+  { name: 'llama-server', url: 'http://localhost:9931/v1' },
+  // MLX's and LocalAI's default, and llama-server's in builds that do not use 9931.
+  { name: 'MLX, LocalAI or llama-server', url: 'http://localhost:8080/v1' },
   { name: 'vLLM', url: 'http://localhost:8000/v1' },
   { name: 'Jan', url: 'http://localhost:1337/v1' },
   { name: 'KoboldCpp', url: 'http://localhost:5001/v1' },

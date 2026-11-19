@@ -9,6 +9,8 @@
     "start": "node server/node.js",
     "desktop": "electron .",
     "test": "node --test tests/js/*.test.js",
+    "test:install": "node --test tests/install/*.test.js",
+    "test:starter": "node --test tests/starter/*.test.js",
     "dist": "electron-builder"
   },
   "build": {

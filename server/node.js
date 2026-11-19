@@ -86,7 +86,8 @@ async function main() {
   // One JSON object on the first line, so a program that starts the node can find it.
   console.log(JSON.stringify({ event: 'ready', peer_id: node.sidecar.peerId, url: node.url }));
   console.log(`Sidecar is running. Open ${node.url}`);
-  // Asked to stop, the node leaves its peers and finishes writing what it remembers of them.
+  // Asked to stop, the node leaves its peers, finishes writing what it remembers of them, and stops
+  // any Ollama it started, which must not outlive it.
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => node.close().then(() => process.exit(0)).catch(fail));
 }
 

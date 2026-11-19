@@ -1,0 +1,134 @@
+// The starter on a machine where no Ollama answers: what it finds, what it refuses, and
+// what the page offers. The paths that need a running Ollama are in tests/starter/.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { delimiter, join } from 'node:path';
+import { promisify } from 'node:util';
+
+import { _electron as electron } from 'playwright';
+
+import { licenseOf } from '../../server/licenses.js';
+import { OLLAMA, PERMISSIVE_LICENSES, STARTER_MODELS } from '../../server/starter-data.js';
+import { findBinary, offeredModels } from '../../server/starter.js';
+import { startSidecar } from '../../server/app.js';
+import { ROOT, freePort, request, scratchDir } from './helpers.js';
+
+const TIMEOUT_MS = 120_000;
+const ALONE = { nostr_relays: [], iroh_relays: [] };
+const HERE = { platform: process.platform, env: process.env, homeDir: homedir() };
+// Whether this machine has Ollama decides which of the two offers it can show.
+const ollamaPath = await findBinary(OLLAMA, HERE);
+
+// A node whose starter looks for Ollama at an address where nothing listens.
+async function startNodeWithoutOllama(t) {
+  const dataDir = await scratchDir();
+  const ollamaUrl = `http://127.0.0.1:${await freePort()}/v1`;
+  const node = await startSidecar({ dataDir, port: 0, settings: ALONE, ollamaUrl });
+  t.after(() => node.close());
+  return { node, dataDir, ollamaUrl };
+}
+
+async function program(directory, name, mode = 0o755) {
+  await mkdir(directory, { recursive: true });
+  await writeFile(join(directory, name), '#!/bin/sh\n');
+  await chmod(join(directory, name), mode);
+  return join(directory, name);
+}
+
+test('an engine\'s program is found on PATH first, then where its installer puts it, and only if it can be run', async () => {
+  const root = await scratchDir();
+  const engine = { binary: 'engine', locations: { linux: ['~/apps/bin'], win32: ['%APPS%/Engine'] } };
+  const where = { platform: 'linux', env: { PATH: [join(root, 'empty'), join(root, 'path')].join(delimiter), APPS: join(root, 'apps') }, homeDir: join(root, 'home') };
+  assert.equal(await findBinary(engine, where), null);
+
+  // A file that cannot be run and a directory of that name are not the program.
+  await program(join(root, 'path'), 'engine', 0o644);
+  await mkdir(join(root, 'home/apps/bin/engine'), { recursive: true });
+  assert.equal(await findBinary(engine, where), null);
+
+  const windows = await program(join(root, 'apps/Engine'), 'engine.exe');
+  assert.equal(await findBinary(engine, { ...where, platform: 'win32' }), windows);
+  assert.equal(await findBinary(engine, { ...where, platform: 'darwin' }), null);
+
+  await chmod(join(root, 'path/engine'), 0o755);
+  assert.equal(await findBinary(engine, where), join(root, 'path/engine'));
+});
+
+test('every starter model is one the license table lets anyone serve, and nothing else is ever offered', () => {
+  assert.deepEqual(offeredModels().map(model => model.name), STARTER_MODELS.map(model => model.name));
+  for (const model of offeredModels()) {
+    const license = licenseOf(model.name);
+    assert.deepEqual([license.paid_serving, license.sharing], ['allowed', 'allowed'], model.name);
+    assert.ok(PERMISSIVE_LICENSES.includes(model.license), model.name);
+    assert.ok(Number.isInteger(model.size_bytes) && model.size_bytes > 0, model.name);
+    assert.ok(URL.canParse(model.source_url) && !Number.isNaN(Date.parse(model.verified_on)), model.name);
+  }
+  // Licenses with use restrictions, a research-only license, and a model nobody has read a license for.
+  const restricted = ['gemma3:1b', 'llama3.2:1b', 'qwen2.5:3b', 'mystery:1b'].map(name => ({ name }));
+  assert.deepEqual(offeredModels(restricted), []);
+});
+
+test('with no Ollama answering, the node says what is installed and refuses what it cannot do', { timeout: TIMEOUT_MS }, async t => {
+  const { node, dataDir, ollamaUrl } = await startNodeWithoutOllama(t);
+
+  const { status, body } = await request(node, 'GET', '/api/starter');
+  assert.equal(status, 200);
+  // The command is offered only where the program it begins with exists.
+  const install = OLLAMA.install_command[process.platform];
+  const installCommand = install && await findBinary(install.needs, HERE) ? install.command : null;
+  assert.deepEqual(body.ollama, {
+    engine_url: ollamaUrl, running: false, version: null, path: ollamaPath, started_here: false,
+    download_url: OLLAMA.download_url[process.platform], install_command: installCommand,
+  });
+  assert.equal(body.pull, null);
+  assert.deepEqual(body.models.map(model => [model.name, model.size_bytes, model.pulled]), STARTER_MODELS.map(model => [model.name, model.size_bytes, false]));
+  // The test suite itself needs llama-server on PATH, so the starter must have seen it.
+  const { stdout } = await promisify(execFile)('sh', ['-c', 'command -v llama-server']);
+  assert.equal(body.other_engines.find(engine => engine.name === 'llama-server').path, stdout.trim());
+
+  const refused = async (path, payload, headers) => {
+    const reply = await request(node, 'POST', path, payload, headers);
+    return reply.status;
+  };
+  assert.equal(await refused('/api/starter/pull', { model: 'not-a-starter-model' }), 400);
+  assert.equal(await refused('/api/starter/pull', {}), 400);
+  // Ollama cannot be reached: an ordinary error, not a stream that never says so.
+  assert.equal(await refused('/api/starter/pull', { model: STARTER_MODELS[0].name }), 502);
+  assert.equal(await refused('/api/starter/cancel', {}), 409);
+  // Another website can post a form, but not JSON.
+  assert.equal(await refused('/api/starter/start', {}, { 'Content-Type': 'text/plain' }), 415);
+  assert.equal(await refused('/api/starter/cancel', {}, { 'Content-Type': 'text/plain' }), 415);
+
+  assert.equal((await request(node, 'GET', '/api/starter')).body.pull, null);
+  assert.deepEqual(JSON.parse(await readFile(join(dataDir, 'settings.json'), 'utf8')).engines, []);
+});
+
+test('starting Ollama is refused where it is not installed', { timeout: TIMEOUT_MS, skip: ollamaPath !== null && `Ollama is installed at ${ollamaPath}` }, async t => {
+  const { node } = await startNodeWithoutOllama(t);
+  const reply = await request(node, 'POST', '/api/starter/start', {});
+  assert.equal(reply.status, 409);
+  assert.equal((await request(node, 'GET', '/api/starter')).body.ollama.started_here, false);
+});
+
+test('the page of a node with no model offers Ollama: its download where it is missing, a start where it is idle', { timeout: TIMEOUT_MS }, async t => {
+  const { node } = await startNodeWithoutOllama(t);
+  const app = await electron.launch({ args: [join(ROOT, 'tests/js/page-window.js'), node.url] });
+  t.after(() => app.close());
+  const page = await app.firstWindow();
+  await page.locator('#disclaimer-accept-btn').click();
+  await page.locator('#nav [data-filter="local"]').click();
+
+  if (ollamaPath) {
+    await page.locator('#starter-start').waitFor();
+    assert.equal(await page.locator('#starter-download').count(), 0);
+  } else {
+    await page.locator('#starter-download').waitFor();
+    assert.equal(await page.locator('#starter-download').getAttribute('href'), OLLAMA.download_url[process.platform]);
+    assert.equal(await page.locator('#starter-start').count(), 0);
+  }
+  // No model can be downloaded before Ollama runs.
+  assert.equal(await page.locator('[data-starter-pull]').count(), 0);
+});
