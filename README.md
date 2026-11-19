@@ -58,9 +58,88 @@ docker compose up -d --build
 
 An engine running on the Docker host is reached as `http://host.docker.internal:<port>/v1`. Behind Docker's network a node may reach some peers only through a relay, which is slower than a direct connection; run the node directly if that matters.
 
+To keep a node running in the background on a server, see [Run on a server](#run-on-a-server).
+
 ### Installers
 
 `npm run dist` builds an installer for the platform it runs on: a `.dmg` on macOS, an NSIS installer on Windows, an AppImage on Linux. Build each one on its own platform.
+
+## Run on a server
+
+`scripts/install.sh` installs a node on Linux or macOS and sets up a service that starts it at boot and restarts it if it fails. It needs Node.js 22 or newer and git, and installs neither: if Node.js is missing or too old it says where to get it and stops. Distribution packages are often older than that, and adding a third-party package source for you would mean running one more script as root.
+
+Download it, read it, then run it:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/bradAGI/sidecar/v3.0.0/scripts/install.sh
+less install.sh
+sudo sh install.sh        # the whole machine; without sudo, only your own account
+```
+
+The one-line form does the same without the reading:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/bradAGI/sidecar/v3.0.0/scripts/install.sh | sudo sh
+```
+
+**What you are trusting.** Piping a script from the network into a shell runs whatever the server sends, as the user you run it as; nothing checks the script first. Beyond that, the installer fetches the release with git and installs its dependencies from the npm registry:
+
+- A tag or branch (`--version v3.0.0`, the default, or `--ref <name>`) is whatever the repository host says it is. The installer checks that the commit it fetched is the one the host names for that tag and prints the commit id, which you can compare with the release page. That catches a mix-up, not a host that lies.
+- A full commit id (`--ref <40 hex digits>`) pins the content: git checks every object against it.
+- Dependencies are the versions in `package-lock.json`, each checked by npm against the hash recorded there. Their install scripts are not run.
+
+The script never calls `sudo` itself. What it does depends on who runs it:
+
+| | As root | As yourself |
+|---|---|---|
+| Files | `/opt/sidecar` | `~/.local/share/sidecar` |
+| Command | `/usr/local/bin/sidecar` | `~/.local/bin/sidecar` |
+| Options | `/etc/sidecar/sidecar.env` | `~/.config/sidecar/sidecar.env` |
+| Data (identity, settings, ledger) | `/var/lib/sidecar` | `~/.sidecar` |
+| Runs as | a new system user, `sidecar` | you |
+| Service | systemd unit `sidecar.service` | systemd user unit (Linux), launchd agent `app.sidecar.node` (macOS) |
+
+On macOS only the per-user install exists. The system unit runs the node with no new privileges, a read-only file system apart from its data directory, no access to home directories, and a private `/tmp`; for that reason a system-wide install refuses a Node.js that lives in a home directory (nvm, for instance). A systemd user unit stops when you log out unless you turn lingering on: `loginctl enable-linger $USER`. On a system without systemd, such as Alpine, everything but the service is installed: have your init system run `/usr/local/bin/sidecar` as the `sidecar` user.
+
+```bash
+systemctl status sidecar            # as yourself: systemctl --user status sidecar
+journalctl -u sidecar -f
+sudoedit /etc/sidecar/sidecar.env   # then: sudo systemctl restart sidecar
+```
+
+The options file is created once and never overwritten. It sets the engines, the port, the relays and the engines' bearer token; every line starts commented out, and a value set there is applied at each start, over what the Settings page saved.
+
+Other options: `--prefix <dir>`, `--source <directory or tarball>` to install from a copy you already have, `--repo <url>` for a mirror, `--no-start` to write the service without starting it. Running the installer again upgrades in place and keeps your options and data.
+
+```bash
+sudo sh /opt/sidecar/install.sh --uninstall            # as yourself: sh ~/.local/share/sidecar/install.sh --uninstall
+sudo sh /opt/sidecar/install.sh --uninstall --purge    # the data directory too
+```
+
+Uninstalling removes what the installer created (files, command, options, service, and the `sidecar` user) and leaves the data directory, which holds your identity and credits, unless you add `--purge`.
+
+### Reaching a node on a server
+
+The page and the API listen on `127.0.0.1` only and have no authentication: anyone who can reach the port can chat through your node and change its settings. The installer keeps it that way. From your own machine, forward the port over SSH and open http://localhost:8000 there:
+
+```bash
+ssh -L 8000:localhost:8000 you@server
+```
+
+Never put the port on a public interface or behind a plain reverse proxy. `--host 0.0.0.0` exists for containers, where the runtime publishes the port on loopback; the server still answers only requests addressed to `localhost`. Peers do not use this port: they reach the node over iroh.
+
+### Windows
+
+There is no installer script for Windows; none has been tested. Install [Node.js](https://nodejs.org) 22 or newer and git, then in PowerShell:
+
+```powershell
+git clone --branch v3.0.0 https://github.com/bradAGI/sidecar.git
+cd sidecar
+npm ci --omit=dev
+node server/node.js
+```
+
+To have it start when you sign in, create a task in Task Scheduler that runs that last command in that folder. The desktop app's installer (`npm run dist`) is the other way.
 
 ## Engines and model formats
 
@@ -190,18 +269,22 @@ lib/                # Wire protocol, peer identity, and the credit, price and pe
 desktop/            # Electron shell: the node and its page in one window
 Dockerfile          # The node as a container
 docker-compose.yml  # One-command launcher for it
+scripts/install.sh  # Installer for servers: the node, its service, and their removal
 tests/              # Unit tests, and end-to-end tests with real engines and the real app
 ```
 
 ## Development
 
 ```bash
-npm test   # unit tests, nodes against real engines, and the desktop app driven end to end
+npm test               # unit tests, nodes against real engines, and the desktop app driven end to end
+npm run test:install   # the installer, run for real in Linux containers and in a scratch home on a Mac
 ```
 
 The payment tests settle on a real EVM chain that Hardhat runs inside the test process, with a USDC-like token compiled from `tests/fixtures/UsdcLikeToken.sol`. They need no testnet, funds or network.
 
 The tests need `llama-server` on `PATH`. They reach no public server: nodes meet through a Nostr relay started on this machine and connect without iroh relays. On Apple Silicon they also run MLX through `uvx`, which downloads a 135M-parameter model on first use.
+
+`npm run test:install` is kept apart because it needs Docker and the network. It installs from this working tree into Debian and Alpine containers, as root and as a user, starts the installed node, boots systemd in a container to run the service inside its sandbox, and removes everything again. The launchd agent is checked with `plutil` and never loaded.
 
 ## License & disclaimer
 

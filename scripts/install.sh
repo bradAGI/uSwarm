@@ -1,0 +1,550 @@
+#!/bin/sh
+# Installs a Sidecar node on Linux or macOS, with a service that keeps it running.
+#
+# What you trust when you run this straight from the network:
+#   - whoever serves this script, and the TLS connection it came over: nothing checks the
+#     script itself before your shell runs it, so download it, read it, then run it;
+#   - the repository host: a tag or branch is whatever the host says it is. Only a full
+#     commit id (--ref <40 hex digits>) pins the content, because git checks every object
+#     against that id;
+#   - the npm registry, for the dependencies named in package-lock.json. npm checks each
+#     package against the hash in the lock file, and their install scripts are not run.
+#
+# The script never calls sudo. Run as root it installs for the whole machine; run as
+# anyone else it installs for that user alone and touches nothing outside their home.
+set -eu
+
+# The release installed when neither --version nor --ref is given.
+DEFAULT_VERSION="v3.0.0"
+DEFAULT_REPO="https://github.com/bradAGI/sidecar.git"
+MIN_NODE_MAJOR=22
+# What a node needs at run time; tests, docs and the desktop shell stay behind.
+APP_FILES="package.json package-lock.json index.html icon.svg sidecar.png lib server"
+SERVICE_USER="sidecar"
+SYSTEMD_UNIT="sidecar.service"
+LAUNCHD_LABEL="app.sidecar.node"
+
+usage() {
+  cat <<EOF
+Usage: install.sh [options]
+
+  --version <tag>   Release to install (default: $DEFAULT_VERSION)
+  --ref <ref>       Any tag, branch or commit id instead; a full commit id is verified by git
+  --repo <url>      Repository to fetch from (default: $DEFAULT_REPO)
+  --source <path>   Install from a local directory or tarball instead of fetching
+  --prefix <dir>    Where to install (default: /opt/sidecar as root, ~/.local/share/sidecar otherwise)
+  --no-start        Write the service but do not enable or start it
+  --uninstall       Remove what this script installed; the data directory is kept
+  --purge           With --uninstall, remove the data directory too
+  --help            Show this text
+
+Run as root for a system-wide install with its own user and a systemd unit.
+Run as yourself for an install in your home with a user unit (Linux) or a launchd agent (macOS).
+EOF
+}
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
+
+is_commit_id() {
+  case "$1" in *[!0-9a-f]*) return 1 ;; esac
+  [ "${#1}" -eq 40 ]
+}
+
+# Sets every path the install uses. Uninstall calls it too, so both agree on where things are.
+layout() {
+  os=$(uname -s)
+  case "$os" in
+    Linux|Darwin) ;;
+    *) die "$os is not supported; see the README for Windows" ;;
+  esac
+  if [ "$(id -u)" -eq 0 ]; then
+    # A machine-wide service on macOS needs a daemon and a hidden account; the per-user agent covers a Mac.
+    [ "$os" = Linux ] || die "on macOS, run this as yourself, not as root"
+    scope=system
+    prefix=${opt_prefix:-/opt/sidecar}
+    bin_dir=/usr/local/bin
+    config_dir=/etc/sidecar
+    data_dir=/var/lib/sidecar
+    service_kind=systemd-system
+    service_file=/etc/systemd/system/$SYSTEMD_UNIT
+  else
+    scope=user
+    prefix=${opt_prefix:-${XDG_DATA_HOME:-$HOME/.local/share}/sidecar}
+    bin_dir=$HOME/.local/bin
+    config_dir=${XDG_CONFIG_HOME:-$HOME/.config}/sidecar
+    data_dir=$HOME/.sidecar
+    if [ "$os" = Darwin ]; then
+      service_kind=launchd
+      service_file=$HOME/Library/LaunchAgents/$LAUNCHD_LABEL.plist
+      log_file=$HOME/Library/Logs/sidecar.log
+    else
+      service_kind=systemd-user
+      service_file=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$SYSTEMD_UNIT
+    fi
+  fi
+  launcher=$bin_dir/sidecar
+  config_file=$config_dir/sidecar.env
+  manifest=$prefix/manifest
+  # These paths are written into generated files between double quotes.
+  case "$prefix$bin_dir$config_dir$data_dir" in
+    *[\"\$\`\\]*) die "paths containing quotes, dollar signs or backslashes are not supported" ;;
+  esac
+}
+
+# True when this session can manage services of the kind this install uses.
+service_manager_running() {
+  case "$service_kind" in
+    systemd-system) [ -d /run/systemd/system ] ;;
+    systemd-user) systemctl --user show-environment >/dev/null 2>&1 ;;
+    launchd) true ;;
+  esac
+}
+
+launchd_domain() { printf 'gui/%s' "$(id -u)"; }
+launchd_loaded() { launchctl print "$(launchd_domain)/$LAUNCHD_LABEL" >/dev/null 2>&1; }
+
+find_node() {
+  node_path=$(command -v node) || die "Node.js $MIN_NODE_MAJOR or newer is needed and none was found.
+$(node_hint)"
+  node_major=$("$node_path" -p 'process.versions.node.split(".")[0]')
+  [ "$node_major" -ge "$MIN_NODE_MAJOR" ] || die "Node.js $MIN_NODE_MAJOR or newer is needed; $node_path is $("$node_path" --version).
+$(node_hint)"
+  command -v npm >/dev/null || die "npm was not found next to $node_path; install it with Node.js"
+  if [ "$os" = Darwin ] && [ "$(uname -m)" != arm64 ]; then
+    die "Intel Macs are not supported: the transport ships no build for them"
+  fi
+  if [ "$scope" = system ]; then
+    # The unit hides home directories from the service, so a Node.js installed in one could not start.
+    case "$node_path" in
+      /home/*|/root/*) die "$node_path is inside a home directory, which the system service cannot see.
+Install Node.js system-wide, or run this script as yourself for a per-user install." ;;
+    esac
+  fi
+}
+
+# This script installs no toolchain: distribution packages are often older than the Node.js
+# needed here, and the usual remedy is one more script piped to a root shell.
+node_hint() {
+  if [ "$os" = Darwin ]; then
+    say "Install it from https://nodejs.org/en/download, or with Homebrew: brew install node"
+  else
+    say "Install it from https://nodejs.org/en/download, or from your distribution if its package
+is new enough (check with: node --version). Then run this script again."
+  fi
+}
+
+# Fetches $fetch_ref of $repo into $1 and checks that what arrived is what was asked for.
+fetch_release() {
+  command -v git >/dev/null || die "git is needed to fetch $fetch_ref; install it, or use --source"
+  git init -q "$1"
+  git -C "$1" remote add origin "$repo"
+  git -C "$1" fetch -q --depth 1 origin "$fetch_ref"
+  git -C "$1" -c advice.detachedHead=false checkout -q --detach FETCH_HEAD
+  commit=$(git -C "$1" rev-parse HEAD)
+  if is_commit_id "$fetch_ref"; then
+    expected=$fetch_ref
+  else
+    # Asked a second time, the host must name the same commit. This catches a tag and a
+    # branch that share a name, or a mirror that is behind; it cannot catch a host that lies.
+    expected=$(git -C "$1" ls-remote origin "$fetch_ref" "$fetch_ref^{}" | awk 'END { print $1 }')
+  fi
+  [ "$commit" = "$expected" ] || die "asked for $fetch_ref (${expected:-not found}) but fetched $commit"
+  say "Fetched $fetch_ref at commit $commit"
+}
+
+# Prints the directory holding the tree to install from a local directory or tarball.
+local_source() {
+  if [ -d "$opt_source" ]; then
+    say "$opt_source"
+    return
+  fi
+  [ -f "$opt_source" ] || die "$opt_source is neither a directory nor a file"
+  mkdir "$work/source"
+  tar -xf "$opt_source" -C "$work/source"
+  # A release tarball holds the tree inside one directory.
+  set -- "$work/source"/*
+  if [ ! -f "$work/source/package.json" ] && [ "$#" -eq 1 ] && [ -d "$1" ]; then
+    say "$1"
+  else
+    say "$work/source"
+  fi
+}
+
+install_app() {
+  [ -f "$1/package.json" ] && [ -f "$1/server/node.js" ] && [ -f "$1/scripts/install.sh" ] \
+    || die "$1 does not hold a Sidecar tree"
+  rm -rf "$prefix/app.new"
+  mkdir -p "$prefix/app.new"
+  for item in $APP_FILES; do
+    cp -R "$1/$item" "$prefix/app.new/"
+  done
+  say "Installing dependencies"
+  (cd "$prefix/app.new" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund)
+  # The old tree stays in place until the new one is complete.
+  rm -rf "$prefix/app.old"
+  if [ -d "$prefix/app" ]; then mv "$prefix/app" "$prefix/app.old"; fi
+  mv "$prefix/app.new" "$prefix/app"
+  rm -rf "$prefix/app.old"
+  # Kept so the install can be removed later without fetching anything.
+  cp "$1/scripts/install.sh" "$prefix/install.sh"
+}
+
+create_service_user() {
+  if id "$SERVICE_USER" >/dev/null 2>&1; then return; fi
+  if command -v useradd >/dev/null; then
+    useradd --system --user-group --home-dir "$data_dir" --no-create-home --shell /usr/sbin/nologin "$SERVICE_USER"
+  else
+    # BusyBox, as on Alpine.
+    addgroup -S "$SERVICE_USER"
+    adduser -S -D -H -h "$data_dir" -s /sbin/nologin -G "$SERVICE_USER" "$SERVICE_USER"
+  fi
+  created_user=1
+}
+
+remove_service_user() {
+  if command -v userdel >/dev/null; then
+    userdel "$SERVICE_USER"
+  else
+    deluser "$SERVICE_USER"
+  fi
+}
+
+write_launcher() {
+  mkdir -p "$bin_dir"
+  cat > "$launcher" <<EOF
+#!/bin/sh
+# Starts the Sidecar node installed in $prefix with the options in $config_file.
+set -eu
+CONFIG="$config_file"
+if [ -r "\$CONFIG" ]; then
+  set -a
+  . "\$CONFIG"
+  set +a
+fi
+# Options given on the command line come last, so they win over the file.
+if [ "\${SIDECAR_IROH_RELAYS+set}" = set ]; then set -- --iroh-relays "\$SIDECAR_IROH_RELAYS" "\$@"; fi
+if [ "\${SIDECAR_NOSTR_RELAYS+set}" = set ]; then set -- --nostr-relays "\$SIDECAR_NOSTR_RELAYS" "\$@"; fi
+if [ -n "\${SIDECAR_PORT-}" ]; then set -- --port "\$SIDECAR_PORT" "\$@"; fi
+for engine in \${SIDECAR_ENGINES-}; do set -- --engine "\$engine" "\$@"; done
+exec "$node_path" "$prefix/app/server/node.js" --data-dir "$data_dir" "\$@"
+EOF
+  chmod 755 "$launcher"
+}
+
+# Created once: an existing file is the owner's and is left as it is.
+write_config() {
+  mkdir -p "$config_dir"
+  if [ -e "$config_file" ]; then return; fi
+  created_config=1
+  (
+    # May hold the engines' bearer token.
+    umask 077
+    cat > "$config_file" <<EOF
+# Options for the Sidecar node, read by $launcher each time it starts.
+# Shell syntax: NAME="value". Restart the service after a change.
+#
+# A value set here is applied at every start and replaces what the Settings page saved.
+# Leave a line commented out to manage that setting from the page.
+
+# Inference servers (OpenAI-compatible base URLs), separated by spaces.
+#SIDECAR_ENGINES="http://localhost:11434/v1"
+
+# Port of the page and the API. They listen on 127.0.0.1 only and have no authentication:
+# reach a remote node through an SSH tunnel (ssh -L 8000:localhost:8000 <server>), never
+# by putting it on a public interface.
+#SIDECAR_PORT="8000"
+
+# Relays, comma separated. An empty value joins none.
+#SIDECAR_NOSTR_RELAYS="wss://nos.lol,wss://relay.primal.net"
+#SIDECAR_IROH_RELAYS=""
+
+# Bearer token sent to the engines, if they need one.
+#SIDECAR_ENGINE_API_KEY=""
+EOF
+  )
+  if [ "$scope" = system ]; then
+    chgrp "$SERVICE_USER" "$config_file"
+    chmod 640 "$config_file"
+  fi
+}
+
+write_systemd_system_unit() {
+  cat > "$service_file" <<EOF
+[Unit]
+Description=Sidecar node
+Documentation=https://github.com/bradAGI/sidecar
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=$SERVICE_USER
+Group=$SERVICE_USER
+ExecStart=$launcher
+Restart=on-failure
+RestartSec=5
+# Creates $data_dir for the service user; with the rest of the file system
+# read-only it is the one place the node can write.
+StateDirectory=sidecar
+StateDirectoryMode=0700
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+# MemoryDenyWriteExecute is left out on purpose: the JavaScript engine compiles at run time.
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+
+write_systemd_user_unit() {
+  mkdir -p "$(dirname "$service_file")"
+  cat > "$service_file" <<EOF
+[Unit]
+Description=Sidecar node
+Documentation=https://github.com/bradAGI/sidecar
+
+[Service]
+ExecStart=$launcher
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target
+EOF
+}
+
+write_launchd_agent() {
+  mkdir -p "$(dirname "$service_file")" "$(dirname "$log_file")"
+  cat > "$service_file" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>$LAUNCHD_LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$launcher</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>$log_file</string>
+  <key>StandardErrorPath</key>
+  <string>$log_file</string>
+</dict>
+</plist>
+EOF
+}
+
+# Writes the service and, unless told not to, enables it and starts the new version.
+install_service() {
+  case "$service_kind" in
+    systemd-system|systemd-user)
+      if ! command -v systemctl >/dev/null; then
+        service_kind=none
+        say "No systemd here, so no service was installed. Have your init system run: $launcher"
+        return
+      fi
+      if [ "$service_kind" = systemd-system ]; then
+        write_systemd_system_unit
+        ctl="systemctl"
+      else
+        write_systemd_user_unit
+        ctl="systemctl --user"
+      fi
+      if [ "$opt_no_start" -eq 1 ] || ! service_manager_running; then
+        say "The service was written to $service_file but not started."
+        say "Start it with: $ctl daemon-reload && $ctl enable --now $SYSTEMD_UNIT"
+        return
+      fi
+      $ctl daemon-reload
+      $ctl enable "$SYSTEMD_UNIT"
+      $ctl restart "$SYSTEMD_UNIT"
+      say "The service is running: $ctl status $SYSTEMD_UNIT"
+      if [ "$service_kind" = systemd-user ]; then
+        say "It stops when you log out unless lingering is on: loginctl enable-linger $(id -un)"
+      fi
+      ;;
+    launchd)
+      write_launchd_agent
+      if [ "$opt_no_start" -eq 1 ]; then
+        say "The agent was written to $service_file but not loaded."
+        say "Load it with: launchctl bootstrap $(launchd_domain) $service_file"
+        return
+      fi
+      if launchd_loaded; then launchctl bootout "$(launchd_domain)/$LAUNCHD_LABEL"; fi
+      launchctl bootstrap "$(launchd_domain)" "$service_file"
+      say "The agent is loaded and starts at login; its log is $log_file"
+      ;;
+  esac
+}
+
+stop_service() {
+  case "$1" in
+    systemd-system)
+      if service_manager_running; then systemctl disable --now "$SYSTEMD_UNIT"; fi
+      ;;
+    systemd-user)
+      if service_manager_running; then systemctl --user disable --now "$SYSTEMD_UNIT"; fi
+      ;;
+    launchd)
+      if launchd_loaded; then launchctl bootout "$(launchd_domain)/$LAUNCHD_LABEL"; fi
+      ;;
+  esac
+}
+
+# One line per thing this script created, which is all that uninstall removes.
+write_manifest() {
+  {
+    say "file $launcher"
+    if [ "$created_config" -eq 1 ]; then
+      say "file $config_file"
+      say "dir $config_dir"
+    fi
+    if [ "$service_kind" != none ]; then
+      say "service $service_kind"
+      say "file $service_file"
+    fi
+    if [ "$service_kind" = launchd ]; then say "file $log_file"; fi
+    if [ "$created_user" -eq 1 ]; then say "user $SERVICE_USER"; fi
+  } > "$manifest"
+}
+
+run_install() {
+  find_node
+  if [ -d "$prefix" ] && [ -n "$(ls -A "$prefix")" ] && [ ! -f "$manifest" ]; then
+    die "$prefix exists and was not created by this script; choose another --prefix"
+  fi
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  if [ -n "$opt_source" ]; then
+    source_dir=$(local_source)
+  else
+    source_dir=$work/release
+    fetch_release "$source_dir"
+  fi
+
+  # What this script created on an earlier run is still this script's to remove.
+  created_user=0
+  created_config=0
+  if [ -f "$manifest" ]; then
+    if grep -q "^user $SERVICE_USER\$" "$manifest"; then created_user=1; fi
+    if grep -q "^file $config_file\$" "$manifest"; then created_config=1; fi
+  fi
+
+  mkdir -p "$prefix"
+  install_app "$source_dir"
+  if [ "$scope" = system ]; then
+    create_service_user
+    mkdir -p "$data_dir"
+    chown -R "$SERVICE_USER:$SERVICE_USER" "$data_dir"
+    chmod 700 "$data_dir"
+  fi
+  write_launcher
+  write_config
+  install_service
+  write_manifest
+
+  say ""
+  say "Sidecar is installed in $prefix"
+  say "  Start by hand:  $launcher"
+  say "  Options:        $config_file"
+  say "  Data:           $data_dir"
+  say "  Remove:         sh $prefix/install.sh --uninstall"
+  case ":$PATH:" in
+    *":$bin_dir:"*) ;;
+    *) say "$bin_dir is not on your PATH; add it to run 'sidecar' by name." ;;
+  esac
+  say "The page and API answer on http://localhost:8000 of this machine only. From elsewhere,"
+  say "use an SSH tunnel: ssh -L 8000:localhost:8000 <this machine>"
+}
+
+run_uninstall() {
+  if [ -f "$manifest" ]; then
+    # The service goes first, so nothing is running from the files while they are removed.
+    while read -r kind value; do
+      if [ "$kind" = service ]; then stop_service "$value"; fi
+    done < "$manifest"
+    while read -r kind value; do
+      case "$kind" in
+        file) rm -f "$value" ;;
+        dir) if [ -d "$value" ] && [ -z "$(ls -A "$value")" ]; then rmdir "$value"; fi ;;
+        user) remove_service_user ;;
+      esac
+    done < "$manifest"
+    if grep -q '^service systemd-system$' "$manifest" && service_manager_running; then systemctl daemon-reload; fi
+    rm -rf "$prefix"
+    say "Sidecar was removed from $prefix"
+  else
+    say "Sidecar is not installed in $prefix"
+  fi
+  if [ "$opt_purge" -eq 1 ]; then
+    rm -rf "$data_dir"
+    say "Its data in $data_dir was removed"
+  elif [ -d "$data_dir" ]; then
+    say "Its data is still in $data_dir; --uninstall --purge removes that too"
+  fi
+}
+
+# Everything runs from here, so a download cut short defines functions and does nothing.
+main() {
+  opt_version=""
+  opt_ref=""
+  opt_repo=$DEFAULT_REPO
+  opt_source=""
+  opt_prefix=""
+  opt_no_start=0
+  opt_uninstall=0
+  opt_purge=0
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --version|--ref|--repo|--source|--prefix)
+        [ "$#" -ge 2 ] || die "$1 needs a value"
+        case "$1" in
+          --version) opt_version=$2 ;;
+          --ref) opt_ref=$2 ;;
+          --repo) opt_repo=$2 ;;
+          --source) opt_source=$2 ;;
+          --prefix) opt_prefix=$2 ;;
+        esac
+        shift 2
+        ;;
+      --no-start) opt_no_start=1; shift ;;
+      --uninstall) opt_uninstall=1; shift ;;
+      --purge) opt_purge=1; shift ;;
+      --help) usage; exit 0 ;;
+      *) usage >&2; die "unknown option: $1" ;;
+    esac
+  done
+  if [ -n "$opt_version" ] && [ -n "$opt_ref" ]; then die "give --version or --ref, not both"; fi
+  if [ "$opt_purge" -eq 1 ] && [ "$opt_uninstall" -eq 0 ]; then die "--purge only goes with --uninstall"; fi
+  repo=$opt_repo
+  if [ -n "$opt_ref" ]; then
+    fetch_ref=$opt_ref
+  else
+    fetch_ref=refs/tags/${opt_version:-$DEFAULT_VERSION}
+  fi
+
+  umask 022
+  layout
+  if [ "$opt_uninstall" -eq 1 ]; then run_uninstall; else run_install; fi
+}
+
+main "$@"
