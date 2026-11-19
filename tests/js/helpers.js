@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
+import { sseEvents } from '../../lib/sse.js';
 import { startSidecar } from '../../server/app.js';
 
 export const ROOT = fileURLToPath(new URL('../..', import.meta.url));
@@ -71,6 +72,14 @@ export async function startNode(t, settings, dataDir) {
 export async function request(node, method, path, body, headers = { 'Content-Type': 'application/json' }) {
   const response = await fetch(node.url + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: response.status, body: await response.json() };
+}
+
+// Asks for a streamed chat. `chunks` yields each chunk as the node sends it; `signal` hangs up.
+export async function openStream(node, body, signal) {
+  const response = await fetch(`${node.url}/v1/chat/completions`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, stream: true }), signal,
+  });
+  return { status: response.status, chunks: sseEvents(response.body) };
 }
 
 // Resolves with the node's state once `accept(state)` holds, checking again on every change.

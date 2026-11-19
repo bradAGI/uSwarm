@@ -1,16 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 
-import { billedTokens } from '../lib/credits.js';
+import { billedTokens, interruptedTokens } from '../lib/credits.js';
 import { boundedMultiplier, defaultPrice, postedPrice, steppedMultiplier } from '../lib/pricing.js';
-import { BUSY_REFUSAL, CREDIT_REFUSAL, PRICE_REFUSAL } from '../lib/protocol.js';
+import { BUSY_REFUSAL, CREDIT_REFUSAL, MAX_FRAGMENT_LENGTH, PRICE_REFUSAL } from '../lib/protocol.js';
 import { NO_OBSERVATIONS, afterFailure, afterSuccess, rankProviders, successRate, tokensPerSecond } from '../lib/provider-score.js';
 import { Leaderboard } from './leaderboard.js';
 import { joinSwarm } from './swarm.js';
 
-// A peer gets this long to answer, and longer for long replies.
-const REQUEST_TIMEOUT_FLOOR_MS = 120_000;
-const REQUEST_TIMEOUT_PER_TOKEN_MS = 5_000;
+// A peer may stay silent this long: before its first fragment, which a long prompt delays, and between fragments.
+const REPLY_INACTIVITY_TIMEOUT_MS = 120_000;
+// No tokenizer averages this many characters per token, so a reply past it is not what was asked for.
+// Every fragment renews the timeout, and without this a peer could keep a reply going forever.
+const MAX_REPLY_CHARS_PER_TOKEN = 64;
+// Sent as a response's `error` when the asking side canceled.
+const CANCELED = 'The request was canceled';
 
 export class PeerError extends Error {}
 
@@ -32,8 +36,8 @@ export class PeerNetwork extends EventEmitter {
   #ledger;
   #swarm = null;
   #sessions = new Map(); // link -> what we know of the peer on it: { remotePeerId, send, nickname, models }
-  #pending = new Map(); // job id -> { resolve, reject, timeout, wire }
-  #serving = 0; // peer requests an engine is working on
+  #pending = new Map(); // job id -> a request of ours a peer is answering, see #request
+  #serving = new Set(); // { session, jobId, controller } per peer request an engine is working on
   #demand = new Map(); // model id -> the multiple of its default price that demand has pushed a model to
   #observed = new Map(); // peer id -> how its answers to our requests went; kept across reconnects, not restarts
   #leaderboard = new Leaderboard();
@@ -107,8 +111,11 @@ export class PeerNetwork extends EventEmitter {
     return this.#leaderboard.rows().map(row => ({ ...row, nickname: nicknames.get(row.peer_id) ?? '', is_self: row.peer_id === selfId }));
   }
 
-  // Asks the peers that serve the model, best first, until one answers.
-  async chat(modelId, messages, maxTokens) {
+  // Asks the peers that serve the model, best first, until one answers. `onText` gets each
+  // piece of the reply as it arrives, and aborting `signal` cancels the request at the peer.
+  // Once a peer has sent text the reply is that peer's alone: if it then stops, what arrived
+  // is returned as `truncated` instead of being continued with another peer's text.
+  async chat(modelId, messages, maxTokens, { onText, signal } = {}) {
     const serving = [...this.#byPeer().values()].filter(session => session.models.some(model => model.model_id === modelId));
     if (!serving.length) throw new PeerError('No peer serves this model right now');
     const queue = rankProviders(serving.flatMap(session => {
@@ -122,18 +129,19 @@ export class PeerNetwork extends EventEmitter {
     const repriced = new Set();
     // The queue can grow while it is walked: a peer whose price moved is asked once more, after the others.
     for (const session of queue) {
+      if (signal?.aborted) throw new PeerError(CANCELED);
       const peerId = session.remotePeerId;
       const offer = this.#affordable(session, modelId);
       if (!offer) {
         failures.push(new PeerError('A peer no longer offers this model within your price limit'));
         continue;
       }
-      const sentAt = performance.now();
-      let response;
+      let reply;
       try {
-        response = await this.#request(session, modelId, messages, maxTokens, offer.price);
+        reply = await this.#request(session, modelId, messages, maxTokens, offer.price, { onText, signal });
       } catch (e) {
-        if (!(e instanceof PeerError)) throw e;
+        // A caller that has left is not waiting for another peer, and its leaving says nothing about this one.
+        if (!(e instanceof PeerError) || signal?.aborted) throw e;
         failures.push(e);
         // A stale price is this node's outdated view, so it does not count against the peer.
         if (!(e instanceof PeerRepriced)) {
@@ -144,15 +152,26 @@ export class PeerNetwork extends EventEmitter {
         }
         continue;
       }
-      // Speed is measured in the tokens the reply is billed for, not in the count the peer reports.
-      const tokens = billedTokens(response.output_text, response.usage.completion_tokens, maxTokens);
+      const { text, usage, failure } = reply;
+      const tokens = failure
+        ? interruptedTokens(text, failure.message, maxTokens)
+        : billedTokens(text, usage.completion_tokens, maxTokens);
       const credits = tokens * offer.price;
-      this.#observe(peerId, seen => afterSuccess(seen, tokens, performance.now() - sentAt));
+      if (!failure) {
+        // Speed is measured in the tokens the reply is billed for, not in the count the peer reports,
+        // and from the first fragment on: the wait before it grows with the prompt this node sent,
+        // so it would make a peer look slow for the questions it was asked.
+        this.#observe(peerId, seen => afterSuccess(seen, tokens, reply.generationMs));
+      } else if (!signal?.aborted) {
+        // A reply that stopped midway is a failure however much of it arrived.
+        this.#observe(peerId, seen => afterFailure(seen, performance.now()));
+        console.warn('[p2p] reply cut short:', failure.message);
+      }
       if (credits > 0) {
         await this.#ledger.record(peerId, { used: credits });
         this.#accountsChanged();
       }
-      return { text: response.output_text, usage: response.usage, peer: peerId, nickname: session.nickname, price: offer.price, credits };
+      return { text, usage, truncated: Boolean(failure), peer: peerId, nickname: session.nickname, price: offer.price, credits };
     }
     // Peers that were only busy or repricing free up by themselves, so the caller is told when nothing else stood in the way.
     const Failure = failures.every(e => e instanceof PeerUnavailable) ? PeerUnavailable : PeerError;
@@ -229,26 +248,61 @@ export class PeerNetwork extends EventEmitter {
     this.emit('changed');
   }
 
-  #request(session, modelId, messages, maxTokens, price) {
-    const timeoutMs = Math.max(REQUEST_TIMEOUT_FLOOR_MS, maxTokens * REQUEST_TIMEOUT_PER_TOKEN_MS);
+  // Asks one peer. Rejects when it failed before sending any text; otherwise resolves to
+  // { text, usage, failure, generationMs }, where a reply that stopped midway has a `failure` and no `usage`.
+  #request(session, modelId, messages, maxTokens, price, { onText, signal }) {
     return new Promise((resolve, reject) => {
       const jobId = randomUUID();
-      const timeout = setTimeout(() => {
-        this.#pending.delete(jobId);
-        reject(new PeerError(`No answer within ${timeoutMs / 1000}s`));
-      }, timeoutMs);
-      this.#pending.set(jobId, { resolve, reject, timeout, session });
+      const cancel = () => session.send({ type: 'cancel', job_id: jobId });
+      this.#pending.set(jobId, {
+        session, resolve, reject, cancel, onText, signal,
+        text: '', firstTextAt: null, timeout: null, maxLength: maxTokens * MAX_REPLY_CHARS_PER_TOKEN,
+      });
+      this.#awaitMore(jobId);
+      // The job stays open after a cancel: the peer's closing message is what tells this node
+      // that it has every fragment the peer sent, so both book the same text.
+      signal?.addEventListener('abort', cancel, { once: true });
       session.send({ type: 'request', job_id: jobId, model_id: modelId, messages, max_tokens: maxTokens, price });
     });
   }
 
-  #settle(session, message) {
-    const job = this.#pending.get(message.job_id);
-    if (!job || job.session !== session) return;
+  // Starts the wait for the peer's next message over again.
+  #awaitMore(jobId) {
+    const job = this.#pending.get(jobId);
     clearTimeout(job.timeout);
-    this.#pending.delete(message.job_id);
-    if (message.error) job.reject(new (REFUSALS.get(message.error) ?? PeerError)(message.error));
-    else job.resolve(message);
+    job.timeout = setTimeout(() => this.#abandon(jobId, `Nothing arrived for ${REPLY_INACTIVITY_TIMEOUT_MS / 1000}s`), REPLY_INACTIVITY_TIMEOUT_MS);
+  }
+
+  // Gives up on a peer that is still connected, and tells it so that it stops generating.
+  #abandon(jobId, reason) {
+    this.#pending.get(jobId).cancel();
+    this.#finish(jobId, null, new PeerError(reason));
+  }
+
+  // Ends a request of ours: with the peer's `usage` when the reply is whole, else with the `failure`.
+  #finish(jobId, usage, failure) {
+    const job = this.#pending.get(jobId);
+    this.#pending.delete(jobId);
+    clearTimeout(job.timeout);
+    job.signal?.removeEventListener('abort', job.cancel);
+    if (failure && !job.text) return job.reject(failure);
+    const now = performance.now();
+    job.resolve({ text: job.text, usage, failure, generationMs: now - (job.firstTextAt ?? now) });
+  }
+
+  #receive(session, { job_id, text }) {
+    const job = this.#pending.get(job_id);
+    if (job?.session !== session) return;
+    job.firstTextAt ??= performance.now();
+    job.text += text;
+    if (!job.signal?.aborted) job.onText?.(text);
+    if (job.text.length > job.maxLength) this.#abandon(job_id, 'The reply ran longer than the tokens asked for can hold');
+    else this.#awaitMore(job_id);
+  }
+
+  #settle(session, { job_id, usage = null, error }) {
+    if (this.#pending.get(job_id)?.session !== session) return;
+    this.#finish(job_id, usage, error === undefined ? null : new (REFUSALS.get(error) ?? PeerError)(error));
   }
 
   #connected(link) {
@@ -258,12 +312,14 @@ export class PeerNetwork extends EventEmitter {
     this.emit('changed');
   }
 
-  // A closed connection can never answer, so its jobs fail now instead of waiting out the timeout.
+  // A closed connection can never answer, so its jobs end now instead of waiting out the timeout,
+  // and nobody is left to read what an engine is generating for it.
   #disconnected(session) {
     if (!session || !this.#sessions.delete(session.link)) return;
     for (const [jobId, job] of this.#pending) {
-      if (job.session === session) this.#settle(session, { job_id: jobId, error: 'Peer disconnected' });
+      if (job.session === session) this.#finish(jobId, null, new PeerError('Peer disconnected'));
     }
+    for (const job of this.#serving) if (job.session === session) job.controller.abort();
     this.emit('changed');
   }
 
@@ -282,7 +338,11 @@ export class PeerNetwork extends EventEmitter {
       this.emit('changed');
     },
     request: (session, request) => this.#serve(session, request),
+    fragment: (session, fragment) => this.#receive(session, fragment),
     response: (session, response) => this.#settle(session, response),
+    cancel: (session, { job_id }) => {
+      for (const job of this.#serving) if (job.session === session && job.jobId === job_id) job.controller.abort();
+    },
   };
 
   // Answers a peer from a local engine, within what this node allows.
@@ -294,7 +354,7 @@ export class PeerNetwork extends EventEmitter {
     };
     const local = this.#findOffered(model_id);
     if (!local) return refuse('Model not served here');
-    if (this.#serving >= this.#settings.get('max_concurrent')) {
+    if (this.#serving.size >= this.#settings.get('max_concurrent')) {
       // The raised price goes out before the refusal, so the peer holds it by the time it asks again.
       this.#noteDemand(local.model, true);
       return refuse(BUSY_REFUSAL);
@@ -305,19 +365,39 @@ export class PeerNetwork extends EventEmitter {
     const release = this.#ledger.reserve(peerId, maxTokens * price, this.#settings.get('refuse_threshold'));
     if (!release) return refuse(CREDIT_REFUSAL);
 
-    this.#serving++;
-    let result;
+    const job = { session, jobId: job_id, controller: new AbortController() };
+    this.#serving.add(job);
+    let sent = '';
+    let usage;
+    let failure = null;
     try {
-      result = await local.engine.chat(local.model.name, messages, maxTokens);
+      ({ usage } = await local.engine.chat(local.model.name, messages, maxTokens, {
+        signal: job.controller.signal,
+        // Forwarded at once and never batched: text this node holds back is text the peer
+        // would not have if the connection dropped, though this node generated it.
+        onText: text => {
+          for (let at = 0; at < text.length; at += MAX_FRAGMENT_LENGTH) {
+            session.send({ type: 'fragment', job_id, text: text.slice(at, at + MAX_FRAGMENT_LENGTH) });
+          }
+          sent += text;
+        },
+      }));
     } catch (e) {
-      return refuse(e.message);
+      failure = job.controller.signal.aborted ? CANCELED : e.message;
     } finally {
-      this.#serving--;
+      this.#serving.delete(job);
       release();
     }
-    session.send({ type: 'response', job_id, output_text: result.text, usage: result.usage });
+    // Billed against the request's own `max_tokens`, the one number both sides hold. When this
+    // node's limit is lower, a reply that stopped early can cost a little more than was set
+    // aside for it, because its text is billed at its bound and not at the engine's count.
+    const tokens = failure ? interruptedTokens(sent, failure, max_tokens) : billedTokens(sent, usage.completion_tokens, max_tokens);
+    if (failure) console.warn('[p2p] reply not finished:', failure);
+    // A peer that has gone cannot be told how its reply ended; it books the text it received.
+    if (this.#sessions.has(session.link)) session.send(failure ? { type: 'response', job_id, error: failure } : { type: 'response', job_id, usage });
+    if (failure && !tokens) return;
     // Booked in the same turn the reservation is released, so the peer's standing never looks better than it is.
-    await this.#ledger.record(peerId, { served: price * billedTokens(result.text, result.usage.completion_tokens, maxTokens) });
+    await this.#ledger.record(peerId, { served: price * tokens });
     this.#noteDemand(local.model, false);
     this.#accountsChanged();
   }

@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 
+import { UNMETERED_REFUSAL } from '../lib/protocol.js';
+import { sseEvents } from '../lib/sse.js';
 import { KNOWN_ENGINES, detectEngines } from './detect.js';
 
 const TEMPERATURE = 0; // the network's deterministic policy
@@ -21,29 +23,39 @@ export class Engine {
     this.#apiKey = apiKey;
   }
 
-  async #request(path, body) {
+  // Resolves to the engine's response once it has answered with success; the body is still unread.
+  async #request(path, body, signal) {
     const headers = { 'Content-Type': 'application/json' };
     if (this.#apiKey) headers.Authorization = `Bearer ${this.#apiKey}`;
     let response;
+    let refusal;
     try {
-      response = await fetch(this.#baseUrl + path, { method: body ? 'POST' : 'GET', headers, body: body && JSON.stringify(body) });
+      response = await fetch(this.#baseUrl + path, { method: body ? 'POST' : 'GET', headers, body: body && JSON.stringify(body), signal });
+      if (!response.ok) refusal = await response.text();
     } catch (e) {
-      // fetch reports every network failure as a TypeError whose cause says what happened.
-      if (e instanceof TypeError) throw new EngineError(`Could not reach ${this.#baseUrl}: ${e.cause?.message ?? e.message}`);
-      throw e;
+      throw this.#failure(e, signal);
     }
-    const text = await response.text();
-    if (!response.ok) throw new EngineError(`${this.#baseUrl} answered ${response.status}: ${text.slice(0, 300)}`);
-    try {
-      return JSON.parse(text);
-    } catch (e) {
-      if (e instanceof SyntaxError) throw new EngineError(`${this.#baseUrl} did not answer with JSON`);
-      throw e;
-    }
+    if (!response.ok) throw new EngineError(`${this.#baseUrl} answered ${response.status}: ${refusal.slice(0, 300)}`);
+    return response;
+  }
+
+  // What went wrong while talking to the engine, as an EngineError. Anything else is a bug and comes back as it is.
+  #failure(e, signal) {
+    if (signal?.aborted) return new EngineError('The request was canceled');
+    // fetch reports every network failure as a TypeError whose cause says what happened.
+    if (e instanceof TypeError) return new EngineError(`Could not reach ${this.#baseUrl}: ${e.cause?.message ?? e.message}`);
+    if (e instanceof SyntaxError) return new EngineError(`${this.#baseUrl} did not answer with JSON`);
+    return e;
   }
 
   async models() {
-    const { data } = await this.#request('/models');
+    const response = await this.#request('/models');
+    let data;
+    try {
+      ({ data } = await response.json());
+    } catch (e) {
+      throw this.#failure(e);
+    }
     if (!Array.isArray(data)) throw new EngineError(`${this.#baseUrl} did not list its models`);
     return data.filter(model => typeof model?.id === 'string').map(model => ({
       model_id: modelIdOf(model.id),
@@ -54,13 +66,32 @@ export class Engine {
     }));
   }
 
-  async chat(model, messages, maxTokens) {
-    const completion = await this.#request('/chat/completions', { model, messages, max_tokens: maxTokens, temperature: TEMPERATURE });
-    const { completion_tokens, prompt_tokens } = completion.usage ?? {};
-    if (!isCount(completion_tokens) || !isCount(prompt_tokens)) {
-      throw new EngineError('The inference server did not report token usage');
+  // Generates a reply, calling `onText` with each piece of text as the engine produces it, and
+  // resolves to the whole text and the engine's token usage. Aborting `signal` closes the
+  // connection, which is what makes the engine stop generating.
+  async chat(model, messages, maxTokens, { onText, signal } = {}) {
+    const response = await this.#request('/chat/completions', {
+      model, messages, max_tokens: maxTokens, temperature: TEMPERATURE, stream: true, stream_options: { include_usage: true },
+    }, signal);
+    let text = '';
+    let usage;
+    try {
+      for await (const chunk of sseEvents(response.body)) {
+        if (chunk.error) throw new EngineError(`${this.#baseUrl} stopped the reply: ${chunk.error.message ?? JSON.stringify(chunk.error)}`);
+        const piece = chunk.choices?.[0]?.delta?.content;
+        if (piece) {
+          text += piece;
+          onText?.(piece);
+        }
+        usage = chunk.usage ?? usage;
+      }
+    } catch (e) {
+      throw this.#failure(e, signal);
     }
-    return { text: completion.choices?.[0]?.message?.content ?? '', usage: { completion_tokens, prompt_tokens } };
+    const { completion_tokens, prompt_tokens } = usage ?? {};
+    // Billing a count the engine never gave would be billing a guess.
+    if (!isCount(completion_tokens) || !isCount(prompt_tokens)) throw new EngineError(UNMETERED_REFUSAL);
+    return { text, usage: { completion_tokens, prompt_tokens } };
   }
 }
 

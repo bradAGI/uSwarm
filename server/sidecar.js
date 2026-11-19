@@ -87,25 +87,48 @@ export class Sidecar extends EventEmitter {
 
   // Answers from an engine on this device when one serves the model, else from a peer.
   // `model` is a model id or name; without one, the first local model answers.
-  async chat({ model, messages, maxTokens, mode }) {
+  // `onText(text, modelName)` is called with each piece of the reply as it is generated, and
+  // aborting `signal` stops the generation. A reply that failed after some of it had been
+  // handed over resolves with `truncated` set and no `usage`; one that failed before rejects.
+  async chat({ model, messages, maxTokens, mode, onText, signal }) {
     const local = model === undefined
       ? this.#registry.models().map(m => this.#registry.find(m.model_id))[0]
       : this.#registry.find(model);
     if (model === undefined && !local) throw new ChatError(400, 'Name a model: no engine on this device serves one');
+    const streamAs = name => ({ signal, onText: onText && (text => onText(text, name)) });
     try {
       if (local && mode !== 'p2p') {
-        const result = await local.engine.chat(local.model.name, messages, maxTokens);
+        const result = await this.#chatLocally(local, messages, maxTokens, streamAs(local.model.name));
         return { ...result, model: local.model.name, source: 'local', peer: null, nickname: null, price: 0, credits: 0 };
       }
       if (mode === 'local') throw new ChatError(404, `No engine on this device serves "${model}"`);
       const remote = local?.model ?? this.#network.models().find(m => m.model_id === model || m.name === model);
       if (!remote) throw new ChatError(404, `No engine or peer serves "${model}"`);
-      const result = await this.#network.chat(remote.model_id, messages, maxTokens);
+      const result = await this.#network.chat(remote.model_id, messages, maxTokens, streamAs(remote.name));
       return { ...result, model: remote.name, source: 'p2p' };
     } catch (e) {
       if (e instanceof PeerUnavailable) throw new ChatError(503, e.message);
       if (e instanceof EngineError || e instanceof PeerError) throw new ChatError(502, e.message);
       throw e;
+    }
+  }
+
+  // An engine that fails midway leaves a reply that is cut short, not one to throw away.
+  async #chatLocally({ engine, model }, messages, maxTokens, { onText, signal }) {
+    let text = '';
+    try {
+      const result = await engine.chat(model.name, messages, maxTokens, {
+        signal,
+        onText: piece => {
+          text += piece;
+          onText?.(piece);
+        },
+      });
+      return { ...result, truncated: false };
+    } catch (e) {
+      if (!(e instanceof EngineError) || !text) throw e;
+      console.warn('[engine] reply cut short:', e.message);
+      return { text, usage: null, truncated: true };
     }
   }
 
