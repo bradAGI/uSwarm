@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 
 import { EngineError } from './engines.js';
-import { PeerBusy, PeerError } from './peers.js';
+import { PeerError, PeerUnavailable } from './peers.js';
 
 export const CHAT_MODES = ['auto', 'local', 'p2p'];
 
@@ -46,7 +46,9 @@ export class Sidecar extends EventEmitter {
       settings,
       engines: this.#registry.status().map(engine => ({
         ...engine,
-        models: engine.models.map(model => ({ ...model, shared: !settings.private_models.includes(model.name) })),
+        models: engine.models.map(model => ({
+          ...model, shared: !settings.private_models.includes(model.name), price: this.#network.price(model),
+        })),
       })),
       // A model an engine here serves is never listed as a network model.
       network_models: this.#network.models().filter(model => !local.has(model.model_id)),
@@ -86,7 +88,7 @@ export class Sidecar extends EventEmitter {
     try {
       if (local && mode !== 'p2p') {
         const result = await local.engine.chat(local.model.name, messages, maxTokens);
-        return { ...result, model: local.model.name, source: 'local', peer: null };
+        return { ...result, model: local.model.name, source: 'local', peer: null, nickname: null, price: 0, credits: 0 };
       }
       if (mode === 'local') throw new ChatError(404, `No engine on this device serves "${model}"`);
       const remote = local?.model ?? this.#network.models().find(m => m.model_id === model || m.name === model);
@@ -94,7 +96,7 @@ export class Sidecar extends EventEmitter {
       const result = await this.#network.chat(remote.model_id, messages, maxTokens);
       return { ...result, model: remote.name, source: 'p2p' };
     } catch (e) {
-      if (e instanceof PeerBusy) throw new ChatError(503, e.message);
+      if (e instanceof PeerUnavailable) throw new ChatError(503, e.message);
       if (e instanceof EngineError || e instanceof PeerError) throw new ChatError(502, e.message);
       throw e;
     }

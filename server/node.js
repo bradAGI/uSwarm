@@ -19,6 +19,9 @@ const USAGE = `Usage: node server/node.js [options]
   --max-tokens <n>         Most tokens a single peer request may generate
   --max-concurrent <n>     Most peer requests served at once; further ones are refused as busy
   --refuse-threshold <n>   Stop serving a peer once its balance drops below this negative number
+  --price-floor <x>        Lowest price asked for a model, as a multiple of its default price
+  --price-ceiling <x>      Highest price demand may push a model to, as a multiple of its default price
+  --max-price <x>          Most this node pays a peer, as a multiple of the model's default price
   --trackers <a,b>         WebSocket trackers, comma separated
   --data-dir <dir>         Where the identity key, settings and ledger are kept (default: ~/.sidecar)
 
@@ -35,6 +38,9 @@ function readOptions() {
       'max-tokens': { type: 'string' },
       'max-concurrent': { type: 'string' },
       'refuse-threshold': { type: 'string' },
+      'price-floor': { type: 'string' },
+      'price-ceiling': { type: 'string' },
+      'max-price': { type: 'string' },
       trackers: { type: 'string' },
       'data-dir': { type: 'string', default: join(homedir(), '.sidecar') },
       help: { type: 'boolean', default: false },
@@ -50,6 +56,9 @@ function readOptions() {
     max_tokens: values['max-tokens'] && Number(values['max-tokens']),
     max_concurrent: values['max-concurrent'] && Number(values['max-concurrent']),
     refuse_threshold: values['refuse-threshold'] && Number(values['refuse-threshold']),
+    price_floor: values['price-floor'] && Number(values['price-floor']),
+    price_ceiling: values['price-ceiling'] && Number(values['price-ceiling']),
+    max_price: values['max-price'] && Number(values['max-price']),
     trackers: values.trackers?.split(',').filter(Boolean),
   };
   return {

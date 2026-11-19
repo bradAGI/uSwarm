@@ -25,10 +25,14 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   await page.locator('#s-engines').fill(engine.url);
   await page.locator('#s-nickname').fill('ada');
   await page.locator('#s-max_concurrent').fill('2');
+  await page.locator('#s-price_floor').fill('1.5');
+  await page.locator('#s-price_ceiling').fill('6');
+  await page.locator('#s-max_price').fill('2.5');
   await page.locator('#settings-form button').click();
   await page.locator('#settings-status.ok').waitFor();
   const stored = JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8'));
   assert.deepEqual([stored.engines, stored.nickname, stored.max_concurrent], [[engine.url], 'ada', 2]);
+  assert.deepEqual([stored.price_floor, stored.price_ceiling, stored.max_price], [1.5, 6, 2.5]);
 
   // The model the engine serves is listed, and opening it leads to a chat it answers.
   await page.locator('#nav [data-filter="local"]').click();
@@ -49,6 +53,8 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   const history = await page.evaluate(() => JSON.parse(localStorage.getItem('mt_chat_history')));
   assert.deepEqual(history.map(m => m.role), ['user', 'assistant']);
   assert.ok(history[1].content.length > 0);
+  // Who answered is kept with the reply, so it is still there when the history is drawn again.
+  assert.deepEqual(history[1].answered_by, { mode: 'local', peer: null, nickname: null, price: 0, credits: 0 });
 
   // A chosen theme is still in force after the page loads again.
   const theme = () => page.evaluate(() => document.documentElement.dataset.theme ?? 'system');

@@ -5,7 +5,8 @@ import { readFile } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import { join } from 'node:path';
 
-import { billedTokens, weightTokens } from '../../lib/credits.js';
+import { billedTokens } from '../../lib/credits.js';
+import { defaultPrice } from '../../lib/pricing.js';
 import { CREDIT_REFUSAL } from '../../lib/protocol.js';
 import { KNOWN_ENGINES, detectEngines } from '../../server/detect.js';
 import { modelIdOf } from '../../server/engines.js';
@@ -16,6 +17,7 @@ const TIMEOUT_MS = 300_000;
 // Requests sent at once, enough that some are still being served when others arrive.
 const BURST = 8;
 const UNUSED_TRACKER = ['ws://127.0.0.1:9'];
+const LOCAL_ANSWER = { mode: 'local', peer: null, nickname: null, price: 0, credits: 0 };
 const readJson = async path => JSON.parse(await readFile(path, 'utf8'));
 
 for (const [name, startEngine] of Object.entries(ENGINES)) {
@@ -27,6 +29,8 @@ for (const [name, startEngine] of Object.entries(ENGINES)) {
     // An engine may serve more than the one model (MLX lists everything it has cached).
     const models = await request(node, 'GET', '/v1/models');
     assert.deepEqual(models.body.data.filter(m => m.id === engine.model).map(m => [m.owned_by, m.sidecar.model_id]), [['local', modelIdOf(engine.model)]]);
+    const listed = node.sidecar.state().engines[0].models.find(m => m.name === engine.model);
+    assert.equal(listed.price, defaultPrice(listed));
 
     for (const model of [engine.model, modelIdOf(engine.model)]) {
       const reply = await request(node, 'POST', '/v1/chat/completions', { ...CHAT, model });
@@ -34,12 +38,12 @@ for (const [name, startEngine] of Object.entries(ENGINES)) {
       assert.equal(typeof reply.body.choices[0].message.content, 'string');
       assert.ok(reply.body.usage.completion_tokens > 0 && reply.body.usage.completion_tokens <= CHAT.max_tokens);
       assert.equal(reply.body.usage.total_tokens, reply.body.usage.prompt_tokens + reply.body.usage.completion_tokens);
-      assert.deepEqual(reply.body.sidecar, { mode: 'local', peer: null });
+      assert.deepEqual(reply.body.sidecar, LOCAL_ANSWER);
     }
   });
 }
 
-test('a node without the model is answered by a peer, both book the same credits, and the provider\'s limits hold under a burst', { timeout: TIMEOUT_MS }, async t => {
+test('a node without the model is answered by a peer at its posted price, both book the same credits, and the provider\'s limits hold under a burst', { timeout: TIMEOUT_MS }, async t => {
   const [engine, tracker] = await Promise.all([ENGINES['llama-server'](t), startTracker(t)]);
   const providerDir = await scratchDir();
   const provider = await startNode(t, { engines: [engine.url], trackers: [tracker], nickname: 'provider' }, providerDir);
@@ -48,23 +52,32 @@ test('a node without the model is answered by a peer, both book the same credits
   const modelId = modelIdOf(engine.model);
 
   const seen = await stateWhen(consumer, state => state.network_models.length > 0 && state.peers[0]?.nickname === 'provider');
-  assert.deepEqual(seen.network_models.map(m => [m.model_id, m.name, m.peers]), [[modelId, engine.model, 1]]);
+  // The engine's own parameter count sets the price the provider posts, and the consumer sees that price.
+  const offered = provider.sidecar.state().engines[0].models[0];
+  const basePrice = defaultPrice(offered);
+  assert.ok(offered.parameters > 0);
+  assert.deepEqual(seen.network_models.map(m => [m.model_id, m.name, m.peers, m.price]), [[modelId, engine.model, 1, basePrice]]);
+  assert.deepEqual([seen.peers[0].success_rate, seen.peers[0].tokens_per_second], [null, null]);
   assert.equal((await request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: modelId, mode: 'local' })).status, 404);
 
   const ask = node => request(node, 'POST', '/v1/chat/completions', { ...CHAT, model: modelId });
   const burst = node => Promise.all(Array.from({ length: BURST }, () => ask(node)));
   const statuses = replies => [...new Set(replies.map(r => r.status))].sort();
-  const credits = tokens => weightTokens(tokens, seen.network_models[0].size_bytes);
+  const postedPrice = () => provider.sidecar.state().engines[0].models[0].price;
+  const consumerSees = price => stateWhen(consumer, state => state.network_models[0]?.price === price);
 
   const reply = await ask(consumer);
   assert.equal(reply.status, 200, JSON.stringify(reply.body));
-  assert.deepEqual(reply.body.sidecar, { mode: 'p2p', peer: provider.sidecar.peerId });
+  const paid = basePrice * billedTokens(reply.body.choices[0].message.content, reply.body.usage.completion_tokens, CHAT.max_tokens);
+  assert.deepEqual(reply.body.sidecar, { mode: 'p2p', peer: provider.sidecar.peerId, nickname: 'provider', price: basePrice, credits: paid });
 
   const earned = await stateWhen(provider, state => state.totals.served > 0);
   const owed = consumer.sidecar.state();
   assert.equal(owed.totals.used, earned.totals.served);
-  assert.equal(owed.totals.used, credits(billedTokens(reply.body.choices[0].message.content, reply.body.usage.completion_tokens, CHAT.max_tokens)));
+  assert.equal(owed.totals.used, paid);
   assert.equal(owed.totals.served, 0);
+  assert.equal(owed.peers[0].success_rate, 1);
+  assert.ok(owed.peers[0].tokens_per_second > 0);
   assert.deepEqual(await readJson(join(providerDir, 'ledger.json')), { [consumer.sidecar.peerId]: { served: earned.totals.served, used: 0 } });
   assert.deepEqual(await readJson(join(consumerDir, 'ledger.json')), { [provider.sidecar.peerId]: { served: 0, used: owed.totals.used } });
 
@@ -81,26 +94,53 @@ test('a node without the model is answered by a peer, both book the same credits
   assert.deepEqual(consumer.sidecar.state().peers.map(peer => peer.models), [[]]);
   assert.equal((await request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: modelId })).status, 404);
   assert.equal(consumer.sidecar.state().totals.used, owed.totals.used);
+  assert.equal(consumer.sidecar.state().peers[0].success_rate, 0.5);
   assert.deepEqual((await readJson(join(providerDir, 'settings.json'))).private_models, [engine.model]);
 
   // Its owner keeps it, and sharing it again puts it back in front of peers.
   assert.deepEqual(provider.sidecar.state().engines[0].models.map(m => [m.name, m.shared]), [[engine.model, false]]);
   assert.ok((await request(provider, 'GET', '/v1/models')).body.data.some(m => m.id === engine.model && m.owned_by === 'local'));
-  assert.deepEqual((await request(provider, 'POST', '/v1/chat/completions', { ...CHAT, model: modelId })).body.sidecar, { mode: 'local', peer: null });
+  assert.deepEqual((await request(provider, 'POST', '/v1/chat/completions', { ...CHAT, model: modelId })).body.sidecar, LOCAL_ANSWER);
   const shared = await request(provider, 'PUT', '/api/settings', { private_models: [] });
   assert.deepEqual(shared.body.engines[0].models.map(m => m.shared), [true]);
   await stateWhen(consumer, state => state.network_models.some(m => m.model_id === modelId));
 
   // Serving one peer request at a time, the provider turns the rest of a burst away as busy,
-  // while its own user's chats are all answered.
+  // while its own user's chats are all answered. Turning peers away raises its price, within its ceiling.
   await request(provider, 'PUT', '/api/settings', { max_concurrent: 1 });
+  const posted = [];
+  const notePrice = () => posted.push(postedPrice());
+  provider.sidecar.on('changed', notePrice);
   const [queued, own] = await Promise.all([burst(consumer), burst(provider)]);
+  provider.sidecar.off('changed', notePrice);
   assert.deepEqual(statuses(queued), [200, 503]);
   assert.deepEqual(statuses(own), [200]);
+  const { price_ceiling } = provider.sidecar.state().settings;
+  assert.ok(Math.max(...posted) > basePrice && Math.max(...posted) <= price_ceiling * basePrice && Math.min(...posted) >= basePrice, `posted ${posted}`);
+  await consumerSees(postedPrice());
+
+  // A provider that asks more than the consumer will pay is not asked at all.
+  await provider.sidecar.updateSettings({ price_floor: 2, price_ceiling: 2 });
+  await consumerSees(2 * basePrice);
+  const usedAtDoublePrice = consumer.sidecar.state().totals.used;
+  await request(consumer, 'PUT', '/api/settings', { max_price: 1 });
+  assert.equal((await ask(consumer)).status, 502);
+  assert.equal(consumer.sidecar.state().totals.used, usedAtDoublePrice);
+  await request(consumer, 'PUT', '/api/settings', { max_price: 2 });
+
+  // The provider changes its price and the consumer asks before the new catalog can reach it:
+  // the provider refuses the old price, and the consumer asks again at the new one.
+  await provider.sidecar.updateSettings({ price_floor: 1, price_ceiling: 1 });
+  assert.equal(consumer.sidecar.state().network_models[0].price, 2 * basePrice);
+  const repriced = await consumer.sidecar.chat({ model: modelId, messages: CHAT.messages, maxTokens: CHAT.max_tokens, mode: 'auto' });
+  assert.equal(repriced.price, basePrice);
+  assert.equal(repriced.credits, basePrice * billedTokens(repriced.text, repriced.usage.completion_tokens, CHAT.max_tokens));
+  assert.equal(consumer.sidecar.state().totals.used, usedAtDoublePrice + repriced.credits);
+  assert.equal(postedPrice(), basePrice);
 
   // With room for one request's worst case but not two, a burst cannot take the consumer past the limit together.
   const usedBefore = consumer.sidecar.state().totals.used;
-  const refuse_threshold = -(usedBefore + 2 * credits(CHAT.max_tokens) - 1);
+  const refuse_threshold = -(usedBefore + 2 * basePrice * CHAT.max_tokens - 1);
   await request(provider, 'PUT', '/api/settings', { max_concurrent: BURST, refuse_threshold });
   const crowd = await burst(consumer);
   assert.deepEqual(statuses(crowd), [200, 502]);
@@ -116,10 +156,11 @@ test('a node without the model is answered by a peer, both book the same credits
 
 test('options given on the command line are saved as settings', { timeout: TIMEOUT_MS }, async t => {
   const dataDir = await scratchDir();
-  const options = ['--port', '0', '--data-dir', dataDir, '--trackers', UNUSED_TRACKER[0], '--max-tokens', '64', '--max-concurrent', '3'];
+  const options = ['--port', '0', '--data-dir', dataDir, '--trackers', UNUSED_TRACKER[0], '--max-tokens', '64', '--max-concurrent', '3',
+    '--price-floor', '1.5', '--price-ceiling', '6', '--max-price', '2.5'];
   await startUntil(t, process.execPath, [join(ROOT, 'server/node.js'), ...options], 'stdout', '"ready"');
-  const { max_tokens, max_concurrent } = await readJson(join(dataDir, 'settings.json'));
-  assert.deepEqual({ max_tokens, max_concurrent }, { max_tokens: 64, max_concurrent: 3 });
+  const { max_tokens, max_concurrent, price_floor, price_ceiling, max_price } = await readJson(join(dataDir, 'settings.json'));
+  assert.deepEqual({ max_tokens, max_concurrent, price_floor, price_ceiling, max_price }, { max_tokens: 64, max_concurrent: 3, price_floor: 1.5, price_ceiling: 6, max_price: 2.5 });
 });
 
 test('settings apply at once, survive a restart, and bad ones change nothing', { timeout: TIMEOUT_MS }, async t => {
@@ -135,6 +176,7 @@ test('settings apply at once, survive a restart, and bad ones change nothing', {
 
   const stored = await readFile(join(dataDir, 'settings.json'), 'utf8');
   for (const bad of [{ refuse_threshold: 5 }, { max_tokens: 0 }, { max_concurrent: 0 }, { max_concurrent: 1.5 }, { engines: ['ftp://x'] }, { trackers: 'ws://x' }, { nickname: 'x'.repeat(25) }, { color: 'red' },
+    { price_floor: 0 }, { price_ceiling: 0.5 }, { max_price: '4' },
     { private_models: engine.model }, { private_models: [7] }, { private_models: Array(MAX_PRIVATE_MODELS + 1).fill(engine.model) }]) {
     const refused = await request(node, 'PUT', '/api/settings', { nickname: 'changed', ...bad });
     assert.equal(refused.status, 400, JSON.stringify(bad));
