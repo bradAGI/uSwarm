@@ -11,7 +11,7 @@ import { generateSecretKey, getPublicKey } from 'nostr-tools/pure';
 
 import { generateKeyPair, identityFrom } from '../../lib/identity.js';
 import { MAX_EXCHANGED_PEERS } from '../../lib/protocol.js';
-import { announcer, joinBulletin } from '../../server/discovery.js';
+import { PUBLIC_CHANNEL, announcer, joinBulletin } from '../../server/discovery.js';
 import { RememberedPeers } from '../../server/remembered-peers.js';
 import { MAX_INTRODUCTIONS_PER_PEER, joinSwarm } from '../../server/swarm.js';
 import { freePort, scratchDir, startDht, startRelay } from './helpers.js';
@@ -22,6 +22,12 @@ const ROUNDS = 5;
 const LARGE_TEXT = 'x'.repeat(1_500_000);
 
 const newIdentity = async () => identityFrom(await generateKeyPair({ extractable: true }));
+
+// A place on the public channel under a fresh Nostr key, announcing what `address()` returns.
+function publicPlace(address) {
+  const secretKey = generateSecretKey();
+  return { channel: PUBLIC_CHANNEL, self: getPublicKey(secretKey), announcement: announcer(secretKey, PUBLIC_CHANNEL, address) };
+}
 
 // A member of the swarm that records what the layer above would see. It uses no iroh relay, and only the discovery it is given.
 async function join(t, { nostrRelays = [], dhtBootstrap = [] } = {}) {
@@ -101,10 +107,7 @@ test('a node that leaves while a relay has yet to answer its connection leaves q
   const silent = createServer(socket => reached.emit('socket', socket)).listen(0, '127.0.0.1');
   t.after(() => silent.close());
   await once(silent, 'listening');
-  const secretKey = generateSecretKey();
-  const bulletin = joinBulletin({
-    relays: [`ws://127.0.0.1:${silent.address().port}`], self: getPublicKey(secretKey), announcement: announcer(secretKey, () => 'an address'), onAddress() {},
-  });
+  const bulletin = joinBulletin({ relays: [`ws://127.0.0.1:${silent.address().port}`], places: () => [publicPlace(() => 'an address')], onAddress() {} });
   const [socket] = await once(reached, 'socket');
   // An error nobody listens for would end the process, and with it this test.
   bulletin.stop();
@@ -117,11 +120,8 @@ test('a node hears of the others, never of itself, through a relay that came up 
   const heard = new EventEmitter();
   const members = ['a', 'b'].map(name => {
     const seen = [];
-    const secretKey = generateSecretKey();
-    const bulletin = joinBulletin({
-      relays, self: getPublicKey(secretKey), announcement: announcer(secretKey, () => `address of ${name}`),
-      onAddress: address => heard.emit('address', seen.push(address)), refreshMs: 200,
-    });
+    const place = publicPlace(() => `address of ${name}`);
+    const bulletin = joinBulletin({ relays, places: () => [place], onAddress: address => heard.emit('address', seen.push(address)), refreshMs: 200 });
     t.after(() => bulletin.stop());
     bulletin.announce();
     return { seen };
