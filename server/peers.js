@@ -1,14 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 
-import WebTorrent from 'webtorrent';
-
-import { joinBeacon } from '../lib/beacon.js';
 import { billedTokens, weightTokens } from '../lib/credits.js';
-import { BEACON_CONTENT, BEACON_NAME, ICE_SERVERS } from '../lib/network.js';
-import { PeerWire } from '../lib/peer-wire.js';
-import { BUSY_REFUSAL, CREDIT_REFUSAL, EXTENSION_NAME } from '../lib/protocol.js';
+import { BUSY_REFUSAL, CREDIT_REFUSAL } from '../lib/protocol.js';
 import { Leaderboard } from './leaderboard.js';
+import { joinSwarm } from './swarm.js';
 
 // A peer gets this long to answer, and longer for long replies.
 const REQUEST_TIMEOUT_FLOOR_MS = 120_000;
@@ -27,8 +23,8 @@ export class PeerNetwork extends EventEmitter {
   #settings;
   #registry;
   #ledger;
-  #client = null;
-  #wires = new Set(); // authenticated connections
+  #swarm = null;
+  #sessions = new Map(); // link -> what we know of the peer on it: { remotePeerId, send, nickname, models }
   #pending = new Map(); // job id -> { resolve, reject, timeout, wire }
   #serving = 0; // peer requests an engine is working on
   #leaderboard = new Leaderboard();
@@ -42,28 +38,25 @@ export class PeerNetwork extends EventEmitter {
   }
 
   async start() {
-    this.#client = new WebTorrent({ dht: false, lsd: false, utp: false, tracker: { rtcConfig: { iceServers: ICE_SERVERS } } });
-    this.#client.on('error', e => console.error('[p2p]', e.message));
-    const beacon = Buffer.from(BEACON_CONTENT);
-    beacon.name = BEACON_NAME;
-    await joinBeacon(this.#client, {
-      input: beacon,
+    this.#swarm = await joinSwarm({
+      identity: this.#identity,
       trackers: this.#settings.get('trackers'),
-      Wire: this.#wireClass(),
-      onWireClosed: wire => this.#disconnected(wire[EXTENSION_NAME]),
+      onPeer: link => this.#connected(link),
+      onMessage: (link, message) => this.#handlers[message.type](this.#sessions.get(link), message),
+      onPeerGone: link => this.#disconnected(this.#sessions.get(link)),
     });
   }
 
   async stop() {
-    const client = this.#client;
-    this.#client = null;
-    for (const session of [...this.#wires]) this.#disconnected(session);
-    await new Promise(resolve => client.destroy(resolve));
+    const swarm = this.#swarm;
+    this.#swarm = null;
+    for (const session of [...this.#sessions.values()]) this.#disconnected(session);
+    await swarm.leave();
   }
 
   // Tells every peer who we are and what we serve; call after either changes.
   republish() {
-    for (const session of this.#wires) this.#introduce(session);
+    for (const session of this.#sessions.values()) this.#introduce(session);
   }
 
   peers() {
@@ -90,7 +83,7 @@ export class PeerNetwork extends EventEmitter {
   leaderboard() {
     const selfId = this.#identity.peerId;
     this.#leaderboard.record(selfId, this.#report());
-    const nicknames = new Map([...this.#wires].map(session => [session.remotePeerId, session.nickname]));
+    const nicknames = new Map([...this.#sessions.values()].map(session => [session.remotePeerId, session.nickname]));
     nicknames.set(selfId, this.#settings.get('nickname'));
     return this.#leaderboard.rows().map(row => ({ ...row, nickname: nicknames.get(row.peer_id) ?? '', is_self: row.peer_id === selfId }));
   }
@@ -126,9 +119,9 @@ export class PeerNetwork extends EventEmitter {
     throw new Failure(`No peer answered: ${failures.map(e => e.message).join('; ')}`);
   }
 
-  // One connection per peer, however many wires it has open to us.
+  // One entry per peer, however many connections it has open to us.
   #byPeer() {
-    return new Map([...this.#wires].map(session => [session.remotePeerId, session]));
+    return new Map([...this.#sessions.values()].map(session => [session.remotePeerId, session]));
   }
 
   // What this node offers to peers, and the engine behind one of those models.
@@ -158,7 +151,7 @@ export class PeerNetwork extends EventEmitter {
   }
 
   #accountsChanged() {
-    for (const session of this.#wires) session.send({ type: 'leaderboard', ...this.#report() });
+    for (const session of this.#sessions.values()) session.send({ type: 'leaderboard', ...this.#report() });
     this.emit('changed');
   }
 
@@ -184,14 +177,39 @@ export class PeerNetwork extends EventEmitter {
     else job.resolve(message);
   }
 
+  #connected(link) {
+    const session = { link, remotePeerId: link.remotePeerId, send: message => link.send(message), nickname: '', models: [] };
+    this.#sessions.set(link, session);
+    this.#introduce(session);
+    this.emit('changed');
+  }
+
   // A closed connection can never answer, so its jobs fail now instead of waiting out the timeout.
   #disconnected(session) {
-    if (!session || !this.#wires.delete(session)) return;
+    if (!session || !this.#sessions.delete(session.link)) return;
     for (const [jobId, job] of this.#pending) {
       if (job.session === session) this.#settle(session, { job_id: jobId, error: 'Peer disconnected' });
     }
     this.emit('changed');
   }
+
+  // What to do with each kind of message a peer sends.
+  #handlers = {
+    announce: (session, { nickname }) => {
+      session.nickname = nickname;
+      this.emit('changed');
+    },
+    catalog: (session, { models }) => {
+      session.models = models;
+      this.emit('changed');
+    },
+    leaderboard: (session, { entries, my_total_served }) => {
+      this.#leaderboard.record(session.remotePeerId, { entries, my_total_served });
+      this.emit('changed');
+    },
+    request: (session, request) => this.#serve(session, request),
+    response: (session, response) => this.#settle(session, response),
+  };
 
   // Answers a peer from a local engine, within what this node allows.
   async #serve(session, { job_id, model_id, messages, max_tokens }) {
@@ -222,46 +240,5 @@ export class PeerNetwork extends EventEmitter {
     // Booked in the same turn the reservation is released, so the peer's standing never looks better than it is.
     await this.#ledger.record(peerId, { served: credits(billedTokens(result.text, result.usage.completion_tokens, maxTokens)) });
     this.#accountsChanged();
-  }
-
-  #wireClass() {
-    const network = this;
-    return class extends PeerWire {
-      nickname = '';
-      models = [];
-
-      get identity() {
-        return network.#identity;
-      }
-
-      onReady() {
-        network.#wires.add(this);
-        network.#introduce(this);
-        network.emit('changed');
-      }
-
-      onAnnounce({ nickname }) {
-        this.nickname = nickname;
-        network.emit('changed');
-      }
-
-      onCatalog({ models }) {
-        this.models = models;
-        network.emit('changed');
-      }
-
-      onLeaderboard({ entries, my_total_served }) {
-        network.#leaderboard.record(this.remotePeerId, { entries, my_total_served });
-        network.emit('changed');
-      }
-
-      onRequest(request) {
-        return network.#serve(this, request);
-      }
-
-      onResponse(response) {
-        network.#settle(this, response);
-      }
-    };
   }
 }
