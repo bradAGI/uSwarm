@@ -189,6 +189,9 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .chat-bubble.assistant { white-space: normal; }
 .chat-bubble.error { align-self: flex-start; padding: 6px 12px; border-radius: var(--radius); background: var(--red-soft); color: var(--red); font-size: 13px; }
 /* Under a message: who answered it, how it ended, and what can be done with it. */
+.chat-thinking { font-size: 13px; color: var(--text-muted); }
+.chat-thinking summary { cursor: pointer; }
+.chat-thinking-text { margin-top: 4px; padding-left: 10px; border-left: 2px solid var(--border-active); white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; font-size: 12px; color: var(--text-muted); }
 .chat-message.user .chat-meta { justify-content: flex-end; }
 .chat-note { overflow-wrap: anywhere; }
@@ -208,6 +211,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .composer textarea { flex: 1; min-height: 28px; max-height: 160px; padding: 4px 6px; border: 0; background: none; font-size: 15px; resize: none; field-sizing: content; outline: none; }
 .composer label { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-muted); white-space: nowrap; }
 .composer input { width: 64px; height: 28px; padding: 0 6px; border: 1px solid transparent; border-radius: var(--radius); background: var(--bg-raised); font: 500 12px var(--mono); }
+.composer input[type="checkbox"] { width: auto; height: auto; }
 
 /* --- A reply's Markdown. Wide code and tables scroll inside their own block. --- */
 .md > * + * { margin-top: 10px; }
@@ -391,7 +395,8 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <div class="chat-editing" id="chat-editing" hidden><span>Editing your last message. Sending replaces it and the reply.</span><button type="button" class="chat-action" id="chat-edit-cancel">Cancel</button></div>
       <form class="composer" id="composer">
         <textarea id="chat-prompt" aria-label="Message" placeholder="Message the model. Enter sends, Shift+Enter adds a line." rows="1"></textarea>
-        <label><span>Max tokens</span><input type="number" id="chat-max-tokens" value="256" min="1" aria-label="Longest reply, in tokens"></label>
+        <label><input type="checkbox" id="chat-thinking" checked aria-label="Let a thinking model think before it answers"><span>Thinking</span></label>
+        <label><span>Max tokens</span><input type="number" id="chat-max-tokens" value="2048" min="1" aria-label="Longest reply, in tokens"></label>
         <button class="btn btn-primary" id="chat-send">Send</button>
         <button type="button" class="btn" id="chat-stop" hidden>■ Stop</button>
       </form>
@@ -675,7 +680,7 @@ let state = null;
 // Where a model runs, as { tone, text }: here, or at peers.
 function runsOn(model) {
   if (!model.local) return { tone: 'peer', text: plural(model.peers, 'peer') };
-  return model.can_chat === false ? { tone: 'err', text: 'Cannot chat' } : { tone: 'ok', text: 'This device' };
+  return model.capabilities?.chat === false ? { tone: 'err', text: 'Cannot chat' } : { tone: 'ok', text: 'This device' };
 }
 
 // Whether peers may use a model of this device, as { tone, text }. Null for a network model.
@@ -683,8 +688,8 @@ function sharingOf(model) {
   if (!model.local) return null;
   if (!model.shareable) return { tone: 'kept', text: 'License forbids' };
   if (!model.share_requested) return { tone: '', text: 'Private' };
-  if (model.can_chat === false) return { tone: 'err', text: 'Not shared' };
-  if (model.can_chat === null) return { tone: 'kept', text: 'Checking' };
+  if (model.capabilities === null) return { tone: 'kept', text: 'Checking' };
+  if (!model.shared) return { tone: 'err', text: 'Not shared' };
   return model.license.sharing === 'unknown' ? { tone: 'unverified', text: 'Shared, license unknown' } : { tone: 'ok', text: 'Shared' };
 }
 
@@ -702,7 +707,7 @@ function allModels() {
 }
 
 // The models a chat can be had with.
-const chatModels = () => allModels().filter(model => model.can_chat !== false);
+const chatModels = () => allModels().filter(model => (Array.isArray(model.capabilities) ? model.capabilities.includes('chat') : model.capabilities?.chat !== false));
 
 function applyState(next) {
   const first = state === null;
@@ -998,9 +1003,9 @@ function sharingNote(model) {
   if (!model.shareable) {
     return `Its license (${esc(model.license.license)}) does not let you share this model with peers. If you hold other terms, state them in <code>licenses.json</code> in the data directory and start the node again.`;
   }
-  if (model.can_chat === false) return 'This model did not answer a chat, so it is not offered to peers. Sharing it again asks it once more.';
+  if (model.share_requested && model.capabilities && !model.shared) return 'This model answered none of a chat, a completion or an embedding, so it is not offered to peers. Sharing it again asks it once more.';
   if (!model.share_requested) return 'Only you can use this model.';
-  if (model.can_chat === null) return 'Asking the model for one token, to see that it can chat before peers are offered it.';
+  if (model.capabilities === null) return 'Asking the model for one token each way, to see what it can do before peers are offered it.';
   return model.license.sharing === 'unknown'
     ? 'Peers can use this model. Its license is not known: make sure it lets you share it, or state its terms in <code>licenses.json</code> in the data directory.'
     : 'Peers can use this model.';
@@ -1386,10 +1391,14 @@ function messageHtml(conversation, message, index) {
   const closes = index === conversation.messages.length - 1 && message.role !== 'user' && lastUser !== -1;
   const actions = [
     message.role === 'assistant' && message.content && !message.pending && ['copy', 'Copy'],
+    closes && idle && spentThinking(message) && ['retry-longer', `Retry with ${2 * message.max_tokens} tokens`],
+    closes && idle && spentThinking(message) && ['retry-without-thinking', 'Retry without thinking'],
     closes && idle && ['regenerate', message.role === 'error' ? 'Try again' : 'Regenerate'],
     index === lastUser && idle && ['edit', 'Edit'],
   ].filter(Boolean).map(([act, label]) => `<button class="chat-action" data-act="${act}">${label}</button>`).join('');
-  const bubble = message.role === 'assistant' ? '<div class="chat-bubble assistant md"></div>' : `<div class="chat-bubble ${message.role}">${esc(message.content)}</div>`;
+  const bubble = message.role === 'assistant'
+    ? '<details class="chat-thinking" hidden><summary>Thinking</summary><div class="chat-thinking-text"></div></details><div class="chat-bubble assistant md"></div>'
+    : `<div class="chat-bubble ${message.role}">${esc(message.content)}</div>`;
   const meta = replyNotes(message) + actions;
   return `<article class="chat-message ${message.role}" data-index="${index}" aria-label="${MESSAGE_LABELS[message.role]}">${bubble}${meta && `<div class="chat-meta">${meta}</div>`}</article>`;
 }
@@ -1397,10 +1406,22 @@ function messageHtml(conversation, message, index) {
 // What each reply's bubble shows now, block by block.
 const drawnBlocks = new WeakMap();
 
-// Draws a reply's Markdown, replacing only the blocks that changed: while a reply is
-// arriving its finished paragraphs and code blocks stay put, selection and scroll included.
-function drawReply(bubble, message) {
-  const blocks = message.content ? markdownBlocks(message.content) : [`<p class="muted">${message.pending ? 'Thinking…' : 'No text in this reply'}</p>`];
+// A reply that reached its token limit while the model was still thinking, with no answer to show.
+const spentThinking = message => message.role === 'assistant' && !message.pending && !message.content && Boolean(message.reasoning) && message.finish_reason === 'length';
+
+const emptyReply = message => (spentThinking(message)
+  ? `The model used all ${message.max_tokens} tokens thinking and gave no answer. Raise Max tokens or turn thinking off.`
+  : 'No text in this reply');
+
+// Draws a reply: its reasoning in the collapsed Thinking section above it, which grows while
+// open, and its Markdown, replacing only the blocks that changed: while a reply is arriving its
+// finished paragraphs and code blocks stay put, selection and scroll included.
+function drawReply(article, message) {
+  const thinking = article.querySelector('.chat-thinking');
+  thinking.hidden = !message.reasoning;
+  thinking.querySelector('.chat-thinking-text').textContent = message.reasoning ?? '';
+  const bubble = article.querySelector('.chat-bubble');
+  const blocks = message.content ? markdownBlocks(message.content) : [`<p class="muted">${message.pending ? 'Thinking…' : esc(emptyReply(message))}</p>`];
   const drawn = drawnBlocks.get(bubble) ?? [];
   blocks.forEach((html, index) => {
     if (drawn[index] === html) return;
@@ -1429,7 +1450,7 @@ function renderChatMessages() {
     return;
   }
   container.innerHTML = conversation.messages.map((message, index) => messageHtml(conversation, message, index)).join('');
-  for (const bubble of container.querySelectorAll('.chat-bubble.assistant')) drawReply(bubble, conversation.messages[bubble.parentElement.dataset.index]);
+  for (const article of container.querySelectorAll('.chat-message.assistant')) drawReply(article, conversation.messages[article.dataset.index]);
   followNewText();
 }
 
@@ -1441,6 +1462,11 @@ function renderComposer() {
   $('chat-editing').hidden = !editingLastMessage;
 }
 
+// Whether the open conversation lets a thinking model think; conversations from before the switch do.
+function renderThinkingSwitch() {
+  $('chat-thinking').checked = currentChat().thinking !== false;
+}
+
 function renderSystemPrompt() {
   const { system } = currentChat();
   if ($('chat-system').value !== system) $('chat-system').value = system;
@@ -1450,6 +1476,7 @@ function renderSystemPrompt() {
 function renderChat() {
   renderConversations();
   renderSystemPrompt();
+  renderThinkingSwitch();
   renderChatMessages();
   renderComposer();
   if (state) renderModelPicker();
@@ -1518,22 +1545,25 @@ document.addEventListener('keydown', e => {
 });
 
 // --- Asking and answering ---
-// Asks the node for a streamed reply, calls `onText` with each piece as it arrives, and
-// resolves to the node's account of who answered. Aborting `signal` hangs up, which stops
-// the reply all the way down to the engine writing it.
-async function streamChat(body, signal, onText) {
+// Asks the node for a streamed reply, calls `onPiece({ content, reasoning_content })` with each
+// piece of the answer and of the model's reasoning as it arrives, and resolves to the node's
+// account of who answered, with how the reply ended. Aborting `signal` hangs up, which stops the
+// reply all the way down to the engine writing it.
+async function streamChat(body, signal, onPiece) {
   const response = await fetch('/v1/chat/completions', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, stream: true }), signal,
   });
   if (!response.ok) throw new Error((await response.json()).error.message);
   let answer;
+  let finish = null;
   for await (const chunk of sseEvents(response.body)) {
-    const piece = chunk.choices[0]?.delta.content;
-    if (piece) onText(piece);
+    const [choice] = chunk.choices;
+    if (choice?.delta.content || choice?.delta.reasoning_content) onPiece(choice.delta);
+    finish = choice?.finish_reason ?? finish;
     answer = chunk.sidecar ?? answer;
   }
   if (!answer) throw new Error('The node closed the reply without saying who answered');
-  return answer;
+  return { ...answer, finish_reason: finish };
 }
 
 // Has the conversation's model answer its messages as they stand.
@@ -1545,20 +1575,25 @@ async function requestReply(conversation) {
   }
   // The name goes with the id: a model keeps its name when its file has been read and its id changes.
   Object.assign(conversation, { model_id: model.model_id, model_name: model.name });
-  const body = { model: model.model_id, messages: requestMessages(conversation), max_tokens: Number($('chat-max-tokens').value) };
-  const reply = { role: 'assistant', content: '', pending: true };
+  const maxTokens = Number($('chat-max-tokens').value);
+  const body = {
+    model: model.model_id, messages: requestMessages(conversation), max_tokens: maxTokens,
+    ...(conversation.thinking === false && { reasoning_effort: 'none' }),
+  };
+  const reply = { role: 'assistant', content: '', reasoning: '', max_tokens: maxTokens, pending: true };
   conversation.messages.push(reply);
   const stop = new AbortController();
   inFlight.set(conversation.id, stop);
   conversationChanged(conversation);
   try {
-    const answer = await streamChat(body, stop.signal, piece => {
-      reply.content += piece;
+    const { finish_reason, ...answer } = await streamChat(body, stop.signal, ({ content, reasoning_content: reasoning }) => {
+      reply.content += content ?? '';
+      reply.reasoning += reasoning ?? '';
       if (conversation !== currentChat()) return;
-      drawReply($('chat-messages').lastElementChild.firstElementChild, reply);
+      drawReply($('chat-messages').lastElementChild, reply);
       followNewText();
     });
-    Object.assign(reply, { answered_by: answer, truncated: answer.truncated });
+    Object.assign(reply, { answered_by: answer, truncated: answer.truncated, finish_reason });
   } catch (e) {
     if (stop.signal.aborted) reply.stopped = true;
     else if (reply.content) {
@@ -1615,6 +1650,16 @@ const MESSAGE_ACTIONS = {
     pinnedToEnd = true;
     requestReply(conversation);
   },
+  // The two ways out of a reply that was all thinking: room to finish, or no thinking at all.
+  'retry-longer'(conversation, message) {
+    $('chat-max-tokens').value = 2 * message.max_tokens;
+    MESSAGE_ACTIONS.regenerate(conversation);
+  },
+  'retry-without-thinking'(conversation) {
+    conversation.thinking = false;
+    renderThinkingSwitch();
+    MESSAGE_ACTIONS.regenerate(conversation);
+  },
   edit(conversation, message) {
     editingLastMessage = true;
     $('chat-prompt').value = message.content;
@@ -1667,6 +1712,10 @@ $('chat-system-toggle').addEventListener('click', e => {
   $('chat-system-row').hidden = !open;
   e.currentTarget.setAttribute('aria-expanded', String(open));
   if (open) $('chat-system').focus();
+});
+$('chat-thinking').addEventListener('change', e => {
+  currentChat().thinking = e.target.checked;
+  saveChats();
 });
 $('chat-system').addEventListener('input', e => {
   currentChat().system = e.target.value;
