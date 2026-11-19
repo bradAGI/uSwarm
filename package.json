@@ -71,6 +71,7 @@
     "@x402/core": "^2.31.0",
     "@x402/evm": "^2.31.0",
     "bittorrent-dht": "^11.0.12",
+    "js-yaml": "^4.3.2",
     "k-rpc": "^5.1.0",
     "electron-updater": "^6.8.11",
     "nostr-tools": "^2.26.1",
