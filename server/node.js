@@ -34,6 +34,11 @@ const USAGE = `Usage: node server/node.js [options]
   --max-price <x>          Most this node pays a peer, as a multiple of what the other peers serving the
                            same model typically ask, or of the model's default price where it is the only one
   --max-price-credits <n>  Most this node pays a peer in credits per token, whatever the model
+  --spot-check-every <n>   Check a peer against another copy of the model about once in this many
+                           requests to the network (0 for never); each check is billed like a request
+  --no-public-network      Stay out of the public network: announce only to this node's private groups
+                           and refuse every peer that is not a member. Groups are made and joined in
+                           the page, or through its API (/api/groups)
   --payment-price <n>      What 1,000 credits cost a peer that buys them, in base units of the payment
                            token (USDC: 1000000 is one dollar)
   --payment-facilitator <url>  Who settles the payments received: an x402 facilitator's URL, or "self"
@@ -72,6 +77,8 @@ function readOptions() {
       'price-ceiling': { type: 'string' },
       'max-price': { type: 'string' },
       'max-price-credits': { type: 'string' },
+      'spot-check-every': { type: 'string' },
+      'no-public-network': { type: 'boolean' },
       'payment-price': { type: 'string' },
       'payment-facilitator': { type: 'string' },
       'payment-max-price': { type: 'string' },
@@ -104,6 +111,9 @@ function readOptions() {
     price_ceiling: values['price-ceiling'] && Number(values['price-ceiling']),
     max_price: values['max-price'] && Number(values['max-price']),
     max_price_credits: values['max-price-credits'] && Number(values['max-price-credits']),
+    spot_check_every: values['spot-check-every'] && Number(values['spot-check-every']),
+    // Given, it takes the node out of the public network; left out, the stored choice stands.
+    public_network: values['no-public-network'] ? false : undefined,
     payment_price: values['payment-price'] && Number(values['payment-price']),
     payment_facilitator: values['payment-facilitator'],
     payment_max_price: values['payment-max-price'] && Number(values['payment-max-price']),

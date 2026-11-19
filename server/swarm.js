@@ -99,8 +99,9 @@ class Link {
     return EndpointTicket.fromAddr(new EndpointAddr(this.#connection.remoteId(), relay, direct)).toString();
   }
 
+  // Resolves once the message is written.
   send(message) {
-    this.#session.send(message);
+    return this.#session.send(message);
   }
 
   start() {

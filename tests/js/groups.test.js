@@ -1,13 +1,13 @@
 // Private groups: the group record on its own, then real nodes that keep to their groups.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { parseMessage } from '../../lib/protocol.js';
 import { PUBLIC_CHANNEL } from '../../server/discovery.js';
 import { GroupError, Groups, groupChannel } from '../../server/groups.js';
-import { scratchDir } from './helpers.js';
+import { ENGINES, MODEL_ID, joinAsPeer, request, scratchDir, startDht, startNode, startRelay, stateWhen } from './helpers.js';
 import { newIdentity } from './receipt-fixtures.js';
 
 const OWNER_ONLY = 0o600;
@@ -107,4 +107,132 @@ test('a group\'s announcements can be read only with its secret, under a tag tha
   const other = groupChannel(Buffer.alloc(32, 7).toString('base64url'));
   assert.equal(await other.open(sealed), null);
   assert.equal(await ours.open('not sealed'), null);
+});
+
+const TIMEOUT_MS = 300_000;
+const CHAT = { messages: [{ role: 'user', content: 'Once upon a time' }], max_tokens: 12 };
+// Nodes on a local relay and a private DHT only, at a pinned price so credit figures are exact.
+const network = (relay, dht) => ({ nostr_relays: [relay.url], dht_bootstrap: dht, iroh_relays: [], price_floor: 1, price_ceiling: 1 });
+const PRIVATE = { public_network: false };
+const idOf = node => node.sidecar.peerId;
+const peerRow = (state, peerId) => state.peers.find(peer => peer.peer_id === peerId);
+const askPeers = node => request(node, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID, mode: 'p2p' });
+
+// Prompt tokens a llama-server has read since it started: unchanged means no chat reached it in between.
+async function promptTokensRead(engine) {
+  const metrics = await (await fetch(new URL('/metrics', engine.url))).text();
+  return Number(/^llamacpp:prompt_tokens_total (\d+)$/m.exec(metrics)[1]);
+}
+
+// Every peer a node lists from now on.
+function everListed(node) {
+  const seen = new Set();
+  const note = () => node.sidecar.state().peers.forEach(peer => seen.add(peer.peer_id));
+  node.sidecar.on('changed', note);
+  note();
+  return seen;
+}
+
+// An owner whose node shares the engine's model with a new group, and a friend that joins it
+// by invite. Everything goes through the page's API.
+async function groupOfTwo(t, swarm, engine, ownerSettings = PRIVATE) {
+  const owner = await startNode(t, { ...swarm, ...ownerSettings, engines: [engine.url], nickname: 'owner' });
+  const friendDir = await scratchDir();
+  const friend = await startNode(t, { ...swarm, ...PRIVATE, nickname: 'friend' }, friendDir);
+  const created = await request(owner, 'POST', '/api/groups', { name: 'Team' });
+  assert.equal(created.status, 200);
+  const [{ group_id: groupId }] = created.body.groups;
+  assert.equal((await request(owner, 'PUT', '/api/groups/models', { group_id: groupId, shared_models: [engine.model] })).status, 200);
+  const { body: { invite } } = await request(owner, 'POST', '/api/groups/invite', { group_id: groupId, peer_id: idOf(friend) });
+  assert.equal((await request(friend, 'POST', '/api/groups/join', { invite })).status, 200);
+  return { owner, friend, friendDir, groupId };
+}
+
+test('two members find each other only through their group and trade credit as any peers do; a stranger on the same relay and DHT never meets them and is refused at a known address', { timeout: TIMEOUT_MS }, async t => {
+  const [engine, relay, dht] = await Promise.all([ENGINES['llama-server'](t), startRelay(t), startDht(t)]);
+  const swarm = network(relay, dht);
+  const stranger = await startNode(t, { ...swarm, nickname: 'stranger' });
+  const strangerSaw = everListed(stranger);
+  const { owner, friend, friendDir, groupId } = await groupOfTwo(t, swarm, engine);
+  const ownerSaw = everListed(owner);
+
+  const seen = await stateWhen(friend, state => state.network_models.some(model => model.model_id === MODEL_ID));
+  assert.deepEqual(peerRow(seen, idOf(owner)).groups, [groupId]);
+  assert.deepEqual(seen.groups.map(group => [group.name, group.owner, group.members.every(member => member.is_self || member.connected)]), [['Team', false, true]]);
+  const reply = await askPeers(friend);
+  assert.equal(reply.status, 200, JSON.stringify(reply.body));
+  assert.equal(reply.body.sidecar.peer, idOf(owner));
+  const { credits } = reply.body.sidecar;
+  assert.ok(credits > 0);
+  await Promise.all([
+    stateWhen(owner, state => peerRow(state, idOf(friend))?.served === credits && state.receipts_held === 1),
+    stateWhen(friend, state => peerRow(state, idOf(owner))?.used === credits && state.receipts_held === 1),
+  ]);
+
+  // A node that dials the owner where the friend reached it is let go as soon as it has said who it is.
+  const [remembered] = Object.values(JSON.parse(await readFile(join(friendDir, 'peers.json'), 'utf8')));
+  assert.equal(remembered.peer_id, idOf(owner));
+  const dialingDir = await scratchDir();
+  await writeFile(join(dialingDir, 'peers.json'), JSON.stringify({ owner: { ...remembered, seen: Date.now() } }));
+  const dialing = await startNode(t, { ...swarm, nickname: 'dialing' }, dialingDir);
+  const offeredToDialing = new Set();
+  dialing.sidecar.on('changed', () => dialing.sidecar.state().network_models.forEach(model => offeredToDialing.add(model.model_id)));
+  await stateWhen(owner, state => state.refused_peers > 0);
+  await stateWhen(dialing, state => !peerRow(state, idOf(owner)));
+  assert.deepEqual([...offeredToDialing], []);
+  for (const outsider of [stranger, dialing]) assert.ok(!ownerSaw.has(idOf(outsider)));
+  for (const member of [owner, friend]) assert.ok(!strangerSaw.has(idOf(member)), 'the stranger never met a member');
+});
+
+test('an invite holder joins and meets the members; a member the owner removes is served nothing more at once and learns it was removed', { timeout: TIMEOUT_MS }, async t => {
+  const [engine, relay, dht] = await Promise.all([ENGINES['llama-server'](t), startRelay(t), startDht(t)]);
+  const swarm = network(relay, dht);
+  const { owner, friend, groupId } = await groupOfTwo(t, swarm, engine);
+  const late = await startNode(t, { ...swarm, ...PRIVATE, nickname: 'late' });
+  const { body: { invite } } = await request(owner, 'POST', '/api/groups/invite', { group_id: groupId, peer_id: idOf(late) });
+  // An invite made for one peer lets no other in.
+  assert.equal((await request(friend, 'POST', '/api/groups/join', { invite })).status, 200, 'the friend is a member already');
+  const outsider = await startNode(t, { ...swarm, ...PRIVATE, nickname: 'outsider' });
+  assert.equal((await request(outsider, 'POST', '/api/groups/join', { invite })).status, 400);
+  assert.equal((await request(late, 'POST', '/api/groups/join', { invite })).status, 200);
+  // The newcomer meets the friend too, which had the new roster passed on to it.
+  await stateWhen(late, state => peerRow(state, idOf(owner)) && peerRow(state, idOf(friend)));
+  await stateWhen(friend, state => state.groups[0].members.length === 3);
+  await stateWhen(late, state => state.network_models.length > 0);
+  assert.equal((await askPeers(late)).status, 200);
+
+  await stateWhen(friend, state => state.network_models.length > 0);
+  const before = await promptTokensRead(engine);
+  assert.equal((await request(owner, 'POST', '/api/groups/remove', { group_id: groupId, peer_id: idOf(friend) })).status, 200);
+  const cut = await askPeers(friend);
+  assert.notEqual(cut.status, 200, JSON.stringify(cut.body));
+  assert.equal(await promptTokensRead(engine), before);
+  // The removed member read the roster that removed it and left the group; the others let it go.
+  await stateWhen(friend, state => state.groups.length === 0 && state.peers.length === 0);
+  await stateWhen(late, state => !peerRow(state, idOf(friend)) && state.groups[0].members.length === 2);
+  assert.equal((await askPeers(late)).status, 200);
+});
+
+test('a node in both the public network and a group serves its group-only model to members and never to a public peer', { timeout: TIMEOUT_MS }, async t => {
+  const [engine, relay, dht] = await Promise.all([ENGINES['llama-server'](t), startRelay(t), startDht(t)]);
+  const swarm = network(relay, dht);
+  const { owner, friend } = await groupOfTwo(t, swarm, engine, { public_network: true });
+  const outsider = await joinAsPeer(t, relay.url);
+  const findOwner = () => [...outsider.links].find(link => link.remotePeerId === idOf(owner));
+  await outsider.until(findOwner);
+  const state = await stateWhen(owner, now => now.peers.length === 2);
+  assert.equal(peerRow(state, idOf(friend)).groups.length, 1);
+  assert.deepEqual(peerRow(state, outsider.identity.peerId).groups, []);
+
+  // The public peer is offered nothing, and asking for the group's model by its id reaches no engine.
+  await outsider.until(() => outsider.inbox.some(message => message.type === 'catalog'));
+  assert.ok(outsider.inbox.filter(message => message.type === 'catalog').every(message => message.models.length === 0));
+  const before = await promptTokensRead(engine);
+  findOwner().send({ type: 'request', job_id: 'job-1', model_id: MODEL_ID, messages: CHAT.messages, max_tokens: CHAT.max_tokens, price: 1, nonce: Buffer.alloc(16, 1).toString('base64') });
+  await outsider.until(() => outsider.inbox.some(message => message.type === 'response'));
+  assert.equal(outsider.inbox.find(message => message.type === 'response').error, 'Model not served here');
+  assert.equal(await promptTokensRead(engine), before);
+  // The member is served, and is never introduced to the public peer.
+  assert.equal((await askPeers(friend)).status, 200);
+  assert.ok(![...outsider.links].some(link => link.remotePeerId === idOf(friend)));
 });

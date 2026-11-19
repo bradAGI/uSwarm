@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 
 import { chatMessages } from '../lib/protocol.js';
+import { GroupError } from './groups.js';
 import { PaymentError } from './payments.js';
 import { InvalidSettings } from './settings.js';
 import { CHAT_MODES, ChatError } from './sidecar.js';
@@ -238,6 +239,33 @@ export function createHttpServer(sidecar) {
       await sidecar.acceptPaymentDisclosure((await readJson(request)).version);
       return sidecar.state();
     },
+    // Private groups. An invite holds the group's secret, so it is handed only to the page that asks for it.
+    'POST /api/groups': async request => {
+      await sidecar.createGroup((await readJson(request)).name);
+      return sidecar.state();
+    },
+    'POST /api/groups/invite': async request => {
+      const { group_id: groupId, peer_id: peerId } = await readJson(request);
+      return { invite: await sidecar.inviteToGroup(groupId, peerId) };
+    },
+    'POST /api/groups/remove': async request => {
+      const { group_id: groupId, peer_id: peerId } = await readJson(request);
+      await sidecar.removeFromGroup(groupId, peerId);
+      return sidecar.state();
+    },
+    'POST /api/groups/join': async request => {
+      await sidecar.joinGroup((await readJson(request)).invite);
+      return sidecar.state();
+    },
+    'POST /api/groups/leave': async request => {
+      await sidecar.leaveGroup((await readJson(request)).group_id);
+      return sidecar.state();
+    },
+    'PUT /api/groups/models': async request => {
+      const { group_id: groupId, shared_models: names } = await readJson(request);
+      await sidecar.shareWithGroup(groupId, names);
+      return sidecar.state();
+    },
     // The one place the wallet's key leaves the node: to its owner's own page, when asked in so many words.
     'POST /api/wallet/recovery-key': async request => {
       if ((await readJson(request)).confirm !== true) throw new HttpError(400, 'confirm must be true');
@@ -266,7 +294,7 @@ export function createHttpServer(sidecar) {
   return createServer((request, response) => {
     handle(request, response).catch(e => {
       const status = e instanceof HttpError || e instanceof ChatError || e instanceof StarterError ? e.status
-        : e instanceof InvalidSettings ? 400
+        : e instanceof InvalidSettings || e instanceof GroupError ? 400
           // A payments request that cannot be met as things stand, such as accepting a disclosure that is no longer in force.
           : e instanceof PaymentError ? 409 : 500;
       if (status === 500) console.error('[http]', e);

@@ -30,8 +30,8 @@ function publicPlace(address) {
 }
 
 // A member of the swarm that records what the layer above would see. It uses no iroh relay, and only the discovery it is given.
-async function join(t, { nostrRelays = [], dhtBootstrap = [] } = {}) {
-  const identity = await newIdentity();
+async function join(t, { nostrRelays = [], dhtBootstrap = [], identity: given, admits, mayIntroduce } = {}) {
+  const identity = given ?? await newIdentity();
   const path = joinPath(await scratchDir(), 'peers.json');
   const member = new EventEmitter();
   const links = new Set();
@@ -43,6 +43,8 @@ async function join(t, { nostrRelays = [], dhtBootstrap = [] } = {}) {
     dhtBootstrap,
     irohRelays: [],
     remembered: await RememberedPeers.open(path),
+    admits,
+    mayIntroduce,
     onPeer: link => member.emit('changed', links.add(link), met.add(link.remotePeerId)),
     onMessage: (link, message) => member.emit('changed', inbox.push({ from: link.remotePeerId, message })),
     onPeerGone: link => member.emit('changed', links.delete(link), member.lost++),
@@ -199,4 +201,27 @@ test('losing the Nostr relay breaks no connection, and a node that joins afterwa
   t.diagnostic(`first contact with the relay gone: ${Math.round(performance.now() - started)} ms, by ${[a, b].map(member => linkTo(late, member).foundBy).join(' and ')}`);
   assert.deepEqual([a.lost, b.lost], [0, 0]);
   assert.ok([a, b].every(member => ['dht', 'exchange', 'inbound'].includes(linkTo(late, member).foundBy)));
+});
+
+test('a peer the layer above does not admit is let go once it has authenticated, and peers it may not introduce to each other are not', { timeout: TIMEOUT_MS }, async t => {
+  const [left, right] = [await startRelay(t), await startRelay(t)];
+  const [b, c, d, stranger] = await Promise.all(Array.from({ length: 4 }, newIdentity));
+  const apart = new Set([b.peerId, c.peerId]);
+  const hub = await join(t, {
+    nostrRelays: [left.url, right.url],
+    admits: peerId => peerId !== stranger.peerId,
+    mayIntroduce: (peerId, otherPeerId) => !(apart.has(peerId) && apart.has(otherPeerId)),
+  });
+  const [memberC, memberD] = await Promise.all([join(t, { nostrRelays: [right.url], identity: c }), join(t, { nostrRelays: [right.url], identity: d })]);
+  await Promise.all([linked(hub, memberC, memberD), linked(memberC, hub), linked(memberD, hub)]);
+
+  // B hears from the hub of D, in the same message that would have named C.
+  const memberB = await join(t, { nostrRelays: [left.url], identity: b });
+  await Promise.all([linked(memberB, hub, memberD), linked(memberD, memberB)]);
+  assert.ok([linkTo(memberB, memberD).foundBy, linkTo(memberD, memberB).foundBy].includes('exchange'));
+  assert.ok(!memberB.met.has(c.peerId) && !memberC.met.has(b.peerId));
+
+  const outsider = await join(t, { nostrRelays: [left.url], identity: stranger });
+  await when(outsider, () => outsider.met.has(hub.identity.peerId) && !linkTo(outsider, hub));
+  assert.ok(!hub.met.has(stranger.peerId));
 });
