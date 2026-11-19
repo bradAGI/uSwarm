@@ -10,7 +10,7 @@ Decentralized AI inference in the browser. Run LLMs locally via WebAssembly/WebG
 
 - **Chat-first UI** — land on a clean chat interface, pick a model, start talking
 - **wllama** for GGUF inference in-browser via WASM, with WebGPU when the browser has it
-- **P2P inference** — route prompts to peers running models you don't have loaded
+- **P2P inference** — pick any model on the network; a peer that runs it answers, or one that holds it and has the memory loads it for you
 - **Auto-routing** — tries P2P peers first, falls back to local inference
 - **P2P model files** — download a model from the peers that hold it, then share it onward
 - **Model-size credits** — larger models earn more credits per token
@@ -102,9 +102,9 @@ node server/node.js --upstream http://localhost:8080/v1 --model my-model --seed 
 
 1. **Add a model** via URL (HuggingFace) or local file import
 2. Models are stored in the browser's Origin Private File System (OPFS)
-3. **Load a model** for local inference or to serve other peers
+3. **Models load on demand** — a stored model is loaded when you chat with it, or when a peer asks for it and it fits in the memory you allow. Models loaded for peers are unloaded, least recently used first, to make room; a model you loaded yourself stays
 4. **Share model files** — each stored model is offered to peers as a torrent; a peer that sees it under Models can download it from everyone who holds it, and the result is checked against the model's SHA-1 before it is kept
-5. **Chat** — select a model from the picker, type a message. The conversation so far is sent along. Auto-routes to P2P peers first, falls back to local inference with streaming output
+5. **Chat** — select a model from the picker, type a message. The conversation so far is sent along. Peers that already run the model are asked first, then peers that would have to load it (most free memory first), then this device with streaming output
 6. **Leaderboard** ranks contributors by peer-vouched token service
 
 ## Configuration
@@ -119,6 +119,8 @@ Settings are editable from the Settings view and persisted to localStorage:
 | `unchoke_slots` | `4` | Number of peers given priority service |
 | `optimistic_unchoke_slots` | `1` | Slots reserved for new/random peers |
 | `share_models` | `true` | Offer stored model files for peers to download |
+| `serve_on_demand` | `true` | Load a stored model when a peer asks for it |
+| `serve_memory_gb` | `0` | Memory for running models, in GB; `0` uses half of what the browser reports for the device |
 | `wllama.threads` | `4` | WASM inference threads |
 | `wllama.ctx_size` | `2048` | Model context window size |
 | `wllama.gpu_layers` | `99` | GPU layers to offload (0 = CPU only) |

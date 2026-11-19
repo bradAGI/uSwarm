@@ -9,7 +9,7 @@ import sys
 
 import pytest
 from playwright.sync_api import Page, expect
-from test_ui import BALANCES, LOAD_TIMEOUT_MS, MODEL, STORED_MODELS, open_app, open_view
+from test_ui import BALANCES, LOAD_TIMEOUT_MS, MODEL, STORED_MODELS, open_app, open_view, send_chat
 
 ROOT = MODEL.parent.parent.parent
 
@@ -81,13 +81,7 @@ def test_browser_peer_gets_an_answer_from_a_headless_node(page: Page, start_serv
         tracker_setting = json.dumps(json.dumps({"trackers": tracker_url}))
         page.add_init_script(f"localStorage.setItem('mt_settings', {tracker_setting})")
         open_app(page, f"http://localhost:{port}")
-        open_view(page, "chat")
-        option = page.locator(f'#chat-model option[value="{ready["model_id"]}"]')
-        expect(option).to_be_attached(timeout=LOAD_TIMEOUT_MS)
-        page.locator("#chat-model").select_option(ready["model_id"])
-        page.locator("#chat-max-tokens").fill("12")
-        page.locator("#chat-prompt").fill("Once upon a time")
-        page.locator("#chat-prompt").press("Enter")
+        send_chat(page, ready["model_id"])
 
         served = json.loads(node.stdout.readline())
         expect(page.locator("#ratio")).to_contain_text(re.compile(r"↓[1-9]"), timeout=LOAD_TIMEOUT_MS)

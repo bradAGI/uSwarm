@@ -155,6 +155,11 @@ h4 { font: 600 16px/1.3 var(--sans); letter-spacing: -0.01em; overflow-wrap: any
 .stat-value { font: 700 clamp(26px, 6vw, 40px)/1 var(--display); letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
 .stat-label { font-size: 13px; color: var(--text-secondary); }
 
+/* --- Memory this device gives to models --- */
+.capacity { display: flex; flex-direction: column; gap: 10px; padding: 20px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+.capacity-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
+.capacity-head strong { font: 700 20px var(--display); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+
 /* --- Settings groups: title on the left, fields on the right, hairlines between groups --- */
 .card { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 16px 32px; padding-top: 28px; border-top: 1px solid var(--border); }
 .card > h3, .card > summary { grid-column: 1; font: 600 15px var(--sans); letter-spacing: -0.01em; text-transform: none; color: var(--text-primary); }
@@ -195,7 +200,33 @@ td.muted { color: var(--text-muted); }
 /* --- Chat --- */
 #view-chat { height: 100%; max-width: 780px; gap: 14px; padding-block: 16px 20px; }
 .chat-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-.chat-toolbar select { flex: 0 1 280px; width: auto; font-weight: 500; }
+/* The model picker: a button that opens a list grouped by where the model would run. */
+.picker { position: relative; flex: 0 1 300px; min-width: 0; }
+.picker-button {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 9px 12px;
+  border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--bg-surface);
+  font-weight: 600; text-align: left; white-space: nowrap; cursor: pointer; box-shadow: var(--shadow); transition: border-color 0.15s;
+}
+.picker-button:hover, .picker-button[aria-expanded="true"] { border-color: var(--border-active); }
+.picker-button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.picker-button::after { content: ''; flex: none; width: 7px; height: 7px; margin: -4px 3px 0; border: solid var(--text-muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.picker-menu {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 20; display: flex; flex-direction: column;
+  width: min(380px, calc(100vw - 32px)); max-height: min(440px, 60vh); padding: 8px; overflow-y: auto;
+  background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-lift);
+}
+.picker-menu h3 { padding: 10px 10px 4px; }
+.picker-option { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 9px 10px; border: 0; border-radius: var(--radius-control); background: none; text-align: left; cursor: pointer; }
+.picker-option:hover { background: var(--bg-raised); }
+.picker-option[aria-selected="true"] { background: var(--accent-glow); }
+.picker-name { font-weight: 600; overflow-wrap: anywhere; }
+.picker-meta { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text-secondary); }
+.picker-meta::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); }
+.picker-meta[data-tone="ok"]::before { background: var(--green); }
+.picker-meta[data-tone="peer"]::before { background: var(--accent); }
+.picker-meta[data-tone="busy"]::before { background: var(--orange); }
+.picker-empty { padding: 10px; font-size: 13px; color: var(--text-muted); }
+.picker-add { margin-top: 6px; color: var(--accent); font-weight: 600; }
 .spacer { flex: 1; }
 .chat-messages { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 18px; padding: 12px 2px; overflow-y: auto; }
 .chat-bubble { max-width: 100%; font-size: 16px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -272,7 +303,10 @@ td.muted { color: var(--text-muted); }
   <!-- Chat -->
   <section class="view" id="view-chat">
     <div class="chat-toolbar">
-      <select id="chat-model" aria-label="Model"></select>
+      <div class="picker">
+        <button class="picker-button" id="chat-model" aria-label="Model" aria-haspopup="listbox" aria-expanded="false" aria-controls="model-menu"><span id="chat-model-name"></span></button>
+        <div class="picker-menu" id="model-menu" role="listbox" aria-label="Model" hidden></div>
+      </div>
       <span class="chip" id="chat-status">No model yet</span>
       <button class="btn btn-primary" id="chat-action" hidden></button>
       <span class="spacer"></span>
@@ -325,9 +359,18 @@ td.muted { color: var(--text-muted); }
     </div>
     <p class="hint">Answering a peer earns credits and asking a peer spends them. Peers stop serving you once you owe more than their limit.</p>
     <div class="section">
+      <h3>This device</h3>
+      <div class="capacity">
+        <div class="capacity-head"><strong id="cap-used"></strong><span class="meta" id="cap-mode"></span></div>
+        <div class="progress-bar"><div class="fill" id="cap-fill"></div></div>
+        <p class="meta" id="cap-models"></p>
+      </div>
+      <p class="hint">A model you hold but have not loaded is loaded when a peer asks for it, if it fits in this memory. Models loaded for peers make way for one another; the ones you loaded yourself stay. Change the amount under Settings.</p>
+    </div>
+    <div class="section">
       <h3>Connected peers</h3>
       <div class="table-wrap"><table>
-        <thead><tr><th>Peer</th><th>Serving</th><th>Their service to you</th><th>Your service to them</th></tr></thead>
+        <thead><tr><th>Peer</th><th>Running</th><th>Can load</th><th>Free memory</th><th>Their service to you</th><th>Your service to them</th></tr></thead>
         <tbody id="peers-tbody"></tbody>
       </table></div>
       <p class="hint">Peers who have served you get priority when your model is busy. Everyone else waits in the standard queue.</p>
@@ -370,6 +413,11 @@ td.muted { color: var(--text-muted); }
         <input type="number" id="s-refuse_threshold" max="-1">
       </div>
       <label class="check"><input type="checkbox" id="s-share_models"> Share my model files, so peers can download them from me</label>
+      <label class="check"><input type="checkbox" id="s-serve_on_demand"> Load a model I hold when a peer asks for it</label>
+      <div class="form-group">
+        <label for="s-serve_memory_gb">Memory for running models, in GB (0 = half of this device's memory)</label>
+        <input type="number" id="s-serve_memory_gb" min="0" step="any">
+      </div>
       <details>
         <summary>Advanced</summary>
         <div class="stack">
@@ -451,6 +499,7 @@ import { DEFAULT_REFUSE_THRESHOLD, billableTokens, creditsPerToken, weightTokens
 import { InferenceQueue, PRIORITY } from './lib/infer-queue.js';
 import { generateKeyPair, identityFrom } from './lib/identity.js';
 import { joinBeacon } from './lib/beacon.js';
+import { evictionPlan, freeMemory, memoryBudget, memoryInUse, memoryNeeded, rankProviders } from './lib/capacity.js';
 import { BEACON_CONTENT, BEACON_NAME, DEFAULT_TRACKERS, ICE_SERVERS } from './lib/network.js';
 import { ModelSwarm } from './lib/model-swarm.js';
 import { mostSharedTorrent } from './lib/model-torrent.js';
@@ -611,6 +660,8 @@ const SETTING_DEFAULTS = {
   'unchoke_slots': 4,
   'optimistic_unchoke_slots': 1,
   'share_models': true,
+  'serve_on_demand': true,
+  'serve_memory_gb': 0,
   'wllama.threads': 4,
   'wllama.ctx_size': 2048,
   'wllama.gpu_layers': 99,
@@ -647,6 +698,10 @@ class SettingsStore {
       const slots = Number(data.unchoke_slots ?? this._data.unchoke_slots);
       if (!Number.isInteger(v) || v < 0) errors.optimistic_unchoke_slots = 'Must be a non-negative integer';
       else if (v >= slots) errors.optimistic_unchoke_slots = 'Must be less than unchoke_slots';
+    }
+    if ('serve_memory_gb' in data) {
+      const v = Number(data.serve_memory_gb);
+      if (!Number.isFinite(v) || v < 0) errors.serve_memory_gb = 'Must be zero or more';
     }
     if ('wllama.threads' in data) {
       const v = Number(data['wllama.threads']);
@@ -1214,7 +1269,10 @@ async function importModelFile(file) {
 // wllama — Inference Engine
 // ============================================================
 const FALLBACK_CTX_SIZE = 512;
-const loadedModels = new Map(); // modelId -> { instance, filename, ctx }
+// modelId -> { instance, filename, ctx, sizeBytes, pinned, lastUsed, active }.
+// A `pinned` model was loaded by the owner and is never unloaded to make room;
+// `active` counts the jobs that hold the model.
+const loadedModels = new Map();
 function isModelLoaded(modelId) { return loadedModels.has(modelId); }
 function getAnyLoadedModelId() { return loadedModels.keys().next().value || null; }
 
@@ -1269,14 +1327,41 @@ async function runChat(loaded, messages, maxTokens, onText) {
   }
 }
 
+// Starts an engine on the file, falling back to CPU and then to the smallest footprint.
+async function startEngine(file) {
+  // The engine is fetched on first use, so the app shell starts without it.
+  const { Wllama } = await import(WLLAMA_URL).catch(e => {
+    throw new Error(`The inference engine could not be loaded: ${e.message}`);
+  });
+
+  const threads = settings.get('wllama.threads');
+  const ctx = settings.get('wllama.ctx_size');
+  const gpuLayers = settings.get('wllama.gpu_layers');
+  const attempts = [
+    { n_threads: threads, n_ctx: ctx, n_gpu_layers: gpuLayers },
+    ...(gpuLayers > 0 ? [{ n_threads: threads, n_ctx: ctx, n_gpu_layers: 0 }] : []),
+    ...(threads > 1 || ctx > FALLBACK_CTX_SIZE ? [{ n_threads: 1, n_ctx: Math.min(ctx, FALLBACK_CTX_SIZE), n_gpu_layers: 0 }] : []),
+  ];
+
+  let lastError = null;
+  for (const params of attempts) {
+    showWllamaStatus(`Loading model (threads=${params.n_threads}, ctx=${params.n_ctx}, gpu layers=${params.n_gpu_layers})...`);
+    const instance = new Wllama(WLLAMA_ASSETS);
+    try {
+      await instance.loadModel([file], params);
+      return instance;
+    } catch (e) {
+      lastError = e;
+      console.warn('[wllama] load failed with', params, e);
+      await instance.exit().catch(exitError => console.warn('[wllama] cleanup after failed load:', exitError));
+    }
+  }
+  throw new Error(`Failed to load model (${fmtSize(file.size)}): ${lastError.message}`);
+}
+
 async function loadModelForInference(modelId) {
   const model = await db.getModel(modelId);
   if (!model) throw new Error('Model not found');
-  if (model.state === 'LOADED' && isModelLoaded(modelId)) {
-    console.log('[wllama] Model already loaded');
-    return; // already loaded
-  }
-  if (model.state === 'LOADING') throw new Error('Model is currently loading, please wait');
   if (model.state !== 'READY') throw new Error(`Model not ready (state: ${model.state})`);
 
   const filename = model.name || modelId;
@@ -1299,40 +1384,19 @@ async function loadModelForInference(modelId) {
 
   await db.updateModel(modelId, { state: 'LOADING' });
   refreshModels();
-
-  // The engine is fetched on first use, so the app shell starts without it.
-  const { Wllama } = await import(WLLAMA_URL).catch(e => {
-    throw new Error(`The inference engine could not be loaded: ${e.message}`);
-  });
-
-  const threads = settings.get('wllama.threads');
-  const ctx = settings.get('wllama.ctx_size');
-  const gpuLayers = settings.get('wllama.gpu_layers');
-  // Fall back to CPU, then to the smallest footprint, before giving up.
-  const attempts = [
-    { n_threads: threads, n_ctx: ctx, n_gpu_layers: gpuLayers },
-    ...(gpuLayers > 0 ? [{ n_threads: threads, n_ctx: ctx, n_gpu_layers: 0 }] : []),
-    ...(threads > 1 || ctx > FALLBACK_CTX_SIZE ? [{ n_threads: 1, n_ctx: Math.min(ctx, FALLBACK_CTX_SIZE), n_gpu_layers: 0 }] : []),
-  ];
-
-  let wllama = null;
-  let lastError = null;
-  for (const params of attempts) {
-    showWllamaStatus(`Loading model (threads=${params.n_threads}, ctx=${params.n_ctx}, gpu layers=${params.n_gpu_layers})...`);
-    const instance = new Wllama(WLLAMA_ASSETS);
-    try {
-      await instance.loadModel([file], params);
-      wllama = instance;
-      break;
-    } catch (e) {
-      lastError = e;
-      console.warn('[wllama] load failed with', params, e);
-      await instance.exit().catch(exitError => console.warn('[wllama] cleanup after failed load:', exitError));
-    }
+  let instance;
+  try {
+    instance = await startEngine(file);
+  } catch (e) {
+    await db.updateModel(modelId, { state: 'READY' });
+    refreshModels();
+    throw e;
   }
-  if (!wllama) throw new Error(`Failed to load model (${fmtSize(file.size)}): ${lastError.message}`);
 
-  loadedModels.set(modelId, { instance: wllama, filename, ctx: wllama.getLoadedContextInfo().n_ctx });
+  loadedModels.set(modelId, {
+    instance, filename, ctx: instance.getLoadedContextInfo().n_ctx,
+    sizeBytes: file.size, pinned: false, lastUsed: Date.now(), active: 0,
+  });
   await db.updateModel(modelId, { state: 'LOADED' });
   showWllamaStatus(`${loadedModels.size} model(s) loaded`);
   db.addLog('wllama.loaded', { model_id: modelId, name: filename });
@@ -1353,6 +1417,66 @@ async function unloadModel(modelId) {
   refreshModels();
   announceToAllPeers();
   broadcastCatalog();
+}
+
+const pendingLoads = new Map(); // modelId -> the load in progress, shared by everyone waiting for it
+
+// Resolves to the loaded model, loading it first if need be.
+async function ensureLoaded(modelId, { pinned }) {
+  if (!loadedModels.has(modelId)) {
+    if (!pendingLoads.has(modelId)) {
+      pendingLoads.set(modelId, loadModelForInference(modelId).finally(() => pendingLoads.delete(modelId)));
+    }
+    await pendingLoads.get(modelId);
+  }
+  const loaded = loadedModels.get(modelId);
+  if (!loaded) throw new Error('Model was unloaded before it could be used');
+  loaded.pinned ||= pinned;
+  return loaded;
+}
+
+// A held model has work in hand and is not unloaded to make room.
+function hold(loaded) {
+  loaded.active++;
+  return loaded;
+}
+
+function release(loaded) {
+  loaded.active--;
+  loaded.lastUsed = Date.now();
+}
+
+// ============================================================
+// Capacity — the memory this device gives to models
+// ============================================================
+const memoryBudgetBytes = () =>
+  memoryBudget({ configuredGb: settings.get('serve_memory_gb'), deviceGb: navigator.deviceMemory });
+
+const loadedForCapacity = () => [...loadedModels].map(([model_id, m]) =>
+  ({ model_id, size_bytes: m.sizeBytes, lastUsed: m.lastUsed, evictable: !m.pinned && m.active === 0 }));
+
+// The models to unload so one of `sizeBytes` can be loaded for a peer; null when it cannot be.
+const planLoad = sizeBytes => settings.get('serve_on_demand')
+  ? evictionPlan(memoryNeeded(sizeBytes), memoryBudgetBytes(), loadedForCapacity())
+  : null;
+
+let peerLoads = Promise.resolve();
+
+// Loads for peers run one at a time, so two of them cannot claim the same free memory.
+// Resolves to the model, already held.
+function loadForPeer(modelId) {
+  const load = async () => {
+    if (!loadedModels.has(modelId) && !pendingLoads.has(modelId)) {
+      const model = await db.getModel(modelId);
+      const plan = model?.state === 'READY' ? planLoad(model.size_bytes) : null;
+      if (!plan) throw new Error('Model not available');
+      // Each unload drops its model from the table before it first yields, so no new job can take hold of one.
+      await Promise.all(plan.map(unloadModel));
+    }
+    return hold(await ensureLoaded(modelId, { pinned: false }));
+  };
+  peerLoads = peerLoads.then(load, load);
+  return peerLoads;
 }
 
 function* peerExtensions() {
@@ -1427,9 +1551,11 @@ async function buildCatalogMessage() {
       size_bytes: m.size_bytes,
       source_url: m.added_from || null,
       can_infer: isModelLoaded(m.model_id),
+      can_load: m.state === 'READY' && Boolean(planLoad(m.size_bytes)),
       license: m.license || 'unknown',
       torrent_id: isShared(m) ? m.torrent_id : null,
     })),
+    free_memory_bytes: settings.get('serve_on_demand') ? freeMemory(memoryBudgetBytes(), loadedForCapacity()) : 0,
   };
 }
 
@@ -1474,9 +1600,9 @@ function displayPeerId(peerId) {
 }
 
 const discoveryStore = {
-  _peers: new Map(), // peer_id -> { models: [...], lastSeen: ISO }
-  setPeerCatalog(peerId, models) {
-    this._peers.set(peerId, { models, lastSeen: nowISO() });
+  _peers: new Map(), // peer_id -> { models: [...], freeBytes, lastSeen: ISO }
+  setPeerCatalog(peerId, { models, free_memory_bytes }) {
+    this._peers.set(peerId, { models, freeBytes: free_memory_bytes, lastSeen: nowISO() });
   },
   removePeer(peerId) {
     this._peers.delete(peerId);
@@ -1575,6 +1701,11 @@ function onWireClosed(wire) {
   bus.publish('peers.updated');
 }
 
+async function assertCredit(peerId) {
+  const { balance } = await db.getGlobalBalance(peerId);
+  if (balance < settings.get('refuse_threshold')) throw new Error('Balance below threshold');
+}
+
 class BrowserWire extends PeerWire {
   canInfer = false;
   modelId = null;
@@ -1601,23 +1732,26 @@ class BrowserWire extends PeerWire {
 
   async onRequest({ job_id, model_id, messages, max_tokens }) {
     const peerId = this.remotePeerId;
-    const loaded = loadedModels.get(model_id);
-    if (!loaded) {
-      this.send({ type: 'response', job_id, error: 'Model not loaded' });
-      return;
-    }
-
-    // Peers may send a request without a prior `interested`.
-    const state = chokeStateFor(peerId);
-    if (!state.interested) {
-      state.interested = true;
-      runUnchokeAlgorithm();
-    }
-
+    let loaded;
     try {
+      await assertCredit(peerId);
+      if (loadedModels.has(model_id)) {
+        loaded = hold(loadedModels.get(model_id));
+      } else {
+        this.send({ type: 'loading', job_id });
+        loaded = await loadForPeer(model_id);
+      }
+
+      // Peers may send a request without a prior `interested`.
+      const state = chokeStateFor(peerId);
+      if (!state.interested) {
+        state.interested = true;
+        runUnchokeAlgorithm();
+      }
+
       const result = await inferenceQueue.run(state.choked ? PRIORITY.CHOKED : PRIORITY.UNCHOKED, async () => {
-        const { balance } = await db.getGlobalBalance(peerId);
-        if (balance < settings.get('refuse_threshold')) throw new Error('Balance below threshold');
+        // The peer may have spent its credit on jobs that ran while this one waited.
+        await assertCredit(peerId);
         // A peer must not be able to tie the engine up beyond one context window.
         return runChat(loaded, messages, Math.min(max_tokens, loaded.ctx));
       });
@@ -1629,7 +1763,14 @@ class BrowserWire extends PeerWire {
     } catch (e) {
       console.warn('[wire] request not served:', e.message);
       this.send({ type: 'response', job_id, error: e.message });
+    } finally {
+      if (loaded) release(loaded);
     }
+  }
+
+  onLoading({ job_id }) {
+    const job = pendingJobs.get(job_id);
+    if (job?.wire === this.wire) job.onLoading();
   }
 
   onResponse(msg) {
@@ -1640,8 +1781,8 @@ class BrowserWire extends PeerWire {
     else job.resolve(msg);
   }
 
-  onCatalog({ models }) {
-    discoveryStore.setPeerCatalog(this.remotePeerId, models);
+  onCatalog(catalog) {
+    discoveryStore.setPeerCatalog(this.remotePeerId, catalog);
     bus.publish('peers.updated');
   }
 
@@ -1751,39 +1892,51 @@ function failPendingJobs(wire) {
   }
 }
 
-// Send inference request to a peer via wire extension
-function requestPeerInference(wire, modelId, messages, maxTokens) {
+// Sends an inference request to a peer. `onLoading` is called if the peer has to load the model first.
+function requestPeerInference(wire, modelId, messages, maxTokens, onLoading) {
   // Scale timeout with token count: 5s per token, minimum 120s
   const timeoutMs = Math.max(120000, maxTokens * 5000);
   return new Promise((resolve, reject) => {
     const jobId = genId();
-    const timeout = setTimeout(() => {
-      pendingJobs.delete(jobId);
-      reject(new InferenceTimeout(`Inference timeout after ${timeoutMs / 1000}s`));
-    }, timeoutMs);
-    pendingJobs.set(jobId, { resolve, reject, timeout, wire });
+    const job = { resolve, reject, wire, timeout: null, onLoading: null };
+    const startClock = () => {
+      job.timeout = setTimeout(() => {
+        pendingJobs.delete(jobId);
+        reject(new InferenceTimeout(`Inference timeout after ${timeoutMs / 1000}s`));
+      }, timeoutMs);
+    };
+    // Loading restarts the clock once; a peer cannot hold a job open by repeating the notice.
+    job.onLoading = () => {
+      job.onLoading = () => {};
+      clearTimeout(job.timeout);
+      startClock();
+      onLoading();
+    };
+    startClock();
+    pendingJobs.set(jobId, job);
     wire[EXTENSION_NAME].send({ type: 'request', job_id: jobId, model_id: modelId, messages, max_tokens: maxTokens });
   });
 }
 
-// Peers that can infer for a model, unchoked ones first
+// Peers that can answer for a model: those running it and those that would load it, best first.
 function discoverProviders(modelId) {
-  const catalogInfer = new Set();
-  for (const [peerId, { models: peerModels }] of discoveryStore._peers) {
-    if (peerModels.find(x => x.model_id === modelId)?.can_infer) catalogInfer.add(peerId);
-  }
-
   const seen = new Set();
-  const results = [];
+  const providers = [];
   for (const ext of peerExtensions()) {
     const peerId = ext.remotePeerId;
     if (!peerId || seen.has(peerId)) continue;
-    const announced = ext.canInfer && ext.modelId === modelId;
-    if (!announced && !catalogInfer.has(peerId)) continue;
     seen.add(peerId);
-    results.push({ peerId, choked: remoteChokeStatus.get(peerId)?.choked ?? true, wire: ext.wire });
+    const catalog = discoveryStore._peers.get(peerId);
+    const offer = catalog?.models.find(m => m.model_id === modelId);
+    const warm = Boolean(offer?.can_infer) || (ext.canInfer && ext.modelId === modelId);
+    if (!warm && !offer?.can_load) continue;
+    providers.push({
+      peerId, warm, wire: ext.wire,
+      choked: remoteChokeStatus.get(peerId)?.choked ?? true,
+      freeBytes: catalog?.freeBytes ?? 0,
+    });
   }
-  return results.sort((a, b) => (a.choked ? 1 : 0) - (b.choked ? 1 : 0));
+  return rankProviders(providers);
 }
 
 async function knownModelSize(modelId) {
@@ -1796,10 +1949,10 @@ async function knownModelSize(modelId) {
   return 0;
 }
 
-async function requestFromPeer(provider, modelId, messages, maxTokens) {
+async function requestFromPeer(provider, modelId, messages, maxTokens, onLoading) {
   let resp;
   try {
-    resp = await requestPeerInference(provider.wire, modelId, messages, maxTokens);
+    resp = await requestPeerInference(provider.wire, modelId, messages, maxTokens, onLoading);
   } catch (e) {
     await db.updateReputation(provider.peerId, e instanceof InferenceTimeout ? 'timeout_count' : 'failure_count');
     throw e;
@@ -1816,15 +1969,17 @@ async function requestFromPeer(provider, modelId, messages, maxTokens) {
   return { text: resp.output_text, usage: resp.usage, source: 'p2p', peer: provider.peerId };
 }
 
-// Routes one conversation: peers first (unless mode is 'local'), then the locally loaded model.
+// Routes one conversation: peers first (unless mode is 'local'), then this device,
+// loading the model here if it is held but not running.
 async function routeInference({ modelId, messages, maxTokens, mode = 'auto', onStatus, onText }) {
   if (mode !== 'local') {
     const providers = discoverProviders(modelId);
     for (const p of providers) p.wire[EXTENSION_NAME].send({ type: 'interested' });
     for (const p of providers) {
-      onStatus?.(`Requesting from ${displayPeerId(p.peerId)}...`);
+      const name = displayPeerId(p.peerId);
+      onStatus?.(`Requesting from ${name}...`);
       try {
-        return await requestFromPeer(p, modelId, messages, maxTokens);
+        return await requestFromPeer(p, modelId, messages, maxTokens, () => onStatus?.(`${name} is loading the model...`));
       } catch (e) {
         console.warn('[route] peer', p.peerId.slice(0, 8), 'failed:', e.message);
       }
@@ -1832,15 +1987,22 @@ async function routeInference({ modelId, messages, maxTokens, mode = 'auto', onS
     if (mode === 'p2p') throw new Error(providers.length ? 'P2P inference failed' : 'No P2P providers available');
   }
 
-  const loaded = loadedModels.get(modelId);
+  let loaded = loadedModels.get(modelId);
   if (!loaded) {
-    throw new Error(models.some(m => m.model_id === modelId)
-      ? 'Model is downloaded but not loaded. Go to the Models tab, select it, and click "Load for Inference".'
-      : 'No peers have this model loaded for inference right now. Try again later or download the model locally.');
+    if (!models.some(m => m.model_id === modelId)) {
+      throw new Error('No peer can run this model right now. Try again later, or download it to this device.');
+    }
+    onStatus?.('Loading the model...');
+    loaded = await ensureLoaded(modelId, { pinned: true });
   }
-  onStatus?.('Generating locally...');
-  const result = await inferenceQueue.run(PRIORITY.LOCAL, () => runChat(loaded, messages, maxTokens, onText));
-  return { ...result, source: 'local' };
+  hold(loaded);
+  try {
+    onStatus?.('Generating locally...');
+    const result = await inferenceQueue.run(PRIORITY.LOCAL, () => runChat(loaded, messages, maxTokens, onText));
+    return { ...result, source: 'local' };
+  } finally {
+    release(loaded);
+  }
 }
 
 // ============================================================
@@ -1851,7 +2013,7 @@ const VIEWS = { chat: 'Chat', models: 'Models', network: 'Network', settings: 'S
 const VIEW_LOADERS = {
   chat: () => { renderChatMessages(); refreshModels(); },
   models: () => refreshModels(),
-  network: () => { loadPeers(); loadLeaderboard(); },
+  network: () => { loadPeers(); loadLeaderboard(); renderCapacity(); },
   settings: () => { loadSettingsUI(); loadDiagnostics(); },
 };
 
@@ -1962,15 +2124,15 @@ function renderDiscovered() {
     return;
   }
   list.innerHTML = discovered.map(m => {
-    const servable = discoverProviders(m.model_id).length > 0;
+    const available = availability(m.model_id);
     return `<article class="item" data-model-id="${esc(m.model_id)}">
       <div class="item-main">
         <h4>${esc(m.name)}</h4>
         <p class="meta">${modelMeta(m)} · ${plural(m.peerCount, 'peer')}</p>
       </div>
-      <span class="chip" data-tone="${servable ? 'peer' : ''}">${servable ? 'Ready to chat' : 'No peer has it loaded'}</span>
+      <span class="chip" data-tone="${available?.tone ?? ''}">${esc(available?.label ?? 'No peer can run it')}</span>
       <div class="item-actions">
-        ${servable ? '<button class="btn btn-primary" data-action="chat">Chat</button>' : ''}
+        ${available ? '<button class="btn btn-primary" data-action="chat">Chat</button>' : ''}
         ${canDownload(m) ? '<button class="btn" data-action="download">Download</button>' : ''}
       </div>
     </article>`;
@@ -1980,8 +2142,7 @@ function renderDiscovered() {
 async function chatWith(modelId) {
   switchView('chat');
   await refreshModels();
-  document.getElementById('chat-model').value = modelId;
-  updateChatStatus();
+  selectChatModel(modelId);
 }
 
 // Peers are the first choice: several can send pieces at once, and the source link may be gone.
@@ -2007,12 +2168,10 @@ async function deleteModel(modelId) {
 async function loadForInference(modelId) {
   try {
     showDlStatus('Loading model…', 'info');
-    await loadModelForInference(modelId);
+    await ensureLoaded(modelId, { pinned: true });
     showDlStatus('Model loaded', 'ok');
     return null;
   } catch (e) {
-    await db.updateModel(modelId, { state: 'READY' });
-    refreshModels();
     showDlStatus(e.message, 'err');
     showWllamaStatus('Load failed');
     console.error('[wllama] load failed:', e);
@@ -2034,15 +2193,13 @@ routeRowActions('suggested-list', { download: index => addModelUrl(SUGGESTED_MOD
 
 bus.on('peers.updated', () => {
   renderDiscovered();
-  populateChatModelSelect();
-  updateChatStatus();
+  renderModelPicker();
   updateDiscoverStatus();
   loadPeers();
   loadLeaderboard();
 });
-bus.on('models.updated', () => { populateChatModelSelect(); updateChatStatus(); });
+bus.on('models.updated', () => { renderModelPicker(); renderCapacity(); });
 bus.on('balance.updated', () => { updateRatio(); broadcastLeaderboard(); loadLeaderboard(); loadDiagnostics(); });
-document.getElementById('chat-model').addEventListener('change', updateChatStatus);
 
 function showDlStatus(msg, type = 'info') {
   const el = document.getElementById('dl-status');
@@ -2067,25 +2224,40 @@ function loadPeers() {
   }
   const tbody = document.getElementById('peers-tbody');
   if (!peers.size) {
-    tbody.innerHTML = '<tr><td colspan="4" class="muted">No peers connected yet.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6" class="muted">No peers connected yet.</td></tr>';
     return;
   }
   tbody.innerHTML = [...peers.keys()].map(peerId => {
-    const serving = (discoveryStore._peers.get(peerId)?.models ?? []).filter(m => m.can_infer).map(m => m.name);
+    const catalog = discoveryStore._peers.get(peerId);
+    const names = flag => (catalog?.models ?? []).filter(m => m[flag]).map(m => m.name).join(', ');
     const theirService = remoteChokeStatus.get(peerId)?.choked === false ? 'Priority' : 'Standard queue';
     const ours = chokeState.get(peerId);
     const ourService = !ours?.interested ? 'Not requested' : ours.choked ? 'Standard queue' : 'Priority';
     return `<tr>
       <td>${esc(displayPeerId(peerId))}</td>
-      <td>${esc(serving.join(', ') || 'Nothing right now')}</td>
+      <td>${esc(names('can_infer') || 'Nothing right now')}</td>
+      <td>${esc(names('can_load') || 'Nothing')}</td>
+      <td>${catalog?.freeBytes ? fmtSize(catalog.freeBytes) : '—'}</td>
       <td>${theirService}</td>
       <td>${ourService}</td>
     </tr>`;
   }).join('');
 }
 
-// ============================================================
+function renderCapacity() {
+  const budget = memoryBudgetBytes();
+  const used = memoryInUse(loadedForCapacity());
+  document.getElementById('cap-used').textContent = used ? `${fmtSize(used)} of ${fmtSize(budget)} in use` : `${fmtSize(budget)} free`;
+  document.getElementById('cap-mode').textContent = settings.get('serve_on_demand')
+    ? 'Loading models for peers on request'
+    : 'Not loading models for peers';
+  document.getElementById('cap-fill').style.width = `${Math.min(100, (used / budget) * 100)}%`;
+  const running = [...loadedModels.values()].map(m => m.filename);
+  document.getElementById('cap-models').textContent = running.length ? `Running: ${running.join(', ')}` : 'No model is running.';
+}
 
+// ============================================================
+// Chat View
 // ============================================================
 const CHAT_HISTORY_KEY = 'mt_chat_history';
 const CHAT_MAX_HISTORY = 100;
@@ -2112,7 +2284,7 @@ function renderChatWelcome(container) {
   ).join('');
   container.innerHTML = `<div class="chat-welcome">
     <h2>What would you like to ask?</h2>
-    <p class="lede">Answers come from a model on this device or from a peer that has it loaded.</p>
+    <p class="lede">Pick any model. It answers from this device, or from a peer with the memory to run it.</p>
     <div class="sample-prompts">${prompts}</div>
   </div>`;
 }
@@ -2166,49 +2338,52 @@ function clearChatHistory() {
   renderChatMessages();
 }
 
-function populateChatModelSelect() {
-  const sel = document.getElementById('chat-model');
-  const prev = sel.value;
-  const localIds = new Set(models.map(m => m.model_id));
-
-  let html = '';
-  for (const m of models) {
-    const loaded = isModelLoaded(m.model_id);
-    const label = (m.name || m.model_id) + (loaded ? ' (loaded)' : '');
-    html += `<option value="${esc(m.model_id)}"${loaded ? ' style="color:var(--green)"' : ''}>${esc(label)}</option>`;
-  }
-  // Remote P2P models — only show those with an active inference provider
-  for (const m of discoveryStore.getDiscoveredModels(localIds)) {
-    const providers = discoverProviders(m.model_id);
-    if (!providers.length) continue;
-    const tag = `via ${plural(providers.length, 'peer')}`;
-    html += `<option value="${esc(m.model_id)}">${esc(`${m.name || m.model_id} (${tag})`)}</option>`;
-  }
-
-  sel.innerHTML = html || '<option value="">No models available</option>';
-  // Restore previous selection or auto-select a loaded model
-  if (prev && [...sel.options].some(o => o.value === prev)) {
-    sel.value = prev;
-  } else if (getAnyLoadedModelId()) {
-    sel.value = getAnyLoadedModelId();
-  }
+// Where a model would answer from right now, or null when nothing can run it.
+// Peers are asked before this device, so they are reported first.
+function availability(modelId) {
+  const local = models.find(m => m.model_id === modelId);
+  if (isModelLoaded(modelId)) return { tone: 'ok', label: 'Ready on this device' };
+  if (local?.state === 'LOADING') return { tone: 'busy', label: 'Loading…' };
+  if (local?.state === 'DOWNLOADING') return { tone: 'busy', label: 'Downloading…' };
+  const providers = discoverProviders(modelId);
+  const warm = providers.filter(p => p.warm).length;
+  if (warm) return { tone: 'peer', label: `Ready via ${plural(warm, 'peer')}` };
+  if (providers.length) return { tone: '', label: `${plural(providers.length, 'peer')} can load it` };
+  return local ? { tone: '', label: 'Loads when you send' } : null;
 }
 
-// Says whether the selected model can answer, and offers the one step that would fix it.
-function updateChatStatus() {
-  const modelId = document.getElementById('chat-model').value;
-  const local = models.find(m => m.model_id === modelId);
-  const providers = modelId ? discoverProviders(modelId).length : 0;
+let chatModelId = '';
+const modelButton = document.getElementById('chat-model');
+const modelMenu = document.getElementById('model-menu');
 
-  let status;
-  if (isModelLoaded(modelId)) status = { tone: 'ok', label: 'Ready on this device' };
-  else if (providers) status = { tone: 'peer', label: `Ready via ${plural(providers, 'peer')}` };
-  else if (local?.state === 'LOADING') status = { tone: 'busy', label: 'Loading model…' };
-  else if (local?.state === 'DOWNLOADING') status = { tone: 'busy', label: 'Downloading model…' };
-  else if (local) status = { tone: '', label: 'Not loaded yet', action: 'Load model', run: () => loadFromChat(modelId) };
-  else if (modelId) status = { tone: '', label: 'No peer is serving this model right now' };
-  else status = { tone: '', label: 'No model yet', action: 'Add a model', run: () => { switchView('models'); openAddModelDialog(); } };
+function chatModelChoices() {
+  const group = (title, list) => ({
+    title,
+    choices: list.map(m => ({ ...m, availability: availability(m.model_id) })).filter(c => c.availability),
+  });
+  return [group('On this device', models), group('On the network', discoveredModels())].filter(g => g.choices.length);
+}
 
+// Lists every model that can answer, keeps the selection if it still can, and reports its state.
+function renderModelPicker() {
+  const groups = chatModelChoices();
+  const choices = groups.flatMap(g => g.choices);
+  if (!choices.some(c => c.model_id === chatModelId)) {
+    chatModelId = (choices.find(c => isModelLoaded(c.model_id)) ?? choices[0])?.model_id ?? '';
+  }
+  const selected = choices.find(c => c.model_id === chatModelId);
+  document.getElementById('chat-model-name').textContent = selected ? selected.name || selected.model_id : 'Choose a model';
+
+  const option = c => `<button class="picker-option" role="option" data-model-id="${esc(c.model_id)}" aria-selected="${c.model_id === chatModelId}">
+      <span class="picker-name">${esc(c.name || c.model_id)}</span>
+      <span class="picker-meta" data-tone="${c.availability.tone}">${fmtSize(c.size_bytes)} · ${esc(c.availability.label)}</span>
+    </button>`;
+  modelMenu.innerHTML = groups.map(g => `<h3>${g.title}</h3>${g.choices.map(option).join('')}`).join('')
+    + (choices.length ? '' : '<p class="picker-empty">No model can answer yet. Add one to this device, or wait for a peer that holds one.</p>')
+    + '<button class="picker-option picker-add">Add a model…</button>';
+
+  const status = selected?.availability
+    ?? { tone: '', label: 'No model yet', action: 'Add a model', run: addModelFromChat };
   const chip = document.getElementById('chat-status');
   chip.textContent = status.label;
   chip.dataset.tone = status.tone;
@@ -2218,10 +2393,35 @@ function updateChatStatus() {
   button.onclick = status.run ?? null;
 }
 
-async function loadFromChat(modelId) {
-  const failure = await loadForInference(modelId);
-  if (failure) appendChatBubble('system', failure);
+function addModelFromChat() {
+  switchView('models');
+  openAddModelDialog();
 }
+
+function selectChatModel(modelId) {
+  chatModelId = modelId;
+  renderModelPicker();
+}
+
+function showModelMenu(open) {
+  modelMenu.hidden = !open;
+  modelButton.setAttribute('aria-expanded', String(open));
+}
+
+modelButton.addEventListener('click', () => showModelMenu(modelMenu.hidden));
+modelMenu.addEventListener('click', e => {
+  const option = e.target.closest('button');
+  if (!option) return;
+  showModelMenu(false);
+  if (option.dataset.modelId) selectChatModel(option.dataset.modelId);
+  else addModelFromChat();
+});
+document.addEventListener('click', e => {
+  if (!e.target.closest('.picker')) showModelMenu(false);
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') showModelMenu(false);
+});
 
 async function chatSendUnified() {
   const promptEl = document.getElementById('chat-prompt');
@@ -2232,7 +2432,7 @@ async function chatSendUnified() {
     appendChatBubble('system', 'Max tokens must be a positive number.');
     return;
   }
-  const modelId = document.getElementById('chat-model').value;
+  const modelId = chatModelId;
   if (!modelId) {
     appendChatBubble('system', 'No model selected. Add a model in the Models tab or wait for P2P peers.');
     return;
@@ -2286,7 +2486,7 @@ function saveSettings() {
     if (typeof SETTING_DEFAULTS[key] === 'boolean') {
       data[key] = el.checked;
     } else if (typeof SETTING_DEFAULTS[key] === 'number') {
-      data[key] = parseInt(el.value) || 0;
+      data[key] = Number(el.value) || 0;
     } else {
       data[key] = el.value;
     }
@@ -2295,6 +2495,8 @@ function saveSettings() {
     settings.setAll(data);
     settings.save();
     announceToAllPeers();
+    broadcastCatalog();
+    renderCapacity();
     applySharingSetting();
     showSettingsStatus('Settings saved', 'ok');
     db.addLog('settings.saved', {});

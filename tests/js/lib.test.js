@@ -8,6 +8,7 @@ import { billableTokens, creditsPerToken, weightTokens } from '../../lib/credits
 import { InferenceQueue, PRIORITY } from '../../lib/infer-queue.js';
 import { sha1Hex, streamingSha1 } from '../../lib/sha1.js';
 import { chatMessages, parseFrame, parseMessage } from '../../lib/protocol.js';
+import { evictionPlan, freeMemory, memoryBudget, memoryNeeded, rankProviders } from '../../lib/capacity.js';
 import { modelPieceLength, mostSharedTorrent } from '../../lib/model-torrent.js';
 import { createSigner, createVerifier, generateKeyPair, identityFrom, importPeerKey, newNonce } from '../../lib/identity.js';
 
@@ -85,7 +86,8 @@ const CHAT = [{ role: 'system', content: 'Be brief.' }, { role: 'user', content:
 const VALID_MESSAGES = [
   { type: 'announce', nickname: 'ada', can_infer: true, model_id: 'f'.repeat(40) },
   { type: 'announce', nickname: '', can_infer: false, model_id: null },
-  { type: 'catalog', models: [{ model_id: 'f'.repeat(40), name: 'tiny.gguf', size_bytes: 1200, source_url: 'https://example.com/tiny.gguf', can_infer: true, license: 'mit', torrent_id: 'a'.repeat(40) }] },
+  { type: 'catalog', models: [{ model_id: 'f'.repeat(40), name: 'tiny.gguf', size_bytes: 1200, source_url: 'https://example.com/tiny.gguf', can_infer: false, can_load: true, license: 'mit', torrent_id: 'a'.repeat(40) }], free_memory_bytes: 3e9 },
+  { type: 'loading', job_id: 'job1' },
   { type: 'request', job_id: 'job1', model_id: 'f'.repeat(40), messages: CHAT, max_tokens: 64 },
   { type: 'response', job_id: 'job1', output_text: 'Hi', usage: { completion_tokens: 2, prompt_tokens: 1 } },
   { type: 'response', job_id: 'job1', error: 'Model not loaded' },
@@ -110,6 +112,7 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
     { type: 'request', job_id: 'j', model_id: 'm', messages: [{ role: 'user', content: ['hi'] }], max_tokens: 5 },
     { type: 'request', job_id: 'j', model_id: 'm', messages: CHAT, max_tokens: -1 },
     { type: 'request', job_id: 'j', model_id: 'm', messages: CHAT, max_tokens: 1.5 },
+    { type: 'loading' },
     { type: 'response', output_text: 'no job id' },
     { type: 'response', job_id: 'j', output_text: 7 },
   ];
@@ -121,11 +124,13 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
     type: 'catalog',
     models: [
       null, 'x', { name: 'no id' },
-      { model_id: '"><img src=x>', name: 9, size_bytes: '<b>', source_url: 'javascript:alert(1)', can_infer: 'yes', license: {}, torrent_id: 'magnet:?xt=urn:btih:x' },
+      { model_id: '"><img src=x>', name: 9, size_bytes: '<b>', source_url: 'javascript:alert(1)', can_infer: 'yes', can_load: 1, license: {}, torrent_id: 'magnet:?xt=urn:btih:x' },
     ],
+    free_memory_bytes: -5,
   }));
+  assert.equal(catalog.free_memory_bytes, 0);
   assert.deepEqual(catalog.models, [
-    { model_id: '"><img src=x>', name: '', size_bytes: 0, source_url: null, can_infer: false, license: 'unknown', torrent_id: null },
+    { model_id: '"><img src=x>', name: '', size_bytes: 0, source_url: null, can_infer: false, can_load: false, license: 'unknown', torrent_id: null },
   ]);
 
   const board = parseMessage(JSON.stringify({
@@ -214,4 +219,46 @@ test('every suggested model is a distinct GGUF link that fits a browser tab', as
     assert.ok(model.size_bytes > 0 && model.size_bytes < 2 ** 31, `${model.name} is ${model.size_bytes} bytes`);
     assert.ok(page.includes(`'${model.license}':`), `${model.license} is not in the app's license table`);
   }
+});
+
+test('an eviction plan frees just enough room, oldest idle models first, or reports that nothing would', () => {
+  const random = (() => { let seed = 7; return () => (seed = (seed * 48271) % 2147483647) / 2147483647; })();
+  for (let round = 0; round < 500; round++) {
+    const loaded = Array.from({ length: Math.floor(random() * 6) }, (_, i) => ({
+      model_id: `m${i}`, size_bytes: Math.floor(random() * 4e9), lastUsed: Math.floor(random() * 1000), evictable: random() < 0.6,
+    }));
+    const budget = Math.floor(random() * 12e9);
+    const needed = memoryNeeded(Math.floor(random() * 5e9));
+    const plan = evictionPlan(needed, budget, loaded);
+    const evictable = loaded.filter(m => m.evictable).sort((a, b) => a.lastUsed - b.lastUsed);
+    const inUse = kept => kept.reduce((sum, m) => sum + memoryNeeded(m.size_bytes), 0);
+
+    if (plan === null) {
+      assert.ok(inUse(loaded.filter(m => !m.evictable)) + needed > budget);
+      continue;
+    }
+    assert.deepEqual(plan, evictable.slice(0, plan.length).map(m => m.model_id));
+    assert.ok(inUse(loaded.filter(m => !plan.includes(m.model_id))) + needed <= budget);
+    // Dropping the last eviction must leave too little room, or it was not needed.
+    if (plan.length) assert.ok(inUse(loaded.filter(m => !plan.slice(0, -1).includes(m.model_id))) + needed > budget);
+  }
+});
+
+test('the memory budget is the owner\'s figure when set, else a share of the device', () => {
+  assert.equal(memoryBudget({ configuredGb: 3, deviceGb: 8 }), 3e9);
+  assert.equal(memoryBudget({ configuredGb: 0, deviceGb: 8 }), 4e9);
+  assert.ok(memoryBudget({ configuredGb: 0, deviceGb: undefined }) > 0);
+  assert.equal(freeMemory(100, [{ size_bytes: 1e6 }]), 0);
+  assert.ok(memoryNeeded(1e9) > 1e9);
+});
+
+test('providers that already run the model are tried before those that must load it', () => {
+  const ranked = rankProviders([
+    { id: 'cold-big', warm: false, choked: false, freeBytes: 9e9 },
+    { id: 'warm-choked', warm: true, choked: true, freeBytes: 0 },
+    { id: 'cold-small', warm: false, choked: false, freeBytes: 1e9 },
+    { id: 'warm', warm: true, choked: false, freeBytes: 0 },
+    { id: 'cold-choked', warm: false, choked: true, freeBytes: 20e9 },
+  ]);
+  assert.deepEqual(ranked.map(p => p.id), ['warm', 'warm-choked', 'cold-big', 'cold-small', 'cold-choked']);
 });

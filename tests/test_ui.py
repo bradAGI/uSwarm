@@ -48,15 +48,41 @@ def open_view(page: Page, view: str):
     page.locator(f'#nav button[data-view="{view}"]').click()
 
 
-def import_and_load_model(page: Page):
+def import_model(page: Page) -> str:
     open_view(page, "models")
     page.locator("#gguf-file").set_input_files(MODEL)
-    row = page.locator("#models-list [data-model-id]")
-    expect(row).to_have_count(1)
-    row.locator('[data-action="load"]').click()
+    expect(page.locator("#models-list [data-model-id]")).to_have_count(1)
+    return page.evaluate(STORED_MODELS)["rows"][0]["model_id"]
+
+
+def import_and_load_model(page: Page):
+    import_model(page)
+    page.locator('#models-list [data-action="load"]').click()
     # The click handler switches the status to "info" synchronously; "ok" then means the load finished.
     expect(page.locator("#dl-status")).to_have_class("status-msg ok", timeout=LOAD_TIMEOUT_MS)
     assert page.evaluate(STORED_MODELS)["rows"][0]["state"] == "LOADED"
+
+
+def model_choice(page: Page, model_id: str):
+    return page.locator(f'#model-menu [data-model-id="{model_id}"]')
+
+
+def send_chat(page: Page, model_id: str):
+    open_view(page, "chat")
+    expect(model_choice(page, model_id)).to_be_attached(timeout=LOAD_TIMEOUT_MS)
+    page.locator("#chat-model").click()
+    model_choice(page, model_id).click()
+    page.locator("#chat-max-tokens").fill("12")
+    page.locator("#chat-prompt").fill("Once upon a time")
+    page.locator("#chat-prompt").press("Enter")
+
+
+def new_peer(browser: Browser, base_url: str, **settings):
+    """A page with its own storage, and so its own identity, started with the given settings."""
+    page = browser.new_context().new_page()
+    page.add_init_script(f"localStorage.setItem('mt_settings', {json.dumps(json.dumps(settings))})")
+    open_app(page, base_url)
+    return page
 
 
 def test_api_reports_that_no_model_is_loaded(page: Page, app):
@@ -129,23 +155,11 @@ def test_invalid_settings_are_not_saved(page: Page, app):
 def test_a_peer_without_the_model_gets_an_answer_from_one_that_has_it(browser: Browser, start_server, tracker_url):
     _, port = start_server()
     base_url = f"http://localhost:{port}"
-    use_private_tracker = f"localStorage.setItem('mt_settings', {json.dumps(json.dumps({'trackers': tracker_url}))})"
-
-    # Separate contexts have separate storage, so each page is a distinct peer.
-    provider, consumer = (browser.new_context().new_page() for _ in range(2))
-    for page in (provider, consumer):
-        page.add_init_script(use_private_tracker)
-        open_app(page, base_url)
+    provider, consumer = (new_peer(browser, base_url, trackers=tracker_url) for _ in range(2))
 
     import_and_load_model(provider)
     model_id = provider.evaluate(STORED_MODELS)["rows"][0]["model_id"]
-
-    open_view(consumer, "chat")
-    expect(consumer.locator(f'#chat-model option[value="{model_id}"]')).to_be_attached(timeout=LOAD_TIMEOUT_MS)
-    consumer.locator("#chat-model").select_option(model_id)
-    consumer.locator("#chat-max-tokens").fill("12")
-    consumer.locator("#chat-prompt").fill("Once upon a time")
-    consumer.locator("#chat-prompt").press("Enter")
+    send_chat(consumer, model_id)
 
     # The credit summary is redrawn from the balance table once each side has booked the exchange.
     expect(consumer.locator("#ratio")).to_contain_text(re.compile(r"↓[1-9]"), timeout=LOAD_TIMEOUT_MS)
@@ -234,3 +248,48 @@ def test_peers_are_not_offered_a_download_when_sharing_is_off(browser: Browser, 
     other = new_peer()
     expect(other.locator("#discover-list [data-model-id]")).to_have_count(1, timeout=LOAD_TIMEOUT_MS)
     expect(other.locator('#discover-list [data-action="download"]')).to_have_count(0)
+
+
+def test_chatting_with_a_stored_model_loads_it(page: Page, app):
+    model_id = import_model(page)
+    send_chat(page, model_id)
+
+    page.wait_for_function(
+        """() => JSON.parse(localStorage.getItem('mt_chat_history') || '[]')
+          .some(m => m.role === 'assistant' && !/^(Thinking|Loading|Generating)/.test(m.content))""",
+        timeout=LOAD_TIMEOUT_MS)
+    assert page.evaluate(STORED_MODELS)["rows"][0]["state"] == "LOADED"
+    history = page.evaluate("JSON.parse(localStorage.getItem('mt_chat_history'))")
+    assert [m["role"] for m in history] == ["user", "assistant"]
+
+
+def test_a_peer_loads_a_stored_model_when_another_peer_asks_for_it(browser: Browser, start_server, tracker_url):
+    _, port = start_server()
+    base_url = f"http://localhost:{port}"
+    holder, consumer = (new_peer(browser, base_url, trackers=tracker_url) for _ in range(2))
+
+    model_id = import_model(holder)
+    assert holder.evaluate(STORED_MODELS)["rows"][0]["state"] == "READY"
+    send_chat(consumer, model_id)
+
+    expect(consumer.locator("#ratio")).to_contain_text(re.compile(r"↓[1-9]"), timeout=LOAD_TIMEOUT_MS)
+    expect(holder.locator("#ratio")).to_contain_text(re.compile(r"↑[1-9]"), timeout=LOAD_TIMEOUT_MS)
+    assert holder.evaluate(STORED_MODELS)["rows"][0]["state"] == "LOADED"
+    [owed] = consumer.evaluate(BALANCES)
+    [earned] = holder.evaluate(BALANCES)
+    assert earned["received_tokens"] == owed["served_tokens"] > 0
+    assert consumer.evaluate(STORED_MODELS) == {"rows": [], "files": []}
+
+
+@pytest.mark.parametrize("limits", [{"serve_memory_gb": 1e-7}, {"serve_on_demand": False}])
+def test_a_model_its_holder_will_not_load_is_not_offered_for_chat(browser: Browser, start_server, tracker_url, limits):
+    _, port = start_server()
+    base_url = f"http://localhost:{port}"
+    holder = new_peer(browser, base_url, trackers=tracker_url, **limits)
+    model_id = import_model(holder)
+
+    consumer = new_peer(browser, base_url, trackers=tracker_url)
+    open_view(consumer, "models")
+    expect(consumer.locator(f'#discover-list [data-model-id="{model_id}"]')).to_be_attached(timeout=LOAD_TIMEOUT_MS)
+    expect(consumer.locator('#discover-list [data-action="chat"]')).to_have_count(0)
+    expect(model_choice(consumer, model_id)).to_have_count(0)
