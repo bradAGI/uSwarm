@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import DHT from 'bittorrent-dht';
 
 import { generateKeyPair, identityFrom } from '../../lib/identity.js';
+import { Reply } from '../../lib/protocol.js';
 import { sseEvents } from '../../lib/sse.js';
 import { startSidecar } from '../../server/app.js';
 import { modelIdOf } from '../../server/engines.js';
@@ -35,7 +36,16 @@ export const MODEL_PARAMETERS = 292_800;
 export const BIG_ENDIAN_MODEL = join(ROOT, 'tests/fixtures/stories260K-be.gguf');
 export const MLX_MODEL = 'mlx-community/SmolLM-135M-Instruct-4bit';
 export const ON_APPLE_SILICON = process.platform === 'darwin' && process.arch === 'arm64';
-export const CHAT = { messages: [{ role: 'user', content: 'Once upon a time' }], max_tokens: 12 };
+// At temperature 0, so the same request gets the same reply.
+export const CHAT = { messages: [{ role: 'user', content: 'Once upon a time' }], max_tokens: 12, temperature: 0 };
+// CHAT as the node reads it (lib/protocol.js), at another length when given one.
+export const chatRequest = (maxTokens = CHAT.max_tokens) => ({ kind: 'chat', messages: CHAT.messages, max_tokens: maxTokens });
+// A reply of nothing but `text`, as either side holds it after delivery.
+export function replyOf(text) {
+  const reply = new Reply();
+  reply.add({ text });
+  return reply;
+}
 
 export const scratchDir = () => mkdtemp(join(tmpdir(), 'sidecar-test-'));
 
@@ -153,10 +163,10 @@ export const ENGINES = {
     await startUntil(t, 'llama-server', ['-m', model, ...named, ...options, '--metrics', '--host', '127.0.0.1', '--port', String(port)], 'stderr', 'listening on');
     return { url: `http://127.0.0.1:${port}/v1`, model: alias ?? model };
   },
-  mlx: async t => {
+  mlx: async (t, model = MLX_MODEL) => {
     const port = await freePort();
-    await startUntil(t, 'uvx', ['--from', 'mlx-lm', 'mlx_lm.server', '--model', MLX_MODEL, '--host', '127.0.0.1', '--port', String(port)], 'stderr', 'Starting httpd');
-    return { url: `http://127.0.0.1:${port}/v1`, model: MLX_MODEL };
+    await startUntil(t, 'uvx', ['--from', 'mlx-lm', 'mlx_lm.server', '--model', model, '--host', '127.0.0.1', '--port', String(port)], 'stderr', 'Starting httpd');
+    return { url: `http://127.0.0.1:${port}/v1`, model };
   },
 };
 
@@ -170,7 +180,7 @@ export async function startUsagelessEngine(t, pauseMs = 0) {
 // Whether a node has found out what it was going to about its models: no fingerprint is
 // still being worked out, and every model its owner shares has been asked whether it can chat.
 export const settled = state => state.engines.every(engine => engine.models.every(model =>
-  !model.hashing && !(model.share_requested && model.shareable && model.can_chat === null)));
+  !model.hashing && !(model.share_requested && model.shareable && model.capabilities === null)));
 
 // An engine whose one model, `model`, refuses every chat (tests/chatless-engine.js). Resolves to { url, model }.
 export async function startChatlessEngine(t) {

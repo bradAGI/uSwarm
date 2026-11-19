@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 
+import { contentText } from '../lib/protocol.js';
 import { EngineError } from './engines.js';
 import { ADULT_AGE, MINOR_TERMS, NUMBER_WORDS, SEXUAL_TERMS, SUBSTITUTIONS } from './moderation-terms.js';
 
@@ -80,11 +81,16 @@ function statesMinorAge(text) {
   return AGE_PATTERNS.some(pattern => [...numbered.matchAll(pattern)].some(match => Number(match[1]) < ADULT_AGE));
 }
 
-// The text of a message, whether its content is a string or OpenAI's list of parts.
-function textOf({ content }) {
-  if (typeof content === 'string') return content;
-  if (!Array.isArray(content)) return '';
-  return content.map(part => (typeof part?.text === 'string' ? part.text : '')).join('\n');
+// All the text a request carries, whatever its kind: every message in any role and content form,
+// the tool calls it shows and the tool results it returns, the tools it offers and the format it
+// asks for, a prompt, or the inputs to embed. Images carry no text and are not seen here.
+function textOf(request) {
+  if (request.kind === 'completion') return request.prompt;
+  if (request.kind === 'embedding') return request.input.join('\n\n');
+  const messages = request.messages.map(({ content, tool_calls: calls = [] }) =>
+    [contentText(content), ...calls.map(call => `${call.function.name} ${call.function.arguments}`)].join('\n'));
+  const asked = [...(request.tools ?? []).map(tool => tool.function), request.response_format?.json_schema].filter(Boolean);
+  return [...messages, ...asked.map(item => JSON.stringify(item))].join('\n\n');
 }
 
 // What a safety model said. Llama Guard answers "safe" or "unsafe" followed by category
@@ -149,9 +155,9 @@ export function createModerator({ blockedTerms = [], model = () => null, classif
   }
 
   return {
-    // Resolves to { allowed: true } or { allowed: false, category, reason }.
-    async check(messages) {
-      const conversation = messages.map(textOf).join('\n\n');
+    // Judges a request (lib/protocol.js). Resolves to { allowed: true } or { allowed: false, category, reason }.
+    async check(request) {
+      const conversation = textOf(request);
       const seen = read(conversation);
       if (mentions(sexual, seen) && (mentions(minors, seen) || statesMinorAge(conversation))) return refuse('csam');
       if (blocked && mentions(blocked, seen)) return refuse('blocked_term');

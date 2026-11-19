@@ -1,6 +1,7 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { Reply } from '../lib/protocol.js';
 import { OLLAMA_URL } from './detect.js';
 import { Accounting } from './accounting.js';
 import { Cashier } from './cashier.js';
@@ -68,7 +69,9 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
     classify: async (model, messages) => {
       const local = registry.find(model);
       if (!local) throw new EngineError(`No engine serves the moderation model "${model}"`);
-      return (await local.engine.chat(local.model.name, messages, VERDICT_TOKENS)).text;
+      const verdict = new Reply();
+      await local.engine.infer(local.model.name, { kind: 'chat', messages, max_tokens: VERDICT_TOKENS, temperature: 0 }, { onDelta: delta => verdict.add(delta) });
+      return verdict.text;
     },
   });
   const accounting = new Accounting({ identity, ledger, receipts, settings, countersignTimeoutMs, bought: peerId => cashier.boughtBy(peerId) });

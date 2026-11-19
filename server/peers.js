@@ -4,10 +4,13 @@ import { EventEmitter } from 'node:events';
 import { billedRequest, worstCaseTokens } from '../lib/credits.js';
 import { newNonce } from '../lib/identity.js';
 import { boundedMultiplier, farAboveTypical, postedPrice, steppedMultiplier, typicalPrice, withinPriceLimit } from '../lib/pricing.js';
-import { BUSY_REFUSAL, CONTENT_REFUSAL, COUNTERSIGN_REFUSAL, CREDIT_REFUSAL, MAX_FRAGMENT_LENGTH, PRICE_REFUSAL } from '../lib/protocol.js';
+import {
+  BUSY_REFUSAL, CAPABILITIES, CAPABILITY_REFUSAL, CONTENT_REFUSAL, COUNTERSIGN_REFUSAL, CREDIT_REFUSAL, IMAGES_REFUSAL, PRICE_REFUSAL, Reply,
+  capabilitiesNeeded, deltaFits, wireDeltas,
+} from '../lib/protocol.js';
 import { NO_OBSERVATIONS, afterFailure, afterSuccess, rankProviders, successRate, tokensPerSecond } from '../lib/provider-score.js';
 import { receiptId } from '../lib/receipts.js';
-import { modelIdOf } from './engines.js';
+import { SERVICES, modelIdOf } from './engines.js';
 import { licenseKey } from './license-terms.js';
 import { maySell, mayShare } from './licenses.js';
 import { PaymentError } from './payments.js';
@@ -32,6 +35,9 @@ class PeerRepriced extends PeerUnavailable {}
 
 // The peer's content check declined the conversation; another peer's may not.
 export class PeerDeclinedContent extends PeerError {}
+
+// The peer cannot do what the request needs with this model (tools, images, embeddings...), or will not take it from peers.
+export class PeerIncapable extends PeerError {}
 
 // The peer refused for lack of credit and sells some: `quote` is the `payment_required` it sent first.
 class PeerWantsPayment extends PeerError {
@@ -58,7 +64,11 @@ function commonClaim(claims) {
   return [...uses].sort(([a, usesA], [b, usesB]) => usesB - usesA || (a < b ? -1 : 1))[0][0];
 }
 
-const REFUSALS = new Map([[BUSY_REFUSAL, PeerUnavailable], [PRICE_REFUSAL, PeerRepriced], [CONTENT_REFUSAL, PeerDeclinedContent]]);
+const REFUSALS = new Map([
+  [BUSY_REFUSAL, PeerUnavailable], [PRICE_REFUSAL, PeerRepriced], [CONTENT_REFUSAL, PeerDeclinedContent],
+  [CAPABILITY_REFUSAL, PeerIncapable], [IMAGES_REFUSAL, PeerIncapable],
+]);
+const able = (offer, needed) => needed.every(capability => offer.capabilities.includes(capability));
 
 // This node's place in the swarm: it answers peers from the local engines and
 // asks peers for models the local engines do not serve. Emits `changed`
@@ -166,6 +176,8 @@ export class PeerNetwork extends EventEmitter {
         verified,
         name: claimed('name'),
         ...Object.fromEntries([...ADVERTISED_FACTS, 'license'].map(field => [field, claimed(field)])),
+        // What at least one of them says it does with the model.
+        capabilities: CAPABILITIES.filter(capability => served.some(({ model }) => model.capabilities.includes(capability))),
         peers: served.length,
         price: Math.min(...prices),
         typical_price: typical,
@@ -185,9 +197,17 @@ export class PeerNetwork extends EventEmitter {
     return this.#settings.get('shared_models').includes(model.name) && mayShare(this.#licenses(model));
   }
 
-  // Whether peers may use a local model: its owner shares it, its license lets them, and it has answered a chat.
+  // Whether peers may use a local model: its owner shares it, its license lets them, and it has
+  // shown it can do something a peer could ask of it.
   offers(model) {
-    return this.wouldOffer(model) && model.can_chat === true;
+    return this.wouldOffer(model) && this.capabilitiesOffered(model).some(capability => SERVICES.includes(capability));
+  }
+
+  // What peers are offered a local model for: what it showed it can do, but images only when
+  // the owner takes them from peers, since the content check cannot see them.
+  capabilitiesOffered(model) {
+    const takesImages = this.#settings.get('peer_images');
+    return CAPABILITIES.filter(capability => model.capabilities?.[capability] === true && (capability !== 'images' || takesImages));
   }
 
   // What this node asks per token for one of its models right now.
@@ -203,14 +223,18 @@ export class PeerNetwork extends EventEmitter {
     return this.#accounting.leaderboard().map(row => ({ ...row, nickname: nicknames.get(row.peer_id) ?? '', is_self: row.peer_id === selfId }));
   }
 
-  // Asks the peers that serve the model, best first, until one answers. `onText` gets each
-  // piece of the reply as it arrives, and aborting `signal` cancels the request at the peer.
-  // Once a peer has sent text the reply is that peer's alone: if it then stops, what arrived
-  // is returned as `truncated` instead of being continued with another peer's text.
-  async chat(modelId, messages, maxTokens, { onText, signal } = {}) {
+  // Asks the peers that serve the model, and can do what `request` (lib/protocol.js) needs,
+  // best first, until one answers. `onDelta` gets each piece of the reply as it arrives, and
+  // aborting `signal` cancels the request at the peer. Once a peer has sent part of a reply the
+  // reply is that peer's alone: if it then stops, what arrived is returned as `truncated`
+  // instead of being continued with another peer's.
+  async infer(modelId, request, { onDelta, signal } = {}) {
+    const needed = capabilitiesNeeded(request);
     const serving = [...this.#byPeer().values()].filter(session => session.models.some(model => model.model_id === modelId));
     if (!serving.length) throw new PeerError('No peer serves this model right now');
-    const queue = rankProviders(serving.flatMap(session => {
+    const capable = serving.filter(session => able(session.models.find(model => model.model_id === modelId), needed));
+    if (!capable.length) throw new PeerIncapable(`No peer that serves this model says it can do what the request needs (${needed.join(', ')})`);
+    const queue = rankProviders(capable.flatMap(session => {
       const offer = this.#affordable(session, modelId);
       const peerId = session.remotePeerId;
       return offer ? [{ session, price: offer.price, standing: this.#accounting.standingWith(peerId), observations: this.#observations(peerId) }] : [];
@@ -238,7 +262,7 @@ export class PeerNetwork extends EventEmitter {
           paid.add(session);
           await this.#buyCredit(session, quotes.get(session));
         }
-        reply = await this.#request(session, modelId, messages, maxTokens, offer.price, { onText, signal });
+        reply = await this.#request(session, modelId, request, offer.price, { onDelta, signal });
       } catch (e) {
         if (e instanceof PaymentError) {
           failures.push(new PeerError(`No credit was bought from a peer (${e.reason}): ${e.message}`));
@@ -257,8 +281,9 @@ export class PeerNetwork extends EventEmitter {
           console.warn(`[p2p] ${peerId} was paid and refused again for lack of credit; it is not paid again until this node restarts`);
           this.#cashier.notServedBy(peerId);
         }
-        // A peer that declined the content did what it is there to do, and the next one may judge otherwise.
-        if (e instanceof PeerDeclinedContent) continue;
+        // A peer that declined the content did what it is there to do, and the next one may judge
+        // otherwise; one that cannot do what was asked had said so before its catalog was read.
+        if (e instanceof PeerDeclinedContent || e instanceof PeerIncapable) continue;
         // A stale price is this node's outdated view, so it does not count against the peer.
         if (!(e instanceof PeerRepriced)) {
           this.#observe(peerId, seen => afterFailure(seen, performance.now()));
@@ -268,14 +293,15 @@ export class PeerNetwork extends EventEmitter {
         }
         continue;
       }
-      const { text, usage, failure, jobId, nonce } = reply;
-      const billed = billedRequest(messages, text, maxTokens, failure ? { error: failure.message } : { usage });
+      const { usage, failure, jobId, nonce } = reply;
+      const billed = billedRequest(request, reply.reply, failure ? { error: failure.message } : { usage });
       const credits = billed.total * offer.price;
       if (!failure) {
         // Speed is measured in the tokens the reply is billed for, not in the count the peer reports,
         // and from the first fragment on: the wait before it grows with the prompt this node sent,
-        // so it would make a peer look slow for the questions it was asked.
-        this.#observe(peerId, seen => afterSuccess(seen, billed.reply, reply.generationMs));
+        // so it would make a peer look slow for the questions it was asked. Embeddings are all
+        // reading, and say nothing of how fast a peer writes.
+        this.#observe(peerId, seen => afterSuccess(seen, billed.reply, billed.reply ? reply.generationMs : 0));
       } else if (!signal?.aborted) {
         // A reply that stopped midway is a failure however much of it arrived.
         this.#observe(peerId, seen => afterFailure(seen, performance.now()));
@@ -283,10 +309,16 @@ export class PeerNetwork extends EventEmitter {
       }
       // A reply that cost nothing leaves no trace: nothing is booked and no receipt is expected.
       if (credits > 0) await this.#accounting.used({ peer: partyOf(session), jobId, modelId, price: offer.price, nonce }, billed);
-      return { text, usage, truncated: Boolean(failure), peer: peerId, nickname: session.nickname, price: offer.price, credits };
+      return {
+        reply: reply.reply, usage, finish_reason: reply.finishReason, truncated: Boolean(failure),
+        peer: peerId, nickname: session.nickname, price: offer.price, credits,
+      };
     }
     if (failures.every(e => e instanceof PeerDeclinedContent)) {
       throw new PeerDeclinedContent('Every peer that serves this model declined the request after checking its content');
+    }
+    if (failures.every(e => e instanceof PeerIncapable)) {
+      throw new PeerIncapable(`No peer that serves this model would do what the request needs (${needed.join(', ')}): ${failures.map(e => e.message).join('; ')}`);
     }
     // Peers that were only busy or repricing free up by themselves, so the caller is told when nothing else stood in the way.
     const Failure = failures.every(e => e instanceof PeerUnavailable) ? PeerUnavailable : PeerError;
@@ -359,6 +391,7 @@ export class PeerNetwork extends EventEmitter {
         fingerprint: model.fingerprint,
         ...Object.fromEntries(ADVERTISED_FACTS.map(field => [field, model.facts[field]])),
         license: licenseKey(model.facts.license),
+        capabilities: this.capabilitiesOffered(model),
       })),
     });
   }
@@ -373,17 +406,18 @@ export class PeerNetwork extends EventEmitter {
     this.#sendCatalog(session);
   }
 
-  // Asks one peer. Rejects when it failed before sending any text; otherwise resolves to
-  // { text, usage, failure, generationMs, jobId, nonce }, where a reply that stopped midway has
-  // a `failure` and no `usage`. The job id and the nonce are what its receipt will be known by.
-  #request(session, modelId, messages, maxTokens, price, { onText, signal }) {
+  // Asks one peer. Rejects when it failed before sending any of its reply; otherwise resolves
+  // to { reply, usage, finishReason, failure, generationMs, jobId, nonce }, where `reply` is the
+  // Reply as received and a reply that stopped midway has a `failure` and no `usage`. The job
+  // id and the nonce are what its receipt will be known by.
+  #request(session, modelId, request, price, { onDelta, signal }) {
     return new Promise((resolve, reject) => {
       const jobId = randomUUID();
       const nonce = newNonce();
       const cancel = () => session.send({ type: 'cancel', job_id: jobId });
       this.#pending.set(jobId, {
-        session, resolve, reject, cancel, onText, signal, nonce,
-        text: '', firstTextAt: null, timeout: null, maxLength: maxTokens * MAX_REPLY_CHARS_PER_TOKEN,
+        session, resolve, reject, cancel, onDelta, signal, nonce, request,
+        reply: new Reply(), firstTextAt: null, timeout: null, maxLength: (request.max_tokens ?? 0) * MAX_REPLY_CHARS_PER_TOKEN,
         // The credit the peer offers to sell, if it says so before it refuses.
         quote: null,
       });
@@ -391,7 +425,7 @@ export class PeerNetwork extends EventEmitter {
       // The job stays open after a cancel: the peer's closing message is what tells this node
       // that it has every fragment the peer sent, so both book the same text.
       signal?.addEventListener('abort', cancel, { once: true });
-      session.send({ type: 'request', job_id: jobId, model_id: modelId, messages, max_tokens: maxTokens, price, nonce });
+      session.send({ type: 'request', job_id: jobId, model_id: modelId, price, nonce, request });
     });
   }
 
@@ -409,33 +443,34 @@ export class PeerNetwork extends EventEmitter {
   }
 
   // Ends a request of ours: with the peer's `usage` when the reply is whole, else with the `failure`.
-  #finish(jobId, usage, failure) {
+  #finish(jobId, usage, failure, finishReason = null) {
     const job = this.#pending.get(jobId);
     this.#pending.delete(jobId);
     clearTimeout(job.timeout);
     job.signal?.removeEventListener('abort', job.cancel);
-    if (failure && !job.text) return job.reject(failure);
+    if (failure && job.reply.empty) return job.reject(failure);
     const now = performance.now();
-    job.resolve({ text: job.text, usage, failure, generationMs: now - (job.firstTextAt ?? now), jobId, nonce: job.nonce });
+    job.resolve({ reply: job.reply, usage, finishReason, failure, generationMs: now - (job.firstTextAt ?? now), jobId, nonce: job.nonce });
   }
 
-  #receive(session, { job_id, text }) {
+  #receive(session, { type, job_id, ...delta }) {
     const job = this.#pending.get(job_id);
     if (job?.session !== session) return;
+    if (!deltaFits(job.request, delta)) return this.#abandon(job_id, 'The peer sent a reply that does not fit the request');
     job.firstTextAt ??= performance.now();
-    job.text += text;
-    if (!job.signal?.aborted) job.onText?.(text);
-    if (job.text.length > job.maxLength) this.#abandon(job_id, 'The reply ran longer than the tokens asked for can hold');
+    job.reply.add(delta);
+    if (!job.signal?.aborted) job.onDelta?.(delta);
+    if (job.reply.written.length > job.maxLength) this.#abandon(job_id, 'The reply ran longer than the tokens asked for can hold');
     else this.#awaitMore(job_id);
   }
 
-  #settle(session, { job_id, usage = null, error }) {
+  #settle(session, { job_id, usage = null, finish_reason: finishReason = null, error }) {
     const job = this.#pending.get(job_id);
     if (job?.session !== session) return;
     const failure = error === undefined ? null
       : error === CREDIT_REFUSAL && job.quote ? new PeerWantsPayment(error, job.quote)
         : new (REFUSALS.get(error) ?? PeerError)(error);
-    this.#finish(job_id, usage, failure);
+    this.#finish(job_id, usage, failure, finishReason);
   }
 
   // Pays a peer for the credit it offered and resolves once the payment has settled and this
@@ -563,7 +598,7 @@ export class PeerNetwork extends EventEmitter {
   }
 
   // Answers a peer from a local engine, within what this node allows.
-  async #serve(session, { job_id, model_id, messages, max_tokens, price, nonce }) {
+  async #serve(session, { job_id, model_id, price, nonce, request }) {
     const peerId = session.remotePeerId;
     const refuse = reason => {
       console.warn('[p2p] request not served:', reason);
@@ -572,6 +607,10 @@ export class PeerNetwork extends EventEmitter {
     if (this.#accounting.withholdsReceipts(peerId)) return refuse(COUNTERSIGN_REFUSAL);
     const local = this.#findOffered(model_id);
     if (!local) return refuse('Model not served here');
+    // A request this node does not take for the model is no demand for it, and moves no price.
+    const offered = this.capabilitiesOffered(local.model);
+    const missing = capabilitiesNeeded(request).filter(capability => !offered.includes(capability));
+    if (missing.length) return refuse(missing.includes('images') && local.model.capabilities.images ? IMAGES_REFUSAL : CAPABILITY_REFUSAL);
     // Refused as busy, so the asker moves on to another peer; demand is not counted against a node that is not serving.
     if (!this.admits()) return refuse(BUSY_REFUSAL);
     if (this.#serving.size >= this.#settings.get('max_concurrent')) {
@@ -581,11 +620,12 @@ export class PeerNetwork extends EventEmitter {
     }
     // Both sides bill at the price in the request, so it is served only while that is the posted price.
     if (price !== this.price(local.model)) return refuse(PRICE_REFUSAL);
-    const maxTokens = Math.min(max_tokens, this.#settings.get('max_tokens'));
+    // The engine is asked for no more than this node allows; embeddings generate nothing to limit.
+    const asked = request.max_tokens ? { ...request, max_tokens: Math.min(request.max_tokens, this.#settings.get('max_tokens')) } : request;
     // Credit bought with money pays only for a model whose license allows paid serving. Any other is served for credit alone.
     const forSale = maySell(this.#licenses(local.model));
     // The prompt's cost is known before anything is generated, so it is set aside with the reply's worst case.
-    const worstCase = worstCaseTokens(messages, maxTokens) * price;
+    const worstCase = worstCaseTokens(asked) * price;
     const release = this.#accounting.reserve(peerId, worstCase, forSale);
     if (!release) {
       // The offer goes out before the refusal, so the peer holds it by the time it is refused.
@@ -595,24 +635,26 @@ export class PeerNetwork extends EventEmitter {
 
     const job = { session, jobId: job_id, controller: new AbortController() };
     this.#serving.add(job);
-    let sent = '';
+    const sent = new Reply();
     let usage;
+    let finishReason;
     let failure = null;
     let declined = false;
     try {
-      // The slot and the credit are held while the conversation is judged, so a safety model is
-      // asked no more often than the engines are. No engine sees a conversation that is declined.
-      declined = !(await this.#moderator.check(messages)).allowed;
+      // The slot and the credit are held while the request is judged, so a safety model is
+      // asked no more often than the engines are. No engine sees a request that is declined.
+      declined = !(await this.#moderator.check(request)).allowed;
       if (!declined) {
-        ({ usage } = await local.engine.chat(local.model.name, messages, maxTokens, {
+        ({ usage, finish_reason: finishReason } = await local.engine.infer(local.model.name, asked, {
           signal: job.controller.signal,
-          // Forwarded at once and never batched: text this node holds back is text the peer
-          // would not have if the connection dropped, though this node generated it.
-          onText: text => {
-            for (let at = 0; at < text.length; at += MAX_FRAGMENT_LENGTH) {
-              session.send({ type: 'fragment', job_id, text: text.slice(at, at + MAX_FRAGMENT_LENGTH) });
+          // Forwarded at once and never batched: what this node holds back is what the peer
+          // would not have if the connection dropped, though this node generated it. A piece the
+          // wire would not take is never sent, and so is billed by neither side.
+          onDelta: delta => {
+            for (const piece of wireDeltas(delta)) {
+              session.send({ type: 'fragment', job_id, ...piece });
+              sent.add(piece);
             }
-            sent += text;
           },
         }));
       }
@@ -630,10 +672,12 @@ export class PeerNetwork extends EventEmitter {
     // Billed against the request's own `max_tokens`, the one number both sides hold. When this
     // node's limit is lower, a reply that stopped early can cost a little more than was set
     // aside for it, because its text is billed at its bound and not at the engine's count.
-    const billed = billedRequest(messages, sent, max_tokens, failure ? { error: failure } : { usage });
+    const billed = billedRequest(request, sent, failure ? { error: failure } : { usage });
     if (failure) console.warn('[p2p] reply not finished:', failure);
-    // A peer that has gone cannot be told how its reply ended; it books the text it received.
-    if (this.#sessions.has(session.link)) session.send(failure ? { type: 'response', job_id, error: failure } : { type: 'response', job_id, usage });
+    // A peer that has gone cannot be told how its reply ended; it books what it received.
+    if (this.#sessions.has(session.link)) {
+      session.send(failure ? { type: 'response', job_id, error: failure } : { type: 'response', job_id, usage, finish_reason: finishReason });
+    }
     if (!billed.total) {
       // A whole reply that came to nothing was still served; one that failed first was not. Neither has a receipt.
       if (!failure) this.#noteDemand(local.model, false);

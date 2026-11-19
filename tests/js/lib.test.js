@@ -2,11 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { esc } from '../../lib/html.js';
-import { PROMPT_TOKENS_PER_REPLY_TOKEN, billedPromptTokens, billedRequest, billedTokens, interruptedTokens, promptTokenBound, textTokenBound, worstCaseTokens } from '../../lib/credits.js';
+import { IMAGE_PROMPT_TOKENS, PROMPT_TOKENS_PER_REPLY_TOKEN, billedPromptTokens, billedRequest, billedTokens, interruptedTokens, promptTokenBound, textTokenBound, worstCaseTokens } from '../../lib/credits.js';
 import { fromBaseUnits, perMillionTokens, toBaseUnits } from '../../lib/money.js';
 import { MAX_PAYMENT_OPTIONS } from '../../lib/payment-wire.js';
 import { BASE_PRICE, DEMAND_DECAY, DEMAND_RISE, defaultPrice, farAboveTypical, postedPrice, steppedMultiplier, typicalPrice, withinPriceLimit } from '../../lib/pricing.js';
-import { FINGERPRINT_KINDS, MAX_EXCHANGED_PEERS, MAX_FRAGMENT_LENGTH, UNMETERED_REFUSAL, chatMessages, normalizeFingerprint, parseFrame, parseMessage } from '../../lib/protocol.js';
+import {
+  FINGERPRINT_KINDS, InvalidRequest, MAX_EMBEDDING_INPUTS, MAX_EXCHANGED_PEERS, MAX_FRAGMENT_LENGTH, MAX_IMAGES, MAX_IMAGE_BYTES, MAX_REQUEST_CHARS, MAX_SCHEMA_CHARS, MAX_STOP_SEQUENCES, MAX_TOOLS, Reply, UNMETERED_REFUSAL,
+  capabilitiesNeeded, contentText, imageCount, inferenceRequest, normalizeFingerprint, parseFrame, parseMessage, wireDeltas,
+} from '../../lib/protocol.js';
 import { NO_OBSERVATIONS, afterFailure, afterSuccess, inCooldown, rankProviders, successRate, tokensPerSecond } from '../../lib/provider-score.js';
 import { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, receiptId } from '../../lib/receipts.js';
 import { sseEvents } from '../../lib/sse.js';
@@ -280,49 +283,124 @@ test('a reply that stopped early is billed for its text alone, the same on both 
   }
 });
 
-const sampleMessages = random =>
-  Array.from({ length: 1 + Math.floor(random() * 6) }, () => ({ role: random() < 0.5 ? 'user' : 'assistant', content: sampleText(random) }));
+const pick = (random, list) => list[Math.floor(random() * list.length)];
+const toolCall = (random, i) => ({ id: `call_${i}`, type: 'function', function: { name: 'get_weather', arguments: JSON.stringify({ city: sampleText(random) }) } });
+const PIXEL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+const TOOLS = [{ type: 'function', function: { name: 'get_weather', description: 'The weather in a city', parameters: { type: 'object', properties: { city: { type: 'string' } } } } }];
 
-test('a request is billed for its prompt too: from the text both ends hold, capped by the engine\'s count, and only when a reply came', () => {
+// A message of any kind a conversation can hold: plain text, text and images, tool calls and their results.
+function sampleMessage(random, i) {
+  const role = pick(random, ['system', 'user', 'assistant', 'tool']);
+  if (role === 'tool') return { role, content: sampleText(random), tool_call_id: `call_${i}` };
+  if (role === 'assistant' && random() < 0.4) return { role, content: random() < 0.5 ? null : sampleText(random), tool_calls: [toolCall(random, i)] };
+  if (role === 'user' && random() < 0.4) return { role, content: [{ type: 'text', text: sampleText(random) }, { type: 'image_url', image_url: { url: PIXEL } }] };
+  return { role, content: random() < 0.5 ? sampleText(random) : [{ type: 'text', text: sampleText(random) }] };
+}
+
+const sampleChat = random => inferenceRequest({
+  kind: 'chat',
+  messages: Array.from({ length: 1 + Math.floor(random() * 6) }, (_, i) => sampleMessage(random, i)),
+  max_tokens: 1 + Math.floor(random() * 300),
+  ...(random() < 0.5 && { tools: TOOLS }),
+});
+
+// A reply of text, tool calls or both, as the pieces an engine streams it in.
+function sampleDeltas(random) {
+  const deltas = [];
+  if (random() < 0.7) deltas.push({ text: sampleText(random) });
+  for (let index = 0; random() < 0.4 && index < 3; index++) {
+    deltas.push({ tool_call: { index, id: `call_${index}`, name: 'get_weather' } }, { tool_call: { index, arguments: sampleText(random) } });
+  }
+  return deltas.filter(delta => delta.text !== '');
+}
+
+const replyOf = deltas => {
+  const reply = new Reply();
+  for (const delta of deltas) reply.add(delta);
+  return reply;
+};
+
+// A reply as the asking side puts it together: the provider's pieces cut to what the wire takes, each parsed on arrival.
+const replyOverTheWire = deltas => replyOf(deltas.flatMap(wireDeltas).map(delta => {
+  const { type, job_id, ...parsed } = parseMessage(JSON.stringify({ type: 'fragment', job_id: 'j', ...delta }));
+  return parsed;
+}));
+
+test('a request is billed for its prompt too: from the text both ends hold, capped by the engine\'s count, images at their flat figure, and only when a reply came', () => {
   const random = generator(7);
   const stopped = 'Peer disconnected';
   for (let i = 0; i < 2000; i++) {
-    const messages = sampleMessages(random);
-    const bound = promptTokenBound(messages);
+    const request = sampleChat(random);
+    const bound = promptTokenBound(request);
+    const images = imageCount(request) * IMAGE_PROMPT_TOKENS;
     assert.ok(Number.isInteger(bound) && bound > 0);
-    assert.ok(promptTokenBound([...messages, { role: 'user', content: '' }]) > bound, 'every message counts for something');
-    const longer = messages.map((message, at) => (at ? message : { ...message, content: message.content + sampleText(random) }));
+    assert.ok(promptTokenBound({ ...request, messages: [...request.messages, { role: 'user', content: '' }] }) > bound, 'every message counts for something');
+    const longer = { ...request, messages: request.messages.map((message, at) => (at ? message : { ...message, content: `${contentText(message.content)}${sampleText(random)}` })) };
     assert.ok(promptTokenBound(longer) >= bound, 'more text never counts for less');
 
     const reported = Math.floor(random() * 2 * bound);
-    assert.equal(billedPromptTokens(messages, reported), Math.min(reported, bound));
-    for (const bogus of [undefined, null, -1, 1.5, NaN, Infinity, '9']) assert.equal(billedPromptTokens(messages, bogus), bound);
+    assert.equal(billedPromptTokens(request, reported), Math.min(reported, bound) + images);
+    for (const bogus of [undefined, null, -1, 1.5, NaN, Infinity, '9']) assert.equal(billedPromptTokens(request, bogus), bound + images);
 
-    const text = sampleText(random);
-    const maxTokens = 1 + Math.floor(random() * 300);
+    const deltas = sampleDeltas(random);
+    const reply = replyOf(deltas);
+    const maxTokens = request.max_tokens;
     const usage = { completion_tokens: Math.floor(random() * 300), prompt_tokens: reported };
     const promptCost = tokens => Math.ceil(tokens / PROMPT_TOKENS_PER_REPLY_TOKEN);
-    const whole = billedRequest(messages, text, maxTokens, { usage });
-    assert.equal(whole.reply, billedTokens(text, usage.completion_tokens, maxTokens));
-    assert.equal(whole.total, whole.reply ? whole.reply + promptCost(Math.min(reported, bound)) : 0);
+    const whole = billedRequest(request, reply, { usage });
+    // Tool calls are written by the model like any text, and billed as such.
+    assert.equal(whole.reply, billedTokens(reply.written, usage.completion_tokens, maxTokens));
+    assert.equal(whole.total, whole.reply ? whole.reply + promptCost(Math.min(reported, bound) + images) : 0);
     // No engine counted the prompt of a reply that stopped early, so it is billed at its bound.
-    const cut = billedRequest(messages, text, maxTokens, { error: stopped });
-    assert.equal(cut.reply, interruptedTokens(text, stopped, maxTokens));
-    assert.equal(cut.total, cut.reply ? cut.reply + promptCost(bound) : 0);
-    assert.deepEqual(billedRequest(messages, text, maxTokens, { error: UNMETERED_REFUSAL }), { reply: 0, total: 0 });
-    assert.deepEqual(billedRequest(messages, '', maxTokens, { usage }), { reply: 0, total: 0 }, 'a prompt nobody answered is free');
+    const cut = billedRequest(request, reply, { error: stopped });
+    assert.equal(cut.reply, interruptedTokens(reply.written, stopped, maxTokens));
+    assert.equal(cut.total, cut.reply ? cut.reply + promptCost(bound + images) : 0);
+    assert.deepEqual(billedRequest(request, reply, { error: UNMETERED_REFUSAL }), { reply: 0, total: 0 });
+    assert.deepEqual(billedRequest(request, new Reply(), { usage }), { reply: 0, total: 0 }, 'a prompt nobody answered is free');
 
     for (const bill of [whole, cut]) {
       assert.ok(Number.isInteger(bill.total) && bill.total >= bill.reply);
-      assert.ok(bill.total <= worstCaseTokens(messages, maxTokens), 'never more than was set aside before serving');
+      assert.ok(bill.total <= worstCaseTokens(request), 'never more than was set aside before serving');
     }
 
     // The asking side bills from what crossed the wire and reaches the same figures.
-    const request = parseMessage(JSON.stringify({ ...REQUEST, messages, max_tokens: maxTokens }));
+    const sent = parseMessage(JSON.stringify({ ...REQUEST, request })).request;
     const response = parseMessage(JSON.stringify({ type: 'response', job_id: 'j', usage }));
-    assert.deepEqual(billedRequest(request.messages, overTheWire(text, random), request.max_tokens, { usage: response.usage }), whole);
-    assert.deepEqual(billedRequest(request.messages, overTheWire(text, random), request.max_tokens, { error: stopped }), cut);
+    assert.deepEqual(sent, request, 'the request crosses the wire unchanged');
+    assert.deepEqual(billedRequest(sent, replyOverTheWire(deltas), { usage: response.usage }), whole);
+    assert.deepEqual(billedRequest(sent, replyOverTheWire(deltas), { error: stopped }), cut);
   }
+});
+
+test('embeddings are billed as prompt tokens, input by input as each embedding is delivered, the same on both ends', () => {
+  const random = generator(8);
+  for (let i = 0; i < 500; i++) {
+    const request = inferenceRequest({ kind: 'embedding', input: Array.from({ length: 1 + Math.floor(random() * 8) }, () => `${sampleText(random)}x`) });
+    const delivered = request.input.map((_, index) => index).filter(() => random() < 0.7);
+    const deltas = delivered.map(index => ({ embedding: { index, vector: [random(), -random(), 0] } }));
+    const reported = Math.floor(random() * 2 * promptTokenBound(request));
+    const bound = delivered.reduce((sum, index) => sum + textTokenBound(request.input[index]), 0);
+    const whole = billedRequest(request, replyOf(deltas), { usage: { prompt_tokens: reported, completion_tokens: 0 } });
+    assert.deepEqual(whole, { reply: 0, total: delivered.length ? Math.ceil(Math.min(reported, bound) / PROMPT_TOKENS_PER_REPLY_TOKEN) : 0 });
+    assert.ok(whole.total <= worstCaseTokens(request));
+    assert.deepEqual(billedRequest(request, replyOverTheWire(deltas), { usage: { prompt_tokens: reported, completion_tokens: 0 } }), whole);
+    assert.deepEqual(billedRequest(request, replyOverTheWire(deltas), { error: 'gone' }).total, delivered.length ? Math.ceil(bound / PROMPT_TOKENS_PER_REPLY_TOKEN) : 0);
+  }
+});
+
+test('a reply cut into wire-sized pieces is put back together whole, tool calls and embeddings included', () => {
+  const random = generator(9);
+  const long = 'x'.repeat(MAX_FRAGMENT_LENGTH * 2 + 7);
+  for (const deltas of [
+    [{ text: long }],
+    [{ tool_call: { index: 0, id: 'call_a', name: 'get_weather', arguments: long } }, { tool_call: { index: 1, id: 'call_b', name: 'f', arguments: '{}' } }],
+    ...Array.from({ length: 200 }, () => sampleDeltas(random)),
+  ]) {
+    const sent = replyOf(deltas);
+    const received = replyOverTheWire(deltas);
+    assert.deepEqual([received.text, received.calls], [sent.text, sent.calls]);
+  }
+  assert.deepEqual(replyOverTheWire([{ embedding: { index: 3, vector: [0.5, -1] } }]).embeddings[3], [0.5, -1]);
 });
 
 // A byte stream that hands out `text` in pieces of random size, as a network would.
@@ -354,23 +432,45 @@ test('server-sent events are read the same however the bytes are split', async (
 });
 
 const CHAT = [{ role: 'system', content: 'Be brief.' }, { role: 'user', content: 'Hello' }];
-const REQUEST = { type: 'request', job_id: 'j', model_id: 'm', messages: CHAT, max_tokens: 5, price: 1, nonce: 'n' };
+const CHAT_REQUEST = { kind: 'chat', messages: CHAT, max_tokens: 5 };
+const REQUEST = { type: 'request', job_id: 'j', model_id: 'm', price: 1, nonce: 'n', request: CHAT_REQUEST };
+// A request that uses every field a chat may carry, each in its own shape.
+const FULL_CHAT = {
+  kind: 'chat',
+  messages: [
+    { role: 'system', content: [{ type: 'text', text: 'Be brief.' }] },
+    { role: 'user', content: [{ type: 'text', text: 'Weather in this city?' }, { type: 'image_url', image_url: { url: PIXEL, detail: 'low' } }] },
+    { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'get_weather', arguments: '{"city":"Paris"}' } }] },
+    { role: 'tool', content: '18 C', tool_call_id: 'call_1' },
+  ],
+  max_tokens: 64,
+  temperature: 0.7, top_p: 0.9, frequency_penalty: 0.5, presence_penalty: -0.5, seed: 42, stop: ['\n\n'],
+  tools: TOOLS, tool_choice: { type: 'function', function: { name: 'get_weather' } }, parallel_tool_calls: false,
+  response_format: { type: 'json_schema', json_schema: { name: 'weather', schema: { type: 'object' }, strict: true } },
+};
 const FINGERPRINT = { kind: 'sha256', value: 'ab'.repeat(32) };
 const CATALOG_ENTRY = {
   model_id: 'f'.repeat(64), name: 'qwen2.5:0.5b', price: 3, fingerprint: FINGERPRINT, verified: true,
   parameters: 494_032_768, bits_per_weight: 6.44, file_bytes: 397_821_952, declared_name: 'Qwen2.5 0.5B Instruct', license: 'apache-2.0',
+  capabilities: ['chat', 'completions', 'tools'],
 };
 const VALID_MESSAGES = [
   REQUEST,
   { type: 'announce', nickname: 'ada' },
   { type: 'announce', nickname: '' },
   { type: 'peers', peers: [{ peer_id: 'b'.repeat(32), address: 'endpointabc' }] },
-  { type: 'catalog', models: [CATALOG_ENTRY, { ...CATALOG_ENTRY, fingerprint: null, verified: false, parameters: null, bits_per_weight: null, file_bytes: null, declared_name: null, license: null }] },
-  { type: 'request', job_id: 'job1', model_id: 'f'.repeat(40), messages: CHAT, max_tokens: 64, price: 3, nonce: 'bm9uY2U=' },
+  { type: 'catalog', models: [CATALOG_ENTRY, { ...CATALOG_ENTRY, fingerprint: null, verified: false, parameters: null, bits_per_weight: null, file_bytes: null, declared_name: null, license: null, capabilities: [] }] },
+  { type: 'request', job_id: 'job1', model_id: 'f'.repeat(40), price: 3, nonce: 'bm9uY2U=', request: FULL_CHAT },
+  { type: 'request', job_id: 'job1', model_id: 'f'.repeat(40), price: 3, nonce: 'bm9uY2U=', request: { kind: 'completion', prompt: 'Once', max_tokens: 16, stop: ['.'] } },
+  { type: 'request', job_id: 'job1', model_id: 'f'.repeat(40), price: 3, nonce: 'bm9uY2U=', request: { kind: 'embedding', input: ['one', 'two'] } },
   { type: 'fragment', job_id: 'job1', text: 'Hi' },
   { type: 'fragment', job_id: 'job1', text: 'x'.repeat(MAX_FRAGMENT_LENGTH) },
+  { type: 'fragment', job_id: 'job1', tool_call: { index: 0, id: 'call_1', name: 'get_weather', arguments: '{"ci' } },
+  { type: 'fragment', job_id: 'job1', tool_call: { index: 0, arguments: 'ty":"Paris"}' } },
+  { type: 'fragment', job_id: 'job1', embedding: { index: 1, vector: [0.25, -1, 3e-8] } },
   { type: 'cancel', job_id: 'job1' },
-  { type: 'response', job_id: 'job1', usage: { completion_tokens: 2, prompt_tokens: 1 } },
+  { type: 'response', job_id: 'job1', usage: { completion_tokens: 2, prompt_tokens: 1 }, finish_reason: 'stop' },
+  { type: 'response', job_id: 'job1', usage: { completion_tokens: 2, prompt_tokens: 1 }, finish_reason: 'tool_calls' },
   { type: 'response', job_id: 'job1', error: 'Model not served here' },
   { type: 'receipt_summary', ids: ['a'.repeat(64)] },
   { type: 'receipt_request', ids: [] },
@@ -469,12 +569,16 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
     'not json', 'null', '[]', '42', '{}',
     { type: 'constructor' }, { type: 'toString' }, { type: 'unknown' }, { type: 'hello' },
     { type: 'catalog', models: 'all of them' },
-    { ...REQUEST, messages: 'hi' },
-    { ...REQUEST, messages: [] },
-    { ...REQUEST, messages: [{ role: 'root', content: 'hi' }] },
-    { ...REQUEST, messages: [{ role: 'user', content: ['hi'] }] },
-    { ...REQUEST, max_tokens: -1 },
-    { ...REQUEST, max_tokens: 1.5 },
+    { ...REQUEST, request: undefined },
+    { ...REQUEST, request: { ...CHAT_REQUEST, messages: 'hi' } },
+    { ...REQUEST, request: { ...CHAT_REQUEST, kind: 'image' } },
+    { ...REQUEST, request: { ...CHAT_REQUEST, max_tokens: -1 } },
+    { type: 'fragment', job_id: 'j', tool_call: { index: 0 } },
+    { type: 'fragment', job_id: 'j', tool_call: { index: -1, arguments: 'x' } },
+    { type: 'fragment', job_id: 'j', tool_call: { index: 0, arguments: 'x'.repeat(MAX_FRAGMENT_LENGTH + 1) } },
+    { type: 'fragment', job_id: 'j', embedding: { index: 0, vector: [] } },
+    { type: 'fragment', job_id: 'j', embedding: { index: MAX_EMBEDDING_INPUTS, vector: [1] } },
+    { type: 'fragment', job_id: 'j', embedding: { index: 0, vector: [1, '2'] } },
     ...[undefined, 0, -1, 1.5, '1', 1e300].map(price => ({ ...REQUEST, price })),
     // A request whose nonce could not stand in a receipt would be one no receipt can be made for.
     ...[undefined, '', 7, 'two\nlines', 'x'.repeat(65)].map(nonce => ({ ...REQUEST, nonce })),
@@ -513,8 +617,11 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
   // What is left of an entry is of the right type or absent, and an entry is fingerprinted only by a fingerprint that holds up.
   assert.deepEqual(catalog.models, [{
     model_id: '"><img src=x>', name: '', price: 2, fingerprint: null, verified: false,
-    parameters: null, bits_per_weight: null, file_bytes: null, declared_name: null, license: null,
+    parameters: null, bits_per_weight: null, file_bytes: null, declared_name: null, license: null, capabilities: [],
   }]);
+  // Only capabilities this version knows are read from a catalog, each once.
+  const claimed = parseMessage(JSON.stringify({ type: 'catalog', models: [{ ...CATALOG_ENTRY, capabilities: ['tools', 'teleport', 'tools', 7, 'chat'] }] }));
+  assert.deepEqual(claimed.models[0].capabilities, ['chat', 'tools']);
 
   const revision = `org/model@${'c'.repeat(40)}`;
   for (const sound of [FINGERPRINT, { kind: 'sha256-parts', value: FINGERPRINT.value }, { kind: 'hf-revision', value: revision }, { kind: 'hf-revision', value: `gpt2@${'c'.repeat(40)}` }]) {
@@ -537,10 +644,66 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
   assert.deepEqual(parseMessage(JSON.stringify({ type: 'peers', peers: partial })).peers, []);
   assert.equal(parseMessage(JSON.stringify({ type: 'peers', peers: 'everyone' })), null);
 
-  // A reply without a usable count is one nobody is billed for.
-  assert.deepEqual(parseMessage(JSON.stringify({ type: 'response', job_id: 'j', usage: { completion_tokens: -3 } })).usage, { completion_tokens: 0, prompt_tokens: 0 });
+  // A reply without a usable count is one nobody is billed for, and one that ended for no reason this version knows simply stopped.
+  const unknown = parseMessage(JSON.stringify({ type: 'response', job_id: 'j', usage: { completion_tokens: -3 }, finish_reason: 'content_filter' }));
+  assert.deepEqual([unknown.usage, unknown.finish_reason], [{ completion_tokens: 0, prompt_tokens: 0 }, 'stop']);
+});
 
-  assert.equal(chatMessages([{ role: 'user', content: 'x', extra: 1 }])[0].extra, undefined);
+test('a request keeps the fields it was read for and nothing else, and says what is wrong with one it refuses', () => {
+  // Fields nobody reads are left behind at every level, so no blob reaches an engine or a peer unread.
+  const extra = {
+    ...FULL_CHAT, user: 'someone', logit_bias: { 50256: -100 }, metadata: { x: 1 },
+    messages: FULL_CHAT.messages.map(message => ({ ...message, name: 'x', cache_control: { type: 'ephemeral' } })),
+    tools: [{ ...TOOLS[0], cache_control: {}, function: { ...TOOLS[0].function, extra: 1 } }],
+  };
+  assert.deepEqual(inferenceRequest(extra), FULL_CHAT);
+  // OpenAI's newer name for the system role reaches engines under the old one, and null stands for a field left out.
+  assert.deepEqual(inferenceRequest({ ...CHAT_REQUEST, messages: [{ role: 'developer', content: 'Be brief.' }], temperature: null, stop: null }),
+    { ...CHAT_REQUEST, messages: [{ role: 'system', content: 'Be brief.' }] });
+  assert.deepEqual(inferenceRequest({ kind: 'completion', prompt: ['Once'], max_tokens: 3, stop: '.' }), { kind: 'completion', prompt: 'Once', max_tokens: 3, stop: ['.'] });
+  assert.deepEqual(inferenceRequest({ kind: 'embedding', input: 'one' }), { kind: 'embedding', input: ['one'] });
+  // Tools offered as an empty list are no tools at all, and a choice among none is no choice.
+  assert.deepEqual(inferenceRequest({ ...CHAT_REQUEST, tools: [], tool_choice: 'auto' }), CHAT_REQUEST);
+
+  assert.deepEqual(capabilitiesNeeded(FULL_CHAT), ['chat', 'tools', 'images']);
+  assert.deepEqual(capabilitiesNeeded(CHAT_REQUEST), ['chat']);
+  assert.deepEqual(capabilitiesNeeded({ kind: 'completion' }), ['completions']);
+  assert.deepEqual(capabilitiesNeeded({ kind: 'embedding' }), ['embeddings']);
+
+  const image = bytes => ({ type: 'image_url', image_url: { url: `data:image/png;base64,${Buffer.alloc(bytes).toString('base64')}` } });
+  const userSays = (...parts) => ({ ...CHAT_REQUEST, messages: [{ role: 'user', content: parts }] });
+  const refused = {
+    'kind must be': { ...CHAT_REQUEST, kind: 'audio' },
+    'messages must be a list': { ...CHAT_REQUEST, messages: [] },
+    'role must be': { ...CHAT_REQUEST, messages: [{ role: 'root', content: 'hi' }] },
+    'content must be a text or a list': { ...CHAT_REQUEST, messages: [{ role: 'user', content: 7 }] },
+    'content\\[0\\] must be': { ...CHAT_REQUEST, messages: [{ role: 'user', content: ['hi'] }] },
+    'content must be given': { ...CHAT_REQUEST, messages: [{ role: 'assistant', content: null }] },
+    'max_tokens must be': { ...CHAT_REQUEST, max_tokens: 1.5 },
+    'temperature must be': { ...CHAT_REQUEST, temperature: 3 },
+    'seed must be': { ...CHAT_REQUEST, seed: 'x' },
+    'stop must be': { ...CHAT_REQUEST, stop: Array(MAX_STOP_SEQUENCES + 1).fill('.') },
+    'tool_call_id must be': { ...CHAT_REQUEST, messages: [{ role: 'tool', content: 'x' }] },
+    'tool_calls\\[0\\] must be': { ...CHAT_REQUEST, messages: [{ role: 'assistant', content: null, tool_calls: [{ id: 'c', type: 'function', function: { name: 'f', arguments: {} } }] }] },
+    'tools must be a list': { ...CHAT_REQUEST, tools: Array(MAX_TOOLS + 1).fill(TOOLS[0]) },
+    'name must be 1 to 128': { ...CHAT_REQUEST, tools: [{ type: 'function', function: { name: 'get weather!' } }] },
+    'parameters must be a JSON object of at most': { ...CHAT_REQUEST, tools: [{ type: 'function', function: { name: 'f', parameters: { d: 'x'.repeat(MAX_SCHEMA_CHARS) } } }] },
+    'nested at most': { ...CHAT_REQUEST, tools: [{ type: 'function', function: { name: 'f', parameters: JSON.parse(`${'{"a":'.repeat(40)}1${'}'.repeat(40)}`) } }] },
+    'tool_choice must be': { ...CHAT_REQUEST, tools: TOOLS, tool_choice: { type: 'function', function: { name: 'other' } } },
+    'response_format must be': { ...CHAT_REQUEST, response_format: { type: 'xml' } },
+    'fetches no URLs': userSays({ type: 'image_url', image_url: { url: 'https://example.com/cat.png' } }),
+    'must be one of image/png': userSays({ type: 'image_url', image_url: { url: 'data:image/svg+xml;base64,PHN2Zz4=' } }),
+    'not valid base64': userSays({ type: 'image_url', image_url: { url: 'data:image/png;base64,abcde' } }),
+    [`at most ${MAX_IMAGE_BYTES} bytes`]: userSays(image(MAX_IMAGE_BYTES + 1)),
+    [`at most ${MAX_IMAGES} images`]: userSays(...Array(MAX_IMAGES + 1).fill(image(10))),
+    'content\\[0\\] must be \\{ type: "text", text \\}$': { ...CHAT_REQUEST, messages: [{ role: 'system', content: [image(10)] }] },
+    'prompt must be': { kind: 'completion', prompt: ['a', 'b'], max_tokens: 1 },
+    'input must be': { kind: 'embedding', input: ['one', ''] },
+    [`larger than the ${MAX_REQUEST_CHARS}`]: { ...CHAT_REQUEST, messages: [{ role: 'user', content: 'x'.repeat(MAX_REQUEST_CHARS) }] },
+  };
+  for (const [reason, request] of Object.entries(refused)) assert.throws(() => inferenceRequest(request), { name: 'Error', constructor: InvalidRequest, message: new RegExp(reason) });
+  // Exactly at its limits, a request is taken.
+  assert.equal(imageCount(inferenceRequest(userSays(...Array(MAX_IMAGES - 1).fill(image(10)), image(MAX_IMAGE_BYTES)))), MAX_IMAGES);
 });
 
 test('frames are either a hello or a signed envelope, nothing else', () => {

@@ -44,9 +44,12 @@ import { createReadStream } from 'node:fs';
 import { readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 
+import { CAPABILITIES } from '../lib/protocol.js';
 import { GgufError, readGguf } from './gguf-header.js';
 import { HubCards } from './hf-hub.js';
 import { baseModelsOf, countWeights, findSnapshot, hubCacheDir, readCard, readConfig } from './hf-snapshot.js';
+
+const isCapabilities = found => found !== null && typeof found === 'object' && CAPABILITIES.every(capability => typeof found[capability] === 'boolean');
 
 export const SOURCES = ['gguf-file', 'ollama', 'hf-cache', 'engine'];
 
@@ -151,8 +154,8 @@ function servedRepo(entry) {
 
 // Reads the facts of the models the engines serve, and remembers what cost something to
 // find out in the file at `path`: the header and the hash of each model file, for as
-// long as the file keeps its size and modification time, and whether a fingerprinted
-// model answered a chat, and what Hugging Face said of a card. Emits `changed` when a
+// long as the file keeps its size and modification time, what a fingerprinted model
+// showed it can do, and what Hugging Face said of a card. Emits `changed` when a
 // fingerprint that was being worked out is ready, or a card that was asked for has been
 // read, and describing the models again is worthwhile.
 export class ModelFacts extends EventEmitter {
@@ -161,18 +164,19 @@ export class ModelFacts extends EventEmitter {
   #hub; // null for facts that are read from this device alone
   #lookups; // what the hub said in earlier runs, kept as it was while there is no hub to ask
   #files; // model file -> { size, mtime_ms, header, sha256 }
-  #chat; // model id -> whether the model answered a chat
+  #capabilities; // model id -> { chat, completions, embeddings, tools, images }
   #hashing = new Set(); // the files waiting to be read or being read
   // One file at a time: several multi-gigabyte reads at once only slow each other down.
   #queue = Promise.resolve();
   #saving = Promise.resolve();
 
-  constructor(path, hubCache, lookup, { files = {}, chat = {}, lookups = {} }) {
+  constructor(path, hubCache, lookup, { files = {}, capabilities = {}, lookups = {} }) {
     super();
     this.#path = path;
     this.#hubCache = hubCache;
     this.#files = new Map(Object.entries(files));
-    this.#chat = new Map(Object.entries(chat));
+    // A record that is not a full set of answers, from an older version or a damaged file, is asked again.
+    this.#capabilities = new Map(Object.entries(capabilities).filter(([, found]) => isCapabilities(found)));
     this.#lookups = lookups;
     this.#hub = lookup && new HubCards({ ...lookup, records: lookups });
     this.#hub?.on('recorded', async answered => {
@@ -256,15 +260,15 @@ export class ModelFacts extends EventEmitter {
     });
   }
 
-  // Whether the model with this id answered a chat when it was last asked, or null when it never was.
-  chatAbility(modelId) {
-    return this.#chat.get(modelId) ?? null;
+  // What the model with this id could do when it was last asked, or null when it never was.
+  capabilities(modelId) {
+    return this.#capabilities.get(modelId) ?? null;
   }
 
-  // Keeps the answer for a fingerprinted model, whose id names the same weights for good; null forgets it.
-  async rememberChatAbility(modelId, able) {
-    if (able === null) this.#chat.delete(modelId);
-    else this.#chat.set(modelId, able);
+  // Keeps the answers for a fingerprinted model, whose id names the same weights for good; null forgets them.
+  async rememberCapabilities(modelId, capabilities) {
+    if (capabilities === null) this.#capabilities.delete(modelId);
+    else this.#capabilities.set(modelId, capabilities);
     await this.#save();
   }
 
@@ -277,7 +281,7 @@ export class ModelFacts extends EventEmitter {
   // Writes are chained and go through a rename so a crash never leaves half a file.
   #save() {
     this.#saving = this.#saving.then(async () => {
-      const kept = { files: Object.fromEntries(this.#files), chat: Object.fromEntries(this.#chat), lookups: this.#hub?.records() ?? this.#lookups };
+      const kept = { files: Object.fromEntries(this.#files), capabilities: Object.fromEntries(this.#capabilities), lookups: this.#hub?.records() ?? this.#lookups };
       await writeFile(`${this.#path}.tmp`, JSON.stringify(kept));
       await rename(`${this.#path}.tmp`, this.#path);
     });

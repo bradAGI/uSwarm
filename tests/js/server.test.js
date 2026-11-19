@@ -38,7 +38,7 @@ test('two sessions learn each other\'s key-derived id and deliver messages in or
   assert.deepEqual([a.remotePublicKey, b.remotePublicKey], [bob.publicKey, alice.publicKey]);
 
   a.send({ type: 'announce', nickname: 'a' });
-  a.send({ type: 'request', job_id: 'j1', model_id: 'm', messages: [{ role: 'user', content: 'hi' }], max_tokens: 4, price: 1, nonce: 'n1' });
+  a.send({ type: 'request', job_id: 'j1', model_id: 'm', price: 1, nonce: 'n1', request: { kind: 'chat', messages: [{ role: 'user', content: 'hi' }], max_tokens: 4 } });
   await a.send({ type: 'catalog', models: [] });
   await b.receive('{}');
   assert.deepEqual(inbox.b.map(m => m.type), ['announce', 'request', 'catalog']);
