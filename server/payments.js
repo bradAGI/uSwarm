@@ -35,6 +35,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const RESOURCE = /^sidecar:\/\/([0-9a-f]+)\/credits\/([1-9]\d*)$/;
 const CSV_COLUMNS = ['timestamp', 'direction', 'peer_id', 'wallet', 'amount', 'credits', 'network', 'asset', 'transaction', 'usd', 'status'];
 // What a token's contract logs when a transfer authorization is used (EIP-3009) and when tokens move (ERC-20).
+// Blocks searched for a settlement in one request to an RPC server.
+const LOG_SEARCH_BLOCKS = 2000n;
 const SETTLEMENT_EVENTS = parseAbi([
   'event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)',
   'event Transfer(address indexed from, address indexed to, uint256 value)',
@@ -104,9 +106,7 @@ export function selfFacilitator({ network, rpcUrl, account }) {
 // word that it settled is checked with this. Waits up to `timeoutMs` for a transaction the
 // RPC server has not seen yet.
 export async function seenOnChain({ rpcUrl, network, asset, from, to, value, nonce, transaction, timeoutMs }) {
-  const client = createPublicClient({ transport: http(rpcUrl) });
-  const chainId = await client.getChainId();
-  if (chainId !== chainIdOf(network)) throw new WrongChain(chainId, network);
+  const client = await clientFor(rpcUrl, network);
   let receipt;
   try {
     receipt = await client.waitForTransactionReceipt({ hash: transaction, timeout: timeoutMs });
@@ -114,6 +114,11 @@ export async function seenOnChain({ rpcUrl, network, asset, from, to, value, non
     if (e instanceof WaitForTransactionReceiptTimeoutError) return false;
     throw e;
   }
+  return carriedOut(receipt, { asset, from, to, value, nonce });
+}
+
+// Whether a transaction's receipt shows the token itself using that authorization and moving that amount.
+function carriedOut(receipt, { asset, from, to, value, nonce }) {
   if (receipt.status !== 'success') return false;
   const logs = parseEventLogs({ abi: SETTLEMENT_EVENTS, logs: receipt.logs.filter(log => isAddressEqual(log.address, asset)) });
   // Both, from the token itself: the transfer alone could be an earlier payment of the same amount.
@@ -122,6 +127,36 @@ export async function seenOnChain({ rpcUrl, network, asset, from, to, value, non
   const moved = logs.some(({ eventName, args }) =>
     eventName === 'Transfer' && isAddressEqual(args.from, from) && isAddressEqual(args.to, to) && args.value === BigInt(value));
   return used && moved;
+}
+
+async function clientFor(rpcUrl, network) {
+  const client = createPublicClient({ transport: http(rpcUrl) });
+  const chainId = await client.getChainId();
+  if (chainId !== chainIdOf(network)) throw new WrongChain(chainId, network);
+  return client;
+}
+
+// The number of the newest block of the chain behind `rpcUrl`, as a decimal string.
+export const chainHead = async ({ rpcUrl, network }) => String(await (await clientFor(rpcUrl, network)).getBlockNumber());
+
+// Looks on the chain, from block `fromBlock` on, for the transaction that carried out the
+// transfer authorization `nonce` of `from`. Resolves to its hash, or to null when no block
+// up to the newest holds one. A provider that began to settle a payment and never saw how
+// that ended finds out with this. Blocks are searched a window at a time, because RPC
+// servers refuse a search over too many at once.
+export async function findSettlement({ rpcUrl, network, asset, from, to, value, nonce, fromBlock }) {
+  const client = await clientFor(rpcUrl, network);
+  const newest = await client.getBlockNumber();
+  const [used] = SETTLEMENT_EVENTS;
+  for (let start = BigInt(fromBlock); start <= newest; start += LOG_SEARCH_BLOCKS) {
+    const end = start + LOG_SEARCH_BLOCKS - 1n < newest ? start + LOG_SEARCH_BLOCKS - 1n : newest;
+    const logs = await client.getLogs({ address: asset, event: used, args: { authorizer: from, nonce }, fromBlock: start, toBlock: end });
+    for (const { transactionHash } of logs) {
+      const receipt = await client.getTransactionReceipt({ hash: transactionHash });
+      if (carriedOut(receipt, { asset, from, to, value, nonce })) return transactionHash;
+    }
+  }
+  return null;
 }
 
 const journalKey = ({ direction, wallet, nonce }) => [direction, wallet.toLowerCase(), nonce.toLowerCase()].join(':');
@@ -133,7 +168,13 @@ const csvField = value => (/[",\n]/.test(String(value)) ? `"${String(value).repl
 //   { timestamp, direction, peer_id, wallet, amount, credits, network, asset, transaction, usd, status, nonce }
 // where `direction` is `paid` or `received`, `peer_id` and `wallet` are the other party's,
 // `amount` is in the token's base units and `nonce` is the transfer authorization's.
-// A `received` entry is written once the transfer has settled, with the status `settled`.
+// A `received` entry also carries `pay_to`, `valid_before` and `from_block`, and is written twice:
+//   settling     just before the transfer is handed to the facilitator, with an empty
+//                `transaction` and, in `from_block`, the chain's newest block at that moment
+//                (null when there was no RPC server to ask). A node that stops before the
+//                next line is written knows from this what to look for on the chain.
+//   settled      the transfer has settled; only now does the payment count as credit
+//   not_settled  it never settled, and can no longer
 // A `paid` entry also carries `valid_before`, the second the authorization expires, and is
 // written more than once, the later line replacing the earlier when the file is read:
 //   signed       when the payment is signed, with an empty `transaction`
@@ -244,15 +285,19 @@ export class PaymentProvider {
   #facilitator;
   #journal;
   #denylist;
+  #newestBlock;
   // Authorizations being settled right now, so the same one sent twice at once settles once.
   #settling = new Set();
 
-  // `facilitator` comes from `remoteFacilitator` or `selfFacilitator`.
-  constructor({ peerId, facilitator, journal, denylist }) {
+  // `facilitator` comes from `remoteFacilitator` or `selfFacilitator`. `newestBlock()` resolves
+  // to the chain's newest block number as a decimal string, or to null when there is no RPC
+  // server to ask; it is noted with each payment about to be settled.
+  constructor({ peerId, facilitator, journal, denylist, newestBlock = async () => null }) {
     this.#peerId = peerId;
     this.#facilitator = facilitator;
     this.#journal = journal;
     this.#denylist = denylist;
+    this.#newestBlock = newestBlock;
   }
 
   // The PaymentRequired for `credits` credits at the provider's price.
@@ -296,30 +341,40 @@ export class PaymentProvider {
     this.#denylist.assertAllowed(authorization.from);
 
     const key = journalKey({ direction: 'received', wallet: authorization.from, nonce: authorization.nonce });
-    if (this.#settling.has(key) || this.#journal.find('received', authorization.from, authorization.nonce)) {
+    const begun = this.#journal.find('received', authorization.from, authorization.nonce);
+    // One that was begun and never seen to settle may be tried again: the chain carries out an authorization once.
+    if (this.#settling.has(key) || begun?.status === 'settled') {
       throw new PaymentError('replay', 'This payment has already been used');
     }
     this.#settling.add(key);
     try {
-      const settlement = await this.#settleThroughFacilitator(payload, expected);
-      await this.#journal.record({
+      const entry = {
         ...journalEntry('received', payerPeerId, authorization.from, expected, terms.asset, authorization),
         credits,
-        transaction: settlement.transaction,
-        status: 'settled',
-      });
+        pay_to: expected.payTo,
+        valid_before: Number(authorization.validBefore),
+        // The first attempt's block stands: the transfer may have happened at any time since.
+        from_block: begun?.from_block ?? await this.#newestBlock(),
+      };
+      // Written before the facilitator can move anything, so that a crash from here on leaves a trace to follow.
+      const noteIntent = () => this.#journal.record({ ...entry, transaction: '', status: 'settling' });
+      const settlement = await this.#settleThroughFacilitator(payload, expected, noteIntent);
+      await this.#journal.record({ ...entry, transaction: settlement.transaction, status: 'settled' });
       return { credits, amount: expected.amount, transaction: settlement.transaction, payer: authorization.from, settlement };
     } finally {
       this.#settling.delete(key);
     }
   }
 
-  async #settleThroughFacilitator(payload, requirements) {
+  async #settleThroughFacilitator(payload, requirements, noteIntent) {
     let verified;
     let settlement;
     try {
       verified = await this.#facilitator.verify(payload, requirements);
-      if (verified.isValid) settlement = await this.#facilitator.settle(payload, requirements);
+      if (verified.isValid) {
+        await noteIntent();
+        settlement = await this.#facilitator.settle(payload, requirements);
+      }
     } catch (e) {
       // A remote facilitator answers a refusal with an HTTP error, which its client throws.
       if (e instanceof VerifyError || e instanceof SettleError) throw new PaymentError('facilitator_refused', e.message);

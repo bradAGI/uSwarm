@@ -12,7 +12,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 
 import { generateKeyPair, identityFrom } from '../../lib/identity.js';
 import {
-  PaymentBuyer, PaymentError, PaymentJournal, PaymentProvider, priceOf, remoteFacilitator, seenOnChain, selfFacilitator,
+  PaymentBuyer, PaymentError, PaymentJournal, PaymentProvider, chainHead, findSettlement, priceOf, remoteFacilitator, seenOnChain, selfFacilitator,
 } from '../../server/payments.js';
 import { BUNDLED_SNAPSHOT, Denylist, SanctionedAddress, updateOfacList } from '../../server/sanctions.js';
 import { bindingFor, bindingStatement, chainIdOf, loadOrCreateWallet, loadWallet, readWalletKey, verifyWalletBinding } from '../../server/wallet.js';
@@ -28,7 +28,8 @@ const CONFIRMATION_TIMEOUT_MS = 500;
 
 const newIdentity = () => generateKeyPair().then(identityFrom);
 const refusedFor = reason => error => error instanceof PaymentError && error.reason === reason;
-const received = journal => journal.entries().filter(entry => entry.direction === 'received');
+// Payments a provider's journal holds as settled: only these are credit.
+const received = journal => journal.entries().filter(entry => entry.direction === 'received' && entry.status === 'settled');
 // A payment as the buyer's journal holds it.
 const journaled = (journal, payload) => journal.find('paid', payload.payload.authorization.to, payload.payload.authorization.nonce);
 
@@ -66,6 +67,7 @@ describe('payments on a local chain', { timeout: TIMEOUT_MS }, () => {
     const buyerJournal = await PaymentJournal.open(join(buyerDir, 'payments.jsonl'));
     return {
       providerDir, buyerDir, providerId, buyerId, providerWallet, buyerWallet, token, asset, facilitator, providerJournal, buyerJournal,
+      gasAccount: privateKeyToAccount(gasKey).address,
       terms: { network: chain.network, asset, payTo: providerWallet.address, pricePer1000: PRICE_PER_1000, maxTimeoutSeconds: 60 },
       limits: { network: chain.network, asset, maxPricePer1000: PRICE_PER_1000, maxPerPayment: USDC, maxPerDay: 2n * USDC, maxTimeoutSeconds: 300, balance: null },
       // Asks the chain whether `transaction` settled `payload`, as a buyer does before it believes a provider.
@@ -73,7 +75,15 @@ describe('payments on a local chain', { timeout: TIMEOUT_MS }, () => {
         rpcUrl: chain.rpcUrl, network: chain.network, asset: token, from: buyerWallet.address, to: payload.accepted.payTo,
         value: payload.accepted.amount, nonce: payload.payload.authorization.nonce, transaction, timeoutMs: CONFIRMATION_TIMEOUT_MS,
       }),
-      provider: new PaymentProvider({ peerId: providerId, facilitator, journal: providerJournal, denylist: providerDenylist }),
+      provider: new PaymentProvider({
+        peerId: providerId, facilitator, journal: providerJournal, denylist: providerDenylist,
+        newestBlock: () => chainHead({ rpcUrl: chain.rpcUrl, network: chain.network }),
+      }),
+      // Looks on the chain for the transfer a journal entry of the provider's was begun for.
+      settlementOf: entry => findSettlement({
+        rpcUrl: chain.rpcUrl, network: chain.network, asset: token, from: entry.wallet, to: entry.pay_to,
+        value: entry.amount, nonce: entry.nonce, fromBlock: entry.from_block,
+      }),
       buyer: new PaymentBuyer({ wallet: buyerWallet, journal: buyerJournal, denylist: NOBODY }),
       providerBalance: () => chain.balanceOf(token, providerWallet.address),
     };
@@ -83,6 +93,7 @@ describe('payments on a local chain', { timeout: TIMEOUT_MS }, () => {
   async function assertNothingSold(market) {
     assert.equal(await market.providerBalance(), 0n);
     assert.deepEqual(received(market.providerJournal), []);
+    assert.equal(market.providerJournal.creditsWith(market.buyerId).received, 0);
   }
 
   test('a payment moves tokens on chain and both sides journal the same sale', async () => {
@@ -99,9 +110,13 @@ describe('payments on a local chain', { timeout: TIMEOUT_MS }, () => {
     assert.equal(receipt.status, 'success');
 
     assert.equal(await m.buyer.confirm(journaled(m.buyerJournal, payload), sale.settlement, m.onChain(payload)), 2000);
-    const [sold] = m.providerJournal.entries();
+    // The provider's entry says where and from when to look for the transfer, and the chain has it there.
+    const [{ pay_to, from_block, valid_before: collectableUntil, ...sold }] = m.providerJournal.entries();
     const [{ valid_before, ...bought }] = m.buyerJournal.entries();
     assert.ok(valid_before * 1000 > Date.now());
+    assert.deepEqual([pay_to, collectableUntil], [m.providerWallet.address, valid_before]);
+    assert.equal(await m.settlementOf({ ...sold, pay_to, from_block }), sale.transaction);
+    assert.equal(await m.settlementOf({ ...sold, pay_to, from_block, nonce: toHex(randomBytes(32)) }), null);
     assert.deepEqual(
       { ...sold, timestamp: null },
       { ...bought, timestamp: null, direction: 'received', peer_id: m.buyerId, wallet: m.buyerWallet.address, status: 'settled' });
@@ -239,6 +254,15 @@ describe('payments on a local chain', { timeout: TIMEOUT_MS }, () => {
     const payload = await m.buyer.pay(m.provider.quote(1000, m.terms), m.limits, m.providerId);
     await assert.rejects(m.provider.settle(payload, m.terms, m.buyerId), refusedFor('settlement_failed'));
     await assertNothingSold(m);
+    // The attempt is on record as begun, which is what a node that had crashed here would find. The chain shows nothing came of it.
+    const [begun] = m.providerJournal.entries();
+    assert.deepEqual([begun.status, begun.transaction, begun.credits], ['settling', '', 1000]);
+    assert.equal(await m.settlementOf(begun), null);
+    // It can be tried again: once there is gas, the same payment settles, once.
+    await chain.fundGas(m.gasAccount);
+    assert.equal((await m.provider.settle(payload, m.terms, m.buyerId)).credits, 1000);
+    await assert.rejects(m.provider.settle(payload, m.terms, m.buyerId), refusedFor('replay'));
+    assert.deepEqual([await m.providerBalance(), received(m.providerJournal).length, m.providerJournal.entries().length], [PRICE_PER_1000, 1, 1]);
   });
 
   test('a provider takes no payment from a sanctioned wallet, however the address is spelled', async () => {
