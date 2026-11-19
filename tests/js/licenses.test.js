@@ -104,3 +104,9 @@ test('an overrides file with anything but known fields and values is rejected wh
   await writeFile(path, '{');
   await assert.rejects(loadLicenseOverrides(path), InvalidLicenseOverrides);
 });
+
+test('a license that many publishers use links to its official text, not to one model that happens to carry it', () => {
+  for (const id of ['apache-2.0', 'mit']) {
+    assert.notEqual(new URL(LICENSE_TERMS[id].text_url).hostname, 'huggingface.co', id);
+  }
+});

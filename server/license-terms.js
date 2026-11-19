@@ -47,14 +47,16 @@ export const LICENSE_TERMS = {
     paid_serving: 'allowed',
     sharing: 'allowed',
     conditions: [KEEP_NOTICES],
-    text_url: `${HF}/Qwen/Qwen3.8-27B/raw/main/LICENSE`,
+    // The official text: many publishers use this license, and a link to one of them would
+    // tell the owner of an unrelated model that its terms came from there.
+    text_url: 'https://www.apache.org/licenses/LICENSE-2.0',
   },
   mit: {
     name: 'MIT',
     paid_serving: 'allowed',
     sharing: 'allowed',
     conditions: [KEEP_NOTICES],
-    text_url: `${HF}/deepseek-ai/DeepSeek-R1-Distill-Qwen-7B/raw/main/LICENSE`,
+    text_url: 'https://opensource.org/license/mit',
   },
   llama2: {
     name: 'Llama 2 Community License',
