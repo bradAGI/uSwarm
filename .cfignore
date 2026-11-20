@@ -1,12 +1,3 @@
 node_modules
 .git
 .git_bak
-wllama/.git_bak
-wllama/_git_bak
-wllama/node_modules
-wllama/llama.cpp
-wllama/src
-wllama/scripts
-wllama/cpp
-wllama/docs
-wllama/.github
