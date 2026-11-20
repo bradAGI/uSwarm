@@ -1,0 +1,42 @@
+# How it works
+
+![A chat answered by a peer, with the credits it cost](screenshots/chat-peer.png)
+
+1. Each node asks its engines which models they serve, works out which exact weights each one is, and offers its peers the models its owner has chosen to share
+2. Nodes find each other from memory, through each other, on public Nostr relays and in the BitTorrent DHT, and talk over QUIC, directly wherever the network allows it
+3. A chat for a model one of your engines serves is answered there; otherwise it goes to the best peer that serves it, and on to the next one if that peer is busy, refuses, has changed its price or drops out before it has sent any text. Before a node answers a peer it checks the conversation, and one the check declines never reaches an engine
+4. The reply is passed on piece by piece as the engine generates it. A peer that stops midway leaves the reply cut short: another peer's text is never joined onto it
+5. Both sides book the exchange at the price the provider posted: its `served` and the consumer's `used` grow by the same credits
+6. The provider signs a receipt for it, the consumer checks it against its own figures and signs it too, and both pass it on to their peers
+7. Every node works out from its own ledger and the receipts it holds how much credit each peer has with it, and ranks the peers it knows of
+
+## What counts as the same model
+
+**A model is its exact weights.** Two peers serve the same model only when they hold the same file. Every model has a fingerprint, and its id on the network follows from the fingerprint alone, so the name an engine gives a model changes nothing: the same file under two names is one model, and two files under one name are two.
+
+The same model in another format or at another quantization is a separate entry, and that is deliberate. It answers differently. Measured on real models at temperature 0, the identical file agrees with itself on 99 to 100 percent of answers, and on 96 percent across two engines (llama-server and Ollama); an MLX 4-bit copy and a GGUF copy of the same small model agree on only 48 to 60 percent, no better than two neighboring models do. A request sent to "the same model" in another file would get another model's answer. Models' own metadata does not help either: only about one model in nine states which model it was converted from. So nothing is grouped by name, by family or by a rule such as "4-bit or better".
+
+Where the fingerprint comes from:
+
+| Engine | Fingerprint |
+|---|---|
+| llama-server | The SHA-256 of the GGUF file it loaded (for a model split over several files, of the files' SHA-256s) |
+| Ollama | The SHA-256 of the weights file, which Ollama states. The same GGUF in llama-server has the same fingerprint, so the two serve one model. The digest of the tag's manifest, which also covers the template and parameters, is shown beside it and is not part of the identity |
+| MLX, vLLM | The Hugging Face repository and the exact revision in the local cache |
+| LM Studio, an engine on another machine | None: the engine states nothing to tell the weights by |
+
+A model with no fingerprint goes by its name and is marked **not verified**. Two peers that give the same name for such a model are taken to serve the same one, because nothing better is known; it never counts as the same model as a fingerprinted one. A fingerprint a peer advertises is that peer's claim: nothing proves a peer runs the file it names.
+
+Reading a file of many gigabytes takes a while. Until that is done the model is offered under its name, marked not verified; its id then changes once, to the one that follows from its fingerprint, and never again. Requests already on their way are still served, the chat keeps its chosen model, and the hash is kept in `model-facts.json` so the file is read once.
+
+**Which copy others serve.** Each row of the Models list shows how many peers serve that exact model. When enough peers serve a different copy that calls itself by the same name as one of yours, and more than serve yours, the model's details say so and name that copy exactly: the Hugging Face repository and revision, or the file's SHA-256 and what peers call it. Peers count by their standing with you where any has some, so a crowd of new identities cannot make a copy look popular. It is a hint and nothing more: nothing is downloaded, replaced or ranked lower.
+
+**Can it chat?** Engines also list speech, embedding and other models. When you share a model, the node asks it for one token; a model that fails is marked **Cannot chat** and is not offered to peers. Only models you share are asked, because an engine loads a model to answer. The answer is remembered per fingerprint; sharing the model again asks once more.
+
+## The chat
+
+![A thinking model's reasoning folded above its answer](screenshots/chat-thinking.png)
+
+The app keeps several conversations, each with its own messages, model and optional system prompt. A reply is drawn as Markdown while it arrives and can be stopped, which cancels it at the engine and keeps the text so far; the last reply can be regenerated and the last message edited and sent again. A thinking model's reasoning is shown folded away above its answer, and never sent back to the model; the **Thinking** switch beside the message box turns thinking off for a conversation. A reply that reached **Max tokens** (2048 by default, room for a small model to think and then answer) while the model was still thinking says so, with one click to retry with twice the tokens or without thinking. Links in a reply open only if they are `http` or `https`, images are never loaded, and nothing a model writes can become markup or script.
+
+Conversations live in the browser profile's `localStorage`, never on the node. At most 50 conversations of 200 messages each are kept, in about four million characters all told; past any of these limits the oldest conversations go first, then the oldest messages of the open one.

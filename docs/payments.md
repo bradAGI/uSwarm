@@ -1,0 +1,24 @@
+# Payments (optional)
+
+![The Wallet view with payments off](screenshots/wallet.png)
+
+Payments are off. Credit earned by serving stays the way peers trade, and nothing about it changes when payments are on. They add one thing: a node that has no credit left with a provider can buy some from that provider, in USDC on Base, straight from its own wallet to the provider's. None of this is legal or tax advice; read the [operator's guide](OPERATORS.md) first.
+
+Payments have their own view, **Wallet**, which says plainly whether they are on. It holds two switches, and they are separate: **accept payments** (sell credit) and **pay automatically** (buy it). Neither can be turned on until you have accepted the disclosure the page shows, and a switch shows on only once the node says it is; the node stores which text you accepted and when, and asks again when the text changes.
+
+**How a payment goes.** A request that would pass a peer's credit line is refused, as always. A provider that accepts payments first sends the peer standard [x402](https://docs.x402.org) terms (`exact` scheme, an EIP-3009 transfer authorization): so many credits, at its price in USDC per 1,000 credits, to its address, with a signed binding that shows the address belongs to that peer. A node that pays automatically asks every other provider first, and pays only if nobody answers without payment and the terms are within its limits. It signs, the provider's facilitator submits the transfer, the provider records the credit once the transfer has settled, and the node asks again.
+
+- **How much is asked.** Enough for the request in hand four times over, and at least `payment_min_sale`. What is bought pays first for what the peer was already served, so a peer you extend credit to is served first and pays afterwards, a little at a time; one you extend none buys a little ahead.
+- **The buyer's limits.** A maximum price per 1,000 credits, a cap per payment, a cap per 24 hours, one network and one token, the wallet's balance, and the sanctions list. Past any of them nothing is signed. A provider that was paid and still refuses for lack of credit is not paid again until the node restarts.
+- **What bought credit is.** Credit with that one provider, for models whose license allows paid serving. It is recorded apart from credit earned by serving, is never standing and is on no leaderboard, and cannot be moved to another peer or turned back into money. A payment buys credit, not a particular answer: the content check applies to paid requests as to any other.
+- **Licenses.** A model is priced in money only when its license is known to allow paid serving. Any other is still served for credit.
+- **Finality.** A transfer cannot be reversed. A payment whose answer was lost is asked about again when the two nodes next connect, and the provider answers from its journal, so it is neither lost nor made twice. A provider notes each payment in its journal before it has it settled; one that stops in between looks the transfer up on the chain when it is back, which needs an RPC server.
+- **Checking the provider.** With an RPC server set, your node checks on the chain that the transaction the provider reports really used your authorization, before it calls the payment final. Without one it records the payment as unconfirmed, and the page says so.
+
+**The wallet.** Each node has one, created on your machine the first time a switch is on, its key in `wallet.json` in the data directory, readable only by you. It is a hot wallet for small amounts: whoever can read the data directory can spend it, and losing the directory loses the funds. The Wallet view shows its address, its balance, what you have spent and earned, the latest payments, and an export of every payment as CSV. It shows the recovery key only after you confirm.
+
+**Who settles.** A facilitator is a service that checks a payment, submits it and pays the gas. The project runs none, and none is set by default: you name one by URL, or let your node submit transfers itself through your RPC server, from its own wallet, which then needs ETH for gas. Settling by yourself screens nobody beyond the address list on your machine.
+
+**The address list.** Before paying and before accepting a payment, your node checks the other wallet against the addresses on the US Treasury's [SDN list](https://www.treasury.gov/ofac/downloads/sdn.xml) and your own `sanctions.txt` in the data directory (one address per line, read at start). While payments are on it fetches the Treasury's list from `sanctions_list_url` when it starts and once a day, into `sanctions-ofac.txt`. When a fetch fails, the copy fetched before and the dated one that ships in `server/ofac-snapshot.txt` stay in force, and the page says so.
+
+What the project does not do: it holds nobody's funds or keys, routes no payment, takes no fee, and operates no facilitator. USDC is booked at one US dollar.

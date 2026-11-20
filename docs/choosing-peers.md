@@ -1,0 +1,40 @@
+# Choosing a peer and checking it
+
+![Each peer's standing, credit, success rate and speed](screenshots/peers.png)
+
+## Choosing a peer
+
+Your node scores every peer that serves the model and asks the best one first. The score uses only what your node has seen for itself, never what a peer says about itself:
+
+- **Success rate** of your last 20 requests to it. A peer you have never asked ranks between a proven one and a failing one, and a reply that stopped midway counts as a failure.
+- **Speed**, in billed tokens per second over those answers, timed from the first piece of each reply to its end. The wait before the first piece is left out: it grows with the length of your own prompt, so it says little about the peer.
+- **Price** it posts for this model: cheaper is better, and a peer asking more than you are willing to pay is not asked at all (see [Prices](economy.md#prices)).
+- **Standing**: your credit with the peer, as far as your node can tell from the receipts it holds. A peer you served, or whose own providers you served, is the likeliest to say yes.
+
+A peer that failed its spot checks for the model (below) is not asked for it at all.
+
+Between two peers that score the same, the one that says it has the model **loaded** now goes first: it answers without spending seconds or minutes reading the weights. It is the peer's own word, so it settles a tie and never outweighs anything above. Each node finds out from its engines, which announce nothing, by asking them every 30 seconds and whenever it lists their models or has just asked a model to chat, and tells its peers when the answer changes. The Models list shows each model as warm, cold, or unknown:
+
+| Engine | Loaded or not |
+|---|---|
+| llama-server | Loaded while it runs; in router mode, as it reports each model's status |
+| vLLM | Loaded while it runs |
+| Ollama | The models it lists at `/api/ps` |
+| LM Studio | The models with loaded instances at `/api/v1/models` |
+| MLX (`mlx_lm.server`) and any other | Unknown: it does not say |
+
+A peer that fails or says it is busy is held back for two seconds, doubling with each failure in a row up to five minutes, and its next answer clears that. While it is held back it is asked only after every other peer. The record is kept in memory and starts over when the node restarts. The Peers list shows each peer's success rate and speed, and every reply in the chat names who answered it.
+
+## Spot checks
+
+A model is its exact weights, so two honest peers that serve the same fingerprint answer the same short prompt at temperature 0 with the same first word almost every time: 99 to 100% for the same engine, about 96% across two different engines, in our measurements. Different weights agree far less. Your node uses this to catch a peer that claims a fingerprint and serves something else.
+
+After about one in `spot_check_every` requests to the network for a model (50 by default; never more than `spot_checks_per_minute`, 2 by default), your node sends one of the model's providers, chosen at random, a short prompt made up on the spot from templates ("Continue: The fox carried the lamp and…"), asks for four tokens, and compares the first word of the answer with another source of the same fingerprint. With a copy of the model on your own engines, that copy is the source, and it is right by definition. Without one, it is another provider; when the two disagree a third breaks the tie and whoever stands alone is counted as wrong; with no third, nothing is recorded against either. Your own prompts are never used as probes.
+
+A provider is marked "failed checks" for that model when its agreement over its last 50 probes is too low to be an honest copy's bad luck: a one-sided binomial test against 80% agreement, below anything honest copies reached, at a 0.1% level, and only after at least 12 probes, so one or two unlucky probes condemn nobody. A marked provider is not asked for that model, shown in the Peers list and in the model's details, and cleared once its recent probes agree again (the same test at 5%, so it does not flap). The counts are kept in `spot-checks.json` in the data directory.
+
+What this does not do:
+
+- A probe is an ordinary request and costs credits like one, on both sides' ledgers; a probe that needs a tie-breaker costs three.
+- A peer that passes probes on to a real copy elsewhere, or learns the templates (they are in this repository) and answers what looks like one from a real copy, passes. So does a set of colluding peers that all serve the same wrong weights, when you hold no copy yourself.
+- Samples are small and the first word is a coarse signal. The thresholds were chosen from one experiment on small models; a pair of different models that happen to agree often can take many probes to tell apart.

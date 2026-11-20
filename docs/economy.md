@@ -1,0 +1,82 @@
+# Credit, prices and demand
+
+## One credit, no keeper
+
+![This node's leaderboard](screenshots/leaderboard.png)
+
+Credit is not a balance anyone holds for you. It is what each node, for itself, concludes from signed receipts.
+
+**Receipts.** Every request carries a fresh nonce. When a reply that costs something ends, cut short or not, the provider signs a receipt: both peers' ids and public keys, the model, the price, the billed prompt and reply tokens, the total, the nonce and the time. The consumer works the same receipt out from its own figures and signs it only if they agree. Both keep it (`receipts.jsonl` in the data directory) and pass it on: connected nodes tell each other which receipts they hold, ask for the ones they lack, and get them in bounded batches, each verified before it is stored. A reply that cost nothing has no receipt.
+
+**What everyone can see.** Receipts travel across the network and are meant to. Anyone can learn who served whom, how many tokens and credits, on which model and when. The prompt and the reply are never in a receipt.
+
+**Standing.** A peer's standing with your node is the service it gave that leads back to you, less what you served it: what it served you, plus what it served a peer that served you, as far as that peer's service to you covers it. That is two hops and no further. What a peer has been served elsewhere is covered first, so the same work is not counted in two places once the receipts are seen. Your node reads its own dealings from its own ledger, never from receipts, so the two cannot disagree.
+
+**Credit line.** How many more credits your node will serve a peer:
+
+```
+line = min(standing, its balance with you if positive + unconfirmed_credit_cap), at least 0
+     + min(newcomer allowance - how far its standing is below zero, what is left of newcomer_budget)
+```
+
+The newcomer allowance is `refuse_threshold` without its sign, and what is left of `newcomer_budget` is that budget less everything peers owe you that no service of theirs covers. A request is served only if its worst case, with everything already in flight for that peer, fits the line. The Peers view shows each peer's standing and line.
+
+**What this guarantees.** Two identities that sign receipts for each other gain nothing with a node neither has served, however large the receipts. A crowd of new identities gets one newcomer budget, not one allowance each. Nothing a peer says about itself counts: only receipts with both signatures, and your own ledger.
+
+**Known limits.**
+
+- Credit reaches two hops. Work for a peer three steps away from a node earns nothing there.
+- One real peer that served you can let fake identities behind it draw up to twice what it served you.
+- A peer can spend the same work with several nodes at once, before the receipts of its spending get around. Each node honors at most `unconfirmed_credit_cap` of such standing at a time, so this is brief and capped, not prevented. Two providers that never hear of each other's receipts would each honor it until the standing ran out.
+- A consumer can take a reply and not sign. The provider keeps its own ledger entry and has nothing to show others for that request. A peer that leaves three offers in a row unsigned for 30 seconds each is refused until the provider restarts; one signature in between clears the count.
+- A node keeps the newest 1,024 receipts per peer it dealt with and 50,000 others, and asks one peer for at most 512 at once and 32 a second after that. Older service slowly stops counting with others.
+- If the two sides bill a reply differently, which happens when a consumer gives up on a reply the provider is still writing, the consumer does not sign, and that request has no receipt.
+
+## What the network wants
+
+![Models asked for that nobody served](screenshots/wanted.png)
+
+When a chat asks for a model nobody serves (no peer lists it, or every peer that does refused or failed), or a peer asks your node for a model it does not offer, your node notes that demand: the model, its name, fingerprint and Ollama tag where known, how often it was asked for, by which peers and when. It tells its peers the 32 models it most recently saw wanted, in a `wanted` message sent at most every 10 seconds and only when the list has changed.
+
+What a peer says it wants is its claim. Each peer counts once per model however often it asks or repeats itself, a new list from a peer replaces its last one, a list over 32 models is refused whole, one that comes less than 5 seconds after the last is dropped, and one peer can put at most 32 models on your node's own list. Demand not seen again for 24 hours is forgotten.
+
+The **Wanted** filter of the Models view lists what is wanted that your node does not offer, most wanted first: how many peers want it, how many requests reached you, and, where it is known, the exact identifier to get it by: `ollama pull <tag>` for a tag a peer stated, or the Hugging Face repository and revision a fingerprint names. Nothing is ever downloaded for you.
+
+## Prices
+
+Every model a node offers has a price in credits per token, posted in the node's catalog.
+
+**The default price** is one credit per token for each started gigabyte (10⁹ bytes) of the model's weights on disk, and never less than 1. The size is read from the model itself: the GGUF file, what Ollama reports, or the safetensors files in the Hugging Face cache. File size is the most direct measure of what serving costs, the memory an engine has to hold and read through for every token, and it already reflects both the parameter count and the quantization. A 4.7 GB file costs 5 credits per token, a 271 MB file 1, a 42.5 GB file 43. A model whose size cannot be read costs the base price of 1, and the page says its size is not known.
+
+**What you pay.** Your node skips a peer whose price is too high, by two settings:
+
+- `max_price`, a multiple. Where other peers serve the same exact model, a peer's price is measured against what those others typically ask (their median). A peer cannot move that by what it asks or by what it claims about the model: a provider that advertises a 400 GB model for a fingerprint others serve at 1 credit is held to 4. Where a peer is the only one serving a model there is no market to compare with, and the multiple is of the default price for the model's size: the size of your own copy if you hold the model, else the size the peer advertises, which is its claim and cannot be checked.
+- `max_price_credits`, a ceiling in credits per token that holds whatever anyone claims. It is the real protection against a lone provider, or a crowd of made-up ones, claiming a huge model.
+
+Demand moves the price. Each request a node has to turn away because all `max_concurrent` slots are full raises that model's price by half its default price, and each request it serves lowers it by a quarter, always between `price_floor` and `price_ceiling` times the default. Prices are whole credits. Nothing runs on a timer: a price changes only when a request arrives.
+
+A request carries the price its sender read from the catalog. The provider serves it only while that is still the posted price and otherwise refuses it as repriced; the asking node, which has received the new catalog by then, tries its other peers and then asks again at the new price. So both sides always multiply the same token count by the same price.
+
+Each node sees every price its peers post. Beside your own price, or the best one on offer for a model you do not have, the Models list shows the typical price: the median among the peers that serve that exact model, which one peer asking a great deal cannot move. A price more than twice the typical one is marked: yours in the list, each peer's in the model's details.
+
+## Activity
+
+![Credits served and used over 30 days](screenshots/activity.png)
+
+The **Activity** view adds up what your node served and used, and the money it received and paid, over the last 7, 30 or 90 days: totals, a chart by day (UTC), and a table by model, by peer or by day. Credits come from the receipts both sides signed, payments from the journal once settled, so the figures are your ledger's and your journal's, split by day and model. Your ledger may hold a little more than the receipts show: a reply a peer left unsigned, or one older than the receipts kept; the view says how much. **Export CSV** writes the period's rows, one per day, peer and model: `day`, `peer_id`, `model_id` (empty for a payment), `served`, `used`, `received_usd`, `paid_usd`.
+
+## Credits
+
+Both sides count the tokens of a reply the same way, from what was delivered: the smallest of the tokens the engine reported, the `max_tokens` that were asked for, and the most the text itself can hold. That last bound is one token per 4 visible characters, one per 16 whitespace characters, and 4 to spare, so a provider gains nothing by reporting more than it sent or by padding a reply. Text that runs to more tokens than that, such as Chinese or Japanese, is billed below what the engine counted.
+
+A reply that stops early (the engine failed, you canceled, or the connection dropped) is billed for its text alone, at that same bound and never above `max_tokens`, since no engine count exists for it. The provider bills the text it sent and the consumer the text it received. Those are the same text whenever the connection outlives the reply, which includes a cancel: the consumer waits for the provider's closing message before it books anything. Only when the connection itself drops can they differ, by the pieces that were on their way at that moment, which the provider books and the consumer does not. A reply that produced no text costs nothing, and neither does one whose engine never reported its token usage: that reply ends as cut short on both sides.
+
+What a model writes is reply text whatever form it takes: the answer, a thinking model's reasoning (the engine counts those tokens too) and the name and arguments of each tool call all count toward the bound above. Tool definitions are prompt text. An image in a prompt is billed as a flat 512 prompt tokens, because engines turn images into very different numbers of tokens and neither side can check the other's count. Embeddings have no reply: each input is billed as prompt tokens, at the same bound, once its embedding was delivered.
+
+The prompt is billed as well, because reading a long conversation is work. Neither side takes the other's word for its length. Both count it from the conversation they both hold: each message at the same bound as a reply's text, plus 4 tokens for what a chat template wraps around a message. When the engine counted fewer prompt tokens than that, its count is used. A prompt token costs a quarter of a reply token: an engine takes in a prompt in one batched pass, several times faster per token than it writes, and hosted APIs price input at about a quarter of output for the same reason. A request therefore costs its price times the reply's tokens plus a quarter of the prompt's, rounded up to a whole token. At 18 credits per token, a 400-token prompt and a 200-token reply cost 18 × (200 + 100) = 5,400 credits.
+
+A reply that stops early has no engine count, so its prompt is billed at the bound: the prompt was read even though the reply was cut short. A request that produced no text at all still costs nothing, prompt included. A consumer that received nothing has no evidence that its prompt was ever read, and a provider must not be able to earn by accepting requests and answering none of them.
+
+Before a node serves a peer's request it sets aside the request's worst case, `max_tokens` plus the prompt's share, which is known up front, at the posted price, against that peer's balance. A request that could take the balance below the credit limit is refused, counting everything already set aside for the peer's other requests in flight, so a burst of requests cannot overshoot the limit together. When the reply ends, or the peer cancels or disconnects, the engine is stopped, the amount set aside is released and the actual cost is booked. A refused peer can ask for fewer tokens, or serve you back first.
+
+A node serves at most `max_concurrent` peer requests at once and refuses the rest as busy; the asking node moves on to the next peer that serves the model, and its API answers 503 when every one of them was busy or changing its price. Your own chats are not counted.
