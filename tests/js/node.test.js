@@ -16,7 +16,7 @@ import { KNOWN_ENGINES, detectEngines } from '../../server/detect.js';
 import { modelIdOf } from '../../server/engines.js';
 import { startSidecar } from '../../server/app.js';
 import { MAX_SHARED_MODELS } from '../../server/settings.js';
-import { CHAT, ENGINES, chatRequest, replyOf, MODEL, MODEL_FINGERPRINT, MODEL_ID, ON_APPLE_SILICON, ROOT, joinAsPeer, openStream, request, pushedStateWhen, rewrittenGguf, scratchDir, settled, sha256OfFile, sharing, startChatlessEngine, startDht, startNode, startNodeProcess, startRelay, startUntil, startUsagelessEngine, stateWhen } from './helpers.js';
+import { CHAT, ENGINES, chatRequest, replyOf, MODEL, MODEL_FINGERPRINT, MODEL_ID, ON_APPLE_SILICON, ROOT, joinAsPeer, openStream, request, pushedStateWhen, rewrittenGguf, scratchDir, settled, sha256OfFile, sharing, startChatlessEngine, startDht, startOneAtATimeEngine, startNode, startNodeProcess, startRelay, startUntil, startUsagelessEngine, stateWhen } from './helpers.js';
 import { signedReceipt } from './receipt-fixtures.js';
 
 const TIMEOUT_MS = 300_000;
@@ -1239,6 +1239,17 @@ test('a model that cannot chat is found out when its owner shares it, never befo
   // A model known only by its name is asked again, because the name may stand for other weights by now.
   await stateWhen(again, settled);
   assert.deepEqual(models(again)[speech.model], [false, true, false]);
+});
+
+test('an engine that serves one request at a time learns what every shared model can do', { timeout: 60_000 }, async t => {
+  const url = await startOneAtATimeEngine(t);
+  const node = await startNode(t, { ...ALONE, engines: [url] });
+  const names = node.sidecar.state().engines[0].models.map(model => model.name);
+  assert.ok(names.length > 1);
+
+  await node.sidecar.updateSettings({ shared_models: names });
+  const state = await stateWhen(node, settled);
+  assert.deepEqual(state.engines[0].models.map(model => [model.name, model.shared]), names.map(name => [name, true]));
 });
 
 test('models start private, and a node that shared every model before sharing was a choice keeps sharing exactly those', { timeout: TIMEOUT_MS }, async t => {

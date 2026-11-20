@@ -208,6 +208,13 @@ export async function startChatlessEngine(t) {
   return { url: `http://127.0.0.1:${line.trim()}/v1`, model: 'reads-aloud' };
 }
 
+// An engine that answers one request at a time and drops connections that arrive meanwhile
+// (tests/one-at-a-time-engine.js). Resolves to its OpenAI base URL.
+export async function startOneAtATimeEngine(t) {
+  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/one-at-a-time-engine.js')], 'stdout', '');
+  return `http://127.0.0.1:${line.trim()}/v1`;
+}
+
 // The settings of a node that uses an engine and offers its model to peers: models start private.
 export const sharing = engine => ({ engines: [engine.url], shared_models: [engine.model] });
 

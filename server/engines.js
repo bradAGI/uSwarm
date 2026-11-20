@@ -88,8 +88,9 @@ export class Engine {
   // What went wrong while talking to the engine, as an EngineError. Anything else is a bug and comes back as it is.
   #failure(e, signal) {
     if (signal?.aborted) return new EngineError('The request was canceled');
-    // fetch reports every network failure as a TypeError whose cause says what happened.
-    if (e instanceof TypeError) return new EngineError(`Could not reach ${this.#baseUrl}: ${e.cause?.message ?? e.message}`);
+    // fetch reports every network failure as a TypeError whose cause says what happened. A
+    // refused connection is an AggregateError (one per address tried) whose message is empty.
+    if (e instanceof TypeError) return new EngineError(`Could not reach ${this.#baseUrl}: ${e.cause?.message || e.cause?.code || e.message}`);
     if (e instanceof SyntaxError) return new EngineError(`${this.#baseUrl} did not answer with JSON`);
     return e;
   }
@@ -258,6 +259,7 @@ export class EngineRegistry {
   #engines = []; // { url, engine, error, models }
   #asked = new Map(); // model id -> its capabilities, as found out since this node started
   #asking = new Map(); // model id -> the question in flight
+  #turns = new Map(); // engine url -> the last question asked of it
   #refreshing = Promise.resolve();
 
   constructor(apiKey, facts) {
@@ -319,9 +321,15 @@ export class EngineRegistry {
   // large ones. Resolves to whether anything was learned.
   async askCapabilities(wanted) {
     const due = this.entries().filter(({ model }) => model.capabilities === null && wanted(model));
-    const answers = await Promise.all(due.map(({ engine, model }) => {
+    const answers = await Promise.all(due.map(({ url, engine, model }) => {
       if (!this.#asking.has(model.model_id)) {
-        this.#asking.set(model.model_id, this.#ask(engine, model).finally(() => this.#asking.delete(model.model_id)));
+        // An engine is asked about one model at a time: each question may load a model, and
+        // an engine with a short listen backlog (mlx_lm.server) refuses connections past it.
+        const ask = () => this.#ask(engine, model);
+        // A question that failed was reported to whoever asked it, and the next one runs all the same.
+        const turn = (this.#turns.get(url) ?? Promise.resolve()).then(ask, ask);
+        this.#turns.set(url, turn);
+        this.#asking.set(model.model_id, turn.finally(() => this.#asking.delete(model.model_id)));
       }
       return this.#asking.get(model.model_id);
     }));
@@ -373,7 +381,7 @@ export class EngineRegistry {
 
   // Every model with the engine that serves it. Two engines that hold the same weights list the same id twice.
   entries() {
-    return this.#engines.flatMap(({ engine, models }) => models.map(model => ({ engine, model })));
+    return this.#engines.flatMap(({ url, engine, models }) => models.map(model => ({ url, engine, model })));
   }
 
   models() {
