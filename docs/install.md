@@ -72,11 +72,13 @@ While a rule holds peers off, a peer that asks is told the node is busy and move
 
 ## Installers
 
-`npm run dist` builds the installers for the platform it runs on, into `dist/`: a `.dmg` and a `.zip` on macOS, an NSIS installer on Windows, an AppImage on Linux. Build each one on its own platform. It never uploads anything.
+`npm run dist` builds the installers for the platform it runs on, into `dist/`: a `.dmg` and a `.zip` on macOS, an NSIS installer on Windows, an AppImage on Linux, each named `Sidecar-<version>-<os>-<arch>`. Build each one on its own platform. It never uploads anything.
 
-Released builds are not signed. Running from source (`npm run desktop`) or as a terminal node is unaffected; a downloaded installer needs one extra step the first time:
+Releases are built by the `Release` workflow (`.github/workflows/release.yml`): pushing a tag `v<version>` builds macOS arm64, Windows x64 and arm64, and Linux x64 and arm64, each on its own kind of machine, and attaches every installer and update file to a draft release for that tag. Raise `version` in `package.json` first, check the draft, and publish it (`gh release edit v<version> --draft=false`); installed apps see only a published release, and only while the repository is public.
 
-- **macOS:** the first launch is blocked. Open **System Settings → Privacy & Security**, choose **Open Anyway** next to Sidecar, and confirm. An unsigned Mac app cannot update itself, so install each new version by hand.
+Releases are not signed: the Mac app is ad-hoc signed, which needs no certificate, and the Windows and Linux builds are not signed at all. Running from source (`npm run desktop`) or as a terminal node is unaffected; a downloaded installer needs one extra step the first time:
+
+- **macOS:** the first launch is blocked. Open **System Settings → Privacy & Security**, choose **Open Anyway** next to Sidecar, and confirm.
 - **Windows:** SmartScreen warns that the publisher is unknown. Choose **More info → Run anyway**.
 - **Linux:** make the AppImage executable (`chmod +x`) and run it.
 
@@ -84,11 +86,8 @@ Released builds are not signed. Running from source (`npm run desktop`) or as a 
 
 An installed app looks for a newer release on this repository's [GitHub Releases](https://github.com/bradAGI/sidecar/releases) at launch and when you choose **Check for updates**, downloads it in the background, and installs it when you quit or choose **Restart to update**. It uses [electron-updater](https://www.npmjs.com/package/electron-updater); the feed is the `repository` in `package.json`. An app run from source never checks.
 
-The code for this is in place, but updates only reach anyone once all of the following are done, none of which the build does by itself:
-
-- **Publish a release for every version.** Raise `version` in `package.json`, build on each platform, and attach to a published (not draft, not pre-release) GitHub release tagged `v<version>` everything the build wrote next to the installers: the `.dmg`, the `.zip`, the `.exe`, the `.AppImage`, their `.blockmap` files, and the `latest-mac.yml`, `latest.yml` and `latest-linux.yml` that tell an installed app what the newest version is. `npx electron-builder --publish always` with a `GH_TOKEN` uploads them for you. The repository must be public, or every installed app would need a token.
-- **macOS: sign and notarize.** macOS refuses to install an update into an app that is not signed, and the new version must be signed with the same Developer ID certificate. electron-builder signs with a Developer ID Application certificate it finds in the keychain. Notarization is not configured: without it Gatekeeper blocks the first launch of a downloaded build. Give electron-builder notarization credentials (`APPLE_API_KEY`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER`, or `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`) when building a release. macOS updates are taken from the `.zip`, so it must be on the release beside the `.dmg`.
-- **Windows: sign the installer.** With a code-signing certificate configured for electron-builder, an installed app accepts only updates signed by the same publisher. Unsigned builds update too, but nothing then proves where an update came from, and SmartScreen warns on every install.
+- **macOS** does not update itself: macOS installs an update only into an app signed with a Developer ID certificate. Install each new version by hand.
+- **Windows x64** updates itself. Nothing proves where an unsigned update came from beyond the release it was downloaded from. **Windows arm64** is updated by hand: both Windows builds write `latest.yml`, and the release keeps the x64 one.
 - **Linux** updates only the AppImage, and only when it is run from a place the user can write to.
 
 The Docker image and a node run from a terminal do not update themselves.

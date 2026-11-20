@@ -20,6 +20,7 @@
   "build": {
     "appId": "app.sidecar.desktop",
     "productName": "Sidecar",
+    "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
     "files": [
       "index.html",
       "icon.svg",
@@ -38,7 +39,9 @@
         "dmg",
         "zip"
       ],
-      "category": "public.app-category.developer-tools"
+      "category": "public.app-category.developer-tools",
+      "identity": "-",
+      "hardenedRuntime": false
     },
     "win": {
       "target": [

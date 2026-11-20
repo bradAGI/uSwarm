@@ -1,0 +1,67 @@
+name: Release
+
+# Builds the desktop app on each platform it supports, unsigned, and attaches every
+# installer and update file to a draft release for the tag. Each build runs on its own
+# architecture because the iroh native module is installed only for the machine npm runs on.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-14, arch: arm64 }
+          - { runner: windows-latest, arch: x64 }
+          - { runner: windows-11-arm, arch: arm64 }
+          - { runner: ubuntu-22.04, arch: x64 }
+          - { runner: ubuntu-22.04-arm, arch: arm64 }
+    runs-on: ${{ matrix.runner }}
+    env:
+      # No certificate is used anywhere: the Mac build is ad-hoc signed (mac.identity in
+      # package.json) and Windows and Linux builds are not signed.
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx electron-builder --${{ matrix.arch }} --publish never
+      # Windows x64 and arm64 both write latest.yml; only the x64 one is published, so
+      # an installed arm64 app is updated by hand.
+      - if: runner.os == 'Windows' && matrix.arch == 'arm64'
+        run: Remove-Item dist/latest.yml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sidecar-${{ runner.os }}-${{ matrix.arch }}
+          if-no-files-found: error
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*.exe
+            dist/*.AppImage
+            dist/*.blockmap
+            dist/latest*.yml
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" dist/*
+          --repo "$GITHUB_REPOSITORY" --draft --title "$GITHUB_REF_NAME" --generate-notes
