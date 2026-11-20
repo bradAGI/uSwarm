@@ -74,6 +74,12 @@ While a rule holds peers off, a peer that asks is told the node is busy and move
 
 `npm run dist` builds the installers for the platform it runs on, into `dist/`: a `.dmg` and a `.zip` on macOS, an NSIS installer on Windows, an AppImage on Linux. Build each one on its own platform. It never uploads anything.
 
+Released builds are not signed. Running from source (`npm run desktop`) or as a terminal node is unaffected; a downloaded installer needs one extra step the first time:
+
+- **macOS:** the first launch is blocked. Open **System Settings → Privacy & Security**, choose **Open Anyway** next to Sidecar, and confirm. An unsigned Mac app cannot update itself, so install each new version by hand.
+- **Windows:** SmartScreen warns that the publisher is unknown. Choose **More info → Run anyway**.
+- **Linux:** make the AppImage executable (`chmod +x`) and run it.
+
 ## Updates
 
 An installed app looks for a newer release on this repository's [GitHub Releases](https://github.com/bradAGI/sidecar/releases) at launch and when you choose **Check for updates**, downloads it in the background, and installs it when you quit or choose **Restart to update**. It uses [electron-updater](https://www.npmjs.com/package/electron-updater); the feed is the `repository` in `package.json`. An app run from source never checks.
