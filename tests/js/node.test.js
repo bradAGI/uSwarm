@@ -161,11 +161,13 @@ test('a node without the model is answered by a peer at its posted price, both b
   assert.equal(owed.totals.served, 0);
   assert.equal(owed.peers[0].success_rate, 1);
   assert.ok(owed.peers[0].tokens_per_second > 0);
-  assert.deepEqual(await readJson(join(providerDir, 'ledger.json')), { [consumer.sidecar.peerId]: { served: earned.totals.served, used: 0 } });
-  assert.deepEqual(await readJson(join(consumerDir, 'ledger.json')), { [provider.sidecar.peerId]: { served: 0, used: owed.totals.used } });
 
   // Both hold the one receipt for it, signed by both, and anyone can check it with nothing else in hand.
   await Promise.all([provider, consumer].map(node => stateWhen(node, state => state.receipts_held === 1)));
+  // The totals change in memory before the ledger is written; a provider offers the receipt
+  // only once its booking is saved, so by now both ledgers are on disk.
+  assert.deepEqual(await readJson(join(providerDir, 'ledger.json')), { [consumer.sidecar.peerId]: { served: earned.totals.served, used: 0 } });
+  assert.deepEqual(await readJson(join(consumerDir, 'ledger.json')), { [provider.sidecar.peerId]: { served: 0, used: owed.totals.used } });
   const [receipt] = await receiptsIn(providerDir);
   assert.deepEqual(await receiptsIn(consumerDir), [receipt]);
   assert.deepEqual((await verifyReceipt(receipt, Date.now())).receipt, receipt);
