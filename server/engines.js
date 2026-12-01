@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { isAbsolute, win32 } from 'node:path';
 
 import { FINISH_REASONS, UNMETERED_REFUSAL } from '../lib/protocol.js';
@@ -25,6 +26,13 @@ const PROBES = {
   images: probeChat([{ type: 'text', text: PROBE_TEXT }, { type: 'image_url', image_url: { url: PROBE_IMAGE } }]),
 };
 const CHAT_ONLY = ['tools', 'images'];
+// Answers that say the engine cannot answer yet rather than that it refuses: llama-server
+// answers 503 while it loads a model, and a proxy in front of an engine 502 or 504 while it is down.
+const NOT_YET_STATUSES = [408, 429, 502, 503, 504];
+// How long until a model the engine could not be asked about is asked again: the engine may be
+// starting, or loading the model. Each failure in a row doubles the wait, up to the cap.
+const ASK_AGAIN_MS = 2000;
+const ASK_AGAIN_MAX_MS = 300_000;
 // What a model must be able to do, at least one of, to be of use to anyone.
 export const SERVICES = ['chat', 'completions', 'embeddings'];
 // Where engines put what a thinking model reasons before it answers: llama-server
@@ -81,7 +89,11 @@ export class Engine {
     } catch (e) {
       throw this.#failure(e, signal);
     }
-    if (!response.ok) throw new EngineRefusal(`${this.#baseUrl} answered ${response.status}: ${refusal.slice(0, 300)}`);
+    if (!response.ok) {
+      // An engine that cannot answer yet has said nothing about the model it was asked of.
+      const Failure = NOT_YET_STATUSES.includes(response.status) ? EngineError : EngineRefusal;
+      throw new Failure(`${this.#baseUrl} answered ${response.status}: ${refusal.slice(0, 300)}`);
+    }
     return response;
   }
 
@@ -253,16 +265,20 @@ export async function loadedModels(url, apiKey) {
 // { model_id, former_id, name, fingerprint, verified, hashing, facts, capabilities }: `facts`
 // is what server/model-facts.js read of it, `verified` whether it has a fingerprint, and
 // `capabilities` what it showed it can do when asked (Engine.capabilities), null until then.
-export class EngineRegistry {
+// Emits `due` when a model the engine could not be asked about should be asked again.
+export class EngineRegistry extends EventEmitter {
   #apiKey;
   #facts;
   #engines = []; // { url, engine, error, models }
   #asked = new Map(); // model id -> its capabilities, as found out since this node started
   #asking = new Map(); // model id -> the question in flight
   #turns = new Map(); // engine url -> the last question asked of it
+  #failures = new Map(); // model id -> { inARow, timer }: questions the engine could not answer
+  #closed = false;
   #refreshing = Promise.resolve();
 
   constructor(apiKey, facts) {
+    super();
     this.#apiKey = apiKey;
     this.#facts = facts;
   }
@@ -321,6 +337,8 @@ export class EngineRegistry {
   // large ones. Resolves to whether anything was learned.
   async askCapabilities(wanted) {
     const due = this.entries().filter(({ model }) => model.capabilities === null && wanted(model));
+    // A model no longer due, because it is no longer to be shared or was answered some other way, is not asked again.
+    for (const model_id of this.#failures.keys()) if (!due.some(({ model }) => model.model_id === model_id)) this.#forgetFailures(model_id);
     const answers = await Promise.all(due.map(({ url, engine, model }) => {
       if (!this.#asking.has(model.model_id)) {
         // An engine is asked about one model at a time: each question may load a model, and
@@ -343,11 +361,34 @@ export class EngineRegistry {
       capabilities = await engine.capabilities(model.name);
     } catch (e) {
       if (!(e instanceof EngineError)) throw e;
-      console.warn(`[engine] could not find out what "${model.name}" can do: ${e.message}`);
+      this.#askAgainLater(model, e);
       return false;
     }
+    this.#forgetFailures(model.model_id);
     await this.#learned(model, capabilities);
     return true;
+  }
+
+  // Whoever listens to `due` asks again only the models still to be shared, so a model the
+  // owner stopped sharing meanwhile is not asked.
+  #askAgainLater({ model_id, name }, e) {
+    if (this.#closed) return;
+    const inARow = (this.#failures.get(model_id)?.inARow ?? 0) + 1;
+    const wait = Math.min(ASK_AGAIN_MS * 2 ** (inARow - 1), ASK_AGAIN_MAX_MS);
+    console.warn(`[engine] could not find out what "${name}" can do, asking again in ${wait / 1000} s: ${e.message}`);
+    clearTimeout(this.#failures.get(model_id)?.timer);
+    const timer = setTimeout(() => this.emit('due'), wait);
+    this.#failures.set(model_id, { inARow, timer });
+  }
+
+  #forgetFailures(model_id) {
+    clearTimeout(this.#failures.get(model_id)?.timer);
+    this.#failures.delete(model_id);
+  }
+
+  close() {
+    this.#closed = true;
+    for (const model_id of this.#failures.keys()) this.#forgetFailures(model_id);
   }
 
   async #learned({ model_id, verified }, capabilities) {

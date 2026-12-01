@@ -16,7 +16,7 @@ import { KNOWN_ENGINES, detectEngines } from '../../server/detect.js';
 import { modelIdOf } from '../../server/engines.js';
 import { startSidecar } from '../../server/app.js';
 import { MAX_SHARED_MODELS } from '../../server/settings.js';
-import { CHAT, ENGINES, chatRequest, replyOf, MODEL, MODEL_FINGERPRINT, MODEL_ID, ON_APPLE_SILICON, ROOT, joinAsPeer, openStream, request, pushedStateWhen, rewrittenGguf, scratchDir, settled, sha256OfFile, sharing, startChatlessEngine, startDht, startOneAtATimeEngine, startNode, startNodeProcess, startRelay, startUntil, startUsagelessEngine, stateWhen } from './helpers.js';
+import { CHAT, ENGINES, chatRequest, replyOf, MODEL, MODEL_FINGERPRINT, MODEL_ID, ON_APPLE_SILICON, ROOT, joinAsPeer, openStream, request, pushedStateWhen, rewrittenGguf, scratchDir, settled, sha256OfFile, sharing, startChatlessEngine, startDht, startOneAtATimeEngine, startNode, startNodeProcess, startRelay, startUnsteadyEngine, startUntil, startUsagelessEngine, stateWhen } from './helpers.js';
 import { signedReceipt } from './receipt-fixtures.js';
 
 const TIMEOUT_MS = 300_000;
@@ -1252,6 +1252,14 @@ test('an engine that serves one request at a time learns what every shared model
   await node.sidecar.updateSettings({ shared_models: names });
   const state = await stateWhen(node, settled);
   assert.deepEqual(state.engines[0].models.map(model => [model.name, model.shared]), names.map(name => [name, true]));
+});
+
+test('a shared model whose engine could not answer yet is asked again until it does', { timeout: TIMEOUT_MS }, async t => {
+  // The engine drops the first question and answers 503 to the second, as one does while it starts.
+  const engine = await startUnsteadyEngine(t);
+  const node = await startNode(t, { ...ALONE, ...sharing(engine) });
+  const [model] = node.sidecar.state().engines[0].models;
+  assert.deepEqual([model.capabilities.chat, model.shared], [true, true]);
 });
 
 test('models start private, and a node that shared every model before sharing was a choice keeps sharing exactly those', { timeout: TIMEOUT_MS }, async t => {
