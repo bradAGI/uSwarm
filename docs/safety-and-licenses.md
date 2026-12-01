@@ -10,7 +10,21 @@ Each provider judges for itself, so the asking node takes a declined request to 
 
 A model is under the license it declares: the `general.license` of its GGUF file, or the `license` of its model card. Nothing is inferred from a model's name. `server/license-terms.js` records, per license and never per model, whether sharing and paid serving are allowed, the conditions, and where the terms were read. Each model on your device is shown with that.
 
-A model whose license forbids sharing is not offered to peers, whatever you choose. A model that declares no license, or one nobody has read, is unknown: it can still be shared for credit, marked "license unknown", and is never sold. `licenses.json` in the data directory states terms of your own; see the [operator's guide](OPERATORS.md). The state the node pushes carries, for each model, `shareable` and `sellable`; `sellable` is true only when the license allows paid serving, and nothing is sold yet.
+A model whose license forbids sharing is not offered to peers, whatever you choose. A model that declares no license, or one nobody has read, is unknown: it can still be shared for credit, marked "license unknown", and is never sold. `licenses.json` in the data directory states terms of your own (see below). The state the node pushes carries, for each model, `shareable` and `sellable`; `sellable` is true only when the license allows paid serving, and nothing is sold yet.
+
+To state your own terms, write `licenses.json` in the data directory, keyed by the model's name as your engine reports it, and restart. An entry replaces what the model declares, and any conflict with its base; fields left out count as unknown.
+
+```json
+{
+  "mistral-large:123b": {
+    "license": "Mistral commercial license",
+    "paid_serving": "allowed",
+    "sharing": "allowed",
+    "conditions": [],
+    "source_url": null
+  }
+}
+```
 
 **Looking a license up.** MLX and vLLM serve a Hugging Face repository from the local cache, and the cache often holds the weights without the model card. For such a model the node asks Hugging Face what the card declares:
 
