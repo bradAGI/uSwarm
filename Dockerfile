@@ -7,4 +7,5 @@ COPY lib lib
 COPY server server
 EXPOSE 8000
 # Listens on every interface inside the container; the compose file publishes it on loopback only.
-CMD ["node", "server/node.js", "--host", "0.0.0.0", "--data-dir", "/data"]
+# Arguments given to the container (compose's `command`) are added to these.
+ENTRYPOINT ["node", "server/node.js", "--host", "0.0.0.0", "--data-dir", "/data"]

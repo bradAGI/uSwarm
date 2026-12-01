@@ -13,10 +13,13 @@ import { promisify } from 'node:util';
 const exec = promisify(execFile);
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const TIMEOUT_MS = 900_000;
-// Debian, with systemd and git added by tests/install/Dockerfile.
+// Debian and Ubuntu, with systemd and git added by tests/install/Dockerfile.
 const DEBIAN = 'sidecar-install-test:debian';
+const UBUNTU = 'sidecar-install-test:ubuntu';
 // Another family: musl instead of glibc, BusyBox account tools, no systemd.
 const ALPINE = 'node:22-alpine';
+// The unprivileged account each image comes with.
+const USERS = { [DEBIAN]: 'node', [UBUNTU]: 'ubuntu', [ALPINE]: 'node' };
 const SHELLCHECK = 'koalaman/shellcheck:stable';
 // The tree is mounted read-only: the installer may write nowhere in it.
 const MOUNT = ['-v', `${ROOT}:/src:ro`];
@@ -34,24 +37,25 @@ async function passes(run) {
   }
 }
 
-test.before(() => docker('build', '-q', '-t', DEBIAN, join(ROOT, 'tests/install')), { timeout: TIMEOUT_MS });
+test.before(() => Promise.all([[DEBIAN, 'debian'], [UBUNTU, 'ubuntu']].map(([tag, target]) =>
+  docker('build', '-q', '--target', target, '-t', tag, join(ROOT, 'tests/install')))), { timeout: TIMEOUT_MS });
 
 test('the installer is clean POSIX shell', { timeout: TIMEOUT_MS }, () =>
   passes(() => docker('run', '--rm', ...MOUNT, SHELLCHECK, '--shell=sh', '/src/scripts/install.sh')));
 
-for (const [image, source] of [[DEBIAN, 'dir'], [DEBIAN, 'git'], [ALPINE, 'tarball']]) {
+for (const [image, source] of [[DEBIAN, 'dir'], [DEBIAN, 'git'], [UBUNTU, 'git'], [ALPINE, 'tarball']]) {
   test(`a machine-wide install from a ${source} on ${image} runs, upgrades and is removed whole`, { timeout: TIMEOUT_MS }, () =>
     passes(() => docker('run', '--rm', ...MOUNT, image, ...CHECK, 'system', source)));
 }
 
-for (const image of [DEBIAN, ALPINE]) {
+for (const image of [DEBIAN, UBUNTU, ALPINE]) {
   test(`a per-user install on ${image} runs and is removed whole`, { timeout: TIMEOUT_MS }, () =>
-    passes(() => docker('run', '--rm', '--user', 'node', ...MOUNT, image, ...CHECK, 'user')));
+    passes(() => docker('run', '--rm', '--user', USERS[image], ...MOUNT, image, ...CHECK, 'user')));
 }
 
-test('under a running systemd the service starts as its own user, inside its sandbox', { timeout: TIMEOUT_MS }, async t => {
+for (const image of [DEBIAN, UBUNTU]) test(`under a running systemd on ${image} the service starts as its own user, inside its sandbox`, { timeout: TIMEOUT_MS }, async t => {
   const { stdout } = await docker('run', '-d', '-t', '--privileged', '--cgroupns=private', '--tmpfs', '/run', '--tmpfs', '/run/lock', '--tmpfs', '/tmp',
-    ...MOUNT, DEBIAN, '/lib/systemd/systemd', '--show-status=true');
+    ...MOUNT, image, '/lib/systemd/systemd', '--show-status=true');
   const container = stdout.trim();
   t.after(() => docker('rm', '-f', container));
   // systemd reports each step of its start on the console, which is the container's log.

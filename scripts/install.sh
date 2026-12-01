@@ -227,6 +227,7 @@ if [ "\${SIDECAR_IROH_RELAYS+set}" = set ]; then set -- --iroh-relays "\$SIDECAR
 if [ "\${SIDECAR_NOSTR_RELAYS+set}" = set ]; then set -- --nostr-relays "\$SIDECAR_NOSTR_RELAYS" "\$@"; fi
 if [ -n "\${SIDECAR_PORT-}" ]; then set -- --port "\$SIDECAR_PORT" "\$@"; fi
 for engine in \${SIDECAR_ENGINES-}; do set -- --engine "\$engine" "\$@"; done
+for model in \${SIDECAR_SHARE-}; do set -- --share "\$model" "\$@"; done
 exec "$node_path" "$prefix/app/server/node.js" --data-dir "$data_dir" "\$@"
 EOF
   chmod 755 "$launcher"
@@ -249,6 +250,11 @@ write_config() {
 
 # Inference servers (OpenAI-compatible base URLs), separated by spaces.
 #SIDECAR_ENGINES="http://localhost:11434/v1"
+
+# Models to offer to peers, by the name their engine reports, separated by spaces. Every
+# model is private until it is shared here or in the page. This machine's own models are the
+# ones marked "owned_by": "local" at http://localhost:8000/v1/models.
+#SIDECAR_SHARE="qwen2.5:0.5b"
 
 # Port of the page and the API. They listen on 127.0.0.1 only and have no authentication:
 # reach a remote node through an SSH tunnel (ssh -L 8000:localhost:8000 <server>), never

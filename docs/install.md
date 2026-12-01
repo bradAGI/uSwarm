@@ -28,7 +28,7 @@ npm start -- --engine http://localhost:11434/v1
 docker compose up -d --build
 ```
 
-An engine running on the Docker host is reached as `http://host.docker.internal:<port>/v1`. Behind Docker's network a node may reach some peers only through a relay, which is slower than a direct connection; run the node directly if that matters.
+An engine running on the Docker host is reached as `http://host.docker.internal:<port>/v1`. Options such as `--engine` and `--share` go in the compose file's `command`, as its comment shows. Behind Docker's network a node may reach some peers only through a relay, which is slower than a direct connection; run the node directly if that matters.
 
 To keep a node running in the background on a server, see [Run on a server](server.md).
 

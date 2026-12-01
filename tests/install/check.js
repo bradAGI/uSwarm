@@ -108,7 +108,8 @@ async function assertLoopbackOnly(port) {
 // The node the launcher starts serves its page and API on the configured port, from the given data directory.
 async function assertNodeRuns({ launcher, configFile, dataDir, identity }) {
   const port = await freePort();
-  const options = `SIDECAR_PORT="${port}"\nSIDECAR_NOSTR_RELAYS=""\nSIDECAR_IROH_RELAYS=""\n`;
+  const shared = ['first-model', 'second-model'];
+  const options = `SIDECAR_PORT="${port}"\nSIDECAR_NOSTR_RELAYS=""\nSIDECAR_IROH_RELAYS=""\nSIDECAR_SHARE="${shared.join(' ')}"\n`;
   appendFileSync(configFile, options);
   const { child, ready } = await startLauncher(launcher, identity);
   try {
@@ -116,6 +117,7 @@ async function assertNodeRuns({ launcher, configFile, dataDir, identity }) {
     const state = await getJson(`${ready.url}/api/state`);
     assert.equal(state.peer_id, ready.peer_id);
     assert.deepEqual([state.settings.nostr_relays, state.settings.iroh_relays], [[], []]);
+    assert.deepEqual(state.settings.shared_models.toSorted(), shared);
     for (const path of ['/', '/icon.svg', '/lib/html.js', '/lib/sse.js']) assert.equal((await fetch(ready.url + path)).status, 200, path);
     await assertLoopbackOnly(port);
   } finally {

@@ -1,5 +1,44 @@
 # Run on a server
 
+## Ubuntu, start to finish
+
+A headless Ubuntu 22.04 or 24.04 server (x64 or arm64) needs Node.js 22, an engine with a model, and the node. Ubuntu's own `nodejs` package is too old, so take the official build from nodejs.org and check it against the published checksums:
+
+```bash
+sudo apt-get install -y git curl xz-utils ca-certificates
+ARCH=$(dpkg --print-architecture | sed 's/amd64/x64/')
+DIST=https://nodejs.org/dist/latest-v22.x
+FILE=$(curl -fsSL $DIST/SHASUMS256.txt | grep -o "node-v22[^ ]*-linux-$ARCH.tar.xz")
+curl -fsSLO $DIST/$FILE
+curl -fsSL $DIST/SHASUMS256.txt | grep " $FILE\$" | sha256sum -c
+sudo tar -xJf $FILE -C /usr/local --strip-components=1 --exclude=CHANGELOG.md --exclude=README.md --exclude=LICENSE
+node --version
+```
+
+Run an engine. [Ollama](https://ollama.com/download/linux) installs as a service of its own; `ollama pull qwen2.5:0.5b` gets a model. Any other engine in [Engines and model formats](engines.md) works the same way.
+
+Install the node as a service, as described below, then tell it which engine to use and which models to share:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/bradAGI/sidecar/v3.0.0/scripts/install.sh
+sudo sh install.sh
+sudoedit /etc/sidecar/sidecar.env
+#   SIDECAR_ENGINES="http://localhost:11434/v1"
+#   SIDECAR_SHARE="qwen2.5:0.5b"
+sudo systemctl restart sidecar
+curl -s http://localhost:8000/v1/models     # "owned_by": "local" are this machine's models
+```
+
+Peers reach the node over UDP. It works behind a firewall or NAT through hole punching and relays; a direct connection is faster. To allow one, open the UDP ports the log names at start (`journalctl -u sidecar | grep UDP`: one per address family after "listening for peers", and one after "in the DHT"). They are derived from the node's identity and stay the same across restarts:
+
+```bash
+sudo ufw allow <port>/udp
+```
+
+The page is reached through an SSH tunnel; see [Reaching a node on a server](#reaching-a-node-on-a-server).
+
+## The installer
+
 `scripts/install.sh` installs a node on Linux or macOS and sets up a service that starts it at boot and restarts it if it fails. It needs Node.js 22 or newer and git, and installs neither: if Node.js is missing or too old it says where to get it and stops. Distribution packages are often older than that, and adding a third-party package source for you would mean running one more script as root.
 
 Download it, read it, then run it:

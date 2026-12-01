@@ -10,6 +10,8 @@ services:
     extra_hosts:
       # Lets the node reach an engine on the host as http://host.docker.internal:<port>/v1
       - "host.docker.internal:host-gateway"
+    # Options of `node server/node.js --help`, added to the image's own, for example:
+    # command: ["--engine", "http://host.docker.internal:11434/v1", "--share", "qwen2.5:0.5b"]
     restart: unless-stopped
 
 volumes:
