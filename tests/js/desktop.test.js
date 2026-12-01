@@ -711,7 +711,8 @@ test('the built app starts, updates enabled but not checking when told not to, a
   const { app, node } = await launchApp(t, { ...ALONE, auto_update: false }, BUILT_APP);
   const { shell } = await stateOf(node);
   assert.equal(await app.evaluate(({ app }) => app.isPackaged), true);
-  // A packaged app can update itself and start at login; with automatic checks off it has not gone looking.
-  assert.deepEqual([shell.can_start_at_login, shell.updates], [true, { status: 'idle', version: null }]);
+  // A packaged app can update itself, and start at login where Electron can register that (not
+  // Linux); with automatic checks off it has not gone looking.
+  assert.deepEqual([shell.can_start_at_login, shell.updates], [process.platform !== 'linux', { status: 'idle', version: null }]);
   assert.deepEqual(await quitFromMenu(app), { code: 0, signal: null });
 });
