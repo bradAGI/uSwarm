@@ -25,6 +25,7 @@ sudo sh install.sh
 sudoedit /etc/sidecar/sidecar.env
 #   SIDECAR_ENGINES="http://localhost:11434/v1"
 #   SIDECAR_SHARE="qwen2.5:0.5b"
+#   SIDECAR_NICKNAME="my-server"
 sudo systemctl restart sidecar
 curl -s http://localhost:8000/v1/models     # "owned_by": "local" are this machine's models
 ```

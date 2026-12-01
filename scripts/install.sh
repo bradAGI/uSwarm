@@ -226,6 +226,7 @@ fi
 if [ "\${SIDECAR_IROH_RELAYS+set}" = set ]; then set -- --iroh-relays "\$SIDECAR_IROH_RELAYS" "\$@"; fi
 if [ "\${SIDECAR_NOSTR_RELAYS+set}" = set ]; then set -- --nostr-relays "\$SIDECAR_NOSTR_RELAYS" "\$@"; fi
 if [ -n "\${SIDECAR_PORT-}" ]; then set -- --port "\$SIDECAR_PORT" "\$@"; fi
+if [ -n "\${SIDECAR_NICKNAME-}" ]; then set -- --nickname "\$SIDECAR_NICKNAME" "\$@"; fi
 for engine in \${SIDECAR_ENGINES-}; do set -- --engine "\$engine" "\$@"; done
 for model in \${SIDECAR_SHARE-}; do set -- --share "\$model" "\$@"; done
 exec "$node_path" "$prefix/app/server/node.js" --data-dir "$data_dir" "\$@"
@@ -247,6 +248,9 @@ write_config() {
 #
 # A value set here is applied at every start and replaces what the Settings page saved.
 # Leave a line commented out to manage that setting from the page.
+
+# Name peers see for this node.
+#SIDECAR_NICKNAME="my-server"
 
 # Inference servers (OpenAI-compatible base URLs), separated by spaces.
 #SIDECAR_ENGINES="http://localhost:11434/v1"

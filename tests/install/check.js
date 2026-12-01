@@ -109,7 +109,9 @@ async function assertLoopbackOnly(port) {
 async function assertNodeRuns({ launcher, configFile, dataDir, identity }) {
   const port = await freePort();
   const shared = ['first-model', 'second-model'];
-  const options = `SIDECAR_PORT="${port}"\nSIDECAR_NOSTR_RELAYS=""\nSIDECAR_IROH_RELAYS=""\nSIDECAR_SHARE="${shared.join(' ')}"\n`;
+  // A nickname with a space must reach the node as one name.
+  const nickname = 'rack 7';
+  const options = `SIDECAR_PORT="${port}"\nSIDECAR_NOSTR_RELAYS=""\nSIDECAR_IROH_RELAYS=""\nSIDECAR_SHARE="${shared.join(' ')}"\nSIDECAR_NICKNAME="${nickname}"\n`;
   appendFileSync(configFile, options);
   const { child, ready } = await startLauncher(launcher, identity);
   try {
@@ -118,6 +120,7 @@ async function assertNodeRuns({ launcher, configFile, dataDir, identity }) {
     assert.equal(state.peer_id, ready.peer_id);
     assert.deepEqual([state.settings.nostr_relays, state.settings.iroh_relays], [[], []]);
     assert.deepEqual(state.settings.shared_models.toSorted(), shared);
+    assert.equal(state.settings.nickname, nickname);
     for (const path of ['/', '/icon.svg', '/lib/html.js', '/lib/sse.js']) assert.equal((await fetch(ready.url + path)).status, 200, path);
     await assertLoopbackOnly(port);
   } finally {
