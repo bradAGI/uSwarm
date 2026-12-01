@@ -608,7 +608,9 @@ test('settings apply at once, survive a restart, and bad ones change nothing', {
 });
 
 // Nodes that share one engine and one relay, at a pinned price so that credit figures are exact.
-const pinned = relay => ({ ...ALONE, nostr_relays: [relay.url], price_floor: 1, price_ceiling: 1 });
+// Spot checks are off: a probe is billed and receipted like any request, and one drawn at random
+// after a chat would add to the figures and receipts these tests count (tests/js/spot-check.test.js covers them).
+const pinned = relay => ({ ...ALONE, nostr_relays: [relay.url], price_floor: 1, price_ceiling: 1, spot_check_every: 0 });
 const idOf = node => node.sidecar.peerId;
 // Resolves once the peers `node` sees offering a model are exactly `providers`.
 const offering = (node, ...providers) => stateWhen(node, state =>
@@ -1208,9 +1210,12 @@ test('nodes that hold the same file under different names serve one model, anoth
   const byName = await ask('stories');
   assert.ok([unreadOne, unreadTwo].map(idOf).includes(byName.body.sidecar.peer), JSON.stringify(byName.body));
 
-  // Every reply is booked under the id of the exact model that gave it.
+  // Every reply is booked under the id of the exact model that gave it. The state counts a receipt
+  // a moment before its line is written, and receipts countersigned at once can land in any order,
+  // so the file is read once the node has closed, which waits for every receipt under way.
   await stateWhen(consumer, state => state.receipts_held === 4);
-  assert.deepEqual((await receiptsIn(consumerDir)).map(receipt => receipt.model_id), [MODEL_ID, MODEL_ID, otherId, unverifiedId]);
+  await consumer.close();
+  assert.deepEqual((await receiptsIn(consumerDir)).map(receipt => receipt.model_id).sort(), [MODEL_ID, MODEL_ID, otherId, unverifiedId].sort());
 });
 
 test('a model that cannot chat is found out when its owner shares it, never before, and is not offered to peers', { timeout: TIMEOUT_MS }, async t => {
