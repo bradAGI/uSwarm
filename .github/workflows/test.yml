@@ -38,3 +38,11 @@ jobs:
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: llama-server --version
       - run: xvfb-run -a npm test
+      - name: Build the AppImage
+        run: npx electron-builder --linux AppImage --x64 --publish never
+      # The packaged app, not the source: what a Linux user downloads starts and quits cleanly.
+      # Extracting instead of mounting spares the runner FUSE.
+      - name: The AppImage starts
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: SIDECAR_BUILT_APP="$(ls "$PWD"/dist/*.AppImage)" xvfb-run -a node --test --test-name-pattern "built app" tests/js/desktop.test.js
