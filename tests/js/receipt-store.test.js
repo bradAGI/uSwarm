@@ -37,6 +37,17 @@ function graphOf(receipts) {
   return graph;
 }
 
+test('a store that is closed has written every receipt that was arriving, still being verified or already on its way to disk', async () => {
+  const path = await newPath();
+  const store = await openStore(undefined, path);
+  const receipts = await series(self, peers[0], 3);
+  // Not awaited: a node is closed while its peers' receipts are still coming in.
+  const arriving = receipts.map(receipt => store.add(receipt, NOW));
+  await store.close();
+  assert.deepEqual((await idsOf((await linesOf(path)).map(line => JSON.parse(line)))).sort(), (await idsOf(receipts)).sort());
+  assert.deepEqual(await Promise.all(arriving), [true, true, true]);
+});
+
 test('a receipt is stored once however often it arrives, and survives a restart', async () => {
   const path = await newPath();
   const store = await openStore(undefined, path);

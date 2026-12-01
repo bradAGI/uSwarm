@@ -58,6 +58,7 @@ export class ReceiptStore {
   #foreign = 0;
   #lines = 0;
   #writing = Promise.resolve();
+  #arriving = new Set(); // what `add` has yet to resolve
 
   constructor(path, selfId, limits) {
     this.#path = path;
@@ -111,6 +112,16 @@ export class ReceiptStore {
   // Stores a receipt from anywhere if it verifies at time `now` (milliseconds) and is
   // not already held. Resolves, once it is on disk, to whether it was added.
   async add(raw, now) {
+    const adding = this.#add(raw, now);
+    this.#arriving.add(adding);
+    try {
+      return await adding;
+    } finally {
+      this.#arriving.delete(adding);
+    }
+  }
+
+  async #add(raw, now) {
     const receipt = normalizeReceipt(raw);
     // A copy of a held receipt is the commonest thing to arrive, so it is turned away before any signature is checked.
     if (!receipt || this.#receipts.has(await receiptId(receipt))) return false;
@@ -195,6 +206,13 @@ export class ReceiptStore {
     this.#graph.add(receipt.provider, receipt.consumer, -receipt.credits);
     remove(receipt.provider === this.#selfId ? this.#provided : this.#relayed, entry);
     if (!this.#isOwn(receipt)) this.#foreign--;
+  }
+
+  // Resolves once every receipt that was arriving is on disk or turned away. A receipt is
+  // verified before its line is queued, so waiting on the queue alone would miss those still
+  // being verified, and a node that exits after closing would lose a receipt its peer holds.
+  async close() {
+    await Promise.all(this.#arriving);
   }
 
   // Appends are chained so lines never interleave, and flushed so a receipt reported as added survives a crash.
