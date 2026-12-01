@@ -215,6 +215,13 @@ export async function startOneAtATimeEngine(t) {
   return `http://127.0.0.1:${line.trim()}/v1`;
 }
 
+// An engine whose one model, `model`, chats once the engine has dropped one request and
+// answered 503 to the next (tests/unsteady-engine.js). Resolves to { url, model }.
+export async function startUnsteadyEngine(t) {
+  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/unsteady-engine.js')], 'stdout', '');
+  return { url: `http://127.0.0.1:${line.trim()}/v1`, model: 'warming-up' };
+}
+
 // The settings of a node that uses an engine and offers its model to peers: models start private.
 export const sharing = engine => ({ engines: [engine.url], shared_models: [engine.model] });
 

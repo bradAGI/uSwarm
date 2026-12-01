@@ -99,6 +99,7 @@ export class Sidecar extends EventEmitter {
     // The cluster's engine is listed like any other once it runs, and dropped once it stops.
     cluster.on('engines', this.#clusterEnginesChanged);
     sharing.on('changed', () => this.emit('changed'));
+    registry.on('due', () => this.#askCapabilities());
   }
 
   #clusterEnginesChanged = () => this.refreshEngines().catch(e => console.error('[cluster] could not list the engines again:', e));
@@ -273,6 +274,10 @@ export class Sidecar extends EventEmitter {
   #modelsChanged() {
     this.#network.republish();
     this.emit('changed');
+    this.#askCapabilities();
+  }
+
+  #askCapabilities() {
     this.#registry.askCapabilities(model => this.#network.wouldOffer(model)).then(async learned => {
       if (!learned) return;
       // Answering loaded the model, so whether it is loaded is asked again.
@@ -485,6 +490,7 @@ export class Sidecar extends EventEmitter {
   }
 
   async stop() {
+    this.#registry.close();
     this.#loaded.close();
     this.#sharing.stop();
     // Before the network: the helpers are told to stop while they can still be reached. The
