@@ -2,6 +2,7 @@
   "name": "sidecar",
   "version": "3.0.0",
   "description": "Peer-to-peer inference over the engines you already run",
+  "license": "MIT",
   "private": true,
   "repository": {
     "type": "git",
