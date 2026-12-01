@@ -67,4 +67,9 @@ export class Ledger {
     });
     return this.#saving;
   }
+
+  // Resolves once every booking made so far is on disk, so a node that exits next loses none.
+  close() {
+    return this.#saving;
+  }
 }

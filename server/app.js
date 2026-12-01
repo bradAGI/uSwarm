@@ -106,7 +106,8 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
     await sidecar.stop();
-    accounting.close();
+    // The process may exit as soon as this resolves.
+    await accounting.close();
     cashier.close();
   };
   return {

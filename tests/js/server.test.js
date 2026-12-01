@@ -108,6 +108,15 @@ test('the ledger survives a restart and a peer\'s balance is what it gave us min
   assert.deepEqual((await Ledger.open(path)).account('peer-b'), { served: 0, used: 4, payable: 0 });
 });
 
+test('a ledger that is closed has written every booking made before, so a node that exits next loses none', async () => {
+  const path = join(await scratchDir(), 'ledger.json');
+  const ledger = await Ledger.open(path);
+  ledger.record('peer-a', { served: 3 });
+  ledger.record('peer-a', { used: 1 });
+  await ledger.close();
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { 'peer-a': { served: 3, used: 1 } });
+});
+
 test('reservations keep a peer within its line however its requests interleave, and are never persisted', async () => {
   const path = join(await scratchDir(), 'ledger.json');
   const ledger = await Ledger.open(path);

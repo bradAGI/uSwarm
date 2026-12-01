@@ -209,9 +209,11 @@ export class Accounting extends EventEmitter {
     return added;
   }
 
-  close() {
+  // Resolves once every booking and receipt that was under way is on disk.
+  async close() {
     for (const { timer } of this.#awaited.values()) clearTimeout(timer);
     this.#awaited.clear();
+    await Promise.all([this.#ledger.close(), this.#receipts.close()]);
   }
 
   #bodyOf(provider, consumer, { modelId, price, nonce }, billed) {
