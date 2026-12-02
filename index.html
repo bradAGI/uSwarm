@@ -848,11 +848,15 @@ async function api(method, path, body) {
 let state = null;
 
 // Where a model runs, as { tone, text }: here, or at peers.
+// The machine one of your models runs on: this one, or the host of an engine on another machine
+// of yours, which this node only passes requests to.
+const placeOf = model => engineHost(model.source) ?? 'this device';
+
 // Where a model runs: on peers, on this machine, or on another machine one of its engines is on.
 // Whether it can serve is the Sharing column's to say.
 function runsOn(model) {
   if (!model.local) return { tone: 'peer', text: plural(model.peers, 'peer') };
-  return { tone: 'ok', text: engineHost(model.source) ?? 'This device' };
+  return { tone: 'ok', text: capitalized(placeOf(model)) };
 }
 
 // What needs the owner's attention, worked out once for each state the node pushes (lib/model-status.js).
@@ -989,7 +993,7 @@ const NAV = [
   { view: 'chat', label: 'Chat' },
   { heading: 'Models' },
   { view: 'models', filter: 'all', label: 'All models', short: 'Models', brief: 'All', count: () => modelRows().length },
-  { view: 'models', filter: 'local', label: 'On this device', brief: 'Here', sub: true, count: () => modelRows().filter(MODEL_FILTERS.local).length },
+  { view: 'models', filter: 'local', label: 'Yours', brief: 'Yours', sub: true, count: () => modelRows().filter(MODEL_FILTERS.local).length },
   { view: 'models', filter: 'network', label: 'On the network', brief: 'Network', sub: true, count: () => modelRows().filter(MODEL_FILTERS.network).length },
   { view: 'models', filter: WANTED, label: 'Wanted', sub: true, count: () => state.wanted.length },
   { view: 'models', filter: 'attention', label: 'Needs attention', brief: 'Attention', sub: true, count: () => attention.count },
@@ -1409,7 +1413,7 @@ function listingFacts(row) {
   return facts([
     ['Model', listing.base ? `${hubLink(listing.base)}, as its copies declare` : esc(listing.name)],
     ['Copies', `${copies.length}: ${copies.map(copy => esc(`${copy.name} (${copyLabel(copy)})`)).join(', ')}`],
-    ['Runs on', local ? 'This device. Share and price each copy from its own row' : `${plural(listing.providers, 'peer')} on the network, by their account of it`],
+    ['Runs on', local ? `${capitalized([...new Set(listing.copies.map(copy => placeOf(allModels().find(model => model.model_id === copy.model_id) ?? {})))].join(', '))}. Share and price each copy from its own row` : `${plural(listing.providers, 'peer')} on the network, by their account of it`],
     ['Prices', ['input', 'output'].map(part => `${rangeText(listing.price_range, part, local)} ${part}`).join(' · ') + ' per million tokens'],
     ...(local ? [] : [['Best speed', `${fmtSpeed(listing.best_tokens_per_second)}${listing.best_tokens_per_second === null ? '. Nobody has answered you yet' : ', the fastest any provider answered you'}`]]),
     ['License', esc(licenses.join(', ')) || 'None declared'],
@@ -1430,7 +1434,7 @@ const MODEL_TABS = {
       [model.local ? 'Engine\'s name' : 'Peers\' name', esc(model.name)],
       ['Declared name', esc(model.declared_name ?? 'None')],
       ...sourceFact(model),
-      ['Runs on', esc(model.local ? `This device, through ${model.source}` : `${model.source} on the network, by their account of it`)],
+      ['Runs on', esc(model.local ? `${capitalized(placeOf(model))}, through ${model.source}` : `${model.source} on the network, by their account of it`)],
       ...(model.cluster ? [['Spread across', `This device and ${model.cluster.helpers.map(helper => esc(machineName(helper.peer_id))).join(', ')}, your own machines`]] : []),
       ['Format', esc(formatOf(model)) || 'Not known'],
       ['Parameters', model.parameters ? model.parameters.toLocaleString() : 'Not known'],
@@ -2234,7 +2238,11 @@ function answerNote(answer, model) {
     answer.tokens_per_second != null && fmtSpeed(answer.tokens_per_second),
     answer.first_token_ms != null && `first token ${fmtSeconds(answer.first_token_ms)}`,
   ];
-  if (answer.mode === 'local') return chatNote('ok', ['Answered by this device', ...figures].filter(Boolean).join(' · '), model);
+  if (answer.mode === 'local') {
+    // A reply can be drawn before the node's first state arrives, or be kept from before replies named their model.
+    const own = state && answer.model_id && allModels().find(candidate => candidate.local && candidate.model_id === answer.model_id);
+    return chatNote('ok', [`Answered by ${own ? placeOf(own) : 'your engine'}`, ...figures].filter(Boolean).join(' · '), model);
+  }
   const who = `Answered by ${peerName({ nickname: answer.nickname, peer_id: answer.peer })}`;
   const title = [model, `${plural(answer.credits, 'credit')} for prompt and reply, at ${priceText(answer.price)} per million tokens`].filter(Boolean).join(': ');
   return chatNote('peer', [who, ...figures, plural(answer.credits, 'credit')].filter(Boolean).join(' · '), title);
@@ -2432,7 +2440,7 @@ const bitsText = bits => `${Number(bits.toFixed(1))}-bit or more`;
 // What the picker says of a listing: how many copies, where it is answered, and the least precision asked for.
 const listingMeta = (listing, least) => [
   `Any of ${listing.copies.length} copies`,
-  listing.local ? 'this device first' : plural(listing.providers, 'peer'),
+  listing.local ? 'yours first' : plural(listing.providers, 'peer'),
   least !== undefined && bitsText(least),
 ].filter(Boolean).join(' · ');
 
@@ -2451,10 +2459,11 @@ function renderModelPicker() {
   const fileMeta = m => [formatOf(m), fmtSize(m.file_bytes), !m.verified && 'not verified', ...(m.local ? [shareState(m).text] : [m.source, `${priceText(m.price)} per M tokens`])].filter(Boolean).join(' · ');
   const group = (title, list, meta) => (list.length ? `<h3>${title}</h3>${list.map(m => option(m, meta(m))).join('')}` : '');
   part('model-menu').html = group('Any copy', chatListings(), listing => listingMeta(listing, leastBits.get(listing.model_id)))
-    + group('On this device', models.filter(model => model.local), fileMeta) + group('On the network', models.filter(model => !model.local), fileMeta)
+    + [...new Set(models.filter(model => model.local).map(placeOf))].map(place => group(`On ${place}`, models.filter(model => model.local && placeOf(model) === place), fileMeta)).join('')
+    + group('On the network', models.filter(model => !model.local), fileMeta)
     || `<p class="picker-empty">${NO_MODEL_NOTICE}</p>`;
 
-  const where = !selected ? 'No engine or peer serves a model' : selected.local ? 'On this device' : `Through ${selected.listing ? plural(selected.providers, 'peer') : selected.source}`;
+  const where = !selected ? 'No engine or peer serves a model' : selected.local ? `On ${selected.listing ? 'your machines' : placeOf(selected)}` : `Through ${selected.listing ? plural(selected.providers, 'peer') : selected.source}`;
   $('chat-status').textContent = [where, selected?.listing && conversation.min_bits_per_weight !== undefined && bitsText(conversation.min_bits_per_weight)].filter(Boolean).join(' · ');
   $('chat-status').dataset.tone = selected ? (selected.local ? 'ok' : 'peer') : '';
 
@@ -2463,7 +2472,7 @@ function renderModelPicker() {
   // A model on this device answers here first, whatever the route: there is no peer to choose.
   const here = !selected || selected.local;
   $('chat-route').disabled = here;
-  $('chat-route').title = here ? 'Answered on this device: no peer is chosen' : 'How the peer that answers is chosen';
+  $('chat-route').title = here ? 'Answered by your own engine: no peer is chosen' : 'How the peer that answers is chosen';
 }
 
 // Has the open conversation talk to a model or a listing (`target`, its id). A listing is asked
