@@ -73,7 +73,7 @@ const partyOf = session => ({ peerId: session.remotePeerId, publicKey: session.p
 const probeRequest = (messages, maxTokens) => ({ kind: 'chat', messages, max_tokens: maxTokens, temperature: 0, thinking: false });
 
 // The facts of a model that travel in a catalog entry.
-const ADVERTISED_FACTS = ['parameters', 'bits_per_weight', 'format', 'converted_from', 'file_bytes', 'active_bytes', 'declared_name'];
+const ADVERTISED_FACTS = ['parameters', 'bits_per_weight', 'format', 'converted_from', 'repository', 'file_bytes', 'active_bytes', 'declared_name'];
 // Ollama pulls a model by the name it lists it under, so for a model read through Ollama that name is how others get it.
 const OLLAMA_SOURCE = 'ollama';
 

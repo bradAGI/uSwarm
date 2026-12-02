@@ -20,8 +20,9 @@ const TIMEOUT_MS = 300_000;
 // slow writer waits between tokens: far apart from what llama-server takes for the fixture.
 const SLOW_START_MS = 1500;
 const SLOW_PIECE_MS = 200;
-// Where the fixture's weights come from: the repository its copies below say they were converted from.
-const SOURCE_REPO = 'karpathy/tinyllamas';
+// Where the fixture's weights come from: the repository its copies below say they were converted from, written
+// in a case of its own, which the hub takes as the same repository.
+const SOURCE_REPO = 'Karpathy/TinyLlamas';
 const run = promisify(execFile);
 
 test('a route puts first the cheaper, the faster or the quicker provider where the balanced order would not, and a request\'s peers and price limit are honored', { timeout: TIMEOUT_MS }, async t => {
@@ -118,7 +119,7 @@ test('copies that declare the same source are one listing, which routes across t
   const consumer = await startNode(t, pinned(relay), consumerDir);
   await offering(consumer, full, q8, bare);
   const [fullId, q8Id] = await Promise.all([fullCopy, q8Copy].map(async path => modelIdOf({ kind: 'sha256', value: await sha256OfFile(path) })));
-  const listingId = `hf:${SOURCE_REPO}`;
+  const listingId = `hf:${SOURCE_REPO.toLowerCase()}`;
 
   const { network_listings: listings } = await stateWhen(consumer, state => state.network_listings.length === 2);
   const listing = listings.find(entry => entry.listing_id === listingId);
@@ -148,8 +149,8 @@ test('copies that declare the same source are one listing, which routes across t
   // When one copy's provider refuses, another copy answers.
   q8.sidecar.toggleSharing();
   assert.deepEqual(await answeredBy(listingId, { sort: 'price' }), [fullId, idOf(full)]);
-  // A node that holds a copy answers a listing from it.
-  const own = await request(full, 'POST', '/v1/chat/completions', { ...CHAT, model: listingId });
+  // A node that holds a copy answers a listing from it, whatever case the repository is asked for in.
+  const own = await request(full, 'POST', '/v1/chat/completions', { ...CHAT, model: `hf:${SOURCE_REPO}` });
   assert.deepEqual([own.status, own.body.sidecar.mode, own.body.sidecar.model_id], [200, 'local', fullId]);
 
   // Each reply was billed and receipted as the exact file that gave it.

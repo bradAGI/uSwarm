@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 
 import { ACTIVITY_PERIODS, activityRows, dayOf, periodStart } from '../lib/activity.js';
-import { isListingId, listingOf, localListings, meetsBits, networkListings } from '../lib/listings.js';
+import { asCopy, isListingId, listingIdOf, listingOf, localListings, meetsBits, networkListings } from '../lib/listings.js';
 import { farAboveTypical, suggestedPrice } from '../lib/pricing.js';
 import { DEFAULT_ROUTE, Reply } from '../lib/protocol.js';
 import { ROUTE_SORTS, replySpeed } from '../lib/provider-score.js';
@@ -446,8 +446,8 @@ export class Sidecar extends EventEmitter {
       return { locals: first, remotes: first.map(entry => entry.model) };
     }
     if (isListingId(model)) {
-      const inListing = copy => listingOf(copy).listing_id === model;
-      const locals = this.#registry.entries().filter(({ model: own }) => inListing({ ...own, converted_from: own.facts.converted_from }));
+      const inListing = copy => listingOf(copy).listing_id === listingIdOf(model);
+      const locals = this.#registry.entries().filter(({ model: own }) => inListing(asCopy(own)));
       const held = new Set(locals.map(entry => entry.model.model_id));
       return { locals, remotes: [...locals.map(entry => entry.model), ...onNetwork.filter(other => inListing(other) && !held.has(other.model_id))] };
     }

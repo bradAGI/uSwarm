@@ -32,7 +32,7 @@ const OLLAMA_MANIFEST_TYPE = 'application/vnd.docker.distribution.manifest.v2+js
 const OLLAMA_WEIGHTS_TYPE = 'application/vnd.ollama.image.model';
 // The weights of SmolLM-135M-Instruct, as its publisher's files and every GGUF made from them count them.
 const SMOLLM_PARAMETERS = 134_515_008;
-const EVERY_FIELD = ['format', 'parameters', 'bits_per_weight', 'file_bytes', 'active_bytes', 'architecture', 'declared_name', 'license', 'license_check', 'base_models', 'base_licenses', 'converted_from', 'fingerprint', 'manifest_digest'];
+const EVERY_FIELD = ['format', 'parameters', 'bits_per_weight', 'file_bytes', 'active_bytes', 'architecture', 'declared_name', 'license', 'license_check', 'base_models', 'base_licenses', 'converted_from', 'repository', 'fingerprint', 'manifest_digest'];
 const COMMIT = 'a'.repeat(40);
 const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] };
 const run = promisify(execFile);
@@ -98,6 +98,8 @@ function assertWellFormed(facts) {
   if (facts.parameters !== null) assert.ok(Number.isSafeInteger(facts.parameters) && facts.parameters > 0);
   // Whatever fingerprint a node works out for itself is one a peer would accept on the wire.
   if (facts.fingerprint) assert.deepEqual(normalizeFingerprint(facts.fingerprint), facts.fingerprint);
+  // A repository is named only beside the fingerprint that names it in lowercase.
+  if (facts.repository) assert.ok(facts.fingerprint.value.startsWith(`${facts.repository.toLowerCase()}@`));
 }
 
 test('the license table is well formed, and is keyed by license and not by model', () => {
@@ -149,6 +151,7 @@ test('a GGUF file gives the facts in its header, and its fingerprint once the fi
     base_models: null,
     base_licenses: null,
     converted_from: null,
+    repository: null,
     manifest_digest: null,
   };
 
@@ -197,7 +200,7 @@ test('a GGUF file is a copy of the repository it says it was converted from, and
     elsewhere: { 'general.source.repo_url': 'https://github.com/someone/model' },
     malformed: { 'general.source.repo_url': 'https://huggingface.co/../../etc' },
   };
-  const expected = { converted: 'qwen/qwen2.5-0.5b-instruct', parentOnly: null, elsewhere: null, malformed: null };
+  const expected = { converted: 'Qwen/Qwen2.5-0.5B-Instruct', parentOnly: null, elsewhere: null, malformed: null };
   for (const [name, metadata] of Object.entries(headers)) {
     const path = join(dir, `${name}.gguf`);
     await writtenGguf(path, { metadata: { 'general.architecture': 'llama', ...metadata }, tensors: [['token_embd.weight', 16]] });
@@ -374,13 +377,15 @@ test('a model card declares the license, and the repository and its revision are
     assert.equal(read.source, 'hf-cache', repository);
     assert.deepEqual(read.license, license, repository);
     assert.deepEqual(read.fingerprint, { kind: 'hf-revision', value: `${repository.toLowerCase()}@${COMMIT}` });
+    // The fingerprint names the repository in lowercase, as the hub matches it; the facts keep it as it is written.
+    assert.equal(read.repository, repository);
     assertWellFormed(read);
   }
   for (const absent of ['nobody/never-downloaded', '../../etc']) assert.equal((await facts.ofCachedRepo(absent)).source, null, absent);
 
   // Only a card that says it is a quantization names what its weights are a copy of: a base model
   // named without that is what the model was fine-tuned, merged or adapted from, other weights.
-  const copyOf = { 'bartowski/Qwen_Qwen3-0.6B-GGUF': 'qwen/qwen3-0.6b' };
+  const copyOf = { 'bartowski/Qwen_Qwen3-0.6B-GGUF': 'Qwen/Qwen3-0.6B' };
   for (const [repository] of cards) assert.equal((await facts.ofCachedRepo(repository)).converted_from, copyOf[repository] ?? null, repository);
 
   // A ref that points at a snapshot that is not there names nothing this machine holds.
@@ -425,7 +430,7 @@ test('an MLX model is fingerprinted by the repository and the revision the Huggi
 
   assert.deepEqual([served.source, served.format, served.parameters, served.architecture], ['hf-cache', 'safetensors', SMOLLM_PARAMETERS, 'llama']);
   assert.ok(served.bits_per_weight > 4 && served.bits_per_weight < 5, String(served.bits_per_weight));
-  assert.deepEqual([served.fingerprint, served.hashing], [{ kind: 'hf-revision', value: `${MLX_MODEL.toLowerCase()}@${revision}` }, false]);
+  assert.deepEqual([served.fingerprint, served.repository, served.hashing], [{ kind: 'hf-revision', value: `${MLX_MODEL.toLowerCase()}@${revision}` }, MLX_MODEL, false]);
   assert.equal(described.get('org/never-downloaded').source, null);
   assertWellFormed(served);
 

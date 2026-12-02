@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { groupedByListing, isListingId, listingOf, localListings, meetsBits, networkListings, priceRange } from '../../lib/listings.js';
+import { groupedByListing, isListingId, listingIdOf, listingOf,localListings, meetsBits, networkListings, priceRange } from '../../lib/listings.js';
 import { generator } from './receipt-fixtures.js';
 
 const file = fill => ({ kind: 'sha256', value: fill.repeat(64) });
@@ -44,6 +44,32 @@ test('copies are grouped by what they declare and never by name, and every model
     assert.equal(new Set(listings.map(listing => listing.listing_id)).size, listings.length);
     for (const listing of listings) for (const copy of listing.copies) assert.equal(listingOf(copy).listing_id, listing.listing_id);
   }
+});
+
+test('a listing is keyed by its repository in any case and named by it as its copies write it: the form most providers declare, then the first in code-point order', () => {
+  assert.deepEqual(listingOf(model('a', { converted_from: 'Qwen/Qwen3-0.6B' })), { listing_id: 'hf:qwen/qwen3-0.6b', base: 'Qwen/Qwen3-0.6B' });
+  // A repository's own model is named as the engine serving it writes it; its fingerprint holds it in lowercase.
+  assert.deepEqual(listingOf(model('b', { fingerprint: revision('qwen/qwen3-0.6b'), repository: 'Qwen/Qwen3-0.6B' })), { listing_id: 'hf:qwen/qwen3-0.6b', base: 'Qwen/Qwen3-0.6B' });
+  assert.equal(listingIdOf('HF:Qwen/Qwen3-0.6B'), null);
+  assert.equal(listingIdOf('hf:Qwen/Qwen3-0.6B'), 'hf:qwen/qwen3-0.6b');
+
+  const forms = ['Qwen/Qwen3-0.6B', 'qwen/qwen3-0.6b', 'QWEN/Qwen3-0.6b'];
+  const random = generator(5);
+  const named = copies => networkListings(copies.map(copy => ({ ...copy, offers: [], typical_price: null })))[0];
+  for (let run = 0; run < 200; run++) {
+    const copies = Array.from({ length: 1 + Math.floor(random() * 6) }, (_, i) => model(`c${i}`, { converted_from: forms[Math.floor(random() * forms.length)], peers: 1 + Math.floor(random() * 4) }));
+    const votes = new Map();
+    for (const copy of copies) votes.set(copy.converted_from, (votes.get(copy.converted_from) ?? 0) + copy.peers);
+    const most = Math.max(...votes.values());
+    const expected = [...votes].filter(([, count]) => count === most).map(([form]) => form).sort()[0];
+    const listing = named(copies);
+    assert.deepEqual([listing.listing_id, listing.base, listing.name], ['hf:qwen/qwen3-0.6b', expected, expected]);
+    // Every node names it alike, whatever order its copies came in.
+    assert.equal(named([...copies].reverse()).base, expected);
+  }
+  // On this device each copy counts once, however many peers serve the same file.
+  const local = (model_id, converted_from, peers) => ({ ...model(model_id), facts: { converted_from, repository: null }, price: { input: 1, output: 4 }, peers });
+  assert.equal(localListings([local('a', 'qwen/qwen3-0.6b', 9), local('b', 'Qwen/Qwen3-0.6B', 0), local('c', 'Qwen/Qwen3-0.6B', 0)])[0].base, 'Qwen/Qwen3-0.6B');
 });
 
 test('a network listing counts each provider once across its copies, and gives each part\'s price range and the best speed measured', () => {
