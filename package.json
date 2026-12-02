@@ -3,6 +3,9 @@
   "version": "3.0.0",
   "description": "Peer-to-peer inference over the engines you already run",
   "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
   "private": true,
   "repository": {
     "type": "git",
