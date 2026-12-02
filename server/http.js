@@ -28,6 +28,7 @@ const STATIC_FILES = {
   '/lib/quantization.js': ['lib/quantization.js', 'text/javascript; charset=utf-8'],
   '/lib/standard-copy.js': ['lib/standard-copy.js', 'text/javascript; charset=utf-8'],
   '/lib/markdown.js': ['lib/markdown.js', 'text/javascript; charset=utf-8'],
+  '/lib/model-name.js': ['lib/model-name.js', 'text/javascript; charset=utf-8'],
   '/lib/model-status.js': ['lib/model-status.js', 'text/javascript; charset=utf-8'],
   '/lib/money.js': ['lib/money.js', 'text/javascript; charset=utf-8'],
   '/lib/sse.js': ['lib/sse.js', 'text/javascript; charset=utf-8'],

@@ -880,6 +880,7 @@ import { esc } from './lib/html.js';
 import { isListingId, meetsBits } from './lib/listings.js';
 import { markdownBlocks } from './lib/markdown.js';
 import { engineHost, needsAttention, servesNothing, shareChoice, shareState } from './lib/model-status.js';
+import { modelName, titleOf } from './lib/model-name.js';
 import { USD_DECIMALS, dollars, formatDollars, toBaseUnits } from './lib/money.js';
 import { STATED_QUANTIZATIONS, UNKNOWN_LEVEL } from './lib/quantization.js';
 import { sseEvents } from './lib/sse.js';
@@ -1286,12 +1287,13 @@ function sourceFact(model) {
   return [['Converted from', `<span class="inline">${field}<button class="btn" data-set-source="${esc(model.name)}">Set</button></span> <span class="muted">${note}</span>`]];
 }
 
-// How a model's weights are quantized: for a local model what was read of it, or else the
-// owner's statement of it from a fixed list, which the owner can make, change or take back here.
+// Whether the owner can state how a model's weights are quantized: a model of theirs of which none was read.
+const quantizationStatable = model => model.local && (!model.quantization || model.quantization_stated);
+
+// The owner's statement of how a local model's weights are quantized, from a fixed list, for a
+// model of which none was read, which the owner can make, change or take back here.
 function quantizationFact(model) {
   const label = model.quantization?.label;
-  if (!model.local) return ['Quantization', label ? `${esc(label)}, by the peers' account` : 'Not known'];
-  if (label && !model.quantization_stated) return ['Quantization', `${esc(label)}, read from the model`];
   const options = ['<option value="">Not stated</option>', ...STATED_QUANTIZATIONS.map(stated => `<option${stated === label ? ' selected' : ''}>${esc(stated)}</option>`)].join('');
   const note = model.quantization_stated
     ? 'As you stated it. Peers are told this and nothing verifies it: requests that name quantization levels choose by it.'
@@ -1326,6 +1328,15 @@ const TOKENS_PER_K = 1024;
 const contextText = tokens => (tokens % TOKENS_PER_K === 0 ? `${tokens / TOKENS_PER_K}K` : tokens.toLocaleString());
 const REVISION_KIND = 'hf-revision';
 
+// How a model's weights are stored, for its details: the file format and the quantization
+// together ("RAD · Mixed 4+8-bit"), then the average bits per weight beside them.
+function formatFact(model) {
+  const stored = [FORMATS[model.format], model.quantization?.label].filter(Boolean).map(esc).join(' · ');
+  const whose = model.local ? (model.quantization_stated ? ', the quantization as you stated it' : '') : ', as its providers claim';
+  const bits = model.bits_per_weight ? ` <span class="muted">${Number(model.bits_per_weight.toFixed(1))} bits per weight on average</span>` : '';
+  return ['Format', stored ? `${stored}${whose}${bits}` : `Not known${bits}`];
+}
+
 // The file format where it was read, then the average bits per weight, as "GGUF 4.9-bit".
 const formatOf = model => [FORMATS[model.format], model.bits_per_weight && `${Number(model.bits_per_weight.toFixed(1))}-bit`].filter(Boolean).join(' ');
 // The quantization's label, where one was read, stated or claimed.
@@ -1333,7 +1344,7 @@ const quantText = model => model.quantization?.label ?? '';
 
 // The license a model declares, by the name it is known under where the terms have been read.
 function licenseName(model) {
-  if (!model.local) return model.license ?? '';
+  if (!model.local) return model.license_terms.license === UNKNOWN_LICENSE ? model.license ?? '' : model.license_terms.license;
   const { license, declared } = model.license;
   return license === 'unknown' ? declared?.name ?? declared?.id ?? '' : license;
 }
@@ -1359,6 +1370,38 @@ const LOADED_NOTES = {
   cold: 'Not in memory: the first answer waits while the engine loads it',
   '': 'Not known: its engine does not say',
 };
+
+// Whether a model is in memory, for its details: for a network model, what its providers say.
+function loadedFact(model) {
+  const { tone, text } = loadedOf(model);
+  if (model.local) return ['Loaded', tone ? `${text}. ${LOADED_NOTES[tone]}` : LOADED_NOTES[tone]];
+  const alone = model.offers.length === 1;
+  const warm = model.offers.filter(offer => offer.loaded === true).length;
+  if (tone === 'warm') return ['Loaded', `${alone ? 'Its provider says it holds' : `${warm} of its ${model.offers.length} providers say they hold`} it in memory now: ${alone ? 'it answers' : 'those answer'} without loading first`];
+  if (tone === 'cold') return ['Loaded', `${alone ? 'Its provider says it is' : 'None of its providers says it is'} in memory: the first answer waits while it loads`];
+  return ['Loaded', `Not known: ${alone ? 'its provider does not say' : 'none of its providers says'}`];
+}
+
+// What is known of a network model's license: the id its providers name, and what its terms
+// allow where this node has read them.
+function networkLicenseText(model) {
+  if (!model.license) return 'Not known: none of its providers names a license';
+  if (model.license_terms.license === UNKNOWN_LICENSE) return `Its providers name <code>${esc(model.license)}</code>, whose terms your node has not read`;
+  return licenseFactText(model.license_terms);
+}
+
+// The name a model is shown by, for its details, with a source only someone stated marked as theirs.
+function nameFact(model) {
+  const shown = modelName(model);
+  const name = shown.publisher ? `${hubLink(shown.full)}` : esc(shown.full);
+  return ['Model', `${name}${shown.stated ? ` <span class="muted">as ${statedBy(model)} stated it: nothing read from the weights confirms it</span>` : ''}`];
+}
+
+// The id its engine serves a model as, where the name shown is another: what the API is asked for, beside the model ID.
+function servedAsFact(model) {
+  const id = modelName(model).served_as;
+  return id ? [['Served as', `<span class="mono">${esc(id)}</span> <button class="chat-action" data-copy="${esc(id)}">Copy</button> <span class="muted">${model.local ? 'the id its engine lists it under' : 'the id its providers list it under'}: the API takes it, or the model ID</span>`]] : [];
+}
 
 function verifiedCell(model) {
   if (model.verified) return '<span class="verified" title="Known by its exact weights" aria-label="Verified">✓</span>';
@@ -1553,19 +1596,20 @@ const MODEL_TABS = {
       ? `<button class="btn" data-unshare="${esc(model.name)}">Keep it private</button>` : '';
     const sharing = model.local ? `<div class="strip"><span>${sharingNote(model)}</span>${keep}</div>${copyNote(model)}` : '';
     return sharing + facts([
-      [model.local ? 'Engine\'s name' : 'Peers\' name', esc(model.name)],
-      ['Declared name', esc(model.declared_name ?? 'None')],
+      nameFact(model),
+      ...servedAsFact(model),
+      ...(model.declared_name && model.declared_name !== modelName(model).full ? [['Declared name', esc(model.declared_name)]] : []),
       ...sourceFact(model),
       ['Runs on', esc(model.local ? `${capitalized(placeOf(model))}, through ${model.source}` : `${model.source} on the network, by their account of it`)],
       ...(model.cluster ? [['Spread across', `This device and ${model.cluster.helpers.map(helper => esc(machineName(helper.peer_id))).join(', ')}, your own machines`]] : []),
-      ['Format', esc(formatOf(model)) || 'Not known'],
-      quantizationFact(model),
+      formatFact(model),
+      ...(quantizationStatable(model) ? [quantizationFact(model)] : []),
       ['Parameters', model.parameters ? model.parameters.toLocaleString() : 'Not known'],
-      ['Context', model.context_length ? `${contextText(model.context_length)} tokens, as trained${model.local ? '' : ', by the peers\' account'}` : 'Not known'],
+      ...(model.context_length ? [['Context', `${contextText(model.context_length)} tokens, as trained${model.local ? '' : ', as its providers claim'}`]] : []),
       ['Size', sizeText(model)],
       ['Peers', `${model.peers.toLocaleString()} serve${model.peers === 1 ? 's' : ''} this exact model${model.local ? ' besides you' : ''}`],
-      ['Loaded', `${esc(loadedOf(model).text)}. ${LOADED_NOTES[loadedOf(model).tone]}${model.local ? '' : ', by the peers\' account'}`],
-      ...(model.local ? licenseFacts(model) : [['License', esc(licenseName(model)) || 'None declared']]),
+      loadedFact(model),
+      ...(model.local ? licenseFacts(model) : [['License', networkLicenseText(model)]]),
       ...identityFacts(model),
     ]);
   },
@@ -1630,11 +1674,29 @@ function shareAllCell(row) {
   return `<label class="share"><input type="checkbox" data-share-group="${esc(row.key)}" aria-label="Share every copy of ${esc(row.listing.name)} with peers"${requested === copies.length ? ' checked' : ''}${requested && requested < copies.length ? ' data-mixed' : ''}><span class="state wide" data-tone="${tone}">${text}</span></label>`;
 }
 
-// A model's name first, then, in gray, the publisher its engine puts in front of it ("mlx-community/…").
-function nameCell(name) {
-  const cut = name.lastIndexOf('/');
-  const publisher = cut === -1 ? '' : ` <span class="muted">${esc(name.slice(0, cut))}</span>`;
-  return `${esc(name.slice(cut + 1))}${publisher}`;
+// A listing of several copies is named by the repository they declare, as a model is by lib/model-name.js.
+const listingName = name => ({ ...titleOf(name), full: name, stated: false, served_as: null });
+// What a row or a chat target is shown as: a listing by its repository, a model by what it is known to be.
+const shownName = target => (target.listing ? listingName(target.listing === true ? target.name : target.listing.name) : modelName(target));
+
+// Whose word a source is, where only someone's word ties the weights to it.
+const statedBy = target => (target.local ? 'you' : 'its provider\'s owner');
+
+// A name as the page shows it: the title, then in gray the publisher in front of it, a source
+// only someone stated marked as such, and the id its engine serves it as where that differs,
+// which is what the API is asked for.
+function nameHtml(target) {
+  const shown = shownName(target);
+  const publisher = shown.publisher ? ` <span class="muted">${esc(shown.publisher)}</span>` : '';
+  const stated = shown.stated ? ` <span class="muted" title="Named by the source ${statedBy(target)} stated: nothing read from the weights confirms it">(stated)</span>` : '';
+  const served = shown.served_as ? ` <span class="muted">· served as ${esc(shown.served_as)}</span>` : '';
+  return `${esc(shown.title)}${publisher}${stated}${served}`;
+}
+
+// The same name in plain text, for a tooltip, with the exact id its engine serves it as.
+function nameText(target) {
+  const shown = shownName(target);
+  return `${shown.full}${shown.stated ? ` (stated by ${statedBy(target)})` : ''}${shown.served_as ? `, served as ${shown.served_as}` : ''}`;
 }
 
 // The listings of this device's copies that are open, showing a row per copy, by row key.
@@ -1649,7 +1711,7 @@ function rowRunsOn(row) {
   return { tone: 'ok', text: places.join(', ') };
 }
 
-const rowName = row => row.listing?.name ?? row.name;
+const rowName = row => shownName(row).title;
 
 // One part of a row's price: a range across its copies or its providers, or the one price of a
 // copy shown under its listing, which carries no range of its own.
@@ -1675,7 +1737,7 @@ const MODEL_COLUMNS = [
       const open = openListings.has(row.key);
       const toggle = row.listing && row.local
         ? `<button type="button" class="disclosure" data-expand="${esc(row.key)}" aria-expanded="${open}" aria-label="${open ? 'Hide' : 'Show'} the copies of ${esc(row.listing.name)}"></button>` : '';
-      return `<td class="name${child ? ' copy' : ''}" title="${esc(rowName(row))}">${toggle}${nameCell(rowName(row))}</td>`;
+      return `<td class="name${child ? ' copy' : ''}" title="${esc(nameText(row))}">${toggle}${nameHtml(row)}</td>`;
     },
   },
   {
@@ -2120,10 +2182,13 @@ const speedLine = entry => (entry.tokens_per_second === null && entry.first_toke
   ? 'Not asked yet'
   : `${fmtSpeed(entry.tokens_per_second)} · ${fmtSeconds(entry.first_token_ms)} first token`);
 
+// Where an entry's name is only its owner's word, and the id its engine serves its one model as where that is another.
+const entryNotes = entry => `${entry.stated ? ' <span class="muted" title="Named by the source its provider\'s owner stated: nothing read from the weights confirms it">(stated)</span>' : ''}${entry.served_as ? ` <span class="muted">· served as ${esc(entry.served_as)}</span>` : ''}`;
+
 function exploreCard(entry) {
   const publisher = entry.publisher ? ` <span class="muted">· ${esc(entry.publisher)}</span>` : '';
   return `<li><button type="button" class="card" data-entry="${esc(entry.id)}">
-      <span class="card-name">${esc(entry.title)}${publisher}</span>
+      <span class="card-name">${esc(entry.title)}${publisher}${entryNotes(entry)}</span>
       <span class="card-stat" title="Lowest price among its providers, in dollars per million tokens">${priceLine(entry)}</span>
       <span class="card-meta">${capabilityChips(entry)}${contextChip(entry)}${quantizationChips(entry)}${licenseChips(entry)}${verifiedChip(entry)}<span>${plural(entry.providers, 'provider')}</span>${entry.copies.length > 1 ? `<span>${copiesText(entry.copies.length)}</span>` : ''}${entry.answered ? `<span>${plural(entry.answered, 'answer')} seen</span>` : ''}</span>
       <span class="card-stat" title="The best any provider did for you">${speedLine(entry)}</span>
@@ -2211,7 +2276,8 @@ function exploreAbout(entry) {
     ? `verified, <span class="mono" title="${esc(fullFingerprint(copy.fingerprint))}">${esc(shortFingerprint(copy.fingerprint))}…</span>`
     : 'not verified: nothing states which weights it is, so it goes by its name'}`).join('<br>');
   return facts([
-    ['Model', entry.base ? `${hubLink(entry.base)}, as its copies declare` : esc(entry.name)],
+    ['Model', entry.base ? `${hubLink(entry.base)}, as ${entry.stated ? 'its provider\'s owner states' : 'its copies declare'}` : esc(entry.title)],
+    ...(entry.served_as ? [['Served as', `<span class="mono">${esc(entry.served_as)}</span>, the id its providers list it under`]] : []),
     ...entry.licenses.map(terms => ['License', licenseFactText(terms)]),
     ['Copies', copies],
     ['Answers seen', `${entry.answered.toLocaleString()} on the receipts your node holds`],
@@ -2236,7 +2302,7 @@ function exploreModelPage(entry) {
   return `<nav class="crumb" aria-label="Breadcrumb"><button type="button" data-explore-back>Explore</button><span aria-hidden="true">›</span><span aria-current="page">${esc(entry.title)}</span></nav>
     <div class="model-head">
       <div><h2 id="explore-title" tabindex="-1">${esc(entry.title)}</h2>
-        <p>${[entry.publisher && esc(entry.publisher), esc(what), plural(entry.providers, 'provider'), copiesText(entry.copies.length)].filter(Boolean).join(' · ')}</p></div>
+        <p>${[entry.publisher && esc(entry.publisher), entry.served_as && `served as ${esc(entry.served_as)}`, esc(what), plural(entry.providers, 'provider'), copiesText(entry.copies.length)].filter(Boolean).join(' · ')}</p></div>
       <div class="actions"><button type="button" class="btn" data-copy="${esc(entry.target)}">Copy API id</button><button type="button" class="btn btn-primary" id="explore-chat"${target ? ` data-chat="${esc(target)}"` : ' disabled title="None of its copies chats"'}>▶ Chat</button></div>
     </div>
     <div class="tiles">${tiles.map(([key, value, label]) => `<div class="tile" data-kpi="${key}"><strong>${value}</strong><span>${label}</span></div>`).join('')}</div>
@@ -2363,6 +2429,9 @@ function peerTags(peer) {
   return groups + (failed.length ? `<span class="tag" data-tone="err" title="${esc(titles)}. Not asked for that model until it answers like it again.">Failed checks</span>` : '');
 }
 
+// The network models a peer serves.
+const servedBy = peer => state.network_models.filter(model => model.offers.some(offer => offer.peer_id === peer.peer_id));
+
 function renderPeers() {
   // The list holds only other nodes, so who you are to them is said above it.
   const shared = state.engines.flatMap(engine => engine.models).filter(model => model.shared).length;
@@ -2374,7 +2443,7 @@ function renderPeers() {
     const unsigned = peer.unsigned_receipts ? ` data-tone="err" title="${plural(peer.unsigned_receipts, 'receipt')} in a row left unsigned"` : '';
     return `<tr data-peer-id="${esc(peer.peer_id)}">
       <td>${esc(peerName(peer))}${peerTags(peer)}</td>
-      <td class="wide" title="${esc(peer.models.join(', '))}">${esc(peer.models.join(', ') || '—')}</td>
+      <td class="wide" title="${esc(servedBy(peer).map(nameText).join('; '))}">${esc(servedBy(peer).map(model => modelName(model).full).join(', ') || '—')}</td>
       <td class="fit num">${formatDollars(peer.served)}</td>
       <td class="fit num">${formatDollars(peer.used)}</td>
       <td class="fit wide"><span class="bar"><i style="width:${exchanged ? (peer.served / exchanged) * 100 : 0}%"></i></span></td>
@@ -2433,8 +2502,13 @@ const BAR_GAP = 0.2;
 // Payments are kept as exact decimal dollars (`usd` in the journal), shown like every other amount.
 const usd = amount => formatDollars(toBaseUnits(amount, USD_DECIMALS));
 const hasMoney = sums => sums.received_usd !== '0' || sums.paid_usd !== '0';
-const modelLabel = modelId => allModels().find(model => model.model_id === modelId)?.name
-  ?? state.wanted.find(model => model.model_id === modelId)?.name ?? `${modelId.slice(0, 12)}…`;
+// A model as the page names it, with its exact id on hover; one no longer listed by the name it
+// was asked for, else by the start of its id. HTML: names go through esc.
+function modelLabel(modelId) {
+  const known = allModels().find(model => model.model_id === modelId);
+  if (known) return `<span title="${esc(`${nameText(known)}. Model ID ${modelId}`)}">${esc(modelName(known).full)}</span>`;
+  return `<span title="${esc(modelId)}">${esc(state.wanted.find(model => model.model_id === modelId)?.name ?? `${modelId.slice(0, 12)}…`)}</span>`;
+}
 const peerLabel = peerId => peerName(state.peers.find(peer => peer.peer_id === peerId) ?? { peer_id: peerId });
 
 // Served above the line and used below it, one bar each per day. The bars stretch to the
@@ -2453,7 +2527,7 @@ function activityChart(days) {
 }
 
 const ACTIVITY_GROUPS = {
-  model: { title: 'Model', rows: summary => summary.by_model, label: row => esc(modelLabel(row.model_id)), money: false },
+  model: { title: 'Model', rows: summary => summary.by_model, label: row => modelLabel(row.model_id), money: false },
   peer: { title: 'Peer', rows: summary => summary.by_peer, label: row => esc(peerLabel(row.peer_id)), money: true },
   day: { title: 'Day (UTC)', rows: summary => summary.by_day.filter(day => day.served || day.used || hasMoney(day)).reverse(), label: row => row.day, money: true },
 };
@@ -2662,10 +2736,19 @@ function answerNote(answer, model) {
   return chatNote('peer', [who, ...figures, cost].filter(Boolean).join(' · '), title);
 }
 
+// The model that wrote a reply, as the page shows it, with the id it was served as (`served`,
+// what the reply itself names). A model no longer listed is named by that id alone.
+function answeredModel(answer, served) {
+  const known = state && answer.model_id && allModels().find(model => model.model_id === answer.model_id);
+  if (!known) return served;
+  const { full } = modelName(known);
+  return full === served || !served ? full : `${full}, served as ${served}`;
+}
+
 // The notes under a reply: who answered it and how, and how it ended if it did not finish.
 // Empty for any other message.
 function replyNotes({ answered_by: answer, model_name: model, truncated, stopped }) {
-  const answered = answer ? answerNote(answer, model ?? '') : '';
+  const answered = answer ? answerNote(answer, answeredModel(answer, model ?? '')) : '';
   return answered
     + (truncated ? chatNote('err', 'Cut short: the reply stopped before it was finished') : '')
     + (stopped ? chatNote('', 'Stopped') : '');
@@ -2864,10 +2947,11 @@ function renderModelPicker() {
   const conversation = currentChat();
   const models = chatModels();
   const selected = chatModel();
-  $('chat-model-name').textContent = selected ? selected.name : 'No model yet';
+  $('chat-model-name').textContent = selected ? shownName(selected).title : 'No model yet';
+  $('chat-model').title = selected ? nameText(selected) : '';
 
-  const option = (m, meta) => `<button type="button" class="picker-option" role="option" data-model-id="${esc(m.model_id)}" aria-selected="${m.model_id === selected?.model_id}">
-      <span class="picker-name">${esc(m.name)}</span>
+  const option = (m, meta) => `<button type="button" class="picker-option" role="option" data-model-id="${esc(m.model_id)}" aria-selected="${m.model_id === selected?.model_id}" title="${esc(nameText(m))}">
+      <span class="picker-name">${nameHtml(m)}</span>
       <span class="picker-meta">${esc(meta)}</span>
     </button>`;
   const fileMeta = m => [formatOf(m), fmtSize(m.file_bytes), !m.verified && 'not verified', ...(m.local ? [shareState(m).text] : [m.source, `${priceText(m.price)} per M tokens`])].filter(Boolean).join(' · ');
@@ -2878,7 +2962,8 @@ function renderModelPicker() {
     || `<p class="picker-empty">${NO_MODEL_NOTICE}</p>`;
 
   const where = !selected ? 'No engine or peer serves a model' : selected.local ? `On ${selected.listing ? 'your machines' : placeOf(selected)}` : `Through ${selected.listing ? plural(selected.providers, 'peer') : selected.source}`;
-  $('chat-status').textContent = [where, selected?.listing && conversation.min_bits_per_weight !== undefined && bitsText(conversation.min_bits_per_weight)].filter(Boolean).join(' · ');
+  const servedAs = selected && shownName(selected).served_as;
+  $('chat-status').textContent = [where, servedAs && `served as ${servedAs}`, selected?.listing && conversation.min_bits_per_weight !== undefined && bitsText(conversation.min_bits_per_weight)].filter(Boolean).join(' · ');
   $('chat-status').dataset.tone = selected ? (selected.local ? 'ok' : 'peer') : '';
 
   part('chat-route').html = ['<option value="">Balanced</option>', ...state.route_sorts.map(sort => `<option value="${esc(sort)}">${esc(ROUTE_NAMES[sort] ?? sort)}</option>`)].join('');

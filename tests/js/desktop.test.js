@@ -297,6 +297,32 @@ test('the folder an engine in a container names is mapped to this device\'s in S
   assert.equal((await facts()).source, null);
 });
 
+test('a model its engine serves under an id of its own is listed and picked by the model its file says it is, and still answers by that id', { timeout: TIMEOUT_MS }, async t => {
+  const folder = await realpath(await scratchDir());
+  await writtenRad(join(folder, 'flash.rad'), MOE_RAD);
+  const engine = await startKeyedEngine(t, '', 'flashnext', '', { root: '/models/flash.rad' });
+  const { page, node } = await launchApp(t, { ...ALONE, engines: [engine.url], engine_paths: { [engine.url]: { '/models': folder } } });
+  await acceptNotice(page);
+  const read = await pushedStateWhen(node, state => state.engines[0]?.models[0]?.facts.converted_from === 'Qwen/Qwen3.8-Flash-Next');
+  const [{ model_id }] = read.engines[0].models;
+
+  // The row and the picker lead with the model its container was converted from, and give the engine's id beside it.
+  await page.locator('#nav [data-filter="local"]').click();
+  const name = await page.locator(`#models-tbody tr[data-model-id="${model_id}"] td.name`).innerText();
+  assert.ok(name.startsWith('Qwen3.8-Flash-Next') && name.includes(engine.model), name);
+  await page.locator('#nav [data-view="chat"]').click();
+  await page.locator('#chat-model').click();
+  const option = await page.locator(`#model-menu [data-model-id="${model_id}"]`).innerText();
+  assert.ok(option.startsWith('Qwen3.8-Flash-Next') && option.includes(engine.model), option);
+  await page.locator(`#model-menu [data-model-id="${model_id}"]`).click();
+
+  // A chat asks for the exact model and its engine answers under its own id, which the API also takes.
+  const { body, reply } = await chatIn(page, 'Once upon a time');
+  assert.deepEqual([body.model, reply.answered_by.mode, reply.answered_by.model_id, reply.model_name], [model_id, 'local', model_id, engine.model]);
+  const byId = await request(node, 'POST', '/v1/chat/completions', { ...CHAT, model: engine.model });
+  assert.deepEqual([byId.status, byId.body.sidecar.model_id], [200, model_id]);
+});
+
 test('an engine behind a key is added with its key in the settings, and its model is given a size, a price, a source and a quantization of its own', { timeout: TIMEOUT_MS }, async t => {
   const engine = await startKeyedEngine(t, 'tunnel-key', 'remote-model');
   const { page, profile, node } = await launchApp(t, ALONE);

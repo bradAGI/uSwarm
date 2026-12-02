@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 
 import {
   DEFAULT_FILTERS, EXPLORE_SORTS, OTHER_LEVEL, SIZE_BUCKETS, apiKindOf, apiSnippet, catalogCapabilities, catalogEntries, catalogQuantizations, filteredCatalog, highestOutputPrice,
-  sortedCatalog, titleOf,
+  sortedCatalog,
 } from '../../lib/explore.js';
 import { STATED_QUANTIZATIONS, statedQuantization } from '../../lib/quantization.js';
 import { networkListings } from '../../lib/listings.js';
@@ -62,10 +62,23 @@ test('a listing of several copies is one entry asked for by the listing, a model
   assert.deepEqual([solo.tokens_per_second, solo.first_token_ms, solo.success_rate], [null, null, null]);
 });
 
-test('a name is split into the model and its publisher at the last slash, and one with no slash has no publisher', () => {
-  assert.deepEqual(titleOf('Qwen/Qwen3-0.6B'), { title: 'Qwen3-0.6B', publisher: 'Qwen' });
-  assert.deepEqual(titleOf('mlx-community/sub/model'), { title: 'model', publisher: 'mlx-community/sub' });
-  assert.deepEqual(titleOf('llama3.2:1b'), { title: 'llama3.2:1b', publisher: null });
+test('an entry is named by what its copies say they are, and a model alone says the id its engine serves it as where that differs', () => {
+  const models = [
+    networkModel('q4', { name: 'qwen-q4', converted_from: 'Qwen/Qwen3-0.6B' }),
+    networkModel('q8', { name: 'qwen-q8', converted_from: 'Qwen/Qwen3-0.6B' }),
+    networkModel('flash', { name: 'flashnext', converted_from: 'Qwen/Qwen3.8-Flash-Next' }),
+    networkModel('declared', { name: 'tunnel', declared_name: 'Stories 260K' }),
+    networkModel('bare', { name: 'org/bare-model' }),
+  ];
+  const named = Object.fromEntries(entriesOf(models).map(entry => [entry.target, [entry.title, entry.publisher, entry.served_as]]));
+  assert.deepEqual(named, {
+    'hf:qwen/qwen3-0.6b': ['Qwen3-0.6B', 'Qwen', null],
+    flash: ['Qwen3.8-Flash-Next', 'Qwen', 'flashnext'],
+    declared: ['Stories 260K', null, 'tunnel'],
+    bare: ['org/bare-model', null, null],
+  });
+  // Search finds a model by the name shown as well as by the id it is served as.
+  for (const query of ['stories', 'tunnel']) assert.deepEqual(ids(filteredCatalog(entriesOf(models), { ...DEFAULT_FILTERS, query })), ['declared']);
 });
 
 test('search finds a listing by its model, its publisher, a copy\'s name or a provider\'s nickname, every word in any case', () => {
