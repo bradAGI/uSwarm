@@ -2131,8 +2131,6 @@ function renderExplore() {
 // --- A model's page ---
 // How this node reaches each peer, once the node says (`connection` on its peers); until then the column is left out.
 const connectionsKnown = () => state.peers.some(peer => Object.hasOwn(peer, 'connection'));
-const connectionText = connection => (typeof connection === 'string' ? connection
-  : connection ? Object.values(connection).filter(value => typeof value === 'string').join(' · ') : '—');
 
 function exploreProviders(entry) {
   const connections = connectionsKnown();
@@ -2148,7 +2146,7 @@ function exploreProviders(entry) {
         <td class="fit num">${fmtSpeed(offer.tokens_per_second)}</td>
         <td class="fit num">${fmtSeconds(offer.first_token_ms)}</td>
         <td class="fit num">${fmtRate(offer.success_rate)}</td>
-        ${connections ? `<td class="fit">${esc(connectionText(peer?.connection))}</td>` : ''}
+        ${connections ? connectionCell(peer?.connection) : ''}
         <td class="fit">${offer.checks ? offerChecks(offer) : '<span class="muted">not checked yet</span>'}</td>
       </tr>`;
   }).join('');
