@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 
 import { ACTIVITY_PERIODS, activityRows, dayOf, periodStart } from '../lib/activity.js';
-import { isListingId, listingOf, localListings, meetsBits, networkListings } from '../lib/listings.js';
+import { asCopy, isListingId, listingIdOf, listingOf, localListings, meetsBits, networkListings } from '../lib/listings.js';
 import { farAboveTypical, suggestedPrice } from '../lib/pricing.js';
 import { DEFAULT_ROUTE, Reply } from '../lib/protocol.js';
 import { ROUTE_SORTS, replySpeed } from '../lib/provider-score.js';
@@ -282,7 +282,10 @@ export class Sidecar extends EventEmitter {
 
   // Asks the engines again what they serve, and tells peers.
   async refreshEngines() {
-    await this.#registry.refresh([...this.#settings.get('engines'), ...this.#cluster.engineUrls()], this.#settings.get('model_sizes'));
+    await this.#registry.refresh(
+      [...this.#settings.get('engines'), ...this.#cluster.engineUrls()],
+      { sizes: this.#settings.get('model_sizes'), sources: this.#settings.get('model_sources') },
+    );
     await this.#loaded.check();
     // Does something only at the first listing after an upgrade from a version in which every model was shared.
     await this.#settings.carryOverSharing(this.#registry.models().map(model => model.name));
@@ -327,8 +330,9 @@ export class Sidecar extends EventEmitter {
     // Sharing a model again is the owner's way of having it asked once more what it can do.
     await this.#registry.askAgain(after.shared_models.filter(name => !before.shared_models.includes(name)));
     // Lookups that were turned on start when the models are described again, a new key is used
-    // once the engine is asked again, and a stated size is taken when the models are described.
-    if (!sameList(before.engines, after.engines) || !sameMap(before.engine_keys, after.engine_keys) || !sameMap(before.model_sizes, after.model_sizes) || before.license_lookup !== after.license_lookup) await this.refreshEngines();
+    // once the engine is asked again, and a stated size or source is taken when the models are described.
+    const described = ['model_sizes', 'model_sources', 'engine_keys'].some(key => !sameMap(before[key], after[key]));
+    if (described || !sameList(before.engines, after.engines) || before.license_lookup !== after.license_lookup) await this.refreshEngines();
     else this.#modelsChanged();
     if (before.start_at_login !== after.start_at_login) this.#shell?.setLoginItem?.(after.start_at_login);
     await this.#cluster.settingsChanged();
@@ -446,8 +450,8 @@ export class Sidecar extends EventEmitter {
       return { locals: first, remotes: first.map(entry => entry.model) };
     }
     if (isListingId(model)) {
-      const inListing = copy => listingOf(copy).listing_id === model;
-      const locals = this.#registry.entries().filter(({ model: own }) => inListing({ ...own, converted_from: own.facts.converted_from }));
+      const inListing = copy => listingOf(copy).listing_id === listingIdOf(model);
+      const locals = this.#registry.entries().filter(({ model: own }) => inListing(asCopy(own)));
       const held = new Set(locals.map(entry => entry.model.model_id));
       return { locals, remotes: [...locals.map(entry => entry.model), ...onNetwork.filter(other => inListing(other) && !held.has(other.model_id))] };
     }

@@ -11,7 +11,7 @@ import { postedPrice } from '../../lib/pricing.js';
 import { RECENT_REQUESTS } from '../../lib/provider-score.js';
 import { modelIdOf } from '../../server/engines.js';
 import {
-  CHAT, ENGINES, MODEL, MODEL_ID, TOKEN_PRICE, idOf, offering, pinned, request, rewrittenGguf, scratchDir, sha256OfFile, sharing,
+  ALONE, CHAT, ENGINES, MODEL, MODEL_ID, TOKEN_PRICE, idOf, offering, pinned, request, rewrittenGguf, scratchDir, sha256OfFile, sharing,
   startKeyedEngine, startNode, startRelay, startUsagelessEngine, stateWhen,
 } from './helpers.js';
 
@@ -20,8 +20,9 @@ const TIMEOUT_MS = 300_000;
 // slow writer waits between tokens: far apart from what llama-server takes for the fixture.
 const SLOW_START_MS = 1500;
 const SLOW_PIECE_MS = 200;
-// Where the fixture's weights come from: the repository its copies below say they were converted from.
-const SOURCE_REPO = 'karpathy/tinyllamas';
+// Where the fixture's weights come from: the repository its copies below say they were converted from, written
+// in a case of its own, which the hub takes as the same repository.
+const SOURCE_REPO = 'Karpathy/TinyLlamas';
 const run = promisify(execFile);
 
 test('a route puts first the cheaper, the faster or the quicker provider where the balanced order would not, and a request\'s peers and price limit are honored', { timeout: TIMEOUT_MS }, async t => {
@@ -118,7 +119,7 @@ test('copies that declare the same source are one listing, which routes across t
   const consumer = await startNode(t, pinned(relay), consumerDir);
   await offering(consumer, full, q8, bare);
   const [fullId, q8Id] = await Promise.all([fullCopy, q8Copy].map(async path => modelIdOf({ kind: 'sha256', value: await sha256OfFile(path) })));
-  const listingId = `hf:${SOURCE_REPO}`;
+  const listingId = `hf:${SOURCE_REPO.toLowerCase()}`;
 
   const { network_listings: listings } = await stateWhen(consumer, state => state.network_listings.length === 2);
   const listing = listings.find(entry => entry.listing_id === listingId);
@@ -148,8 +149,8 @@ test('copies that declare the same source are one listing, which routes across t
   // When one copy's provider refuses, another copy answers.
   q8.sidecar.toggleSharing();
   assert.deepEqual(await answeredBy(listingId, { sort: 'price' }), [fullId, idOf(full)]);
-  // A node that holds a copy answers a listing from it.
-  const own = await request(full, 'POST', '/v1/chat/completions', { ...CHAT, model: listingId });
+  // A node that holds a copy answers a listing from it, whatever case the repository is asked for in.
+  const own = await request(full, 'POST', '/v1/chat/completions', { ...CHAT, model: `hf:${SOURCE_REPO}` });
   assert.deepEqual([own.status, own.body.sidecar.mode, own.body.sidecar.model_id], [200, 'local', fullId]);
 
   // Each reply was billed and receipted as the exact file that gave it.
@@ -157,6 +158,43 @@ test('copies that declare the same source are one listing, which routes across t
   await consumer.close();
   const receipts = (await readFile(join(consumerDir, 'receipts.jsonl'), 'utf8')).trimEnd().split('\n').map(line => JSON.parse(line));
   assert.deepEqual(receipts.map(receipt => receipt.model_id).sort(), [q8Id, fullId, q8Id, fullId].sort());
+});
+
+test('weights nothing can be read of join the listing of the source their owner states, which peers are told and a restart keeps, and are still billed as their own model', { timeout: TIMEOUT_MS }, async t => {
+  // An engine of custom weights that reports only a name, beside a file that declares the source itself.
+  const declaring = await rewrittenGguf(MODEL, join(await scratchDir(), 'declaring.gguf'), { 'general.source.repo_url': `https://huggingface.co/${SOURCE_REPO}` });
+  const [custom, declared, relay] = await Promise.all([startKeyedEngine(t, '', 'flashnext'), ENGINES['llama-server'](t, declaring, { alias: 'declared' }), startRelay(t)]);
+  const ownerDir = await scratchDir();
+  const owner = await startNode(t, { ...pinned(relay), ...sharing(custom), model_sources: { flashnext: SOURCE_REPO } }, ownerDir);
+  const other = await startNode(t, { ...pinned(relay), ...sharing(declared) });
+  const consumerDir = await scratchDir();
+  const consumer = await startNode(t, pinned(relay), consumerDir);
+  await offering(consumer, owner, other);
+  const listingId = `hf:${SOURCE_REPO.toLowerCase()}`;
+  const customId = modelIdOf(null, 'flashnext');
+
+  const ownFacts = node => node.sidecar.state().engines[0].models[0].facts;
+  assert.deepEqual([ownFacts(owner).converted_from, ownFacts(owner).source_stated], [SOURCE_REPO, true]);
+  assert.deepEqual(owner.sidecar.state().local_listings.map(listing => [listing.listing_id, listing.base]), [[listingId, SOURCE_REPO]]);
+  // Peers are told the source as a claim like any other, and group the model with the copies that declare it.
+  const { network_models: models, network_listings: listings } = await stateWhen(consumer, state => state.network_listings.some(listing => listing.listing_id === listingId && listing.copies.length === 2));
+  const offered = models.find(model => model.model_id === customId);
+  assert.deepEqual([offered.converted_from, offered.verified], [SOURCE_REPO, false]);
+  assert.deepEqual(listings.find(listing => listing.listing_id === listingId).copies.map(copy => copy.model_id).sort(), [customId, ...models.filter(model => model.model_id !== customId).map(model => model.model_id)].sort());
+
+  // Asked for by the listing, it answers as itself, and is billed and receipted as itself.
+  const answer = await request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: listingId, mode: 'p2p', provider: { only: [idOf(owner)] } });
+  assert.equal(answer.status, 200, JSON.stringify(answer.body));
+  assert.deepEqual([answer.body.sidecar.model_id, answer.body.sidecar.peer], [customId, idOf(owner)]);
+  await stateWhen(consumer, state => state.receipts_held === 1);
+  await consumer.close();
+  const [receipt] = (await readFile(join(consumerDir, 'receipts.jsonl'), 'utf8')).trimEnd().split('\n').map(line => JSON.parse(line));
+  assert.equal(receipt.model_id, customId);
+
+  // The statement is a setting, so the model is in the same listing after a restart.
+  await owner.close();
+  const restarted = await startNode(t, ALONE, ownerDir);
+  assert.deepEqual([ownFacts(restarted).converted_from, ownFacts(restarted).source_stated], [SOURCE_REPO, true]);
 });
 
 test('a request falls back on the models it lists, in order, when one finds no provider that answers, and never once a reply has begun', { timeout: TIMEOUT_MS }, async t => {

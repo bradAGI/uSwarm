@@ -33,20 +33,20 @@ const stricter = (a, b) => (STRICTNESS.indexOf(a) > STRICTNESS.indexOf(b) ? a : 
 test('a model is under the license it declares, whatever it is called', () => {
   // A name that reads like one model says nothing: only the declaration counts.
   for (const name of ['qwen2.5:0.5b', 'meta-llama/Llama-3.3-70B-Instruct', 'codestral:latest', 'x']) {
-    assert.deepEqual(licenseOf(declaring(null, name)), { ...UNKNOWN, declared: null, provenance: check('none-stated', 'model-file'), base_check: null }, name);
+    assert.deepEqual(licenseOf(declaring(null, name)), { ...UNKNOWN, declared: null, provenance: check('none-stated', 'model-file'), base_check: null, stated_source: null }, name);
     const record = licenseOf(declaring(hub('mit'), name));
     assert.deepEqual([record.license, record.paid_serving, record.sharing, record.declared], ['MIT', 'allowed', 'allowed', hub('mit')], name);
   }
   const research = { id: 'other', name: 'mnpl', link: 'https://mistral.ai/licenses/MNPL-0.1.md' };
   assert.deepEqual(licenseOf(declaring(research)), {
-    license: LICENSE_TERMS.mnpl.name, paid_serving: 'forbidden', sharing: 'forbidden', conditions: LICENSE_TERMS.mnpl.conditions, source_url: LICENSE_TERMS.mnpl.text_url, declared: research, provenance: from('model-file'), base_check: null,
+    license: LICENSE_TERMS.mnpl.name, paid_serving: 'forbidden', sharing: 'forbidden', conditions: LICENSE_TERMS.mnpl.conditions, source_url: LICENSE_TERMS.mnpl.text_url, declared: research, provenance: from('model-file'), base_check: null, stated_source: null,
   });
 });
 
 test('every license says where it was read, and one that is undeclared or unread is shared for credit and never sold', () => {
   for (const id of Object.keys(LICENSE_TERMS)) {
     const record = licenseOf(declaring(hub(id)));
-    assert.deepEqual(Object.keys(record).sort(), [...Object.keys(UNKNOWN), 'declared', 'provenance', 'base_check'].sort(), id);
+    assert.deepEqual(Object.keys(record).sort(), [...Object.keys(UNKNOWN), 'declared', 'provenance', 'base_check', 'stated_source'].sort(), id);
     assert.ok(PERMISSIONS.includes(record.paid_serving) && PERMISSIONS.includes(record.sharing), id);
     assert.equal(new URL(record.source_url).protocol, 'https:', id);
     assert.equal(maySell(record), record.paid_serving === 'allowed', id);
@@ -71,11 +71,11 @@ test('the owner\'s override replaces what the model declares, for exactly the na
   const research = hub('mrl');
 
   assert.deepEqual(licenseOf(declaring(research, 'mistral-large:123b'), overrides), {
-    license: 'Mistral commercial license', paid_serving: 'allowed', sharing: 'allowed', conditions: [], source_url: 'https://example.com/terms', declared: research, provenance: from('owner'), base_check: null,
+    license: 'Mistral commercial license', paid_serving: 'allowed', sharing: 'allowed', conditions: [], source_url: 'https://example.com/terms', declared: research, provenance: from('owner'), base_check: null, stated_source: null,
   });
-  assert.deepEqual(licenseOf(declaring(null, 'my-model'), overrides), { ...UNKNOWN, paid_serving: 'allowed', sharing: 'allowed', declared: null, provenance: from('owner'), base_check: null });
+  assert.deepEqual(licenseOf(declaring(null, 'my-model'), overrides), { ...UNKNOWN, paid_serving: 'allowed', sharing: 'allowed', declared: null, provenance: from('owner'), base_check: null, stated_source: null });
   // What an override leaves out is unknown: it replaces the declared license's verdict, it does not amend it.
-  assert.deepEqual(licenseOf(declaring(hub('apache-2.0'), 'qwen2.5:0.5b'), overrides), { ...UNKNOWN, sharing: 'forbidden', declared: hub('apache-2.0'), provenance: from('owner'), base_check: null });
+  assert.deepEqual(licenseOf(declaring(hub('apache-2.0'), 'qwen2.5:0.5b'), overrides), { ...UNKNOWN, sharing: 'forbidden', declared: hub('apache-2.0'), provenance: from('owner'), base_check: null, stated_source: null });
   assert.deepEqual(licenseOf(declaring(research, 'mistral-large:latest'), overrides), licenseOf(declaring(research, 'mistral-large:latest')));
   // A name that is a property of every object is not an override.
   assert.equal(licenseOf(declaring(hub('mit'), 'constructor'), overrides).license, 'MIT');
@@ -103,7 +103,7 @@ test('every license shown says what was checked, and only a license found decide
     assert.deepEqual(provenance, checked, label);
     assert.ok(CHECK_STATUSES.includes(provenance.status), label);
     // A page that states nothing, a lookup that failed and one never made leave every permission unknown.
-    assert.deepEqual(verdict, license ? declared : { ...UNKNOWN, declared: null, base_check: null }, label);
+    assert.deepEqual(verdict, license ? declared : { ...UNKNOWN, declared: null, base_check: null, stated_source: null }, label);
     // The owner's word outranks any of them, and is then all that is cited.
     assert.deepEqual(licenseOf(model, { 'a-model': { sharing: 'forbidden' } }).provenance, from('owner'), label);
   }
@@ -156,7 +156,7 @@ test('every base is checked: one that differs is a conflict, and one that cannot
 test('a license is never taken from a base when the conversion declares none', () => {
   for (const base of Object.keys(LICENSE_TERMS)) {
     const record = licenseOf(conversion(null, [['someone/base', hub(base)]]));
-    assert.deepEqual(record, { ...UNKNOWN, declared: null, provenance: check('none-stated', 'hugging-face', LOOKED_UP), base_check: null }, base);
+    assert.deepEqual(record, { ...UNKNOWN, declared: null, provenance: check('none-stated', 'hugging-face', LOOKED_UP), base_check: null, stated_source: null }, base);
   }
 });
 

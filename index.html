@@ -1166,6 +1166,18 @@ function sizeFact(model) {
   return ['Size', `<span class="inline">${field}<button class="btn" data-set-size="${esc(model.name)}">Set</button></span> <span class="muted">${note}</span>`];
 }
 
+// The repository a model's weights are a copy of: for a local model the model's own declaration,
+// or else the owner's statement of it, which the owner can make, change or take back here.
+function sourceFact(model) {
+  if (!model.local) return model.converted_from ? [['Converted from', `${hubLink(model.converted_from)}, by the peers' account`]] : [];
+  if (model.converted_from && !model.source_stated) return [['Converted from', `${hubLink(model.converted_from)}, as the model declares it`]];
+  const field = `<input type="text" id="model-source" value="${esc(model.source_stated ? model.converted_from : '')}" placeholder="org/repository" spellcheck="false" aria-label="Hugging Face repository its weights were converted from">`;
+  const note = model.source_stated
+    ? 'As you stated it. Peers are told this and nothing verifies it: it puts this model in that repository\'s listing, where it is still billed and spot-checked as itself.'
+    : 'Not declared by the model. If you know the Hugging Face repository its weights were converted from, state it to list this model with the other copies of it. Peers are told this and nothing verifies it.';
+  return [['Converted from', `<span class="inline">${field}<button class="btn" data-set-source="${esc(model.name)}">Set</button></span> <span class="muted">${note}</span>`]];
+}
+
 // The two parts of a price, with what each is called where the owner sets it.
 const PRICE_PARTS = [['input', 'Input / M', 'to read'], ['output', 'Output / M', 'to write']];
 
@@ -1300,6 +1312,10 @@ const baseFact = base => [
 // came from names the models it was made from, what their cards declare is shown beside it;
 // it is never taken for this model's own.
 function licenseFacts({ license, sellable, base_models: bases }) {
+  const statedSource = license.stated_source ? [[
+    'Stated source',
+    `${hubLink(license.stated_source.model)}: ${license.stated_source.declared ? `${licenseText(license.stated_source)}. ` : ''}${CHECK_WORDS[license.stated_source.provenance.status](license.stated_source.provenance)}. Not taken as this model's license, since only your word ties these weights to that repository: if they are under its terms, state them in <code>licenses.json</code> in the data directory`,
+  ]] : [];
   const source = /^https?:\/\//.test(license.source_url ?? '')
     ? `<a href="${esc(license.source_url)}" target="_blank" rel="noopener">${esc(license.source_url)}</a>`
     : esc(license.source_url ?? 'None on record');
@@ -1310,6 +1326,7 @@ function licenseFacts({ license, sellable, base_models: bases }) {
     ['License', licenseText(license)],
     ['Where checked', CHECK_WORDS[license.provenance.status](license.provenance)],
     ...madeFrom,
+    ...statedSource,
     ['Sharing', PERMISSIONS[license.sharing]],
     ['Paid serving', `${PERMISSIONS[license.paid_serving]}${sellable ? '' : '. This model will not be sold'}`],
     ['Conditions', license.conditions.map(esc).join('<br>') || 'None on record'],
@@ -1412,6 +1429,7 @@ const MODEL_TABS = {
     return sharing + facts([
       [model.local ? 'Engine\'s name' : 'Peers\' name', esc(model.name)],
       ['Declared name', esc(model.declared_name ?? 'None')],
+      ...sourceFact(model),
       ['Runs on', esc(model.local ? `This device, through ${model.source}` : `${model.source} on the network, by their account of it`)],
       ...(model.cluster ? [['Spread across', `This device and ${model.cluster.helpers.map(helper => esc(machineName(helper.peer_id))).join(', ')}, your own machines`]] : []),
       ['Format', esc(formatOf(model)) || 'Not known'],
@@ -1881,6 +1899,8 @@ $('model-pane').addEventListener('click', e => {
   }
   const unshare = e.target.closest('[data-unshare]');
   if (unshare) return shareModels(unshare, state.settings.shared_models.filter(name => name !== unshare.dataset.unshare));
+  const source = e.target.closest('[data-set-source]');
+  if (source) return setPerModel(source, 'model_sources', [$('model-source')], source.dataset.setSource, $('model-source').value.trim() || undefined);
   const size = e.target.closest('[data-set-size]');
   if (size) {
     const gigabytes = numberIn($('model-size'));

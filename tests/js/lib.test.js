@@ -635,7 +635,7 @@ const FULL_CHAT = {
 const FINGERPRINT = { kind: 'sha256', value: 'ab'.repeat(32) };
 const CATALOG_ENTRY = {
   model_id: 'f'.repeat(64), name: 'qwen2.5:0.5b', price: { input: 100_000, output: 400_000 }, fingerprint: FINGERPRINT, verified: true,
-  parameters: 494_032_768, bits_per_weight: 6.44, format: 'gguf', converted_from: 'qwen/qwen2.5-0.5b-instruct', file_bytes: 397_821_952, active_bytes: 120_000_000,
+  parameters: 494_032_768, bits_per_weight: 6.44, format: 'gguf', converted_from: 'Qwen/Qwen2.5-0.5B-Instruct', repository: null, file_bytes: 397_821_952, active_bytes: 120_000_000,
   declared_name: 'Qwen2.5 0.5B Instruct', license: 'apache-2.0', loaded: true, ollama_tag: 'qwen2.5:0.5b',
   capabilities: ['chat', 'completions', 'tools'],
 };
@@ -645,7 +645,8 @@ const VALID_MESSAGES = [
   { type: 'announce', nickname: 'ada' },
   { type: 'announce', nickname: '' },
   { type: 'peers', peers: [{ peer_id: 'b'.repeat(32), address: 'endpointabc' }] },
-  { type: 'catalog', models: [CATALOG_ENTRY, { ...CATALOG_ENTRY, fingerprint: null, verified: false, parameters: null, bits_per_weight: null, format: null, converted_from: null, file_bytes: null, active_bytes: null, declared_name: null, license: null, loaded: false, ollama_tag: null, capabilities: [] }] },
+  { type: 'catalog', models: [CATALOG_ENTRY, { ...CATALOG_ENTRY, fingerprint: null, verified: false, parameters: null, bits_per_weight: null, format: null, converted_from: null, repository: null, file_bytes: null, active_bytes: null, declared_name: null, license: null, loaded: false, ollama_tag: null, capabilities: [] },
+    { ...CATALOG_ENTRY, fingerprint: { kind: 'hf-revision', value: `huggingfacetb/smollm2-360m-instruct@${'c'.repeat(40)}` }, converted_from: null, repository: 'HuggingFaceTB/SmolLM2-360M-Instruct' }] },
   { type: 'wanted', models: [WANTED_ENTRY, { model_id: 'e'.repeat(64), name: null, fingerprint: null, ollama_tag: null }] },
   { type: 'wanted', models: [] },
   { type: 'request', job_id: 'job1', model_id: 'f'.repeat(40), price: { input: 3, output: 12 }, nonce: 'bm9uY2U=', request: FULL_CHAT },
@@ -814,7 +815,7 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
   // What is left of an entry is of the right type or absent, and an entry is fingerprinted only by a fingerprint that holds up.
   assert.deepEqual(catalog.models, [{
     model_id: '"><img src=x>', name: '', price: PRICE, fingerprint: null, verified: false,
-    parameters: null, bits_per_weight: null, format: null, converted_from: null, file_bytes: null, active_bytes: null, declared_name: null, license: null, loaded: null, ollama_tag: null, capabilities: [],
+    parameters: null, bits_per_weight: null, format: null, converted_from: null, repository: null, file_bytes: null, active_bytes: null, declared_name: null, license: null, loaded: null, ollama_tag: null, capabilities: [],
   }]);
   // The active size is part of the file: a claim of more, or of none, leaves the size of the file.
   const sized = activeBytes => parseMessage(JSON.stringify({ type: 'catalog', models: [{ ...CATALOG_ENTRY, active_bytes: activeBytes }] })).models[0].active_bytes;
@@ -823,6 +824,11 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
   // Only capabilities this version knows are read from a catalog, each once.
   const claimed = parseMessage(JSON.stringify({ type: 'catalog', models: [{ ...CATALOG_ENTRY, capabilities: ['tools', 'teleport', 'tools', 7, 'chat'] }] }));
   assert.deepEqual(claimed.models[0].capabilities, ['chat', 'tools']);
+  // A repository is named, in any case, only beside the revision fingerprint that names it: other words for it are dropped.
+  const served = { kind: 'hf-revision', value: `qwen/qwen3-0.6b@${'c'.repeat(40)}` };
+  const named = (fingerprint, repository) => parseMessage(JSON.stringify({ type: 'catalog', models: [{ ...CATALOG_ENTRY, fingerprint, repository }] })).models[0].repository;
+  assert.deepEqual([named(served, 'Qwen/Qwen3-0.6B'), named(served, 'Qwen/Qwen3-4B'), named(served, 'Qwen/../Qwen3-0.6B'), named(FINGERPRINT, 'Qwen/Qwen3-0.6B'), named(null, 'Qwen/Qwen3-0.6B')],
+    ['Qwen/Qwen3-0.6B', null, null, null, null]);
 
   // A wanted entry keeps only an id of the right shape and what is well formed beside it, once per model.
   const wanted = parseMessage(JSON.stringify({

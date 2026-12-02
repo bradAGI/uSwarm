@@ -30,12 +30,20 @@
 //   base_licenses    for a license read from a card that names base models, what each of
 //                    their cards declares, as [{ model, license, check }]: only ever
 //                    compared with the model's own license, never put in its place
-//   converted_from   the Hugging Face repository, in lowercase, whose weights these are a
-//                    conversion or quantization of, as the model itself declares it: a GGUF
+//   converted_from   the Hugging Face repository whose weights these are a conversion or
+//                    quantization of, as the model itself declares and writes it: a GGUF
 //                    header's `general.source.repo_url`, or a card's one `base_model` with
 //                    `base_model_relation: quantized`. A GGUF header's `general.base_model.*`
 //                    and a card's other base models name parents, which are other weights
-//   fingerprint      { kind, value } naming the exact weights, of a kind in lib/protocol.js
+//   source_stated    true when `converted_from` is the owner's statement (`model_sources`),
+//                    which is taken only for a model of which nothing here read one
+//   source_license   for a stated source, what that repository's card declares, as
+//                    { model, license, check }: shown beside the model's own license and never
+//                    put in its place, since nothing ties these weights to that repository but
+//                    the owner's word
+//   repository       for weights served straight from a repository in the Hugging Face cache,
+//                    that repository as the engine names it; the fingerprint holds it in lowercase
+//   fingerprint     { kind, value } naming the exact weights, of a kind in lib/protocol.js
 //   hashing          true while a fingerprint is still being worked out
 //   manifest_digest  from Ollama, the digest of the tag's manifest, which covers the
 //                    template and parameters as well as the weights
@@ -67,7 +75,7 @@ const isCapabilities = found => found !== null && typeof found === 'object' && C
 
 export const SOURCES = ['gguf-file', 'ollama', 'hf-cache', 'engine'];
 
-const FACT_FIELDS = ['format', 'parameters', 'bits_per_weight', 'file_bytes', 'active_bytes', 'architecture', 'declared_name', 'license', 'license_check', 'base_models', 'base_licenses', 'converted_from', 'fingerprint', 'manifest_digest'];
+const FACT_FIELDS = ['format', 'parameters', 'bits_per_weight', 'file_bytes', 'active_bytes', 'architecture', 'declared_name', 'license', 'license_check', 'base_models', 'base_licenses', 'converted_from', 'source_license', 'repository', 'fingerprint', 'manifest_digest'];
 
 const NO_CHECK = Object.freeze({ status: null, source: null, url: null, checked_at: null, failure: null, retry_at: null, reason: null });
 const notLookedUp = reason => ({ ...NO_CHECK, status: 'not-looked-up', reason });
@@ -75,7 +83,7 @@ const notLookedUp = reason => ({ ...NO_CHECK, status: 'not-looked-up', reason })
 const readFrom = (source, license, answer = null) => ({ ...NO_CHECK, status: license ? 'stated' : 'none-stated', source, url: answer?.url ?? null, checked_at: answer?.checked_at ?? null });
 const LOOKING_UP = Object.freeze({ ...NO_CHECK, status: 'looking-up', source: 'hugging-face' });
 
-const NOTHING = Object.freeze({ source: null, ...Object.fromEntries(FACT_FIELDS.map(field => [field, null])), license_check: notLookedUp('not-hugging-face'), hashing: false, size_stated: false });
+const NOTHING = Object.freeze({ source: null, ...Object.fromEntries(FACT_FIELDS.map(field => [field, null])), license_check: notLookedUp('not-hugging-face'), hashing: false, size_stated: false, source_stated: false });
 
 // The facts with the owner's statement of the size, `stated` bytes or undefined, filled in
 // where nothing read one. A size read from the weights or reported by the engine is never replaced.
@@ -232,16 +240,17 @@ export class ModelFacts extends EventEmitter {
   // `url` is the engine's OpenAI base URL. Every name gets a record: an engine that cannot
   // say and a file that cannot be read leave the fields null. Files and the Hugging Face
   // cache are read only for an engine on this machine; what an engine states of itself is
-  // taken from any engine the owner chose. `statedSizes` maps a model's name to the size its
-  // owner stated (the `model_sizes` setting), used only where no size could be read.
-  async describe({ url, apiKey, statedSizes = {} }, names) {
+  // taken from any engine the owner chose. `stated` holds what the owner stated of models by
+  // name, each used only where nothing could be read: `sizes`, the size of the weights (the
+  // `model_sizes` setting), and `sources`, the repository they were converted from (`model_sources`).
+  async describe({ url, apiKey, stated: { sizes = {}, sources = {} } = {} }, names) {
     const api = url.replace(/\/+$/, '');
     const root = OPENAI_SUFFIX.test(api) ? api.replace(OPENAI_SUFFIX, '') : null;
     const onThisMachine = LOOPBACK_HOST.test(new URL(api).hostname);
     const factsOf = (root && (await this.#ollama(root, apiKey) ?? await this.#llamaServer(root, api, apiKey, onThisMachine)))
       ?? (onThisMachine ? await this.#servedFromHubCache(api, apiKey) : () => NOTHING);
     const described = async name => {
-      const facts = withStatedSize(await factsOf(name), statedSizes[name]);
+      const facts = await this.#withStatedSource(withStatedSize(await factsOf(name), sizes[name]), sources[name]);
       // Where a model on another machine came from cannot be read from here.
       return onThisMachine || facts.license_check.status !== 'not-looked-up' ? facts : { ...facts, license_check: notLookedUp('remote-engine') };
     };
@@ -283,7 +292,7 @@ export class ModelFacts extends EventEmitter {
     // license the conversion does not declare.
     const license = licenseOnCard(card);
     const bases = baseModelsOf(card, repoId);
-    const baseLicenses = license && bases ? await Promise.all(bases.map(base => this.#baseLicense(base))) : null;
+    const baseLicenses = license && bases ? await Promise.all(bases.map(base => this.#cardLicense(base))) : null;
     return record('hf-cache', {
       format: weights && 'safetensors',
       parameters: weights?.parameters ?? null,
@@ -295,6 +304,7 @@ export class ModelFacts extends EventEmitter {
       base_models: bases,
       base_licenses: baseLicenses,
       converted_from: quantizedFromOf(card, repoId),
+      repository: repoId,
       // The hub takes a repository's name in any case, so one spelling stands for all.
       fingerprint: { kind: 'hf-revision', value: `${repoId.toLowerCase()}@${snapshot.commit}` },
     });
@@ -314,7 +324,15 @@ export class ModelFacts extends EventEmitter {
     return { card: null, check: { ...NO_CHECK, status: 'failed', source: 'hugging-face', url, checked_at, failure, retry_at } };
   }
 
-  async #baseLicense(model) {
+  // The facts with the owner's statement of the repository the weights were converted from,
+  // `source` or undefined, filled in where nothing read one, and what that repository's card
+  // declares beside it. A source read from the model is never replaced.
+  async #withStatedSource(facts, source) {
+    if (facts.converted_from !== null || !source) return facts;
+    return { ...facts, converted_from: source, source_stated: true, source_license: await this.#cardLicense(source) };
+  }
+
+  async #cardLicense(model) {
     const { card, check } = await this.#cardOf(model, await findSnapshot(this.#hubCache, model));
     return { model, license: licenseOnCard(card), check };
   }

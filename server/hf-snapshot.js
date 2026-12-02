@@ -110,18 +110,21 @@ export function baseModelsOf(card, repoId) {
   return named.size ? [...named.values()].slice(0, MAX_BASE_MODELS) : null;
 }
 
-// The repository a Hugging Face URL names, in lowercase as the hub matches it, or null for any other text.
+// Whether `id` is a Hugging Face repository id, written in any case.
+export const isRepoId = id => typeof id === 'string' && REPO_ID.test(id);
+
+// The repository a Hugging Face URL names, as the URL writes it, or null for any other text.
 export function hubRepoOf(url) {
   const id = typeof url === 'string' && HUB_PAGE.test(url.trim()) ? url.trim().replace(HUB_PAGE, '').replace(/\/+$/, '') : '';
-  return REPO_ID.test(id) ? id.toLowerCase() : null;
+  return isRepoId(id) ? id : null;
 }
 
-// The repository the card of `repoId` says these weights are a quantization of, in lowercase, or
-// null. Only `base_model_relation: quantized` says so: a base model named without it is what the
-// model was fine-tuned, merged or adapted from, which are other weights.
+// The repository the card of `repoId` says these weights are a quantization of, as the card
+// writes it, or null. Only `base_model_relation: quantized` says so: a base model named without
+// it is what the model was fine-tuned, merged or adapted from, which are other weights.
 export function quantizedFromOf(card, repoId) {
   const bases = card?.base_model_relation === 'quantized' ? baseModelsOf(card, repoId) : null;
-  return bases?.length === 1 ? bases[0].toLowerCase() : null;
+  return bases?.length === 1 ? bases[0] : null;
 }
 
 // config.json as an object, or null when it is absent or is not a JSON object.

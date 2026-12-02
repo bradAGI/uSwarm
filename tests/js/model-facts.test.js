@@ -18,9 +18,9 @@ import { Engine, modelIdOf, publicName } from '../../server/engines.js';
 import { readGguf } from '../../server/gguf-header.js';
 import { countWeights, findSnapshot, hubCacheDir, readConfig } from '../../server/hf-snapshot.js';
 import { LICENSE_TERMS, PERMISSIONS, UNKNOWN_TERMS, licenseKey, termsOf } from '../../server/license-terms.js';
-import { CHECK_STATUSES, LICENSE_SOURCES } from '../../server/licenses.js';
+import { CHECK_STATUSES, LICENSE_SOURCES, licenseOf } from '../../server/licenses.js';
 import { ModelFacts, SOURCES } from '../../server/model-facts.js';
-import { BIG_ENDIAN_MODEL, ENGINES, MLX_MODEL, MODEL, MODEL_FINGERPRINT, MODEL_PARAMETERS, ON_APPLE_SILICON, ROOT, freePort, scratchDir, sha256OfFile, startKeyedEngine, startNode, startUntil, writtenGguf } from './helpers.js';
+import { BIG_ENDIAN_MODEL, ENGINES, MLX_MODEL, MODEL, MODEL_FINGERPRINT, MODEL_PARAMETERS, ON_APPLE_SILICON, ROOT, freePort, rewrittenGguf, scratchDir, sha256OfFile, startKeyedEngine, startNode, startUntil, writtenGguf } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;
 const OLLAMA_TIMEOUT_MS = 900_000;
@@ -32,7 +32,7 @@ const OLLAMA_MANIFEST_TYPE = 'application/vnd.docker.distribution.manifest.v2+js
 const OLLAMA_WEIGHTS_TYPE = 'application/vnd.ollama.image.model';
 // The weights of SmolLM-135M-Instruct, as its publisher's files and every GGUF made from them count them.
 const SMOLLM_PARAMETERS = 134_515_008;
-const EVERY_FIELD = ['format', 'parameters', 'bits_per_weight', 'file_bytes', 'active_bytes', 'architecture', 'declared_name', 'license', 'license_check', 'base_models', 'base_licenses', 'converted_from', 'fingerprint', 'manifest_digest'];
+const EVERY_FIELD = ['format', 'parameters', 'bits_per_weight', 'file_bytes', 'active_bytes', 'architecture', 'declared_name', 'license', 'license_check', 'base_models', 'base_licenses', 'converted_from', 'repository', 'source_license', 'fingerprint', 'manifest_digest'];
 const COMMIT = 'a'.repeat(40);
 const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] };
 const run = promisify(execFile);
@@ -84,7 +84,7 @@ async function cachedCard(cacheDir, repoId, frontMatter) {
 
 function assertWellFormed(facts) {
   assert.ok(facts.source === null || SOURCES.includes(facts.source));
-  assert.deepEqual(Object.keys(facts).sort(), ['source', 'hashing', 'size_stated', ...EVERY_FIELD].sort());
+  assert.deepEqual(Object.keys(facts).sort(), ['source', 'hashing', 'size_stated', 'source_stated', ...EVERY_FIELD].sort());
   if (facts.license) assert.ok(facts.license.id !== null || facts.license.name !== null);
   // Every model says what was checked for its license: a license found says where, and only a lookup has a URL.
   const check = facts.license_check;
@@ -95,9 +95,14 @@ function assertWellFormed(facts) {
   assert.equal(check.reason !== null, check.status === 'not-looked-up');
   // A base's license is only ever compared with one the model declares.
   if (facts.base_licenses) assert.ok(facts.license && facts.base_models.length === facts.base_licenses.length);
+  // A stated source's license is read only beside the source it was stated as.
+  assert.equal(facts.source_license !== null, facts.source_stated);
+  if (facts.source_stated) assert.equal(facts.source_license.model, facts.converted_from);
   if (facts.parameters !== null) assert.ok(Number.isSafeInteger(facts.parameters) && facts.parameters > 0);
   // Whatever fingerprint a node works out for itself is one a peer would accept on the wire.
   if (facts.fingerprint) assert.deepEqual(normalizeFingerprint(facts.fingerprint), facts.fingerprint);
+  // A repository is named only beside the fingerprint that names it in lowercase.
+  if (facts.repository) assert.ok(facts.fingerprint.value.startsWith(`${facts.repository.toLowerCase()}@`));
 }
 
 test('the license table is well formed, and is keyed by license and not by model', () => {
@@ -149,15 +154,17 @@ test('a GGUF file gives the facts in its header, and its fingerprint once the fi
     base_models: null,
     base_licenses: null,
     converted_from: null,
+    repository: null,
+    source_license: null,
     manifest_digest: null,
   };
 
   // The first answer does not wait for the file to be read; it says the fingerprint is on its way.
   const ready = once(facts, 'changed');
-  assert.deepEqual(await facts.ofGgufFile(MODEL), { ...known, fingerprint: null, hashing: true, size_stated: false });
+  assert.deepEqual(await facts.ofGgufFile(MODEL), { ...known, fingerprint: null, hashing: true, size_stated: false, source_stated: false });
   await ready;
   const read = await facts.ofGgufFile(MODEL);
-  assert.deepEqual(read, { ...known, fingerprint: MODEL_FINGERPRINT, hashing: false, size_stated: false });
+  assert.deepEqual(read, { ...known, fingerprint: MODEL_FINGERPRINT, hashing: false, size_stated: false, source_stated: false });
   assert.equal(termsOf(read.license), UNKNOWN_TERMS);
   assertWellFormed(read);
 });
@@ -197,7 +204,7 @@ test('a GGUF file is a copy of the repository it says it was converted from, and
     elsewhere: { 'general.source.repo_url': 'https://github.com/someone/model' },
     malformed: { 'general.source.repo_url': 'https://huggingface.co/../../etc' },
   };
-  const expected = { converted: 'qwen/qwen2.5-0.5b-instruct', parentOnly: null, elsewhere: null, malformed: null };
+  const expected = { converted: 'Qwen/Qwen2.5-0.5B-Instruct', parentOnly: null, elsewhere: null, malformed: null };
   for (const [name, metadata] of Object.entries(headers)) {
     const path = join(dir, `${name}.gguf`);
     await writtenGguf(path, { metadata: { 'general.architecture': 'llama', ...metadata }, tensors: [['token_embd.weight', 16]] });
@@ -374,13 +381,15 @@ test('a model card declares the license, and the repository and its revision are
     assert.equal(read.source, 'hf-cache', repository);
     assert.deepEqual(read.license, license, repository);
     assert.deepEqual(read.fingerprint, { kind: 'hf-revision', value: `${repository.toLowerCase()}@${COMMIT}` });
+    // The fingerprint names the repository in lowercase, as the hub matches it; the facts keep it as it is written.
+    assert.equal(read.repository, repository);
     assertWellFormed(read);
   }
   for (const absent of ['nobody/never-downloaded', '../../etc']) assert.equal((await facts.ofCachedRepo(absent)).source, null, absent);
 
   // Only a card that says it is a quantization names what its weights are a copy of: a base model
   // named without that is what the model was fine-tuned, merged or adapted from, other weights.
-  const copyOf = { 'bartowski/Qwen_Qwen3-0.6B-GGUF': 'qwen/qwen3-0.6b' };
+  const copyOf = { 'bartowski/Qwen_Qwen3-0.6B-GGUF': 'Qwen/Qwen3-0.6B' };
   for (const [repository] of cards) assert.equal((await facts.ofCachedRepo(repository)).converted_from, copyOf[repository] ?? null, repository);
 
   // A ref that points at a snapshot that is not there names nothing this machine holds.
@@ -425,7 +434,7 @@ test('an MLX model is fingerprinted by the repository and the revision the Huggi
 
   assert.deepEqual([served.source, served.format, served.parameters, served.architecture], ['hf-cache', 'safetensors', SMOLLM_PARAMETERS, 'llama']);
   assert.ok(served.bits_per_weight > 4 && served.bits_per_weight < 5, String(served.bits_per_weight));
-  assert.deepEqual([served.fingerprint, served.hashing], [{ kind: 'hf-revision', value: `${MLX_MODEL.toLowerCase()}@${revision}` }, false]);
+  assert.deepEqual([served.fingerprint, served.repository, served.hashing], [{ kind: 'hf-revision', value: `${MLX_MODEL.toLowerCase()}@${revision}` }, MLX_MODEL, false]);
   assert.equal(described.get('org/never-downloaded').source, null);
   assertWellFormed(served);
 
@@ -442,14 +451,14 @@ test('an owner states the size of a model whose weights this node cannot read, a
   const facts = await openFacts({ hubCache: await scratchDir() });
   const statedSizes = { [engine.model]: 66e9, [silent.model]: 66e9 };
   const sizeOf = async (url, name, stated) => {
-    const described = await describedBy(facts, { url, statedSizes: stated }, name);
+    const described = await describedBy(facts, { url, stated: { sizes: stated } }, name);
     return [described.file_bytes, described.size_stated];
   };
   // An engine that says nothing of its model's size leaves it unknown, until its owner states one.
   assert.deepEqual(await sizeOf(silent.url, silent.model), [null, false]);
   assert.deepEqual(await sizeOf(silent.url, silent.model, statedSizes), [66e9, true]);
   // A stated size is all there is to price from, so it is the active size too.
-  assert.equal((await describedBy(facts, { url: silent.url, statedSizes }, silent.model)).active_bytes, 66e9);
+  assert.equal((await describedBy(facts, { url: silent.url, stated: { sizes: statedSizes } }, silent.model)).active_bytes, 66e9);
   assert.equal((await describedBy(facts, { url: silent.url }, silent.model)).active_bytes, null);
   // A size this node read stands, whatever the owner stated: from the file itself, or as the
   // engine on another machine (here llama-server through the any-address) reported it.
@@ -457,6 +466,35 @@ test('an owner states the size of a model whose weights this node cannot read, a
   assert.deepEqual(await sizeOf(engine.url, engine.model, statedSizes), [read, false]);
   const reported = await sizeOf(engine.url.replace('127.0.0.1', '0.0.0.0'), engine.model, statedSizes);
   assert.ok(reported[0] !== null && reported[0] !== 66e9 && reported[1] === false, String(reported));
+});
+
+test('an owner states the repository a model\'s weights were converted from, which is taken only where nothing read one and never lends the model a license', { timeout: TIMEOUT_MS }, async t => {
+  const declaring = await rewrittenGguf(MODEL, join(await scratchDir(), 'declaring.gguf'), { 'general.source.repo_url': 'https://huggingface.co/Karpathy/TinyLlamas' });
+  const [engine, silent] = await Promise.all([ENGINES['llama-server'](t, declaring), startKeyedEngine(t, '', 'flashnext')]);
+  // The engine of custom weights runs on another machine, as far as this node can tell.
+  const remote = silent.url.replace('127.0.0.1', '0.0.0.0');
+  const hubCache = await scratchDir();
+  const source = 'Qwen/Qwen3-0.6B';
+  await cachedCard(hubCache, source, 'license: apache-2.0');
+  const facts = await openFacts({ hubCache });
+  const sources = { [engine.model]: source, [silent.model]: source };
+  const described = (url, name, stated) => describedBy(facts, { url, stated }, name);
+
+  const bare = await described(remote, silent.model);
+  assert.deepEqual([bare.converted_from, bare.source_stated, bare.source_license], [null, false, null]);
+  const stated = await described(remote, silent.model, { sources });
+  assert.deepEqual([stated.converted_from, stated.source_stated], [source, true]);
+  assertWellFormed(stated);
+  // The card of the repository stated is read, from this device here, and kept beside the model's own
+  // license, which stays undeclared: nothing ties these weights to that repository but the owner's word.
+  assert.deepEqual(stated.source_license, { model: source, license: { id: 'apache-2.0', name: null, link: null }, check: { status: 'stated', source: 'local-card', url: null, checked_at: null, failure: null, retry_at: null, reason: null } });
+  assert.deepEqual([stated.license, stated.license_check], [null, notLookedUp('remote-engine')]);
+  const license = licenseOf({ name: silent.model, facts: stated });
+  assert.deepEqual([license.license, license.sharing, license.paid_serving, license.stated_source.license], ['unknown', 'unknown', 'unknown', LICENSE_TERMS['apache-2.0'].name]);
+
+  // A source the file declares stands, whatever the owner stated.
+  const read = await described(engine.url, engine.model, { sources });
+  assert.deepEqual([read.converted_from, read.source_stated, read.source_license], ['Karpathy/TinyLlamas', false, null]);
 });
 
 test('an engine with nothing to tell a model by, an unreachable one and one on another machine all yield no fingerprint', { timeout: TIMEOUT_MS }, async t => {
