@@ -1,4 +1,5 @@
 // Real pieces for the tests: a Nostr relay, inference servers, and nodes on scratch directories.
+import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
 import { createHash } from 'node:crypto';
@@ -259,11 +260,12 @@ export async function startUnsteadyEngine(t) {
 
 // An engine that answers only requests carrying `key` (tests/keyed-engine.js), or everyone when
 // `key` is empty, and says nothing of its model `model` but its name, so the model's size is
-// unknown, unless it is given the `file` it is to name as the one it loaded. Resolves to
+// unknown, unless it is given the `file` it is to name as the one it loaded. `firstPauseMs` and
+// `piecePauseMs` slow its replies: before the first piece, and between pieces. Resolves to
 // { url, model, authorizations() }, the last resolving to every distinct Authorization header
 // the engine was sent, a missing one as null.
-export async function startKeyedEngine(t, key, model, file = '') {
-  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/keyed-engine.js'), key, model, file], 'stdout', '');
+export async function startKeyedEngine(t, key, model, file = '', { firstPauseMs = 0, piecePauseMs = 0 } = {}) {
+  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/keyed-engine.js'), key, model, file, String(firstPauseMs), String(piecePauseMs)], 'stdout', '');
   const root = `http://127.0.0.1:${line.trim()}`;
   return { url: `${root}/v1`, model, authorizations: async () => (await fetch(`${root}/authorizations`)).json() };
 }
@@ -281,6 +283,27 @@ export const TOKEN_MAX_PRICE = DEFAULT_SETTINGS.max_price * TOKEN_PRICE.output /
 
 // The settings of a node that uses an engine and offers its model to peers, at TOKEN_PRICE: models start private.
 export const sharing = engine => ({ engines: [engine.url], shared_models: [engine.model], ...tokenPriced(engine) });
+
+// Who answered a reply (its `sidecar` object) without what changes from one reply to the next:
+// which exact model answered and how fast. Those are checked for their kind here, so a test can
+// compare the rest whole.
+export function untimed({ model_id, first_token_ms, tokens_per_second, ...answer }) {
+  assert.match(model_id, /^[0-9a-f]{64}$/);
+  assert.ok(first_token_ms === null || (Number.isInteger(first_token_ms) && first_token_ms >= 0), `first_token_ms ${first_token_ms}`);
+  assert.ok(tokens_per_second === null || tokens_per_second > 0, `tokens_per_second ${tokens_per_second}`);
+  return answer;
+}
+
+// A node that announces itself nowhere and uses no iroh relay reaches no public server.
+export const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] };
+// Nodes that share one engine and one relay, at a pinned price so that credit figures are exact.
+// Spot checks are off: a probe is billed and receipted like any request, and one drawn at random
+// after a chat would add to the figures and receipts these tests count (tests/js/spot-check.test.js covers them).
+export const pinned = relay => ({ ...ALONE, nostr_relays: [relay.url], price_floor: 1, price_ceiling: 1, spot_check_every: 0 });
+export const idOf = node => node.sidecar.peerId;
+// Resolves once the peers `node` sees offering a model are exactly `providers`.
+export const offering = (node, ...providers) => stateWhen(node, state =>
+  state.peers.filter(peer => peer.models.length > 0).map(peer => peer.peer_id).sort().join() === providers.map(idOf).sort().join());
 
 // A node on its own scratch directory, listening on a free port, once it has settled. `timeouts`
 // shortens the waits a node has for a peer that stays silent (`replyInactivityMs`, `countersignTimeoutMs`).

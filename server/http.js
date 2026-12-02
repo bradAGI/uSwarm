@@ -111,10 +111,10 @@ async function readJson(request) {
 // fails before then is still answered with an ordinary error status. A client that hangs up
 // cancels its request, down to the engine that is answering it.
 async function answerInference(sidecar, request, response, translate, anthropicEvents) {
-  const { model, mode, stream, request: inference, whole, chunks } = translate(await readJson(request));
+  const { model, mode, route, stream, request: inference, whole, chunks } = translate(await readJson(request));
   const client = new AbortController();
   response.on('close', () => client.abort());
-  const asked = { model, mode, request: inference, signal: client.signal };
+  const asked = { model, mode, route, request: inference, signal: client.signal };
   if (!stream) return sendJson(response, 200, whole(await sidecar.infer(asked)));
   const writer = chunks((data, event) => {
     if (!response.headersSent) response.writeHead(200, EVENT_STREAM_HEADERS);

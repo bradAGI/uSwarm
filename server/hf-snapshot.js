@@ -110,6 +110,20 @@ export function baseModelsOf(card, repoId) {
   return named.size ? [...named.values()].slice(0, MAX_BASE_MODELS) : null;
 }
 
+// The repository a Hugging Face URL names, in lowercase as the hub matches it, or null for any other text.
+export function hubRepoOf(url) {
+  const id = typeof url === 'string' && HUB_PAGE.test(url.trim()) ? url.trim().replace(HUB_PAGE, '').replace(/\/+$/, '') : '';
+  return REPO_ID.test(id) ? id.toLowerCase() : null;
+}
+
+// The repository the card of `repoId` says these weights are a quantization of, in lowercase, or
+// null. Only `base_model_relation: quantized` says so: a base model named without it is what the
+// model was fine-tuned, merged or adapted from, which are other weights.
+export function quantizedFromOf(card, repoId) {
+  const bases = card?.base_model_relation === 'quantized' ? baseModelsOf(card, repoId) : null;
+  return bases?.length === 1 ? bases[0].toLowerCase() : null;
+}
+
 // config.json as an object, or null when it is absent or is not a JSON object.
 export async function readConfig(dir) {
   const text = await readOrNull(join(dir, 'config.json'), 'utf8');

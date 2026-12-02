@@ -7,11 +7,15 @@
 Your node scores every peer that serves the model and asks the best one first. The score uses only what your node has seen for itself, never what a peer says about itself:
 
 - **Success rate** of your last 20 requests to it. A peer you have never asked ranks between a proven one and a failing one, and a reply that stopped midway counts as a failure.
-- **Speed**, in billed tokens per second over those answers, timed from the first piece of each reply to its end. The wait before the first piece is left out: it grows with the length of your own prompt, so it says little about the peer.
+- **Speed**, in billed tokens per second over those answers, timed from the first piece of each reply to its end. The wait before the first piece is left out: it grows with the length of your own prompt, so it says little about the peer. It is timed too, from the request to the first piece, and kept as the peer's **time to first token** (the middle of its recent answers' waits): the balanced score does not use it, and a request that asks for the quickest start sorts by it (see [Routes](#routes)).
 - **Price** it posts for this model: cheaper is better, and a peer asking more than you are willing to pay is not asked at all (see [Prices](economy.md#prices)).
 - **Standing**: your credit with the peer, as far as your node can tell from the receipts it holds. A peer you served, or whose own providers you served, is the likeliest to say yes.
 
 A peer that failed its spot checks for the model (below) is not asked for it at all.
+
+### Routes
+
+A request can ask for another order than the balanced one, the way OpenRouter's `provider.sort` does ([API](api.md#routing)): **price** asks first the peer with which it could cost least, counted by the tokens it reads and writes at each peer's price; **throughput** the peer that wrote fastest for this node; **latency** the one whose first token came soonest. Each puts what it names first and leaves the rest of the score to decide between equals; a peer that is cooling down still comes last, and one that failed spot checks is still not asked. A peer never measured is ranked as if it wrote 20 tokens per second and started in a second. A request can also name the peers to ask first, the only ones to ask, or ones never to ask, by peer id. All of it is the asking node's own business: nothing of it is sent to a peer.
 
 Between two peers that score the same, the one that says it has the model **loaded** now goes first: it answers without spending seconds or minutes reading the weights. It is the peer's own word, so it settles a tie and never outweighs anything above. Each node finds out from its engines, which announce nothing, by asking them every 30 seconds and whenever it lists their models or has just asked a model to chat, and tells its peers when the answer changes. The Models list shows each model as warm, cold, or unknown:
 
@@ -23,7 +27,7 @@ Between two peers that score the same, the one that says it has the model **load
 | LM Studio | The models with loaded instances at `/api/v1/models` |
 | MLX (`mlx_lm.server`) and any other | Unknown: it does not say |
 
-A peer that fails or says it is busy is held back for two seconds, doubling with each failure in a row up to five minutes, and its next answer clears that. While it is held back it is asked only after every other peer. The record of each peer's last 20 answers, and its failures in a row, is kept in `network-memory.json` in the data directory for the 512 peers most recently asked, so a restarted node still knows whom it can rely on; a hold-back lasts minutes at most and ends with the node. Only counts and timings are kept, never what was asked or answered. The Peers list shows each peer's success rate and speed, and every reply in the chat names who answered it.
+A peer that fails or says it is busy is held back for two seconds, doubling with each failure in a row up to five minutes, and its next answer clears that. While it is held back it is asked only after every other peer. The record of each peer's last 20 answers, and its failures in a row, is kept in `network-memory.json` in the data directory for the 512 peers most recently asked, so a restarted node still knows whom it can rely on; a hold-back lasts minutes at most and ends with the node. Only counts and timings are kept, never what was asked or answered. The Peers list shows each peer's success rate, speed and time to first token (`success_rate`, `tokens_per_second` and `first_token_ms` of each of `peers` in the state, and of each offer of a network model), and every reply in the chat names who answered it and how fast.
 
 ## Spot checks
 

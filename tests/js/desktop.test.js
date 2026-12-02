@@ -16,7 +16,7 @@ import { suggestedPrice } from '../../lib/pricing.js';
 import { modelIdOf } from '../../server/engines.js';
 import { SHARING } from '../../server/sharing.js';
 import { startChain } from './chain.js';
-import { CHAT, ENGINES, MODEL, MODEL_FINGERPRINT, MODEL_ID, ROOT, joinAsPeer, pushedStateWhen, request, rewrittenGguf, scratchDir, sharing, startKeyedEngine, startNode, startRelay, stateWhen, TOKEN_MAX_PRICE } from './helpers.js';
+import { ALONE, CHAT, untimed, ENGINES, MODEL, MODEL_FINGERPRINT, MODEL_ID, ROOT, joinAsPeer, pushedStateWhen, request, rewrittenGguf, scratchDir, sharing, startKeyedEngine, startNode, startRelay, stateWhen, TOKEN_MAX_PRICE } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;
 // Port 0: a free port, so the test never collides with a desktop app that is already open.
@@ -26,8 +26,6 @@ const NEVER_IDLE_MINUTES = 10_000_000;
 // A built app to test as well, e.g. dist/mac-arm64/Sidecar.app/Contents/MacOS/Sidecar after `npm run dist -- --dir`.
 const BUILT_APP = process.env.SIDECAR_BUILT_APP;
 
-// A node that announces itself nowhere and uses no iroh relay reaches no public server.
-const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] };
 const readJson = async path => JSON.parse(await readFile(path, 'utf8'));
 const GREEDY = ['--temp', '0'];
 
@@ -185,7 +183,7 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   const shown = await page.evaluate(() => [...window.shownReplies]);
   assert.ok(shown.some(text => text.length > 0 && text.length < history[1].content.length && history[1].content.startsWith(text)), JSON.stringify(shown));
   // Who answered is kept with the reply, so it is still there when the history is drawn again.
-  assert.deepEqual(history[1].answered_by, { mode: 'local', peer: null, nickname: null, price: null, credits: 0, truncated: false });
+  assert.deepEqual(untimed(history[1].answered_by), { mode: 'local', peer: null, nickname: null, price: null, credits: 0, truncated: false });
   assert.equal(history[1].truncated, false);
 
   // Unticking an engine stops using it at once, and ticking it again brings it back.

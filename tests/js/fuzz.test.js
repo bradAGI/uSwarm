@@ -15,6 +15,7 @@ import { newNonce } from '../../lib/identity.js';
 import * as paymentWire from '../../lib/payment-wire.js';
 import { WireSession } from '../../lib/peer-wire.js';
 import { suggestedPrice } from '../../lib/pricing.js';
+import { ROUTE_SORTS } from '../../lib/provider-score.js';
 import * as protocol from '../../lib/protocol.js';
 import * as receipts from '../../lib/receipts.js';
 import * as anthropic from '../../server/anthropic-api.js';
@@ -30,7 +31,7 @@ import { startNode } from './helpers.js';
 const {
   InvalidRequest, MAX_EMBEDDING_INPUTS, MAX_EXCHANGED_PEERS, MAX_FRAGMENT_LENGTH, MAX_GROUP_MEMBERS, MAX_IMAGES, MAX_NAME_LENGTH,
   MAX_FRAME_BYTES, MAX_NICKNAME_LENGTH, MAX_SCHEMA_CHARS, MAX_STOP_SEQUENCES, MAX_TOOLS, MAX_TOOL_CALLS, MAX_WANTED_MODELS,
-  Reply, imageCount, inferenceRequest, parseFrame, parseMessage, replyDelta, wireDeltas,
+  DEFAULT_ROUTE, MAX_FALLBACK_MODELS, MAX_ROUTE_PEERS, Reply, imageCount, inferenceRequest, parseFrame, parseMessage, replyDelta, wireDeltas,
 } = protocol;
 const { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE } = receipts;
 
@@ -40,7 +41,7 @@ const VOCABULARY = vocabularyOf(
 );
 // Limits a list may be grown to: those of strings are reached by the generator's long strings instead.
 const LIST_LIMITS = [MAX_EXCHANGED_PEERS, MAX_WANTED_MODELS, MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, MAX_IMAGES, MAX_TOOLS,
-  MAX_TOOL_CALLS, MAX_STOP_SEQUENCES, MAX_EMBEDDING_INPUTS, MAX_GROUP_MEMBERS, paymentWire.MAX_PAYMENT_OPTIONS];
+  MAX_FALLBACK_MODELS, MAX_ROUTE_PEERS, MAX_TOOL_CALLS, MAX_STOP_SEQUENCES, MAX_EMBEDDING_INPUTS, MAX_GROUP_MEMBERS, paymentWire.MAX_PAYMENT_OPTIONS];
 const STRING_LIMITS = limitsOf(protocol, receipts, paymentWire).filter(limit => limit < MAX_FRAME_BYTES);
 // JSON schemas are passed on unread, so whatever they hold is theirs.
 const OPAQUE = ['parameters', 'schema'];
@@ -65,13 +66,35 @@ function assertRequestWithinLimits(request) {
   for (const message of request.messages) assert.ok((message.tool_calls ?? []).length <= MAX_TOOL_CALLS);
 }
 
+// Holds for what a client asked of its providers: the fields routePreferences reads and no other,
+// each of the kind it is read as, within its limits.
+function assertRouteWithinLimits(route) {
+  assertPlain(route);
+  assert.deepEqual(Object.keys(route).sort(), Object.keys(DEFAULT_ROUTE).sort());
+  assert.ok(route.models.length <= MAX_FALLBACK_MODELS && route.models.every(model => typeof model === 'string' && model.length <= MAX_NAME_LENGTH));
+  for (const peers of [route.order, route.ignore, route.only ?? []]) {
+    assert.ok(peers.length <= MAX_ROUTE_PEERS && new Set(peers).size === peers.length && peers.every(peerId => /^[0-9a-f]{32}$/.test(peerId)));
+  }
+  assert.ok(route.sort === null || ROUTE_SORTS.includes(route.sort));
+  assert.equal(typeof route.allow_fallbacks, 'boolean');
+  if (route.max_price) assert.deepEqual(Object.keys(route.max_price).sort(), ['input', 'output']);
+  assert.ok(route.min_bits_per_weight === null || Number.isFinite(route.min_bits_per_weight));
+}
+
 // The request a client's body becomes, on whichever route.
 const ROUTES = { chat: openai.chatCompletions, completion: openai.completions, embedding: openai.embeddings, messages: anthropic.messages };
+// What a client may ask of its providers, the same on every route.
+const ROUTING = {
+  models: ['second', 'third'],
+  provider: { sort: { by: 'latency', partition: 'model' }, order: ['a'.repeat(32)], only: ['a'.repeat(32), 'b'.repeat(32)], ignore: ['c'.repeat(32)], allow_fallbacks: false, require_parameters: true, data_collection: 'allow' },
+  sidecar: { max_price: { input: 100, output: 400 }, min_bits_per_weight: 4 },
+};
 const PIXEL = `data:image/png;base64,${Buffer.from('a pixel').toString('base64')}`;
 const SCHEMA = { type: 'object', properties: { city: { type: 'string' } }, required: ['city'] };
 const CLIENT_BODIES = {
   chat: [
     { model: 'm', messages: [{ role: 'user', content: 'Hello' }] },
+    { model: 'm', messages: [{ role: 'user', content: 'Hello' }], ...ROUTING },
     {
       model: 'm', stream: true, stream_options: { include_usage: true }, max_completion_tokens: 64, temperature: 0.7, top_p: 0.9, seed: 3, stop: ['\n'],
       reasoning_effort: 'none', response_format: { type: 'json_schema', json_schema: { name: 'weather', schema: SCHEMA } },
@@ -84,9 +107,10 @@ const CLIENT_BODIES = {
       ],
     },
   ],
-  completion: [{ model: 'm', prompt: 'Once upon a time', max_tokens: 8, stop: '.' }],
-  embedding: [{ model: 'm', input: ['one', 'two'], encoding_format: 'base64' }],
+  completion: [{ model: 'm', prompt: 'Once upon a time', max_tokens: 8, stop: '.', provider: { sort: 'price' } }],
+  embedding: [{ model: 'm', input: ['one', 'two'], encoding_format: 'base64', ...ROUTING }],
   messages: [{
+    ...ROUTING,
     model: 'm', max_tokens: 64, system: [{ type: 'text', text: 'Be brief.' }], stop_sequences: ['\n'], thinking: { type: 'disabled' },
     tools: [{ name: 'get_weather', description: 'The weather', input_schema: SCHEMA }], tool_choice: { type: 'any', disable_parallel_tool_use: true },
     messages: [
@@ -125,7 +149,7 @@ async function wireSamples() {
     {
       type: 'catalog',
       models: [{
-        model_id, name: 'qwen2.5:0.5b', price, fingerprint, verified: true, parameters: 494_032_768, bits_per_weight: 6.44, file_bytes, active_bytes: file_bytes,
+        model_id, name: 'qwen2.5:0.5b', price, fingerprint, verified: true, parameters: 494_032_768, bits_per_weight: 6.44, format: 'gguf', converted_from: 'qwen/qwen2.5-0.5b-instruct', file_bytes, active_bytes: file_bytes,
         declared_name: 'Qwen2.5 0.5B Instruct', license: 'apache-2.0', loaded: true, ollama_tag: 'qwen2.5:0.5b', capabilities: protocol.CAPABILITIES,
       }],
     },
@@ -270,6 +294,7 @@ test('a local client\'s body is refused with InvalidRequest or becomes a request
     assert.deepEqual(inferenceRequest(answer.request), answer.request);
     assertPlain(answer.request, OPAQUE);
     assertRequestWithinLimits(answer.request);
+    assertRouteWithinLimits(answer.route);
   });
 });
 

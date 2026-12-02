@@ -12,9 +12,11 @@ import {
 } from '../../lib/pricing.js';
 import {
   FINGERPRINT_KINDS, InvalidRequest, MAX_EMBEDDING_INPUTS, MAX_EXCHANGED_PEERS, MAX_FRAGMENT_LENGTH, MAX_FRAME_BYTES, MAX_IMAGES, MAX_IMAGE_BYTES, MAX_REQUEST_BYTES, MAX_SCHEMA_CHARS, MAX_STOP_SEQUENCES, MAX_TOOLS, MAX_WANTED_MODELS, Reply, UNMETERED_REFUSAL,
-  capabilitiesNeeded, contentText, imageCount, inferenceRequest, normalizeFingerprint, parseFrame, parseMessage, wireDeltas,
+  DEFAULT_ROUTE, MAX_FALLBACK_MODELS, MAX_ROUTE_PEERS, capabilitiesNeeded, contentText, imageCount, inferenceRequest, normalizeFingerprint, parseFrame, parseMessage, routePreferences, wireDeltas,
 } from '../../lib/protocol.js';
-import { NO_OBSERVATIONS, afterFailure, afterSuccess, inCooldown, rankProviders, successRate, tokensPerSecond } from '../../lib/provider-score.js';
+import {
+  NO_OBSERVATIONS, RECENT_REQUESTS, ROUTE_SORTS, afterFailure, afterSuccess, firstTokenMs, inCooldown, rankProviders, routeProviders, successRate, tokensPerSecond,
+} from '../../lib/provider-score.js';
 import { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, receiptId } from '../../lib/receipts.js';
 import { sseEvents } from '../../lib/sse.js';
 import { createSigner, createVerifier, generateKeyPair, identityFrom, importPeerKey, newNonce } from '../../lib/identity.js';
@@ -203,7 +205,7 @@ function provider(overrides = {}, history = []) {
   let now = 0;
   for (const outcome of history) {
     now += 1000;
-    observations = outcome === 'fail' ? afterFailure(observations, now) : afterSuccess(observations, outcome.tokens, outcome.ms);
+    observations = outcome === 'fail' ? afterFailure(observations, now) : afterSuccess(observations, outcome.tokens, outcome.ms, outcome.wait ?? null);
   }
   return { cost: 1, standing: 0, observations, ...overrides };
 }
@@ -281,6 +283,78 @@ test('ranking leaves out every provider that failed spot checks and keeps every 
     const welcoming = { ...candidates[0], standing: candidates[0].standing + 500 };
     const withWelcoming = rankProviders([...candidates, welcoming], now);
     assert.ok(withWelcoming.indexOf(welcoming) < withWelcoming.indexOf(candidates[0]));
+  }
+});
+
+test('a peer\'s time to its first token is the middle of its recent answers\' waits, and only answers count', () => {
+  assert.equal(firstTokenMs(NO_OBSERVATIONS), null);
+  let seen = NO_OBSERVATIONS;
+  for (const wait of [300, 100, 200]) seen = afterSuccess(seen, 10, 500, wait);
+  seen = afterFailure(seen, 0);
+  assert.equal(firstTokenMs(seen), 200);
+  assert.equal(firstTokenMs(afterSuccess(seen, 10, 500, 400)), 250);
+  assert.equal(firstTokenMs(afterFailure(NO_OBSERVATIONS, 0)), null);
+});
+
+// Candidates that differ in one thing each, so that every order below is a sort's own doing.
+const routed = (peerId, overrides, history) => ({ peerId, ...provider(overrides, history) });
+
+test('each route puts first what it is named for, and the balanced order decides between equals', () => {
+  const now = LONG_AFTER;
+  const ids = ranked => ranked.map(candidate => candidate.peerId);
+  // Proven and quick to start but dearer, against untried and cheap.
+  const proven = routed('proven', { cost: 2 }, Array(RECENT_REQUESTS).fill({ tokens: 200, ms: 1000, wait: 50 }));
+  const cheap = routed('cheap', { cost: 1 });
+  assert.deepEqual(ids(rankProviders([cheap, proven], now)), ['proven', 'cheap']);
+  assert.deepEqual(ids(rankProviders([proven, cheap], now, 'price')), ['cheap', 'proven']);
+
+  const fast = routed('fast', { cost: 3 }, [{ tokens: 200, ms: 1000, wait: 900 }]);
+  const slow = routed('slow', { cost: 1 }, [{ tokens: 5, ms: 1000, wait: 50 }]);
+  assert.deepEqual(ids(rankProviders([fast, slow], now)), ['slow', 'fast']);
+  assert.deepEqual(ids(rankProviders([slow, fast], now, 'throughput')), ['fast', 'slow']);
+  const quick = routed('quick', { cost: 3 }, [{ tokens: 5, ms: 1000, wait: 10 }]);
+  assert.deepEqual(ids(rankProviders([quick, slow], now)), ['slow', 'quick']);
+  assert.deepEqual(ids(rankProviders([slow, quick], now, 'latency')), ['quick', 'slow']);
+
+  // Equal on what the route sorts by, the balanced order still applies.
+  const twin = routed('twin', { cost: 1, standing: 1000 });
+  assert.deepEqual(ids(rankProviders([cheap, twin], now, 'price')), ['twin', 'cheap']);
+  // A route changes the order and nothing else: a peer cooling down stays behind, and one that failed spot checks stays out.
+  const cooling = routed('cooling', { cost: 1 }, [{ tokens: 500, ms: 1000, wait: 1 }, 'fail']);
+  const impostor = { ...routed('impostor', { cost: 1 }), failedChecks: true };
+  for (const sort of ROUTE_SORTS) {
+    assert.deepEqual(ids(rankProviders([cooling, impostor, proven], cooling.observations.cooldownUntil - 1, sort)), ['proven', 'cooling'], sort);
+  }
+});
+
+test('a request\'s choice of peers narrows and orders the ranking, and never adds a peer to it', () => {
+  const now = LONG_AFTER;
+  const ids = ranked => ranked.map(candidate => candidate.peerId);
+  const [a, b, c] = [routed('a', { cost: 1 }), routed('b', { cost: 2 }), routed('c', { cost: 3 })];
+  const all = [c, b, a];
+  assert.deepEqual(ids(routeProviders(all, now, DEFAULT_ROUTE)), ['a', 'b', 'c']);
+  assert.deepEqual(ids(routeProviders(all, now, { ...DEFAULT_ROUTE, only: ['c', 'a', 'stranger'] })), ['a', 'c']);
+  assert.deepEqual(ids(routeProviders(all, now, { ...DEFAULT_ROUTE, ignore: ['a'] })), ['b', 'c']);
+  assert.deepEqual(ids(routeProviders(all, now, { ...DEFAULT_ROUTE, order: ['c', 'stranger', 'b'] })), ['c', 'b', 'a']);
+  // Without fallbacks, only the peers named, or the one the ranking puts first.
+  assert.deepEqual(ids(routeProviders(all, now, { ...DEFAULT_ROUTE, order: ['c', 'b'], allow_fallbacks: false })), ['c', 'b']);
+  assert.deepEqual(ids(routeProviders(all, now, { ...DEFAULT_ROUTE, allow_fallbacks: false })), ['a']);
+  assert.deepEqual(ids(routeProviders(all, now, { ...DEFAULT_ROUTE, sort: 'price', ignore: ['a'], allow_fallbacks: false })), ['b']);
+
+  // Whatever is asked, the result is drawn from the candidates, each at most once, none ignored and none outside `only`.
+  const random = generator(11);
+  const peers = ['a', 'b', 'c', 'd', 'e'];
+  const some = () => peers.filter(() => random() < 0.4);
+  for (let run = 0; run < 300; run++) {
+    const candidates = peers.filter(() => random() < 0.7).map((peerId, i) => routed(peerId, { cost: 1 + i }));
+    const route = { ...DEFAULT_ROUTE, sort: [null, ...ROUTE_SORTS][Math.floor(random() * 4)], order: some(), ignore: some(), only: random() < 0.5 ? some() : null, allow_fallbacks: random() < 0.5 };
+    const result = ids(routeProviders(candidates, now, route));
+    assert.equal(new Set(result).size, result.length);
+    for (const peerId of result) {
+      assert.ok(candidates.some(candidate => candidate.peerId === peerId) && !route.ignore.includes(peerId) && (!route.only || route.only.includes(peerId)));
+    }
+    const named = route.order.filter(peerId => result.includes(peerId));
+    assert.deepEqual(result.slice(0, named.length), named, 'the peers named come first, in their order');
   }
 });
 
@@ -561,8 +635,8 @@ const FULL_CHAT = {
 const FINGERPRINT = { kind: 'sha256', value: 'ab'.repeat(32) };
 const CATALOG_ENTRY = {
   model_id: 'f'.repeat(64), name: 'qwen2.5:0.5b', price: { input: 100_000, output: 400_000 }, fingerprint: FINGERPRINT, verified: true,
-  parameters: 494_032_768, bits_per_weight: 6.44, file_bytes: 397_821_952, active_bytes: 120_000_000, declared_name: 'Qwen2.5 0.5B Instruct', license: 'apache-2.0',
-  loaded: true, ollama_tag: 'qwen2.5:0.5b',
+  parameters: 494_032_768, bits_per_weight: 6.44, format: 'gguf', converted_from: 'qwen/qwen2.5-0.5b-instruct', file_bytes: 397_821_952, active_bytes: 120_000_000,
+  declared_name: 'Qwen2.5 0.5B Instruct', license: 'apache-2.0', loaded: true, ollama_tag: 'qwen2.5:0.5b',
   capabilities: ['chat', 'completions', 'tools'],
 };
 const WANTED_ENTRY = { model_id: 'f'.repeat(64), name: 'qwen2.5:0.5b', fingerprint: FINGERPRINT, ollama_tag: 'hf.co/org/model:Q4_K_M' };
@@ -571,7 +645,7 @@ const VALID_MESSAGES = [
   { type: 'announce', nickname: 'ada' },
   { type: 'announce', nickname: '' },
   { type: 'peers', peers: [{ peer_id: 'b'.repeat(32), address: 'endpointabc' }] },
-  { type: 'catalog', models: [CATALOG_ENTRY, { ...CATALOG_ENTRY, fingerprint: null, verified: false, parameters: null, bits_per_weight: null, file_bytes: null, active_bytes: null, declared_name: null, license: null, loaded: false, ollama_tag: null, capabilities: [] }] },
+  { type: 'catalog', models: [CATALOG_ENTRY, { ...CATALOG_ENTRY, fingerprint: null, verified: false, parameters: null, bits_per_weight: null, format: null, converted_from: null, file_bytes: null, active_bytes: null, declared_name: null, license: null, loaded: false, ollama_tag: null, capabilities: [] }] },
   { type: 'wanted', models: [WANTED_ENTRY, { model_id: 'e'.repeat(64), name: null, fingerprint: null, ollama_tag: null }] },
   { type: 'wanted', models: [] },
   { type: 'request', job_id: 'job1', model_id: 'f'.repeat(40), price: { input: 3, output: 12 }, nonce: 'bm9uY2U=', request: FULL_CHAT },
@@ -732,7 +806,7 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
       {
         model_id: '"><img src=x>', name: 9, price: { ...PRICE, per_request: 5 }, extra: 'dropped', verified: true, fingerprint: { kind: 'sha256', value: 'short' },
         file_bytes: '<b>', active_bytes: 5, parameters: -4, bits_per_weight: 1e300, declared_name: 'x'.repeat(5000), license: ['mit'],
-        loaded: 'yes', ollama_tag: 'x; rm -rf /',
+        loaded: 'yes', ollama_tag: 'x; rm -rf /', format: 'pickle', converted_from: 'https://huggingface.co/Qwen/Qwen3-0.6B',
       },
       // A model nobody could bill for is not listed at all.
       ...[undefined, 0, -3, 2.5, '2', 1e300, 2, { input: 2 }, { input: 2, output: 0 }, { input: -1, output: 2 }].map(price => ({ model_id: 'm', name: 'unpriced', price }))],
@@ -740,7 +814,7 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
   // What is left of an entry is of the right type or absent, and an entry is fingerprinted only by a fingerprint that holds up.
   assert.deepEqual(catalog.models, [{
     model_id: '"><img src=x>', name: '', price: PRICE, fingerprint: null, verified: false,
-    parameters: null, bits_per_weight: null, file_bytes: null, active_bytes: null, declared_name: null, license: null, loaded: null, ollama_tag: null, capabilities: [],
+    parameters: null, bits_per_weight: null, format: null, converted_from: null, file_bytes: null, active_bytes: null, declared_name: null, license: null, loaded: null, ollama_tag: null, capabilities: [],
   }]);
   // The active size is part of the file: a claim of more, or of none, leaves the size of the file.
   const sized = activeBytes => parseMessage(JSON.stringify({ type: 'catalog', models: [{ ...CATALOG_ENTRY, active_bytes: activeBytes }] })).models[0].active_bytes;
@@ -863,6 +937,44 @@ test('a request keeps the fields it was read for and nothing else, and says what
   for (const [reason, request] of Object.entries(refused)) assert.throws(() => inferenceRequest(request), { name: 'Error', constructor: InvalidRequest, message: new RegExp(reason) });
   // Exactly at its limits, a request is taken.
   assert.equal(imageCount(inferenceRequest(userSays(...Array(MAX_IMAGES - 1).fill(image(10)), image(MAX_IMAGE_BYTES)))), MAX_IMAGES);
+});
+
+test('a client\'s routing fields are read into what the node can honor, and every field it cannot honor is refused, not ignored', () => {
+  const [a, b] = ['a'.repeat(32), 'b'.repeat(32)];
+  assert.deepEqual(routePreferences({}), DEFAULT_ROUTE);
+  assert.deepEqual(routePreferences({ provider: null, sidecar: null, models: null }), DEFAULT_ROUTE);
+  assert.deepEqual(routePreferences({
+    models: ['second', 'third', 'second'],
+    provider: { sort: { by: 'throughput', partition: 'model' }, order: [b, a, b], only: [a, b], ignore: [], allow_fallbacks: false, require_parameters: true, data_collection: 'allow', zdr: false },
+    sidecar: { max_price: { output: 500 }, min_bits_per_weight: 4.5 },
+  }), {
+    models: ['second', 'third'], sort: 'throughput', order: [b, a], only: [a, b], ignore: [], allow_fallbacks: false, max_price: { input: null, output: 500 }, min_bits_per_weight: 4.5,
+  });
+  for (const sort of ['price', 'latency']) assert.equal(routePreferences({ provider: { sort } }).sort, sort);
+
+  const refused = {
+    'in dollars at OpenRouter': { provider: { max_price: { prompt: 1, completion: 2 } } },
+    'sidecar.min_bits_per_weight': { provider: { quantizations: ['int4'] } },
+    'provider.sort "throughput"': { provider: { preferred_min_throughput: 50 } },
+    'provider.sort "latency"': { provider: { preferred_max_latency: 2 } },
+    'data_collection "deny"': { provider: { data_collection: 'deny' } },
+    'zdr cannot be honored': { provider: { zdr: true } },
+    'provider.surprise is not supported': { provider: { surprise: 1 } },
+    'provider.sort must be one of': { provider: { sort: 'cheapest' } },
+    'partition must be "model"': { provider: { sort: { by: 'price', partition: 'none' } } },
+    'provider.order must be a list of at most': { provider: { order: ['ada'] } },
+    'provider.only must be a list': { provider: { only: a } },
+    'provider.ignore must be a list': { provider: { ignore: Array.from({ length: MAX_ROUTE_PEERS + 1 }, (_, i) => i.toString(16).padStart(32, '0')) } },
+    'allow_fallbacks must be true or false': { provider: { allow_fallbacks: 'no' } },
+    'provider must be an object': { provider: ['price'] },
+    'models must be a list of at most': { models: Array.from({ length: MAX_FALLBACK_MODELS + 1 }, (_, i) => `m${i}`) },
+    'models must be a list': { models: [''] },
+    'sidecar.max_price must be': { sidecar: { max_price: 5 } },
+    'positive whole numbers': { sidecar: { max_price: { input: 0.5 } } },
+    'sidecar.min_bits_per_weight must be': { sidecar: { min_bits_per_weight: 65 } },
+    'sidecar.surprise is not supported': { sidecar: { surprise: true } },
+  };
+  for (const [reason, body] of Object.entries(refused)) assert.throws(() => routePreferences(body), { constructor: InvalidRequest, message: new RegExp(reason) }, reason);
 });
 
 // JSON.parse reads nesting of any depth, and JSON.stringify and recursive walks overflow on it.

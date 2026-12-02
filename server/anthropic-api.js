@@ -3,7 +3,7 @@
 // OpenAI one. Only the formats live here.
 import { randomUUID } from 'node:crypto';
 
-import { InvalidRequest, MAX_SCHEMA_DEPTH, inferenceRequest, isKeyOf, nestsWithin } from '../lib/protocol.js';
+import { InvalidRequest, MAX_SCHEMA_DEPTH, inferenceRequest, isKeyOf, nestsWithin, routePreferences } from '../lib/protocol.js';
 import { CHAT_MODES, ChatError } from './sidecar.js';
 import { answeredBy } from './openai-api.js';
 
@@ -186,7 +186,7 @@ export function messages(body) {
     ...toolChoiceOf(body.tool_choice),
     thinking: body.thinking?.type === 'disabled' ? false : undefined,
   });
-  return { model: body.model ?? undefined, mode: body.mode ?? CHAT_MODES[0], stream: body.stream === true, request, whole: message, chunks: messageEvents };
+  return { model: body.model ?? undefined, mode: body.mode ?? CHAT_MODES[0], route: routePreferences(body), stream: body.stream === true, request, whole: message, chunks: messageEvents };
 }
 
 // GET /v1/models, as an Anthropic client reads it. Nothing records when a model was made, so

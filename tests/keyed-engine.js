@@ -8,10 +8,13 @@
 // Given a third, the path of a model file, it names that file as the one it loaded, at
 // GET /props as llama-server does, and a node on the same machine reads the file for itself.
 // GET /authorizations lists every distinct Authorization header it was sent, a missing one as null.
+// A fourth and a fifth argument pace its replies, for tests that compare how fast engines are: the
+// milliseconds it waits before the first piece of a reply, and between pieces (0 when not given).
 // Listens on a free port, prints the port, then runs until killed.
 import { createServer } from 'node:http';
+import { setTimeout as pause } from 'node:timers/promises';
 
-const [key, model, file] = process.argv.slice(2);
+const [key, model, file, firstPauseMs = '0', piecePauseMs = '0'] = process.argv.slice(2);
 const PIECES = ['Once', ' upon', ' a', ' time', ' there', ' was', ' a', ' tunnel', '.'];
 // What the engine says it read of any prompt.
 const PROMPT_TOKENS = 8;
@@ -19,10 +22,16 @@ const seen = new Set();
 
 const chunk = fields => `data: ${JSON.stringify({ object: 'chat.completion.chunk', model, ...fields })}\n\n`;
 
-function streamReply(response, maxTokens) {
+async function streamReply(response, maxTokens) {
   const pieces = PIECES.slice(0, maxTokens ?? PIECES.length);
   response.writeHead(200, { 'Content-Type': 'text/event-stream' });
-  for (const piece of pieces) response.write(chunk({ choices: [{ index: 0, delta: { content: piece }, finish_reason: null }] }));
+  await pause(Number(firstPauseMs));
+  for (const [i, piece] of pieces.entries()) {
+    // Whoever asked has hung up: an engine stops generating then.
+    if (response.destroyed) return;
+    if (i > 0) await pause(Number(piecePauseMs));
+    response.write(chunk({ choices: [{ index: 0, delta: { content: piece }, finish_reason: null }] }));
+  }
   const finish_reason = pieces.length < PIECES.length ? 'length' : 'stop';
   response.write(chunk({ choices: [{ index: 0, delta: {}, finish_reason }] }));
   response.end(`${chunk({ choices: [], usage: { prompt_tokens: PROMPT_TOKENS, completion_tokens: pieces.length } })}data: [DONE]\n\n`);

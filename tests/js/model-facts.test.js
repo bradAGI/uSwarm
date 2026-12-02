@@ -32,7 +32,7 @@ const OLLAMA_MANIFEST_TYPE = 'application/vnd.docker.distribution.manifest.v2+js
 const OLLAMA_WEIGHTS_TYPE = 'application/vnd.ollama.image.model';
 // The weights of SmolLM-135M-Instruct, as its publisher's files and every GGUF made from them count them.
 const SMOLLM_PARAMETERS = 134_515_008;
-const EVERY_FIELD = ['format', 'parameters', 'bits_per_weight', 'file_bytes', 'active_bytes', 'architecture', 'declared_name', 'license', 'license_check', 'base_models', 'base_licenses', 'fingerprint', 'manifest_digest'];
+const EVERY_FIELD = ['format', 'parameters', 'bits_per_weight', 'file_bytes', 'active_bytes', 'architecture', 'declared_name', 'license', 'license_check', 'base_models', 'base_licenses', 'converted_from', 'fingerprint', 'manifest_digest'];
 const COMMIT = 'a'.repeat(40);
 const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] };
 const run = promisify(execFile);
@@ -148,6 +148,7 @@ test('a GGUF file gives the facts in its header, and its fingerprint once the fi
     license_check: { status: 'none-stated', source: 'model-file', url: null, checked_at: null, failure: null, retry_at: null, reason: null },
     base_models: null,
     base_licenses: null,
+    converted_from: null,
     manifest_digest: null,
   };
 
@@ -184,6 +185,24 @@ test('a mixture-of-experts file gives the size its engine reads per token, also 
   delete kept.files[model].header.active_bytes;
   await writeFile(store, JSON.stringify(kept));
   assert.deepEqual(await sizesOf(await ModelFacts.open(store)), [size, size - expertBytes * 3 / 4]);
+});
+
+test('a GGUF file is a copy of the repository it says it was converted from, and of nothing its parents are', async () => {
+  const facts = await openFacts();
+  const dir = await scratchDir();
+  const headers = {
+    // As llama.cpp's converter writes them: where the weights came from, and the models those were made from.
+    converted: { 'general.source.repo_url': 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct', 'general.base_model.count': 1, 'general.base_model.0.repo_url': 'https://huggingface.co/Qwen/Qwen2.5-0.5B' },
+    parentOnly: { 'general.base_model.count': 1, 'general.base_model.0.repo_url': 'https://huggingface.co/Qwen/Qwen2.5-0.5B' },
+    elsewhere: { 'general.source.repo_url': 'https://github.com/someone/model' },
+    malformed: { 'general.source.repo_url': 'https://huggingface.co/../../etc' },
+  };
+  const expected = { converted: 'qwen/qwen2.5-0.5b-instruct', parentOnly: null, elsewhere: null, malformed: null };
+  for (const [name, metadata] of Object.entries(headers)) {
+    const path = join(dir, `${name}.gguf`);
+    await writtenGguf(path, { metadata: { 'general.architecture': 'llama', ...metadata }, tensors: [['token_embd.weight', 16]] });
+    assert.equal((await facts.ofGgufFile(path)).converted_from, expected[name], name);
+  }
 });
 
 test('a big-endian file gives the same facts and a fingerprint of its own', async () => {
@@ -358,6 +377,11 @@ test('a model card declares the license, and the repository and its revision are
     assertWellFormed(read);
   }
   for (const absent of ['nobody/never-downloaded', '../../etc']) assert.equal((await facts.ofCachedRepo(absent)).source, null, absent);
+
+  // Only a card that says it is a quantization names what its weights are a copy of: a base model
+  // named without that is what the model was fine-tuned, merged or adapted from, other weights.
+  const copyOf = { 'bartowski/Qwen_Qwen3-0.6B-GGUF': 'qwen/qwen3-0.6b' };
+  for (const [repository] of cards) assert.equal((await facts.ofCachedRepo(repository)).converted_from, copyOf[repository] ?? null, repository);
 
   // A ref that points at a snapshot that is not there names nothing this machine holds.
   const dangling = join(hubCache, 'models--someone--dangling', 'refs');

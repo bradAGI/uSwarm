@@ -30,6 +30,11 @@
 //   base_licenses    for a license read from a card that names base models, what each of
 //                    their cards declares, as [{ model, license, check }]: only ever
 //                    compared with the model's own license, never put in its place
+//   converted_from   the Hugging Face repository, in lowercase, whose weights these are a
+//                    conversion or quantization of, as the model itself declares it: a GGUF
+//                    header's `general.source.repo_url`, or a card's one `base_model` with
+//                    `base_model_relation: quantized`. A GGUF header's `general.base_model.*`
+//                    and a card's other base models name parents, which are other weights
 //   fingerprint      { kind, value } naming the exact weights, of a kind in lib/protocol.js
 //   hashing          true while a fingerprint is still being worked out
 //   manifest_digest  from Ollama, the digest of the tag's manifest, which covers the
@@ -56,13 +61,13 @@ import { isAbsolute } from 'node:path';
 import { CAPABILITIES } from '../lib/protocol.js';
 import { GgufError, readGguf } from './gguf-header.js';
 import { CURRENT_REVISION, HubCards } from './hf-hub.js';
-import { baseModelsOf, countWeights, findSnapshot, hubCacheDir, readCard, readConfig } from './hf-snapshot.js';
+import { baseModelsOf, countWeights, findSnapshot, hubCacheDir, hubRepoOf, quantizedFromOf, readCard, readConfig } from './hf-snapshot.js';
 
 const isCapabilities = found => found !== null && typeof found === 'object' && CAPABILITIES.every(capability => typeof found[capability] === 'boolean');
 
 export const SOURCES = ['gguf-file', 'ollama', 'hf-cache', 'engine'];
 
-const FACT_FIELDS = ['format', 'parameters', 'bits_per_weight', 'file_bytes', 'active_bytes', 'architecture', 'declared_name', 'license', 'license_check', 'base_models', 'base_licenses', 'fingerprint', 'manifest_digest'];
+const FACT_FIELDS = ['format', 'parameters', 'bits_per_weight', 'file_bytes', 'active_bytes', 'architecture', 'declared_name', 'license', 'license_check', 'base_models', 'base_licenses', 'converted_from', 'fingerprint', 'manifest_digest'];
 
 const NO_CHECK = Object.freeze({ status: null, source: null, url: null, checked_at: null, failure: null, retry_at: null, reason: null });
 const notLookedUp = reason => ({ ...NO_CHECK, status: 'not-looked-up', reason });
@@ -126,6 +131,7 @@ function declaredInGguf(metadata, source) {
     declared_name: text(metadata['general.name']),
     license,
     license_check: readFrom(source, license),
+    converted_from: hubRepoOf(metadata['general.source.repo_url']),
   };
 }
 
@@ -288,6 +294,7 @@ export class ModelFacts extends EventEmitter {
       license_check: check,
       base_models: bases,
       base_licenses: baseLicenses,
+      converted_from: quantizedFromOf(card, repoId),
       // The hub takes a repository's name in any case, so one spelling stands for all.
       fingerprint: { kind: 'hf-revision', value: `${repoId.toLowerCase()}@${snapshot.commit}` },
     });

@@ -8,7 +8,7 @@ import { DEMAND_MEMORY_MS, MAX_OBSERVED_PEERS, MAX_PRICED_MODELS, NetworkMemory 
 import { scratchDir } from './helpers.js';
 
 const memoryFile = async () => join(await scratchDir(), 'network-memory.json');
-const succeeded = afterSuccess(NO_OBSERVATIONS, 12, 40);
+const succeeded = afterSuccess(NO_OBSERVATIONS, 12, 40, 250);
 
 test('what a node learned of peers and of demand is bounded, least recently seen dropped first, and survives a reopen', async () => {
   const path = await memoryFile();
@@ -48,7 +48,7 @@ test('a burst of changes is written together, shortly after, without waiting for
     }
   })();
   let observations = NO_OBSERVATIONS;
-  for (let i = 0; i < RECENT_REQUESTS; i++) memory.observe('peer', observations = afterSuccess(observations, i + 1, 10));
+  for (let i = 0; i < RECENT_REQUESTS; i++) memory.observe('peer', observations = afterSuccess(observations, i + 1, 10, i));
   // Nothing is on disk while the burst goes on.
   await assert.rejects(stat(path), { code: 'ENOENT' });
   await written;
@@ -75,6 +75,9 @@ test('a damaged file or a bad entry costs only what it held, and never stops the
       ['no record', null],
       ['bad request', { recent: [{ ok: 'yes', tokens: 1, ms: 1 }], strikes: 0 }],
       ['negative speed', { recent: [{ ok: true, tokens: 1, ms: -5 }], strikes: 0 }],
+      ['negative wait', { recent: [{ ok: true, tokens: 1, ms: 5, wait: -1 }], strikes: 0 }],
+      // Kept before the wait for a first token was timed: what it holds is still good.
+      ['untimed', { recent: [{ ok: true, tokens: 1, ms: 5 }], strikes: 0 }],
       ['too many', { recent: Array.from({ length: RECENT_REQUESTS + 1 }, () => succeeded.recent[0]), strikes: 0 }],
       ['bad strikes', { recent: [], strikes: 1.5 }],
       [7, good],
@@ -91,7 +94,8 @@ test('a damaged file or a bad entry costs only what it held, and never stops the
   }));
   const partly = await NetworkMemory.open(path);
   assert.deepEqual(partly.observations('good'), { ...good, cooldownUntil: 0 });
-  for (const peer of ['no record', 'bad request', 'negative speed', 'too many', 'bad strikes', '7']) {
+  assert.deepEqual(partly.observations('untimed').recent, [{ ok: true, tokens: 1, ms: 5, wait: null }]);
+  for (const peer of ['no record', 'bad request', 'negative speed', 'negative wait', 'too many', 'bad strikes', '7']) {
     assert.equal(partly.observations(peer), NO_OBSERVATIONS, peer);
   }
   assert.equal(partly.multiplier('fresh'), 2.5);
@@ -101,6 +105,6 @@ test('a damaged file or a bad entry costs only what it held, and never stops the
   partly.observe('another', succeeded);
   await partly.close();
   const kept = JSON.parse(await readFile(path, 'utf8'));
-  assert.deepEqual(kept.observed.map(([peer]) => peer), ['good', 'another']);
+  assert.deepEqual(kept.observed.map(([peer]) => peer), ['good', 'untimed', 'another']);
   assert.deepEqual(kept.demand.map(([model]) => model), ['fresh']);
 });
