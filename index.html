@@ -656,6 +656,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <button type="button" role="tab" data-section="sharing">Sharing</button>
       <button type="button" role="tab" data-section="asking">Using peers</button>
       <button type="button" role="tab" data-section="groups">Groups</button>
+      <button type="button" role="tab" data-section="keys">API keys</button>
       <button type="button" role="tab" data-section="advanced">Advanced</button>
     </div>
     <form id="settings-form" class="form scroll" novalidate>
@@ -766,6 +767,26 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
           <div class="inline"><input type="text" id="g-invite-out" readonly><button type="button" class="btn" id="g-copy-invite" disabled>Copy</button></div>
           <p class="hint">It lets in only that peer. It holds the group's secret, so send it privately.</p>
         </div>
+      </div>
+
+      <div class="group" data-section="keys" role="tabpanel" hidden>
+        <p class="banner"><span>A key lets someone else use this node's API from another machine: your engines first, then peers, within the key's limits. Each request is checked as a peer's is, and none ever pays from your wallet. The keyed API does not encrypt, and a key travels in every request, so reach it from beyond this machine only through TLS in front of it, such as a reverse proxy or a tunnel.</span></p>
+        <label for="k-listen">Listen on</label>
+        <div class="inline"><input type="text" id="k-listen" placeholder="127.0.0.1:8090" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="k-listen-save">Apply</button></div>
+        <p class="hint" id="k-listening"></p>
+        <h3>New key</h3>
+        <label for="k-name">Name</label><input type="text" id="k-name" maxlength="64" placeholder="Who it is for">
+        <label for="k-requests_per_minute">Most requests a minute</label><input type="number" id="k-requests_per_minute" min="1" step="1" placeholder="No limit">
+        <label for="k-tokens_per_day">Most tokens a day (UTC)</label><input type="number" id="k-tokens_per_day" min="1" step="1" placeholder="No limit">
+        <label for="k-max_price_per_million">Most a peer may ask, in credits per million tokens</label><input type="number" id="k-max_price_per_million" min="1" step="1" placeholder="No limit">
+        <label for="k-models">Models it may use, one per line, as the API names them</label><textarea id="k-models" rows="2" placeholder="Every model" spellcheck="false"></textarea>
+        <div class="inline"><button type="button" class="btn" id="k-create">Create key</button></div>
+        <div class="group" id="k-made" hidden>
+          <label for="k-secret">The new key</label>
+          <div class="inline"><input type="text" id="k-secret" readonly><button type="button" class="btn" id="k-copy">Copy</button></div>
+          <p class="hint">Copy it now: it is not shown again. Send it to its holder privately.</p>
+        </div>
+        <div class="groups-list" id="k-list"></div>
       </div>
 
       <div class="group" data-section="advanced" role="tabpanel" hidden>
@@ -1041,6 +1062,7 @@ function applyState(next) {
   renderCluster();
   renderDesktopSettings();
   renderGroups();
+  renderApiKeys();
   renderPayments();
   if (first) {
     fillSettings();
@@ -3626,6 +3648,73 @@ $('groups-list').addEventListener('change', async e => {
   // A refused change leaves the boxes as the node has them.
   drawnParts.delete('groups-list');
   renderGroups();
+});
+
+// ============================================================
+// API keys
+// ============================================================
+// Limits typed as whole numbers; an empty field is no limit.
+const KEY_NUMBER_LIMITS = ['requests_per_minute', 'tokens_per_day', 'max_price_per_million'];
+const usageText = used => `${plural(used.requests, 'request')}, ${plural(used.prompt_tokens + used.completion_tokens, 'token')}, ${plural(used.credits, 'credit')} at peers`;
+
+function keyLimitsText({ requests_per_minute: perMinute, tokens_per_day: perDay, max_price_per_million: price, models }) {
+  const limits = [
+    perMinute && `${perMinute} a minute`,
+    perDay && `${perDay} tokens a day`,
+    price && `peers at ${price} credits per million at most`,
+    models && `only ${models.join(', ')}`,
+  ].filter(Boolean);
+  return limits.length ? limits.join(' · ') : 'No limits';
+}
+
+function keyCard(key) {
+  const action = key.revoked ? '<span class="muted">Revoked</span>' : `<button type="button" class="btn" data-key-revoke="${esc(key.id)}">Revoke</button>`;
+  return `<section class="group-card" data-key="${esc(key.id)}">
+      <div class="group-head"><strong>${esc(key.name)}</strong><span class="muted mono">${esc(key.prefix)}</span><span class="spacer"></span>${action}</div>
+      <p class="hint">${esc(keyLimitsText(key.limits))}</p>
+      <p class="hint">Today: ${esc(usageText(key.today))}. Last 30 days: ${esc(usageText(key.last_30_days))}.</p>
+    </section>`;
+}
+
+function renderApiKeys() {
+  const { listener, keys } = state.api_keys;
+  // The field follows the setting when it changes, and is otherwise left as the owner is typing it.
+  const field = $('k-listen');
+  if (field.dataset.shown !== state.settings.api_listen) field.value = field.dataset.shown = state.settings.api_listen;
+  $('k-listening').textContent = listener.url ? `Answering at ${listener.url}/v1 for anyone with a key.`
+    : listener.error ? `Not listening: ${listener.error}` : 'Off. Write host:port, such as 127.0.0.1:8090 for this machine alone behind a proxy or tunnel; 0.0.0.0 means every network interface.';
+  part('k-list').html = keys.length ? keys.map(keyCard).join('') : '<p class="hint">No keys yet.</p>';
+}
+
+async function keyAction(method, path, body, done) {
+  try {
+    const result = await api(method, path, body);
+    if (result.peer_id) applyState(result);
+    showSettingsStatus(done, 'ok');
+    return result;
+  } catch (err) {
+    showSettingsStatus(err.message, 'err');
+    return null;
+  }
+}
+
+$('k-listen-save').addEventListener('click', () => keyAction('PUT', '/api/settings', { api_listen: $('k-listen').value.trim() }, 'Listening address saved'));
+$('k-create').addEventListener('click', async () => {
+  const typed = Object.fromEntries(KEY_NUMBER_LIMITS.filter(limit => $(`k-${limit}`).value.trim()).map(limit => [limit, Number($(`k-${limit}`).value)]));
+  const models = lines($('k-models').value);
+  const made = await keyAction('POST', '/api/keys', { name: $('k-name').value, limits: { ...typed, ...(models.length && { models }) } }, 'Key created. Copy it now');
+  $('k-made').hidden = !made;
+  $('k-secret').value = made?.key ?? '';
+  if (made) for (const id of ['k-name', 'k-models', ...KEY_NUMBER_LIMITS.map(limit => `k-${limit}`)]) $(id).value = '';
+});
+$('k-copy').addEventListener('click', e => copyText(e.currentTarget, $('k-secret').value));
+$('k-list').addEventListener('click', e => {
+  const id = e.target.closest('[data-key-revoke]')?.dataset.keyRevoke;
+  if (id) keyAction('POST', '/api/keys/revoke', { id }, 'Key revoked: it opens nothing from now on');
+});
+// Enter in these fields must not save the rest of the settings form.
+$('settings-form').querySelector('[data-section="keys"]').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault();
 });
 
 // ============================================================

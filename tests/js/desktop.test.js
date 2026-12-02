@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 
 import electronBinary from 'electron';
+import OpenAI from 'openai';
 import { _electron as electron } from 'playwright';
 import { privateKeyToAccount } from 'viem/accounts';
 
@@ -20,7 +21,7 @@ import { SHARING } from '../../server/sharing.js';
 import { startChain } from './chain.js';
 import { MOE_RAD, writtenRad } from './rad-file.js';
 import {
-  ALONE, CHAT, untimed, ENGINES, MODEL, MODEL_FINGERPRINT, MODEL_ID, ROOT, TOKEN_PRICE, idOf, joinAsPeer, pinned, pushedStateWhen, request, rewrittenGguf, scratchDir,
+  ALONE, CHAT, untimed, ENGINES, freePort, MODEL, MODEL_FINGERPRINT, MODEL_ID, ROOT, TOKEN_PRICE, idOf, joinAsPeer, pinned, pushedStateWhen, request, rewrittenGguf, scratchDir,
   sha256OfFile, sharing, startKeyedEngine, startNode, startRelay, stateWhen, TOKEN_MAX_PRICE,
 } from './helpers.js';
 
@@ -1182,6 +1183,40 @@ test('an owner makes a private group in the page, invites a peer, shares a model
   await page.locator(`[data-group="${group.group_id}"] [data-group-remove="${friend.sidecar.peerId}"]`).click();
   await pushedStateWhen(node, state => state.groups[0].members.length === 1);
   assert.notEqual((await ask()).status, 200);
+});
+
+test('an owner makes an API key in Settings, its holder uses it from the SDK, what it used is counted, and revoking it in the page shuts it out', { timeout: TIMEOUT_MS }, async t => {
+  const engine = await ENGINES['llama-server'](t);
+  const { page, node } = await launchApp(t, { ...ALONE, engines: [engine.url] });
+  await acceptNotice(page);
+  await page.locator('#nav [data-view="settings"]').click();
+  await settingsSection(page, 'keys');
+
+  const address = `127.0.0.1:${await freePort()}`;
+  await page.locator('#k-listen').fill(address);
+  await answered(page, page.locator('#k-listen-save').click());
+  assert.equal((await stateOf(node)).api_keys.listener.url, `http://${address}`);
+
+  await page.locator('#k-name').fill('friend');
+  await page.locator('#k-requests_per_minute').fill('5');
+  await page.locator('#k-models').fill(engine.model);
+  await page.locator('#k-create').click();
+  await page.waitForFunction(() => document.getElementById('k-secret').value !== '');
+  const key = await page.locator('#k-secret').inputValue();
+  const [made] = (await pushedStateWhen(node, state => state.api_keys.keys.length === 1)).api_keys.keys;
+  assert.deepEqual([made.name, made.limits], ['friend', { requests_per_minute: 5, tokens_per_day: null, max_price_per_million: null, models: [engine.model] }]);
+
+  const client = new OpenAI({ baseURL: `http://${address}/v1`, apiKey: key, maxRetries: 0 });
+  const answer = await client.chat.completions.create({ model: engine.model, ...CHAT });
+  assert.ok(answer.choices[0].message.content.length > 0);
+  const { today } = (await pushedStateWhen(node, state => state.api_keys.keys[0].today.requests === 1)).api_keys.keys[0];
+  assert.ok(today.prompt_tokens > 0 && today.completion_tokens > 0);
+  // The key itself is nowhere in what the page is sent.
+  assert.ok(!JSON.stringify(await stateOf(node)).includes(key.slice(-20)));
+
+  await page.locator(`[data-key="${made.id}"] [data-key-revoke]`).click();
+  await pushedStateWhen(node, state => state.api_keys.keys[0].revoked);
+  await assert.rejects(client.chat.completions.create({ model: engine.model, ...CHAT }), OpenAI.AuthenticationError);
 });
 
 test('the built app starts, updates enabled but not checking when told not to, and quits cleanly', { timeout: TIMEOUT_MS, skip: !BUILT_APP && 'set SIDECAR_BUILT_APP to the built executable' }, async t => {
