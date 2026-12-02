@@ -238,12 +238,10 @@ test('a peer the layer above does not admit is let go once it has authenticated,
   const [left, right] = [await startRelay(t), await startRelay(t)];
   const [b, c, d, stranger] = await Promise.all(Array.from({ length: 4 }, newIdentity));
   const apart = new Set([b.peerId, c.peerId]);
-  const hub = await join(t, {
-    nostrRelays: [left.url, right.url],
-    admits: peerId => peerId !== stranger.peerId,
-    mayIntroduce: (peerId, otherPeerId) => !(apart.has(peerId) && apart.has(otherPeerId)),
-  });
-  const [memberC, memberD] = await Promise.all([join(t, { nostrRelays: [right.url], identity: c }), join(t, { nostrRelays: [right.url], identity: d })]);
+  const mayIntroduce = (peerId, otherPeerId) => !(apart.has(peerId) && apart.has(otherPeerId));
+  const hub = await join(t, { nostrRelays: [left.url, right.url], admits: peerId => peerId !== stranger.peerId, mayIntroduce });
+  // D comes to know both B and C as well, and keeps to the same rule, as every node that knows why they are apart does.
+  const [memberC, memberD] = await Promise.all([join(t, { nostrRelays: [right.url], identity: c }), join(t, { nostrRelays: [right.url], identity: d, mayIntroduce })]);
   await Promise.all([linked(hub, memberC, memberD), linked(memberC, hub), linked(memberD, hub)]);
 
   // B hears from the hub of D, in the same message that would have named C.
