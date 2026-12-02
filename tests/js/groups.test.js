@@ -257,7 +257,8 @@ test('a model whose license is not known reaches a group member and no stranger 
   const before = await stateWhen(owner, now => now.peers.length === 2 && ownModel(now)?.shared);
   assert.deepEqual([ownModel(before).share_requested, ownModel(before).shared_publicly, ownModel(before).public_override], [true, false, false]);
 
-  // The member is served; the stranger is offered nothing.
+  // The member is offered it and served; the stranger is offered nothing.
+  await stateWhen(friend, now => now.network_models.some(model => model.model_id === MODEL_ID));
   assert.equal((await askPeers(friend)).status, 200);
   await outsider.until(() => outsider.inbox.some(message => message.type === 'catalog'));
   const offeredToOutsider = () => outsider.inbox.filter(message => message.type === 'catalog').at(-1).models.map(model => model.model_id);
