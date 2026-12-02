@@ -102,6 +102,20 @@ ssh -L 8000:localhost:8000 you@server
 
 Never put the port on a public interface or behind a plain reverse proxy. `--host 0.0.0.0` exists for containers, where the runtime publishes the port on loopback; the server still answers only requests addressed to `localhost`. Peers do not use this port: they reach the node over iroh.
 
+## Letting others use your node
+
+To let friends use your node from elsewhere, give each one an API key instead of opening the port above. Start the node with `--api-listen 127.0.0.1:8090` (or set it in Settings, API keys), make a key in the page or with `curl http://localhost:8000/api/keys -H "Content-Type: application/json" -d '{"name":"alice"}'`, and send the key privately. That listener serves the inference API alone, to requests carrying a key, within each key's limits; never the page, its settings or the wallet ([API keys](api.md#api-keys)).
+
+It does not encrypt, and every request carries its key, so put TLS in front of it and leave it on `127.0.0.1`:
+
+```bash
+caddy reverse-proxy --from api.example.com --to 127.0.0.1:8090   # a reverse proxy that gets its own certificate
+cloudflared tunnel --url http://127.0.0.1:8090                     # or a tunnel, which opens no port at all
+ngrok http 8090
+```
+
+Clients then use `https://api.example.com/v1` (or the tunnel's address) with their key. Use `0.0.0.0:8090` only when something else on the machine terminates TLS for it.
+
 ## Windows
 
 There is no installer script for Windows; none has been tested. Install [Node.js](https://nodejs.org) 22 or newer and git, then in PowerShell:

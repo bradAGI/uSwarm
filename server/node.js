@@ -20,6 +20,9 @@ const USAGE = `Usage: node server/node.js [options]
                            to allow that. Models listed before are left as they are
   --port <n>               Port for the page and the API (default: ${DEFAULT_PORT}; 0 picks a free one)
   --host <address>         Interface to listen on (default: 127.0.0.1)
+  --api-listen <host:port>  Also serve the inference API alone, to holders of this node's API keys, on
+                           this address ("" for none). Keys are made in the page, or with
+                           POST /api/keys. It does not encrypt: put TLS in front of it
   --nickname <name>        Name shown to peers
   --max-tokens <n>         Most tokens a single peer request may generate
   --max-concurrent <n>     Most peer requests served at once; further ones are refused as busy
@@ -102,6 +105,7 @@ function readOptions() {
       'share-new-models': { type: 'boolean' },
       port: { type: 'string', default: String(DEFAULT_PORT) },
       host: { type: 'string', default: '127.0.0.1' },
+      'api-listen': { type: 'string' },
       nickname: { type: 'string' },
       'max-tokens': { type: 'string' },
       'max-concurrent': { type: 'string' },
@@ -137,6 +141,7 @@ function readOptions() {
     // Given, new models are shared as their licenses allow; left out, the stored choice stands.
     share_new_models: values['share-new-models'] ? true : undefined,
     nickname: values.nickname,
+    api_listen: values['api-listen'],
     max_tokens: values['max-tokens'] && Number(values['max-tokens']),
     max_concurrent: values['max-concurrent'] && Number(values['max-concurrent']),
     newcomer_credit: creditsFrom('newcomer_credit', values['newcomer-credit']),

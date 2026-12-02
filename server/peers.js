@@ -425,10 +425,12 @@ export class PeerNetwork extends EventEmitter {
   // if it then stops, what arrived is returned as `truncated` instead of being continued with
   // another peer's. A chat may be followed by a spot check of a provider of the model that
   // answered, or of the first asked for (server/spot-checks.js), which probes by chatting.
-  async infer(modelIds, request, { route = DEFAULT_ROUTE, onDelta, signal } = {}) {
+  // `mayPay` false keeps the request from buying credit, whatever the owner allows: only the
+  // owner's own requests may spend the wallet.
+  async infer(modelIds, request, { route = DEFAULT_ROUTE, mayPay = true, onDelta, signal } = {}) {
     let answered = null;
     try {
-      const result = await this.#infer(modelIds, request, route, { onDelta, signal });
+      const result = await this.#infer(modelIds, request, route, { mayPay, onDelta, signal });
       answered = result.model_id;
       return result;
     } finally {
@@ -436,7 +438,7 @@ export class PeerNetwork extends EventEmitter {
     }
   }
 
-  async #infer(modelIds, request, route, { onDelta, signal }) {
+  async #infer(modelIds, request, route, { mayPay, onDelta, signal }) {
     const needed = capabilitiesNeeded(request);
     const serving = this.#offersOf(modelIds);
     if (!serving.length) throw new PeerError('No peer serves this model right now');
@@ -494,7 +496,7 @@ export class PeerNetwork extends EventEmitter {
         failures.push(e);
         if (e instanceof PeerShortOfCredit) shortOf.push({ credit: session.creditToSpend ?? 0, price: offer.price });
         // A peer that sells credit is not held to have failed: it is paid, after the others, and asked again.
-        if (e instanceof PeerWantsPayment && this.#cashier.paying && !quotes.has(session)) {
+        if (e instanceof PeerWantsPayment && mayPay && this.#cashier.paying && !quotes.has(session)) {
           quotes.set(session, e.quote);
           payFirst.add(candidate);
           queue.push(candidate);

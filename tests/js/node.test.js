@@ -19,7 +19,7 @@ import { KNOWN_ENGINES, detectEngines } from '../../server/detect.js';
 import { modelIdOf } from '../../server/engines.js';
 import { startSidecar } from '../../server/app.js';
 import { DEFAULT_SETTINGS, MAX_SHARED_MODELS } from '../../server/settings.js';
-import { ALONE, CHAT, untimed, ENGINES, chatRequest, idOf, offering, pinned, publicly, replyOf, MODEL, MODEL_FINGERPRINT, MODEL_ID, ON_APPLE_SILICON, ROOT, joinAsPeer, openStream, request, pushedStateWhen, rewrittenGguf, scratchDir, settled, sha256OfFile, sharing, startChatlessEngine, startDht, startKeyedEngine, startOneAtATimeEngine, startNode, startNodeProcess, startRelay, startUnsteadyEngine, startUntil, startUsagelessEngine, stateWhen, tokenPriced, TOKEN_MAX_PRICE, TOKEN_PRICE, writtenGguf } from './helpers.js';
+import { ALONE, CHAT, untimed, ENGINES, chatRequest, idOf, offering, pinned, promptTokensRead, publicly, replyOf, MODEL, MODEL_FINGERPRINT, MODEL_ID, ON_APPLE_SILICON, ROOT, joinAsPeer, openStream, request, pushedStateWhen, rewrittenGguf, scratchDir, settled, sha256OfFile, sharing, startChatlessEngine, startDht, startKeyedEngine, startOneAtATimeEngine, startNode, startNodeProcess, startRelay, startUnsteadyEngine, startUntil, startUsagelessEngine, stateWhen, tokenPriced, TOKEN_MAX_PRICE, TOKEN_PRICE, writtenGguf } from './helpers.js';
 import { signedReceipt } from './receipt-fixtures.js';
 
 const TIMEOUT_MS = 300_000;
@@ -47,12 +47,6 @@ const receiptsIn = async dataDir => (await readFile(join(dataDir, 'receipts.json
 // A node's row for another node in its peer list, or on its leaderboard.
 const peerRow = (state, peerId) => state.peers.find(peer => peer.peer_id === peerId);
 const ranked = (state, peerId) => state.leaderboard.find(row => row.peer_id === peerId);
-
-// Prompt tokens a llama-server has read since it started: unchanged means no chat reached it in between.
-async function promptTokensRead(engine) {
-  const metrics = await (await fetch(new URL('/metrics', engine.url))).text();
-  return Number(/^llamacpp:prompt_tokens_total (\d+)$/m.exec(metrics)[1]);
-}
 
 // Every file under a directory, as text.
 async function filesIn(directory) {

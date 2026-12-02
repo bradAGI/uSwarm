@@ -3,7 +3,8 @@ import { EventEmitter } from 'node:events';
 import { ACTIVITY_PERIODS, activityRows, dayOf, periodStart } from '../lib/activity.js';
 import { asCopy, isListingId, listingIdOf, listingOf, localListings, meetsPrecision, networkListings } from '../lib/listings.js';
 import { farAboveTypical, suggestedPrice } from '../lib/pricing.js';
-import { DEFAULT_ROUTE, Reply } from '../lib/protocol.js';
+import { billedRequest } from '../lib/credits.js';
+import { DEFAULT_ROUTE, Reply, imageCount } from '../lib/protocol.js';
 import { ROUTE_SORTS, replySpeed } from '../lib/provider-score.js';
 import { betterSupportedCopy, fetchOf } from '../lib/standard-copy.js';
 import { MAX_UNSIGNED_IN_A_ROW } from './accounting.js';
@@ -37,6 +38,17 @@ export const INSUFFICIENT_CREDIT = 'insufficient_credit';
 // Answers a request whose own choice of peers, price limit or least bits per weight leaves no
 // provider of the model: as OpenRouter answers when no endpoint matches what was asked.
 const EXCLUDED_STATUS = 404;
+// Answers a request through an API key whose content this node declined to process.
+const CONTENT_DECLINED = 'This node declined the request after checking its content';
+// Answers a request through an API key that carries images while this node takes none from peers.
+const IMAGES_DECLINED = 'This node takes no images through an API key: its content check cannot read them';
+
+// A request's route held to a key's price limit as well, part by part (`max_price_per_million`, or null for none).
+function cappedRoute(route, cap) {
+  if (cap === null) return route;
+  const within = part => Math.min(route.max_price?.[part] ?? cap, cap);
+  return { ...route, max_price: { input: within('input'), output: within('output') } };
+}
 
 // Settings the swarm is joined with; it is joined afresh when one changes.
 const NETWORK_SETTINGS = ['nostr_relays', 'dht_bootstrap', 'iroh_relays'];
@@ -77,10 +89,12 @@ export class Sidecar extends EventEmitter {
   #groups;
   #shell;
   #loaded;
+  #apiKeys;
+  #keyListener;
   // The activity rows as last worked out, for the day they were worked out on; dropped when the books change.
   #activity = null;
 
-  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, groups, loaded, shell }) {
+  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, groups, loaded, apiKeys, keyListener, shell }) {
     super();
     this.#identity = identity;
     this.#settings = settings;
@@ -96,6 +110,9 @@ export class Sidecar extends EventEmitter {
     this.#groups = groups;
     this.#shell = shell;
     this.#loaded = loaded;
+    this.#apiKeys = apiKeys;
+    this.#keyListener = keyListener;
+    apiKeys.on('changed', () => this.emit('changed'));
     const booksChanged = () => {
       this.#activity = null;
       this.emit('changed');
@@ -168,6 +185,8 @@ export class Sidecar extends EventEmitter {
       moderation: { error: this.#moderationError(settings.moderation_model), refusals: this.#moderator.refusals() },
       sharing: this.#sharing.state(),
       cluster: this.#cluster.state(),
+      // The keyed API: where it listens, and every key with its limits and what it used; never a key itself.
+      api_keys: { listener: this.#keyListener.state(), keys: this.#apiKeys.list() },
       // What the desktop app around this node offers; null for a node on its own.
       shell: this.#shell && {
         version: this.#shell.version,
@@ -325,6 +344,9 @@ export class Sidecar extends EventEmitter {
     const before = this.#settings.all();
     const objections = await this.#cashier.objections(this.#settings.preview(patch));
     if (Object.keys(objections).length) throw new InvalidSettings(objections);
+    // Only a change that names the address moves the listener, so one that cannot have its address
+    // never holds up an unrelated setting; naming the same address again tries it once more.
+    if (Object.hasOwn(patch, 'api_listen')) await this.#listenForKeys(patch.api_listen, before.api_listen);
     await this.#settings.update(patch);
     await this.#cashier.sync();
     const after = this.#settings.all();
@@ -345,6 +367,22 @@ export class Sidecar extends EventEmitter {
     await this.#cluster.settingsChanged();
     this.#sharing.refresh();
     this.emit('changed');
+  }
+
+  // Moves the keyed API to `address` before the setting is saved, so an address that cannot be
+  // had is refused as a setting, and the listener goes back to where it was, if it still can.
+  async #listenForKeys(address, before) {
+    try {
+      await this.#keyListener.listen(address);
+    } catch (e) {
+      if (e.syscall !== 'listen') throw e;
+      await this.#keyListener.listen(before).catch(restoring => {
+        if (restoring.syscall !== 'listen') throw restoring;
+        // The listener's state says so too, for the page.
+        console.error(`[api keys] the keyed API is not listening: ${restoring.message}`);
+      });
+      throw new InvalidSettings({ api_listen: `Could not listen there: ${e.message}` });
+    }
   }
 
   // Private groups (server/groups.js). Each change takes effect at once, for peers already
@@ -388,13 +426,14 @@ export class Sidecar extends EventEmitter {
   // model that answered. A reply that failed after some of it had been handed over resolves
   // with `truncated` set and no `usage`; one that failed before rejects, with the failure of the
   // last model tried.
-  async infer({ model, request, mode, route = DEFAULT_ROUTE, onDelta, signal }) {
+  // `mayPay` false keeps the request from buying credit from peers, whatever the owner allows.
+  async infer({ model, request, mode, route = DEFAULT_ROUTE, mayPay = true, onDelta, signal }) {
     // A client that names fallbacks and no model starts with the first of them, as OpenRouter does.
     const asked = model === undefined && route.models.length ? route.models : [model, ...route.models.filter(name => name !== model)];
     let failure = null;
     for (const name of asked) {
       try {
-        return await this.#inferModel({ model: name, request, mode, route, onDelta, signal });
+        return await this.#inferModel({ model: name, request, mode, route, mayPay, onDelta, signal });
       } catch (e) {
         // A model gives way to the next only when nothing of a reply reached the client, which is
         // the only way #inferModel fails; a client that has left is waiting for none.
@@ -405,7 +444,7 @@ export class Sidecar extends EventEmitter {
     throw failure;
   }
 
-  async #inferModel({ model, request, mode, route, onDelta, signal }) {
+  async #inferModel({ model, request, mode, route, mayPay, onDelta, signal }) {
     const onNetwork = this.#network.models();
     const { locals, remotes } = this.#copiesOf(model, onNetwork);
     if (model === undefined && !locals.length) throw new ChatError(400, 'Name a model: no engine on this device serves one');
@@ -425,7 +464,7 @@ export class Sidecar extends EventEmitter {
         throw new ChatError(404, `No engine or peer serves "${model}"`);
       }
       try {
-        const result = await this.#network.infer(remotes.map(remote => remote.model_id), request, { route, ...streamAs(remotes.length > 1 ? model : remotes[0].name) });
+        const result = await this.#network.infer(remotes.map(remote => remote.model_id), request, { route, mayPay, ...streamAs(remotes.length > 1 ? model : remotes[0].name) });
         return { ...result, model: remotes.find(remote => remote.model_id === result.model_id).name, source: 'p2p' };
       } catch (e) {
         // Nobody served it: that is demand, unless the content was declined, no peer could do what
@@ -493,6 +532,53 @@ export class Sidecar extends EventEmitter {
       console.warn('[engine] reply cut short:', e.message);
       return { reply, usage: null, finish_reason: null, truncated: true, ...timing() };
     }
+  }
+
+  // The owner's key `secret` is, as `ApiKeys.authenticate` gives it. Throws ApiKeyError (401) for any other.
+  apiKey(secret) {
+    return this.#apiKeys.authenticate(secret);
+  }
+
+  // Lets one request through `key` in, within its limits, before anything of it is read. Throws ApiKeyError (429) when over one.
+  admitKey(key) {
+    this.#apiKeys.admit(key);
+  }
+
+  // The models a key may use, as the model lists read them from the state.
+  modelsFor(key) {
+    const { engines, network_models: networkModels } = this.state();
+    const allowed = model => !key.limits.models || key.limits.models.includes(model.name);
+    return { engines: engines.map(engine => ({ ...engine, models: engine.models.filter(allowed) })), network_models: networkModels.filter(allowed) };
+  }
+
+  // Answers a request through an API key as `infer` answers the owner's, local engines first and
+  // then peers, within the key's limits: only the models it names, no reply past the tokens its
+  // day has left, no peer above its price. A key holder is a stranger, so what it sends is checked
+  // as a peer's is before any engine reads it, images refused unless `peer_images` takes them, and
+  // its request never buys credit with the owner's money. What it used is counted against the key, as both sides of a peer request bill it.
+  async inferForKey(key, { model, request, mode, route, onDelta, signal }) {
+    this.#apiKeys.assertModels(key, [model, ...route.models]);
+    if (imageCount(request) && !this.#settings.get('peer_images')) throw new ChatError(INCAPABLE_STATUS, IMAGES_DECLINED);
+    if (!(await this.#moderator.check(request)).allowed) {
+      // The moderator has counted the refusal by category; nothing of the request is logged or kept.
+      this.emit('changed');
+      throw new ChatError(CONTENT_REFUSED_STATUS, CONTENT_DECLINED);
+    }
+    const left = this.#apiKeys.replyTokensLeft(key);
+    const asked = left !== null && request.max_tokens > left ? { ...request, max_tokens: left } : request;
+    const result = await this.infer({ model, request: asked, mode, route: cappedRoute(route, key.limits.max_price_per_million), mayPay: false, onDelta, signal });
+    const billed = billedRequest(asked, result.reply, result.usage ? { usage: result.usage } : { error: 'cut short' });
+    this.#apiKeys.used(key.id, { prompt_tokens: billed.prompt, completion_tokens: billed.reply, credits: result.credits });
+    return result;
+  }
+
+  // Makes an API key. Resolves to { id, key }: the only time the key is ever shown.
+  createApiKey(name, limits) {
+    return this.#apiKeys.create({ name, limits });
+  }
+
+  revokeApiKey(id) {
+    return this.#apiKeys.revoke(id);
   }
 
   // The wallet and what the payment journal adds up to. Asks the RPC server for the balance.
@@ -580,6 +666,8 @@ export class Sidecar extends EventEmitter {
   }
 
   async stop() {
+    // First, so no key holder's request starts while the rest stops.
+    await this.#keyListener.close();
     this.#registry.close();
     this.#loaded.close();
     this.#sharing.stop();

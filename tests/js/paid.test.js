@@ -10,6 +10,7 @@ import { createServer, request as httpRequest } from 'node:http';
 import { join } from 'node:path';
 
 import { authorizationTypes } from '@x402/evm';
+import OpenAI from 'openai';
 import { formatUnits, toHex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 
@@ -25,7 +26,7 @@ import { modelIdOf } from '../../server/engines.js';
 import { InvalidSettings } from '../../server/settings.js';
 import { chainIdOf, loadOrCreateWallet } from '../../server/wallet.js';
 import { startChain } from './chain.js';
-import { CHAT, ENGINES, MODEL_ID, ROOT, TOKEN_PRICE, tokenPriced, chatRequest, joinAsPeer, request, scratchDir, startNode, sharing, startNodeProcess, startRelay, startUntil, startUsagelessEngine, stateWhen } from './helpers.js';
+import { CHAT, ENGINES, MODEL_ID, ROOT, freePort, TOKEN_PRICE, tokenPriced, chatRequest, joinAsPeer, request, scratchDir, startNode, sharing, startNodeProcess, startRelay, startUntil, startUsagelessEngine, stateWhen } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;
 // A node that announces itself nowhere and uses no iroh relay reaches no public server.
@@ -284,6 +285,25 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     assert.ok(answered >= TOP_UP_REQUESTS, `${answered} requests were served from one payment`);
     assert.ok(reply.body.error.message.includes('(over_daily_cap)'), reply.body.error.message);
     assert.deepEqual([await m.balance(sellerWallet), await m.balance(customer.wallet)], [BigInt(amount), BigInt(funds - amount)]);
+    assert.equal((await journalOf(customer.node)).length, 1);
+  });
+
+  test('a request through an API key never pays: where the owner\'s own request buys credit, the key\'s is refused for lack of it and no money moves', async t => {
+    const m = await newMarket(t);
+    const funds = 10 * USDC;
+    const seller = await m.provider();
+    const customer = await m.buyer({ funds, settings: { api_listen: `127.0.0.1:${await freePort()}` } });
+    await offering(customer.node, seller.node);
+    const { key } = (await request(customer.node, 'POST', '/api/keys', { name: 'friend' })).body;
+    const keyed = new OpenAI({ baseURL: `${customer.node.sidecar.state().api_keys.listener.url}/v1`, apiKey: key, maxRetries: 0 });
+
+    await assert.rejects(keyed.chat.completions.create({ ...CHAT, model: m.modelId, mode: 'p2p' }), e => e instanceof OpenAI.APIError && e.status === 502 && e.code === 'insufficient_credit');
+    assert.deepEqual([await journalOf(customer.node), await journalOf(seller.node)], [[], []]);
+    assert.equal(await m.balance(customer.wallet), BigInt(funds));
+
+    // The owner's own request, the same in every other way, is quoted, pays and is answered.
+    const owned = await ask(customer.node, m.modelId);
+    assert.equal(owned.status, 200, JSON.stringify(owned.body));
     assert.equal((await journalOf(customer.node)).length, 1);
   });
 
