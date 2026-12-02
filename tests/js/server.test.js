@@ -6,6 +6,8 @@ import { join } from 'node:path';
 
 import { generateKeyPair, identityFrom } from '../../lib/identity.js';
 import { WireSession } from '../../lib/peer-wire.js';
+import { InvalidRequest } from '../../lib/protocol.js';
+import * as anthropic from '../../server/anthropic-api.js';
 import { loadOrCreateIdentity } from '../../server/identity-store.js';
 import { Ledger } from '../../server/ledger.js';
 import { MAX_AGE_MS, MAX_REMEMBERED_PEERS, RememberedPeers } from '../../server/remembered-peers.js';
@@ -319,6 +321,12 @@ test('a settings file from when every model was shared keeps that meaning once, 
   const fresh = await SettingsStore.open(join(await scratchDir(), 'settings.json'));
   await fresh.carryOverSharing(['a-model']);
   assert.deepEqual(fresh.get('shared_models'), []);
+});
+
+test('an Anthropic tool use whose input nests too deep to write as arguments is refused as invalid', () => {
+  const input = JSON.parse(`${'{"a":'.repeat(100_000)}1${'}'.repeat(100_000)}`);
+  const body = { max_tokens: 1, messages: [{ role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'f', input }] }] };
+  assert.throws(() => anthropic.messages(body), InvalidRequest);
 });
 
 test('a body that is not a JSON object is refused as a bad request on every route that reads one', async t => {

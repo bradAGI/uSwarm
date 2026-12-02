@@ -750,6 +750,15 @@ test('a request keeps the fields it was read for and nothing else, and says what
   assert.equal(imageCount(inferenceRequest(userSays(...Array(MAX_IMAGES - 1).fill(image(10)), image(MAX_IMAGE_BYTES)))), MAX_IMAGES);
 });
 
+// JSON.parse reads nesting of any depth, and JSON.stringify and recursive walks overflow on it.
+const nested = depth => JSON.parse(`${'{"a":'.repeat(depth)}1${'}'.repeat(depth)}`);
+
+test('a schema nested too deep to walk is refused as invalid, from a client and from a peer', () => {
+  const deep = { ...CHAT_REQUEST, tools: [{ type: 'function', function: { name: 'f', parameters: nested(100_000) } }] };
+  assert.throws(() => inferenceRequest(deep), InvalidRequest);
+  assert.equal(parseMessage(JSON.stringify({ ...REQUEST, request: CHAT_REQUEST }).replace('"kind":"chat"', `"kind":"chat","response_format":{"type":"json_schema","json_schema":{"name":"f","schema":${'['.repeat(100_000)}${']'.repeat(100_000)}}}`)), null);
+});
+
 // A list of one name looks up the same handler as the name, and is not equal to it.
 test('a message, frame or fingerprint whose type is a list holding a type is not that type', () => {
   assert.equal(parseMessage(JSON.stringify({ type: ['peers'], peers: [] })), null);

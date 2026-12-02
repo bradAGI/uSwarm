@@ -3,7 +3,7 @@
 // OpenAI one. Only the formats live here.
 import { randomUUID } from 'node:crypto';
 
-import { InvalidRequest, inferenceRequest } from '../lib/protocol.js';
+import { InvalidRequest, MAX_SCHEMA_DEPTH, inferenceRequest, nestsWithin } from '../lib/protocol.js';
 import { CHAT_MODES, ChatError } from './sidecar.js';
 import { answeredBy } from './openai-api.js';
 
@@ -54,7 +54,8 @@ function messagesOf(message, i) {
     else if (block?.type === 'tool_result' && role === 'user') {
       results.push({ role: 'tool', tool_call_id: block.tool_use_id, content: resultContent(block.content, at) });
     } else if (block?.type === 'tool_use' && role === 'assistant') {
-      if (!isObject(block.input)) refuse(`${at}.input must be an object`);
+      // Arguments follow the tool's schema, which nests no deeper than MAX_SCHEMA_DEPTH either.
+      if (!isObject(block.input) || !nestsWithin(block.input, MAX_SCHEMA_DEPTH)) refuse(`${at}.input must be an object nested at most ${MAX_SCHEMA_DEPTH} deep`);
       calls.push({ id: block.id, type: 'function', function: { name: block.name, arguments: JSON.stringify(block.input) } });
     } else if (!SKIPPED_BLOCKS.includes(block?.type)) refuse(`${at} is a ${block?.type} block, which this node does not take from a ${role}`);
   });
