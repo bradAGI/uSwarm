@@ -49,6 +49,22 @@ The pane under the list has four tabs: **General** (names, the repository the we
 
 **Needs attention**, under Models in the sidebar, counts and lists a model you share whose license is not known, one you share that cannot be shared (its license forbids it, or it answered nothing), and an engine that cannot be reached. A model you keep private needs nothing, whatever its license.
 
+## Explore
+
+![Explore: the network's models as cards, with filters](screenshots/explore.png)
+
+The Models list is where you run your own models; **Explore**, under Chat in the sidebar, is where you find and compare what the network serves. It shows one card per listing on the network (your own models are left out: they are in Models): the model and its publisher, the lowest price to read and to write a million tokens, the best speed and quickest first token any provider gave you, what it can do, its license (flagged when no provider names one your node has read the terms of), whether its copies are known by their exact weights, how many providers and copies it has, and how many answers to it your node has seen.
+
+Search (press `/`) matches the model, its publisher, a copy's name and a provider's nickname. The filters narrow by what the model can do, the highest output price, its size (under 4 GB, 4 to 20 GB, over 20 GB; a model of unknown size meets none of them), its license (allows sharing, allows paid serving, and whether to include licenses that are not known) and its providers (two or more, verified copies only). Three sorts use only what your node has:
+
+- **Popular**: the most answers on the receipts your node holds, its own and those it learned from peers, then the most providers.
+- **Cheapest**: the lowest price to write a million tokens, then to read them.
+- **Fastest**: the most tokens per second any provider wrote for you, then the quickest first token. A model nobody has answered you for comes last.
+
+There is no "Newest": your node does not record when it first saw a model. Context length and a description are not shown either, because no engine or catalog tells your node either one.
+
+A card opens the model's page: its prices, best speed, quickest first token and the best share of your requests a provider answered; **Providers**, every provider of every copy with its prices, speed, first token, answers and spot checks; **API**, a program for the OpenAI SDK that asks your node for this model by the id to use (the `hf:` listing where it has several copies) with the route you choose; and **About**, its license, source, copies and fingerprints. **Chat** opens a conversation with it, and **Copy API id** copies the id. Escape goes back to the catalog.
+
 ## The chat
 
 ![A thinking model's reasoning folded above its answer](screenshots/chat-thinking.png)

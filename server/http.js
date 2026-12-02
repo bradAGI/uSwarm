@@ -22,6 +22,7 @@ const STATIC_FILES = {
   '/icon.svg': ['icon.svg', 'image/svg+xml'],
   '/sidecar.png': ['sidecar.png', 'image/png'],
   '/lib/conversations.js': ['lib/conversations.js', 'text/javascript; charset=utf-8'],
+  '/lib/explore.js': ['lib/explore.js', 'text/javascript; charset=utf-8'],
   '/lib/html.js': ['lib/html.js', 'text/javascript; charset=utf-8'],
   '/lib/listings.js': ['lib/listings.js', 'text/javascript; charset=utf-8'],
   '/lib/standard-copy.js': ['lib/standard-copy.js', 'text/javascript; charset=utf-8'],
