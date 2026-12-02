@@ -510,6 +510,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   </section>
 
   <section class="view" id="view-peers" hidden>
+    <div class="strip" id="peers-self"></div>
     <div class="scroll">
       <table>
         <thead><tr><th>Peer</th><th class="wide">Models</th><th class="fit num" title="Credit for the work you did for this peer, in dollars">Served ↑</th><th class="fit num" title="Credit for the work this peer did for you, in dollars">Used ↓</th><th class="fit wide">Share served</th><th class="fit num" title="Credit it earned by serving you, or a peer that served you, less what you served it, in dollars">Standing</th><th class="fit num wide" title="Credit your node would extend it right now, in dollars">Credit left</th><th class="fit num wide" title="Credit it bought from you with money and has not used yet">Prepaid</th><th class="fit num wide" title="Share of your recent requests this peer answered">Success</th><th class="fit num wide" title="Tokens per second over its recent answers">Speed</th><th class="fit num wide" title="The middle of its recent waits for a first token, from your request">First token</th><th class="fit wide" title="How your node came to be connected to this peer">Found by</th><th class="fit wide" title="Whether your traffic with this peer goes straight to it or through a relay. Relayed traffic is encrypted end to end: the relay sees only that two nodes talk, never what they say.">Connection</th></tr></thead>
@@ -1964,6 +1965,10 @@ function peerTags(peer) {
 }
 
 function renderPeers() {
+  // The list holds only other nodes, so who you are to them is said above it.
+  const shared = state.engines.flatMap(engine => engine.models).filter(model => model.shared).length;
+  part('peers-self').html = `<span>You: <strong>${esc(peerName({ nickname: state.settings.nickname, peer_id: state.peer_id }))}</strong></span>
+    <span class="muted">sharing ${plural(shared, 'model')} · ${plural(state.peers.length, 'peer')} connected</span>`;
   part('peers-tbody').html = state.peers.map(peer => {
     const exchanged = peer.served + peer.used;
     // A peer that leaves receipts unsigned is marked: what it is served can be shown to nobody else.
