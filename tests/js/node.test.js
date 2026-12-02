@@ -19,14 +19,12 @@ import { KNOWN_ENGINES, detectEngines } from '../../server/detect.js';
 import { modelIdOf } from '../../server/engines.js';
 import { startSidecar } from '../../server/app.js';
 import { DEFAULT_SETTINGS, MAX_SHARED_MODELS } from '../../server/settings.js';
-import { CHAT, ENGINES, chatRequest, replyOf, MODEL, MODEL_FINGERPRINT, MODEL_ID, ON_APPLE_SILICON, ROOT, joinAsPeer, openStream, request, pushedStateWhen, rewrittenGguf, scratchDir, settled, sha256OfFile, sharing, startChatlessEngine, startDht, startKeyedEngine, startOneAtATimeEngine, startNode, startNodeProcess, startRelay, startUnsteadyEngine, startUntil, startUsagelessEngine, stateWhen, tokenPriced, TOKEN_MAX_PRICE, TOKEN_PRICE, writtenGguf } from './helpers.js';
+import { ALONE, CHAT, ENGINES, chatRequest, idOf, offering, pinned, replyOf, MODEL, MODEL_FINGERPRINT, MODEL_ID, ON_APPLE_SILICON, ROOT, joinAsPeer, openStream, request, pushedStateWhen, rewrittenGguf, scratchDir, settled, sha256OfFile, sharing, startChatlessEngine, startDht, startKeyedEngine, startOneAtATimeEngine, startNode, startNodeProcess, startRelay, startUnsteadyEngine, startUntil, startUsagelessEngine, stateWhen, tokenPriced, TOKEN_MAX_PRICE, TOKEN_PRICE, writtenGguf } from './helpers.js';
 import { signedReceipt } from './receipt-fixtures.js';
 
 const TIMEOUT_MS = 300_000;
 // Requests sent at once, enough that some are still being served when others arrive.
 const BURST = 8;
-// A node that announces itself nowhere and uses no iroh relay reaches no public server.
-const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] };
 // A reply long enough that it is still being generated when its first fragment has crossed to the asking node.
 const LONG_REPLY_TOKENS = 256;
 const LOCAL_ANSWER = { mode: 'local', peer: null, nickname: null, price: null, credits: 0, truncated: false };
@@ -680,14 +678,6 @@ test('a node run from the command line takes each engine\'s key from its environ
   assert.ok(refused.stderr.includes('SIDECAR_ENGINE_KEYS') && !refused.stderr.includes('stray-secret') && !refused.stderr.includes('key-of-a'), refused.stderr);
 });
 
-// Nodes that share one engine and one relay, at a pinned price so that credit figures are exact.
-// Spot checks are off: a probe is billed and receipted like any request, and one drawn at random
-// after a chat would add to the figures and receipts these tests count (tests/js/spot-check.test.js covers them).
-const pinned = relay => ({ ...ALONE, nostr_relays: [relay.url], price_floor: 1, price_ceiling: 1, spot_check_every: 0 });
-const idOf = node => node.sidecar.peerId;
-// Resolves once the peers `node` sees offering a model are exactly `providers`.
-const offering = (node, ...providers) => stateWhen(node, state =>
-  state.peers.filter(peer => peer.models.length > 0).map(peer => peer.peer_id).sort().join() === providers.map(idOf).sort().join());
 // Asks the network, whether or not the node has the model itself.
 const askPeers = (node, model, max_tokens = CHAT.max_tokens) =>
   request(node, 'POST', '/v1/chat/completions', { ...CHAT, model, max_tokens, mode: 'p2p' });

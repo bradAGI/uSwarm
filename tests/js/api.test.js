@@ -13,10 +13,9 @@ import OpenAI from 'openai';
 import { IMAGE_PROMPT_TOKENS, billedRequest } from '../../lib/credits.js';
 import { cost } from '../../lib/pricing.js';
 import { CAPABILITY_REFUSAL, IMAGES_REFUSAL, MAX_IMAGES, MAX_IMAGE_BYTES, Reply, inferenceRequest } from '../../lib/protocol.js';
-import { ENGINES, MODEL, MODEL_ID, ON_APPLE_SILICON, joinAsPeer, request, scratchDir, sharing, startNode, startRelay, stateWhen } from './helpers.js';
+import { ALONE, ENGINES, MODEL, MODEL_ID, ON_APPLE_SILICON, joinAsPeer, request, scratchDir, sharing, startNode, startRelay, stateWhen } from './helpers.js';
 
 const TIMEOUT_MS = 600_000;
-const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] };
 // Real models for what the tiny fixture cannot do, each a GGUF file named by an environment variable:
 // a chat model whose template takes tools (Qwen2.5-0.5B-Instruct), a thinking model (Qwen3-0.6B),
 // and a vision model with its projector (SmolVLM-256M-Instruct and its mmproj).
@@ -244,6 +243,51 @@ test('embeddings come back the same from the node\'s engine and from a peer, in 
     assert.ok(plain.usage.prompt_tokens > 0);
   }
   sameVectors(vectors.peer, vectors.local, 'a peer passes on what its engine gave');
+});
+
+test('both SDKs pass OpenRouter\'s routing fields and fallback models through, refuse the ones the node cannot honor, and are told who answered and how fast', { timeout: TIMEOUT_MS }, async t => {
+  const engine = await ENGINES['llama-server'](t);
+  const nodes = await pair(t, engine);
+  const providerId = nodes.provider.sidecar.peerId;
+  // The SDKs send fields they do not know as they are. The first model is served by nobody, so the
+  // next answers: by id, the one name the node and its peer share.
+  const routing = {
+    models: [MODEL_ID], provider: { sort: 'latency', only: [providerId], require_parameters: true }, sidecar: { max_price: nodes.price, min_bits_per_weight: 1 },
+  };
+  const asked = { model: 'nobody-serves-this', messages: [{ role: 'user', content: 'Once upon a time' }], max_tokens: 8, temperature: 0, ...routing };
+  const answeredFast = (sidecar, where) => {
+    assert.deepEqual([sidecar.model_id, sidecar.peer], [MODEL_ID, where === 'peer' ? providerId : null], where);
+    assert.ok(Number.isInteger(sidecar.first_token_ms) && sidecar.first_token_ms >= 0 && sidecar.tokens_per_second > 0, JSON.stringify(sidecar));
+  };
+
+  for (const [where, node] of routes(nodes)) {
+    const whole = await openai(node).chat.completions.create(asked);
+    answeredFast(whole.sidecar, where);
+    if (where === 'peer') await agreed(nodes, whole.sidecar.credits);
+    let closing;
+    for await (const chunk of await openai(node).chat.completions.create({ ...asked, stream: true })) closing = chunk.sidecar ?? closing;
+    answeredFast(closing, where);
+    if (where === 'peer') await agreed(nodes, closing.credits);
+
+    const message = await anthropic(node).messages.create({ ...asked, system: 'Tell a story.' });
+    assert.equal(message.model, whole.model);
+    answeredFast(message.sidecar, where);
+    if (where === 'peer') await agreed(nodes, message.sidecar.credits);
+    const events = [];
+    for await (const event of anthropic(node).messages.stream({ ...asked, system: 'Tell a story.' })) events.push(event);
+    const delta = events.find(event => event.type === 'message_delta');
+    answeredFast(delta.sidecar, where);
+    if (where === 'peer') await agreed(nodes, delta.sidecar.credits);
+  }
+
+  // OpenRouter's price limit is in dollars, which this network does not price in: refused with the field to use instead.
+  const dollars = { ...asked, provider: { max_price: { prompt: 1, completion: 2 } } };
+  await assert.rejects(openai(nodes.consumer).chat.completions.create(dollars), error => error.status === 400 && /sidecar\.max_price/.test(error.message));
+  await assert.rejects(anthropic(nodes.consumer).messages.create(dollars), error => error.status === 400 && error.error.error.type === 'invalid_request_error' && /sidecar\.max_price/.test(error.error.error.message));
+  // A route that leaves no provider finds none, in each API's own error shape.
+  const nobody = { ...asked, sidecar: { max_price: { output: nodes.price.output - 1 } } };
+  await assert.rejects(openai(nodes.consumer).chat.completions.create(nobody), error => error.status === 404);
+  await assert.rejects(anthropic(nodes.consumer).messages.create(nobody), error => error.status === 404 && error.error.error.type === 'not_found_error');
 });
 
 test('a provider refuses what its model cannot do with a typed refusal, and the asker never sends what no provider offers', { timeout: TIMEOUT_MS }, async t => {

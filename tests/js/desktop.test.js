@@ -16,7 +16,7 @@ import { suggestedPrice } from '../../lib/pricing.js';
 import { modelIdOf } from '../../server/engines.js';
 import { SHARING } from '../../server/sharing.js';
 import { startChain } from './chain.js';
-import { CHAT, ENGINES, MODEL, MODEL_FINGERPRINT, MODEL_ID, ROOT, joinAsPeer, pushedStateWhen, request, scratchDir, sharing, startKeyedEngine, startNode, startRelay, stateWhen, TOKEN_MAX_PRICE } from './helpers.js';
+import { ALONE, CHAT, ENGINES, MODEL, MODEL_FINGERPRINT, MODEL_ID, ROOT, joinAsPeer, pushedStateWhen, request, scratchDir, sharing, startKeyedEngine, startNode, startRelay, stateWhen, TOKEN_MAX_PRICE } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;
 // Port 0: a free port, so the test never collides with a desktop app that is already open.
@@ -26,8 +26,6 @@ const NEVER_IDLE_MINUTES = 10_000_000;
 // A built app to test as well, e.g. dist/mac-arm64/Sidecar.app/Contents/MacOS/Sidecar after `npm run dist -- --dir`.
 const BUILT_APP = process.env.SIDECAR_BUILT_APP;
 
-// A node that announces itself nowhere and uses no iroh relay reaches no public server.
-const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] };
 const readJson = async path => JSON.parse(await readFile(path, 'utf8'));
 const GREEDY = ['--temp', '0'];
 

@@ -2,14 +2,14 @@ import { EventEmitter } from 'node:events';
 
 import { ACTIVITY_PERIODS, activityRows, dayOf, periodStart } from '../lib/activity.js';
 import { farAboveTypical, suggestedPrice } from '../lib/pricing.js';
-import { Reply } from '../lib/protocol.js';
+import { DEFAULT_ROUTE, Reply } from '../lib/protocol.js';
 import { replySpeed } from '../lib/provider-score.js';
 import { betterSupportedCopy, fetchOf } from '../lib/standard-copy.js';
 import { MAX_UNSIGNED_IN_A_ROW } from './accounting.js';
 import { EngineError, modelIdOf } from './engines.js';
 import { maySell, mayShare } from './licenses.js';
 import { csvField } from './payments.js';
-import { PeerDeclinedContent, PeerError, PeerIncapable, PeerUnavailable } from './peers.js';
+import { PeerDeclinedContent, PeerError, PeerExcluded, PeerIncapable, PeerUnavailable } from './peers.js';
 import { InvalidSettings } from './settings.js';
 
 export const CHAT_MODES = ['auto', 'local', 'p2p'];
@@ -28,6 +28,10 @@ const CONTENT_REFUSED_STATUS = 422;
 // Answers a request that needs what no peer serving the model does with it (tools, images,
 // embeddings...): the client asked for something this model cannot give it here.
 const INCAPABLE_STATUS = 400;
+
+// Answers a request whose own choice of peers, price limit or least bits per weight leaves no
+// provider of the model: as OpenRouter answers when no endpoint matches what was asked.
+const EXCLUDED_STATUS = 404;
 
 // Settings the swarm is joined with; it is joined afresh when one changes.
 const NETWORK_SETTINGS = ['nostr_relays', 'dht_bootstrap', 'iroh_relays'];
@@ -350,12 +354,33 @@ export class Sidecar extends EventEmitter {
   // Answers a request (lib/protocol.js) from an engine on this device when one serves the
   // model, else from a peer. `model` is a model id or name; without one, the first local model
   // answers. A name that several exact models go by means the one here, else the one the most
-  // peers serve. `onDelta(delta, modelName)` is called with each piece of the reply as it is
-  // generated, and aborting `signal` stops the generation. Resolves to { reply, usage,
-  // finish_reason, truncated, model, source, peer, nickname, price, credits }, where `reply` is
-  // the Reply. A reply that failed after some of it had been handed over resolves with
-  // `truncated` set and no `usage`; one that failed before rejects.
-  async infer({ model, request, mode, onDelta, signal }) {
+  // peers serve. `route` is what the client asked of its providers (lib/protocol.js
+  // `routePreferences`): when the model finds nobody to answer, each of its `models` is tried in
+  // turn, and the rest of it chooses among peers. `onDelta(delta, modelName)` is called with each
+  // piece of the reply as it is generated, and aborting `signal` stops the generation. Resolves
+  // to { reply, usage, finish_reason, truncated, model, model_id, source, peer, nickname, price,
+  // credits, first_token_ms, tokens_per_second }, where `reply` is the Reply and `model` the
+  // model that answered. A reply that failed after some of it had been handed over resolves
+  // with `truncated` set and no `usage`; one that failed before rejects, with the failure of the
+  // last model tried.
+  async infer({ model, request, mode, route = DEFAULT_ROUTE, onDelta, signal }) {
+    // A client that names fallbacks and no model starts with the first of them, as OpenRouter does.
+    const asked = model === undefined && route.models.length ? route.models : [model, ...route.models.filter(name => name !== model)];
+    let failure = null;
+    for (const name of asked) {
+      try {
+        return await this.#inferModel({ model: name, request, mode, route, onDelta, signal });
+      } catch (e) {
+        // A model gives way to the next only when nothing of a reply reached the client, which is
+        // the only way #inferModel fails; a client that has left is waiting for none.
+        if (!(e instanceof ChatError) || signal?.aborted) throw e;
+        failure = e;
+      }
+    }
+    throw failure;
+  }
+
+  async #inferModel({ model, request, mode, route, onDelta, signal }) {
     const local = model === undefined
       ? this.#registry.entries()[0]
       : this.#registry.find(model);
@@ -375,18 +400,19 @@ export class Sidecar extends EventEmitter {
         throw new ChatError(404, `No engine or peer serves "${model}"`);
       }
       try {
-        const result = await this.#network.infer(remote.model_id, request, streamAs(remote.name));
-        return { ...result, model: remote.name, model_id: remote.model_id, source: 'p2p' };
+        const result = await this.#network.infer([remote.model_id], request, { route, ...streamAs(remote.name) });
+        return { ...result, model: remote.name, source: 'p2p' };
       } catch (e) {
         // Nobody served it: that is demand, unless the content was declined, no peer could do what
-        // was asked, the asker left, or the model is held here.
-        const demand = e instanceof PeerError && !(e instanceof PeerDeclinedContent) && !(e instanceof PeerIncapable);
+        // was asked, the request's own rules left no peer to ask, the asker left, or the model is held here.
+        const demand = e instanceof PeerError && !(e instanceof PeerDeclinedContent) && !(e instanceof PeerIncapable) && !(e instanceof PeerExcluded);
         if (demand && !signal?.aborted && !local) this.#network.wantedHere(remote.model_id);
         throw e;
       }
     } catch (e) {
       if (e instanceof PeerDeclinedContent) throw new ChatError(CONTENT_REFUSED_STATUS, e.message);
       if (e instanceof PeerIncapable) throw new ChatError(INCAPABLE_STATUS, e.message);
+      if (e instanceof PeerExcluded) throw new ChatError(EXCLUDED_STATUS, e.message);
       if (e instanceof PeerUnavailable) throw new ChatError(503, e.message);
       if (e instanceof EngineError || e instanceof PeerError) throw new ChatError(502, e.message);
       throw e;

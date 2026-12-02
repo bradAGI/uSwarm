@@ -12,10 +12,10 @@ import {
 } from '../../lib/pricing.js';
 import {
   FINGERPRINT_KINDS, InvalidRequest, MAX_EMBEDDING_INPUTS, MAX_EXCHANGED_PEERS, MAX_FRAGMENT_LENGTH, MAX_FRAME_BYTES, MAX_IMAGES, MAX_IMAGE_BYTES, MAX_REQUEST_BYTES, MAX_SCHEMA_CHARS, MAX_STOP_SEQUENCES, MAX_TOOLS, MAX_WANTED_MODELS, Reply, UNMETERED_REFUSAL,
-  capabilitiesNeeded, contentText, imageCount, inferenceRequest, normalizeFingerprint, parseFrame, parseMessage, wireDeltas,
+  DEFAULT_ROUTE, MAX_FALLBACK_MODELS, MAX_ROUTE_PEERS, capabilitiesNeeded, contentText, imageCount, inferenceRequest, normalizeFingerprint, parseFrame, parseMessage, routePreferences, wireDeltas,
 } from '../../lib/protocol.js';
 import {
-  NO_OBSERVATIONS, NO_ROUTE, RECENT_REQUESTS, ROUTE_SORTS, afterFailure, afterSuccess, firstTokenMs, inCooldown, rankProviders, routeProviders, successRate, tokensPerSecond,
+  NO_OBSERVATIONS, RECENT_REQUESTS, ROUTE_SORTS, afterFailure, afterSuccess, firstTokenMs, inCooldown, rankProviders, routeProviders, successRate, tokensPerSecond,
 } from '../../lib/provider-score.js';
 import { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, receiptId } from '../../lib/receipts.js';
 import { sseEvents } from '../../lib/sse.js';
@@ -332,14 +332,14 @@ test('a request\'s choice of peers narrows and orders the ranking, and never add
   const ids = ranked => ranked.map(candidate => candidate.peerId);
   const [a, b, c] = [routed('a', { cost: 1 }), routed('b', { cost: 2 }), routed('c', { cost: 3 })];
   const all = [c, b, a];
-  assert.deepEqual(ids(routeProviders(all, now, NO_ROUTE)), ['a', 'b', 'c']);
-  assert.deepEqual(ids(routeProviders(all, now, { ...NO_ROUTE, only: ['c', 'a', 'stranger'] })), ['a', 'c']);
-  assert.deepEqual(ids(routeProviders(all, now, { ...NO_ROUTE, ignore: ['a'] })), ['b', 'c']);
-  assert.deepEqual(ids(routeProviders(all, now, { ...NO_ROUTE, order: ['c', 'stranger', 'b'] })), ['c', 'b', 'a']);
+  assert.deepEqual(ids(routeProviders(all, now, DEFAULT_ROUTE)), ['a', 'b', 'c']);
+  assert.deepEqual(ids(routeProviders(all, now, { ...DEFAULT_ROUTE, only: ['c', 'a', 'stranger'] })), ['a', 'c']);
+  assert.deepEqual(ids(routeProviders(all, now, { ...DEFAULT_ROUTE, ignore: ['a'] })), ['b', 'c']);
+  assert.deepEqual(ids(routeProviders(all, now, { ...DEFAULT_ROUTE, order: ['c', 'stranger', 'b'] })), ['c', 'b', 'a']);
   // Without fallbacks, only the peers named, or the one the ranking puts first.
-  assert.deepEqual(ids(routeProviders(all, now, { ...NO_ROUTE, order: ['c', 'b'], allow_fallbacks: false })), ['c', 'b']);
-  assert.deepEqual(ids(routeProviders(all, now, { ...NO_ROUTE, allow_fallbacks: false })), ['a']);
-  assert.deepEqual(ids(routeProviders(all, now, { ...NO_ROUTE, sort: 'price', ignore: ['a'], allow_fallbacks: false })), ['b']);
+  assert.deepEqual(ids(routeProviders(all, now, { ...DEFAULT_ROUTE, order: ['c', 'b'], allow_fallbacks: false })), ['c', 'b']);
+  assert.deepEqual(ids(routeProviders(all, now, { ...DEFAULT_ROUTE, allow_fallbacks: false })), ['a']);
+  assert.deepEqual(ids(routeProviders(all, now, { ...DEFAULT_ROUTE, sort: 'price', ignore: ['a'], allow_fallbacks: false })), ['b']);
 
   // Whatever is asked, the result is drawn from the candidates, each at most once, none ignored and none outside `only`.
   const random = generator(11);
@@ -347,7 +347,7 @@ test('a request\'s choice of peers narrows and orders the ranking, and never add
   const some = () => peers.filter(() => random() < 0.4);
   for (let run = 0; run < 300; run++) {
     const candidates = peers.filter(() => random() < 0.7).map((peerId, i) => routed(peerId, { cost: 1 + i }));
-    const route = { ...NO_ROUTE, sort: [null, ...ROUTE_SORTS][Math.floor(random() * 4)], order: some(), ignore: some(), only: random() < 0.5 ? some() : null, allow_fallbacks: random() < 0.5 };
+    const route = { ...DEFAULT_ROUTE, sort: [null, ...ROUTE_SORTS][Math.floor(random() * 4)], order: some(), ignore: some(), only: random() < 0.5 ? some() : null, allow_fallbacks: random() < 0.5 };
     const result = ids(routeProviders(candidates, now, route));
     assert.equal(new Set(result).size, result.length);
     for (const peerId of result) {
@@ -915,6 +915,44 @@ test('a request keeps the fields it was read for and nothing else, and says what
   for (const [reason, request] of Object.entries(refused)) assert.throws(() => inferenceRequest(request), { name: 'Error', constructor: InvalidRequest, message: new RegExp(reason) });
   // Exactly at its limits, a request is taken.
   assert.equal(imageCount(inferenceRequest(userSays(...Array(MAX_IMAGES - 1).fill(image(10)), image(MAX_IMAGE_BYTES)))), MAX_IMAGES);
+});
+
+test('a client\'s routing fields are read into what the node can honor, and every field it cannot honor is refused, not ignored', () => {
+  const [a, b] = ['a'.repeat(32), 'b'.repeat(32)];
+  assert.deepEqual(routePreferences({}), DEFAULT_ROUTE);
+  assert.deepEqual(routePreferences({ provider: null, sidecar: null, models: null }), DEFAULT_ROUTE);
+  assert.deepEqual(routePreferences({
+    models: ['second', 'third', 'second'],
+    provider: { sort: { by: 'throughput', partition: 'model' }, order: [b, a, b], only: [a, b], ignore: [], allow_fallbacks: false, require_parameters: true, data_collection: 'allow', zdr: false },
+    sidecar: { max_price: { output: 500 }, min_bits_per_weight: 4.5 },
+  }), {
+    models: ['second', 'third'], sort: 'throughput', order: [b, a], only: [a, b], ignore: [], allow_fallbacks: false, max_price: { input: null, output: 500 }, min_bits_per_weight: 4.5,
+  });
+  for (const sort of ['price', 'latency']) assert.equal(routePreferences({ provider: { sort } }).sort, sort);
+
+  const refused = {
+    'in dollars at OpenRouter': { provider: { max_price: { prompt: 1, completion: 2 } } },
+    'sidecar.min_bits_per_weight': { provider: { quantizations: ['int4'] } },
+    'provider.sort "throughput"': { provider: { preferred_min_throughput: 50 } },
+    'provider.sort "latency"': { provider: { preferred_max_latency: 2 } },
+    'data_collection "deny"': { provider: { data_collection: 'deny' } },
+    'zdr cannot be honored': { provider: { zdr: true } },
+    'provider.surprise is not supported': { provider: { surprise: 1 } },
+    'provider.sort must be one of': { provider: { sort: 'cheapest' } },
+    'partition must be "model"': { provider: { sort: { by: 'price', partition: 'none' } } },
+    'provider.order must be a list of at most': { provider: { order: ['ada'] } },
+    'provider.only must be a list': { provider: { only: a } },
+    'provider.ignore must be a list': { provider: { ignore: Array.from({ length: MAX_ROUTE_PEERS + 1 }, (_, i) => i.toString(16).padStart(32, '0')) } },
+    'allow_fallbacks must be true or false': { provider: { allow_fallbacks: 'no' } },
+    'provider must be an object': { provider: ['price'] },
+    'models must be a list of at most': { models: Array.from({ length: MAX_FALLBACK_MODELS + 1 }, (_, i) => `m${i}`) },
+    'models must be a list': { models: [''] },
+    'sidecar.max_price must be': { sidecar: { max_price: 5 } },
+    'positive whole numbers': { sidecar: { max_price: { input: 0.5 } } },
+    'sidecar.min_bits_per_weight must be': { sidecar: { min_bits_per_weight: 65 } },
+    'sidecar.surprise is not supported': { sidecar: { surprise: true } },
+  };
+  for (const [reason, body] of Object.entries(refused)) assert.throws(() => routePreferences(body), { constructor: InvalidRequest, message: new RegExp(reason) }, reason);
 });
 
 // JSON.parse reads nesting of any depth, and JSON.stringify and recursive walks overflow on it.

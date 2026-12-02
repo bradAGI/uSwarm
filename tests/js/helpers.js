@@ -259,11 +259,12 @@ export async function startUnsteadyEngine(t) {
 
 // An engine that answers only requests carrying `key` (tests/keyed-engine.js), or everyone when
 // `key` is empty, and says nothing of its model `model` but its name, so the model's size is
-// unknown, unless it is given the `file` it is to name as the one it loaded. Resolves to
+// unknown, unless it is given the `file` it is to name as the one it loaded. `firstPauseMs` and
+// `piecePauseMs` slow its replies: before the first piece, and between pieces. Resolves to
 // { url, model, authorizations() }, the last resolving to every distinct Authorization header
 // the engine was sent, a missing one as null.
-export async function startKeyedEngine(t, key, model, file = '') {
-  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/keyed-engine.js'), key, model, file], 'stdout', '');
+export async function startKeyedEngine(t, key, model, file = '', { firstPauseMs = 0, piecePauseMs = 0 } = {}) {
+  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/keyed-engine.js'), key, model, file, String(firstPauseMs), String(piecePauseMs)], 'stdout', '');
   const root = `http://127.0.0.1:${line.trim()}`;
   return { url: `${root}/v1`, model, authorizations: async () => (await fetch(`${root}/authorizations`)).json() };
 }
@@ -281,6 +282,17 @@ export const TOKEN_MAX_PRICE = DEFAULT_SETTINGS.max_price * TOKEN_PRICE.output /
 
 // The settings of a node that uses an engine and offers its model to peers, at TOKEN_PRICE: models start private.
 export const sharing = engine => ({ engines: [engine.url], shared_models: [engine.model], ...tokenPriced(engine) });
+
+// A node that announces itself nowhere and uses no iroh relay reaches no public server.
+export const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] };
+// Nodes that share one engine and one relay, at a pinned price so that credit figures are exact.
+// Spot checks are off: a probe is billed and receipted like any request, and one drawn at random
+// after a chat would add to the figures and receipts these tests count (tests/js/spot-check.test.js covers them).
+export const pinned = relay => ({ ...ALONE, nostr_relays: [relay.url], price_floor: 1, price_ceiling: 1, spot_check_every: 0 });
+export const idOf = node => node.sidecar.peerId;
+// Resolves once the peers `node` sees offering a model are exactly `providers`.
+export const offering = (node, ...providers) => stateWhen(node, state =>
+  state.peers.filter(peer => peer.models.length > 0).map(peer => peer.peer_id).sort().join() === providers.map(idOf).sort().join());
 
 // A node on its own scratch directory, listening on a free port, once it has settled. `timeouts`
 // shortens the waits a node has for a peer that stays silent (`replyInactivityMs`, `countersignTimeoutMs`).

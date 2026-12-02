@@ -7,10 +7,10 @@ import {
   basePrice, boundedMultiplier, cheaperFirst, cost, farAboveTypical, median, postedPrice, samePrice, steppedMultiplier, typicalPrice, withinPriceLimit,
 } from '../lib/pricing.js';
 import {
-  BUSY_REFUSAL, CAPABILITIES, CAPABILITY_REFUSAL, CONTENT_REFUSAL, COUNTERSIGN_REFUSAL, CREDIT_REFUSAL, IMAGES_REFUSAL, PRICE_REFUSAL, Reply,
+  BUSY_REFUSAL, CAPABILITIES, CAPABILITY_REFUSAL, CONTENT_REFUSAL, COUNTERSIGN_REFUSAL, CREDIT_REFUSAL, DEFAULT_ROUTE, IMAGES_REFUSAL, PRICE_REFUSAL, Reply,
   capabilitiesNeeded, deltaFits, wireDeltas,
 } from '../lib/protocol.js';
-import { afterFailure, afterSuccess, firstTokenMs, rankProviders, replySpeed, successRate, tokensPerSecond } from '../lib/provider-score.js';
+import { afterFailure, afterSuccess, firstTokenMs, replySpeed, routeProviders, successRate, tokensPerSecond } from '../lib/provider-score.js';
 import { receiptId } from '../lib/receipts.js';
 import { PUBLIC_CHANNEL } from './discovery.js';
 import { SERVICES, modelIdOf, publicName } from './engines.js';
@@ -39,6 +39,9 @@ class PeerRepriced extends PeerUnavailable {}
 
 // The peer's content check declined the conversation; another peer's may not.
 export class PeerDeclinedContent extends PeerError {}
+
+// The request's own routing (its peers, price limit or least bits per weight) leaves no peer to ask.
+export class PeerExcluded extends PeerError {}
 
 // The peer cannot do what the request needs with this model (tools, images, embeddings...), or will not take it from peers.
 export class PeerIncapable extends PeerError {}
@@ -78,6 +81,11 @@ const REFUSALS = new Map([
   [BUSY_REFUSAL, PeerUnavailable], [PRICE_REFUSAL, PeerRepriced], [CONTENT_REFUSAL, PeerDeclinedContent],
   [CAPABILITY_REFUSAL, PeerIncapable], [IMAGES_REFUSAL, PeerIncapable],
 ]);
+// Whether an offer is one a request's route allows: within its price limit, part by part, and
+// of at least the bits per weight it asks for, which an offer that states none is not.
+const withinRoute = (offer, { max_price: limit, min_bits_per_weight: least }) =>
+  ['input', 'output'].every(part => !limit?.[part] || offer.price[part] <= limit[part])
+  && (least === null || (offer.bits_per_weight !== null && offer.bits_per_weight >= least));
 const able = (offer, needed) => needed.every(capability => offer.capabilities.includes(capability));
 
 // How long a peer that is no longer admitted keeps its connection, for the news to reach it before the connection closes.
@@ -365,55 +373,67 @@ export class PeerNetwork extends EventEmitter {
     return this.#accounting.leaderboard().map(row => ({ ...row, nickname: nicknames.get(row.peer_id) ?? '', is_self: row.peer_id === selfId }));
   }
 
-  // Asks the peers that serve the model, and can do what `request` (lib/protocol.js) needs,
-  // best first, until one answers. `onDelta` gets each piece of the reply as it arrives, and
-  // aborting `signal` cancels the request at the peer. Once a peer has sent part of a reply the
-  // reply is that peer's alone: if it then stops, what arrived is returned as `truncated`
-  // instead of being continued with another peer's. A chat may be followed by a spot check of
-  // a provider of the model (server/spot-checks.js), which probes by chatting.
-  async infer(modelId, request, { onDelta, signal } = {}) {
+  // Asks the peers that serve any of `modelIds` (one exact model, or the copies of one listing),
+  // and can do what `request` (lib/protocol.js) needs, until one answers: in the order `route`
+  // (lib/protocol.js `routePreferences`) asks for, balanced when it asks for none, and only those
+  // it allows. `onDelta` gets each piece of the reply as it arrives, and aborting `signal` cancels
+  // the request at the peer. Once a peer has sent part of a reply the reply is that peer's alone:
+  // if it then stops, what arrived is returned as `truncated` instead of being continued with
+  // another peer's. A chat may be followed by a spot check of a provider of the model that
+  // answered, or of the first asked for (server/spot-checks.js), which probes by chatting.
+  async infer(modelIds, request, { route = DEFAULT_ROUTE, onDelta, signal } = {}) {
+    let answered = null;
     try {
-      return await this.#infer(modelId, request, { onDelta, signal });
+      const result = await this.#infer(modelIds, request, route, { onDelta, signal });
+      answered = result.model_id;
+      return result;
     } finally {
-      if (request.kind === 'chat') this.#spotCheck(modelId);
+      if (request.kind === 'chat') this.#spotCheck(answered ?? modelIds[0]);
     }
   }
 
-  async #infer(modelId, request, { onDelta, signal }) {
+  async #infer(modelIds, request, route, { onDelta, signal }) {
     const needed = capabilitiesNeeded(request);
-    const serving = this.#providersOf(modelId);
+    const serving = this.#offersOf(modelIds);
     if (!serving.length) throw new PeerError('No peer serves this model right now');
-    const capable = serving.filter(session => able(session.models.find(model => model.model_id === modelId), needed));
+    const capable = serving.filter(({ offer }) => able(offer, needed));
     if (!capable.length) throw new PeerIncapable(`No peer that serves this model says it can do what the request needs (${needed.join(', ')})`);
     // A price counts in the ranking by what it could make this request cost.
     const worstCase = worstCaseTokens(request);
-    const affordable = capable.flatMap(session => {
+    const affordable = capable.flatMap(({ session, modelId }) => {
       const offer = this.#affordable(session, modelId);
       const peerId = session.remotePeerId;
-      return offer ? [{ session, cost: cost(worstCase, offer.price), warm: offer.loaded, standing: this.#accounting.standingWith(peerId), observations: this.#memory.observations(peerId), failedChecks: this.#spotChecks.failed(peerId, modelId) }] : [];
+      return offer ? [{
+        session, peerId, modelId, offer, cost: cost(worstCase, offer.price), warm: offer.loaded,
+        standing: this.#accounting.standingWith(peerId), observations: this.#memory.observations(peerId), failedChecks: this.#spotChecks.failed(peerId, modelId),
+      }] : [];
     });
     if (!affordable.length) throw new PeerError('Every peer that serves this model asks more than your price limit');
-    const queue = rankProviders(affordable, performance.now()).map(candidate => candidate.session);
-    if (!queue.length) throw new PeerError('Every peer that serves this model within your price limit failed spot checks: its answers are not those of this model');
+    const checked = affordable.filter(candidate => !candidate.failedChecks);
+    if (!checked.length) throw new PeerError('Every peer that serves this model within your price limit failed spot checks: its answers are not those of this model');
+    const queue = routeProviders(checked.filter(({ offer }) => withinRoute(offer, route)), performance.now(), route);
+    if (!queue.length) throw new PeerExcluded('No peer that serves this model is one the request allows: its peers, price limit or least bits per weight rule out every one');
 
     const failures = [];
     const repriced = new Set();
-    // What peers that refused for lack of credit offered to sell, and the peers a payment was
-    // tried with. Credit is bought only once every peer has been asked without it, and once per peer.
+    // What peers that refused for lack of credit offered to sell, the candidates to pay before
+    // asking again, and the peers a payment was tried with. Credit is bought only once every peer
+    // has been asked without it, and once per peer.
     const quotes = new Map();
+    const payFirst = new Set();
     const paid = new Set();
     // The queue can grow while it is walked: a peer whose price moved, or that sells credit, is asked once more, after the others.
-    for (const session of queue) {
+    for (const candidate of queue) {
       if (signal?.aborted) throw new PeerError(CANCELED);
-      const peerId = session.remotePeerId;
+      const { session, peerId, modelId } = candidate;
       const offer = this.#affordable(session, modelId);
-      if (!offer) {
+      if (!offer || !withinRoute(offer, route)) {
         failures.push(new PeerError('A peer no longer offers this model within your price limit'));
         continue;
       }
       let reply;
       try {
-        if (quotes.has(session) && !paid.has(session)) {
+        if (payFirst.has(candidate) && !paid.has(session)) {
           paid.add(session);
           await this.#buyCredit(session, quotes.get(session));
         }
@@ -429,7 +449,8 @@ export class PeerNetwork extends EventEmitter {
         // A peer that sells credit is not held to have failed: it is paid, after the others, and asked again.
         if (e instanceof PeerWantsPayment && this.#cashier.paying && !quotes.has(session)) {
           quotes.set(session, e.quote);
-          queue.push(session);
+          payFirst.add(candidate);
+          queue.push(candidate);
           continue;
         }
         if (e instanceof PeerWantsPayment && paid.has(session)) {
@@ -442,16 +463,16 @@ export class PeerNetwork extends EventEmitter {
         // A stale price is this node's outdated view, so it does not count against the peer.
         if (!(e instanceof PeerRepriced)) {
           this.#observe(peerId, seen => afterFailure(seen, performance.now()));
-        } else if (!repriced.has(session)) {
-          repriced.add(session);
-          queue.push(session);
+        } else if (!repriced.has(candidate)) {
+          repriced.add(candidate);
+          queue.push(candidate);
         }
         continue;
       }
       const { credits, tokens } = await this.#book(session, modelId, request, offer.price, reply, signal);
       return {
         reply: reply.reply, usage: reply.usage, finish_reason: reply.finishReason, truncated: Boolean(reply.failure),
-        peer: peerId, nickname: session.nickname, price: offer.price, credits,
+        model_id: modelId, peer: peerId, nickname: session.nickname, price: offer.price, credits,
         tokens_per_second: replySpeed(tokens, reply.generationMs), first_token_ms: reply.waitMs,
       };
     }
@@ -469,6 +490,12 @@ export class PeerNetwork extends EventEmitter {
   // The sessions of the peers that offer a model, one per peer.
   #providersOf(modelId) {
     return [...this.#byPeer().values()].filter(session => session.models.some(model => model.model_id === modelId));
+  }
+
+  // Every offer of any of `modelIds`, as { session, modelId, offer }: one per peer and model.
+  #offersOf(modelIds) {
+    return [...this.#byPeer().values()].flatMap(session =>
+      session.models.filter(model => modelIds.includes(model.model_id)).map(offer => ({ session, modelId: offer.model_id, offer })));
   }
 
   // Books a reply a peer gave this node at `price`, and notes how the peer did. Resolves to

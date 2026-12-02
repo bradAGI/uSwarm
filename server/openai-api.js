@@ -2,7 +2,7 @@
 // (lib/protocol.js). Only the formats live here: routing, billing and moderation are the node's.
 import { randomUUID } from 'node:crypto';
 
-import { CAPABILITIES, InvalidRequest, inferenceRequest } from '../lib/protocol.js';
+import { CAPABILITIES, InvalidRequest, inferenceRequest, routePreferences } from '../lib/protocol.js';
 import { CHAT_MODES, ChatError } from './sidecar.js';
 
 // What a chat may generate when the client sets no limit.
@@ -20,7 +20,7 @@ function refuse(message) {
 }
 
 // What every route reads beside the request itself: which model, through what (`mode`, Sidecar's
-// own field), and whether to stream. A field that asks for what this node does not do is refused,
+// own field), what is asked of its providers (`route`, lib/protocol.js), and whether to stream. A field that asks for what this node does not do is refused,
 // so no client gets an answer to another question than the one it asked.
 function routing(body) {
   if (body === null || typeof body !== 'object' || Array.isArray(body)) refuse('The body must be a JSON object');
@@ -32,6 +32,7 @@ function routing(body) {
   return {
     model: body.model ?? undefined,
     mode: body.mode ?? CHAT_MODES[0],
+    route: routePreferences(body),
     stream: body.stream === true,
     includeUsage: body.stream_options?.include_usage === true,
   };
