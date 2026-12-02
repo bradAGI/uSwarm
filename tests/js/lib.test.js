@@ -759,6 +759,14 @@ test('a schema nested too deep to walk is refused as invalid, from a client and 
   assert.equal(parseMessage(JSON.stringify({ ...REQUEST, request: CHAT_REQUEST }).replace('"kind":"chat"', `"kind":"chat","response_format":{"type":"json_schema","json_schema":{"name":"f","schema":${'['.repeat(100_000)}${']'.repeat(100_000)}}}`)), null);
 });
 
+// A list is looked up by its text, which is written out one level at a time.
+const deepList = (value, depth = 100_000) => JSON.parse(`${'['.repeat(depth)}${JSON.stringify(value)}${']'.repeat(depth)}`);
+
+test('a kind or role given as a list nested too deep to write as text is refused as invalid', () => {
+  assert.throws(() => inferenceRequest({ ...CHAT_REQUEST, kind: deepList('chat') }), InvalidRequest);
+  assert.throws(() => inferenceRequest({ ...CHAT_REQUEST, messages: [{ role: deepList('developer'), content: 'Hi' }] }), InvalidRequest);
+});
+
 // A list of one name looks up the same handler as the name, and is not equal to it.
 test('a message, frame or fingerprint whose type is a list holding a type is not that type', () => {
   assert.equal(parseMessage(JSON.stringify({ type: ['peers'], peers: [] })), null);

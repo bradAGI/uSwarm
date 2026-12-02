@@ -3,7 +3,7 @@
 // OpenAI one. Only the formats live here.
 import { randomUUID } from 'node:crypto';
 
-import { InvalidRequest, MAX_SCHEMA_DEPTH, inferenceRequest, nestsWithin } from '../lib/protocol.js';
+import { InvalidRequest, MAX_SCHEMA_DEPTH, inferenceRequest, isKeyOf, nestsWithin } from '../lib/protocol.js';
 import { CHAT_MODES, ChatError } from './sidecar.js';
 import { answeredBy } from './openai-api.js';
 
@@ -80,7 +80,7 @@ function toolChoiceOf(choice) {
   if (!given(choice)) return {};
   const parallel = choice.disable_parallel_tool_use === true ? { parallel_tool_calls: false } : {};
   if (choice.type === 'tool') return { tool_choice: { type: 'function', function: { name: choice.name } }, ...parallel };
-  if (!Object.hasOwn(TOOL_CHOICES, choice.type)) refuse('tool_choice.type must be auto, any, tool or none');
+  if (!isKeyOf(TOOL_CHOICES, choice.type)) refuse('tool_choice.type must be auto, any, tool or none');
   return { tool_choice: TOOL_CHOICES[choice.type], ...parallel };
 }
 
