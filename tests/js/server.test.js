@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
+import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -8,6 +10,7 @@ import { generateKeyPair, identityFrom } from '../../lib/identity.js';
 import { WireSession } from '../../lib/peer-wire.js';
 import { InvalidRequest } from '../../lib/protocol.js';
 import * as anthropic from '../../server/anthropic-api.js';
+import { MAX_BODY_BYTES } from '../../server/http.js';
 import { loadOrCreateIdentity } from '../../server/identity-store.js';
 import { Ledger } from '../../server/ledger.js';
 import { MAX_AGE_MS, MAX_REMEMBERED_PEERS, RememberedPeers } from '../../server/remembered-peers.js';
@@ -341,6 +344,24 @@ test('an Anthropic field given as a list nested too deep to write as text is ref
     data: saying({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: deep } }),
   };
   for (const [field, body] of Object.entries(bodies)) assert.throws(() => anthropic.messages(body), InvalidRequest, field);
+});
+
+// The connection is dropped once the answer is out, so a client that took it as open would send
+// its next request on it and have that request reset.
+test('a body refused before it was read is answered with word that the connection closes', async t => {
+  const node = await startNode(t, { engines: [], nostr_relays: [], dht_bootstrap: [], iroh_relays: [] });
+  const socket = createConnection(Number(new URL(node.url).port), '127.0.0.1');
+  await once(socket, 'connect');
+  socket.write(`POST /v1/completions HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: ${MAX_BODY_BYTES + 1}\r\n\r\n`);
+  // The node reads until the body passes its limit, and answers before the client has sent it all.
+  socket.write('x'.repeat(MAX_BODY_BYTES + 1));
+  let answer = '';
+  socket.setEncoding('utf8');
+  while (!answer.includes('\r\n\r\n')) [answer] = [answer + (await once(socket, 'data'))[0]];
+  socket.destroy();
+  const head = answer.split('\r\n\r\n')[0].toLowerCase().split('\r\n');
+  assert.match(head[0], / 413 /);
+  assert.ok(head.includes('connection: close'), head.join(' | '));
 });
 
 test('a body that is not a JSON object is refused as a bad request on every route that reads one', async t => {

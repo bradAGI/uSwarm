@@ -32,7 +32,7 @@ const EVENT_STREAM_HEADERS = { 'Content-Type': 'text/event-stream', 'Cache-Contr
 // Requests must name this machine in the Host header, which defeats DNS rebinding.
 const LOCAL_HOSTNAMES = ['localhost', '127.0.0.1', '[::1]'];
 // Room for a request at its largest (MAX_REQUEST_BYTES in lib/protocol.js) in any client's wording.
-const MAX_BODY_BYTES = 8 * 1024 * 1024;
+export const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const WALLET_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 // An export is offered as a file to keep, under a name that says what it is.
 const csvHeaders = name => ({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'no-store' });
@@ -292,6 +292,9 @@ export function createHttpServer(sidecar) {
       // A reply that has begun, or a client that has left, cannot be given an error status any more.
       if (response.headersSent || response.destroyed) return response.destroy();
       const message = status === 500 ? 'Internal error' : e.message;
+      // Node drops a connection whose request was answered before its body was read, and a client
+      // that is not told so sends its next request on it and has that one reset.
+      if (!request.complete) response.setHeader('Connection', 'close');
       const { pathname } = new URL(request.url, 'http://localhost');
       if (speaksAnthropic(request, pathname)) return sendJson(response, status, anthropic.errorBody(status, message));
       sendJson(response, status, openai.errorBody(status, message, e instanceof InvalidSettings ? { errors: e.errors } : {}));
