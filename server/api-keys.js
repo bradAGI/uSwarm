@@ -31,7 +31,7 @@ const NO_USAGE = Object.freeze({ requests: 0, prompt_tokens: 0, completion_token
 const LIMITS = {
   requests_per_minute: v => Number.isSafeInteger(v) && v > 0,
   tokens_per_day: v => Number.isSafeInteger(v) && v > 0,
-  // Microdollars per million tokens, read or written: no peer that asks more is asked for this key.
+  // Base units of credit per million tokens, read or written: no peer that asks more is asked for this key.
   max_price_per_million: v => Number.isSafeInteger(v) && v > 0,
   // The model names a request may ask for, as the API's `model` field names them.
   models: v => Array.isArray(v) && v.length > 0 && v.length <= MAX_ALLOWED_MODELS && v.every(name => typeof name === 'string' && name.length > 0 && name.length <= MAX_NAME_LENGTH),
