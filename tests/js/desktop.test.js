@@ -1,10 +1,11 @@
 // Drives the real desktop app: Electron, the node inside it, the real page, a real engine.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 
 import electronBinary from 'electron';
 import { _electron as electron } from 'playwright';
@@ -12,11 +13,15 @@ import { privateKeyToAccount } from 'viem/accounts';
 
 import { summarize } from '../../lib/activity.js';
 import { fromBaseUnits } from '../../lib/money.js';
-import { suggestedPrice } from '../../lib/pricing.js';
+import { postedPrice, suggestedPrice } from '../../lib/pricing.js';
+import { RECENT_REQUESTS } from '../../lib/provider-score.js';
 import { modelIdOf } from '../../server/engines.js';
 import { SHARING } from '../../server/sharing.js';
 import { startChain } from './chain.js';
-import { ALONE, CHAT, untimed, ENGINES, MODEL, MODEL_FINGERPRINT, MODEL_ID, ROOT, joinAsPeer, pushedStateWhen, request, rewrittenGguf, scratchDir, sharing, startKeyedEngine, startNode, startRelay, stateWhen, TOKEN_MAX_PRICE } from './helpers.js';
+import {
+  ALONE, CHAT, untimed, ENGINES, MODEL, MODEL_FINGERPRINT, MODEL_ID, ROOT, TOKEN_PRICE, idOf, joinAsPeer, pinned, pushedStateWhen, request, rewrittenGguf, scratchDir,
+  sha256OfFile, sharing, startKeyedEngine, startNode, startRelay, stateWhen, TOKEN_MAX_PRICE,
+} from './helpers.js';
 
 const TIMEOUT_MS = 300_000;
 // Port 0: a free port, so the test never collides with a desktop app that is already open.
@@ -607,6 +612,114 @@ test('a chat refused for lack of credit offers a reply that fits, which a peer a
   assert.deepEqual([reply.role, reply.answered_by.peer], ['assistant', provider.sidecar.peerId]);
   // What it cost comes off what the node can spend.
   await page.locator(`#ratio[data-spendable="${allowance - reply.answered_by.credits}"]`).waitFor({ timeout: TIMEOUT_MS });
+});
+
+// Sends `text` in the open conversation, and resolves to what the page asked the node and the reply it stored.
+async function chatIn(page, text) {
+  const length = await page.evaluate(key => {
+    const store = JSON.parse(localStorage.getItem(key));
+    return store.conversations.find(conversation => conversation.id === store.current).messages.length;
+  }, CONVERSATIONS_KEY);
+  const asked = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/v1/chat/completions');
+  await page.locator('#chat-prompt').fill(text);
+  await page.locator('#chat-prompt').press('Enter');
+  const body = (await asked).postDataJSON();
+  // Resolves once the reply, or the notice in its place, has ended and is stored.
+  const reply = await page.waitForFunction(([key, before]) => {
+    const store = JSON.parse(localStorage.getItem(key));
+    const { messages } = store.conversations.find(conversation => conversation.id === store.current);
+    const last = messages.at(-1);
+    return messages.length === before + 2 && (last.answered_by || last.role === 'error') ? last : null;
+  }, [CONVERSATIONS_KEY, length], { timeout: TIMEOUT_MS }).then(handle => handle.jsonValue());
+  return { body, reply };
+}
+
+test('a conversation\'s route sends its chats to the cheaper of two providers where the balanced order picks the other, and the route outlasts a reload', { timeout: TIMEOUT_MS }, async t => {
+  const [cheapEngine, dearEngine, relay] = await Promise.all([ENGINES['llama-server'](t), ENGINES['llama-server'](t), startRelay(t)]);
+  const serving = (engine, price) => startNode(t, { ...pinned(relay), ...sharing(engine), model_prices: { [engine.model]: price } });
+  const [cheap, dear] = await Promise.all([serving(cheapEngine, TOKEN_PRICE), serving(dearEngine, postedPrice(TOKEN_PRICE, 2))]);
+  const { page, node } = await launchApp(t, { ...pinned(relay), max_price: TOKEN_MAX_PRICE });
+  await acceptNotice(page);
+  await pushedStateWhen(node, state => state.network_models.some(model => model.model_id === MODEL_ID && model.peers === 2));
+  // A full record of answers makes the dearer provider the balanced choice over an untried one.
+  for (let i = 0; i < RECENT_REQUESTS; i++) {
+    const answer = await request(node, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID, provider: { only: [idOf(dear)] } });
+    assert.equal(answer.status, 200, JSON.stringify(answer.body));
+  }
+
+  await page.locator('#chat-max-tokens').fill('12');
+  const balanced = await chatIn(page, 'Once upon a time');
+  assert.deepEqual([balanced.body.provider, balanced.reply.answered_by.peer], [undefined, idOf(dear)]);
+  await page.locator('#chat-route').selectOption('price');
+  const cheapest = await chatIn(page, 'The dog ran');
+  assert.deepEqual([cheapest.body.provider, cheapest.reply.answered_by.peer], [{ sort: 'price' }, idOf(cheap)]);
+  // The conversation keeps its route: after a reload it still asks for the cheapest.
+  await page.reload();
+  await acceptNotice(page);
+  await page.locator('#chat-route:not([disabled])').waitFor();
+  await page.locator('#chat-max-tokens').fill('12');
+  const again = await chatIn(page, 'The cat sat');
+  assert.equal(again.reply.role, 'assistant', again.reply.content);
+  assert.deepEqual([again.body.provider, again.reply.answered_by.peer], [{ sort: 'price' }, idOf(cheap)]);
+});
+
+// The repository the copies below declare they were converted from.
+const SOURCE_REPO = 'karpathy/tinyllamas';
+
+test('a listing of two copies is one row whose chat is answered and billed as the copy the least precision chosen allows, and copies on this device group under one row, each shared by itself', { timeout: TIMEOUT_MS }, async t => {
+  const dir = await scratchDir();
+  const source = { 'general.source.repo_url': `https://huggingface.co/${SOURCE_REPO}` };
+  await promisify(execFile)('llama-quantize', [MODEL, join(dir, 'q8-bare.gguf'), 'Q8_0']);
+  const [fullCopy, q8Copy] = await Promise.all([
+    rewrittenGguf(MODEL, join(dir, 'full.gguf'), source), rewrittenGguf(join(dir, 'q8-bare.gguf'), join(dir, 'q8.gguf'), source),
+  ]);
+  const [fullEngine, q8Engine, relay] = await Promise.all([
+    ENGINES['llama-server'](t, fullCopy, { alias: 'full' }), ENGINES['llama-server'](t, q8Copy, { alias: 'q8' }), startRelay(t),
+  ]);
+  // The less precise copy is the cheaper: a chat held to no least precision would go to it.
+  const [full] = await Promise.all([
+    startNode(t, { ...pinned(relay), ...sharing(fullEngine), model_prices: { full: postedPrice(TOKEN_PRICE, 2) } }),
+    startNode(t, { ...pinned(relay), ...sharing(q8Engine) }),
+  ]);
+  const { page, profile, node } = await launchApp(t, { ...pinned(relay), max_price: TOKEN_MAX_PRICE });
+  await acceptNotice(page);
+  const [fullId, q8Id] = await Promise.all([fullCopy, q8Copy].map(async path => modelIdOf({ kind: 'sha256', value: await sha256OfFile(path) })));
+  const listingId = `hf:${SOURCE_REPO}`;
+  const listed = await pushedStateWhen(node, state => state.network_listings.some(listing => listing.listing_id === listingId && listing.copies.length === 2));
+  const fullBits = listed.network_listings.find(listing => listing.listing_id === listingId).copies.find(copy => copy.model_id === fullId).bits_per_weight;
+  const rows = () => page.locator('#models-tbody tr[data-key]').evaluateAll(found => found.map(row => row.dataset.listingId ?? row.dataset.modelId));
+
+  // On the network the two copies are one row, and its providers are offered at a least precision.
+  await page.locator('#nav [data-filter="network"]').click();
+  await page.locator(`#models-tbody [data-listing-id="${listingId}"]`).click();
+  assert.deepEqual(await rows(), [listingId]);
+  await page.locator('#model-tabs [data-tab="providers"]').click();
+  await page.locator('#least-bits').selectOption(String(fullBits));
+  await page.locator('#chat-selected').click();
+  await page.locator('#chat-max-tokens').fill('12');
+  const { body, reply } = await chatIn(page, 'Once upon a time');
+  assert.deepEqual([body.model, body.sidecar], [listingId, { min_bits_per_weight: fullBits }]);
+  assert.deepEqual([reply.answered_by.model_id, reply.answered_by.peer], [fullId, idOf(full)]);
+  // It was billed and receipted as that exact copy.
+  await pushedStateWhen(node, state => state.activity.rows.some(row => row.model_id === fullId && row.used === reply.answered_by.credits));
+
+  // Once this device holds both copies they are one row of its own, opened from the keyboard,
+  // and each copy is shared by itself or with the other from the listing's row.
+  assert.equal((await request(node, 'PUT', '/api/settings', { engines: [fullEngine.url, q8Engine.url] })).status, 200);
+  await pushedStateWhen(node, state => state.local_listings.some(listing => listing.listing_id === listingId && listing.copies.length === 2));
+  await page.locator('#nav [data-filter="local"]').click();
+  await page.locator(`#models-tbody [data-listing-id="${listingId}"]`).waitFor();
+  assert.deepEqual(await rows(), [listingId]);
+  await page.locator('#models-tbody [data-expand]').focus();
+  await page.keyboard.press('Enter');
+  await page.locator('#models-tbody tr[data-parent]').nth(1).waitFor();
+  assert.deepEqual((await rows()).sort(), [listingId, fullId, q8Id].sort());
+  const sharedModels = async () => (await readJson(join(profile, 'settings.json'))).shared_models;
+  await answered(page, page.locator('#models-tbody [data-share="q8"]').check());
+  assert.deepEqual(await sharedModels(), ['q8']);
+  assert.equal(await page.locator('#models-tbody [data-share="full"]').isChecked(), false);
+  await answered(page, page.locator('#models-tbody [data-share-group]').check());
+  assert.deepEqual((await sharedModels()).sort(), ['full', 'q8']);
 });
 
 test('the app lives on without its window, admits one instance per profile, follows stored sharing rules and quits cleanly from the menu', { timeout: TIMEOUT_MS }, async t => {

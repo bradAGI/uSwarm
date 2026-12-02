@@ -92,6 +92,12 @@ table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nu
 th { position: sticky; top: 0; z-index: 1; height: 26px; padding: 0 10px; background: var(--bg-raised); border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); color: var(--text-secondary); font-size: 11px; font-weight: 600; text-align: left; white-space: nowrap; }
 td { height: var(--row); padding: 0 10px; border-bottom: 1px solid var(--border); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 0; }
 td.fit, th.fit { width: 1%; max-width: none; }
+/* A listing of this device's copies opens and closes like a folder; its copies are indented under it. */
+.disclosure { width: 18px; height: 18px; margin: 0 4px 0 -4px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--text-muted); vertical-align: middle; cursor: pointer; }
+.disclosure::before { content: '\25B8'; }
+.disclosure[aria-expanded="true"]::before { content: '\25BE'; }
+.disclosure:hover { background: var(--bg-hover); color: var(--text-primary); }
+td.copy { padding-left: 34px; }
 /* A header that sorts its column; the arrow says which way. */
 th .sort { width: 100%; height: 26px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: inherit; white-space: nowrap; cursor: pointer; }
 th[aria-sort="ascending"] .sort::after { content: ' \25B4'; }
@@ -194,6 +200,10 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .picker-name { font-weight: 600; overflow-wrap: anywhere; }
 .picker-meta { font-size: 12px; color: var(--text-secondary); }
 .picker-empty { padding: 10px 8px; color: var(--text-muted); }
+/* A labeled choice in a strip: the route beside the model, the least precision above a listing's providers. */
+.field { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-muted); white-space: nowrap; }
+.field select { height: 28px; padding: 0 4px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); color: var(--text-primary); font: 12px var(--sans); }
+.field select:disabled { opacity: 0.55; }
 /* The view is two columns: the conversations, then the open one. */
 #view-chat { position: relative; flex-direction: row; }
 .chat-list { flex: none; display: flex; flex-direction: column; width: 208px; background: var(--bg-surface); border-right: 1px solid var(--border); }
@@ -452,6 +462,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
           <div class="picker-menu" id="model-menu" role="listbox" aria-label="Model" hidden></div>
         </div>
         <span class="state" id="chat-status"></span>
+        <label class="field"><span>Route</span><select id="chat-route" aria-label="How peers are chosen to answer"></select></label>
         <span class="spacer"></span>
         <button class="btn" id="chat-system-toggle" aria-expanded="false" aria-controls="chat-system-row">System prompt</button>
       </div>
@@ -501,7 +512,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <section class="view" id="view-peers" hidden>
     <div class="scroll">
       <table>
-        <thead><tr><th>Peer</th><th class="wide">Models</th><th class="fit num" title="Credits of work you did for this peer">Served ↑</th><th class="fit num" title="Credits of work this peer did for you">Used ↓</th><th class="fit wide">Share served</th><th class="fit num" title="Credits it earned by serving you, or a peer that served you, less what you served it">Standing</th><th class="fit num wide" title="Credits your node would serve it right now">Credit left</th><th class="fit num wide" title="Credit it bought from you with money and has not used yet">Prepaid</th><th class="fit num wide" title="Share of your recent requests this peer answered">Success</th><th class="fit num wide" title="Tokens per second over its recent answers">Speed</th><th class="fit wide" title="How your node came to be connected to this peer">Found by</th></tr></thead>
+        <thead><tr><th>Peer</th><th class="wide">Models</th><th class="fit num" title="Credits of work you did for this peer">Served ↑</th><th class="fit num" title="Credits of work this peer did for you">Used ↓</th><th class="fit wide">Share served</th><th class="fit num" title="Credits it earned by serving you, or a peer that served you, less what you served it">Standing</th><th class="fit num wide" title="Credits your node would serve it right now">Credit left</th><th class="fit num wide" title="Credit it bought from you with money and has not used yet">Prepaid</th><th class="fit num wide" title="Share of your recent requests this peer answered">Success</th><th class="fit num wide" title="Tokens per second over its recent answers">Speed</th><th class="fit num wide" title="The middle of its recent waits for a first token, from your request">First token</th><th class="fit wide" title="How your node came to be connected to this peer">Found by</th></tr></thead>
         <tbody id="peers-tbody"></tbody>
       </table>
       <p class="empty" id="standing-note">Standing comes from your own ledger and receipts both sides signed; credit left is that standing plus the allowance every peer gets.</p>
@@ -762,8 +773,9 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 // pushes and sends chats and settings back. All inference and peer traffic
 // happen in the node.
 import { ACTIVITY_PERIODS, DEFAULT_PERIOD, summarize } from './lib/activity.js';
-import { conversationModel, conversationTitle, newConversation, requestMessages, restoreConversations, trimConversations } from './lib/conversations.js';
+import { conversationModel, conversationTitle, newConversation, requestMessages, requestRouting, restoreConversations, trimConversations } from './lib/conversations.js';
 import { esc } from './lib/html.js';
+import { isListingId, meetsBits } from './lib/listings.js';
 import { markdownBlocks } from './lib/markdown.js';
 import { needsAttention, servesNothing, shareChoice, shareState } from './lib/model-status.js';
 import { fromBaseUnits, perMillionTokens, toBaseUnits } from './lib/money.js';
@@ -787,12 +799,8 @@ const peerName = ({ nickname, peer_id }) => (nickname ? `${nickname} (${peer_id.
 const compactNumber = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 2 });
 // A price, `{ input, output }` in credits per million tokens, in few characters: what reading and what writing cost.
 const priceText = ({ input, output }) => `${compactNumber.format(input)} in · ${compactNumber.format(output)} out`;
-// A price in full, with thousands separators, and in the few characters a list has room for.
+// A price in full, with thousands separators.
 const fullPrice = ({ input, output }) => `${input.toLocaleString()} in · ${output.toLocaleString()} out`;
-const listNumber = new Intl.NumberFormat('en', { notation: 'compact' });
-// SI writes kilo in lower case, which Intl's compact notation does not.
-const shortNumber = value => listNumber.format(value).replace('K', 'k');
-const listPrice = ({ input, output }) => `${shortNumber(input)} / ${shortNumber(output)}`;
 // What a credit for every token comes to in a price, for an example in the payments view.
 const CREDIT_PER_TOKEN_PRICE = 1_000_000;
 
@@ -864,6 +872,48 @@ function allModels() {
 // The models a chat can be had with.
 const chatModels = () => allModels().filter(model => (Array.isArray(model.capabilities) ? model.capabilities.includes('chat') : model.capabilities?.chat !== false));
 
+// The rows of the Models list, from the node's listings (lib/listings.js): a listing of one copy
+// is that model's own row; one of several copies is a row of its own, `{ key, listing, copies,
+// local }`, whose copies are this device's models or the network's. Every row carries its
+// listing's `price_range`, and a network row its `best_tokens_per_second`.
+function modelRows() {
+  const byId = new Map(allModels().map(model => [model.model_id, model]));
+  const rowsOf = (listings, local) => listings.map(listing => {
+    const copies = listing.copies.map(copy => byId.get(copy.model_id));
+    const shared = { price_range: listing.price_range, best_tokens_per_second: local ? null : listing.best_tokens_per_second };
+    return copies.length > 1
+      ? { key: `${local ? 'local' : 'network'} ${listing.listing_id}`, listing, copies, local, ...shared }
+      : { ...copies[0], ...shared };
+  });
+  return [...rowsOf(state.local_listings, true), ...rowsOf(state.network_listings, false)];
+}
+
+const rowKey = row => row.key ?? row.model_id;
+const copiesOf = row => row.copies ?? [row];
+
+// What a row's "Chat with model" talks to: any copy of a listing of several, else the exact model.
+const chatTargetOf = row => (row.listing ? row.listing.listing_id : row.model_id);
+
+// The listings of several copies a chat can be had with, by the copies that chat, here and on
+// the network together: `{ model_id, name, listing: true, local, copies, providers }`, where
+// `model_id` is the listing's id and `local` says a copy here answers first.
+function chatListings() {
+  const chatting = new Map(chatModels().map(model => [model.model_id, model]));
+  const byId = new Map();
+  for (const listing of [...state.local_listings, ...state.network_listings]) {
+    const target = byId.get(listing.listing_id) ?? { model_id: listing.listing_id, name: listing.name, listing: true, local: false, copies: [], providers: 0 };
+    const copies = listing.copies.map(copy => chatting.get(copy.model_id)).filter(Boolean);
+    target.copies.push(...copies);
+    target.local ||= copies.some(copy => copy.local);
+    target.providers += listing.providers ?? 0;
+    byId.set(listing.listing_id, target);
+  }
+  return [...byId.values()].filter(target => target.copies.length > 1);
+}
+
+// Everything a chat can talk to: exact models first, so that a conversation with none chosen gets one.
+const chatTargets = () => [...chatModels(), ...chatListings()];
+
 function applyState(next) {
   const first = state === null;
   state = next;
@@ -929,16 +979,16 @@ function renderStatusBar() {
 // Sidebar
 // ============================================================
 // Model filters are views of the same list; each sidebar entry names its view and, for models, its filter.
-const MODEL_FILTERS = { all: () => true, local: model => model.local, network: model => !model.local, attention: model => attention.models.has(model.model_id) };
+const MODEL_FILTERS = { all: () => true, local: row => row.local, network: row => !row.local, attention: row => copiesOf(row).some(model => attention.models.has(model.model_id)) };
 // Not a view of the models served: models asked for that nobody serves, listed on their own.
 const WANTED = 'wanted';
 // `short` is the label where the sidebar is a row of tabs, and `brief` a model filter's in the Models view's own strip there.
 const NAV = [
   { view: 'chat', label: 'Chat' },
   { heading: 'Models' },
-  { view: 'models', filter: 'all', label: 'All models', short: 'Models', brief: 'All', count: () => allModels().length },
-  { view: 'models', filter: 'local', label: 'On this device', brief: 'Here', sub: true, count: () => allModels().filter(MODEL_FILTERS.local).length },
-  { view: 'models', filter: 'network', label: 'On the network', brief: 'Network', sub: true, count: () => allModels().filter(MODEL_FILTERS.network).length },
+  { view: 'models', filter: 'all', label: 'All models', short: 'Models', brief: 'All', count: () => modelRows().length },
+  { view: 'models', filter: 'local', label: 'On this device', brief: 'Here', sub: true, count: () => modelRows().filter(MODEL_FILTERS.local).length },
+  { view: 'models', filter: 'network', label: 'On the network', brief: 'Network', sub: true, count: () => modelRows().filter(MODEL_FILTERS.network).length },
   { view: 'models', filter: WANTED, label: 'Wanted', sub: true, count: () => state.wanted.length },
   { view: 'models', filter: 'attention', label: 'Needs attention', brief: 'Attention', sub: true, count: () => attention.count },
   { heading: 'Network' },
@@ -1077,7 +1127,8 @@ async function pullStarterModel(model) {
   }
 }
 
-let selectedModelId = '';
+// The selected row of the Models list, by `rowKey`.
+let selectedKey = '';
 let modelTab = 'general';
 
 // Values are HTML: anything an engine, a peer or a file named goes through esc first.
@@ -1288,16 +1339,70 @@ function copyNote({ better_supported: copy }) {
   return `<div class="strip" id="copy-note"><span>${plural(copy.peers, 'peer')} serve${copy.peers === 1 ? 's' : ''} a different copy with the same name. ${where} Peers that hold the same copy can stand in for each other.${basis}</span></div>`;
 }
 
-const selectedModel = () => allModels().find(model => model.model_id === selectedModelId);
+// The row selected in the list: a model, a copy shown under its listing, or a listing of several copies.
+const selectedRow = () => modelRows().find(row => rowKey(row) === selectedKey) ?? allModels().find(model => model.model_id === selectedKey);
 const NO_SELECTION = '<p class="empty">Select a model to see its details.</p>';
 
-// Whether one peer holds a network model in memory, by its own account; null when it does not say.
-const OFFER_LOADED = { true: 'Warm', false: 'Cold', null: '—' };
+// The least bits per weight chosen for each listing in its Providers tab, by listing id: what
+// a chat with the listing then asks for. Kept for this page only.
+const leastBits = new Map();
+
+// A copy as the Providers tab names it: its format and precision, then its size.
+const copyLabel = model => [formatOf(model), fmtSize(model.file_bytes)].filter(Boolean).join(' · ') || model.name;
+
+// Every provider of every copy in `copies` (network models), the copies below the least bits
+// per weight chosen for the listing left out. The choice is offered where copies differ in it.
+function providersTable(listingId, copies) {
+  const levels = [...new Set(copies.map(copy => copy.bits_per_weight).filter(bits => bits !== null && bits !== undefined))].sort((a, b) => a - b);
+  const least = leastBits.get(listingId) ?? null;
+  const choice = levels.length > 1
+    ? `<div class="strip"><label class="field"><span>Minimum quality</span><select id="least-bits" data-listing="${esc(listingId)}" aria-label="Fewest bits per weight a copy may have">
+        <option value="">Any copy</option>${levels.map(bits => `<option value="${bits}"${bits === least ? ' selected' : ''}>${Number(bits.toFixed(1))}-bit or more</option>`).join('')}
+      </select></label><span class="muted">A chat with this model is answered by a copy at least this precise.</span></div>` : '';
+  const offers = copies.filter(copy => meetsBits(copy.bits_per_weight ?? null, least)).flatMap(copy => copy.offers.map(offer => ({ copy, offer })));
+  return `${choice}<table><thead><tr><th>Provider</th><th>Copy</th><th class="fit num" title="Credits per million tokens read">Input / M</th><th class="fit num" title="Credits per million tokens written">Output / M</th><th class="fit num wide" title="Tokens per second over its recent answers to you">Speed</th><th class="fit num wide" title="The middle of its recent waits for a first token">First token</th><th class="fit num wide" title="Share of your recent requests it answered">Success</th><th class="fit wide" title="How its answers compared with another copy of the model">Spot checks</th></tr></thead><tbody>${offers.map(({ copy, offer }) => {
+    const price = part => (offer.far_above_typical ? `<span class="steep" title="Far above what peers typically ask">${offer.price[part].toLocaleString()}</span>` : offer.price[part].toLocaleString());
+    return `<tr>
+        <td>${esc(peerName(offer))}</td>
+        <td title="${esc(copy.name)}">${esc(copyLabel(copy))}</td>
+        <td class="fit num">${price('input')}</td>
+        <td class="fit num">${price('output')}</td>
+        <td class="fit num wide">${fmtSpeed(offer.tokens_per_second)}</td>
+        <td class="fit num wide">${fmtSeconds(offer.first_token_ms)}</td>
+        <td class="fit num wide">${fmtRate(offer.success_rate)}</td>
+        <td class="fit wide">${offer.checks ? offerChecks(offer) : '<span class="muted">not checked yet</span>'}</td>
+      </tr>`;
+  }).join('')}</tbody></table>`;
+}
+
+// A listing's price as a range: "from" its lowest on the network, where a buyer pays the one it
+// is answered by; lowest to highest for this device's own copies, each priced by its owner.
+function rangeText(range, part, local) {
+  const { min, max } = range[part];
+  if (min === max) return min.toLocaleString();
+  return local ? `${min.toLocaleString()} – ${max.toLocaleString()}` : `from ${min.toLocaleString()}`;
+}
+
+// The details of a listing of several copies, for the General tab.
+function listingFacts(row) {
+  const { listing, copies, local } = row;
+  const licenses = [...new Set(copies.map(licenseName))];
+  return facts([
+    ['Model', listing.base ? `${hubLink(listing.base)}, as its copies declare` : esc(listing.name)],
+    ['Copies', `${copies.length}: ${copies.map(copy => esc(`${copy.name} (${copyLabel(copy)})`)).join(', ')}`],
+    ['Runs on', local ? 'This device. Share and price each copy from its own row' : `${plural(listing.providers, 'peer')} on the network, by their account of it`],
+    ['Prices', ['input', 'output'].map(part => `${rangeText(listing.price_range, part, local)} ${part}`).join(' · ') + ' per million tokens'],
+    ...(local ? [] : [['Best speed', `${fmtSpeed(listing.best_tokens_per_second)}${listing.best_tokens_per_second === null ? '. Nobody has answered you yet' : ', the fastest any provider answered you'}`]]),
+    ['License', esc(licenses.join(', ')) || 'None declared'],
+    ['Ask for it as', `<span class="mono">${esc(listing.listing_id)}</span> <button class="chat-action" data-copy="${esc(listing.listing_id)}">Copy</button>`],
+  ]);
+}
 
 const MODEL_TABS = {
   general() {
-    const model = selectedModel();
+    const model = selectedRow();
     if (!model) return NO_SELECTION;
+    if (model.listing) return listingFacts(model);
     // A model its owner shares that cannot be shared leaves nothing to tick in the list: taking the request back is offered here.
     const keep = model.local && model.share_requested && shareState(model).box === null
       ? `<button class="btn" data-unshare="${esc(model.name)}">Keep it private</button>` : '';
@@ -1317,8 +1422,12 @@ const MODEL_TABS = {
     ]);
   },
   pricing() {
-    const model = selectedModel();
+    const model = selectedRow();
     if (!model) return NO_SELECTION;
+    if (model.listing) {
+      const each = model.copies.map(copy => [esc(copy.name), `${fullPrice(copy.price)} per million tokens${model.local ? '' : ' at the lowest'}${copy.typical_price ? `; typically ${fullPrice(copy.typical_price)}` : ''}`]);
+      return `<p class="empty">${model.local ? 'Each copy has its own price: select its row to set it.' : 'Each copy is priced by its providers.'}</p>${facts(each)}`;
+    }
     if (!model.local) return facts([['Lowest price', `${fullPrice(model.price)} per million tokens`], typicalFact(model)]);
     const steep = model.far_above_typical ? ' <span class="steep">far above typical</span>' : '';
     return facts([
@@ -1329,18 +1438,13 @@ const MODEL_TABS = {
     ]);
   },
   providers() {
-    const model = selectedModel();
+    const model = selectedRow();
     if (!model) return NO_SELECTION;
     if (model.local) {
-      return `<p class="empty">You serve this model${model.peers ? `, and ${plural(model.peers, 'other peer')} serve${model.peers === 1 ? 's' : ''} the same exact model` : ''}. Peers' offers are listed for the models you do not hold.</p>`;
+      const own = model.listing ? 'You serve these copies' : `You serve this model${model.peers ? `, and ${plural(model.peers, 'other peer')} serve${model.peers === 1 ? 's' : ''} the same exact model` : ''}`;
+      return `<p class="empty">${own}. Peers' offers are listed for the models you do not hold.</p>`;
     }
-    return `<table><thead><tr><th>Peer</th><th class="fit num" title="Credits per million tokens, to read and to write">In / Out per M</th><th class="fit" title="Whether the peer holds the model in memory now">Loaded</th><th class="fit" title="How its answers compared with another copy of the model">Spot checks</th><th class="fit num" title="Credits it earned by serving you, or a peer that served you, less what you served it">Standing</th></tr></thead><tbody>${model.offers.map(offer => `<tr>
-        <td>${esc(peerName(offer))}</td>
-        <td class="fit num">${offer.far_above_typical ? `<span class="steep" title="Far above what peers typically ask">${fullPrice(offer.price)}</span>` : fullPrice(offer.price)}</td>
-        <td class="fit">${OFFER_LOADED[offer.loaded]}</td>
-        <td class="fit">${offer.checks ? offerChecks(offer) : '—'}</td>
-        <td class="fit num">${fmtSigned(offer.standing)}</td>
-      </tr>`).join('')}</tbody></table>`;
+    return providersTable(model.listing?.listing_id ?? model.model_id, copiesOf(model));
   },
   engines() {
     if (!state.engines.length) return '<p class="empty">No engine is connected. Use Add engine.</p>';
@@ -1363,61 +1467,119 @@ function shareCell(model) {
   return `<label class="share"><input type="checkbox" data-share="${esc(model.name)}" aria-label="Share ${esc(model.name)} with peers"${sharing.box ? ' checked' : ''}>${label}</label>`;
 }
 
-// A model's name first, then, in gray, the publisher its engine puts in front of it ("mlx-community/…").
-function nameCell(model) {
-  const cut = model.name.lastIndexOf('/');
-  const publisher = cut === -1 ? '' : ` <span class="muted">${esc(model.name.slice(0, cut))}</span>`;
-  return `${esc(model.name.slice(cut + 1))}${publisher}`;
+// The copies of a listing of this device that could be shared, by their one share state.
+const shareableCopies = row => row.copies.filter(copy => shareState(copy).box !== null);
+
+// A listing of this device's copies: one box that shares every copy that can be, or takes them
+// all back, marked as mixed while only some are shared. Each copy keeps its own box in its row.
+function shareAllCell(row) {
+  if (!row.local) return '';
+  const copies = shareableCopies(row);
+  if (!copies.length) return '<span class="state" data-tone="kept">Can’t share</span>';
+  const requested = copies.filter(copy => copy.share_requested).length;
+  const text = requested === copies.length ? 'All shared' : requested ? `${requested} of ${copies.length} shared` : 'Private';
+  const tone = row.copies.some(copy => copy.shared) ? 'ok' : '';
+  return `<label class="share"><input type="checkbox" data-share-group="${esc(row.key)}" aria-label="Share every copy of ${esc(row.listing.name)} with peers"${requested === copies.length ? ' checked' : ''}${requested && requested < copies.length ? ' data-mixed' : ''}><span class="state wide" data-tone="${tone}">${text}</span></label>`;
 }
 
+// A model's name first, then, in gray, the publisher its engine puts in front of it ("mlx-community/…").
+function nameCell(name) {
+  const cut = name.lastIndexOf('/');
+  const publisher = cut === -1 ? '' : ` <span class="muted">${esc(name.slice(0, cut))}</span>`;
+  return `${esc(name.slice(cut + 1))}${publisher}`;
+}
+
+// The listings of this device's copies that are open, showing a row per copy, by row key.
+const openListings = new Set();
+
+// Where a row runs, as { tone, text }: a listing of several copies here or at its providers.
+function rowRunsOn(row) {
+  if (!row.listing) return runsOn(row);
+  return row.local ? { tone: 'ok', text: 'This device' } : { tone: 'peer', text: plural(row.listing.providers, 'peer') };
+}
+
+const rowName = row => row.listing?.name ?? row.name;
+
+// One part of a row's price: a range across its copies or its providers, or the one price of a
+// copy shown under its listing, which carries no range of its own.
+const priceRangeOf = row => row.price_range ?? Object.fromEntries(['input', 'output'].map(part => [part, { min: row.price[part], max: row.price[part] }]));
+
+function priceCell(row, part) {
+  const range = priceRangeOf(row);
+  const text = rangeText(range, part, row.local);
+  const title = row.typical_price ? ` title="Peers typically ask ${row.typical_price[part].toLocaleString()}"` : '';
+  return `<td class="fit num${part === 'input' ? ' wide' : ''}"${title}>${row.far_above_typical ? `<span class="steep">${text}</span>` : text}</td>`;
+}
+
+// What the copies of a listing declare, when they all declare the same; else what each does.
+const commonText = (row, read) => [...new Set(copiesOf(row).map(read).filter(Boolean))].join(', ');
+
 // The columns the Models list can show, in their order. `sort` gives what a row is sorted by:
-// a number, a text, or a list of them compared in turn. `cell` is the whole cell.
+// a number, a text, or a list of them compared in turn. `cell(row, child)` is the whole cell,
+// `child` true for a copy shown under its listing. A row is a model or a listing of several copies.
 const MODEL_COLUMNS = [
   {
-    key: 'name', label: 'Name', always: true, title: 'The name its engine, or its peers, give it, then its publisher', sort: model => model.name,
-    cell: model => `<td class="name" title="${esc(model.name)}">${nameCell(model)}</td>`,
+    key: 'name', label: 'Model', always: true, title: 'The model, then its publisher: a listing\'s copies say which repository their weights come from', sort: rowName,
+    cell: (row, child) => {
+      const open = openListings.has(row.key);
+      const toggle = row.listing && row.local
+        ? `<button type="button" class="disclosure" data-expand="${esc(row.key)}" aria-expanded="${open}" aria-label="${open ? 'Hide' : 'Show'} the copies of ${esc(row.listing.name)}"></button>` : '';
+      return `<td class="name${child ? ' copy' : ''}" title="${esc(rowName(row))}">${toggle}${nameCell(rowName(row))}</td>`;
+    },
   },
   {
-    key: 'runs', label: 'Runs on', head: 'fit', sort: model => runsOn(model).text,
-    cell: model => `<td class="fit"><span class="state" data-tone="${runsOn(model).tone}">${runsOn(model).text}</span></td>`,
+    key: 'runs', label: 'Runs on', head: 'fit', sort: row => rowRunsOn(row).text,
+    cell: row => `<td class="fit"><span class="state" data-tone="${rowRunsOn(row).tone}">${rowRunsOn(row).text}</span></td>`,
   },
   {
-    key: 'format', label: 'Format', head: 'fit wide', title: 'File format, where known, and bits per weight, read from the model', sort: formatOf,
-    cell: model => `<td class="fit wide"${model.bits_per_weight ? ` title="${model.bits_per_weight} bits per weight on average"` : ''}>${esc(formatOf(model)) || '—'}</td>`,
+    key: 'format', label: 'Format', head: 'fit wide', title: 'File format, where known, and bits per weight, read from the model', sort: row => commonText(row, formatOf),
+    cell: row => `<td class="fit wide"${row.bits_per_weight ? ` title="${row.bits_per_weight} bits per weight on average"` : ''}>${esc(commonText(row, formatOf)) || '—'}</td>`,
   },
   {
-    key: 'size', label: 'Size', head: 'fit num wide', sort: model => model.file_bytes ?? 0,
-    cell: model => `<td class="fit num wide"${model.local && !model.file_bytes ? ' title="Size not known: the price suggested for it is a gigabyte\'s"' : model.size_stated ? ' title="As you stated it"' : ''}>${fmtSize(model.file_bytes) || '—'}</td>`,
+    key: 'size', label: 'Size', head: 'fit num wide', sort: row => row.file_bytes ?? 0,
+    cell: row => `<td class="fit num wide"${row.local && !row.listing && !row.file_bytes ? ' title="Size not known: the price suggested for it is a gigabyte\'s"' : row.size_stated ? ' title="As you stated it"' : ''}>${fmtSize(row.file_bytes) || '—'}</td>`,
   },
   {
-    key: 'verified', label: 'Verified', head: 'fit wide', title: 'Whether the model is known by its exact weights, not only by its name', sort: model => Number(model.verified),
-    cell: model => `<td class="fit wide">${verifiedCell(model)}</td>`,
+    key: 'verified', label: 'Verified', head: 'fit wide', title: 'Whether the model is known by its exact weights, not only by its name', sort: row => Number(copiesOf(row).every(copy => copy.verified)),
+    cell: row => `<td class="fit wide">${verifiedCell(row.listing ? { verified: row.copies.every(copy => copy.verified) } : row)}</td>`,
   },
   {
-    key: 'price', label: 'In / Out per M', head: 'fit num', title: 'Credits per million tokens, to read and to write: yours, or the lowest a peer asks', sort: model => [model.price.output, model.price.input],
-    cell: model => `<td class="fit num" title="${fullPrice(model.price)} per million tokens${model.typical_price ? `; peers typically ask ${fullPrice(model.typical_price)}` : ''}">${model.far_above_typical ? `<span class="steep">${listPrice(model.price)}</span>` : listPrice(model.price)}</td>`,
+    key: 'peers', label: 'Providers', head: 'fit num wide', title: 'Peers that serve it: any of a listing\'s copies, or this exact model besides you', sort: row => row.listing?.providers ?? row.peers ?? 0,
+    cell: row => `<td class="fit num wide">${(row.listing?.providers ?? row.peers)?.toLocaleString() ?? ''}</td>`,
   },
   {
-    key: 'peers', label: 'Peers', head: 'fit num wide', title: 'Other peers that serve this exact model', sort: model => model.peers,
-    cell: model => `<td class="fit num wide">${model.peers.toLocaleString()}</td>`,
+    key: 'copies', label: 'Copies', head: 'fit num wide', title: 'Files of the same weights, at the precisions they are served in', sort: row => copiesOf(row).length,
+    cell: (row, child) => `<td class="fit num wide">${child ? '' : copiesOf(row).length}</td>`,
   },
   {
-    key: 'loaded', label: 'Loaded', head: 'fit wide', title: 'Whether an engine holds the model in memory now, so it answers without loading it first', sort: model => loadedOf(model).text,
-    cell: model => `<td class="fit wide"><span class="state" data-tone="${loadedOf(model).tone}" title="${LOADED_NOTES[loadedOf(model).tone]}">${esc(loadedOf(model).text)}</span></td>`,
+    key: 'input', label: 'Input / M', head: 'fit num wide', title: 'Credits per million tokens read: yours, or what its providers ask', sort: row => priceRangeOf(row).input.min,
+    cell: row => priceCell(row, 'input'),
   },
   {
-    key: 'license', label: 'License', head: 'fit wide', title: 'The license the model declares', sort: licenseName,
-    cell: model => `<td class="fit wide">${esc(licenseName(model)) || '<span class="muted">unknown</span>'}</td>`,
+    key: 'output', label: 'Output / M', head: 'fit num', title: 'Credits per million tokens written: yours, or what its providers ask', sort: row => priceRangeOf(row).output.min,
+    cell: row => priceCell(row, 'output'),
   },
   {
-    key: 'sharing', label: 'Sharing', head: 'fit', title: 'Whether peers may use the model. Models are private until you share them.', sort: model => (model.local ? shareState(model).text : ''),
-    cell: model => `<td class="fit">${shareCell(model)}</td>`,
+    key: 'speed', label: 'Best speed', head: 'fit num wide', title: 'The fastest any of its providers answered you, in tokens per second', sort: row => -(row.best_tokens_per_second ?? 0),
+    cell: row => `<td class="fit num wide">${row.local ? '' : fmtSpeed(row.best_tokens_per_second ?? null)}</td>`,
+  },
+  {
+    key: 'loaded', label: 'Loaded', head: 'fit wide', title: 'Whether an engine holds the model in memory now, so it answers without loading it first', sort: row => (row.listing ? '' : loadedOf(row).text),
+    cell: row => (row.listing ? '<td class="fit wide"></td>' : `<td class="fit wide"><span class="state" data-tone="${loadedOf(row).tone}" title="${LOADED_NOTES[loadedOf(row).tone]}">${esc(loadedOf(row).text)}</span></td>`),
+  },
+  {
+    key: 'license', label: 'License', head: 'fit wide', title: 'The license the model declares', sort: row => commonText(row, licenseName),
+    cell: row => `<td class="fit wide">${esc(commonText(row, licenseName)) || '<span class="muted">unknown</span>'}</td>`,
+  },
+  {
+    key: 'sharing', label: 'Sharing', head: 'fit', title: 'Whether peers may use the model. Models are private until you share them.', sort: row => (!row.local ? '' : row.listing ? (shareableCopies(row).some(copy => copy.share_requested) ? 'Shared' : 'Private') : shareState(row).text),
+    cell: row => `<td class="fit">${row.listing ? shareAllCell(row) : shareCell(row)}</td>`,
   },
 ];
 
 // Which columns this viewer shows and how the list is sorted: kept in this browser only.
 const MODEL_VIEW_KEY = 'sidecar_models_view';
-const DEFAULT_MODEL_VIEW = { columns: ['name', 'runs', 'size', 'price', 'peers', 'license', 'sharing'], sort: null, descending: false };
+const DEFAULT_MODEL_VIEW = { columns: ['name', 'runs', 'peers', 'copies', 'input', 'output', 'speed', 'license', 'sharing'], sort: null, descending: false };
 
 function storedModelView() {
   const saved = storage.read(MODEL_VIEW_KEY, DEFAULT_MODEL_VIEW);
@@ -1570,18 +1732,25 @@ function renderModels() {
   renderModelsNote();
   if (wanted) {
     $('models-empty').hidden = true;
-    selectedModelId = '';
+    selectedKey = '';
     $('chat-selected').disabled = true;
     return renderWanted();
   }
   $('wanted-empty').hidden = true;
-  const models = sortedModels(allModels().filter(MODEL_FILTERS[modelFilter]));
-  if (!models.some(m => m.model_id === selectedModelId)) selectedModelId = '';
+  const rows = sortedModels(modelRows().filter(MODEL_FILTERS[modelFilter]));
+  // An open listing shows its copies under it, in the same order as the list.
+  const shown = rows.flatMap(row => [{ row }, ...(openListings.has(row.key) ? sortedModels(row.copies).map(copy => ({ row: copy, parent: row.key })) : [])]);
+  if (!shown.some(({ row }) => rowKey(row) === selectedKey)) selectedKey = '';
   renderModelColumns();
   const columns = shownColumns();
-  part('models-tbody').html = models.map(model => `<tr data-model-id="${esc(model.model_id)}">${columns.map(column => column.cell(model)).join('')}</tr>`).join('');
-  $('models-empty').hidden = models.length > 0;
-  part('models-empty').html = models.length ? '' : noModels();
+  part('models-tbody').html = shown.map(({ row, parent }) => {
+    const ids = row.listing ? `data-listing-id="${esc(row.listing.listing_id)}"` : `data-model-id="${esc(row.model_id)}"`;
+    return `<tr data-key="${esc(rowKey(row))}" ${ids}${parent ? ` data-parent="${esc(parent)}"` : ''}>${columns.map(column => column.cell(row, Boolean(parent))).join('')}</tr>`;
+  }).join('');
+  // A box for every copy of a listing of which only some are shared is neither ticked nor clear.
+  for (const box of $('models-tbody').querySelectorAll('[data-share-group]')) box.indeterminate = box.hasAttribute('data-mixed');
+  $('models-empty').hidden = rows.length > 0;
+  part('models-empty').html = rows.length ? '' : noModels();
   renderModelSelection();
 }
 
@@ -1605,30 +1774,38 @@ window.addEventListener('focus', () => {
 // Marks the selected row and fills the pane under the list. The rows themselves are left
 // in place, so a double-click still lands on the row its first click selected.
 function renderModelSelection() {
-  for (const row of $('models-tbody').children) row.setAttribute('aria-selected', String(row.dataset.modelId === selectedModelId));
-  $('chat-selected').disabled = !selectedModelId;
+  for (const row of $('models-tbody').children) row.setAttribute('aria-selected', String(row.dataset.key === selectedKey));
+  $('chat-selected').disabled = !selectedKey;
   for (const tab of $('model-tabs').children) tab.setAttribute('aria-selected', String(tab.dataset.tab === modelTab));
   part('model-pane').html = MODEL_TABS[modelTab]();
 }
 
-function chatWith(modelId) {
-  selectChatModel(modelId);
+// Opens a chat with a model or a listing (`target`, its id).
+function chatWith(target) {
+  selectChatModel(target);
   switchView('chat');
 }
 
 $('models-tbody').addEventListener('click', e => {
-  selectedModelId = e.target.closest('[data-model-id]')?.dataset.modelId ?? '';
+  const expand = e.target.closest('[data-expand]')?.dataset.expand;
+  if (expand) {
+    if (!openListings.delete(expand)) openListings.add(expand);
+    renderModels();
+    // The list was drawn afresh: the keyboard goes back to the control it was on.
+    $('models-tbody').querySelector(`[data-expand="${CSS.escape(expand)}"]`).focus();
+  }
+  selectedKey = e.target.closest('[data-key]')?.dataset.key ?? '';
   renderModelSelection();
 });
 $('models-tbody').addEventListener('dblclick', e => {
-  const row = e.target.closest('[data-model-id]');
-  if (row) chatWith(row.dataset.modelId);
+  const key = e.target.closest('[data-key]')?.dataset.key;
+  if (key && !e.target.closest('[data-expand], label')) chatWith(chatTargetOf(selectedRow()));
 });
 $('model-tabs').addEventListener('click', e => {
   modelTab = e.target.closest('[data-tab]')?.dataset.tab ?? modelTab;
   renderModelSelection();
 });
-$('chat-selected').addEventListener('click', () => chatWith(selectedModelId));
+$('chat-selected').addEventListener('click', () => chatWith(chatTargetOf(selectedRow())));
 // Saves which models are offered to peers, with the control that asked held still until the
 // node has answered. A refused change puts the list back as the node has it.
 async function shareModels(control, names) {
@@ -1644,6 +1821,12 @@ async function shareModels(control, names) {
   }
 }
 $('models-tbody').addEventListener('change', e => {
+  const group = e.target.closest('[data-share-group]');
+  if (group) {
+    const names = shareableCopies(modelRows().find(row => row.key === group.dataset.shareGroup)).map(copy => copy.name);
+    const others = state.settings.shared_models.filter(name => !names.includes(name));
+    return shareModels(group, group.checked ? [...others, ...names] : others);
+  }
   const box = e.target.closest('[data-share]');
   if (!box) return;
   const others = state.settings.shared_models.filter(name => name !== box.dataset.share);
@@ -1677,6 +1860,12 @@ function typedPrice(fields) {
   return parts.length ? Object.fromEntries(parts) : undefined;
 }
 
+$('model-pane').addEventListener('change', e => {
+  if (e.target.id !== 'least-bits') return;
+  if (e.target.value) leastBits.set(e.target.dataset.listing, Number(e.target.value));
+  else leastBits.delete(e.target.dataset.listing);
+  renderModelSelection();
+});
 $('model-pane').addEventListener('click', e => {
   const copy = e.target.closest('[data-copy]');
   if (copy) return copyText(copy, copy.dataset.copy);
@@ -1720,6 +1909,8 @@ $('refresh-engines').addEventListener('click', async e => {
 // Both are null until this node has asked the peer for something.
 const fmtRate = rate => (rate === null ? '—' : `${Math.round(rate * 100)}%`);
 const fmtSpeed = speed => (speed === null ? '—' : `${speed.toFixed(speed < 10 ? 1 : 0)} tok/s`);
+// A wait, in seconds, or in milliseconds where a tenth of a second would read as nothing.
+const fmtSeconds = ms => (ms === null ? '—' : ms < 100 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
 // A standing is a balance: the sign says which way it leans.
 const fmtSigned = credits => `${credits > 0 ? '+' : ''}${credits.toLocaleString()}`;
 // Where the address came from that led to the connection; `inbound` is a peer that connected to this node.
@@ -1753,6 +1944,7 @@ function renderPeers() {
       <td class="fit num wide">${peer.prepaid.toLocaleString()}</td>
       <td class="fit num wide">${fmtRate(peer.success_rate)}</td>
       <td class="fit num wide">${fmtSpeed(peer.tokens_per_second)}</td>
+      <td class="fit num wide">${fmtSeconds(peer.first_token_ms)}</td>
       <td class="fit wide">${FOUND_BY[peer.found_by]}</td>
     </tr>`;
   }).join('');
@@ -2006,14 +2198,27 @@ $('chat-new').addEventListener('click', () => {
 $('chat-list-toggle').addEventListener('click', () => showConversationList(!$('chat-list').classList.contains('open')));
 
 // --- Messages ---
-const chatNote = (tone, text) => `<span class="state chat-note" data-tone="${tone}">${esc(text)}</span>`;
+const chatNote = (tone, text, title = '') => `<span class="state chat-note" data-tone="${tone}"${title && ` title="${esc(title)}"`}>${esc(text)}</span>`;
 
-// The notes under a reply: who answered it and, for a peer, what it cost, and how it ended
-// if it did not finish. Empty for any other message.
-function replyNotes({ answered_by: answer, truncated, stopped }) {
-  const answered = !answer ? '' : answer.mode === 'local'
-    ? chatNote('ok', 'Answered by this device')
-    : chatNote('peer', `Answered by ${peerName({ nickname: answer.nickname, peer_id: answer.peer })} · ${plural(answer.credits, 'credit')} for prompt and reply, at ${priceText(answer.price)} per million tokens`);
+// Who answered a reply and how it went, from the reply's own figures: its speed and its wait
+// for a first token where they were measured (replies kept from before they were are without
+// them), and for a peer what it cost. The name of the model that answered (`model`, null for a
+// reply kept from before it was), and a peer's price, are in its title.
+function answerNote(answer, model) {
+  const figures = [
+    answer.tokens_per_second != null && fmtSpeed(answer.tokens_per_second),
+    answer.first_token_ms != null && `first token ${fmtSeconds(answer.first_token_ms)}`,
+  ];
+  if (answer.mode === 'local') return chatNote('ok', ['Answered by this device', ...figures].filter(Boolean).join(' · '), model);
+  const who = `Answered by ${peerName({ nickname: answer.nickname, peer_id: answer.peer })}`;
+  const title = [model, `${plural(answer.credits, 'credit')} for prompt and reply, at ${priceText(answer.price)} per million tokens`].filter(Boolean).join(': ');
+  return chatNote('peer', [who, ...figures, plural(answer.credits, 'credit')].filter(Boolean).join(' · '), title);
+}
+
+// The notes under a reply: who answered it and how, and how it ended if it did not finish.
+// Empty for any other message.
+function replyNotes({ answered_by: answer, model_name: model, truncated, stopped }) {
+  const answered = answer ? answerNote(answer, model ?? '') : '';
   return answered
     + (truncated ? chatNote('err', 'Cut short: the reply stopped before it was finished') : '')
     + (stopped ? chatNote('', 'Stopped') : '');
@@ -2191,30 +2396,61 @@ function conversationChanged(conversation) {
 }
 
 // --- The model ---
-// The model a conversation talks to, out of those that can answer.
-const chatModel = (conversation = currentChat()) => conversationModel(conversation, chatModels());
+// What a conversation talks to, out of the models and listings that can answer.
+const chatModel = (conversation = currentChat()) => conversationModel(conversation, chatTargets());
 
-// Lists every model that can answer and reports the state of the open conversation's one.
+// The routes the node offers by name; Balanced, the node's own order, is sending none.
+const ROUTE_NAMES = { price: 'Cheapest', throughput: 'Fastest', latency: 'Quickest first token' };
+
+const bitsText = bits => `${Number(bits.toFixed(1))}-bit or more`;
+
+// What the picker says of a listing: how many copies, where it is answered, and the least precision asked for.
+const listingMeta = (listing, least) => [
+  `Any of ${listing.copies.length} copies`,
+  listing.local ? 'this device first' : plural(listing.providers, 'peer'),
+  least !== undefined && bitsText(least),
+].filter(Boolean).join(' · ');
+
+// Lists everything that can answer, listings of several copies first, and reports the state of
+// the open conversation's choice, with the route it asks for where peers answer it.
 function renderModelPicker() {
+  const conversation = currentChat();
   const models = chatModels();
   const selected = chatModel();
   $('chat-model-name').textContent = selected ? selected.name : 'No model yet';
 
-  const option = m => `<button type="button" class="picker-option" role="option" data-model-id="${esc(m.model_id)}" aria-selected="${m === selected}">
+  const option = (m, meta) => `<button type="button" class="picker-option" role="option" data-model-id="${esc(m.model_id)}" aria-selected="${m.model_id === selected?.model_id}">
       <span class="picker-name">${esc(m.name)}</span>
-      <span class="picker-meta">${esc([formatOf(m), fmtSize(m.file_bytes), !m.verified && 'not verified', ...(m.local ? [shareState(m).text] : [m.source, `${priceText(m.price)} per M tokens`])].filter(Boolean).join(' · '))}</span>
+      <span class="picker-meta">${esc(meta)}</span>
     </button>`;
-  const group = (title, list) => (list.length ? `<h3>${title}</h3>${list.map(option).join('')}` : '');
-  part('model-menu').html = group('On this device', models.filter(MODEL_FILTERS.local)) + group('On the network', models.filter(MODEL_FILTERS.network))
+  const fileMeta = m => [formatOf(m), fmtSize(m.file_bytes), !m.verified && 'not verified', ...(m.local ? [shareState(m).text] : [m.source, `${priceText(m.price)} per M tokens`])].filter(Boolean).join(' · ');
+  const group = (title, list, meta) => (list.length ? `<h3>${title}</h3>${list.map(m => option(m, meta(m))).join('')}` : '');
+  part('model-menu').html = group('Any copy', chatListings(), listing => listingMeta(listing, leastBits.get(listing.model_id)))
+    + group('On this device', models.filter(model => model.local), fileMeta) + group('On the network', models.filter(model => !model.local), fileMeta)
     || `<p class="picker-empty">${NO_MODEL_NOTICE}</p>`;
 
-  $('chat-status').textContent = !selected ? 'No engine or peer serves a model' : selected.local ? 'On this device' : `Through ${selected.source}`;
-  $('chat-status').dataset.tone = selected ? runsOn(selected).tone : '';
+  const where = !selected ? 'No engine or peer serves a model' : selected.local ? 'On this device' : `Through ${selected.listing ? plural(selected.providers, 'peer') : selected.source}`;
+  $('chat-status').textContent = [where, selected?.listing && conversation.min_bits_per_weight !== undefined && bitsText(conversation.min_bits_per_weight)].filter(Boolean).join(' · ');
+  $('chat-status').dataset.tone = selected ? (selected.local ? 'ok' : 'peer') : '';
+
+  part('chat-route').html = ['<option value="">Balanced</option>', ...state.route_sorts.map(sort => `<option value="${esc(sort)}">${esc(ROUTE_NAMES[sort] ?? sort)}</option>`)].join('');
+  $('chat-route').value = state.route_sorts.includes(conversation.route) ? conversation.route : '';
+  // A model on this device answers here first, whatever the route: there is no peer to choose.
+  const here = !selected || selected.local;
+  $('chat-route').disabled = here;
+  $('chat-route').title = here ? 'Answered on this device: no peer is chosen' : 'How the peer that answers is chosen';
 }
 
-function selectChatModel(modelId) {
-  const { name } = allModels().find(model => model.model_id === modelId);
-  Object.assign(currentChat(), { model_id: modelId, model_name: name });
+// Has the open conversation talk to a model or a listing (`target`, its id). A listing is asked
+// for at the least precision chosen for it in the Models view, if any.
+function selectChatModel(target) {
+  const conversation = currentChat();
+  const name = isListingId(target)
+    ? [...state.local_listings, ...state.network_listings].find(listing => listing.listing_id === target).name
+    : allModels().find(model => model.model_id === target).name;
+  Object.assign(conversation, { model_id: target, model_name: name });
+  if (isListingId(target) && leastBits.has(target)) conversation.min_bits_per_weight = leastBits.get(target);
+  else delete conversation.min_bits_per_weight;
   saveChats();
   renderModelPicker();
 }
@@ -2260,14 +2496,16 @@ async function streamChat(body, signal, onPiece) {
   }
   let answer;
   let finish = null;
+  let modelName = null;
   for await (const chunk of sseEvents(response.body)) {
     const [choice] = chunk.choices;
     if (choice?.delta.content || choice?.delta.reasoning_content) onPiece(choice.delta);
     finish = choice?.finish_reason ?? finish;
     answer = chunk.sidecar ?? answer;
+    modelName = chunk.model ?? modelName;
   }
   if (!answer) throw new Error('The node closed the reply without saying who answered');
-  return { ...answer, finish_reason: finish };
+  return { ...answer, finish_reason: finish, model_name: modelName };
 }
 
 // What the owner is told when every peer refused a request for lack of credit.
@@ -2288,6 +2526,7 @@ async function requestReply(conversation) {
   const body = {
     model: model.model_id, messages: requestMessages(conversation), max_tokens: maxTokens,
     ...(conversation.thinking === false && { reasoning_effort: 'none' }),
+    ...requestRouting(conversation, state.route_sorts),
   };
   const reply = { role: 'assistant', content: '', reasoning: '', max_tokens: maxTokens, pending: true };
   conversation.messages.push(reply);
@@ -2295,14 +2534,14 @@ async function requestReply(conversation) {
   inFlight.set(conversation.id, stop);
   conversationChanged(conversation);
   try {
-    const { finish_reason, ...answer } = await streamChat(body, stop.signal, ({ content, reasoning_content: reasoning }) => {
+    const { finish_reason, model_name, ...answer } = await streamChat(body, stop.signal, ({ content, reasoning_content: reasoning }) => {
       reply.content += content ?? '';
       reply.reasoning += reasoning ?? '';
       if (conversation !== currentChat()) return;
       drawReply($('chat-messages').lastElementChild, reply);
       followNewText();
     });
-    Object.assign(reply, { answered_by: answer, truncated: answer.truncated, finish_reason });
+    Object.assign(reply, { answered_by: answer, model_name, truncated: answer.truncated, finish_reason });
   } catch (e) {
     if (stop.signal.aborted) reply.stopped = true;
     else if (reply.content) {
@@ -2432,6 +2671,10 @@ $('chat-system-toggle').addEventListener('click', e => {
   $('chat-system-row').hidden = !open;
   e.currentTarget.setAttribute('aria-expanded', String(open));
   if (open) $('chat-system').focus();
+});
+$('chat-route').addEventListener('change', e => {
+  currentChat().route = e.target.value || null;
+  saveChats();
 });
 $('chat-thinking').addEventListener('change', e => {
   currentChat().thinking = e.target.checked;
