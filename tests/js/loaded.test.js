@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 
 import { Engine, loadedModels } from '../../server/engines.js';
-import { CHAT, ENGINES, MODEL, MODEL_ID, freePort, request, scratchDir, sharing, startLlamaRouter, startNode, startRelay, startUntil, stateWhen } from './helpers.js';
+import { CHAT, ENGINES, MODEL, MODEL_ID, chatRequest, freePort, request, scratchDir, sharing, startLlamaRouter, startNode, startRelay, startUntil, stateWhen } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;
 const OLLAMA_TIMEOUT_MS = 900_000;
@@ -69,6 +69,7 @@ test('Ollama says which models it holds in memory: none until one is asked, then
   await run('docker', ['exec', container, 'ollama', 'pull', OLLAMA_MODEL]);
   const url = `http://127.0.0.1:${port}/v1`;
   assert.deepEqual(await loadedModels(url), new Map([[OLLAMA_MODEL, false]]));
-  await new Engine(url).chat(OLLAMA_MODEL, CHAT.messages, 2);
+  // Only the load matters here, not what the model says.
+  await new Engine(url).infer(OLLAMA_MODEL, chatRequest(2), { onDelta: () => {} });
   assert.deepEqual(await loadedModels(url), new Map([[OLLAMA_MODEL, true]]));
 });
