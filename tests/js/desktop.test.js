@@ -26,7 +26,8 @@ import {
 
 const TIMEOUT_MS = 300_000;
 // Port 0: a free port, so the test never collides with a desktop app that is already open.
-const APP_ENV = { ...process.env, SIDECAR_PORT: '0' };
+// The app's windows open behind the owner's work without taking the focus while the suite runs.
+const APP_ENV = { ...process.env, SIDECAR_PORT: '0', SIDECAR_IN_BACKGROUND: '1' };
 // An idle time no machine reaches, so the idle rule holds peers off however long this one has sat untouched.
 const NEVER_IDLE_MINUTES = 10_000_000;
 // A built app to test as well, e.g. dist/mac-arm64/Sidecar.app/Contents/MacOS/Sidecar after `npm run dist -- --dir`.
