@@ -68,6 +68,19 @@ async function whenFingerprinted(facts, engine, names) {
   }
 }
 
+// Closes `facts` once no file in `paths` is still being hashed: a hash that lands after a
+// second ModelFacts has opened the same store would write it from under that one.
+async function closedWhenHashed(facts, paths) {
+  for (const path of paths) {
+    for (;;) {
+      const ready = once(facts, 'changed');
+      if (!(await facts.ofGgufFile(path)).hashing) break;
+      await ready;
+    }
+  }
+  await facts.close();
+}
+
 async function scratchModel() {
   const path = join(await scratchDir(), 'model.gguf');
   await copyFile(MODEL, path);
@@ -190,7 +203,7 @@ test('a mixture-of-experts file gives the size its engine reads per token, also 
   };
   const first = await ModelFacts.open(store);
   assert.deepEqual(await sizesOf(first), [size, size - expertBytes * 3 / 4]);
-  await first.close();
+  await closedWhenHashed(first, [model]);
 
   // What the version before this one kept of a header says nothing of experts.
   const kept = await readJson(store);
@@ -485,7 +498,7 @@ test('a GGUF file is the quantization its header states, or else the one llama.c
   assert.deepEqual([await quantizationOf(first, quantized), await quantizationOf(first, unstated)], [q8, q8]);
   // The fixture states no file type and holds 32-bit floats.
   assert.deepEqual(await quantizationOf(first, MODEL), { label: 'F32', bits: 32, scheme: 'fp' });
-  await first.close();
+  await closedWhenHashed(first, [quantized, unstated, MODEL]);
 
   // What the version before this one kept of a header says nothing of its tensors' types.
   const kept = await readJson(store);
