@@ -1,0 +1,50 @@
+[
+  {
+    "env": "SIDECAR_TOOL_MODEL",
+    "repo": "Qwen/Qwen2.5-0.5B-Instruct-GGUF",
+    "revision": "9217f5db79a29953eb74d5343926648285ec7e67",
+    "file": "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+    "bytes": 491400032,
+    "sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
+  },
+  {
+    "env": "SIDECAR_THINKING_MODEL",
+    "repo": "Qwen/Qwen3-0.6B-GGUF",
+    "revision": "23749fefcc72300e3a2ad315e1317431b06b590a",
+    "file": "Qwen3-0.6B-Q8_0.gguf",
+    "bytes": 639446688,
+    "sha256": "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031"
+  },
+  {
+    "env": "SIDECAR_VISION_MODEL",
+    "repo": "ggml-org/SmolVLM-256M-Instruct-GGUF",
+    "revision": "b9e4379657e1450d04d02eec8e345667265b0a00",
+    "file": "SmolVLM-256M-Instruct-Q8_0.gguf",
+    "bytes": 175054528,
+    "sha256": "2a31195d3769c0b0fd0a4906201666108834848db768af11de1d2cef7cd35e65"
+  },
+  {
+    "env": "SIDECAR_VISION_MMPROJ",
+    "repo": "ggml-org/SmolVLM-256M-Instruct-GGUF",
+    "revision": "b9e4379657e1450d04d02eec8e345667265b0a00",
+    "file": "mmproj-SmolVLM-256M-Instruct-Q8_0.gguf",
+    "bytes": 103769856,
+    "sha256": "7e943f7c53f0382a6fc41b6ee0c2def63ba4fded9ab8ed039cc9e2ab905e0edd"
+  },
+  {
+    "env": "SIDECAR_SAFETY_MODEL",
+    "repo": "QuantFactory/Llama-Guard-3-1B-GGUF",
+    "revision": "7e32a26b3d189c7dd17a733704f78910ab1709de",
+    "file": "Llama-Guard-3-1B.Q4_K_M.gguf",
+    "bytes": 955443712,
+    "sha256": "cbc0dba2676b77ff3a69b0ed359f1b99710d7083dffcab8018187cb7090bd777"
+  },
+  {
+    "env": "SIDECAR_IMPOSTOR_MODEL",
+    "repo": "bartowski/SmolLM2-135M-Instruct-GGUF",
+    "revision": "09816acd5d99df7be770d85ea30822623dab342c",
+    "file": "SmolLM2-135M-Instruct-Q8_0.gguf",
+    "bytes": 144811360,
+    "sha256": "5a1395716f7913741cc51d98581b9b1228d80987a9f7d3664106742eb06bba83"
+  }
+]
