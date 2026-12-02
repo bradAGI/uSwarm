@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -18,6 +18,7 @@ import { RECENT_REQUESTS } from '../../lib/provider-score.js';
 import { modelIdOf } from '../../server/engines.js';
 import { SHARING } from '../../server/sharing.js';
 import { startChain } from './chain.js';
+import { MOE_RAD, writtenRad } from './rad-file.js';
 import {
   ALONE, CHAT, untimed, ENGINES, MODEL, MODEL_FINGERPRINT, MODEL_ID, ROOT, TOKEN_PRICE, idOf, joinAsPeer, pinned, pushedStateWhen, request, rewrittenGguf, scratchDir,
   sha256OfFile, sharing, startKeyedEngine, startNode, startRelay, stateWhen, TOKEN_MAX_PRICE,
@@ -262,6 +263,39 @@ const HOSTILE_REPLY = [
   '| <svg onload="window.hostileRan = 1"> |\n|---|\n| <iframe srcdoc="<script>parent.hostileRan = 1</script>"></iframe> |',
   '[honest](https://example.com/)',
 ].join('\n\n');
+
+test('the folder an engine in a container names is mapped to this device\'s in Settings, and the model\'s file is read there until the mapping goes', { timeout: TIMEOUT_MS }, async t => {
+  const folder = await realpath(await scratchDir());
+  await writtenRad(join(folder, 'flash.rad'), MOE_RAD);
+  const engine = await startKeyedEngine(t, '', 'flashnext', '', { root: '/models/flash.rad' });
+  const { page, profile, node } = await launchApp(t, { ...ALONE, engines: [engine.url] });
+  await acceptNotice(page);
+  const facts = async () => (await stateOf(node)).engines[0].models[0].facts;
+  // The container's own path is nothing on this device.
+  await pushedStateWhen(node, state => state.engines[0]?.models.length === 1);
+  assert.equal((await facts()).source, null);
+
+  await page.locator('#nav [data-view="settings"]').click();
+  await settingsSection(page, 'engines');
+  await page.locator('#engine-folder-from').fill('/models');
+  await page.locator('#engine-folder-to').fill(folder);
+  await answered(page, page.locator('#engine-folder-add').click());
+  assert.deepEqual((await readJson(join(profile, 'settings.json'))).engine_paths, { [engine.url]: { '/models': folder } });
+  const read = await facts();
+  assert.deepEqual([read.format, read.converted_from, read.context_length], ['rad', 'Qwen/Qwen3.8-Flash-Next', MOE_RAD.metadata.n_ctx_train]);
+
+  // A folder that is no full path is refused, and saved nowhere.
+  await page.locator('#engine-folder-from').fill('models');
+  await page.locator('#engine-folder-to').fill(folder);
+  await answered(page, page.locator('#engine-folder-add').click());
+  await page.locator('#settings-status.err').waitFor();
+  assert.deepEqual((await readJson(join(profile, 'settings.json'))).engine_paths, { [engine.url]: { '/models': folder } });
+
+  // Removing the mapping stops the reading.
+  await answered(page, page.locator('#engine-folders [data-unmap-folder="/models"]').click());
+  assert.deepEqual((await readJson(join(profile, 'settings.json'))).engine_paths, {});
+  assert.equal((await facts()).source, null);
+});
 
 test('an engine behind a key is added with its key in the settings, and its model is given a size, a price, a source and a quantization of its own', { timeout: TIMEOUT_MS }, async t => {
   const engine = await startKeyedEngine(t, 'tunnel-key', 'remote-model');

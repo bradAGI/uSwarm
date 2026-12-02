@@ -684,6 +684,10 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <div class="inline"><input type="url" id="engine-address" placeholder="http://192.168.1.20:8000/v1" spellcheck="false"><input type="password" id="engine-key" placeholder="API key, if it needs one" aria-label="API key" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="engine-add">Add</button></div>
         <p class="hint">A key is sent to its own engine only and is never shown again. Add an engine's address again with a new key to replace it; taking the engine off the list forgets it.</p>
 
+        <label>Folders an engine in a container names</label><div class="choices" id="engine-folders"></div>
+        <div class="inline"><select id="engine-folder-engine" aria-label="Engine"></select><input type="text" id="engine-folder-from" placeholder="/models" aria-label="Folder the engine names" spellcheck="false" autocomplete="off"><input type="text" id="engine-folder-to" placeholder="/data/models" aria-label="The same folder on this device" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="engine-folder-add">Map</button></div>
+        <p class="hint">An engine in a container names its model files by paths inside the container. Name the folder it uses and the same folder on this device, and Sidecar reads each model's file there: its size, quantization, the license on the card beside it, and its fingerprint. Nothing outside that folder is read.</p>
+
         <h3>Cluster: one model across your own machines</h3>
         <p class="banner" id="cluster-warning"><span>llama.cpp's <code>rpc-server</code> has no password of its own. Sidecar starts it only for machines you paired, and only an authenticated tunnel reaches it, but the model's data crosses your network unencrypted. Use a cluster on a network you trust, such as your home or office LAN, never on public Wi-Fi.</span></p>
         <label>Network</label>
@@ -1031,6 +1035,7 @@ function applyState(next) {
   renderLeaderboard();
   renderActivity();
   renderEngineChoices();
+  renderEngineFolders();
   renderCluster();
   renderDesktopSettings();
   renderGroups();
@@ -3248,6 +3253,45 @@ $('engine-add').addEventListener('click', async () => {
     $('engine-address').value = '';
     $('engine-key').value = '';
   }
+});
+
+// The folders each chosen engine names its files by, mapped to this device's (`engine_paths`).
+function renderEngineFolders() {
+  const mapped = Object.entries(state.settings.engine_paths).flatMap(([url, folders]) => Object.entries(folders).map(([from, to]) => ({ url, from, to })));
+  part('engine-folders').html = mapped.map(({ url, from, to }) => `<div class="choice">
+      <span class="choice-main"><strong class="mono">${esc(from)} → ${esc(to)}</strong><span class="mono">${esc(url)}</span></span>
+      <button type="button" class="btn" data-unmap-engine="${esc(url)}" data-unmap-folder="${esc(from)}">Remove</button>
+    </div>`).join('') || '<p class="empty">No folder mapped.</p>';
+  part('engine-folder-engine').html = chosenEngines().map(engine => `<option value="${esc(engine.url)}">${esc(engine.url)}</option>`).join('');
+}
+
+// Saves one engine's folders, the others as they are; an engine left with none is left out.
+async function saveEngineFolders(url, folders) {
+  const { [url]: _, ...others } = state.settings.engine_paths;
+  try {
+    applyState(await api('PUT', '/api/settings', { engine_paths: { ...others, ...(Object.keys(folders).length && { [url]: folders }) } }));
+    showSettingsStatus('Folders updated', 'ok');
+    return true;
+  } catch (err) {
+    showSettingsStatus(Object.values(err.errors ?? {}).join('; ') || err.message, 'err');
+    return false;
+  }
+}
+
+$('engine-folder-add').addEventListener('click', async () => {
+  const url = $('engine-folder-engine').value;
+  const [from, to] = [$('engine-folder-from').value.trim(), $('engine-folder-to').value.trim()];
+  if (!url || !from || !to) return;
+  if (await saveEngineFolders(url, { ...state.settings.engine_paths[url], [from]: to })) {
+    $('engine-folder-from').value = '';
+    $('engine-folder-to').value = '';
+  }
+});
+$('engine-folders').addEventListener('click', e => {
+  const button = e.target.closest('[data-unmap-engine]');
+  if (!button) return;
+  const { [button.dataset.unmapFolder]: _, ...kept } = state.settings.engine_paths[button.dataset.unmapEngine];
+  saveEngineFolders(button.dataset.unmapEngine, kept);
 });
 
 // ============================================================
