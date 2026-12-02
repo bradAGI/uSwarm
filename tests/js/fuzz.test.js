@@ -14,7 +14,7 @@ import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure
 import { newNonce } from '../../lib/identity.js';
 import * as paymentWire from '../../lib/payment-wire.js';
 import { WireSession } from '../../lib/peer-wire.js';
-import { defaultPrice } from '../../lib/pricing.js';
+import { suggestedPrice } from '../../lib/pricing.js';
 import * as protocol from '../../lib/protocol.js';
 import * as receipts from '../../lib/receipts.js';
 import * as anthropic from '../../server/anthropic-api.js';
@@ -99,13 +99,13 @@ const CLIENT_BODIES = {
 const clientRequests = () => Object.entries(CLIENT_BODIES).flatMap(([route, bodies]) => bodies.map(body => ROUTES[route](body).request));
 
 // One valid message of every type the wire carries, each made the way a node makes it where
-// that can be done outside a node. Prices are the real default for the model's size.
+// that can be done outside a node. Prices are the real suggestion for the model's size.
 async function wireSamples() {
   const [provider, consumer] = await newIdentities(2);
   const fingerprint = { kind: 'sha256', value: 'ab'.repeat(32) };
   const model_id = modelIdOf(fingerprint, 'qwen2.5:0.5b');
   const file_bytes = 397_821_952;
-  const price = defaultPrice(file_bytes);
+  const price = suggestedPrice(file_bytes);
   const receipt = await signedReceipt(provider, consumer);
   const { consumer_signature: _, ...offer } = receipt;
   const job_id = randomUUID();
@@ -125,7 +125,7 @@ async function wireSamples() {
     {
       type: 'catalog',
       models: [{
-        model_id, name: 'qwen2.5:0.5b', price, fingerprint, verified: true, parameters: 494_032_768, bits_per_weight: 6.44, file_bytes,
+        model_id, name: 'qwen2.5:0.5b', price, fingerprint, verified: true, parameters: 494_032_768, bits_per_weight: 6.44, file_bytes, active_bytes: file_bytes,
         declared_name: 'Qwen2.5 0.5B Instruct', license: 'apache-2.0', loaded: true, ollama_tag: 'qwen2.5:0.5b', capabilities: protocol.CAPABILITIES,
       }],
     },
