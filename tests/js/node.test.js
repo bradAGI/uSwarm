@@ -1244,8 +1244,12 @@ test('peers pass each other on: two nodes that each know only a third end up con
 
 test('how a provider answered survives the asking node\'s restart, and still decides whom it asks first', { timeout: TIMEOUT_MS }, async t => {
   const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
-  // At twice the price of the provider that comes later, only what the consumer learned of it can put it first.
-  const proven = await startNode(t, { ...pinned(relay), ...sharing(engine), nickname: 'proven', price_floor: 2, price_ceiling: 2 });
+  // Dearer than the provider that comes later, so only what the consumer learned of it can put it
+  // first. A tenth dearer and not more: a clean record against none counts 21/22 to 1/2 in the
+  // balanced score, and that must outweigh the price at any measured speed (the fixture's, timed
+  // across the wire, swings by tens of tokens a second) and the standing the consumer gives up by
+  // being served. At twice the price the two came within 1% of each other.
+  const proven = await startNode(t, { ...pinned(relay), ...sharing(engine), nickname: 'proven', price_floor: 1.1, price_ceiling: 1.1 });
   const consumerDir = await scratchDir();
   const consumerOptions = ['--nostr-relays', relay.url, '--dht-bootstrap', '', '--iroh-relays', '', '--no-license-lookup', '--spot-check-every', '0', '--max-price', String(TOKEN_MAX_PRICE)];
   const ask = node => request(node, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID });
@@ -1267,15 +1271,19 @@ test('how a provider answered survives the asking node\'s restart, and still dec
   // Figures only: nothing of what was asked or answered is kept.
   assert.ok(!(await readFile(join(consumerDir, 'network-memory.json'), 'utf8')).includes(CHAT.messages[0].content));
 
-  await startNode(t, { ...pinned(relay), ...sharing(engine), nickname: 'cheaper' });
+  const cheaper = await startNode(t, { ...pinned(relay), ...sharing(engine), nickname: 'cheaper' });
   consumer = await startNodeProcess(t, consumerDir, consumerOptions);
   const restarted = await pushedStateWhen(consumer, state => state.network_models[0]?.offers.length === 2 && recordOf(state));
   assert.deepEqual(
     [recordOf(restarted).success_rate, recordOf(restarted).tokens_per_second, recordOf(restarted).first_token_ms],
     [learned.success_rate, learned.tokens_per_second, learned.first_token_ms],
   );
-  // An untried peer at half the price would be asked first; the record kept from before outweighs that.
+  // The record kept from before outweighs the cheaper price of an untried peer...
   assert.equal((await ask(consumer)).body.sidecar.peer, proven.sidecar.peerId);
+  // ...which a node that knows neither peer asks first.
+  const newcomer = await startNode(t, pinned(relay));
+  await offering(newcomer, proven, cheaper);
+  assert.equal((await ask(newcomer)).body.sidecar.peer, cheaper.sidecar.peerId);
 });
 
 test('a price that demand raised is still posted after its node restarts', { timeout: TIMEOUT_MS }, async t => {
