@@ -29,6 +29,10 @@ const CAN_START_AT_LOGIN = app.isPackaged && ['darwin', 'win32'].includes(proces
 // What the system reports that can change whether peers are served. Linux reports only the last two.
 const POWER_EVENTS = ['lock-screen', 'unlock-screen', 'on-ac', 'on-battery', 'suspend', 'resume'];
 
+// Set for a scripted launch (the test suite): the window opens behind whatever the owner is
+// working in and never takes the focus, and on macOS the app keeps out of the Dock.
+const IN_BACKGROUND = process.env.SIDECAR_IN_BACKGROUND === '1';
+
 let window = null;
 let tray = null;
 // Set once the app is on its way out, when closing the window stops meaning "hide it".
@@ -37,12 +41,14 @@ let quitting = false;
 function showWindow(appUrl) {
   if (window) {
     if (window.isMinimized()) window.restore();
+    if (IN_BACKGROUND) return window.showInactive();
     window.show();
     window.focus();
     return;
   }
   window = new BrowserWindow({
     ...WINDOW_SIZE,
+    show: !IN_BACKGROUND,
     title: app.name,
     icon: ICON,
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
@@ -65,6 +71,7 @@ function showWindow(appUrl) {
     window = null;
   });
   window.loadURL(appUrl);
+  if (IN_BACKGROUND) window.showInactive();
 }
 
 // What the node may ask of the app around it, see `startSidecar`.
@@ -124,7 +131,8 @@ async function run() {
     quit: () => app.quit(),
   });
   // A packaged app carries its icon; run from source, macOS would show Electron's.
-  if (process.platform === 'darwin' && !app.isPackaged) app.dock.setIcon(ICON);
+  if (process.platform === 'darwin' && IN_BACKGROUND) app.setActivationPolicy('accessory');
+  else if (process.platform === 'darwin' && !app.isPackaged) app.dock.setIcon(ICON);
   app.on('activate', openWindow);
   app.on('second-instance', openWindow);
   if (!startsHidden()) openWindow();
