@@ -11,11 +11,14 @@ import Anthropic from '@anthropic-ai/sdk';
 import OpenAI from 'openai';
 
 import { IMAGE_PROMPT_TOKENS, billedRequest } from '../../lib/credits.js';
+import { dollars } from '../../lib/money.js';
 import { cost } from '../../lib/pricing.js';
 import { CAPABILITY_REFUSAL, IMAGES_REFUSAL, MAX_IMAGES, MAX_IMAGE_BYTES, Reply, inferenceRequest } from '../../lib/protocol.js';
 import { ALONE, ENGINES, MODEL, MODEL_ID, ON_APPLE_SILICON, joinAsPeer, request, scratchDir, sharing, startNode, startRelay, stateWhen } from './helpers.js';
 
 const TIMEOUT_MS = 600_000;
+// A price as OpenRouter's `provider.max_price` takes it: dollars per million tokens, as numbers.
+const inDollars = ({ input, output }) => ({ prompt: Number(dollars(input)), completion: Number(dollars(output)) });
 // Real models for what the tiny fixture cannot do, each a GGUF file named by an environment variable:
 // a chat model whose template takes tools (Qwen2.5-0.5B-Instruct), a thinking model (Qwen3-0.6B),
 // and a vision model with its projector (SmolVLM-256M-Instruct and its mmproj).
@@ -252,7 +255,7 @@ test('both SDKs pass OpenRouter\'s routing fields and fallback models through, r
   // The SDKs send fields they do not know as they are. The first model is served by nobody, so the
   // next answers: by id, the one name the node and its peer share.
   const routing = {
-    models: [MODEL_ID], provider: { sort: 'latency', only: [providerId], require_parameters: true }, sidecar: { max_price: nodes.price, min_bits_per_weight: 1 },
+    models: [MODEL_ID], provider: { sort: 'latency', only: [providerId], require_parameters: true, max_price: inDollars(nodes.price) }, sidecar: { min_bits_per_weight: 1 },
   };
   const asked = { model: 'nobody-serves-this', messages: [{ role: 'user', content: 'Once upon a time' }], max_tokens: 8, temperature: 0, ...routing };
   const answeredFast = (sidecar, where) => {
@@ -280,12 +283,12 @@ test('both SDKs pass OpenRouter\'s routing fields and fallback models through, r
     if (where === 'peer') await agreed(nodes, delta.sidecar.cost);
   }
 
-  // OpenRouter's price limit is in dollars, which this network does not price in: refused with the field to use instead.
-  const dollars = { ...asked, provider: { max_price: { prompt: 1, completion: 2 } } };
-  await assert.rejects(openai(nodes.consumer).chat.completions.create(dollars), error => error.status === 400 && /sidecar\.max_price/.test(error.message));
-  await assert.rejects(anthropic(nodes.consumer).messages.create(dollars), error => error.status === 400 && error.error.error.type === 'invalid_request_error' && /sidecar\.max_price/.test(error.error.error.message));
+  // A per-image limit of OpenRouter's has nothing here to hold to: refused, never ignored.
+  const perImage = { ...asked, provider: { max_price: { prompt: 1, image: 0.01 } } };
+  await assert.rejects(openai(nodes.consumer).chat.completions.create(perImage), error => error.status === 400 && /image and request prices/.test(error.message));
+  await assert.rejects(anthropic(nodes.consumer).messages.create(perImage), error => error.status === 400 && error.error.error.type === 'invalid_request_error');
   // A route that leaves no provider finds none, in each API's own error shape.
-  const nobody = { ...asked, sidecar: { max_price: { output: nodes.price.output - 1 } } };
+  const nobody = { ...asked, provider: { max_price: inDollars({ ...nodes.price, output: nodes.price.output - 1 }) } };
   await assert.rejects(openai(nodes.consumer).chat.completions.create(nobody), error => error.status === 404);
   await assert.rejects(anthropic(nodes.consumer).messages.create(nobody), error => error.status === 404 && error.error.error.type === 'not_found_error');
 });

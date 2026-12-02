@@ -1096,7 +1096,7 @@ test('a provider whose process is killed mid-reply leaves a reply cut short, bil
   await killed;
 
   const credits = cost(billedRequest(chatRequest(max_tokens), replyOf(text), { error: 'the provider is gone' }), price);
-  assert.deepEqual(closing, { finish: 'length', mode: 'p2p', peer: provider.peerId, nickname: '', price, credits, truncated: true });
+  assert.deepEqual(closing, { finish: 'length', mode: 'p2p', peer: provider.peerId, nickname: '', price, cost: credits, truncated: true });
   assert.ok(credits > 0);
   // The consumer books the text it holds. Nobody offered a receipt for it, so there is none.
   assert.deepEqual(await readJson(join(consumerDir, 'ledger.json')).then(ledger => ledger.accounts), { [provider.peerId]: { served: 0, used: credits } });
