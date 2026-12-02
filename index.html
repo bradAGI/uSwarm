@@ -1057,6 +1057,14 @@ function offerChecks({ checks }) {
     : ` <span class="muted" title="${esc(checkedText(checks))}">${checks.agreed}/${checks.probes} checks</span>`;
 }
 
+// The owner's own base price for a local model, in place of the one its size gives.
+function ownPriceFact(model) {
+  const set = state.settings.model_prices[model.name];
+  const field = `<input type="number" id="model-price" min="1" step="1" value="${set ?? ''}" placeholder="${model.default_price}" aria-label="Your base price, in credits per token">`;
+  return ['Your base price', `<span class="inline">${field}<button class="btn" data-set-price="${esc(model.name)}">Set</button></span>
+    <span class="muted">Credits per token before demand moves it. Empty for the default, ${perToken(model.default_price)}, from its size.</span>`];
+}
+
 // What peers ask for a model, as rows for the details pane.
 function priceFacts(model) {
   const typical = model.typical_price === null
@@ -1241,6 +1249,7 @@ const MODEL_TABS = {
       ['Parameters', model.parameters ? model.parameters.toLocaleString() : 'Not known'],
       ['Size', size],
       ...priceFacts(model),
+      ...(model.local ? [ownPriceFact(model)] : []),
       ['Peers', `${model.peers} serve${model.peers === 1 ? 's' : ''} this exact model${model.local ? ' besides you' : ''}`],
       ['Loaded', `${esc(loadedOf(model).text)}. ${LOADED_NOTES[loadedOf(model).tone]}${model.local ? '' : ', by the peers\' account'}`],
       ...(model.local ? licenseFacts(model) : [['License', esc(licenseName(model)) || 'None declared']]),
@@ -1409,9 +1418,29 @@ $('models-tbody').addEventListener('change', e => {
   const others = state.settings.shared_models.filter(name => name !== box.dataset.share);
   shareModels(box, box.checked ? [...others, box.dataset.share] : others);
 });
+// Saves the owner's base price for one model; an empty field goes back to the default.
+async function setOwnPrice(button) {
+  const field = $('model-price');
+  const prices = { ...state.settings.model_prices };
+  if (field.value.trim()) prices[button.dataset.setPrice] = Number(field.value);
+  else delete prices[button.dataset.setPrice];
+  button.disabled = true;
+  try {
+    applyState(await api('PUT', '/api/settings', { model_prices: prices }));
+    field.removeAttribute('aria-invalid');
+  } catch (err) {
+    field.setAttribute('aria-invalid', 'true');
+    field.title = Object.values(err.errors ?? {}).join('; ') || err.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
 $('model-pane').addEventListener('click', e => {
   const copy = e.target.closest('[data-copy]');
   if (copy) return copyText(copy, copy.dataset.copy);
+  const price = e.target.closest('[data-set-price]');
+  if (price) return setOwnPrice(price);
   const button = e.target.closest('[data-share-all]');
   if (!button) return;
   const engine = state.engines.find(listed => listed.url === button.dataset.shareAll);

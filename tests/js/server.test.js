@@ -232,6 +232,20 @@ test('an engine\'s key belongs to that engine: a change names only the keys it s
   if (process.platform !== 'win32') assert.equal((await stat(path)).mode & 0o777, 0o600);
 });
 
+test('an owner\'s price for a model is a whole number of credits per token, by the model\'s name', async () => {
+  const path = join(await scratchDir(), 'settings.json');
+  const settings = await SettingsStore.open(path);
+  assert.deepEqual(settings.get('model_prices'), {});
+  await settings.update({ model_prices: { 'big-remote-model': 70, 'qwen2.5:0.5b': 1 } });
+  assert.deepEqual((await SettingsStore.open(path)).get('model_prices'), { 'big-remote-model': 70, 'qwen2.5:0.5b': 1 });
+  const tooMany = Object.fromEntries(Array.from({ length: MAX_SHARED_MODELS + 1 }, (_, i) => [`m${i}`, 1]));
+  for (const bad of [{ m: 0 }, { m: 1.5 }, { m: '2' }, { m: null }, { m: Number.MAX_SAFE_INTEGER + 1 }, [], null, tooMany, { ['x'.repeat(257)]: 1 }]) {
+    await assert.rejects(settings.update({ model_prices: bad }), e => e instanceof InvalidSettings && Object.keys(e.errors).join() === 'model_prices');
+  }
+  await settings.update({ model_prices: {} });
+  assert.deepEqual((await SettingsStore.open(path)).get('model_prices'), {});
+});
+
 test('remembered peers are bounded in number and in age, most recently met kept, and survive a reopen', async () => {
   const path = join(await scratchDir(), 'peers.json');
   const remembered = await RememberedPeers.open(path);

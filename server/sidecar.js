@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 
 import { ACTIVITY_PERIODS, activityRows, dayOf, periodStart } from '../lib/activity.js';
-import { farAboveTypical } from '../lib/pricing.js';
+import { defaultPrice, farAboveTypical } from '../lib/pricing.js';
 import { Reply } from '../lib/protocol.js';
 import { betterSupportedCopy, fetchOf } from '../lib/standard-copy.js';
 import { MAX_UNSIGNED_IN_A_ROW } from './accounting.js';
@@ -180,6 +180,8 @@ export class Sidecar extends EventEmitter {
       share_requested: this.#settings.get('shared_models').includes(model.name),
       shared: this.#network.offers(model),
       price,
+      // What the price would start from without an owner's price of its own (`settings.model_prices`).
+      default_price: defaultPrice(model.facts.file_bytes),
       typical_price: typicalPrice,
       far_above_typical: farAboveTypical(price, typicalPrice),
       peers: served?.peers ?? 0,

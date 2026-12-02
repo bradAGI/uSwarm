@@ -48,12 +48,14 @@ Every model a node offers has a price in credits per token, posted in the node's
 
 **The default price** is one credit per token for each started gigabyte (10⁹ bytes) of the model's weights on disk, and never less than 1. The size is read from the model itself: the GGUF file, what Ollama reports, or the safetensors files in the Hugging Face cache. File size is the most direct measure of what serving costs, the memory an engine has to hold and read through for every token, and it already reflects both the parameter count and the quantization. A 4.7 GB file costs 5 credits per token, a 271 MB file 1, a 42.5 GB file 43. A model whose size cannot be read costs the base price of 1, and the page says its size is not known.
 
+**Your own price.** The owner can set a model's base price in its details in the Models view (`model_prices`), in place of the default: for a model behind a remote engine, whose size the node cannot see, or one that costs more to run than its size says. Everything below applies to it as to the default: demand multiplies it, and both sides bill the price the request carries.
+
 **What you pay.** Your node skips a peer whose price is too high, by two settings:
 
 - `max_price`, a multiple. Where other peers serve the same exact model, a peer's price is measured against what those others typically ask (their median). A peer cannot move that by what it asks or by what it claims about the model: a provider that advertises a 400 GB model for a fingerprint others serve at 1 credit is held to 4. Where a peer is the only one serving a model there is no market to compare with, and the multiple is of the default price for the model's size: the size of your own copy if you hold the model, else the size the peer advertises, which is its claim and cannot be checked.
 - `max_price_credits`, a ceiling in credits per token that holds whatever anyone claims. It is the real protection against a lone provider, or a crowd of made-up ones, claiming a huge model.
 
-Demand moves the price. Each request a node has to turn away because all `max_concurrent` slots are full raises that model's price by half its default price, and each request it serves lowers it by a quarter, always between `price_floor` and `price_ceiling` times the default. Prices are whole credits. Nothing runs on a timer: a price changes only when a request arrives.
+Demand moves the price. Each request a node has to turn away because all `max_concurrent` slots are full raises that model's price by half its base price (the default, or the owner's own), and each request it serves lowers it by a quarter, always between `price_floor` and `price_ceiling` times the base price. Prices are whole credits. Nothing runs on a timer: a price changes only when a request arrives.
 
 A request carries the price its sender read from the catalog. The provider serves it only while that is still the posted price and otherwise refuses it as repriced; the asking node, which has received the new catalog by then, tries its other peers and then asks again at the new price. So both sides always multiply the same token count by the same price.
 

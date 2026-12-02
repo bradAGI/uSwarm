@@ -6,7 +6,7 @@ import { ACTIVITY_PERIODS, activityRows, dayOf, summarize } from '../../lib/acti
 import { IMAGE_PROMPT_TOKENS, PROMPT_TOKENS_PER_REPLY_TOKEN, billedPromptTokens, billedRequest, billedTokens, interruptedTokens, promptTokenBound, textTokenBound, worstCaseTokens } from '../../lib/credits.js';
 import { fromBaseUnits, perMillionTokens, sumDecimals, toBaseUnits } from '../../lib/money.js';
 import { MAX_PAYMENT_OPTIONS } from '../../lib/payment-wire.js';
-import { BASE_PRICE, DEMAND_DECAY, DEMAND_RISE, defaultPrice, farAboveTypical, postedPrice, steppedMultiplier, typicalPrice, withinPriceLimit } from '../../lib/pricing.js';
+import { BASE_PRICE, DEMAND_DECAY, DEMAND_RISE, basePrice, defaultPrice, farAboveTypical, postedPrice, steppedMultiplier, typicalPrice, withinPriceLimit } from '../../lib/pricing.js';
 import {
   FINGERPRINT_KINDS, InvalidRequest, MAX_EMBEDDING_INPUTS, MAX_EXCHANGED_PEERS, MAX_FRAGMENT_LENGTH, MAX_IMAGES, MAX_IMAGE_BYTES, MAX_REQUEST_CHARS, MAX_SCHEMA_CHARS, MAX_STOP_SEQUENCES, MAX_TOOLS, MAX_WANTED_MODELS, Reply, UNMETERED_REFUSAL,
   capabilitiesNeeded, contentText, imageCount, inferenceRequest, normalizeFingerprint, parseFrame, parseMessage, wireDeltas,
@@ -50,6 +50,18 @@ test('a default price is a positive integer that never falls as the file grows',
     assert.ok(price >= smaller, `${bytes} bytes cost ${price}, less than a smaller file`);
     assert.ok(price * GIGABYTE >= bytes && (price - 1) * GIGABYTE < Math.max(bytes, 1), `${bytes} bytes cost ${price}`);
     smaller = price;
+  }
+});
+
+test('a model\'s base price is what its owner set, else the default price its size gives', () => {
+  const random = generator(7);
+  for (let run = 0; run < 200; run++) {
+    const bytes = random() < 0.2 ? null : Math.floor(10 ** (random() * 12));
+    const owner = 1 + Math.floor(random() * 500);
+    // The owner's price stands whatever the size, large or small, known or not.
+    assert.equal(basePrice(bytes, owner), owner);
+    assert.equal(basePrice(bytes, null), defaultPrice(bytes));
+    assert.equal(basePrice(bytes, undefined), defaultPrice(bytes));
   }
 });
 
@@ -107,7 +119,7 @@ test('demand moves a price only between its floor and ceiling, up when busy and 
   for (let run = 0; run < 200; run++) {
     const floor = 0.5 + random() * 3;
     const ceiling = floor + random() * 4;
-    const model = Math.floor(random() * 400 * GIGABYTE);
+    const model = random() < 0.5 ? defaultPrice(Math.floor(random() * 400 * GIGABYTE)) : 1 + Math.floor(random() * 500);
     let multiplier = floor;
     for (let step = 0; step < 60; step++) {
       const busy = random() < 0.5;
@@ -127,8 +139,9 @@ test('demand moves a price only between its floor and ceiling, up when busy and 
   // Bounds that moved since the last request pull the multiplier back inside them.
   assert.equal(steppedMultiplier(4, false, 1, 2), 2);
   assert.equal(steppedMultiplier(1, true, 3, 4), 3);
-  assert.equal(postedPrice(70 * GIGABYTE, 1.5), 105);
-  assert.equal(postedPrice(null, 0.2), BASE_PRICE);
+  assert.equal(postedPrice(defaultPrice(70 * GIGABYTE), 1.5), 105);
+  assert.equal(postedPrice(BASE_PRICE, 0.2), BASE_PRICE);
+  assert.equal(postedPrice(basePrice(null, 70), 2), 140);
 });
 
 // A provider as the ranking sees it; `history` lists outcomes, oldest first.

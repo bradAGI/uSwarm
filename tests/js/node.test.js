@@ -678,6 +678,36 @@ async function linkTo(peer, node) {
 }
 const missing = path => assert.rejects(stat(path), { code: 'ENOENT' });
 
+test('a model is offered and billed at the price its owner set, demand moves it as any price, and it survives a restart', { timeout: TIMEOUT_MS }, async t => {
+  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
+  // Above what the model's size says, and within what a buyer pays where nobody else serves it.
+  const owned = 3 * MODEL_PRICE;
+  const providerDir = await scratchDir();
+  const provider = await startNode(t, { ...pinned(relay), ...sharing(engine), model_prices: { [engine.model]: owned } }, providerDir);
+  const consumer = await startNode(t, pinned(relay));
+  const ownPrices = state => state.engines[0].models.map(model => [model.price, model.default_price]);
+  assert.deepEqual(ownPrices(provider.sidecar.state()), [[owned, MODEL_PRICE]]);
+
+  await stateWhen(consumer, state => state.network_models[0]?.price === owned);
+  const answer = await consumer.sidecar.infer({ model: MODEL_ID, request: chatRequest(), mode: 'p2p' });
+  assert.equal(answer.price, owned);
+  assert.equal(answer.credits, owned * billedRequest(chatRequest(), answer.reply, { usage: answer.usage }).total);
+  await stateWhen(provider, state => state.totals.served === answer.credits);
+  assert.equal(consumer.sidecar.state().totals.used, answer.credits);
+
+  // Demand multiplies the owner's price as it would the default one, and peers are told.
+  await provider.sidecar.updateSettings({ price_floor: 2, price_ceiling: 2 });
+  assert.deepEqual(ownPrices(provider.sidecar.state()), [[2 * owned, MODEL_PRICE]]);
+  await stateWhen(consumer, state => state.network_models[0]?.price === 2 * owned);
+
+  await provider.close();
+  const restarted = await startNode(t, ALONE, providerDir);
+  assert.deepEqual(ownPrices(restarted.sidecar.state()), [[2 * owned, MODEL_PRICE]]);
+  // Without one, the model is back at the default price.
+  await restarted.sidecar.updateSettings({ model_prices: {} });
+  assert.deepEqual(ownPrices(restarted.sidecar.state()), [[2 * MODEL_PRICE, MODEL_PRICE]]);
+});
+
 test('credit earned by serving one peer is honored by a peer of that peer, a stranger gets only the newcomer allowance, and both survive a restart', { timeout: TIMEOUT_MS }, async t => {
   const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
   const swarm = { ...pinned(relay), engines: [engine.url] };
