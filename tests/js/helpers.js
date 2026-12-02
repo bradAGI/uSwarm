@@ -223,7 +223,7 @@ export async function startUnsteadyEngine(t) {
 }
 
 // An engine that answers only requests carrying `key` (tests/keyed-engine.js), or everyone when
-// `key` is empty. Resolves to { url, model, authorizations() }, the last resolving to every
+// `key` is empty, and says nothing of its model `model` but its name, so the model's size is unknown. Resolves to { url, model, authorizations() }, the last resolving to every
 // distinct Authorization header the engine was sent, a missing one as null.
 export async function startKeyedEngine(t, key, model) {
   const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/keyed-engine.js'), key, model], 'stdout', '');

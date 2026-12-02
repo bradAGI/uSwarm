@@ -64,6 +64,11 @@ export const DEFAULT_SETTINGS = {
   // The owner's base price of a model, in credits per token, by the name its engine reports, in
   // place of the default one its size gives (lib/pricing.js). Demand moves it like any other.
   model_prices: {},
+  // The owner's statement of a model's size, in bytes of weights, by the name its engine
+  // reports, for a model whose size this node cannot read (one behind an engine on another
+  // machine). It is used only while the size is unknown (server/model-facts.js): a size read
+  // from the weights or reported by the engine always wins.
+  model_sizes: {},
   // For a model from Hugging Face whose card is not on this device, ask huggingface.co once what
   // license the repository declares. Only the repository's name and revision are sent.
   license_lookup: true,
@@ -168,8 +173,9 @@ const isModelList = v => Array.isArray(v) && v.length <= MAX_SHARED_MODELS && v.
 const isMap = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isEngineKeys = v => isMap(v) && Object.keys(v).length <= MAX_URLS
   && Object.entries(v).every(([url, key]) => isUrl(url, ['http:', 'https:']) && typeof key === 'string' && key.length <= MAX_ENGINE_KEY_LENGTH && ENGINE_KEY.test(key));
-const isModelPrices = v => isMap(v) && Object.keys(v).length <= MAX_SHARED_MODELS
-  && Object.entries(v).every(([name, price]) => name.length <= MAX_NAME_LENGTH && Number.isSafeInteger(price) && price > 0);
+// A map from model names, as many as may be shared, to positive whole numbers.
+const isPerModel = v => isMap(v) && Object.keys(v).length <= MAX_SHARED_MODELS
+  && Object.entries(v).every(([name, number]) => name.length <= MAX_NAME_LENGTH && Number.isSafeInteger(number) && number > 0);
 const positiveInteger = [v => Number.isInteger(v) && v > 0, 'Must be a positive integer'];
 const positiveNumber = [v => Number.isFinite(v) && v > 0, 'Must be a positive number'];
 const boolean = [v => typeof v === 'boolean', 'Must be true or false'];
@@ -207,7 +213,8 @@ const RULES = {
   spot_check_every: [v => Number.isSafeInteger(v) && v >= 0, 'Must be a whole number of requests, or 0 for no spot checks'],
   spot_checks_per_minute: [v => Number.isInteger(v) && v >= 0 && v <= MAX_SPOT_CHECKS_PER_MINUTE, `Must be a whole number from 0 to ${MAX_SPOT_CHECKS_PER_MINUTE}`],
   shared_models: [isModelList, `Must be a list of at most ${MAX_SHARED_MODELS} model names`],
-  model_prices: [isModelPrices, `Must map at most ${MAX_SHARED_MODELS} model names each to a whole number of credits per token, 1 or more`],
+  model_sizes: [isPerModel, `Must map at most ${MAX_SHARED_MODELS} model names each to a size in whole bytes, 1 or more`],
+  model_prices: [isPerModel, `Must map at most ${MAX_SHARED_MODELS} model names each to a whole number of credits per token, 1 or more`],
   license_lookup: boolean,
   start_at_login: boolean,
   share_when_idle: boolean,

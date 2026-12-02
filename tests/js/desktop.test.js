@@ -12,6 +12,7 @@ import { privateKeyToAccount } from 'viem/accounts';
 
 import { summarize } from '../../lib/activity.js';
 import { fromBaseUnits } from '../../lib/money.js';
+import { BASE_PRICE, defaultPrice } from '../../lib/pricing.js';
 import { modelIdOf } from '../../server/engines.js';
 import { SHARING } from '../../server/sharing.js';
 import { startChain } from './chain.js';
@@ -260,7 +261,7 @@ const HOSTILE_REPLY = [
   '[honest](https://example.com/)',
 ].join('\n\n');
 
-test('an engine behind a key is added with its key in the settings, and its model is given a price of its own', { timeout: TIMEOUT_MS }, async t => {
+test('an engine behind a key is added with its key in the settings, and its model is given a size and a price of its own', { timeout: TIMEOUT_MS }, async t => {
   const engine = await startKeyedEngine(t, 'tunnel-key', 'remote-model');
   const { page, profile, node } = await launchApp(t, ALONE);
   await acceptNotice(page);
@@ -276,9 +277,17 @@ test('an engine behind a key is added with its key in the settings, and its mode
   assert.deepEqual((await readJson(join(profile, 'settings.json'))).engine_keys, { [engine.url]: 'tunnel-key' });
   assert.ok(!JSON.stringify(await stateOf(node)).includes('tunnel-key'));
 
-  // Its size is unknown, so it starts at the default price, until its owner names one.
+  // Its size is unknown, so it starts at the base price, until its owner states the size of its weights.
   await page.locator('#nav [data-filter="local"]').click();
   await page.locator('#models-tbody tr').click();
+  assert.equal((await stateOf(node)).engines[0].models[0].price, BASE_PRICE);
+  await page.locator('#model-size').fill('66');
+  await answered(page, page.locator('#model-pane [data-set-size]').click());
+  assert.deepEqual((await readJson(join(profile, 'settings.json'))).model_sizes, { 'remote-model': 66e9 });
+  const sized = (await stateOf(node)).engines[0].models[0];
+  assert.deepEqual([sized.facts.file_bytes, sized.facts.size_stated, sized.price], [66e9, true, defaultPrice(66e9)]);
+
+  // Or names a price of its own.
   await page.locator('#model-price').fill('40');
   await answered(page, page.locator('#model-pane [data-set-price]').click());
   assert.deepEqual((await readJson(join(profile, 'settings.json'))).model_prices, { 'remote-model': 40 });

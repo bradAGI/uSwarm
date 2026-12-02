@@ -266,7 +266,7 @@ export class Sidecar extends EventEmitter {
 
   // Asks the engines again what they serve, and tells peers.
   async refreshEngines() {
-    await this.#registry.refresh([...this.#settings.get('engines'), ...this.#cluster.engineUrls()]);
+    await this.#registry.refresh([...this.#settings.get('engines'), ...this.#cluster.engineUrls()], this.#settings.get('model_sizes'));
     await this.#loaded.check();
     // Does something only at the first listing after an upgrade from a version in which every model was shared.
     await this.#settings.carryOverSharing(this.#registry.models().map(model => model.name));
@@ -307,8 +307,9 @@ export class Sidecar extends EventEmitter {
     }
     // Sharing a model again is the owner's way of having it asked once more what it can do.
     await this.#registry.askAgain(after.shared_models.filter(name => !before.shared_models.includes(name)));
-    // Lookups that were turned on start when the models are described again, and a new key is used once the engine is asked again.
-    if (!sameList(before.engines, after.engines) || !sameMap(before.engine_keys, after.engine_keys) || before.license_lookup !== after.license_lookup) await this.refreshEngines();
+    // Lookups that were turned on start when the models are described again, a new key is used
+    // once the engine is asked again, and a stated size is taken when the models are described.
+    if (!sameList(before.engines, after.engines) || !sameMap(before.engine_keys, after.engine_keys) || !sameMap(before.model_sizes, after.model_sizes) || before.license_lookup !== after.license_lookup) await this.refreshEngines();
     else this.#modelsChanged();
     if (before.start_at_login !== after.start_at_login) this.#shell?.setLoginItem?.(after.start_at_login);
     await this.#cluster.settingsChanged();

@@ -246,6 +246,18 @@ test('an owner\'s price for a model is a whole number of credits per token, by t
   assert.deepEqual((await SettingsStore.open(path)).get('model_prices'), {});
 });
 
+test('an owner\'s statement of a model\'s size is a whole number of bytes, by the model\'s name', async () => {
+  const path = join(await scratchDir(), 'settings.json');
+  const settings = await SettingsStore.open(path);
+  assert.deepEqual(settings.get('model_sizes'), {});
+  await settings.update({ model_sizes: { 'remote-model': 66e9 } });
+  assert.deepEqual((await SettingsStore.open(path)).get('model_sizes'), { 'remote-model': 66e9 });
+  const tooMany = Object.fromEntries(Array.from({ length: MAX_SHARED_MODELS + 1 }, (_, i) => [`m${i}`, 1e9]));
+  for (const bad of [{ m: 0 }, { m: 1.5 }, { m: '66e9' }, { m: null }, { m: Number.MAX_SAFE_INTEGER + 1 }, [], null, tooMany, { ['x'.repeat(257)]: 1e9 }]) {
+    await assert.rejects(settings.update({ model_sizes: bad }), e => e instanceof InvalidSettings && Object.keys(e.errors).join() === 'model_sizes');
+  }
+});
+
 test('remembered peers are bounded in number and in age, most recently met kept, and survive a reopen', async () => {
   const path = join(await scratchDir(), 'peers.json');
   const remembered = await RememberedPeers.open(path);

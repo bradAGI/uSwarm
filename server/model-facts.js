@@ -12,7 +12,9 @@
 //   parameters       the model's weights, counted from its tensor shapes
 //   bits_per_weight  bytes of tensor data times 8 over `parameters`; from Ollama the
 //                    bytes are the whole file, header included
-//   file_bytes       the size of the weights on disk
+//   file_bytes       the size of the weights on disk, or what the owner stated of it
+//   size_stated      true when `file_bytes` is the owner's statement (`model_sizes`), which
+//                    is taken only for a model whose size nothing here could read
 //   architecture     `general.architecture` or the config's `model_type`
 //   declared_name    `general.name`
 //   license          { id, name, link } as declared; see license-terms.js for what it allows
@@ -65,7 +67,11 @@ const notLookedUp = reason => ({ ...NO_CHECK, status: 'not-looked-up', reason })
 const readFrom = (source, license, answer = null) => ({ ...NO_CHECK, status: license ? 'stated' : 'none-stated', source, url: answer?.url ?? null, checked_at: answer?.checked_at ?? null });
 const LOOKING_UP = Object.freeze({ ...NO_CHECK, status: 'looking-up', source: 'hugging-face' });
 
-const NOTHING = Object.freeze({ source: null, ...Object.fromEntries(FACT_FIELDS.map(field => [field, null])), license_check: notLookedUp('not-hugging-face'), hashing: false });
+const NOTHING = Object.freeze({ source: null, ...Object.fromEntries(FACT_FIELDS.map(field => [field, null])), license_check: notLookedUp('not-hugging-face'), hashing: false, size_stated: false });
+
+// The facts with the owner's statement of the size, `stated` bytes or undefined, filled in
+// where nothing read one. A size read from the weights or reported by the engine is never replaced.
+const withStatedSize = (facts, stated) => (facts.file_bytes === null && stated ? { ...facts, file_bytes: stated, size_stated: true } : facts);
 
 // An engine on this machine answers at once; this bounds the wait on one that accepts and then says nothing.
 const ENGINE_TIMEOUT_MS = 5000;
@@ -216,15 +222,16 @@ export class ModelFacts extends EventEmitter {
   // `url` is the engine's OpenAI base URL. Every name gets a record: an engine that cannot
   // say and a file that cannot be read leave the fields null. Files and the Hugging Face
   // cache are read only for an engine on this machine; what an engine states of itself is
-  // taken from any engine the owner chose.
-  async describe({ url, apiKey }, names) {
+  // taken from any engine the owner chose. `statedSizes` maps a model's name to the size its
+  // owner stated (the `model_sizes` setting), used only where no size could be read.
+  async describe({ url, apiKey, statedSizes = {} }, names) {
     const api = url.replace(/\/+$/, '');
     const root = OPENAI_SUFFIX.test(api) ? api.replace(OPENAI_SUFFIX, '') : null;
     const onThisMachine = LOOPBACK_HOST.test(new URL(api).hostname);
     const factsOf = (root && (await this.#ollama(root, apiKey) ?? await this.#llamaServer(root, api, apiKey, onThisMachine)))
       ?? (onThisMachine ? await this.#servedFromHubCache(api, apiKey) : () => NOTHING);
     const described = async name => {
-      const facts = await factsOf(name);
+      const facts = withStatedSize(await factsOf(name), statedSizes[name]);
       // Where a model on another machine came from cannot be read from here.
       return onThisMachine || facts.license_check.status !== 'not-looked-up' ? facts : { ...facts, license_check: notLookedUp('remote-engine') };
     };

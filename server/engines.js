@@ -286,15 +286,16 @@ export class EngineRegistry extends EventEmitter {
   }
 
   // Asks every engine what it serves. An engine that cannot be reached is kept, with the
-  // reason. One refresh runs at a time, so an older answer never replaces a newer one.
-  refresh(urls) {
-    const refresh = () => this.#refresh(urls);
+  // reason. `statedSizes` are the sizes the owner stated of models by name (ModelFacts.describe).
+  // One refresh runs at a time, so an older answer never replaces a newer one.
+  refresh(urls, statedSizes) {
+    const refresh = () => this.#refresh(urls, statedSizes);
     // A refresh that failed was reported to whoever asked for it, and the next one runs all the same.
     this.#refreshing = this.#refreshing.then(refresh, refresh);
     return this.#refreshing;
   }
 
-  async #refresh(urls) {
+  async #refresh(urls, statedSizes) {
     const key = (url, name) => `${url} ${name}`;
     const before = new Map(this.#engines.flatMap(({ url, models }) => models.map(model => [key(url, model.name), model])));
     this.#engines = await Promise.all(urls.map(async url => {
@@ -302,7 +303,7 @@ export class EngineRegistry extends EventEmitter {
       const engine = new Engine(url, apiKey);
       try {
         const names = await engine.models();
-        const facts = await this.#facts.describe({ url, apiKey }, names);
+        const facts = await this.#facts.describe({ url, apiKey, statedSizes }, names);
         return { url, engine, error: null, models: names.map(name => this.#model(name, facts.get(name), before.get(key(url, name)))) };
       } catch (e) {
         if (!(e instanceof EngineError)) throw e;

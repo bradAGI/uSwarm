@@ -1057,6 +1057,21 @@ function offerChecks({ checks }) {
     : ` <span class="muted" title="${esc(checkedText(checks))}">${checks.agreed}/${checks.probes} checks</span>`;
 }
 
+// Sizes are stated in gigabytes of 10^9 bytes, the unit the default price counts in.
+const BYTES_PER_GB = 1e9;
+
+// A local model's size, and for one whose size the node could not read, the owner's statement of it.
+function sizeFact(model) {
+  if (!model.local) return ['Size', fmtSize(model.file_bytes) || 'Not stated'];
+  if (model.file_bytes && !model.size_stated) return ['Size', fmtSize(model.file_bytes)];
+  const stated = model.size_stated ? model.file_bytes / BYTES_PER_GB : '';
+  const field = `<input type="number" id="model-size" min="0" step="any" value="${stated}" placeholder="GB" aria-label="Size of its weights, in GB">`;
+  const note = model.size_stated
+    ? 'As you stated it. Peers are told this size, which nothing checks, and the default price follows from it.'
+    : 'Not known to this node, so the model is priced at the base price. State the size of its weights to price it, and to show peers, by that size.';
+  return ['Size', `<span class="inline">${field}<button class="btn" data-set-size="${esc(model.name)}">Set</button></span> <span class="muted">${note}</span>`];
+}
+
 // The owner's own base price for a local model, in place of the one its size gives.
 function ownPriceFact(model) {
   const set = state.settings.model_prices[model.name];
@@ -1239,7 +1254,6 @@ const MODEL_TABS = {
     const model = allModels().find(m => m.model_id === selectedModelId);
     if (!model) return '<p class="empty">Select a model to see its details.</p>';
     const sharing = model.local ? `<div class="strip"><span>${sharingNote(model)}</span></div>${copyNote(model)}` : '';
-    const size = fmtSize(model.file_bytes) || (model.local ? 'Not known, so the model is priced at the base price' : 'Not stated');
     return sharing + facts([
       [model.local ? 'Engine\'s name' : 'Peers\' name', esc(model.name)],
       ['Declared name', esc(model.declared_name ?? 'None')],
@@ -1247,7 +1261,7 @@ const MODEL_TABS = {
       ...(model.cluster ? [['Spread across', `This device and ${model.cluster.helpers.map(helper => esc(machineName(helper.peer_id))).join(', ')}, your own machines`]] : []),
       ['Format', esc(formatOf(model)) || 'Not known'],
       ['Parameters', model.parameters ? model.parameters.toLocaleString() : 'Not known'],
-      ['Size', size],
+      sizeFact(model),
       ...priceFacts(model),
       ...(model.local ? [ownPriceFact(model)] : []),
       ['Peers', `${model.peers} serve${model.peers === 1 ? 's' : ''} this exact model${model.local ? ' besides you' : ''}`],
@@ -1340,7 +1354,7 @@ function renderModels() {
       <td class="name" title="${esc(model.name)}">${esc(model.name)}</td>
       <td class="fit"><span class="state" data-tone="${where.tone}">${where.text}</span></td>
       <td class="fit wide"${model.bits_per_weight ? ` title="${model.bits_per_weight} bits per weight on average"` : ''}>${esc(format) || '—'}</td>
-      <td class="fit num wide"${model.local && !model.file_bytes ? ' title="Size not known: priced at the base price"' : ''}>${fmtSize(model.file_bytes) || '—'}</td>
+      <td class="fit num wide"${model.local && !model.file_bytes ? ' title="Size not known: priced at the base price"' : model.size_stated ? ' title="As you stated it"' : ''}>${fmtSize(model.file_bytes) || '—'}</td>
       <td class="fit wide">${verifiedCell(model)}</td>
       <td class="fit num">${priceCell(model)}</td>
       <td class="fit num wide">${model.peers}</td>
@@ -1418,15 +1432,15 @@ $('models-tbody').addEventListener('change', e => {
   const others = state.settings.shared_models.filter(name => name !== box.dataset.share);
   shareModels(box, box.checked ? [...others, box.dataset.share] : others);
 });
-// Saves the owner's base price for one model; an empty field goes back to the default.
-async function setOwnPrice(button) {
-  const field = $('model-price');
-  const prices = { ...state.settings.model_prices };
-  if (field.value.trim()) prices[button.dataset.setPrice] = Number(field.value);
-  else delete prices[button.dataset.setPrice];
+// Saves one model's entry in a per-model setting from its field in the details pane, the
+// field's number read by `read`; an empty field removes the entry.
+async function setPerModel(button, setting, field, name, read) {
+  const values = { ...state.settings[setting] };
+  if (field.value.trim()) values[name] = read(Number(field.value));
+  else delete values[name];
   button.disabled = true;
   try {
-    applyState(await api('PUT', '/api/settings', { model_prices: prices }));
+    applyState(await api('PUT', '/api/settings', { [setting]: values }));
     field.removeAttribute('aria-invalid');
   } catch (err) {
     field.setAttribute('aria-invalid', 'true');
@@ -1440,7 +1454,9 @@ $('model-pane').addEventListener('click', e => {
   const copy = e.target.closest('[data-copy]');
   if (copy) return copyText(copy, copy.dataset.copy);
   const price = e.target.closest('[data-set-price]');
-  if (price) return setOwnPrice(price);
+  if (price) return setPerModel(price, 'model_prices', $('model-price'), price.dataset.setPrice, value => value);
+  const size = e.target.closest('[data-set-size]');
+  if (size) return setPerModel(size, 'model_sizes', $('model-size'), size.dataset.setSize, value => Math.round(value * BYTES_PER_GB));
   const button = e.target.closest('[data-share-all]');
   if (!button) return;
   const engine = state.engines.find(listed => listed.url === button.dataset.shareAll);

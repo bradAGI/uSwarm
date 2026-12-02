@@ -20,7 +20,7 @@ import { countWeights, findSnapshot, hubCacheDir, readConfig } from '../../serve
 import { LICENSE_TERMS, PERMISSIONS, UNKNOWN_TERMS, licenseKey, termsOf } from '../../server/license-terms.js';
 import { CHECK_STATUSES, LICENSE_SOURCES } from '../../server/licenses.js';
 import { ModelFacts, SOURCES } from '../../server/model-facts.js';
-import { BIG_ENDIAN_MODEL, ENGINES, MLX_MODEL, MODEL, MODEL_FINGERPRINT, MODEL_PARAMETERS, ON_APPLE_SILICON, ROOT, freePort, scratchDir, sha256OfFile, startNode, startUntil } from './helpers.js';
+import { BIG_ENDIAN_MODEL, ENGINES, MLX_MODEL, MODEL, MODEL_FINGERPRINT, MODEL_PARAMETERS, ON_APPLE_SILICON, ROOT, freePort, scratchDir, sha256OfFile, startKeyedEngine, startNode, startUntil } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;
 const OLLAMA_TIMEOUT_MS = 900_000;
@@ -84,7 +84,7 @@ async function cachedCard(cacheDir, repoId, frontMatter) {
 
 function assertWellFormed(facts) {
   assert.ok(facts.source === null || SOURCES.includes(facts.source));
-  assert.deepEqual(Object.keys(facts).sort(), ['source', 'hashing', ...EVERY_FIELD].sort());
+  assert.deepEqual(Object.keys(facts).sort(), ['source', 'hashing', 'size_stated', ...EVERY_FIELD].sort());
   if (facts.license) assert.ok(facts.license.id !== null || facts.license.name !== null);
   // Every model says what was checked for its license: a license found says where, and only a lookup has a URL.
   const check = facts.license_check;
@@ -151,10 +151,10 @@ test('a GGUF file gives the facts in its header, and its fingerprint once the fi
 
   // The first answer does not wait for the file to be read; it says the fingerprint is on its way.
   const ready = once(facts, 'changed');
-  assert.deepEqual(await facts.ofGgufFile(MODEL), { ...known, fingerprint: null, hashing: true });
+  assert.deepEqual(await facts.ofGgufFile(MODEL), { ...known, fingerprint: null, hashing: true, size_stated: false });
   await ready;
   const read = await facts.ofGgufFile(MODEL);
-  assert.deepEqual(read, { ...known, fingerprint: MODEL_FINGERPRINT, hashing: false });
+  assert.deepEqual(read, { ...known, fingerprint: MODEL_FINGERPRINT, hashing: false, size_stated: false });
   assert.equal(termsOf(read.license), UNKNOWN_TERMS);
   assertWellFormed(read);
 });
@@ -384,6 +384,25 @@ test('an MLX model is fingerprinted by the repository and the revision the Huggi
   const node = await startNode(t, { ...ALONE, engines: [engine.url] });
   assert.ok((await namesOf({ url: `${node.url}/v1` })).includes(MLX_MODEL));
   assert.equal((await describedBy(facts, { url: `${node.url}/v1` }, MLX_MODEL)).source, null);
+});
+
+test('an owner states the size of a model whose weights this node cannot read, and never overrides a size it read', { timeout: TIMEOUT_MS }, async t => {
+  const [engine, silent] = await Promise.all([ENGINES['llama-server'](t), startKeyedEngine(t, '', 'remote-model')]);
+  const facts = await openFacts({ hubCache: await scratchDir() });
+  const statedSizes = { [engine.model]: 66e9, [silent.model]: 66e9 };
+  const sizeOf = async (url, name, stated) => {
+    const described = await describedBy(facts, { url, statedSizes: stated }, name);
+    return [described.file_bytes, described.size_stated];
+  };
+  // An engine that says nothing of its model's size leaves it unknown, until its owner states one.
+  assert.deepEqual(await sizeOf(silent.url, silent.model), [null, false]);
+  assert.deepEqual(await sizeOf(silent.url, silent.model, statedSizes), [66e9, true]);
+  // A size this node read stands, whatever the owner stated: from the file itself, or as the
+  // engine on another machine (here llama-server through the any-address) reported it.
+  const read = (await stat(MODEL)).size;
+  assert.deepEqual(await sizeOf(engine.url, engine.model, statedSizes), [read, false]);
+  const reported = await sizeOf(engine.url.replace('127.0.0.1', '0.0.0.0'), engine.model, statedSizes);
+  assert.ok(reported[0] !== null && reported[0] !== 66e9 && reported[1] === false, String(reported));
 });
 
 test('an engine with nothing to tell a model by, an unreachable one and one on another machine all yield no fingerprint', { timeout: TIMEOUT_MS }, async t => {

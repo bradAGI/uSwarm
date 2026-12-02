@@ -708,6 +708,31 @@ test('a model is offered and billed at the price its owner set, demand moves it 
   assert.deepEqual(ownPrices(restarted.sidecar.state()), [[2 * MODEL_PRICE, MODEL_PRICE]]);
 });
 
+test('a model whose size the node cannot read is priced, advertised and bought by the size its owner states, which survives a restart', { timeout: TIMEOUT_MS }, async t => {
+  const [engine, relay] = await Promise.all([startKeyedEngine(t, '', 'remote-model'), startRelay(t)]);
+  const stated = 66e9;
+  const price = defaultPrice(stated);
+  const providerDir = await scratchDir();
+  const provider = await startNode(t, { ...pinned(relay), ...sharing(engine), model_sizes: { [engine.model]: stated } }, providerDir);
+  // The buyer keeps its default limits, holds no copy, and sees nobody else serving the model:
+  // the size the provider advertises is all its yardstick has.
+  const consumer = await startNode(t, pinned(relay));
+  const own = state => state.engines[0].models.map(model => [model.facts.file_bytes, model.facts.size_stated, model.price]);
+  assert.deepEqual(own(provider.sidecar.state()), [[stated, true, price]]);
+
+  const { network_models: [offered] } = await stateWhen(consumer, state => state.network_models[0]?.price === price);
+  assert.equal(offered.file_bytes, stated);
+  const answer = await consumer.sidecar.infer({ model: offered.model_id, request: chatRequest(), mode: 'p2p' });
+  assert.equal(answer.price, price);
+  assert.equal(answer.credits, price * billedRequest(chatRequest(), answer.reply, { usage: answer.usage }).total);
+  await stateWhen(provider, state => state.totals.served === answer.credits);
+  assert.equal(consumer.sidecar.state().totals.used, answer.credits);
+
+  await provider.close();
+  const restarted = await startNode(t, ALONE, providerDir);
+  assert.deepEqual(own(restarted.sidecar.state()), [[stated, true, price]]);
+});
+
 test('credit earned by serving one peer is honored by a peer of that peer, a stranger gets only the newcomer allowance, and both survive a restart', { timeout: TIMEOUT_MS }, async t => {
   const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
   const swarm = { ...pinned(relay), engines: [engine.url] };

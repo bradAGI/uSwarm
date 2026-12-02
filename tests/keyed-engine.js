@@ -1,14 +1,30 @@
 // An OpenAI-compatible inference server that answers only requests carrying its bearer key, as
-// an engine behind an authenticating tunnel does, and tells what Authorization headers reached
-// it. It is not a mock of an engine: it is a real HTTP server in a process of its own, and a
-// node talks to it over the network exactly as it talks to any other engine.
-// Takes its key and its model's name as arguments; with no key it answers everyone.
+// an engine behind an authenticating tunnel does, tells what Authorization headers reached it,
+// and says nothing of its model but its name, as an engine on another machine may not: no
+// file, no size. It chats, streaming a fixed reply and its token usage. It is not a mock of an
+// engine: it is a real HTTP server in a process of its own, and a node talks to it over the
+// network exactly as it talks to any other engine.
+// Takes its key and its model's name as arguments; with an empty key it answers everyone.
 // GET /authorizations lists every distinct Authorization header it was sent, a missing one as null.
 // Listens on a free port, prints the port, then runs until killed.
 import { createServer } from 'node:http';
 
 const [key, model] = process.argv.slice(2);
+const PIECES = ['Once', ' upon', ' a', ' time', ' there', ' was', ' a', ' tunnel', '.'];
+// What the engine says it read of any prompt.
+const PROMPT_TOKENS = 8;
 const seen = new Set();
+
+const chunk = fields => `data: ${JSON.stringify({ object: 'chat.completion.chunk', model, ...fields })}\n\n`;
+
+function streamReply(response, maxTokens) {
+  const pieces = PIECES.slice(0, maxTokens ?? PIECES.length);
+  response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+  for (const piece of pieces) response.write(chunk({ choices: [{ index: 0, delta: { content: piece }, finish_reason: null }] }));
+  const finish_reason = pieces.length < PIECES.length ? 'length' : 'stop';
+  response.write(chunk({ choices: [{ index: 0, delta: {}, finish_reason }] }));
+  response.end(`${chunk({ choices: [], usage: { prompt_tokens: PROMPT_TOKENS, completion_tokens: pieces.length } })}data: [DONE]\n\n`);
+}
 
 const server = createServer((request, response) => {
   const answer = (status, body) => response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
@@ -17,6 +33,13 @@ const server = createServer((request, response) => {
   seen.add(authorization);
   if (key && authorization !== `Bearer ${key}`) return answer(401, { error: { message: 'Invalid API key', type: 'authentication_error' } });
   if (request.method === 'GET' && request.url === '/v1/models') return answer(200, { object: 'list', data: [{ id: model, object: 'model' }] });
+  if (request.method === 'POST' && request.url === '/v1/chat/completions') {
+    let body = '';
+    request.setEncoding('utf8');
+    request.on('data', part => (body += part));
+    request.on('end', () => streamReply(response, JSON.parse(body).max_tokens));
+    return;
+  }
   return answer(404, { error: { message: 'Not found', type: 'invalid_request_error' } });
 });
 
