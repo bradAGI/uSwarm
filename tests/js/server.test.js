@@ -277,6 +277,22 @@ test('an engine\'s key belongs to that engine: a change names only the keys it s
   if (process.platform !== 'win32') assert.equal((await stat(path)).mode & 0o777, 0o600);
 });
 
+test('an engine\'s folders belong to that engine: a mapping names only engines in use, and a removed engine takes its folders along', async () => {
+  const path = join(await scratchDir(), 'settings.json');
+  const settings = await SettingsStore.open(path);
+  const [a, b] = ['http://127.0.0.1:8000/v1', 'http://127.0.0.1:9/v1'];
+  assert.deepEqual(settings.get('engine_paths'), {});
+  const folders = { [a]: { '/models': '/data/models/rad' } };
+  await settings.update({ engines: [a, b], engine_paths: folders });
+  assert.deepEqual((await SettingsStore.open(path)).get('engine_paths'), folders);
+  for (const bad of [{ 'http://127.0.0.1:7/v1': { '/models': '/data' } }, { [a]: { '/models': 'relative' } }, { [a]: { '/models/../etc': '/data' } }, []]) {
+    await assert.rejects(settings.update({ engine_paths: bad }), e => e instanceof InvalidSettings && Object.keys(e.errors).join() === 'engine_paths', JSON.stringify(bad));
+  }
+  assert.deepEqual(settings.get('engine_paths'), folders);
+  await settings.update({ engines: [b] });
+  assert.deepEqual((await SettingsStore.open(path)).get('engine_paths'), {});
+});
+
 test('an owner\'s price for a model is whole numbers of credits per million tokens read and written, either or both, by the model\'s name', async () => {
   const path = join(await scratchDir(), 'settings.json');
   const settings = await SettingsStore.open(path);

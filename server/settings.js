@@ -7,6 +7,7 @@ import { MICRODOLLARS_PER_DOLLAR, USD_DECIMALS } from '../lib/money.js';
 import { MAX_NAME_LENGTH, MAX_NICKNAME_LENGTH } from '../lib/protocol.js';
 import { STATED_QUANTIZATIONS, statedQuantization } from '../lib/quantization.js';
 import { DEFAULT_DHT_BOOTSTRAP } from './dht.js';
+import { MAX_FOLDERS_PER_ENGINE, MAX_PATH_LENGTH, isEngineFolders } from './engine-paths.js';
 import { isRepoId } from './hf-snapshot.js';
 import { DEFAULT_NOSTR_RELAYS } from './discovery.js';
 import { BASE, PAYMENT_NETWORKS } from './payment-networks.js';
@@ -35,7 +36,6 @@ const DEFAULT_PRICE_CAP_PER_MILLION = 20 * MICRODOLLARS_PER_DOLLAR;
 const MAX_SIGNATURE_LENGTH = 2048;
 const MAX_TOKEN_LABEL_LENGTH = 64;
 const MAX_OWN_MACHINES = 64;
-const MAX_PATH_LENGTH = 4096;
 const PEER_ID = /^[0-9a-f]{32}$/;
 // Addresses that mean every interface at once, which a cluster helper never listens on.
 const EVERY_INTERFACE = ['0.0.0.0', '::'];
@@ -52,6 +52,11 @@ export const DEFAULT_SETTINGS = {
   // Bearer keys of the engines that need one, by engine URL. Each is sent to its own engine only,
   // is never shown back, and goes when its engine is taken off the list.
   engine_keys: {},
+  // Where the folders an engine names its model files by are on this machine, by engine URL, for an
+  // engine in a container: { "<engine url>": { "/models": "/data/models/rad" } }. The node reads a
+  // model's file (its size, quantization, license card and fingerprint) only inside such a folder,
+  // or where an engine on this machine names it. A folder goes when its engine is taken off the list.
+  engine_paths: {},
   // Nostr relays where nodes post their addresses to find each other.
   nostr_relays: DEFAULT_NOSTR_RELAYS,
   // Entry points to the BitTorrent DHT, the other place where nodes find each other, each as host:port.
@@ -197,6 +202,7 @@ const isModelList = isNameList(MAX_SHARED_MODELS);
 const isMap = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isEngineKeys = v => isMap(v) && Object.keys(v).length <= MAX_URLS
   && Object.entries(v).every(([url, key]) => isUrl(url, ['http:', 'https:']) && typeof key === 'string' && key.length <= MAX_ENGINE_KEY_LENGTH && ENGINE_KEY.test(key));
+const isEnginePaths = v => isMap(v) && Object.keys(v).length <= MAX_URLS && Object.entries(v).every(([url, folders]) => isUrl(url, ['http:', 'https:']) && isEngineFolders(folders));
 const isWholeAmount = v => Number.isSafeInteger(v) && v > 0;
 // A repository id a catalog can carry as it is written.
 const isSource = v => isRepoId(v) && v.length <= MAX_NAME_LENGTH;
@@ -228,6 +234,7 @@ const RULES = {
   nickname: [v => typeof v === 'string' && v.length <= MAX_NICKNAME_LENGTH, `Must be ${MAX_NICKNAME_LENGTH} characters or less`],
   engines: [urlList(['http:', 'https:']), 'Each engine must be an http or https URL'],
   engine_keys: [isEngineKeys, `Must map at most ${MAX_URLS} engine URLs each to a key of up to ${MAX_ENGINE_KEY_LENGTH} visible characters without spaces, or to "" to remove it`],
+  engine_paths: [isEnginePaths, `Must map at most ${MAX_URLS} engine URLs each to at most ${MAX_FOLDERS_PER_ENGINE} folders the engine names, each to the same folder on this machine, both full paths written without . or .. or a trailing slash`],
   nostr_relays: [urlList(['ws:', 'wss:']), 'Each Nostr relay must be a ws or wss URL'],
   dht_bootstrap: [v => Array.isArray(v) && v.length <= MAX_URLS && v.every(isHostAndPort), 'Each DHT bootstrap node must be host:port'],
   iroh_relays: [urlList(['http:', 'https:']), 'Each iroh relay must be an http or https URL'],
@@ -281,6 +288,7 @@ const RULES = {
 // What must hold between settings that are each acceptable, as [setting to blame, whether it holds, reason].
 const TOGETHER = [
   ['engine_keys', s => Object.keys(s.engine_keys).every(url => s.engines.includes(url)), 'Each key must belong to one of the engines'],
+  ['engine_paths', s => Object.keys(s.engine_paths).every(url => s.engines.includes(url)), 'Each engine\'s folders must belong to one of the engines'],
   ['price_ceiling', s => s.price_ceiling >= s.price_floor, 'Must be at least price_floor'],
   // A budget smaller than one newcomer's credit would cut that credit short without saying so.
   ['newcomer_credit_budget', s => s.newcomer_credit_budget >= s.newcomer_credit, 'Must be at least the credit one newcomer gets (newcomer_credit)'],
@@ -319,6 +327,8 @@ function applySettings(current, patch) {
   const next = { ...current, ...structuredClone(patch) };
   if (!Object.keys(errors).length) {
     next.engine_keys = engineKeys(current.engine_keys, patch.engine_keys ?? {}, next.engines);
+    // An engine taken off the list takes its folders along; folders a change names for an engine not on it are refused below.
+    next.engine_paths = Object.fromEntries(Object.entries(next.engine_paths).filter(([url]) => next.engines.includes(url) || Object.hasOwn(patch.engine_paths ?? {}, url)));
     for (const [key, holds, reason] of TOGETHER) if (!holds(next)) errors[key] = reason;
   }
   if (Object.keys(errors).length) throw new InvalidSettings(errors);
