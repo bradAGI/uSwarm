@@ -47,7 +47,7 @@ reply = client.chat.completions.create(
 print(reply.choices[0].message.content)
 ```
 
-The desktop app listens on port 47600 instead of 8000. Tools, images, embeddings, streaming and Anthropic's `/v1/messages` are in the [API reference](docs/api.md).
+The desktop app listens on port 47600 instead of 8000. To let friends use your node from elsewhere, give them [API keys](docs/api.md#api-keys). Tools, images, embeddings, streaming and Anthropic's `/v1/messages` are in the [API reference](docs/api.md).
 
 ## License & disclaimer
 

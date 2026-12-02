@@ -75,3 +75,27 @@ A copy's `quantization` (in the state's models, listings and offers, and in ever
 A request that fails before any of its reply is answered with an ordinary error status: 400 when the request is malformed or no peer serving the model can do what it needs, 404 when nobody serves the model or none is one the request allows, 503 when every peer was busy, 422 when every peer declined the request after its content check, 502 for any other failure of an engine or of the peers. When every peer refused for lack of credit, the 502's OpenAI error also carries `"code": "insufficient_credit"` and `retry_max_tokens`, the longest `max_tokens` whose worst case fits the credit those peers said they extend to you, or `null` when not even one token does. One that fails after part of the reply has been sent ends where it stopped: `finish_reason` `"length"` (`stop_reason` `"max_tokens"`), `sidecar.truncated` `true`, and no usage, because no engine reported one. Closing the connection cancels the request, streamed or not, and the engine stops generating, on your device or on the peer's.
 
 The server listens on loopback only and has no authentication. `--host 0.0.0.0` changes the interface, but requests must still be addressed to `localhost`.
+
+## API keys
+
+To let someone else use your node, give them a key. A node can open a second listener, on the address `api_listen` names (`--api-listen 127.0.0.1:8090`, or Settings, API keys), that serves only `POST /v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/messages` and `GET /v1/models`, each exactly as above, and only to a request that carries one of your keys: as `Authorization: Bearer <key>` (OpenAI's SDKs) or `x-api-key: <key>` (Anthropic's). Everything else, the page, `/api/*`, the wallet and the payment routes included, is not there: 404 with a key, 401 without one. It answers whatever host a request names, so a proxy or a tunnel can reach it. It does not encrypt, and the key crosses the network in every request: from beyond this machine, reach it only through TLS in front of it ([Run on a server](server.md#letting-others-use-your-node)). There is no default address; `0.0.0.0` (every interface) is taken only when you write it.
+
+```bash
+curl http://localhost:8000/api/keys -H "Content-Type: application/json" \
+  -d '{"name":"alice","limits":{"requests_per_minute":20,"tokens_per_day":200000,"max_price_per_million":2000000,"models":["qwen2.5:0.5b"]}}'
+# {"id":"…","key":"sk-sidecar-…"}   the key is shown this once
+curl http://localhost:8000/api/keys/revoke -H "Content-Type: application/json" -d '{"id":"…"}'
+```
+
+Keys are made and revoked on the local API (`POST /api/keys` with a `name` of up to 64 characters and optional `limits`; `POST /api/keys/revoke` with its `id`), never on the keyed listener. A key is 256 random bits, shown once; the node keeps only its SHA-256, in `api-keys.json` in the data directory, readable by its owner only, and compares every key it holds in constant time. At most 64 keys are kept; a new one past that replaces the oldest revoked one. Each limit is optional:
+
+| Limit | Meaning |
+|---|---|
+| `requests_per_minute` | Requests let in over any 60 seconds; past it, 429 with `Retry-After` in seconds. Counted when let in, whatever then happens to the request |
+| `tokens_per_day` | Tokens read and written in a UTC day, counted as a peer request is billed (`billedRequest`). A request is let in while the day has tokens left, and its reply is cut to what is left; once none are, 429 with `Retry-After` until midnight UTC |
+| `max_price_per_million` | The most a peer may ask, in microdollars per million tokens read and in those written, each by itself, on top of the node's own limits and any `provider.max_price` in the request. A request it leaves no peer for is 404, as for `provider.max_price` |
+| `models` | The model names, ids or listings a request may name, as `model` and in `models`, written exactly; a request that names none is refused. `GET /v1/models` lists only these. 403 otherwise |
+
+A request through a key is routed as yours would be, your engines first, then peers on your credit, with these differences: its text goes through the content check as a peer's does (422 when declined; nothing of it is logged or kept), a request with images is refused with 400 unless `peer_images` is on, and it never buys credit: with `pay_automatically` on, a provider that wants payment is passed over, and when none would answer for credit the answer is the 502 `insufficient_credit` above. Limits are checked before the body is read, so a request over one reaches no engine. Spot checks that follow a request are yours, billed to you and not to the key.
+
+The state (`GET /api/state`) carries `api_keys`: `listener` (`url` where the keyed API answers, or `null`, and `error`, why it does not listen where `api_listen` says) and `keys`, newest first, each with `id`, `name`, `prefix` (the first characters of the key, to tell keys apart), `created_at`, `revoked`, `limits`, and what it used `today` and over the `last_30_days`: `requests`, `prompt_tokens`, `completion_tokens` and `credits` (microdollars spent at peers on its behalf). Usage is kept by UTC day for 90 days.
