@@ -1,4 +1,5 @@
 // Real pieces for the tests: a Nostr relay, inference servers, and nodes on scratch directories.
+import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
 import { createHash } from 'node:crypto';
@@ -282,6 +283,16 @@ export const TOKEN_MAX_PRICE = DEFAULT_SETTINGS.max_price * TOKEN_PRICE.output /
 
 // The settings of a node that uses an engine and offers its model to peers, at TOKEN_PRICE: models start private.
 export const sharing = engine => ({ engines: [engine.url], shared_models: [engine.model], ...tokenPriced(engine) });
+
+// Who answered a reply (its `sidecar` object) without what changes from one reply to the next:
+// which exact model answered and how fast. Those are checked for their kind here, so a test can
+// compare the rest whole.
+export function untimed({ model_id, first_token_ms, tokens_per_second, ...answer }) {
+  assert.match(model_id, /^[0-9a-f]{64}$/);
+  assert.ok(first_token_ms === null || (Number.isInteger(first_token_ms) && first_token_ms >= 0), `first_token_ms ${first_token_ms}`);
+  assert.ok(tokens_per_second === null || tokens_per_second > 0, `tokens_per_second ${tokens_per_second}`);
+  return answer;
+}
 
 // A node that announces itself nowhere and uses no iroh relay reaches no public server.
 export const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] };

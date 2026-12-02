@@ -19,7 +19,7 @@ import { KNOWN_ENGINES, detectEngines } from '../../server/detect.js';
 import { modelIdOf } from '../../server/engines.js';
 import { startSidecar } from '../../server/app.js';
 import { DEFAULT_SETTINGS, MAX_SHARED_MODELS } from '../../server/settings.js';
-import { ALONE, CHAT, ENGINES, chatRequest, idOf, offering, pinned, replyOf, MODEL, MODEL_FINGERPRINT, MODEL_ID, ON_APPLE_SILICON, ROOT, joinAsPeer, openStream, request, pushedStateWhen, rewrittenGguf, scratchDir, settled, sha256OfFile, sharing, startChatlessEngine, startDht, startKeyedEngine, startOneAtATimeEngine, startNode, startNodeProcess, startRelay, startUnsteadyEngine, startUntil, startUsagelessEngine, stateWhen, tokenPriced, TOKEN_MAX_PRICE, TOKEN_PRICE, writtenGguf } from './helpers.js';
+import { ALONE, CHAT, untimed, ENGINES, chatRequest, idOf, offering, pinned, replyOf, MODEL, MODEL_FINGERPRINT, MODEL_ID, ON_APPLE_SILICON, ROOT, joinAsPeer, openStream, request, pushedStateWhen, rewrittenGguf, scratchDir, settled, sha256OfFile, sharing, startChatlessEngine, startDht, startKeyedEngine, startOneAtATimeEngine, startNode, startNodeProcess, startRelay, startUnsteadyEngine, startUntil, startUsagelessEngine, stateWhen, tokenPriced, TOKEN_MAX_PRICE, TOKEN_PRICE, writtenGguf } from './helpers.js';
 import { signedReceipt } from './receipt-fixtures.js';
 
 const TIMEOUT_MS = 300_000;
@@ -105,7 +105,7 @@ for (const [name, startEngine] of Object.entries(ENGINES)) {
       assert.equal(typeof reply.body.choices[0].message.content, 'string');
       assert.ok(reply.body.usage.completion_tokens > 0 && reply.body.usage.completion_tokens <= CHAT.max_tokens);
       assert.equal(reply.body.usage.total_tokens, reply.body.usage.prompt_tokens + reply.body.usage.completion_tokens);
-      assert.deepEqual(reply.body.sidecar, LOCAL_ANSWER);
+      assert.deepEqual(untimed(reply.body.sidecar), LOCAL_ANSWER);
 
       // Streamed, the same reply arrives in pieces, and its usage only when asked for.
       const streamed = await streamedReply(node, { ...CHAT, model, stream_options: { include_usage: true } });
@@ -113,10 +113,10 @@ for (const [name, startEngine] of Object.entries(ENGINES)) {
       assert.equal(streamed.fragments.join(''), reply.body.choices[0].message.content);
       assert.deepEqual(streamed.finishes, [reply.body.choices[0].finish_reason]);
       assert.deepEqual(streamed.usages, [reply.body.usage]);
-      assert.deepEqual(streamed.sidecar, LOCAL_ANSWER);
+      assert.deepEqual(untimed(streamed.sidecar), LOCAL_ANSWER);
     }
     const unasked = await streamedReply(node, { ...CHAT, model: engine.model });
-    assert.deepEqual([unasked.usages, unasked.sidecar], [[], LOCAL_ANSWER]);
+    assert.deepEqual([unasked.usages, untimed(unasked.sidecar)], [[], LOCAL_ANSWER]);
   });
 }
 
@@ -162,7 +162,7 @@ test('a node without the model is answered by a peer at its posted price, both b
   const paid = cost(bill, basePrice);
   assert.ok(bill.reply > 0 && paid > replyCost(bill.reply, basePrice), 'the prompt is billed on top of the reply');
   const answeredFor = credits => ({ mode: 'p2p', peer: provider.sidecar.peerId, nickname: 'provider', price: basePrice, credits, truncated: false });
-  assert.deepEqual(reply.body.sidecar, answeredFor(paid));
+  assert.deepEqual(untimed(reply.body.sidecar), answeredFor(paid));
 
   const earned = await stateWhen(provider, state => state.totals.served > 0);
   const owed = consumer.sidecar.state();
@@ -210,7 +210,7 @@ test('a node without the model is answered by a peer at its posted price, both b
   // Its owner keeps it, and sharing it again puts it back in front of peers.
   assert.deepEqual(provider.sidecar.state().engines[0].models.map(m => [m.name, m.shared]), [[engine.model, false]]);
   assert.ok((await request(provider, 'GET', '/v1/models')).body.data.some(m => m.id === engine.model && m.owned_by === 'local'));
-  assert.deepEqual((await request(provider, 'POST', '/v1/chat/completions', { ...CHAT, model: modelId })).body.sidecar, LOCAL_ANSWER);
+  assert.deepEqual(untimed((await request(provider, 'POST', '/v1/chat/completions', { ...CHAT, model: modelId })).body.sidecar), LOCAL_ANSWER);
   const shared = await request(provider, 'PUT', '/api/settings', { shared_models: [engine.model] });
   assert.deepEqual(shared.body.engines[0].models.map(m => m.shared), [true]);
   await stateWhen(consumer, state => state.network_models.some(m => m.model_id === modelId));
@@ -275,7 +275,7 @@ test('a node without the model is answered by a peer at its posted price, both b
   // How the reply ended crosses the wire too: the engine stopped at the tokens asked for.
   assert.deepEqual([streamed.finishes, streamed.usages], [['length'], [reply.body.usage]]);
   assert.equal(reply.body.choices[0].finish_reason, 'length');
-  assert.deepEqual(streamed.sidecar, answeredFor(paid));
+  assert.deepEqual(untimed(streamed.sidecar), answeredFor(paid));
   assert.equal(consumer.sidecar.state().totals.used, used + paid);
   await stateWhen(provider, state => state.totals.served === used + paid);
 
@@ -369,7 +369,7 @@ test('a peer request that fails the content check is refused before any engine r
   assert.equal(recordOf(strict), null);
 
   // The owner's own chats are not checked.
-  assert.deepEqual((await ask(blocked, strict)).body.sidecar, LOCAL_ANSWER);
+  assert.deepEqual(untimed((await ask(blocked, strict)).body.sidecar), LOCAL_ANSWER);
 
   // A moderation model that no engine serves, or that gives no verdict, refuses everything, and the owner is told.
   const unserved = await request(strict, 'PUT', '/api/settings', { moderation_model: 'no-such-guard' });
@@ -575,7 +575,7 @@ test('a model is shared and sold by the license its file declares, until its own
   assert.deepEqual(met.peers.map(peer => [...peer.models].sort()), [['open-stories', 'silent-stories']]);
   assert.equal((await request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: researchModel.model_id })).status, 404);
   // Its owner still chats with it.
-  assert.deepEqual((await request(provider, 'POST', '/v1/chat/completions', { ...CHAT, model: 'research-stories' })).body.sidecar, LOCAL_ANSWER);
+  assert.deepEqual(untimed((await request(provider, 'POST', '/v1/chat/completions', { ...CHAT, model: 'research-stories' })).body.sidecar), LOCAL_ANSWER);
 
   // Terms the owner holds replace the verdict, with what they require.
   await provider.close();
@@ -1062,7 +1062,7 @@ test('a provider whose process is killed mid-reply leaves a reply cut short, bil
       text += choice.delta.content;
       killed ??= provider.stop();
     }
-    if (choice?.finish_reason) Object.assign(closing, { finish: choice.finish_reason, ...chunk.sidecar });
+    if (choice?.finish_reason) Object.assign(closing, { finish: choice.finish_reason, ...untimed(chunk.sidecar) });
   }
   await killed;
 
