@@ -47,7 +47,7 @@ A file already in the directory with the right hash is not downloaded again. To 
 
 `.github/workflows/live-hub.yml` runs the `SIDECAR_LIVE_HUB=1` tests, which ask huggingface.co itself, weekly and on demand, so that a change on Hugging Face's side does not fail an unrelated push.
 
-Not run in CI: the MLX tests (Apple Silicon only, skipped on Linux), `npm run test:install` and `npm run test:starter`, and `SIDECAR_BUILT_APP` against a Mac or Windows build. The cluster tests use llama.cpp's own `ggml-rpc-server` there, which its Linux build includes; on a machine whose llama.cpp was built without RPC they use the stand-ins in `tests/cluster/bin`. Coverage counts only code that runs in the test process: nodes started as their own processes and the Electron app are not measured.
+Not run in CI: the MLX tests (Apple Silicon only, skipped on Linux), `npm run test:install` and `npm run test:starter`, and `SIDECAR_BUILT_APP` against a Mac or Windows build. The cluster tests use llama.cpp's own `ggml-rpc-server` there, which its Linux build includes; on a machine whose llama.cpp was built without RPC they use the stand-ins in `tests/cluster/bin`. Coverage counts the test processes and the Node.js and Electron main processes they start, which inherit `NODE_V8_COVERAGE`; the page's scripts in the Electron window are not measured.
 
 `npm run test:install` is kept apart because it needs Docker and the network. It installs from this working tree into Debian, Ubuntu 24.04 and Alpine containers, as root and as a user, starts the installed node, boots systemd in Debian and Ubuntu containers to run the service inside its sandbox, and removes everything again. The launchd agent is checked with `plutil` and never loaded.
 
