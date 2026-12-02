@@ -5,7 +5,7 @@ import { asCopy, isListingId, listingIdOf, listingOf, localListings, meetsPrecis
 import { dollars } from '../lib/money.js';
 import { farAboveTypical, suggestedPrice } from '../lib/pricing.js';
 import { billedRequest } from '../lib/credits.js';
-import { DEFAULT_ROUTE, Reply } from '../lib/protocol.js';
+import { DEFAULT_ROUTE, Reply, imageCount } from '../lib/protocol.js';
 import { ROUTE_SORTS, replySpeed } from '../lib/provider-score.js';
 import { betterSupportedCopy, fetchOf } from '../lib/standard-copy.js';
 import { MAX_UNSIGNED_IN_A_ROW } from './accounting.js';
@@ -41,6 +41,8 @@ export const INSUFFICIENT_CREDIT = 'insufficient_credit';
 const EXCLUDED_STATUS = 404;
 // Answers a request through an API key whose content this node declined to process.
 const CONTENT_DECLINED = 'This node declined the request after checking its content';
+// Answers a request through an API key that carries images while this node takes none from peers.
+const IMAGES_DECLINED = 'This node takes no images through an API key: its content check cannot read them';
 
 // A request's route held to a key's price limit as well, part by part (`max_price_per_million`, or null for none).
 function cappedRoute(route, cap) {
@@ -543,10 +545,11 @@ export class Sidecar extends EventEmitter {
   // Answers a request through an API key as `infer` answers the owner's, local engines first and
   // then peers, within the key's limits: only the models it names, no reply past the tokens its
   // day has left, no peer above its price. A key holder is a stranger, so what it sends is checked
-  // as a peer's is before any engine reads it, and its request never buys credit with the owner's
-  // money. What it used is counted against the key, as both sides of a peer request bill it.
+  // as a peer's is before any engine reads it, images refused unless `peer_images` takes them, and
+  // its request never buys credit with the owner's money. What it used is counted against the key, as both sides of a peer request bill it.
   async inferForKey(key, { model, request, mode, route, onDelta, signal }) {
     this.#apiKeys.assertModels(key, [model, ...route.models]);
+    if (imageCount(request) && !this.#settings.get('peer_images')) throw new ChatError(INCAPABLE_STATUS, IMAGES_DECLINED);
     if (!(await this.#moderator.check(request)).allowed) {
       // The moderator has counted the refusal by category; nothing of the request is logged or kept.
       this.emit('changed');

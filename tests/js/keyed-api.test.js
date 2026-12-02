@@ -15,6 +15,8 @@ import { Reply, inferenceRequest } from '../../lib/protocol.js';
 import { CHAT, ENGINES, MODEL_ID, freePort, pinned, promptTokensRead, request, scratchDir, sharing, startNode, startNodeProcess, startRelay, stateWhen, TOKEN_PRICE, ALONE } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;
+// A PNG of one pixel.
+const ONE_PIXEL_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 const NOTHING = { requests: 0, prompt_tokens: 0, completion_tokens: 0, credits: 0 };
 
 // A node whose engine serves the test model, its keyed API on a free port of this machine. Resolves to the node and that API's address.
@@ -134,6 +136,9 @@ test('a key holder is a stranger: what it sends is checked as a peer\'s is, a de
   await assert.rejects(openai(keyed, key).chat.completions.create(chat(engine.model, blocked)), OpenAI.UnprocessableEntityError);
   await assert.rejects(openai(keyed, key).completions.create({ model: engine.model, prompt: blocked, max_tokens: 4 }), OpenAI.UnprocessableEntityError);
   await assert.rejects(openai(keyed, key).embeddings.create({ model: engine.model, input: [blocked] }), OpenAI.UnprocessableEntityError);
+  // The check reads no images, so a key holder's request that carries one is refused, as a peer's is, unless the owner takes them from peers.
+  const pictured = { ...chat(engine.model), messages: [{ role: 'user', content: [{ type: 'text', text: 'What is this?' }, { type: 'image_url', image_url: { url: `data:image/png;base64,${ONE_PIXEL_PNG}` } }] }] };
+  await assert.rejects(openai(keyed, key).chat.completions.create(pictured), OpenAI.BadRequestError);
   assert.equal(await promptTokensRead(engine), read);
   assert.equal(node.sidecar.state().moderation.refusals.blocked_term, 3);
   assert.equal((await request(node, 'POST', '/v1/chat/completions', chat(engine.model, blocked))).status, 200);
