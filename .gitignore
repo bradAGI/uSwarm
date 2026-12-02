@@ -6,3 +6,4 @@ sidecar-hype/node_modules
 node_modules/
 .venv/
 dist/
+coverage/

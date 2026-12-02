@@ -1,0 +1,24 @@
+name: Live hub
+
+# The tests that ask huggingface.co itself, to notice when its answers drift from the ones saved
+# in tests/fixtures/hf-model-info. They depend on a public service, so they run weekly and on
+# demand rather than on every push.
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+jobs:
+  live-hub:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node --test --test-name-pattern "huggingface.co itself" tests/js/hf-hub.test.js
+        env:
+          SIDECAR_LIVE_HUB: '1'

@@ -20,24 +20,13 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup
+      - run: xvfb-run -a npm run test:coverage
+      - uses: actions/upload-artifact@v4
         with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - name: Install llama.cpp
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download "$LLAMA_CPP_BUILD" --repo ggml-org/llama.cpp --pattern "llama-$LLAMA_CPP_BUILD-bin-ubuntu-x64.tar.gz" --dir "$RUNNER_TEMP"
-          tar -xzf "$RUNNER_TEMP/llama-$LLAMA_CPP_BUILD-bin-ubuntu-x64.tar.gz" -C "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/llama-$LLAMA_CPP_BUILD" >> "$GITHUB_PATH"
-          echo "LD_LIBRARY_PATH=$RUNNER_TEMP/llama-$LLAMA_CPP_BUILD" >> "$GITHUB_ENV"
-      # Ubuntu 24.04 keeps unprivileged processes out of user namespaces, which Electron's
-      # sandbox needs; the desktop tests start the real app.
-      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: llama-server --version
-      - run: xvfb-run -a npm test
+          name: coverage
+          path: coverage/lcov.info
+          if-no-files-found: error
       - name: Build the AppImage
         run: npx electron-builder --linux AppImage --x64 --publish never
       # The packaged app, not the source: what a Linux user downloads starts and quits cleanly.
@@ -46,3 +35,21 @@ jobs:
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
         run: SIDECAR_BUILT_APP="$(ls "$PWD"/dist/*.AppImage)" xvfb-run -a node --test --test-name-pattern "built app" tests/js/desktop.test.js
+
+  # The tests that need a real model beyond the fixture, or Ollama in Docker, beside the job above
+  # so that it stays as fast as it was. The models are pinned in tests/models.json.
+  real-models:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      SIDECAR_OLLAMA_DOCKER: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/models
+          key: test-models-${{ hashFiles('tests/models.json') }}
+      - run: node tests/fetch-models.js "$RUNNER_TEMP/models" >> "$GITHUB_ENV"
+      # The files that hold a test gated on one of those models or on SIDECAR_OLLAMA_DOCKER.
+      - run: xvfb-run -a node --test tests/js/api.test.js tests/js/moderation.test.js tests/js/spot-check.test.js tests/js/desktop.test.js tests/js/model-facts.test.js tests/js/loaded.test.js

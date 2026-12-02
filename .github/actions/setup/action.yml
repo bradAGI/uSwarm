@@ -1,0 +1,26 @@
+name: Set up the test machine
+description: Node.js with the project's packages, llama.cpp's Linux build named by LLAMA_CPP_BUILD, and user namespaces for Electron's sandbox.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: npm
+    - run: npm ci
+      shell: bash
+    - name: Install llama.cpp
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        gh release download "$LLAMA_CPP_BUILD" --repo ggml-org/llama.cpp --pattern "llama-$LLAMA_CPP_BUILD-bin-ubuntu-x64.tar.gz" --dir "$RUNNER_TEMP"
+        tar -xzf "$RUNNER_TEMP/llama-$LLAMA_CPP_BUILD-bin-ubuntu-x64.tar.gz" -C "$RUNNER_TEMP"
+        echo "$RUNNER_TEMP/llama-$LLAMA_CPP_BUILD" >> "$GITHUB_PATH"
+        echo "LD_LIBRARY_PATH=$RUNNER_TEMP/llama-$LLAMA_CPP_BUILD" >> "$GITHUB_ENV"
+    # Ubuntu 24.04 keeps unprivileged processes out of user namespaces, which Electron's
+    # sandbox needs; the desktop tests start the real app.
+    - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      shell: bash
+    - run: llama-server --version
+      shell: bash
