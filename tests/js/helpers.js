@@ -99,11 +99,53 @@ export async function startDht(t, size = 3) {
   return entries;
 }
 
+const GGUF_UINT32 = 4;
 const GGUF_STRING = 8;
 const GGUF_ARRAY = 9;
+const GGUF_FLOAT32_TENSOR = 0;
+const GGUF_VERSION = 3;
 const GGUF_ALIGNMENT = 32;
+const FLOAT32_BYTES = 4;
 // The width in bytes of each fixed-size GGUF value type.
 const GGUF_WIDTHS = { 0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8 };
+
+const ggufUint32 = value => {
+  const bytes = Buffer.alloc(4);
+  bytes.writeUInt32LE(value);
+  return bytes;
+};
+const ggufUint64 = value => {
+  const bytes = Buffer.alloc(8);
+  bytes.writeBigUInt64LE(BigInt(value));
+  return bytes;
+};
+const ggufString = text => Buffer.concat([ggufUint64(Buffer.byteLength(text)), Buffer.from(text)]);
+const ggufAligned = length => Math.ceil(length / GGUF_ALIGNMENT) * GGUF_ALIGNMENT;
+// A metadata value with its type before it: a string, a whole number, or a list of whole numbers.
+function ggufValue(value) {
+  if (typeof value === 'string') return [ggufUint32(GGUF_STRING), ggufString(value)];
+  if (Array.isArray(value)) return [ggufUint32(GGUF_ARRAY), ggufUint32(GGUF_UINT32), ggufUint64(value.length), ...value.map(ggufUint32)];
+  return [ggufUint32(GGUF_UINT32), ggufUint32(value)];
+}
+
+// Writes at `target` a little-endian GGUF file with the `metadata` given (each value a
+// string, a whole number or a list of whole numbers) and `tensors`, each `[name, elements]`:
+// a row of that many 32-bit floats, all zero. No engine could run it, but it is laid out
+// as any GGUF file is, and llama.cpp's own tools read it. Resolves to the bytes of each
+// tensor's data as the file holds them, by name.
+export async function writtenGguf(target, { metadata, tensors }) {
+  const pairs = Object.entries(metadata).flatMap(([key, value]) => [ggufString(key), ...ggufValue(value)]);
+  const sizes = new Map(tensors.map(([name, elements]) => [name, ggufAligned(elements * FLOAT32_BYTES)]));
+  let offset = 0;
+  const table = tensors.flatMap(([name, elements]) => {
+    const info = [ggufString(name), ggufUint32(1), ggufUint64(elements), ggufUint32(GGUF_FLOAT32_TENSOR), ggufUint64(offset)];
+    offset += sizes.get(name);
+    return info;
+  });
+  const header = Buffer.concat([Buffer.from('GGUF'), ggufUint32(GGUF_VERSION), ggufUint64(tensors.length), ggufUint64(Object.keys(metadata).length), ...pairs, ...table]);
+  await writeFile(target, Buffer.concat([header, Buffer.alloc(ggufAligned(header.length) - header.length + offset)]));
+  return sizes;
+}
 
 // Writes at `target` the model in the little-endian GGUF file `source` with other
 // metadata: the same tensors under a header in which each key of `metadata` (a string
@@ -136,20 +178,10 @@ export async function rewrittenGguf(source, target, metadata) {
     string();
     at += 4 + 8 * bytes.readUInt32LE(at) + 4 + 8;
   }
-  const lengthPrefixed = text => {
-    const length = Buffer.alloc(8);
-    length.writeBigUInt64LE(BigInt(Buffer.byteLength(text)));
-    return Buffer.concat([length, Buffer.from(text)]);
-  };
-  const stringType = Buffer.alloc(4);
-  stringType.writeUInt32LE(GGUF_STRING);
-  const added = Object.entries(metadata).flatMap(([key, value]) => [lengthPrefixed(key), stringType, lengthPrefixed(value)]);
-  const counts = Buffer.alloc(16);
-  counts.writeBigUInt64LE(BigInt(tensors));
-  counts.writeBigUInt64LE(BigInt(kept.length + Object.keys(metadata).length), 8);
-  const header = Buffer.concat([bytes.subarray(0, 8), counts, ...kept, ...added, bytes.subarray(tableStart, at)]);
-  const aligned = length => Math.ceil(length / GGUF_ALIGNMENT) * GGUF_ALIGNMENT;
-  await writeFile(target, Buffer.concat([header, Buffer.alloc(aligned(header.length) - header.length), bytes.subarray(aligned(at))]));
+  const added = Object.entries(metadata).flatMap(([key, value]) => [ggufString(key), ...ggufValue(value)]);
+  const counts = [ggufUint64(tensors), ggufUint64(kept.length + Object.keys(metadata).length)];
+  const header = Buffer.concat([bytes.subarray(0, 8), ...counts, ...kept, ...added, bytes.subarray(tableStart, at)]);
+  await writeFile(target, Buffer.concat([header, Buffer.alloc(ggufAligned(header.length) - header.length), bytes.subarray(ggufAligned(at))]));
   return target;
 }
 
@@ -223,10 +255,12 @@ export async function startUnsteadyEngine(t) {
 }
 
 // An engine that answers only requests carrying `key` (tests/keyed-engine.js), or everyone when
-// `key` is empty, and says nothing of its model `model` but its name, so the model's size is unknown. Resolves to { url, model, authorizations() }, the last resolving to every
-// distinct Authorization header the engine was sent, a missing one as null.
-export async function startKeyedEngine(t, key, model) {
-  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/keyed-engine.js'), key, model], 'stdout', '');
+// `key` is empty, and says nothing of its model `model` but its name, so the model's size is
+// unknown, unless it is given the `file` it is to name as the one it loaded. Resolves to
+// { url, model, authorizations() }, the last resolving to every distinct Authorization header
+// the engine was sent, a missing one as null.
+export async function startKeyedEngine(t, key, model, file = '') {
+  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/keyed-engine.js'), key, model, file], 'stdout', '');
   const root = `http://127.0.0.1:${line.trim()}`;
   return { url: `${root}/v1`, model, authorizations: async () => (await fetch(`${root}/authorizations`)).json() };
 }

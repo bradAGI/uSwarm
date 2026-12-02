@@ -13,6 +13,9 @@
 //   bits_per_weight  bytes of tensor data times 8 over `parameters`; from Ollama the
 //                    bytes are the whole file, header included
 //   file_bytes       the size of the weights on disk, or what the owner stated of it
+//   active_bytes     the part of `file_bytes` an engine reads to make a token: less than
+//                    all of it only for a mixture-of-experts GGUF file read here, whose header
+//                    says how many experts a token goes through (server/gguf-header.js)
 //   size_stated      true when `file_bytes` is the owner's statement (`model_sizes`), which
 //                    is taken only for a model whose size nothing here could read
 //   architecture     `general.architecture` or the config's `model_type`
@@ -59,7 +62,7 @@ const isCapabilities = found => found !== null && typeof found === 'object' && C
 
 export const SOURCES = ['gguf-file', 'ollama', 'hf-cache', 'engine'];
 
-const FACT_FIELDS = ['format', 'parameters', 'bits_per_weight', 'file_bytes', 'architecture', 'declared_name', 'license', 'license_check', 'base_models', 'base_licenses', 'fingerprint', 'manifest_digest'];
+const FACT_FIELDS = ['format', 'parameters', 'bits_per_weight', 'file_bytes', 'active_bytes', 'architecture', 'declared_name', 'license', 'license_check', 'base_models', 'base_licenses', 'fingerprint', 'manifest_digest'];
 
 const NO_CHECK = Object.freeze({ status: null, source: null, url: null, checked_at: null, failure: null, retry_at: null, reason: null });
 const notLookedUp = reason => ({ ...NO_CHECK, status: 'not-looked-up', reason });
@@ -71,7 +74,7 @@ const NOTHING = Object.freeze({ source: null, ...Object.fromEntries(FACT_FIELDS.
 
 // The facts with the owner's statement of the size, `stated` bytes or undefined, filled in
 // where nothing read one. A size read from the weights or reported by the engine is never replaced.
-const withStatedSize = (facts, stated) => (facts.file_bytes === null && stated ? { ...facts, file_bytes: stated, size_stated: true } : facts);
+const withStatedSize = (facts, stated) => (facts.file_bytes === null && stated ? { ...facts, file_bytes: stated, active_bytes: stated, size_stated: true } : facts);
 
 // An engine on this machine answers at once; this bounds the wait on one that accepts and then says nothing.
 const ENGINE_TIMEOUT_MS = 5000;
@@ -98,7 +101,8 @@ const sha256Of = value => ({ kind: 'sha256', value });
 // A file that is not what it should be, or that the system would not let us read.
 const isUnreadable = e => e instanceof GgufError || e.syscall !== undefined;
 
-const record = (source, known) => ({ ...NOTHING, source, ...known });
+// Only a GGUF header read here says that less than the whole file is read for a token.
+const record = (source, known) => ({ ...NOTHING, source, active_bytes: known.file_bytes ?? null, ...known });
 
 // A link is kept only when it can be followed from anywhere: cards also give paths within their repository.
 const webLink = value => (WEB_LINK.test(value ?? '') && URL.canParse(value) ? value : null);
@@ -248,6 +252,7 @@ export class ModelFacts extends EventEmitter {
         parameters,
         bits_per_weight: bitsPerWeight(header.tensor_bytes, parameters),
         file_bytes: header.file_bytes,
+        active_bytes: header.active_bytes,
         ...declaredInGguf(header.metadata, 'model-file'),
         fingerprint,
         hashing: !fingerprint && header.files.some(file => this.#hashing.has(file)),
@@ -350,7 +355,8 @@ export class ModelFacts extends EventEmitter {
   // A split model is remembered by the shard it was named by.
   async #header(path) {
     const file = await this.#remembered(path);
-    if (!file.header) {
+    // A header kept by a version that did not read the active size is read again.
+    if (!count(file.header?.active_bytes)) {
       file.header = await readGguf(path);
       await this.#save();
     }

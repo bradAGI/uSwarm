@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 
 import { GgufError, readGguf } from '../../server/gguf-header.js';
-import { BIG_ENDIAN_MODEL, MODEL, MODEL_PARAMETERS, scratchDir } from './helpers.js';
+import { BIG_ENDIAN_MODEL, MODEL, MODEL_PARAMETERS, scratchDir, writtenGguf } from './helpers.js';
 
 const run = promisify(execFile);
 
@@ -38,6 +38,123 @@ test('the header of a real file gives its version, its general metadata and its 
   assert.equal(header.metadata['general.architecture'], 'llama');
   assert.equal(header.metadata['general.name'], 'llama');
   assert.deepEqual(header.files, [MODEL]);
+  // It has no experts: every weight is read for every token.
+  assert.equal(header.active_bytes, size);
+});
+
+// A mixture-of-experts model in the shape llama.cpp writes one: each layer's experts stacked
+// in one tensor per projection, beside a router and weights every token goes through.
+const EXPERTS = 8;
+const MOE_TENSORS = [
+  ['token_embd.weight', 4096],
+  ['blk.0.attn_q.weight', 1024],
+  ['blk.0.ffn_gate_inp.weight', 64],
+  ['blk.0.ffn_gate_exps.weight', 8192],
+  ['blk.0.ffn_up_exps.weight', 8192],
+  ['blk.0.ffn_down_exps.weight', 8192],
+  ['blk.0.ffn_gate_shexp.weight', 1024],
+  ['blk.1.ffn_gate_inp.weight', 64],
+  ['blk.1.ffn_gate_up_exps.weight', 16384],
+  ['blk.1.ffn_down_exps.weight', 8192],
+  ['output.weight', 4096],
+];
+const isExpertTensor = name => /_exps\.weight$/.test(name);
+const layerOf = name => Number(name.split('.')[1]);
+
+async function moeModel(metadata, tensors = MOE_TENSORS) {
+  const path = join(await scratchDir(), 'moe.gguf');
+  const sizes = await writtenGguf(path, { metadata: { 'general.architecture': 'moe-test', 'general.name': 'MoE', ...metadata }, tensors });
+  // The bytes of expert weights, in all and by layer.
+  const expertBytes = layer => [...sizes].filter(([name]) => isExpertTensor(name) && (layer === undefined || layerOf(name) === layer)).reduce((sum, [, bytes]) => sum + bytes, 0);
+  return { path, expertBytes };
+}
+
+test('the active size of a mixture-of-experts model leaves out the experts a token does not go through', async () => {
+  const { path, expertBytes } = await moeModel({ 'moe-test.expert_count': EXPERTS, 'moe-test.expert_used_count': 2 });
+  const header = await readGguf(path);
+  const { size } = await stat(path);
+
+  assert.equal(header.file_bytes, size);
+  assert.equal(header.parameters, MOE_TENSORS.reduce((sum, [, elements]) => sum + elements, 0));
+  // Two experts of eight are read: three quarters of the expert weights are not. The router, the shared expert and the rest all are.
+  assert.equal(expertBytes(), (3 * 8192 + 16384 + 8192) * 4);
+  assert.equal(header.active_bytes, size - expertBytes() * 6 / 8);
+
+  // llama.cpp's own reader takes the file for GGUF, so the layout this was read from is the real one.
+  const { stdout } = await run('llama-gguf', [path, 'r', 'n']);
+  assert.match(stdout, new RegExp(`n_tensors:\\s+${MOE_TENSORS.length}`));
+});
+
+test('the experts used may be stated layer by layer', async () => {
+  const { path, expertBytes } = await moeModel({ 'moe-test.expert_count': EXPERTS, 'moe-test.expert_used_count': [2, 4] });
+  const header = await readGguf(path);
+  assert.equal(header.active_bytes, header.file_bytes - expertBytes(0) * 6 / 8 - expertBytes(1) * 4 / 8);
+});
+
+test('experts kept one tensor each, as older files keep them, count the same', async () => {
+  // Those files have a gate and an up projection per expert, never the two in one tensor.
+  const stacked = MOE_TENSORS.filter(([name]) => !name.includes('gate_up'));
+  const split = stacked.flatMap(([name, elements]) => (isExpertTensor(name)
+    ? Array.from({ length: EXPERTS }, (_, expert) => [name.replace('_exps.weight', `.${expert}.weight`), elements / EXPERTS])
+    : [[name, elements]]));
+  const merged = await readGguf((await moeModel({ 'moe-test.expert_count': EXPERTS, 'moe-test.expert_used_count': 2 }, stacked)).path);
+  const legacy = await readGguf((await moeModel({ 'moe-test.expert_count': EXPERTS, 'moe-test.expert_used_count': 2 }, split)).path);
+  assert.equal(legacy.file_bytes - legacy.active_bytes, merged.file_bytes - merged.active_bytes);
+  assert.ok(legacy.active_bytes < legacy.file_bytes);
+});
+
+test('a model is taken as dense unless its own architecture states how many experts it has and uses', async () => {
+  const dense = [
+    {},
+    { 'moe-test.expert_count': EXPERTS },
+    { 'moe-test.expert_used_count': 2 },
+    // More used than there are, none used, or none at all: not a statement to work from.
+    { 'moe-test.expert_count': EXPERTS, 'moe-test.expert_used_count': EXPERTS + 1 },
+    { 'moe-test.expert_count': EXPERTS, 'moe-test.expert_used_count': 0 },
+    { 'moe-test.expert_count': 0, 'moe-test.expert_used_count': 0 },
+    { 'moe-test.expert_count': 'eight', 'moe-test.expert_used_count': 'two' },
+    // Counts under another architecture's name say nothing of this model.
+    { 'other.expert_count': EXPERTS, 'other.expert_used_count': 2 },
+  ];
+  for (const metadata of dense) {
+    const header = await readGguf((await moeModel(metadata)).path);
+    assert.equal(header.active_bytes, header.file_bytes, JSON.stringify(metadata));
+  }
+  // A layer whose count is missing or impossible is read whole; the others are not.
+  const { path, expertBytes } = await moeModel({ 'moe-test.expert_count': EXPERTS, 'moe-test.expert_used_count': [EXPERTS + 1] });
+  const partly = await readGguf(path);
+  assert.equal(partly.active_bytes, partly.file_bytes);
+  const stated = await moeModel({ 'moe-test.expert_count': EXPERTS, 'moe-test.expert_used_count': [0, 1] });
+  const header = await readGguf(stated.path);
+  assert.equal(header.active_bytes, header.file_bytes - stated.expertBytes(1) * 7 / 8);
+  assert.ok(expertBytes() > 0);
+});
+
+test('a split mixture-of-experts model has the same active size from whichever shard is named', async () => {
+  const { path, expertBytes } = await moeModel({ 'moe-test.expert_count': EXPERTS, 'moe-test.expert_used_count': 2 });
+  const dir = await scratchDir();
+  await run('llama-gguf-split', ['--split', '--split-max-tensors', '4', path, join(dir, 'split')]);
+  const shards = (await readdir(dir)).sort().map(name => join(dir, name));
+  assert.equal(shards.length, 3);
+  for (const shard of shards) {
+    const header = await readGguf(shard);
+    assert.equal(header.file_bytes - header.active_bytes, expertBytes() * 6 / 8);
+  }
+});
+
+test('a tensor table that places its data outside the file never makes the active size more than the file or less than nothing', async () => {
+  const { path } = await moeModel({ 'moe-test.expert_count': EXPERTS, 'moe-test.expert_used_count': 1 });
+  const bytes = await readFile(path);
+  // Where the first expert tensor's data is said to start: the eight bytes that end its entry in the table.
+  const name = Buffer.from('blk.0.ffn_gate_exps.weight');
+  const offsetAt = bytes.indexOf(name) + name.length + 4 + 8 + 4;
+  for (const offset of [0n, 2n ** 40n, 2n ** 63n]) {
+    bytes.writeBigUInt64LE(offset, offsetAt);
+    const moved = join(await scratchDir(), 'moved.gguf');
+    await writeFile(moved, bytes);
+    const header = await readGguf(moved);
+    assert.ok(header.active_bytes > 0 && header.active_bytes <= header.file_bytes, `offset ${offset}`);
+  }
 });
 
 test('a big-endian file reads the same as its little-endian twin', async () => {
