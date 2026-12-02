@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { parseMessage } from '../../lib/protocol.js';
 import { PUBLIC_CHANNEL } from '../../server/discovery.js';
 import { GroupError, Groups, groupChannel } from '../../server/groups.js';
-import { ENGINES, MODEL_ID, joinAsPeer, request, scratchDir, startDht, startNode, startRelay, stateWhen, TOKEN_PRICE } from './helpers.js';
+import { ENGINES, MODEL_ID, joinAsPeer, promptTokensRead, request, scratchDir, startDht, startNode, startRelay, stateWhen, TOKEN_PRICE } from './helpers.js';
 import { newIdentity } from './receipt-fixtures.js';
 
 const OWNER_ONLY = 0o600;
@@ -125,12 +125,6 @@ const PRIVATE = { public_network: false };
 const idOf = node => node.sidecar.peerId;
 const peerRow = (state, peerId) => state.peers.find(peer => peer.peer_id === peerId);
 const askPeers = node => request(node, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID, mode: 'p2p' });
-
-// Prompt tokens a llama-server has read since it started: unchanged means no chat reached it in between.
-async function promptTokensRead(engine) {
-  const metrics = await (await fetch(new URL('/metrics', engine.url))).text();
-  return Number(/^llamacpp:prompt_tokens_total (\d+)$/m.exec(metrics)[1]);
-}
 
 // Every peer a node lists from now on.
 function everListed(node) {

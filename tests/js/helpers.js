@@ -62,6 +62,12 @@ export async function freePort() {
   return port;
 }
 
+// Prompt tokens a llama-server has read since it started: unchanged means no chat reached it in between.
+export async function promptTokensRead(engine) {
+  const metrics = await (await fetch(new URL('/metrics', engine.url))).text();
+  return Number(/^llamacpp:prompt_tokens_total (\d+)$/m.exec(metrics)[1]);
+}
+
 // Starts a process and resolves once a line of `stream` contains `readyText`, to { line, child }.
 export async function startUntil(t, command, args, stream, readyText, env = process.env) {
   const child = spawn(command, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
