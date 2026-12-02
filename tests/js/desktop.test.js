@@ -12,11 +12,11 @@ import { privateKeyToAccount } from 'viem/accounts';
 
 import { summarize } from '../../lib/activity.js';
 import { fromBaseUnits } from '../../lib/money.js';
-import { BASE_PRICE, defaultPrice } from '../../lib/pricing.js';
+import { suggestedPrice } from '../../lib/pricing.js';
 import { modelIdOf } from '../../server/engines.js';
 import { SHARING } from '../../server/sharing.js';
 import { startChain } from './chain.js';
-import { CHAT, ENGINES, MODEL, MODEL_FINGERPRINT, MODEL_ID, ROOT, joinAsPeer, pushedStateWhen, request, scratchDir, sharing, startKeyedEngine, startNode, startRelay, stateWhen } from './helpers.js';
+import { CHAT, ENGINES, MODEL, MODEL_FINGERPRINT, MODEL_ID, ROOT, joinAsPeer, pushedStateWhen, request, scratchDir, sharing, startKeyedEngine, startNode, startRelay, stateWhen, TOKEN_MAX_PRICE } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;
 // Port 0: a free port, so the test never collides with a desktop app that is already open.
@@ -185,7 +185,7 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   const shown = await page.evaluate(() => [...window.shownReplies]);
   assert.ok(shown.some(text => text.length > 0 && text.length < history[1].content.length && history[1].content.startsWith(text)), JSON.stringify(shown));
   // Who answered is kept with the reply, so it is still there when the history is drawn again.
-  assert.deepEqual(history[1].answered_by, { mode: 'local', peer: null, nickname: null, price: 0, credits: 0, truncated: false });
+  assert.deepEqual(history[1].answered_by, { mode: 'local', peer: null, nickname: null, price: null, credits: 0, truncated: false });
   assert.equal(history[1].truncated, false);
 
   // Unticking an engine stops using it at once, and ticking it again brings it back.
@@ -248,7 +248,7 @@ test('the desktop app chats through an engine added in its settings, and keeps t
 });
 
 const CONVERSATIONS_KEY = 'sidecar_conversations';
-const ANSWERED_HERE = { mode: 'local', peer: null, nickname: null, price: 0, credits: 0, truncated: false };
+const ANSWERED_HERE = { mode: 'local', peer: null, nickname: null, price: null, credits: 0, truncated: false };
 // What a reply might write to run code in the page or lead out of it, and one honest link.
 const HOSTILE_REPLY = [
   '<script>window.hostileRan = 1</script>',
@@ -277,26 +277,38 @@ test('an engine behind a key is added with its key in the settings, and its mode
   assert.deepEqual((await readJson(join(profile, 'settings.json'))).engine_keys, { [engine.url]: 'tunnel-key' });
   assert.ok(!JSON.stringify(await stateOf(node)).includes('tunnel-key'));
 
-  // Its size is unknown, so it starts at the base price, until its owner states the size of its weights.
+  // Its size is unknown, so it starts at the price suggested for such a model, until its owner states the size of its weights.
   await page.locator('#nav [data-filter="local"]').click();
   await page.locator('#models-tbody tr').click();
-  assert.equal((await stateOf(node)).engines[0].models[0].price, BASE_PRICE);
+  assert.deepEqual((await stateOf(node)).engines[0].models[0].price, suggestedPrice(null));
   await page.locator('#model-size').fill('66');
   await answered(page, page.locator('#model-pane [data-set-size]').click());
   assert.deepEqual((await readJson(join(profile, 'settings.json'))).model_sizes, { 'remote-model': 66e9 });
   const sized = (await stateOf(node)).engines[0].models[0];
-  assert.deepEqual([sized.facts.file_bytes, sized.facts.size_stated, sized.price], [66e9, true, defaultPrice(66e9)]);
+  assert.deepEqual([sized.facts.file_bytes, sized.facts.size_stated, sized.price], [66e9, true, suggestedPrice(66e9)]);
 
-  // Or names a price of its own.
-  await page.locator('#model-price').fill('40');
+  // Or names prices of its own, for a million tokens read and for a million written.
+  const storedPrices = async () => (await readJson(join(profile, 'settings.json'))).model_prices;
+  const postedPrice = async () => (await stateOf(node)).engines[0].models[0].price;
+  await page.locator('#model-price-input').fill('9000000');
+  await page.locator('#model-price-output').fill('40000000');
   await answered(page, page.locator('#model-pane [data-set-price]').click());
-  assert.deepEqual((await readJson(join(profile, 'settings.json'))).model_prices, { 'remote-model': 40 });
-  assert.equal((await stateOf(node)).engines[0].models[0].price, 40);
-  // An empty price goes back to the default.
-  await page.locator('#model-price').fill('');
+  assert.deepEqual(await storedPrices(), { 'remote-model': { input: 9_000_000, output: 40_000_000 } });
+  assert.deepEqual(await postedPrice(), { input: 9_000_000, output: 40_000_000 });
+  // One left empty is the one the model's size suggests.
+  await page.locator('#model-price-input').fill('');
+  await answered(page, page.locator('#model-pane [data-set-price]').click());
+  assert.deepEqual(await storedPrices(), { 'remote-model': { output: 40_000_000 } });
+  assert.deepEqual(await postedPrice(), { input: suggestedPrice(66e9).input, output: 40_000_000 });
+  // Both empty goes back to the suggested price.
+  await page.locator('#model-price-output').fill('');
   await answered(page, page.locator('#model-pane [data-set-price]').click());
   const [model] = (await stateOf(node)).engines[0].models;
-  assert.deepEqual([(await readJson(join(profile, 'settings.json'))).model_prices, model.price], [{}, model.default_price]);
+  assert.deepEqual([await storedPrices(), model.price, model.suggested_price], [{}, suggestedPrice(66e9), suggestedPrice(66e9)]);
+  // A price the node refuses is saved nowhere.
+  await page.locator('#model-price-output').fill('0.5');
+  await answered(page, page.locator('#model-pane [data-set-price]').click());
+  assert.deepEqual([await storedPrices(), await postedPrice()], [{}, suggestedPrice(66e9)]);
 });
 
 test('the desktop app keeps conversations apart, stops a reply on request and draws replies safely', { timeout: TIMEOUT_MS }, async t => {
@@ -539,7 +551,7 @@ test('peers are turned away as busy while sharing is paused or waiting for the o
     assert.equal((await askPeer()).status, 503);
     assert.equal((await askOwnEngine()).body.sidecar.mode, 'local');
     // Turning peers away by choice is not demand, and must not raise the price.
-    assert.equal(await postedPrice(), price);
+    assert.deepEqual(await postedPrice(), price);
   };
   const assertServed = async () => {
     const reply = await askPeer();
@@ -603,7 +615,7 @@ test('payments are switched on in the page only through the disclosure, the page
   await accept(provider);
   await chain.fundGas((await request(provider, 'PUT', '/api/settings', { accept_payments: true })).body.payments.wallet);
 
-  const { page, profile, node } = await launchApp(t, swarm);
+  const { page, profile, node } = await launchApp(t, { ...swarm, max_price: TOKEN_MAX_PRICE });
   await acceptNotice(page);
   await page.locator('#nav [data-view="wallet"]').click();
   await page.locator('#p-payment_max_price').fill('0.05');

@@ -1,6 +1,6 @@
 import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
 
-import { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, normalizeReceipt, receiptId, verifyReceipt } from '../lib/receipts.js';
+import { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, isOutdatedReceipt, normalizeReceipt, receiptId, verifyReceipt } from '../lib/receipts.js';
 import { ServedGraph } from '../lib/standing.js';
 
 // How many receipts are kept. Anyone can mint valid receipts between identities of
@@ -80,15 +80,23 @@ export class ReceiptStore {
     const lines = text.split('\n');
     // A crash in the middle of an append leaves a last line without its line feed.
     const torn = lines.pop() !== '';
+    // Receipts in an earlier version's format cannot be checked or shown to anyone by this one.
+    let outdated = 0;
     for (const line of lines) {
-      const receipt = normalizeReceipt(JSON.parse(line));
+      const raw = JSON.parse(line);
+      if (isOutdatedReceipt(raw)) {
+        outdated++;
+        continue;
+      }
+      const receipt = normalizeReceipt(raw);
       if (!receipt) throw new Error(`${path} holds a line that is not a receipt`);
       const id = await receiptId(receipt);
       if (!store.#receipts.has(id)) store.#keep(id, receipt);
     }
     store.#lines = lines.length;
+    if (outdated) console.warn(`[receipts] dropped ${outdated} receipts in an earlier version's format from ${path}`);
     // The fragment has to go, or the next append would be joined to it.
-    if (torn) await store.#compact();
+    if (torn || outdated) await store.#compact();
     return store;
   }
 

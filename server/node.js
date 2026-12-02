@@ -30,11 +30,11 @@ const USAGE = `Usage: node server/node.js [options]
                            device. Asking sends the repository's name and revision, and nothing else
   --moderation-model <m>   Safety model on one of the engines that judges every peer request ("" for none)
   --peer-images            Serve peers' requests that carry images, which the built-in check cannot read
-  --price-floor <x>        Lowest price asked for a model, as a multiple of its default price
-  --price-ceiling <x>      Highest price demand may push a model to, as a multiple of its default price
+  --price-floor <x>        Lowest price asked for a model, as a multiple of its base price
+  --price-ceiling <x>      Highest price demand may push a model to, as a multiple of its base price
   --max-price <x>          Most this node pays a peer, as a multiple of what the other peers serving the
-                           same model typically ask, or of the model's default price where it is the only one
-  --max-price-credits <n>  Most this node pays a peer in credits per token, whatever the model
+                           same model typically ask, or of the price the model's size suggests where it is the only one
+  --max-price-credits <n>  Most this node pays a peer in credits per million tokens, read or written, whatever the model
   --spot-check-every <n>   Check a peer against another copy of the model about once in this many
                            requests to the network (0 for never); each check is billed like a request
   --no-public-network      Stay out of the public network: announce only to this node's private groups

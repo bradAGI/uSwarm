@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 
+import { cost } from '../lib/pricing.js';
 import { countersign, receiptBody, receiptId, signAsProvider } from '../lib/receipts.js';
 import { creditLine, leaderboard, standing, unbacked } from '../lib/standing.js';
 
@@ -37,7 +38,7 @@ const keyOf = (peerId, jobId) => `${peerId} ${jobId}`;
 // node or any other, cannot be spent by another peer, and is on no leaderboard.
 //
 // A request is `{ peer: { peerId, publicKey }, jobId, modelId, price, nonce }` and `billed`
-// is what `billedRequest` gave for it. Emits `changed` when an account, a standing or the
+// is what `billedRequest` gave for it: the tokens, which cost what `cost` says at that price. Emits `changed` when an account, a standing or the
 // receipts held change.
 export class Accounting extends EventEmitter {
   #identity;
@@ -149,7 +150,7 @@ export class Accounting extends EventEmitter {
   // Books a request this node answered, of a model that may be sold when `forSale`. Resolves
   // to the receipt offer for the consumer to sign, or to null when the amounts make no valid receipt.
   async served({ peer, jobId, ...terms }, billed, forSale) {
-    const credits = terms.price * billed.total;
+    const credits = cost(billed, terms.price);
     // Booked before anything is awaited: in the turn the reservation is released, so the peer's line never looks longer than it is.
     const booked = this.#book(peer.peerId, { served: credits, payable: forSale ? credits : 0 });
     const body = this.#bodyOf(this.#identity, peer, terms, billed);
@@ -180,7 +181,7 @@ export class Accounting extends EventEmitter {
 
   // Books a request a peer answered for this node, and notes the receipt this node expects to be offered for it.
   async used({ peer, jobId, ...terms }, billed) {
-    const booked = this.#book(peer.peerId, { used: terms.price * billed.total });
+    const booked = this.#book(peer.peerId, { used: cost(billed, terms.price) });
     const body = this.#bodyOf(peer, this.#identity, terms, billed);
     if (body) {
       this.#expected.set(keyOf(peer.peerId, jobId), body);
@@ -217,10 +218,7 @@ export class Accounting extends EventEmitter {
   }
 
   #bodyOf(provider, consumer, { modelId, price, nonce }, billed) {
-    return receiptBody({
-      provider, consumer, modelId, price, nonce,
-      promptTokens: billed.total - billed.reply, completionTokens: billed.reply, timestamp: Date.now(),
-    });
+    return receiptBody({ provider, consumer, modelId, price, nonce, tokens: billed, timestamp: Date.now() });
   }
 
   // What is worked out from the ledger is dropped at once, since the ledger in memory has

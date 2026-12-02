@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 
 import { esc } from '../../lib/html.js';
 import { ACTIVITY_PERIODS, activityRows, dayOf, summarize } from '../../lib/activity.js';
-import { IMAGE_PROMPT_TOKENS, PROMPT_TOKENS_PER_REPLY_TOKEN, billedPromptTokens, billedRequest, billedTokens, interruptedTokens, promptTokenBound, textTokenBound, worstCaseTokens } from '../../lib/credits.js';
+import { IMAGE_PROMPT_TOKENS, billedPromptTokens, billedRequest, billedTokens, interruptedTokens, promptTokenBound, textTokenBound, worstCaseTokens } from '../../lib/credits.js';
 import { fromBaseUnits, perMillionTokens, sumDecimals, toBaseUnits } from '../../lib/money.js';
 import { MAX_PAYMENT_OPTIONS } from '../../lib/payment-wire.js';
-import { BASE_PRICE, DEMAND_DECAY, DEMAND_RISE, basePrice, defaultPrice, farAboveTypical, postedPrice, steppedMultiplier, typicalPrice, withinPriceLimit } from '../../lib/pricing.js';
+import {
+  DEMAND_DECAY, DEMAND_RISE, MIN_PRICE, OUTPUT_PRICE_PER_INPUT_PRICE, TOKENS_PER_PRICE, UNSIZED_OUTPUT_PRICE,
+  basePrice, cheaperFirst, cost, farAboveTypical, postedPrice, samePrice, steppedMultiplier, suggestedPrice, typicalPrice, withinPriceLimit,
+} from '../../lib/pricing.js';
 import {
   FINGERPRINT_KINDS, InvalidRequest, MAX_EMBEDDING_INPUTS, MAX_EXCHANGED_PEERS, MAX_FRAGMENT_LENGTH, MAX_IMAGES, MAX_IMAGE_BYTES, MAX_REQUEST_CHARS, MAX_SCHEMA_CHARS, MAX_STOP_SEQUENCES, MAX_TOOLS, MAX_WANTED_MODELS, Reply, UNMETERED_REFUSAL,
   capabilitiesNeeded, contentText, imageCount, inferenceRequest, normalizeFingerprint, parseFrame, parseMessage, wireDeltas,
@@ -29,105 +32,153 @@ function generator(seed) {
   return () => (state = (state * 1664525 + 1013904223) >>> 0) / 2 ** 32;
 }
 
+const MEGABYTE = 1e6;
 const GIGABYTE = 1e9;
+const samplePrice = (random, most = 5e6) => ({ input: 1 + Math.floor(random() * most), output: 1 + Math.floor(random() * most) });
 
-test('the default price is one credit per started gigabyte of weights, and the base price when the size is not known', () => {
+test('the suggested price is a thousand credits per million tokens written for every started megabyte of active weights, a quarter of that for reading, and a gigabyte\'s when the size is not known', () => {
   const prices = [
-    [1, 1], [270_898_672, 1], [GIGABYTE, 1], [GIGABYTE + 1, 2], [4_683_073_184, 5], [42.5 * GIGABYTE, 43],
-    // A model that says nothing of its size costs what the smallest one does.
-    [null, BASE_PRICE], [0, BASE_PRICE], [undefined, BASE_PRICE],
+    [1, 1000], [MEGABYTE, 1000], [MEGABYTE + 1, 2000], [140 * MEGABYTE, 140_000], [270_898_672, 271_000], [GIGABYTE, 1_000_000],
+    [4_683_073_184, 4_684_000], [42.5 * GIGABYTE, 42_500_000],
+    [null, UNSIZED_OUTPUT_PRICE], [0, UNSIZED_OUTPUT_PRICE], [undefined, UNSIZED_OUTPUT_PRICE],
   ];
-  for (const [bytes, price] of prices) assert.equal(defaultPrice(bytes), price, String(bytes));
+  for (const [bytes, output] of prices) assert.deepEqual(suggestedPrice(bytes), { input: output / OUTPUT_PRICE_PER_INPUT_PRICE, output }, String(bytes));
+  // A gigabyte of weights costs one credit for every token written.
+  assert.equal(suggestedPrice(GIGABYTE).output, TOKENS_PER_PRICE);
 });
 
-test('a default price is a positive integer that never falls as the file grows', () => {
+test('a suggested price is whole and positive in both parts and never falls as the active size grows', () => {
   const random = generator(3);
   const sizes = Array.from({ length: 400 }, () => Math.floor(10 ** (random() * 12))).sort((a, b) => a - b);
-  let smaller = BASE_PRICE;
+  let smaller = { input: MIN_PRICE, output: MIN_PRICE };
   for (const bytes of sizes) {
-    const price = defaultPrice(bytes);
-    assert.ok(Number.isInteger(price) && price >= BASE_PRICE, `${bytes} bytes cost ${price}`);
-    assert.ok(price >= smaller, `${bytes} bytes cost ${price}, less than a smaller file`);
-    assert.ok(price * GIGABYTE >= bytes && (price - 1) * GIGABYTE < Math.max(bytes, 1), `${bytes} bytes cost ${price}`);
+    const price = suggestedPrice(bytes);
+    for (const part of ['input', 'output']) {
+      assert.ok(Number.isInteger(price[part]) && price[part] >= MIN_PRICE, `${bytes} bytes cost ${price[part]}`);
+      assert.ok(price[part] >= smaller[part], `${bytes} bytes cost ${price[part]}, less than a smaller model`);
+    }
+    assert.ok(price.input * OUTPUT_PRICE_PER_INPUT_PRICE >= price.output && price.input <= price.output);
     smaller = price;
   }
 });
 
-test('a model\'s base price is what its owner set, else the default price its size gives', () => {
+test('each part of a model\'s base price is what its owner set, else what its size suggests', () => {
   const random = generator(7);
   for (let run = 0; run < 200; run++) {
     const bytes = random() < 0.2 ? null : Math.floor(10 ** (random() * 12));
-    const owner = 1 + Math.floor(random() * 500);
+    const owner = samplePrice(random);
+    const suggested = suggestedPrice(bytes);
     // The owner's price stands whatever the size, large or small, known or not.
-    assert.equal(basePrice(bytes, owner), owner);
-    assert.equal(basePrice(bytes, null), defaultPrice(bytes));
-    assert.equal(basePrice(bytes, undefined), defaultPrice(bytes));
+    assert.deepEqual(basePrice(bytes, owner), owner);
+    assert.deepEqual(basePrice(bytes, { input: owner.input }), { input: owner.input, output: suggested.output });
+    assert.deepEqual(basePrice(bytes, { output: owner.output }), { input: suggested.input, output: owner.output });
+    assert.deepEqual(basePrice(bytes, {}), suggested);
+    assert.deepEqual(basePrice(bytes, undefined), suggested);
   }
 });
 
-test('a buyer measures a price against what the other providers of that exact model ask, and against its own ceiling', () => {
-  const limits = { multiple: 4, ceiling: 256 };
-  const within = (price, others, fileBytes = null) => withinPriceLimit(price, { ...limits, others, fileBytes });
+test('a cost is whole credits, the same wherever it is worked out, never zero for anything billed, never less for more tokens or a higher price, and less than a credit above the exact figure', () => {
+  const random = generator(12);
+  assert.equal(cost({ prompt: 0, reply: 0 }, { input: 5, output: 9 }), 0);
+  assert.equal(cost({ prompt: 1, reply: 0 }, { input: 1, output: 1 }), 1);
+  assert.equal(cost({ prompt: 4, reply: 1 }, suggestedPrice(GIGABYTE)), 2);
+  assert.equal(cost({ prompt: TOKENS_PER_PRICE, reply: TOKENS_PER_PRICE }, { input: 3, output: 7 }), 10);
+  for (let run = 0; run < 5000; run++) {
+    const tokens = { prompt: Math.floor(random() * 1e5), reply: Math.floor(random() * 1e4) };
+    const price = samplePrice(random, random() < 0.5 ? 50 : 1e9);
+    const credits = cost(tokens, price);
+    assert.ok(Number.isSafeInteger(credits) && credits >= 0);
+    assert.equal(credits > 0, tokens.prompt + tokens.reply > 0, 'anything billed costs at least a credit, and nothing costs nothing');
+    // The other side of the wire holds the same numbers after a round through JSON and reaches the same cost.
+    assert.equal(cost(JSON.parse(JSON.stringify(tokens)), JSON.parse(JSON.stringify(price))), credits);
+    const exact = BigInt(tokens.prompt) * BigInt(price.input) + BigInt(tokens.reply) * BigInt(price.output);
+    const perPrice = BigInt(TOKENS_PER_PRICE);
+    assert.ok(BigInt(credits) * perPrice >= exact && (BigInt(credits) - 1n) * perPrice < exact || credits === 0, `${credits} for ${exact}`);
+    assert.ok(cost({ ...tokens, prompt: tokens.prompt + 1 + Math.floor(random() * 100) }, price) >= credits);
+    assert.ok(cost({ ...tokens, reply: tokens.reply + 1 + Math.floor(random() * 100) }, price) >= credits);
+    assert.ok(cost(tokens, { ...price, input: price.input + 1 }) >= credits);
+    assert.ok(cost(tokens, { ...price, output: price.output + 1 }) >= credits);
+  }
+});
+
+test('a buyer measures each part of a price against what the other providers of that exact model ask, and against its own ceiling', () => {
+  const limits = { multiple: 4, ceiling: 256_000 };
+  const within = (price, others, activeBytes = null) => withinPriceLimit(price, { ...limits, others, activeBytes });
+  const market = [{ input: 100, output: 1000 }, { input: 100, output: 1000 }];
 
   // With a market, the size a provider claims counts for nothing: only what the others ask does.
-  assert.deepEqual([4, 5].map(price => within(price, [1, 1], 400 * GIGABYTE)), [true, false]);
-  assert.deepEqual([40, 41].map(price => within(price, [10])), [true, false]);
-  // Without one, the default price of the size at hand is the yardstick.
-  assert.deepEqual([8, 9].map(price => within(price, [], 1.5 * GIGABYTE)), [true, false]);
-  assert.deepEqual([4, 5].map(price => within(price, [])), [true, false]);
+  assert.deepEqual([4000, 4001].map(output => within({ input: 100, output }, market, 400 * GIGABYTE)), [true, false]);
+  // Either part past its limit is enough, however cheap the other.
+  assert.deepEqual([400, 401].map(input => within({ input, output: 1 }, market)), [true, false]);
+  // Without one, the suggested price of the size at hand is the yardstick.
+  assert.deepEqual([8000, 8001].map(output => within({ input: 1, output }, [], 2 * MEGABYTE)), [true, false]);
+  assert.deepEqual([2000, 2001].map(input => within({ input, output: 1 }, [], 2 * MEGABYTE)), [true, false]);
   // The ceiling holds whatever the yardstick says.
-  assert.deepEqual([256, 257].map(price => within(price, [], 400 * GIGABYTE)), [true, false]);
-  assert.deepEqual([256, 257].map(price => within(price, [300, 300])), [true, false]);
+  assert.deepEqual([256_000, 256_001].map(output => within({ input: 1, output }, [], 400 * GIGABYTE)), [true, false]);
+  assert.deepEqual([256_000, 256_001].map(input => within({ input, output: 1 }, [{ input: 1e6, output: 1e6 }])), [true, false]);
 
   const random = generator(5);
   for (let run = 0; run < 500; run++) {
-    const honest = 1 + Math.floor(random() * 40);
+    const honest = samplePrice(random, 40_000);
     const others = Array.from({ length: 2 + Math.floor(random() * 6) }, () => honest);
-    const asked = 1 + Math.floor(random() * 400);
+    const asked = samplePrice(random, 400_000);
     const claimed = Math.floor(random() * 1e12);
     // One provider cannot widen its own limit by what it claims or by what it asks.
-    assert.equal(within(asked, others, claimed), asked <= limits.ceiling && asked <= limits.multiple * honest);
+    const fits = part => asked[part] <= limits.ceiling && asked[part] <= limits.multiple * honest[part];
+    assert.equal(within(asked, others, claimed), fits('input') && fits('output'));
     // Dearer is never acceptable where cheaper is not.
-    if (!within(asked, others, claimed)) assert.equal(within(asked + 1, others, claimed), false);
+    if (!within(asked, others, claimed)) {
+      assert.equal(within({ ...asked, input: asked.input + 1 }, others, claimed), false);
+      assert.equal(within({ ...asked, output: asked.output + 1 }, others, claimed), false);
+    }
   }
 });
 
-test('the typical price is the median of those posted, and only a price well above it stands out', () => {
+test('the typical price is the median of each part of those posted, and only a price well above it in either part stands out', () => {
   assert.equal(typicalPrice([]), null);
-  assert.equal(typicalPrice([7]), 7);
-  assert.equal(typicalPrice([1, 4]), 2.5);
-  assert.equal(typicalPrice([9, 1, 2]), 2);
-  assert.deepEqual([1, 2, 4, 5].map(price => farAboveTypical(price, 2)), [false, false, false, true]);
-  assert.equal(farAboveTypical(1000, null), false);
+  assert.deepEqual(typicalPrice([{ input: 7, output: 9 }]), { input: 7, output: 9 });
+  assert.deepEqual(typicalPrice([{ input: 1, output: 10 }, { input: 4, output: 20 }]), { input: 2.5, output: 15 });
+  assert.deepEqual(typicalPrice([{ input: 9, output: 1 }, { input: 1, output: 9 }, { input: 2, output: 2 }]), { input: 2, output: 2 });
+  const typicalOfTwo = { input: 2, output: 2 };
+  assert.deepEqual([1, 2, 4, 5].map(output => farAboveTypical({ input: 1, output }, typicalOfTwo)), [false, false, false, true]);
+  assert.deepEqual([4, 5].map(input => farAboveTypical({ input, output: 1 }, typicalOfTwo)), [false, true]);
+  assert.equal(farAboveTypical({ input: 1000, output: 1000 }, null), false);
 
   const random = generator(6);
   for (let run = 0; run < 500; run++) {
-    const prices = Array.from({ length: 1 + Math.floor(random() * 9) }, () => 1 + Math.floor(random() * 50));
+    const prices = Array.from({ length: 1 + Math.floor(random() * 9) }, () => samplePrice(random, 50));
     const typical = typicalPrice(prices);
-    assert.ok(prices.filter(price => price <= typical).length * 2 >= prices.length);
-    assert.ok(prices.filter(price => price >= typical).length * 2 >= prices.length);
-    assert.equal(typicalPrice([...prices].reverse()), typical, 'the order they arrive in does not matter');
+    for (const part of ['input', 'output']) {
+      assert.ok(prices.filter(price => price[part] <= typical[part]).length * 2 >= prices.length);
+      assert.ok(prices.filter(price => price[part] >= typical[part]).length * 2 >= prices.length);
+    }
+    assert.deepEqual(typicalPrice([...prices].reverse()), typical, 'the order they arrive in does not matter');
     // One peer asking any amount cannot make itself look typical among three honest ones.
     const honest = [typical, typical, typical];
-    assert.equal(typicalPrice([...honest, 1e9]), typical);
-    assert.equal(farAboveTypical(Math.min(...prices), typical), false, 'the best price is never far above the typical one');
+    assert.deepEqual(typicalPrice([...honest, { input: 1e12, output: 1e12 }]), typical);
+    assert.equal(farAboveTypical(typical, typical), false);
+    const cheapest = [...prices].sort(cheaperFirst)[0];
+    assert.ok(prices.every(price => cheaperFirst(cheapest, price) <= 0));
   }
 });
 
-test('demand moves a price only between its floor and ceiling, up when busy and back down when served', () => {
+test('demand moves both parts of a price only between their floor and ceiling, up when busy and back down when served', () => {
   const random = generator(4);
   for (let run = 0; run < 200; run++) {
     const floor = 0.5 + random() * 3;
     const ceiling = floor + random() * 4;
-    const model = random() < 0.5 ? defaultPrice(Math.floor(random() * 400 * GIGABYTE)) : 1 + Math.floor(random() * 500);
+    const model = random() < 0.5 ? suggestedPrice(Math.floor(random() * 400 * GIGABYTE)) : samplePrice(random);
     let multiplier = floor;
     for (let step = 0; step < 60; step++) {
       const busy = random() < 0.5;
       const next = steppedMultiplier(multiplier, busy, floor, ceiling);
       assert.ok(next >= floor && next <= ceiling);
       const [before, after] = [postedPrice(model, multiplier), postedPrice(model, next)];
-      assert.ok(Number.isInteger(after) && after >= 1);
-      assert.ok(busy ? next >= multiplier && after >= before : next <= multiplier && after <= before);
+      for (const part of ['input', 'output']) {
+        assert.ok(Number.isInteger(after[part]) && after[part] >= MIN_PRICE);
+        assert.ok(busy ? after[part] >= before[part] : after[part] <= before[part]);
+      }
+      assert.ok(busy ? next >= multiplier : next <= multiplier);
       multiplier = next;
     }
     // Enough refusals reach the ceiling, and enough served requests come all the way back.
@@ -139,9 +190,11 @@ test('demand moves a price only between its floor and ceiling, up when busy and 
   // Bounds that moved since the last request pull the multiplier back inside them.
   assert.equal(steppedMultiplier(4, false, 1, 2), 2);
   assert.equal(steppedMultiplier(1, true, 3, 4), 3);
-  assert.equal(postedPrice(defaultPrice(70 * GIGABYTE), 1.5), 105);
-  assert.equal(postedPrice(BASE_PRICE, 0.2), BASE_PRICE);
-  assert.equal(postedPrice(basePrice(null, 70), 2), 140);
+  assert.deepEqual(postedPrice(suggestedPrice(70 * GIGABYTE), 1.5), { input: 26_250_000, output: 105_000_000 });
+  assert.deepEqual(postedPrice({ input: MIN_PRICE, output: MIN_PRICE }, 0.2), { input: MIN_PRICE, output: MIN_PRICE });
+  assert.deepEqual(postedPrice(basePrice(null, { input: 7, output: 70 }), 2), { input: 14, output: 140 });
+  assert.equal(samePrice({ input: 1, output: 2 }, { input: 1, output: 2 }), true);
+  assert.deepEqual([{ input: 2, output: 2 }, { input: 1, output: 3 }].map(other => samePrice({ input: 1, output: 2 }, other)), [false, false]);
 });
 
 // A provider as the ranking sees it; `history` lists outcomes, oldest first.
@@ -152,7 +205,7 @@ function provider(overrides = {}, history = []) {
     now += 1000;
     observations = outcome === 'fail' ? afterFailure(observations, now) : afterSuccess(observations, outcome.tokens, outcome.ms);
   }
-  return { price: 1, standing: 0, observations, ...overrides };
+  return { cost: 1, standing: 0, observations, ...overrides };
 }
 const ok = { tokens: 20, ms: 1000 };
 const LONG_AFTER = 1e12;
@@ -190,12 +243,12 @@ test('what a node saw of a peer gives its success rate, its speed and its cooldo
   assert.equal(successRate(recovered), 1);
 });
 
-test('providers are ranked by what was observed of them, their price and their standing', () => {
+test('providers are ranked by what was observed of them, what the request would cost with them and their standing', () => {
   const first = (a, b, now = LONG_AFTER) => {
     assert.equal(rankProviders([a, b], now)[0], a);
     assert.equal(rankProviders([b, a], now)[0], a);
   };
-  first(provider({ price: 1 }), provider({ price: 2 }));
+  first(provider({ cost: 1 }), provider({ cost: 2 }));
   first(provider({ standing: 100 }), provider({ standing: 0 }));
   first(provider({ standing: 0 }), provider({ standing: -100 }));
   first(provider({}, [ok, ok, ok]), provider());
@@ -203,8 +256,8 @@ test('providers are ranked by what was observed of them, their price and their s
   first(provider({}, [ok, ok, 'fail', ok]), provider({}, [ok, 'fail', 'fail', ok]));
   first(provider({}, [{ tokens: 80, ms: 1000 }]), provider({}, [{ tokens: 8, ms: 1000 }]));
   // A cheap, fast peer that owes us still waits its turn while it is cooling down.
-  const cooling = provider({ price: 1, standing: 1e6 }, [...Array(10).fill({ tokens: 500, ms: 1000 }), 'fail']);
-  first(provider({ price: 4, standing: -1e6 }, ['fail', ok]), cooling, cooling.observations.cooldownUntil - 1);
+  const cooling = provider({ cost: 1, standing: 1e6 }, [...Array(10).fill({ tokens: 500, ms: 1000 }), 'fail']);
+  first(provider({ cost: 4, standing: -1e6 }, ['fail', ok]), cooling, cooling.observations.cooldownUntil - 1);
   assert.deepEqual(rankProviders([], 0), []);
 });
 
@@ -214,7 +267,7 @@ test('ranking leaves out every provider that failed spot checks and keeps every 
   const now = 60_000;
   for (let run = 0; run < 500; run++) {
     const candidates = Array.from({ length: 1 + Math.floor(random() * 6) }, () => provider(
-      { price: 1 + Math.floor(random() * 8), standing: Math.floor((random() - 0.5) * 8000) },
+      { cost: 1 + Math.floor(random() * 8), standing: Math.floor((random() - 0.5) * 8000) },
       Array.from({ length: Math.floor(random() * 30) }, () => outcomes[Math.floor(random() * outcomes.length)])));
     const failed = candidates.map(candidate => ({ ...candidate, failedChecks: true }));
     const ranked = rankProviders([...failed.filter(() => random() < 0.5), ...candidates], now);
@@ -222,7 +275,7 @@ test('ranking leaves out every provider that failed spot checks and keeps every 
     const cooling = ranked.map(candidate => inCooldown(candidate.observations, now));
     assert.deepEqual(cooling, [...cooling].sort(), 'cooling providers come last');
 
-    const costlier = { ...candidates[0], price: candidates[0].price + 1 };
+    const costlier = { ...candidates[0], cost: candidates[0].cost + 1 };
     const withCostlier = rankProviders([costlier, ...candidates], now);
     assert.ok(withCostlier.indexOf(candidates[0]) < withCostlier.indexOf(costlier));
     const welcoming = { ...candidates[0], standing: candidates[0].standing + 500 };
@@ -233,15 +286,15 @@ test('ranking leaves out every provider that failed spot checks and keeps every 
 
 test('a peer that says it has the model loaded wins a tie and nothing more', () => {
   const now = LONG_AFTER;
-  const cold = provider({ price: 2 });
-  const warm = { ...provider({ price: 2 }), warm: true };
+  const cold = provider({ cost: 2 });
+  const warm = { ...provider({ cost: 2 }), warm: true };
   assert.deepEqual([rankProviders([cold, warm], now)[0], rankProviders([warm, cold], now)[0]], [warm, warm]);
   // Unknown is not warm.
   const unknown = { ...cold, warm: null };
   assert.equal(rankProviders([unknown, warm], now)[0], warm);
   // A cheaper or better-proven cold peer still comes first.
-  assert.equal(rankProviders([warm, provider({ price: 1 })], now)[0].price, 1);
-  const proven = provider({ price: 2 }, [ok, ok, ok]);
+  assert.equal(rankProviders([warm, provider({ cost: 1 })], now)[0].cost, 1);
+  const proven = provider({ cost: 2 }, [ok, ok, ok]);
   assert.equal(rankProviders([warm, proven], now)[0], proven);
 });
 
@@ -374,29 +427,36 @@ test('a request is billed for its prompt too: from the text both ends hold, capp
     const reply = replyOf(deltas);
     const maxTokens = request.max_tokens;
     const usage = { completion_tokens: Math.floor(random() * 300), prompt_tokens: reported };
-    const promptCost = tokens => Math.ceil(tokens / PROMPT_TOKENS_PER_REPLY_TOKEN);
+    const price = samplePrice(random);
     const whole = billedRequest(request, reply, { usage });
     // Tool calls are written by the model like any text, and billed as such.
     assert.equal(whole.reply, billedTokens(reply.written, usage.completion_tokens, maxTokens));
-    assert.equal(whole.total, whole.reply ? whole.reply + promptCost(Math.min(reported, bound) + images) : 0);
+    assert.equal(whole.prompt, whole.reply ? Math.min(reported, bound) + images : 0);
     // No engine counted the prompt of a reply that stopped early, so it is billed at its bound.
     const cut = billedRequest(request, reply, { error: stopped });
     assert.equal(cut.reply, interruptedTokens(reply.written, stopped, maxTokens));
-    assert.equal(cut.total, cut.reply ? cut.reply + promptCost(bound + images) : 0);
-    assert.deepEqual(billedRequest(request, reply, { error: UNMETERED_REFUSAL }), { reply: 0, total: 0 });
-    assert.deepEqual(billedRequest(request, new Reply(), { usage }), { reply: 0, total: 0 }, 'a prompt nobody answered is free');
+    assert.equal(cut.prompt, cut.reply ? bound + images : 0);
+    assert.deepEqual(billedRequest(request, reply, { error: UNMETERED_REFUSAL }), { prompt: 0, reply: 0 });
+    assert.deepEqual(billedRequest(request, new Reply(), { usage }), { prompt: 0, reply: 0 }, 'a prompt nobody answered is free');
 
+    const worstCase = worstCaseTokens(request);
+    assert.deepEqual(worstCase, { prompt: bound + images, reply: maxTokens });
     for (const bill of [whole, cut]) {
-      assert.ok(Number.isInteger(bill.total) && bill.total >= bill.reply);
-      assert.ok(bill.total <= worstCaseTokens(request), 'never more than was set aside before serving');
+      assert.ok(Number.isInteger(bill.prompt) && bill.prompt <= worstCase.prompt && bill.reply <= worstCase.reply);
+      assert.equal(cost(bill, price) > 0, bill.reply > 0, 'a reply costs something, and a request without one nothing');
+      assert.ok(cost(bill, price) <= cost(worstCase, price), 'never more than was set aside before serving');
     }
 
     // The asking side bills from what crossed the wire and reaches the same figures.
     const sent = parseMessage(JSON.stringify({ ...REQUEST, request })).request;
     const response = parseMessage(JSON.stringify({ type: 'response', job_id: 'j', usage }));
     assert.deepEqual(sent, request, 'the request crosses the wire unchanged');
-    assert.deepEqual(billedRequest(sent, replyOverTheWire(deltas), { usage: response.usage }), whole);
-    assert.deepEqual(billedRequest(sent, replyOverTheWire(deltas), { error: stopped }), cut);
+    const { price: agreed } = parseMessage(JSON.stringify({ ...REQUEST, price, request }));
+    for (const [outcome, bill] of [[{ usage: response.usage }, whole], [{ error: stopped }, cut]]) {
+      const theirs = billedRequest(sent, replyOverTheWire(deltas), outcome);
+      assert.deepEqual(theirs, bill);
+      assert.equal(cost(theirs, agreed), cost(bill, price), 'both ends book the same credits');
+    }
   }
 });
 
@@ -409,10 +469,12 @@ test('embeddings are billed as prompt tokens, input by input as each embedding i
     const reported = Math.floor(random() * 2 * promptTokenBound(request));
     const bound = delivered.reduce((sum, index) => sum + textTokenBound(request.input[index]), 0);
     const whole = billedRequest(request, replyOf(deltas), { usage: { prompt_tokens: reported, completion_tokens: 0 } });
-    assert.deepEqual(whole, { reply: 0, total: delivered.length ? Math.ceil(Math.min(reported, bound) / PROMPT_TOKENS_PER_REPLY_TOKEN) : 0 });
-    assert.ok(whole.total <= worstCaseTokens(request));
+    assert.deepEqual(whole, { prompt: delivered.length ? Math.min(reported, bound) : 0, reply: 0 });
+    const price = samplePrice(random);
+    assert.ok(cost(whole, price) <= cost(worstCaseTokens(request), price));
+    assert.equal(cost(whole, price), Math.ceil(whole.prompt * price.input / TOKENS_PER_PRICE), 'only the price for reading counts');
     assert.deepEqual(billedRequest(request, replyOverTheWire(deltas), { usage: { prompt_tokens: reported, completion_tokens: 0 } }), whole);
-    assert.deepEqual(billedRequest(request, replyOverTheWire(deltas), { error: 'gone' }).total, delivered.length ? Math.ceil(bound / PROMPT_TOKENS_PER_REPLY_TOKEN) : 0);
+    assert.deepEqual(billedRequest(request, replyOverTheWire(deltas), { error: 'gone' }), { prompt: delivered.length ? bound : 0, reply: 0 });
   }
 });
 
@@ -461,7 +523,8 @@ test('server-sent events are read the same however the bytes are split', async (
 
 const CHAT = [{ role: 'system', content: 'Be brief.' }, { role: 'user', content: 'Hello' }];
 const CHAT_REQUEST = { kind: 'chat', messages: CHAT, max_tokens: 5 };
-const REQUEST = { type: 'request', job_id: 'j', model_id: 'm', price: 1, nonce: 'n', request: CHAT_REQUEST };
+const PRICE = { input: 1, output: 4 };
+const REQUEST = { type: 'request', job_id: 'j', model_id: 'm', price: PRICE, nonce: 'n', request: CHAT_REQUEST };
 // A request that uses every field a chat may carry, each in its own shape.
 const FULL_CHAT = {
   kind: 'chat',
@@ -478,8 +541,8 @@ const FULL_CHAT = {
 };
 const FINGERPRINT = { kind: 'sha256', value: 'ab'.repeat(32) };
 const CATALOG_ENTRY = {
-  model_id: 'f'.repeat(64), name: 'qwen2.5:0.5b', price: 3, fingerprint: FINGERPRINT, verified: true,
-  parameters: 494_032_768, bits_per_weight: 6.44, file_bytes: 397_821_952, declared_name: 'Qwen2.5 0.5B Instruct', license: 'apache-2.0',
+  model_id: 'f'.repeat(64), name: 'qwen2.5:0.5b', price: { input: 100_000, output: 400_000 }, fingerprint: FINGERPRINT, verified: true,
+  parameters: 494_032_768, bits_per_weight: 6.44, file_bytes: 397_821_952, active_bytes: 120_000_000, declared_name: 'Qwen2.5 0.5B Instruct', license: 'apache-2.0',
   loaded: true, ollama_tag: 'qwen2.5:0.5b',
   capabilities: ['chat', 'completions', 'tools'],
 };
@@ -489,12 +552,12 @@ const VALID_MESSAGES = [
   { type: 'announce', nickname: 'ada' },
   { type: 'announce', nickname: '' },
   { type: 'peers', peers: [{ peer_id: 'b'.repeat(32), address: 'endpointabc' }] },
-  { type: 'catalog', models: [CATALOG_ENTRY, { ...CATALOG_ENTRY, fingerprint: null, verified: false, parameters: null, bits_per_weight: null, file_bytes: null, declared_name: null, license: null, loaded: false, ollama_tag: null, capabilities: [] }] },
+  { type: 'catalog', models: [CATALOG_ENTRY, { ...CATALOG_ENTRY, fingerprint: null, verified: false, parameters: null, bits_per_weight: null, file_bytes: null, active_bytes: null, declared_name: null, license: null, loaded: false, ollama_tag: null, capabilities: [] }] },
   { type: 'wanted', models: [WANTED_ENTRY, { model_id: 'e'.repeat(64), name: null, fingerprint: null, ollama_tag: null }] },
   { type: 'wanted', models: [] },
-  { type: 'request', job_id: 'job1', model_id: 'f'.repeat(40), price: 3, nonce: 'bm9uY2U=', request: FULL_CHAT },
-  { type: 'request', job_id: 'job1', model_id: 'f'.repeat(40), price: 3, nonce: 'bm9uY2U=', request: { kind: 'completion', prompt: 'Once', max_tokens: 16, stop: ['.'] } },
-  { type: 'request', job_id: 'job1', model_id: 'f'.repeat(40), price: 3, nonce: 'bm9uY2U=', request: { kind: 'embedding', input: ['one', 'two'] } },
+  { type: 'request', job_id: 'job1', model_id: 'f'.repeat(40), price: { input: 3, output: 12 }, nonce: 'bm9uY2U=', request: FULL_CHAT },
+  { type: 'request', job_id: 'job1', model_id: 'f'.repeat(40), price: { input: 3, output: 12 }, nonce: 'bm9uY2U=', request: { kind: 'completion', prompt: 'Once', max_tokens: 16, stop: ['.'] } },
+  { type: 'request', job_id: 'job1', model_id: 'f'.repeat(40), price: { input: 3, output: 12 }, nonce: 'bm9uY2U=', request: { kind: 'embedding', input: ['one', 'two'] } },
   { type: 'fragment', job_id: 'job1', text: 'Hi' },
   { type: 'fragment', job_id: 'job1', text: 'x'.repeat(MAX_FRAGMENT_LENGTH) },
   { type: 'fragment', job_id: 'job1', tool_call: { index: 0, id: 'call_1', name: 'get_weather', arguments: '{"ci' } },
@@ -528,7 +591,7 @@ test('receipts cross the wire whole, and a batch keeps only the well-formed ones
   // An offer carries one signature and a receipt two; neither passes for the other.
   assert.equal(parseMessage(JSON.stringify({ type: 'receipt_signed', job_id: 'job1', receipt: offer })), null);
   assert.deepEqual(parseMessage(JSON.stringify({ type: 'receipt_offer', job_id: 'job1', offer: receipt })).offer, offer);
-  // A total that is not price times tokens is not a receipt, wherever it turns up.
+  // A total that is not what its tokens cost at its prices is not a receipt, wherever it turns up.
   const padded = { ...receipt, credits: receipt.credits + 1 };
   assert.equal(parseMessage(JSON.stringify({ type: 'receipt_offer', job_id: 'job1', offer: padded })), null);
   assert.deepEqual(parseMessage(JSON.stringify({ type: 'receipt_batch', receipts: [padded, receipt, null, 'x'] })).receipts, [receipt]);
@@ -592,8 +655,10 @@ test('amounts of a token are written and read back exactly, and a price reads as
     const [units, decimals] = [Math.floor(Math.random() * 1e12), Math.floor(Math.random() * 10)];
     assert.equal(toBaseUnits(fromBaseUnits(units, decimals), decimals), units);
   }
-  // A tenth of a cent per 1,000 credits is a dollar per million tokens at one credit per token, and three at three.
-  assert.deepEqual([perMillionTokens(1000, 6), perMillionTokens(1000, 6, 3), perMillionTokens(50, 6)], ['1', '3', '0.05']);
+  // A tenth of a cent per 1,000 credits is a dollar per million tokens at a million credits for them, and three at three.
+  assert.deepEqual([1_000_000, 3_000_000, 140_000].map(credits => perMillionTokens(1000, 6, credits)), ['1', '3', '0.14']);
+  // Exact however small: a price is never rounded on the way to the page.
+  assert.deepEqual([perMillionTokens(50, 6, 1_000_000), perMillionTokens(1, 6, 500), perMillionTokens(7, 0, 1)], ['0.05', '0.0000005', '0.007']);
 });
 
 test('malformed or hostile protocol messages are rejected or stripped to safe types', () => {
@@ -611,7 +676,8 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
     { type: 'fragment', job_id: 'j', embedding: { index: 0, vector: [] } },
     { type: 'fragment', job_id: 'j', embedding: { index: MAX_EMBEDDING_INPUTS, vector: [1] } },
     { type: 'fragment', job_id: 'j', embedding: { index: 0, vector: [1, '2'] } },
-    ...[undefined, 0, -1, 1.5, '1', 1e300].map(price => ({ ...REQUEST, price })),
+    ...[undefined, 0, -1, 1.5, '1', 1e300, 4, {}, [1, 4], { input: 1 }, { output: 4 }, { input: 0, output: 4 }, { input: 1, output: 2.5 }, { input: '1', output: 4 }, { input: 1, output: 1e300 }]
+      .map(price => ({ ...REQUEST, price })),
     // A request whose nonce could not stand in a receipt would be one no receipt can be made for.
     ...[undefined, '', 7, 'two\nlines', 'x'.repeat(65)].map(nonce => ({ ...REQUEST, nonce })),
     // Lists of receipts or of their ids are refused whole when malformed or over their limit, never cut to fit.
@@ -640,20 +706,24 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
 
   const catalog = parseMessage(JSON.stringify({
     type: 'catalog',
-    models: [null, 'x', { name: 'no id', price: 1 },
+    models: [null, 'x', { name: 'no id', price: PRICE },
       {
-        model_id: '"><img src=x>', name: 9, price: 2, extra: 'dropped', verified: true, fingerprint: { kind: 'sha256', value: 'short' },
-        file_bytes: '<b>', parameters: -4, bits_per_weight: 1e300, declared_name: 'x'.repeat(5000), license: ['mit'],
+        model_id: '"><img src=x>', name: 9, price: { ...PRICE, per_request: 5 }, extra: 'dropped', verified: true, fingerprint: { kind: 'sha256', value: 'short' },
+        file_bytes: '<b>', active_bytes: 5, parameters: -4, bits_per_weight: 1e300, declared_name: 'x'.repeat(5000), license: ['mit'],
         loaded: 'yes', ollama_tag: 'x; rm -rf /',
       },
       // A model nobody could bill for is not listed at all.
-      ...[undefined, 0, -3, 2.5, '2', 1e300].map(price => ({ model_id: 'm', name: 'unpriced', price }))],
+      ...[undefined, 0, -3, 2.5, '2', 1e300, 2, { input: 2 }, { input: 2, output: 0 }, { input: -1, output: 2 }].map(price => ({ model_id: 'm', name: 'unpriced', price }))],
   }));
   // What is left of an entry is of the right type or absent, and an entry is fingerprinted only by a fingerprint that holds up.
   assert.deepEqual(catalog.models, [{
-    model_id: '"><img src=x>', name: '', price: 2, fingerprint: null, verified: false,
-    parameters: null, bits_per_weight: null, file_bytes: null, declared_name: null, license: null, loaded: null, ollama_tag: null, capabilities: [],
+    model_id: '"><img src=x>', name: '', price: PRICE, fingerprint: null, verified: false,
+    parameters: null, bits_per_weight: null, file_bytes: null, active_bytes: null, declared_name: null, license: null, loaded: null, ollama_tag: null, capabilities: [],
   }]);
+  // The active size is part of the file: a claim of more, or of none, leaves the size of the file.
+  const sized = activeBytes => parseMessage(JSON.stringify({ type: 'catalog', models: [{ ...CATALOG_ENTRY, active_bytes: activeBytes }] })).models[0].active_bytes;
+  assert.deepEqual([1, CATALOG_ENTRY.file_bytes, CATALOG_ENTRY.file_bytes + 1, undefined, -1, 1.5, '7'].map(sized),
+    [1, CATALOG_ENTRY.file_bytes, CATALOG_ENTRY.file_bytes, CATALOG_ENTRY.file_bytes, CATALOG_ENTRY.file_bytes, CATALOG_ENTRY.file_bytes, CATALOG_ENTRY.file_bytes]);
   // Only capabilities this version knows are read from a catalog, each once.
   const claimed = parseMessage(JSON.stringify({ type: 'catalog', models: [{ ...CATALOG_ENTRY, capabilities: ['tools', 'teleport', 'tools', 7, 'chat'] }] }));
   assert.deepEqual(claimed.models[0].capabilities, ['chat', 'tools']);

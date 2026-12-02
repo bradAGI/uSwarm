@@ -20,7 +20,7 @@ const OWNER_ONLY = 0o600;
 export const SELF_FACILITATOR = 'self';
 // The price the page proposes to an owner who has named none, in base units of the payment
 // token per 1,000 credits: a tenth of a cent, which is one US dollar per million tokens of a
-// model priced at one credit per token. It is a round starting point, not a market rate.
+// model that asks a million credits for them, a credit a token. It is a round starting point, not a market rate.
 export const SUGGESTED_PAYMENT_PRICE = 1000;
 // The most any one amount of money in the settings may be: a million whole tokens of six decimals.
 const MAX_AMOUNT = 1e12;
@@ -61,8 +61,9 @@ export const DEFAULT_SETTINGS = {
   max_tokens: 2048,
   // Names of models, as the engines report them, that are offered to peers. A model is private until its owner lists it here.
   shared_models: [],
-  // The owner's base price of a model, in credits per token, by the name its engine reports, in
-  // place of the default one its size gives (lib/pricing.js). Demand moves it like any other.
+  // The owner's base price of a model, by the name its engine reports, as { input, output } in
+  // whole credits per million tokens read and written. Either part may be left out, and is then
+  // the one its size suggests (lib/pricing.js). Demand moves it like any other.
   model_prices: {},
   // The owner's statement of a model's size, in bytes of weights, by the name its engine
   // reports, for a model whose size this node cannot read (one behind an engine on another
@@ -80,14 +81,16 @@ export const DEFAULT_SETTINGS = {
   peer_images: false,
   // Most peer requests served at once, across all peers.
   max_concurrent: 4,
-  // Demand moves each model's price between these two multiples of its default price.
+  // Demand moves each model's price between these two multiples of its base price.
   price_floor: 1,
   price_ceiling: 4,
   // A peer asking more than this multiple of what the other peers serving the same model typically
-  // ask is never asked; where it is the only one, the multiple is of the model's default price.
+  // ask is never asked; where it is the only one, the multiple is of the price the model's size
+  // suggests. It holds for reading and for writing, each by itself.
   max_price: 4,
-  // A peer asking more credits per token than this is never asked, whatever the model.
-  max_price_credits: 256,
+  // A peer asking more credits per million tokens than this, for reading or for writing, is
+  // never asked, whatever the model: 256 credits a token.
+  max_price_credits: 256_000_000,
   // Whether this node is in the public network as well as in its private groups (server/groups.js).
   // Off, it announces itself only to its groups and refuses every peer that is not a member.
   public_network: true,
@@ -173,9 +176,14 @@ const isModelList = v => Array.isArray(v) && v.length <= MAX_SHARED_MODELS && v.
 const isMap = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isEngineKeys = v => isMap(v) && Object.keys(v).length <= MAX_URLS
   && Object.entries(v).every(([url, key]) => isUrl(url, ['http:', 'https:']) && typeof key === 'string' && key.length <= MAX_ENGINE_KEY_LENGTH && ENGINE_KEY.test(key));
-// A map from model names, as many as may be shared, to positive whole numbers.
-const isPerModel = v => isMap(v) && Object.keys(v).length <= MAX_SHARED_MODELS
-  && Object.entries(v).every(([name, number]) => name.length <= MAX_NAME_LENGTH && Number.isSafeInteger(number) && number > 0);
+const isWholeAmount = v => Number.isSafeInteger(v) && v > 0;
+// A map from model names, as many as may be shared, to values that each pass `isValue`.
+const isPerModel = isValue => v => isMap(v) && Object.keys(v).length <= MAX_SHARED_MODELS
+  && Object.entries(v).every(([name, value]) => name.length <= MAX_NAME_LENGTH && isValue(value));
+const PRICE_PARTS = ['input', 'output'];
+// A price of the owner's: one or both parts, each a positive whole number, and nothing else.
+const isOwnerPrice = v => isMap(v) && Object.keys(v).length > 0
+  && Object.entries(v).every(([part, credits]) => PRICE_PARTS.includes(part) && isWholeAmount(credits));
 const positiveInteger = [v => Number.isInteger(v) && v > 0, 'Must be a positive integer'];
 const positiveNumber = [v => Number.isFinite(v) && v > 0, 'Must be a positive number'];
 const boolean = [v => typeof v === 'boolean', 'Must be true or false'];
@@ -213,8 +221,8 @@ const RULES = {
   spot_check_every: [v => Number.isSafeInteger(v) && v >= 0, 'Must be a whole number of requests, or 0 for no spot checks'],
   spot_checks_per_minute: [v => Number.isInteger(v) && v >= 0 && v <= MAX_SPOT_CHECKS_PER_MINUTE, `Must be a whole number from 0 to ${MAX_SPOT_CHECKS_PER_MINUTE}`],
   shared_models: [isModelList, `Must be a list of at most ${MAX_SHARED_MODELS} model names`],
-  model_sizes: [isPerModel, `Must map at most ${MAX_SHARED_MODELS} model names each to a size in whole bytes, 1 or more`],
-  model_prices: [isPerModel, `Must map at most ${MAX_SHARED_MODELS} model names each to a whole number of credits per token, 1 or more`],
+  model_sizes: [isPerModel(isWholeAmount), `Must map at most ${MAX_SHARED_MODELS} model names each to a size in whole bytes, 1 or more`],
+  model_prices: [isPerModel(isOwnerPrice), `Must map at most ${MAX_SHARED_MODELS} model names each to { input, output }: whole numbers of credits per million tokens, 1 or more, either of which may be left out`],
   license_lookup: boolean,
   start_at_login: boolean,
   share_when_idle: boolean,

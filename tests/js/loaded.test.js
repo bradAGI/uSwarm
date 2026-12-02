@@ -52,7 +52,7 @@ test('llama-server reports its model loaded, a router reports a model it unloade
   const seen = await stateWhen(asker, state => offersOf(state).length === 2);
   const loadedBy = Object.fromEntries(offersOf(seen).map(offer => [offer.peer_id, offer.loaded]));
   assert.deepEqual(loadedBy, { [coldNode.sidecar.peerId]: false, [warmNode.sidecar.peerId]: true });
-  assert.equal(new Set(offersOf(seen).map(offer => offer.price)).size, 1);
+  assert.deepEqual(...offersOf(seen).map(offer => offer.price));
 
   const reply = await request(asker, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID, mode: 'p2p' });
   assert.equal(reply.status, 200, JSON.stringify(reply.body));

@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
 import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
+import { createReadStream, statSync } from 'node:fs';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -13,12 +13,15 @@ import { fileURLToPath } from 'node:url';
 import DHT from 'bittorrent-dht';
 
 import { generateKeyPair, identityFrom } from '../../lib/identity.js';
+import { suggestedPrice } from '../../lib/pricing.js';
 import { Reply } from '../../lib/protocol.js';
 import { sseEvents } from '../../lib/sse.js';
 import { startSidecar } from '../../server/app.js';
 import { modelIdOf } from '../../server/engines.js';
 import { RememberedPeers } from '../../server/remembered-peers.js';
+import { DEFAULT_SETTINGS } from '../../server/settings.js';
 import { joinSwarm } from '../../server/swarm.js';
+import { perToken } from './receipt-fixtures.js';
 
 export const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 export const MODEL = join(ROOT, 'tests/fixtures/stories260K.gguf');
@@ -265,14 +268,26 @@ export async function startKeyedEngine(t, key, model, file = '') {
   return { url: `${root}/v1`, model, authorizations: async () => (await fetch(`${root}/authorizations`)).json() };
 }
 
-// The settings of a node that uses an engine and offers its model to peers: models start private.
-export const sharing = engine => ({ engines: [engine.url], shared_models: [engine.model] });
+// What the tests have a node ask for MODEL: a credit for each token written and a quarter of
+// one for each read, which is what a gigabyte of weights is suggested to cost. At the price
+// its own megabyte suggests, every request a test makes would cost one credit, and no test
+// could tell a right bill from a wrong one.
+export const TOKEN_PRICE = perToken(1);
+export const tokenPriced = engine => ({ model_prices: { [engine.model]: TOKEN_PRICE } });
+// The `max_price` at which a buyer pays TOKEN_PRICE, and what demand may make of it, for a
+// model as small as MODEL from a provider that is alone with it: the default limit, counted
+// from TOKEN_PRICE instead of from what MODEL's size suggests.
+export const TOKEN_MAX_PRICE = DEFAULT_SETTINGS.max_price * TOKEN_PRICE.output / suggestedPrice(statSync(MODEL).size).output;
+
+// The settings of a node that uses an engine and offers its model to peers, at TOKEN_PRICE: models start private.
+export const sharing = engine => ({ engines: [engine.url], shared_models: [engine.model], ...tokenPriced(engine) });
 
 // A node on its own scratch directory, listening on a free port, once it has settled. `timeouts`
 // shortens the waits a node has for a peer that stays silent (`replyInactivityMs`, `countersignTimeoutMs`).
 export async function startNode(t, settings, dataDir, timeouts) {
   // A test node asks no public server anything, so licenses are not looked up on Hugging Face.
-  const node = await startSidecar({ dataDir: dataDir ?? await scratchDir(), port: 0, settings: { license_lookup: false, ...settings }, ...timeouts });
+  // It buys at the price the tests' providers ask unless a test sets its own limit.
+  const node = await startSidecar({ dataDir: dataDir ?? await scratchDir(), port: 0, settings: { license_lookup: false, max_price: TOKEN_MAX_PRICE, ...settings }, ...timeouts });
   t.after(() => node.close());
   await stateWhen(node, settled);
   return node;

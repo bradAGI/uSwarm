@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 
 import { ACTIVITY_PERIODS, activityRows, dayOf, periodStart } from '../lib/activity.js';
-import { defaultPrice, farAboveTypical } from '../lib/pricing.js';
+import { farAboveTypical, suggestedPrice } from '../lib/pricing.js';
 import { Reply } from '../lib/protocol.js';
 import { betterSupportedCopy, fetchOf } from '../lib/standard-copy.js';
 import { MAX_UNSIGNED_IN_A_ROW } from './accounting.js';
@@ -181,7 +181,7 @@ export class Sidecar extends EventEmitter {
       shared: this.#network.offers(model),
       price,
       // What the price would start from without an owner's price of its own (`settings.model_prices`).
-      default_price: defaultPrice(model.facts.file_bytes),
+      suggested_price: suggestedPrice(model.facts.active_bytes),
       typical_price: typicalPrice,
       far_above_typical: farAboveTypical(price, typicalPrice),
       peers: served?.peers ?? 0,
@@ -363,7 +363,7 @@ export class Sidecar extends EventEmitter {
     try {
       if (local && mode !== 'p2p') {
         const result = await this.#inferLocally(local, request, streamAs(local.model.name));
-        return { ...result, model: local.model.name, source: 'local', peer: null, nickname: null, price: 0, credits: 0 };
+        return { ...result, model: local.model.name, source: 'local', peer: null, nickname: null, price: null, credits: 0 };
       }
       if (mode === 'local') throw new ChatError(404, `No engine on this device serves "${model}"`);
       const onNetwork = this.#network.models();

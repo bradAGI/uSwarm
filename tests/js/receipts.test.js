@@ -7,7 +7,8 @@ import {
   bodyMismatch, canonicalBytes, countersign, normalizeOffer, normalizeReceipt, normalizeReceiptIds, normalizeReceipts,
   receiptBody, receiptId, signAsProvider, verifyReceipt,
 } from '../../lib/receipts.js';
-import { NOW, bodyFor, generator, newIdentities, signedReceipt } from './receipt-fixtures.js';
+import { cost } from '../../lib/pricing.js';
+import { NOW, bodyFor, generator, newIdentities, perToken, signedReceipt } from './receipt-fixtures.js';
 
 let provider;
 let consumer;
@@ -33,8 +34,8 @@ test('a receipt signed by both peers verifies for a third party and names what w
 
 test('the canonical form is the documented one, byte for byte', () => {
   const body = bodyFor(provider, consumer, { tokens: 5, price: 4, nonce: 'n-1', timestamp: 1234, modelId: 'm/1' });
-  const expected = ['sidecar-receipt-v1', 1, provider.peerId, consumer.peerId, provider.publicKey, consumer.publicKey,
-    'm/1', 4, 0, 5, 20, 'n-1', 1234].join('\n');
+  const expected = ['sidecar-receipt-v2', 2, provider.peerId, consumer.peerId, provider.publicKey, consumer.publicKey,
+    'm/1', 1_000_000, 4_000_000, 0, 5, 20, 'n-1', 1234].join('\n');
   assert.equal(new TextDecoder().decode(canonicalBytes(body)), expected);
 });
 
@@ -61,10 +62,14 @@ test('changing any body field changes the id and breaks both signatures', async 
     assert.equal(await verifyReceipt(changed, NOW), null, field);
   }
   // Amounts have to stay consistent to get as far as the signature check.
-  const repriced = { ...receipt, price: receipt.price + 1, credits: (receipt.price + 1) * receipt.completion_tokens };
-  assert.ok(normalizeReceipt(repriced));
-  assert.equal(await verifyReceipt(repriced, NOW), null);
-  const moved = { ...receipt, prompt_tokens: receipt.completion_tokens, completion_tokens: 0 };
+  for (const part of ['input_price', 'output_price']) {
+    const repriced = { ...receipt, [part]: 2 * receipt[part] };
+    repriced.credits = cost({ prompt: repriced.prompt_tokens, reply: repriced.completion_tokens }, { input: repriced.input_price, output: repriced.output_price });
+    assert.ok(normalizeReceipt(repriced), part);
+    assert.notEqual(await receiptId(repriced), id, part);
+    assert.equal(await verifyReceipt(repriced, NOW), null, part);
+  }
+  const moved = { ...receipt, prompt_tokens: receipt.completion_tokens, completion_tokens: 0, input_price: receipt.output_price };
   assert.ok(normalizeReceipt(moved));
   assert.notEqual(await receiptId(moved), id);
   assert.equal(await verifyReceipt(moved, NOW), null);
@@ -73,10 +78,12 @@ test('changing any body field changes the id and breaks both signatures', async 
 test('a consumer countersigns only the body it computed itself, and learns which field differs', async () => {
   const fields = { tokens: 10, price: 2, nonce: newNonce() };
   const expected = bodyFor(provider, consumer, fields);
+  const terms = { provider, consumer, modelId: expected.model_id, tokens: { prompt: 0, reply: 10 }, nonce: fields.nonce, timestamp: NOW };
   // Fields are compared in canonical order, so a longer reply shows up as its token count before its total.
   const offers = {
     completion_tokens: bodyFor(provider, consumer, { ...fields, tokens: 11 }),
-    price: bodyFor(provider, consumer, { ...fields, price: 3 }),
+    input_price: bodyFor(provider, consumer, { ...fields, price: 3 }),
+    output_price: receiptBody({ ...terms, price: { ...perToken(2), output: perToken(3).output } }),
     model_id: bodyFor(provider, consumer, { ...fields, modelId: 'model-b' }),
     nonce: bodyFor(provider, consumer, { ...fields, nonce: newNonce() }),
     timestamp: bodyFor(provider, consumer, { ...fields, timestamp: NOW + MAX_CLOCK_SKEW_MS + 1 }),
@@ -116,15 +123,22 @@ test('validly signed receipts with inconsistent amounts are rejected', async () 
   const body = bodyFor(provider, consumer, { tokens: 10, price: 2 });
   const inconsistent = [
     { credits: 21 },
+    { credits: 19 },
     { credits: 2_000_000 },
+    // A prompt adds half a credit here, which is billed as a whole one.
     { prompt_tokens: 1 },
-    { price: 1 },
+    { output_price: 1 },
+    { input_price: 1, prompt_tokens: 1_000_000 },
     { credits: 0, completion_tokens: 0 },
-    { price: 2 ** 30, completion_tokens: 2 ** 30, credits: 2 ** 60 },
-    { price: MAX_RECEIPT_CREDITS + 1, completion_tokens: 1, credits: MAX_RECEIPT_CREDITS + 1 },
+    { output_price: 2 ** 50, completion_tokens: 2 ** 30, credits: 2 ** 60 },
+    { output_price: 1_000_000, completion_tokens: MAX_RECEIPT_CREDITS + 1, credits: MAX_RECEIPT_CREDITS + 1 },
   ];
   for (const change of inconsistent) {
     assert.equal(await verifyReceipt(await signedBlindly({ ...body, ...change }), NOW), null, JSON.stringify(change));
+  }
+  // The same changes with the total they come to are receipts, up to the most one may hold.
+  for (const change of [{ prompt_tokens: 1, credits: 21 }, { output_price: 1, credits: 1 }, { output_price: 1_000_000, completion_tokens: MAX_RECEIPT_CREDITS, credits: MAX_RECEIPT_CREDITS }]) {
+    assert.ok(await verifyReceipt(await signedBlindly({ ...body, ...change }), NOW), JSON.stringify(change));
   }
 });
 
@@ -159,7 +173,9 @@ test('the normalizer rejects every malformed field and never throws on hostile i
     const { [field]: removed, ...missing } = receipt;
     assert.equal(normalizeReceipt(missing), null, `missing ${field}`);
   }
-  for (const hostile of [null, undefined, 42, 'receipt', [], [receipt], Object.create(null), { v: 2 }]) {
+  // The last is a receipt as the version before this one wrote it: its one price was per token.
+  const { input_price, output_price, ...priceless } = receipt;
+  for (const hostile of [null, undefined, 42, 'receipt', [], [receipt], Object.create(null), { v: 2 }, { ...priceless, v: 1, price: 2 }, { ...receipt, v: 1 }]) {
     assert.equal(normalizeReceipt(hostile), null);
     assert.equal(await verifyReceipt(hostile, NOW), null);
   }
@@ -169,7 +185,9 @@ test('the normalizer rejects every malformed field and never throws on hostile i
     const mixed = Object.fromEntries(Object.keys(receipt)
       .map(f => [f, rng() < 0.7 ? receipt[f] : hostileValues[Math.floor(rng() * hostileValues.length)]]));
     const normalized = normalizeReceipt(mixed);
-    if (normalized) assert.equal(normalized.credits, normalized.price * (normalized.prompt_tokens + normalized.completion_tokens));
+    if (normalized) {
+      assert.equal(normalized.credits, cost({ prompt: normalized.prompt_tokens, reply: normalized.completion_tokens }, { input: normalized.input_price, output: normalized.output_price }));
+    }
   }
 });
 

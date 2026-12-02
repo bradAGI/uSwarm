@@ -11,7 +11,7 @@ import { Ledger } from '../../server/ledger.js';
 import { ReceiptStore } from '../../server/receipt-store.js';
 import { SettingsStore } from '../../server/settings.js';
 import { scratchDir } from './helpers.js';
-import { generator, newIdentities, signedReceipt } from './receipt-fixtures.js';
+import { generator, newIdentities, perToken, signedReceipt } from './receipt-fixtures.js';
 
 const ALLOWANCE = 100;
 const LIMITS = { refuse_threshold: -ALLOWANCE, unconfirmed_credit_cap: 1000, newcomer_budget: 400 };
@@ -33,10 +33,11 @@ async function party(t, { limits = LIMITS, ...options } = {}) {
 let jobs = 0;
 // One request `provider` answered for `consumer`, as each side describes it to its own books.
 function exchange(provider, consumer, price = 2) {
-  const terms = { jobId: `job ${++jobs}`, modelId: 'model-a', price, nonce: `nonce ${jobs}` };
+  const terms = { jobId: `job ${++jobs}`, modelId: 'model-a', price: perToken(price), nonce: `nonce ${jobs}` };
   return { jobId: terms.jobId, served: { peer: consumer.peer, ...terms }, used: { peer: provider.peer, ...terms } };
 }
-const BILL = { reply: 10, total: 13 };
+// At two credits a token written and half a credit a token read, this comes to 26 credits.
+const BILL = { prompt: 12, reply: 10 };
 
 // Books a request on both sides and has both sign its receipt. Resolves to the receipt.
 async function settle(provider, consumer, billed = BILL, price) {
@@ -66,8 +67,8 @@ test('a served request is booked by both sides and leaves one receipt that both 
   const id = await receiptId(receipt);
   assert.deepEqual([provider.receipts.get(id), consumer.receipts.get(id)], [receipt, receipt]);
   assert.ok(await verifyReceipt(receipt, Date.now()));
-  // The receipt says what the ledgers say: the price times the reply and the prompt's charge.
-  assert.deepEqual([receipt.price, receipt.completion_tokens, receipt.prompt_tokens, receipt.credits], [2, 10, 3, 26]);
+  // The receipt says what the ledgers say: the tokens read and written, each at its price.
+  assert.deepEqual([receipt.input_price, receipt.output_price, receipt.prompt_tokens, receipt.completion_tokens, receipt.credits], [500_000, 2_000_000, 12, 10, 26]);
   assert.deepEqual(provider.ledger.account(consumer.peer.peerId), { served: 26, used: 0, payable: 0 });
   assert.deepEqual(consumer.ledger.account(provider.peer.peerId), { served: 0, used: 26, payable: 0 });
   assert.deepEqual([provider.accounting.receiptsHeld, consumer.accounting.receiptsHeld], [1, 1]);
@@ -82,16 +83,16 @@ test('a served request is booked by both sides and leaves one receipt that both 
 test('an offer that claims more than the consumer measured is not signed, and each side keeps its own books', async t => {
   const [provider, consumer] = await Promise.all([party(t), party(t)]);
   const { jobId, served, used } = exchange(provider, consumer);
-  const offer = await provider.accounting.served(served, { reply: 11, total: 14 });
+  const offer = await provider.accounting.served(served, { ...BILL, reply: 11 });
   await consumer.accounting.used(used, BILL);
   assert.deepEqual(await consumer.accounting.offered(provider.peer.peerId, jobId, offer), { refused: 'completion_tokens' });
   assert.deepEqual([provider.ledger.account(consumer.peer.peerId).served, consumer.ledger.account(provider.peer.peerId).used], [28, 26]);
   assert.deepEqual([provider.accounting.receiptsHeld, consumer.accounting.receiptsHeld], [0, 0]);
 
-  // A price or a count that makes no valid receipt is booked all the same, with nothing to sign.
-  const tooMuch = exchange(provider, consumer, 2 ** 41);
-  assert.equal(await provider.accounting.served(tooMuch.served, BILL), null);
-  assert.equal(provider.ledger.account(consumer.peer.peerId).served, 28 + 2 ** 41 * BILL.total);
+  // A count that makes no valid receipt is booked all the same, with nothing to sign.
+  const tooMuch = exchange(provider, consumer, 1);
+  assert.equal(await provider.accounting.served(tooMuch.served, { prompt: 0, reply: 2 ** 41 }), null);
+  assert.equal(provider.ledger.account(consumer.peer.peerId).served, 28 + 2 ** 41);
 });
 
 test('offers left unsigned are counted in a row, a signature clears the count, and at the limit the peer is no longer served', async t => {
@@ -161,7 +162,7 @@ test('a peer may draw its allowance, plus its standing through peers this node w
   // Credit given on trust has one budget for everyone: once peers owe that much, a newcomer gets none.
   await node.settings.update({ unconfirmed_credit_cap: LIMITS.unconfirmed_credit_cap });
   const debtors = await Promise.all(Array.from({ length: 4 }, () => party(t)));
-  for (const debtor of debtors) await settle(node, debtor, { reply: 45, total: 50 });
+  for (const debtor of debtors) await settle(node, debtor, { prompt: 20, reply: 45 });
   assert.equal(line(stranger), 0);
   assert.equal(line(earner), 26, 'what is backed does not come out of that budget');
 });
@@ -221,7 +222,7 @@ async function seller(t, limits = LIMITS) {
     provider.accounting.purchased();
   };
   // Serves `credits` to a peer, of a model that may be sold or of one that may not.
-  const serve = (peer, credits, forSale) => provider.accounting.served(exchange(provider, peer, 1).served, { reply: credits, total: credits }, forSale);
+  const serve = (peer, credits, forSale) => provider.accounting.served(exchange(provider, peer, 1).served, { prompt: 0, reply: credits }, forSale);
   const fits = (peer, credits, forSale) => {
     const release = provider.accounting.reserve(peer.peer.peerId, credits, forSale);
     release?.();

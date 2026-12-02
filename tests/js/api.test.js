@@ -11,6 +11,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import OpenAI from 'openai';
 
 import { IMAGE_PROMPT_TOKENS, billedRequest } from '../../lib/credits.js';
+import { cost } from '../../lib/pricing.js';
 import { CAPABILITY_REFUSAL, IMAGES_REFUSAL, MAX_IMAGES, MAX_IMAGE_BYTES, Reply, inferenceRequest } from '../../lib/protocol.js';
 import { ENGINES, MODEL, MODEL_ID, ON_APPLE_SILICON, joinAsPeer, request, scratchDir, sharing, startNode, startRelay, stateWhen } from './helpers.js';
 
@@ -77,7 +78,7 @@ function billedChat(nodes, body, { text = '', reasoning = '', calls = [] }, usag
   const reply = new Reply();
   for (const piece of [{ reasoning }, { text }].filter(piece => Object.values(piece)[0])) reply.add(piece);
   calls.forEach((call, index) => reply.add({ tool_call: { index, id: call.id, name: call.function.name, arguments: call.function.arguments } }));
-  return nodes.price * billedRequest(inferenceRequest({ kind: 'chat', ...body }), reply, { usage }).total;
+  return cost(billedRequest(inferenceRequest({ kind: 'chat', ...body }), reply, { usage }), nodes.price);
 }
 
 // Each of the two ways a client reaches a model: the provider's own engine, and a peer.
@@ -228,7 +229,7 @@ test('embeddings come back the same from the node\'s engine and from a peer, in 
       if (where === 'peer') {
         const reply = new Reply();
         answer.data.forEach((_, index) => reply.add({ embedding: { index, vector: [0] } }));
-        assert.equal(answer.sidecar.credits, nodes.price * billedRequest({ kind: 'embedding', input }, reply, { usage: { prompt_tokens: answer.usage.prompt_tokens, completion_tokens: 0 } }).total);
+        assert.equal(answer.sidecar.credits, cost(billedRequest({ kind: 'embedding', input }, reply, { usage: { prompt_tokens: answer.usage.prompt_tokens, completion_tokens: 0 } }), nodes.price));
         await agreed(nodes, answer.sidecar.credits);
       }
       return answer;
@@ -309,7 +310,7 @@ test('a vision model reads an image sent through a peer that takes images, bille
   assert.match(seen.choices[0].message.content, /red/i);
   const billed = billedChat(nodes, asked, { text: seen.choices[0].message.content }, seen.usage);
   assert.equal(seen.sidecar.credits, billed);
-  assert.ok(billed >= nodes.price * IMAGE_PROMPT_TOKENS / 4, 'the image is billed at its flat figure, as prompt tokens');
+  assert.ok(billed >= cost({ prompt: IMAGE_PROMPT_TOKENS, reply: 0 }, nodes.price), 'the image is billed at its flat figure, as prompt tokens');
   await agreed(nodes, seen.sidecar.credits);
   const [, data] = red.split(',');
   const described = await anthropic(nodes.consumer).messages.create({

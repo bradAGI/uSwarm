@@ -1,14 +1,13 @@
 // Spot checks: the rule on its own, what it takes to mark a provider and to clear it again, then real nodes and an impostor.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { defaultPrice } from '../../lib/pricing.js';
 import { wireDeltas } from '../../lib/protocol.js';
 import { FAIL_LEVEL, HONEST_AGREEMENT, MIN_PROBES, NO_PROBES, RECENT_PROBES, afterProbe, binomialAtMost, firstWord, probeMessages, sameAnswer } from '../../lib/spot-check.js';
 import { Engine } from '../../server/engines.js';
-import { ENGINES, MODEL, MODEL_FINGERPRINT, MODEL_ID, joinAsPeer, request, scratchDir, sharing, startNode, startRelay, stateWhen } from './helpers.js';
+import { ENGINES, MODEL_FINGERPRINT, MODEL_ID, joinAsPeer, request, scratchDir, sharing, startNode, startRelay, stateWhen, TOKEN_PRICE } from './helpers.js';
 
 // A fixed seed keeps a failure reproducible.
 function generator(seed) {
@@ -124,8 +123,8 @@ const TIMEOUT_MS = 600_000;
 // A real model other than the fixture, served by an impostor under the fixture's fingerprint: a GGUF
 // file of a few hundred megabytes at most, such as SmolLM2-135M-Instruct.
 const IMPOSTOR_MODEL = process.env.SIDECAR_IMPOSTOR_MODEL;
-// What the fixture costs per token at a pinned price.
-const MODEL_PRICE = defaultPrice((await stat(MODEL)).size);
+// What the tests' nodes ask for the fixture at a pinned price.
+const MODEL_PRICE = TOKEN_PRICE;
 const CHAT = { messages: [{ role: 'user', content: 'Once upon a time' }], max_tokens: 8 };
 // More requests than this and the impostor was not caught.
 const MAX_REQUESTS = 6 * MIN_PROBES;

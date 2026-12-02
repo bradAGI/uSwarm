@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { parseMessage } from '../../lib/protocol.js';
 import { PUBLIC_CHANNEL } from '../../server/discovery.js';
 import { GroupError, Groups, groupChannel } from '../../server/groups.js';
-import { ENGINES, MODEL_ID, joinAsPeer, request, scratchDir, startDht, startNode, startRelay, stateWhen } from './helpers.js';
+import { ENGINES, MODEL_ID, joinAsPeer, request, scratchDir, startDht, startNode, startRelay, stateWhen, TOKEN_PRICE } from './helpers.js';
 import { newIdentity } from './receipt-fixtures.js';
 
 const OWNER_ONLY = 0o600;
@@ -228,7 +228,7 @@ test('a node in both the public network and a group serves its group-only model 
   await outsider.until(() => outsider.inbox.some(message => message.type === 'catalog'));
   assert.ok(outsider.inbox.filter(message => message.type === 'catalog').every(message => message.models.length === 0));
   const before = await promptTokensRead(engine);
-  findOwner().send({ type: 'request', job_id: 'job-1', model_id: MODEL_ID, request: { kind: 'chat', messages: CHAT.messages, max_tokens: CHAT.max_tokens }, price: 1, nonce: Buffer.alloc(16, 1).toString('base64') });
+  findOwner().send({ type: 'request', job_id: 'job-1', model_id: MODEL_ID, request: { kind: 'chat', messages: CHAT.messages, max_tokens: CHAT.max_tokens }, price: TOKEN_PRICE, nonce: Buffer.alloc(16, 1).toString('base64') });
   await outsider.until(() => outsider.inbox.some(message => message.type === 'response'));
   assert.equal(outsider.inbox.find(message => message.type === 'response').error, 'Model not served here');
   assert.equal(await promptTokensRead(engine), before);
