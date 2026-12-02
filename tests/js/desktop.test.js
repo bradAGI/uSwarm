@@ -263,7 +263,7 @@ const HOSTILE_REPLY = [
   '[honest](https://example.com/)',
 ].join('\n\n');
 
-test('an engine behind a key is added with its key in the settings, and its model is given a size, a price and a source of its own', { timeout: TIMEOUT_MS }, async t => {
+test('an engine behind a key is added with its key in the settings, and its model is given a size, a price, a source and a quantization of its own', { timeout: TIMEOUT_MS }, async t => {
   const engine = await startKeyedEngine(t, 'tunnel-key', 'remote-model');
   const { page, profile, node } = await launchApp(t, ALONE);
   await acceptNotice(page);
@@ -331,6 +331,20 @@ test('an engine behind a key is added with its key in the settings, and its mode
   await answered(page, page.locator('#model-pane [data-set-source]').click());
   assert.deepEqual(await storedSources(), {});
   await pushedStateWhen(node, state => state.engines[0].models[0].facts.converted_from === null);
+
+  // Nothing is read of how its weights are quantized either, so its owner states it, from the list the node takes.
+  const storedQuantizations = async () => (await readJson(join(profile, 'settings.json'))).model_quantizations ?? {};
+  await page.locator('#model-quantization').selectOption('Q4_K_M');
+  await answered(page, page.locator('#model-pane [data-set-quantization]').click());
+  assert.deepEqual(await storedQuantizations(), { 'remote-model': 'Q4_K_M' });
+  const quantized = await pushedStateWhen(node, state => state.engines[0].models[0].facts.quantization_stated);
+  assert.deepEqual(quantized.engines[0].models[0].facts.quantization, { label: 'Q4_K_M', bits: 4, scheme: 'int' });
+  // The page offers the statement back as it stands, and taking it back leaves nothing stated.
+  assert.equal(await page.locator('#model-quantization').inputValue(), 'Q4_K_M');
+  await page.locator('#model-quantization').selectOption('');
+  await answered(page, page.locator('#model-pane [data-set-quantization]').click());
+  assert.deepEqual(await storedQuantizations(), {});
+  await pushedStateWhen(node, state => state.engines[0].models[0].facts.quantization === null);
 });
 
 test('the desktop app keeps conversations apart, stops a reply on request and draws replies safely', { timeout: TIMEOUT_MS }, async t => {
@@ -812,6 +826,13 @@ test('Explore finds a network model by search, filter and sort, opens its page f
   await page.locator('#explore-unknown').uncheck();
   await cardsAre(page, []);
   await page.locator('#explore-unknown').check();
+  // By quantization level, as a request names it: the fixture's header says 32-bit floats, and nothing says what the other is.
+  await page.locator('#explore-quantizations [data-quantization="fp32"]').check();
+  await cardsAre(page, [MODEL_ID]);
+  await page.locator('#explore-quantizations [data-quantization="fp32"]').uncheck();
+  await page.locator('#explore-quantizations [data-quantization="unknown"]').check();
+  await cardsAre(page, [tunnelId]);
+  await page.locator('#explore-quantizations [data-quantization="unknown"]').uncheck();
   // A provider is found by its nickname.
   await page.locator('#explore-search').fill('tunnel keeper');
   await cardsAre(page, [tunnelId]);
