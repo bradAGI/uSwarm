@@ -123,9 +123,14 @@ class Link {
     this.#read().catch(e => this.#failed('read', e));
   }
 
+  // Whether the connection has closed, from either end.
+  get closed() {
+    return this.#connection.closeReason() !== null;
+  }
+
   // A connection that has closed already, from either end, is left as it is.
   close(reason) {
-    if (this.#connection.closeReason() === null) this.#connection.close(0n, bytes(reason));
+    if (!this.closed) this.#connection.close(0n, bytes(reason));
   }
 
   async #read() {
@@ -148,7 +153,7 @@ class Link {
 
   // Reading and writing both end with an error when the connection closes; that is how a link ends, not a failure.
   #failed(action, e) {
-    if (this.#connection.closeReason() !== null) return;
+    if (this.closed) return;
     console.error(`[p2p] ${action} failed on the link to ${this.#connection.remoteId().fmtShort()}:`, e);
     this.close(`${action} failed`);
   }
@@ -229,6 +234,9 @@ export async function joinSwarm({
   }
 
   function authenticated(link) {
+    // The peer's hello can be read after the connection closed, as when the other end let it go
+    // once it had read ours. Its closing has been handled already, so this link must not become a peer.
+    if (link.closed) return;
     // Whoever passed this address on named another peer, so nothing it said is acted on.
     if (link.claimedPeerId && link.claimedPeerId !== link.remotePeerId) {
       link.close('not the peer it was introduced as');
