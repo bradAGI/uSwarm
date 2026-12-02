@@ -7,6 +7,9 @@ import { join } from 'node:path';
 
 import yaml from 'js-yaml';
 
+import { isKeyOf } from '../lib/protocol.js';
+import { normalizeQuantization } from '../lib/quantization.js';
+
 // `org/name`, or a bare name for the hub's oldest repositories: each part starts and ends
 // with a letter or digit, as the hub requires, so that no part is `.` or `..` in a URL.
 const REPO_ID = /^\w(?:[\w.-]*\w)?(?:\/\w(?:[\w.-]*\w)?)?$/;
@@ -181,9 +184,23 @@ function parametersIn(tensors, quantization) {
   return parameters;
 }
 
+// The dtype that most of the bytes of `tables` are stored as, by the place each tensor's
+// header gives its data, or null when no tensor states both.
+function commonestDtype(tables) {
+  const bytes = new Map();
+  for (const tensor of tables.flatMap(table => Object.values(table.tensors))) {
+    const [begin, end] = Array.isArray(tensor?.data_offsets) ? tensor.data_offsets : [];
+    if (typeof tensor?.dtype === 'string' && Number.isSafeInteger(begin) && Number.isSafeInteger(end) && end > begin) {
+      bytes.set(tensor.dtype, (bytes.get(tensor.dtype) ?? 0) + end - begin);
+    }
+  }
+  return [...bytes].sort(([a, bytesA], [b, bytesB]) => bytesB - bytesA || (a < b ? -1 : 1))[0]?.[0] ?? null;
+}
+
 // What the safetensors files in a snapshot hold, or null when it has none:
 //   parameters               the model's weights, null when the files do not let them be counted
 //   file_bytes, tensor_bytes their size on disk, and that size without the headers
+//   dtype                    the dtype most of their bytes are stored as (Dtype in safetensors' src/tensor.rs)
 // `quantization` is the block of that name in an MLX config.json, when there is one.
 export async function countWeights(dir, quantization) {
   let names;
@@ -201,5 +218,80 @@ export async function countWeights(dir, quantization) {
     parameters: Number.isSafeInteger(parameters) && parameters > 0 ? parameters : null,
     file_bytes: sum(table => table.file_bytes),
     tensor_bytes: sum(table => table.tensor_bytes),
+    dtype: commonestDtype(tables),
   };
 }
+
+// Weights stored unquantized, by the safetensors dtype most of their bytes are.
+const PLAIN_DTYPES = {
+  F32: { label: 'F32', bits: 32, scheme: 'fp' },
+  F16: { label: 'F16', bits: 16, scheme: 'fp' },
+  BF16: { label: 'BF16', bits: 16, scheme: 'bf' },
+  F8_E4M3: { label: 'F8_E4M3', bits: 8, scheme: 'fp' },
+  F8_E5M2: { label: 'F8_E5M2', bits: 8, scheme: 'fp' },
+};
+
+// Small floats with a shared scale per block, by the name MLX's quantization modes
+// (mlx.core.quantize) and transformers' quantization methods both give them. MLX's other mode,
+// "affine", packs integers with a scale and a bias per group.
+const BLOCK_FLOATS = { mxfp4: { label: 'MXFP4', bits: 4, scheme: 'mxfp' }, mxfp8: { label: 'MXFP8', bits: 8, scheme: 'mxfp' }, nvfp4: { label: 'NVFP4', bits: 4, scheme: 'nvfp' } };
+
+// compressed-tensors' formats that name the float they pack (CompressionFormat in
+// compressed_tensors/config/base.py); its other formats say it in each group's weights.
+const COMPRESSED_FORMATS = { 'nvfp4-pack-quantized': BLOCK_FLOATS.nvfp4, 'mxfp4-pack-quantized': BLOCK_FLOATS.mxfp4, 'mxfp6-pack-quantized': { label: 'MXFP6', bits: 6, scheme: 'mxfp' }, 'mxfp8-quantized': BLOCK_FLOATS.mxfp8 };
+// Its weights' `type` (QuantizationType in compressed_tensors/quantization/quant_args.py).
+const COMPRESSED_TYPES = { int: ['INT', 'int'], float: ['FP', 'fp'] };
+
+const wholeBits = bits => (Number.isInteger(bits) && bits > 0 ? bits : null);
+
+// What a compressed-tensors config's groups store their weights as, when every group says the same.
+function compressedTensors(config) {
+  if (isKeyOf(COMPRESSED_FORMATS, config.format)) return COMPRESSED_FORMATS[config.format];
+  const kinds = new Set(Object.values(isObject(config.config_groups) ? config.config_groups : {})
+    .map(group => (isKeyOf(COMPRESSED_TYPES, group?.weights?.type) && wholeBits(group.weights.num_bits) ? `${group.weights.type} ${group.weights.num_bits}` : null)));
+  if (kinds.size !== 1 || kinds.has(null)) return null;
+  const [type, bits] = [...kinds][0].split(' ');
+  const [prefix, scheme] = COMPRESSED_TYPES[type];
+  return { label: `${prefix}${bits}`, bits: Number(bits), scheme };
+}
+
+// bitsandbytes' 4-bit types: NF4 is a table of sixteen values, no grid.
+const BNB_4BIT_TYPES = { nf4: { label: 'bnb NF4', bits: 4, scheme: null }, fp4: { label: 'bnb FP4', bits: 4, scheme: 'fp' } };
+
+// Transformers' quantization methods (QuantizationMethod in src/transformers/utils/quantization_config.py)
+// whose configs this reads, each from its own fields; any other is named by its method and the bits it states.
+const QUANT_METHODS = {
+  awq: config => wholeBits(config.bits) && { label: `AWQ ${config.bits}-bit`, bits: config.bits, scheme: 'int' },
+  gptq: config => wholeBits(config.bits) && { label: `GPTQ ${config.bits}-bit`, bits: config.bits, scheme: 'int' },
+  fp8: () => ({ label: 'FP8', bits: 8, scheme: 'fp' }),
+  mxfp4: () => BLOCK_FLOATS.mxfp4,
+  mxfp8: () => BLOCK_FLOATS.mxfp8,
+  nvfp4: () => BLOCK_FLOATS.nvfp4,
+  // bitsandbytes keeps 8-bit weights as integers.
+  bitsandbytes: config => (config.load_in_4bit === true
+    ? isKeyOf(BNB_4BIT_TYPES, config.bnb_4bit_quant_type) && BNB_4BIT_TYPES[config.bnb_4bit_quant_type]
+    : config.load_in_8bit === true && { label: 'bnb INT8', bits: 8, scheme: 'int' }),
+  'compressed-tensors': compressedTensors,
+};
+
+// How a snapshot's weights are stored, as its `config` and `weights` (countWeights) say it, in
+// whatever shape that is: normalized by quantizationOf.
+function storedAs(config, weights) {
+  const mlx = isObject(config?.quantization) ? config.quantization : null;
+  if (mlx) {
+    if (mlx.mode !== undefined && mlx.mode !== 'affine') return isKeyOf(BLOCK_FLOATS, mlx.mode) && BLOCK_FLOATS[mlx.mode];
+    return wholeBits(mlx.bits) && wholeBits(mlx.group_size) && { label: `${mlx.bits}-bit (g${mlx.group_size})`, bits: mlx.bits, scheme: 'int' };
+  }
+  const stated = isObject(config?.quantization_config) ? config.quantization_config : null;
+  if (stated) {
+    const method = stated.quant_method;
+    return isKeyOf(QUANT_METHODS, method) ? QUANT_METHODS[method](stated) : { label: method, bits: wholeBits(stated.bits), scheme: null };
+  }
+  return isKeyOf(PLAIN_DTYPES, weights?.dtype) && PLAIN_DTYPES[weights.dtype];
+}
+
+// The quantization of a snapshot's weights, from its `config` and what `weights` (countWeights)
+// found: MLX's `quantization` block, else transformers' `quantization_config`, else, for weights
+// stored as they are, the dtype most of their bytes have. The config's `torch_dtype` is what the
+// model computes in, not how its weights are kept, and is not read. Null when none of it says.
+export const quantizationOf = (config, weights) => normalizeQuantization(storedAs(config, weights) || null);

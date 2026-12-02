@@ -5,6 +5,7 @@ import { isAbsolute } from 'node:path';
 import { DEFAULT_NEWCOMER_CREDIT, DEFAULT_NEWCOMER_CREDIT_BUDGET, DEFAULT_RECEIPT_CREDIT_CAP } from '../lib/credits.js';
 import { MICRODOLLARS_PER_DOLLAR, USD_DECIMALS } from '../lib/money.js';
 import { MAX_NAME_LENGTH, MAX_NICKNAME_LENGTH } from '../lib/protocol.js';
+import { STATED_QUANTIZATIONS, statedQuantization } from '../lib/quantization.js';
 import { DEFAULT_DHT_BOOTSTRAP } from './dht.js';
 import { isRepoId } from './hf-snapshot.js';
 import { DEFAULT_NOSTR_RELAYS } from './discovery.js';
@@ -88,6 +89,11 @@ export const DEFAULT_SETTINGS = {
   // while nothing read gives one (server/model-facts.js), puts the model in that repository's
   // listing, and is sent to peers as the owner's claim, which nothing checks.
   model_sources: {},
+  // The owner's statement of how a model's weights are quantized, by the name its engine reports,
+  // for a model whose files this node cannot read: one of STATED_QUANTIZATIONS (lib/quantization.js).
+  // It is used only while nothing read gives one (server/model-facts.js), and is sent to peers as
+  // the owner's claim, which nothing checks; a request's `provider.quantizations` routes by it.
+  model_quantizations: {},
   // For a model from Hugging Face whose card is not on this device, ask huggingface.co once what
   // license the repository declares. Only the repository's name and revision are sent.
   license_lookup: true,
@@ -243,6 +249,7 @@ const RULES = {
   share_new_models: boolean,
   model_sizes: [isPerModel(isWholeAmount), `Must map at most ${MAX_SHARED_MODELS} model names each to a size in whole bytes, 1 or more`],
   model_sources: [isPerModel(isSource), `Must map at most ${MAX_SHARED_MODELS} model names each to a Hugging Face repository id, such as Qwen/Qwen3-0.6B`],
+  model_quantizations: [isPerModel(label => statedQuantization(label) !== null), `Must map at most ${MAX_SHARED_MODELS} model names each to one of ${STATED_QUANTIZATIONS.join(', ')}`],
   model_base_prices: [isPerModel(isOwnerPrice), `Must map at most ${MAX_SHARED_MODELS} model names each to { input, output }: whole numbers of microdollars per million tokens, 1 or more, either of which may be left out`],
   license_lookup: boolean,
   start_at_login: boolean,

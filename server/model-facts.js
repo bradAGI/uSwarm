@@ -12,6 +12,13 @@
 //   parameters       the model's weights, counted from its tensor shapes
 //   bits_per_weight  bytes of tensor data times 8 over `parameters`; from Ollama the
 //                    bytes are the whole file, header included
+//   quantization     how the weights are stored, as { label, bits, scheme } (lib/quantization.js):
+//                    a GGUF header's `general.file_type`, or else the type most of its tensors
+//                    have, as llama.cpp reads a file that states none; Ollama's report of that
+//                    header; an MLX or transformers config's quantization block, or else the
+//                    dtype most of a snapshot's safetensors bytes have
+//   quantization_stated  true when `quantization` is the owner's statement (`model_quantizations`),
+//                    which is taken only for a model of which nothing here read one
 //   file_bytes       the size of the weights on disk, or what the owner stated of it
 //   active_bytes     the part of `file_bytes` an engine reads to make a token: less than
 //                    all of it only for a mixture-of-experts GGUF file read here, whose header
@@ -67,15 +74,16 @@ import { readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 
 import { CAPABILITIES } from '../lib/protocol.js';
+import { ggufQuantization, ggufQuantizationNamed, statedQuantization } from '../lib/quantization.js';
 import { GgufError, readGguf } from './gguf-header.js';
 import { CURRENT_REVISION, HubCards } from './hf-hub.js';
-import { baseModelsOf, countWeights, findSnapshot, hubCacheDir, hubRepoOf, quantizedFromOf, readCard, readConfig } from './hf-snapshot.js';
+import { baseModelsOf, countWeights, findSnapshot, hubCacheDir, hubRepoOf, quantizationOf, quantizedFromOf, readCard, readConfig } from './hf-snapshot.js';
 
 const isCapabilities = found => found !== null && typeof found === 'object' && CAPABILITIES.every(capability => typeof found[capability] === 'boolean');
 
 export const SOURCES = ['gguf-file', 'ollama', 'hf-cache', 'engine'];
 
-const FACT_FIELDS = ['format', 'parameters', 'bits_per_weight', 'file_bytes', 'active_bytes', 'architecture', 'declared_name', 'license', 'license_check', 'base_models', 'base_licenses', 'converted_from', 'source_license', 'repository', 'fingerprint', 'manifest_digest'];
+const FACT_FIELDS = ['format', 'parameters', 'bits_per_weight', 'quantization', 'file_bytes', 'active_bytes', 'architecture', 'declared_name', 'license', 'license_check', 'base_models', 'base_licenses', 'converted_from', 'source_license', 'repository', 'fingerprint', 'manifest_digest'];
 
 const NO_CHECK = Object.freeze({ status: null, source: null, url: null, checked_at: null, failure: null, retry_at: null, reason: null });
 const notLookedUp = reason => ({ ...NO_CHECK, status: 'not-looked-up', reason });
@@ -83,11 +91,18 @@ const notLookedUp = reason => ({ ...NO_CHECK, status: 'not-looked-up', reason })
 const readFrom = (source, license, answer = null) => ({ ...NO_CHECK, status: license ? 'stated' : 'none-stated', source, url: answer?.url ?? null, checked_at: answer?.checked_at ?? null });
 const LOOKING_UP = Object.freeze({ ...NO_CHECK, status: 'looking-up', source: 'hugging-face' });
 
-const NOTHING = Object.freeze({ source: null, ...Object.fromEntries(FACT_FIELDS.map(field => [field, null])), license_check: notLookedUp('not-hugging-face'), hashing: false, size_stated: false, source_stated: false });
+const NOTHING = Object.freeze({ source: null, ...Object.fromEntries(FACT_FIELDS.map(field => [field, null])), license_check: notLookedUp('not-hugging-face'), hashing: false, size_stated: false, source_stated: false, quantization_stated: false });
 
 // The facts with the owner's statement of the size, `stated` bytes or undefined, filled in
 // where nothing read one. A size read from the weights or reported by the engine is never replaced.
 const withStatedSize = (facts, stated) => (facts.file_bytes === null && stated ? { ...facts, file_bytes: stated, active_bytes: stated, size_stated: true } : facts);
+
+// The facts with the quantization the owner stated, a label of STATED_QUANTIZATIONS or undefined,
+// filled in where nothing read one. A quantization read from the model is never replaced.
+function withStatedQuantization(facts, label) {
+  const stated = statedQuantization(label);
+  return facts.quantization === null && stated ? { ...facts, quantization: stated, quantization_stated: true } : facts;
+}
 
 // An engine on this machine answers at once; this bounds the wait on one that accepts and then says nothing.
 const ENGINE_TIMEOUT_MS = 5000;
@@ -242,15 +257,17 @@ export class ModelFacts extends EventEmitter {
   // cache are read only for an engine on this machine; what an engine states of itself is
   // taken from any engine the owner chose. `stated` holds what the owner stated of models by
   // name, each used only where nothing could be read: `sizes`, the size of the weights (the
-  // `model_sizes` setting), and `sources`, the repository they were converted from (`model_sources`).
-  async describe({ url, apiKey, stated: { sizes = {}, sources = {} } = {} }, names) {
+  // `model_sizes` setting), `sources`, the repository they were converted from (`model_sources`),
+  // and `quantizations`, how they are quantized (`model_quantizations`).
+  async describe({ url, apiKey, stated: { sizes = {}, sources = {}, quantizations = {} } = {} }, names) {
     const api = url.replace(/\/+$/, '');
     const root = OPENAI_SUFFIX.test(api) ? api.replace(OPENAI_SUFFIX, '') : null;
     const onThisMachine = LOOPBACK_HOST.test(new URL(api).hostname);
     const factsOf = (root && (await this.#ollama(root, apiKey) ?? await this.#llamaServer(root, api, apiKey, onThisMachine)))
       ?? (onThisMachine ? await this.#servedFromHubCache(api, apiKey) : () => NOTHING);
     const described = async name => {
-      const facts = await this.#withStatedSource(withStatedSize(await factsOf(name), sizes[name]), sources[name]);
+      const read = withStatedQuantization(withStatedSize(await factsOf(name), sizes[name]), quantizations[name]);
+      const facts = await this.#withStatedSource(read, sources[name]);
       // Where a model on another machine came from cannot be read from here.
       return onThisMachine || facts.license_check.status !== 'not-looked-up' ? facts : { ...facts, license_check: notLookedUp('remote-engine') };
     };
@@ -266,6 +283,7 @@ export class ModelFacts extends EventEmitter {
       return record('gguf-file', {
         parameters,
         bits_per_weight: bitsPerWeight(header.tensor_bytes, parameters),
+        quantization: ggufQuantization(header.metadata['general.file_type'], header.common_tensor_type),
         file_bytes: header.file_bytes,
         active_bytes: header.active_bytes,
         ...declaredInGguf(header.metadata, 'model-file'),
@@ -297,6 +315,7 @@ export class ModelFacts extends EventEmitter {
       format: weights && 'safetensors',
       parameters: weights?.parameters ?? null,
       bits_per_weight: bitsPerWeight(weights?.tensor_bytes, weights?.parameters),
+      quantization: quantizationOf(config, weights),
       file_bytes: weights?.file_bytes ?? null,
       architecture: text(config?.model_type),
       license,
@@ -380,8 +399,8 @@ export class ModelFacts extends EventEmitter {
   // A split model is remembered by the shard it was named by.
   async #header(path) {
     const file = await this.#remembered(path);
-    // A header kept by a version that did not read the active size is read again.
-    if (!count(file.header?.active_bytes)) {
+    // A header kept by a version that did not read the active size, or the types of the tensors, is read again.
+    if (!count(file.header?.active_bytes) || file.header.common_tensor_type === undefined) {
       file.header = await readGguf(path);
       await this.#save();
     }
@@ -432,7 +451,8 @@ export class ModelFacts extends EventEmitter {
   // Each of the three below resolves to a function from a model's name to its facts, or
   // to null when the engine is not of that kind.
 
-  // Ollama repeats the GGUF metadata of the file it holds and adds its own count of the parameters.
+  // Ollama repeats the GGUF metadata of the file it holds and adds its own count of the parameters,
+  // and names the file's quantization in its details, which is taken where the metadata states none.
   async #ollama(root, apiKey) {
     const tags = await ask(`${root}/api/tags`, apiKey);
     if (!Array.isArray(tags?.models)) return null;
@@ -446,6 +466,7 @@ export class ModelFacts extends EventEmitter {
       return record('ollama', {
         parameters,
         bits_per_weight: bitsPerWeight(fileBytes, parameters),
+        quantization: ggufQuantization(shown.model_info['general.file_type'], null) ?? ggufQuantizationNamed(shown.details?.quantization_level),
         file_bytes: fileBytes,
         ...declaredInGguf(shown.model_info, 'ollama'),
         fingerprint: weights ? sha256Of(weights) : null,

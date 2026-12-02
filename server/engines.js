@@ -285,7 +285,7 @@ export class EngineRegistry extends EventEmitter {
   }
 
   // Asks every engine what it serves. An engine that cannot be reached is kept, with the
-  // reason. `stated` is what the owner stated of models by name, as { sizes, sources }
+  // reason. `stated` is what the owner stated of models by name, as { sizes, sources, quantizations }
   // (ModelFacts.describe). One refresh runs at a time, so an older answer never replaces a newer one.
   refresh(urls, stated) {
     const refresh = () => this.#refresh(urls, stated);

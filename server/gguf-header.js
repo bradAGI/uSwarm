@@ -1,5 +1,5 @@
 // Reads what a GGUF file says about itself: its `general.*` and `split.*` metadata, how
-// many experts it has and uses, and the names, shapes and places in its tensor table. The
+// many experts it has and uses, and the names, shapes, types and places in its tensor table. The
 // weights are never read. The layout is the one in
 // https://github.com/ggml-org/ggml/blob/master/docs/gguf.md.
 //
@@ -36,6 +36,8 @@ const MAX_TENSORS = 2 ** 20;
 const KEPT_KEYS = /^(?:general|split)\.|\.expert_(?:used_)?count$/;
 // A tensor of expert weights, and the layer it belongs to.
 const EXPERT_TENSOR = /^blk\.(\d+)\.ffn_(?:(?:gate|up|down|gate_up)_exps|(?:gate|up|down)\.\d+)\.weight$/;
+// A tensor of a layer, and which.
+const LAYER = /^blk\.(\d+)\./;
 // The last part of a shard's name, as llama.cpp writes and looks for it.
 const SHARD_NAME = /-(\d{5})-of-(\d{5})\.gguf$/;
 
@@ -145,27 +147,46 @@ async function readByteOrder(cursor) {
 }
 
 // What the tensor table says: `parameters`, the sum of the elements of every tensor,
-// `starts`, where each tensor's data begins within the tensor data, and `experts`, the
-// tensors of expert weights as { layer, start }.
+// `starts`, where each tensor's data begins within the tensor data, `experts`, the tensors of
+// expert weights as { layer, start }, and `types`, each tensor's name and GGML type.
 async function readTensorTable(cursor, tensorCount) {
   if (tensorCount > MAX_TENSORS) throw new GgufError(`The file declares ${tensorCount} tensors, more than any real model has`);
   let parameters = 0n;
   const starts = [];
   const experts = [];
+  const types = [];
   for (let i = 0; i < tensorCount; i++) {
-    const [, layer] = EXPERT_TENSOR.exec(await cursor.string(true) ?? '') ?? [];
+    const name = await cursor.string(true) ?? '';
+    const [, layer] = EXPERT_TENSOR.exec(name) ?? [];
     const dimensions = await cursor.scalar(UINT32);
     if (dimensions > MAX_DIMENSIONS) throw new GgufError(`A tensor declares ${dimensions} dimensions at byte ${cursor.position - 4}`);
     let elements = 1n;
     for (let d = 0; d < dimensions; d++) elements *= await cursor.scalar(UINT64);
     parameters += elements;
-    cursor.skip(4); // its type
+    types.push({ name, type: await cursor.scalar(UINT32) });
     const start = Number(await cursor.scalar(UINT64));
     starts.push(start);
     if (layer !== undefined) experts.push({ layer: Number(layer), start });
   }
   if (parameters > BigInt(Number.MAX_SAFE_INTEGER)) throw new GgufError(`The tensor table adds up to ${parameters} elements`);
-  return { parameters: Number(parameters), starts, experts };
+  return { parameters: Number(parameters), starts, experts, types };
+}
+
+// The layer a tensor's name puts it in, or -1 for one outside the layers, as llama.cpp reads it.
+const layerOf = name => Number(LAYER.exec(name)?.[1] ?? -1);
+
+// The type most of `types` have, or null for none. llama.cpp's loader walks the tensors by layer
+// and then by name (weight_name_comparer in src/llama-model-loader.h) and keeps the first type to
+// reach the highest count, so a tie goes the same way here.
+function commonestType(types) {
+  const counts = new Map();
+  let commonest = null;
+  const inOrder = types.toSorted((a, b) => layerOf(a.name) - layerOf(b.name) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  for (const { type } of inOrder) {
+    counts.set(type, (counts.get(type) ?? 0) + 1);
+    if (commonest === null || counts.get(type) > counts.get(commonest)) commonest = type;
+  }
+  return commonest;
 }
 
 // The bytes of expert weights in each layer, as [layer, bytes] pairs. A tensor's data runs to
@@ -212,7 +233,7 @@ async function readShard(path) {
     const tensorBytes = size - dataAt;
     return {
       version, little_endian: cursor.littleEndian, metadata, parameters: table.parameters, file_bytes: size, tensor_bytes: tensorBytes,
-      expert_bytes: expertBytesByLayer(table, tensorBytes),
+      expert_bytes: expertBytesByLayer(table, tensorBytes), types: table.types,
     };
   } finally {
     await file.close();
@@ -257,6 +278,8 @@ function idleShare(metadata, layer) {
 //   file_bytes, tensor_bytes its size on disk, and that size without the headers
 //   active_bytes             its size on disk without the expert weights a token is not run
 //                            through: `file_bytes` for a model that states no experts
+//   common_tensor_type       the GGML type most of its tensors are stored as, which llama.cpp
+//                            takes a file that states no `general.file_type` to be; null for no tensors
 //   files                    the files it is made of, in order
 // Rejects with GgufError for a file that is not sound GGUF, and with the file system's
 // own error for one that cannot be opened.
@@ -268,6 +291,6 @@ export async function readGguf(path) {
   const idleBytes = shards.flatMap(shard => shard.expert_bytes).reduce((total, [layer, bytes]) => total + bytes * idleShare(metadata, layer), 0);
   return {
     version, little_endian, metadata, parameters: sum('parameters'), file_bytes: sum('file_bytes'), tensor_bytes: sum('tensor_bytes'),
-    active_bytes: sum('file_bytes') - Math.floor(idleBytes), files,
+    active_bytes: sum('file_bytes') - Math.floor(idleBytes), common_tensor_type: commonestType(shards.flatMap(shard => shard.types)), files,
   };
 }
