@@ -1004,9 +1004,6 @@ test('receipts that colluding peers sign for each other buy them no credit, and 
   // One nobody asked for is not looked at, and the rest of this batch is worked through in order: the sound one last.
   deliver([unasked, forged, raised, { ...padded, credits: padded.credits + 1 }, sound]);
   await stateWhen(honest, seen => seen.receipts_held === 2);
-  const stored = await receiptsIn(honestDir);
-  assert.deepEqual(stored, [fortune, sound]);
-  for (const receipt of stored) assert.ok(await verifyReceipt(receipt, Date.now()));
 
   // A flood of names for receipts that do not exist: the node asks for no more than it would ever hold open for one peer.
   const answered = new Set(await Promise.all([fortune, forged, raised, sound].map(receiptId)));
@@ -1021,6 +1018,12 @@ test('receipts that colluding peers sign for each other buy them no credit, and 
   const open = new Set(asked().filter(id => !answered.has(id)));
   assert.ok(open.size > crowd.length && open.size <= MAX_RECEIPT_IDS, `${open.size} receipts asked for and never sent`);
   assert.equal(honest.sidecar.state().receipts_held, 2);
+
+  // The state counts a receipt before it is on disk; once the node has closed, the file holds the two sound ones.
+  await honest.close();
+  const stored = await receiptsIn(honestDir);
+  assert.deepEqual(stored, [fortune, sound]);
+  for (const receipt of stored) assert.ok(await verifyReceipt(receipt, Date.now()));
 });
 
 test('a peer that keeps taking replies without signing their receipts is served a stated number of times and then refused', { timeout: TIMEOUT_MS }, async t => {
