@@ -47,6 +47,14 @@ test('an invite admits only the peer it was made for, and carries nothing that s
   await assert.rejects(friend.join('sidecar-invite:not an invite'), GroupError);
 });
 
+test('an invite whose roster nests too deep to write out is refused as not an invite', async () => {
+  const { friend, invite } = await ownerAndFriend();
+  const content = Buffer.from(invite.slice(invite.indexOf(':') + 1), 'base64url').toString();
+  const roster = `${'['.repeat(100_000)}${']'.repeat(100_000)}`;
+  const crafted = `sidecar-invite:${Buffer.from(content.replace(/"roster":\{.*\}\}$/, `"roster":${roster}}`)).toString('base64url')}`;
+  await assert.rejects(friend.join(crafted), GroupError);
+});
+
 test('a roster is believed only when the owner signed it, newer than the one held, and over the wire as it was signed', async () => {
   const { ownerId, friendId, owner, friend, groupId, invite } = await ownerAndFriend();
   await friend.join(invite);

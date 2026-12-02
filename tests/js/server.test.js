@@ -1,15 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
+import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { generateKeyPair, identityFrom } from '../../lib/identity.js';
 import { WireSession } from '../../lib/peer-wire.js';
+import { InvalidRequest } from '../../lib/protocol.js';
+import * as anthropic from '../../server/anthropic-api.js';
+import { MAX_BODY_BYTES } from '../../server/http.js';
 import { loadOrCreateIdentity } from '../../server/identity-store.js';
 import { Ledger } from '../../server/ledger.js';
 import { MAX_AGE_MS, MAX_REMEMBERED_PEERS, RememberedPeers } from '../../server/remembered-peers.js';
 import { InvalidSettings, MAX_SHARED_MODELS, SettingsStore } from '../../server/settings.js';
+import { request, startNode } from './helpers.js';
 
 const scratchDir = () => mkdtemp(join(tmpdir(), 'sidecar-test-'));
 const newIdentity = () => generateKeyPair().then(identityFrom);
@@ -318,4 +324,54 @@ test('a settings file from when every model was shared keeps that meaning once, 
   const fresh = await SettingsStore.open(join(await scratchDir(), 'settings.json'));
   await fresh.carryOverSharing(['a-model']);
   assert.deepEqual(fresh.get('shared_models'), []);
+});
+
+test('an Anthropic tool use whose input nests too deep to write as arguments is refused as invalid', () => {
+  const input = JSON.parse(`${'{"a":'.repeat(100_000)}1${'}'.repeat(100_000)}`);
+  const body = { max_tokens: 1, messages: [{ role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'f', input }] }] };
+  assert.throws(() => anthropic.messages(body), InvalidRequest);
+});
+
+test('an Anthropic field given as a list nested too deep to write as text is refused as invalid', () => {
+  const deep = JSON.parse(`${'['.repeat(100_000)}"auto"${']'.repeat(100_000)}`);
+  const asking = fields => ({ max_tokens: 1, messages: [{ role: 'user', content: 'Hi' }], ...fields });
+  const saying = block => asking({ messages: [{ role: 'user', content: [block] }] });
+  const bodies = {
+    tool_choice: asking({ tool_choice: { type: deep } }),
+    tool: asking({ tools: [{ type: deep, name: 'f' }] }),
+    block: saying({ type: deep }),
+    media_type: saying({ type: 'image', source: { type: 'base64', media_type: deep, data: 'AAAA' } }),
+    data: saying({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: deep } }),
+  };
+  for (const [field, body] of Object.entries(bodies)) assert.throws(() => anthropic.messages(body), InvalidRequest, field);
+});
+
+// The connection is dropped once the answer is out, so a client that took it as open would send
+// its next request on it and have that request reset.
+test('a body refused before it was read is answered with word that the connection closes', async t => {
+  const node = await startNode(t, { engines: [], nostr_relays: [], dht_bootstrap: [], iroh_relays: [] });
+  const socket = createConnection(Number(new URL(node.url).port), '127.0.0.1');
+  await once(socket, 'connect');
+  socket.write(`POST /v1/completions HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: ${MAX_BODY_BYTES + 1}\r\n\r\n`);
+  // The node reads until the body passes its limit, and answers before the client has sent it all.
+  socket.write('x'.repeat(MAX_BODY_BYTES + 1));
+  let answer = '';
+  socket.setEncoding('utf8');
+  while (!answer.includes('\r\n\r\n')) [answer] = [answer + (await once(socket, 'data'))[0]];
+  socket.destroy();
+  const head = answer.split('\r\n\r\n')[0].toLowerCase().split('\r\n');
+  assert.match(head[0], / 413 /);
+  assert.ok(head.includes('connection: close'), head.join(' | '));
+});
+
+test('a body that is not a JSON object is refused as a bad request on every route that reads one', async t => {
+  const node = await startNode(t, { engines: [], nostr_relays: [], dht_bootstrap: [], iroh_relays: [] });
+  const routes = [
+    ['PUT', '/api/settings'], ['POST', '/api/groups'], ['POST', '/api/groups/invite'], ['POST', '/api/groups/remove'], ['POST', '/api/groups/join'],
+    ['POST', '/api/groups/leave'], ['PUT', '/api/groups/models'], ['POST', '/api/cluster/pair'], ['POST', '/api/payments/disclosure'],
+    ['POST', '/api/wallet/recovery-key'], ['POST', '/api/starter/pull'], ['POST', '/v1/chat/completions'], ['POST', '/v1/messages'],
+  ];
+  for (const [method, path] of routes) {
+    for (const body of [null, [], 7, 'text']) assert.equal((await request(node, method, path, body)).status, 400, `${method} ${path} ${JSON.stringify(body)}`);
+  }
 });

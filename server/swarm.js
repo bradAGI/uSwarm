@@ -4,7 +4,7 @@ import { Endpoint, EndpointAddr, EndpointTicket, presetMinimal, RelayMode } from
 import { getPublicKey } from 'nostr-tools/pure';
 
 import { WireSession } from '../lib/peer-wire.js';
-import { EXTENSION_NAME, MAX_EXCHANGED_PEERS } from '../lib/protocol.js';
+import { EXTENSION_NAME, MAX_EXCHANGED_PEERS, MAX_FRAME_BYTES } from '../lib/protocol.js';
 import { joinDht } from './dht.js';
 import { PUBLIC_CHANNEL, announcer, joinBulletin } from './discovery.js';
 
@@ -18,8 +18,6 @@ const PORT_BYTES = 2;
 const FIRST_DYNAMIC_PORT = 49152;
 const DYNAMIC_PORTS = 16384;
 const LENGTH_BYTES = 4;
-// Enough for the longest conversation an engine takes, and a bound on what a peer can make us hold.
-const MAX_FRAME_BYTES = 8 * 1024 * 1024;
 // Dials that the addresses one peer passes on can start over the life of its link. Peers pass
 // on whom they are connected to, so a peer that needs more than this is making them up.
 export const MAX_INTRODUCTIONS_PER_PEER = 64;

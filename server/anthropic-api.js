@@ -3,7 +3,7 @@
 // OpenAI one. Only the formats live here.
 import { randomUUID } from 'node:crypto';
 
-import { InvalidRequest, inferenceRequest } from '../lib/protocol.js';
+import { InvalidRequest, MAX_SCHEMA_DEPTH, inferenceRequest, isKeyOf, nestsWithin } from '../lib/protocol.js';
 import { CHAT_MODES, ChatError } from './sidecar.js';
 import { answeredBy } from './openai-api.js';
 
@@ -24,7 +24,7 @@ const textPart = (block, where) =>
   (typeof block.text === 'string' ? { type: 'text', text: block.text } : refuse(`${where}.text must be a text`));
 
 function imagePart({ source }, where) {
-  if (source?.type !== 'base64') refuse(`${where}.source must be { type: "base64", media_type, data }; this node fetches no URLs`);
+  if (source?.type !== 'base64' || typeof source.media_type !== 'string' || typeof source.data !== 'string') refuse(`${where}.source must be { type: "base64", media_type, data }; this node fetches no URLs`);
   return { type: 'image_url', image_url: { url: `data:${source.media_type};base64,${source.data}` } };
 }
 
@@ -54,9 +54,11 @@ function messagesOf(message, i) {
     else if (block?.type === 'tool_result' && role === 'user') {
       results.push({ role: 'tool', tool_call_id: block.tool_use_id, content: resultContent(block.content, at) });
     } else if (block?.type === 'tool_use' && role === 'assistant') {
-      if (!isObject(block.input)) refuse(`${at}.input must be an object`);
+      // Arguments follow the tool's schema, which nests no deeper than MAX_SCHEMA_DEPTH either.
+      if (!isObject(block.input) || !nestsWithin(block.input, MAX_SCHEMA_DEPTH)) refuse(`${at}.input must be an object nested at most ${MAX_SCHEMA_DEPTH} deep`);
       calls.push({ id: block.id, type: 'function', function: { name: block.name, arguments: JSON.stringify(block.input) } });
-    } else if (!SKIPPED_BLOCKS.includes(block?.type)) refuse(`${at} is a ${block?.type} block, which this node does not take from a ${role}`);
+    } else if (typeof block?.type !== 'string') refuse(`${at}.type must be a text`);
+    else if (!SKIPPED_BLOCKS.includes(block.type)) refuse(`${at} is a ${block.type} block, which this node does not take from a ${role}`);
   });
   if (role === 'assistant') return [{ role, content: parts.length ? parts : null, ...(calls.length && { tool_calls: calls }) }].filter(m => m.content || m.tool_calls);
   return [...results, ...(parts.length ? [{ role, content: parts }] : [])];
@@ -71,6 +73,7 @@ function systemOf(system) {
 
 function toolOf(tool, i) {
   // Anthropic's own tools (web search, code execution...) run on Anthropic's servers, and no engine here has them.
+  if (given(tool?.type) && typeof tool.type !== 'string') refuse(`tools[${i}].type must be a text`);
   if (given(tool?.type) && tool.type !== 'custom') refuse(`tools[${i}] is a ${tool.type} tool, which runs only on Anthropic's servers`);
   return { type: 'function', function: { name: tool?.name, ...(given(tool?.description) && { description: tool.description }), parameters: tool?.input_schema } };
 }
@@ -79,7 +82,7 @@ function toolChoiceOf(choice) {
   if (!given(choice)) return {};
   const parallel = choice.disable_parallel_tool_use === true ? { parallel_tool_calls: false } : {};
   if (choice.type === 'tool') return { tool_choice: { type: 'function', function: { name: choice.name } }, ...parallel };
-  if (!Object.hasOwn(TOOL_CHOICES, choice.type)) refuse('tool_choice.type must be auto, any, tool or none');
+  if (!isKeyOf(TOOL_CHOICES, choice.type)) refuse('tool_choice.type must be auto, any, tool or none');
   return { tool_choice: TOOL_CHOICES[choice.type], ...parallel };
 }
 

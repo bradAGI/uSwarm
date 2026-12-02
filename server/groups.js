@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 
 import { importPeerKey } from '../lib/identity.js';
-import { MAX_GROUP_MEMBERS, MAX_NAME_LENGTH, parseMessage } from '../lib/protocol.js';
+import { MAX_GROUP_MEMBERS, MAX_NAME_LENGTH, normalizeRoster } from '../lib/protocol.js';
 
 // Private groups: invite-only networks of named peers that need no server.
 //
@@ -89,7 +89,7 @@ function readInvite(text) {
     throw e;
   }
   const { name, secret, owner_key: ownerKey } = invite ?? {};
-  const roster = parseMessage(JSON.stringify({ type: 'group_roster', roster: invite?.roster }))?.roster;
+  const roster = normalizeRoster(invite?.roster);
   const valid = roster && typeof name === 'string' && name.length <= MAX_GROUP_NAME_LENGTH && typeof secret === 'string'
     && fromSecret(secret).length === SECRET_BYTES && typeof ownerKey === 'string' && groupIdOf(secret) === roster.group_id;
   return valid ? { name, secret, owner_key: ownerKey, roster } : null;

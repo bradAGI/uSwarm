@@ -31,8 +31,8 @@ const EVENT_STREAM_HEADERS = { 'Content-Type': 'text/event-stream', 'Cache-Contr
 
 // Requests must name this machine in the Host header, which defeats DNS rebinding.
 const LOCAL_HOSTNAMES = ['localhost', '127.0.0.1', '[::1]'];
-// Room for a request at its largest (MAX_REQUEST_CHARS in lib/protocol.js) in any client's wording.
-const MAX_BODY_BYTES = 8 * 1024 * 1024;
+// Room for a request at its largest (MAX_REQUEST_BYTES in lib/protocol.js) in any client's wording.
+export const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const WALLET_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 // An export is offered as a file to keep, under a name that says what it is.
 const csvHeaders = name => ({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'no-store' });
@@ -92,12 +92,16 @@ async function readJson(request) {
     if (size > MAX_BODY_BYTES) throw new HttpError(413, 'Request body is too large');
     chunks.push(chunk);
   }
+  let body;
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
   } catch (e) {
     if (e instanceof SyntaxError) throw new HttpError(400, 'Request body is not valid JSON');
     throw e;
   }
+  // Every route reads fields of the body, and none of a null, a list or a number.
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'The body must be a JSON object');
+  return body;
 }
 
 // Answers an inference route: `translate` reads the body into the node's request and says how
@@ -288,6 +292,9 @@ export function createHttpServer(sidecar) {
       // A reply that has begun, or a client that has left, cannot be given an error status any more.
       if (response.headersSent || response.destroyed) return response.destroy();
       const message = status === 500 ? 'Internal error' : e.message;
+      // Node drops a connection whose request was answered before its body was read, and a client
+      // that is not told so sends its next request on it and has that one reset.
+      if (!request.complete) response.setHeader('Connection', 'close');
       const { pathname } = new URL(request.url, 'http://localhost');
       if (speaksAnthropic(request, pathname)) return sendJson(response, status, anthropic.errorBody(status, message));
       sendJson(response, status, openai.errorBody(status, message, e instanceof InvalidSettings ? { errors: e.errors } : {}));
