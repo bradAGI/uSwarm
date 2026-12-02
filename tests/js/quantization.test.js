@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 
 import {
   GGUF_FILE_TYPES, MAX_QUANT_LABEL_LENGTH, QUANTIZATION_LEVELS, QUANT_SCHEMES, STATED_QUANTIZATIONS, UNKNOWN_LEVEL,
-  ggufQuantization, meetsQuantizations, normalizeQuantization, quantizationLevel, statedQuantization,
+  ggufQuantization, meetsQuantizations, normalizeQuantization, quantizationLevel, quantizationOfParts, statedQuantization,
 } from '../../lib/quantization.js';
 
 // LLAMA_FTYPE_* in llama.cpp's include/llama.h, and GGML_TYPE_* (GGMLQuantizationType in gguf-py/gguf/constants.py).
@@ -73,4 +73,38 @@ test('whatever the node can say of a quantization crosses the wire unchanged, an
     { label: 'Q4', bits: 4, scheme: 'uint' }, { label: 'Q4', bits: 4, scheme: ['int'] }, { label: ['Q4'], bits: 4, scheme: 'int' }, { label: 'Q4', bits: 4 },
   ]) assert.equal(normalizeQuantization(bad), null, JSON.stringify(bad));
   assert.deepEqual([statedQuantization('Q4_K_M'), statedQuantization('q4_k_m'), statedQuantization('constructor'), statedQuantization(['Q4_K_M'])], [ggufQuantization(FTYPE.MOSTLY_Q4_K_M), null, null, null]);
+});
+
+test('weights stored one way are that quantization, and weights stored several ways say they are mixed instead of claiming one width', () => {
+  const part = (scheme, bits, parameters) => ({ scheme, bits, parameters });
+  assert.deepEqual(quantizationOfParts([part('int', 8, 1000)]), { label: 'INT8', bits: 8, scheme: 'int' });
+  assert.deepEqual(['fp', 'bf', 'mxfp', 'nvfp'].map((scheme, i) => quantizationOfParts([part(scheme, [8, 16, 4, 4][i], 10)]).label), ['FP8', 'BF16', 'MXFP4', 'NVFP4']);
+  // Codes into a table, or a scheme nothing here reads, have a width and no level.
+  assert.deepEqual(quantizationOfParts([part(null, 4, 10)]), { label: '4-bit', bits: 4, scheme: null });
+  // A sliver kept wider, such as the norms every quantized model keeps in bf16, does not make a model mixed.
+  assert.deepEqual(quantizationOfParts([part('int', 4, 990), part('bf', 16, 10)]), { label: 'INT4', bits: 4, scheme: 'int' });
+  // A real share of the weights at another width does: Qwen3.8-Flash-Next's radiance container, 4-bit codebook experts and an 8-bit trunk.
+  const flashnext = quantizationOfParts([part(null, 4, 120e9), part('fp', 8, 52e9), part('int', 8, 1.7e9), part('bf', 16, 1.2e9)]);
+  assert.deepEqual(flashnext, { label: 'Mixed 4+8-bit', bits: null, scheme: null });
+  assert.equal(quantizationLevel(flashnext), null);
+  // Several kinds of one width keep the width, and still no level.
+  assert.deepEqual(quantizationOfParts([part('int', 4, 50), part(null, 4, 50)]), { label: 'Mixed 4-bit', bits: 4, scheme: null });
+  // A real share of weights of a width nothing here knows leaves the whole unknown; so does nothing at all.
+  assert.deepEqual([quantizationOfParts([part('int', 4, 50), part(null, null, 50)]), quantizationOfParts([]), quantizationOfParts([part('int', 4, 0)])], [null, null, null]);
+});
+
+test('whatever mix of parts weights are stored in, what is said of them is a quantization that crosses the wire as it is', () => {
+  const schemes = [...QUANT_SCHEMES, null];
+  const widths = [1, 2, 3, 4, 5, 6, 8, 16, 32, null];
+  let seed = 7;
+  const random = () => (seed = (seed * 1_103_515_245 + 12_345) % 2 ** 31) / 2 ** 31;
+  const pick = list => list[Math.floor(random() * list.length)];
+  for (let run = 0; run < 2000; run++) {
+    const parts = Array.from({ length: 1 + Math.floor(random() * 6) }, () => ({ scheme: pick(schemes), bits: pick(widths), parameters: Math.floor(random() * 1e12) }));
+    const said = quantizationOfParts(parts);
+    if (said === null) continue;
+    assert.deepEqual(normalizeQuantization(said), said, JSON.stringify(parts));
+    // Weights stored several ways are in no level, whatever their widths.
+    if (said.label.startsWith('Mixed')) assert.equal(quantizationLevel(said), null, JSON.stringify(parts));
+  }
 });
