@@ -204,6 +204,34 @@ test('price settings are multiples of the default price, and the ceiling never s
   await assert.rejects(SettingsStore.open(path), InvalidSettings);
 });
 
+test('an engine\'s key belongs to that engine: a change names only the keys it sets or clears, and a removed engine takes its key along', async () => {
+  const path = join(await scratchDir(), 'settings.json');
+  const settings = await SettingsStore.open(path);
+  const [a, b] = ['https://a.example/v1', 'http://127.0.0.1:9/v1'];
+  assert.deepEqual(settings.get('engine_keys'), {});
+  const refused = patch => assert.rejects(settings.update(patch), e => e instanceof InvalidSettings && Object.keys(e.errors).join() === 'engine_keys', JSON.stringify(patch));
+
+  await settings.update({ engines: [a, b], engine_keys: { [a]: 'key-a' } });
+  // The page never sees the keys it holds, so a change that sets one leaves the others as they were.
+  await settings.update({ engine_keys: { [b]: 'key-b' } });
+  assert.deepEqual(settings.get('engine_keys'), { [a]: 'key-a', [b]: 'key-b' });
+  await settings.update({ engine_keys: { [b]: '' } });
+  assert.deepEqual(settings.get('engine_keys'), { [a]: 'key-a' });
+
+  // A key for an engine the node does not use, or one no HTTP header could carry, is refused.
+  for (const bad of [{ 'https://c.example/v1': 'key-c' }, { [a]: 'two words' }, { [a]: 'line\nbreak' }, { [a]: 7 }, { 'not a url': 'k' }, [], null, { [a]: 'x'.repeat(4097) }]) {
+    await refused({ engine_keys: bad });
+  }
+  assert.deepEqual((await SettingsStore.open(path)).get('engine_keys'), { [a]: 'key-a' });
+
+  // Taking the engine off the list forgets its key, so adding the address back later sends nothing.
+  await settings.update({ engines: [b] });
+  assert.deepEqual((await SettingsStore.open(path)).get('engine_keys'), {});
+  // Keys are stored readable by their owner only. Windows has no owner-only mode bits to check.
+  await settings.update({ engine_keys: { [b]: 'key-b' } });
+  if (process.platform !== 'win32') assert.equal((await stat(path)).mode & 0o777, 0o600);
+});
+
 test('remembered peers are bounded in number and in age, most recently met kept, and survive a reopen', async () => {
   const path = join(await scratchDir(), 'peers.json');
   const remembered = await RememberedPeers.open(path);

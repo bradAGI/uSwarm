@@ -240,7 +240,7 @@ write_config() {
   if [ -e "$config_file" ]; then return; fi
   created_config=1
   (
-    # May hold the engines' bearer token.
+    # May hold the engines' keys.
     umask 077
     cat > "$config_file" <<EOF
 # Options for the Sidecar node, read by $launcher each time it starts.
@@ -269,8 +269,10 @@ write_config() {
 #SIDECAR_NOSTR_RELAYS="wss://nos.lol,wss://relay.primal.net"
 #SIDECAR_IROH_RELAYS=""
 
-# Bearer token sent to the engines, if they need one.
-#SIDECAR_ENGINE_API_KEY=""
+# Keys of the engines that need one, each as <engine url>=<key>, separated by spaces. Each key
+# is sent to its own engine only, which must be one of SIDECAR_ENGINES or of the engines the
+# page chose. Keys set here are saved and replace the page's, engine by engine.
+#SIDECAR_ENGINE_KEYS="https://engine.example/v1=<key>"
 EOF
   )
   if [ "$scope" = system ]; then

@@ -21,13 +21,10 @@ export const KNOWN_ENGINES = [
 const PROBE_TIMEOUT_MS = 2000;
 
 // The models an engine at `url` lists, or null when nothing usable answers there.
-async function probe(url, apiKey) {
+async function probe(url) {
   let listing;
   try {
-    const response = await fetch(`${url}/models`, {
-      headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
-      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-    });
+    const response = await fetch(`${url}/models`, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
     if (!response.ok) return null;
     listing = await response.json();
   } catch (e) {
@@ -42,9 +39,9 @@ async function probe(url, apiKey) {
 }
 
 // Resolves to the candidates that answered, each with the model names it serves.
-export async function detectEngines({ candidates = KNOWN_ENGINES, apiKey } = {}) {
+export async function detectEngines({ candidates = KNOWN_ENGINES } = {}) {
   const found = await Promise.all(candidates.map(async candidate => {
-    const models = await probe(candidate.url, apiKey);
+    const models = await probe(candidate.url);
     return models && { ...candidate, models };
   }));
   return found.filter(Boolean);

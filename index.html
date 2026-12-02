@@ -546,7 +546,8 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <label>Engines to use</label><div class="choices" id="engine-choices"></div>
         <p class="hint">Engines running here at their usual addresses are listed for you.</p>
         <label for="engine-address">Add one by address</label>
-        <div class="inline"><input type="url" id="engine-address" placeholder="http://192.168.1.20:8000/v1" spellcheck="false"><button type="button" class="btn" id="engine-add">Add</button></div>
+        <div class="inline"><input type="url" id="engine-address" placeholder="http://192.168.1.20:8000/v1" spellcheck="false"><input type="password" id="engine-key" placeholder="API key, if it needs one" aria-label="API key" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="engine-add">Add</button></div>
+        <p class="hint">A key is sent to its own engine only and is never shown again. Add an engine's address again with a new key to replace it; taking the engine off the list forgets it.</p>
 
         <h3>Cluster: one model across your own machines</h3>
         <p class="banner" id="cluster-warning"><span>llama.cpp's <code>rpc-server</code> has no password of its own. Sidecar starts it only for machines you paired, and only an authenticated tunnel reaches it, but the model's data crosses your network unencrypted. Use a cluster on a network you trust, such as your home or office LAN, never on public Wi-Fi.</span></p>
@@ -2148,7 +2149,7 @@ function renderEngineChoices() {
   const configured = chosenEngines().map(engine => engine.url);
   const names = new Map(detectedEngines.map(engine => [engine.url, engine.name]));
   const rows = [
-    ...chosenEngines().map(engine => ({ url: engine.url, on: true, tone: engine.error ? 'err' : 'ok', status: engine.error ? 'Not reachable' : plural(engine.models.length, 'model') })),
+    ...chosenEngines().map(engine => ({ url: engine.url, on: true, tone: engine.error ? 'err' : 'ok', status: `${engine.error ? 'Not reachable' : plural(engine.models.length, 'model')}${engine.has_key ? ', key saved' : ''}` })),
     ...detectedEngines.filter(engine => !configured.includes(engine.url))
       .map(engine => ({ url: engine.url, on: false, tone: '', status: `Found, ${plural(engine.models.length, 'model')}` })),
   ];
@@ -2164,9 +2165,10 @@ async function scanEngines() {
   renderEngineChoices();
 }
 
-async function useEngines(urls) {
+// `keys` holds only the keys to set; the node keeps the others, which the page never sees.
+async function useEngines(urls, keys) {
   try {
-    applyState(await api('PUT', '/api/settings', { engines: urls }));
+    applyState(await api('PUT', '/api/settings', { engines: urls, ...(keys && { engine_keys: keys }) }));
     showSettingsStatus('Engines updated', 'ok');
   } catch (err) {
     // The ticks on screen no longer match the node's engines, so the list is drawn afresh.
@@ -2182,8 +2184,12 @@ $('engine-choices').addEventListener('change', () => {
 $('engine-add').addEventListener('click', async () => {
   const url = $('engine-address').value.trim();
   if (!url) return;
-  await useEngines([...new Set([...chosenEngines().map(engine => engine.url), url])]);
-  if (state.engines.some(engine => engine.url === url)) $('engine-address').value = '';
+  const key = $('engine-key').value.trim();
+  await useEngines([...new Set([...chosenEngines().map(engine => engine.url), url])], key ? { [url]: key } : undefined);
+  if (state.engines.some(engine => engine.url === url)) {
+    $('engine-address').value = '';
+    $('engine-key').value = '';
+  }
 });
 
 // ============================================================

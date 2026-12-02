@@ -68,6 +68,7 @@ export class EngineError extends Error {}
 class EngineRefusal extends EngineError {}
 
 // Client for one OpenAI-compatible inference server: vLLM, Ollama, llama-server, LM Studio, MLX.
+// `apiKey` is that server's own bearer key, if it needs one.
 export class Engine {
   #baseUrl;
   #apiKey;
@@ -233,7 +234,7 @@ async function askEngine(url, apiKey) {
   }
 }
 
-// Which models the engine at `url` (its OpenAI base URL) holds in memory now, as a Map from
+// Which models the engine at `url` (its OpenAI base URL, with `apiKey` its own key) holds in memory now, as a Map from
 // the name it lists a model under to true or false; null when the engine does not say.
 //  - llama-server in router mode states each model's `status`; on its own it serves the one
 //    model it loaded at start, and vLLM likewise keeps its model loaded while it runs.
@@ -266,8 +267,9 @@ export async function loadedModels(url, apiKey) {
 // is what server/model-facts.js read of it, `verified` whether it has a fingerprint, and
 // `capabilities` what it showed it can do when asked (Engine.capabilities), null until then.
 // Emits `due` when a model the engine could not be asked about should be asked again.
+// `keyOf(url)` is the bearer key of the engine at `url`, read at every refresh.
 export class EngineRegistry extends EventEmitter {
-  #apiKey;
+  #keyOf;
   #facts;
   #engines = []; // { url, engine, error, models }
   #asked = new Map(); // model id -> its capabilities, as found out since this node started
@@ -277,9 +279,9 @@ export class EngineRegistry extends EventEmitter {
   #closed = false;
   #refreshing = Promise.resolve();
 
-  constructor(apiKey, facts) {
+  constructor(keyOf, facts) {
     super();
-    this.#apiKey = apiKey;
+    this.#keyOf = keyOf;
     this.#facts = facts;
   }
 
@@ -296,10 +298,11 @@ export class EngineRegistry extends EventEmitter {
     const key = (url, name) => `${url} ${name}`;
     const before = new Map(this.#engines.flatMap(({ url, models }) => models.map(model => [key(url, model.name), model])));
     this.#engines = await Promise.all(urls.map(async url => {
-      const engine = new Engine(url, this.#apiKey);
+      const apiKey = this.#keyOf(url);
+      const engine = new Engine(url, apiKey);
       try {
         const names = await engine.models();
-        const facts = await this.#facts.describe({ url, apiKey: this.#apiKey }, names);
+        const facts = await this.#facts.describe({ url, apiKey }, names);
         return { url, engine, error: null, models: names.map(name => this.#model(name, facts.get(name), before.get(key(url, name)))) };
       } catch (e) {
         if (!(e instanceof EngineError)) throw e;
@@ -411,9 +414,10 @@ export class EngineRegistry extends EventEmitter {
 
   // Engines found running at their default addresses. `ownPort` is left out: this node
   // answers the same API there, and an empty Sidecar node looks just like an empty engine.
+  // No key is sent: a key belongs to an engine the owner chose, and these are only candidates.
   detect(ownPort) {
     const candidates = KNOWN_ENGINES.filter(({ url }) => Number(new URL(url).port) !== ownPort);
-    return detectEngines({ candidates, apiKey: this.#apiKey });
+    return detectEngines({ candidates });
   }
 
   status() {

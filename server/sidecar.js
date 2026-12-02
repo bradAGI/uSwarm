@@ -32,6 +32,7 @@ const INCAPABLE_STATUS = 400;
 const NETWORK_SETTINGS = ['nostr_relays', 'dht_bootstrap', 'iroh_relays'];
 
 const sameList = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
+const sameMap = (a, b) => sameList(Object.keys(a), Object.keys(b)) && Object.keys(a).every(key => a[key] === b[key]);
 
 // A model asked for by its id rather than by a name.
 const MODEL_ID = /^[0-9a-f]{64}$/;
@@ -110,7 +111,7 @@ export class Sidecar extends EventEmitter {
 
   state() {
     const local = new Set(this.#registry.models().map(model => model.model_id));
-    const settings = this.#settings.all();
+    const { engine_keys: keys, ...settings } = this.#settings.all();
     const onNetwork = this.#network.models();
     const peers = this.#network.peers();
     return {
@@ -120,6 +121,8 @@ export class Sidecar extends EventEmitter {
       payments: this.#cashier.state(),
       engines: this.#registry.status().map(engine => ({
         ...engine,
+        // Whether the engine has a key of its own; the key itself never leaves the node.
+        has_key: Object.hasOwn(keys, engine.url),
         models: engine.models.map(model => this.#localModel(model, onNetwork)),
         // The helper machines a cluster engine spreads its model across; null for any other engine.
         cluster: this.#cluster.engineAt(engine.url),
@@ -302,8 +305,8 @@ export class Sidecar extends EventEmitter {
     }
     // Sharing a model again is the owner's way of having it asked once more what it can do.
     await this.#registry.askAgain(after.shared_models.filter(name => !before.shared_models.includes(name)));
-    // Lookups that were turned on start when the models are described again.
-    if (!sameList(before.engines, after.engines) || before.license_lookup !== after.license_lookup) await this.refreshEngines();
+    // Lookups that were turned on start when the models are described again, and a new key is used once the engine is asked again.
+    if (!sameList(before.engines, after.engines) || !sameMap(before.engine_keys, after.engine_keys) || before.license_lookup !== after.license_lookup) await this.refreshEngines();
     else this.#modelsChanged();
     if (before.start_at_login !== after.start_at_login) this.#shell?.setLoginItem?.(after.start_at_login);
     await this.#cluster.settingsChanged();

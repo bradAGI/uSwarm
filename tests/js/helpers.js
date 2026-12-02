@@ -222,6 +222,15 @@ export async function startUnsteadyEngine(t) {
   return { url: `http://127.0.0.1:${line.trim()}/v1`, model: 'warming-up' };
 }
 
+// An engine that answers only requests carrying `key` (tests/keyed-engine.js), or everyone when
+// `key` is empty. Resolves to { url, model, authorizations() }, the last resolving to every
+// distinct Authorization header the engine was sent, a missing one as null.
+export async function startKeyedEngine(t, key, model) {
+  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/keyed-engine.js'), key, model], 'stdout', '');
+  const root = `http://127.0.0.1:${line.trim()}`;
+  return { url: `${root}/v1`, model, authorizations: async () => (await fetch(`${root}/authorizations`)).json() };
+}
+
 // The settings of a node that uses an engine and offers its model to peers: models start private.
 export const sharing = engine => ({ engines: [engine.url], shared_models: [engine.model] });
 

@@ -6,6 +6,7 @@ Edit these in the app, or pass them when starting a node. In the app, Settings i
 |---|---|---|---|
 | `nickname` | `--nickname` | (empty) | Your display name, visible to peers (24 characters at most) |
 | `engines` | `--engine` | none | Base URLs of your inference servers |
+| `engine_keys` | `SIDECAR_ENGINE_KEYS="<url>=<key> ..."` in the environment, Settings, Engines, or `PUT /api/settings` | none | Bearer keys of the engines that need one, by engine URL; each must be one of `engines` and is sent to that engine only. A change names only the keys it sets, and `""` for those it removes: `{"engine_keys": {"https://engine.example/v1": "<key>"}}`. Taking an engine off `engines` forgets its key. Keys are stored in `settings.json`, readable by its owner only, and never shown back: the state says only whether each engine has one (`has_key`) |
 | `refuse_threshold` | `--refuse-threshold=<n>` | `-2048` | How far below zero a peer's balance may go with nothing behind it; without its sign, the credit a newcomer gets, which is how the page shows it ("How far a new peer may go into debt"). Requests in flight count at their worst case |
 | `unconfirmed_credit_cap` | `--unconfirmed-credit-cap` | `2048` | Most extra credit a peer gets at a time for work it did for others, which your node knows only from receipts; `0` honors only what a peer did for you |
 | `newcomer_budget` | `--newcomer-budget` | `16384` | Most all peers together may owe you with nothing behind it; past it, newcomers get no credit. Not below the credit one newcomer gets |

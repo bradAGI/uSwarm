@@ -3,7 +3,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { copyFile, readdir, readFile, stat, truncate, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
 import { request as httpRequest } from 'node:http';
+import { promisify } from 'node:util';
 import { basename, dirname, join, relative } from 'node:path';
 
 import { DEFAULT_REFUSE_THRESHOLD, billedRequest, worstCaseTokens } from '../../lib/credits.js';
@@ -16,7 +18,7 @@ import { KNOWN_ENGINES, detectEngines } from '../../server/detect.js';
 import { modelIdOf } from '../../server/engines.js';
 import { startSidecar } from '../../server/app.js';
 import { MAX_SHARED_MODELS } from '../../server/settings.js';
-import { CHAT, ENGINES, chatRequest, replyOf, MODEL, MODEL_FINGERPRINT, MODEL_ID, ON_APPLE_SILICON, ROOT, joinAsPeer, openStream, request, pushedStateWhen, rewrittenGguf, scratchDir, settled, sha256OfFile, sharing, startChatlessEngine, startDht, startOneAtATimeEngine, startNode, startNodeProcess, startRelay, startUnsteadyEngine, startUntil, startUsagelessEngine, stateWhen } from './helpers.js';
+import { CHAT, ENGINES, chatRequest, replyOf, MODEL, MODEL_FINGERPRINT, MODEL_ID, ON_APPLE_SILICON, ROOT, joinAsPeer, openStream, request, pushedStateWhen, rewrittenGguf, scratchDir, settled, sha256OfFile, sharing, startChatlessEngine, startDht, startKeyedEngine, startOneAtATimeEngine, startNode, startNodeProcess, startRelay, startUnsteadyEngine, startUntil, startUsagelessEngine, stateWhen } from './helpers.js';
 import { signedReceipt } from './receipt-fixtures.js';
 
 const TIMEOUT_MS = 300_000;
@@ -27,6 +29,7 @@ const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] };
 // A reply long enough that it is still being generated when its first fragment has crossed to the asking node.
 const LONG_REPLY_TOKENS = 256;
 const LOCAL_ANSWER = { mode: 'local', peer: null, nickname: null, price: 0, credits: 0, truncated: false };
+const run = promisify(execFile);
 const readJson = async path => JSON.parse(await readFile(path, 'utf8'));
 const NOTHING_BOOKED = { served: 0, used: 0 };
 // What MODEL costs per token with nobody queuing for it.
@@ -605,6 +608,55 @@ test('settings apply at once, survive a restart, and bad ones change nothing', {
   assert.equal(restarted.sidecar.peerId, peerId);
   assert.equal(restarted.sidecar.state().settings.nickname, 'ada');
   assert.deepEqual(restarted.sidecar.state().engines.map(e => e.models.map(m => m.shared)), [[true]]);
+});
+
+// Each engine as the state lists it: its address, whether a key is set for it, whether it answered, and its models.
+const enginesListed = state => state.engines.map(engine => [engine.url, engine.has_key, engine.error === null, engine.models.map(model => model.name)]);
+
+test('each engine is sent its own key and no other, the page never sees one, and keys survive a restart', { timeout: TIMEOUT_MS }, async t => {
+  const [a, b, open] = await Promise.all([startKeyedEngine(t, 'key-of-a', 'model-a'), startKeyedEngine(t, 'key-of-b', 'model-b'), startKeyedEngine(t, '', 'model-open')]);
+  const dataDir = await scratchDir();
+  const node = await startNode(t, ALONE, dataDir);
+  const saved = await request(node, 'PUT', '/api/settings', { engines: [a.url, b.url, open.url], engine_keys: { [a.url]: 'key-of-a', [b.url]: 'key-of-b' } });
+  assert.equal(saved.status, 200);
+  const keyed = [[a.url, true, true, ['model-a']], [b.url, true, true, ['model-b']], [open.url, false, true, ['model-open']]];
+  assert.deepEqual(enginesListed(saved.body), keyed);
+  // Nothing the page is sent holds a key.
+  assert.ok(!JSON.stringify(saved.body).includes('key-of-'));
+  assert.ok(!JSON.stringify((await request(node, 'GET', '/api/state')).body).includes('key-of-'));
+  const heard = async () => Promise.all([a, b, open].map(engine => engine.authorizations()));
+  assert.deepEqual(await heard(), [['Bearer key-of-a'], ['Bearer key-of-b'], [null]]);
+
+  await node.close();
+  const restarted = await startNode(t, {}, dataDir);
+  assert.deepEqual(enginesListed(restarted.sidecar.state()), keyed);
+
+  // An engine taken off the list forgets its key: added back, it is sent none, and refuses.
+  await request(restarted, 'PUT', '/api/settings', { engines: [b.url, open.url] });
+  const readded = await request(restarted, 'PUT', '/api/settings', { engines: [a.url, b.url, open.url] });
+  assert.deepEqual(enginesListed(readded.body)[0], [a.url, false, false, []]);
+  // A key changed on its own is used from then on.
+  const rekeyed = await request(restarted, 'PUT', '/api/settings', { engine_keys: { [a.url]: 'key-of-a' } });
+  assert.deepEqual(enginesListed(rekeyed.body), keyed);
+  assert.deepEqual(await heard(), [['Bearer key-of-a', null], ['Bearer key-of-b'], [null]]);
+});
+
+test('a node run from the command line takes each engine\'s key from its environment, never from its arguments', { timeout: TIMEOUT_MS }, async t => {
+  const [a, open] = await Promise.all([startKeyedEngine(t, 'key-of-a', 'model-a'), startKeyedEngine(t, '', 'model-open')]);
+  const dataDir = await scratchDir();
+  const env = { ...process.env, SIDECAR_ENGINE_KEYS: `${a.url}=key-of-a` };
+  const node = await startNodeProcess(t, dataDir, ['--nostr-relays', '', '--dht-bootstrap', '', '--iroh-relays', '', '--no-license-lookup', '--engine', a.url, '--engine', open.url], env);
+  const { body } = await request(node, 'GET', '/api/state');
+  assert.deepEqual(enginesListed(body), [[a.url, true, true, ['model-a']], [open.url, false, true, ['model-open']]]);
+  assert.deepEqual([await a.authorizations(), await open.authorizations()], [['Bearer key-of-a'], [null]]);
+  assert.deepEqual((await readJson(join(dataDir, 'settings.json'))).engine_keys, { [a.url]: 'key-of-a' });
+  await node.stop();
+
+  // An entry that names no engine stops the node before it starts, and what it was given is not repeated.
+  const given = `${a.url}=key-of-a stray-secret`;
+  const refused = await run(process.execPath, [join(ROOT, 'server/node.js'), '--port', '0', '--data-dir', dataDir], { env: { ...process.env, SIDECAR_ENGINE_KEYS: given } }).then(() => null, e => e);
+  assert.equal(refused?.code, 1);
+  assert.ok(refused.stderr.includes('SIDECAR_ENGINE_KEYS') && !refused.stderr.includes('stray-secret') && !refused.stderr.includes('key-of-a'), refused.stderr);
 });
 
 // Nodes that share one engine and one relay, at a pinned price so that credit figures are exact.
