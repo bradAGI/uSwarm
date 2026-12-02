@@ -8,7 +8,7 @@ The peer that answers a request reads the prompt and the reply in plain text: yo
 
 ## What the whole network can see
 
-Every request that costs credits leaves a receipt signed by both peers, and nodes pass receipts on. Anyone on the network can learn who served whom, how much, on which model and when; never the text. Yours are in `receipts.jsonl` in the data directory.
+Every request that costs something leaves a receipt signed by both peers, and nodes pass receipts on. Anyone on the network can learn who served whom, how much, on which model and when; never the text. Yours are in `receipts.jsonl` in the data directory.
 
 ## Credit and its limits
 
@@ -16,7 +16,7 @@ Each node decides what to honor: work done for it or for a peer that served it, 
 
 - Credit reaches two hops, no further.
 - Fake identities behind one real peer can draw up to twice what that peer served you.
-- The same work can briefly be spent with several nodes; `unconfirmed_credit_cap` bounds what each honors at a time.
+- The same work can briefly be spent with several nodes; `receipt_credit_cap` bounds what each honors at a time.
 - A consumer can refuse to sign a receipt; after three in a row your node stops serving it.
 
 ## The content check
@@ -72,10 +72,10 @@ Sidecar is software you run. The project holds no key and no funds, routes no pa
 
 What it does not do, so that you know:
 
-- **No refunds.** Nothing in Sidecar returns a payment, and bought credit cannot be turned back into money.
+- **No refunds.** Nothing in Sidecar returns a payment, and bought credit, though counted in dollars, cannot be turned back into money.
 - **A payment buys credit, not an answer.** If the provider's content check then declines your request, the credit stays with that provider.
 - **Buying costs standing elsewhere.** A paid request leaves the same receipt as any other, so other nodes count it as something you were served.
 - **A provider can take a payment and not serve.** Your node then pays it nothing more until it restarts, and the day's cap bounds the loss. The same holds for a peer refused over the sanctions list: after a restart it can be tried again, and is refused again.
 - **An interrupted settlement needs an RPC server.** A provider that stops between settling a payment and recording it finds the transfer on the chain when it is back. Without an RPC server it cannot, and the payment stays marked as being settled, uncredited.
 - **Facilitators that want a login are not supported,** nor is being paid at a contract wallet.
-- **Untried with real money.** Payments have run only on a test chain on one machine, never on Base or through a real facilitator. The disclosure's wording has not been read by a lawyer, and the proposed price is a round number, not a market rate.
+- **Untried with real money.** Payments have run only on a test chain on one machine, never on Base or through a real facilitator. The disclosure's wording has not been read by a lawyer, and suggested prices rest on one day's market figures.
