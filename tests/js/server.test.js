@@ -329,9 +329,18 @@ test('an Anthropic tool use whose input nests too deep to write as arguments is 
   assert.throws(() => anthropic.messages(body), InvalidRequest);
 });
 
-test('an Anthropic tool choice whose type is a list nested too deep to write as text is refused as invalid', () => {
-  const type = JSON.parse(`${'['.repeat(100_000)}"auto"${']'.repeat(100_000)}`);
-  assert.throws(() => anthropic.messages({ max_tokens: 1, messages: [{ role: 'user', content: 'Hi' }], tool_choice: { type } }), InvalidRequest);
+test('an Anthropic field given as a list nested too deep to write as text is refused as invalid', () => {
+  const deep = JSON.parse(`${'['.repeat(100_000)}"auto"${']'.repeat(100_000)}`);
+  const asking = fields => ({ max_tokens: 1, messages: [{ role: 'user', content: 'Hi' }], ...fields });
+  const saying = block => asking({ messages: [{ role: 'user', content: [block] }] });
+  const bodies = {
+    tool_choice: asking({ tool_choice: { type: deep } }),
+    tool: asking({ tools: [{ type: deep, name: 'f' }] }),
+    block: saying({ type: deep }),
+    media_type: saying({ type: 'image', source: { type: 'base64', media_type: deep, data: 'AAAA' } }),
+    data: saying({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: deep } }),
+  };
+  for (const [field, body] of Object.entries(bodies)) assert.throws(() => anthropic.messages(body), InvalidRequest, field);
 });
 
 test('a body that is not a JSON object is refused as a bad request on every route that reads one', async t => {
