@@ -449,6 +449,9 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   .form { grid-template-columns: minmax(0, 1fr); }
   .form .hint, .form .payment-actions, .form .recent-payments { grid-column: 1; }
   .tabs button { padding: 0 10px; }
+  /* Settings has too many sections for one row: they wrap, like the views above, rather than hide past the edge. */
+  #settings-tabs { flex-wrap: wrap; }
+  #settings-tabs button { flex: 1 0 auto; margin-bottom: -1px; border-bottom: 1px solid var(--border); }
   .strip.model-filters { display: flex; }
   .composer label span { display: none; }
   /* Explore's filters wait behind a button, above the cards, and a card stacks its figures under its name. */
