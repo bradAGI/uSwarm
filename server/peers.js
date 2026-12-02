@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 
 import { billedRequest, worstCaseTokens } from '../lib/credits.js';
 import { newNonce } from '../lib/identity.js';
-import { boundedMultiplier, farAboveTypical, postedPrice, steppedMultiplier, typicalPrice, withinPriceLimit } from '../lib/pricing.js';
+import { basePrice, boundedMultiplier, farAboveTypical, postedPrice, steppedMultiplier, typicalPrice, withinPriceLimit } from '../lib/pricing.js';
 import {
   BUSY_REFUSAL, CAPABILITIES, CAPABILITY_REFUSAL, CONTENT_REFUSAL, COUNTERSIGN_REFUSAL, CREDIT_REFUSAL, IMAGES_REFUSAL, PRICE_REFUSAL, Reply,
   capabilitiesNeeded, deltaFits, wireDeltas,
@@ -345,7 +345,7 @@ export class PeerNetwork extends EventEmitter {
 
   // What this node asks per token for one of its models right now.
   price(model) {
-    return postedPrice(model.facts.file_bytes, this.#multiplier(model.model_id));
+    return postedPrice(basePrice(model.facts.file_bytes, this.#settings.get('model_prices')[model.name]), this.#multiplier(model.model_id));
   }
 
   // The ranking as this node sees it, from its own dealings and the receipts it holds.

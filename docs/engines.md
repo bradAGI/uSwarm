@@ -14,4 +14,4 @@ Sidecar finds engines running on this device at their usual addresses and lists 
 
 Anything else that speaks the OpenAI API works the same way. vLLM listens on port 8000 by default, which is also Sidecar's; give one of them another port (`npm start -- --port 8001`).
 
-Set `SIDECAR_ENGINE_API_KEY` if your engines need a bearer token.
+An engine that needs a bearer key, such as one behind an authenticating HTTPS tunnel, takes it in Settings, Engines, beside its address. Each key is sent to its own engine only, stored in `settings.json` (readable by its owner only), never shown in the page again, and forgotten when the engine is taken off the list. A node run from the command line can take keys from the environment instead: `SIDECAR_ENGINE_KEYS="https://engine.example/v1=<key> ..."`, never from an option, since a command line is visible to every user of the machine.

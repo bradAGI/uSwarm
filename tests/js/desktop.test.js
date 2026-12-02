@@ -12,10 +12,11 @@ import { privateKeyToAccount } from 'viem/accounts';
 
 import { summarize } from '../../lib/activity.js';
 import { fromBaseUnits } from '../../lib/money.js';
+import { BASE_PRICE, defaultPrice } from '../../lib/pricing.js';
 import { modelIdOf } from '../../server/engines.js';
 import { SHARING } from '../../server/sharing.js';
 import { startChain } from './chain.js';
-import { CHAT, ENGINES, MODEL, MODEL_FINGERPRINT, MODEL_ID, ROOT, joinAsPeer, pushedStateWhen, request, scratchDir, sharing, startNode, startRelay, stateWhen } from './helpers.js';
+import { CHAT, ENGINES, MODEL, MODEL_FINGERPRINT, MODEL_ID, ROOT, joinAsPeer, pushedStateWhen, request, scratchDir, sharing, startKeyedEngine, startNode, startRelay, stateWhen } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;
 // Port 0: a free port, so the test never collides with a desktop app that is already open.
@@ -259,6 +260,44 @@ const HOSTILE_REPLY = [
   '| <svg onload="window.hostileRan = 1"> |\n|---|\n| <iframe srcdoc="<script>parent.hostileRan = 1</script>"></iframe> |',
   '[honest](https://example.com/)',
 ].join('\n\n');
+
+test('an engine behind a key is added with its key in the settings, and its model is given a size and a price of its own', { timeout: TIMEOUT_MS }, async t => {
+  const engine = await startKeyedEngine(t, 'tunnel-key', 'remote-model');
+  const { page, profile, node } = await launchApp(t, ALONE);
+  await acceptNotice(page);
+
+  await page.locator('#nav [data-filter="all"]').click();
+  await page.locator('#add-engine').click();
+  await page.locator('#engine-address').fill(engine.url);
+  await page.locator('#engine-key').fill('tunnel-key');
+  await answered(page, page.locator('#engine-add').click());
+  // The engine answered only because it was sent its key, which is stored and never sent back.
+  const listed = await pushedStateWhen(node, state => state.engines[0]?.models.length === 1);
+  assert.deepEqual([listed.engines[0].has_key, await engine.authorizations()], [true, ['Bearer tunnel-key']]);
+  assert.deepEqual((await readJson(join(profile, 'settings.json'))).engine_keys, { [engine.url]: 'tunnel-key' });
+  assert.ok(!JSON.stringify(await stateOf(node)).includes('tunnel-key'));
+
+  // Its size is unknown, so it starts at the base price, until its owner states the size of its weights.
+  await page.locator('#nav [data-filter="local"]').click();
+  await page.locator('#models-tbody tr').click();
+  assert.equal((await stateOf(node)).engines[0].models[0].price, BASE_PRICE);
+  await page.locator('#model-size').fill('66');
+  await answered(page, page.locator('#model-pane [data-set-size]').click());
+  assert.deepEqual((await readJson(join(profile, 'settings.json'))).model_sizes, { 'remote-model': 66e9 });
+  const sized = (await stateOf(node)).engines[0].models[0];
+  assert.deepEqual([sized.facts.file_bytes, sized.facts.size_stated, sized.price], [66e9, true, defaultPrice(66e9)]);
+
+  // Or names a price of its own.
+  await page.locator('#model-price').fill('40');
+  await answered(page, page.locator('#model-pane [data-set-price]').click());
+  assert.deepEqual((await readJson(join(profile, 'settings.json'))).model_prices, { 'remote-model': 40 });
+  assert.equal((await stateOf(node)).engines[0].models[0].price, 40);
+  // An empty price goes back to the default.
+  await page.locator('#model-price').fill('');
+  await answered(page, page.locator('#model-pane [data-set-price]').click());
+  const [model] = (await stateOf(node)).engines[0].models;
+  assert.deepEqual([(await readJson(join(profile, 'settings.json'))).model_prices, model.price], [{}, model.default_price]);
+});
 
 test('the desktop app keeps conversations apart, stops a reply on request and draws replies safely', { timeout: TIMEOUT_MS }, async t => {
   // The page leaves sampling to the engine, so the engine is set to sample greedily: the same request gets the same reply.

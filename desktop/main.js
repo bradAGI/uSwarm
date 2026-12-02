@@ -92,7 +92,7 @@ async function run() {
   await app.whenReady();
   const updates = new Updates();
   const node = await startSidecar({
-    dataDir: app.getPath('userData'), port, apiKey: process.env.SIDECAR_ENGINE_API_KEY, shell: shellFor(updates),
+    dataDir: app.getPath('userData'), port, shell: shellFor(updates),
   });
   const { sidecar } = node;
   for (const event of POWER_EVENTS) powerMonitor.on(event, () => sidecar.shellChanged());

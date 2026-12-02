@@ -8,18 +8,18 @@ export const LOADED_CHECK_MS = 30_000;
 
 // Which of this node's models are loaded in an engine's memory right now: the ones that
 // answer without first spending seconds or minutes reading their weights. Emits `changed`
-// when that changes for any model.
+// when that changes for any model. `keyOf(url)` is the bearer key of the engine at `url`.
 export class LoadedModels extends EventEmitter {
   #registry;
-  #apiKey;
+  #keyOf;
   #timer;
   #loaded = new Map(); // model id -> true, false, or null when no engine serving it says
   #checking = Promise.resolve();
 
-  constructor({ registry, apiKey, intervalMs = LOADED_CHECK_MS }) {
+  constructor({ registry, keyOf, intervalMs = LOADED_CHECK_MS }) {
     super();
     this.#registry = registry;
-    this.#apiKey = apiKey;
+    this.#keyOf = keyOf;
     this.#timer = setInterval(() => this.check(), intervalMs);
     this.#timer.unref();
   }
@@ -42,7 +42,7 @@ export class LoadedModels extends EventEmitter {
   }
 
   async #check() {
-    const answers = await Promise.all(this.#registry.status().map(async engine => ({ engine, loaded: await loadedModels(engine.url, this.#apiKey) })));
+    const answers = await Promise.all(this.#registry.status().map(async engine => ({ engine, loaded: await loadedModels(engine.url, this.#keyOf(engine.url)) })));
     const now = new Map();
     // Two engines may hold the same weights: the model is loaded if either has it in memory.
     for (const { engine, loaded } of answers) {

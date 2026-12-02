@@ -34,11 +34,17 @@ const PEER_ID = /^[0-9a-f]{32}$/;
 const EVERY_INTERFACE = ['0.0.0.0', '::'];
 // Probes cost credits, so no setting may spend them faster than this.
 const MAX_SPOT_CHECKS_PER_MINUTE = 60;
+const MAX_ENGINE_KEY_LENGTH = 4096;
+// What an Authorization header can carry after "Bearer ": visible ASCII, no spaces.
+const ENGINE_KEY = /^[\x21-\x7e]*$/;
 
 export const DEFAULT_SETTINGS = {
   nickname: '',
   // Base URLs of OpenAI-compatible inference servers, e.g. http://localhost:11434/v1
   engines: [],
+  // Bearer keys of the engines that need one, by engine URL. Each is sent to its own engine only,
+  // is never shown back, and goes when its engine is taken off the list.
+  engine_keys: {},
   // Nostr relays where nodes post their addresses to find each other.
   nostr_relays: DEFAULT_NOSTR_RELAYS,
   // Entry points to the BitTorrent DHT, the other place where nodes find each other, each as host:port.
@@ -55,6 +61,14 @@ export const DEFAULT_SETTINGS = {
   max_tokens: 2048,
   // Names of models, as the engines report them, that are offered to peers. A model is private until its owner lists it here.
   shared_models: [],
+  // The owner's base price of a model, in credits per token, by the name its engine reports, in
+  // place of the default one its size gives (lib/pricing.js). Demand moves it like any other.
+  model_prices: {},
+  // The owner's statement of a model's size, in bytes of weights, by the name its engine
+  // reports, for a model whose size this node cannot read (one behind an engine on another
+  // machine). It is used only while the size is unknown (server/model-facts.js): a size read
+  // from the weights or reported by the engine always wins.
+  model_sizes: {},
   // For a model from Hugging Face whose card is not on this device, ask huggingface.co once what
   // license the repository declares. Only the repository's name and revision are sent.
   license_lookup: true,
@@ -156,6 +170,12 @@ function isHostAndPort(value) {
 
 const isPeerIdList = v => Array.isArray(v) && v.length <= MAX_OWN_MACHINES && v.every(id => typeof id === 'string' && PEER_ID.test(id));
 const isModelList = v => Array.isArray(v) && v.length <= MAX_SHARED_MODELS && v.every(name => typeof name === 'string');
+const isMap = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isEngineKeys = v => isMap(v) && Object.keys(v).length <= MAX_URLS
+  && Object.entries(v).every(([url, key]) => isUrl(url, ['http:', 'https:']) && typeof key === 'string' && key.length <= MAX_ENGINE_KEY_LENGTH && ENGINE_KEY.test(key));
+// A map from model names, as many as may be shared, to positive whole numbers.
+const isPerModel = v => isMap(v) && Object.keys(v).length <= MAX_SHARED_MODELS
+  && Object.entries(v).every(([name, number]) => name.length <= MAX_NAME_LENGTH && Number.isSafeInteger(number) && number > 0);
 const positiveInteger = [v => Number.isInteger(v) && v > 0, 'Must be a positive integer'];
 const positiveNumber = [v => Number.isFinite(v) && v > 0, 'Must be a positive number'];
 const boolean = [v => typeof v === 'boolean', 'Must be true or false'];
@@ -174,6 +194,7 @@ function isAsset(v) {
 const RULES = {
   nickname: [v => typeof v === 'string' && v.length <= MAX_NICKNAME_LENGTH, `Must be ${MAX_NICKNAME_LENGTH} characters or less`],
   engines: [urlList(['http:', 'https:']), 'Each engine must be an http or https URL'],
+  engine_keys: [isEngineKeys, `Must map at most ${MAX_URLS} engine URLs each to a key of up to ${MAX_ENGINE_KEY_LENGTH} visible characters without spaces, or to "" to remove it`],
   nostr_relays: [urlList(['ws:', 'wss:']), 'Each Nostr relay must be a ws or wss URL'],
   dht_bootstrap: [v => Array.isArray(v) && v.length <= MAX_URLS && v.every(isHostAndPort), 'Each DHT bootstrap node must be host:port'],
   iroh_relays: [urlList(['http:', 'https:']), 'Each iroh relay must be an http or https URL'],
@@ -192,6 +213,8 @@ const RULES = {
   spot_check_every: [v => Number.isSafeInteger(v) && v >= 0, 'Must be a whole number of requests, or 0 for no spot checks'],
   spot_checks_per_minute: [v => Number.isInteger(v) && v >= 0 && v <= MAX_SPOT_CHECKS_PER_MINUTE, `Must be a whole number from 0 to ${MAX_SPOT_CHECKS_PER_MINUTE}`],
   shared_models: [isModelList, `Must be a list of at most ${MAX_SHARED_MODELS} model names`],
+  model_sizes: [isPerModel, `Must map at most ${MAX_SHARED_MODELS} model names each to a size in whole bytes, 1 or more`],
+  model_prices: [isPerModel, `Must map at most ${MAX_SHARED_MODELS} model names each to a whole number of credits per token, 1 or more`],
   license_lookup: boolean,
   start_at_login: boolean,
   share_when_idle: boolean,
@@ -223,6 +246,7 @@ const RULES = {
 
 // What must hold between settings that are each acceptable, as [setting to blame, whether it holds, reason].
 const TOGETHER = [
+  ['engine_keys', s => Object.keys(s.engine_keys).every(url => s.engines.includes(url)), 'Each key must belong to one of the engines'],
   ['price_ceiling', s => s.price_ceiling >= s.price_floor, 'Must be at least price_floor'],
   // A budget smaller than one newcomer's credit would cut that credit short without saying so.
   ['newcomer_budget', s => s.newcomer_budget >= -s.refuse_threshold, 'Must be at least the credit one newcomer gets (refuse_threshold, without its sign)'],
@@ -243,6 +267,14 @@ export class InvalidSettings extends Error {
   }
 }
 
+// The engine keys after a change. The page never sees the keys held, so a change names only
+// those it sets, and "" for those it removes. An engine taken off the list takes its key along;
+// a key the change sets for an engine not on the list is kept here, to be refused as a whole.
+function engineKeys(current, changed, engines) {
+  return Object.fromEntries(Object.entries({ ...current, ...changed })
+    .filter(([url, key]) => key !== '' && (engines.includes(url) || Object.hasOwn(changed, url))));
+}
+
 // Returns `current` with `patch` applied. Throws InvalidSettings unless every key in `patch` is
 // a known setting with an acceptable value and the result still makes sense as a whole.
 function applySettings(current, patch) {
@@ -253,6 +285,7 @@ function applySettings(current, patch) {
   }
   const next = { ...current, ...structuredClone(patch) };
   if (!Object.keys(errors).length) {
+    next.engine_keys = engineKeys(current.engine_keys, patch.engine_keys ?? {}, next.engines);
     for (const [key, holds, reason] of TOGETHER) if (!holds(next)) errors[key] = reason;
   }
   if (Object.keys(errors).length) throw new InvalidSettings(errors);

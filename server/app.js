@@ -45,7 +45,7 @@ const VERDICT_TOKENS = 16;
 //   setLoginItem(on)  registers the app to start at login; absent where that cannot be done
 // The shell calls `sidecar.shellChanged()` when any of what it reports may have changed.
 // Resolves to { sidecar, url, close }.
-export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings: initial = {}, apiKey, ollamaUrl = OLLAMA_URL, hubUrl = HUB_URL, replyInactivityMs, countersignTimeoutMs, paymentConfirmationMs, sanctionsRefreshMs, shell = null }) {
+export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings: initial = {}, ollamaUrl = OLLAMA_URL, hubUrl = HUB_URL, replyInactivityMs, countersignTimeoutMs, paymentConfirmationMs, sanctionsRefreshMs, shell = null }) {
   await mkdir(dataDir, { recursive: true });
   const identity = await loadOrCreateIdentity(join(dataDir, 'identity.json'));
   const settings = await SettingsStore.open(join(dataDir, 'settings.json'));
@@ -67,8 +67,10 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
   const spotChecks = await SpotChecks.open(join(dataDir, 'spot-checks.json'), settings);
   const memory = await NetworkMemory.open(join(dataDir, 'network-memory.json'));
   const facts = await ModelFacts.open(join(dataDir, 'model-facts.json'), { lookup: { baseUrl: hubUrl, enabled: () => settings.get('license_lookup') } });
-  const registry = new EngineRegistry(apiKey, facts);
-  const loaded = new LoadedModels({ registry, apiKey });
+  // Each engine is sent its own key only, so one engine never learns another's.
+  const keyOf = url => settings.get('engine_keys')[url];
+  const registry = new EngineRegistry(keyOf, facts);
+  const loaded = new LoadedModels({ registry, keyOf });
   // Both files are the owner's own statements, read once: a change takes effect when the node starts again.
   const licenseOverrides = await loadLicenseOverrides(join(dataDir, 'licenses.json'));
   const licenses = model => licenseOf(model, licenseOverrides);

@@ -57,7 +57,24 @@ const USAGE = `Usage: node server/node.js [options]
   Options given here are saved as settings; the Settings page changes the same values.
   Payments are switched on in the page, or through its API, after the disclosure there is accepted;
   the RPC URL is set there too, because a command line is visible to every user of the machine.
-  SIDECAR_ENGINE_API_KEY is sent as a bearer token to the engines when set.`;
+  For the same reason an engine's bearer key is given in the environment, never as an option:
+  SIDECAR_ENGINE_KEYS="<engine url>=<key> ..." (pairs separated by spaces) sets the key of each
+  engine named, which must be one of the engines. Each key is sent to its own engine only.`;
+
+// The environment variable that carries engines' keys, and what separates an engine's URL from its key.
+const ENGINE_KEYS_VARIABLE = 'SIDECAR_ENGINE_KEYS';
+const KEY_SEPARATOR = '=';
+
+// The engine keys given in the environment, as the `engine_keys` setting takes them. A bad
+// entry is reported without its text, which may be a key.
+function engineKeysFrom(value) {
+  const entries = value.split(/\s+/).filter(Boolean).map(entry => {
+    const at = entry.indexOf(KEY_SEPARATOR);
+    if (at < 1) throw new InvalidSettings({ engine_keys: `Each entry of ${ENGINE_KEYS_VARIABLE} must be <engine url>${KEY_SEPARATOR}<key>` });
+    return [entry.slice(0, at), entry.slice(at + 1)];
+  });
+  return Object.fromEntries(entries);
+}
 
 function readOptions() {
   const { values } = parseArgs({
@@ -126,6 +143,7 @@ function readOptions() {
     nostr_relays: values['nostr-relays']?.split(',').filter(Boolean),
     dht_bootstrap: values['dht-bootstrap']?.split(',').filter(Boolean),
     iroh_relays: values['iroh-relays']?.split(',').filter(Boolean),
+    engine_keys: process.env[ENGINE_KEYS_VARIABLE] && engineKeysFrom(process.env[ENGINE_KEYS_VARIABLE]),
   };
   return {
     dataDir: values['data-dir'],
@@ -136,7 +154,7 @@ function readOptions() {
 }
 
 async function main() {
-  const node = await startSidecar({ ...readOptions(), apiKey: process.env.SIDECAR_ENGINE_API_KEY });
+  const node = await startSidecar(readOptions());
   // One JSON object on the first line, so a program that starts the node can find it.
   console.log(JSON.stringify({ event: 'ready', peer_id: node.sidecar.peerId, url: node.url }));
   console.log(`Sidecar is running. Open ${node.url}`);

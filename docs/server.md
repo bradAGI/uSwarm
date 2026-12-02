@@ -81,7 +81,7 @@ journalctl -u sidecar -f
 sudoedit /etc/sidecar/sidecar.env   # then: sudo systemctl restart sidecar
 ```
 
-The options file is created once and never overwritten. It sets the engines, the port, the relays and the engines' bearer token; every line starts commented out, and a value set there is applied at each start, over what the Settings page saved.
+The options file is created once and never overwritten. It sets the engines, the port, the relays and the engines' keys (`SIDECAR_ENGINE_KEYS`); every line starts commented out, and a value set there is applied at each start, over what the Settings page saved.
 
 Other options: `--prefix <dir>`, `--source <directory or tarball>` to install from a copy you already have, `--repo <url>` for a mirror, `--no-start` to write the service without starting it. Running the installer again upgrades in place and keeps your options and data.
 
