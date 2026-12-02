@@ -163,9 +163,7 @@ export class ApiKeys extends EventEmitter {
     if (perMinute !== null && recent.length >= perMinute) {
       throw new ApiKeyError(429, `This key may make ${perMinute} requests a minute`, Math.ceil((recent[recent.length - perMinute] + MINUTE_MS - now) / 1000));
     }
-    if (perDay !== null && this.#tokensOn(key.id, dayOf(now)) >= perDay) {
-      throw new ApiKeyError(429, `This key has used its ${perDay} tokens for the day (UTC)`, Math.ceil((DAY_MS - (now % DAY_MS)) / 1000));
-    }
+    this.#assertDayLeft(key, now);
     if (perMinute !== null) this.#recent.set(key.id, [...recent, now]);
     this.#count(key.id, now, { requests: 1 });
   }
@@ -181,9 +179,11 @@ export class ApiKeys extends EventEmitter {
   }
 
   // The most tokens a reply may still have today under the key's limit, or null when it has none.
+  // Throws ApiKeyError (429) when none are left, which requests admitted together can bring about.
   replyTokensLeft(key, now = Date.now()) {
+    this.#assertDayLeft(key, now);
     const perDay = key.limits.tokens_per_day;
-    return perDay === null ? null : Math.max(0, perDay - this.#tokensOn(key.id, dayOf(now)));
+    return perDay === null ? null : perDay - this.#tokensOn(key.id, dayOf(now));
   }
 
   // Counts what a request through key `id` used: tokens read and written, and credits spent on peers.
@@ -209,6 +209,13 @@ export class ApiKeys extends EventEmitter {
   close() {
     if (this.#timer) this.#write();
     return this.#saving;
+  }
+
+  #assertDayLeft(key, now) {
+    const perDay = key.limits.tokens_per_day;
+    if (perDay !== null && this.#tokensOn(key.id, dayOf(now)) >= perDay) {
+      throw new ApiKeyError(429, `This key has used its ${perDay} tokens for the day (UTC)`, Math.ceil((DAY_MS - (now % DAY_MS)) / 1000));
+    }
   }
 
   #tokensOn(id, day) {

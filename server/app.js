@@ -4,12 +4,14 @@ import { join } from 'node:path';
 import { Reply } from '../lib/protocol.js';
 import { OLLAMA_URL } from './detect.js';
 import { Accounting } from './accounting.js';
+import { ApiKeys } from './api-keys.js';
 import { Cashier } from './cashier.js';
 import { Cluster } from './cluster.js';
 import { EngineError, EngineRegistry } from './engines.js';
 import { Groups } from './groups.js';
 import { HUB_URL } from './hf-hub.js';
-import { createHttpServer } from './http.js';
+import { createHttpServer, createKeyServer } from './http.js';
+import { KeyListener } from './key-listener.js';
 import { loadOrCreateIdentity } from './identity-store.js';
 import { Ledger } from './ledger.js';
 import { ModelFacts } from './model-facts.js';
@@ -94,7 +96,11 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
   network.admits = () => sharing.admits();
   const starter = new Starter({ engineUrl: ollamaUrl });
   const cluster = new Cluster({ settings, network });
-  const sidecar = new Sidecar({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, groups, loaded, shell });
+  const apiKeys = await ApiKeys.open(join(dataDir, 'api-keys.json'));
+  // The sidecar is made before its keyed server, which answers through it.
+  let sidecar = null;
+  const keyListener = new KeyListener(() => createKeyServer(sidecar));
+  sidecar = new Sidecar({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, groups, loaded, apiKeys, keyListener, shell });
 
   // A fingerprint that took time to work out changes the model's id, and a license that was looked up
   // changes what may be shared and sold; peers and the page are then told.
@@ -104,6 +110,13 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
   await sidecar.refreshEngines();
   const server = createHttpServer(sidecar);
   await new Promise((resolve, reject) => server.once('error', reject).listen(port, host, resolve));
+  // A keyed listener that cannot have its address leaves the rest of the node running; the page says why.
+  try {
+    await keyListener.listen(settings.get('api_listen'));
+  } catch (e) {
+    if (e.syscall !== 'listen') throw e;
+    console.error(`[api keys] the keyed API is not listening: ${e.message}`);
+  }
   let closing = null;
   const shutDown = async () => {
     facts.off('changed', reidentify);
@@ -112,7 +125,7 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
     await new Promise(resolve => server.close(resolve));
     await sidecar.stop();
     // The process may exit as soon as this resolves.
-    await Promise.all([accounting.close(), memory.close()]);
+    await Promise.all([accounting.close(), memory.close(), apiKeys.close()]);
     cashier.close();
   };
   return {

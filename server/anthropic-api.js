@@ -14,7 +14,7 @@ const newId = prefix => `${prefix}_${randomUUID().replaceAll('-', '')}`;
 const SKIPPED_BLOCKS = ['thinking', 'redacted_thinking'];
 const TOOL_CHOICES = { auto: 'auto', any: 'required', none: 'none' };
 // Anthropic's error type for each status this node answers with.
-const ERROR_TYPES = { 400: 'invalid_request_error', 401: 'authentication_error', 403: 'permission_error', 404: 'not_found_error', 413: 'request_too_large', 415: 'invalid_request_error', 422: 'invalid_request_error', 503: 'overloaded_error' };
+const ERROR_TYPES = { 400: 'invalid_request_error', 401: 'authentication_error', 403: 'permission_error', 404: 'not_found_error', 413: 'request_too_large', 415: 'invalid_request_error', 422: 'invalid_request_error', 429: 'rate_limit_error', 503: 'overloaded_error' };
 
 function refuse(message) {
   throw new InvalidRequest(message);

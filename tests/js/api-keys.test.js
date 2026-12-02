@@ -76,8 +76,9 @@ test('a key\'s tokens a day are counted by UTC day: once they are spent its requ
   keys.admit(held, NOON);
   keys.used(id, { prompt_tokens: 10, completion_tokens: 20, credits: 0 }, NOON);
   const midnight = Date.parse('2026-12-03T00:00:00Z');
-  assert.throws(() => keys.admit(held, NOON), e => refused(429)(e) && e.retryAfter === (midnight - NOON) / 1000);
-  assert.equal(keys.replyTokensLeft(held, NOON), 0);
+  for (const asked of [() => keys.admit(held, NOON), () => keys.replyTokensLeft(held, NOON)]) {
+    assert.throws(asked, e => refused(429)(e) && e.retryAfter === (midnight - NOON) / 1000);
+  }
   keys.admit(held, midnight);
   assert.equal(keys.replyTokensLeft(held, midnight), 100);
   // Without the limit nothing is cut.

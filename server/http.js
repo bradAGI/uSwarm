@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { ACTIVITY_PERIODS } from '../lib/activity.js';
 import { InvalidRequest } from '../lib/protocol.js';
 import * as anthropic from './anthropic-api.js';
+import { ApiKeyError } from './api-keys.js';
 import { ClusterError } from './cluster.js';
 import { GroupError } from './groups.js';
 import * as openai from './openai-api.js';
@@ -111,22 +112,22 @@ async function readJson(request) {
   return body;
 }
 
-// Answers an inference route: `translate` reads the body into the node's request and says how
-// to write the reply, whole (`whole(result)`) or streamed (`chunks(send)`, then `delta` per piece
-// and `end(result)`). Nothing is streamed before the first piece of the reply, so a request that
-// fails before then is still answered with an ordinary error status. A client that hangs up
-// cancels its request, down to the engine that is answering it.
-async function answerInference(sidecar, request, response, translate, anthropicEvents) {
+// Answers an inference route through `infer` (`Sidecar.infer`, or its keyed form): `translate`
+// reads the body into the node's request and says how to write the reply, whole (`whole(result)`)
+// or streamed (`chunks(send)`, then `delta` per piece and `end(result)`). Nothing is streamed
+// before the first piece of the reply, so a request that fails before then is still answered with
+// an ordinary error status. A client that hangs up cancels its request, down to the engine that is answering it.
+async function answerInference(infer, request, response, translate, anthropicEvents) {
   const { model, mode, route, stream, request: inference, whole, chunks } = translate(await readJson(request));
   const client = new AbortController();
   response.on('close', () => client.abort());
   const asked = { model, mode, route, request: inference, signal: client.signal };
-  if (!stream) return sendJson(response, 200, whole(await sidecar.infer(asked)));
+  if (!stream) return sendJson(response, 200, whole(await infer(asked)));
   const writer = chunks((data, event) => {
     if (!response.headersSent) response.writeHead(200, EVENT_STREAM_HEADERS);
     response.write(`${event ? `event: ${event}\n` : ''}data: ${JSON.stringify(data)}\n\n`);
   });
-  const result = await sidecar.infer({ ...asked, onDelta: writer.delta });
+  const result = await infer({ ...asked, onDelta: writer.delta });
   if (response.destroyed) return;
   writer.end(result);
   // OpenAI's stream ends with a marker; Anthropic's with its message_stop event.
@@ -262,6 +263,15 @@ export function createHttpServer(sidecar) {
       if ((await readJson(request)).confirm !== true) throw new HttpError(400, 'confirm must be true');
       return { recovery_key: await sidecar.walletRecoveryKey() };
     },
+    // API keys for the keyed listener. A new key is in this answer and nowhere else, ever.
+    'POST /api/keys': async request => {
+      const { name, limits } = await readJson(request);
+      return sidecar.createApiKey(name, limits);
+    },
+    'POST /api/keys/revoke': async request => {
+      await sidecar.revokeApiKey((await readJson(request)).id);
+      return sidecar.state();
+    },
   };
 
   async function handle(request, response) {
@@ -276,7 +286,7 @@ export function createHttpServer(sidecar) {
     }
     if (request.method === 'GET' && pathname === '/api/events') return streamState(sidecar, request, response);
     if (request.method === 'POST' && Object.hasOwn(INFERENCE_ROUTES, pathname)) {
-      return answerInference(sidecar, request, response, INFERENCE_ROUTES[pathname], pathname === '/v1/messages');
+      return answerInference(asked => sidecar.infer(asked), request, response, INFERENCE_ROUTES[pathname], pathname === '/v1/messages');
     }
     if (request.method === 'POST' && pathname === '/api/starter/pull') return streamStarterPull(sidecar, request, response);
     if (request.method === 'GET' && Object.hasOwn(STATIC_FILES, pathname)) {
@@ -290,22 +300,54 @@ export function createHttpServer(sidecar) {
   }
 
   return createServer((request, response) => {
-    handle(request, response).catch(e => {
-      const status = e instanceof HttpError || e instanceof ChatError || e instanceof StarterError || e instanceof ClusterError ? e.status
-        : e instanceof InvalidSettings || e instanceof GroupError || e instanceof InvalidRequest ? 400
-          // A payments request that cannot be met as things stand, such as accepting a disclosure that is no longer in force.
-          : e instanceof PaymentError ? 409 : 500;
-      if (status === 500) console.error('[http]', e);
-      // A reply that has begun, or a client that has left, cannot be given an error status any more.
-      if (response.headersSent || response.destroyed) return response.destroy();
-      const message = status === 500 ? 'Internal error' : e.message;
-      // Node drops a connection whose request was answered before its body was read, and a client
-      // that is not told so sends its next request on it and has that one reset.
-      if (!request.complete) response.setHeader('Connection', 'close');
-      const { pathname } = new URL(request.url, 'http://localhost');
-      if (speaksAnthropic(request, pathname)) return sendJson(response, status, anthropic.errorBody(status, message));
-      const details = e instanceof InvalidSettings ? { errors: e.errors } : e instanceof ChatError ? e.details : {};
-      sendJson(response, status, openai.errorBody(status, message, details));
-    });
+    handle(request, response).catch(e => answerError(request, response, e));
   });
+}
+
+// The key a client presents: Anthropic's SDKs send it as x-api-key, OpenAI's as a bearer token.
+function presentedKey({ headers }) {
+  return headers['x-api-key'] ?? headers.authorization?.match(/^Bearer (\S+)$/)?.[1];
+}
+
+// The keyed API: the inference routes and the model list, to whoever holds one of the owner's
+// keys (server/api-keys.js), and nothing else. It answers whatever host a request names, since it
+// is reached through the owner's own proxy or tunnel, and takes no page's word for anything: the
+// key is all that lets a request in. Every request is held to its key's limits before its body is
+// read, and is then answered as the owner's own would be, except that what it says is checked
+// as a stranger's is and it never pays (`Sidecar.inferForKey`).
+export function createKeyServer(sidecar) {
+  async function handle(request, response) {
+    const key = sidecar.apiKey(presentedKey(request));
+    const { pathname } = new URL(request.url, 'http://localhost');
+    if (request.method === 'GET' && pathname === '/v1/models') {
+      return sendJson(response, 200, (speaksAnthropic(request, pathname) ? anthropic : openai).modelList(sidecar.modelsFor(key)));
+    }
+    if (request.method !== 'POST' || !Object.hasOwn(INFERENCE_ROUTES, pathname)) throw new HttpError(404, 'Not found');
+    sidecar.admitKey(key);
+    return answerInference(asked => sidecar.inferForKey(key, asked), request, response, INFERENCE_ROUTES[pathname], pathname === '/v1/messages');
+  }
+
+  return createServer((request, response) => {
+    handle(request, response).catch(e => answerError(request, response, e));
+  });
+}
+
+// Answers a request that failed, in its API's own error shape, with the status that says why.
+function answerError(request, response, e) {
+  const status = e instanceof HttpError || e instanceof ChatError || e instanceof StarterError || e instanceof ClusterError || e instanceof ApiKeyError ? e.status
+    : e instanceof InvalidSettings || e instanceof GroupError || e instanceof InvalidRequest ? 400
+      // A payments request that cannot be met as things stand, such as accepting a disclosure that is no longer in force.
+      : e instanceof PaymentError ? 409 : 500;
+  if (status === 500) console.error('[http]', e);
+  // A reply that has begun, or a client that has left, cannot be given an error status any more.
+  if (response.headersSent || response.destroyed) return response.destroy();
+  const message = status === 500 ? 'Internal error' : e.message;
+  // Node drops a connection whose request was answered before its body was read, and a client
+  // that is not told so sends its next request on it and has that one reset.
+  if (!request.complete) response.setHeader('Connection', 'close');
+  if (e instanceof ApiKeyError && e.retryAfter !== null) response.setHeader('Retry-After', String(e.retryAfter));
+  const { pathname } = new URL(request.url, 'http://localhost');
+  if (speaksAnthropic(request, pathname)) return sendJson(response, status, anthropic.errorBody(status, message));
+  const details = e instanceof InvalidSettings ? { errors: e.errors } : e instanceof ChatError ? e.details : {};
+  sendJson(response, status, openai.errorBody(status, message, details));
 }
