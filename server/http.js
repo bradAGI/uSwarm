@@ -31,7 +31,7 @@ const EVENT_STREAM_HEADERS = { 'Content-Type': 'text/event-stream', 'Cache-Contr
 
 // Requests must name this machine in the Host header, which defeats DNS rebinding.
 const LOCAL_HOSTNAMES = ['localhost', '127.0.0.1', '[::1]'];
-// Room for a request at its largest (MAX_REQUEST_CHARS in lib/protocol.js) in any client's wording.
+// Room for a request at its largest (MAX_REQUEST_BYTES in lib/protocol.js) in any client's wording.
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const WALLET_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 // An export is offered as a file to keep, under a name that says what it is.

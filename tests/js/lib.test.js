@@ -8,7 +8,7 @@ import { fromBaseUnits, perMillionTokens, sumDecimals, toBaseUnits } from '../..
 import { MAX_PAYMENT_OPTIONS } from '../../lib/payment-wire.js';
 import { BASE_PRICE, DEMAND_DECAY, DEMAND_RISE, basePrice, defaultPrice, farAboveTypical, postedPrice, steppedMultiplier, typicalPrice, withinPriceLimit } from '../../lib/pricing.js';
 import {
-  FINGERPRINT_KINDS, InvalidRequest, MAX_EMBEDDING_INPUTS, MAX_EXCHANGED_PEERS, MAX_FRAGMENT_LENGTH, MAX_IMAGES, MAX_IMAGE_BYTES, MAX_REQUEST_CHARS, MAX_SCHEMA_CHARS, MAX_STOP_SEQUENCES, MAX_TOOLS, MAX_WANTED_MODELS, Reply, UNMETERED_REFUSAL,
+  FINGERPRINT_KINDS, InvalidRequest, MAX_EMBEDDING_INPUTS, MAX_EXCHANGED_PEERS, MAX_FRAGMENT_LENGTH, MAX_FRAME_BYTES, MAX_IMAGES, MAX_IMAGE_BYTES, MAX_REQUEST_BYTES, MAX_SCHEMA_CHARS, MAX_STOP_SEQUENCES, MAX_TOOLS, MAX_WANTED_MODELS, Reply, UNMETERED_REFUSAL,
   capabilitiesNeeded, contentText, imageCount, inferenceRequest, normalizeFingerprint, parseFrame, parseMessage, wireDeltas,
 } from '../../lib/protocol.js';
 import { NO_OBSERVATIONS, afterFailure, afterSuccess, inCooldown, rankProviders, successRate, tokensPerSecond } from '../../lib/provider-score.js';
@@ -693,6 +693,29 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
   assert.deepEqual([unknown.usage, unknown.finish_reason], [{ completion_tokens: 0, prompt_tokens: 0 }, 'stop']);
 });
 
+test('every request a node takes fits in one frame, whatever characters its text is in', async () => {
+  const [identity] = await newIdentities(1);
+  const sign = createSigner(identity.privateKey, newNonce());
+  const frameBytes = async request => Buffer.byteLength(JSON.stringify({ type: 'signed', ...(await sign(JSON.stringify({ ...REQUEST, request }))) }));
+  const asking = text => ({ ...CHAT_REQUEST, messages: [{ role: 'user', content: text }] });
+  // Each is written as more than one byte in a frame, by UTF-8 or by escaping in the message and again in the frame.
+  for (const character of ['x', '"', '\\', '\u0001', '漢', '\u{1F642}']) {
+    // As much of it as the limit would hold if JSON wrote it as it is.
+    const text = character.repeat(Math.floor(MAX_REQUEST_BYTES / (JSON.stringify(character).length - 2)));
+    const request = (() => {
+      try {
+        return inferenceRequest(asking(text));
+      } catch (e) {
+        if (e instanceof InvalidRequest) return null;
+        throw e;
+      }
+    })();
+    if (request) assert.ok(await frameBytes(request) <= MAX_FRAME_BYTES, `a request in ${JSON.stringify(character)} is ${await frameBytes(request)} bytes as a frame`);
+  }
+  // Plain text close to the limit is still taken.
+  assert.ok(await frameBytes(inferenceRequest(asking('x'.repeat(MAX_REQUEST_BYTES - 1024)))) <= MAX_FRAME_BYTES);
+});
+
 test('a request keeps the fields it was read for and nothing else, and says what is wrong with one it refuses', () => {
   // Fields nobody reads are left behind at every level, so no blob reaches an engine or a peer unread.
   const extra = {
@@ -743,7 +766,7 @@ test('a request keeps the fields it was read for and nothing else, and says what
     'content\\[0\\] must be \\{ type: "text", text \\}$': { ...CHAT_REQUEST, messages: [{ role: 'system', content: [image(10)] }] },
     'prompt must be': { kind: 'completion', prompt: ['a', 'b'], max_tokens: 1 },
     'input must be': { kind: 'embedding', input: ['one', ''] },
-    [`larger than the ${MAX_REQUEST_CHARS}`]: { ...CHAT_REQUEST, messages: [{ role: 'user', content: 'x'.repeat(MAX_REQUEST_CHARS) }] },
+    [`larger than the ${MAX_REQUEST_BYTES}`]: { ...CHAT_REQUEST, messages: [{ role: 'user', content: 'x'.repeat(MAX_REQUEST_BYTES) }] },
   };
   for (const [reason, request] of Object.entries(refused)) assert.throws(() => inferenceRequest(request), { name: 'Error', constructor: InvalidRequest, message: new RegExp(reason) });
   // Exactly at its limits, a request is taken.
