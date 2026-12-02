@@ -55,6 +55,10 @@ const BASES = {
   'base-forbidding': { card: { license: 'other', license_name: 'mnpl', license_link: 'https://mistral.ai/licences/MNPL-0.1.md', base_model: null, base_model_relation: null }, terms: 'Mistral Non-Production License' },
   'base-with-conditions': { card: { license: 'other', license_name: 'llama3', license_link: 'LICENSE', base_model: null, base_model_relation: null }, terms: 'Meta Llama 3 Community License' },
 };
+// The current card of a repository an owner states as the source of weights this node cannot read.
+const STATED_SOURCES = {
+  'stated-source': { card: { license: 'other', license_name: 'qwen-community-1.0', license_link: 'LICENSE', base_model: null, base_model_relation: null }, terms: 'Qwen Community License 1.0' },
+};
 const NOT_A_MODEL = ['renamed', 'missing-repo', 'missing-revision'];
 const KNOWN_LICENSES = 7;
 const NO_CHECK = { status: null, source: null, url: null, checked_at: null, failure: null, retry_at: null, reason: null };
@@ -115,8 +119,11 @@ async function settledFacts(facts, repo) {
 const currentCardUrl = (hub, repo) => `${hub.url}/api/models/${repo}/revision/${CURRENT_REVISION}?expand[]=cardData`;
 
 test('the hub\'s answers about real repositories are read for what their cards declare', () => {
-  assert.deepEqual(Object.keys(HUB_ANSWERS).sort(), [...Object.keys(DECLARED), ...Object.keys(BASES), ...NOT_A_MODEL].sort());
-  for (const [name, { card }] of Object.entries({ ...DECLARED, ...BASES })) assert.deepEqual(cardFromModelInfo(HUB_ANSWERS[name].body), card, name);
+  assert.deepEqual(Object.keys(HUB_ANSWERS).sort(), [...Object.keys(DECLARED), ...Object.keys(BASES), ...Object.keys(STATED_SOURCES), ...NOT_A_MODEL].sort());
+  for (const [name, { card, terms }] of Object.entries({ ...DECLARED, ...BASES, ...STATED_SOURCES })) {
+    assert.deepEqual(cardFromModelInfo(HUB_ANSWERS[name].body), card, name);
+    assert.equal(termsOf({ id: card.license, name: card.license_name, link: null }).license, terms, name);
+  }
   for (const name of NOT_A_MODEL) assert.equal(cardFromModelInfo(HUB_ANSWERS[name].body), null, name);
 });
 
@@ -342,7 +349,8 @@ test('with lookups turned off nothing is asked, and turning them on asks', async
 test('the source an owner states of weights this node cannot read is asked about at its current card, only while lookups are on, and its license is shown and never taken', { timeout: TIMEOUT_MS }, async t => {
   const hub = await startHubReplay(t);
   const engine = await startKeyedEngine(t, '', 'flashnext');
-  const remote = { url: engine.url.replace('127.0.0.1', '0.0.0.0'), stated: { sources: { flashnext: 'Qwen/Qwen2.5-0.5B' } } };
+  const source = targetOf(HUB_ANSWERS['stated-source']).repo;
+  const remote = { url: engine.url.replace('127.0.0.1', '0.0.0.0'), stated: { sources: { flashnext: source } } };
   let enabled = false;
   const facts = await openFacts(t, hub, { hubCache: await scratchDir(), enabled: () => enabled });
   const described = async () => (await facts.describe(remote, ['flashnext'])).get('flashnext');
@@ -354,10 +362,10 @@ test('the source an owner states of weights this node cannot read is asked about
   assert.deepEqual((await described()).source_license.check, LOOKING_UP);
   await asked;
   const read = await described();
-  assert.deepEqual((await hub.seen()).map(request => request.path), [currentCardUrl(hub, 'Qwen/Qwen2.5-0.5B').slice(hub.url.length)]);
-  assert.deepEqual([read.source_license.license?.id, read.source_license.check.status, read.source_license.check.source], ['apache-2.0', 'stated', 'hugging-face']);
+  assert.deepEqual((await hub.seen()).map(request => request.path), [currentCardUrl(hub, source).slice(hub.url.length)]);
+  assert.deepEqual([read.source_license.license?.name, read.source_license.check.status, read.source_license.check.source], ['qwen-community-1.0', 'stated', 'hugging-face']);
   const license = licenseOf({ name: 'flashnext', facts: read });
-  assert.deepEqual([license.license, license.sharing, license.stated_source.license, license.stated_source.model], ['unknown', 'unknown', 'Apache-2.0', 'Qwen/Qwen2.5-0.5B']);
+  assert.deepEqual([license.license, license.sharing, license.stated_source.license, license.stated_source.model], ['unknown', 'unknown', STATED_SOURCES['stated-source'].terms, source]);
 });
 
 test('lookups are on until the owner turns them off, and the choice is kept', async () => {

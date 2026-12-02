@@ -6,7 +6,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { LICENSE_TERMS, PERMISSIONS, termsOf } from '../../server/license-terms.js';
-import { CHECK_STATUSES, InvalidLicenseOverrides, LICENSE_SOURCES, NOT_LOOKED_UP_REASONS, licenseOf, loadLicenseOverrides, maySell, mayShare } from '../../server/licenses.js';
+import { CHECK_STATUSES, InvalidLicenseOverrides, LICENSE_SOURCES, NOT_LOOKED_UP_REASONS, allowsSharing, licenseOf, loadLicenseOverrides, maySell, mayShare } from '../../server/licenses.js';
 import { scratchDir } from './helpers.js';
 
 const UNKNOWN = { license: 'unknown', paid_serving: 'unknown', sharing: 'unknown', conditions: [], source_url: null };
@@ -41,6 +41,16 @@ test('a model is under the license it declares, whatever it is called', () => {
   assert.deepEqual(licenseOf(declaring(research)), {
     license: LICENSE_TERMS.mnpl.name, paid_serving: 'forbidden', sharing: 'forbidden', conditions: LICENSE_TERMS.mnpl.conditions, source_url: LICENSE_TERMS.mnpl.text_url, declared: research, provenance: from('model-file'), base_check: null, stated_source: null,
   });
+});
+
+test('a model under the Qwen Community License is never sold, and shared only when its owner asks', () => {
+  // As Qwen/Qwen3.8-Flash-Next's card declares it: the hub's `other`, with the name beside it and a link relative to the repository.
+  const community = { id: 'other', name: 'qwen-community-1.0', link: null };
+  const record = licenseOf(declaring(community));
+  assert.deepEqual([record.license, record.paid_serving, record.sharing, record.source_url], [
+    LICENSE_TERMS['qwen-community-1.0'].name, 'forbidden', 'unknown', 'https://huggingface.co/Qwen/Qwen3.8-Flash-Next/raw/main/LICENSE',
+  ]);
+  assert.deepEqual([maySell(record), mayShare(record), allowsSharing(record)], [false, true, false]);
 });
 
 test('every license says where it was read, and one that is undeclared or unread is shared for credit and never sold', () => {

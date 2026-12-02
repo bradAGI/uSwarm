@@ -156,11 +156,23 @@ export const LICENSE_TERMS = {
     conditions: ['Research and evaluation only; commercial use needs a license from Alibaba Cloud'],
     text_url: `${HF}/Qwen/Qwen2.5-3B-Instruct/raw/main/LICENSE`,
   },
+  // Read on 2026-12-02 (blob 9557a89, last changed in commit 34567a4). Clause 2: whoever
+  // "conducts a Model as a Service ... business" needs "a separate license from Qwen before
+  // Using the Software ... for any commercial purpose", and Model as a Service is "giving a
+  // third party access to language model inference ... via API ... in a manner that allows
+  // such third parties to exercise meaningful control over the inputs, parameters", which is
+  // what serving a peer is. Selling it is therefore not granted here, as with `qwen-research`.
+  // Serving peers for credit is not plainly a business or a commercial purpose, nor plainly
+  // not one, so sharing is unknown. Clause 1 sets the notice and the naming conditions.
   'qwen-community-1.0': {
     name: 'Qwen Community License 1.0',
     paid_serving: 'forbidden',
     sharing: 'unknown',
-    conditions: ['Giving third parties access to inference for a commercial purpose needs a separate license from Qwen'],
+    conditions: [
+      'Serving inference to third parties for any commercial purpose needs a separate license from Qwen',
+      'Display the model\'s name prominently in a commercial product or service above 100 million monthly active users or US$20 million monthly revenue',
+      KEEP_NOTICES,
+    ],
     text_url: `${HF}/Qwen/Qwen3.8-Flash-Next/raw/main/LICENSE`,
   },
   'lfm1.0': {

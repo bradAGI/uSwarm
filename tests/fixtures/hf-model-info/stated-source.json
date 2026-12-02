@@ -1,0 +1,7 @@
+{
+  "url": "https://huggingface.co/api/models/Qwen/Qwen3.8-Flash-Next/revision/main?expand[]=cardData",
+  "fetched": "2026-12-02",
+  "status": 200,
+  "location": null,
+  "body": "{\"_id\":\"6a8bffdb39eb84b2b2755a6e\",\"id\":\"Qwen/Qwen3.8-Flash-Next\",\"cardData\":{\"library_name\":\"transformers\",\"license\":\"other\",\"license_name\":\"qwen-community-1.0\",\"license_link\":\"LICENSE\",\"pipeline_tag\":\"image-text-to-text\"}}"
+}
