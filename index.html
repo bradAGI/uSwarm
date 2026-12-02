@@ -777,7 +777,7 @@ import { conversationModel, conversationTitle, newConversation, requestMessages,
 import { esc } from './lib/html.js';
 import { isListingId, meetsBits } from './lib/listings.js';
 import { markdownBlocks } from './lib/markdown.js';
-import { needsAttention, servesNothing, shareChoice, shareState } from './lib/model-status.js';
+import { engineHost, needsAttention, servesNothing, shareChoice, shareState } from './lib/model-status.js';
 import { fromBaseUnits, perMillionTokens, toBaseUnits } from './lib/money.js';
 import { sseEvents } from './lib/sse.js';
 
@@ -848,9 +848,11 @@ async function api(method, path, body) {
 let state = null;
 
 // Where a model runs, as { tone, text }: here, or at peers.
+// Where a model runs: on peers, on this machine, or on another machine one of its engines is on.
+// Whether it can serve is the Sharing column's to say.
 function runsOn(model) {
   if (!model.local) return { tone: 'peer', text: plural(model.peers, 'peer') };
-  return model.capabilities?.chat === false ? { tone: 'err', text: 'Cannot chat' } : { tone: 'ok', text: 'This device' };
+  return { tone: 'ok', text: engineHost(model.source) ?? 'This device' };
 }
 
 // What needs the owner's attention, worked out once for each state the node pushes (lib/model-status.js).
@@ -1495,7 +1497,10 @@ const openListings = new Set();
 // Where a row runs, as { tone, text }: a listing of several copies here or at its providers.
 function rowRunsOn(row) {
   if (!row.listing) return runsOn(row);
-  return row.local ? { tone: 'ok', text: 'This device' } : { tone: 'peer', text: plural(row.listing.providers, 'peer') };
+  if (!row.local) return { tone: 'peer', text: plural(row.listing.providers, 'peer') };
+  // Copies of one model can sit on different machines: name each once.
+  const places = [...new Set(row.copies.map(copy => runsOn(copy).text))];
+  return { tone: 'ok', text: places.join(', ') };
 }
 
 const rowName = row => row.listing?.name ?? row.name;

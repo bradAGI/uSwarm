@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { SERVICES, needsAttention, shareChoice, shareState } from '../../lib/model-status.js';
+import { SERVICES, engineHost, needsAttention, shareChoice, shareState } from '../../lib/model-status.js';
 
 const PERMISSIONS = ['allowed', 'unknown', 'forbidden'];
 const CAPABILITIES = [
@@ -70,4 +70,15 @@ test('what needs attention is a model shared with no known license, one its owne
   assert.equal(attention.count, attention.models.size + 1);
   // A node whose models are all private and whose engines answer has nothing to look at.
   assert.equal(needsAttention([{ url: 'http://a/v1', error: null, models: models.filter(model => !model.share_requested) }]).count, 0);
+});
+
+test('an engine on this machine has no host to name, and one on another machine is named by its host', () => {
+  for (const url of ['http://localhost:8080/v1', 'http://127.0.0.1:11434/v1', 'http://127.1.2.3:8000/v1', 'http://[::1]:8080/v1', 'http://LOCALHOST:8080/v1']) {
+    assert.equal(engineHost(url), null, url);
+  }
+  assert.equal(engineHost('http://192.168.0.198:8900/v1'), '192.168.0.198');
+  assert.equal(engineHost('https://ai-server.local/v1'), 'ai-server.local');
+  assert.equal(engineHost('http://[fd00::5]:8000/v1'), '[fd00::5]');
+  // An address that is not a URL names nothing rather than throwing while the list is drawn.
+  assert.equal(engineHost('not a url'), null);
 });
