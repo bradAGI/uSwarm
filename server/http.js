@@ -25,6 +25,7 @@ const STATIC_FILES = {
   '/lib/explore.js': ['lib/explore.js', 'text/javascript; charset=utf-8'],
   '/lib/html.js': ['lib/html.js', 'text/javascript; charset=utf-8'],
   '/lib/listings.js': ['lib/listings.js', 'text/javascript; charset=utf-8'],
+  '/lib/quantization.js': ['lib/quantization.js', 'text/javascript; charset=utf-8'],
   '/lib/standard-copy.js': ['lib/standard-copy.js', 'text/javascript; charset=utf-8'],
   '/lib/markdown.js': ['lib/markdown.js', 'text/javascript; charset=utf-8'],
   '/lib/model-status.js': ['lib/model-status.js', 'text/javascript; charset=utf-8'],

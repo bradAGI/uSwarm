@@ -14,6 +14,7 @@ import { dirname, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 
 import { normalizeFingerprint } from '../../lib/protocol.js';
+import { normalizeQuantization } from '../../lib/quantization.js';
 import { Engine, modelIdOf, publicName } from '../../server/engines.js';
 import { readGguf } from '../../server/gguf-header.js';
 import { countWeights, findSnapshot, hubCacheDir, readConfig } from '../../server/hf-snapshot.js';
@@ -32,7 +33,7 @@ const OLLAMA_MANIFEST_TYPE = 'application/vnd.docker.distribution.manifest.v2+js
 const OLLAMA_WEIGHTS_TYPE = 'application/vnd.ollama.image.model';
 // The weights of SmolLM-135M-Instruct, as its publisher's files and every GGUF made from them count them.
 const SMOLLM_PARAMETERS = 134_515_008;
-const EVERY_FIELD = ['format', 'parameters', 'bits_per_weight', 'file_bytes', 'active_bytes', 'architecture', 'declared_name', 'license', 'license_check', 'base_models', 'base_licenses', 'converted_from', 'repository', 'source_license', 'fingerprint', 'manifest_digest'];
+const EVERY_FIELD = ['format', 'parameters', 'bits_per_weight', 'quantization', 'file_bytes', 'active_bytes', 'architecture', 'declared_name', 'license', 'license_check', 'base_models', 'base_licenses', 'converted_from', 'repository', 'source_license', 'fingerprint', 'manifest_digest'];
 const COMMIT = 'a'.repeat(40);
 const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] };
 const run = promisify(execFile);
@@ -67,6 +68,19 @@ async function whenFingerprinted(facts, engine, names) {
   }
 }
 
+// Closes `facts` once no file in `paths` is still being hashed: a hash that lands after a
+// second ModelFacts has opened the same store would write it from under that one.
+async function closedWhenHashed(facts, paths) {
+  for (const path of paths) {
+    for (;;) {
+      const ready = once(facts, 'changed');
+      if (!(await facts.ofGgufFile(path)).hashing) break;
+      await ready;
+    }
+  }
+  await facts.close();
+}
+
 async function scratchModel() {
   const path = join(await scratchDir(), 'model.gguf');
   await copyFile(MODEL, path);
@@ -84,7 +98,9 @@ async function cachedCard(cacheDir, repoId, frontMatter) {
 
 function assertWellFormed(facts) {
   assert.ok(facts.source === null || SOURCES.includes(facts.source));
-  assert.deepEqual(Object.keys(facts).sort(), ['source', 'hashing', 'size_stated', 'source_stated', ...EVERY_FIELD].sort());
+  assert.deepEqual(Object.keys(facts).sort(), ['source', 'hashing', 'size_stated', 'source_stated', 'quantization_stated', ...EVERY_FIELD].sort());
+  // Whatever quantization a node reads or is told is one a peer would accept on the wire.
+  assert.deepEqual(normalizeQuantization(facts.quantization), facts.quantization);
   if (facts.license) assert.ok(facts.license.id !== null || facts.license.name !== null);
   // Every model says what was checked for its license: a license found says where, and only a lookup has a URL.
   const check = facts.license_check;
@@ -143,6 +159,8 @@ test('a GGUF file gives the facts in its header, and its fingerprint once the fi
     format: 'gguf',
     parameters: MODEL_PARAMETERS,
     bits_per_weight: 32,
+    // The file states no file type; its tensors are 32-bit floats.
+    quantization: { label: 'F32', bits: 32, scheme: 'fp' },
     file_bytes: (await stat(MODEL)).size,
     // Every weight of a model without experts is read for every token.
     active_bytes: (await stat(MODEL)).size,
@@ -161,10 +179,10 @@ test('a GGUF file gives the facts in its header, and its fingerprint once the fi
 
   // The first answer does not wait for the file to be read; it says the fingerprint is on its way.
   const ready = once(facts, 'changed');
-  assert.deepEqual(await facts.ofGgufFile(MODEL), { ...known, fingerprint: null, hashing: true, size_stated: false, source_stated: false });
+  assert.deepEqual(await facts.ofGgufFile(MODEL), { ...known, fingerprint: null, hashing: true, size_stated: false, source_stated: false, quantization_stated: false });
   await ready;
   const read = await facts.ofGgufFile(MODEL);
-  assert.deepEqual(read, { ...known, fingerprint: MODEL_FINGERPRINT, hashing: false, size_stated: false, source_stated: false });
+  assert.deepEqual(read, { ...known, fingerprint: MODEL_FINGERPRINT, hashing: false, size_stated: false, source_stated: false, quantization_stated: false });
   assert.equal(termsOf(read.license), UNKNOWN_TERMS);
   assertWellFormed(read);
 });
@@ -185,7 +203,7 @@ test('a mixture-of-experts file gives the size its engine reads per token, also 
   };
   const first = await ModelFacts.open(store);
   assert.deepEqual(await sizesOf(first), [size, size - expertBytes * 3 / 4]);
-  await first.close();
+  await closedWhenHashed(first, [model]);
 
   // What the version before this one kept of a header says nothing of experts.
   const kept = await readJson(store);
@@ -399,6 +417,96 @@ test('a model card declares the license, and the repository and its revision are
   assert.equal((await facts.ofCachedRepo('someone/dangling')).source, null);
 });
 
+// Bytes per element of the safetensors dtypes written below (Dtype in safetensors/src/tensor.rs).
+const DTYPE_BYTES = { F32: 4, BF16: 2, F16: 2, F8_E4M3: 1, I32: 4, U32: 4, U8: 1 };
+
+// A safetensors file of `tensors`, each [name, dtype, elements], all zero.
+async function writtenSafetensors(path, tensors) {
+  let offset = 0;
+  const header = Object.fromEntries(tensors.map(([name, dtype, elements]) => {
+    const begin = offset;
+    offset += elements * DTYPE_BYTES[dtype];
+    return [name, { dtype, shape: [elements], data_offsets: [begin, offset] }];
+  }));
+  const json = Buffer.from(JSON.stringify(header));
+  const length = Buffer.alloc(8);
+  length.writeBigUInt64LE(BigInt(json.length));
+  await writeFile(path, Buffer.concat([length, json, Buffer.alloc(offset)]));
+}
+
+// A repository in a Hugging Face cache of its own, holding `config` as its config.json and the safetensors `tensors`.
+async function cachedWeights(cacheDir, repoId, config, tensors) {
+  await cachedCard(cacheDir, repoId, 'license: apache-2.0');
+  const snapshot = join(cacheDir, `models--${repoId.replaceAll('/', '--')}`, 'snapshots', COMMIT);
+  await writeFile(join(snapshot, 'config.json'), JSON.stringify(config));
+  await writtenSafetensors(join(snapshot, 'model.safetensors'), tensors);
+}
+
+test('weights in the Hugging Face cache are the quantization their config states, or else the type most of their bytes are stored as', async () => {
+  const hubCache = await scratchDir();
+  // Each config.json is the repository's own, saved in tests/fixtures/hf-config at the revision named; the
+  // weights beside it are stored as that repository's are, at a few elements per tensor.
+  const repositories = {
+    'Qwen/Qwen2.5-0.5B-Instruct-AWQ': ['db09cd27ead7fee40cdee309693cf83601b9c899', 'I32', { label: 'AWQ 4-bit', bits: 4, scheme: 'int' }],
+    'Qwen/Qwen2.5-0.5B-Instruct-GPTQ-Int4': ['c34a4a91629f09f73a285f32dbd26106b033c654', 'I32', { label: 'GPTQ 4-bit', bits: 4, scheme: 'int' }],
+    'Qwen/Qwen2.5-0.5B-Instruct-GPTQ-Int8': ['c68601e5424e69cdaa6e073673e3c94db27b4397', 'I32', { label: 'GPTQ 8-bit', bits: 8, scheme: 'int' }],
+    'Qwen/Qwen3-0.6B-FP8': ['e5be08033360965ceca7b0ffd72d521a51331ce0', 'F8_E4M3', { label: 'FP8', bits: 8, scheme: 'fp' }],
+    'RedHatAI/Llama-3.2-1B-Instruct-FP8-dynamic': ['e23d444f8d7da0a3e556cae44a7d3c46f127e642', 'F8_E4M3', { label: 'FP8', bits: 8, scheme: 'fp' }],
+    'RedHatAI/Qwen3-8B-NVFP4': ['e391349c110709b87bfc2ad2fde3f50dc5839fd8', 'U8', { label: 'NVFP4', bits: 4, scheme: 'nvfp' }],
+    'openai/gpt-oss-20b': ['6cee5e81ee83917806bbde320786a8fb61efebee', 'U8', { label: 'MXFP4', bits: 4, scheme: 'mxfp' }],
+    'unsloth/Qwen3-0.6B-bnb-4bit': ['5161cad8c3aa1c6aed824ab88d2dd07d516338d0', 'U8', { label: 'bnb NF4', bits: 4, scheme: null }],
+    'mlx-community/Qwen3-0.6B-8bit': ['11de96878523501bcaa86104e3c186de07ff9068', 'U32', { label: '8-bit (g64)', bits: 8, scheme: 'int' }],
+    'mlx-community/gpt-oss-20b-MXFP4-Q8': ['773a7da77e569019bb0fd17a554b263738d669a3', 'U32', { label: 'MXFP4', bits: 4, scheme: 'mxfp' }],
+    // Unquantized: the config's dtype is a declaration, and the weights' own say what they are.
+    'mlx-community/Qwen3-0.6B-bf16': ['42096995f6402fde107068cf530136fe64b604f8', 'BF16', { label: 'BF16', bits: 16, scheme: 'bf' }],
+    'Qwen/Qwen3-0.6B': ['c1899de289a04d12100db370d81485cdf75e47ca', 'BF16', { label: 'BF16', bits: 16, scheme: 'bf' }],
+  };
+  const facts = await openFacts({ hubCache });
+  for (const [repository, [, dtype, expected]] of Object.entries(repositories)) {
+    const config = await readJson(join(ROOT, 'tests/fixtures/hf-config', `${repository.replace('/', '--')}.json`));
+    // A norm kept at full precision beside the weights, as every one of these repositories keeps its norms.
+    await cachedWeights(hubCache, repository, config, [['model.norm.weight', 'BF16', 4], ['model.layers.0.mlp.down_proj.weight', dtype, 64]]);
+    const read = await facts.ofCachedRepo(repository);
+    assert.deepEqual([read.quantization, read.quantization_stated], [expected, false], repository);
+    assertWellFormed(read);
+  }
+  // Weights stored otherwise than their config declares are what they are.
+  await cachedWeights(hubCache, 'someone/f32', { torch_dtype: 'bfloat16' }, [['model.norm.weight', 'BF16', 4], ['w', 'F32', 64]]);
+  assert.deepEqual((await facts.ofCachedRepo('someone/f32')).quantization, { label: 'F32', bits: 32, scheme: 'fp' });
+  // A config whose quantization this node cannot read, and weights in packed words with no config to unpack them, say nothing.
+  await cachedWeights(hubCache, 'someone/packed', { model_type: 'llama' }, [['w', 'U32', 16]]);
+  await cachedWeights(hubCache, 'someone/odd', { quantization_config: { quant_method: '<script>' } }, [['w', 'U8', 16]]);
+  await cachedWeights(hubCache, 'someone/hqq', { quantization_config: { quant_method: 'hqq' } }, [['w', 'U8', 16]]);
+  assert.deepEqual(await Promise.all(['someone/packed', 'someone/odd', 'someone/hqq'].map(async repo => (await facts.ofCachedRepo(repo)).quantization)),
+    [null, null, { label: 'hqq', bits: null, scheme: null }]);
+  // A card alone, with no weights, is no quantization either.
+  await cachedCard(hubCache, 'someone/card-only', 'license: mit');
+  assert.equal((await facts.ofCachedRepo('someone/card-only')).quantization, null);
+});
+
+test('a GGUF file is the quantization its header states, or else the one llama.cpp takes its tensors for, also where an earlier version remembered its header without them', async () => {
+  const dir = await scratchDir();
+  const store = join(dir, 'model-facts.json');
+  const quantized = join(dir, 'q8.gguf');
+  await run('llama-quantize', [MODEL, quantized, 'Q8_0']);
+  const q8 = { label: 'Q8_0', bits: 8, scheme: 'int' };
+  // The same tensors, with the file type taken out of the header.
+  const unstated = await rewrittenGguf(quantized, join(dir, 'unstated.gguf'), { 'general.file_type': null });
+  assert.equal((await readGguf(unstated)).metadata['general.file_type'], undefined);
+  const first = await ModelFacts.open(store);
+  const quantizationOf = async (facts, path) => (await facts.ofGgufFile(path)).quantization;
+  assert.deepEqual([await quantizationOf(first, quantized), await quantizationOf(first, unstated)], [q8, q8]);
+  // The fixture states no file type and holds 32-bit floats.
+  assert.deepEqual(await quantizationOf(first, MODEL), { label: 'F32', bits: 32, scheme: 'fp' });
+  await closedWhenHashed(first, [quantized, unstated, MODEL]);
+
+  // What the version before this one kept of a header says nothing of its tensors' types.
+  const kept = await readJson(store);
+  delete kept.files[unstated].header.common_tensor_type;
+  await writeFile(store, JSON.stringify(kept));
+  assert.deepEqual(await quantizationOf(await ModelFacts.open(store), unstated), q8);
+});
+
 test('the Hugging Face cache is found the way huggingface_hub finds it', () => {
   assert.equal(hubCacheDir({ HF_HUB_CACHE: '/a', HF_HOME: '/b', XDG_CACHE_HOME: '/c' }), '/a');
   assert.equal(hubCacheDir({ HF_HOME: '/b', XDG_CACHE_HOME: '/c' }), join('/b', 'hub'));
@@ -434,6 +542,8 @@ test('an MLX model is fingerprinted by the repository and the revision the Huggi
 
   assert.deepEqual([served.source, served.format, served.parameters, served.architecture], ['hf-cache', 'safetensors', SMOLLM_PARAMETERS, 'llama']);
   assert.ok(served.bits_per_weight > 4 && served.bits_per_weight < 5, String(served.bits_per_weight));
+  const { bits, group_size: groupSize } = (await readConfig(MLX_SNAPSHOT.dir)).quantization;
+  assert.deepEqual(served.quantization, { label: `${bits}-bit (g${groupSize})`, bits, scheme: 'int' });
   assert.deepEqual([served.fingerprint, served.repository, served.hashing], [{ kind: 'hf-revision', value: `${MLX_MODEL.toLowerCase()}@${revision}` }, MLX_MODEL, false]);
   assert.equal(described.get('org/never-downloaded').source, null);
   assertWellFormed(served);
@@ -466,6 +576,23 @@ test('an owner states the size of a model whose weights this node cannot read, a
   assert.deepEqual(await sizeOf(engine.url, engine.model, statedSizes), [read, false]);
   const reported = await sizeOf(engine.url.replace('127.0.0.1', '0.0.0.0'), engine.model, statedSizes);
   assert.ok(reported[0] !== null && reported[0] !== 66e9 && reported[1] === false, String(reported));
+});
+
+test('an owner states the quantization of a model whose weights this node cannot read, from a fixed list, and never overrides one it read', { timeout: TIMEOUT_MS }, async t => {
+  const [engine, silent] = await Promise.all([ENGINES['llama-server'](t), startKeyedEngine(t, '', 'remote-model')]);
+  const facts = await openFacts({ hubCache: await scratchDir() });
+  const quantizationOf = async (url, name, quantizations) => {
+    const described = await describedBy(facts, { url, stated: { quantizations } }, name);
+    assertWellFormed(described);
+    return [described.quantization, described.quantization_stated];
+  };
+  assert.deepEqual(await quantizationOf(silent.url, silent.model), [null, false]);
+  assert.deepEqual(await quantizationOf(silent.url, silent.model, { [silent.model]: 'Q4_K_M' }), [{ label: 'Q4_K_M', bits: 4, scheme: 'int' }, true]);
+  assert.deepEqual(await quantizationOf(silent.url, silent.model, { [silent.model]: 'FP8' }), [{ label: 'FP8', bits: 8, scheme: 'fp' }, true]);
+  // A label that is not on the list states nothing.
+  assert.deepEqual(await quantizationOf(silent.url, silent.model, { [silent.model]: 'q4_k_m' }), [null, false]);
+  // The file's own header stands, whatever the owner stated.
+  assert.deepEqual(await quantizationOf(engine.url, engine.model, { [engine.model]: 'Q4_K_M' }), [{ label: 'F32', bits: 32, scheme: 'fp' }, false]);
 });
 
 test('an owner states the repository a model\'s weights were converted from, which is taken only where nothing read one and never lends the model a license', { timeout: TIMEOUT_MS }, async t => {
@@ -562,6 +689,9 @@ test('Ollama states the SHA-256 of the weights it holds, the same its registry p
   assert.ok(facts.bits_per_weight > 4 && facts.bits_per_weight < 8, String(facts.bits_per_weight));
   assert.ok(facts.file_bytes >= weights.size);
   assert.deepEqual([facts.license, facts.license_check.status, facts.license_check.source], [{ id: 'apache-2.0', name: null, link: null }, 'stated', 'ollama']);
+  // The file type its header states is the quantization Ollama names in its own details.
+  const shown = await (await fetch(`http://127.0.0.1:${port}/api/show`, { method: 'POST', body: JSON.stringify({ model: OLLAMA_MODEL }) })).json();
+  assert.deepEqual([facts.quantization?.label, facts.quantization_stated], [shown.details.quantization_level, false]);
   assertWellFormed(facts);
   assert.equal(described.get('never-pulled:latest').source, null);
 });

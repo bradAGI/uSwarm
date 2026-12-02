@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 
 import { ACTIVITY_PERIODS, activityRows, dayOf, periodStart } from '../lib/activity.js';
-import { asCopy, isListingId, listingIdOf, listingOf, localListings, meetsBits, networkListings } from '../lib/listings.js';
+import { asCopy, isListingId, listingIdOf, listingOf, localListings, meetsPrecision, networkListings } from '../lib/listings.js';
 import { dollars } from '../lib/money.js';
 import { farAboveTypical, suggestedPrice } from '../lib/pricing.js';
 import { DEFAULT_ROUTE, Reply } from '../lib/protocol.js';
@@ -288,7 +288,7 @@ export class Sidecar extends EventEmitter {
   async refreshEngines() {
     await this.#registry.refresh(
       [...this.#settings.get('engines'), ...this.#cluster.engineUrls()],
-      { sizes: this.#settings.get('model_sizes'), sources: this.#settings.get('model_sources') },
+      { sizes: this.#settings.get('model_sizes'), sources: this.#settings.get('model_sources'), quantizations: this.#settings.get('model_quantizations') },
     );
     await this.#loaded.check();
     // Does something only at the first listing after an upgrade from a version in which every model was shared.
@@ -334,8 +334,8 @@ export class Sidecar extends EventEmitter {
     // Sharing a model again is the owner's way of having it asked once more what it can do.
     await this.#registry.askAgain(after.shared_models.filter(name => !before.shared_models.includes(name)));
     // Lookups that were turned on start when the models are described again, a new key is used
-    // once the engine is asked again, and a stated size or source is taken when the models are described.
-    const described = ['model_sizes', 'model_sources', 'engine_keys'].some(key => !sameMap(before[key], after[key]));
+    // once the engine is asked again, and a stated size, source or quantization is taken when the models are described.
+    const described = ['model_sizes', 'model_sources', 'model_quantizations', 'engine_keys'].some(key => !sameMap(before[key], after[key]));
     if (described || !sameList(before.engines, after.engines) || before.license_lookup !== after.license_lookup) await this.refreshEngines();
     else this.#modelsChanged();
     if (before.start_at_login !== after.start_at_login) this.#shell?.setLoginItem?.(after.start_at_login);
@@ -406,8 +406,8 @@ export class Sidecar extends EventEmitter {
     const onNetwork = this.#network.models();
     const { locals, remotes } = this.#copiesOf(model, onNetwork);
     if (model === undefined && !locals.length) throw new ChatError(400, 'Name a model: no engine on this device serves one');
-    // A copy here that is below the request's least bits per weight is passed over, as a peer's would be.
-    const local = locals.find(({ model: own }) => meetsBits(own.facts.bits_per_weight, route.min_bits_per_weight));
+    // A copy here that is less precise than the request asks for is passed over, as a peer's would be.
+    const local = locals.find(({ model: own }) => meetsPrecision(own.facts, route));
     const streamAs = name => ({ signal, onDelta: delta => onDelta?.(delta, name) });
     try {
       if (local && mode !== 'p2p') {

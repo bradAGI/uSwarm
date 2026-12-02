@@ -42,6 +42,28 @@ test('the header of a real file gives its version, its general metadata and its 
   assert.equal(header.active_bytes, size);
 });
 
+test('the tensor type most tensors of a file have is the one llama-quantize chose for it, across all the shards of a split file', async () => {
+  // GGML_TYPE_F32, _Q8_0 and _BF16 in llama.cpp's ggml/include/ggml.h; LLAMA_FTYPE_MOSTLY_Q8_0 and _BF16 in include/llama.h.
+  const [F32, Q8_0, BF16] = [0, 8, 30];
+  const dir = await scratchDir();
+  assert.equal((await readGguf(MODEL)).common_tensor_type, F32);
+  for (const [type, tensorType, fileType] of [['Q8_0', Q8_0, 7], ['BF16', BF16, 32]]) {
+    const path = join(dir, `${type}.gguf`);
+    await run('llama-quantize', [MODEL, path, type]);
+    const header = await readGguf(path);
+    assert.deepEqual([header.common_tensor_type, header.metadata['general.file_type']], [tensorType, fileType], type);
+    // One shard of a few tensors may hold mostly others: the count is over every shard.
+    await run('llama-gguf-split', ['--split-max-tensors', '5', path, join(dir, `${type}-split`)]);
+    const shards = (await readdir(dir)).filter(name => name.startsWith(`${type}-split`)).sort();
+    assert.ok(shards.length > 2, type);
+    for (const shard of shards) assert.equal((await readGguf(join(dir, shard))).common_tensor_type, tensorType, `${type} ${shard}`);
+  }
+  // A file without tensors has no commonest type.
+  const empty = join(dir, 'empty.gguf');
+  await writtenGguf(empty, { metadata: { 'general.architecture': 'llama' }, tensors: [] });
+  assert.equal((await readGguf(empty)).common_tensor_type, null);
+});
+
 // A mixture-of-experts model in the shape llama.cpp writes one: each layer's experts stacked
 // in one tensor per projection, beside a router and weights every token goes through.
 const EXPERTS = 8;

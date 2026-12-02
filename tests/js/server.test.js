@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { generateKeyPair, identityFrom } from '../../lib/identity.js';
 import { WireSession } from '../../lib/peer-wire.js';
 import { InvalidRequest, MAX_NAME_LENGTH, parseMessage } from '../../lib/protocol.js';
+import { STATED_QUANTIZATIONS } from '../../lib/quantization.js';
 import * as anthropic from '../../server/anthropic-api.js';
 import { MAX_BODY_BYTES } from '../../server/http.js';
 import { loadOrCreateIdentity } from '../../server/identity-store.js';
@@ -334,6 +335,19 @@ test('an owner\'s statement of where a model\'s weights came from is a Hugging F
     assert.equal(parseMessage(JSON.stringify({ type: 'catalog', models: [entry] })).models[0].converted_from, repo, repo);
   }
   assert.ok(taken > 100, String(taken));
+});
+
+test('an owner\'s statement of how a model is quantized is one of a fixed list of labels, by the model\'s name', async () => {
+  const path = join(await scratchDir(), 'settings.json');
+  const settings = await SettingsStore.open(path);
+  assert.deepEqual(settings.get('model_quantizations'), {});
+  const every = Object.fromEntries(STATED_QUANTIZATIONS.map((label, i) => [`m${i}`, label]));
+  await settings.update({ model_quantizations: every });
+  assert.deepEqual((await SettingsStore.open(path)).get('model_quantizations'), every);
+  const tooMany = Object.fromEntries(Array.from({ length: MAX_SHARED_MODELS + 1 }, (_, i) => [`m${i}`, 'Q4_K_M']));
+  for (const bad of [...['', 'q4_k_m', '4-bit', 'Q4_K_M ', 'constructor', 4, null, ['Q4_K_M']].map(label => ({ m: label })), [], null, tooMany]) {
+    await assert.rejects(settings.update({ model_quantizations: bad }), e => e instanceof InvalidSettings && Object.keys(e.errors).join() === 'model_quantizations', JSON.stringify(bad)?.slice(0, 80));
+  }
 });
 
 test('remembered peers are bounded in number and in age, most recently met kept, and survive a reopen', async () => {

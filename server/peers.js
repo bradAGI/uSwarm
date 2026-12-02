@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 
 import { billedRequest, longestReplyWithin, worstCaseTokens } from '../lib/credits.js';
 import { newNonce } from '../lib/identity.js';
-import { meetsBits } from '../lib/listings.js';
+import { meetsPrecision } from '../lib/listings.js';
 import {
   basePrice, boundedMultiplier, cheaperFirst, cost, farAboveTypical, median, postedPrice, samePrice, steppedMultiplier, typicalPrice, withinPriceLimit,
 } from '../lib/pricing.js';
@@ -73,7 +73,7 @@ const partyOf = session => ({ peerId: session.remotePeerId, publicKey: session.p
 const probeRequest = (messages, maxTokens) => ({ kind: 'chat', messages, max_tokens: maxTokens, temperature: 0, thinking: false });
 
 // The facts of a model that travel in a catalog entry.
-const ADVERTISED_FACTS = ['parameters', 'bits_per_weight', 'format', 'converted_from', 'repository', 'file_bytes', 'active_bytes', 'declared_name'];
+const ADVERTISED_FACTS = ['parameters', 'bits_per_weight', 'quantization', 'format', 'converted_from', 'repository', 'file_bytes', 'active_bytes', 'declared_name'];
 // Ollama pulls a model by the name it lists it under, so for a model read through Ollama that name is how others get it.
 const OLLAMA_SOURCE = 'ollama';
 
@@ -84,24 +84,28 @@ function licenseTermsOf(key) {
 }
 
 // What most of the peers serving a model say of it, for a model this node does not hold:
-// the middle figure, or the commonest wording. Null when none of them says.
+// the middle figure, or the commonest wording, a claim of several parts counted by all of them.
+// Null when none of them says.
 function commonClaim(claims) {
   const made = claims.filter(claim => claim !== null);
   if (!made.length) return null;
   if (typeof made[0] === 'number') return median(made);
   const uses = new Map();
-  for (const claim of made) uses.set(claim, (uses.get(claim) ?? 0) + 1);
-  return [...uses].sort(([a, usesA], [b, usesB]) => usesB - usesA || (a < b ? -1 : 1))[0][0];
+  for (const claim of made) {
+    const key = typeof claim === 'object' ? JSON.stringify(claim) : claim;
+    uses.set(key, { claim, count: (uses.get(key)?.count ?? 0) + 1 });
+  }
+  return [...uses].sort(([a, usesA], [b, usesB]) => usesB.count - usesA.count || (a < b ? -1 : 1))[0][1].claim;
 }
 
 const REFUSALS = new Map([
   [BUSY_REFUSAL, PeerUnavailable], [PRICE_REFUSAL, PeerRepriced], [CONTENT_REFUSAL, PeerDeclinedContent],
   [CAPABILITY_REFUSAL, PeerIncapable], [IMAGES_REFUSAL, PeerIncapable], [CREDIT_REFUSAL, PeerShortOfCredit],
 ]);
-// Whether an offer is one a request's route allows: within its price limit, part by part, and
-// of at least the bits per weight it asks for, which an offer that states none is not.
-const withinRoute = (offer, { max_price: limit, min_bits_per_weight: least }) =>
-  ['input', 'output'].every(part => !limit?.[part] || offer.price[part] <= limit[part]) && meetsBits(offer.bits_per_weight, least);
+// Whether an offer is one a request's route allows: within its price limit, part by part, and of
+// a copy as precise as it asks for (lib/listings.js), by what the offer claims of its weights.
+const withinRoute = (offer, route) =>
+  ['input', 'output'].every(part => !route.max_price?.[part] || offer.price[part] <= route.max_price[part]) && meetsPrecision(offer, route);
 const able = (offer, needed) => needed.every(capability => offer.capabilities.includes(capability));
 
 // How long a peer that is no longer admitted keeps its connection, for the news to reach it before the connection closes.
@@ -440,7 +444,7 @@ export class PeerNetwork extends EventEmitter {
     const checked = affordable.filter(candidate => !candidate.failedChecks);
     if (!checked.length) throw new PeerError('Every peer that serves this model within your price limit failed spot checks: its answers are not those of this model');
     const queue = routeProviders(checked.filter(({ offer }) => withinRoute(offer, route)), performance.now(), route);
-    if (!queue.length) throw new PeerExcluded('No peer that serves this model is one the request allows: its peers, price limit or least bits per weight rule out every one');
+    if (!queue.length) throw new PeerExcluded('No peer that serves this model is one the request allows: its peers, price limit, quantizations or least bits per weight rule out every one');
 
     const failures = [];
     // What each peer that refused for lack of credit asked, and the credit it says this node has there.

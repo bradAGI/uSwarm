@@ -154,8 +154,8 @@ export async function writtenGguf(target, { metadata, tensors }) {
 
 // Writes at `target` the model in the little-endian GGUF file `source` with other
 // metadata: the same tensors under a header in which each key of `metadata` (a string
-// value each) replaces the pair of that name or is added. It is another file, with other
-// bytes and another hash, that loads and answers like the first.
+// value each) replaces the pair of that name or is added, and a key given null is taken
+// out. It is another file, with other bytes and another hash, that loads and answers like the first.
 export async function rewrittenGguf(source, target, metadata) {
   const bytes = await readFile(source);
   let at = 8;
@@ -183,8 +183,9 @@ export async function rewrittenGguf(source, target, metadata) {
     string();
     at += 4 + 8 * bytes.readUInt32LE(at) + 4 + 8;
   }
-  const added = Object.entries(metadata).flatMap(([key, value]) => [ggufString(key), ...ggufValue(value)]);
-  const counts = [ggufUint64(tensors), ggufUint64(kept.length + Object.keys(metadata).length)];
+  const given = Object.entries(metadata).filter(([, value]) => value !== null);
+  const added = given.flatMap(([key, value]) => [ggufString(key), ...ggufValue(value)]);
+  const counts = [ggufUint64(tensors), ggufUint64(kept.length + given.length)];
   const header = Buffer.concat([bytes.subarray(0, 8), ...counts, ...kept, ...added, bytes.subarray(tableStart, at)]);
   await writeFile(target, Buffer.concat([header, Buffer.alloc(ggufAligned(header.length) - header.length), bytes.subarray(ggufAligned(at))]));
   return target;

@@ -550,6 +550,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
           <div class="explore-range"><span>$0</span><output id="explore-price-value" for="explore-price"></output></div>
         </fieldset>
         <fieldset><legend>Size</legend><div id="explore-sizes"></div></fieldset>
+        <fieldset><legend title="As a request names them in provider.quantizations">Quantization</legend><div id="explore-quantizations"></div></fieldset>
         <fieldset>
           <legend>License</legend>
           <label><input type="checkbox" id="explore-sharing" data-flag="sharing">Allows sharing</label>
@@ -870,12 +871,13 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 // happen in the node.
 import { ACTIVITY_PERIODS, DEFAULT_PERIOD, summarize } from './lib/activity.js';
 import { conversationModel, conversationTitle, newConversation, requestMessages, requestRouting, restoreConversations, trimConversations } from './lib/conversations.js';
-import { DEFAULT_FILTERS, EXPLORE_SORTS, SIZE_BUCKETS, apiKindOf, apiSnippet, catalogCapabilities, catalogEntries, filteredCatalog, highestOutputPrice, sortedCatalog } from './lib/explore.js';
+import { DEFAULT_FILTERS, EXPLORE_SORTS, OTHER_LEVEL, SIZE_BUCKETS, apiKindOf, apiSnippet, catalogCapabilities, catalogEntries, catalogQuantizations, filteredCatalog, highestOutputPrice, sortedCatalog } from './lib/explore.js';
 import { esc } from './lib/html.js';
 import { isListingId, meetsBits } from './lib/listings.js';
 import { markdownBlocks } from './lib/markdown.js';
 import { engineHost, needsAttention, servesNothing, shareChoice, shareState } from './lib/model-status.js';
 import { USD_DECIMALS, dollars, formatDollars, toBaseUnits } from './lib/money.js';
+import { STATED_QUANTIZATIONS, UNKNOWN_LEVEL } from './lib/quantization.js';
 import { sseEvents } from './lib/sse.js';
 
 const $ = id => document.getElementById(id);
@@ -1279,6 +1281,19 @@ function sourceFact(model) {
   return [['Converted from', `<span class="inline">${field}<button class="btn" data-set-source="${esc(model.name)}">Set</button></span> <span class="muted">${note}</span>`]];
 }
 
+// How a model's weights are quantized: for a local model what was read of it, or else the
+// owner's statement of it from a fixed list, which the owner can make, change or take back here.
+function quantizationFact(model) {
+  const label = model.quantization?.label;
+  if (!model.local) return ['Quantization', label ? `${esc(label)}, by the peers' account` : 'Not known'];
+  if (label && !model.quantization_stated) return ['Quantization', `${esc(label)}, read from the model`];
+  const options = ['<option value="">Not stated</option>', ...STATED_QUANTIZATIONS.map(stated => `<option${stated === label ? ' selected' : ''}>${esc(stated)}</option>`)].join('');
+  const note = model.quantization_stated
+    ? 'As you stated it. Peers are told this and nothing verifies it: requests that name quantization levels choose by it.'
+    : 'Not read from the model. If you know how its weights are quantized, state it so that requests that name quantization levels can choose it. Peers are told this and nothing verifies it.';
+  return ['Quantization', `<span class="inline"><select id="model-quantization" aria-label="How its weights are quantized">${options}</select><button class="btn" data-set-quantization="${esc(model.name)}">Set</button></span> <span class="muted">${note}</span>`];
+}
+
 // The two parts of a price, with what each is called where the owner sets it.
 const PRICE_PARTS = [['input', 'Input / M', 'to read'], ['output', 'Output / M', 'to write']];
 
@@ -1305,6 +1320,8 @@ const REVISION_KIND = 'hf-revision';
 
 // The file format where it was read, then the average bits per weight, as "GGUF 4.9-bit".
 const formatOf = model => [FORMATS[model.format], model.bits_per_weight && `${Number(model.bits_per_weight.toFixed(1))}-bit`].filter(Boolean).join(' ');
+// The quantization's label, where one was read, stated or claimed.
+const quantText = model => model.quantization?.label ?? '';
 
 // The license a model declares, by the name it is known under where the terms have been read.
 function licenseName(model) {
@@ -1467,8 +1484,8 @@ const NO_SELECTION = '<p class="empty">Select a model to see its details.</p>';
 // a chat with the listing then asks for. Kept for this page only.
 const leastBits = new Map();
 
-// A copy as the Providers tab names it: its format and precision, then its size.
-const copyLabel = model => [formatOf(model), fmtSize(model.file_bytes)].filter(Boolean).join(' · ') || model.name;
+// A copy as the Providers tab names it: its format and precision, its quantization, then its size.
+const copyLabel = model => [formatOf(model), quantText(model), fmtSize(model.file_bytes)].filter(Boolean).join(' · ') || model.name;
 
 // Every provider of every copy in `copies` (network models), the copies below the least bits
 // per weight chosen for the listing left out. The choice is offered where copies differ in it.
@@ -1534,6 +1551,7 @@ const MODEL_TABS = {
       ['Runs on', esc(model.local ? `${capitalized(placeOf(model))}, through ${model.source}` : `${model.source} on the network, by their account of it`)],
       ...(model.cluster ? [['Spread across', `This device and ${model.cluster.helpers.map(helper => esc(machineName(helper.peer_id))).join(', ')}, your own machines`]] : []),
       ['Format', esc(formatOf(model)) || 'Not known'],
+      quantizationFact(model),
       ['Parameters', model.parameters ? model.parameters.toLocaleString() : 'Not known'],
       ['Size', sizeText(model)],
       ['Peers', `${model.peers.toLocaleString()} serve${model.peers === 1 ? 's' : ''} this exact model${model.local ? ' besides you' : ''}`],
@@ -1660,6 +1678,10 @@ const MODEL_COLUMNS = [
     cell: row => `<td class="fit wide"${row.bits_per_weight ? ` title="${row.bits_per_weight} bits per weight on average"` : ''}>${esc(commonText(row, formatOf)) || '—'}</td>`,
   },
   {
+    key: 'quant', label: 'Quant', head: 'fit wide', title: 'How its weights are quantized: read from the model, or as its owner or its providers state it', sort: row => commonText(row, quantText),
+    cell: row => `<td class="fit wide"${row.quantization_stated ? ' title="As you stated it"' : ''}>${esc(commonText(row, quantText)) || '—'}</td>`,
+  },
+  {
     key: 'size', label: 'Size', head: 'fit num wide', sort: row => row.file_bytes ?? 0,
     cell: row => `<td class="fit num wide"${row.local && !row.listing && !row.file_bytes ? ' title="Size not known: the price suggested for it is a gigabyte\'s"' : row.size_stated ? ' title="As you stated it"' : ''}>${fmtSize(row.file_bytes) || '—'}</td>`,
   },
@@ -1703,7 +1725,7 @@ const MODEL_COLUMNS = [
 
 // Which columns this viewer shows and how the list is sorted: kept in this browser only.
 const MODEL_VIEW_KEY = 'sidecar_models_view';
-const DEFAULT_MODEL_VIEW = { columns: ['name', 'runs', 'peers', 'copies', 'input', 'output', 'speed', 'license', 'sharing'], sort: null, descending: false };
+const DEFAULT_MODEL_VIEW = { columns: ['name', 'runs', 'quant', 'peers', 'copies', 'input', 'output', 'speed', 'license', 'sharing'], sort: null, descending: false };
 
 function storedModelView() {
   const saved = storage.read(MODEL_VIEW_KEY, DEFAULT_MODEL_VIEW);
@@ -2003,6 +2025,8 @@ $('model-pane').addEventListener('click', e => {
   }
   const unshare = e.target.closest('[data-unshare]');
   if (unshare) return shareModels(unshare, state.settings.shared_models.filter(name => name !== unshare.dataset.unshare));
+  const quantization = e.target.closest('[data-set-quantization]');
+  if (quantization) return setPerModel(quantization, 'model_quantizations', [$('model-quantization')], quantization.dataset.setQuantization, $('model-quantization').value || undefined);
   const source = e.target.closest('[data-set-source]');
   if (source) return setPerModel(source, 'model_sources', [$('model-source')], source.dataset.setSource, $('model-source').value.trim() || undefined);
   const size = e.target.closest('[data-set-size]');
@@ -2055,6 +2079,8 @@ const EXPLORE_TABS = [['providers', 'Providers'], ['api', 'API'], ['about', 'Abo
 const UNKNOWN_LICENSE = 'unknown';
 
 const copiesText = count => `${count} ${count === 1 ? 'copy' : 'copies'}`;
+// A quantization level as the filter names it: OpenRouter's own as a request writes it, in capitals.
+const levelName = level => ({ [OTHER_LEVEL]: 'Other', [UNKNOWN_LEVEL]: 'Not stated' })[level] ?? level.toUpperCase();
 const gigabytes = bytes => `${bytes / BYTES_PER_GB} GB`;
 const sizeBucketName = ({ min, max }) => (min === undefined ? `Under ${gigabytes(max)}` : max === undefined ? `Over ${gigabytes(min)}` : `${gigabytes(min)} to ${gigabytes(max)}`);
 
@@ -2078,6 +2104,7 @@ function verifiedChip({ verified, copies }) {
 }
 
 const capabilityChips = entry => entry.capabilities.map(capability => `<span class="chip">${CAPABILITY_NAMES[capability] ?? esc(capability)}</span>`).join('');
+const quantizationChips = entry => entry.quantization_labels.map(label => `<span class="chip" title="How a copy's weights are quantized, as its providers claim">${esc(label)}</span>`).join('');
 const priceLine = entry => `${rangeText(entry.price_range, 'input', false)} in · ${rangeText(entry.price_range, 'output', false)} out / M`;
 const speedLine = entry => (entry.tokens_per_second === null && entry.first_token_ms === null
   ? 'Not asked yet'
@@ -2088,7 +2115,7 @@ function exploreCard(entry) {
   return `<li><button type="button" class="card" data-entry="${esc(entry.id)}">
       <span class="card-name">${esc(entry.title)}${publisher}</span>
       <span class="card-stat" title="Lowest price among its providers, in dollars per million tokens">${priceLine(entry)}</span>
-      <span class="card-meta">${capabilityChips(entry)}${licenseChips(entry)}${verifiedChip(entry)}<span>${plural(entry.providers, 'provider')}</span>${entry.copies.length > 1 ? `<span>${copiesText(entry.copies.length)}</span>` : ''}${entry.answered ? `<span>${plural(entry.answered, 'answer')} seen</span>` : ''}</span>
+      <span class="card-meta">${capabilityChips(entry)}${quantizationChips(entry)}${licenseChips(entry)}${verifiedChip(entry)}<span>${plural(entry.providers, 'provider')}</span>${entry.copies.length > 1 ? `<span>${copiesText(entry.copies.length)}</span>` : ''}${entry.answered ? `<span>${plural(entry.answered, 'answer')} seen</span>` : ''}</span>
       <span class="card-stat" title="The best any provider did for you">${speedLine(entry)}</span>
     </button></li>`;
 }
@@ -2100,6 +2127,8 @@ function renderExploreFilters() {
   part('explore-capabilities').html = catalogCapabilities(catalog).map(capability =>
     checkbox(`data-capability="${esc(capability)}"`, exploreFilters.capabilities.includes(capability), CAPABILITY_NAMES[capability] ?? esc(capability))).join('');
   part('explore-sizes').html = SIZE_BUCKETS.map(bucket => checkbox(`data-size="${bucket.key}"`, exploreFilters.sizes.includes(bucket.key), sizeBucketName(bucket))).join('');
+  part('explore-quantizations').html = catalogQuantizations(catalog).map(level =>
+    checkbox(`data-quantization="${esc(level)}"`, exploreFilters.quantizations.includes(level), levelName(level))).join('');
   const highest = highestOutputPrice(catalog);
   const slider = $('explore-price');
   slider.max = highest;
@@ -2239,6 +2268,7 @@ $('explore-filters').addEventListener('input', e => {
   const toggled = (list, value) => (box.checked ? [...list, value] : list.filter(item => item !== value));
   if (box.dataset.capability) changeExploreFilters({ capabilities: toggled(exploreFilters.capabilities, box.dataset.capability) });
   else if (box.dataset.size) changeExploreFilters({ sizes: toggled(exploreFilters.sizes, box.dataset.size) });
+  else if (box.dataset.quantization) changeExploreFilters({ quantizations: toggled(exploreFilters.quantizations, box.dataset.quantization) });
   else if (box.dataset.flag) changeExploreFilters({ [box.dataset.flag]: box.checked });
 });
 $('explore-clear').addEventListener('click', () => {

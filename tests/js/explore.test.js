@@ -4,8 +4,10 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
 import {
-  DEFAULT_FILTERS, EXPLORE_SORTS, SIZE_BUCKETS, apiKindOf, apiSnippet, catalogCapabilities, catalogEntries, filteredCatalog, highestOutputPrice, sortedCatalog, titleOf,
+  DEFAULT_FILTERS, EXPLORE_SORTS, OTHER_LEVEL, SIZE_BUCKETS, apiKindOf, apiSnippet, catalogCapabilities, catalogEntries, catalogQuantizations, filteredCatalog, highestOutputPrice,
+  sortedCatalog, titleOf,
 } from '../../lib/explore.js';
+import { STATED_QUANTIZATIONS, statedQuantization } from '../../lib/quantization.js';
 import { networkListings } from '../../lib/listings.js';
 import { generator } from './receipt-fixtures.js';
 
@@ -22,7 +24,7 @@ const offer = (peer_id, nickname, output, figures = {}) => ({
 const networkModel = (model_id, overrides = {}) => {
   const offers = overrides.offers ?? [offer('p1', 'one', 100)];
   return {
-    model_id, name: model_id, fingerprint: null, verified: true, format: 'gguf', bits_per_weight: 4, file_bytes: 1e9, active_bytes: 1e9,
+    model_id, name: model_id, fingerprint: null, verified: true, format: 'gguf', bits_per_weight: 4, quantization: null, file_bytes: 1e9, active_bytes: 1e9,
     converted_from: null, repository: null, declared_name: null, parameters: null, license: null, ollama_tag: null,
     capabilities: ['chat'], license_terms: UNKNOWN, answered: 0, typical_price: offers[0].price, price: offers[0].price,
     ...overrides, offers, peers: offers.length,
@@ -84,10 +86,10 @@ test('search finds a listing by its model, its publisher, a copy\'s name or a pr
 
 test('each filter keeps exactly the listings that meet it', () => {
   const models = [
-    networkModel('tools-apache', { capabilities: ['chat', 'tools'], license_terms: APACHE, file_bytes: 2e9, offers: [offer('p1', 'a', 100), offer('p2', 'b', 100)] }),
-    networkModel('images-nosale', { capabilities: ['chat', 'images'], license_terms: NO_SALE, file_bytes: 8e9, offers: [offer('p1', 'a', 300)] }),
+    networkModel('tools-apache', { capabilities: ['chat', 'tools'], license_terms: APACHE, file_bytes: 2e9, quantization: statedQuantization('Q4_K_M'), offers: [offer('p1', 'a', 100), offer('p2', 'b', 100)] }),
+    networkModel('images-nosale', { capabilities: ['chat', 'images'], license_terms: NO_SALE, file_bytes: 8e9, quantization: statedQuantization('Q8_0'), offers: [offer('p1', 'a', 300)] }),
     networkModel('embed-unknown', { capabilities: ['embeddings'], verified: false, file_bytes: null, offers: [offer('p3', 'c', 50)] }),
-    networkModel('big', { file_bytes: 40e9, license_terms: APACHE, offers: [offer('p1', 'a', 900)] }),
+    networkModel('big', { file_bytes: 40e9, license_terms: APACHE, quantization: statedQuantization('Q6_K'), offers: [offer('p1', 'a', 900)] }),
   ];
   const entries = entriesOf(models);
   const kept = change => ids(filteredCatalog(entries, { ...DEFAULT_FILTERS, ...change })).sort();
@@ -103,6 +105,24 @@ test('each filter keeps exactly the listings that meet it', () => {
   assert.deepEqual(kept({ unknownLicense: false }), ['big', 'images-nosale', 'tools-apache']);
   assert.deepEqual(kept({ severalProviders: true }), ['tools-apache']);
   assert.deepEqual(kept({ verifiedOnly: true }), ['big', 'images-nosale', 'tools-apache']);
+  // By OpenRouter's levels, as a request names them, beside one for a quantization no level names and one for none known.
+  assert.deepEqual(catalogQuantizations(entries), ['int4', 'int8', OTHER_LEVEL, 'unknown']);
+  assert.deepEqual(kept({ quantizations: ['int4'] }), ['tools-apache']);
+  assert.deepEqual(kept({ quantizations: ['int4', 'int8'] }), ['images-nosale', 'tools-apache']);
+  assert.deepEqual(kept({ quantizations: [OTHER_LEVEL] }), ['big']);
+  assert.deepEqual(kept({ quantizations: ['unknown'] }), ['embed-unknown']);
+});
+
+test('a listing is in the quantization level of each of its copies, and shows each label its copies claim once', () => {
+  const models = [
+    networkModel('q4', { converted_from: 'a/one', quantization: statedQuantization('Q4_K_M') }),
+    networkModel('q4-again', { converted_from: 'a/one', quantization: statedQuantization('Q4_K_M') }),
+    networkModel('mx', { converted_from: 'a/one', quantization: statedQuantization('MXFP4_MOE') }),
+    networkModel('none', { converted_from: 'a/one' }),
+  ];
+  const [entry] = entriesOf(models);
+  assert.deepEqual(entry.quantizations, ['int4', 'mxfp4', 'unknown']);
+  assert.deepEqual(entry.quantization_labels, ['Q4_K_M', 'MXFP4_MOE']);
 });
 
 test('the size buckets meet end to end, so every known size falls in exactly one', () => {
@@ -125,6 +145,7 @@ function randomCatalog(seed) {
     license_terms: pick([UNKNOWN, APACHE, NO_SALE]),
     verified: random() < 0.6,
     file_bytes: maybe(Math.floor(random() * 50e9)),
+    quantization: maybe(statedQuantization(pick(STATED_QUANTIZATIONS))),
     answered: Math.floor(random() * 5),
     offers: Array.from({ length: 1 + Math.floor(random() * 3) }, (_, j) => offer(`p${j}`, pick(['x', 'y', 'z']), 1 + Math.floor(random() * 1000), {
       tokens_per_second: maybe(random() * 100), first_token_ms: maybe(random() * 2000), success_rate: maybe(random()),
@@ -138,6 +159,7 @@ function randomCatalog(seed) {
     sizes: SIZE_BUCKETS.map(bucket => bucket.key).filter(() => random() < 0.3),
     sharing: random() < 0.3, paidServing: random() < 0.3, unknownLicense: random() < 0.7,
     severalProviders: random() < 0.3, verifiedOnly: random() < 0.3,
+    quantizations: ['int4', 'fp8', OTHER_LEVEL, 'unknown'].filter(() => random() < 0.2),
   };
   return { entries: entriesOf(models), filters };
 }
