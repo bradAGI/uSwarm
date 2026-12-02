@@ -1,6 +1,15 @@
-// Reads what a GGUF file says about itself: its `general.*` and `split.*` metadata and
-// the shapes in its tensor table. The weights are never read. The layout is the one in
+// Reads what a GGUF file says about itself: its `general.*` and `split.*` metadata, how
+// many experts it has and uses, and the names, shapes and places in its tensor table. The
+// weights are never read. The layout is the one in
 // https://github.com/ggml-org/ggml/blob/master/docs/gguf.md.
+//
+// A mixture-of-experts model runs each token through a few of the experts in a layer, so an
+// engine reads only part of its weights per token. llama.cpp states the counts under
+// `<architecture>.expert_count` and `<architecture>.expert_used_count` (one number, or one per
+// layer) and names the tensors that hold a layer's experts `blk.<layer>.ffn_gate_exps`,
+// `ffn_up_exps`, `ffn_down_exps` and `ffn_gate_up_exps`, or, in files from before it stacked
+// them, `blk.<layer>.ffn_gate.<expert>` and so on (LLM_KV_NAMES and LLM_TENSOR_NAMES in its
+// src/llama-arch.cpp). The router, a shared expert and everything else are read for every token.
 //
 // A model file comes from a stranger, so nothing it declares is trusted: every length
 // is checked against what is left of the file before a byte is set aside for it.
@@ -21,8 +30,12 @@ const MAX_KEPT_STRING_BYTES = 2 ** 16;
 const MAX_KEPT_ITEMS = 1024;
 const MAX_ARRAY_DEPTH = 4;
 const MAX_DIMENSIONS = 8;
-// The rest (the tokenizer, the chat template, the architecture's settings) is walked over.
-const KEPT_KEYS = /^(?:general|split)\./;
+// Real models have a few thousand tensors; where each one's data starts is kept for this many.
+const MAX_TENSORS = 2 ** 20;
+// The rest (the tokenizer, the chat template, the architecture's other settings) is walked over.
+const KEPT_KEYS = /^(?:general|split)\.|\.expert_(?:used_)?count$/;
+// A tensor of expert weights, and the layer it belongs to.
+const EXPERT_TENSOR = /^blk\.(\d+)\.ffn_(?:(?:gate|up|down|gate_up)_exps|(?:gate|up|down)\.\d+)\.weight$/;
 // The last part of a shard's name, as llama.cpp writes and looks for it.
 const SHARD_NAME = /-(\d{5})-of-(\d{5})\.gguf$/;
 
@@ -131,20 +144,47 @@ async function readByteOrder(cursor) {
   throw new GgufError(`GGUF version ${version.readUInt32LE()} is not one of ${SUPPORTED_VERSIONS.join(', ')}`);
 }
 
-// The sum of the elements of every tensor in the table.
-async function countParameters(cursor, tensorCount) {
+// What the tensor table says: `parameters`, the sum of the elements of every tensor,
+// `starts`, where each tensor's data begins within the tensor data, and `experts`, the
+// tensors of expert weights as { layer, start }.
+async function readTensorTable(cursor, tensorCount) {
+  if (tensorCount > MAX_TENSORS) throw new GgufError(`The file declares ${tensorCount} tensors, more than any real model has`);
   let parameters = 0n;
+  const starts = [];
+  const experts = [];
   for (let i = 0; i < tensorCount; i++) {
-    await cursor.string(false);
+    const [, layer] = EXPERT_TENSOR.exec(await cursor.string(true) ?? '') ?? [];
     const dimensions = await cursor.scalar(UINT32);
     if (dimensions > MAX_DIMENSIONS) throw new GgufError(`A tensor declares ${dimensions} dimensions at byte ${cursor.position - 4}`);
     let elements = 1n;
     for (let d = 0; d < dimensions; d++) elements *= await cursor.scalar(UINT64);
     parameters += elements;
-    cursor.skip(4 + 8); // its type and where its data starts
+    cursor.skip(4); // its type
+    const start = Number(await cursor.scalar(UINT64));
+    starts.push(start);
+    if (layer !== undefined) experts.push({ layer: Number(layer), start });
   }
   if (parameters > BigInt(Number.MAX_SAFE_INTEGER)) throw new GgufError(`The tensor table adds up to ${parameters} elements`);
-  return Number(parameters);
+  return { parameters: Number(parameters), starts, experts };
+}
+
+// The bytes of expert weights in each layer, as [layer, bytes] pairs. A tensor's data runs to
+// where the next one starts, so its size needs no table of how each tensor type packs its
+// elements. A table that places data outside the file is a damaged or a lying one: such a
+// tensor counts for nothing, and all of them together for no more than the data there is.
+function expertBytesByLayer({ starts, experts }, tensorBytes) {
+  const ends = [...starts, tensorBytes].sort((a, b) => a - b);
+  const byLayer = new Map();
+  let left = tensorBytes;
+  let next = 0;
+  // Walked in the order of the data, so each tensor's end is found without searching the table again.
+  for (const { layer, start } of experts.toSorted((a, b) => a.start - b.start)) {
+    while (next < ends.length && ends[next] <= start) next++;
+    const bytes = Math.min(left, next < ends.length ? ends[next] - start : 0);
+    left -= bytes;
+    byLayer.set(layer, (byLayer.get(layer) ?? 0) + bytes);
+  }
+  return [...byLayer];
 }
 
 async function readShard(path) {
@@ -164,12 +204,16 @@ async function readShard(path) {
       const value = await cursor.value(await cursor.scalar(UINT32), kept);
       if (kept && value !== undefined) metadata[key] = value;
     }
-    const parameters = await countParameters(cursor, tensorCount);
+    const table = await readTensorTable(cursor, tensorCount);
     const alignment = metadata['general.alignment'] ?? DEFAULT_ALIGNMENT;
     if (!(alignment > 0)) throw new GgufError(`${path} declares an alignment of ${alignment}`);
     const dataAt = Math.ceil(cursor.position / alignment) * alignment;
     if (dataAt > size) throw new GgufError(`${path} ends before its tensor data begins`);
-    return { version, little_endian: cursor.littleEndian, metadata, parameters, file_bytes: size, tensor_bytes: size - dataAt };
+    const tensorBytes = size - dataAt;
+    return {
+      version, little_endian: cursor.littleEndian, metadata, parameters: table.parameters, file_bytes: size, tensor_bytes: tensorBytes,
+      expert_bytes: expertBytesByLayer(table, tensorBytes),
+    };
   } finally {
     await file.close();
   }
@@ -196,11 +240,23 @@ async function readShards(path, named) {
   return { files, shards };
 }
 
+// The share of a layer's expert weights that no token is run through, going by what the
+// model's own architecture states. Zero unless it states both counts and they can be true.
+function idleShare(metadata, layer) {
+  const architecture = metadata['general.architecture'];
+  const count = metadata[`${architecture}.expert_count`];
+  const stated = metadata[`${architecture}.expert_used_count`];
+  const used = Array.isArray(stated) ? stated[layer] : stated;
+  return Number.isInteger(count) && Number.isInteger(used) && used > 0 && used <= count ? 1 - used / count : 0;
+}
+
 // What the GGUF model at `path` declares, counted over all of its shards:
 //   version, little_endian   the format
-//   metadata                 its `general.*` and `split.*` pairs; long strings and long arrays are left out
+//   metadata                 its `general.*` and `split.*` pairs and its expert counts; long strings and long arrays are left out
 //   parameters               the elements of all its tensors
 //   file_bytes, tensor_bytes its size on disk, and that size without the headers
+//   active_bytes             its size on disk without the expert weights a token is not run
+//                            through: `file_bytes` for a model that states no experts
 //   files                    the files it is made of, in order
 // Rejects with GgufError for a file that is not sound GGUF, and with the file system's
 // own error for one that cannot be opened.
@@ -209,5 +265,9 @@ export async function readGguf(path) {
   const { files, shards } = named.metadata['split.count'] > 1 ? await readShards(path, named) : { files: [path], shards: [named] };
   const sum = field => shards.reduce((total, shard) => total + shard[field], 0);
   const [{ version, little_endian, metadata }] = shards;
-  return { version, little_endian, metadata, parameters: sum('parameters'), file_bytes: sum('file_bytes'), tensor_bytes: sum('tensor_bytes'), files };
+  const idleBytes = shards.flatMap(shard => shard.expert_bytes).reduce((total, [layer, bytes]) => total + bytes * idleShare(metadata, layer), 0);
+  return {
+    version, little_endian, metadata, parameters: sum('parameters'), file_bytes: sum('file_bytes'), tensor_bytes: sum('tensor_bytes'),
+    active_bytes: sum('file_bytes') - Math.floor(idleBytes), files,
+  };
 }

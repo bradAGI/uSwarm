@@ -40,7 +40,8 @@ function routing(body) {
 const usageOf = usage => usage && { ...usage, total_tokens: usage.prompt_tokens + usage.completion_tokens };
 // A reply that was cut short ends with the reason OpenAI gives for an unfinished one.
 const finishOf = result => (result.truncated ? 'length' : result.finish_reason ?? 'stop');
-// Who answered: an engine on this device for nothing, or a peer at its price per token.
+// Who answered: an engine on this device for nothing (`price` is then null), or a peer at its price,
+// `{ input, output }` in credits per million tokens.
 export const answeredBy = ({ source, peer, nickname, price, credits, truncated }) => ({ mode: source, peer, nickname, price, credits, truncated });
 
 const toolCallsOf = reply => reply.calls.map(call => ({

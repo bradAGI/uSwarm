@@ -44,7 +44,7 @@ test('two sessions learn each other\'s key-derived id and deliver messages in or
   assert.deepEqual([a.remotePublicKey, b.remotePublicKey], [bob.publicKey, alice.publicKey]);
 
   a.send({ type: 'announce', nickname: 'a' });
-  a.send({ type: 'request', job_id: 'j1', model_id: 'm', price: 1, nonce: 'n1', request: { kind: 'chat', messages: [{ role: 'user', content: 'hi' }], max_tokens: 4 } });
+  a.send({ type: 'request', job_id: 'j1', model_id: 'm', price: { input: 1, output: 4 }, nonce: 'n1', request: { kind: 'chat', messages: [{ role: 'user', content: 'hi' }], max_tokens: 4 } });
   await a.send({ type: 'catalog', models: [] });
   await b.receive('{}');
   assert.deepEqual(inbox.b.map(m => m.type), ['announce', 'request', 'catalog']);
@@ -187,7 +187,7 @@ test('a settings file from another version opens: settings that do not exist her
   await assert.rejects(settings.update({ trackers: [] }), e => e instanceof InvalidSettings && e.errors.trackers === 'Unknown setting');
 });
 
-test('price settings are multiples of the default price, and the ceiling never sits below the floor', async () => {
+test('price settings are multiples of a model\'s base price, and the ceiling never sits below the floor', async () => {
   const path = join(await scratchDir(), 'settings.json');
   const settings = await SettingsStore.open(path);
   const prices = store => ['price_floor', 'price_ceiling', 'max_price'].map(key => store.get(key));
@@ -238,14 +238,17 @@ test('an engine\'s key belongs to that engine: a change names only the keys it s
   if (process.platform !== 'win32') assert.equal((await stat(path)).mode & 0o777, 0o600);
 });
 
-test('an owner\'s price for a model is a whole number of credits per token, by the model\'s name', async () => {
+test('an owner\'s price for a model is whole numbers of credits per million tokens read and written, either or both, by the model\'s name', async () => {
   const path = join(await scratchDir(), 'settings.json');
   const settings = await SettingsStore.open(path);
   assert.deepEqual(settings.get('model_prices'), {});
-  await settings.update({ model_prices: { 'big-remote-model': 70, 'qwen2.5:0.5b': 1 } });
-  assert.deepEqual((await SettingsStore.open(path)).get('model_prices'), { 'big-remote-model': 70, 'qwen2.5:0.5b': 1 });
-  const tooMany = Object.fromEntries(Array.from({ length: MAX_SHARED_MODELS + 1 }, (_, i) => [`m${i}`, 1]));
-  for (const bad of [{ m: 0 }, { m: 1.5 }, { m: '2' }, { m: null }, { m: Number.MAX_SAFE_INTEGER + 1 }, [], null, tooMany, { ['x'.repeat(257)]: 1 }]) {
+  const prices = { 'big-remote-model': { input: 17_500_000, output: 70_000_000 }, 'qwen2.5:0.5b': { output: 1 }, 'reads-a-lot': { input: 300 } };
+  await settings.update({ model_prices: prices });
+  assert.deepEqual((await SettingsStore.open(path)).get('model_prices'), prices);
+  const price = { input: 1, output: 4 };
+  const tooMany = Object.fromEntries(Array.from({ length: MAX_SHARED_MODELS + 1 }, (_, i) => [`m${i}`, price]));
+  const badPrices = [70, {}, [], null, '2', { input: 0, output: 4 }, { input: 1.5 }, { output: '2' }, { output: null }, { output: Number.MAX_SAFE_INTEGER + 1 }, { ...price, cached: 1 }];
+  for (const bad of [...badPrices.map(m => ({ m })), [], null, tooMany, { ['x'.repeat(257)]: price }]) {
     await assert.rejects(settings.update({ model_prices: bad }), e => e instanceof InvalidSettings && Object.keys(e.errors).join() === 'model_prices');
   }
   await settings.update({ model_prices: {} });

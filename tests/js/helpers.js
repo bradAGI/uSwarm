@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
 import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
+import { createReadStream, statSync } from 'node:fs';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -13,12 +13,15 @@ import { fileURLToPath } from 'node:url';
 import DHT from 'bittorrent-dht';
 
 import { generateKeyPair, identityFrom } from '../../lib/identity.js';
+import { suggestedPrice } from '../../lib/pricing.js';
 import { Reply } from '../../lib/protocol.js';
 import { sseEvents } from '../../lib/sse.js';
 import { startSidecar } from '../../server/app.js';
 import { modelIdOf } from '../../server/engines.js';
 import { RememberedPeers } from '../../server/remembered-peers.js';
+import { DEFAULT_SETTINGS } from '../../server/settings.js';
 import { joinSwarm } from '../../server/swarm.js';
+import { perToken } from './receipt-fixtures.js';
 
 export const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 export const MODEL = join(ROOT, 'tests/fixtures/stories260K.gguf');
@@ -99,11 +102,53 @@ export async function startDht(t, size = 3) {
   return entries;
 }
 
+const GGUF_UINT32 = 4;
 const GGUF_STRING = 8;
 const GGUF_ARRAY = 9;
+const GGUF_FLOAT32_TENSOR = 0;
+const GGUF_VERSION = 3;
 const GGUF_ALIGNMENT = 32;
+const FLOAT32_BYTES = 4;
 // The width in bytes of each fixed-size GGUF value type.
 const GGUF_WIDTHS = { 0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8 };
+
+const ggufUint32 = value => {
+  const bytes = Buffer.alloc(4);
+  bytes.writeUInt32LE(value);
+  return bytes;
+};
+const ggufUint64 = value => {
+  const bytes = Buffer.alloc(8);
+  bytes.writeBigUInt64LE(BigInt(value));
+  return bytes;
+};
+const ggufString = text => Buffer.concat([ggufUint64(Buffer.byteLength(text)), Buffer.from(text)]);
+const ggufAligned = length => Math.ceil(length / GGUF_ALIGNMENT) * GGUF_ALIGNMENT;
+// A metadata value with its type before it: a string, a whole number, or a list of whole numbers.
+function ggufValue(value) {
+  if (typeof value === 'string') return [ggufUint32(GGUF_STRING), ggufString(value)];
+  if (Array.isArray(value)) return [ggufUint32(GGUF_ARRAY), ggufUint32(GGUF_UINT32), ggufUint64(value.length), ...value.map(ggufUint32)];
+  return [ggufUint32(GGUF_UINT32), ggufUint32(value)];
+}
+
+// Writes at `target` a little-endian GGUF file with the `metadata` given (each value a
+// string, a whole number or a list of whole numbers) and `tensors`, each `[name, elements]`:
+// a row of that many 32-bit floats, all zero. No engine could run it, but it is laid out
+// as any GGUF file is, and llama.cpp's own tools read it. Resolves to the bytes of each
+// tensor's data as the file holds them, by name.
+export async function writtenGguf(target, { metadata, tensors }) {
+  const pairs = Object.entries(metadata).flatMap(([key, value]) => [ggufString(key), ...ggufValue(value)]);
+  const sizes = new Map(tensors.map(([name, elements]) => [name, ggufAligned(elements * FLOAT32_BYTES)]));
+  let offset = 0;
+  const table = tensors.flatMap(([name, elements]) => {
+    const info = [ggufString(name), ggufUint32(1), ggufUint64(elements), ggufUint32(GGUF_FLOAT32_TENSOR), ggufUint64(offset)];
+    offset += sizes.get(name);
+    return info;
+  });
+  const header = Buffer.concat([Buffer.from('GGUF'), ggufUint32(GGUF_VERSION), ggufUint64(tensors.length), ggufUint64(Object.keys(metadata).length), ...pairs, ...table]);
+  await writeFile(target, Buffer.concat([header, Buffer.alloc(ggufAligned(header.length) - header.length + offset)]));
+  return sizes;
+}
 
 // Writes at `target` the model in the little-endian GGUF file `source` with other
 // metadata: the same tensors under a header in which each key of `metadata` (a string
@@ -136,20 +181,10 @@ export async function rewrittenGguf(source, target, metadata) {
     string();
     at += 4 + 8 * bytes.readUInt32LE(at) + 4 + 8;
   }
-  const lengthPrefixed = text => {
-    const length = Buffer.alloc(8);
-    length.writeBigUInt64LE(BigInt(Buffer.byteLength(text)));
-    return Buffer.concat([length, Buffer.from(text)]);
-  };
-  const stringType = Buffer.alloc(4);
-  stringType.writeUInt32LE(GGUF_STRING);
-  const added = Object.entries(metadata).flatMap(([key, value]) => [lengthPrefixed(key), stringType, lengthPrefixed(value)]);
-  const counts = Buffer.alloc(16);
-  counts.writeBigUInt64LE(BigInt(tensors));
-  counts.writeBigUInt64LE(BigInt(kept.length + Object.keys(metadata).length), 8);
-  const header = Buffer.concat([bytes.subarray(0, 8), counts, ...kept, ...added, bytes.subarray(tableStart, at)]);
-  const aligned = length => Math.ceil(length / GGUF_ALIGNMENT) * GGUF_ALIGNMENT;
-  await writeFile(target, Buffer.concat([header, Buffer.alloc(aligned(header.length) - header.length), bytes.subarray(aligned(at))]));
+  const added = Object.entries(metadata).flatMap(([key, value]) => [ggufString(key), ...ggufValue(value)]);
+  const counts = [ggufUint64(tensors), ggufUint64(kept.length + Object.keys(metadata).length)];
+  const header = Buffer.concat([bytes.subarray(0, 8), ...counts, ...kept, ...added, bytes.subarray(tableStart, at)]);
+  await writeFile(target, Buffer.concat([header, Buffer.alloc(ggufAligned(header.length) - header.length), bytes.subarray(ggufAligned(at))]));
   return target;
 }
 
@@ -223,22 +258,36 @@ export async function startUnsteadyEngine(t) {
 }
 
 // An engine that answers only requests carrying `key` (tests/keyed-engine.js), or everyone when
-// `key` is empty, and says nothing of its model `model` but its name, so the model's size is unknown. Resolves to { url, model, authorizations() }, the last resolving to every
-// distinct Authorization header the engine was sent, a missing one as null.
-export async function startKeyedEngine(t, key, model) {
-  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/keyed-engine.js'), key, model], 'stdout', '');
+// `key` is empty, and says nothing of its model `model` but its name, so the model's size is
+// unknown, unless it is given the `file` it is to name as the one it loaded. Resolves to
+// { url, model, authorizations() }, the last resolving to every distinct Authorization header
+// the engine was sent, a missing one as null.
+export async function startKeyedEngine(t, key, model, file = '') {
+  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/keyed-engine.js'), key, model, file], 'stdout', '');
   const root = `http://127.0.0.1:${line.trim()}`;
   return { url: `${root}/v1`, model, authorizations: async () => (await fetch(`${root}/authorizations`)).json() };
 }
 
-// The settings of a node that uses an engine and offers its model to peers: models start private.
-export const sharing = engine => ({ engines: [engine.url], shared_models: [engine.model] });
+// What the tests have a node ask for MODEL: a credit for each token written and a quarter of
+// one for each read, which is what a gigabyte of weights is suggested to cost. At the price
+// its own megabyte suggests, every request a test makes would cost one credit, and no test
+// could tell a right bill from a wrong one.
+export const TOKEN_PRICE = perToken(1);
+export const tokenPriced = engine => ({ model_prices: { [engine.model]: TOKEN_PRICE } });
+// The `max_price` at which a buyer pays TOKEN_PRICE, and what demand may make of it, for a
+// model as small as MODEL from a provider that is alone with it: the default limit, counted
+// from TOKEN_PRICE instead of from what MODEL's size suggests.
+export const TOKEN_MAX_PRICE = DEFAULT_SETTINGS.max_price * TOKEN_PRICE.output / suggestedPrice(statSync(MODEL).size).output;
+
+// The settings of a node that uses an engine and offers its model to peers, at TOKEN_PRICE: models start private.
+export const sharing = engine => ({ engines: [engine.url], shared_models: [engine.model], ...tokenPriced(engine) });
 
 // A node on its own scratch directory, listening on a free port, once it has settled. `timeouts`
 // shortens the waits a node has for a peer that stays silent (`replyInactivityMs`, `countersignTimeoutMs`).
 export async function startNode(t, settings, dataDir, timeouts) {
   // A test node asks no public server anything, so licenses are not looked up on Hugging Face.
-  const node = await startSidecar({ dataDir: dataDir ?? await scratchDir(), port: 0, settings: { license_lookup: false, ...settings }, ...timeouts });
+  // It buys at the price the tests' providers ask unless a test sets its own limit.
+  const node = await startSidecar({ dataDir: dataDir ?? await scratchDir(), port: 0, settings: { license_lookup: false, max_price: TOKEN_MAX_PRICE, ...settings }, ...timeouts });
   t.after(() => node.close());
   await stateWhen(node, settled);
   return node;

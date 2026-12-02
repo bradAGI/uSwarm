@@ -16,7 +16,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { ACTIVITY_PERIODS, dayOf, summarize } from '../../lib/activity.js';
 import { worstCaseTokens } from '../../lib/credits.js';
 import { generateKeyPair, identityFrom } from '../../lib/identity.js';
-import { defaultPrice } from '../../lib/pricing.js';
+import { cost, suggestedPrice } from '../../lib/pricing.js';
 import { CREDIT_REFUSAL } from '../../lib/protocol.js';
 import { TOP_UP_REQUESTS } from '../../server/accounting.js';
 import { startSidecar } from '../../server/app.js';
@@ -26,7 +26,7 @@ import { priceOf } from '../../server/payments.js';
 import { InvalidSettings } from '../../server/settings.js';
 import { chainIdOf, loadOrCreateWallet } from '../../server/wallet.js';
 import { startChain } from './chain.js';
-import { CHAT, ENGINES, MODEL, MODEL_ID, ROOT, chatRequest, joinAsPeer, request, scratchDir, startNode, sharing, startNodeProcess, startRelay, startUntil, startUsagelessEngine, stateWhen } from './helpers.js';
+import { CHAT, ENGINES, MODEL_ID, ROOT, TOKEN_PRICE, tokenPriced, chatRequest, joinAsPeer, request, scratchDir, startNode, sharing, startNodeProcess, startRelay, startUntil, startUsagelessEngine, stateWhen } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;
 // A node that announces itself nowhere and uses no iroh relay reaches no public server.
@@ -76,9 +76,8 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     const asset = { address: await chain.deployToken(), name: 'USD Coin', version: '2', decimals: 6 };
     const swarm = { ...ALONE, nostr_relays: [relay.url], price_floor: 1, price_ceiling: 1 };
     const onChain = { payment_network: chain.network, payment_asset: asset, payment_rpc_url: chain.rpcUrl };
-    // The price follows from the size of the weights, and the fixture is far below a gigabyte.
-    const price = defaultPrice((await stat(MODEL)).size);
-    const worstCase = price * worstCaseTokens(chatRequest());
+    const price = TOKEN_PRICE;
+    const worstCase = cost(worstCaseTokens(chatRequest()), price);
 
     // A data directory whose owner says the model may be sold, or says nothing about it.
     async function dataDir({ forSale = true, sanctioned = [] } = {}) {
@@ -359,7 +358,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     const elsewhere = await loadOrCreateWallet(join(await scratchDir(), 'wallet.json'));
     const name = 'plain-model';
     // A model of no known size.
-    const price = defaultPrice(null);
+    const price = suggestedPrice(null);
     const terms = { network: chain.network, asset: m.asset, payTo: wallet.address, pricePer1000: PRICE, maxTimeoutSeconds: 60 };
     const quoteFor = overrides => ({
       x402Version: 2,
@@ -511,7 +510,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     const stalled = await startUsagelessEngine(t, TIMEOUT_MS);
     const providerDir = await m.dataDir();
     await writeFile(join(providerDir, 'settings.json'), JSON.stringify({
-      ...m.onChain, ...NO_CREDIT, payment_facilitator: 'self', payment_price: PRICE, payment_min_sale: 1, price_floor: 1, price_ceiling: 1, sanctions_list_url: '',
+      ...m.onChain, ...NO_CREDIT, payment_facilitator: 'self', payment_price: PRICE, payment_min_sale: 1, price_floor: 1, price_ceiling: 1, ...tokenPriced(m.engine), sanctions_list_url: '',
     }));
     const reach = ['--share', m.engine.model, '--nostr-relays', m.relay.url, '--dht-bootstrap', '', '--iroh-relays', ''];
     const provider = await startNodeProcess(t, providerDir, ['--engine', m.engine.url, '--engine', stalled, '--moderation-model', 'unmetered-stories', ...reach]);
@@ -592,7 +591,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     const providerDir = await m.dataDir();
     await writeFile(join(providerDir, 'settings.json'), JSON.stringify({
       ...m.onChain, ...NO_CREDIT, payment_rpc_url: rpc.url, payment_facilitator: 'self', payment_price: PRICE, payment_min_sale: 1,
-      price_floor: 1, price_ceiling: 1, sanctions_list_url: '',
+      price_floor: 1, price_ceiling: 1, ...tokenPriced(m.engine), sanctions_list_url: '',
     }));
     const options = ['--engine', m.engine.url, '--share', m.engine.model, '--nostr-relays', m.relay.url, '--dht-bootstrap', '', '--iroh-relays', ''];
     const provider = await startNodeProcess(t, providerDir, options);

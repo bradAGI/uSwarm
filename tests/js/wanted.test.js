@@ -72,7 +72,7 @@ test('a model nobody serves is wanted where it was asked for and at its peers, a
   // And asks for it, again and again, as a request this node cannot serve.
   const requests = 20;
   for (let i = 0; i < requests; i++) {
-    link().send({ type: 'request', job_id: `job-${i}`, model_id: modelId, request: { kind: 'chat', messages: CHAT.messages, max_tokens: 4 }, price: 1, nonce: `nonce-${i}` });
+    link().send({ type: 'request', job_id: `job-${i}`, model_id: modelId, request: { kind: 'chat', messages: CHAT.messages, max_tokens: 4 }, price: { input: 1, output: 4 }, nonce: `nonce-${i}` });
   }
   await flooder.until(() => flooder.inbox.filter(message => message.type === 'response').length === requests);
   const flooded = other.sidecar.state();

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { appendFile, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { MAX_CLOCK_SKEW_MS, MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, normalizeReceiptIds, normalizeReceipts, receiptId } from '../../lib/receipts.js';
+import { MAX_CLOCK_SKEW_MS, MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, RECEIPT_VERSION, normalizeReceiptIds, normalizeReceipts, receiptId } from '../../lib/receipts.js';
+import { TOKENS_PER_PRICE } from '../../lib/pricing.js';
 import { ServedGraph, creditLine, standing, unbacked } from '../../lib/standing.js';
 import { ReceiptStore } from '../../server/receipt-store.js';
 import { scratchDir } from './helpers.js';
@@ -87,7 +88,7 @@ test('nothing unverified is stored or written', async () => {
   const other = await signedReceipt(a, c);
   const rejected = [
     { ...receipt, credits: receipt.credits + 1 },
-    { ...receipt, completion_tokens: receipt.completion_tokens + 1, credits: receipt.credits + receipt.price },
+    { ...receipt, completion_tokens: receipt.completion_tokens + 1, credits: receipt.credits + receipt.output_price / TOKENS_PER_PRICE },
     { ...receipt, consumer_signature: other.consumer_signature },
     { ...receipt, provider_signature: receipt.consumer_signature },
     { ...receipt, provider: c.peerId },
@@ -276,6 +277,27 @@ test('a damaged file is reported, not silently read as empty', async () => {
   await writeFile(path, `${JSON.stringify(receipt)}\nnot json\n`);
   await assert.rejects(openStore(undefined, path), SyntaxError);
   await writeFile(path, `${JSON.stringify({ ...receipt, credits: 1 })}\n`);
+  await assert.rejects(openStore(undefined, path), /not a receipt/);
+});
+
+test('receipts an earlier version wrote are dropped when the file is opened, and the rest are kept', async () => {
+  const path = await newPath();
+  const [kept, other] = await series(peers[0], peers[1], 2);
+  // A receipt as the version before this one wrote it: one price, in credits per token.
+  const { input_price, output_price, ...body } = other;
+  const outdated = { ...body, v: RECEIPT_VERSION - 1, price: 2 };
+  await writeFile(path, [outdated, kept, outdated].map(receipt => `${JSON.stringify(receipt)}\n`).join(''));
+
+  const store = await openStore(undefined, path);
+  assert.equal(store.size, 1);
+  assert.deepEqual(store.get(await receiptId(kept)), kept);
+  assert.equal(store.graph.served(peers[0].peerId, peers[1].peerId), kept.credits);
+  // The file holds what the store holds, so the next version of it is never read twice.
+  assert.deepEqual((await linesOf(path)).map(line => JSON.parse(line)), [kept]);
+  assert.equal(await store.add(other, NOW), true);
+  assert.equal((await openStore(undefined, path)).size, 2);
+  // A version this one has never heard of is damage, not history.
+  await writeFile(path, `${JSON.stringify({ ...kept, v: RECEIPT_VERSION + 1 })}\n`);
   await assert.rejects(openStore(undefined, path), /not a receipt/);
 });
 

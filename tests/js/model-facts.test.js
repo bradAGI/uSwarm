@@ -20,7 +20,7 @@ import { countWeights, findSnapshot, hubCacheDir, readConfig } from '../../serve
 import { LICENSE_TERMS, PERMISSIONS, UNKNOWN_TERMS, licenseKey, termsOf } from '../../server/license-terms.js';
 import { CHECK_STATUSES, LICENSE_SOURCES } from '../../server/licenses.js';
 import { ModelFacts, SOURCES } from '../../server/model-facts.js';
-import { BIG_ENDIAN_MODEL, ENGINES, MLX_MODEL, MODEL, MODEL_FINGERPRINT, MODEL_PARAMETERS, ON_APPLE_SILICON, ROOT, freePort, scratchDir, sha256OfFile, startKeyedEngine, startNode, startUntil } from './helpers.js';
+import { BIG_ENDIAN_MODEL, ENGINES, MLX_MODEL, MODEL, MODEL_FINGERPRINT, MODEL_PARAMETERS, ON_APPLE_SILICON, ROOT, freePort, scratchDir, sha256OfFile, startKeyedEngine, startNode, startUntil, writtenGguf } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;
 const OLLAMA_TIMEOUT_MS = 900_000;
@@ -32,7 +32,7 @@ const OLLAMA_MANIFEST_TYPE = 'application/vnd.docker.distribution.manifest.v2+js
 const OLLAMA_WEIGHTS_TYPE = 'application/vnd.ollama.image.model';
 // The weights of SmolLM-135M-Instruct, as its publisher's files and every GGUF made from them count them.
 const SMOLLM_PARAMETERS = 134_515_008;
-const EVERY_FIELD = ['format', 'parameters', 'bits_per_weight', 'file_bytes', 'architecture', 'declared_name', 'license', 'license_check', 'base_models', 'base_licenses', 'fingerprint', 'manifest_digest'];
+const EVERY_FIELD = ['format', 'parameters', 'bits_per_weight', 'file_bytes', 'active_bytes', 'architecture', 'declared_name', 'license', 'license_check', 'base_models', 'base_licenses', 'fingerprint', 'manifest_digest'];
 const COMMIT = 'a'.repeat(40);
 const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] };
 const run = promisify(execFile);
@@ -139,6 +139,8 @@ test('a GGUF file gives the facts in its header, and its fingerprint once the fi
     parameters: MODEL_PARAMETERS,
     bits_per_weight: 32,
     file_bytes: (await stat(MODEL)).size,
+    // Every weight of a model without experts is read for every token.
+    active_bytes: (await stat(MODEL)).size,
     architecture: header.metadata['general.architecture'],
     declared_name: header.metadata['general.name'],
     license: null,
@@ -157,6 +159,31 @@ test('a GGUF file gives the facts in its header, and its fingerprint once the fi
   assert.deepEqual(read, { ...known, fingerprint: MODEL_FINGERPRINT, hashing: false, size_stated: false });
   assert.equal(termsOf(read.license), UNKNOWN_TERMS);
   assertWellFormed(read);
+});
+
+test('a mixture-of-experts file gives the size its engine reads per token, also where an earlier version remembered its header without one', async () => {
+  const dir = await scratchDir();
+  const model = join(dir, 'moe.gguf');
+  const store = join(dir, 'model-facts.json');
+  const sizes = await writtenGguf(model, {
+    metadata: { 'general.architecture': 'moe-test', 'moe-test.expert_count': 4, 'moe-test.expert_used_count': 1 },
+    tensors: [['token_embd.weight', 1024], ['blk.0.ffn_gate_exps.weight', 4096], ['blk.0.ffn_down_exps.weight', 4096]],
+  });
+  const expertBytes = sizes.get('blk.0.ffn_gate_exps.weight') + sizes.get('blk.0.ffn_down_exps.weight');
+  const { size } = await stat(model);
+  const sizesOf = async facts => {
+    const { file_bytes, active_bytes } = await facts.ofGgufFile(model);
+    return [file_bytes, active_bytes];
+  };
+  const first = await ModelFacts.open(store);
+  assert.deepEqual(await sizesOf(first), [size, size - expertBytes * 3 / 4]);
+  await first.close();
+
+  // What the version before this one kept of a header says nothing of experts.
+  const kept = await readJson(store);
+  delete kept.files[model].header.active_bytes;
+  await writeFile(store, JSON.stringify(kept));
+  assert.deepEqual(await sizesOf(await ModelFacts.open(store)), [size, size - expertBytes * 3 / 4]);
 });
 
 test('a big-endian file gives the same facts and a fingerprint of its own', async () => {
@@ -397,6 +424,9 @@ test('an owner states the size of a model whose weights this node cannot read, a
   // An engine that says nothing of its model's size leaves it unknown, until its owner states one.
   assert.deepEqual(await sizeOf(silent.url, silent.model), [null, false]);
   assert.deepEqual(await sizeOf(silent.url, silent.model, statedSizes), [66e9, true]);
+  // A stated size is all there is to price from, so it is the active size too.
+  assert.equal((await describedBy(facts, { url: silent.url, statedSizes }, silent.model)).active_bytes, 66e9);
+  assert.equal((await describedBy(facts, { url: silent.url }, silent.model)).active_bytes, null);
   // A size this node read stands, whatever the owner stated: from the file itself, or as the
   // engine on another machine (here llama-server through the any-address) reported it.
   const read = (await stat(MODEL)).size;

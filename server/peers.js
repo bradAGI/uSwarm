@@ -3,7 +3,9 @@ import { EventEmitter } from 'node:events';
 
 import { billedRequest, worstCaseTokens } from '../lib/credits.js';
 import { newNonce } from '../lib/identity.js';
-import { basePrice, boundedMultiplier, farAboveTypical, postedPrice, steppedMultiplier, typicalPrice, withinPriceLimit } from '../lib/pricing.js';
+import {
+  basePrice, boundedMultiplier, cheaperFirst, cost, farAboveTypical, median, postedPrice, samePrice, steppedMultiplier, typicalPrice, withinPriceLimit,
+} from '../lib/pricing.js';
 import {
   BUSY_REFUSAL, CAPABILITIES, CAPABILITY_REFUSAL, CONTENT_REFUSAL, COUNTERSIGN_REFUSAL, CREDIT_REFUSAL, IMAGES_REFUSAL, PRICE_REFUSAL, Reply,
   capabilitiesNeeded, deltaFits, wireDeltas,
@@ -57,7 +59,7 @@ const partyOf = session => ({ peerId: session.remotePeerId, publicKey: session.p
 const probeRequest = (messages, maxTokens) => ({ kind: 'chat', messages, max_tokens: maxTokens, temperature: 0, thinking: false });
 
 // The facts of a model that travel in a catalog entry.
-const ADVERTISED_FACTS = ['parameters', 'bits_per_weight', 'file_bytes', 'declared_name'];
+const ADVERTISED_FACTS = ['parameters', 'bits_per_weight', 'file_bytes', 'active_bytes', 'declared_name'];
 // Ollama pulls a model by the name it lists it under, so for a model read through Ollama that name is how others get it.
 const OLLAMA_SOURCE = 'ollama';
 
@@ -66,7 +68,7 @@ const OLLAMA_SOURCE = 'ollama';
 function commonClaim(claims) {
   const made = claims.filter(claim => claim !== null);
   if (!made.length) return null;
-  if (typeof made[0] === 'number') return typicalPrice(made);
+  if (typeof made[0] === 'number') return median(made);
   const uses = new Map();
   for (const claim of made) uses.set(claim, (uses.get(claim) ?? 0) + 1);
   return [...uses].sort(([a, usesA], [b, usesB]) => usesB - usesA || (a < b ? -1 : 1))[0][0];
@@ -263,9 +265,10 @@ export class PeerNetwork extends EventEmitter {
   }
 
   // Models peers serve, one per exact model, most widely served first: how many peers
-  // serve it, the lowest and the typical price among them, and every peer's own offer
-  // with that peer's standing here. What is said of the model itself (its names, size,
-  // license and fingerprint) is what those peers claim, never something this node checked.
+  // serve it, the lowest and the typical price among them (`cheaperFirst` and `typicalPrice`
+  // in lib/pricing.js), and every peer's own offer, cheapest first, with that peer's standing
+  // here. What is said of the model itself (its names, size, license and fingerprint) is what
+  // those peers claim, never something this node checked.
   models() {
     const byId = new Map();
     for (const session of this.#byPeer().values()) {
@@ -288,7 +291,7 @@ export class PeerNetwork extends EventEmitter {
         // What at least one of them says it does with the model.
         capabilities: CAPABILITIES.filter(capability => served.some(({ model }) => model.capabilities.includes(capability))),
         peers: served.length,
-        price: Math.min(...prices),
+        price: [...prices].sort(cheaperFirst)[0],
         typical_price: typical,
         offers: served.map(({ session, model }) => ({
           peer_id: session.remotePeerId,
@@ -298,7 +301,7 @@ export class PeerNetwork extends EventEmitter {
           far_above_typical: farAboveTypical(model.price, typical),
           standing: this.#accounting.account(session.remotePeerId).standing,
           checks: this.#spotChecks.of(session.remotePeerId, model_id),
-        })).sort((a, b) => a.price - b.price),
+        })).sort((a, b) => cheaperFirst(a.price, b.price)),
       };
     }).sort((a, b) => b.peers - a.peers || (a.model_id < b.model_id ? -1 : 1));
   }
@@ -343,9 +346,9 @@ export class PeerNetwork extends EventEmitter {
     return this.#settings.get('public_network') && this.#settings.get('shared_models').includes(model.name);
   }
 
-  // What this node asks per token for one of its models right now.
+  // What this node asks for one of its models right now, as `{ input, output }` in credits per million tokens.
   price(model) {
-    return postedPrice(basePrice(model.facts.file_bytes, this.#settings.get('model_prices')[model.name]), this.#multiplier(model.model_id));
+    return postedPrice(basePrice(model.facts.active_bytes, this.#settings.get('model_prices')[model.name]), this.#multiplier(model.model_id));
   }
 
   // The ranking as this node sees it, from its own dealings and the receipts it holds.
@@ -376,10 +379,12 @@ export class PeerNetwork extends EventEmitter {
     if (!serving.length) throw new PeerError('No peer serves this model right now');
     const capable = serving.filter(session => able(session.models.find(model => model.model_id === modelId), needed));
     if (!capable.length) throw new PeerIncapable(`No peer that serves this model says it can do what the request needs (${needed.join(', ')})`);
+    // A price counts in the ranking by what it could make this request cost.
+    const worstCase = worstCaseTokens(request);
     const affordable = capable.flatMap(session => {
       const offer = this.#affordable(session, modelId);
       const peerId = session.remotePeerId;
-      return offer ? [{ session, price: offer.price, warm: offer.loaded, standing: this.#accounting.standingWith(peerId), observations: this.#memory.observations(peerId), failedChecks: this.#spotChecks.failed(peerId, modelId) }] : [];
+      return offer ? [{ session, cost: cost(worstCase, offer.price), warm: offer.loaded, standing: this.#accounting.standingWith(peerId), observations: this.#memory.observations(peerId), failedChecks: this.#spotChecks.failed(peerId, modelId) }] : [];
     });
     if (!affordable.length) throw new PeerError('Every peer that serves this model asks more than your price limit');
     const queue = rankProviders(affordable, performance.now()).map(candidate => candidate.session);
@@ -464,7 +469,7 @@ export class PeerNetwork extends EventEmitter {
     const { usage, failure, jobId, nonce } = reply;
     const peerId = session.remotePeerId;
     const billed = billedRequest(request, reply.reply, failure ? { error: failure.message } : { usage });
-    const credits = billed.total * price;
+    const credits = cost(billed, price);
     if (!failure) {
       // Speed is measured in the tokens the reply is billed for, not in the count the peer reports,
       // and from the first fragment on: the wait before it grows with the prompt this node sent,
@@ -510,7 +515,7 @@ export class PeerNetwork extends EventEmitter {
   }
 
   // The peer's current offer for a model, unless it asks more than this node's owner will pay.
-  // The size of this node's own copy, when it holds one, is believed over the size the peer claims.
+  // The active size of this node's own copy, when it holds one, is believed over the size the peer claims.
   #affordable(session, modelId) {
     const offer = session.models.find(model => model.model_id === modelId);
     if (!offer) return null;
@@ -520,7 +525,7 @@ export class PeerNetwork extends EventEmitter {
     const own = this.#registry.models().find(model => model.model_id === modelId);
     const within = withinPriceLimit(offer.price, {
       others,
-      fileBytes: own ? own.facts.file_bytes : offer.file_bytes,
+      activeBytes: own ? own.facts.active_bytes : offer.active_bytes,
       multiple: this.#settings.get('max_price'),
       ceiling: this.#settings.get('max_price_credits'),
     });
@@ -542,7 +547,7 @@ export class PeerNetwork extends EventEmitter {
     const before = this.price(model);
     this.#memory.priced(model.model_id,
       steppedMultiplier(this.#multiplier(model.model_id), busy, this.#settings.get('price_floor'), this.#settings.get('price_ceiling')));
-    if (this.price(model) === before) return;
+    if (samePrice(this.price(model), before)) return;
     for (const session of this.#sessions.values()) this.#sendCatalog(session);
     this.emit('changed');
   }
@@ -825,13 +830,13 @@ export class PeerNetwork extends EventEmitter {
       return refuse(BUSY_REFUSAL);
     }
     // Both sides bill at the price in the request, so it is served only while that is the posted price.
-    if (price !== this.price(local.model)) return refuse(PRICE_REFUSAL);
+    if (!samePrice(price, this.price(local.model))) return refuse(PRICE_REFUSAL);
     // The engine is asked for no more than this node allows; embeddings generate nothing to limit.
     const asked = request.max_tokens ? { ...request, max_tokens: Math.min(request.max_tokens, this.#settings.get('max_tokens')) } : request;
     // Credit bought with money pays only for a model whose license allows paid serving. Any other is served for credit alone.
     const forSale = maySell(this.#licenses(local.model));
     // The prompt's cost is known before anything is generated, so it is set aside with the reply's worst case.
-    const worstCase = worstCaseTokens(asked) * price;
+    const worstCase = cost(worstCaseTokens(asked), price);
     const release = this.#accounting.reserve(peerId, worstCase, forSale);
     if (!release) {
       // The offer goes out before the refusal, so the peer holds it by the time it is refused.
@@ -884,7 +889,7 @@ export class PeerNetwork extends EventEmitter {
     if (this.#sessions.has(session.link)) {
       session.send(failure ? { type: 'response', job_id, error: failure } : { type: 'response', job_id, usage, finish_reason: finishReason });
     }
-    if (!billed.total) {
+    if (!cost(billed, price)) {
       // A whole reply that came to nothing was still served; one that failed first was not. Neither has a receipt.
       if (!failure) this.#noteDemand(local.model, false);
       return;
