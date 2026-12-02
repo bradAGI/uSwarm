@@ -30,6 +30,7 @@ const STATIC_FILES = {
   '/lib/markdown.js': ['lib/markdown.js', 'text/javascript; charset=utf-8'],
   '/lib/model-name.js': ['lib/model-name.js', 'text/javascript; charset=utf-8'],
   '/lib/model-status.js': ['lib/model-status.js', 'text/javascript; charset=utf-8'],
+  '/lib/model-view.js': ['lib/model-view.js', 'text/javascript; charset=utf-8'],
   '/lib/money.js': ['lib/money.js', 'text/javascript; charset=utf-8'],
   '/lib/sse.js': ['lib/sse.js', 'text/javascript; charset=utf-8'],
 };

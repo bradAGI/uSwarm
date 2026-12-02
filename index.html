@@ -881,6 +881,7 @@ import { isListingId, meetsBits } from './lib/listings.js';
 import { markdownBlocks } from './lib/markdown.js';
 import { engineHost, needsAttention, servesNothing, shareChoice, shareState } from './lib/model-status.js';
 import { modelName, titleOf } from './lib/model-name.js';
+import { restoredColumns } from './lib/model-view.js';
 import { USD_DECIMALS, dollars, formatDollars, toBaseUnits } from './lib/money.js';
 import { STATED_QUANTIZATIONS, UNKNOWN_LEVEL } from './lib/quantization.js';
 import { sseEvents } from './lib/sse.js';
@@ -1796,17 +1797,16 @@ const MODEL_COLUMNS = [
 
 // Which columns this viewer shows and how the list is sorted: kept in this browser only.
 const MODEL_VIEW_KEY = 'sidecar_models_view';
-const DEFAULT_MODEL_VIEW = { columns: ['name', 'runs', 'quant', 'peers', 'copies', 'input', 'output', 'speed', 'license', 'sharing'], sort: null, descending: false };
+const DEFAULT_MODEL_COLUMNS = ['name', 'runs', 'quant', 'peers', 'copies', 'input', 'output', 'speed', 'license', 'sharing'];
 
+// A view saved by another version may name columns this one does not have, or lack ones added
+// since (lib/model-view.js). It is stored again at once, so that it records the columns known now.
 function storedModelView() {
-  const saved = storage.read(MODEL_VIEW_KEY, DEFAULT_MODEL_VIEW);
-  // A view saved by another version may name columns this one does not have.
-  const known = key => MODEL_COLUMNS.some(column => column.key === key);
-  return {
-    columns: Array.isArray(saved.columns) ? saved.columns.filter(known) : DEFAULT_MODEL_VIEW.columns,
-    sort: known(saved.sort) ? saved.sort : null,
-    descending: saved.descending === true,
-  };
+  const saved = storage.read(MODEL_VIEW_KEY, null);
+  const keys = MODEL_COLUMNS.map(column => column.key);
+  const view = { ...restoredColumns(saved, keys, DEFAULT_MODEL_COLUMNS), sort: keys.includes(saved?.sort) ? saved.sort : null, descending: saved?.descending === true };
+  storage.write(MODEL_VIEW_KEY, view);
+  return view;
 }
 let modelView = storedModelView();
 
