@@ -1,12 +1,13 @@
 // Spot checks: the rule on its own, what it takes to mark a provider and to clear it again, then real nodes and an impostor.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { wireDeltas } from '../../lib/protocol.js';
 import { FAIL_LEVEL, HONEST_AGREEMENT, MIN_PROBES, NO_PROBES, RECENT_PROBES, afterProbe, binomialAtMost, firstWord, probeMessages, sameAnswer } from '../../lib/spot-check.js';
 import { Engine } from '../../server/engines.js';
+import { SpotChecks } from '../../server/spot-checks.js';
 import { ENGINES, MODEL_FINGERPRINT, MODEL_ID, joinAsPeer, request, scratchDir, sharing, startNode, startRelay, stateWhen, TOKEN_PRICE } from './helpers.js';
 
 // A fixed seed keeps a failure reproducible.
@@ -108,6 +109,16 @@ test('a marked provider is cleared once enough recent probes agree, and not by o
   assert.ok(record.recent.length <= RECENT_PROBES);
 });
 
+test('a spot check kept from before credit was a microdollar keeps what it found and starts counting its cost again', async () => {
+  const path = join(await scratchDir(), 'spot-checks.json');
+  const [peer, model] = ['a'.repeat(32), 'b'.repeat(64)];
+  const condemned = judgedOn(outcomes(0, MIN_PROBES));
+  await writeFile(path, JSON.stringify({ [`${peer} ${model}`]: { ...condemned, credits: 4_684_000 } }));
+  const checks = await SpotChecks.open(path, null);
+  assert.equal(checks.failed(peer, model), true, 'a provider caught is still caught');
+  assert.deepEqual(checks.of(peer, model), { agreed: 0, probes: MIN_PROBES, failed: true, spent: 0 });
+});
+
 test('answers are compared by their first word, whatever its case or the punctuation around it', () => {
   const same = [['Paris is the capital', '"paris."'], ['  Here, it is', 'here!'], ['<think>hmm</think>Blue sky', 'blue'], ['', '   ']];
   for (const [a, b] of same) assert.ok(sameAnswer(a, b), `${a} / ${b}`);
@@ -183,16 +194,16 @@ for (const ownCopy of [true, false]) {
       assert.ok(requests < MAX_REQUESTS, `the impostor was not caught in ${requests} requests: ${JSON.stringify(checksOf(prober.sidecar.state(), liarId))}`);
       const reply = await request(prober, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID, mode: 'p2p' });
       assert.equal(reply.status, 200, JSON.stringify(reply.body));
-      const { peer, credits } = reply.body.sidecar;
+      const { peer, cost: credits } = reply.body.sidecar;
       answeredBy.set(peer, (answeredBy.get(peer) ?? 0) + credits);
       requests++;
       await stateWhen(prober, state => probesIn(state) >= requests || checksOf(state, liarId)?.failed);
     }
     const marked = prober.sidecar.state();
     const caught = checksOf(marked, liarId);
-    t.diagnostic(`caught after ${requests} requests: ${caught.agreed} of ${caught.probes} probes agreed, ${caught.credits} credits spent on its probes`);
+    t.diagnostic(`caught after ${requests} requests: ${caught.agreed} of ${caught.probes} probes agreed, ${caught.spent} credits spent on its probes`);
     assert.ok(caught.probes >= MIN_PROBES && caught.agreed / caught.probes < HONEST_AGREEMENT);
-    assert.ok(caught.credits > 0, 'its probes were paid for');
+    assert.ok(caught.spent > 0, 'its probes were paid for');
     for (const node of honest) {
       const checks = checksOf(marked, idOf(node));
       if (checks) assert.ok(!checks.failed && checks.agreed === checks.probes, JSON.stringify(checks));
@@ -205,14 +216,14 @@ for (const ownCopy of [true, false]) {
     for (let i = 0; i < 3; i++) {
       const reply = await request(prober, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID, mode: 'p2p' });
       assert.notEqual(reply.body.sidecar.peer, liarId);
-      answeredBy.set(reply.body.sidecar.peer, (answeredBy.get(reply.body.sidecar.peer) ?? 0) + reply.body.sidecar.credits);
+      answeredBy.set(reply.body.sidecar.peer, (answeredBy.get(reply.body.sidecar.peer) ?? 0) + reply.body.sidecar.cost);
     }
 
     // What the prober paid an honest provider for requests and probes is what that provider booked, receipt by receipt.
     for (const node of honest) {
       const peerId = idOf(node);
       const settled = await stateWhen(node, state => peerRow(state, idOf(prober))?.served === peerRow(prober.sidecar.state(), peerId).used);
-      const probeCredits = checksOf(prober.sidecar.state(), peerId)?.credits ?? 0;
+      const probeCredits = checksOf(prober.sidecar.state(), peerId)?.spent ?? 0;
       assert.equal(peerRow(settled, idOf(prober)).served, (answeredBy.get(peerId) ?? 0) + probeCredits);
     }
     const stored = JSON.parse(await readFile(join(proberDir, 'spot-checks.json'), 'utf8'));

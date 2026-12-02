@@ -14,7 +14,7 @@ import { scratchDir } from './helpers.js';
 import { generator, newIdentities, perToken, signedReceipt } from './receipt-fixtures.js';
 
 const ALLOWANCE = 100;
-const LIMITS = { refuse_threshold: -ALLOWANCE, unconfirmed_credit_cap: 1000, newcomer_budget: 400 };
+const LIMITS = { newcomer_credit: ALLOWANCE, receipt_credit_cap: 1000, newcomer_credit_budget: 400 };
 
 // A node's books: `peer` is how it appears in a request, `accounting` what is under test.
 // `options` are the rest of what an Accounting takes: its timeouts, and the credit peers bought.
@@ -160,13 +160,13 @@ test('a peer may draw its allowance, plus its standing through peers this node w
   assert.equal(node.accounting.reserve(stranger.peerId, ALLOWANCE + 1), null);
 
   // Standing that rests on others' receipts counts only up to the cap.
-  await node.settings.update({ unconfirmed_credit_cap: 10 });
+  await node.settings.update({ receipt_credit_cap: 10 });
   assert.equal(line(earner), ALLOWANCE + 10);
-  await node.settings.update({ unconfirmed_credit_cap: 0 });
+  await node.settings.update({ receipt_credit_cap: 0 });
   assert.equal(line(earner), ALLOWANCE);
 
   // Credit given on trust has one budget for everyone: once peers owe that much, a newcomer gets none.
-  await node.settings.update({ unconfirmed_credit_cap: LIMITS.unconfirmed_credit_cap });
+  await node.settings.update({ receipt_credit_cap: LIMITS.receipt_credit_cap });
   const debtors = await Promise.all(Array.from({ length: 4 }, () => party(t)));
   for (const debtor of debtors) await settle(node, debtor, { prompt: 20, reply: 45 });
   assert.equal(line(stranger), 0);
@@ -185,7 +185,7 @@ test('the ranking is this node\'s own view, bounded, and always shows the node i
 
 test('standing is worked out once per peer and kept until a receipt or a booking changes it', async t => {
   // A node that was served by twenty peers, in a network of a hundred with a thousand receipts between them.
-  const node = await party(t, { limits: { ...LIMITS, newcomer_budget: 1e9 } });
+  const node = await party(t, { limits: { ...LIMITS, newcomer_credit_budget: 1e9 } });
   const random = generator(11);
   const peers = await newIdentities(100);
   const pick = () => peers[Math.floor(random() * peers.length)];
@@ -274,7 +274,7 @@ test('credit a peer bought pays for models that may be sold, first what it was a
 
 test('a peer is asked to buy what its request needs a few times over, and enough to be served even where trust has run out', async t => {
   // No credit on trust: a stranger buys ahead, for this request and the next few.
-  const strict = await seller(t, { ...LIMITS, refuse_threshold: -1 });
+  const strict = await seller(t, { ...LIMITS, newcomer_credit: 1 });
   const stranger = await party(t);
   const request = 25;
   assert.equal(strict.provider.accounting.topUp(stranger.peer.peerId, request), TOP_UP_REQUESTS * request - 1);
@@ -285,7 +285,7 @@ test('a peer is asked to buy what its request needs a few times over, and enough
   const [debtor, ...others] = await Promise.all(Array.from({ length: 4 }, () => party(t)));
   await serve(debtor, ALLOWANCE, true);
   for (const other of others) await serve(other, ALLOWANCE, false);
-  await provider.settings.update({ newcomer_budget: 3 * ALLOWANCE });
+  await provider.settings.update({ newcomer_credit_budget: 3 * ALLOWANCE });
   provider.accounting.purchased();
   const asked = provider.accounting.topUp(debtor.peer.peerId, request);
   assert.equal(asked, ALLOWANCE + TOP_UP_REQUESTS * request);

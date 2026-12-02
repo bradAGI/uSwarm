@@ -100,8 +100,8 @@ test('OpenAI SDK: a tool-call round trip whole and streamed, legacy completions 
     assert.equal(typeof JSON.parse(call.function.arguments).city, 'string');
     // The arguments the model wrote are reply text, billed as such on both sides.
     if (where === 'peer') {
-      assert.equal(called.sidecar.credits, billedChat(nodes, asked, { text: choice.message.content ?? '', calls: [call] }, called.usage));
-      await agreed(nodes, called.sidecar.credits);
+      assert.equal(called.sidecar.cost, billedChat(nodes, asked, { text: choice.message.content ?? '', calls: [call] }, called.usage));
+      await agreed(nodes, called.sidecar.cost);
     }
 
     // The SDK puts the streamed deltas back together into the same call.
@@ -118,17 +118,17 @@ test('OpenAI SDK: a tool-call round trip whole and streamed, legacy completions 
     });
     assert.ok(answer.choices[0].message.content.length > 0, where);
     assert.equal(answer.choices[0].message.tool_calls, undefined);
-    if (where === 'peer') await agreed(nodes, answer.sidecar.credits);
+    if (where === 'peer') await agreed(nodes, answer.sidecar.cost);
 
     // A legacy completion, whole and streamed.
     const completion = await client.completions.create({ model: engine.model, prompt: 'The capital of France is', max_tokens: 8, temperature: 0, stop: ['\n'] });
     assert.equal(completion.object, 'text_completion');
     assert.ok(completion.choices[0].text.length > 0);
-    if (where === 'peer') await agreed(nodes, completion.sidecar.credits);
+    if (where === 'peer') await agreed(nodes, completion.sidecar.cost);
     let streamedText = '';
     for await (const chunk of await client.completions.create({ model: engine.model, prompt: 'The capital of France is', max_tokens: 8, temperature: 0, stop: ['\n'], stream: true, stream_options: { include_usage: true } })) {
       streamedText += chunk.choices[0]?.text ?? '';
-      if (chunk.sidecar && where === 'peer') await agreed(nodes, chunk.sidecar.credits);
+      if (chunk.sidecar && where === 'peer') await agreed(nodes, chunk.sidecar.cost);
     }
     assert.equal(streamedText, completion.choices[0].text);
 
@@ -139,7 +139,7 @@ test('OpenAI SDK: a tool-call round trip whole and streamed, legacy completions 
       response_format: { type: 'json_schema', json_schema: { name: 'legs', schema: { type: 'object', properties: { legs: { type: 'integer' } }, required: ['legs'] } } },
     });
     assert.equal(typeof JSON.parse(json.choices[0].message.content).legs, 'number');
-    if (where === 'peer') await agreed(nodes, json.sidecar.credits);
+    if (where === 'peer') await agreed(nodes, json.sidecar.cost);
   }
 
   // Asking for more than one choice is refused plainly, in OpenAI's error shape.
@@ -160,7 +160,7 @@ test('Anthropic SDK: tool use and its result, the exact event stream, models and
     const use = called.content.find(block => block.type === 'tool_use');
     assert.deepEqual([use.name, typeof use.input.city], ['get_weather', 'string']);
     assert.ok(called.usage.input_tokens > 0 && called.usage.output_tokens > 0);
-    if (where === 'peer') await agreed(nodes, called.sidecar.credits);
+    if (where === 'peer') await agreed(nodes, called.sidecar.cost);
 
     const answered = await client.messages.create({
       model: engine.model, max_tokens: 48, temperature: 0, tools: [tool], tool_choice: { type: 'none' },
@@ -168,7 +168,7 @@ test('Anthropic SDK: tool use and its result, the exact event stream, models and
     });
     assert.ok(['end_turn', 'max_tokens'].includes(answered.stop_reason));
     assert.ok(answered.content.some(block => block.type === 'text' && block.text.length > 0));
-    if (where === 'peer') await agreed(nodes, answered.sidecar.credits);
+    if (where === 'peer') await agreed(nodes, answered.sidecar.cost);
 
     // The stream is exactly Anthropic's sequence: the message opens, each block opens, grows and
     // closes, and the message closes. The SDK assembles the same tool use from it.
@@ -181,7 +181,7 @@ test('Anthropic SDK: tool use and its result, the exact event stream, models and
     const final = await stream.finalMessage();
     assert.equal(final.stop_reason, 'tool_use');
     assert.equal(typeof final.content.find(block => block.type === 'tool_use').input.city, 'string');
-    if (where === 'peer') await agreed(nodes, events.find(event => event.type === 'message_delta').sidecar.credits);
+    if (where === 'peer') await agreed(nodes, events.find(event => event.type === 'message_delta').sidecar.cost);
   }
 
   // Models are listed in Anthropic's shape for an Anthropic client, and in OpenAI's for anyone else.
@@ -228,8 +228,8 @@ test('embeddings come back the same from the node\'s engine and from a peer, in 
       if (where === 'peer') {
         const reply = new Reply();
         answer.data.forEach((_, index) => reply.add({ embedding: { index, vector: [0] } }));
-        assert.equal(answer.sidecar.credits, cost(billedRequest({ kind: 'embedding', input }, reply, { usage: { prompt_tokens: answer.usage.prompt_tokens, completion_tokens: 0 } }), nodes.price));
-        await agreed(nodes, answer.sidecar.credits);
+        assert.equal(answer.sidecar.cost, cost(billedRequest({ kind: 'embedding', input }, reply, { usage: { prompt_tokens: answer.usage.prompt_tokens, completion_tokens: 0 } }), nodes.price));
+        await agreed(nodes, answer.sidecar.cost);
       }
       return answer;
     };
@@ -263,21 +263,21 @@ test('both SDKs pass OpenRouter\'s routing fields and fallback models through, r
   for (const [where, node] of routes(nodes)) {
     const whole = await openai(node).chat.completions.create(asked);
     answeredFast(whole.sidecar, where);
-    if (where === 'peer') await agreed(nodes, whole.sidecar.credits);
+    if (where === 'peer') await agreed(nodes, whole.sidecar.cost);
     let closing;
     for await (const chunk of await openai(node).chat.completions.create({ ...asked, stream: true })) closing = chunk.sidecar ?? closing;
     answeredFast(closing, where);
-    if (where === 'peer') await agreed(nodes, closing.credits);
+    if (where === 'peer') await agreed(nodes, closing.cost);
 
     const message = await anthropic(node).messages.create({ ...asked, system: 'Tell a story.' });
     assert.equal(message.model, whole.model);
     answeredFast(message.sidecar, where);
-    if (where === 'peer') await agreed(nodes, message.sidecar.credits);
+    if (where === 'peer') await agreed(nodes, message.sidecar.cost);
     const events = [];
     for await (const event of anthropic(node).messages.stream({ ...asked, system: 'Tell a story.' })) events.push(event);
     const delta = events.find(event => event.type === 'message_delta');
     answeredFast(delta.sidecar, where);
-    if (where === 'peer') await agreed(nodes, delta.sidecar.credits);
+    if (where === 'peer') await agreed(nodes, delta.sidecar.cost);
   }
 
   // OpenRouter's price limit is in dollars, which this network does not price in: refused with the field to use instead.
@@ -353,16 +353,16 @@ test('a vision model reads an image sent through a peer that takes images, bille
   const seen = await openai(nodes.consumer).chat.completions.create(asked);
   assert.match(seen.choices[0].message.content, /red/i);
   const billed = billedChat(nodes, asked, { text: seen.choices[0].message.content }, seen.usage);
-  assert.equal(seen.sidecar.credits, billed);
+  assert.equal(seen.sidecar.cost, billed);
   assert.ok(billed >= cost({ prompt: IMAGE_PROMPT_TOKENS, reply: 0 }, nodes.price), 'the image is billed at its flat figure, as prompt tokens');
-  await agreed(nodes, seen.sidecar.credits);
+  await agreed(nodes, seen.sidecar.cost);
   const [, data] = red.split(',');
   const described = await anthropic(nodes.consumer).messages.create({
     model: engine.model, max_tokens: 8, temperature: 0,
     messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data } }, { type: 'text', text: 'What color is this image? One word.' }] }],
   });
   assert.match(described.content[0].text, /red/i);
-  await agreed(nodes, described.sidecar.credits);
+  await agreed(nodes, described.sidecar.cost);
 
   // Images off: the provider stops offering them, and refuses a peer that sends one all the same.
   await nodes.provider.sidecar.updateSettings({ peer_images: false });
@@ -393,8 +393,8 @@ async function thinksApart(t, engine) {
     assert.match(message.content, /5/);
     assert.doesNotMatch(message.content, /<think>/);
     if (where === 'peer') {
-      assert.equal(whole.sidecar.credits, billedChat(nodes, asked, { text: message.content, reasoning: message.reasoning_content }, whole.usage));
-      await agreed(nodes, whole.sidecar.credits);
+      assert.equal(whole.sidecar.cost, billedChat(nodes, asked, { text: message.content, reasoning: message.reasoning_content }, whole.usage));
+      await agreed(nodes, whole.sidecar.cost);
     }
 
     // Streamed, the reasoning comes first, then the answer.
@@ -403,7 +403,7 @@ async function thinksApart(t, engine) {
       const delta = chunk.choices[0]?.delta ?? {};
       if (delta.reasoning_content && order.at(-1) !== 'reasoning') order.push('reasoning');
       if (delta.content && order.at(-1) !== 'answer') order.push('answer');
-      if (chunk.sidecar && where === 'peer') await agreed(nodes, chunk.sidecar.credits);
+      if (chunk.sidecar && where === 'peer') await agreed(nodes, chunk.sidecar.cost);
     }
     assert.deepEqual(order, ['reasoning', 'answer']);
 
@@ -411,7 +411,7 @@ async function thinksApart(t, engine) {
     const direct = await client.chat.completions.create({ ...asked, reasoning_effort: 'none' });
     assert.equal(direct.choices[0].message.reasoning_content, undefined, where);
     assert.match(direct.choices[0].message.content, /5/);
-    if (where === 'peer') await agreed(nodes, direct.sidecar.credits);
+    if (where === 'peer') await agreed(nodes, direct.sidecar.cost);
 
     // Anthropic's client sees the reasoning as a thinking block, streamed as thinking deltas.
     const stream = anthropic(node).messages.stream(asked);
@@ -423,7 +423,7 @@ async function thinksApart(t, engine) {
     if (where === 'peer') await agreedOnNext(nodes);
     const plain = await anthropic(node).messages.create({ ...asked, thinking: { type: 'disabled' } });
     assert.deepEqual(plain.content.map(block => block.type), ['text']);
-    if (where === 'peer') await agreed(nodes, plain.sidecar.credits);
+    if (where === 'peer') await agreed(nodes, plain.sidecar.cost);
   }
 }
 

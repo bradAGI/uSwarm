@@ -376,7 +376,7 @@ export class PeerNetwork extends EventEmitter {
 
   // What this node asks for one of its models right now, as `{ input, output }` in credits per million tokens.
   price(model) {
-    return postedPrice(basePrice(model.facts.active_bytes, this.#settings.get('model_prices')[model.name]), this.#multiplier(model.model_id));
+    return postedPrice(basePrice(model.facts.active_bytes, this.#settings.get('model_base_prices')[model.name]), this.#multiplier(model.model_id));
   }
 
   // The ranking as this node sees it, from its own dealings and the receipts it holds.
@@ -584,7 +584,7 @@ export class PeerNetwork extends EventEmitter {
       others,
       activeBytes: own ? own.facts.active_bytes : offer.active_bytes,
       multiple: this.#settings.get('max_price'),
-      ceiling: this.#settings.get('max_price_per_million'),
+      ceiling: this.#settings.get('price_cap_per_million'),
     });
     return within ? offer : null;
   }

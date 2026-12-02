@@ -170,7 +170,7 @@ test('two members find each other only through their group and trade credit as a
   const reply = await askPeers(friend);
   assert.equal(reply.status, 200, JSON.stringify(reply.body));
   assert.equal(reply.body.sidecar.peer, idOf(owner));
-  const { credits } = reply.body.sidecar;
+  const { cost: credits } = reply.body.sidecar;
   assert.ok(credits > 0);
   await Promise.all([
     stateWhen(owner, state => peerRow(state, idOf(friend))?.served === credits && state.receipts_held === 1),

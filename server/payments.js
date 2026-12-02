@@ -1,7 +1,11 @@
-// Optional payments: a peer with no credit left can buy credits from a provider in a
+// Optional payments: a peer with no credit left can buy credit from a provider in a
 // dollar stablecoin, using the x402 protocol's `exact` scheme. The buyer signs a transfer
 // authorization, a facilitator the provider chose submits it, and the provider grants the
-// credits once the transfer has settled on chain.
+// credit once the transfer has settled on chain.
+//
+// A credit is a microdollar and the token's base unit is one too (a dollar stablecoin of six
+// decimals, server/settings.js), so a payment buys exactly its amount in credit: there is no
+// exchange rate to agree on, and none to get wrong.
 //
 // The PaymentRequired, PaymentPayload and SettlementResponse objects here are the standard
 // x402 v2 ones, unchanged, so they can travel inside peer messages or over plain HTTP.
@@ -9,8 +13,8 @@
 // Shapes shared by both sides. Amounts are integers in the token's base units (USDC has six
 // decimals, so 1 USDC is 1000000), given as a bigint or a decimal string.
 //   asset:  { address, name, version, decimals }  name and version are the token's EIP-712 domain
-//   terms:  { network, asset, payTo, pricePer1000, maxTimeoutSeconds }             what a provider asks
-//   limits: { network, asset, maxPricePer1000, maxPerPayment, maxPerDay, maxTimeoutSeconds, balance }  what a buyer allows
+//   terms:  { network, asset, payTo, maxTimeoutSeconds }                           what a provider asks
+//   limits: { network, asset, maxPerPayment, maxPerDay, maxTimeoutSeconds, balance }  what a buyer allows
 // `balance` is what the buyer's wallet holds, or null when that could not be read.
 import { appendFile, readFile } from 'node:fs/promises';
 
@@ -26,14 +30,14 @@ import {
   isAddressEqual, isHash, parseAbi, parseEventLogs, publicActions,
 } from 'viem';
 
+import { dollars } from '../lib/money.js';
 import { WrongChain, chainIdOf } from './wallet.js';
 
 const OWNER_ONLY = 0o600;
 const SCHEME = 'exact';
-const CREDITS_PER_PRICE = 1000n;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RESOURCE = /^sidecar:\/\/([0-9a-f]+)\/credits\/([1-9]\d*)$/;
-const CSV_COLUMNS = ['timestamp', 'direction', 'peer_id', 'wallet', 'amount', 'credits', 'network', 'asset', 'transaction', 'usd', 'status'];
+const CSV_COLUMNS = ['timestamp', 'direction', 'peer_id', 'wallet', 'amount', 'network', 'asset', 'transaction', 'usd', 'status'];
 // What a token's contract logs when a transfer authorization is used (EIP-3009) and when tokens move (ERC-20).
 // Blocks searched for a settlement in one request to an RPC server.
 const LOG_SEARCH_BLOCKS = 2000n;
@@ -48,12 +52,6 @@ export class PaymentError extends Error {
     super(message);
     this.reason = reason;
   }
-}
-
-// What `credits` cost at `pricePer1000`, rounded up to a whole base unit. Buyer and provider
-// both use this, so a price at exactly the buyer's maximum is never refused over rounding.
-export function priceOf(credits, pricePer1000) {
-  return (BigInt(credits) * BigInt(pricePer1000) + CREDITS_PER_PRICE - 1n) / CREDITS_PER_PRICE;
 }
 
 // The resource a payment is for names the provider and the number of credits, so a payload
@@ -72,7 +70,7 @@ const requirementsFor = (credits, terms) => ({
   scheme: SCHEME,
   network: terms.network,
   asset: terms.asset.address,
-  amount: priceOf(credits, terms.pricePer1000).toString(),
+  amount: String(credits),
   payTo: terms.payTo,
   maxTimeoutSeconds: terms.maxTimeoutSeconds,
   extra: { name: terms.asset.name, version: terms.asset.version },
@@ -161,13 +159,18 @@ export async function findSettlement({ rpcUrl, network, asset, from, to, value, 
 
 const journalKey = ({ direction, wallet, nonce }) => [direction, wallet.toLowerCase(), nonce.toLowerCase()].join(':');
 
+const isEarlierCredit = entry => Object.hasOwn(entry, 'credits');
+// The credit a payment in the journal bought.
+const creditOf = entry => (isEarlierCredit(entry) ? 0 : Number(entry.amount));
+
 export const csvField = value => (/[",\n]/.test(String(value)) ? `"${String(value).replaceAll('"', '""')}"` : String(value));
 
 // Every payment made or received, as JSON lines appended to a file only the owner can read.
 // An entry is
-//   { timestamp, direction, peer_id, wallet, amount, credits, network, asset, transaction, usd, status, nonce }
+//   { timestamp, direction, peer_id, wallet, amount, network, asset, transaction, usd, status, nonce }
 // where `direction` is `paid` or `received`, `peer_id` and `wallet` are the other party's,
-// `amount` is in the token's base units and `nonce` is the transfer authorization's.
+// `amount` is in the token's base units, which is also the credit it bought, and `nonce` is
+// the transfer authorization's.
 // A `received` entry also carries `pay_to`, `valid_before` and `from_block`, and is written twice:
 //   settling     just before the transfer is handed to the facilitator, with an empty
 //                `transaction` and, in `from_block`, the chain's newest block at that moment
@@ -184,6 +187,10 @@ export const csvField = value => (/[",\n]/.test(String(value)) ? `"${String(valu
 //
 // Credits bought with money appear only here, never in the credit ledger, so the leaderboard,
 // which is built from the ledger, counts served work alone.
+//
+// An entry from before credit was a microdollar also names the `credits` it bought, at the
+// price of the day, in credits of an earlier size. It stays in the journal as the record of a
+// payment, and buys nothing now: the ledger that credit was spent against was dropped with it.
 export class PaymentJournal {
   #path;
   #entries;
@@ -202,8 +209,8 @@ export class PaymentJournal {
     const replaced = this.#entries.get(key);
     this.#entries.set(key, entry);
     const totals = this.#credits.get(entry.peer_id) ?? { paid: 0, received: 0 };
-    if (replaced?.transaction) totals[replaced.direction] -= replaced.credits;
-    if (entry.transaction) totals[entry.direction] += entry.credits;
+    if (replaced?.transaction) totals[replaced.direction] -= creditOf(replaced);
+    if (entry.transaction) totals[entry.direction] += creditOf(entry);
     this.#credits.set(entry.peer_id, totals);
   }
 
@@ -215,7 +222,10 @@ export class PaymentJournal {
       if (e.code !== 'ENOENT') throw e;
       return new PaymentJournal(path, []);
     }
-    return new PaymentJournal(path, text.split('\n').filter(Boolean).map(line => JSON.parse(line)));
+    const entries = text.split('\n').filter(Boolean).map(line => JSON.parse(line));
+    const earlier = new Set(entries.filter(isEarlierCredit).map(journalKey)).size;
+    if (earlier) console.warn(`[payments] ${earlier} payments in ${path} bought credit of an earlier size: they stay on record and buy no credit now`);
+    return new PaymentJournal(path, entries);
   }
 
   // Resolves once the entry is on disk. It is visible to the other methods at once.
@@ -300,12 +310,12 @@ export class PaymentProvider {
     this.#newestBlock = newestBlock;
   }
 
-  // The PaymentRequired for `credits` credits at the provider's price.
+  // The PaymentRequired for `credits` credits, which cost as many base units of the token.
   quote(credits, terms) {
     if (!Number.isSafeInteger(credits) || credits <= 0) throw new PaymentError('wrong_resource', 'Credits must be a positive integer');
     return {
       x402Version,
-      resource: { url: resourceUrl(this.#peerId, credits), description: `${credits} Sidecar credits` },
+      resource: { url: resourceUrl(this.#peerId, credits), description: `$${dollars(credits)} of Sidecar credit, for service from this peer only` },
       accepts: [requirementsFor(credits, terms)],
     };
   }
@@ -333,7 +343,7 @@ export class PaymentProvider {
       throw new PaymentError('wrong_pay_to', `Payment must go to ${expected.payTo}`);
     }
     if (accepted.amount !== expected.amount || authorization.value !== expected.amount) {
-      throw new PaymentError('wrong_amount', `${credits} credits cost ${expected.amount}`);
+      throw new PaymentError('wrong_amount', `${credits} credits cost ${expected.amount} base units of the token`);
     }
     if (BigInt(authorization.validBefore) * 1000n <= BigInt(Date.now())) {
       throw new PaymentError('expired', 'The transfer authorization has expired');
@@ -350,7 +360,6 @@ export class PaymentProvider {
     try {
       const entry = {
         ...journalEntry('received', payerPeerId, authorization.from, expected, terms.asset, authorization),
-        credits,
         pay_to: expected.payTo,
         valid_before: Number(authorization.validBefore),
         // The first attempt's block stands: the transfer may have happened at any time since.
@@ -426,8 +435,8 @@ export class PaymentBuyer {
 
     if (!/^[1-9]\d*$/.test(requirements.amount)) throw new PaymentError('malformed', 'The amount is not a positive integer');
     const amount = BigInt(requirements.amount);
-    if (amount > priceOf(credits, limits.maxPricePer1000)) {
-      throw new PaymentError('price_too_high', `${requirements.amount} for ${credits} credits is above the maximum price`);
+    if (amount !== BigInt(credits)) {
+      throw new PaymentError('wrong_amount', `${requirements.amount} base units of the token for ${credits} credits: a payment buys exactly its amount in credit`);
     }
     if (amount > BigInt(limits.maxPerPayment)) throw new PaymentError('over_payment_cap', `${requirements.amount} is above the cap for one payment`);
     if (limits.balance !== null && amount > BigInt(limits.balance)) throw new PaymentError('insufficient_funds', `The wallet holds less than ${requirements.amount}`);
@@ -444,7 +453,6 @@ export class PaymentBuyer {
     const payload = { ...await this.#wallet.signPayment(requirements), resource: paymentRequired.resource };
     await this.#journal.record({
       ...journalEntry('paid', providerPeerId, requirements.payTo, requirements, limits.asset, payload.payload.authorization),
-      credits,
       transaction: '',
       status: 'signed',
       valid_before: Number(payload.payload.authorization.validBefore),
@@ -464,6 +472,6 @@ export class PaymentBuyer {
       throw new PaymentError('not_on_chain', 'The provider reported a transfer that the chain does not show');
     }
     await this.#journal.record({ ...entry, transaction: settlement.transaction, status: onChain ? 'confirmed' : 'unconfirmed' });
-    return entry.credits;
+    return creditOf(entry);
   }
 }

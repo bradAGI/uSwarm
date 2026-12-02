@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
+import { USD_DECIMALS, toBaseUnits } from '../lib/money.js';
 import { startSidecar } from './app.js';
 import { InvalidSettings } from './settings.js';
 
@@ -22,12 +23,12 @@ const USAGE = `Usage: node server/node.js [options]
   --nickname <name>        Name shown to peers
   --max-tokens <n>         Most tokens a single peer request may generate
   --max-concurrent <n>     Most peer requests served at once; further ones are refused as busy
-  --refuse-threshold=<n>   How far below zero a peer's balance may go with nothing behind it (a negative
-                           number); its size is the credit a newcomer gets
-  --unconfirmed-credit-cap <n>  Most extra credit a peer gets at a time for work it did for others, which
-                           this node knows only from receipts
-  --newcomer-budget <n>    Most all peers together may owe with nothing behind it; past it, newcomers
-                           get no credit
+  --newcomer-credit <$>    Credit a peer gets with nothing behind it, in dollars (e.g. 0.002): how far its
+                           balance may go below zero
+  --receipt-credit-cap <$>  Most extra credit, in dollars, a peer gets at a time for work it did for
+                           others, which this node knows only from receipts
+  --newcomer-credit-budget <$>  Most all peers together may owe, in dollars, with nothing behind it; past
+                           it, newcomers get no credit
   --no-license-lookup      Never ask huggingface.co for the license of a model whose card is not on this
                            device. Asking sends the repository's name and revision, and nothing else
   --moderation-model <m>   Safety model on one of the engines that judges every peer request ("" for none)
@@ -36,18 +37,15 @@ const USAGE = `Usage: node server/node.js [options]
   --price-ceiling <x>      Highest price demand may push a model to, as a multiple of its base price
   --max-price <x>          Most this node pays a peer, as a multiple of what the other peers serving the
                            same model typically ask, or of the price the model's size suggests where it is the only one
-  --max-price-per-million <n>  Most this node pays a peer in credits per million tokens, read or written, whatever the model
+  --price-cap-per-million <$>  Most this node pays a peer in dollars per million tokens, read or written, whatever the model
   --spot-check-every <n>   Check a peer against another copy of the model about once in this many
                            requests to the network (0 for never); each check is billed like a request
   --no-public-network      Stay out of the public network: announce only to this node's private groups
                            and refuse every peer that is not a member. Groups are made and joined in
                            the page, or through its API (/api/groups)
-  --payment-price <n>      What 1,000 credits cost a peer that buys them, in base units of the payment
-                           token (USDC: 1000000 is one dollar)
   --payment-facilitator <url>  Who settles the payments received: an x402 facilitator's URL, or "self"
-  --payment-max-price <n>  Most this node pays for 1,000 credits, in base units
-  --payment-max-per-payment <n>  Most this node pays at a time, in base units
-  --payment-max-per-day <n>  Most this node pays in any 24 hours, in base units
+  --payment-max-per-payment <$>  Most this node pays at a time, in dollars of USDC
+  --payment-max-per-day <$>  Most this node pays in any 24 hours, in dollars of USDC
   --nostr-relays <a,b>     Nostr relays where nodes find each other, comma separated ("" to use none)
   --dht-bootstrap <a,b>    Entry points to the BitTorrent DHT, where nodes also find each other, each as
                            host:port, comma separated ("" to stay out of the DHT)
@@ -56,7 +54,8 @@ const USAGE = `Usage: node server/node.js [options]
                            (default: ~/.sidecar); the node also reads blocked-terms.txt, licenses.json and
                            sanctions.txt from it when it starts, and keeps its wallet and payment records there
 
-  Options given here are saved as settings; the Settings page changes the same values.
+  Options given here are saved as settings; the Settings page changes the same values. Amounts
+  of money are given in dollars, to the microdollar ($0.000001, one credit), and kept in microdollars.
   Payments are switched on in the page, or through its API, after the disclosure there is accepted;
   the RPC URL is set there too, because a command line is visible to every user of the machine.
   For the same reason an engine's bearer key is given in the environment, never as an option:
@@ -78,6 +77,14 @@ function engineKeysFrom(value) {
   return Object.fromEntries(entries);
 }
 
+// The microdollars an amount of dollars given on the command line comes to, or undefined when it was not given.
+function microdollarsFrom(setting, dollars) {
+  if (dollars === undefined) return undefined;
+  const units = toBaseUnits(dollars, USD_DECIMALS);
+  if (units === null) throw new InvalidSettings({ [setting]: `Must be an amount of dollars, such as 0.002, of at most ${USD_DECIMALS} decimals` });
+  return units;
+}
+
 function readOptions() {
   const { values } = parseArgs({
     options: {
@@ -89,21 +96,19 @@ function readOptions() {
       nickname: { type: 'string' },
       'max-tokens': { type: 'string' },
       'max-concurrent': { type: 'string' },
-      'refuse-threshold': { type: 'string' },
-      'unconfirmed-credit-cap': { type: 'string' },
-      'newcomer-budget': { type: 'string' },
+      'newcomer-credit': { type: 'string' },
+      'receipt-credit-cap': { type: 'string' },
+      'newcomer-credit-budget': { type: 'string' },
       'moderation-model': { type: 'string' },
       'no-license-lookup': { type: 'boolean' },
       'peer-images': { type: 'boolean' },
       'price-floor': { type: 'string' },
       'price-ceiling': { type: 'string' },
       'max-price': { type: 'string' },
-      'max-price-per-million': { type: 'string' },
+      'price-cap-per-million': { type: 'string' },
       'spot-check-every': { type: 'string' },
       'no-public-network': { type: 'boolean' },
-      'payment-price': { type: 'string' },
       'payment-facilitator': { type: 'string' },
-      'payment-max-price': { type: 'string' },
       'payment-max-per-payment': { type: 'string' },
       'payment-max-per-day': { type: 'string' },
       'nostr-relays': { type: 'string' },
@@ -125,9 +130,9 @@ function readOptions() {
     nickname: values.nickname,
     max_tokens: values['max-tokens'] && Number(values['max-tokens']),
     max_concurrent: values['max-concurrent'] && Number(values['max-concurrent']),
-    refuse_threshold: values['refuse-threshold'] && Number(values['refuse-threshold']),
-    unconfirmed_credit_cap: values['unconfirmed-credit-cap'] && Number(values['unconfirmed-credit-cap']),
-    newcomer_budget: values['newcomer-budget'] && Number(values['newcomer-budget']),
+    newcomer_credit: microdollarsFrom('newcomer_credit', values['newcomer-credit']),
+    receipt_credit_cap: microdollarsFrom('receipt_credit_cap', values['receipt-credit-cap']),
+    newcomer_credit_budget: microdollarsFrom('newcomer_credit_budget', values['newcomer-credit-budget']),
     moderation_model: values['moderation-model'],
     // Given, it turns lookups off; left out, the stored choice stands.
     license_lookup: values['no-license-lookup'] ? false : undefined,
@@ -136,15 +141,13 @@ function readOptions() {
     price_floor: values['price-floor'] && Number(values['price-floor']),
     price_ceiling: values['price-ceiling'] && Number(values['price-ceiling']),
     max_price: values['max-price'] && Number(values['max-price']),
-    max_price_per_million: values['max-price-per-million'] && Number(values['max-price-per-million']),
+    price_cap_per_million: microdollarsFrom('price_cap_per_million', values['price-cap-per-million']),
     spot_check_every: values['spot-check-every'] && Number(values['spot-check-every']),
     // Given, it takes the node out of the public network; left out, the stored choice stands.
     public_network: values['no-public-network'] ? false : undefined,
-    payment_price: values['payment-price'] && Number(values['payment-price']),
     payment_facilitator: values['payment-facilitator'],
-    payment_max_price: values['payment-max-price'] && Number(values['payment-max-price']),
-    payment_max_per_payment: values['payment-max-per-payment'] && Number(values['payment-max-per-payment']),
-    payment_max_per_day: values['payment-max-per-day'] && Number(values['payment-max-per-day']),
+    payment_max_per_payment: microdollarsFrom('payment_max_per_payment', values['payment-max-per-payment']),
+    payment_max_per_day: microdollarsFrom('payment_max_per_day', values['payment-max-per-day']),
     nostr_relays: values['nostr-relays']?.split(',').filter(Boolean),
     dht_bootstrap: values['dht-bootstrap']?.split(',').filter(Boolean),
     iroh_relays: values['iroh-relays']?.split(',').filter(Boolean),

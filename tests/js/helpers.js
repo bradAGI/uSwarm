@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import DHT from 'bittorrent-dht';
 
 import { generateKeyPair, identityFrom } from '../../lib/identity.js';
+import { dollars } from '../../lib/money.js';
 import { suggestedPrice } from '../../lib/pricing.js';
 import { Reply } from '../../lib/protocol.js';
 import { sseEvents } from '../../lib/sse.js';
@@ -270,12 +271,12 @@ export async function startKeyedEngine(t, key, model, file = '', { firstPauseMs 
   return { url: `${root}/v1`, model, authorizations: async () => (await fetch(`${root}/authorizations`)).json() };
 }
 
-// What the tests have a node ask for MODEL: a credit for each token written and a quarter of
-// one for each read, which is what a gigabyte of weights is suggested to cost. At the price
-// its own megabyte suggests, every request a test makes would cost one credit, and no test
-// could tell a right bill from a wrong one.
+// What the tests have a node ask for MODEL: a credit (a microdollar) for each token written and
+// a quarter of one for each read, a dollar per million written. At the price its own megabyte
+// suggests, every request a test makes would cost one credit, and no test could tell a right
+// bill from a wrong one.
 export const TOKEN_PRICE = perToken(1);
-export const tokenPriced = engine => ({ model_prices: { [engine.model]: TOKEN_PRICE } });
+export const tokenPriced = engine => ({ model_base_prices: { [engine.model]: TOKEN_PRICE } });
 // The `max_price` at which a buyer pays TOKEN_PRICE, and what demand may make of it, for a
 // model as small as MODEL from a provider that is alone with it: the default limit, counted
 // from TOKEN_PRICE instead of from what MODEL's size suggests.
@@ -287,10 +288,12 @@ export const sharing = engine => ({ engines: [engine.url], shared_models: [engin
 // Who answered a reply (its `sidecar` object) without what changes from one reply to the next:
 // which exact model answered and how fast. Those are checked for their kind here, so a test can
 // compare the rest whole.
-export function untimed({ model_id, first_token_ms, tokens_per_second, ...answer }) {
+export function untimed({ model_id, first_token_ms, tokens_per_second, cost_usd, ...answer }) {
   assert.match(model_id, /^[0-9a-f]{64}$/);
   assert.ok(first_token_ms === null || (Number.isInteger(first_token_ms) && first_token_ms >= 0), `first_token_ms ${first_token_ms}`);
   assert.ok(tokens_per_second === null || tokens_per_second > 0, `tokens_per_second ${tokens_per_second}`);
+  // The cost in dollars is the cost in microdollars, written out exactly.
+  assert.equal(cost_usd, dollars(answer.cost));
   return answer;
 }
 

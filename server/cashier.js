@@ -12,13 +12,14 @@ import { join } from 'node:path';
 
 import { BaseError, formatUnits, isAddressEqual, parseUnits } from 'viem';
 
+import { USD_DECIMALS } from '../lib/money.js';
 import { PAYMENT_DISCLOSURE } from './payment-disclosure.js';
 import { PAYMENT_NETWORKS } from './payment-networks.js';
 import {
   PaymentBuyer, PaymentError, PaymentJournal, PaymentProvider, chainHead, findSettlement, remoteFacilitator, seenOnChain, selfFacilitator,
 } from './payments.js';
 import { BUNDLED_SNAPSHOT, Denylist, SanctionedAddress, updateOfacList } from './sanctions.js';
-import { SELF_FACILITATOR, SUGGESTED_PAYMENT_PRICE } from './settings.js';
+import { SELF_FACILITATOR } from './settings.js';
 import { WrongChain, bindingFor, bindingStatement, loadOrCreateWallet, loadWallet, readWalletKey, verifyWalletBinding } from './wallet.js';
 
 // Reasons a payment is refused that the other side acts on, sent as a settlement's `errorReason`.
@@ -46,9 +47,6 @@ export const SANCTIONS_REFRESH_MS = 24 * 60 * 60 * 1000;
 const MAX_QUERIES_PER_CONNECTION = 16;
 const RECENT_PAYMENTS = 20;
 const OWNER_ONLY = 0o600;
-const CREDITS_PER_PRICE = 1000n;
-// The `usd` of a journal entry has at most as many decimals as its token; sums are exact at this many.
-const USD_SUM_DECIMALS = 18;
 const SWITCHES = ['accept_payments', 'pay_automatically'];
 
 async function readAcceptance(path) {
@@ -283,7 +281,6 @@ export class Cashier extends EventEmitter {
       // node started, and why the last fetch failed, if it did.
       sanctions: { ...this.#sanctions, addresses: this.#denylist.size },
       disclosure: { ...PAYMENT_DISCLOSURE, accepted: this.#accepted },
-      suggested_price: SUGGESTED_PAYMENT_PRICE,
       networks: PAYMENT_NETWORKS,
       self_facilitator: SELF_FACILITATOR,
     };
@@ -295,8 +292,8 @@ export class Cashier extends EventEmitter {
     const entries = this.#journal.entries();
     const total = direction => formatUnits(
       entries.filter(entry => entry.direction === direction && entry.transaction)
-        .reduce((sum, entry) => sum + parseUnits(entry.usd, USD_SUM_DECIMALS), 0n),
-      USD_SUM_DECIMALS);
+        .reduce((sum, entry) => sum + parseUnits(entry.usd, USD_DECIMALS), 0n),
+      USD_DECIMALS);
     let balance = null;
     let balanceError = null;
     try {
@@ -321,10 +318,9 @@ export class Cashier extends EventEmitter {
   // PaymentRequired and the proof that the address to pay is this node's. Null when nothing is sold.
   async quote(credits) {
     if (!this.accepting || credits <= 0) return null;
-    const terms = this.#terms();
     // No payment is asked for less than the owner's minimum, which is there to be worth a transaction fee.
-    const least = (BigInt(this.#settings.get('payment_min_sale')) * CREDITS_PER_PRICE + terms.pricePer1000 - 1n) / terms.pricePer1000;
-    return { required: this.#provider.quote(Math.max(credits, Number(least)), terms), binding: await this.#binding() };
+    const bought = Math.max(credits, this.#settings.get('payment_min_sale'));
+    return { required: this.#provider.quote(bought, this.#terms()), binding: await this.#binding() };
   }
 
   // Settles a peer's payment and resolves to its x402 SettlementResponse: successful only once
@@ -386,7 +382,6 @@ export class Cashier extends EventEmitter {
     const limits = {
       network: this.#settings.get('payment_network'),
       asset: this.#settings.get('payment_asset'),
-      maxPricePer1000: this.#settings.get('payment_max_price'),
       maxPerPayment: this.#settings.get('payment_max_per_payment'),
       maxPerDay: this.#settings.get('payment_max_per_day'),
       maxTimeoutSeconds: MAX_PAYMENT_VALIDITY_SECONDS,
@@ -443,7 +438,6 @@ export class Cashier extends EventEmitter {
       network: this.#settings.get('payment_network'),
       asset: this.#settings.get('payment_asset'),
       payTo: this.#settings.get('payment_pay_to') || this.#wallet.address,
-      pricePer1000: BigInt(this.#settings.get('payment_price')),
       maxTimeoutSeconds: PAYMENT_VALIDITY_SECONDS,
     };
   }

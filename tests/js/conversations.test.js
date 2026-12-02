@@ -11,7 +11,7 @@ import { DEFAULT_ROUTE, inferenceRequest, routePreferences } from '../../lib/pro
 const turn = (role, content) => ({ role, content });
 
 test('a first run carries the old single history over as the first conversation', () => {
-  const answered = { mode: 'local', peer: null, nickname: null, price: null, credits: 0, truncated: false };
+  const answered = { mode: 'local', peer: null, nickname: null, price: null, cost: 0, truncated: false };
   const legacy = [turn('user', 'Hello there'), { ...turn('assistant', 'Hi'), answered_by: answered, truncated: false }, turn('system', 'No model can answer yet.')];
   const store = restoreConversations(null, legacy);
   assert.equal(store.conversations.length, 1);

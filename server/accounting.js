@@ -280,9 +280,9 @@ export class Accounting extends EventEmitter {
 
   #limits() {
     return {
-      unconfirmedCap: this.#settings.get('unconfirmed_credit_cap'),
-      newcomerAllowance: -this.#settings.get('refuse_threshold'),
-      newcomerBudget: this.#settings.get('newcomer_budget'),
+      unconfirmedCap: this.#settings.get('receipt_credit_cap'),
+      newcomerAllowance: this.#settings.get('newcomer_credit'),
+      newcomerBudget: this.#settings.get('newcomer_credit_budget'),
     };
   }
 

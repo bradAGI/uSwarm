@@ -21,7 +21,7 @@ const keyOf = (peerId, modelId) => `${peerId} ${modelId}`;
 export class SpotChecks extends EventEmitter {
   #path;
   #settings;
-  #records; // `peer id model id` -> { recent, failed, credits }
+  #records; // `peer id model id` -> { recent, failed, spent }: `spent` is what its probes cost, in microdollars
   #started = []; // when each probe of the last minute started
   #saving = Promise.resolve();
 
@@ -39,7 +39,12 @@ export class SpotChecks extends EventEmitter {
     } catch (e) {
       if (e.code !== 'ENOENT') throw e;
     }
-    return new SpotChecks(path, settings, new Map(Object.entries(stored)));
+    // A record from before credit was a microdollar counts what its probes cost in `credits` of
+    // an earlier size. What the probes found still holds; what they cost starts again.
+    const earlier = Object.values(stored).filter(record => Object.hasOwn(record, 'credits')).length;
+    if (earlier) console.warn(`[spot check] ${earlier} records in ${path} counted what probes cost in credits of an earlier size; that count starts again`);
+    const records = Object.entries(stored).map(([key, { credits, ...record }]) => [key, { spent: 0, ...record }]);
+    return new SpotChecks(path, settings, new Map(records));
   }
 
   failed(peerId, modelId) {
@@ -49,7 +54,7 @@ export class SpotChecks extends EventEmitter {
   // What the checks of one provider of one model found, or null before the first.
   of(peerId, modelId) {
     const record = this.#records.get(keyOf(peerId, modelId));
-    return record ? { agreed: record.recent.filter(Boolean).length, probes: record.recent.length, failed: record.failed, credits: record.credits } : null;
+    return record ? { agreed: record.recent.filter(Boolean).length, probes: record.recent.length, failed: record.failed, spent: record.spent } : null;
   }
 
   // Every model one provider was checked for.
@@ -105,13 +110,13 @@ export class SpotChecks extends EventEmitter {
     const answer = await provider.ask(messages, PROBE_TOKENS);
     if (!answer) return null;
     const record = this.#recordOf(provider.peerId, modelId);
-    record.credits += answer.credits;
+    record.spent += answer.credits;
     return answer.text;
   }
 
   #recordOf(peerId, modelId) {
     const key = keyOf(peerId, modelId);
-    if (!this.#records.has(key)) this.#records.set(key, { ...NO_PROBES, credits: 0 });
+    if (!this.#records.has(key)) this.#records.set(key, { ...NO_PROBES, spent: 0 });
     return this.#records.get(key);
   }
 
@@ -119,7 +124,7 @@ export class SpotChecks extends EventEmitter {
     const record = this.#recordOf(peerId, modelId);
     const judged = afterProbe(record, agreed);
     if (judged.failed !== record.failed) console.warn(`[spot check] ${peerId} ${judged.failed ? 'failed its checks' : 'passes its checks again'} for model ${modelId}`);
-    this.#records.set(keyOf(peerId, modelId), { ...judged, credits: record.credits });
+    this.#records.set(keyOf(peerId, modelId), { ...judged, spent: record.spent });
     // Through a rename, so a crash never leaves half a file, and chained, so writes land in order.
     const snapshot = JSON.stringify(Object.fromEntries(this.#records));
     this.#saving = this.#saving.then(async () => {

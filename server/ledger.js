@@ -1,5 +1,9 @@
 import { readFile, rename, writeFile } from 'node:fs/promises';
 
+// What the amounts in the file count. A ledger from before credit was a microdollar has no
+// unit and holds credits of another size, so it is dropped rather than misread.
+export const LEDGER_UNIT = 'microdollar';
+
 // Credits exchanged with each peer, persisted as JSON: what we `served` them
 // and what we `used` of theirs. `payable` is the part of `served` that was of models
 // their owner may sell, which is all that credit bought with money can pay for; it
@@ -17,12 +21,19 @@ export class Ledger {
   }
 
   static async open(path) {
+    let stored;
     try {
-      return new Ledger(path, new Map(Object.entries(JSON.parse(await readFile(path, 'utf8')))));
+      stored = JSON.parse(await readFile(path, 'utf8'));
     } catch (e) {
       if (e.code === 'ENOENT') return new Ledger(path, new Map());
       throw e;
     }
+    if (stored.unit === LEDGER_UNIT) return new Ledger(path, new Map(Object.entries(stored.accounts)));
+    if (Object.hasOwn(stored, 'unit')) throw new Error(`${path} counts in ${stored.unit}, which this version does not know`);
+    console.warn(`[ledger] dropped the dealings with ${Object.keys(stored).length} peers kept in ${path} in credits of an earlier size; the books start again in microdollars`);
+    const ledger = new Ledger(path, new Map());
+    await ledger.#save();
+    return ledger;
   }
 
   account(peerId) {
@@ -64,9 +75,13 @@ export class Ledger {
     const account = this.account(peerId);
     const sold = account.payable + payable;
     this.#accounts.set(peerId, { served: account.served + served, used: account.used + used, ...(sold && { payable: sold }) });
-    // Writes are chained and go through a rename so a crash never leaves half a file.
+    return this.#save();
+  }
+
+  // Writes are chained and go through a rename so a crash never leaves half a file.
+  #save() {
     this.#saving = this.#saving.then(async () => {
-      const snapshot = JSON.stringify(Object.fromEntries(this.#accounts), null, 2);
+      const snapshot = JSON.stringify({ unit: LEDGER_UNIT, accounts: Object.fromEntries(this.#accounts) }, null, 2);
       await writeFile(`${this.#path}.tmp`, snapshot);
       await rename(`${this.#path}.tmp`, this.#path);
     });

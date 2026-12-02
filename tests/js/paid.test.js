@@ -16,13 +16,13 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { ACTIVITY_PERIODS, dayOf, summarize } from '../../lib/activity.js';
 import { worstCaseTokens } from '../../lib/credits.js';
 import { generateKeyPair, identityFrom } from '../../lib/identity.js';
+import { dollars } from '../../lib/money.js';
 import { cost, suggestedPrice } from '../../lib/pricing.js';
 import { CREDIT_REFUSAL } from '../../lib/protocol.js';
 import { TOP_UP_REQUESTS } from '../../server/accounting.js';
 import { startSidecar } from '../../server/app.js';
 import { SANCTIONED_REFUSAL, UNSERVED_REFUSAL } from '../../server/cashier.js';
 import { modelIdOf } from '../../server/engines.js';
-import { priceOf } from '../../server/payments.js';
 import { InvalidSettings } from '../../server/settings.js';
 import { chainIdOf, loadOrCreateWallet } from '../../server/wallet.js';
 import { startChain } from './chain.js';
@@ -33,10 +33,8 @@ const TIMEOUT_MS = 300_000;
 // Nor does it fetch the public sanctions list: a test that wants one fetched serves its own.
 const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [], sanctions_list_url: '' };
 const USDC = 1_000_000;
-// What 1,000 credits cost in these tests: five cents.
-const PRICE = 50_000;
 // A provider that gives a stranger no credit worth the name: one credit, the least the setting allows.
-const NO_CREDIT = { refuse_threshold: -1 };
+const NO_CREDIT = { newcomer_credit: 1 };
 // The owner's statement that the test model may be served for payment; without it the license is unknown.
 const FOR_SALE = { license: 'Terms that allow paid serving', sharing: 'allowed', paid_serving: 'allowed' };
 // How long a buyer waits for the chain to show a transaction; one that was never sent is given up on after this.
@@ -91,7 +89,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     async function provider({ dir, settings = {}, accept = true, timeouts } = {}) {
       const node = await startNode(t, {
         ...swarm, ...onChain, ...NO_CREDIT, ...sharing(engine), nickname: 'provider',
-        payment_facilitator: 'self', payment_price: PRICE, payment_min_sale: 1, ...settings,
+        payment_facilitator: 'self', payment_min_sale: 1, ...settings,
       }, dir ?? await dataDir(), timeouts);
       if (!accept) return { node, wallet: null };
       const wallet = await withPayments(node, { accept_payments: true });
@@ -101,7 +99,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
 
     // A buyer that pays automatically from a wallet holding `funds`.
     async function buyer({ dir, settings = {}, funds = 10 * USDC, timeouts } = {}) {
-      const node = await startNode(t, { ...swarm, ...onChain, payment_max_price: PRICE, ...settings }, dir ?? await scratchDir(), timeouts);
+      const node = await startNode(t, { ...swarm, ...onChain, ...settings }, dir ?? await scratchDir(), timeouts);
       const wallet = await withPayments(node, { pay_automatically: true });
       if (funds) await chain.mint(asset.address, wallet, BigInt(funds));
       return { node, wallet };
@@ -118,13 +116,14 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     const customer = await m.buyer({ funds });
     await offering(customer.node, seller.node);
 
-    // One credit of allowance: the first request is refused, quoted and paid for, then served.
+    // One credit of allowance: the first request is refused, quoted and paid for, then served. A credit is a
+    // microdollar, so the quote is for as many base units of USDC as it buys credits.
     const credits = TOP_UP_REQUESTS * m.worstCase - 1;
-    const amount = priceOf(credits, PRICE);
+    const amount = BigInt(credits);
     const reply = await ask(customer.node, m.modelId);
     assert.equal(reply.status, 200, JSON.stringify(reply.body));
     assert.equal(reply.body.sidecar.peer, idOf(seller.node));
-    const billed = reply.body.sidecar.credits;
+    const billed = reply.body.sidecar.cost;
     assert.ok(billed > 0 && billed <= m.worstCase);
 
     // Exactly the quoted amount left one wallet and reached the other.
@@ -138,8 +137,8 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     assert.deepEqual([pay_to, collectableUntil], [seller.wallet, valid_before]);
     assert.ok(BigInt(from_block) <= (await chain.reader.getTransactionReceipt({ hash: sale.transaction })).blockNumber);
     assert.deepEqual(
-      [purchase.direction, purchase.peer_id, purchase.wallet, purchase.amount, purchase.credits, purchase.network, purchase.asset, purchase.status],
-      ['paid', idOf(seller.node), seller.wallet, amount.toString(), credits, chain.network, m.asset.address, 'confirmed']);
+      [purchase.direction, purchase.peer_id, purchase.wallet, purchase.amount, purchase.network, purchase.asset, purchase.status],
+      ['paid', idOf(seller.node), seller.wallet, amount.toString(), chain.network, m.asset.address, 'confirmed']);
     assert.equal((await chain.reader.getTransactionReceipt({ hash: purchase.transaction })).status, 'success');
 
     // The request left a receipt like any other, for what was served and not for what was bought.
@@ -154,7 +153,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     const again = await ask(customer.node, m.modelId);
     assert.equal(again.status, 200, JSON.stringify(again.body));
     assert.equal(await m.balance(seller.wallet), amount);
-    const total = billed + again.body.sidecar.credits;
+    const total = billed + again.body.sidecar.cost;
     const drawn = peerRow(await stateWhen(seller.node, state => state.receipts_held === 2), idOf(customer.node));
     assert.deepEqual([drawn.standing, drawn.prepaid], [0, credits - total]);
 
@@ -170,33 +169,33 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     assert.deepEqual([stranger.standing, stranger.prepaid], [0, 0]);
     assert.equal(peerRow(boards[1], idOf(seller.node)).prepaid, 0);
     t.diagnostic(`a request of at most ${m.worstCase} credits was refused on a line of 1; the provider quoted ${credits} credits (${TOP_UP_REQUESTS} such requests, less the line) `
-      + `for ${amount} base units at ${PRICE} per 1,000; the two requests then cost ${billed} and ${again.body.sidecar.credits} credits, leaving ${credits - total} bought credits`);
+      + `for ${amount} base units of USDC; the two requests then cost ${billed} and ${again.body.sidecar.cost} credits, leaving ${credits - total} bought credits`);
   });
 
   test('a peer that is extended credit is served first and pays afterwards, a little at a time', async t => {
     const m = await newMarket(t);
     // Enough for one request and not for two.
     const allowance = m.worstCase + 1;
-    const seller = await m.provider({ settings: { refuse_threshold: -allowance } });
+    const seller = await m.provider({ settings: { newcomer_credit: allowance } });
     const customer = await m.buyer();
     await offering(customer.node, seller.node);
 
     const first = await ask(customer.node, m.modelId);
     assert.equal(first.status, 200, JSON.stringify(first.body));
     assert.deepEqual(await journalOf(customer.node), []);
-    const owed = first.body.sidecar.credits;
+    const owed = first.body.sidecar.cost;
 
     // The second request does not fit what is left of the allowance. What is bought pays first for the request already served.
     const credits = TOP_UP_REQUESTS * m.worstCase - (allowance - owed);
     const second = await ask(customer.node, m.modelId);
     assert.equal(second.status, 200, JSON.stringify(second.body));
-    assert.equal(await m.balance(seller.wallet), priceOf(credits, PRICE));
-    assert.deepEqual((await journalOf(customer.node)).map(entry => entry.credits), [credits]);
-    const served = owed + second.body.sidecar.credits;
+    assert.equal(await m.balance(seller.wallet), BigInt(credits));
+    assert.deepEqual((await journalOf(customer.node)).map(entry => entry.amount), [String(credits)]);
+    const served = owed + second.body.sidecar.cost;
     const account = peerRow(await stateWhen(seller.node, state => state.receipts_held === 2), idOf(customer.node));
     assert.deepEqual([account.served, account.standing, account.credit, account.prepaid], [served, 0, allowance, credits - served]);
     t.diagnostic(`with an allowance of ${allowance} credits the first request (${owed} credits) was served unpaid; the second was quoted ${credits} credits, `
-      + `of which ${owed} paid for the first, ${second.body.sidecar.credits} for the second, and ${credits - served} stay as bought credit`);
+      + `of which ${owed} paid for the first, ${second.body.sidecar.cost} for the second, and ${credits - served} stay as bought credit`);
   });
 
   test('each side\'s activity adds up, by day, by model and by peer, to exactly its ledger and its payment journal, and its export holds the same rows', async t => {
@@ -231,18 +230,19 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
         const [header, ...lines] = csv.trimEnd().split('\n').map(line => line.split(','));
         assert.deepEqual(
           lines.map(line => Object.fromEntries(line.map((value, i) => [header[i], value]))),
-          state.activity.rows.map(row => Object.fromEntries(header.map(column => [column, String(row[column])]))));
+          state.activity.rows.map(row => ({ ...row, served_usd: dollars(row.served), used_usd: dollars(row.used) }))
+            .map(row => Object.fromEntries(header.map(column => [column, String(row[column])]))));
       }
       assert.equal((await request(node, 'GET', '/api/activity/export?days=5')).status, 400);
     }
   });
 
-  test('nothing is paid while payments are off on either side, the wallet is short, the price is above the buyer\'s maximum, or a cap would be passed', async t => {
+  test('nothing is paid while payments are off on either side, the wallet is short, or a cap would be passed', async t => {
     const m = await newMarket(t);
     const seller = await m.provider({ accept: false });
     const customer = await m.buyer({ funds: 0 });
     await offering(customer.node, seller.node);
-    const amount = Number(priceOf(TOP_UP_REQUESTS * m.worstCase - 1, PRICE));
+    const amount = TOP_UP_REQUESTS * m.worstCase - 1;
     const set = (node, settings) => request(node, 'PUT', '/api/settings', settings).then(saved => assert.equal(saved.status, 200, JSON.stringify(saved.body)));
     // Asks, and resolves to the refusal's message. Nobody's journal or balance may have moved.
     const refusal = async () => {
@@ -272,10 +272,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     await refusedFor('insufficient_funds');
     const funds = 10 * USDC;
     await chain.mint(m.asset.address, customer.wallet, BigInt(funds));
-    // Well below the price: a cost is rounded up to a whole base unit, which hides a difference of one in so small a sale.
-    await set(customer.node, { payment_max_price: PRICE / 2 });
-    await refusedFor('price_too_high');
-    await set(customer.node, { payment_max_price: PRICE, payment_max_per_payment: amount - 1, payment_max_per_day: amount - 1 });
+    await set(customer.node, { payment_max_per_payment: amount - 1, payment_max_per_day: amount - 1 });
     await refusedFor('over_payment_cap');
     assert.deepEqual([await m.balance(sellerWallet), await m.balance(customer.wallet)], [0n, BigInt(funds)]);
 
@@ -302,7 +299,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     assert.equal(refused.status, 502);
     assert.ok(refused.body.error.message.includes(CREDIT_REFUSAL) && !refused.body.error.message.includes('No credit was bought'), refused.body.error.message);
     // Given credit, the same provider serves the same model, and money stays out of it.
-    await seller.node.sidecar.updateSettings({ refuse_threshold: -m.worstCase });
+    await seller.node.sidecar.updateSettings({ newcomer_credit: m.worstCase });
     const served = await ask(customer.node, m.modelId);
     assert.equal(served.status, 200, JSON.stringify(served.body));
     assert.deepEqual([await journalOf(seller.node), await journalOf(customer.node)], [[], []]);
@@ -359,12 +356,13 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     const name = 'plain-model';
     // A model of no known size.
     const price = suggestedPrice(null);
-    const terms = { network: chain.network, asset: m.asset, payTo: wallet.address, pricePer1000: PRICE, maxTimeoutSeconds: 60 };
+    const terms = { network: chain.network, asset: m.asset, payTo: wallet.address, maxTimeoutSeconds: 60 };
+    // A thousand credits, a tenth of a cent, for a thousand base units of USDC.
     const quoteFor = overrides => ({
       x402Version: 2,
-      resource: { url: `sidecar://${peer.identity.peerId}/credits/1000`, description: '1000 Sidecar credits' },
+      resource: { url: `sidecar://${peer.identity.peerId}/credits/1000`, description: '$0.001 of Sidecar credit' },
       accepts: [{
-        scheme: 'exact', network: terms.network, asset: terms.asset.address, amount: String(PRICE), payTo: terms.payTo,
+        scheme: 'exact', network: terms.network, asset: terms.asset.address, amount: '1000', payTo: terms.payTo,
         maxTimeoutSeconds: terms.maxTimeoutSeconds, extra: { name: terms.asset.name, version: terms.asset.version }, ...overrides,
       }],
     });
@@ -398,6 +396,8 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     await refusedFor(careful.quoted(quoteFor({ payTo: elsewhere.address }), bound), 'wrong_binding');
     await refusedFor(careful.quoted(quoteFor({ network: 'eip155:1' }), bound), 'network_not_allowed');
     await refusedFor(careful.quoted(quoteFor({ asset: elsewhere.address }), bound), 'asset_not_allowed');
+    // A payment buys exactly its amount in credit, so a quote for more money than credit is not paid.
+    await refusedFor(careful.quoted(quoteFor({ amount: '1001' }), bound), 'wrong_amount');
     assert.deepEqual([received(peer, 'payment'), await journalOf(checking.node)], [[], []]);
 
     // An honest quote is paid. The peer keeps the payment to itself and reports a transfer that never happened.
@@ -461,7 +461,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     const [{ required }] = received(peer, 'payment_required');
     const [accepted] = required.accepts;
     const credits = TOP_UP_REQUESTS * m.worstCase - 1;
-    assert.deepEqual([accepted.amount, accepted.payTo, accepted.network, accepted.asset], [priceOf(credits, PRICE).toString(), seller.wallet, chain.network, m.asset.address]);
+    assert.deepEqual([accepted.amount, accepted.payTo, accepted.network, accepted.asset], [String(credits), seller.wallet, chain.network, m.asset.address]);
 
     // A payment as an x402 buyer signs it, valid until `validBefore`.
     const signedUntil = async validBefore => {
@@ -499,7 +499,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     assert.deepEqual((await answerTo(thief, thiefLink, query)).errorReason, 'unknown_payment');
 
     assert.deepEqual([await m.balance(seller.wallet), await m.balance(payer.address)], [BigInt(accepted.amount), funds - BigInt(accepted.amount)]);
-    assert.deepEqual((await journalOf(seller.node)).map(entry => [entry.peer_id, entry.credits, entry.transaction]), [[peer.identity.peerId, credits, settlement.transaction]]);
+    assert.deepEqual((await journalOf(seller.node)).map(entry => [entry.peer_id, entry.amount, entry.transaction]), [[peer.identity.peerId, String(credits), settlement.transaction]]);
     const state = seller.node.sidecar.state();
     assert.deepEqual([peerRow(state, peer.identity.peerId).prepaid, peerRow(state, thief.identity.peerId).prepaid], [credits, 0]);
   });
@@ -510,7 +510,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     const stalled = await startUsagelessEngine(t, TIMEOUT_MS);
     const providerDir = await m.dataDir();
     await writeFile(join(providerDir, 'settings.json'), JSON.stringify({
-      ...m.onChain, ...NO_CREDIT, payment_facilitator: 'self', payment_price: PRICE, payment_min_sale: 1, price_floor: 1, price_ceiling: 1, ...tokenPriced(m.engine), sanctions_list_url: '',
+      ...m.onChain, ...NO_CREDIT, payment_facilitator: 'self', payment_min_sale: 1, price_floor: 1, price_ceiling: 1, ...tokenPriced(m.engine), sanctions_list_url: '',
     }));
     const reach = ['--share', m.engine.model, '--nostr-relays', m.relay.url, '--dht-bootstrap', '', '--iroh-relays', ''];
     const provider = await startNodeProcess(t, providerDir, ['--engine', m.engine.url, '--engine', stalled, '--moderation-model', 'unmetered-stories', ...reach]);
@@ -538,7 +538,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     await provider.kill();
     assert.equal((await first).status, 502);
     const credits = TOP_UP_REQUESTS * m.worstCase - 1;
-    const amount = priceOf(credits, PRICE);
+    const amount = BigInt(credits);
     assert.deepEqual([await m.balance(providerWallet), await m.balance(customer.wallet)], [amount, BigInt(funds) - amount]);
     await stateWhen(customer.node, state => !sells(state));
 
@@ -553,9 +553,9 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     assert.deepEqual([await m.balance(providerWallet), await m.balance(customer.wallet)], [amount, BigInt(funds) - amount]);
     const [[sold, ...moreSold], [bought, ...moreBought]] = await Promise.all([journalOf(back), journalOf(customer.node)]);
     assert.deepEqual([moreSold, moreBought], [[], []]);
-    assert.deepEqual([sold.credits, sold.transaction, bought.credits, bought.status], [credits, bought.transaction, credits, 'confirmed']);
+    assert.deepEqual([sold.amount, sold.transaction, bought.amount, bought.status], [String(credits), bought.transaction, String(credits), 'confirmed']);
     const account = peerRow((await request(back, 'GET', '/api/state')).body, idOf(customer.node));
-    assert.equal(account.prepaid, credits - reply.body.sidecar.credits);
+    assert.equal(account.prepaid, credits - reply.body.sidecar.cost);
   });
 
   // A real HTTP server between a provider and the chain. It passes every JSON-RPC request on,
@@ -590,7 +590,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     const rpc = await interruptibleRpc(t);
     const providerDir = await m.dataDir();
     await writeFile(join(providerDir, 'settings.json'), JSON.stringify({
-      ...m.onChain, ...NO_CREDIT, payment_rpc_url: rpc.url, payment_facilitator: 'self', payment_price: PRICE, payment_min_sale: 1,
+      ...m.onChain, ...NO_CREDIT, payment_rpc_url: rpc.url, payment_facilitator: 'self', payment_min_sale: 1,
       price_floor: 1, price_ceiling: 1, ...tokenPriced(m.engine), sanctions_list_url: '',
     }));
     const options = ['--engine', m.engine.url, '--share', m.engine.model, '--nostr-relays', m.relay.url, '--dht-bootstrap', '', '--iroh-relays', ''];
@@ -607,11 +607,11 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     const first = ask(customer.node, m.modelId);
     await rpc.sent;
     const credits = TOP_UP_REQUESTS * m.worstCase - 1;
-    const amount = priceOf(credits, PRICE);
+    const amount = BigInt(credits);
     assert.deepEqual([await m.balance(providerWallet), await m.balance(customer.wallet)], [amount, BigInt(funds) - amount]);
     await provider.kill();
     // All its journal holds is that it began: no transaction, and no credit.
-    assert.deepEqual((await journalOnDisk()).map(entry => [entry.status, entry.transaction, entry.credits]), [['settling', '', credits]]);
+    assert.deepEqual((await journalOnDisk()).map(entry => [entry.status, entry.transaction, entry.amount]), [['settling', '', String(credits)]]);
     assert.equal((await first).status, 502);
     await stateWhen(customer.node, state => !sells(state));
 
@@ -625,10 +625,10 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     assert.deepEqual([await m.balance(providerWallet), await m.balance(customer.wallet)], [amount, BigInt(funds) - amount]);
     const [[sold, ...moreSold], [bought, ...moreBought]] = await Promise.all([journalOf(back), journalOf(customer.node)]);
     assert.deepEqual([moreSold, moreBought], [[], []]);
-    assert.deepEqual([sold.status, sold.credits, sold.transaction, bought.status], ['settled', credits, bought.transaction, 'confirmed']);
+    assert.deepEqual([sold.status, sold.amount, sold.transaction, bought.status], ['settled', String(credits), bought.transaction, 'confirmed']);
     assert.equal((await chain.reader.getTransactionReceipt({ hash: sold.transaction })).status, 'success');
     const account = peerRow((await request(back, 'GET', '/api/state')).body, idOf(customer.node));
-    assert.equal(account.prepaid, credits - reply.body.sidecar.credits);
+    assert.equal(account.prepaid, credits - reply.body.sidecar.cost);
   });
 
   test('the sanctions list is fetched when payments come on and again on a timer, and a fetch that fails leaves the lists on the machine in force', async t => {
@@ -677,7 +677,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
 
   test('payments stay off until the disclosure in force is accepted, however they are switched on', async t => {
     const dataDir = await scratchDir();
-    const complete = { payment_price: PRICE, payment_facilitator: 'self', payment_rpc_url: chain.rpcUrl, payment_network: chain.network };
+    const complete = { payment_facilitator: 'self', payment_rpc_url: chain.rpcUrl, payment_network: chain.network };
     const node = await startNode(t, { ...ALONE, ...complete }, dataDir);
     const missing = path => assert.rejects(stat(path), { code: 'ENOENT' });
     const { disclosure } = node.sidecar.state().payments;
@@ -718,7 +718,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     assert.deepEqual([restarted.accepting, restarted.paying, restarted.wallet], [true, true, wallet]);
   });
 
-  test('settings that would sell without a price or a settler, or pay to an address not bound to the node, are refused', async t => {
+  test('settings that would sell without a settler, take a token whose smallest part is not a microdollar, or pay to an address not bound to the node, are refused', async t => {
     const node = await startNode(t, ALONE);
     const { peer_id: peerId, payments: { disclosure } } = node.sidecar.state();
     await request(node, 'POST', '/api/payments/disclosure', { version: disclosure.version });
@@ -727,13 +727,12 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
       assert.equal(refused.status, 400, JSON.stringify(settings));
       assert.deepEqual(Object.keys(refused.body.error.errors).sort(), blamed.sort());
     };
-    await refuses({ accept_payments: true }, 'payment_price', 'payment_facilitator');
-    await refuses({ accept_payments: true, payment_price: PRICE }, 'payment_facilitator');
+    await refuses({ accept_payments: true }, 'payment_facilitator');
     await refuses({ payment_facilitator: 'self' }, 'payment_rpc_url');
     await refuses({ payment_facilitator: 'ftp://x' }, 'payment_facilitator');
     await refuses({ payment_max_per_payment: 10, payment_max_per_day: 9 }, 'payment_max_per_day');
-    for (const bad of [{ payment_price: 0 }, { payment_price: 1.5 }, { payment_min_sale: '1' }, { payment_network: 'base' }, { payment_rpc_url: 'ws://x' },
-      { payment_asset: { address: '0x1' } }, { payment_asset: { ...TOKEN, symbol: 'USDC' } }, { payment_max_price: -1 }, { payment_pay_to: 'me' }]) {
+    for (const bad of [{ payment_min_sale: 0 }, { payment_max_per_day: 1.5 }, { payment_min_sale: '1' }, { payment_network: 'base' }, { payment_rpc_url: 'ws://x' },
+      { payment_asset: { address: '0x1' } }, { payment_asset: { ...TOKEN, symbol: 'USDC' } }, { payment_asset: { ...TOKEN, decimals: 18 } }, { payment_max_per_payment: -1 }, { payment_pay_to: 'me' }]) {
       await refuses(bad, ...Object.keys(bad));
     }
 
@@ -761,7 +760,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
 
     const reply = await ask(customer.node, m.modelId);
     assert.equal(reply.status, 200, JSON.stringify(reply.body));
-    const amount = priceOf(TOP_UP_REQUESTS * m.worstCase - 1, PRICE);
+    const amount = BigInt(TOP_UP_REQUESTS * m.worstCase - 1);
     assert.deepEqual([await m.balance(cold.address), await m.balance(seller.wallet)], [amount, 0n]);
     assert.deepEqual((await journalOf(customer.node)).map(entry => [entry.wallet, entry.status]), [[cold.address, 'confirmed']]);
   });
@@ -773,7 +772,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     const customer = await m.buyer();
     await offering(customer.node, seller.node);
     assert.equal((await ask(customer.node, m.modelId)).status, 200);
-    const amount = priceOf(TOP_UP_REQUESTS * m.worstCase - 1, PRICE);
+    const amount = BigInt(TOP_UP_REQUESTS * m.worstCase - 1);
 
     // The wallet as the page shows it: address, balance from the chain, totals and the latest payments.
     const { body: wallet } = await request(seller.node, 'GET', '/api/wallet');
@@ -787,7 +786,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     const [header, ...rows] = (await exported.text()).trimEnd().split('\n').map(line => line.split(','));
     assert.deepEqual(
       rows.map(row => Object.fromEntries(row.map((value, i) => [header[i], value]))),
-      (await journalOf(seller.node)).map(({ nonce, pay_to, from_block, valid_before, ...entry }) => ({ ...entry, credits: String(entry.credits) })));
+      (await journalOf(seller.node)).map(({ nonce, pay_to, from_block, valid_before, ...entry }) => entry));
 
     // The RPC URL's key reaches neither the page nor anything the page can fetch, and the settings file is the owner's alone.
     const pages = await Promise.all(['/api/state', '/api/wallet', '/api/payments'].map(async path => (await fetch(seller.node.url + path)).text()));
@@ -823,13 +822,13 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     assert.equal(rebound.statusCode, 403);
   });
 
-  test('payment values given on the command line are saved as settings, and the switches are not among them', async t => {
+  test('payment values given on the command line in dollars are saved as settings in microdollars, and the switches are not among them', async t => {
     const dataDir = await scratchDir();
     const options = ['--port', '0', '--data-dir', dataDir, '--nostr-relays', '', '--dht-bootstrap', '', '--iroh-relays', '',
-      '--payment-price', '1500', '--payment-facilitator', 'https://facilitator.example', '--payment-max-price', '3000', '--payment-max-per-payment', '5000', '--payment-max-per-day', '6000'];
+      '--payment-facilitator', 'https://facilitator.example', '--payment-max-per-payment', '0.005', '--payment-max-per-day', '0.006'];
     await startUntil(t, process.execPath, [join(ROOT, 'server/node.js'), ...options], 'stdout', '"ready"');
     const saved = JSON.parse(await readFile(join(dataDir, 'settings.json'), 'utf8'));
-    const expected = { payment_price: 1500, payment_facilitator: 'https://facilitator.example', payment_max_price: 3000, payment_max_per_payment: 5000, payment_max_per_day: 6000, accept_payments: false, pay_automatically: false };
+    const expected = { payment_facilitator: 'https://facilitator.example', payment_max_per_payment: 5000, payment_max_per_day: 6000, accept_payments: false, pay_automatically: false };
     assert.deepEqual(Object.fromEntries(Object.keys(expected).map(key => [key, saved[key]])), expected);
   });
 });

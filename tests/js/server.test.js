@@ -12,8 +12,9 @@ import { InvalidRequest, MAX_NAME_LENGTH, parseMessage } from '../../lib/protoco
 import * as anthropic from '../../server/anthropic-api.js';
 import { MAX_BODY_BYTES } from '../../server/http.js';
 import { loadOrCreateIdentity } from '../../server/identity-store.js';
-import { Ledger } from '../../server/ledger.js';
+import { LEDGER_UNIT, Ledger } from '../../server/ledger.js';
 import { MAX_AGE_MS, MAX_REMEMBERED_PEERS, RememberedPeers } from '../../server/remembered-peers.js';
+import { USD_DECIMALS } from '../../lib/money.js';
 import { InvalidSettings, MAX_SHARED_MODELS, SettingsStore } from '../../server/settings.js';
 import { request, startNode } from './helpers.js';
 import { generator } from './receipt-fixtures.js';
@@ -108,7 +109,7 @@ test('the ledger survives a restart and a peer\'s balance is what it gave us min
   assert.equal(balanceOf(reopened, 'peer-a'), -13);
   assert.equal(balanceOf(reopened, 'peer-b'), 4);
   assert.deepEqual(reopened.totals(), { served: 15, used: 6 });
-  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { 'peer-a': { served: 15, used: 2 }, 'peer-b': { served: 0, used: 4 } });
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { unit: LEDGER_UNIT, accounts: { 'peer-a': { served: 15, used: 2 }, 'peer-b': { served: 0, used: 4 } } });
   // What was served of models that may be sold is kept apart, and is in the file only once there is some.
   await reopened.record('peer-a', { served: 7, payable: 7 });
   assert.deepEqual((await Ledger.open(path)).account('peer-a'), { served: 22, used: 2, payable: 7 });
@@ -121,7 +122,20 @@ test('a ledger that is closed has written every booking made before, so a node t
   ledger.record('peer-a', { served: 3 });
   ledger.record('peer-a', { used: 1 });
   await ledger.close();
-  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { 'peer-a': { served: 3, used: 1 } });
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')).accounts, { 'peer-a': { served: 3, used: 1 } });
+});
+
+test('a ledger kept in credits of another size is dropped, not read as microdollars', async () => {
+  const path = join(await scratchDir(), 'ledger.json');
+  // As a node wrote it while a credit was worth a fiftieth of a microdollar.
+  await writeFile(path, JSON.stringify({ 'peer-a': { served: 4_684_000, used: 2 } }));
+  const ledger = await Ledger.open(path);
+  assert.deepEqual(ledger.accounts(), []);
+  // The file says so at once, so the next start does not drop it again.
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { unit: LEDGER_UNIT, accounts: {} });
+  // Anything else that is not a ledger is damage, and stops the node.
+  await writeFile(path, JSON.stringify({ unit: 'credit', accounts: {} }));
+  await assert.rejects(Ledger.open(path));
 });
 
 test('reservations keep a peer within its line however its requests interleave, and are never persisted', async () => {
@@ -169,19 +183,34 @@ test('reservations keep a peer within its line however its requests interleave, 
 
 test('stored settings that are no longer valid stop the node instead of being used', async () => {
   const path = join(await scratchDir(), 'settings.json');
-  await writeFile(path, JSON.stringify({ refuse_threshold: 10 }));
+  await writeFile(path, JSON.stringify({ newcomer_credit: -10 }));
   await assert.rejects(SettingsStore.open(path), InvalidSettings);
   // A setting this version does not have does not excuse a bad value for one it has.
   await writeFile(path, JSON.stringify({ trackers: [], max_tokens: 0 }));
   await assert.rejects(SettingsStore.open(path), InvalidSettings);
 });
 
-test('a price cap stored as credits per token is not read as one per million tokens', async () => {
+test('amounts stored in a credit of another size are not read as microdollars', async () => {
   const path = join(await scratchDir(), 'settings.json');
   const defaults = (await SettingsStore.open(join(await scratchDir(), 'settings.json'))).all();
-  // What a node wrote while a cap counted credits per token: read per million, it would refuse every offer.
-  await writeFile(path, JSON.stringify({ max_price_credits: 256 }));
+  // What nodes wrote while a cap counted credits per token, and while a credit was worth a
+  // fiftieth of what it is now and payments named a price for 1,000 credits. Read as
+  // microdollars, each would be off by a factor nobody chose.
+  const stored = {
+    max_price_credits: 256, refuse_threshold: -2048, unconfirmed_credit_cap: 2048, newcomer_budget: 16_384, max_price_per_million: 256_000_000,
+    model_prices: { 'a-model': { input: 1_171_000, output: 4_684_000 } }, payment_price: 1000, payment_max_price: 2000,
+  };
+  await writeFile(path, JSON.stringify(stored));
   assert.deepEqual((await SettingsStore.open(path)).all(), defaults);
+});
+
+test('payments are only ever in a token whose smallest part is a microdollar', async () => {
+  const settings = await SettingsStore.open(join(await scratchDir(), 'settings.json'));
+  const asset = settings.get('payment_asset');
+  assert.equal(asset.decimals, USD_DECIMALS);
+  for (const decimals of [0, 2, 5, 7, 18]) {
+    await assert.rejects(settings.update({ payment_asset: { ...asset, decimals } }), e => e instanceof InvalidSettings && Object.keys(e.errors).join() === 'payment_asset');
+  }
 });
 
 test('a settings file from another version opens: settings that do not exist here are dropped, the rest are kept', async () => {
@@ -250,18 +279,18 @@ test('an engine\'s key belongs to that engine: a change names only the keys it s
 test('an owner\'s price for a model is whole numbers of credits per million tokens read and written, either or both, by the model\'s name', async () => {
   const path = join(await scratchDir(), 'settings.json');
   const settings = await SettingsStore.open(path);
-  assert.deepEqual(settings.get('model_prices'), {});
+  assert.deepEqual(settings.get('model_base_prices'), {});
   const prices = { 'big-remote-model': { input: 17_500_000, output: 70_000_000 }, 'qwen2.5:0.5b': { output: 1 }, 'reads-a-lot': { input: 300 } };
-  await settings.update({ model_prices: prices });
-  assert.deepEqual((await SettingsStore.open(path)).get('model_prices'), prices);
+  await settings.update({ model_base_prices: prices });
+  assert.deepEqual((await SettingsStore.open(path)).get('model_base_prices'), prices);
   const price = { input: 1, output: 4 };
   const tooMany = Object.fromEntries(Array.from({ length: MAX_SHARED_MODELS + 1 }, (_, i) => [`m${i}`, price]));
   const badPrices = [70, {}, [], null, '2', { input: 0, output: 4 }, { input: 1.5 }, { output: '2' }, { output: null }, { output: Number.MAX_SAFE_INTEGER + 1 }, { ...price, cached: 1 }];
   for (const bad of [...badPrices.map(m => ({ m })), [], null, tooMany, { ['x'.repeat(257)]: price }]) {
-    await assert.rejects(settings.update({ model_prices: bad }), e => e instanceof InvalidSettings && Object.keys(e.errors).join() === 'model_prices');
+    await assert.rejects(settings.update({ model_base_prices: bad }), e => e instanceof InvalidSettings && Object.keys(e.errors).join() === 'model_base_prices');
   }
-  await settings.update({ model_prices: {} });
-  assert.deepEqual((await SettingsStore.open(path)).get('model_prices'), {});
+  await settings.update({ model_base_prices: {} });
+  assert.deepEqual((await SettingsStore.open(path)).get('model_base_prices'), {});
 });
 
 test('an owner\'s statement of a model\'s size is a whole number of bytes, by the model\'s name', async () => {

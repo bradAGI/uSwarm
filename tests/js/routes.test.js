@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
+import { dollars } from '../../lib/money.js';
 import { postedPrice } from '../../lib/pricing.js';
 import { RECENT_REQUESTS } from '../../lib/provider-score.js';
 import { modelIdOf } from '../../server/engines.js';
@@ -35,7 +36,7 @@ test('a route puts first the cheaper, the faster or the quicker provider where t
     startKeyedEngine(t, '', 'slow-writer', MODEL, { piecePauseMs: SLOW_PIECE_MS }),
     ENGINES['llama-server'](t),
   ]);
-  const serving = (engine, nickname, price = TOKEN_PRICE) => startNode(t, { ...pinned(relay), ...sharing(engine), model_prices: { [engine.model]: price }, nickname });
+  const serving = (engine, nickname, price = TOKEN_PRICE) => startNode(t, { ...pinned(relay), ...sharing(engine), model_base_prices: { [engine.model]: price }, nickname });
   const [fast, slowStart, slowWriter, untried] = await Promise.all([
     serving(fastEngine, 'fast', postedPrice(TOKEN_PRICE, 2)), serving(startEngine, 'slow start'), serving(writerEngine, 'slow writer'), serving(untriedEngine, 'untried'),
   ]);
@@ -83,8 +84,9 @@ test('a route puts first the cheaper, the faster or the quicker provider where t
   assert.equal((await ask({ order: ids(slowWriter, fast) })).peer, idOf(slowWriter));
   assert.equal((await ask({ order: ids(slowStart), allow_fallbacks: false, sort: 'latency' })).peer, idOf(slowStart));
 
-  // A price limit of the request's own leaves out whoever asks more, part by part.
-  const cheapOnly = await ask({ sort: 'throughput' }, { max_price: { output: TOKEN_PRICE.output } });
+  // A price limit of the request's own, in dollars per million tokens as OpenRouter takes it, leaves out whoever asks more, part by part.
+  const perMillion = microdollars => Number(dollars(microdollars));
+  const cheapOnly = await ask({ sort: 'throughput', max_price: { completion: perMillion(TOKEN_PRICE.output) } });
   assert.notEqual(cheapOnly.peer, idOf(fast));
   assert.deepEqual(cheapOnly.price, TOKEN_PRICE);
   // A request whose rules leave nobody is refused as finding no provider, and nobody is asked.
@@ -92,8 +94,8 @@ test('a route puts first the cheaper, the faster or the quicker provider where t
   for (const [provider, sidecar] of [
     [{ ignore: ids(fast, slowStart, slowWriter, untried) }, undefined],
     [{ only: [] }, undefined],
-    [undefined, { max_price: { output: TOKEN_PRICE.output - 1 } }],
-    [undefined, { max_price: { input: TOKEN_PRICE.input - 1 } }],
+    [{ max_price: { completion: perMillion(TOKEN_PRICE.output - 1) } }, undefined],
+    [{ max_price: { prompt: perMillion(TOKEN_PRICE.input - 1) } }, undefined],
   ]) {
     const refused = await request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID, mode: 'p2p', provider, sidecar });
     assert.equal(refused.status, 404, JSON.stringify(refused.body));
@@ -113,7 +115,7 @@ test('copies that declare the same source are one listing, which routes across t
   const [fullEngine, q8Engine, bareEngine, relay] = await Promise.all([
     ENGINES['llama-server'](t, fullCopy, { alias: 'full' }), ENGINES['llama-server'](t, q8Copy, { alias: 'q8' }), ENGINES['llama-server'](t), startRelay(t),
   ]);
-  const serving = (engine, price = TOKEN_PRICE) => startNode(t, { ...pinned(relay), ...sharing(engine), model_prices: { [engine.model]: price } });
+  const serving = (engine, price = TOKEN_PRICE) => startNode(t, { ...pinned(relay), ...sharing(engine), model_base_prices: { [engine.model]: price } });
   const [full, q8, bare] = await Promise.all([serving(fullEngine, postedPrice(TOKEN_PRICE, 2)), serving(q8Engine), serving(bareEngine)]);
   const consumerDir = await scratchDir();
   const consumer = await startNode(t, pinned(relay), consumerDir);
@@ -249,7 +251,7 @@ test('what a provider answered is kept per model: each offer has its own speed a
   ]);
   const serving = (nickname, ...engines) => startNode(t, {
     ...pinned(relay), nickname, engines: engines.map(engine => engine.url), shared_models: engines.map(engine => engine.model),
-    model_prices: Object.fromEntries(engines.map(engine => [engine.model, TOKEN_PRICE])),
+    model_base_prices: Object.fromEntries(engines.map(engine => [engine.model, TOKEN_PRICE])),
   });
   const [first, second] = await Promise.all([serving('first', fastFixture, slowOther), serving('second', slowFixture, fastOther)]);
   const consumerDir = await scratchDir();

@@ -2,7 +2,8 @@ import { readFile, rename, writeFile } from 'node:fs/promises';
 import { isIP } from 'node:net';
 import { isAbsolute } from 'node:path';
 
-import { DEFAULT_NEWCOMER_BUDGET, DEFAULT_REFUSE_THRESHOLD, DEFAULT_UNCONFIRMED_CREDIT_CAP } from '../lib/credits.js';
+import { DEFAULT_NEWCOMER_CREDIT, DEFAULT_NEWCOMER_CREDIT_BUDGET, DEFAULT_RECEIPT_CREDIT_CAP } from '../lib/credits.js';
+import { MICRODOLLARS_PER_DOLLAR, USD_DECIMALS } from '../lib/money.js';
 import { MAX_NAME_LENGTH, MAX_NICKNAME_LENGTH } from '../lib/protocol.js';
 import { DEFAULT_DHT_BOOTSTRAP } from './dht.js';
 import { isRepoId } from './hf-snapshot.js';
@@ -23,13 +24,13 @@ const MAX_LISTED_MODELS = 4 * MAX_SHARED_MODELS;
 const OWNER_ONLY = 0o600;
 // `payment_facilitator` when the node submits transfers itself instead of naming a facilitator's URL.
 export const SELF_FACILITATOR = 'self';
-// The price the page proposes to an owner who has named none, in base units of the payment
-// token per 1,000 credits: a tenth of a cent, which is one US dollar per million tokens of a
-// model that asks a million credits for them, a credit a token. It is a round starting point, not a market rate.
-export const SUGGESTED_PAYMENT_PRICE = 1000;
-// The most any one amount of money in the settings may be: a million whole tokens of six decimals.
+// The most any one amount of money in the settings may be: a million dollars, in microdollars.
 const MAX_AMOUNT = 1e12;
-const MAX_TOKEN_DECIMALS = 36;
+// The most a buyer pays per million tokens, read or written, whatever the model: above the
+// $16 per million written that OpenRouter asked for the dearest open-weight model it listed
+// on 2026-12-02 (moonshotai/kimi-k3, https://openrouter.ai/api/v1/models), so that no
+// market price is refused, and still a bound on a lone provider that claims a huge model.
+const DEFAULT_PRICE_CAP_PER_MILLION = 20 * MICRODOLLARS_PER_DOLLAR;
 const MAX_SIGNATURE_LENGTH = 2048;
 const MAX_TOKEN_LABEL_LENGTH = 64;
 const MAX_OWN_MACHINES = 64;
@@ -56,12 +57,16 @@ export const DEFAULT_SETTINGS = {
   dht_bootstrap: DEFAULT_DHT_BOOTSTRAP,
   // iroh relays that help two nodes connect and carry their traffic while they cannot connect directly.
   iroh_relays: DEFAULT_IROH_RELAYS,
-  // How far below zero a peer's balance with us may go when nothing stands behind it; its negative is the credit a newcomer gets.
-  refuse_threshold: DEFAULT_REFUSE_THRESHOLD,
+  // Every amount of money below is a whole number of microdollars, millionths of a US dollar,
+  // which is what a credit is (lib/money.js): 1000000 is one dollar. A setting that once
+  // counted credits of another size has a new name, so a file that holds the old one is not
+  // misread (`SettingsStore.open` drops it).
+  // How far a peer's balance with us may go below zero when nothing stands behind it: the credit a newcomer gets.
+  newcomer_credit: DEFAULT_NEWCOMER_CREDIT,
   // Most extra credit a peer gets for work it did for others, known to us only from receipts.
-  unconfirmed_credit_cap: DEFAULT_UNCONFIRMED_CREDIT_CAP,
+  receipt_credit_cap: DEFAULT_RECEIPT_CREDIT_CAP,
   // Most all peers together may owe us with nothing behind it; past it, newcomers get no credit.
-  newcomer_budget: DEFAULT_NEWCOMER_BUDGET,
+  newcomer_credit_budget: DEFAULT_NEWCOMER_CREDIT_BUDGET,
   // Most tokens one peer request may generate.
   max_tokens: 2048,
   // Names of models, as the engines report them, that are offered to peers. A model is private until its owner lists it here.
@@ -70,9 +75,9 @@ export const DEFAULT_SETTINGS = {
   // is known to allow sharing. Off: every model is private until its owner shares it.
   share_new_models: false,
   // The owner's base price of a model, by the name its engine reports, as { input, output } in
-  // whole credits per million tokens read and written. Either part may be left out, and is then
+  // microdollars per million tokens read and written. Either part may be left out, and is then
   // the one its size suggests (lib/pricing.js). Demand moves it like any other.
-  model_prices: {},
+  model_base_prices: {},
   // The owner's statement of a model's size, in bytes of weights, by the name its engine
   // reports, for a model whose size this node cannot read (one behind an engine on another
   // machine). It is used only while the size is unknown (server/model-facts.js): a size read
@@ -101,9 +106,8 @@ export const DEFAULT_SETTINGS = {
   // ask is never asked; where it is the only one, the multiple is of the price the model's size
   // suggests. It holds for reading and for writing, each by itself.
   max_price: 4,
-  // A peer asking more credits per million tokens than this, for reading or for writing, is
-  // never asked, whatever the model: 256 credits a token.
-  max_price_per_million: 256_000_000,
+  // A peer asking more than this per million tokens, for reading or for writing, is never asked, whatever the model.
+  price_cap_per_million: DEFAULT_PRICE_CAP_PER_MILLION,
   // Whether this node is in the public network as well as in its private groups (server/groups.js).
   // Off, it announces itself only to its groups and refuses every peer that is not a member.
   public_network: true,
@@ -123,13 +127,11 @@ export const DEFAULT_SETTINGS = {
   // Look for a new version at every launch.
   auto_update: true,
   // Payments. Both switches are off, and neither works until the owner has accepted the
-  // payments disclosure (server/cashier.js). Amounts of money are whole base units of the
-  // payment token: USDC has six decimals, so 1000000 is one dollar.
+  // payments disclosure (server/cashier.js). The payment token is a dollar stablecoin of six
+  // decimals, so its base unit is a microdollar and a payment buys exactly its amount in credit.
   // Sell credit to a peer that has none left, for models whose license allows paid serving.
   accept_payments: false,
-  // What 1,000 credits cost. Null until the owner names a price: none is assumed.
-  payment_price: null,
-  // The least a peer is asked to pay at a time, so that a payment is worth its transaction fee.
+  // The least a peer is asked to pay at a time, so that a payment is worth its transaction fee: a cent.
   payment_min_sale: 10_000,
   // An address to be paid at instead of the node's own wallet, with that wallet's signature of
   // the statement that binds it to this node. Both empty for the node's own wallet.
@@ -148,10 +150,9 @@ export const DEFAULT_SETTINGS = {
   // Where the list of sanctioned wallet addresses is fetched from, at start and once a day
   // while payments are on. Empty to never fetch: the lists on this machine are then all there is.
   sanctions_list_url: OFAC_SDN_URL,
-  // Buy credit from a provider that refuses for lack of it, within the three limits below.
+  // Buy credit from a provider that refuses for lack of it, within the two limits below.
   pay_automatically: false,
-  // Most paid for 1,000 credits, for one payment, and in any 24 hours.
-  payment_max_price: 2 * SUGGESTED_PAYMENT_PRICE,
+  // Most paid in one payment, ten cents, and in any 24 hours, a dollar.
   payment_max_per_payment: 100_000,
   payment_max_per_day: 1_000_000,
   // Running one large model across the owner's own machines (server/cluster.js).
@@ -197,22 +198,24 @@ const isSource = v => isRepoId(v) && v.length <= MAX_NAME_LENGTH;
 const isPerModel = isValue => v => isMap(v) && Object.keys(v).length <= MAX_SHARED_MODELS
   && Object.entries(v).every(([name, value]) => name.length <= MAX_NAME_LENGTH && isValue(value));
 const PRICE_PARTS = ['input', 'output'];
-// A price of the owner's: one or both parts, each a positive whole number, and nothing else.
+// A price of the owner's: one or both parts, each a positive whole number of microdollars per million tokens, and nothing else.
 const isOwnerPrice = v => isMap(v) && Object.keys(v).length > 0
   && Object.entries(v).every(([part, credits]) => PRICE_PARTS.includes(part) && isWholeAmount(credits));
 const positiveInteger = [v => Number.isInteger(v) && v > 0, 'Must be a positive integer'];
 const positiveNumber = [v => Number.isFinite(v) && v > 0, 'Must be a positive number'];
 const boolean = [v => typeof v === 'boolean', 'Must be true or false'];
-const credits = [v => Number.isSafeInteger(v) && v >= 0, 'Must be a whole number of credits, zero or more'];
+const credits = [v => Number.isSafeInteger(v) && v >= 0, 'Must be a whole number of microdollars, zero or more'];
 const isAmount = v => Number.isSafeInteger(v) && v > 0 && v <= MAX_AMOUNT;
-const amount = [isAmount, `Must be a whole number of base units of the payment token, from 1 to ${MAX_AMOUNT}`];
+const amount = [isAmount, `Must be a whole number of microdollars, from 1 to ${MAX_AMOUNT}`];
 const isAddress = v => typeof v === 'string' && /^0x[0-9a-fA-F]{40}$/.test(v);
 const isName = v => typeof v === 'string' && v.length > 0 && v.length <= MAX_TOKEN_LABEL_LENGTH;
 const ASSET_FIELDS = ['address', 'decimals', 'name', 'version'];
 
+// A credit is a microdollar, so a payment buys exactly its amount in credit only in a token
+// whose base unit is a microdollar: a dollar stablecoin of six decimals.
 function isAsset(v) {
   if (v === null || typeof v !== 'object' || Object.keys(v).sort().join() !== ASSET_FIELDS.join()) return false;
-  return isAddress(v.address) && isName(v.name) && isName(v.version) && Number.isInteger(v.decimals) && v.decimals >= 0 && v.decimals <= MAX_TOKEN_DECIMALS;
+  return isAddress(v.address) && isName(v.name) && isName(v.version) && v.decimals === USD_DECIMALS;
 }
 
 const RULES = {
@@ -222,9 +225,9 @@ const RULES = {
   nostr_relays: [urlList(['ws:', 'wss:']), 'Each Nostr relay must be a ws or wss URL'],
   dht_bootstrap: [v => Array.isArray(v) && v.length <= MAX_URLS && v.every(isHostAndPort), 'Each DHT bootstrap node must be host:port'],
   iroh_relays: [urlList(['http:', 'https:']), 'Each iroh relay must be an http or https URL'],
-  refuse_threshold: [v => Number.isSafeInteger(v) && v < 0, 'Must be a negative integer'],
-  unconfirmed_credit_cap: credits,
-  newcomer_budget: credits,
+  newcomer_credit: [v => Number.isSafeInteger(v) && v > 0, 'Must be a whole number of microdollars, 1 or more'],
+  receipt_credit_cap: credits,
+  newcomer_credit_budget: credits,
   max_tokens: positiveInteger,
   moderation_model: [v => typeof v === 'string' && v.length <= MAX_NAME_LENGTH, `Must be a model name of ${MAX_NAME_LENGTH} characters or less`],
   peer_images: boolean,
@@ -232,7 +235,7 @@ const RULES = {
   price_floor: positiveNumber,
   price_ceiling: positiveNumber,
   max_price: positiveNumber,
-  max_price_per_million: positiveInteger,
+  price_cap_per_million: [v => Number.isSafeInteger(v) && v > 0, 'Must be a whole number of microdollars per million tokens, 1 or more'],
   public_network: boolean,
   spot_check_every: [v => Number.isSafeInteger(v) && v >= 0, 'Must be a whole number of requests, or 0 for no spot checks'],
   spot_checks_per_minute: [v => Number.isInteger(v) && v >= 0 && v <= MAX_SPOT_CHECKS_PER_MINUTE, `Must be a whole number from 0 to ${MAX_SPOT_CHECKS_PER_MINUTE}`],
@@ -240,7 +243,7 @@ const RULES = {
   share_new_models: boolean,
   model_sizes: [isPerModel(isWholeAmount), `Must map at most ${MAX_SHARED_MODELS} model names each to a size in whole bytes, 1 or more`],
   model_sources: [isPerModel(isSource), `Must map at most ${MAX_SHARED_MODELS} model names each to a Hugging Face repository id, such as Qwen/Qwen3-0.6B`],
-  model_prices: [isPerModel(isOwnerPrice), `Must map at most ${MAX_SHARED_MODELS} model names each to { input, output }: whole numbers of credits per million tokens, 1 or more, either of which may be left out`],
+  model_base_prices: [isPerModel(isOwnerPrice), `Must map at most ${MAX_SHARED_MODELS} model names each to { input, output }: whole numbers of microdollars per million tokens, 1 or more, either of which may be left out`],
   license_lookup: boolean,
   start_at_login: boolean,
   share_when_idle: boolean,
@@ -249,17 +252,15 @@ const RULES = {
   share_on_ac_only: boolean,
   auto_update: boolean,
   accept_payments: boolean,
-  payment_price: [v => v === null || isAmount(v), `${amount[1]}, or null for none`],
   payment_min_sale: amount,
   payment_pay_to: [v => v === '' || isAddress(v), 'Must be an address (0x and 40 hexadecimal digits), or empty for the node\'s own wallet'],
   payment_pay_to_signature: [v => v === '' || (typeof v === 'string' && v.length <= MAX_SIGNATURE_LENGTH && /^0x[0-9a-fA-F]+$/.test(v)), 'Must be a signature in hexadecimal, or empty'],
   payment_facilitator: [v => v === '' || v === SELF_FACILITATOR || isUrl(v, ['http:', 'https:']), `Must be an http or https URL, "${SELF_FACILITATOR}", or empty for none`],
   payment_network: [v => typeof v === 'string' && /^eip155:[1-9]\d{0,15}$/.test(v), 'Must be a CAIP-2 id of an EVM chain, such as eip155:8453'],
-  payment_asset: [isAsset, 'Must be a token as { address, name, version, decimals }'],
+  payment_asset: [isAsset, `Must be a dollar token as { address, name, version, decimals }, of ${USD_DECIMALS} decimals`],
   payment_rpc_url: [v => v === '' || isUrl(v, ['http:', 'https:']), 'Must be an http or https URL, or empty for none'],
   sanctions_list_url: [v => v === '' || isUrl(v, ['http:', 'https:']), 'Must be an http or https URL, or empty to never fetch the list'],
   pay_automatically: boolean,
-  payment_max_price: amount,
   payment_max_per_payment: amount,
   payment_max_per_day: amount,
   own_machines: [isPeerIdList, `Must be a list of at most ${MAX_OWN_MACHINES} peer ids`],
@@ -275,8 +276,7 @@ const TOGETHER = [
   ['engine_keys', s => Object.keys(s.engine_keys).every(url => s.engines.includes(url)), 'Each key must belong to one of the engines'],
   ['price_ceiling', s => s.price_ceiling >= s.price_floor, 'Must be at least price_floor'],
   // A budget smaller than one newcomer's credit would cut that credit short without saying so.
-  ['newcomer_budget', s => s.newcomer_budget >= -s.refuse_threshold, 'Must be at least the credit one newcomer gets (refuse_threshold, without its sign)'],
-  ['payment_price', s => !s.accept_payments || s.payment_price !== null, 'Name a price before accepting payments'],
+  ['newcomer_credit_budget', s => s.newcomer_credit_budget >= s.newcomer_credit, 'Must be at least the credit one newcomer gets (newcomer_credit)'],
   ['payment_facilitator', s => !s.accept_payments || s.payment_facilitator !== '', 'Choose who settles payments before accepting them: a facilitator\'s URL, or yourself'],
   ['payment_rpc_url', s => s.payment_facilitator !== SELF_FACILITATOR || s.payment_rpc_url !== '', 'Settling payments yourself needs an RPC server'],
   ['payment_pay_to_signature', s => (s.payment_pay_to === '') === (s.payment_pay_to_signature === ''), 'An address to be paid at and its signature go together'],

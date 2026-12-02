@@ -8,7 +8,7 @@ import { request as httpRequest } from 'node:http';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { basename, dirname, join, relative } from 'node:path';
 
-import { DEFAULT_REFUSE_THRESHOLD, billedRequest, longestReplyWithin, worstCaseTokens } from '../../lib/credits.js';
+import { DEFAULT_NEWCOMER_CREDIT, billedRequest, longestReplyWithin, worstCaseTokens } from '../../lib/credits.js';
 import { TOKENS_PER_PRICE, cost, median, postedPrice, suggestedPrice } from '../../lib/pricing.js';
 import { COUNTERSIGN_REFUSAL, CREDIT_REFUSAL } from '../../lib/protocol.js';
 import { RECENT_REQUESTS } from '../../lib/provider-score.js';
@@ -27,7 +27,7 @@ const TIMEOUT_MS = 300_000;
 const BURST = 8;
 // A reply long enough that it is still being generated when its first fragment has crossed to the asking node.
 const LONG_REPLY_TOKENS = 256;
-const LOCAL_ANSWER = { mode: 'local', peer: null, nickname: null, price: null, credits: 0, truncated: false };
+const LOCAL_ANSWER = { mode: 'local', peer: null, nickname: null, price: null, cost: 0, truncated: false };
 const run = promisify(execFile);
 const readJson = async path => JSON.parse(await readFile(path, 'utf8'));
 const NOTHING_BOOKED = { served: 0, used: 0 };
@@ -162,7 +162,7 @@ test('a node without the model is answered by a peer at its posted price, both b
   const bill = billedRequest(chatRequest(), replyOf(reply.body.choices[0].message.content), { usage: reply.body.usage });
   const paid = cost(bill, basePrice);
   assert.ok(bill.reply > 0 && paid > replyCost(bill.reply, basePrice), 'the prompt is billed on top of the reply');
-  const answeredFor = credits => ({ mode: 'p2p', peer: provider.sidecar.peerId, nickname: 'provider', price: basePrice, credits, truncated: false });
+  const answeredFor = credits => ({ mode: 'p2p', peer: provider.sidecar.peerId, nickname: 'provider', price: basePrice, cost: credits, truncated: false });
   assert.deepEqual(untimed(reply.body.sidecar), answeredFor(paid));
 
   const earned = await stateWhen(provider, state => state.totals.served > 0);
@@ -177,8 +177,8 @@ test('a node without the model is answered by a peer at its posted price, both b
   await Promise.all([provider, consumer].map(node => stateWhen(node, state => state.receipts_held === 1)));
   // The totals change in memory before the ledger is written; a provider offers the receipt
   // only once its booking is saved, so by now both ledgers are on disk.
-  assert.deepEqual(await readJson(join(providerDir, 'ledger.json')), { [consumer.sidecar.peerId]: { served: earned.totals.served, used: 0 } });
-  assert.deepEqual(await readJson(join(consumerDir, 'ledger.json')), { [provider.sidecar.peerId]: { served: 0, used: owed.totals.used } });
+  assert.deepEqual(await readJson(join(providerDir, 'ledger.json')).then(ledger => ledger.accounts), { [consumer.sidecar.peerId]: { served: earned.totals.served, used: 0 } });
+  assert.deepEqual(await readJson(join(consumerDir, 'ledger.json')).then(ledger => ledger.accounts), { [provider.sidecar.peerId]: { served: 0, used: owed.totals.used } });
   const [receipt] = await receiptsIn(providerDir);
   assert.deepEqual(await receiptsIn(consumerDir), [receipt]);
   assert.deepEqual((await verifyReceipt(receipt, Date.now())).receipt, receipt);
@@ -196,7 +196,7 @@ test('a node without the model is answered by a peer at its posted price, both b
   });
   // With nobody else involved, a peer's standing is its balance, and its credit what is left of the limit.
   const debtor = peerRow(provider.sidecar.state(), consumer.sidecar.peerId);
-  assert.deepEqual([debtor.standing, debtor.credit, debtor.unsigned_receipts], [-paid, -DEFAULT_REFUSE_THRESHOLD - paid, 0]);
+  assert.deepEqual([debtor.standing, debtor.credit, debtor.unsigned_receipts], [-paid, DEFAULT_NEWCOMER_CREDIT - paid, 0]);
 
   // The consumer asks before the provider's new catalog can reach it, so it is the provider's own check that refuses.
   await provider.sidecar.updateSettings({ shared_models: [] });
@@ -254,22 +254,22 @@ test('a node without the model is answered by a peer at its posted price, both b
 
   // With room for one request's worst case but not two, a burst cannot take the consumer past the limit together.
   const usedBefore = consumer.sidecar.state().totals.used;
-  const refuse_threshold = -(usedBefore + 2 * worstCase - 1);
-  await request(provider, 'PUT', '/api/settings', { max_concurrent: BURST, refuse_threshold });
+  const newcomer_credit = usedBefore + 2 * worstCase - 1;
+  await request(provider, 'PUT', '/api/settings', { max_concurrent: BURST, newcomer_credit });
   const crowd = await burst(consumer);
   assert.deepEqual(statuses(crowd), [200, 502]);
   for (const refused of crowd.filter(r => r.status === 502)) assert.ok(refused.body.error.message.includes(CREDIT_REFUSAL));
   const { used } = consumer.sidecar.state().totals;
-  assert.ok(used > usedBefore && -used >= refuse_threshold, `${used} credits used against a limit of ${refuse_threshold}`);
+  assert.ok(used > usedBefore && used <= newcomer_credit, `${used} credits used against a limit of ${newcomer_credit}`);
 
   // Refused requests are booked by neither side and have no receipt: once the last receipt
   // is signed, the receipts add up to the ledgers, which still mirror each other.
   await stateWhen(provider, state => ranked(state, provider.sidecar.peerId).served === used);
-  assert.deepEqual(await readJson(join(providerDir, 'ledger.json')), { [consumer.sidecar.peerId]: { served: used, used: 0 } });
-  assert.deepEqual(await readJson(join(consumerDir, 'ledger.json')), { [provider.sidecar.peerId]: { served: 0, used } });
+  assert.deepEqual(await readJson(join(providerDir, 'ledger.json')).then(ledger => ledger.accounts), { [consumer.sidecar.peerId]: { served: used, used: 0 } });
+  assert.deepEqual(await readJson(join(consumerDir, 'ledger.json')).then(ledger => ledger.accounts), { [provider.sidecar.peerId]: { served: 0, used } });
 
   // A peer's reply is streamed too: the same text as the reply that came whole, in pieces, at the same cost.
-  await request(provider, 'PUT', '/api/settings', { max_concurrent: 1, refuse_threshold: -(used + 4 * replyCost(LONG_REPLY_TOKENS, basePrice)) });
+  await request(provider, 'PUT', '/api/settings', { max_concurrent: 1, newcomer_credit: used + 4 * replyCost(LONG_REPLY_TOKENS, basePrice) });
   const streamed = await streamedReply(consumer, { ...CHAT, model: modelId, stream_options: { include_usage: true } });
   assert.ok(streamed.fragments.length > 1, `${streamed.fragments.length} fragments`);
   assert.equal(streamed.fragments.join(''), reply.body.choices[0].message.content);
@@ -315,21 +315,21 @@ test('a node without the model is answered by a peer at its posted price, both b
 
   // Neither stopped reply still holds the provider's only slot, or credit set aside for it: there
   // is room for one request's worst case and not for anything more.
-  await request(provider, 'PUT', '/api/settings', { refuse_threshold: -(usedAfterCuts + 2 * worstCase - 1) });
+  await request(provider, 'PUT', '/api/settings', { newcomer_credit: usedAfterCuts + 2 * worstCase - 1 });
   const next = await ask(consumer);
   assert.equal(next.status, 200, JSON.stringify(next.body));
-  const settled = usedAfterCuts + next.body.sidecar.credits;
+  const settled = usedAfterCuts + next.body.sidecar.cost;
   await stateWhen(provider, state => state.totals.served === settled);
 
   // What is set aside before serving includes the prompt: room for the longest reply alone is not enough.
   assert.ok(worstCase - 1 >= replyCost(CHAT.max_tokens, basePrice));
-  await request(provider, 'PUT', '/api/settings', { refuse_threshold: -(settled + worstCase - 1) });
+  await request(provider, 'PUT', '/api/settings', { newcomer_credit: settled + worstCase - 1 });
   const short = await ask(consumer);
   assert.equal(short.status, 502);
   assert.ok(short.body.error.message.includes(CREDIT_REFUSAL));
   assert.equal(consumer.sidecar.state().totals.used, settled);
-  assert.deepEqual(await readJson(join(providerDir, 'ledger.json')), { [consumer.sidecar.peerId]: { served: settled, used: 0 } });
-  assert.deepEqual(await readJson(join(consumerDir, 'ledger.json')), { [provider.sidecar.peerId]: { served: 0, used: settled } });
+  assert.deepEqual(await readJson(join(providerDir, 'ledger.json')).then(ledger => ledger.accounts), { [consumer.sidecar.peerId]: { served: settled, used: 0 } });
+  assert.deepEqual(await readJson(join(consumerDir, 'ledger.json')).then(ledger => ledger.accounts), { [provider.sidecar.peerId]: { served: 0, used: settled } });
 
   // Every reply that cost something has its receipt, the ones cut short included, and the two nodes hold the same ones.
   await Promise.all([provider, consumer].map(node => stateWhen(node, state => ranked(state, provider.sidecar.peerId).served === settled)));
@@ -387,15 +387,15 @@ test('a peer request that fails the content check is refused before any engine r
 
   // No refusal still holds the provider's only slot or credit set aside for it: with room
   // for one request's worst case and nothing more, the next request is served.
-  await request(strict, 'PUT', '/api/settings', { moderation_model: '', refuse_threshold: -cost(worstCaseTokens(chatRequest()), price) });
+  await request(strict, 'PUT', '/api/settings', { moderation_model: '', newcomer_credit: cost(worstCaseTokens(chatRequest()), price) });
   const served = await ask(benign);
   assert.equal(served.status, 200, JSON.stringify(served.body));
-  const { credits } = served.body.sidecar;
+  const { cost: credits } = served.body.sidecar;
   await stateWhen(strict, state => state.totals.served === credits);
   assert.equal(recordOf(strict), 1);
 
   // A provider that judges otherwise still answers: the cheaper, stricter one is asked first and declines.
-  await request(strict, 'PUT', '/api/settings', { refuse_threshold: DEFAULT_REFUSE_THRESHOLD });
+  await request(strict, 'PUT', '/api/settings', { newcomer_credit: DEFAULT_NEWCOMER_CREDIT });
   const open = await startNode(t, { ...swarm, ...sharing(engine), nickname: 'open', price_floor: 2, price_ceiling: 2 });
   await stateWhen(consumer, state => state.network_models[0].peers === 2);
   const answered = await ask(blocked);
@@ -418,7 +418,7 @@ test('a lone provider is held to the price the active size it claims suggests an
   await peer.until(() => peer.links.size > 0);
   const [link] = peer.links;
   const name = 'plain-model';
-  const { max_price, max_price_per_million } = consumer.sidecar.state().settings;
+  const { max_price, price_cap_per_million } = consumer.sidecar.state().settings;
   const elsewhere = { kind: 'sha256', value: 'e'.repeat(64) };
   const offer = (price, file_bytes, active_bytes) => link.send({
     type: 'catalog',
@@ -449,7 +449,7 @@ test('a lone provider is held to the price the active size it claims suggests an
   assert.equal((await seenAt(limit)).network_models[0].active_bytes, 1e9);
   assert.equal((await ask()).status, 502);
   // A claim of any size buys no more than the ceiling the buyer set.
-  const pastCeiling = { input: 1, output: max_price_per_million + 1 };
+  const pastCeiling = { input: 1, output: price_cap_per_million + 1 };
   offer(pastCeiling, 400e9);
   await seenAt(pastCeiling);
   assert.equal((await ask()).status, 502);
@@ -475,14 +475,14 @@ test('a provider that claims a larger model than the one others also serve is he
   const liar = await joinAsPeer(t, relay.url);
   const find = () => [...liar.links].find(link => link.remotePeerId === consumer.sidecar.peerId);
   await liar.until(find);
-  const { max_price, max_price_per_million } = consumer.sidecar.state().settings;
+  const { max_price, price_cap_per_million } = consumer.sidecar.state().settings;
   // The very model the others serve, said to be four hundred times its size, at a price that size would justify.
   const claim = price => find().send({ type: 'catalog', models: [{ model_id: MODEL_ID, name: engine.model, fingerprint: MODEL_FINGERPRINT, file_bytes: 400e9, parameters: 400e9, price, capabilities: ['chat'] }] });
   const requests = () => liar.inbox.filter(message => message.type === 'request');
   const ask = () => request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID });
   const offerOf = (state, price) => state.network_models[0]?.offers.find(offer => offer.peer_id === liar.identity.peerId && isDeepStrictEqual(offer.price, price));
 
-  const dear = { input: MODEL_PRICE.input, output: max_price_per_million - 1 };
+  const dear = { input: MODEL_PRICE.input, output: price_cap_per_million - 1 };
   assert.ok(dear.output <= max_price * suggestedPrice(400e9).output, 'alone, the claim would have carried this price');
   claim(dear);
   const { network_models: [model] } = await stateWhen(consumer, state => state.network_models[0]?.peers === 3 && offerOf(state, dear));
@@ -594,10 +594,10 @@ test('a model is shared and sold by the license its file declares, until its own
 test('options given on the command line are saved as settings', { timeout: TIMEOUT_MS }, async t => {
   const dataDir = await scratchDir();
   const options = ['--port', '0', '--data-dir', dataDir, '--nostr-relays', '', '--dht-bootstrap', '127.0.0.1:9,localhost:10', '--iroh-relays', 'http://127.0.0.1:9', '--max-tokens', '64', '--max-concurrent', '3',
-    '--price-floor', '1.5', '--price-ceiling', '6', '--max-price', '2.5', '--max-price-per-million', '99000000', '--share', 'one-model', '--share', 'another/model', '--share-new-models', '--moderation-model', 'llama-guard3:1b', '--refuse-threshold=-500', '--unconfirmed-credit-cap', '300', '--newcomer-budget', '900', '--no-license-lookup', '--spot-check-every', '20', '--no-public-network'];
+    '--price-floor', '1.5', '--price-ceiling', '6', '--max-price', '2.5', '--price-cap-per-million', '99', '--share', 'one-model', '--share', 'another/model', '--share-new-models', '--moderation-model', 'llama-guard3:1b', '--newcomer-credit', '0.0005', '--receipt-credit-cap', '0.0003', '--newcomer-credit-budget', '0.0009', '--payment-max-per-payment', '0.25', '--payment-max-per-day', '2.5', '--no-license-lookup', '--spot-check-every', '20', '--no-public-network'];
   await startUntil(t, process.execPath, [join(ROOT, 'server/node.js'), ...options], 'stdout', '"ready"');
   const saved = await readJson(join(dataDir, 'settings.json'));
-  const expected = { max_tokens: 64, max_concurrent: 3, price_floor: 1.5, price_ceiling: 6, max_price: 2.5, max_price_per_million: 99_000_000, shared_models: ['one-model', 'another/model'], share_new_models: true, moderation_model: 'llama-guard3:1b', refuse_threshold: -500, unconfirmed_credit_cap: 300, newcomer_budget: 900, license_lookup: false, spot_check_every: 20, public_network: false, nostr_relays: [], dht_bootstrap: ['127.0.0.1:9', 'localhost:10'], iroh_relays: ['http://127.0.0.1:9'] };
+  const expected = { max_tokens: 64, max_concurrent: 3, price_floor: 1.5, price_ceiling: 6, max_price: 2.5, price_cap_per_million: 99_000_000, shared_models: ['one-model', 'another/model'], share_new_models: true, moderation_model: 'llama-guard3:1b', newcomer_credit: 500, receipt_credit_cap: 300, newcomer_credit_budget: 900, payment_max_per_payment: 250_000, payment_max_per_day: 2_500_000, license_lookup: false, spot_check_every: 20, public_network: false, nostr_relays: [], dht_bootstrap: ['127.0.0.1:9', 'localhost:10'], iroh_relays: ['http://127.0.0.1:9'] };
   assert.deepEqual(Object.fromEntries(Object.keys(expected).map(key => [key, saved[key]])), expected);
 });
 
@@ -613,8 +613,8 @@ test('settings apply at once, survive a restart, and bad ones change nothing', {
   assert.equal((await request(node, 'POST', '/v1/chat/completions', CHAT)).status, 200);
 
   const stored = await readFile(join(dataDir, 'settings.json'), 'utf8');
-  for (const bad of [{ refuse_threshold: 5 }, { unconfirmed_credit_cap: -1 }, { unconfirmed_credit_cap: 1.5 }, { newcomer_budget: '9' }, { newcomer_budget: 100 }, { max_tokens: 0 }, { max_concurrent: 0 }, { max_concurrent: 1.5 }, { engines: ['ftp://x'] }, { nostr_relays: 'ws://x' }, { nostr_relays: ['https://x'] }, { iroh_relays: ['wss://x'] }, { dht_bootstrap: 'x:1' }, { dht_bootstrap: ['x'] }, { dht_bootstrap: ['x:0'] }, { dht_bootstrap: ['x:65536'] }, { dht_bootstrap: ['http://x:1'] }, { nickname: 'x'.repeat(25) }, { color: 'red' },
-    { price_floor: 0 }, { price_ceiling: 0.5 }, { max_price: '4' }, { max_price_per_million: 0 }, { max_price_per_million: 1.5 }, { moderation_model: null }, { moderation_model: 'x'.repeat(257) },
+  for (const bad of [{ newcomer_credit: -5 }, { newcomer_credit: 0 }, { receipt_credit_cap: -1 }, { receipt_credit_cap: 1.5 }, { newcomer_credit_budget: '9' }, { newcomer_credit_budget: 100 }, { max_tokens: 0 }, { max_concurrent: 0 }, { max_concurrent: 1.5 }, { engines: ['ftp://x'] }, { nostr_relays: 'ws://x' }, { nostr_relays: ['https://x'] }, { iroh_relays: ['wss://x'] }, { dht_bootstrap: 'x:1' }, { dht_bootstrap: ['x'] }, { dht_bootstrap: ['x:0'] }, { dht_bootstrap: ['x:65536'] }, { dht_bootstrap: ['http://x:1'] }, { nickname: 'x'.repeat(25) }, { color: 'red' },
+    { price_floor: 0 }, { price_ceiling: 0.5 }, { max_price: '4' }, { price_cap_per_million: 0 }, { price_cap_per_million: 1.5 }, { moderation_model: null }, { moderation_model: 'x'.repeat(257) },
     { shared_models: engine.model }, { shared_models: [7] }, { shared_models: Array(MAX_SHARED_MODELS + 1).fill(engine.model) }, { private_models: [] }]) {
     const refused = await request(node, 'PUT', '/api/settings', { nickname: 'changed', ...bad });
     assert.equal(refused.status, 400, JSON.stringify(bad));
@@ -697,7 +697,7 @@ test('a provider tells each peer how much it may spend there, and a request refu
   await offering(consumer, provider);
   const toSpend = state => peerRow(state, idOf(provider))?.credit_to_spend;
   // A newcomer is told of its allowance as soon as the two meet.
-  const allowance = -DEFAULT_REFUSE_THRESHOLD;
+  const allowance = DEFAULT_NEWCOMER_CREDIT;
   await stateWhen(consumer, state => toSpend(state) === allowance);
   assert.equal(peerRow(provider.sidecar.state(), idOf(consumer)).credit, allowance);
 
@@ -715,7 +715,7 @@ test('a provider tells each peer how much it may spend there, and a request refu
   const answered = await askPeers(consumer, MODEL_ID, shorter);
   assert.equal(answered.status, 200, JSON.stringify(answered.body));
   // What the reply cost is gone from what the consumer is told it may spend.
-  await stateWhen(consumer, state => toSpend(state) === allowance - answered.body.sidecar.credits);
+  await stateWhen(consumer, state => toSpend(state) === allowance - answered.body.sidecar.cost);
 });
 
 test('a model is offered and billed at the price its owner set, demand moves it as any price, and it survives a restart', { timeout: TIMEOUT_MS }, async t => {
@@ -725,7 +725,7 @@ test('a model is offered and billed at the price its owner set, demand moves it 
   const suggested = suggestedPrice((await stat(MODEL)).size);
   const owned = { input: suggested.input, output: 3 * suggested.output };
   const providerDir = await scratchDir();
-  const provider = await startNode(t, { ...pinned(relay), ...sharing(engine), model_prices: { [engine.model]: { output: owned.output } } }, providerDir);
+  const provider = await startNode(t, { ...pinned(relay), ...sharing(engine), model_base_prices: { [engine.model]: { output: owned.output } } }, providerDir);
   const consumer = await startNode(t, { ...pinned(relay), max_price: DEFAULT_SETTINGS.max_price });
   const ownPrices = state => state.engines[0].models.map(model => [model.price, model.suggested_price]);
   assert.deepEqual(ownPrices(provider.sidecar.state()), [[owned, suggested]]);
@@ -746,14 +746,14 @@ test('a model is offered and billed at the price its owner set, demand moves it 
   const restarted = await startNode(t, ALONE, providerDir);
   assert.deepEqual(ownPrices(restarted.sidecar.state()), [[times(2, owned), suggested]]);
   // The owner may set what reading costs too, or nothing, which leaves the model at the suggested price.
-  await restarted.sidecar.updateSettings({ model_prices: { [engine.model]: { input: 7, output: 9 } } });
+  await restarted.sidecar.updateSettings({ model_base_prices: { [engine.model]: { input: 7, output: 9 } } });
   assert.deepEqual(ownPrices(restarted.sidecar.state()), [[{ input: 14, output: 18 }, suggested]]);
-  await restarted.sidecar.updateSettings({ model_prices: {} });
+  await restarted.sidecar.updateSettings({ model_base_prices: {} });
   assert.deepEqual(ownPrices(restarted.sidecar.state()), [[times(2, suggested), suggested]]);
   // A price is two whole numbers of credits and nothing else.
   for (const bad of [3, {}, { output: 0 }, { input: 1.5 }, { input: 1, output: 2, cached: 1 }, { output: '9' }, null]) {
-    const refused = await request(restarted, 'PUT', '/api/settings', { model_prices: { [engine.model]: bad } });
-    assert.deepEqual([refused.status, Object.keys(refused.body.error.errors)], [400, ['model_prices']], JSON.stringify(bad));
+    const refused = await request(restarted, 'PUT', '/api/settings', { model_base_prices: { [engine.model]: bad } });
+    assert.deepEqual([refused.status, Object.keys(refused.body.error.errors)], [400, ['model_base_prices']], JSON.stringify(bad));
   }
 });
 
@@ -811,7 +811,7 @@ test('a mixture-of-experts model is priced, advertised and bought by the part of
   await stateWhen(provider, state => state.totals.served === answer.credits);
 
   // Asking what the whole file would suggest is asking several times what a buyer measures it by.
-  await provider.sidecar.updateSettings({ model_prices: { [engine.model]: times(DEFAULT_SETTINGS.max_price, suggestedPrice(fileBytes)) } });
+  await provider.sidecar.updateSettings({ model_base_prices: { [engine.model]: times(DEFAULT_SETTINGS.max_price, suggestedPrice(fileBytes)) } });
   await stateWhen(consumer, state => state.network_models.length > 0 && !offeredAt(state, price));
   await assert.rejects(consumer.sidecar.infer({ model: offered.model_id, request: chatRequest(), mode: 'p2p' }), /price limit/);
 });
@@ -828,7 +828,7 @@ test('credit earned by serving one peer is honored by a peer of that peer, a str
   const a = await startNode(t, { ...swarm, ...shared, nickname: 'a' });
   const b = await startNode(t, { ...swarm, ...kept, nickname: 'b' });
   const cDir = await scratchDir();
-  const c = await startNode(t, { ...swarm, ...kept, nickname: 'c', refuse_threshold: -allowance }, cDir);
+  const c = await startNode(t, { ...swarm, ...kept, nickname: 'c', newcomer_credit: allowance }, cDir);
 
   // A serves B, and then B serves C. A and C never deal with each other.
   await offering(b, a);
@@ -838,8 +838,8 @@ test('credit earned by serving one peer is honored by a peer of that peer, a str
   await offering(c, b);
   const second = await askPeers(c, modelId);
   assert.equal(second.body.sidecar?.peer, idOf(b), JSON.stringify(second.body));
-  const aServedB = first.body.sidecar.credits;
-  const bServedC = second.body.sidecar.credits;
+  const aServedB = first.body.sidecar.cost;
+  const bServedC = second.body.sidecar.cost;
 
   // C learns from A's receipt that A served B, the peer that served C. That is worth
   // credit with C up to the smaller of the two services, on top of the allowance.
@@ -867,7 +867,7 @@ test('credit earned by serving one peer is honored by a peer of that peer, a str
   const honored = await askPeers(a, modelId, small);
   assert.equal(honored.status, 200, JSON.stringify(honored.body));
   assert.equal(honored.body.sidecar.peer, idOf(c));
-  const cServedA = honored.body.sidecar.credits;
+  const cServedA = honored.body.sidecar.cost;
   const drawn = peerRow(await stateWhen(c, state => peerRow(state, idOf(a)).served === cServedA && state.receipts_held === 3), idOf(a));
   assert.deepEqual([drawn.standing, drawn.credit], [backing - cServedA, allowance + backing - cServedA]);
   assert.deepEqual(peerRow(c.sidecar.state(), idOf(d)).served, 0);
@@ -900,13 +900,13 @@ test('standing earned once is honored by each provider only up to its cap at a t
   const worstCase = cost(worstCaseTokens(chatRequest(spendTokens)), MODEL_PRICE);
   // Each provider's line for the spender holds one such request and not two, whatever its standing.
   const allowance = 1;
-  const cautious = { ...swarm, ...kept, refuse_threshold: -allowance, unconfirmed_credit_cap: worstCase - allowance };
+  const cautious = { ...swarm, ...kept, newcomer_credit: allowance, receipt_credit_cap: worstCase - allowance };
   const spender = await startNode(t, { ...swarm, ...shared, nickname: 'spender' });
   const middle = await startNode(t, { ...swarm, ...kept, nickname: 'middle' });
   const providers = await Promise.all(['one', 'two'].map(nickname => startNode(t, { ...cautious, nickname })));
   const creditsOf = replies => replies.reduce((sum, reply) => {
     assert.equal(reply.status, 200, JSON.stringify(reply.body));
-    return sum + reply.body.sidecar.credits;
+    return sum + reply.body.sidecar.cost;
   }, 0);
   // Enough service for two of the spender's requests to be backed with each provider.
   const rounds = 3;
@@ -940,7 +940,7 @@ test('standing earned once is honored by each provider only up to its cap at a t
   assert.deepEqual(served.map(reply => reply.body.sidecar.peer).sort(), providers.map(idOf).sort());
   assert.equal(turnedAway.length, 2);
   for (const reply of turnedAway) assert.ok(reply.body.error.message.includes(CREDIT_REFUSAL), reply.body.error.message);
-  const spent = providers.map(provider => served.find(reply => reply.body.sidecar.peer === idOf(provider)).body.sidecar.credits);
+  const spent = providers.map(provider => served.find(reply => reply.body.sidecar.peer === idOf(provider)).body.sidecar.cost);
   for (const credits of spent) assert.ok(credits > 0 && credits <= worstCase);
 
   // Each provider then learns what the spender took from the other, and counts the spender's service as that much less.
@@ -956,7 +956,7 @@ test('receipts that colluding peers sign for each other buy them no credit, and 
   const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
   const allowance = 1;
   const honestDir = await scratchDir();
-  const honest = await startNode(t, { ...pinned(relay), ...sharing(engine), refuse_threshold: -allowance }, honestDir);
+  const honest = await startNode(t, { ...pinned(relay), ...sharing(engine), newcomer_credit: allowance }, honestDir);
   const [mallory, accomplice] = await Promise.all([joinAsPeer(t, relay.url), joinAsPeer(t, relay.url)]);
   const [link] = await Promise.all([linkTo(mallory, honest), linkTo(accomplice, honest)]);
   const minted = fields => signedReceipt(mallory.identity, accomplice.identity, { timestamp: Date.now(), ...fields });
@@ -1066,7 +1066,7 @@ test('a peer that keeps taking replies without signing their receipts is served 
   const readBefore = await promptTokensRead(engine);
   assert.equal((await take()).closing.error, COUNTERSIGN_REFUSAL);
   assert.equal(await promptTokensRead(engine), readBefore);
-  assert.deepEqual(await readJson(join(providerDir, 'ledger.json')), { [takerId]: { served: owed, used: 0 } });
+  assert.deepEqual(await readJson(join(providerDir, 'ledger.json')).then(ledger => ledger.accounts), { [takerId]: { served: owed, used: 0 } });
   assert.deepEqual(await receiptsIn(providerDir), [receipt]);
   assert.equal(provider.sidecar.state().receipts_held, 1);
 });
@@ -1099,7 +1099,7 @@ test('a provider whose process is killed mid-reply leaves a reply cut short, bil
   assert.deepEqual(closing, { finish: 'length', mode: 'p2p', peer: provider.peerId, nickname: '', price, credits, truncated: true });
   assert.ok(credits > 0);
   // The consumer books the text it holds. Nobody offered a receipt for it, so there is none.
-  assert.deepEqual(await readJson(join(consumerDir, 'ledger.json')), { [provider.peerId]: { served: 0, used: credits } });
+  assert.deepEqual(await readJson(join(consumerDir, 'ledger.json')).then(ledger => ledger.accounts), { [provider.peerId]: { served: 0, used: credits } });
   assert.equal(consumer.sidecar.state().receipts_held, 0);
   await Promise.all([missing(join(consumerDir, 'receipts.jsonl')), missing(join(providerDir, 'receipts.jsonl'))]);
 });
@@ -1131,8 +1131,8 @@ test('a provider that goes silent mid-reply is given up on, and one whose receip
   const cut = await stalled.answer;
   assert.equal(cut.status, 200, JSON.stringify(cut.body));
   assert.deepEqual([cut.body.choices[0].message.content, cut.body.choices[0].finish_reason, cut.body.sidecar.truncated], ['Once upon', 'length', true]);
-  assert.equal(cut.body.sidecar.credits, cost(billedRequest(chatRequest(), replyOf('Once upon'), { error: 'silence' }), price));
-  used += cut.body.sidecar.credits;
+  assert.equal(cut.body.sidecar.cost, cost(billedRequest(chatRequest(), replyOf('Once upon'), { error: 'silence' }), price));
+  used += cut.body.sidecar.cost;
   await peer.until(() => peer.inbox.some(message => message.type === 'cancel' && message.job_id === stalled.asking.job_id));
   assert.equal(rate(), 0);
 
@@ -1146,8 +1146,8 @@ test('a provider that goes silent mid-reply is given up on, and one whose receip
     const reply = await answer;
     assert.deepEqual([reply.status, reply.body.sidecar.truncated], [200, false]);
     const billed = billedRequest(asking.request, replyOf(text), { usage });
-    assert.equal(reply.body.sidecar.credits, cost(billed, price));
-    used += reply.body.sidecar.credits;
+    assert.equal(reply.body.sidecar.cost, cost(billed, price));
+    used += reply.body.sidecar.cost;
     const body = receiptBody({
       provider: peer.identity, consumer: { peerId: idOf(consumer), publicKey: link.remotePublicKey }, modelId: asking.model_id, price,
       tokens: { ...billed, reply: billed.reply + extra }, nonce: asking.nonce, timestamp: Date.now(),
@@ -1167,7 +1167,7 @@ test('a provider that goes silent mid-reply is given up on, and one whose receip
   assert.ok(await verifyReceipt(signed()[0].receipt, Date.now()));
   await stateWhen(consumer, state => state.receipts_held === 1);
   assert.deepEqual(await receiptsIn(consumerDir), [signed()[0].receipt]);
-  assert.deepEqual(await readJson(join(consumerDir, 'ledger.json')), { [peer.identity.peerId]: { served: 0, used } });
+  assert.deepEqual(await readJson(join(consumerDir, 'ledger.json')).then(ledger => ledger.accounts), { [peer.identity.peerId]: { served: 0, used } });
 });
 
 test('a reply from an engine that reports no token usage is handed over as cut short, and nobody is billed for it', { timeout: TIMEOUT_MS }, async t => {
@@ -1183,7 +1183,7 @@ test('a reply from an engine that reports no token usage is handed over as cut s
     assert.ok(reply.body.choices[0].message.content.startsWith('Once upon a time'));
     assert.deepEqual([reply.body.choices[0].finish_reason, reply.body.usage], ['length', undefined]);
     assert.deepEqual([reply.body.sidecar.mode, reply.body.sidecar.truncated], [mode, true]);
-    assert.equal(reply.body.sidecar.credits ?? 0, 0);
+    assert.equal(reply.body.sidecar.cost ?? 0, 0);
   }
   const closed = await stateWhen(consumer, state => state.peers[0].success_rate === 0);
   assert.deepEqual([closed.totals, provider.sidecar.state().totals], [NOTHING_BOOKED, NOTHING_BOOKED]);

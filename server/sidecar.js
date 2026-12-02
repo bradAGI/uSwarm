@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 
 import { ACTIVITY_PERIODS, activityRows, dayOf, periodStart } from '../lib/activity.js';
 import { asCopy, isListingId, listingIdOf, listingOf, localListings, meetsBits, networkListings } from '../lib/listings.js';
+import { dollars } from '../lib/money.js';
 import { farAboveTypical, suggestedPrice } from '../lib/pricing.js';
 import { DEFAULT_ROUTE, Reply } from '../lib/protocol.js';
 import { ROUTE_SORTS, replySpeed } from '../lib/provider-score.js';
@@ -47,7 +48,8 @@ const sameMap = (a, b) => sameList(Object.keys(a), Object.keys(b)) && Object.key
 // A model asked for by its id rather than by a name.
 const MODEL_ID = /^[0-9a-f]{64}$/;
 // The activity rows, in the order the export writes them.
-const ACTIVITY_COLUMNS = ['day', 'peer_id', 'model_id', 'served', 'used', 'received_usd', 'paid_usd'];
+// Credit served and used is written out in dollars, as the money columns are, so a spreadsheet adds them up alike.
+const ACTIVITY_COLUMNS = ['day', 'peer_id', 'model_id', 'served_usd', 'used_usd', 'received_usd', 'paid_usd'];
 
 // What a copy of a model calls itself, for telling the owner about another copy of that name.
 const labelOf = ({ declared_name, name }) => declared_name ?? name;
@@ -196,7 +198,7 @@ export class Sidecar extends EventEmitter {
       share_requested: this.#settings.get('shared_models').includes(model.name),
       shared: this.#network.offers(model),
       price,
-      // What the price would start from without an owner's price of its own (`settings.model_prices`).
+      // What the price would start from without an owner's price of its own (`settings.model_base_prices`).
       suggested_price: suggestedPrice(model.facts.active_bytes),
       typical_price: typicalPrice,
       far_above_typical: farAboveTypical(price, typicalPrice),
@@ -235,7 +237,9 @@ export class Sidecar extends EventEmitter {
   activityCsv(days) {
     const { rows } = this.#activityState();
     const from = dayOf(periodStart(days, Date.now()));
-    const lines = rows.filter(row => row.day >= from).map(row => ACTIVITY_COLUMNS.map(column => csvField(row[column])).join(','));
+    const lines = rows.filter(row => row.day >= from)
+      .map(row => ({ ...row, served_usd: dollars(row.served), used_usd: dollars(row.used) }))
+      .map(row => ACTIVITY_COLUMNS.map(column => csvField(row[column])).join(','));
     return `${[ACTIVITY_COLUMNS.join(','), ...lines].join('\n')}\n`;
   }
 

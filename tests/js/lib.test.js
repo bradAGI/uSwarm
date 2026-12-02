@@ -4,11 +4,11 @@ import assert from 'node:assert/strict';
 import { esc } from '../../lib/html.js';
 import { ACTIVITY_PERIODS, activityRows, dayOf, summarize } from '../../lib/activity.js';
 import { IMAGE_PROMPT_TOKENS, billedPromptTokens, billedRequest, billedTokens, interruptedTokens, longestReplyWithin, promptTokenBound, textTokenBound, worstCaseTokens } from '../../lib/credits.js';
-import { fromBaseUnits, perMillionTokens, sumDecimals, toBaseUnits } from '../../lib/money.js';
+import { MICRODOLLARS_PER_DOLLAR, USD_DECIMALS, dollars, formatDollars, fromBaseUnits, sumDecimals, toBaseUnits } from '../../lib/money.js';
 import { MAX_PAYMENT_OPTIONS } from '../../lib/payment-wire.js';
 import {
   DEMAND_DECAY, DEMAND_RISE, MIN_PRICE, OUTPUT_PRICE_PER_INPUT_PRICE, TOKENS_PER_PRICE, UNSIZED_OUTPUT_PRICE,
-  basePrice, cheaperFirst, cost, farAboveTypical, postedPrice, samePrice, steppedMultiplier, suggestedPrice, typicalPrice, withinPriceLimit,
+  basePrice, cheaperFirst, cost, farAboveTypical, median, postedPrice, samePrice, steppedMultiplier, suggestedPrice, typicalPrice, withinPriceLimit,
 } from '../../lib/pricing.js';
 import {
   FINGERPRINT_KINDS, InvalidRequest, MAX_EMBEDDING_INPUTS, MAX_EXCHANGED_PEERS, MAX_FRAGMENT_LENGTH, MAX_FRAME_BYTES, MAX_IMAGES, MAX_IMAGE_BYTES, MAX_REQUEST_BYTES, MAX_SCHEMA_CHARS, MAX_STOP_SEQUENCES, MAX_TOOLS, MAX_WANTED_MODELS, Reply, UNMETERED_REFUSAL,
@@ -38,15 +38,16 @@ const MEGABYTE = 1e6;
 const GIGABYTE = 1e9;
 const samplePrice = (random, most = 5e6) => ({ input: 1 + Math.floor(random() * most), output: 1 + Math.floor(random() * most) });
 
-test('the suggested price is a thousand credits per million tokens written for every started megabyte of active weights, a quarter of that for reading, and a gigabyte\'s when the size is not known', () => {
+test('the suggested price is twenty microdollars per million tokens written for every started megabyte of active weights, a quarter of that for reading, and a gigabyte\'s when the size is not known', () => {
   const prices = [
-    [1, 1000], [MEGABYTE, 1000], [MEGABYTE + 1, 2000], [140 * MEGABYTE, 140_000], [270_898_672, 271_000], [GIGABYTE, 1_000_000],
-    [4_683_073_184, 4_684_000], [42.5 * GIGABYTE, 42_500_000],
+    [1, 20], [MEGABYTE, 20], [MEGABYTE + 1, 40], [140 * MEGABYTE, 2800], [270_898_672, 5420], [GIGABYTE, 20_000],
+    [4_920_739_232, 98_420], [42.5 * GIGABYTE, 850_000],
     [null, UNSIZED_OUTPUT_PRICE], [0, UNSIZED_OUTPUT_PRICE], [undefined, UNSIZED_OUTPUT_PRICE],
   ];
   for (const [bytes, output] of prices) assert.deepEqual(suggestedPrice(bytes), { input: output / OUTPUT_PRICE_PER_INPUT_PRICE, output }, String(bytes));
-  // A gigabyte of weights costs one credit for every token written.
-  assert.equal(suggestedPrice(GIGABYTE).output, TOKENS_PER_PRICE);
+  // A model of unknown size is priced as a gigabyte of weights: two cents per million tokens written.
+  assert.equal(UNSIZED_OUTPUT_PRICE, suggestedPrice(GIGABYTE).output);
+  assert.equal(formatDollars(UNSIZED_OUTPUT_PRICE), '$0.02');
 });
 
 test('a suggested price is whole and positive in both parts and never falls as the active size grows', () => {
@@ -83,7 +84,9 @@ test('a cost is whole credits, the same wherever it is worked out, never zero fo
   const random = generator(12);
   assert.equal(cost({ prompt: 0, reply: 0 }, { input: 5, output: 9 }), 0);
   assert.equal(cost({ prompt: 1, reply: 0 }, { input: 1, output: 1 }), 1);
-  assert.equal(cost({ prompt: 4, reply: 1 }, suggestedPrice(GIGABYTE)), 2);
+  // Four tokens read and one written of a gigabyte's model come to a twenty-fifth of a microdollar, billed as one.
+  assert.equal(cost({ prompt: 4, reply: 1 }, suggestedPrice(GIGABYTE)), 1);
+  assert.equal(cost({ prompt: 400, reply: 200 }, suggestedPrice(4_920_739_232)), 30);
   assert.equal(cost({ prompt: TOKENS_PER_PRICE, reply: TOKENS_PER_PRICE }, { input: 3, output: 7 }), 10);
   for (let run = 0; run < 5000; run++) {
     const tokens = { prompt: Math.floor(random() * 1e5), reply: Math.floor(random() * 1e4) };
@@ -113,8 +116,8 @@ test('a buyer measures each part of a price against what the other providers of 
   // Either part past its limit is enough, however cheap the other.
   assert.deepEqual([400, 401].map(input => within({ input, output: 1 }, market)), [true, false]);
   // Without one, the suggested price of the size at hand is the yardstick.
-  assert.deepEqual([8000, 8001].map(output => within({ input: 1, output }, [], 2 * MEGABYTE)), [true, false]);
-  assert.deepEqual([2000, 2001].map(input => within({ input, output: 1 }, [], 2 * MEGABYTE)), [true, false]);
+  assert.deepEqual([160, 161].map(output => within({ input: 1, output }, [], 2 * MEGABYTE)), [true, false]);
+  assert.deepEqual([40, 41].map(input => within({ input, output: 1 }, [], 2 * MEGABYTE)), [true, false]);
   // The ceiling holds whatever the yardstick says.
   assert.deepEqual([256_000, 256_001].map(output => within({ input: 1, output }, [], 400 * GIGABYTE)), [true, false]);
   assert.deepEqual([256_000, 256_001].map(input => within({ input, output: 1 }, [{ input: 1e6, output: 1e6 }])), [true, false]);
@@ -192,7 +195,7 @@ test('demand moves both parts of a price only between their floor and ceiling, u
   // Bounds that moved since the last request pull the multiplier back inside them.
   assert.equal(steppedMultiplier(4, false, 1, 2), 2);
   assert.equal(steppedMultiplier(1, true, 3, 4), 3);
-  assert.deepEqual(postedPrice(suggestedPrice(70 * GIGABYTE), 1.5), { input: 26_250_000, output: 105_000_000 });
+  assert.deepEqual(postedPrice(suggestedPrice(70 * GIGABYTE), 1.5), { input: 525_000, output: 2_100_000 });
   assert.deepEqual(postedPrice({ input: MIN_PRICE, output: MIN_PRICE }, 0.2), { input: MIN_PRICE, output: MIN_PRICE });
   assert.deepEqual(postedPrice(basePrice(null, { input: 7, output: 70 }), 2), { input: 14, output: 140 });
   assert.equal(samePrice({ input: 1, output: 2 }, { input: 1, output: 2 }), true);
@@ -742,7 +745,7 @@ test('payment messages cross the wire whole, and anything that is not exactly an
   for (const message of rejected) assert.equal(parsed(message), null, JSON.stringify(message).slice(0, 200));
 });
 
-test('amounts of a token are written and read back exactly, and a price reads as what a million tokens cost', () => {
+test('amounts of a token are written and read back exactly', () => {
   assert.deepEqual([fromBaseUnits(50_000, 6), fromBaseUnits(1_000_000, 6), fromBaseUnits(0, 6), fromBaseUnits(1, 6), fromBaseUnits(12, 0)], ['0.05', '1', '0', '0.000001', '12']);
   assert.deepEqual([toBaseUnits('0.05', 6), toBaseUnits(' 1 ', 6), toBaseUnits('0.000001', 6), toBaseUnits('12', 0)], [50_000, 1_000_000, 1, 12]);
   // Not a number, negative, finer than the token's smallest part, or past what a number holds exactly.
@@ -751,10 +754,43 @@ test('amounts of a token are written and read back exactly, and a price reads as
     const [units, decimals] = [Math.floor(Math.random() * 1e12), Math.floor(Math.random() * 10)];
     assert.equal(toBaseUnits(fromBaseUnits(units, decimals), decimals), units);
   }
-  // A tenth of a cent per 1,000 credits is a dollar per million tokens at a million credits for them, and three at three.
-  assert.deepEqual([1_000_000, 3_000_000, 140_000].map(credits => perMillionTokens(1000, 6, credits)), ['1', '3', '0.14']);
-  // Exact however small: a price is never rounded on the way to the page.
-  assert.deepEqual([perMillionTokens(50, 6, 1_000_000), perMillionTokens(1, 6, 500), perMillionTokens(7, 0, 1)], ['0.05', '0.0000005', '0.007']);
+  // A credit is a microdollar, which is a base unit of USDC: dollars are written and read back exactly.
+  assert.equal(MICRODOLLARS_PER_DOLLAR, 10 ** USD_DECIMALS);
+  assert.deepEqual([dollars(844), dollars(2_000_000), dollars(0), dollars(1n)], ['0.000844', '2', '0', '0.000001']);
+});
+
+// The microdollars a formatted amount stands for, read back from its text.
+function formattedMicrodollars(text) {
+  const match = /^(-?)\$(\d{1,3}(?:,\d{3})*)\.(\d{2,6})$/.exec(text);
+  assert.ok(match, `${text} is written as dollars`);
+  const units = BigInt(match[2].replaceAll(',', '') + match[3].padEnd(USD_DECIMALS, '0'));
+  return match[1] ? -units : units;
+}
+
+test('an amount is shown in dollars: to the cent from a dollar up, to three significant digits below, never as nothing when it is something', () => {
+  const shown = [
+    [0, '$0.00'], [1, '$0.000001'], [844, '$0.000844'], [1234, '$0.00123'], [10_000, '$0.01'], [15_000, '$0.015'], [99_999, '$0.10'],
+    [123_456, '$0.123'], [500_000, '$0.50'], [999_999, '$1.00'], [1_000_000, '$1.00'], [1_234_567, '$1.23'], [1_235_000, '$1.24'],
+    [1_234_567_890_123, '$1,234,567.89'], [-2000, '-$0.002'], [-1_500_000, '-$1.50'],
+  ];
+  for (const [units, text] of shown) assert.equal(formatDollars(units), text, String(units));
+  assert.equal(formatDollars(844n), '$0.000844');
+  // The typical price is a median, which can fall between two microdollars.
+  assert.equal(formatDollars(median([2, 3])), '$0.000003');
+  const random = generator(31);
+  const amounts = Array.from({ length: 5000 }, () => BigInt(Math.floor(10 ** (random() * 13)))).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  let previous = { units: -1n, shown: -1n };
+  for (const units of amounts) {
+    const back = formattedMicrodollars(formatDollars(units));
+    assert.ok(back > 0n, `${units} is shown as something`);
+    assert.equal(formattedMicrodollars(formatDollars(-units)), -back, 'a debt is shown as the same amount with its sign');
+    // Off by at most half a cent from a dollar up, and by half the third significant digit below it.
+    const most = units >= BigInt(MICRODOLLARS_PER_DOLLAR) ? 5000n : units / 200n;
+    assert.ok((back > units ? back - units : units - back) <= most, `${units} shown as ${formatDollars(units)}`);
+    // More is never shown as less.
+    if (units > previous.units) assert.ok(back >= previous.shown, `${units} shown below ${previous.units}`);
+    previous = { units, shown: back };
+  }
 });
 
 test('malformed or hostile protocol messages are rejected or stripped to safe types', () => {
@@ -951,15 +987,24 @@ test('a client\'s routing fields are read into what the node can honor, and ever
   assert.deepEqual(routePreferences({ provider: null, sidecar: null, models: null }), DEFAULT_ROUTE);
   assert.deepEqual(routePreferences({
     models: ['second', 'third', 'second'],
-    provider: { sort: { by: 'throughput', partition: 'model' }, order: [b, a, b], only: [a, b], ignore: [], allow_fallbacks: false, require_parameters: true, data_collection: 'allow', zdr: false },
-    sidecar: { max_price: { output: 500 }, min_bits_per_weight: 4.5 },
+    provider: {
+      sort: { by: 'throughput', partition: 'model' }, order: [b, a, b], only: [a, b], ignore: [], allow_fallbacks: false, require_parameters: true, data_collection: 'allow', zdr: false,
+      max_price: { completion: 0.5 },
+    },
+    sidecar: { min_bits_per_weight: 4.5 },
   }), {
-    models: ['second', 'third'], sort: 'throughput', order: [b, a], only: [a, b], ignore: [], allow_fallbacks: false, max_price: { input: null, output: 500 }, min_bits_per_weight: 4.5,
+    models: ['second', 'third'], sort: 'throughput', order: [b, a], only: [a, b], ignore: [], allow_fallbacks: false, max_price: { input: null, output: 500_000 }, min_bits_per_weight: 4.5,
   });
   for (const sort of ['price', 'latency']) assert.equal(routePreferences({ provider: { sort } }).sort, sort);
+  // OpenRouter's limit is in dollars per million tokens, as a price is here: it is read to the microdollar, exactly.
+  const limits = [[{ prompt: 1, completion: 2 }, { input: 1_000_000, output: 2_000_000 }], [{ prompt: 0.000001 }, { input: 1, output: null }], [{ completion: 0.15 }, { input: null, output: 150_000 }]];
+  for (const [given, read] of limits) assert.deepEqual(routePreferences({ provider: { max_price: given } }).max_price, read);
 
   const refused = {
-    'in dollars at OpenRouter': { provider: { max_price: { prompt: 1, completion: 2 } } },
+    'image and request prices': { provider: { max_price: { prompt: 1, image: 0.01 } } },
+    'max_price.prompt and .completion must be': { provider: { max_price: { completion: 0.0000001 } } },
+    'must be dollars per million tokens': { provider: { max_price: { prompt: -1 } } },
+    'provider.max_price must be': { provider: { max_price: 5 } },
     'sidecar.min_bits_per_weight': { provider: { quantizations: ['int4'] } },
     'provider.sort "throughput"': { provider: { preferred_min_throughput: 50 } },
     'provider.sort "latency"': { provider: { preferred_max_latency: 2 } },
@@ -975,8 +1020,7 @@ test('a client\'s routing fields are read into what the node can honor, and ever
     'provider must be an object': { provider: ['price'] },
     'models must be a list of at most': { models: Array.from({ length: MAX_FALLBACK_MODELS + 1 }, (_, i) => `m${i}`) },
     'models must be a list': { models: [''] },
-    'sidecar.max_price must be': { sidecar: { max_price: 5 } },
-    'positive whole numbers': { sidecar: { max_price: { input: 0.5 } } },
+    'sidecar.max_price is not supported': { sidecar: { max_price: { input: 5 } } },
     'sidecar.min_bits_per_weight must be': { sidecar: { min_bits_per_weight: 65 } },
     'sidecar.surprise is not supported': { sidecar: { surprise: true } },
   };
