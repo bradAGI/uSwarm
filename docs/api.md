@@ -40,10 +40,10 @@ Pointing clients at it: no key is checked, but SDKs insist on one, so give any.
 
 The state (`GET /api/state`, `/api/events`) lists, beside the per-file `network_models` and the models of each engine:
 
-- `network_listings`: per listing, `listing_id`, `base` (the repository, or `null` for a model that declares none), `name`, `providers` (peers serving any copy), `price_range` (`{ input: { min, max }, output: { min, max } }`), `best_tokens_per_second` (the fastest this node measured, or `null`), and `copies`, each with `model_id`, `name`, `verified`, `format`, `bits_per_weight`, `file_bytes`, `providers`, `price_range` and `typical_price`.
+- `network_listings`: per listing, `listing_id`, `base` (the repository, or `null` for a model that declares none), `name`, `providers` (peers serving any copy), `price_range` (`{ input: { min, max }, output: { min, max } }`), `best_tokens_per_second` (the fastest this node measured for any copy, or `null`), and `copies`, each with `model_id`, `name`, `verified`, `format`, `bits_per_weight`, `file_bytes`, `providers`, `price_range` and `typical_price`.
 - `local_listings`: the same for this device's models, each copy with its own `price`, `shared`, `share_requested` and `peers` (how many peers serve that exact file), and `price_range` across the copies.
 
-`route_sorts` lists the values `provider.sort` takes, for a page to offer beside the balanced default. Each offer of a network model (`network_models[].offers`) and each of `peers` carries `success_rate`, `tokens_per_second` and `first_token_ms` as this node measured them.
+`route_sorts` lists the values `provider.sort` takes, for a page to offer beside the balanced default. Each offer of a network model (`network_models[].offers`) carries `success_rate`, `tokens_per_second` and `first_token_ms` as this node measured them for that peer and that exact model, each `null` until this node asked that peer for that model. Each of `peers` carries `success_rate` over every model this node asked it for, and no speed.
 
 ## Routing
 
