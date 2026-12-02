@@ -147,7 +147,8 @@ test('a node without the model is answered by a peer at its posted price, both b
   assert.deepEqual(
     [claimed.file_bytes, claimed.active_bytes, claimed.parameters, claimed.bits_per_weight, claimed.declared_name, claimed.license],
     [offered.facts.file_bytes, offered.facts.active_bytes, offered.facts.parameters, offered.facts.bits_per_weight, offered.facts.declared_name, null]);
-  assert.deepEqual([seen.peers[0].success_rate, seen.peers[0].tokens_per_second], [null, null]);
+  assert.equal(seen.peers[0].success_rate, null);
+  assert.deepEqual([claimed.offers[0].success_rate, claimed.offers[0].tokens_per_second, claimed.offers[0].first_token_ms], [null, null, null]);
   assert.equal((await request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: modelId, mode: 'local' })).status, 404);
 
   const ask = node => request(node, 'POST', '/v1/chat/completions', { ...CHAT, model: modelId });
@@ -170,7 +171,7 @@ test('a node without the model is answered by a peer at its posted price, both b
   assert.equal(owed.totals.used, paid);
   assert.equal(owed.totals.served, 0);
   assert.equal(owed.peers[0].success_rate, 1);
-  assert.ok(owed.peers[0].tokens_per_second > 0);
+  assert.ok(owed.network_models[0].offers[0].tokens_per_second > 0);
 
   // Both hold the one receipt for it, signed by both, and anyone can check it with nothing else in hand.
   await Promise.all([provider, consumer].map(node => stateWhen(node, state => state.receipts_held === 1)));
@@ -1253,7 +1254,7 @@ test('how a provider answered survives the asking node\'s restart, and still dec
   const consumerDir = await scratchDir();
   const consumerOptions = ['--nostr-relays', relay.url, '--dht-bootstrap', '', '--iroh-relays', '', '--no-license-lookup', '--spot-check-every', '0', '--max-price', String(TOKEN_MAX_PRICE)];
   const ask = node => request(node, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID });
-  const recordOf = state => state.peers.find(peer => peer.peer_id === proven.sidecar.peerId);
+  const recordOf = state => state.network_models[0]?.offers.find(offer => offer.peer_id === proven.sidecar.peerId);
 
   let consumer = await startNodeProcess(t, consumerDir, consumerOptions);
   await pushedStateWhen(consumer, state => state.network_models.length > 0);

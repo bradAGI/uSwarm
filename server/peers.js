@@ -134,7 +134,7 @@ export class PeerNetwork extends EventEmitter {
   #pending = new Map(); // job id -> a request of ours a peer is answering, see #request
   #serving = new Set(); // { session, jobId, modelId, controller } per peer request an engine is working on
   #paying = new Map(); // nonce of a payment of ours -> { session, answered, failed } while its provider has yet to answer
-  #memory; // how peers answered our requests, and how far demand moved each model's price; kept across restarts
+  #memory; // how peers answered our requests for each model, and how far demand moved each model's price; kept across restarts
   #loaded;
   #wanted;
 
@@ -276,23 +276,25 @@ export class PeerNetwork extends EventEmitter {
       found_by: session.link.foundBy,
       groups: this.#groups.groupsOf(session.remotePeerId),
       ...this.#accounting.account(session.remotePeerId),
-      ...this.#record(session.remotePeerId),
+      // Over every model this node asked the peer for, pooled: an overview of the peer, which no
+      // ranking reads. What a peer does with one model is on that model's offer in `models()`.
+      ...this.#record({ recent: this.#memory.answersOf(session.remotePeerId).flatMap(seen => seen.recent) }),
       spot_checks: this.#spotChecks.ofPeer(session.remotePeerId),
       // What the peer last said this node may spend with it; null until it says.
       credit_to_spend: session.creditToSpend,
     }));
   }
 
-  // How a peer answered this node's requests: the share it answered, how fast it wrote and how long it took to start.
-  #record(peerId) {
-    const seen = this.#memory.observations(peerId);
+  // What observations (lib/provider-score.js) say of how a peer answered: the share it answered,
+  // how fast it wrote and how long it took to start, each null before it was asked.
+  #record(seen) {
     return { success_rate: successRate(seen), tokens_per_second: tokensPerSecond(seen), first_token_ms: firstTokenMs(seen) };
   }
 
   // Models peers serve, one per exact model, most widely served first: how many peers
   // serve it, the lowest and the typical price among them (`cheaperFirst` and `typicalPrice`
   // in lib/pricing.js), and every peer's own offer, cheapest first, with that peer's standing
-  // here and how it answered this node (`#record`). What is said of the model itself (its names, size, license and fingerprint) is what
+  // here and how it answered this node for that model (`#record`). What is said of the model itself (its names, size, license and fingerprint) is what
   // those peers claim, never something this node checked.
   models() {
     const byId = new Map();
@@ -325,7 +327,7 @@ export class PeerNetwork extends EventEmitter {
           loaded: model.loaded,
           far_above_typical: farAboveTypical(model.price, typical),
           standing: this.#accounting.account(session.remotePeerId).standing,
-          ...this.#record(session.remotePeerId),
+          ...this.#record(this.#memory.observations(session.remotePeerId, model_id)),
           checks: this.#spotChecks.of(session.remotePeerId, model_id),
         })).sort((a, b) => cheaperFirst(a.price, b.price)),
       };
@@ -417,7 +419,7 @@ export class PeerNetwork extends EventEmitter {
       const peerId = session.remotePeerId;
       return offer ? [{
         session, peerId, modelId, offer, cost: cost(worstCase, offer.price), warm: offer.loaded,
-        standing: this.#accounting.standingWith(peerId), observations: this.#memory.observations(peerId), failedChecks: this.#spotChecks.failed(peerId, modelId),
+        standing: this.#accounting.standingWith(peerId), observations: this.#memory.observations(peerId, modelId), failedChecks: this.#spotChecks.failed(peerId, modelId),
       }] : [];
     });
     if (!affordable.length) throw new PeerError('Every peer that serves this model asks more than your price limit');
@@ -477,7 +479,7 @@ export class PeerNetwork extends EventEmitter {
         if (e instanceof PeerDeclinedContent || e instanceof PeerIncapable) continue;
         // A stale price is this node's outdated view, so it does not count against the peer.
         if (!(e instanceof PeerRepriced)) {
-          this.#observe(peerId, seen => afterFailure(seen, performance.now()));
+          this.#observe(peerId, modelId, seen => afterFailure(seen, performance.now()));
         } else if (!repriced.has(candidate)) {
           repriced.add(candidate);
           queue.push(candidate);
@@ -530,10 +532,10 @@ export class PeerNetwork extends EventEmitter {
       // and from the first fragment on: the wait before it grows with the prompt this node sent,
       // so it would make a peer look slow for the questions it was asked. Embeddings are all
       // reading, and say nothing of how fast a peer writes.
-      this.#observe(peerId, seen => afterSuccess(seen, billed.reply, billed.reply ? reply.generationMs : 0, reply.waitMs));
+      this.#observe(peerId, modelId, seen => afterSuccess(seen, billed.reply, billed.reply ? reply.generationMs : 0, reply.waitMs));
     } else if (!signal?.aborted) {
       // A reply that stopped midway is a failure however much of it arrived.
-      this.#observe(peerId, seen => afterFailure(seen, performance.now()));
+      this.#observe(peerId, modelId, seen => afterFailure(seen, performance.now()));
       console.warn('[p2p] reply cut short:', failure.message);
     }
     // A reply that cost nothing leaves no trace: nothing is booked and no receipt is expected.
@@ -587,8 +589,8 @@ export class PeerNetwork extends EventEmitter {
     return within ? offer : null;
   }
 
-  #observe(peerId, update) {
-    this.#memory.observe(peerId, update(this.#memory.observations(peerId)));
+  #observe(peerId, modelId, update) {
+    this.#memory.observe(peerId, modelId, update(this.#memory.observations(peerId, modelId)));
     this.emit('changed');
   }
 
@@ -866,9 +868,9 @@ export class PeerNetwork extends EventEmitter {
     const answer = await this.#accounting.offered(peerId, jobId, offer);
     if (!answer) return;
     if (answer.refused) {
-      // What this node booked stands. A provider that claims something else is one to ask less often.
+      // What this node booked stands. A provider that claims something else is one to ask less often for that model.
       console.warn(`[p2p] receipt from ${peerId} not signed: its ${answer.refused} is not what this node worked out`);
-      this.#observe(peerId, seen => afterFailure(seen, performance.now()));
+      this.#observe(peerId, answer.modelId, seen => afterFailure(seen, performance.now()));
       return;
     }
     session.send({ type: 'receipt_signed', job_id: jobId, receipt: answer.receipt });
