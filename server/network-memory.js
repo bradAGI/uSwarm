@@ -15,7 +15,8 @@ export const DEMAND_MEMORY_MS = 60 * 60 * 1000;
 const SAVE_DELAY_MS = 1_000;
 
 const isCount = value => Number.isFinite(value) && value >= 0;
-const isRequest = request => typeof request?.ok === 'boolean' && isCount(request.tokens) && isCount(request.ms);
+// A record from before the wait for a first token was timed has none, which is read as null.
+const isRequest = request => typeof request?.ok === 'boolean' && isCount(request.tokens) && isCount(request.ms) && (request.wait === undefined || request.wait === null || isCount(request.wait));
 const isObservations = seen =>
   Array.isArray(seen?.recent) && seen.recent.length <= RECENT_REQUESTS && seen.recent.every(isRequest) && Number.isInteger(seen.strikes) && seen.strikes >= 0;
 const isDemand = (demand, now) =>
@@ -62,7 +63,7 @@ export class NetworkMemory {
     }
     const now = Date.now();
     const observed = validEntries(stored?.observed, isObservations).slice(-MAX_OBSERVED_PEERS)
-      .map(([peerId, { recent, strikes }]) => [peerId, { recent, strikes, cooldownUntil: 0 }]);
+      .map(([peerId, { recent, strikes }]) => [peerId, { recent: recent.map(({ ok, tokens, ms, wait }) => ({ ok, tokens, ms, wait: wait ?? null })), strikes, cooldownUntil: 0 }]);
     const demand = validEntries(stored?.demand, entry => isDemand(entry, now)).slice(-MAX_PRICED_MODELS)
       .map(([modelId, { multiplier, at }]) => [modelId, { multiplier, at }]);
     const dropped = ['observed', 'demand'].reduce((sum, part) => sum + (Array.isArray(stored?.[part]) ? stored[part].length : 0), 0) - observed.length - demand.length;

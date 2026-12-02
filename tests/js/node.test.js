@@ -9,7 +9,7 @@ import { isDeepStrictEqual, promisify } from 'node:util';
 import { basename, dirname, join, relative } from 'node:path';
 
 import { DEFAULT_REFUSE_THRESHOLD, billedRequest, worstCaseTokens } from '../../lib/credits.js';
-import { TOKENS_PER_PRICE, cost, postedPrice, suggestedPrice } from '../../lib/pricing.js';
+import { TOKENS_PER_PRICE, cost, median, postedPrice, suggestedPrice } from '../../lib/pricing.js';
 import { COUNTERSIGN_REFUSAL, CREDIT_REFUSAL } from '../../lib/protocol.js';
 import { RECENT_REQUESTS } from '../../lib/provider-score.js';
 import { MIN_SUPPORT } from '../../lib/standard-copy.js';
@@ -1236,10 +1236,15 @@ test('how a provider answered survives the asking node\'s restart, and still dec
   let consumer = await startNodeProcess(t, consumerDir, consumerOptions);
   await pushedStateWhen(consumer, state => state.network_models.length > 0);
   // A full record of answers, enough to outweigh the price.
-  for (let i = 0; i < RECENT_REQUESTS; i++) assert.equal((await ask(consumer)).body.sidecar.peer, proven.sidecar.peerId);
+  const answers = [];
+  for (let i = 0; i < RECENT_REQUESTS; i++) answers.push((await ask(consumer)).body.sidecar);
+  assert.ok(answers.every(answer => answer.peer === proven.sidecar.peerId));
+  // Each answer says how fast it came: how long before its first token, and how fast it was written.
+  assert.ok(answers.every(answer => Number.isInteger(answer.first_token_ms) && answer.first_token_ms >= 0 && answer.tokens_per_second > 0), JSON.stringify(answers[0]));
   const learned = recordOf((await request(consumer, 'GET', '/api/state')).body);
   assert.equal(learned.success_rate, 1);
   assert.ok(learned.tokens_per_second > 0);
+  assert.equal(learned.first_token_ms, median(answers.map(answer => answer.first_token_ms)));
   await consumer.stop();
   // Figures only: nothing of what was asked or answered is kept.
   assert.ok(!(await readFile(join(consumerDir, 'network-memory.json'), 'utf8')).includes(CHAT.messages[0].content));
@@ -1247,7 +1252,10 @@ test('how a provider answered survives the asking node\'s restart, and still dec
   await startNode(t, { ...pinned(relay), ...sharing(engine), nickname: 'cheaper' });
   consumer = await startNodeProcess(t, consumerDir, consumerOptions);
   const restarted = await pushedStateWhen(consumer, state => state.network_models[0]?.offers.length === 2 && recordOf(state));
-  assert.deepEqual([recordOf(restarted).success_rate, recordOf(restarted).tokens_per_second], [learned.success_rate, learned.tokens_per_second]);
+  assert.deepEqual(
+    [recordOf(restarted).success_rate, recordOf(restarted).tokens_per_second, recordOf(restarted).first_token_ms],
+    [learned.success_rate, learned.tokens_per_second, learned.first_token_ms],
+  );
   // An untried peer at half the price would be asked first; the record kept from before outweighs that.
   assert.equal((await ask(consumer)).body.sidecar.peer, proven.sidecar.peerId);
 });

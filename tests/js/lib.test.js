@@ -14,7 +14,9 @@ import {
   FINGERPRINT_KINDS, InvalidRequest, MAX_EMBEDDING_INPUTS, MAX_EXCHANGED_PEERS, MAX_FRAGMENT_LENGTH, MAX_FRAME_BYTES, MAX_IMAGES, MAX_IMAGE_BYTES, MAX_REQUEST_BYTES, MAX_SCHEMA_CHARS, MAX_STOP_SEQUENCES, MAX_TOOLS, MAX_WANTED_MODELS, Reply, UNMETERED_REFUSAL,
   capabilitiesNeeded, contentText, imageCount, inferenceRequest, normalizeFingerprint, parseFrame, parseMessage, wireDeltas,
 } from '../../lib/protocol.js';
-import { NO_OBSERVATIONS, afterFailure, afterSuccess, inCooldown, rankProviders, successRate, tokensPerSecond } from '../../lib/provider-score.js';
+import {
+  NO_OBSERVATIONS, NO_ROUTE, RECENT_REQUESTS, ROUTE_SORTS, afterFailure, afterSuccess, firstTokenMs, inCooldown, rankProviders, routeProviders, successRate, tokensPerSecond,
+} from '../../lib/provider-score.js';
 import { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, receiptId } from '../../lib/receipts.js';
 import { sseEvents } from '../../lib/sse.js';
 import { createSigner, createVerifier, generateKeyPair, identityFrom, importPeerKey, newNonce } from '../../lib/identity.js';
@@ -203,7 +205,7 @@ function provider(overrides = {}, history = []) {
   let now = 0;
   for (const outcome of history) {
     now += 1000;
-    observations = outcome === 'fail' ? afterFailure(observations, now) : afterSuccess(observations, outcome.tokens, outcome.ms);
+    observations = outcome === 'fail' ? afterFailure(observations, now) : afterSuccess(observations, outcome.tokens, outcome.ms, outcome.wait ?? null);
   }
   return { cost: 1, standing: 0, observations, ...overrides };
 }
@@ -281,6 +283,78 @@ test('ranking leaves out every provider that failed spot checks and keeps every 
     const welcoming = { ...candidates[0], standing: candidates[0].standing + 500 };
     const withWelcoming = rankProviders([...candidates, welcoming], now);
     assert.ok(withWelcoming.indexOf(welcoming) < withWelcoming.indexOf(candidates[0]));
+  }
+});
+
+test('a peer\'s time to its first token is the middle of its recent answers\' waits, and only answers count', () => {
+  assert.equal(firstTokenMs(NO_OBSERVATIONS), null);
+  let seen = NO_OBSERVATIONS;
+  for (const wait of [300, 100, 200]) seen = afterSuccess(seen, 10, 500, wait);
+  seen = afterFailure(seen, 0);
+  assert.equal(firstTokenMs(seen), 200);
+  assert.equal(firstTokenMs(afterSuccess(seen, 10, 500, 400)), 250);
+  assert.equal(firstTokenMs(afterFailure(NO_OBSERVATIONS, 0)), null);
+});
+
+// Candidates that differ in one thing each, so that every order below is a sort's own doing.
+const routed = (peerId, overrides, history) => ({ peerId, ...provider(overrides, history) });
+
+test('each route puts first what it is named for, and the balanced order decides between equals', () => {
+  const now = LONG_AFTER;
+  const ids = ranked => ranked.map(candidate => candidate.peerId);
+  // Proven and quick to start but dearer, against untried and cheap.
+  const proven = routed('proven', { cost: 2 }, Array(RECENT_REQUESTS).fill({ tokens: 200, ms: 1000, wait: 50 }));
+  const cheap = routed('cheap', { cost: 1 });
+  assert.deepEqual(ids(rankProviders([cheap, proven], now)), ['proven', 'cheap']);
+  assert.deepEqual(ids(rankProviders([proven, cheap], now, 'price')), ['cheap', 'proven']);
+
+  const fast = routed('fast', { cost: 3 }, [{ tokens: 200, ms: 1000, wait: 900 }]);
+  const slow = routed('slow', { cost: 1 }, [{ tokens: 5, ms: 1000, wait: 50 }]);
+  assert.deepEqual(ids(rankProviders([fast, slow], now)), ['slow', 'fast']);
+  assert.deepEqual(ids(rankProviders([slow, fast], now, 'throughput')), ['fast', 'slow']);
+  const quick = routed('quick', { cost: 3 }, [{ tokens: 5, ms: 1000, wait: 10 }]);
+  assert.deepEqual(ids(rankProviders([quick, slow], now)), ['slow', 'quick']);
+  assert.deepEqual(ids(rankProviders([slow, quick], now, 'latency')), ['quick', 'slow']);
+
+  // Equal on what the route sorts by, the balanced order still applies.
+  const twin = routed('twin', { cost: 1, standing: 1000 });
+  assert.deepEqual(ids(rankProviders([cheap, twin], now, 'price')), ['twin', 'cheap']);
+  // A route changes the order and nothing else: a peer cooling down stays behind, and one that failed spot checks stays out.
+  const cooling = routed('cooling', { cost: 1 }, [{ tokens: 500, ms: 1000, wait: 1 }, 'fail']);
+  const impostor = { ...routed('impostor', { cost: 1 }), failedChecks: true };
+  for (const sort of ROUTE_SORTS) {
+    assert.deepEqual(ids(rankProviders([cooling, impostor, proven], cooling.observations.cooldownUntil - 1, sort)), ['proven', 'cooling'], sort);
+  }
+});
+
+test('a request\'s choice of peers narrows and orders the ranking, and never adds a peer to it', () => {
+  const now = LONG_AFTER;
+  const ids = ranked => ranked.map(candidate => candidate.peerId);
+  const [a, b, c] = [routed('a', { cost: 1 }), routed('b', { cost: 2 }), routed('c', { cost: 3 })];
+  const all = [c, b, a];
+  assert.deepEqual(ids(routeProviders(all, now, NO_ROUTE)), ['a', 'b', 'c']);
+  assert.deepEqual(ids(routeProviders(all, now, { ...NO_ROUTE, only: ['c', 'a', 'stranger'] })), ['a', 'c']);
+  assert.deepEqual(ids(routeProviders(all, now, { ...NO_ROUTE, ignore: ['a'] })), ['b', 'c']);
+  assert.deepEqual(ids(routeProviders(all, now, { ...NO_ROUTE, order: ['c', 'stranger', 'b'] })), ['c', 'b', 'a']);
+  // Without fallbacks, only the peers named, or the one the ranking puts first.
+  assert.deepEqual(ids(routeProviders(all, now, { ...NO_ROUTE, order: ['c', 'b'], allow_fallbacks: false })), ['c', 'b']);
+  assert.deepEqual(ids(routeProviders(all, now, { ...NO_ROUTE, allow_fallbacks: false })), ['a']);
+  assert.deepEqual(ids(routeProviders(all, now, { ...NO_ROUTE, sort: 'price', ignore: ['a'], allow_fallbacks: false })), ['b']);
+
+  // Whatever is asked, the result is drawn from the candidates, each at most once, none ignored and none outside `only`.
+  const random = generator(11);
+  const peers = ['a', 'b', 'c', 'd', 'e'];
+  const some = () => peers.filter(() => random() < 0.4);
+  for (let run = 0; run < 300; run++) {
+    const candidates = peers.filter(() => random() < 0.7).map((peerId, i) => routed(peerId, { cost: 1 + i }));
+    const route = { ...NO_ROUTE, sort: [null, ...ROUTE_SORTS][Math.floor(random() * 4)], order: some(), ignore: some(), only: random() < 0.5 ? some() : null, allow_fallbacks: random() < 0.5 };
+    const result = ids(routeProviders(candidates, now, route));
+    assert.equal(new Set(result).size, result.length);
+    for (const peerId of result) {
+      assert.ok(candidates.some(candidate => candidate.peerId === peerId) && !route.ignore.includes(peerId) && (!route.only || route.only.includes(peerId)));
+    }
+    const named = route.order.filter(peerId => result.includes(peerId));
+    assert.deepEqual(result.slice(0, named.length), named, 'the peers named come first, in their order');
   }
 });
 

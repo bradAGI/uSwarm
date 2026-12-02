@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { ACTIVITY_PERIODS, activityRows, dayOf, periodStart } from '../lib/activity.js';
 import { farAboveTypical, suggestedPrice } from '../lib/pricing.js';
 import { Reply } from '../lib/protocol.js';
+import { replySpeed } from '../lib/provider-score.js';
 import { betterSupportedCopy, fetchOf } from '../lib/standard-copy.js';
 import { MAX_UNSIGNED_IN_A_ROW } from './accounting.js';
 import { EngineError, modelIdOf } from './engines.js';
@@ -363,7 +364,7 @@ export class Sidecar extends EventEmitter {
     try {
       if (local && mode !== 'p2p') {
         const result = await this.#inferLocally(local, request, streamAs(local.model.name));
-        return { ...result, model: local.model.name, source: 'local', peer: null, nickname: null, price: null, credits: 0 };
+        return { ...result, model: local.model.name, model_id: local.model.model_id, source: 'local', peer: null, nickname: null, price: null, credits: 0 };
       }
       if (mode === 'local') throw new ChatError(404, `No engine on this device serves "${model}"`);
       const onNetwork = this.#network.models();
@@ -375,7 +376,7 @@ export class Sidecar extends EventEmitter {
       }
       try {
         const result = await this.#network.infer(remote.model_id, request, streamAs(remote.name));
-        return { ...result, model: remote.name, source: 'p2p' };
+        return { ...result, model: remote.name, model_id: remote.model_id, source: 'p2p' };
       } catch (e) {
         // Nobody served it: that is demand, unless the content was declined, no peer could do what
         // was asked, the asker left, or the model is held here.
@@ -392,22 +393,31 @@ export class Sidecar extends EventEmitter {
     }
   }
 
-  // An engine that fails midway leaves a reply that is cut short, not one to throw away.
+  // An engine that fails midway leaves a reply that is cut short, not one to throw away. It is
+  // timed as a peer's is (server/peers.js): the wait for its first piece, then the speed of the
+  // rest by the tokens the engine counts.
   async #inferLocally({ engine, model }, request, { onDelta, signal }) {
     const reply = new Reply();
+    const askedAt = performance.now();
+    let firstAt = null;
+    const timing = (tokens = 0) => ({
+      first_token_ms: firstAt === null ? null : Math.round(firstAt - askedAt),
+      tokens_per_second: replySpeed(tokens, performance.now() - (firstAt ?? performance.now())),
+    });
     try {
       const { usage, finish_reason } = await engine.infer(model.name, request, {
         signal,
         onDelta: delta => {
+          firstAt ??= performance.now();
           reply.add(delta);
           onDelta(delta);
         },
       });
-      return { reply, usage, finish_reason, truncated: false };
+      return { reply, usage, finish_reason, truncated: false, ...timing(usage?.completion_tokens) };
     } catch (e) {
       if (!(e instanceof EngineError) || reply.empty) throw e;
       console.warn('[engine] reply cut short:', e.message);
-      return { reply, usage: null, finish_reason: null, truncated: true };
+      return { reply, usage: null, finish_reason: null, truncated: true, ...timing() };
     }
   }
 
