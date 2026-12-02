@@ -1,6 +1,6 @@
 # Running a Sidecar node
 
-Read this before serving other people. None of it is legal advice: laws differ by country and change, so consult a lawyer about your situation.
+Read this before serving other people. None of it is legal advice: laws differ by country, so consult a lawyer about your situation.
 
 ## What a peer can see
 
@@ -8,7 +8,7 @@ The peer that answers a request reads the prompt and the reply in plain text: yo
 
 ## What the whole network can see
 
-Every request that costs something leaves a receipt signed by both peers, and nodes pass receipts on. Anyone on the network can learn who served whom, how much, on which model and when; never the text. Yours are in `receipts.jsonl` in the data directory.
+Every billed request leaves a receipt signed by both peers, and nodes pass receipts on. Anyone on the network can learn who served whom, how much, on which model and when; never the text. Yours are in `receipts.jsonl` in the data directory.
 
 ## Credit and its limits
 
@@ -37,7 +37,7 @@ The check lowers risk and guarantees nothing. The word filter is English only, m
 
 ## What you share
 
-Every model is private until you share it in the Models list or with `--share <name>`. A model that cannot chat, complete or embed is not offered.
+Every model is private until you share it (Models list, `--share <name>`). The public network gets only models whose license is known to allow sharing; others reach only your groups unless you override that per model, at your own risk. A model that cannot chat, complete or embed is not offered.
 
 ## Clusters of your own machines
 
@@ -53,7 +53,7 @@ Your node sometimes compares a provider's answer with another copy of the model 
 
 ## Model licenses
 
-Sidecar reads the license a model declares, never its name, and for a Hugging Face model without its card on your device asks huggingface.co, sending only the repository's name and revision (`--no-license-lookup` turns this off). A conversion's license is compared with its base model's, and the stricter applies. A license that forbids sharing keeps the model from peers; an unknown one is shared for credit and never sold. The verdict can be wrong, and you remain responsible. To state your own terms, write `licenses.json` in the data directory; see [Content check and model licenses](safety-and-licenses.md#model-licenses).
+Sidecar reads the license a model declares, never its name, and for a Hugging Face model without its card on your device asks huggingface.co, sending only the repository's name and revision (`--no-license-lookup` turns this off). A conversion's license is compared with its base model's, and the stricter applies. A license that forbids sharing keeps the model from peers; an unknown one reaches only your groups and is never sold. The verdict can be wrong, and you remain responsible. To state your own terms, write `licenses.json` in the data directory; see [Content check and model licenses](safety-and-licenses.md#model-licenses).
 
 ## Payments
 
@@ -63,19 +63,19 @@ Sidecar is software you run. The project holds no key and no funds, routes no pa
 
 - **Disclosure.** Neither switch works until you accept the disclosure in the page. A node without a page accepts it through its API: `POST /api/payments/disclosure`, then `PUT /api/settings`.
 - **Finality.** A transfer cannot be reversed or charged back. Keep the limits small.
-- **Hot wallet.** The key is in `wallet.json` in the data directory. Whoever reads that directory can spend the wallet, and losing it loses the funds. Keep small amounts there and the recovery key somewhere safe, or be paid at a wallet you hold elsewhere.
+- **Hot wallet.** The key is in `wallet.json` in the data directory: whoever reads it can spend the wallet, and losing it loses the funds. Keep small amounts there and the recovery key somewhere safe, or be paid at a wallet you hold elsewhere.
 - **Taxes.** What you earn is generally taxable. The page exports every payment as CSV; keep it.
 - **Sanctions.** You are responsible for whom you transact with. Your node checks the other wallet against the US Treasury's SDN addresses and your `sanctions.txt`, fetched daily while payments are on, keeping the last copy when a fetch fails. It is one country's list of addresses and knows nothing of people or places.
-- **Facilitator.** None is set or suggested. The one you choose sees every payment you receive; read its terms.
+- **Facilitator.** None is suggested. The one you choose sees every payment you receive; read its terms.
 - **Licenses.** A model is sold only when its license is known to allow paid serving. That verdict can be wrong; the license is yours to read.
 - **Your own law.** Selling a service for digital assets is regulated differently from place to place.
 
 What it does not do, so that you know:
 
-- **No refunds.** Nothing in Sidecar returns a payment, and bought credit, though counted in dollars, cannot be turned back into money.
+- **No refunds.** Nothing in Sidecar returns a payment. Credit is not money and has no cash value: bought credit cannot be turned back into money.
 - **A payment buys credit, not an answer.** If the provider's content check then declines your request, the credit stays with that provider.
 - **Buying costs standing elsewhere.** A paid request leaves the same receipt as any other, so other nodes count it as something you were served.
-- **A provider can take a payment and not serve.** Your node then pays it nothing more until it restarts, and the day's cap bounds the loss. The same holds for a peer refused over the sanctions list: after a restart it can be tried again, and is refused again.
-- **An interrupted settlement needs an RPC server.** A provider that stops between settling a payment and recording it finds the transfer on the chain when it is back. Without an RPC server it cannot, and the payment stays marked as being settled, uncredited.
+- **A provider can take a payment and not serve.** Your node pays it nothing more until it restarts, and the day's cap bounds the loss. A peer refused over the sanctions list is likewise tried again after a restart, and refused again.
+- **An interrupted settlement needs an RPC server.** A provider that stops between settling a payment and recording it finds the transfer on the chain when back; without an RPC server the payment stays uncredited.
 - **Facilitators that want a login are not supported,** nor is being paid at a contract wallet.
-- **Untried with real money.** Payments have run only on a test chain on one machine, never on Base or through a real facilitator. The disclosure's wording has not been read by a lawyer, and suggested prices rest on one day's market figures.
+- **Untried with real money.** Payments have run only on a test chain, never on Base or through a real facilitator. No lawyer has read the disclosure, and suggested prices rest on one day's market figures.
