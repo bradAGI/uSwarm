@@ -121,25 +121,24 @@ export class Sidecar extends EventEmitter {
     const onNetwork = this.#network.models();
     const networkModels = onNetwork.filter(model => !local.has(model.model_id));
     const peers = this.#network.peers();
-    const engines = this.#registry.status().map(engine => ({
-      ...engine,
-      // Whether the engine has a key of its own; the key itself never leaves the node.
-      has_key: Object.hasOwn(keys, engine.url),
-      models: engine.models.map(model => this.#localModel(model, onNetwork)),
-      // The helper machines a cluster engine spreads its model across; null for any other engine.
-      cluster: this.#cluster.engineAt(engine.url),
-    }));
     return {
       peer_id: this.#identity.peerId,
       // The page never gets the RPC URL back whole: it can carry a key.
       settings: { ...settings, payment_rpc_url: maskedUrl(settings.payment_rpc_url) },
       payments: this.#cashier.state(),
-      engines,
+      engines: this.#registry.status().map(engine => ({
+        ...engine,
+        // Whether the engine has a key of its own; the key itself never leaves the node.
+        has_key: Object.hasOwn(keys, engine.url),
+        models: engine.models.map(model => this.#localModel(model, onNetwork)),
+        // The helper machines a cluster engine spreads its model across; null for any other engine.
+        cluster: this.#cluster.engineAt(engine.url),
+      })),
       // A model an engine here serves is never listed as a network model.
       network_models: networkModels,
       // The same models as listings of their copies (lib/listings.js).
       network_listings: networkListings(networkModels),
-      local_listings: localListings(engines.flatMap(engine => engine.models)),
+      local_listings: localListings(this.#registry.models().map(model => this.#localModel(model, onNetwork))),
       peers,
       groups: this.#groups.list().map(group => ({
         ...group,
