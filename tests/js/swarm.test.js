@@ -239,7 +239,16 @@ test('a peer the layer above does not admit is let go once it has authenticated,
   const [b, c, d, stranger] = await Promise.all(Array.from({ length: 4 }, newIdentity));
   const apart = new Set([b.peerId, c.peerId]);
   const mayIntroduce = (peerId, otherPeerId) => !(apart.has(peerId) && apart.has(otherPeerId));
-  const hub = await join(t, { nostrRelays: [left.url, right.url], admits: peerId => peerId !== stranger.peerId, mayIntroduce });
+  // The hub is asked about a peer only once it has authenticated, so being asked about the stranger shows it got that far.
+  const decisions = new EventEmitter();
+  const refused = new Set();
+  const admits = peerId => {
+    if (peerId !== stranger.peerId) return true;
+    refused.add(peerId);
+    decisions.emit('changed');
+    return false;
+  };
+  const hub = await join(t, { nostrRelays: [left.url, right.url], admits, mayIntroduce });
   // D comes to know both B and C as well, and keeps to the same rule, as every node that knows why they are apart does.
   const [memberC, memberD] = await Promise.all([join(t, { nostrRelays: [right.url], identity: c }), join(t, { nostrRelays: [right.url], identity: d, mayIntroduce })]);
   await Promise.all([linked(hub, memberC, memberD), linked(memberC, hub), linked(memberD, hub)]);
@@ -250,7 +259,9 @@ test('a peer the layer above does not admit is let go once it has authenticated,
   assert.ok([linkTo(memberB, memberD).foundBy, linkTo(memberD, memberB).foundBy].includes('exchange'));
   assert.ok(!memberB.met.has(c.peerId) && !memberC.met.has(b.peerId));
 
+  // The outsider may never read the hub's hello: the hub closes the connection as soon as it has read the outsider's.
   const outsider = await join(t, { nostrRelays: [left.url], identity: stranger });
-  await when(outsider, () => outsider.met.has(hub.identity.peerId) && !linkTo(outsider, hub));
+  await when(decisions, () => refused.has(stranger.peerId));
+  await when(outsider, () => linkTo(outsider, memberB) && linkTo(outsider, memberD) && !linkTo(outsider, hub));
   assert.ok(!hub.met.has(stranger.peerId));
 });
