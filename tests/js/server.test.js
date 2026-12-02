@@ -10,6 +10,7 @@ import { loadOrCreateIdentity } from '../../server/identity-store.js';
 import { Ledger } from '../../server/ledger.js';
 import { MAX_AGE_MS, MAX_REMEMBERED_PEERS, RememberedPeers } from '../../server/remembered-peers.js';
 import { InvalidSettings, MAX_SHARED_MODELS, SettingsStore } from '../../server/settings.js';
+import { request, startNode } from './helpers.js';
 
 const scratchDir = () => mkdtemp(join(tmpdir(), 'sidecar-test-'));
 const newIdentity = () => generateKeyPair().then(identityFrom);
@@ -318,4 +319,16 @@ test('a settings file from when every model was shared keeps that meaning once, 
   const fresh = await SettingsStore.open(join(await scratchDir(), 'settings.json'));
   await fresh.carryOverSharing(['a-model']);
   assert.deepEqual(fresh.get('shared_models'), []);
+});
+
+test('a body that is not a JSON object is refused as a bad request on every route that reads one', async t => {
+  const node = await startNode(t, { engines: [], nostr_relays: [], dht_bootstrap: [], iroh_relays: [] });
+  const routes = [
+    ['PUT', '/api/settings'], ['POST', '/api/groups'], ['POST', '/api/groups/invite'], ['POST', '/api/groups/remove'], ['POST', '/api/groups/join'],
+    ['POST', '/api/groups/leave'], ['PUT', '/api/groups/models'], ['POST', '/api/cluster/pair'], ['POST', '/api/payments/disclosure'],
+    ['POST', '/api/wallet/recovery-key'], ['POST', '/api/starter/pull'], ['POST', '/v1/chat/completions'], ['POST', '/v1/messages'],
+  ];
+  for (const [method, path] of routes) {
+    for (const body of [null, [], 7, 'text']) assert.equal((await request(node, method, path, body)).status, 400, `${method} ${path} ${JSON.stringify(body)}`);
+  }
 });

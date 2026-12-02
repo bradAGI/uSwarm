@@ -92,12 +92,16 @@ async function readJson(request) {
     if (size > MAX_BODY_BYTES) throw new HttpError(413, 'Request body is too large');
     chunks.push(chunk);
   }
+  let body;
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
   } catch (e) {
     if (e instanceof SyntaxError) throw new HttpError(400, 'Request body is not valid JSON');
     throw e;
   }
+  // Every route reads fields of the body, and none of a null, a list or a number.
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'The body must be a JSON object');
+  return body;
 }
 
 // Answers an inference route: `translate` reads the body into the node's request and says how
