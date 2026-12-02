@@ -386,6 +386,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .choice-main > span:not(.mono) { color: var(--text-secondary); font-size: 12px; }
 .choice-main .mono { color: var(--text-muted); overflow-wrap: anywhere; }
 .inline { display: flex; gap: 8px; }
+.inline .unit { flex: none; align-self: center; color: var(--text-secondary); }
 .groups-list { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 10px; }
 .group-card { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); overflow: hidden; }
 .group-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 10px; background: var(--bg-raised); border-bottom: 1px solid var(--border); }
@@ -701,12 +702,14 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       </div>
 
       <div class="group" data-section="sharing" role="tabpanel" hidden>
+        <h3>What to share</h3>
         <label>New models</label>
         <div class="choices">
           <label class="choice"><input type="checkbox" id="s-share_new_models"><span class="choice-main"><strong>Share new models automatically</strong><span>A model an engine lists for the first time is shared when its license is known to allow it, and once it shows it can answer. The models you have now stay as they are.</span></span></label>
         </div>
         <div class="group shell-only" hidden>
-          <label>When to share</label>
+          <h3>When to share</h3>
+          <label>Conditions</label>
           <div class="choices">
             <label class="choice"><input type="checkbox" id="d-share_when_idle"><span class="choice-main"><strong>Only while I am away</strong><span>Once keyboard and mouse have been idle.</span></span></label>
             <label class="choice"><input type="checkbox" id="d-share_on_ac_only"><span class="choice-main"><strong>Only on AC power</strong><span>Never on the battery.</span></span></label>
@@ -714,25 +717,30 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
           <label for="d-idle_minutes">Minutes away before sharing</label><input type="number" id="d-idle_minutes" min="0" step="1">
           <p class="hint">Your own chats are never held back, and Pause sharing in the menu bar or tray overrides these.</p>
         </div>
-        <label for="s-max_tokens">Longest reply to a peer, in tokens</label><input type="number" id="s-max_tokens" min="1" step="1">
-        <label for="s-max_concurrent">Peer requests answered at once</label><input type="number" id="s-max_concurrent" min="1" step="1">
-        <label for="s-price_floor">Lowest price, × base</label><input type="number" id="s-price_floor" min="0" step="any">
-        <label for="s-price_ceiling">Highest price, × base</label><input type="number" id="s-price_ceiling" min="0" step="any">
-        <p class="hint">A model's base price is the one you set for it under Models, or else the one its size suggests: 20,000 credits per million tokens written for each gigabyte of the weights it reads for a token, and a quarter of that per million read. Demand moves it between these two.</p>
-        <label for="s-newcomer_credit">Credits for a new peer</label><input type="text" inputmode="numeric" id="s-newcomer_credit" spellcheck="false">
-        <p class="hint">Credit a peer you know nothing about may use before it has served anyone.</p>
+        <h3>How much to serve</h3>
+        <label for="s-max_tokens">Longest reply, in tokens</label><input type="number" id="s-max_tokens" min="1" step="1">
+        <label for="s-max_concurrent">Requests at once</label><input type="number" id="s-max_concurrent" min="1" step="1">
+        <h3>Your prices</h3>
+        <label for="s-price_floor">When idle, drop to</label>
+        <div class="inline"><input type="number" id="s-price_floor" min="0" step="any" aria-describedby="s-price_floor-unit"><span class="unit" id="s-price_floor-unit">× each model's usual price</span></div>
+        <label for="s-price_ceiling">When busy, rise to</label>
+        <div class="inline"><input type="number" id="s-price_ceiling" min="0" step="any" aria-describedby="s-price_ceiling-unit"><span class="unit" id="s-price_ceiling-unit">× each model's usual price</span></div>
+        <p class="hint">A model's usual price is the one you set for it under Models, or else the one its size suggests: 20,000 credits per million tokens written for each gigabyte of the weights it reads for a token, and a quarter of that per million read. Demand moves it between these two.</p>
+        <h3>Content check</h3>
         <label for="s-moderation_model">Safety model for peer requests</label><input type="text" id="s-moderation_model" maxlength="256" placeholder="None, for example llama-guard3:1b" spellcheck="false">
         <p class="hint">A model one of your engines serves; while it cannot answer, peer requests are refused.</p>
       </div>
 
       <div class="group" data-section="asking" role="tabpanel" hidden>
-        <label for="s-max_price">Most to pay, × typical price</label><input type="number" id="s-max_price" min="0" step="any">
+        <label for="s-max_price">Never pay more than</label>
+        <div class="inline"><input type="number" id="s-max_price" min="0" step="any" aria-describedby="s-max_price-unit"><span class="unit" id="s-max_price-unit">× what others charge</span></div>
         <p class="hint">A peer asking more than this times what others ask for the same model, to read or to write, is skipped.</p>
-        <label for="s-price_cap_per_million">Most to pay, in credits per million tokens</label><input type="text" inputmode="numeric" id="s-price_cap_per_million" spellcheck="false">
+        <label for="s-price_cap_per_million">Never pay more than</label>
+        <div class="inline"><input type="text" inputmode="numeric" id="s-price_cap_per_million" spellcheck="false" aria-describedby="s-price_cap_per_million-unit"><span class="unit" id="s-price_cap_per_million-unit">credits per million tokens</span></div>
         <p class="hint">A ceiling on what reading and writing may each cost, which holds whatever a peer claims about its model.</p>
-        <label for="s-spot_check_every">Spot check one request in</label><input type="number" id="s-spot_check_every" min="0" step="1">
+        <label for="s-spot_check_every">Check a provider's answer once every</label>
+        <div class="inline"><input type="number" id="s-spot_check_every" min="0" step="1" aria-describedby="s-spot_check_every-unit"><span class="unit" id="s-spot_check_every-unit">requests</span></div>
         <p class="hint">Now and then a peer is sent a short made-up prompt, and its answer compared with another copy of the same model. A peer that answers like other weights is no longer asked. Each check is billed like any request; 0 turns checks off.</p>
-        <label for="s-spot_checks_per_minute">Most spot checks a minute</label><input type="number" id="s-spot_checks_per_minute" min="0" max="60" step="1">
       </div>
 
       <div class="group" data-section="groups" role="tabpanel" hidden>
@@ -783,11 +791,15 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 
       <div class="group" data-section="advanced" role="tabpanel" hidden>
         <h3>Credit</h3>
+        <label for="s-newcomer_credit">Credits for a new peer</label><input type="text" inputmode="numeric" id="s-newcomer_credit" spellcheck="false">
+        <p class="hint">Credit a peer you know nothing about may use before it has served anyone.</p>
         <label for="s-receipt_credit_cap">Most credits for work done for others</label><input type="text" inputmode="numeric" id="s-receipt_credit_cap" spellcheck="false">
         <p class="hint">Work your node knows of only from receipts counts up to this much at a time.</p>
         <label for="s-newcomer_credit_budget">Most credits all new peers may owe together</label><input type="text" inputmode="numeric" id="s-newcomer_credit_budget" spellcheck="false">
         <p class="hint">New identities share this one allowance, however many there are.</p>
         <label>Unsigned receipts</label><p class="muted">A peer that leaves <span id="unsigned-limit"></span> in a row unsigned is not served again until your node restarts.</p>
+        <h3>Spot checks</h3>
+        <label for="s-spot_checks_per_minute">Most spot checks a minute</label><input type="number" id="s-spot_checks_per_minute" min="0" max="60" step="1">
         <h3>Finding peers</h3>
         <label for="s-nostr_relays">Nostr relays, one per line</label><textarea id="s-nostr_relays" rows="3" spellcheck="false"></textarea>
         <label for="s-dht_bootstrap">DHT entry points, as host:port, one per line</label><textarea id="s-dht_bootstrap" rows="3" spellcheck="false"></textarea>
@@ -3297,7 +3309,14 @@ const SETTING_FIELDS = {
 
 // The field that shows a setting, wherever it is on the page.
 const fieldOf = key => $(`s-${key}`) ?? $(`d-${key}`) ?? $(`p-${key}`);
-const nameOf = key => (fieldOf(key) ? document.querySelector(`label[for="${fieldOf(key).id}"]`)?.textContent ?? key : key);
+// A field whose label reads on into a unit beside it (two read "Never pay more than") is named with that unit.
+function nameOf(key) {
+  const field = fieldOf(key);
+  if (!field) return key;
+  const label = document.querySelector(`label[for="${field.id}"]`)?.textContent ?? key;
+  const unit = $(field.getAttribute('aria-describedby'))?.textContent;
+  return unit ? `${label} ${unit}` : label;
+}
 const SETTING_NAME = /\b[a-z]+(?:_[a-z]+)+\b/g;
 
 // A refusal from the node in the owner's terms: every refused field is marked and named by

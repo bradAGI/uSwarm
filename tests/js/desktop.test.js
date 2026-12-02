@@ -113,13 +113,13 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   await page.locator('#s-price_floor').fill('1.5');
   await page.locator('#s-price_ceiling').fill('6');
   await page.locator('#s-moderation_model').fill(engine.model);
+  await settingsSection(page, 'asking');
+  await page.locator('#s-max_price').fill('2.5');
+  await settingsSection(page, 'advanced');
   // Credit is typed and stored in whole credits, thousands separators allowed.
   const storedAllowance = (await stateOf(node)).settings.newcomer_credit;
   assert.equal(await page.locator('#s-newcomer_credit').inputValue(), String(storedAllowance));
   await page.locator('#s-newcomer_credit').fill('1,000');
-  await settingsSection(page, 'asking');
-  await page.locator('#s-max_price').fill('2.5');
-  await settingsSection(page, 'advanced');
   await page.locator('#s-receipt_credit_cap').fill('512');
   await page.locator('#s-newcomer_credit_budget').fill('4096');
   // Entry points nobody answers at: the app joins the DHT in earnest and reaches no public server.
@@ -135,7 +135,7 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   // What was stored is what the fields show once drawn again from the node.
   await page.locator('#nav [data-view="chat"]').click();
   await page.locator('#nav [data-view="settings"]').click();
-  await settingsSection(page, 'sharing');
+  await settingsSection(page, 'advanced');
   assert.equal(await page.locator('#s-newcomer_credit').inputValue(), '1000');
   // Looking licenses up on Hugging Face is on until its owner turns it off, which holds at once.
   assert.equal(stored.license_lookup, true);
@@ -223,7 +223,7 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   // refused by the node; the section holding the refused field is opened on it.
   const beforeRefusal = await readJson(join(profile, 'settings.json'));
   await page.locator('#nav [data-view="settings"]').click();
-  await settingsSection(page, 'sharing');
+  await settingsSection(page, 'advanced');
   await page.locator('#s-newcomer_credit').fill('0');
   await settingsSection(page, 'general');
   await page.locator('#settings-save').click();
