@@ -16,7 +16,7 @@ import { suggestedPrice } from '../../lib/pricing.js';
 import { modelIdOf } from '../../server/engines.js';
 import { SHARING } from '../../server/sharing.js';
 import { startChain } from './chain.js';
-import { CHAT, ENGINES, MODEL, MODEL_FINGERPRINT, MODEL_ID, ROOT, joinAsPeer, pushedStateWhen, request, scratchDir, sharing, startKeyedEngine, startNode, startRelay, stateWhen, TOKEN_MAX_PRICE } from './helpers.js';
+import { CHAT, ENGINES, MODEL, MODEL_FINGERPRINT, MODEL_ID, ROOT, joinAsPeer, pushedStateWhen, request, rewrittenGguf, scratchDir, sharing, startKeyedEngine, startNode, startRelay, stateWhen, TOKEN_MAX_PRICE } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;
 // Port 0: a free port, so the test never collides with a desktop app that is already open.
@@ -231,9 +231,8 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   const { app: reopenedApp, page: reopened, node: reopenedNode } = await openApp(t, profile);
   await acceptNotice(reopened);
   await reopened.locator('#nav [data-filter="local"]').click();
-  const kept = reopened.locator('#models-tbody [data-share]');
-  await kept.waitFor();
-  assert.equal(await kept.isDisabled(), true);
+  await reopened.locator('#models-tbody tr[data-model-id]').waitFor();
+  assert.equal(await reopened.locator('#models-tbody [data-share]').count(), 0);
   // What the owner chose still stands in the settings, and peers are offered nothing.
   const [{ share_requested, shareable, shared }] = (await stateOf(reopenedNode)).engines[0].models;
   assert.deepEqual([await sharedModels(), share_requested, shareable, shared], [[engine.model], true, false, false]);
@@ -280,6 +279,7 @@ test('an engine behind a key is added with its key in the settings, and its mode
   // Its size is unknown, so it starts at the price suggested for such a model, until its owner states the size of its weights.
   await page.locator('#nav [data-filter="local"]').click();
   await page.locator('#models-tbody tr').click();
+  await page.locator('#model-tabs [data-tab="pricing"]').click();
   assert.deepEqual((await stateOf(node)).engines[0].models[0].price, suggestedPrice(null));
   await page.locator('#model-size').fill('66');
   await answered(page, page.locator('#model-pane [data-set-size]').click());
@@ -290,11 +290,12 @@ test('an engine behind a key is added with its key in the settings, and its mode
   // Or names prices of its own, for a million tokens read and for a million written.
   const storedPrices = async () => (await readJson(join(profile, 'settings.json'))).model_prices;
   const postedPrice = async () => (await stateOf(node)).engines[0].models[0].price;
-  await page.locator('#model-price-input').fill('9000000');
+  await page.locator('#model-price-input').fill('9,000,000');
   await page.locator('#model-price-output').fill('40000000');
   await answered(page, page.locator('#model-pane [data-set-price]').click());
   assert.deepEqual(await storedPrices(), { 'remote-model': { input: 9_000_000, output: 40_000_000 } });
   assert.deepEqual(await postedPrice(), { input: 9_000_000, output: 40_000_000 });
+  assert.equal(Number((await page.locator('#model-price-output').inputValue()).replace(/\D/g, '')), 40_000_000);
   // One left empty is the one the model's size suggests.
   await page.locator('#model-price-input').fill('');
   await answered(page, page.locator('#model-pane [data-set-price]').click());
@@ -498,6 +499,114 @@ test('a thinking model shows its reasoning apart from its answer, and a reply th
   assert.equal(answered.reasoning, '');
   assert.doesNotMatch(await reply.locator('.chat-bubble').textContent(), /No text in this reply|tokens thinking/);
   assert.equal(await page.locator('#chat-thinking').isChecked(), false, 'the conversation keeps thinking off');
+});
+
+test('a first run walks from no engine to choosing what to share, and the models list sorts, shows what needs attention and keeps the columns its viewer chose', { timeout: TIMEOUT_MS }, async t => {
+  // Two models: the fixture, which declares no license, and the same weights in a file that declares one that allows sharing.
+  const permissive = await rewrittenGguf(MODEL, join(await scratchDir(), 'permissive.gguf'), { 'general.license': 'apache-2.0' });
+  const [silent, open] = await Promise.all([ENGINES['llama-server'](t, MODEL, { alias: 'silent-stories' }), ENGINES['llama-server'](t, permissive, { alias: 'open-stories' })]);
+  const { page, profile, node } = await launchApp(t, ALONE);
+  await acceptNotice(page);
+  const stored = () => readJson(join(profile, 'settings.json'));
+  const step = (key, at) => page.locator(`#setup [data-step="${key}"][data-state="${at}"]`);
+
+  // With no engine nothing can answer: the empty chat says what to do first and offers no prompts.
+  await step('engine', 'now').waitFor();
+  assert.equal(await page.locator('.sample-prompt').count(), 0);
+  await step('engine', 'now').locator('button').click();
+  await page.locator('#add-engine').click();
+  for (const engine of [silent, open]) {
+    await page.locator('#engine-address').fill(engine.url);
+    await answered(page, page.locator('#engine-add').click());
+  }
+  await pushedStateWhen(node, state => state.engines.flatMap(engine => engine.models).length === 2);
+
+  // Next is choosing what to share, and prompts are offered now that a model can answer.
+  await page.locator('#nav [data-view="chat"]').click();
+  await step('engine', 'done').waitFor();
+  await page.locator('.sample-prompt').first().waitFor();
+  await step('share', 'now').locator('button').click();
+  // Ticked to begin with: the model whose license allows sharing, and not the one whose license nobody knows.
+  const choice = name => page.locator(`#modal [data-choose="${name}"]`);
+  assert.deepEqual([await choice('open-stories').isChecked(), await choice('silent-stories').isChecked()], [true, false]);
+  // Nothing is shared before the owner confirms.
+  assert.deepEqual((await stored()).shared_models, []);
+  await answered(page, page.locator('#share-confirm').click());
+  assert.deepEqual((await stored()).shared_models, ['open-stories']);
+  await step('share', 'done').waitFor();
+
+  // New models can be shared as their licenses allow, which the owner turns on in Settings.
+  await page.locator('#nav [data-view="settings"]').click();
+  await settingsSection(page, 'sharing');
+  await answered(page, page.locator('#s-share_new_models').check());
+  assert.equal((await stored()).share_new_models, true);
+
+  // Shared with no known license, a model needs its owner's attention, and the filter shows it alone.
+  await page.locator('#nav [data-filter="local"]').click();
+  const idOf = async name => (await stateOf(node)).engines.flatMap(engine => engine.models).find(model => model.name === name).model_id;
+  await answered(page, page.locator('#models-tbody [data-share="silent-stories"]').check());
+  await page.locator('#nav [data-filter="attention"]').click();
+  const rows = () => page.locator('#models-tbody tr[data-model-id]').evaluateAll(found => found.map(row => row.dataset.modelId));
+  const unknownTerms = await idOf('silent-stories');
+  await page.waitForFunction(id => [...document.querySelectorAll('#models-tbody tr[data-model-id]')].map(row => row.dataset.modelId).join() === id, unknownTerms);
+
+  // A header sorts the list by its column, and a second click turns the order round.
+  await page.locator('#nav [data-filter="local"]').click();
+  const byName = [await idOf('open-stories'), await idOf('silent-stories')];
+  await page.locator('#models-head [data-sort="name"]').click();
+  assert.deepEqual(await rows(), byName);
+  await page.locator('#models-head [data-sort="name"]').click();
+  assert.deepEqual(await rows(), [...byName].reverse());
+  // Its context menu, from the pointer or the keyboard, chooses the columns shown.
+  await page.locator('#models-head [data-sort="peers"]').click({ button: 'right' });
+  await page.locator('#column-menu [data-column="peers"]').uncheck();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#models-head [data-sort="peers"]').count(), 0);
+  await page.locator('#models-head [data-sort="name"]').focus();
+  await page.keyboard.press('Shift+F10');
+  await page.locator('#column-menu [data-column="format"]').check();
+  await page.keyboard.press('Escape');
+  // Both choices are this viewer's and outlast the page.
+  await page.reload();
+  await acceptNotice(page);
+  await page.locator('#nav [data-filter="local"]').click();
+  await page.locator('#models-tbody tr[data-model-id]').first().waitFor();
+  assert.deepEqual([await page.locator('#models-head [data-sort="peers"]').count(), await page.locator('#models-head [data-sort="format"]').count()], [0, 1]);
+  assert.deepEqual(await rows(), [...byName].reverse());
+});
+
+test('a chat refused for lack of credit offers a reply that fits, which a peer answers, and the status bar says what this node can spend', { timeout: TIMEOUT_MS }, async t => {
+  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
+  const swarm = { ...ALONE, nostr_relays: [relay.url] };
+  // A provider that gives newcomers little credit, at a pinned price.
+  const allowance = 300;
+  const provider = await startNode(t, { ...swarm, ...sharing(engine), price_floor: 1, price_ceiling: 1, spot_check_every: 0, refuse_threshold: -allowance, nickname: 'provider' });
+  const { page, node } = await launchApp(t, { ...swarm, max_price: TOKEN_MAX_PRICE, spot_check_every: 0 });
+  await acceptNotice(page);
+  const told = await pushedStateWhen(node, state => state.network_models.length > 0 && state.peers[0]?.credit_to_spend === allowance);
+  assert.equal(told.peers[0].peer_id, provider.sidecar.peerId);
+  // What the node can spend is the credit its peers say they extend to it.
+  await page.locator(`#ratio[data-spendable="${allowance}"]`).waitFor();
+
+  const nextChatRequest = () => page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/v1/chat/completions');
+  await page.locator('#chat-max-tokens').fill(String(2 * allowance));
+  await page.locator('#chat-prompt').fill('Once upon a time');
+  await page.locator('#chat-prompt').press('Enter');
+  const retry = page.locator('#chat-messages [data-act="retry-shorter"]');
+  await retry.waitFor({ timeout: TIMEOUT_MS });
+  await page.locator('#chat-messages [data-act="earn-credit"]').waitFor();
+  // The retry asks for a reply the credit holds, and the peer answers it.
+  const retried = nextChatRequest();
+  await retry.click();
+  const asked = (await retried).postDataJSON();
+  assert.ok(asked.max_tokens > 0 && asked.max_tokens < 2 * allowance, `retried with ${asked.max_tokens} tokens`);
+  const reply = await page.waitForFunction(key => {
+    const last = JSON.parse(localStorage.getItem(key)).conversations[0].messages.at(-1);
+    return last?.answered_by ? last : null;
+  }, CONVERSATIONS_KEY, { timeout: TIMEOUT_MS }).then(handle => handle.jsonValue());
+  assert.deepEqual([reply.role, reply.answered_by.peer], ['assistant', provider.sidecar.peerId]);
+  // What it cost comes off what the node can spend.
+  await page.locator(`#ratio[data-spendable="${allowance - reply.answered_by.credits}"]`).waitFor({ timeout: TIMEOUT_MS });
 });
 
 test('the app lives on without its window, admits one instance per profile, follows stored sharing rules and quits cleanly from the menu', { timeout: TIMEOUT_MS }, async t => {

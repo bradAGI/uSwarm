@@ -92,6 +92,15 @@ table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nu
 th { position: sticky; top: 0; z-index: 1; height: 26px; padding: 0 10px; background: var(--bg-raised); border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); color: var(--text-secondary); font-size: 11px; font-weight: 600; text-align: left; white-space: nowrap; }
 td { height: var(--row); padding: 0 10px; border-bottom: 1px solid var(--border); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 0; }
 td.fit, th.fit { width: 1%; max-width: none; }
+/* A header that sorts its column; the arrow says which way. */
+th .sort { width: 100%; height: 26px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: inherit; white-space: nowrap; cursor: pointer; }
+th[aria-sort="ascending"] .sort::after { content: ' \25B4'; }
+th[aria-sort="descending"] .sort::after { content: ' \25BE'; }
+/* What a right-click on a list's header offers: the columns to show. */
+.context-menu { position: fixed; z-index: 30; display: flex; flex-direction: column; min-width: 170px; padding: 4px; background: var(--bg-surface); border: 1px solid var(--border-active); border-radius: var(--radius); box-shadow: var(--shadow-lift); }
+.context-menu label { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border-radius: 4px; cursor: pointer; }
+.context-menu label:hover { background: var(--bg-raised); }
+.context-menu input { width: 15px; height: 15px; accent-color: var(--accent); }
 td.num, th.num { text-align: right; }
 tbody tr:nth-child(even) { background: color-mix(in srgb, var(--bg-surface) 55%, transparent); }
 tbody tr[data-model-id] { cursor: default; }
@@ -231,6 +240,16 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .chat-action:hover { background: var(--bg-raised); color: var(--text-primary); }
 .chat-announce { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .chat-welcome { display: flex; flex-direction: column; gap: 10px; margin-top: auto; }
+/* A node that is not set up yet: the steps to it, each done, next or still to come. */
+.setup { margin: auto; width: min(560px, 100%); background: var(--bg-surface); border: 1px solid var(--border); border-radius: 10px; }
+.setup-head { padding: 16px; }
+.setup-head h2 { font: 700 20px/1.15 var(--display); letter-spacing: -0.02em; }
+.setup-step { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-top: 1px solid var(--border); }
+.setup-step > div { flex: 1; min-width: 0; }
+.setup-step strong { display: block; font-weight: 600; }
+.step-mark { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--border-active); color: var(--text-muted); font: 600 12px var(--mono); }
+.setup-step[data-state="now"] .step-mark { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.setup-step[data-state="done"] .step-mark { border-color: var(--green); background: var(--green); color: var(--bg-surface); }
 .chat-welcome h2 { font: 700 26px/1.1 var(--display); letter-spacing: -0.03em; }
 .chat-welcome p { color: var(--text-secondary); font-size: 14px; }
 .sample-prompts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 6px; }
@@ -303,8 +322,10 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .form input[type="checkbox"] { flex: none; width: 16px; height: 16px; padding: 0; accent-color: var(--accent); }
 .form [aria-invalid="true"] { border-color: var(--red); }
 .choices { display: flex; flex-direction: column; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
-.form .choice { display: flex; align-self: stretch; align-items: center; gap: 10px; min-height: 36px; padding: 4px 10px; cursor: pointer; }
+.form .choice, .modal .choice { display: flex; align-self: stretch; align-items: center; gap: 10px; min-height: 36px; padding: 4px 10px; cursor: pointer; }
 .form .choice[hidden] { display: none; }
+.modal .choice input { flex: none; width: 16px; height: 16px; accent-color: var(--accent); }
+.modal .choices { max-height: 50vh; overflow-y: auto; }
 .choice + .choice { border-top: 1px solid var(--border); }
 .choice:hover { background: var(--bg-raised); }
 .choice-main { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; color: var(--text-primary); }
@@ -453,10 +474,12 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <section class="view" id="view-models" hidden>
     <div class="strip model-filters"><div class="segmented" id="model-filters" role="group" aria-label="Which models"></div></div>
     <div class="scroll">
+      <div class="strip" id="models-note" hidden></div>
       <table id="models-table">
-        <thead><tr><th title="The name its engine, or its peers, give it">Name</th><th class="fit">Runs on</th><th class="fit wide" title="File format, where known, and bits per weight, read from the model">Format</th><th class="fit num wide">Size</th><th class="fit wide" title="Whether the model is known by its exact weights, not only by its name">Verified</th><th class="fit num" title="Credits per million tokens, to read and to write: yours or the lowest a peer asks, then what peers typically ask for this exact model">Price<span class="wide muted"> / typical</span></th><th class="fit num wide" title="Other peers that serve this exact model">Peers</th><th class="fit wide" title="Whether an engine holds the model in memory now, so it answers without loading it first">Loaded</th><th class="fit wide" title="The license the model declares">License</th><th class="fit" title="Whether peers may use the model. Models are private until you share them.">Sharing</th></tr></thead>
+        <thead id="models-head" title="Click a column to sort by it; right-click to choose the columns"><tr id="models-columns"></tr></thead>
         <tbody id="models-tbody"></tbody>
       </table>
+      <div class="context-menu" id="column-menu" role="group" aria-label="Columns to show" hidden></div>
       <div class="empty" id="models-empty" hidden></div>
       <table id="wanted-table" hidden>
         <thead><tr><th title="What those who want it call it">Model</th><th class="fit num" title="Distinct peers that asked your node for it or say they want it">Wanted by</th><th class="fit num wide" title="Requests for it that reached your node">Asked here</th><th class="fit wide">Last asked</th><th class="fit num wide" title="Peers that serve it now">Served by</th><th title="Where it can be had, as peers state it. Nothing is downloaded for you.">How to get it</th></tr></thead>
@@ -466,7 +489,9 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
     </div>
     <div class="pane" id="models-pane">
       <div class="tabs" id="model-tabs" role="tablist">
-        <button role="tab" data-tab="details">Details</button>
+        <button role="tab" data-tab="general">General</button>
+        <button role="tab" data-tab="pricing">Pricing</button>
+        <button role="tab" data-tab="providers">Providers</button>
         <button role="tab" data-tab="engines">Engines</button>
       </div>
       <div class="scroll" id="model-pane"></div>
@@ -571,6 +596,10 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       </div>
 
       <div class="group" data-section="sharing" role="tabpanel" hidden>
+        <label>New models</label>
+        <div class="choices">
+          <label class="choice"><input type="checkbox" id="s-share_new_models"><span class="choice-main"><strong>Share new models automatically</strong><span>A model an engine lists for the first time is shared when its license is known to allow it, and once it shows it can answer. The models you have now stay as they are.</span></span></label>
+        </div>
         <div class="group shell-only" hidden>
           <label>When to share</label>
           <div class="choices">
@@ -697,7 +726,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 
 <footer id="statusbar">
   <span id="peer-count" data-state="idle">Connecting</span>
-  <span id="ratio" title="Credits served to peers and used from peers"></span>
+  <span id="ratio" title="What the peers you are connected to last said you may spend with them, added up; then the credits you earned serving peers and spent on their answers"></span>
   <span id="sharing-state" title="Whether peers are being served"></span>
   <span id="payments-state" title="What your node does with money. Change it in Wallet." hidden></span>
   <span id="engine-count"></span>
@@ -736,6 +765,7 @@ import { ACTIVITY_PERIODS, DEFAULT_PERIOD, summarize } from './lib/activity.js';
 import { conversationModel, conversationTitle, newConversation, requestMessages, restoreConversations, trimConversations } from './lib/conversations.js';
 import { esc } from './lib/html.js';
 import { markdownBlocks } from './lib/markdown.js';
+import { needsAttention, servesNothing, shareChoice, shareState } from './lib/model-status.js';
 import { fromBaseUnits, perMillionTokens, toBaseUnits } from './lib/money.js';
 import { sseEvents } from './lib/sse.js';
 
@@ -757,7 +787,12 @@ const peerName = ({ nickname, peer_id }) => (nickname ? `${nickname} (${peer_id.
 const compactNumber = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 2 });
 // A price, `{ input, output }` in credits per million tokens, in few characters: what reading and what writing cost.
 const priceText = ({ input, output }) => `${compactNumber.format(input)} in · ${compactNumber.format(output)} out`;
-const perMillion = price => `${priceText(price)}, in credits per million tokens`;
+// A price in full, with thousands separators, and in the few characters a list has room for.
+const fullPrice = ({ input, output }) => `${input.toLocaleString()} in · ${output.toLocaleString()} out`;
+const listNumber = new Intl.NumberFormat('en', { notation: 'compact' });
+// SI writes kilo in lower case, which Intl's compact notation does not.
+const shortNumber = value => listNumber.format(value).replace('K', 'k');
+const listPrice = ({ input, output }) => `${shortNumber(input)} / ${shortNumber(output)}`;
 // What a credit for every token comes to in a price, for an example in the payments view.
 const CREDIT_PER_TOKEN_PRICE = 1_000_000;
 
@@ -810,18 +845,8 @@ function runsOn(model) {
   return model.capabilities?.chat === false ? { tone: 'err', text: 'Cannot chat' } : { tone: 'ok', text: 'This device' };
 }
 
-// A local model that was asked and could do nothing a peer might ask of it.
-const answeredNothing = model => model.capabilities !== null && !Object.values(model.capabilities).some(Boolean);
-
-// Whether peers may use a model of this device, as { tone, text }. Null for a network model.
-function sharingOf(model) {
-  if (!model.local) return null;
-  if (!model.shareable) return { tone: 'kept', text: 'License forbids' };
-  if (!model.share_requested) return model.shared ? { tone: 'ok', text: 'Groups only' } : { tone: '', text: 'Private' };
-  if (model.capabilities === null) return { tone: 'kept', text: 'Checking' };
-  if (answeredNothing(model)) return { tone: 'err', text: 'Not shared' };
-  return model.license.sharing === 'unknown' ? { tone: 'unverified', text: 'Shared, license unknown' } : { tone: 'ok', text: 'Shared' };
-}
+// What needs the owner's attention, worked out once for each state the node pushes (lib/model-status.js).
+let attention = needsAttention([]);
 
 // One row per exact model, local ones first. `source` says where it runs. A local model's
 // facts are what this node read of its own copy; a network model's are what its peers claim.
@@ -842,10 +867,12 @@ const chatModels = () => allModels().filter(model => (Array.isArray(model.capabi
 function applyState(next) {
   const first = state === null;
   state = next;
+  attention = needsAttention(state.engines);
   renderNav();
   renderStatusBar();
   renderModelPicker();
   renderModels();
+  renderSetup();
   renderPeers();
   renderModeration();
   renderLeaderboard();
@@ -881,9 +908,16 @@ function renderStatusBar() {
   const count = state.peers.length;
   $('peer-count').textContent = plural(count, 'peer');
   $('peer-count').dataset.state = count ? 'ok' : 'idle';
+  // What this node can spend is the credit each peer last said it extends, added up. A peer
+  // that has said nothing (an older version) is left out rather than guessed at.
+  const told = state.peers.filter(peer => peer.credit_to_spend !== null);
+  const spendable = told.reduce((sum, peer) => sum + peer.credit_to_spend, 0);
   const { served, used } = state.totals;
-  $('ratio').textContent = `↑ ${served.toLocaleString()}  ↓ ${used.toLocaleString()} credits`;
-  $('ratio').dataset.state = served >= used ? 'ok' : 'low';
+  const books = `earned ${served.toLocaleString()} · spent ${used.toLocaleString()}`;
+  $('ratio').textContent = told.length ? `Can spend ${spendable.toLocaleString()} · ${books}` : capitalized(books);
+  if (told.length) $('ratio').dataset.spendable = spendable;
+  else delete $('ratio').dataset.spendable;
+  $('ratio').dataset.state = (told.length ? spendable > 0 : served >= used) ? 'ok' : 'low';
   $('sharing-state').textContent = SHARING_LABELS[state.sharing.status];
   $('sharing-state').dataset.state = state.sharing.status;
   const reachable = state.engines.filter(engine => !engine.error).length;
@@ -895,7 +929,7 @@ function renderStatusBar() {
 // Sidebar
 // ============================================================
 // Model filters are views of the same list; each sidebar entry names its view and, for models, its filter.
-const MODEL_FILTERS = { all: () => true, local: model => model.local, network: model => !model.local };
+const MODEL_FILTERS = { all: () => true, local: model => model.local, network: model => !model.local, attention: model => attention.models.has(model.model_id) };
 // Not a view of the models served: models asked for that nobody serves, listed on their own.
 const WANTED = 'wanted';
 // `short` is the label where the sidebar is a row of tabs, and `brief` a model filter's in the Models view's own strip there.
@@ -906,6 +940,7 @@ const NAV = [
   { view: 'models', filter: 'local', label: 'On this device', brief: 'Here', sub: true, count: () => allModels().filter(MODEL_FILTERS.local).length },
   { view: 'models', filter: 'network', label: 'On the network', brief: 'Network', sub: true, count: () => allModels().filter(MODEL_FILTERS.network).length },
   { view: 'models', filter: WANTED, label: 'Wanted', sub: true, count: () => state.wanted.length },
+  { view: 'models', filter: 'attention', label: 'Needs attention', brief: 'Attention', sub: true, count: () => attention.count },
   { heading: 'Network' },
   { view: 'peers', label: 'Peers', count: () => state.peers.length },
   { view: 'leaderboard', label: 'Leaderboard', short: 'Ranking' },
@@ -963,7 +998,7 @@ let starterError = '';
 // Whether the model about to be downloaded is to be offered to peers: private, like any model, unless the owner says so.
 let shareStarter = false;
 
-const needsStarter = () => modelFilter !== 'network' && modelFilter !== WANTED && !allModels().some(MODEL_FILTERS.local);
+const needsStarter = () => (modelFilter === 'all' || modelFilter === 'local') && !allModels().some(MODEL_FILTERS.local);
 
 function starterModels({ models, pull }) {
   const active = pulling ?? pull;
@@ -1043,16 +1078,10 @@ async function pullStarterModel(model) {
 }
 
 let selectedModelId = '';
-let modelTab = 'details';
+let modelTab = 'general';
 
 // Values are HTML: anything an engine, a peer or a file named goes through esc first.
 const facts = pairs => `<dl class="facts">${pairs.map(([term, value]) => `<dt>${term}</dt><dd>${value}</dd>`).join('')}</dl>`;
-
-// A model's price beside what peers typically ask for it; one far above that is marked.
-function priceCell({ price, typical_price: typical, far_above_typical: steep }) {
-  const own = steep ? `<span class="steep" title="Far above what peers typically ask">${priceText(price)}</span>` : priceText(price);
-  return typical === null ? own : `${own} <span class="wide muted" title="What peers typically ask">/ ${priceText(typical)}</span>`;
-}
 
 // What spot checks found of one peer's offer of a model.
 function offerChecks({ checks }) {
@@ -1065,12 +1094,17 @@ function offerChecks({ checks }) {
 // Sizes are stated in gigabytes of 10^9 bytes, a thousand of the megabytes the suggested price counts in.
 const BYTES_PER_GB = 1e9;
 
-// A local model's size, and for one whose size the node could not read, the owner's statement of it.
-function sizeFact(model) {
-  if (!model.local) return ['Size', fmtSize(model.file_bytes) || 'Not stated'];
+// A model's size, with, for a mixture of experts, the part of it read for each token.
+function sizeText(model) {
+  if (!model.file_bytes) return 'Not known';
   // Less than the whole file only for a mixture of experts, which runs a token through a few of them.
   const active = model.active_bytes < model.file_bytes ? `, of which ${fmtSize(model.active_bytes)} is read for each token: the price suggested for it follows from that` : '';
-  if (model.file_bytes && !model.size_stated) return ['Size', fmtSize(model.file_bytes) + active];
+  return `${fmtSize(model.file_bytes)}${model.size_stated ? ', as you stated it' : ''}${active}`;
+}
+
+// A local model's size, and for one whose size the node could not read, the owner's statement of it.
+function sizeFact(model) {
+  if (model.file_bytes && !model.size_stated) return ['Size', sizeText(model)];
   const stated = model.size_stated ? model.file_bytes / BYTES_PER_GB : '';
   const field = `<input type="number" id="model-size" min="0" step="any" value="${stated}" placeholder="GB" aria-label="Size of its weights, in GB">`;
   const note = model.size_stated
@@ -1080,29 +1114,23 @@ function sizeFact(model) {
 }
 
 // The two parts of a price, with what each is called where the owner sets it.
-const PRICE_PARTS = [['input', 'to read'], ['output', 'to write']];
+const PRICE_PARTS = [['input', 'Input / M', 'to read'], ['output', 'Output / M', 'to write']];
 
-// The owner's own base price for a local model, in place of the one its size suggests.
+// The owner's own base price for a local model, in place of the one its size suggests. The
+// fields are text, so that a price is written with its thousands separators.
 function ownPriceFact(model) {
   const set = state.settings.model_prices[model.name] ?? {};
-  const fields = PRICE_PARTS.map(([part, verb]) =>
-    `<input type="number" id="model-price-${part}" min="1" step="1" value="${set[part] ?? ''}" placeholder="${model.suggested_price[part]}" aria-label="Your base price ${verb} a million tokens, in credits"> <span class="muted">${verb}</span>`).join(' ');
-  return ['Your base price', `<span class="inline">${fields}<button class="btn" data-set-price="${esc(model.name)}">Set</button></span>
-    <span class="muted">Credits per million tokens, before demand moves them. Either left empty is the one its size suggests: ${perMillion(model.suggested_price)}.</span>`];
+  const fields = PRICE_PARTS.map(([part, label, verb]) =>
+    `<span class="muted">${label}</span> <input type="text" inputmode="numeric" id="model-price-${part}" value="${set[part]?.toLocaleString() ?? ''}" placeholder="${model.suggested_price[part].toLocaleString()}" aria-label="Your base price ${verb} a million tokens, in credits">`).join(' ');
+  return ['Your prices', `<span class="inline">${fields}<button class="btn" data-set-price="${esc(model.name)}">Set</button></span>
+    <span class="muted">Credits per million tokens, before demand moves them. Either left empty is the one its size suggests: ${fullPrice(model.suggested_price)}.</span>`];
 }
 
-// What peers ask for a model, as rows for the details pane.
-function priceFacts(model) {
-  const typical = model.typical_price === null
-    ? 'No peer serves this model'
-    : `${perMillion(model.typical_price)}, the median among the peers that serve it${model.far_above_typical ? '. <span class="steep">Yours is far above it</span>' : ''}`;
-  const offers = model.local ? [] : [['Offers', model.offers.map(offer =>
-    `${esc(peerName(offer))}: ${priceText(offer.price)}${offer.far_above_typical ? ' <span class="steep">far above typical</span>' : ''}${offerChecks(offer)}`).join('<br>')]];
-  return [
-    ['Price', model.local ? `${perMillion(model.price)}, asked of peers` : `From ${perMillion(model.price)}`],
-    ['Typical price', typical],
-    ...offers,
-  ];
+// What peers typically ask for a model, and whether this node's own price is far above that.
+function typicalFact(model) {
+  return ['Typical price', model.typical_price === null
+    ? `No ${model.local ? 'other ' : ''}peer serves this model`
+    : `${fullPrice(model.typical_price)} per million tokens, the median among the peers that serve it${model.far_above_typical ? '. <span class="steep">Yours is far above it</span>' : ''}`];
 }
 
 const PERMISSIONS = { allowed: 'Allowed by the license', forbidden: 'Forbidden by the license', unknown: 'Not known' };
@@ -1241,7 +1269,7 @@ function sharingNote(model) {
   if (!model.shareable) {
     return `Its license (${esc(model.license.license)}) does not let you share this model with peers. If you hold other terms, state them in <code>licenses.json</code> in the data directory and start the node again.`;
   }
-  if (model.share_requested && answeredNothing(model)) return 'This model answered none of a chat, a completion or an embedding, so it is not offered to peers. Sharing it again asks it once more.';
+  if (model.share_requested && servesNothing(model)) return 'This model answered none of a chat, a completion or an embedding, so it is not offered to peers. Keep it private, or share it again from this list later to have it asked once more.';
   if (!model.share_requested) return model.shared ? 'Only the members of the groups you share it with in Settings, Groups, can use this model.' : 'Only you can use this model.';
   if (model.capabilities === null) return 'Asking the model for one token each way, to see what it can do before peers are offered it.';
   if (!state.settings.public_network) return 'You are out of the public network, so this model reaches only the groups you share it with in Settings, Groups.';
@@ -1260,11 +1288,20 @@ function copyNote({ better_supported: copy }) {
   return `<div class="strip" id="copy-note"><span>${plural(copy.peers, 'peer')} serve${copy.peers === 1 ? 's' : ''} a different copy with the same name. ${where} Peers that hold the same copy can stand in for each other.${basis}</span></div>`;
 }
 
+const selectedModel = () => allModels().find(model => model.model_id === selectedModelId);
+const NO_SELECTION = '<p class="empty">Select a model to see its details.</p>';
+
+// Whether one peer holds a network model in memory, by its own account; null when it does not say.
+const OFFER_LOADED = { true: 'Warm', false: 'Cold', null: '—' };
+
 const MODEL_TABS = {
-  details() {
-    const model = allModels().find(m => m.model_id === selectedModelId);
-    if (!model) return '<p class="empty">Select a model to see its details.</p>';
-    const sharing = model.local ? `<div class="strip"><span>${sharingNote(model)}</span></div>${copyNote(model)}` : '';
+  general() {
+    const model = selectedModel();
+    if (!model) return NO_SELECTION;
+    // A model its owner shares that cannot be shared leaves nothing to tick in the list: taking the request back is offered here.
+    const keep = model.local && model.share_requested && shareState(model).box === null
+      ? `<button class="btn" data-unshare="${esc(model.name)}">Keep it private</button>` : '';
+    const sharing = model.local ? `<div class="strip"><span>${sharingNote(model)}</span>${keep}</div>${copyNote(model)}` : '';
     return sharing + facts([
       [model.local ? 'Engine\'s name' : 'Peers\' name', esc(model.name)],
       ['Declared name', esc(model.declared_name ?? 'None')],
@@ -1272,14 +1309,38 @@ const MODEL_TABS = {
       ...(model.cluster ? [['Spread across', `This device and ${model.cluster.helpers.map(helper => esc(machineName(helper.peer_id))).join(', ')}, your own machines`]] : []),
       ['Format', esc(formatOf(model)) || 'Not known'],
       ['Parameters', model.parameters ? model.parameters.toLocaleString() : 'Not known'],
-      sizeFact(model),
-      ...priceFacts(model),
-      ...(model.local ? [ownPriceFact(model)] : []),
-      ['Peers', `${model.peers} serve${model.peers === 1 ? 's' : ''} this exact model${model.local ? ' besides you' : ''}`],
+      ['Size', sizeText(model)],
+      ['Peers', `${model.peers.toLocaleString()} serve${model.peers === 1 ? 's' : ''} this exact model${model.local ? ' besides you' : ''}`],
       ['Loaded', `${esc(loadedOf(model).text)}. ${LOADED_NOTES[loadedOf(model).tone]}${model.local ? '' : ', by the peers\' account'}`],
       ...(model.local ? licenseFacts(model) : [['License', esc(licenseName(model)) || 'None declared']]),
       ...identityFacts(model),
     ]);
+  },
+  pricing() {
+    const model = selectedModel();
+    if (!model) return NO_SELECTION;
+    if (!model.local) return facts([['Lowest price', `${fullPrice(model.price)} per million tokens`], typicalFact(model)]);
+    const steep = model.far_above_typical ? ' <span class="steep">far above typical</span>' : '';
+    return facts([
+      ownPriceFact(model),
+      sizeFact(model),
+      ['Asked of peers now', `${fullPrice(model.price)} per million tokens${steep}`],
+      typicalFact(model),
+    ]);
+  },
+  providers() {
+    const model = selectedModel();
+    if (!model) return NO_SELECTION;
+    if (model.local) {
+      return `<p class="empty">You serve this model${model.peers ? `, and ${plural(model.peers, 'other peer')} serve${model.peers === 1 ? 's' : ''} the same exact model` : ''}. Peers' offers are listed for the models you do not hold.</p>`;
+    }
+    return `<table><thead><tr><th>Peer</th><th class="fit num" title="Credits per million tokens, to read and to write">In / Out per M</th><th class="fit" title="Whether the peer holds the model in memory now">Loaded</th><th class="fit" title="How its answers compared with another copy of the model">Spot checks</th><th class="fit num" title="Credits it earned by serving you, or a peer that served you, less what you served it">Standing</th></tr></thead><tbody>${model.offers.map(offer => `<tr>
+        <td>${esc(peerName(offer))}</td>
+        <td class="fit num">${offer.far_above_typical ? `<span class="steep" title="Far above what peers typically ask">${fullPrice(offer.price)}</span>` : fullPrice(offer.price)}</td>
+        <td class="fit">${OFFER_LOADED[offer.loaded]}</td>
+        <td class="fit">${offer.checks ? offerChecks(offer) : '—'}</td>
+        <td class="fit num">${fmtSigned(offer.standing)}</td>
+      </tr>`).join('')}</tbody></table>`;
   },
   engines() {
     if (!state.engines.length) return '<p class="empty">No engine is connected. Use Add engine.</p>';
@@ -1292,14 +1353,156 @@ const MODEL_TABS = {
   },
 };
 
-// The control that offers a local model to peers or takes it back, and what the node does
-// about it. A license that forbids sharing leaves nothing to choose.
+// The control that offers a local model to peers or takes it back, beside what the node does
+// about it (lib/model-status.js). Where nothing could be shared there is no box, only the reason.
 function shareCell(model) {
-  const sharing = sharingOf(model);
-  if (!sharing) return '';
-  const box = `<input type="checkbox" data-share="${esc(model.name)}" aria-label="Share ${esc(model.name)} with peers"${model.share_requested ? ' checked' : ''}${model.shareable ? '' : ' disabled'}>`;
-  return `<label class="share">${box}<span class="state wide" data-tone="${sharing.tone}">${sharing.text}</span></label>`;
+  if (!model.local) return '';
+  const sharing = shareState(model);
+  const label = `<span class="state${sharing.box === null ? '' : ' wide'}" data-tone="${sharing.tone}"${sharing.reason ? ` title="${esc(sharing.reason)}"` : ''}>${sharing.text}</span>`;
+  if (sharing.box === null) return label;
+  return `<label class="share"><input type="checkbox" data-share="${esc(model.name)}" aria-label="Share ${esc(model.name)} with peers"${sharing.box ? ' checked' : ''}>${label}</label>`;
 }
+
+// A model's name first, then, in gray, the publisher its engine puts in front of it ("mlx-community/…").
+function nameCell(model) {
+  const cut = model.name.lastIndexOf('/');
+  const publisher = cut === -1 ? '' : ` <span class="muted">${esc(model.name.slice(0, cut))}</span>`;
+  return `${esc(model.name.slice(cut + 1))}${publisher}`;
+}
+
+// The columns the Models list can show, in their order. `sort` gives what a row is sorted by:
+// a number, a text, or a list of them compared in turn. `cell` is the whole cell.
+const MODEL_COLUMNS = [
+  {
+    key: 'name', label: 'Name', always: true, title: 'The name its engine, or its peers, give it, then its publisher', sort: model => model.name,
+    cell: model => `<td class="name" title="${esc(model.name)}">${nameCell(model)}</td>`,
+  },
+  {
+    key: 'runs', label: 'Runs on', head: 'fit', sort: model => runsOn(model).text,
+    cell: model => `<td class="fit"><span class="state" data-tone="${runsOn(model).tone}">${runsOn(model).text}</span></td>`,
+  },
+  {
+    key: 'format', label: 'Format', head: 'fit wide', title: 'File format, where known, and bits per weight, read from the model', sort: formatOf,
+    cell: model => `<td class="fit wide"${model.bits_per_weight ? ` title="${model.bits_per_weight} bits per weight on average"` : ''}>${esc(formatOf(model)) || '—'}</td>`,
+  },
+  {
+    key: 'size', label: 'Size', head: 'fit num wide', sort: model => model.file_bytes ?? 0,
+    cell: model => `<td class="fit num wide"${model.local && !model.file_bytes ? ' title="Size not known: the price suggested for it is a gigabyte\'s"' : model.size_stated ? ' title="As you stated it"' : ''}>${fmtSize(model.file_bytes) || '—'}</td>`,
+  },
+  {
+    key: 'verified', label: 'Verified', head: 'fit wide', title: 'Whether the model is known by its exact weights, not only by its name', sort: model => Number(model.verified),
+    cell: model => `<td class="fit wide">${verifiedCell(model)}</td>`,
+  },
+  {
+    key: 'price', label: 'In / Out per M', head: 'fit num', title: 'Credits per million tokens, to read and to write: yours, or the lowest a peer asks', sort: model => [model.price.output, model.price.input],
+    cell: model => `<td class="fit num" title="${fullPrice(model.price)} per million tokens${model.typical_price ? `; peers typically ask ${fullPrice(model.typical_price)}` : ''}">${model.far_above_typical ? `<span class="steep">${listPrice(model.price)}</span>` : listPrice(model.price)}</td>`,
+  },
+  {
+    key: 'peers', label: 'Peers', head: 'fit num wide', title: 'Other peers that serve this exact model', sort: model => model.peers,
+    cell: model => `<td class="fit num wide">${model.peers.toLocaleString()}</td>`,
+  },
+  {
+    key: 'loaded', label: 'Loaded', head: 'fit wide', title: 'Whether an engine holds the model in memory now, so it answers without loading it first', sort: model => loadedOf(model).text,
+    cell: model => `<td class="fit wide"><span class="state" data-tone="${loadedOf(model).tone}" title="${LOADED_NOTES[loadedOf(model).tone]}">${esc(loadedOf(model).text)}</span></td>`,
+  },
+  {
+    key: 'license', label: 'License', head: 'fit wide', title: 'The license the model declares', sort: licenseName,
+    cell: model => `<td class="fit wide">${esc(licenseName(model)) || '<span class="muted">unknown</span>'}</td>`,
+  },
+  {
+    key: 'sharing', label: 'Sharing', head: 'fit', title: 'Whether peers may use the model. Models are private until you share them.', sort: model => (model.local ? shareState(model).text : ''),
+    cell: model => `<td class="fit">${shareCell(model)}</td>`,
+  },
+];
+
+// Which columns this viewer shows and how the list is sorted: kept in this browser only.
+const MODEL_VIEW_KEY = 'sidecar_models_view';
+const DEFAULT_MODEL_VIEW = { columns: ['name', 'runs', 'size', 'price', 'peers', 'license', 'sharing'], sort: null, descending: false };
+
+function storedModelView() {
+  const saved = storage.read(MODEL_VIEW_KEY, DEFAULT_MODEL_VIEW);
+  // A view saved by another version may name columns this one does not have.
+  const known = key => MODEL_COLUMNS.some(column => column.key === key);
+  return {
+    columns: Array.isArray(saved.columns) ? saved.columns.filter(known) : DEFAULT_MODEL_VIEW.columns,
+    sort: known(saved.sort) ? saved.sort : null,
+    descending: saved.descending === true,
+  };
+}
+let modelView = storedModelView();
+
+function changeModelView(change) {
+  modelView = { ...modelView, ...change };
+  storage.write(MODEL_VIEW_KEY, modelView);
+  renderModels();
+}
+
+const shownColumns = () => MODEL_COLUMNS.filter(column => column.always || modelView.columns.includes(column.key));
+
+// Compares two sort values, numbers or texts or lists of them; texts as people read them, "model-9" before "model-10".
+function compareValues(a, b) {
+  const [left, right] = [[a].flat(), [b].flat()];
+  for (const [i, value] of left.entries()) {
+    const order = typeof value === 'string' ? value.localeCompare(right[i], undefined, { numeric: true, sensitivity: 'base' }) : value - right[i];
+    if (order) return order;
+  }
+  return 0;
+}
+
+function sortedModels(models) {
+  const column = MODEL_COLUMNS.find(candidate => candidate.key === modelView.sort);
+  if (!column) return models;
+  const direction = modelView.descending ? -1 : 1;
+  return [...models].sort((a, b) => direction * compareValues(column.sort(a), column.sort(b)));
+}
+
+function renderModelColumns() {
+  part('models-columns').html = shownColumns().map(column => {
+    const order = modelView.sort !== column.key ? 'none' : modelView.descending ? 'descending' : 'ascending';
+    return `<th class="${column.head ?? ''}" aria-sort="${order}"${column.title ? ` title="${column.title}"` : ''}><button type="button" class="sort" data-sort="${column.key}">${column.label}</button></th>`;
+  }).join('');
+}
+
+// The header's menu of columns, opened by a right-click or from the keyboard at `x`, `y` in the
+// window. The keyboard goes back to where it was when the menu closes.
+let columnMenuOpener = null;
+
+function showColumnMenu(x, y, opener) {
+  columnMenuOpener = opener;
+  const menu = $('column-menu');
+  menu.innerHTML = MODEL_COLUMNS.map(column => `<label><input type="checkbox" data-column="${column.key}"${shownColumns().includes(column) ? ' checked' : ''}${column.always ? ' disabled' : ''}><span>${column.label}</span></label>`).join('');
+  menu.hidden = false;
+  // Kept inside the window, however near its edge the pointer was.
+  menu.style.left = `${Math.min(x, innerWidth - menu.offsetWidth - 4)}px`;
+  menu.style.top = `${Math.min(y, innerHeight - menu.offsetHeight - 4)}px`;
+  menu.querySelector('input:not([disabled])').focus();
+}
+
+function hideColumnMenu() {
+  if ($('column-menu').hidden) return;
+  $('column-menu').hidden = true;
+  columnMenuOpener?.focus();
+}
+
+$('models-head').addEventListener('click', e => {
+  const key = e.target.closest('[data-sort]')?.dataset.sort;
+  if (key) changeModelView({ sort: key, descending: modelView.sort === key && !modelView.descending });
+});
+$('models-head').addEventListener('contextmenu', e => {
+  e.preventDefault();
+  showColumnMenu(e.clientX, e.clientY, e.target.closest('[data-sort]'));
+});
+// The keyboard's way to the same menu: the context menu key, or Shift+F10.
+$('models-head').addEventListener('keydown', e => {
+  if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return;
+  e.preventDefault();
+  const { left, bottom } = e.target.getBoundingClientRect();
+  showColumnMenu(left, bottom, e.target);
+});
+$('column-menu').addEventListener('change', e => {
+  const key = e.target.dataset.column;
+  changeModelView({ columns: e.target.checked ? [...modelView.columns, key] : modelView.columns.filter(shown => shown !== key) });
+});
 
 // The Models view's filters as a strip, for windows where the sidebar has no room for them.
 function renderModelFilters() {
@@ -1344,11 +1547,26 @@ $('wanted-tbody').addEventListener('click', e => {
   if (copy) copyText(copy, copy.dataset.copy);
 });
 
+// Under Needs attention, the engines in error are listed above the models, which they are not.
+function renderModelsNote() {
+  const broken = modelFilter === 'attention' ? attention.engines : [];
+  $('models-note').hidden = !broken.length;
+  part('models-note').html = broken.map(engine => `<span class="state" data-tone="err">Engine <code>${esc(engine.url)}</code> cannot be reached: ${esc(engine.error)}</span>`).join('');
+}
+
+// What the list says when no model is in it, by the filter chosen.
+function noModels() {
+  if (needsStarter()) return starterPanel();
+  if (modelFilter === 'attention') return '<p>Nothing needs your attention.</p>';
+  return '<p>No peer serves a model yet. Models appear here as your node finds peers.</p>';
+}
+
 function renderModels() {
   renderModelFilters();
   const wanted = modelFilter === WANTED;
   for (const id of ['models-table', 'models-pane']) $(id).hidden = wanted;
   $('wanted-table').hidden = !wanted;
+  renderModelsNote();
   if (wanted) {
     $('models-empty').hidden = true;
     selectedModelId = '';
@@ -1356,26 +1574,13 @@ function renderModels() {
     return renderWanted();
   }
   $('wanted-empty').hidden = true;
-  const models = allModels().filter(MODEL_FILTERS[modelFilter]);
+  const models = sortedModels(allModels().filter(MODEL_FILTERS[modelFilter]));
   if (!models.some(m => m.model_id === selectedModelId)) selectedModelId = '';
-  part('models-tbody').html = models.map(model => {
-    const where = runsOn(model);
-    const format = formatOf(model);
-    return `<tr data-model-id="${esc(model.model_id)}">
-      <td class="name" title="${esc(model.name)}">${esc(model.name)}</td>
-      <td class="fit"><span class="state" data-tone="${where.tone}">${where.text}</span></td>
-      <td class="fit wide"${model.bits_per_weight ? ` title="${model.bits_per_weight} bits per weight on average"` : ''}>${esc(format) || '—'}</td>
-      <td class="fit num wide"${model.local && !model.file_bytes ? ' title="Size not known: the price suggested for it is a gigabyte\'s"' : model.size_stated ? ' title="As you stated it"' : ''}>${fmtSize(model.file_bytes) || '—'}</td>
-      <td class="fit wide">${verifiedCell(model)}</td>
-      <td class="fit num">${priceCell(model)}</td>
-      <td class="fit num wide">${model.peers}</td>
-      <td class="fit wide"><span class="state" data-tone="${loadedOf(model).tone}" title="${LOADED_NOTES[loadedOf(model).tone]}">${esc(loadedOf(model).text)}</span></td>
-      <td class="fit wide">${esc(licenseName(model)) || '<span class="muted">unknown</span>'}</td>
-      <td class="fit">${shareCell(model)}</td>
-    </tr>`;
-  }).join('');
+  renderModelColumns();
+  const columns = shownColumns();
+  part('models-tbody').html = models.map(model => `<tr data-model-id="${esc(model.model_id)}">${columns.map(column => column.cell(model)).join('')}</tr>`).join('');
   $('models-empty').hidden = models.length > 0;
-  part('models-empty').html = models.length ? '' : needsStarter() ? starterPanel() : '<p>No peer serves a model yet. Models appear here as your node finds peers.</p>';
+  part('models-empty').html = models.length ? '' : noModels();
   renderModelSelection();
 }
 
@@ -1462,8 +1667,8 @@ async function setPerModel(button, setting, fields, name, entry) {
     button.disabled = false;
   }
 }
-// The number in a field, or undefined for an empty one.
-const numberIn = field => (field.value.trim() ? Number(field.value) : undefined);
+// The number in a field, or undefined for an empty one. Thousands separators are read past.
+const numberIn = field => (field.value.trim() ? Number(field.value.replace(/[,\s_]/g, '')) : undefined);
 
 // The price the owner typed for a model: the parts filled in, or undefined when neither is.
 function typedPrice(fields) {
@@ -1479,6 +1684,8 @@ $('model-pane').addEventListener('click', e => {
     const fields = PRICE_PARTS.map(([part]) => $(`model-price-${part}`));
     return setPerModel(price, 'model_prices', fields, price.dataset.setPrice, typedPrice(fields));
   }
+  const unshare = e.target.closest('[data-unshare]');
+  if (unshare) return shareModels(unshare, state.settings.shared_models.filter(name => name !== unshare.dataset.unshare));
   const size = e.target.closest('[data-set-size]');
   if (size) {
     const gigabytes = numberIn($('model-size'));
@@ -1821,7 +2028,9 @@ function messageHtml(conversation, message, index) {
     message.role === 'assistant' && message.content && !message.pending && ['copy', 'Copy'],
     closes && idle && spentThinking(message) && ['retry-longer', `Retry with ${2 * message.max_tokens} tokens`],
     closes && idle && spentThinking(message) && ['retry-without-thinking', 'Retry without thinking'],
-    closes && idle && ['regenerate', message.role === 'error' ? 'Try again' : 'Regenerate'],
+    closes && idle && message.retry_max_tokens && ['retry-shorter', `Retry with ${message.retry_max_tokens.toLocaleString()} tokens`],
+    closes && idle && message.short_of_credit && ['earn-credit', 'How to earn credit'],
+    closes && idle && !message.retry_max_tokens && ['regenerate', message.role === 'error' ? 'Try again' : 'Regenerate'],
     index === lastUser && idle && ['edit', 'Edit'],
   ].filter(Boolean).map(([act, label]) => `<button class="chat-action" data-act="${act}">${label}</button>`).join('');
   const bubble = message.role === 'assistant'
@@ -1866,17 +2075,77 @@ function followNewText() {
   if (pinnedToEnd) $('chat-messages').scrollTop = $('chat-messages').scrollHeight;
 }
 
+// The models of this device, one per name: sharing is chosen by name.
+const localModels = () => [...new Map(state.engines.flatMap(engine => engine.models).map(model => [model.name, model])).values()];
+
+// Set once the owner has confirmed what to share, even nothing, so that the choice is not asked for again.
+const SHARE_CHOSEN_KEY = 'sidecar_share_chosen';
+
+// The steps from a new node to one that serves peers and is served by them, from what the node
+// says now: each `done`, the first that is not `now`, and the rest `todo`.
+function setupSteps() {
+  const engines = state.engines.filter(engine => !engine.error);
+  const models = localModels();
+  const shared = models.filter(model => model.share_requested || model.shared);
+  const steps = [
+    {
+      key: 'engine', title: 'Connect an engine', done: engines.length > 0, action: ['setup-engine', 'Add engine'],
+      text: engines.length ? `${plural(engines.length, 'engine')} connected, with ${plural(models.length, 'model')}.` : 'None found on this device. Sidecar uses Ollama, LM Studio, llama-server, vLLM or MLX.',
+    },
+    {
+      key: 'share', title: 'Choose what to share', done: shared.length > 0 || storage.read(SHARE_CHOSEN_KEY, false), action: models.length ? ['setup-share', 'Choose'] : null,
+      text: shared.length ? `${plural(shared.length, 'model')} shared. Answering peers is how you earn credit.` : 'Every model is private until you share it. Answering peers is how you earn credit.',
+    },
+    {
+      key: 'peers', title: 'Meet peers', done: state.peers.length > 0, action: null,
+      text: state.peers.length ? `Connected to ${plural(state.peers.length, 'peer')}.` : 'Looking for peers. Your node finds them by itself.',
+    },
+  ];
+  const next = steps.findIndex(step => !step.done);
+  return steps.map((step, index) => ({ ...step, state: step.done ? 'done' : index === next ? 'now' : 'todo' }));
+}
+
+function setupPanel(steps) {
+  const offered = state.network_models.length;
+  const intro = offered
+    ? `You can already chat with the ${plural(offered, 'model')} peers share. To earn credit, share a model of your own.`
+    : 'Sidecar answers with models on this device or on your peers\' machines, and peers extend credit to the nodes that serve them.';
+  return `<div class="setup" id="setup">
+      <div class="setup-head"><h2>Set up your node</h2><p class="hint">${intro}</p></div>
+      ${steps.map((step, index) => `<div class="setup-step" data-step="${step.key}" data-state="${step.state}">
+        <span class="step-mark" aria-hidden="true">${step.state === 'done' ? '✓' : index + 1}</span>
+        <div><strong>${step.title}</strong><span class="hint">${esc(step.text)}</span></div>
+        ${step.action && !step.done ? `<button class="btn${step.state === 'now' ? ' btn-primary' : ''}" data-setup="${step.action[0]}">${step.action[1]}</button>` : ''}
+      </div>`).join('')}
+    </div>`;
+}
+
+// An empty conversation: the steps to take while the node is not set up, and the sample prompts once a model can answer them.
+function emptyChat() {
+  const prompts = state && chatModels().length
+    ? `<div class="sample-prompts">${SAMPLE_PROMPTS.map(p => `<button class="sample-prompt">${esc(p)}</button>`).join('')}</div>` : '';
+  const steps = state ? setupSteps() : [];
+  if (steps.some(step => !step.done)) return `${setupPanel(steps)}${prompts && `<div class="chat-welcome">${prompts}</div>`}`;
+  return `<div class="chat-welcome">
+      <h2>What would you like to ask?</h2>
+      <p>${prompts ? 'Pick a model above: one on this device, or one a peer serves.' : NO_MODEL_NOTICE}</p>
+      ${prompts}
+    </div>`;
+}
+
+// The empty chat follows the node's state; a conversation with messages is drawn as they change.
+function renderSetup() {
+  if (!currentChat().messages.length) renderChatMessages();
+}
+
 function renderChatMessages() {
   const conversation = currentChat();
   const container = $('chat-messages');
   if (!conversation.messages.length) {
-    container.innerHTML = `<div class="chat-welcome">
-        <h2>What would you like to ask?</h2>
-        <p>Pick a model above: one on this device, or one a peer serves. With none yet, open Models to set one up.</p>
-        <div class="sample-prompts">${SAMPLE_PROMPTS.map(p => `<button class="sample-prompt">${esc(p)}</button>`).join('')}</div>
-      </div>`;
+    part('chat-messages').html = emptyChat();
     return;
   }
+  drawnParts.delete('chat-messages');
   container.innerHTML = conversation.messages.map((message, index) => messageHtml(conversation, message, index)).join('');
   for (const article of container.querySelectorAll('.chat-message.assistant')) drawReply(article, conversation.messages[article.dataset.index]);
   followNewText();
@@ -1932,7 +2201,7 @@ function renderModelPicker() {
 
   const option = m => `<button type="button" class="picker-option" role="option" data-model-id="${esc(m.model_id)}" aria-selected="${m === selected}">
       <span class="picker-name">${esc(m.name)}</span>
-      <span class="picker-meta">${esc([formatOf(m), fmtSize(m.file_bytes), !m.verified && 'not verified', ...(m.local ? [sharingOf(m).text] : [m.source, `${priceText(m.price)} per M tokens`])].filter(Boolean).join(' · '))}</span>
+      <span class="picker-meta">${esc([formatOf(m), fmtSize(m.file_bytes), !m.verified && 'not verified', ...(m.local ? [shareState(m).text] : [m.source, `${priceText(m.price)} per M tokens`])].filter(Boolean).join(' · '))}</span>
     </button>`;
   const group = (title, list) => (list.length ? `<h3>${title}</h3>${list.map(option).join('')}` : '');
   part('model-menu').html = group('On this device', models.filter(MODEL_FILTERS.local)) + group('On the network', models.filter(MODEL_FILTERS.network))
@@ -1964,12 +2233,14 @@ $('model-menu').addEventListener('click', e => {
 // The path is read as the click was made: a row that redrew itself has left the page by now.
 document.addEventListener('click', e => {
   if (!e.target.closest('.picker')) showModelMenu(false);
+  if (!e.target.closest('#column-menu')) hideColumnMenu();
   if (!e.composedPath().some(el => el === $('chat-list') || el === $('chat-list-toggle'))) showConversationList(false);
 });
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
   showModelMenu(false);
   showConversationList(false);
+  hideColumnMenu();
 });
 
 // --- Asking and answering ---
@@ -1981,7 +2252,11 @@ async function streamChat(body, signal, onPiece) {
   const response = await fetch('/v1/chat/completions', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, stream: true }), signal,
   });
-  if (!response.ok) throw new Error((await response.json()).error.message);
+  if (!response.ok) {
+    const { error } = await response.json();
+    // Only a refusal for lack of credit says how long a reply the credit would hold, null when none.
+    throw Object.assign(new Error(error.message), Object.hasOwn(error, 'retry_max_tokens') && { retryMaxTokens: error.retry_max_tokens });
+  }
   let answer;
   let finish = null;
   for await (const chunk of sseEvents(response.body)) {
@@ -1993,6 +2268,11 @@ async function streamChat(body, signal, onPiece) {
   if (!answer) throw new Error('The node closed the reply without saying who answered');
   return { ...answer, finish_reason: finish };
 }
+
+// What the owner is told when every peer refused a request for lack of credit.
+const creditNotice = (maxTokens, retry) => (retry
+  ? `Not enough credit for a reply this long. A reply of up to ${maxTokens.toLocaleString()} tokens could cost more than the credit your peers extend to you; one of up to ${retry.toLocaleString()} fits.`
+  : 'Not enough credit for this request. Even a short reply could cost more than the credit your peers extend to you.');
 
 // Has the conversation's model answer its messages as they stand.
 async function requestReply(conversation) {
@@ -2028,6 +2308,8 @@ async function requestReply(conversation) {
       // The connection to the node broke off: what arrived stays, marked as unfinished.
       console.warn('[chat] reply cut short:', e);
       reply.truncated = true;
+    } else if (e.retryMaxTokens !== undefined) {
+      Object.assign(reply, { role: 'error', content: creditNotice(maxTokens, e.retryMaxTokens), short_of_credit: true, retry_max_tokens: e.retryMaxTokens });
     } else Object.assign(reply, { role: 'error', content: e.message });
   }
   delete reply.pending;
@@ -2083,6 +2365,12 @@ const MESSAGE_ACTIONS = {
     $('chat-max-tokens').value = 2 * message.max_tokens;
     MESSAGE_ACTIONS.regenerate(conversation);
   },
+  // A request refused for lack of credit, asked again for as long a reply as that credit holds.
+  'retry-shorter'(conversation, message) {
+    $('chat-max-tokens').value = message.retry_max_tokens;
+    MESSAGE_ACTIONS.regenerate(conversation);
+  },
+  'earn-credit': () => showEarnCredit(),
   'retry-without-thinking'(conversation) {
     conversation.thinking = false;
     renderThinkingSwitch();
@@ -2123,7 +2411,10 @@ $('chat-messages').addEventListener('click', e => {
   const sample = e.target.closest('.sample-prompt');
   const codeCopy = e.target.closest('.md-copy');
   const action = e.target.closest('[data-act]');
-  if (sample) {
+  const setup = e.target.closest('[data-setup]')?.dataset.setup;
+  if (setup === 'setup-engine') switchView('models', 'local');
+  else if (setup === 'setup-share') openShareChooser();
+  else if (sample) {
     $('chat-prompt').value = sample.textContent;
     sendChat();
   } else if (codeCopy) copyText(codeCopy, codeCopy.closest('.md-code').querySelector('code').textContent);
@@ -2372,7 +2663,7 @@ $('cluster-stop').addEventListener('click', () => clusterAction('/api/cluster/st
 function fillSettings() {
   for (const [key, field] of Object.entries(SETTING_FIELDS)) $(`s-${key}`).value = field.show(state.settings[key]);
   $('s-peer-id').value = state.peer_id;
-  $('s-license_lookup').checked = state.settings.license_lookup;
+  for (const key of INSTANT_SETTINGS) $(`s-${key}`).checked = state.settings[key];
   $('unsigned-limit').textContent = state.unsigned_receipt_limit;
   clearRefusal($('settings-form'));
 }
@@ -2404,16 +2695,20 @@ $('settings-form').addEventListener('submit', async e => {
   }
 });
 
-// Takes effect as soon as it is changed, so that nothing more is asked after the owner says no.
-$('s-license_lookup').addEventListener('change', async ({ target }) => {
-  try {
-    applyState(await api('PUT', '/api/settings', { license_lookup: target.checked }));
-    showSettingsStatus('Settings saved', 'ok');
-  } catch (err) {
-    target.checked = state.settings.license_lookup;
-    showSettingsStatus(err.message, 'err');
-  }
-});
+// Switches that take effect as soon as they are changed: nothing more is looked up once the
+// owner says no, and models are shared, or not, from the next one an engine lists.
+const INSTANT_SETTINGS = ['license_lookup', 'share_new_models'];
+for (const key of INSTANT_SETTINGS) {
+  $(`s-${key}`).addEventListener('change', async ({ target }) => {
+    try {
+      applyState(await api('PUT', '/api/settings', { [key]: target.checked }));
+      showSettingsStatus('Settings saved', 'ok');
+    } catch (err) {
+      target.checked = state.settings[key];
+      showSettingsStatus(err.message, 'err');
+    }
+  });
+}
 
 // ============================================================
 // Private groups
@@ -2815,6 +3110,61 @@ function closeModal() {
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && modalDismissable && $('modal-backdrop').classList.contains('open')) closeModal();
 });
+
+// Every model of this device, to tick for sharing: ticked to begin with are those shared now and
+// those that may be shared (lib/model-status.js); the rest say why not. Nothing changes until the owner confirms.
+function openShareChooser() {
+  const models = localModels();
+  const rows = models.map(model => {
+    const choice = shareChoice(model);
+    const ticked = model.share_requested || choice.preselected;
+    return `<label class="choice"><input type="checkbox" data-choose="${esc(model.name)}"${ticked ? ' checked' : ''}${choice.selectable ? '' : ' disabled'}>
+      <span class="choice-main"><strong>${esc(model.name)}</strong>${choice.reason ? `<span>${esc(choice.reason)}</span>` : ''}</span></label>`;
+  }).join('');
+  openModal(`<h3>Choose what to share</h3>
+    <div class="prose"><p>Peers can use the models you tick, and each answer earns you credit. Ticked to begin with are the models whose license is known to allow sharing.</p></div>
+    <div class="choices">${rows}</div>
+    <p class="status-msg err" id="share-error" hidden></p>
+    <div class="inline"><button class="btn btn-primary" id="share-confirm">Share the ticked models</button><button class="btn" id="share-cancel">Cancel</button></div>`, true);
+  $('share-cancel').onclick = closeModal;
+  $('share-confirm').onclick = async () => {
+    const listed = models.map(model => model.name);
+    const ticked = [...$('modal').querySelectorAll('[data-choose]:checked')].map(box => box.dataset.choose);
+    try {
+      applyState(await api('PUT', '/api/settings', { shared_models: [...state.settings.shared_models.filter(name => !listed.includes(name)), ...ticked] }));
+    } catch (err) {
+      $('share-error').textContent = Object.values(err.errors ?? {}).join('; ') || err.message;
+      $('share-error').hidden = false;
+      return;
+    }
+    storage.write(SHARE_CHOSEN_KEY, true);
+    closeModal();
+    renderSetup();
+  };
+}
+
+// What earns credit, for an owner whose request was refused for lack of it, with the way to start.
+function showEarnCredit() {
+  const models = localModels();
+  openModal(`<h3>How to earn credit</h3>
+    <div class="prose">
+      <p>Peers extend credit to the nodes that serve them. A peer you answer lets you spend there what your answers earned, and peers that learn of your work from the receipts it signed extend you some credit too.</p>
+      <p>Until then each peer gives a newcomer a small allowance, which is what a refusal for lack of credit has run through. <strong>Share a model</strong> and leave your node running to earn more.</p>
+    </div>
+    <div class="inline">${models.length ? '<button class="btn btn-primary" id="earn-share">Choose what to share</button>' : '<button class="btn btn-primary" id="earn-engine">Connect an engine</button>'}<button class="btn" id="earn-close">Close</button></div>`, true);
+  $('earn-close').onclick = closeModal;
+  if (models.length) {
+    $('earn-share').onclick = () => {
+      closeModal();
+      openShareChooser();
+    };
+  } else {
+    $('earn-engine').onclick = () => {
+      closeModal();
+      switchView('models', 'local');
+    };
+  }
+}
 
 // ============================================================
 // Theme
