@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 
 import { billedRequest, worstCaseTokens } from '../lib/credits.js';
 import { newNonce } from '../lib/identity.js';
+import { meetsBits } from '../lib/listings.js';
 import {
   basePrice, boundedMultiplier, cheaperFirst, cost, farAboveTypical, median, postedPrice, samePrice, steppedMultiplier, typicalPrice, withinPriceLimit,
 } from '../lib/pricing.js';
@@ -62,7 +63,7 @@ const partyOf = session => ({ peerId: session.remotePeerId, publicKey: session.p
 const probeRequest = (messages, maxTokens) => ({ kind: 'chat', messages, max_tokens: maxTokens, temperature: 0, thinking: false });
 
 // The facts of a model that travel in a catalog entry.
-const ADVERTISED_FACTS = ['parameters', 'bits_per_weight', 'file_bytes', 'active_bytes', 'declared_name'];
+const ADVERTISED_FACTS = ['parameters', 'bits_per_weight', 'format', 'converted_from', 'file_bytes', 'active_bytes', 'declared_name'];
 // Ollama pulls a model by the name it lists it under, so for a model read through Ollama that name is how others get it.
 const OLLAMA_SOURCE = 'ollama';
 
@@ -84,8 +85,7 @@ const REFUSALS = new Map([
 // Whether an offer is one a request's route allows: within its price limit, part by part, and
 // of at least the bits per weight it asks for, which an offer that states none is not.
 const withinRoute = (offer, { max_price: limit, min_bits_per_weight: least }) =>
-  ['input', 'output'].every(part => !limit?.[part] || offer.price[part] <= limit[part])
-  && (least === null || (offer.bits_per_weight !== null && offer.bits_per_weight >= least));
+  ['input', 'output'].every(part => !limit?.[part] || offer.price[part] <= limit[part]) && meetsBits(offer.bits_per_weight, least);
 const able = (offer, needed) => needed.every(capability => offer.capabilities.includes(capability));
 
 // How long a peer that is no longer admitted keeps its connection, for the news to reach it before the connection closes.

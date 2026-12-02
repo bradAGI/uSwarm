@@ -34,6 +34,17 @@ Pointing clients at it: no key is checked, but SDKs insist on one, so give any.
 
 `model` is a model name or id from `GET /v1/models`; without one, the first model on this device answers. An id names one exact model. A name can be shared by several: it then means the model on this device, else the one the most peers serve under that name. `"mode"` is `"auto"` (default: this device if it has the model, else a peer), `"local"`, or `"p2p"`. A peer is asked only if its catalog says its model can do what the request needs (tools, images, embeddings); a peer that cannot, or that does not take images from peers, refuses with a reason the asking node matches, and the next one is asked. The response adds a `sidecar` object saying who answered: `mode` (`local` or `p2p`), for a peer its `peer` id and `nickname`, its `price` (`{ "input", "output" }`, in credits per million tokens read and written; `null` for this device) and the `credits` the request cost, prompt and reply, `model_id` (the exact model that answered), `first_token_ms` (milliseconds from the request to the first piece of the reply; `null` when none came), `tokens_per_second` (tokens written per second from that first piece to the end; `null` when nothing was measured), and `truncated`, which is `true` when the reply stopped before it was finished. A stream carries it in its closing chunk (OpenAI) or its `message_delta` event (Anthropic).
 
+## Listings
+
+`model` may also name a listing: `hf:` and the Hugging Face repository the copies declare they were converted from, in lowercase (`hf:qwen/qwen3-0.6b`), as `listing_id` in the state gives it ([Copies of one model](how-it-works.md)). The request then goes to whichever copy the route picks, here first when a copy is on this device, and each reply is billed and receipted as the exact file that gave it, named by `sidecar.model_id` and by the response's `model`. `sidecar.min_bits_per_weight` keeps out copies below a precision. An id still names one exact file.
+
+The state (`GET /api/state`, `/api/events`) lists, beside the per-file `network_models` and the models of each engine:
+
+- `network_listings`: per listing, `listing_id`, `base` (the repository, or `null` for a model that declares none), `name`, `providers` (peers serving any copy), `price_range` (`{ input: { min, max }, output: { min, max } }`), `best_tokens_per_second` (the fastest this node measured, or `null`), and `copies`, each with `model_id`, `name`, `verified`, `format`, `bits_per_weight`, `file_bytes`, `providers`, `price_range` and `typical_price`.
+- `local_listings`: the same for this device's models, each copy with its own `price`, `shared`, `share_requested` and `peers` (how many peers serve that exact file), and `price_range` across the copies.
+
+Each offer of a network model (`network_models[].offers`) and each of `peers` carries `success_rate`, `tokens_per_second` and `first_token_ms` as this node measured them.
+
 ## Routing
 
 Every inference route (`/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/messages`, and so the chat page, which posts to the first) takes OpenRouter's routing fields where they mean something on this network. They choose among peers only: an engine on this device still answers first in `"auto"` mode, and none of this is sent to a peer.

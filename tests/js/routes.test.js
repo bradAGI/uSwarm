@@ -2,7 +2,10 @@
 // start), the peers it names, a price limit, and models to fall back on, between real nodes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 
 import { postedPrice } from '../../lib/pricing.js';
 import { RECENT_REQUESTS } from '../../lib/provider-score.js';
@@ -17,6 +20,9 @@ const TIMEOUT_MS = 300_000;
 // slow writer waits between tokens: far apart from what llama-server takes for the fixture.
 const SLOW_START_MS = 1500;
 const SLOW_PIECE_MS = 200;
+// Where the fixture's weights come from: the repository its copies below say they were converted from.
+const SOURCE_REPO = 'karpathy/tinyllamas';
+const run = promisify(execFile);
 
 test('a route puts first the cheaper, the faster or the quicker provider where the balanced order would not, and a request\'s peers and price limit are honored', { timeout: TIMEOUT_MS }, async t => {
   const relay = await startRelay(t);
@@ -87,6 +93,65 @@ test('a route puts first the cheaper, the faster or the quicker provider where t
     assert.equal(refused.status, 404, JSON.stringify(refused.body));
   }
   assert.equal((await request(consumer, 'GET', '/api/state')).body.totals.used, before);
+});
+
+test('copies that declare the same source are one listing, which routes across them within a least bits per weight while each file is billed as itself', { timeout: TIMEOUT_MS }, async t => {
+  const dir = await scratchDir();
+  // Two copies of the fixture's weights that say where they were converted from, as llama.cpp's
+  // converter writes it: one at full precision, one quantized to eight bits. The fixture itself says nothing.
+  const source = { 'general.source.repo_url': `https://huggingface.co/${SOURCE_REPO}` };
+  await run('llama-quantize', [MODEL, join(dir, 'q8-bare.gguf'), 'Q8_0']);
+  const [fullCopy, q8Copy] = await Promise.all([
+    rewrittenGguf(MODEL, join(dir, 'full.gguf'), source), rewrittenGguf(join(dir, 'q8-bare.gguf'), join(dir, 'q8.gguf'), source),
+  ]);
+  const [fullEngine, q8Engine, bareEngine, relay] = await Promise.all([
+    ENGINES['llama-server'](t, fullCopy, { alias: 'full' }), ENGINES['llama-server'](t, q8Copy, { alias: 'q8' }), ENGINES['llama-server'](t), startRelay(t),
+  ]);
+  const serving = (engine, price = TOKEN_PRICE) => startNode(t, { ...pinned(relay), ...sharing(engine), model_prices: { [engine.model]: price } });
+  const [full, q8, bare] = await Promise.all([serving(fullEngine, postedPrice(TOKEN_PRICE, 2)), serving(q8Engine), serving(bareEngine)]);
+  const consumerDir = await scratchDir();
+  const consumer = await startNode(t, pinned(relay), consumerDir);
+  await offering(consumer, full, q8, bare);
+  const [fullId, q8Id] = await Promise.all([fullCopy, q8Copy].map(async path => modelIdOf({ kind: 'sha256', value: await sha256OfFile(path) })));
+  const listingId = `hf:${SOURCE_REPO}`;
+
+  const { network_listings: listings } = await stateWhen(consumer, state => state.network_listings.length === 2);
+  const listing = listings.find(entry => entry.listing_id === listingId);
+  assert.deepEqual([listing.base, listing.name, listing.providers], [SOURCE_REPO, SOURCE_REPO, 2]);
+  assert.deepEqual(listing.copies.map(copy => copy.model_id).sort(), [fullId, q8Id].sort());
+  const bits = Object.fromEntries(listing.copies.map(copy => [copy.model_id, copy.bits_per_weight]));
+  assert.ok(bits[q8Id] < 16 && bits[fullId] === 32, JSON.stringify(bits));
+  assert.deepEqual(listing.price_range.output, { min: TOKEN_PRICE.output, max: 2 * TOKEN_PRICE.output });
+  assert.ok(listing.copies.every(copy => copy.format === 'gguf' && copy.providers === 1));
+  // The fixture declares no source: its own listing, under its own id.
+  assert.deepEqual(listings.find(entry => entry.listing_id !== listingId).copies.map(copy => copy.model_id), [MODEL_ID]);
+  // A provider lists its own copy under the same listing.
+  assert.deepEqual(full.sidecar.state().local_listings.map(entry => [entry.listing_id, entry.copies.length]), [[listingId, 1]]);
+
+  const ask = (model, provider, sidecar) => request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model, mode: 'p2p', provider, sidecar });
+  const answeredBy = async (...asked) => {
+    const answer = await ask(...asked);
+    assert.equal(answer.status, 200, JSON.stringify(answer.body));
+    return [answer.body.sidecar.model_id, answer.body.sidecar.peer];
+  };
+  // The cheapest copy answers a listing asked for by price; a least bits per weight leaves it out.
+  assert.deepEqual(await answeredBy(listingId, { sort: 'price' }), [q8Id, idOf(q8)]);
+  assert.deepEqual(await answeredBy(listingId, { sort: 'price' }, { min_bits_per_weight: 16 }), [fullId, idOf(full)]);
+  assert.equal((await ask(listingId, undefined, { min_bits_per_weight: 33 })).status, 404);
+  // One exact file can still be asked for.
+  assert.deepEqual(await answeredBy(q8Id, { sort: 'price' }), [q8Id, idOf(q8)]);
+  // When one copy's provider refuses, another copy answers.
+  q8.sidecar.toggleSharing();
+  assert.deepEqual(await answeredBy(listingId, { sort: 'price' }), [fullId, idOf(full)]);
+  // A node that holds a copy answers a listing from it.
+  const own = await request(full, 'POST', '/v1/chat/completions', { ...CHAT, model: listingId });
+  assert.deepEqual([own.status, own.body.sidecar.mode, own.body.sidecar.model_id], [200, 'local', fullId]);
+
+  // Each reply was billed and receipted as the exact file that gave it.
+  await stateWhen(consumer, state => state.receipts_held === 4);
+  await consumer.close();
+  const receipts = (await readFile(join(consumerDir, 'receipts.jsonl'), 'utf8')).trimEnd().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(receipts.map(receipt => receipt.model_id).sort(), [q8Id, fullId, q8Id, fullId].sort());
 });
 
 test('a request falls back on the models it lists, in order, when one finds no provider that answers, and never once a reply has begun', { timeout: TIMEOUT_MS }, async t => {

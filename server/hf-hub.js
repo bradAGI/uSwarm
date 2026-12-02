@@ -43,8 +43,8 @@ const MAX_LIST_LENGTH = 16;
 const MAX_RECORDS = 1024;
 export const RETRY_BASE_MS = 15 * 60_000;
 export const RETRY_MAX_MS = 7 * 24 * 3_600_000;
-// What a card says of the license and of what the model was made from.
-const CARD_FIELDS = ['license', 'license_name', 'license_link', 'base_model'];
+// What a card says of the license and of what the model was made from, and how.
+const CARD_FIELDS = ['license', 'license_name', 'license_link', 'base_model', 'base_model_relation'];
 // `RateLimit: "api";r=<requests left>;t=<seconds until the window ends>`
 const RATE_LIMIT = /;r=(\d+);t=(\d+)/;
 

@@ -27,33 +27,33 @@ const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] };
 const QWEN_LICENSE = 'https://huggingface.co/Qwen/Qwen2.5-3B-Instruct/blob/main/LICENSE';
 // What each saved answer declares, and the terms that follow: the name of a license this node has read, or 'unknown'.
 const DECLARED = {
-  permissive: { card: { license: 'apache-2.0', license_name: null, license_link: null, base_model: null }, terms: 'Apache-2.0' },
+  permissive: { card: { license: 'apache-2.0', license_name: null, license_link: null, base_model: null, base_model_relation: null }, terms: 'Apache-2.0' },
   'conversion-with-license': {
-    card: { license: 'apache-2.0', license_name: null, license_link: 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/blob/main/LICENSE', base_model: 'Qwen/Qwen2.5-0.5B' },
+    card: { license: 'apache-2.0', license_name: null, license_link: 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/blob/main/LICENSE', base_model: 'Qwen/Qwen2.5-0.5B', base_model_relation: null },
     terms: 'Apache-2.0',
   },
-  'conversion-without-license': { card: { license: null, license_name: null, license_link: null, base_model: 'deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B' }, terms: 'unknown' },
-  'named-license': { card: { license: 'other', license_name: 'qwen-research', license_link: QWEN_LICENSE, base_model: 'Qwen/Qwen2.5-3B' }, terms: 'Qwen Research License' },
+  'conversion-without-license': { card: { license: null, license_name: null, license_link: null, base_model: 'deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B', base_model_relation: null }, terms: 'unknown' },
+  'named-license': { card: { license: 'other', license_name: 'qwen-research', license_link: QWEN_LICENSE, base_model: 'Qwen/Qwen2.5-3B', base_model_relation: null }, terms: 'Qwen Research License' },
   // The same repository some commits earlier, when it named its license otherwise.
-  'named-license-earlier-revision': { card: { license: 'other', license_name: 'tongyi-qianwen-research', license_link: QWEN_LICENSE, base_model: 'Qwen/Qwen2.5-3B' }, terms: 'unknown' },
-  'named-license-relative-link': { card: { license: 'other', license_name: 'deepseek', license_link: 'LICENSE', base_model: null }, terms: 'unknown' },
-  other: { card: { license: 'other', license_name: null, license_link: null, base_model: null }, terms: 'unknown' },
-  gated: { card: { license: 'gemma', license_name: null, license_link: null, base_model: 'google/gemma-2-2b' }, terms: 'Gemma Terms of Use' },
-  'renamed-target': { card: { license: 'apache-2.0', license_name: null, license_link: null, base_model: null }, terms: 'Apache-2.0' },
+  'named-license-earlier-revision': { card: { license: 'other', license_name: 'tongyi-qianwen-research', license_link: QWEN_LICENSE, base_model: 'Qwen/Qwen2.5-3B', base_model_relation: null }, terms: 'unknown' },
+  'named-license-relative-link': { card: { license: 'other', license_name: 'deepseek', license_link: 'LICENSE', base_model: null, base_model_relation: null }, terms: 'unknown' },
+  other: { card: { license: 'other', license_name: null, license_link: null, base_model: null, base_model_relation: null }, terms: 'unknown' },
+  gated: { card: { license: 'gemma', license_name: null, license_link: null, base_model: 'google/gemma-2-2b', base_model_relation: null }, terms: 'Gemma Terms of Use' },
+  'renamed-target': { card: { license: 'apache-2.0', license_name: null, license_link: null, base_model: null, base_model_relation: null }, terms: 'Apache-2.0' },
   // A conversion whose card at this revision declares neither a license nor a base.
-  'no-license-stated': { card: { license: null, license_name: null, license_link: null, base_model: null }, terms: 'unknown' },
+  'no-license-stated': { card: { license: null, license_name: null, license_link: null, base_model: null, base_model_relation: null }, terms: 'unknown' },
   // Conversions labeled with a license their base does not declare: real cards, found on the hub on 2026-11-19.
   'relabeled-forbidding': {
-    card: { license: 'apache-2.0', license_name: null, license_link: 'https://mistral.ai/licences/MNPL-0.1.md', base_model: 'mistralai/Codestral-22B-v0.1' },
+    card: { license: 'apache-2.0', license_name: null, license_link: 'https://mistral.ai/licences/MNPL-0.1.md', base_model: 'mistralai/Codestral-22B-v0.1', base_model_relation: null },
     terms: 'Apache-2.0',
   },
-  'relabeled-with-conditions': { card: { license: 'apache-2.0', license_name: null, license_link: null, base_model: 'NousResearch/Meta-Llama-3-8B' }, terms: 'Apache-2.0' },
+  'relabeled-with-conditions': { card: { license: 'apache-2.0', license_name: null, license_link: null, base_model: 'NousResearch/Meta-Llama-3-8B', base_model_relation: null }, terms: 'Apache-2.0' },
 };
 // The current cards of the bases those conversions name, as a node that holds no revision of them asks for them.
 const BASES = {
-  'base-agreeing': { card: { license: 'apache-2.0', license_name: null, license_link: 'https://huggingface.co/Qwen/Qwen2.5-0.5B/blob/main/LICENSE', base_model: null }, terms: 'Apache-2.0' },
-  'base-forbidding': { card: { license: 'other', license_name: 'mnpl', license_link: 'https://mistral.ai/licences/MNPL-0.1.md', base_model: null }, terms: 'Mistral Non-Production License' },
-  'base-with-conditions': { card: { license: 'other', license_name: 'llama3', license_link: 'LICENSE', base_model: null }, terms: 'Meta Llama 3 Community License' },
+  'base-agreeing': { card: { license: 'apache-2.0', license_name: null, license_link: 'https://huggingface.co/Qwen/Qwen2.5-0.5B/blob/main/LICENSE', base_model: null, base_model_relation: null }, terms: 'Apache-2.0' },
+  'base-forbidding': { card: { license: 'other', license_name: 'mnpl', license_link: 'https://mistral.ai/licences/MNPL-0.1.md', base_model: null, base_model_relation: null }, terms: 'Mistral Non-Production License' },
+  'base-with-conditions': { card: { license: 'other', license_name: 'llama3', license_link: 'LICENSE', base_model: null, base_model_relation: null }, terms: 'Meta Llama 3 Community License' },
 };
 const NOT_A_MODEL = ['renamed', 'missing-repo', 'missing-revision'];
 const KNOWN_LICENSES = 7;
@@ -122,7 +122,7 @@ test('the hub\'s answers about real repositories are read for what their cards d
 
 test('an answer is taken only in the shapes a card has, and within bounds', () => {
   const read = cardData => cardFromModelInfo(JSON.stringify({ id: 'someone/model', cardData }));
-  const nothing = { license: null, license_name: null, license_link: null, base_model: null };
+  const nothing = { license: null, license_name: null, license_link: null, base_model: null, base_model_relation: null };
 
   assert.deepEqual(read({ license: { id: 'mit' }, license_name: 7, license_link: ['a', 5], base_model: true }), nothing);
   assert.deepEqual(read({ license: 'x'.repeat(10_000), base_model: Array(1000).fill('someone/base') }), nothing);

@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # llama.cpp's own Linux build; the tests run llama-server and llama-gguf-split.
+  # llama.cpp's own Linux build; the tests run llama-server, llama-gguf-split and llama-quantize.
   LLAMA_CPP_BUILD: b12870
 
 jobs:

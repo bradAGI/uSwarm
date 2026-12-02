@@ -616,8 +616,8 @@ const FULL_CHAT = {
 const FINGERPRINT = { kind: 'sha256', value: 'ab'.repeat(32) };
 const CATALOG_ENTRY = {
   model_id: 'f'.repeat(64), name: 'qwen2.5:0.5b', price: { input: 100_000, output: 400_000 }, fingerprint: FINGERPRINT, verified: true,
-  parameters: 494_032_768, bits_per_weight: 6.44, file_bytes: 397_821_952, active_bytes: 120_000_000, declared_name: 'Qwen2.5 0.5B Instruct', license: 'apache-2.0',
-  loaded: true, ollama_tag: 'qwen2.5:0.5b',
+  parameters: 494_032_768, bits_per_weight: 6.44, format: 'gguf', converted_from: 'qwen/qwen2.5-0.5b-instruct', file_bytes: 397_821_952, active_bytes: 120_000_000,
+  declared_name: 'Qwen2.5 0.5B Instruct', license: 'apache-2.0', loaded: true, ollama_tag: 'qwen2.5:0.5b',
   capabilities: ['chat', 'completions', 'tools'],
 };
 const WANTED_ENTRY = { model_id: 'f'.repeat(64), name: 'qwen2.5:0.5b', fingerprint: FINGERPRINT, ollama_tag: 'hf.co/org/model:Q4_K_M' };
@@ -626,7 +626,7 @@ const VALID_MESSAGES = [
   { type: 'announce', nickname: 'ada' },
   { type: 'announce', nickname: '' },
   { type: 'peers', peers: [{ peer_id: 'b'.repeat(32), address: 'endpointabc' }] },
-  { type: 'catalog', models: [CATALOG_ENTRY, { ...CATALOG_ENTRY, fingerprint: null, verified: false, parameters: null, bits_per_weight: null, file_bytes: null, active_bytes: null, declared_name: null, license: null, loaded: false, ollama_tag: null, capabilities: [] }] },
+  { type: 'catalog', models: [CATALOG_ENTRY, { ...CATALOG_ENTRY, fingerprint: null, verified: false, parameters: null, bits_per_weight: null, format: null, converted_from: null, file_bytes: null, active_bytes: null, declared_name: null, license: null, loaded: false, ollama_tag: null, capabilities: [] }] },
   { type: 'wanted', models: [WANTED_ENTRY, { model_id: 'e'.repeat(64), name: null, fingerprint: null, ollama_tag: null }] },
   { type: 'wanted', models: [] },
   { type: 'request', job_id: 'job1', model_id: 'f'.repeat(40), price: { input: 3, output: 12 }, nonce: 'bm9uY2U=', request: FULL_CHAT },
@@ -784,7 +784,7 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
       {
         model_id: '"><img src=x>', name: 9, price: { ...PRICE, per_request: 5 }, extra: 'dropped', verified: true, fingerprint: { kind: 'sha256', value: 'short' },
         file_bytes: '<b>', active_bytes: 5, parameters: -4, bits_per_weight: 1e300, declared_name: 'x'.repeat(5000), license: ['mit'],
-        loaded: 'yes', ollama_tag: 'x; rm -rf /',
+        loaded: 'yes', ollama_tag: 'x; rm -rf /', format: 'pickle', converted_from: 'https://huggingface.co/Qwen/Qwen3-0.6B',
       },
       // A model nobody could bill for is not listed at all.
       ...[undefined, 0, -3, 2.5, '2', 1e300, 2, { input: 2 }, { input: 2, output: 0 }, { input: -1, output: 2 }].map(price => ({ model_id: 'm', name: 'unpriced', price }))],
@@ -792,7 +792,7 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
   // What is left of an entry is of the right type or absent, and an entry is fingerprinted only by a fingerprint that holds up.
   assert.deepEqual(catalog.models, [{
     model_id: '"><img src=x>', name: '', price: PRICE, fingerprint: null, verified: false,
-    parameters: null, bits_per_weight: null, file_bytes: null, active_bytes: null, declared_name: null, license: null, loaded: null, ollama_tag: null, capabilities: [],
+    parameters: null, bits_per_weight: null, format: null, converted_from: null, file_bytes: null, active_bytes: null, declared_name: null, license: null, loaded: null, ollama_tag: null, capabilities: [],
   }]);
   // The active size is part of the file: a claim of more, or of none, leaves the size of the file.
   const sized = activeBytes => parseMessage(JSON.stringify({ type: 'catalog', models: [{ ...CATALOG_ENTRY, active_bytes: activeBytes }] })).models[0].active_bytes;

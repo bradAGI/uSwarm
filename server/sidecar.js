@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 
 import { ACTIVITY_PERIODS, activityRows, dayOf, periodStart } from '../lib/activity.js';
+import { isListingId, listingOf, localListings, meetsBits, networkListings } from '../lib/listings.js';
 import { farAboveTypical, suggestedPrice } from '../lib/pricing.js';
 import { DEFAULT_ROUTE, Reply } from '../lib/protocol.js';
 import { replySpeed } from '../lib/provider-score.js';
@@ -118,22 +119,27 @@ export class Sidecar extends EventEmitter {
     const local = new Set(this.#registry.models().map(model => model.model_id));
     const { engine_keys: keys, ...settings } = this.#settings.all();
     const onNetwork = this.#network.models();
+    const networkModels = onNetwork.filter(model => !local.has(model.model_id));
     const peers = this.#network.peers();
+    const engines = this.#registry.status().map(engine => ({
+      ...engine,
+      // Whether the engine has a key of its own; the key itself never leaves the node.
+      has_key: Object.hasOwn(keys, engine.url),
+      models: engine.models.map(model => this.#localModel(model, onNetwork)),
+      // The helper machines a cluster engine spreads its model across; null for any other engine.
+      cluster: this.#cluster.engineAt(engine.url),
+    }));
     return {
       peer_id: this.#identity.peerId,
       // The page never gets the RPC URL back whole: it can carry a key.
       settings: { ...settings, payment_rpc_url: maskedUrl(settings.payment_rpc_url) },
       payments: this.#cashier.state(),
-      engines: this.#registry.status().map(engine => ({
-        ...engine,
-        // Whether the engine has a key of its own; the key itself never leaves the node.
-        has_key: Object.hasOwn(keys, engine.url),
-        models: engine.models.map(model => this.#localModel(model, onNetwork)),
-        // The helper machines a cluster engine spreads its model across; null for any other engine.
-        cluster: this.#cluster.engineAt(engine.url),
-      })),
+      engines,
       // A model an engine here serves is never listed as a network model.
-      network_models: onNetwork.filter(model => !local.has(model.model_id)),
+      network_models: networkModels,
+      // The same models as listings of their copies (lib/listings.js).
+      network_listings: networkListings(networkModels),
+      local_listings: localListings(engines.flatMap(engine => engine.models)),
       peers,
       groups: this.#groups.list().map(group => ({
         ...group,
@@ -381,10 +387,11 @@ export class Sidecar extends EventEmitter {
   }
 
   async #inferModel({ model, request, mode, route, onDelta, signal }) {
-    const local = model === undefined
-      ? this.#registry.entries()[0]
-      : this.#registry.find(model);
-    if (model === undefined && !local) throw new ChatError(400, 'Name a model: no engine on this device serves one');
+    const onNetwork = this.#network.models();
+    const { locals, remotes } = this.#copiesOf(model, onNetwork);
+    if (model === undefined && !locals.length) throw new ChatError(400, 'Name a model: no engine on this device serves one');
+    // A copy here that is below the request's least bits per weight is passed over, as a peer's would be.
+    const local = locals.find(({ model: own }) => meetsBits(own.facts.bits_per_weight, route.min_bits_per_weight));
     const streamAs = name => ({ signal, onDelta: delta => onDelta?.(delta, name) });
     try {
       if (local && mode !== 'p2p') {
@@ -392,21 +399,21 @@ export class Sidecar extends EventEmitter {
         return { ...result, model: local.model.name, model_id: local.model.model_id, source: 'local', peer: null, nickname: null, price: null, credits: 0 };
       }
       if (mode === 'local') throw new ChatError(404, `No engine on this device serves "${model}"`);
-      const onNetwork = this.#network.models();
-      const remote = local?.model ?? onNetwork.find(m => m.model_id === model) ?? onNetwork.find(m => m.name === model);
-      if (!remote) {
+      if (!remotes.length) {
+        // A listing is not a model anyone could serve as such, so nobody is told it was wanted.
         if (MODEL_ID.test(model)) this.#network.wantedHere(model);
-        else this.#network.wantedHere(modelIdOf(null, model), model);
+        else if (!isListingId(model)) this.#network.wantedHere(modelIdOf(null, model), model);
         throw new ChatError(404, `No engine or peer serves "${model}"`);
       }
       try {
-        const result = await this.#network.infer([remote.model_id], request, { route, ...streamAs(remote.name) });
-        return { ...result, model: remote.name, source: 'p2p' };
+        const result = await this.#network.infer(remotes.map(remote => remote.model_id), request, { route, ...streamAs(remotes.length > 1 ? model : remotes[0].name) });
+        return { ...result, model: remotes.find(remote => remote.model_id === result.model_id).name, source: 'p2p' };
       } catch (e) {
         // Nobody served it: that is demand, unless the content was declined, no peer could do what
-        // was asked, the request's own rules left no peer to ask, the asker left, or the model is held here.
+        // was asked, the request's own rules left no peer to ask, the asker left, the model is held
+        // here, or what was asked for is a listing and not a model.
         const demand = e instanceof PeerError && !(e instanceof PeerDeclinedContent) && !(e instanceof PeerIncapable) && !(e instanceof PeerExcluded);
-        if (demand && !signal?.aborted && !local) this.#network.wantedHere(remote.model_id);
+        if (demand && !signal?.aborted && !locals.length && remotes.length === 1) this.#network.wantedHere(remotes[0].model_id);
         throw e;
       }
     } catch (e) {
@@ -417,6 +424,27 @@ export class Sidecar extends EventEmitter {
       if (e instanceof EngineError || e instanceof PeerError) throw new ChatError(502, e.message);
       throw e;
     }
+  }
+
+  // What a request's `model` names: the engines here that serve it (`locals`, registry entries)
+  // and the models to ask peers for (`remotes`, each { model_id, name }). Without a model it is
+  // the first model here; a listing (lib/listings.js) is every copy here and on the network; an
+  // id or a name is the one exact model it names, here first, else the one the most peers serve
+  // under that name.
+  #copiesOf(model, onNetwork) {
+    if (model === undefined) {
+      const first = this.#registry.entries().slice(0, 1);
+      return { locals: first, remotes: first.map(entry => entry.model) };
+    }
+    if (isListingId(model)) {
+      const inListing = copy => listingOf(copy).listing_id === model;
+      const locals = this.#registry.entries().filter(({ model: own }) => inListing({ ...own, converted_from: own.facts.converted_from }));
+      const held = new Set(locals.map(entry => entry.model.model_id));
+      return { locals, remotes: [...locals.map(entry => entry.model), ...onNetwork.filter(other => inListing(other) && !held.has(other.model_id))] };
+    }
+    const local = this.#registry.find(model);
+    const remote = local?.model ?? onNetwork.find(other => other.model_id === model) ?? onNetwork.find(other => other.name === model);
+    return { locals: local ? [local] : [], remotes: remote ? [remote] : [] };
   }
 
   // An engine that fails midway leaves a reply that is cut short, not one to throw away. It is
