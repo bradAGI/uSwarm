@@ -85,7 +85,8 @@ test('an offer that claims more than the consumer measured is not signed, and ea
   const { jobId, served, used } = exchange(provider, consumer);
   const offer = await provider.accounting.served(served, { ...BILL, reply: 11 });
   await consumer.accounting.used(used, BILL);
-  assert.deepEqual(await consumer.accounting.offered(provider.peer.peerId, jobId, offer), { refused: 'completion_tokens' });
+  // The refusal names the model, so the provider is held to have failed at that model.
+  assert.deepEqual(await consumer.accounting.offered(provider.peer.peerId, jobId, offer), { refused: 'completion_tokens', modelId: used.modelId });
   assert.deepEqual([provider.ledger.account(consumer.peer.peerId).served, consumer.ledger.account(provider.peer.peerId).used], [28, 26]);
   assert.deepEqual([provider.accounting.receiptsHeld, consumer.accounting.receiptsHeld], [0, 0]);
 

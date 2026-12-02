@@ -11,8 +11,8 @@ import { postedPrice } from '../../lib/pricing.js';
 import { RECENT_REQUESTS } from '../../lib/provider-score.js';
 import { modelIdOf } from '../../server/engines.js';
 import {
-  CHAT, ENGINES, MODEL, MODEL_ID, TOKEN_PRICE, idOf, offering, pinned, request, rewrittenGguf, scratchDir, sha256OfFile, sharing,
-  startKeyedEngine, startNode, startRelay, startUsagelessEngine, stateWhen,
+  CHAT, ENGINES, MODEL, MODEL_ID, TOKEN_MAX_PRICE, TOKEN_PRICE, idOf, offering, pinned, pushedStateWhen, request, rewrittenGguf, scratchDir,
+  sha256OfFile, sharing, startKeyedEngine, startNode, startNodeProcess, startRelay, startUsagelessEngine, stateWhen,
 } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;
@@ -63,8 +63,8 @@ test('a route puts first the cheaper, the faster or the quicker provider where t
   const quickStart = await ask({ ...starters, sort: { by: 'latency' } });
   assert.equal(quickStart.peer, idOf(fast));
   assert.ok(quickStart.first_token_ms < SLOW_START_MS, JSON.stringify(quickStart));
-  const seen = (await request(consumer, 'GET', '/api/state')).body.peers;
-  const firstToken = node => seen.find(peer => peer.peer_id === idOf(node)).first_token_ms;
+  const seen = (await request(consumer, 'GET', '/api/state')).body.network_models[0].offers;
+  const firstToken = node => seen.find(offer => offer.peer_id === idOf(node)).first_token_ms;
   assert.ok(firstToken(slowStart) >= SLOW_START_MS && firstToken(fast) < SLOW_START_MS, JSON.stringify(seen));
 
   // Every route the state offers a page is one a request may ask for.
@@ -193,4 +193,73 @@ test('a request falls back on the models it lists, in order, when one finds no p
   const none = await ask({ model: MODEL_ID, models: [otherId], provider: { ignore: [idOf(stories)] } });
   assert.equal(none.status, 503, JSON.stringify(none.body));
   assert.equal((await ask({ models: [otherId, 'nobody-serves-this'] })).status, 404);
+});
+
+test('what a provider answered is kept per model: each offer has its own speed and first token, a model never asked has none, and the fastest is chosen per model across a restart', { timeout: TIMEOUT_MS }, async t => {
+  const dir = await scratchDir();
+  // A second model: the fixture's tensors under other metadata, a different file that still loads.
+  const other = await rewrittenGguf(MODEL, join(dir, 'other.gguf'), { 'general.name': 'other' });
+  const otherId = modelIdOf({ kind: 'sha256', value: await sha256OfFile(other) });
+  // Each provider writes one of the two models fast and the other slowly, the other way round
+  // from the other provider, so that one figure per provider would put the same one first for both.
+  const [relay, fastFixture, slowOther, slowFixture, fastOther] = await Promise.all([
+    startRelay(t),
+    ENGINES['llama-server'](t),
+    startKeyedEngine(t, '', 'slow-other', other, { piecePauseMs: SLOW_PIECE_MS }),
+    startKeyedEngine(t, '', 'slow-fixture', MODEL, { piecePauseMs: SLOW_PIECE_MS }),
+    ENGINES['llama-server'](t, other, { alias: 'other' }),
+  ]);
+  const serving = (nickname, ...engines) => startNode(t, {
+    ...pinned(relay), nickname, engines: engines.map(engine => engine.url), shared_models: engines.map(engine => engine.model),
+    model_prices: Object.fromEntries(engines.map(engine => [engine.model, TOKEN_PRICE])),
+  });
+  const [first, second] = await Promise.all([serving('first', fastFixture, slowOther), serving('second', slowFixture, fastOther)]);
+  const consumerDir = await scratchDir();
+  const consumerOptions = ['--nostr-relays', relay.url, '--dht-bootstrap', '', '--iroh-relays', '', '--no-license-lookup', '--spot-check-every', '0', '--max-price', String(TOKEN_MAX_PRICE)];
+  const bothServed = state => [MODEL_ID, otherId].every(modelId => state.network_models.find(model => model.model_id === modelId)?.offers.length === 2);
+  let consumer = await startNodeProcess(t, consumerDir, consumerOptions);
+  await pushedStateWhen(consumer, bothServed);
+  const ask = async (model, provider) => {
+    const answer = await request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model, mode: 'p2p', provider });
+    assert.equal(answer.status, 200, JSON.stringify(answer.body));
+    return answer.body.sidecar.peer;
+  };
+  const state = async () => (await request(consumer, 'GET', '/api/state')).body;
+  const offer = (seen, modelId, node) => seen.network_models.find(model => model.model_id === modelId).offers.find(entry => entry.peer_id === idOf(node));
+  const figures = ({ success_rate, tokens_per_second, first_token_ms }) => ({ success_rate, tokens_per_second, first_token_ms });
+
+  for (const node of [first, second]) assert.equal(await ask(MODEL_ID, { only: [idOf(node)] }), idOf(node));
+  const askedOnce = await state();
+  // The model nobody was asked for has no figures, though both its providers answered for the other one.
+  for (const node of [first, second]) {
+    assert.deepEqual(figures(offer(askedOnce, otherId, node)), { success_rate: null, tokens_per_second: null, first_token_ms: null });
+    assert.equal(offer(askedOnce, MODEL_ID, node).success_rate, 1);
+    assert.equal(askedOnce.peers.find(peer => peer.peer_id === idOf(node)).success_rate, 1);
+  }
+  assert.equal(askedOnce.network_listings.find(listing => listing.listing_id === otherId).best_tokens_per_second, null);
+  assert.ok(offer(askedOnce, MODEL_ID, first).tokens_per_second > offer(askedOnce, MODEL_ID, second).tokens_per_second, JSON.stringify(askedOnce.network_models));
+
+  for (const node of [first, second]) assert.equal(await ask(otherId, { only: [idOf(node)] }), idOf(node));
+  const learned = await state();
+  const speed = (modelId, node) => offer(learned, modelId, node).tokens_per_second;
+  // Each provider's two offers carry what each model did, not one figure for the provider.
+  assert.ok(speed(MODEL_ID, first) > speed(otherId, first) && speed(otherId, second) > speed(MODEL_ID, second), JSON.stringify(learned.network_models));
+  assert.notEqual(offer(learned, otherId, first).first_token_ms, null);
+  assert.equal(learned.network_listings.find(listing => listing.listing_id === otherId).best_tokens_per_second, speed(otherId, second));
+
+  // The fastest writer of each model is asked first for it.
+  assert.equal(await ask(MODEL_ID, { sort: 'throughput' }), idOf(first));
+  assert.equal(await ask(otherId, { sort: 'throughput' }), idOf(second));
+  const before = await state();
+  await consumer.stop();
+  // Figures only: nothing of what was asked or answered is kept.
+  assert.ok(!(await readFile(join(consumerDir, 'network-memory.json'), 'utf8')).includes(CHAT.messages[0].content));
+
+  consumer = await startNodeProcess(t, consumerDir, consumerOptions);
+  const restarted = await pushedStateWhen(consumer, bothServed);
+  for (const modelId of [MODEL_ID, otherId]) {
+    for (const node of [first, second]) assert.deepEqual(figures(offer(restarted, modelId, node)), figures(offer(before, modelId, node)));
+  }
+  assert.equal(await ask(MODEL_ID, { sort: 'throughput' }), idOf(first));
+  assert.equal(await ask(otherId, { sort: 'throughput' }), idOf(second));
 });

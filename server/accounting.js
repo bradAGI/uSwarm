@@ -197,15 +197,17 @@ export class Accounting extends EventEmitter {
   }
 
   // Answers a provider's offer. Resolves to `{ receipt }`, signed by both and stored, when it
-  // says what this node worked out for itself; to `{ refused }` naming what differs when it
-  // does not; and to null when no reply of that peer's is waiting for an offer.
+  // says what this node worked out for itself; to `{ refused, modelId }` naming what differs,
+  // and the model the reply was of, when it does not; and to null when no reply of that peer's
+  // is waiting for an offer.
   async offered(peerId, jobId, offer) {
     const key = keyOf(peerId, jobId);
     const expected = this.#expected.get(key);
     if (!expected) return null;
     this.#expected.delete(key);
     const answer = await countersign(offer, expected, this.#identity.privateKey);
-    if (answer.receipt) await this.learn(answer.receipt);
+    if (answer.refused) return { ...answer, modelId: expected.model_id };
+    await this.learn(answer.receipt);
     return answer;
   }
 
