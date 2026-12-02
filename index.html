@@ -729,7 +729,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <div class="inline"><input type="number" id="s-price_floor" min="0" step="any" aria-describedby="s-price_floor-unit"><span class="unit" id="s-price_floor-unit">× each model's usual price</span></div>
         <label for="s-price_ceiling">When busy, rise to</label>
         <div class="inline"><input type="number" id="s-price_ceiling" min="0" step="any" aria-describedby="s-price_ceiling-unit"><span class="unit" id="s-price_ceiling-unit">× each model's usual price</span></div>
-        <p class="hint">A model's usual price is the one you set for it under Models, or else the one its size suggests: 20,000 credits per million tokens written for each gigabyte of the weights it reads for a token, and a quarter of that per million read. Demand moves it between these two.</p>
+        <p class="hint">A model's usual price is the one you set for it under Models, or else the one its size suggests: 2 credits per million tokens written for each gigabyte of the weights it reads for a token, and a quarter of that per million read. Demand moves it between these two.</p>
         <h3>Content check</h3>
         <label for="s-moderation_model">Safety model for peer requests</label><input type="text" id="s-moderation_model" maxlength="256" placeholder="None, for example llama-guard3:1b" spellcheck="false">
         <p class="hint">A model one of your engines serves; while it cannot answer, peer requests are refused.</p>
@@ -740,7 +740,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <div class="inline"><input type="number" id="s-max_price" min="0" step="any" aria-describedby="s-max_price-unit"><span class="unit" id="s-max_price-unit">× what others charge</span></div>
         <p class="hint">A peer asking more than this times what others ask for the same model, to read or to write, is skipped.</p>
         <label for="s-price_cap_per_million">Never pay more than</label>
-        <div class="inline"><input type="text" inputmode="numeric" id="s-price_cap_per_million" spellcheck="false" aria-describedby="s-price_cap_per_million-unit"><span class="unit" id="s-price_cap_per_million-unit">credits per million tokens</span></div>
+        <div class="inline"><input type="text" inputmode="decimal" id="s-price_cap_per_million" spellcheck="false" aria-describedby="s-price_cap_per_million-unit"><span class="unit" id="s-price_cap_per_million-unit">credits per million tokens</span></div>
         <p class="hint">A ceiling on what reading and writing may each cost, which holds whatever a peer claims about its model.</p>
         <label for="s-spot_check_every">Check a provider's answer once every</label>
         <div class="inline"><input type="number" id="s-spot_check_every" min="0" step="1" aria-describedby="s-spot_check_every-unit"><span class="unit" id="s-spot_check_every-unit">requests</span></div>
@@ -802,7 +802,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <label for="k-name">Name</label><input type="text" id="k-name" maxlength="64" placeholder="Who it is for">
         <label for="k-requests_per_minute">Most requests a minute</label><input type="number" id="k-requests_per_minute" min="1" step="1" placeholder="No limit">
         <label for="k-tokens_per_day">Most tokens a day (UTC)</label><input type="text" inputmode="numeric" id="k-tokens_per_day" spellcheck="false" placeholder="No limit, or such as 200k">
-        <label for="k-max_price_per_million">Most a peer may ask, in credits per million tokens</label><input type="text" inputmode="numeric" id="k-max_price_per_million" spellcheck="false" placeholder="No limit, or such as 2M">
+        <label for="k-max_price_per_million">Most a peer may ask, in credits per million tokens</label><input type="text" inputmode="decimal" id="k-max_price_per_million" spellcheck="false" placeholder="No limit, or such as 200">
         <label for="k-models">Models it may use, one per line, as the API names them</label><textarea id="k-models" rows="2" placeholder="Every model" spellcheck="false"></textarea>
         <div class="inline"><button type="button" class="btn" id="k-create">Create key</button></div>
         <div class="group" id="k-made" hidden>
@@ -815,11 +815,11 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 
       <div class="group" data-section="advanced" role="tabpanel" hidden>
         <h3>Credit</h3>
-        <label for="s-newcomer_credit">Credits for a new peer</label><input type="text" inputmode="numeric" id="s-newcomer_credit" spellcheck="false">
+        <label for="s-newcomer_credit">Credits for a new peer</label><input type="text" inputmode="decimal" id="s-newcomer_credit" spellcheck="false">
         <p class="hint">Credit a peer you know nothing about may use before it has served anyone.</p>
-        <label for="s-receipt_credit_cap">Most credits for work done for others</label><input type="text" inputmode="numeric" id="s-receipt_credit_cap" spellcheck="false">
+        <label for="s-receipt_credit_cap">Most credits for work done for others</label><input type="text" inputmode="decimal" id="s-receipt_credit_cap" spellcheck="false">
         <p class="hint">Work your node knows of only from receipts counts up to this much at a time.</p>
-        <label for="s-newcomer_credit_budget">Most credits all new peers may owe together</label><input type="text" inputmode="numeric" id="s-newcomer_credit_budget" spellcheck="false">
+        <label for="s-newcomer_credit_budget">Most credits all new peers may owe together</label><input type="text" inputmode="decimal" id="s-newcomer_credit_budget" spellcheck="false">
         <p class="hint">New identities share this one allowance, however many there are.</p>
         <label>Unsigned receipts</label><p class="muted">A peer that leaves <span id="unsigned-limit"></span> in a row unsigned is not served again until your node restarts.</p>
         <h3>Spot checks</h3>
@@ -857,7 +857,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <p class="hint" id="p-rpc-note"></p>
 
       <h3>When you accept payments</h3>
-      <p class="hint">A payment buys credits with you, 1,000,000 for each 1 USDC, to be spent on your service alone and never paid back.</p>
+      <p class="hint">A payment buys credits with you, one for each 0.01 USDC, to be spent on your service alone and never paid back.</p>
       <label for="p-payment_min_sale">Smallest payment to ask for, in USDC</label><input type="text" inputmode="decimal" id="p-payment_min_sale" spellcheck="false">
       <p class="hint">So that a payment is worth its transaction fee.</p>
       <label>Who settles what you are paid</label>
@@ -931,7 +931,7 @@ import { markdownBlocks } from './lib/markdown.js';
 import { engineHost, needsAttention, servesNothing, shareChoice, shareState } from './lib/model-status.js';
 import { modelName, titleOf } from './lib/model-name.js';
 import { restoredColumns } from './lib/model-view.js';
-import { TOKEN_DECIMALS, compactCredits, formatCredits, formatTokenAmount, fromBaseUnits, toBaseUnits, typedCredits } from './lib/money.js';
+import { CREDIT_DECIMALS, TOKEN_DECIMALS, UNITS_PER_CREDIT, compactCredits, formatCredits, formatTokenAmount, fromBaseUnits, toBaseUnits, typedCount, typedCredits } from './lib/money.js';
 import { STATED_QUANTIZATIONS, UNKNOWN_LEVEL } from './lib/quantization.js';
 import { sseEvents } from './lib/sse.js';
 
@@ -950,12 +950,12 @@ const part = id => ({
 });
 const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 const peerName = ({ nickname, peer_id }) => (nickname ? `${nickname} (${peer_id.slice(0, 8)})` : peer_id.slice(0, 16));
-// Credits as a person reads them, with their unit ("1 credit", "2,000 credits").
-const creditsText = credits => `${formatCredits(credits)} credit${Math.round(credits) === 1 ? '' : 's'}`;
-// Credits as typed ("20,000,000" or "20M"). Text that is not a whole number of credits is sent as
-// it is, for the node to refuse.
+// Base units of credit as the credits a person reads, with their unit ("1 credit", "0.2 credits").
+const creditsText = units => `${formatCredits(units)} credit${Math.round(units) === UNITS_PER_CREDIT ? '' : 's'}`;
+// The base units of credits as typed ("2,000", "0.2" or "1.5k"). Text that is no amount of credits
+// is sent as typed, for the node to refuse.
 const creditsTyped = text => typedCredits(text) ?? text;
-// A price, `{ input, output }` in credits per million tokens: what reading and what writing cost.
+// A price, `{ input, output }` in base units of credit per million tokens, as credits: what reading and what writing cost.
 const priceText = ({ input, output }) => `${formatCredits(input)} in · ${formatCredits(output)} out`;
 
 const SIZE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -1360,11 +1360,11 @@ function quantizationFact(model) {
 const PRICE_PARTS = [['input', 'Input / M', 'to read'], ['output', 'Output / M', 'to write']];
 
 // The owner's own base price for a local model, in place of the one its size suggests, in
-// whole credits per million tokens.
+// credits per million tokens.
 function ownPriceFact(model) {
   const set = state.settings.model_base_prices[model.name] ?? {};
   const fields = PRICE_PARTS.map(([part, label, verb]) =>
-    `<span class="muted">${label}</span> <input type="text" inputmode="numeric" id="model-price-${part}" value="${set[part] === undefined ? '' : formatCredits(set[part])}" placeholder="${formatCredits(model.suggested_price[part])}" aria-label="Your base price ${verb} a million tokens, in credits">`).join(' ');
+    `<span class="muted">${label}</span> <input type="text" inputmode="decimal" id="model-price-${part}" value="${set[part] === undefined ? '' : formatCredits(set[part])}" placeholder="${formatCredits(model.suggested_price[part])}" aria-label="Your base price ${verb} a million tokens, in credits">`).join(' ');
   return ['Your prices', `<span class="inline">${fields}<button class="btn" data-set-price="${esc(model.name)}">Set</button></span>
     <span class="muted">Credits per million tokens, before demand moves them. Either left empty is the one its size suggests: ${priceText(model.suggested_price)}.</span>`];
 }
@@ -1632,7 +1632,7 @@ function providersTable(listingId, copies) {
 
 // A listing's price as a range: "from" its lowest on the network, where a buyer pays the one it
 // is answered by; lowest to highest for this device's own copies, each priced by its owner.
-// It is shown where space is tight, so in compact credits ("150k").
+// It is shown where space is tight, so in compact credits ("1.5k").
 function rangeText(range, part, local) {
   const { min, max } = range[part];
   if (min === max) return compactCredits(min);
@@ -2122,7 +2122,7 @@ $('models-tbody').addEventListener('change', e => {
 });
 // Saves one model's entry in a per-model setting from its fields in the details pane: `entry`
 // is what the fields say, or undefined when they are empty, which removes the entry.
-async function setPerModel(button, setting, fields, name, entry) {
+async function setPerModel(button, setting, fields, name, entry, invalid) {
   const values = { ...state.settings[setting] };
   if (entry === undefined) delete values[name];
   else values[name] = entry;
@@ -2133,7 +2133,7 @@ async function setPerModel(button, setting, fields, name, entry) {
   } catch (err) {
     for (const field of fields) {
       field.setAttribute('aria-invalid', 'true');
-      field.title = Object.values(err.errors ?? {}).join('; ') || err.message;
+      field.title = (err.errors && invalid) || Object.values(err.errors ?? {}).join('; ') || err.message;
     }
   } finally {
     button.disabled = false;
@@ -2142,8 +2142,8 @@ async function setPerModel(button, setting, fields, name, entry) {
 // The number in a field, or undefined for an empty one. Thousands separators are read past.
 const numberIn = field => (field.value.trim() ? Number(field.value.replace(/[,\s_]/g, '')) : undefined);
 
-// The price the owner typed for a model, each part in whole credits per million tokens: the
-// parts filled in, or undefined when neither is. A part that is not a whole number of credits is
+// The price the owner typed for a model, each part in credits per million tokens and read as base
+// units: the parts filled in, or undefined when neither is. A part that is no amount of credits is
 // sent as typed, for the node to refuse.
 function typedPrice(fields) {
   const parts = PRICE_PARTS.map(([part], i) => [part, fields[i].value.trim()]).filter(([, text]) => text).map(([part, text]) => [part, creditsTyped(text)]);
@@ -2168,7 +2168,7 @@ $('model-pane').addEventListener('click', e => {
   const price = e.target.closest('[data-set-price]');
   if (price) {
     const fields = PRICE_PARTS.map(([part]) => $(`model-price-${part}`));
-    return setPerModel(price, 'model_base_prices', fields, price.dataset.setPrice, typedPrice(fields));
+    return setPerModel(price, 'model_base_prices', fields, price.dataset.setPrice, typedPrice(fields), AS_SOME_CREDITS.invalid);
   }
   const unshare = e.target.closest('[data-unshare]');
   if (unshare) return shareModels(unshare, state.settings.shared_models.filter(name => name !== unshare.dataset.unshare));
@@ -2480,7 +2480,7 @@ const fmtSpeed = speed => (speed === null ? '—' : `${speed.toFixed(speed < 10 
 // A wait, in seconds, or in milliseconds where a tenth of a second would read as nothing.
 const fmtSeconds = ms => (ms === null ? '—' : ms < 100 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
 // A standing is a balance: the sign says which way it leans.
-const fmtSigned = credits => `${credits > 0 ? '+' : ''}${formatCredits(credits)}`;
+const fmtSigned = units => `${units > 0 ? '+' : ''}${formatCredits(units)}`;
 // Where the address came from that led to the connection; `inbound` is a peer that connected to this node.
 const FOUND_BY = { remembered: 'Memory', exchange: 'A peer', nostr: 'Nostr', dht: 'DHT', inbound: 'It found you' };
 
@@ -2590,16 +2590,16 @@ const peerLabel = peerId => peerName(state.peers.find(peer => peer.peer_id === p
 // Served above the line and used below it, one bar each per day. The bars stretch to the
 // width; the scale is the busiest day, so a quiet period still shows its shape.
 function activityChart(days) {
-  const top = Math.max(1, ...days.map(day => Math.max(day.served, day.used)));
+  const busiest = Math.max(...days.map(day => Math.max(day.served, day.used)));
   const half = CHART_HEIGHT / 2;
   const bar = (i, value, up, kind, day) => {
-    const height = (value / top) * half;
+    const height = (value / busiest) * half;
     return value ? `<rect class="${kind}" x="${i + BAR_GAP / 2}" y="${up ? half - height : half}" width="${1 - BAR_GAP}" height="${height}"><title>${day}: ${creditsText(value)} ${kind}</title></rect>` : '';
   };
   const bars = days.map((day, i) => bar(i, day.served, true, 'served', day.day) + bar(i, day.used, false, 'used', day.day)).join('');
   return `<svg viewBox="0 0 ${days.length} ${CHART_HEIGHT}" preserveAspectRatio="none" role="img" aria-label="Credits served and used per day">
       <line class="axis" x1="0" x2="${days.length}" y1="${half}" y2="${half}"/>${bars}</svg>
-    <div class="chart-legend"><span class="key served">Served</span><span class="key used">Used</span><span class="spacer"></span><span>${days[0].day} to ${days.at(-1).day} (UTC) · busiest day ${creditsText(top)}</span></div>`;
+    <div class="chart-legend"><span class="key served">Served</span><span class="key used">Used</span><span class="spacer"></span><span>${days[0].day} to ${days.at(-1).day} (UTC) · busiest day ${creditsText(busiest)}</span></div>`;
 }
 
 const ACTIVITY_GROUPS = {
@@ -3308,8 +3308,9 @@ const lines = text => text.split('\n').map(line => line.trim()).filter(Boolean);
 const AS_TEXT = { show: value => value, read: text => text.trim() };
 const AS_LINES = { show: value => value.join('\n'), read: lines };
 const AS_NUMBER = { show: String, read: Number };
-// Credit is typed in whole credits.
-const AS_CREDITS = { show: formatCredits, read: creditsTyped, invalid: 'Enter a whole number of credits, such as 2,000 or 20M' };
+// Credit is typed in credits, and kept in base units.
+const AS_CREDITS = { show: formatCredits, read: creditsTyped, invalid: `Enter an amount of credits, such as 2,000, 0.2 or 1.5k, with at most ${CREDIT_DECIMALS} decimals` };
+const AS_SOME_CREDITS = { ...AS_CREDITS, invalid: `Enter an amount of credits, such as 2,000, 0.2 or 1.5k, ${formatCredits(1)} or more` };
 
 // How each setting is shown in its field and read back from it, and, where the node's own
 // reason would not fit the field as shown, what the owner is told when the node refuses it.
@@ -3319,15 +3320,15 @@ const SETTING_FIELDS = {
   nostr_relays: AS_LINES,
   dht_bootstrap: AS_LINES,
   iroh_relays: AS_LINES,
-  newcomer_credit: { ...AS_CREDITS, invalid: 'Enter a whole number of credits, 1 or more' },
+  newcomer_credit: AS_SOME_CREDITS,
   receipt_credit_cap: AS_CREDITS,
-  newcomer_credit_budget: { ...AS_CREDITS, invalid: 'Enter a whole number of credits, no less than the credits for a new peer' },
+  newcomer_credit_budget: { ...AS_CREDITS, invalid: 'Enter an amount of credits, no less than the credits for a new peer' },
   max_tokens: AS_NUMBER,
   max_concurrent: AS_NUMBER,
   price_floor: AS_NUMBER,
   price_ceiling: AS_NUMBER,
   max_price: AS_NUMBER,
-  price_cap_per_million: AS_CREDITS,
+  price_cap_per_million: AS_SOME_CREDITS,
   spot_check_every: AS_NUMBER,
   spot_checks_per_minute: AS_NUMBER,
 };
@@ -3728,14 +3729,19 @@ $('groups-list').addEventListener('change', async e => {
 // ============================================================
 // API keys
 // ============================================================
-// Limits typed as whole numbers; an empty field is no limit.
-const KEY_NUMBER_LIMITS = ['requests_per_minute', 'tokens_per_day', 'max_price_per_million'];
-const usageText = used => `${plural(used.requests, 'request')}, ${plural(used.prompt_tokens + used.completion_tokens, 'token')}, ${plural(used.credits, 'credit')} at peers`;
+// How each limit typed as a number is read, and what its owner is told when it cannot be; an empty field is no limit.
+const AS_COUNT = { read: typedCount, invalid: 'Enter a whole number, such as 2,000 or 200k' };
+const KEY_NUMBER_LIMITS = {
+  requests_per_minute: AS_COUNT,
+  tokens_per_day: AS_COUNT,
+  max_price_per_million: { read: typedCredits, invalid: AS_SOME_CREDITS.invalid },
+};
+const usageText = used => `${plural(used.requests, 'request')}, ${plural(used.prompt_tokens + used.completion_tokens, 'token')}, ${creditsText(used.credits)} at peers`;
 
 function keyLimitsText({ requests_per_minute: perMinute, tokens_per_day: perDay, max_price_per_million: price, models }) {
   const limits = [
     perMinute && `${perMinute} a minute`,
-    perDay && `${formatCredits(perDay)} tokens a day`,
+    perDay && `${perDay.toLocaleString()} tokens a day`,
     price && `peers at ${formatCredits(price)} credits per million at most`,
     models && `only ${models.join(', ')}`,
   ].filter(Boolean);
@@ -3775,12 +3781,19 @@ async function keyAction(method, path, body, done) {
 
 $('k-listen-save').addEventListener('click', () => keyAction('PUT', '/api/settings', { api_listen: $('k-listen').value.trim() }, 'Listening address saved'));
 $('k-create').addEventListener('click', async () => {
-  const typed = Object.fromEntries(KEY_NUMBER_LIMITS.filter(limit => $(`k-${limit}`).value.trim()).map(limit => [limit, creditsTyped($(`k-${limit}`).value)]));
+  const typed = {};
+  for (const [limit, { read, invalid }] of Object.entries(KEY_NUMBER_LIMITS)) {
+    const text = $(`k-${limit}`).value.trim();
+    if (!text) continue;
+    typed[limit] = read(text);
+    // Unreadable or zero: a limit of none would be a key that can do nothing.
+    if (!typed[limit]) return showSettingsStatus(`${document.querySelector(`label[for="k-${limit}"]`).textContent}: ${invalid}`, 'err');
+  }
   const models = lines($('k-models').value);
   const made = await keyAction('POST', '/api/keys', { name: $('k-name').value, limits: { ...typed, ...(models.length && { models }) } }, 'Key created. Copy it now');
   $('k-made').hidden = !made;
   $('k-secret').value = made?.key ?? '';
-  if (made) for (const id of ['k-name', 'k-models', ...KEY_NUMBER_LIMITS.map(limit => `k-${limit}`)]) $(id).value = '';
+  if (made) for (const id of ['k-name', 'k-models', ...Object.keys(KEY_NUMBER_LIMITS).map(limit => `k-${limit}`)]) $(id).value = '';
 });
 $('k-copy').addEventListener('click', e => copyText(e.currentTarget, $('k-secret').value));
 $('k-list').addEventListener('click', e => {
@@ -4017,7 +4030,7 @@ async function refreshWallet() {
     <label for="wallet-balance">Balance</label><input type="text" id="wallet-balance" readonly value="${esc(balance)}">
     <label for="wallet-totals">Earned and spent</label><input type="text" id="wallet-totals" readonly value="${usd(wallet.earned_usd)} earned, ${usd(wallet.spent_usd)} spent">
     <label>Recent payments</label>
-    <div class="recent-payments">${rows ? `<table><thead><tr><th class="fit">When</th><th class="fit"></th><th>Peer</th><th class="fit num" title="In USDC. A payment buys 1,000,000 credits for each 1 USDC with the peer paid">Amount</th><th class="fit">Status</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="hint">No payments yet.</p>'}</div>
+    <div class="recent-payments">${rows ? `<table><thead><tr><th class="fit">When</th><th class="fit"></th><th>Peer</th><th class="fit num" title="In USDC. A payment buys one credit for each 0.01 USDC with the peer paid">Amount</th><th class="fit">Status</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="hint">No payments yet.</p>'}</div>
     <div class="payment-actions"><a class="btn" id="payments-export" href="/api/payments/export" download>Export all payments (CSV)</a><button type="button" class="btn" id="wallet-recovery">Show recovery key</button></div>
     <p class="hint">A hot wallet for small amounts: whoever can read the data directory can spend it.</p>`;
 }

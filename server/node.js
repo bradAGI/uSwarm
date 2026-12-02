@@ -26,7 +26,7 @@ const USAGE = `Usage: node server/node.js [options]
   --nickname <name>        Name shown to peers
   --max-tokens <n>         Most tokens a single peer request may generate
   --max-concurrent <n>     Most peer requests served at once; further ones are refused as busy
-  --newcomer-credit <n>    Credits a peer gets with nothing behind it (e.g. 2000): how far its
+  --newcomer-credit <n>    Credits a peer gets with nothing behind it (e.g. 0.2): how far its
                            balance may go below zero
   --receipt-credit-cap <n>  Most extra credits a peer gets at a time for work it did for
                            others, which this node knows only from receipts
@@ -40,7 +40,8 @@ const USAGE = `Usage: node server/node.js [options]
   --price-ceiling <x>      Highest price demand may push a model to, as a multiple of its base price
   --max-price <x>          Most this node pays a peer, as a multiple of what the other peers serving the
                            same model typically ask, or of the price the model's size suggests where it is the only one
-  --price-cap-per-million <n>  Most credits this node pays a peer per million tokens, read or written, whatever the model
+  --price-cap-per-million <n>  Most credits this node pays a peer per million tokens, read or written, whatever
+                           the model (e.g. 2000 or 2k)
   --spot-check-every <n>   Check a peer against another copy of the model about once in this many
                            requests to the network (0 for never); each check is billed like a request
   --no-public-network      Stay out of the public network: announce only to this node's private groups
@@ -58,7 +59,8 @@ const USAGE = `Usage: node server/node.js [options]
                            sanctions.txt from it when it starts, and keeps its wallet and payment records there
 
   Options given here are saved as settings; the Settings page changes the same values. Credit is
-  given in whole credits. Payment limits are given in the payment token, to its smallest part
+  given in credits, to four decimals at most (0.0001), with k, M, B or T for thousands and up (2k), and
+  kept in base units, 10,000 to a credit. Payment limits are given in the payment token, to its smallest part
   (0.000001), and kept in those smallest parts.
   Payments are switched on in the page, or through its API, after the disclosure there is accepted;
   the RPC URL is set there too, because a command line is visible to every user of the machine.
@@ -81,11 +83,11 @@ function engineKeysFrom(value) {
   return Object.fromEntries(entries);
 }
 
-// The credits given on the command line, or undefined when none were.
+// The base units of the credits given on the command line, or undefined when none were.
 function creditsFrom(setting, text) {
   if (text === undefined) return undefined;
   const credits = typedCredits(text);
-  if (credits === null) throw new InvalidSettings({ [setting]: 'Must be a whole number of credits, such as 2000 or 20M' });
+  if (credits === null) throw new InvalidSettings({ [setting]: 'Must be an amount of credits, such as 2000, 0.2 or 1.5k, of at most four decimals' });
   return credits;
 }
 

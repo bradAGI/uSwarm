@@ -5,7 +5,7 @@ import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { readFile, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
 
 import electronBinary from 'electron';
 import OpenAI from 'openai';
@@ -13,7 +13,7 @@ import { _electron as electron } from 'playwright';
 import { privateKeyToAccount } from 'viem/accounts';
 
 import { summarize } from '../../lib/activity.js';
-import { formatCredits, formatTokenAmount, typedCredits } from '../../lib/money.js';
+import { CREDIT_DECIMALS, formatCredits, formatTokenAmount, fromBaseUnits, typedCredits } from '../../lib/money.js';
 import { postedPrice, suggestedPrice } from '../../lib/pricing.js';
 import { RECENT_REQUESTS } from '../../lib/provider-score.js';
 import { modelIdOf } from '../../server/engines.js';
@@ -117,19 +117,19 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   await settingsSection(page, 'asking');
   await page.locator('#s-max_price').fill('2.5');
   await settingsSection(page, 'advanced');
-  // Credit is typed and stored in whole credits, thousands separators or k and M allowed.
+  // Credit is typed in credits, thousands separators or k and M allowed, and stored in base units.
   const storedAllowance = (await stateOf(node)).settings.newcomer_credit;
   assert.equal(typedCredits(await page.locator('#s-newcomer_credit').inputValue()), storedAllowance);
-  await page.locator('#s-newcomer_credit').fill('1,000');
-  await page.locator('#s-receipt_credit_cap').fill('512');
-  await page.locator('#s-newcomer_credit_budget').fill('4k');
+  await page.locator('#s-newcomer_credit').fill('0.1');
+  await page.locator('#s-receipt_credit_cap').fill('1,000');
+  await page.locator('#s-newcomer_credit_budget').fill('1.5k');
   // Entry points nobody answers at: the app joins the DHT in earnest and reaches no public server.
   await page.locator('#s-dht_bootstrap').fill('127.0.0.1:9\nlocalhost:10');
   // The status already reads as saved from adding the engine, so the node's answer is what is waited for.
   await answered(page, page.locator('#settings-save').click());
   const stored = JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8'));
   assert.deepEqual([stored.engines, stored.nickname, stored.max_concurrent], [[engine.url], 'ada', 2]);
-  assert.deepEqual([stored.newcomer_credit, stored.receipt_credit_cap, stored.newcomer_credit_budget], [1000, 512, 4000]);
+  assert.deepEqual([stored.newcomer_credit, stored.receipt_credit_cap, stored.newcomer_credit_budget], [1000, 10_000_000, 15_000_000]);
   assert.deepEqual([stored.price_floor, stored.price_ceiling, stored.max_price], [1.5, 6, 2.5]);
   assert.deepEqual([stored.nostr_relays, stored.dht_bootstrap, stored.iroh_relays], [[], ['127.0.0.1:9', 'localhost:10'], []]);
   assert.equal(stored.moderation_model, engine.model);
@@ -358,8 +358,8 @@ test('an engine behind a key is added with its key in the settings, and its mode
   // Or names prices of its own in credits, for a million tokens read and for a million written.
   const storedPrices = async () => (await readJson(join(profile, 'settings.json'))).model_base_prices;
   const postedPrice = async () => (await stateOf(node)).engines[0].models[0].price;
-  await page.locator('#model-price-input').fill('90,000');
-  await page.locator('#model-price-output').fill('400000');
+  await page.locator('#model-price-input').fill('9');
+  await page.locator('#model-price-output').fill('0.04k');
   await answered(page, page.locator('#model-pane [data-set-price]').click());
   assert.deepEqual(await storedPrices(), { 'remote-model': { input: 90_000, output: 400_000 } });
   assert.deepEqual(await postedPrice(), { input: 90_000, output: 400_000 });
@@ -374,8 +374,8 @@ test('an engine behind a key is added with its key in the settings, and its mode
   await answered(page, page.locator('#model-pane [data-set-price]').click());
   const [model] = (await stateOf(node)).engines[0].models;
   assert.deepEqual([await storedPrices(), model.price, model.suggested_price], [{}, suggestedPrice(66e9), suggestedPrice(66e9)]);
-  // A price the node refuses, a part of a credit, is saved nowhere.
-  await page.locator('#model-price-output').fill('0.5');
+  // A price the node refuses, finer than a base unit, is saved nowhere.
+  await page.locator('#model-price-output').fill('0.00001');
   await answered(page, page.locator('#model-pane [data-set-price]').click());
   assert.deepEqual([await storedPrices(), await postedPrice()], [{}, suggestedPrice(66e9)]);
 
@@ -719,7 +719,8 @@ test('a chat refused for lack of credit offers a reply that fits, which a peer a
 
 test('a price its owner types in credits on a provider\'s page is what a peer\'s chat is billed at, and the reply and status bar say it in credits', { timeout: TIMEOUT_MS }, async t => {
   const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
-  const provider = await startNode(t, { ...pinned(relay), engines: [engine.url], ...publicly(engine) });
+  const providerDir = await scratchDir();
+  const provider = await startNode(t, { ...pinned(relay), engines: [engine.url], ...publicly(engine) }, providerDir);
   // The provider's owner sets the price on its own page, in credits per million tokens read and written.
   const ownerApp = await electron.launch({ args: [join(ROOT, 'tests/js/page-window.js'), provider.url] });
   t.after(() => ownerApp.close());
@@ -728,22 +729,23 @@ test('a price its owner types in credits on a provider\'s page is what a peer\'s
   await owner.locator('#nav [data-filter="local"]').click();
   await owner.locator('#models-tbody tr[data-model-id]').click();
   await owner.locator('#model-tabs [data-tab="pricing"]').click();
-  await owner.locator('#model-price-input').fill('250,000');
-  await owner.locator('#model-price-output').fill('1500000');
+  await owner.locator('#model-price-input').fill('25.5');
+  await owner.locator('#model-price-output').fill('150');
   await answered(owner, owner.locator('#model-pane [data-set-price]').click());
-  const price = { input: 250_000, output: 1_500_000 };
-  assert.deepEqual(provider.sidecar.state().settings.model_base_prices, { [engine.model]: price });
+  const price = { input: 255_000, output: 1_500_000 };
+  // Typed in credits, kept in base units, 10,000 to a credit.
+  assert.deepEqual((await readJson(join(providerDir, 'settings.json'))).model_base_prices, { [engine.model]: price });
 
   const { page, node } = await launchApp(t, { ...pinned(relay), max_price: TOKEN_MAX_PRICE });
   await acceptNotice(page);
-  await pushedStateWhen(node, state => state.network_models.some(model => model.model_id === MODEL_ID && model.price.output === price.output));
+  await pushedStateWhen(node, state => isDeepStrictEqual(state.network_models.find(model => model.model_id === MODEL_ID)?.price, price));
   await page.locator('#chat-max-tokens').fill('12');
   const { reply } = await chatIn(page, 'Once upon a time');
   assert.deepEqual([reply.answered_by.peer, reply.answered_by.price], [idOf(provider), price]);
   // The provider booked exactly what the reply says it cost, which is credits alone: no figure of it is money.
   const { cost } = reply.answered_by;
   await stateWhen(provider, state => state.totals.served === cost);
-  assert.ok(cost > 0 && cost < 100, `${cost} credits for a short chat`);
+  assert.ok(cost > 0 && cost < 100, `${cost} base units of credit for a short chat`);
   assert.ok(!Object.hasOwn(reply.answered_by, 'cost_usd'));
   // The reply line and the status bar give that figure in credits, and no amount on the page is in dollars.
   await page.locator('#chat-messages .chat-note[data-tone="peer"]', { hasText: `${formatCredits(cost)} credit` }).waitFor();
@@ -1067,7 +1069,7 @@ test('payments are switched on in the page only through the disclosure, the page
     assert.equal((await request(node, 'POST', '/api/payments/disclosure', { version })).status, 200);
   };
 
-  // A provider that gives no credit and sells it: a credit for each base unit of USDC.
+  // A provider that gives no credit and sells it: a base unit of credit for each base unit of USDC.
   const providerDir = await scratchDir();
   await writeFile(join(providerDir, 'licenses.json'), JSON.stringify({ [engine.model]: { license: 'Terms that allow paid serving', sharing: 'allowed', paid_serving: 'allowed' } }));
   const provider = await startNode(t, { ...swarm, ...sharing(engine), newcomer_credit: 1, payment_facilitator: 'self', payment_min_sale: 1 }, providerDir);
@@ -1156,7 +1158,7 @@ test('payments are switched on in the page only through the disclosure, the page
   });
   assert.equal(exported.href, '/api/activity/export?days=7');
   const [columns, ...lines] = exported.csv.trimEnd().split('\n').map(line => line.split(','));
-  const inCredits = row => ({ ...row, served_credits: row.served, used_credits: row.used });
+  const inCredits = row => ({ ...row, served_credits: fromBaseUnits(row.served, CREDIT_DECIMALS), used_credits: fromBaseUnits(row.used, CREDIT_DECIMALS) });
   assert.deepEqual(lines.map(line => line.join(',')), signed.activity.rows.map(inCredits).map(row => columns.map(column => row[column]).join(',')));
   assert.deepEqual(summarize(signed.activity.rows, 7, Date.now()).totals, { served: 0, used: signed.totals.used, received_usd: '0', paid_usd: journal[0].usd });
 
@@ -1233,12 +1235,19 @@ test('an owner makes an API key in Settings, its holder uses it from the SDK, wh
 
   await page.locator('#k-name').fill('friend');
   await page.locator('#k-requests_per_minute').fill('5');
+  // A price limit is typed in credits and kept in base units; a token limit counts tokens, as typed.
+  await page.locator('#k-max_price_per_million').fill('0.00001');
+  await page.locator('#k-create').click();
+  await page.locator('#settings-status.err').waitFor();
+  assert.deepEqual((await stateOf(node)).api_keys.keys, []);
+  await page.locator('#k-max_price_per_million').fill('0.5');
+  await page.locator('#k-tokens_per_day').fill('200k');
   await page.locator('#k-models').fill(engine.model);
   await page.locator('#k-create').click();
   await page.waitForFunction(() => document.getElementById('k-secret').value !== '');
   const key = await page.locator('#k-secret').inputValue();
   const [made] = (await pushedStateWhen(node, state => state.api_keys.keys.length === 1)).api_keys.keys;
-  assert.deepEqual([made.name, made.limits], ['friend', { requests_per_minute: 5, tokens_per_day: null, max_price_per_million: null, models: [engine.model] }]);
+  assert.deepEqual([made.name, made.limits], ['friend', { requests_per_minute: 5, tokens_per_day: 200_000, max_price_per_million: 5000, models: [engine.model] }]);
 
   const client = new OpenAI({ baseURL: `http://${address}/v1`, apiKey: key, maxRetries: 0 });
   const answer = await client.chat.completions.create({ model: engine.model, ...CHAT });

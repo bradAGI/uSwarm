@@ -60,7 +60,7 @@ function limitsOf(limits = {}) {
     if (value !== null && !LIMITS[limit](value)) {
       throw new ApiKeyError(400, limit === 'models'
         ? `models must be a list of 1 to ${MAX_ALLOWED_MODELS} model names, or null for every model`
-        : `${limit} must be a whole number above 0, or null for no limit`);
+        : `${limit} must be a whole number ${limit === 'max_price_per_million' ? 'of base units of credit ' : ''}above 0, or null for no limit`);
     }
   }
   return { ...NO_LIMITS, ...limits };

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { esc } from '../../lib/html.js';
 import { ACTIVITY_PERIODS, activityRows, dayOf, summarize } from '../../lib/activity.js';
 import { IMAGE_PROMPT_TOKENS, billedPromptTokens, billedRequest, billedTokens, interruptedTokens, longestReplyWithin, promptTokenBound, textTokenBound, worstCaseTokens } from '../../lib/credits.js';
-import { TOKEN_DECIMALS, compactCredits, formatCredits, formatTokenAmount, fromBaseUnits, sumDecimals, toBaseUnits, typedCredits } from '../../lib/money.js';
+import { CREDIT_DECIMALS, TOKEN_DECIMALS, UNITS_PER_CREDIT, compactCredits, formatCredits, formatTokenAmount, fromBaseUnits, sumDecimals, toBaseUnits, typedCount, typedCredits } from '../../lib/money.js';
 import { MAX_PAYMENT_OPTIONS } from '../../lib/payment-wire.js';
 import {
   DEMAND_DECAY, DEMAND_RISE, MIN_PRICE, OUTPUT_PRICE_PER_INPUT_PRICE, TOKENS_PER_PRICE, UNSIZED_OUTPUT_PRICE,
@@ -756,7 +756,7 @@ test('amounts of a token are written and read back exactly', () => {
     const [units, decimals] = [Math.floor(Math.random() * 1e12), Math.floor(Math.random() * 10)];
     assert.equal(toBaseUnits(fromBaseUnits(units, decimals), decimals), units);
   }
-  // One base unit of the token is one credit: an amount is shown exactly, as money is written.
+  // An amount is shown exactly, as money is written.
   assert.deepEqual([formatTokenAmount(844), formatTokenAmount(2_000_000), formatTokenAmount(0), formatTokenAmount(1n), formatTokenAmount('1234567890')],
     ['0.000844', '2.00', '0.00', '0.000001', '1,234.56789']);
   for (let i = 0; i < 1000; i++) {
@@ -765,64 +765,73 @@ test('amounts of a token are written and read back exactly', () => {
   }
 });
 
-// The credits a text written by formatCredits stands for.
+// The base units a text written by formatCredits stands for.
 function creditsIn(text) {
-  const match = /^(-?)(\d{1,3}(?:,\d{3})*)$/.exec(text);
-  assert.ok(match, `${text} is written as whole credits`);
-  const units = BigInt(match[2].replaceAll(',', ''));
+  const match = /^(-?)(\d{1,3}(?:,\d{3})*)(?:\.(\d{0,3}[1-9]))?$/.exec(text);
+  assert.ok(match, `${text} is written as credits, to four decimals at most`);
+  const units = BigInt(match[2].replaceAll(',', '') + (match[3] ?? '').padEnd(CREDIT_DECIMALS, '0'));
   return match[1] ? -units : units;
 }
 
-// The credits a text written by compactCredits stands for, as near as it says.
+// The base units a text written by compactCredits stands for, as near as it says.
 function compactIn(text) {
   const match = /^(-?)(\d+(?:\.\d+)?)([kMBT]?)$/.exec(text);
   assert.ok(match, `${text} is written as compact credits`);
-  const size = Number(match[2]) * 1000 ** ['', 'k', 'M', 'B', 'T'].indexOf(match[3]);
+  const size = Math.round(Number(match[2]) * 1000 ** ['', 'k', 'M', 'B', 'T'].indexOf(match[3]) * UNITS_PER_CREDIT);
   return match[1] ? -size : size;
 }
 
-test('credits are shown whole and exactly, with thousands separators and a debt with its sign', () => {
-  const shown = [[0, '0'], [1, '1'], [999, '999'], [1000, '1,000'], [150_000, '150,000'], [1_234_567_890_123, '1,234,567,890,123'], [-2000, '-2,000']];
+// Amounts of every size that is kept, in base units.
+const amountsFrom = seed => {
+  const random = generator(seed);
+  return Array.from({ length: 5000 }, () => Math.floor(10 ** (random() * 15)));
+};
+
+test('credits are shown exactly, 10,000 base units to a credit, with thousands separators and a debt with its sign', () => {
+  const shown = [[0, '0'], [1, '0.0001'], [1971, '0.1971'], [2000, '0.2'], [10_000, '1'], [470_000, '47'], [20_000_000, '2,000'], [12_345_678, '1,234.5678'], [-2000, '-0.2'], [-20_000_000, '-2,000']];
   for (const [units, text] of shown) assert.equal(formatCredits(units), text, String(units));
-  assert.deepEqual([formatCredits(844n), formatCredits('20000000')], ['844', '20,000,000']);
-  // The typical price is a median, which can fall between two credits.
-  assert.equal(formatCredits(median([2, 3])), '3');
-  const random = generator(31);
-  for (let i = 0; i < 5000; i++) {
-    const units = BigInt(Math.floor(10 ** (random() * 15)));
+  assert.deepEqual([formatCredits(844n), formatCredits('20000000')], ['0.0844', '2,000']);
+  // The typical price is a median, which can fall between two base units.
+  assert.equal(formatCredits(median([2, 3])), '0.0003');
+  for (const amount of amountsFrom(31)) {
+    const units = BigInt(amount);
     assert.equal(creditsIn(formatCredits(units)), units);
     assert.equal(creditsIn(formatCredits(-units)), -units);
   }
 });
 
 test('where space is tight, credits are shown to three significant digits with k, M, B or T, and more is never shown as less', () => {
-  const shown = [[0, '0'], [999, '999'], [1000, '1k'], [1500, '1.5k'], [150_000, '150k'], [999_999, '1M'], [1_234_567, '1.23M'], [20_000_000, '20M'], [2_500_000_000, '2.5B'], [-1500, '-1.5k']];
+  const shown = [[0, '0'], [1, '0.0001'], [9_840_000, '984'], [10_000_000, '1k'], [15_000_000, '1.5k'], [1_500_000_000, '150k'], [9_999_990_000, '1M'], [12_345_670_000, '1.23M'], [-15_000_000, '-1.5k']];
   for (const [units, text] of shown) assert.equal(compactCredits(units), text, String(units));
-  const random = generator(37);
-  const amounts = Array.from({ length: 5000 }, () => Math.floor(10 ** (random() * 15))).sort((a, b) => a - b);
   let previous = -1;
-  for (const units of amounts) {
+  for (const units of amountsFrom(37).sort((a, b) => a - b)) {
     const back = compactIn(compactCredits(units));
     // Off by at most half the third significant digit.
-    assert.ok(Math.abs(back - units) <= units * 0.005 + 0.5, `${units} shown as ${compactCredits(units)}`);
+    assert.ok(Math.abs(back - units) <= units * 0.005, `${units} shown as ${compactCredits(units)}`);
     assert.equal(compactIn(compactCredits(-units)), -back, 'a debt is shown as the same amount with its sign');
     assert.ok(back >= previous, `${units} shown below a smaller amount`);
     previous = back;
   }
 });
 
-test('credits are typed as they are shown, with separators or with k, M, B or T, and anything not a whole number of credits is refused', () => {
-  const typed = [['2000', 2000], ['2,000', 2000], [' 20 000 000 ', 20_000_000], ['20_000', 20_000], ['20M', 20_000_000], ['20m', 20_000_000],
-    ['150k', 150_000], ['150K', 150_000], ['1.5k', 1500], ['0.47M', 470_000], ['2.5B', 2_500_000_000], ['0', 0]];
-  for (const [text, credits] of typed) assert.equal(typedCredits(text), credits, text);
-  for (const text of ['', 'k', '1.5', '1.2345k', '-5', '2,000k5', '1e6', '20 M credits', '9007199254740993', '0x10']) assert.equal(typedCredits(text), null, text);
-  const random = generator(41);
-  for (let i = 0; i < 5000; i++) {
-    const units = Math.floor(10 ** (random() * 15));
+test('credits are typed as they are shown, with separators or with k, M, B or T, and read as base units; anything finer than a base unit is refused', () => {
+  const typed = [['47', 470_000], ['0.2', 2000], ['2,000', 20_000_000], ['2000', 20_000_000], [' 20 000 ', 200_000_000], ['20_000', 200_000_000], ['2k', 20_000_000], ['2K', 20_000_000],
+    ['1.5k', 15_000_000], ['0.47M', 4_700_000_000], ['2.5 B', 25_000_000_000_000], ['0.0001', 1], ['0.0000001k', 1], ['1,234.5678', 12_345_678], ['0', 0]];
+  for (const [text, units] of typed) assert.equal(typedCredits(text), units, text);
+  for (const text of ['', 'k', '.5', '0.00001', '0.00000001k', '-5', '2,000k5', '1e6', '20 M credits', '9007199254740993', '0x10']) assert.equal(typedCredits(text), null, text);
+  // A comma that does not part thousands is not read past: "0,2" is a decimal elsewhere, ten times less than 2.
+  for (const text of ['0,2', '0,200', '1,5', '12,34', '1,2345']) assert.equal(typedCredits(text), null, text);
+  for (const units of amountsFrom(41)) {
     assert.equal(typedCredits(formatCredits(units)), units, 'what is shown reads back as itself');
     const compact = compactCredits(units);
-    if (compactIn(compact) === units) assert.equal(typedCredits(compact), units, `${compact} reads back exactly`);
+    assert.equal(typedCredits(compact), compactIn(compact), `${compact} reads back as it says`);
   }
+});
+
+test('a count is typed with the same separators and k, M, B or T, as a whole number of what it counts', () => {
+  const typed = [['2000', 2000], ['200k', 200_000], ['1.5k', 1500], ['1,000', 1000]];
+  for (const [text, count] of typed) assert.equal(typedCount(text), count, text);
+  for (const text of ['', '1.5', '1.2345k', '0,2', '-5']) assert.equal(typedCount(text), null, text);
 });
 
 test('malformed or hostile protocol messages are rejected or stripped to safe types', () => {
@@ -1038,7 +1047,7 @@ test('a client\'s routing fields are read into what the node can honor, and ever
   const refused = {
     'image and request prices': { provider: { max_price: { prompt: 1, image: 0.01 } } },
     'max_price.prompt and .completion must be': { provider: { max_price: { completion: 0.0000001 } } },
-    'each 1 is 1,000,000 credits': { provider: { max_price: { prompt: -1 } } },
+    'each 1 is 1,000,000 base units of credit': { provider: { max_price: { prompt: -1 } } },
     'provider.max_price must be': { provider: { max_price: 5 } },
     'provider.sort "throughput"': { provider: { preferred_min_throughput: 50 } },
     'provider.sort "latency"': { provider: { preferred_max_latency: 2 } },

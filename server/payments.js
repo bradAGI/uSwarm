@@ -3,7 +3,7 @@
 // authorization, a facilitator the provider chose submits it, and the provider grants the
 // credit once the transfer has settled on chain.
 //
-// A payment buys one credit for each base unit of the token (a token of six decimals,
+// A payment buys one base unit of credit for each base unit of the token (a token of six decimals,
 // server/settings.js), so there is no exchange rate to agree on, and none to get wrong.
 //
 // The PaymentRequired, PaymentPayload and SettlementResponse objects here are the standard
@@ -187,7 +187,7 @@ export const csvField = value => (/[",\n]/.test(String(value)) ? `"${String(valu
 // Credits bought with money appear only here, never in the credit ledger, so the leaderboard,
 // which is built from the ledger, counts served work alone.
 //
-// An entry from before a credit was one base unit of the token also names the `credits` it bought, at the
+// An entry from before credit was counted in base units of the token also names the `credits` it bought, at the
 // price of the day, in credits of an earlier size. It stays in the journal as the record of a
 // payment, and buys nothing now: the ledger that credit was spent against was dropped with it.
 export class PaymentJournal {
@@ -309,7 +309,7 @@ export class PaymentProvider {
     this.#newestBlock = newestBlock;
   }
 
-  // The PaymentRequired for `credits` credits, which cost as many base units of the token.
+  // The PaymentRequired for `credits` base units of credit, which cost as many base units of the token.
   quote(credits, terms) {
     if (!Number.isSafeInteger(credits) || credits <= 0) throw new PaymentError('wrong_resource', 'Credits must be a positive integer');
     return {
@@ -342,7 +342,7 @@ export class PaymentProvider {
       throw new PaymentError('wrong_pay_to', `Payment must go to ${expected.payTo}`);
     }
     if (accepted.amount !== expected.amount || authorization.value !== expected.amount) {
-      throw new PaymentError('wrong_amount', `${credits} credits cost ${expected.amount} base units of the token`);
+      throw new PaymentError('wrong_amount', `${credits} base units of credit cost ${expected.amount} base units of the token`);
     }
     if (BigInt(authorization.validBefore) * 1000n <= BigInt(Date.now())) {
       throw new PaymentError('expired', 'The transfer authorization has expired');
@@ -435,7 +435,7 @@ export class PaymentBuyer {
     if (!/^[1-9]\d*$/.test(requirements.amount)) throw new PaymentError('malformed', 'The amount is not a positive integer');
     const amount = BigInt(requirements.amount);
     if (amount !== BigInt(credits)) {
-      throw new PaymentError('wrong_amount', `${requirements.amount} base units of the token for ${credits} credits: a payment buys exactly its amount in credit`);
+      throw new PaymentError('wrong_amount', `${requirements.amount} base units of the token for ${credits} base units of credit: a payment buys exactly its amount in credit`);
     }
     if (amount > BigInt(limits.maxPerPayment)) throw new PaymentError('over_payment_cap', `${requirements.amount} is above the cap for one payment`);
     if (limits.balance !== null && amount > BigInt(limits.balance)) throw new PaymentError('insufficient_funds', `The wallet holds less than ${requirements.amount}`);

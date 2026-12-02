@@ -3,7 +3,7 @@ import { isIP } from 'node:net';
 import { isAbsolute } from 'node:path';
 
 import { DEFAULT_NEWCOMER_CREDIT, DEFAULT_NEWCOMER_CREDIT_BUDGET, DEFAULT_RECEIPT_CREDIT_CAP } from '../lib/credits.js';
-import { TOKEN_DECIMALS } from '../lib/money.js';
+import { TOKEN_DECIMALS, UNITS_PER_CREDIT } from '../lib/money.js';
 import { MAX_NAME_LENGTH, MAX_NICKNAME_LENGTH } from '../lib/protocol.js';
 import { STATED_QUANTIZATIONS, statedQuantization } from '../lib/quantization.js';
 import { DEFAULT_DHT_BOOTSTRAP } from './dht.js';
@@ -28,9 +28,9 @@ const OWNER_ONLY = 0o600;
 export const SELF_FACILITATOR = 'self';
 // The most any one amount of the payment token in the settings may be, in its base units.
 const MAX_AMOUNT = 1e12;
-// The most credits a buyer pays per million tokens, read or written, whatever the model: above
+// The most a buyer pays per million tokens, read or written, whatever the model, in base units of credit: above
 // the 16,000,000 per million written that the dearest open-weight model on OpenRouter came to
-// on 2026-12-02 (moonshotai/kimi-k3, https://openrouter.ai/api/v1/models), counted a credit per
+// on 2026-12-02 (moonshotai/kimi-k3, https://openrouter.ai/api/v1/models), counted one per
 // base unit of the payment token, so that no market price is refused, and still a bound on a
 // lone provider that claims a huge model.
 const DEFAULT_PRICE_CAP_PER_MILLION = 20_000_000;
@@ -77,7 +77,7 @@ export const DEFAULT_SETTINGS = {
   dht_bootstrap: DEFAULT_DHT_BOOTSTRAP,
   // iroh relays that help two nodes connect and carry their traffic while they cannot connect directly.
   iroh_relays: DEFAULT_IROH_RELAYS,
-  // Every amount of credit below is a whole number of credits (lib/money.js). A setting that
+  // Every amount of credit below is a whole number of base units (lib/money.js). A setting that
   // once counted credits of another size has a new name, so a file that holds the old one is
   // not misread (`SettingsStore.open` drops it).
   // How far a peer's balance with us may go below zero when nothing stands behind it: the credit a newcomer gets.
@@ -98,7 +98,7 @@ export const DEFAULT_SETTINGS = {
   // is known to allow sharing. Off: every model is private until its owner shares it.
   share_new_models: false,
   // The owner's base price of a model, by the name its engine reports, as { input, output } in
-  // credits per million tokens read and written. Either part may be left out, and is then
+  // base units of credit per million tokens read and written. Either part may be left out, and is then
   // the one its size suggests (lib/pricing.js). Demand moves it like any other.
   model_base_prices: {},
   // The owner's statement of a model's size, in bytes of weights, by the name its engine
@@ -156,7 +156,7 @@ export const DEFAULT_SETTINGS = {
   auto_update: true,
   // Payments. Both switches are off, and neither works until the owner has accepted the
   // payments disclosure (server/cashier.js). Amounts of payments are in base units of the payment
-  // token, which has six decimals, and a payment buys one credit for each of them.
+  // token, which has six decimals, and a payment buys one base unit of credit for each of them.
   // Sell credit to a peer that has none left, for models whose license allows paid serving.
   accept_payments: false,
   // The least a peer is asked to pay at a time, so that a payment is worth its transaction fee: 0.01 of the token.
@@ -231,21 +231,23 @@ const isSource = v => isRepoId(v) && v.length <= MAX_NAME_LENGTH;
 const isPerModel = isValue => v => isMap(v) && Object.keys(v).length <= MAX_SHARED_MODELS
   && Object.entries(v).every(([name, value]) => name.length <= MAX_NAME_LENGTH && isValue(value));
 const PRICE_PARTS = ['input', 'output'];
-// A price of the owner's: one or both parts, each a positive whole number of credits per million tokens, and nothing else.
+// A price of the owner's: one or both parts, each a positive whole number of base units of credit per million tokens, and nothing else.
 const isOwnerPrice = v => isMap(v) && Object.keys(v).length > 0
   && Object.entries(v).every(([part, credits]) => PRICE_PARTS.includes(part) && isWholeAmount(credits));
 const positiveInteger = [v => Number.isInteger(v) && v > 0, 'Must be a positive integer'];
 const positiveNumber = [v => Number.isFinite(v) && v > 0, 'Must be a positive number'];
 const boolean = [v => typeof v === 'boolean', 'Must be true or false'];
-const credits = [v => Number.isSafeInteger(v) && v >= 0, 'Must be a whole number of credits, zero or more'];
+// How an amount of credit is named to whoever sends one: settings count in base units, whatever a person reads.
+const WHOLE_CREDIT = `whole number of base units of credit (${UNITS_PER_CREDIT.toLocaleString('en-US')} to a credit)`;
+const credits = [v => Number.isSafeInteger(v) && v >= 0, `Must be a ${WHOLE_CREDIT}, zero or more`];
 const isAmount = v => Number.isSafeInteger(v) && v > 0 && v <= MAX_AMOUNT;
 const amount = [isAmount, `Must be a whole number of the payment token's smallest parts, from 1 to ${MAX_AMOUNT}`];
 const isAddress = v => typeof v === 'string' && /^0x[0-9a-fA-F]{40}$/.test(v);
 const isName = v => typeof v === 'string' && v.length > 0 && v.length <= MAX_TOKEN_LABEL_LENGTH;
 const ASSET_FIELDS = ['address', 'decimals', 'name', 'version'];
 
-// A payment buys a credit for each base unit of the token, which holds only for a token of six
-// decimals: a credit is a millionth of the token's whole unit, the peg every price was set at.
+// A payment buys a base unit of credit for each base unit of the token, which holds only for a token
+// of six decimals: a base unit is a millionth of the token's whole unit, the peg every price was set at.
 function isAsset(v) {
   if (v === null || typeof v !== 'object' || Object.keys(v).sort().join() !== ASSET_FIELDS.join()) return false;
   return isAddress(v.address) && isName(v.name) && isName(v.version) && v.decimals === TOKEN_DECIMALS;
@@ -259,7 +261,7 @@ const RULES = {
   nostr_relays: [urlList(['ws:', 'wss:']), 'Each Nostr relay must be a ws or wss URL'],
   dht_bootstrap: [v => Array.isArray(v) && v.length <= MAX_URLS && v.every(isHostAndPort), 'Each DHT bootstrap node must be host:port'],
   iroh_relays: [urlList(['http:', 'https:']), 'Each iroh relay must be an http or https URL'],
-  newcomer_credit: [v => Number.isSafeInteger(v) && v > 0, 'Must be a whole number of credits, 1 or more'],
+  newcomer_credit: [v => Number.isSafeInteger(v) && v > 0, `Must be a ${WHOLE_CREDIT}, 1 or more`],
   receipt_credit_cap: credits,
   newcomer_credit_budget: credits,
   max_tokens: positiveInteger,
@@ -269,7 +271,7 @@ const RULES = {
   price_floor: positiveNumber,
   price_ceiling: positiveNumber,
   max_price: positiveNumber,
-  price_cap_per_million: [v => Number.isSafeInteger(v) && v > 0, 'Must be a whole number of credits per million tokens, 1 or more'],
+  price_cap_per_million: [v => Number.isSafeInteger(v) && v > 0, `Must be a ${WHOLE_CREDIT} per million tokens, 1 or more`],
   public_network: boolean,
   spot_check_every: [v => Number.isSafeInteger(v) && v >= 0, 'Must be a whole number of requests, or 0 for no spot checks'],
   spot_checks_per_minute: [v => Number.isInteger(v) && v >= 0 && v <= MAX_SPOT_CHECKS_PER_MINUTE, `Must be a whole number from 0 to ${MAX_SPOT_CHECKS_PER_MINUTE}`],
@@ -279,7 +281,7 @@ const RULES = {
   model_sizes: [isPerModel(isWholeAmount), `Must map at most ${MAX_SHARED_MODELS} model names each to a size in whole bytes, 1 or more`],
   model_sources: [isPerModel(isSource), `Must map at most ${MAX_SHARED_MODELS} model names each to a Hugging Face repository id, such as Qwen/Qwen3-0.6B`],
   model_quantizations: [isPerModel(label => statedQuantization(label) !== null), `Must map at most ${MAX_SHARED_MODELS} model names each to one of ${STATED_QUANTIZATIONS.join(', ')}`],
-  model_base_prices: [isPerModel(isOwnerPrice), `Must map at most ${MAX_SHARED_MODELS} model names each to { input, output }: whole numbers of credits per million tokens, 1 or more, either of which may be left out`],
+  model_base_prices: [isPerModel(isOwnerPrice), `Must map at most ${MAX_SHARED_MODELS} model names each to { input, output }: each a ${WHOLE_CREDIT} per million tokens, 1 or more, either of which may be left out`],
   license_lookup: boolean,
   start_at_login: boolean,
   share_when_idle: boolean,
