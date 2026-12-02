@@ -1,7 +1,9 @@
 import { readFile, rename, writeFile } from 'node:fs/promises';
 
-// What the amounts in the file count. A ledger from before credit was a microdollar has no
-// unit and holds credits of another size, so it is dropped rather than misread.
+// What the amounts in the file count: credits of the size they have now, a base unit of the
+// payment token each, under the name that size was first stored with, so ledgers kept since
+// are read as they are. A ledger from before has no unit and holds credits of another size,
+// so it is dropped rather than misread.
 export const LEDGER_UNIT = 'microdollar';
 
 // Credits exchanged with each peer, persisted as JSON: what we `served` them
@@ -30,7 +32,7 @@ export class Ledger {
     }
     if (stored.unit === LEDGER_UNIT) return new Ledger(path, new Map(Object.entries(stored.accounts)));
     if (Object.hasOwn(stored, 'unit')) throw new Error(`${path} counts in ${stored.unit}, which this version does not know`);
-    console.warn(`[ledger] dropped the dealings with ${Object.keys(stored).length} peers kept in ${path} in credits of an earlier size; the books start again in microdollars`);
+    console.warn(`[ledger] dropped the dealings with ${Object.keys(stored).length} peers kept in ${path} in credits of an earlier size; the books start again`);
     const ledger = new Ledger(path, new Map());
     await ledger.#save();
     return ledger;

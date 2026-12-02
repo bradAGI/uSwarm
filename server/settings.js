@@ -3,7 +3,7 @@ import { isIP } from 'node:net';
 import { isAbsolute } from 'node:path';
 
 import { DEFAULT_NEWCOMER_CREDIT, DEFAULT_NEWCOMER_CREDIT_BUDGET, DEFAULT_RECEIPT_CREDIT_CAP } from '../lib/credits.js';
-import { MICRODOLLARS_PER_DOLLAR, USD_DECIMALS } from '../lib/money.js';
+import { TOKEN_DECIMALS } from '../lib/money.js';
 import { MAX_NAME_LENGTH, MAX_NICKNAME_LENGTH } from '../lib/protocol.js';
 import { STATED_QUANTIZATIONS, statedQuantization } from '../lib/quantization.js';
 import { DEFAULT_DHT_BOOTSTRAP } from './dht.js';
@@ -26,13 +26,14 @@ const MAX_LISTED_MODELS = 4 * MAX_SHARED_MODELS;
 const OWNER_ONLY = 0o600;
 // `payment_facilitator` when the node submits transfers itself instead of naming a facilitator's URL.
 export const SELF_FACILITATOR = 'self';
-// The most any one amount of money in the settings may be: a million dollars, in microdollars.
+// The most any one amount of the payment token in the settings may be, in its base units.
 const MAX_AMOUNT = 1e12;
-// The most a buyer pays per million tokens, read or written, whatever the model: above the
-// $16 per million written that OpenRouter asked for the dearest open-weight model it listed
-// on 2026-12-02 (moonshotai/kimi-k3, https://openrouter.ai/api/v1/models), so that no
-// market price is refused, and still a bound on a lone provider that claims a huge model.
-const DEFAULT_PRICE_CAP_PER_MILLION = 20 * MICRODOLLARS_PER_DOLLAR;
+// The most credits a buyer pays per million tokens, read or written, whatever the model: above
+// the 16,000,000 per million written that the dearest open-weight model on OpenRouter came to
+// on 2026-12-02 (moonshotai/kimi-k3, https://openrouter.ai/api/v1/models), counted a credit per
+// base unit of the payment token, so that no market price is refused, and still a bound on a
+// lone provider that claims a huge model.
+const DEFAULT_PRICE_CAP_PER_MILLION = 20_000_000;
 const MAX_SIGNATURE_LENGTH = 2048;
 const MAX_TOKEN_LABEL_LENGTH = 64;
 const MAX_OWN_MACHINES = 64;
@@ -63,10 +64,9 @@ export const DEFAULT_SETTINGS = {
   dht_bootstrap: DEFAULT_DHT_BOOTSTRAP,
   // iroh relays that help two nodes connect and carry their traffic while they cannot connect directly.
   iroh_relays: DEFAULT_IROH_RELAYS,
-  // Every amount of money below is a whole number of microdollars, millionths of a US dollar,
-  // which is what a credit is (lib/money.js): 1000000 is one dollar. A setting that once
-  // counted credits of another size has a new name, so a file that holds the old one is not
-  // misread (`SettingsStore.open` drops it).
+  // Every amount of credit below is a whole number of credits (lib/money.js). A setting that
+  // once counted credits of another size has a new name, so a file that holds the old one is
+  // not misread (`SettingsStore.open` drops it).
   // How far a peer's balance with us may go below zero when nothing stands behind it: the credit a newcomer gets.
   newcomer_credit: DEFAULT_NEWCOMER_CREDIT,
   // Most extra credit a peer gets for work it did for others, known to us only from receipts.
@@ -85,7 +85,7 @@ export const DEFAULT_SETTINGS = {
   // is known to allow sharing. Off: every model is private until its owner shares it.
   share_new_models: false,
   // The owner's base price of a model, by the name its engine reports, as { input, output } in
-  // microdollars per million tokens read and written. Either part may be left out, and is then
+  // credits per million tokens read and written. Either part may be left out, and is then
   // the one its size suggests (lib/pricing.js). Demand moves it like any other.
   model_base_prices: {},
   // The owner's statement of a model's size, in bytes of weights, by the name its engine
@@ -142,11 +142,11 @@ export const DEFAULT_SETTINGS = {
   // Look for a new version at every launch.
   auto_update: true,
   // Payments. Both switches are off, and neither works until the owner has accepted the
-  // payments disclosure (server/cashier.js). The payment token is a dollar stablecoin of six
-  // decimals, so its base unit is a microdollar and a payment buys exactly its amount in credit.
+  // payments disclosure (server/cashier.js). Amounts of payments are in base units of the payment
+  // token, which has six decimals, and a payment buys one credit for each of them.
   // Sell credit to a peer that has none left, for models whose license allows paid serving.
   accept_payments: false,
-  // The least a peer is asked to pay at a time, so that a payment is worth its transaction fee: a cent.
+  // The least a peer is asked to pay at a time, so that a payment is worth its transaction fee: 0.01 of the token.
   payment_min_sale: 10_000,
   // An address to be paid at instead of the node's own wallet, with that wallet's signature of
   // the statement that binds it to this node. Both empty for the node's own wallet.
@@ -167,7 +167,7 @@ export const DEFAULT_SETTINGS = {
   sanctions_list_url: OFAC_SDN_URL,
   // Buy credit from a provider that refuses for lack of it, within the two limits below.
   pay_automatically: false,
-  // Most paid in one payment, ten cents, and in any 24 hours, a dollar.
+  // Most paid in one payment, 0.10 of the token, and in any 24 hours, 1.
   payment_max_per_payment: 100_000,
   payment_max_per_day: 1_000_000,
   // Running one large model across the owner's own machines (server/cluster.js).
@@ -214,24 +214,24 @@ const isSource = v => isRepoId(v) && v.length <= MAX_NAME_LENGTH;
 const isPerModel = isValue => v => isMap(v) && Object.keys(v).length <= MAX_SHARED_MODELS
   && Object.entries(v).every(([name, value]) => name.length <= MAX_NAME_LENGTH && isValue(value));
 const PRICE_PARTS = ['input', 'output'];
-// A price of the owner's: one or both parts, each a positive whole number of microdollars per million tokens, and nothing else.
+// A price of the owner's: one or both parts, each a positive whole number of credits per million tokens, and nothing else.
 const isOwnerPrice = v => isMap(v) && Object.keys(v).length > 0
   && Object.entries(v).every(([part, credits]) => PRICE_PARTS.includes(part) && isWholeAmount(credits));
 const positiveInteger = [v => Number.isInteger(v) && v > 0, 'Must be a positive integer'];
 const positiveNumber = [v => Number.isFinite(v) && v > 0, 'Must be a positive number'];
 const boolean = [v => typeof v === 'boolean', 'Must be true or false'];
-const credits = [v => Number.isSafeInteger(v) && v >= 0, 'Must be a whole number of microdollars, zero or more'];
+const credits = [v => Number.isSafeInteger(v) && v >= 0, 'Must be a whole number of credits, zero or more'];
 const isAmount = v => Number.isSafeInteger(v) && v > 0 && v <= MAX_AMOUNT;
-const amount = [isAmount, `Must be a whole number of microdollars, from 1 to ${MAX_AMOUNT}`];
+const amount = [isAmount, `Must be a whole number of the payment token's smallest parts, from 1 to ${MAX_AMOUNT}`];
 const isAddress = v => typeof v === 'string' && /^0x[0-9a-fA-F]{40}$/.test(v);
 const isName = v => typeof v === 'string' && v.length > 0 && v.length <= MAX_TOKEN_LABEL_LENGTH;
 const ASSET_FIELDS = ['address', 'decimals', 'name', 'version'];
 
-// A credit is a microdollar, so a payment buys exactly its amount in credit only in a token
-// whose base unit is a microdollar: a dollar stablecoin of six decimals.
+// A payment buys a credit for each base unit of the token, which holds only for a token of six
+// decimals: a credit is a millionth of the token's whole unit, the peg every price was set at.
 function isAsset(v) {
   if (v === null || typeof v !== 'object' || Object.keys(v).sort().join() !== ASSET_FIELDS.join()) return false;
-  return isAddress(v.address) && isName(v.name) && isName(v.version) && v.decimals === USD_DECIMALS;
+  return isAddress(v.address) && isName(v.name) && isName(v.version) && v.decimals === TOKEN_DECIMALS;
 }
 
 const RULES = {
@@ -242,7 +242,7 @@ const RULES = {
   nostr_relays: [urlList(['ws:', 'wss:']), 'Each Nostr relay must be a ws or wss URL'],
   dht_bootstrap: [v => Array.isArray(v) && v.length <= MAX_URLS && v.every(isHostAndPort), 'Each DHT bootstrap node must be host:port'],
   iroh_relays: [urlList(['http:', 'https:']), 'Each iroh relay must be an http or https URL'],
-  newcomer_credit: [v => Number.isSafeInteger(v) && v > 0, 'Must be a whole number of microdollars, 1 or more'],
+  newcomer_credit: [v => Number.isSafeInteger(v) && v > 0, 'Must be a whole number of credits, 1 or more'],
   receipt_credit_cap: credits,
   newcomer_credit_budget: credits,
   max_tokens: positiveInteger,
@@ -252,7 +252,7 @@ const RULES = {
   price_floor: positiveNumber,
   price_ceiling: positiveNumber,
   max_price: positiveNumber,
-  price_cap_per_million: [v => Number.isSafeInteger(v) && v > 0, 'Must be a whole number of microdollars per million tokens, 1 or more'],
+  price_cap_per_million: [v => Number.isSafeInteger(v) && v > 0, 'Must be a whole number of credits per million tokens, 1 or more'],
   public_network: boolean,
   spot_check_every: [v => Number.isSafeInteger(v) && v >= 0, 'Must be a whole number of requests, or 0 for no spot checks'],
   spot_checks_per_minute: [v => Number.isInteger(v) && v >= 0 && v <= MAX_SPOT_CHECKS_PER_MINUTE, `Must be a whole number from 0 to ${MAX_SPOT_CHECKS_PER_MINUTE}`],
@@ -262,7 +262,7 @@ const RULES = {
   model_sizes: [isPerModel(isWholeAmount), `Must map at most ${MAX_SHARED_MODELS} model names each to a size in whole bytes, 1 or more`],
   model_sources: [isPerModel(isSource), `Must map at most ${MAX_SHARED_MODELS} model names each to a Hugging Face repository id, such as Qwen/Qwen3-0.6B`],
   model_quantizations: [isPerModel(label => statedQuantization(label) !== null), `Must map at most ${MAX_SHARED_MODELS} model names each to one of ${STATED_QUANTIZATIONS.join(', ')}`],
-  model_base_prices: [isPerModel(isOwnerPrice), `Must map at most ${MAX_SHARED_MODELS} model names each to { input, output }: whole numbers of microdollars per million tokens, 1 or more, either of which may be left out`],
+  model_base_prices: [isPerModel(isOwnerPrice), `Must map at most ${MAX_SHARED_MODELS} model names each to { input, output }: whole numbers of credits per million tokens, 1 or more, either of which may be left out`],
   license_lookup: boolean,
   start_at_login: boolean,
   share_when_idle: boolean,
@@ -276,7 +276,7 @@ const RULES = {
   payment_pay_to_signature: [v => v === '' || (typeof v === 'string' && v.length <= MAX_SIGNATURE_LENGTH && /^0x[0-9a-fA-F]+$/.test(v)), 'Must be a signature in hexadecimal, or empty'],
   payment_facilitator: [v => v === '' || v === SELF_FACILITATOR || isUrl(v, ['http:', 'https:']), `Must be an http or https URL, "${SELF_FACILITATOR}", or empty for none`],
   payment_network: [v => typeof v === 'string' && /^eip155:[1-9]\d{0,15}$/.test(v), 'Must be a CAIP-2 id of an EVM chain, such as eip155:8453'],
-  payment_asset: [isAsset, `Must be a dollar token as { address, name, version, decimals }, of ${USD_DECIMALS} decimals`],
+  payment_asset: [isAsset, `Must be a token as { address, name, version, decimals }, of ${TOKEN_DECIMALS} decimals`],
   payment_rpc_url: [v => v === '' || isUrl(v, ['http:', 'https:']), 'Must be an http or https URL, or empty for none'],
   sanctions_list_url: [v => v === '' || isUrl(v, ['http:', 'https:']), 'Must be an http or https URL, or empty to never fetch the list'],
   pay_automatically: boolean,

@@ -3,11 +3,11 @@
 // Change a statement and the version with it: an owner who accepted the old text is then
 // asked again before payments can be switched on.
 export const PAYMENT_DISCLOSURE = Object.freeze({
-  version: '2026-12-02',
+  version: '2026-12-02.2',
   statements: Object.freeze([
     'Sidecar is software you run. The project holds no funds and no keys, moves no money, takes no fee, and gives no legal, tax or financial advice. Payments go straight from one user\'s wallet to another\'s.',
     'Payments are final. A transfer on the chain cannot be reversed, disputed or charged back, by you or by anyone else.',
-    'Credit is counted in dollars, but it is not money. It is a tab between two peers, settled in service. A payment buys exactly its amount in credit with the peer you pay, to spend on that peer\'s service alone. Credit is never paid back: it cannot be cashed out, refunded or moved to another peer.',
+    'Credit is not money and has no cash value. It is a tab between two peers, counted in credits and settled in service. A payment buys credits with the peer you pay, one for each smallest unit of the token (1 USDC buys 1,000,000 credits), to spend on that peer\'s service alone. Credit is never paid back: it cannot be cashed out, refunded or moved to another peer.',
     'You are responsible for the taxes on what you earn, and for reporting it where you live. The payment records can be exported for that.',
     'You are responsible for not transacting with sanctioned persons or places. The built-in address list is a narrow, dated check and does not make you compliant by itself.',
     'You are responsible for having the right to sell the models you sell. A model is offered for money only when its license is known to allow paid serving; that table can be wrong or out of date.',

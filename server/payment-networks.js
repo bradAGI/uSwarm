@@ -1,4 +1,4 @@
-// The networks the page offers for payments, each with its dollar stablecoin.
+// The networks the page offers for payments, each with its stablecoin.
 //
 // Sources, read on 2026-11-19:
 //  - Chain ids (the reference of the CAIP-2 id `eip155:<chain id>`): Base's own documentation,

@@ -12,7 +12,7 @@ import { join } from 'node:path';
 
 import { BaseError, formatUnits, isAddressEqual, parseUnits } from 'viem';
 
-import { USD_DECIMALS } from '../lib/money.js';
+import { TOKEN_DECIMALS } from '../lib/money.js';
 import { PAYMENT_DISCLOSURE } from './payment-disclosure.js';
 import { PAYMENT_NETWORKS } from './payment-networks.js';
 import {
@@ -287,13 +287,13 @@ export class Cashier extends EventEmitter {
   }
 
   // The wallet as the page shows it: its balance when an RPC server is set and answers
-  // (`balance_error` says why not), what the journal adds up to in US dollars, and the latest payments.
+  // (`balance_error` says why not), what the journal adds up to in whole tokens, and the latest payments.
   async status() {
     const entries = this.#journal.entries();
     const total = direction => formatUnits(
       entries.filter(entry => entry.direction === direction && entry.transaction)
-        .reduce((sum, entry) => sum + parseUnits(entry.usd, USD_DECIMALS), 0n),
-      USD_DECIMALS);
+        .reduce((sum, entry) => sum + parseUnits(entry.usd, TOKEN_DECIMALS), 0n),
+      TOKEN_DECIMALS);
     let balance = null;
     let balanceError = null;
     try {

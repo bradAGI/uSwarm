@@ -12,7 +12,7 @@ import { _electron as electron } from 'playwright';
 import { privateKeyToAccount } from 'viem/accounts';
 
 import { summarize } from '../../lib/activity.js';
-import { dollars, formatDollars } from '../../lib/money.js';
+import { formatCredits, formatTokenAmount } from '../../lib/money.js';
 import { postedPrice, suggestedPrice } from '../../lib/pricing.js';
 import { RECENT_REQUESTS } from '../../lib/provider-score.js';
 import { modelIdOf } from '../../server/engines.js';
@@ -20,7 +20,7 @@ import { SHARING } from '../../server/sharing.js';
 import { startChain } from './chain.js';
 import { MOE_RAD, writtenRad } from './rad-file.js';
 import {
-  ALONE, CHAT, untimed, ENGINES, MODEL, MODEL_FINGERPRINT, MODEL_ID, ROOT, TOKEN_PRICE, idOf, joinAsPeer, pinned, pushedStateWhen, request, rewrittenGguf, scratchDir,
+  ALONE, CHAT, untimed, ENGINES, MODEL, MODEL_FINGERPRINT, MODEL_ID, ROOT, TOKEN_PRICE, idOf, joinAsPeer, pinned, publicly, pushedStateWhen, request, rewrittenGguf, scratchDir,
   sha256OfFile, sharing, startKeyedEngine, startNode, startRelay, stateWhen, TOKEN_MAX_PRICE,
 } from './helpers.js';
 
@@ -94,7 +94,8 @@ async function quitFromMenu(app) {
 test('the desktop app chats through an engine added in its settings, and keeps the settings', { timeout: TIMEOUT_MS }, async t => {
   // The page leaves sampling to the engine, so the engine is set to sample greedily: the same request gets the same reply.
   const engine = await ENGINES['llama-server'](t, MODEL, { options: GREEDY });
-  const { app, page, profile, node } = await launchApp(t, ALONE);
+  // The fixture declares no license, so its owner offers it publicly on their own word.
+  const { app, page, profile, node } = await launchApp(t, { ...ALONE, public_override: [engine.model] });
   await acceptNotice(page);
 
   // Adding an engine is offered where engines matter, and leads to the field that adds one.
@@ -111,15 +112,15 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   await page.locator('#s-price_floor').fill('1.5');
   await page.locator('#s-price_ceiling').fill('6');
   await page.locator('#s-moderation_model').fill(engine.model);
-  // Credit is typed in dollars and stored in microdollars.
+  // Credit is typed and stored in whole credits, thousands separators allowed.
   const storedAllowance = (await stateOf(node)).settings.newcomer_credit;
-  assert.equal(await page.locator('#s-newcomer_credit').inputValue(), dollars(storedAllowance));
-  await page.locator('#s-newcomer_credit').fill('0.001');
+  assert.equal(await page.locator('#s-newcomer_credit').inputValue(), String(storedAllowance));
+  await page.locator('#s-newcomer_credit').fill('1,000');
   await settingsSection(page, 'asking');
   await page.locator('#s-max_price').fill('2.5');
   await settingsSection(page, 'advanced');
-  await page.locator('#s-receipt_credit_cap').fill('$0.000512');
-  await page.locator('#s-newcomer_credit_budget').fill('0.004096');
+  await page.locator('#s-receipt_credit_cap').fill('512');
+  await page.locator('#s-newcomer_credit_budget').fill('4096');
   // Entry points nobody answers at: the app joins the DHT in earnest and reaches no public server.
   await page.locator('#s-dht_bootstrap').fill('127.0.0.1:9\nlocalhost:10');
   // The status already reads as saved from adding the engine, so the node's answer is what is waited for.
@@ -134,7 +135,7 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   await page.locator('#nav [data-view="chat"]').click();
   await page.locator('#nav [data-view="settings"]').click();
   await settingsSection(page, 'sharing');
-  assert.equal(await page.locator('#s-newcomer_credit').inputValue(), '0.001');
+  assert.equal(await page.locator('#s-newcomer_credit').inputValue(), '1000');
   // Looking licenses up on Hugging Face is on until its owner turns it off, which holds at once.
   assert.equal(stored.license_lookup, true);
   await settingsSection(page, 'general');
@@ -350,15 +351,15 @@ test('an engine behind a key is added with its key in the settings, and its mode
   const sized = (await stateOf(node)).engines[0].models[0];
   assert.deepEqual([sized.facts.file_bytes, sized.facts.size_stated, sized.price], [66e9, true, suggestedPrice(66e9)]);
 
-  // Or names prices of its own in dollars, for a million tokens read and for a million written, which the node keeps in microdollars.
+  // Or names prices of its own in credits, for a million tokens read and for a million written.
   const storedPrices = async () => (await readJson(join(profile, 'settings.json'))).model_base_prices;
   const postedPrice = async () => (await stateOf(node)).engines[0].models[0].price;
-  await page.locator('#model-price-input').fill('$0.09');
-  await page.locator('#model-price-output').fill('0.40');
+  await page.locator('#model-price-input').fill('90,000');
+  await page.locator('#model-price-output').fill('400000');
   await answered(page, page.locator('#model-pane [data-set-price]').click());
   assert.deepEqual(await storedPrices(), { 'remote-model': { input: 90_000, output: 400_000 } });
   assert.deepEqual(await postedPrice(), { input: 90_000, output: 400_000 });
-  assert.equal(await page.locator('#model-price-output').inputValue(), '0.4');
+  assert.equal(await page.locator('#model-price-output').inputValue(), '400000');
   // One left empty is the one the model's size suggests.
   await page.locator('#model-price-input').fill('');
   await answered(page, page.locator('#model-pane [data-set-price]').click());
@@ -369,8 +370,8 @@ test('an engine behind a key is added with its key in the settings, and its mode
   await answered(page, page.locator('#model-pane [data-set-price]').click());
   const [model] = (await stateOf(node)).engines[0].models;
   assert.deepEqual([await storedPrices(), model.price, model.suggested_price], [{}, suggestedPrice(66e9), suggestedPrice(66e9)]);
-  // A price the node refuses, finer than a microdollar, is saved nowhere.
-  await page.locator('#model-price-output').fill('0.0000005');
+  // A price the node refuses, a part of a credit, is saved nowhere.
+  await page.locator('#model-price-output').fill('0.5');
   await answered(page, page.locator('#model-pane [data-set-price]').click());
   assert.deepEqual([await storedPrices(), await postedPrice()], [{}, suggestedPrice(66e9)]);
 
@@ -712,10 +713,10 @@ test('a chat refused for lack of credit offers a reply that fits, which a peer a
   await page.locator(`#peers-tbody [data-peer-id="${provider.sidecar.peerId}"] [data-connection="direct"][title="${connection.address}"]`).waitFor();
 });
 
-test('a price its owner types in dollars on a provider\'s page is what a peer\'s chat is billed at, and the reply says what it cost in dollars', { timeout: TIMEOUT_MS }, async t => {
+test('a price its owner types in credits on a provider\'s page is what a peer\'s chat is billed at, and the reply and status bar say it in credits', { timeout: TIMEOUT_MS }, async t => {
   const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
-  const provider = await startNode(t, { ...pinned(relay), engines: [engine.url], shared_models: [engine.model] });
-  // The provider's owner sets the price on its own page: a quarter of a dollar per million tokens read, a dollar and a half per million written.
+  const provider = await startNode(t, { ...pinned(relay), engines: [engine.url], ...publicly(engine) });
+  // The provider's owner sets the price on its own page, in credits per million tokens read and written.
   const ownerApp = await electron.launch({ args: [join(ROOT, 'tests/js/page-window.js'), provider.url] });
   t.after(() => ownerApp.close());
   const owner = await ownerApp.firstWindow();
@@ -723,8 +724,8 @@ test('a price its owner types in dollars on a provider\'s page is what a peer\'s
   await owner.locator('#nav [data-filter="local"]').click();
   await owner.locator('#models-tbody tr[data-model-id]').click();
   await owner.locator('#model-tabs [data-tab="pricing"]').click();
-  await owner.locator('#model-price-input').fill('0.25');
-  await owner.locator('#model-price-output').fill('$1.50');
+  await owner.locator('#model-price-input').fill('250,000');
+  await owner.locator('#model-price-output').fill('1500000');
   await answered(owner, owner.locator('#model-pane [data-set-price]').click());
   const price = { input: 250_000, output: 1_500_000 };
   assert.deepEqual(provider.sidecar.state().settings.model_base_prices, { [engine.model]: price });
@@ -735,10 +736,40 @@ test('a price its owner types in dollars on a provider\'s page is what a peer\'s
   await page.locator('#chat-max-tokens').fill('12');
   const { reply } = await chatIn(page, 'Once upon a time');
   assert.deepEqual([reply.answered_by.peer, reply.answered_by.price], [idOf(provider), price]);
-  // The provider booked exactly what the reply says it cost, and the reply line says it in dollars, however small.
-  await stateWhen(provider, state => state.totals.served === reply.answered_by.cost);
-  assert.ok(reply.answered_by.cost > 0 && reply.answered_by.cost < 100, `${reply.answered_by.cost} microdollars for a short chat`);
-  await page.locator('#chat-messages .chat-note[data-tone="peer"]', { hasText: formatDollars(reply.answered_by.cost) }).waitFor();
+  // The provider booked exactly what the reply says it cost, which is credits alone: no figure of it is money.
+  const { cost } = reply.answered_by;
+  await stateWhen(provider, state => state.totals.served === cost);
+  assert.ok(cost > 0 && cost < 100, `${cost} credits for a short chat`);
+  assert.ok(!Object.hasOwn(reply.answered_by, 'cost_usd'));
+  // The reply line and the status bar give that figure in credits, and no amount on the page is in dollars.
+  await page.locator('#chat-messages .chat-note[data-tone="peer"]', { hasText: `${formatCredits(cost)} credit` }).waitFor();
+  await page.waitForFunction(spent => document.querySelector('#ratio').textContent.includes(`spent ${spent}`), formatCredits(cost));
+  assert.ok(!(await page.locator('body').innerText()).includes('$'));
+});
+
+test('a shared model whose license does not clearly allow public sharing stays off the public network until its owner ticks the override, and goes off again when unticked', { timeout: TIMEOUT_MS }, async t => {
+  const engine = await ENGINES['llama-server'](t);
+  const { page, profile, node } = await launchApp(t, { ...ALONE, engines: [engine.url], shared_models: [engine.model] });
+  await acceptNotice(page);
+  const overridden = async () => (await readJson(join(profile, 'settings.json'))).public_override ?? [];
+  const ownModel = state => state.engines.flatMap(listed => listed.models).find(model => model.name === engine.model);
+  // The fixture declares no license: shared, it is offered to nobody on the public network.
+  await pushedStateWhen(node, state => ownModel(state)?.share_requested);
+  assert.deepEqual([ownModel(await stateOf(node)).shared_publicly, await overridden()], [false, []]);
+
+  await page.locator('#nav [data-filter="local"]').click();
+  await page.locator('#models-tbody tr[data-model-id]').click();
+  const control = page.locator(`#model-pane [data-public-override="${engine.model}"]`);
+  assert.equal(await control.isChecked(), false);
+  await answered(page, control.check());
+  assert.deepEqual(await overridden(), [engine.model]);
+  await pushedStateWhen(node, state => ownModel(state).shared_publicly);
+
+  // Taken back, it leaves the public network, and the model stays shared with whoever else it was.
+  await answered(page, page.locator(`#model-pane [data-public-override="${engine.model}"]`).uncheck());
+  assert.deepEqual(await overridden(), []);
+  const after = await pushedStateWhen(node, state => !ownModel(state).shared_publicly);
+  assert.equal(ownModel(after).share_requested, true);
 });
 
 // Sends `text` in the open conversation, and resolves to what the page asked the node and the reply it stored.
@@ -1032,7 +1063,7 @@ test('payments are switched on in the page only through the disclosure, the page
     assert.equal((await request(node, 'POST', '/api/payments/disclosure', { version })).status, 200);
   };
 
-  // A provider that gives no credit and sells it: a microdollar of credit for each base unit of USDC.
+  // A provider that gives no credit and sells it: a credit for each base unit of USDC.
   const providerDir = await scratchDir();
   await writeFile(join(providerDir, 'licenses.json'), JSON.stringify({ [engine.model]: { license: 'Terms that allow paid serving', sharing: 'allowed', paid_serving: 'allowed' } }));
   const provider = await startNode(t, { ...swarm, ...sharing(engine), newcomer_credit: 1, payment_facilitator: 'self', payment_min_sale: 1 }, providerDir);
@@ -1042,7 +1073,7 @@ test('payments are switched on in the page only through the disclosure, the page
   const { page, profile, node } = await launchApp(t, { ...swarm, max_price: TOKEN_MAX_PRICE });
   await acceptNotice(page);
   await page.locator('#nav [data-view="wallet"]').click();
-  await page.locator('#p-payment_max_per_payment').fill('$0.05');
+  await page.locator('#p-payment_max_per_payment').fill('0.05');
   // The switch shows only what the node does. Every frame it is drawn in is sampled from here
   // until just before the disclosure is accepted, all of which time the node has it off.
   const payingSwitch = page.locator('#p-pay_automatically');
@@ -1098,7 +1129,7 @@ test('payments are switched on in the page only through the disclosure, the page
   assert.deepEqual(journal.map(entry => [entry.direction, entry.status]), [['paid', 'confirmed']]);
   const left = await chain.balanceOf(asset.address, shown);
   assert.equal(left, funds - BigInt(journal[0].amount));
-  await page.waitForFunction(balance => document.querySelector('#wallet-balance')?.value.startsWith(`${balance} `), formatDollars(left));
+  await page.waitForFunction(balance => document.querySelector('#wallet-balance')?.value.startsWith(`${balance} `), formatTokenAmount(left));
 
   // What the page's export link gives is the journal, row for row.
   const csv = await page.evaluate(async () => (await fetch(document.querySelector('#payments-export').href)).text());
@@ -1112,17 +1143,17 @@ test('payments are switched on in the page only through the disclosure, the page
   const signed = await pushedStateWhen(node, ({ activity: { ledger, receipted } }) => ledger.used > 0 && receipted.used === ledger.used);
   await page.locator('#nav [data-view="activity"]').click();
   await page.locator('#activity-periods [data-days="7"]').click();
-  // Credit used and money paid are both shown in dollars, the payment as exactly the credit it bought.
+  // Credit used is shown in credits, and money paid in the token it was paid in, exactly.
   const shownTotal = key => page.locator(`#activity-totals [data-total="${key}"] strong`).textContent();
-  assert.deepEqual([await shownTotal('used'), await shownTotal('paid_usd')], [formatDollars(signed.totals.used), formatDollars(journal[0].amount)]);
+  assert.deepEqual([await shownTotal('used'), await shownTotal('paid_usd')], [formatCredits(signed.totals.used), formatTokenAmount(journal[0].amount)]);
   const exported = await page.evaluate(async () => {
     const link = document.querySelector('#activity-export');
     return { href: link.getAttribute('href'), csv: await (await fetch(link.href)).text() };
   });
   assert.equal(exported.href, '/api/activity/export?days=7');
   const [columns, ...lines] = exported.csv.trimEnd().split('\n').map(line => line.split(','));
-  const inDollars = row => ({ ...row, served_usd: dollars(row.served), used_usd: dollars(row.used) });
-  assert.deepEqual(lines.map(line => line.join(',')), signed.activity.rows.map(inDollars).map(row => columns.map(column => row[column]).join(',')));
+  const inCredits = row => ({ ...row, served_credits: row.served, used_credits: row.used });
+  assert.deepEqual(lines.map(line => line.join(',')), signed.activity.rows.map(inCredits).map(row => columns.map(column => row[column]).join(',')));
   assert.deepEqual(summarize(signed.activity.rows, 7, Date.now()).totals, { served: 0, used: signed.totals.used, received_usd: '0', paid_usd: journal[0].usd });
 
   // The Wanted filter lists what this node asked for and nobody serves, and what a peer says it

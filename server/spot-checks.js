@@ -21,7 +21,7 @@ const keyOf = (peerId, modelId) => `${peerId} ${modelId}`;
 export class SpotChecks extends EventEmitter {
   #path;
   #settings;
-  #records; // `peer id model id` -> { recent, failed, spent }: `spent` is what its probes cost, in microdollars
+  #records; // `peer id model id` -> { recent, failed, spent }: `spent` is what its probes cost, in credits
   #started = []; // when each probe of the last minute started
   #saving = Promise.resolve();
 
@@ -39,7 +39,7 @@ export class SpotChecks extends EventEmitter {
     } catch (e) {
       if (e.code !== 'ENOENT') throw e;
     }
-    // A record from before credit was a microdollar counts what its probes cost in `credits` of
+    // A record from before credit took its present size counts what its probes cost in `credits` of
     // an earlier size. What the probes found still holds; what they cost starts again.
     const earlier = Object.values(stored).filter(record => Object.hasOwn(record, 'credits')).length;
     if (earlier) console.warn(`[spot check] ${earlier} records in ${path} counted what probes cost in credits of an earlier size; that count starts again`);

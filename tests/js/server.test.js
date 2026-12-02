@@ -15,7 +15,7 @@ import { MAX_BODY_BYTES } from '../../server/http.js';
 import { loadOrCreateIdentity } from '../../server/identity-store.js';
 import { LEDGER_UNIT, Ledger } from '../../server/ledger.js';
 import { MAX_AGE_MS, MAX_REMEMBERED_PEERS, RememberedPeers } from '../../server/remembered-peers.js';
-import { USD_DECIMALS } from '../../lib/money.js';
+import { TOKEN_DECIMALS } from '../../lib/money.js';
 import { InvalidSettings, MAX_SHARED_MODELS, SettingsStore } from '../../server/settings.js';
 import { request, startNode } from './helpers.js';
 import { generator } from './receipt-fixtures.js';
@@ -126,9 +126,9 @@ test('a ledger that is closed has written every booking made before, so a node t
   assert.deepEqual(JSON.parse(await readFile(path, 'utf8')).accounts, { 'peer-a': { served: 3, used: 1 } });
 });
 
-test('a ledger kept in credits of another size is dropped, not read as microdollars', async () => {
+test('a ledger kept in credits of another size is dropped, not read as credits of this size', async () => {
   const path = join(await scratchDir(), 'ledger.json');
-  // As a node wrote it while a credit was worth a fiftieth of a microdollar.
+  // As a node wrote it while a credit was a fiftieth of the size it is now.
   await writeFile(path, JSON.stringify({ 'peer-a': { served: 4_684_000, used: 2 } }));
   const ledger = await Ledger.open(path);
   assert.deepEqual(ledger.accounts(), []);
@@ -191,12 +191,12 @@ test('stored settings that are no longer valid stop the node instead of being us
   await assert.rejects(SettingsStore.open(path), InvalidSettings);
 });
 
-test('amounts stored in a credit of another size are not read as microdollars', async () => {
+test('amounts stored in a credit of another size are not read as credits of this size', async () => {
   const path = join(await scratchDir(), 'settings.json');
   const defaults = (await SettingsStore.open(join(await scratchDir(), 'settings.json'))).all();
   // What nodes wrote while a cap counted credits per token, and while a credit was worth a
   // fiftieth of what it is now and payments named a price for 1,000 credits. Read as
-  // microdollars, each would be off by a factor nobody chose.
+  // credits of this size, each would be off by a factor nobody chose.
   const stored = {
     max_price_credits: 256, refuse_threshold: -2048, unconfirmed_credit_cap: 2048, newcomer_budget: 16_384, max_price_per_million: 256_000_000,
     model_prices: { 'a-model': { input: 1_171_000, output: 4_684_000 } }, payment_price: 1000, payment_max_price: 2000,
@@ -205,10 +205,10 @@ test('amounts stored in a credit of another size are not read as microdollars', 
   assert.deepEqual((await SettingsStore.open(path)).all(), defaults);
 });
 
-test('payments are only ever in a token whose smallest part is a microdollar', async () => {
+test('payments are only ever in a token of six decimals, whose smallest part buys one credit', async () => {
   const settings = await SettingsStore.open(join(await scratchDir(), 'settings.json'));
   const asset = settings.get('payment_asset');
-  assert.equal(asset.decimals, USD_DECIMALS);
+  assert.equal(asset.decimals, TOKEN_DECIMALS);
   for (const decimals of [0, 2, 5, 7, 18]) {
     await assert.rejects(settings.update({ payment_asset: { ...asset, decimals } }), e => e instanceof InvalidSettings && Object.keys(e.errors).join() === 'payment_asset');
   }

@@ -564,7 +564,7 @@ test('a model is shared and sold by the license its file declares, until its own
   assert.deepEqual(verdicts(provider), {
     'research-stories': ['Mistral Non-Production License', false, false, false, 'model-file'],
     'open-stories': ['Apache-2.0', true, true, true, 'model-file'],
-    // No license declared: shared for credit, marked, and never sold.
+    // No license declared: shared for credit, publicly only on its owner's word, marked, and never sold.
     'silent-stories': ['unknown', true, true, false, 'model-file'],
   });
   const researchModel = provider.sidecar.state().engines[0].models[0];
@@ -600,7 +600,7 @@ test('a model is shared and sold by the license its file declares, until its own
 test('options given on the command line are saved as settings', { timeout: TIMEOUT_MS }, async t => {
   const dataDir = await scratchDir();
   const options = ['--port', '0', '--data-dir', dataDir, '--nostr-relays', '', '--dht-bootstrap', '127.0.0.1:9,localhost:10', '--iroh-relays', 'http://127.0.0.1:9', '--max-tokens', '64', '--max-concurrent', '3',
-    '--price-floor', '1.5', '--price-ceiling', '6', '--max-price', '2.5', '--price-cap-per-million', '99', '--share', 'one-model', '--share', 'another/model', '--share-new-models', '--moderation-model', 'llama-guard3:1b', '--newcomer-credit', '0.0005', '--receipt-credit-cap', '0.0003', '--newcomer-credit-budget', '0.0009', '--payment-max-per-payment', '0.25', '--payment-max-per-day', '2.5', '--no-license-lookup', '--spot-check-every', '20', '--no-public-network'];
+    '--price-floor', '1.5', '--price-ceiling', '6', '--max-price', '2.5', '--price-cap-per-million', '99000000', '--share', 'one-model', '--share', 'another/model', '--share-new-models', '--moderation-model', 'llama-guard3:1b', '--newcomer-credit', '500', '--receipt-credit-cap', '300', '--newcomer-credit-budget', '900', '--payment-max-per-payment', '0.25', '--payment-max-per-day', '2.5', '--no-license-lookup', '--spot-check-every', '20', '--no-public-network'];
   await startUntil(t, process.execPath, [join(ROOT, 'server/node.js'), ...options], 'stdout', '"ready"');
   const saved = await readJson(join(dataDir, 'settings.json'));
   const expected = { max_tokens: 64, max_concurrent: 3, price_floor: 1.5, price_ceiling: 6, max_price: 2.5, price_cap_per_million: 99_000_000, shared_models: ['one-model', 'another/model'], share_new_models: true, moderation_model: 'llama-guard3:1b', newcomer_credit: 500, receipt_credit_cap: 300, newcomer_credit_budget: 900, payment_max_per_payment: 250_000, payment_max_per_day: 2_500_000, license_lookup: false, spot_check_every: 20, public_network: false, nostr_relays: [], dht_bootstrap: ['127.0.0.1:9', 'localhost:10'], iroh_relays: ['http://127.0.0.1:9'] };

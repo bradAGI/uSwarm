@@ -16,7 +16,6 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { ACTIVITY_PERIODS, dayOf, summarize } from '../../lib/activity.js';
 import { worstCaseTokens } from '../../lib/credits.js';
 import { generateKeyPair, identityFrom } from '../../lib/identity.js';
-import { dollars } from '../../lib/money.js';
 import { cost, suggestedPrice } from '../../lib/pricing.js';
 import { CREDIT_REFUSAL } from '../../lib/protocol.js';
 import { TOP_UP_REQUESTS } from '../../server/accounting.js';
@@ -116,8 +115,8 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     const customer = await m.buyer({ funds });
     await offering(customer.node, seller.node);
 
-    // One credit of allowance: the first request is refused, quoted and paid for, then served. A credit is a
-    // microdollar, so the quote is for as many base units of USDC as it buys credits.
+    // One credit of allowance: the first request is refused, quoted and paid for, then served. A payment
+    // buys a credit for each base unit of USDC, so the quote is for as many base units as it buys credits.
     const credits = TOP_UP_REQUESTS * m.worstCase - 1;
     const amount = BigInt(credits);
     const reply = await ask(customer.node, m.modelId);
@@ -230,7 +229,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
         const [header, ...lines] = csv.trimEnd().split('\n').map(line => line.split(','));
         assert.deepEqual(
           lines.map(line => Object.fromEntries(line.map((value, i) => [header[i], value]))),
-          state.activity.rows.map(row => ({ ...row, served_usd: dollars(row.served), used_usd: dollars(row.used) }))
+          state.activity.rows.map(row => ({ ...row, served_credits: row.served, used_credits: row.used }))
             .map(row => Object.fromEntries(header.map(column => [column, String(row[column])]))));
       }
       assert.equal((await request(node, 'GET', '/api/activity/export?days=5')).status, 400);
@@ -357,7 +356,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     // A model of no known size.
     const price = suggestedPrice(null);
     const terms = { network: chain.network, asset: m.asset, payTo: wallet.address, maxTimeoutSeconds: 60 };
-    // A thousand credits, a tenth of a cent, for a thousand base units of USDC.
+    // A thousand credits for a thousand base units of USDC.
     const quoteFor = overrides => ({
       x402Version: 2,
       resource: { url: `sidecar://${peer.identity.peerId}/credits/1000`, description: '$0.001 of Sidecar credit' },
@@ -718,7 +717,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     assert.deepEqual([restarted.accepting, restarted.paying, restarted.wallet], [true, true, wallet]);
   });
 
-  test('settings that would sell without a settler, take a token whose smallest part is not a microdollar, or pay to an address not bound to the node, are refused', async t => {
+  test('settings that would sell without a settler, take a token of other than six decimals, or pay to an address not bound to the node, are refused', async t => {
     const node = await startNode(t, ALONE);
     const { peer_id: peerId, payments: { disclosure } } = node.sidecar.state();
     await request(node, 'POST', '/api/payments/disclosure', { version: disclosure.version });
@@ -822,7 +821,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     assert.equal(rebound.statusCode, 403);
   });
 
-  test('payment values given on the command line in dollars are saved as settings in microdollars, and the switches are not among them', async t => {
+  test('payment values given on the command line in the payment token are saved as settings in its smallest parts, and the switches are not among them', async t => {
     const dataDir = await scratchDir();
     const options = ['--port', '0', '--data-dir', dataDir, '--nostr-relays', '', '--dht-bootstrap', '', '--iroh-relays', '',
       '--payment-facilitator', 'https://facilitator.example', '--payment-max-per-payment', '0.005', '--payment-max-per-day', '0.006'];

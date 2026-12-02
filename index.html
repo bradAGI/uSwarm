@@ -545,9 +545,9 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <aside class="explore-filters" id="explore-filters" aria-label="Filters">
         <fieldset><legend>Can do</legend><div id="explore-capabilities"></div></fieldset>
         <fieldset>
-          <legend>Output price, $ per M tokens</legend>
+          <legend>Output price, credits per M tokens</legend>
           <input type="range" id="explore-price" min="0" step="1" aria-describedby="explore-price-value">
-          <div class="explore-range"><span>$0</span><output id="explore-price-value" for="explore-price"></output></div>
+          <div class="explore-range"><span>0</span><output id="explore-price-value" for="explore-price"></output></div>
         </fieldset>
         <fieldset><legend>Size</legend><div id="explore-sizes"></div></fieldset>
         <fieldset><legend title="As a request names them in provider.quantizations">Quantization</legend><div id="explore-quantizations"></div></fieldset>
@@ -611,7 +611,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
     <div class="strip" id="peers-self"></div>
     <div class="scroll">
       <table>
-        <thead><tr><th>Peer</th><th class="wide">Models</th><th class="fit num" title="Credit for the work you did for this peer, in dollars">Served ↑</th><th class="fit num" title="Credit for the work this peer did for you, in dollars">Used ↓</th><th class="fit wide">Share served</th><th class="fit num" title="Credit it earned by serving you, or a peer that served you, less what you served it, in dollars">Standing</th><th class="fit num wide" title="Credit your node would extend it right now, in dollars">Credit left</th><th class="fit num wide" title="Credit it bought from you with money and has not used yet">Prepaid</th><th class="fit num wide" title="Share of your recent requests this peer answered">Success</th><th class="fit num wide" title="Tokens per second over its recent answers">Speed</th><th class="fit num wide" title="The middle of its recent waits for a first token, from your request">First token</th><th class="fit wide" title="How your node came to be connected to this peer">Found by</th><th class="fit wide" title="Whether your traffic with this peer goes straight to it or through a relay. Relayed traffic is encrypted end to end: the relay sees only that two nodes talk, never what they say.">Connection</th></tr></thead>
+        <thead><tr><th>Peer</th><th class="wide">Models</th><th class="fit num" title="Credits for the work you did for this peer">Served ↑</th><th class="fit num" title="Credits for the work this peer did for you">Used ↓</th><th class="fit wide">Share served</th><th class="fit num" title="Credits it earned by serving you, or a peer that served you, less what you served it">Standing</th><th class="fit num wide" title="Credits your node would extend it right now">Credit left</th><th class="fit num wide" title="Credits it bought from you with a payment and has not used yet">Prepaid</th><th class="fit num wide" title="Share of your recent requests this peer answered">Success</th><th class="fit num wide" title="Tokens per second over its recent answers">Speed</th><th class="fit num wide" title="The middle of its recent waits for a first token, from your request">First token</th><th class="fit wide" title="How your node came to be connected to this peer">Found by</th><th class="fit wide" title="Whether your traffic with this peer goes straight to it or through a relay. Relayed traffic is encrypted end to end: the relay sees only that two nodes talk, never what they say.">Connection</th></tr></thead>
         <tbody id="peers-tbody"></tbody>
       </table>
       <p class="empty" id="standing-note">Standing comes from your own ledger and receipts both sides signed; credit left is that standing plus the allowance every peer gets.</p>
@@ -623,7 +623,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <section class="view" id="view-leaderboard" hidden>
     <div class="scroll">
       <table>
-        <thead><tr><th class="fit num">#</th><th>Peer</th><th class="fit num" title="Credit for service that reached you, in dollars: what the peer served you, or served a peer that served you">Reached you</th><th class="fit num wide" title="Everything the receipts your node holds say the peer served. Peers can sign receipts for each other at no cost, so this is shown and never ranked on.">Served</th><th class="fit num wide" title="Everything the receipts your node holds say the peer was served">Used</th></tr></thead>
+        <thead><tr><th class="fit num">#</th><th>Peer</th><th class="fit num" title="Credits for service that reached you: what the peer served you, or served a peer that served you">Reached you</th><th class="fit num wide" title="Everything the receipts your node holds say the peer served. Peers can sign receipts for each other at no cost, so this is shown and never ranked on.">Served</th><th class="fit num wide" title="Everything the receipts your node holds say the peer was served">Used</th></tr></thead>
         <tbody id="leaderboard-tbody"></tbody>
       </table>
       <p class="empty" id="leaderboard-note"></p>
@@ -727,8 +727,8 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <label for="s-max_concurrent">Peer requests answered at once</label><input type="number" id="s-max_concurrent" min="1" step="1">
         <label for="s-price_floor">Lowest price, × base</label><input type="number" id="s-price_floor" min="0" step="any">
         <label for="s-price_ceiling">Highest price, × base</label><input type="number" id="s-price_ceiling" min="0" step="any">
-        <p class="hint">A model's base price is the one you set for it under Models, or else the one its size suggests: $0.02 per million tokens written for each gigabyte of the weights it reads for a token, and a quarter of that per million read. Demand moves it between these two.</p>
-        <label for="s-newcomer_credit">Credit for a new peer, in dollars</label><input type="text" inputmode="decimal" id="s-newcomer_credit" spellcheck="false">
+        <p class="hint">A model's base price is the one you set for it under Models, or else the one its size suggests: 20,000 credits per million tokens written for each gigabyte of the weights it reads for a token, and a quarter of that per million read. Demand moves it between these two.</p>
+        <label for="s-newcomer_credit">Credits for a new peer</label><input type="text" inputmode="numeric" id="s-newcomer_credit" spellcheck="false">
         <p class="hint">Credit a peer you know nothing about may use before it has served anyone.</p>
         <label for="s-moderation_model">Safety model for peer requests</label><input type="text" id="s-moderation_model" maxlength="256" placeholder="None, for example llama-guard3:1b" spellcheck="false">
         <p class="hint">A model one of your engines serves; while it cannot answer, peer requests are refused.</p>
@@ -737,7 +737,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <div class="group" data-section="asking" role="tabpanel" hidden>
         <label for="s-max_price">Most to pay, × typical price</label><input type="number" id="s-max_price" min="0" step="any">
         <p class="hint">A peer asking more than this times what others ask for the same model, to read or to write, is skipped.</p>
-        <label for="s-price_cap_per_million">Most to pay, in dollars per million tokens</label><input type="text" inputmode="decimal" id="s-price_cap_per_million" spellcheck="false">
+        <label for="s-price_cap_per_million">Most to pay, in credits per million tokens</label><input type="text" inputmode="numeric" id="s-price_cap_per_million" spellcheck="false">
         <p class="hint">A ceiling on what reading and writing may each cost, which holds whatever a peer claims about its model.</p>
         <label for="s-spot_check_every">Spot check one request in</label><input type="number" id="s-spot_check_every" min="0" step="1">
         <p class="hint">Now and then a peer is sent a short made-up prompt, and its answer compared with another copy of the same model. A peer that answers like other weights is no longer asked. Each check is billed like any request; 0 turns checks off.</p>
@@ -770,9 +770,9 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 
       <div class="group" data-section="advanced" role="tabpanel" hidden>
         <h3>Credit</h3>
-        <label for="s-receipt_credit_cap">Most credit for work done for others, in dollars</label><input type="text" inputmode="decimal" id="s-receipt_credit_cap" spellcheck="false">
+        <label for="s-receipt_credit_cap">Most credits for work done for others</label><input type="text" inputmode="numeric" id="s-receipt_credit_cap" spellcheck="false">
         <p class="hint">Work your node knows of only from receipts counts up to this much at a time.</p>
-        <label for="s-newcomer_credit_budget">Most all new peers may owe together, in dollars</label><input type="text" inputmode="decimal" id="s-newcomer_credit_budget" spellcheck="false">
+        <label for="s-newcomer_credit_budget">Most credits all new peers may owe together</label><input type="text" inputmode="numeric" id="s-newcomer_credit_budget" spellcheck="false">
         <p class="hint">New identities share this one allowance, however many there are.</p>
         <label>Unsigned receipts</label><p class="muted">A peer that leaves <span id="unsigned-limit"></span> in a row unsigned is not served again until your node restarts.</p>
         <h3>Finding peers</h3>
@@ -808,8 +808,8 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <p class="hint" id="p-rpc-note"></p>
 
       <h3>When you accept payments</h3>
-      <p class="hint">A payment buys exactly its amount in credit with you: a dollar of USDC is a dollar of credit, to be spent on your service alone and never paid back.</p>
-      <label for="p-payment_min_sale">Smallest payment to ask for, in dollars</label><input type="text" inputmode="decimal" id="p-payment_min_sale" spellcheck="false">
+      <p class="hint">A payment buys credits with you, 1,000,000 for each 1 USDC, to be spent on your service alone and never paid back.</p>
+      <label for="p-payment_min_sale">Smallest payment to ask for, in USDC</label><input type="text" inputmode="decimal" id="p-payment_min_sale" spellcheck="false">
       <p class="hint">So that a payment is worth its transaction fee.</p>
       <label>Who settles what you are paid</label>
       <div class="choices">
@@ -828,8 +828,8 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <p class="hint" id="p-sanctions-note"></p>
 
       <h3>When you pay automatically</h3>
-      <label for="p-payment_max_per_payment">Most in one payment, in dollars</label><input type="text" inputmode="decimal" id="p-payment_max_per_payment" spellcheck="false">
-      <label for="p-payment_max_per_day">Most in any 24 hours, in dollars</label><input type="text" inputmode="decimal" id="p-payment_max_per_day" spellcheck="false">
+      <label for="p-payment_max_per_payment">Most in one payment, in USDC</label><input type="text" inputmode="decimal" id="p-payment_max_per_payment" spellcheck="false">
+      <label for="p-payment_max_per_day">Most in any 24 hours, in USDC</label><input type="text" inputmode="decimal" id="p-payment_max_per_day" spellcheck="false">
       <p class="hint">Your node pays only after every peer that serves the model was asked first.</p>
     </form>
     <div class="form-actions"><button type="submit" form="wallet-form" class="btn btn-primary" id="payments-save">Save payment settings</button><span class="status-msg" id="payments-status" role="status"></span></div>
@@ -838,7 +838,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 
 <footer id="statusbar">
   <span id="peer-count" data-state="idle">Connecting</span>
-  <span id="ratio" title="What the peers you are connected to last said you may spend with them, added up; then the credit, in dollars, you earned serving peers and spent on their answers"></span>
+  <span id="ratio" title="What the peers you are connected to last said you may spend with them, added up; then the credits you earned serving peers and spent on their answers"></span>
   <span id="sharing-state" title="Whether peers are being served"></span>
   <span id="payments-state" title="What your node does with money. Change it in Wallet." hidden></span>
   <span id="engine-count"></span>
@@ -882,7 +882,7 @@ import { markdownBlocks } from './lib/markdown.js';
 import { engineHost, needsAttention, servesNothing, shareChoice, shareState } from './lib/model-status.js';
 import { modelName, titleOf } from './lib/model-name.js';
 import { restoredColumns } from './lib/model-view.js';
-import { USD_DECIMALS, dollars, formatDollars, toBaseUnits } from './lib/money.js';
+import { TOKEN_DECIMALS, compactCredits, formatCredits, formatTokenAmount, fromBaseUnits, toBaseUnits } from './lib/money.js';
 import { STATED_QUANTIZATIONS, UNKNOWN_LEVEL } from './lib/quantization.js';
 import { sseEvents } from './lib/sse.js';
 
@@ -901,9 +901,13 @@ const part = id => ({
 });
 const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 const peerName = ({ nickname, peer_id }) => (nickname ? `${nickname} (${peer_id.slice(0, 8)})` : peer_id.slice(0, 16));
-// A price, `{ input, output }` in microdollars per million tokens, which is dollars per million
-// tokens once written as dollars: what reading and what writing cost.
-const priceText = ({ input, output }) => `${formatDollars(input)} in · ${formatDollars(output)} out`;
+// Credits as a person reads them, with their unit ("1 credit", "2,000 credits").
+const creditsText = credits => `${formatCredits(credits)} credit${Math.round(credits) === 1 ? '' : 's'}`;
+// Credits as typed, thousands separators allowed. Text that is not a whole number of credits is
+// sent as it is, for the node to refuse.
+const typedCredits = text => toBaseUnits(text.replace(/[,\s_]/g, ''), 0) ?? text;
+// A price, `{ input, output }` in credits per million tokens: what reading and what writing cost.
+const priceText = ({ input, output }) => `${formatCredits(input)} in · ${formatCredits(output)} out`;
 
 const SIZE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
 // Empty when the engine did not report a size.
@@ -1073,8 +1077,8 @@ function renderStatusBar() {
   const told = state.peers.filter(peer => peer.credit_to_spend !== null);
   const spendable = told.reduce((sum, peer) => sum + peer.credit_to_spend, 0);
   const { served, used } = state.totals;
-  const books = `earned ${formatDollars(served)} · spent ${formatDollars(used)}`;
-  $('ratio').textContent = told.length ? `Can spend ${formatDollars(spendable)} · ${books}` : capitalized(books);
+  const books = `earned ${formatCredits(served)} · spent ${formatCredits(used)}`;
+  $('ratio').textContent = told.length ? `Can spend ${creditsText(spendable)} · ${books}` : capitalized(`${books} credits`);
   if (told.length) $('ratio').dataset.spendable = spendable;
   else delete $('ratio').dataset.spendable;
   $('ratio').dataset.state = (told.length ? spendable > 0 : served >= used) ? 'ok' : 'low';
@@ -1305,14 +1309,14 @@ function quantizationFact(model) {
 // The two parts of a price, with what each is called where the owner sets it.
 const PRICE_PARTS = [['input', 'Input / M', 'to read'], ['output', 'Output / M', 'to write']];
 
-// The owner's own base price for a local model, in place of the one its size suggests, typed
-// in dollars per million tokens and kept by the node in microdollars.
+// The owner's own base price for a local model, in place of the one its size suggests, in
+// whole credits per million tokens.
 function ownPriceFact(model) {
   const set = state.settings.model_base_prices[model.name] ?? {};
   const fields = PRICE_PARTS.map(([part, label, verb]) =>
-    `<span class="muted">${label}</span> <input type="text" inputmode="decimal" id="model-price-${part}" value="${set[part] === undefined ? '' : dollars(set[part])}" placeholder="${dollars(model.suggested_price[part])}" aria-label="Your base price ${verb} a million tokens, in dollars">`).join(' ');
+    `<span class="muted">${label}</span> <input type="text" inputmode="numeric" id="model-price-${part}" value="${set[part] === undefined ? '' : set[part]}" placeholder="${model.suggested_price[part]}" aria-label="Your base price ${verb} a million tokens, in credits">`).join(' ');
   return ['Your prices', `<span class="inline">${fields}<button class="btn" data-set-price="${esc(model.name)}">Set</button></span>
-    <span class="muted">Dollars per million tokens, before demand moves them. Either left empty is the one its size suggests: ${priceText(model.suggested_price)}.</span>`];
+    <span class="muted">Credits per million tokens, before demand moves them. Either left empty is the one its size suggests: ${priceText(model.suggested_price)}.</span>`];
 }
 
 // What peers typically ask for a model, and whether this node's own price is far above that.
@@ -1561,8 +1565,8 @@ function providersTable(listingId, copies) {
         <option value="">Any copy</option>${levels.map(bits => `<option value="${bits}"${bits === least ? ' selected' : ''}>${Number(bits.toFixed(1))}-bit or more</option>`).join('')}
       </select></label><span class="muted">A chat with this model is answered by a copy at least this precise.</span></div>` : '';
   const offers = copies.filter(copy => meetsBits(copy.bits_per_weight ?? null, least)).flatMap(copy => copy.offers.map(offer => ({ copy, offer })));
-  return `${choice}<table><thead><tr><th>Provider</th><th>Copy</th><th class="fit num" title="Dollars per million tokens read">Input / M</th><th class="fit num" title="Dollars per million tokens written">Output / M</th><th class="fit num wide" title="Tokens per second over its recent answers to you">Speed</th><th class="fit num wide" title="The middle of its recent waits for a first token">First token</th><th class="fit num wide" title="Share of your recent requests it answered">Success</th><th class="fit wide" title="How its answers compared with another copy of the model">Spot checks</th></tr></thead><tbody>${offers.map(({ copy, offer }) => {
-    const price = part => (offer.far_above_typical ? `<span class="steep" title="Far above what peers typically ask">${formatDollars(offer.price[part])}</span>` : formatDollars(offer.price[part]));
+  return `${choice}<table><thead><tr><th>Provider</th><th>Copy</th><th class="fit num" title="Credits per million tokens read">Input / M</th><th class="fit num" title="Credits per million tokens written">Output / M</th><th class="fit num wide" title="Tokens per second over its recent answers to you">Speed</th><th class="fit num wide" title="The middle of its recent waits for a first token">First token</th><th class="fit num wide" title="Share of your recent requests it answered">Success</th><th class="fit wide" title="How its answers compared with another copy of the model">Spot checks</th></tr></thead><tbody>${offers.map(({ copy, offer }) => {
+    const price = part => (offer.far_above_typical ? `<span class="steep" title="Far above what peers typically ask">${formatCredits(offer.price[part])}</span>` : formatCredits(offer.price[part]));
     return `<tr>
         <td>${esc(peerName(offer))}</td>
         <td title="${esc(copy.name)}">${esc(copyLabel(copy))}</td>
@@ -1578,10 +1582,11 @@ function providersTable(listingId, copies) {
 
 // A listing's price as a range: "from" its lowest on the network, where a buyer pays the one it
 // is answered by; lowest to highest for this device's own copies, each priced by its owner.
+// It is shown where space is tight, so in compact credits ("150k").
 function rangeText(range, part, local) {
   const { min, max } = range[part];
-  if (min === max) return formatDollars(min);
-  return local ? `${formatDollars(min)} – ${formatDollars(max)}` : `from ${formatDollars(min)}`;
+  if (min === max) return compactCredits(min);
+  return local ? `${compactCredits(min)} – ${compactCredits(max)}` : `from ${compactCredits(min)}`;
 }
 
 // The details of a listing of several copies, for the General tab.
@@ -1734,7 +1739,7 @@ const priceRangeOf = row => row.price_range ?? Object.fromEntries(['input', 'out
 function priceCell(row, part) {
   const range = priceRangeOf(row);
   const text = rangeText(range, part, row.local);
-  const title = row.typical_price ? ` title="Peers typically ask ${formatDollars(row.typical_price[part])}"` : '';
+  const title = row.typical_price ? ` title="Peers typically ask ${formatCredits(row.typical_price[part])} credits per million tokens"` : '';
   return `<td class="fit num${part === 'input' ? ' wide' : ''}"${title}>${row.far_above_typical ? `<span class="steep">${text}</span>` : text}</td>`;
 }
 
@@ -1783,11 +1788,11 @@ const MODEL_COLUMNS = [
     cell: (row, child) => `<td class="fit num wide">${child ? '' : copiesOf(row).length}</td>`,
   },
   {
-    key: 'input', label: 'Input / M', head: 'fit num wide', title: 'Dollars per million tokens read: yours, or what its providers ask', sort: row => priceRangeOf(row).input.min,
+    key: 'input', label: 'Input / M', head: 'fit num wide', title: 'Credits per million tokens read: yours, or what its providers ask', sort: row => priceRangeOf(row).input.min,
     cell: row => priceCell(row, 'input'),
   },
   {
-    key: 'output', label: 'Output / M', head: 'fit num', title: 'Dollars per million tokens written: yours, or what its providers ask', sort: row => priceRangeOf(row).output.min,
+    key: 'output', label: 'Output / M', head: 'fit num', title: 'Credits per million tokens written: yours, or what its providers ask', sort: row => priceRangeOf(row).output.min,
     cell: row => priceCell(row, 'output'),
   },
   {
@@ -2087,12 +2092,11 @@ async function setPerModel(button, setting, fields, name, entry) {
 // The number in a field, or undefined for an empty one. Thousands separators are read past.
 const numberIn = field => (field.value.trim() ? Number(field.value.replace(/[,\s_]/g, '')) : undefined);
 
-// The price the owner typed for a model, each part in dollars per million tokens read as
-// microdollars: the parts filled in, or undefined when neither is. A part that is not an
-// amount of dollars is sent as typed, for the node to refuse.
+// The price the owner typed for a model, each part in whole credits per million tokens: the
+// parts filled in, or undefined when neither is. A part that is not a whole number of credits is
+// sent as typed, for the node to refuse.
 function typedPrice(fields) {
-  const microdollars = text => toBaseUnits(text.replace(/[$,\s_]/g, ''), USD_DECIMALS) ?? text;
-  const parts = PRICE_PARTS.map(([part], i) => [part, fields[i].value.trim()]).filter(([, text]) => text).map(([part, text]) => [part, microdollars(text)]);
+  const parts = PRICE_PARTS.map(([part], i) => [part, fields[i].value.trim()]).filter(([, text]) => text).map(([part, text]) => [part, typedCredits(text)]);
   return parts.length ? Object.fromEntries(parts) : undefined;
 }
 
@@ -2211,7 +2215,7 @@ function exploreCard(entry) {
   const publisher = entry.publisher ? ` <span class="muted">· ${esc(entry.publisher)}</span>` : '';
   return `<li><button type="button" class="card" data-entry="${esc(entry.id)}">
       <span class="card-name">${esc(entry.title)}${publisher}${entryNotes(entry)}</span>
-      <span class="card-stat" title="Lowest price among its providers, in dollars per million tokens">${priceLine(entry)}</span>
+      <span class="card-stat" title="Lowest price among its providers, in credits per million tokens">${priceLine(entry)}</span>
       <span class="card-meta">${capabilityChips(entry)}${contextChip(entry)}${quantizationChips(entry)}${licenseChips(entry)}${verifiedChip(entry)}<span>${plural(entry.providers, 'provider')}</span>${entry.copies.length > 1 ? `<span>${copiesText(entry.copies.length)}</span>` : ''}${entry.answered ? `<span>${plural(entry.answered, 'answer')} seen</span>` : ''}</span>
       <span class="card-stat" title="The best any provider did for you">${speedLine(entry)}</span>
     </button></li>`;
@@ -2230,7 +2234,7 @@ function renderExploreFilters() {
   const slider = $('explore-price');
   slider.max = highest;
   slider.value = Math.min(exploreFilters.maxOutputPrice ?? highest, highest);
-  $('explore-price-value').textContent = exploreFilters.maxOutputPrice === null ? 'Any' : `Up to ${formatDollars(exploreFilters.maxOutputPrice)}`;
+  $('explore-price-value').textContent = exploreFilters.maxOutputPrice === null ? 'Any' : `Up to ${compactCredits(exploreFilters.maxOutputPrice)}`;
   for (const box of $('explore-filters').querySelectorAll('[data-flag]')) box.checked = exploreFilters[box.dataset.flag];
 }
 
@@ -2262,7 +2266,7 @@ function exploreProviders(entry) {
   const connections = connectionsKnown();
   const rows = entry.offers.map(offer => {
     const copy = entry.copies.find(candidate => candidate.model_id === offer.model_id);
-    const price = part => (offer.far_above_typical ? `<span class="steep" title="Far above what peers typically ask">${formatDollars(offer.price[part])}</span>` : formatDollars(offer.price[part]));
+    const price = part => (offer.far_above_typical ? `<span class="steep" title="Far above what peers typically ask">${formatCredits(offer.price[part])}</span>` : formatCredits(offer.price[part]));
     const peer = state.peers.find(candidate => candidate.peer_id === offer.peer_id);
     return `<tr data-peer-id="${esc(offer.peer_id)}" data-model-id="${esc(offer.model_id)}">
         <td>${esc(peerName(offer))}</td>
@@ -2276,7 +2280,7 @@ function exploreProviders(entry) {
         <td class="fit">${offer.checks ? offerChecks(offer) : '<span class="muted">not checked yet</span>'}</td>
       </tr>`;
   }).join('');
-  return `<table><thead><tr><th>Provider</th><th>Copy</th><th class="fit num" title="Dollars per million tokens read">Input / M</th><th class="fit num" title="Dollars per million tokens written">Output / M</th><th class="fit num" title="Tokens per second over its recent answers to you">Speed</th><th class="fit num" title="The middle of its recent waits for a first token">First token</th><th class="fit num" title="Share of your recent requests it answered">Answered</th>${connections ? '<th class="fit" title="How your node reaches this peer">Connection</th>' : ''}<th class="fit" title="How its answers compared with another copy of the model">Spot checks</th></tr></thead><tbody>${rows}</tbody></table>`;
+  return `<table><thead><tr><th>Provider</th><th>Copy</th><th class="fit num" title="Credits per million tokens read">Input / M</th><th class="fit num" title="Credits per million tokens written">Output / M</th><th class="fit num" title="Tokens per second over its recent answers to you">Speed</th><th class="fit num" title="The middle of its recent waits for a first token">First token</th><th class="fit num" title="Share of your recent requests it answered">Answered</th>${connections ? '<th class="fit" title="How your node reaches this peer">Connection</th>' : ''}<th class="fit" title="How its answers compared with another copy of the model">Spot checks</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 function exploreApi(entry) {
@@ -2426,7 +2430,7 @@ const fmtSpeed = speed => (speed === null ? '—' : `${speed.toFixed(speed < 10 
 // A wait, in seconds, or in milliseconds where a tenth of a second would read as nothing.
 const fmtSeconds = ms => (ms === null ? '—' : ms < 100 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
 // A standing is a balance: the sign says which way it leans.
-const fmtSigned = microdollars => `${microdollars > 0 ? '+' : ''}${formatDollars(microdollars)}`;
+const fmtSigned = credits => `${credits > 0 ? '+' : ''}${formatCredits(credits)}`;
 // Where the address came from that led to the connection; `inbound` is a peer that connected to this node.
 const FOUND_BY = { remembered: 'Memory', exchange: 'A peer', nostr: 'Nostr', dht: 'DHT', inbound: 'It found you' };
 
@@ -2440,7 +2444,7 @@ function connectionCell(connection) {
 }
 
 // How spot checks of a peer went for a model, in words.
-const checkedText = ({ agreed, probes, spent }) => `${agreed} of ${plural(probes, 'spot check')} answered like this model (${formatDollars(spent)} spent on them)`;
+const checkedText = ({ agreed, probes, spent }) => `${agreed} of ${plural(probes, 'spot check')} answered like this model (${creditsText(spent)} spent on them)`;
 
 // Tags beside a peer's name: the groups it is in with you, and any model it failed spot checks for.
 function peerTags(peer) {
@@ -2466,12 +2470,12 @@ function renderPeers() {
     return `<tr data-peer-id="${esc(peer.peer_id)}">
       <td>${esc(peerName(peer))}${peerTags(peer)}</td>
       <td class="wide" title="${esc(servedBy(peer).map(nameText).join('; '))}">${esc(servedBy(peer).map(model => modelName(model).full).join(', ') || '—')}</td>
-      <td class="fit num">${formatDollars(peer.served)}</td>
-      <td class="fit num">${formatDollars(peer.used)}</td>
+      <td class="fit num">${formatCredits(peer.served)}</td>
+      <td class="fit num">${formatCredits(peer.used)}</td>
       <td class="fit wide"><span class="bar"><i style="width:${exchanged ? (peer.served / exchanged) * 100 : 0}%"></i></span></td>
       <td class="fit num"><span class="standing"${unsigned}>${fmtSigned(peer.standing)}</span></td>
-      <td class="fit num wide">${formatDollars(peer.credit)}</td>
-      <td class="fit num wide">${formatDollars(peer.prepaid)}</td>
+      <td class="fit num wide">${formatCredits(peer.credit)}</td>
+      <td class="fit num wide">${formatCredits(peer.prepaid)}</td>
       <td class="fit num wide">${fmtRate(peer.success_rate)}</td>
       <td class="fit num wide">${fmtSpeed(peer.tokens_per_second)}</td>
       <td class="fit num wide">${fmtSeconds(peer.first_token_ms)}</td>
@@ -2505,9 +2509,9 @@ function renderLeaderboard() {
   part('leaderboard-tbody').html = state.leaderboard.map((row, i) => `<tr${row.is_self ? ' data-self' : ''}>
       <td class="fit num">${i + 1}</td>
       <td>${esc(peerName(row))}${row.is_self ? ' (you)' : ''}</td>
-      <td class="fit num">${formatDollars(row.backed)}</td>
-      <td class="fit num wide muted">${formatDollars(row.served)}</td>
-      <td class="fit num wide muted">${formatDollars(row.consumed)}</td>
+      <td class="fit num">${formatCredits(row.backed)}</td>
+      <td class="fit num wide muted">${formatCredits(row.served)}</td>
+      <td class="fit num wide muted">${formatCredits(row.consumed)}</td>
     </tr>`).join('');
   $('leaderboard-note').textContent = `Ranked by the service that reached you, as your node sees it from its ledger and the ${plural(state.receipts_held, 'signed receipt')} it holds. Other nodes rank differently, and your own row counts everything you served.`;
 }
@@ -2521,8 +2525,8 @@ let activityGroup = 'model';
 const CHART_HEIGHT = 100;
 const BAR_GAP = 0.2;
 
-// Payments are kept as exact decimal dollars (`usd` in the journal), shown like every other amount.
-const usd = amount => formatDollars(toBaseUnits(amount, USD_DECIMALS));
+// Payments are kept as exact decimal amounts of the payment token (`usd` in the journal), and shown as such.
+const usd = amount => formatTokenAmount(toBaseUnits(amount, TOKEN_DECIMALS));
 const hasMoney = sums => sums.received_usd !== '0' || sums.paid_usd !== '0';
 // A model as the page names it, with its exact id on hover; one no longer listed by the name it
 // was asked for, else by the start of its id. HTML: names go through esc.
@@ -2540,12 +2544,12 @@ function activityChart(days) {
   const half = CHART_HEIGHT / 2;
   const bar = (i, value, up, kind, day) => {
     const height = (value / top) * half;
-    return value ? `<rect class="${kind}" x="${i + BAR_GAP / 2}" y="${up ? half - height : half}" width="${1 - BAR_GAP}" height="${height}"><title>${day}: ${formatDollars(value)} ${kind}</title></rect>` : '';
+    return value ? `<rect class="${kind}" x="${i + BAR_GAP / 2}" y="${up ? half - height : half}" width="${1 - BAR_GAP}" height="${height}"><title>${day}: ${creditsText(value)} ${kind}</title></rect>` : '';
   };
   const bars = days.map((day, i) => bar(i, day.served, true, 'served', day.day) + bar(i, day.used, false, 'used', day.day)).join('');
-  return `<svg viewBox="0 0 ${days.length} ${CHART_HEIGHT}" preserveAspectRatio="none" role="img" aria-label="Credit served and used per day, in dollars">
+  return `<svg viewBox="0 0 ${days.length} ${CHART_HEIGHT}" preserveAspectRatio="none" role="img" aria-label="Credits served and used per day">
       <line class="axis" x1="0" x2="${days.length}" y1="${half}" y2="${half}"/>${bars}</svg>
-    <div class="chart-legend"><span class="key served">Served</span><span class="key used">Used</span><span class="spacer"></span><span>${days[0].day} to ${days.at(-1).day} (UTC) · busiest day ${formatDollars(top)}</span></div>`;
+    <div class="chart-legend"><span class="key served">Served</span><span class="key used">Used</span><span class="spacer"></span><span>${days[0].day} to ${days.at(-1).day} (UTC) · busiest day ${creditsText(top)}</span></div>`;
 }
 
 const ACTIVITY_GROUPS = {
@@ -2564,9 +2568,9 @@ function renderActivity() {
   part('activity-periods').html = ACTIVITY_PERIODS.map(days => `<button type="button" data-days="${days}" aria-pressed="${days === activityDays}">${days} days</button>`).join('');
   $('activity-export').href = `/api/activity/export?days=${activityDays}`;
   const tiles = [
-    ['served', formatDollars(totals.served), 'Credit for what you served peers'],
-    ['used', formatDollars(totals.used), 'Credit for what peers served you'],
-    ...(money ? [['received_usd', usd(totals.received_usd), 'Received in payments'], ['paid_usd', usd(totals.paid_usd), 'Paid in payments']] : []),
+    ['served', formatCredits(totals.served), 'Credits for what you served peers'],
+    ['used', formatCredits(totals.used), 'Credits for what peers served you'],
+    ...(money ? [['received_usd', usd(totals.received_usd), 'USDC received in payments'], ['paid_usd', usd(totals.paid_usd), 'USDC paid in payments']] : []),
   ];
   part('activity-totals').html = tiles.map(([key, value, label]) => `<div class="tile" data-total="${key}"><strong>${value}</strong><span>${label}</span></div>`).join('');
   part('activity-chart').html = activityChart(summary.by_day);
@@ -2575,8 +2579,8 @@ function renderActivity() {
   const withMoney = money && group.money;
   const rows = group.rows(summary);
   part('activity-table').html = rows.length
-    ? `<thead><tr><th>${group.title}</th><th class="fit num">Served ↑</th><th class="fit num">Used ↓</th>${withMoney ? '<th class="fit num">Received</th><th class="fit num">Paid</th>' : ''}</tr></thead>
-      <tbody>${rows.map(row => `<tr><td>${group.label(row)}</td><td class="fit num">${formatDollars(row.served)}</td><td class="fit num">${formatDollars(row.used)}</td>${withMoney ? `<td class="fit num">${usd(row.received_usd)}</td><td class="fit num">${usd(row.paid_usd)}</td>` : ''}</tr>`).join('')}</tbody>`
+    ? `<thead><tr><th>${group.title}</th><th class="fit num" title="Credits">Served ↑</th><th class="fit num" title="Credits">Used ↓</th>${withMoney ? '<th class="fit num" title="USDC">Received</th><th class="fit num" title="USDC">Paid</th>' : ''}</tr></thead>
+      <tbody>${rows.map(row => `<tr><td>${group.label(row)}</td><td class="fit num">${formatCredits(row.served)}</td><td class="fit num">${formatCredits(row.used)}</td>${withMoney ? `<td class="fit num">${usd(row.received_usd)}</td><td class="fit num">${usd(row.paid_usd)}</td>` : ''}</tr>`).join('')}</tbody>`
     : '';
   const { ledger, receipted } = activity;
   const unreceipted = { served: ledger.served - receipted.served, used: ledger.used - receipted.used };
@@ -2584,7 +2588,7 @@ function renderActivity() {
     rows.length ? '' : `Nothing served, used, paid or received in the last ${activityDays} days.`,
     'Credit is counted from the receipts both sides signed, payments once settled.',
     unreceipted.served || unreceipted.used
-      ? `Your ledger also holds ${formatDollars(unreceipted.served)} served and ${formatDollars(unreceipted.used)} used that are on no receipt held here: a peer left it unsigned, or it is older than the receipts kept.`
+      ? `Your ledger also holds ${creditsText(unreceipted.served)} served and ${creditsText(unreceipted.used)} used that are on no receipt held here: a peer left it unsigned, or it is older than the receipts kept.`
       : '',
   ].filter(Boolean).join(' ');
 }
@@ -2752,8 +2756,8 @@ function answerNote(answer, model) {
     return chatNote('ok', [`Answered by ${own ? placeOf(own) : 'your engine'}`, ...figures].filter(Boolean).join(' · '), model);
   }
   const who = `Answered by ${peerName({ nickname: answer.nickname, peer_id: answer.peer })}`;
-  // A reply kept from before credit was counted in dollars has no `cost`, and its figure in the old unit is not shown.
-  const cost = answer.cost != null && formatDollars(answer.cost);
+  // A reply kept from before credit took its present size has no `cost`, and its figure in the old unit is not shown.
+  const cost = answer.cost != null && creditsText(answer.cost);
   const title = [model, `${cost ? `${cost} for prompt and reply, ` : ''}at ${priceText(answer.price)} per million tokens`].filter(Boolean).join(': ');
   return chatNote('peer', [who, ...figures, cost].filter(Boolean).join(' · '), title);
 }
@@ -3254,9 +3258,8 @@ const lines = text => text.split('\n').map(line => line.trim()).filter(Boolean);
 const AS_TEXT = { show: value => value, read: text => text.trim() };
 const AS_LINES = { show: value => value.join('\n'), read: lines };
 const AS_NUMBER = { show: String, read: Number };
-// Money is typed in dollars and kept by the node in microdollars (lib/money.js). Text that is
-// not an amount of dollars is sent as it is, for the node to refuse.
-const AS_DOLLARS = { show: dollars, read: text => toBaseUnits(text.replace('$', ''), USD_DECIMALS) ?? text, invalid: `Enter an amount in dollars, such as 0.002, of at most ${USD_DECIMALS} decimals` };
+// Credit is typed in whole credits.
+const AS_CREDITS = { show: String, read: typedCredits, invalid: 'Enter a whole number of credits, such as 2000' };
 
 // How each setting is shown in its field and read back from it, and, where the node's own
 // reason would not fit the field as shown, what the owner is told when the node refuses it.
@@ -3266,15 +3269,15 @@ const SETTING_FIELDS = {
   nostr_relays: AS_LINES,
   dht_bootstrap: AS_LINES,
   iroh_relays: AS_LINES,
-  newcomer_credit: { ...AS_DOLLARS, invalid: 'Enter an amount in dollars of at least $0.000001' },
-  receipt_credit_cap: AS_DOLLARS,
-  newcomer_credit_budget: { ...AS_DOLLARS, invalid: 'Enter an amount in dollars, no less than the credit for a new peer' },
+  newcomer_credit: { ...AS_CREDITS, invalid: 'Enter a whole number of credits, 1 or more' },
+  receipt_credit_cap: AS_CREDITS,
+  newcomer_credit_budget: { ...AS_CREDITS, invalid: 'Enter a whole number of credits, no less than the credits for a new peer' },
   max_tokens: AS_NUMBER,
   max_concurrent: AS_NUMBER,
   price_floor: AS_NUMBER,
   price_ceiling: AS_NUMBER,
   max_price: AS_NUMBER,
-  price_cap_per_million: AS_DOLLARS,
+  price_cap_per_million: AS_CREDITS,
   spot_check_every: AS_NUMBER,
   spot_checks_per_minute: AS_NUMBER,
 };
@@ -3701,7 +3704,7 @@ $('settings-form').addEventListener('change', async e => {
 // ============================================================
 // Payments
 // ============================================================
-// Amounts are shown in dollars and kept by the node in microdollars, which are base units of USDC (lib/money.js).
+// Amounts of the payment token, real money: shown in whole tokens and kept by the node in its base units (lib/money.js).
 const AMOUNT_FIELDS = ['payment_min_sale', 'payment_max_per_payment', 'payment_max_per_day'];
 // Each switch, by its setting, and what the node reports of it: whether that is being done now.
 const PAYMENT_SWITCHES = { accept_payments: 'accepting', pay_automatically: 'paying' };
@@ -3734,7 +3737,7 @@ async function renderBinding() {
 
 function fillPayments() {
   const { settings, payments } = state;
-  for (const key of AMOUNT_FIELDS) $(`p-${key}`).value = dollars(settings[key]);
+  for (const key of AMOUNT_FIELDS) $(`p-${key}`).value = fromBaseUnits(settings[key], TOKEN_DECIMALS);
   // A network set by hand in the settings file, such as a test chain, is kept as it is.
   const known = Object.entries(payments.networks).map(([id, network]) => [id, `${network.name}, USDC`]);
   const options = Object.hasOwn(payments.networks, settings.payment_network) ? known : [...known, [settings.payment_network, `${settings.payment_network}, ${settings.payment_asset.name}`]];
@@ -3767,8 +3770,8 @@ function paymentsPatch() {
   };
   for (const key of AMOUNT_FIELDS) {
     const text = $(`p-${key}`).value.trim();
-    patch[key] = toBaseUnits(text.replace('$', ''), USD_DECIMALS);
-    if (patch[key] === null) throw new Error(`${nameOf(key)}: enter an amount in dollars such as 0.05, with at most ${USD_DECIMALS} decimals`);
+    patch[key] = toBaseUnits(text, TOKEN_DECIMALS);
+    if (patch[key] === null) throw new Error(`${nameOf(key)}: enter an amount of USDC such as 0.05, with at most ${TOKEN_DECIMALS} decimals`);
   }
   const network = state.payments.networks[$('p-payment_network').value];
   if (network) Object.assign(patch, { payment_network: $('p-payment_network').value, payment_asset: network.asset });
@@ -3858,7 +3861,7 @@ async function refreshWallet() {
     return;
   }
   const { settings, payments } = state;
-  const amount = units => `${formatDollars(units)} in ${esc(settings.payment_asset.name)}`;
+  const amount = units => `${formatTokenAmount(units)} in ${esc(settings.payment_asset.name)}`;
   const networkName = payments.networks[settings.payment_network]?.name ?? settings.payment_network;
   const balance = wallet.balance !== null ? amount(wallet.balance) : wallet.balance_error ?? 'Not read: no RPC server is set';
   const rows = wallet.payments.map(entry => `<tr>
@@ -3874,7 +3877,7 @@ async function refreshWallet() {
     <label for="wallet-balance">Balance</label><input type="text" id="wallet-balance" readonly value="${esc(balance)}">
     <label for="wallet-totals">Earned and spent</label><input type="text" id="wallet-totals" readonly value="${usd(wallet.earned_usd)} earned, ${usd(wallet.spent_usd)} spent">
     <label>Recent payments</label>
-    <div class="recent-payments">${rows ? `<table><thead><tr><th class="fit">When</th><th class="fit"></th><th>Peer</th><th class="fit num" title="A payment buys exactly its amount in credit">Amount</th><th class="fit">Status</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="hint">No payments yet.</p>'}</div>
+    <div class="recent-payments">${rows ? `<table><thead><tr><th class="fit">When</th><th class="fit"></th><th>Peer</th><th class="fit num" title="In USDC. A payment buys 1,000,000 credits for each 1 USDC with the peer paid">Amount</th><th class="fit">Status</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="hint">No payments yet.</p>'}</div>
     <div class="payment-actions"><a class="btn" id="payments-export" href="/api/payments/export" download>Export all payments (CSV)</a><button type="button" class="btn" id="wallet-recovery">Show recovery key</button></div>
     <p class="hint">A hot wallet for small amounts: whoever can read the data directory can spend it.</p>`;
 }
@@ -3887,7 +3890,7 @@ function renderPayments() {
   for (const [key, on] of Object.entries(PAYMENT_SWITCHES)) $(`p-${key}`).checked = payments[on];
   part('payments-banner').html = doing.length
     ? `<span class="state" data-tone="ok">On</span><span>${esc(doing.join(' · '))}.</span>`
-    : '<span class="state">Off</span><span><strong>Payments are off, and optional.</strong> Credit is a tab between peers, counted in dollars and settled in service; no money moves unless you switch it on below. Credit is never paid back in money.</span>';
+    : '<span class="state">Off</span><span><strong>Payments are off, and optional.</strong> Credit is a tab between peers, counted in credits and settled in service; it is not money and has no cash value. No money moves unless you switch payments on below, and credit is never paid back in money.</span>';
   const { addresses, refreshed_at: refreshedAt, error } = payments.sanctions;
   $('p-sanctions-note').textContent = `${addresses.toLocaleString()} addresses listed here, ${refreshedAt ? `last fetched ${new Date(refreshedAt).toLocaleString()}` : 'not fetched since the node started'}.`
     + (error ? ` The last fetch failed: ${error}` : '');

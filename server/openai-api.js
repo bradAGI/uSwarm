@@ -2,7 +2,6 @@
 // (lib/protocol.js). Only the formats live here: routing, billing and moderation are the node's.
 import { randomUUID } from 'node:crypto';
 
-import { dollars } from '../lib/money.js';
 import { CAPABILITIES, InvalidRequest, inferenceRequest, routePreferences } from '../lib/protocol.js';
 import { CHAT_MODES, ChatError } from './sidecar.js';
 
@@ -43,12 +42,11 @@ const usageOf = usage => usage && { ...usage, total_tokens: usage.prompt_tokens 
 // A reply that was cut short ends with the reason OpenAI gives for an unfinished one.
 const finishOf = result => (result.truncated ? 'length' : result.finish_reason ?? 'stop');
 // Who answered and how fast: an engine on this device for nothing (`price` is then null), or a
-// peer at its price, `{ input, output }` in microdollars per million tokens; what the request
-// cost, in microdollars (`cost`, to compare and add up) and in dollars written out exactly
-// (`cost_usd`, to show); which exact model (`model_id`); how long the first token took to
+// peer at its price, `{ input, output }` in credits per million tokens; what the request
+// cost, in credits (`cost`); which exact model (`model_id`); how long the first token took to
 // arrive and how fast the rest was written.
 export const answeredBy = ({ source, peer, nickname, model_id, price, credits, truncated, first_token_ms, tokens_per_second }) =>
-  ({ mode: source, peer, nickname, model_id, price, cost: credits, cost_usd: dollars(credits), truncated, first_token_ms, tokens_per_second });
+  ({ mode: source, peer, nickname, model_id, price, cost: credits, truncated, first_token_ms, tokens_per_second });
 
 const toolCallsOf = reply => reply.calls.map(call => ({
   id: call.id ?? newCallId(), type: 'function', function: { name: call.name, arguments: call.arguments },

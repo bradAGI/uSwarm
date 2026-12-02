@@ -1,11 +1,10 @@
 // Optional payments: a peer with no credit left can buy credit from a provider in a
-// dollar stablecoin, using the x402 protocol's `exact` scheme. The buyer signs a transfer
+// stablecoin, using the x402 protocol's `exact` scheme. The buyer signs a transfer
 // authorization, a facilitator the provider chose submits it, and the provider grants the
 // credit once the transfer has settled on chain.
 //
-// A credit is a microdollar and the token's base unit is one too (a dollar stablecoin of six
-// decimals, server/settings.js), so a payment buys exactly its amount in credit: there is no
-// exchange rate to agree on, and none to get wrong.
+// A payment buys one credit for each base unit of the token (a token of six decimals,
+// server/settings.js), so there is no exchange rate to agree on, and none to get wrong.
 //
 // The PaymentRequired, PaymentPayload and SettlementResponse objects here are the standard
 // x402 v2 ones, unchanged, so they can travel inside peer messages or over plain HTTP.
@@ -30,7 +29,7 @@ import {
   isAddressEqual, isHash, parseAbi, parseEventLogs, publicActions,
 } from 'viem';
 
-import { dollars } from '../lib/money.js';
+import { formatCredits } from '../lib/money.js';
 import { WrongChain, chainIdOf } from './wallet.js';
 
 const OWNER_ONLY = 0o600;
@@ -188,7 +187,7 @@ export const csvField = value => (/[",\n]/.test(String(value)) ? `"${String(valu
 // Credits bought with money appear only here, never in the credit ledger, so the leaderboard,
 // which is built from the ledger, counts served work alone.
 //
-// An entry from before credit was a microdollar also names the `credits` it bought, at the
+// An entry from before a credit was one base unit of the token also names the `credits` it bought, at the
 // price of the day, in credits of an earlier size. It stays in the journal as the record of a
 // payment, and buys nothing now: the ledger that credit was spent against was dropped with it.
 export class PaymentJournal {
@@ -284,7 +283,7 @@ const journalEntry = (direction, peerId, wallet, requirements, asset, authorizat
   amount: requirements.amount,
   network: requirements.network,
   asset: requirements.asset,
-  // The token is a dollar stablecoin and is valued at exactly one US dollar per whole token.
+  // The amount in whole tokens, as exact decimal text.
   usd: formatUnits(BigInt(requirements.amount), asset.decimals),
   nonce: authorization.nonce,
 });
@@ -315,7 +314,7 @@ export class PaymentProvider {
     if (!Number.isSafeInteger(credits) || credits <= 0) throw new PaymentError('wrong_resource', 'Credits must be a positive integer');
     return {
       x402Version,
-      resource: { url: resourceUrl(this.#peerId, credits), description: `$${dollars(credits)} of Sidecar credit, for service from this peer only` },
+      resource: { url: resourceUrl(this.#peerId, credits), description: `${formatCredits(credits)} Sidecar credits, for service from this peer only` },
       accepts: [requirementsFor(credits, terms)],
     };
   }

@@ -97,7 +97,7 @@ describe('payments on a local chain', { timeout: TIMEOUT_MS }, () => {
 
   test('a payment moves tokens on chain and both sides journal the same sale', async () => {
     const m = await newMarket();
-    // Ten cents of credit costs ten cents of USDC: a credit is a microdollar, and so is the token's smallest part.
+    // 100,000 credits cost 0.1 USDC: a payment buys a credit for each of the token's smallest parts.
     const quote = m.provider.quote(100_000, m.terms);
     const payload = await m.buyer.pay(quote, m.limits, m.providerId);
     const sale = await m.provider.settle(payload, m.terms, m.buyerId);

@@ -109,7 +109,7 @@ test('a marked provider is cleared once enough recent probes agree, and not by o
   assert.ok(record.recent.length <= RECENT_PROBES);
 });
 
-test('a spot check kept from before credit was a microdollar keeps what it found and starts counting its cost again', async () => {
+test('a spot check kept from before credit took its present size keeps what it found and starts counting its cost again', async () => {
   const path = join(await scratchDir(), 'spot-checks.json');
   const [peer, model] = ['a'.repeat(32), 'b'.repeat(64)];
   const condemned = judgedOn(outcomes(0, MIN_PROBES));
