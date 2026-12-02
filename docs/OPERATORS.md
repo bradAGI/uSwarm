@@ -61,7 +61,7 @@ Sidecar reads the license a model declares, never its name, and for a Hugging Fa
 
 ## Payments
 
-Optional, and off. Not legal or tax advice.
+Optional, and off.
 
 The project holds no key or funds, routes no payment and takes no fee: money goes from one user's wallet to another's.
 
@@ -74,7 +74,7 @@ The project holds no key or funds, routes no payment and takes no fee: money goe
 - **Licenses.** A model is sold only when its license is known to allow paid serving. That verdict can be wrong; the license is yours to read.
 - **Your own law.** Selling a service for digital assets is regulated differently from place to place.
 
-What it does not do, so that you know:
+What it does not do:
 
 - **No refunds.** Nothing in Sidecar returns a payment. Credit is not money and has no cash value: bought credit cannot be turned back into money.
 - **A payment buys credit, not an answer.** If the provider's content check then declines your request, the credit stays with that provider.
