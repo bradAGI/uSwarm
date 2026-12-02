@@ -750,6 +750,13 @@ test('a request keeps the fields it was read for and nothing else, and says what
   assert.equal(imageCount(inferenceRequest(userSays(...Array(MAX_IMAGES - 1).fill(image(10)), image(MAX_IMAGE_BYTES)))), MAX_IMAGES);
 });
 
+// A list of one name looks up the same handler as the name, and is not equal to it.
+test('a message, frame or fingerprint whose type is a list holding a type is not that type', () => {
+  assert.equal(parseMessage(JSON.stringify({ type: ['peers'], peers: [] })), null);
+  assert.equal(parseFrame(JSON.stringify({ type: ['hello'], public_key: 'QUJD', nonce: 'bm9uY2U=' })), null);
+  assert.equal(normalizeFingerprint({ kind: ['sha256'], value: 'ab'.repeat(32) }), null);
+});
+
 test('frames are either a hello or a signed envelope, nothing else', () => {
   const hello = { type: 'hello', public_key: 'QUJD', nonce: 'bm9uY2U=' };
   const signed = { type: 'signed', payload: '{"type":"choke"}', seq: 1, signature: 'c2ln' };
