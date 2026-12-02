@@ -613,7 +613,7 @@ test('settings apply at once, survive a restart, and bad ones change nothing', {
   const node = await startNode(t, ALONE, dataDir);
   assert.equal((await request(node, 'POST', '/v1/chat/completions', CHAT)).status, 400);
 
-  const saved = await request(node, 'PUT', '/api/settings', { engines: [engine.url], nickname: 'ada', shared_models: [engine.model] });
+  const saved = await request(node, 'PUT', '/api/settings', { engines: [engine.url], nickname: 'ada', ...publicly(engine) });
   assert.equal(saved.status, 200);
   assert.deepEqual(saved.body.engines.map(e => [e.url, e.error, e.models.map(m => m.name)]), [[engine.url, null, [engine.model]]]);
   assert.equal((await request(node, 'POST', '/v1/chat/completions', CHAT)).status, 200);
@@ -1084,6 +1084,8 @@ test('a provider whose process is killed mid-reply leaves a reply cut short, bil
   // An engine slow enough that the reply is still being written when the process is told to die.
   const [engineUrl, relay] = await Promise.all([startUsagelessEngine(t, 100), startRelay(t)]);
   const [providerDir, consumerDir] = [await scratchDir(), await scratchDir()];
+  // The engine's model declares no license: its owner offers it publicly on their own word, which no option sets.
+  await writeFile(join(providerDir, 'settings.json'), JSON.stringify({ public_override: ['unmetered-stories'] }));
   const provider = await startNodeProcess(t, providerDir, ['--engine', engineUrl, '--share', 'unmetered-stories', '--nostr-relays', relay.url, '--dht-bootstrap', '', '--iroh-relays', '']);
   const consumer = await startNode(t, pinned(relay), consumerDir);
   const { network_models: [{ name, price }] } = await stateWhen(consumer, state => state.network_models.length > 0);
@@ -1561,10 +1563,11 @@ test('models start private, and a node that shared every model before sharing wa
   const fresh = await startNode(t, { ...swarm, engines: [first.url, second.url], nickname: 'fresh' });
   assert.deepEqual(chosen(fresh), { [first.model]: [false, false], 'kept-stories': [false, false] });
 
-  // The settings of a node from before: every model was shared but the ones listed.
+  // The settings of a node from before: every model was shared but the ones listed. The fixture
+  // declares no license, so its owner also offers it publicly on their own word.
   const dataDir = await scratchDir();
   const settingsFile = join(dataDir, 'settings.json');
-  await writeFile(settingsFile, JSON.stringify({ ...swarm, nickname: 'upgraded', engines: [first.url, second.url], private_models: ['kept-stories'] }));
+  await writeFile(settingsFile, JSON.stringify({ ...swarm, nickname: 'upgraded', engines: [first.url, second.url], private_models: ['kept-stories'], public_override: [first.model] }));
   const upgraded = await startNode(t, {}, dataDir);
   assert.deepEqual(chosen(upgraded), { [first.model]: [true, true], 'kept-stories': [false, false] });
   const rewritten = await readJson(settingsFile);
