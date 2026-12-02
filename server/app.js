@@ -69,7 +69,8 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
   const facts = await ModelFacts.open(join(dataDir, 'model-facts.json'), { lookup: { baseUrl: hubUrl, enabled: () => settings.get('license_lookup') } });
   // Each engine is sent its own key only, so one engine never learns another's.
   const keyOf = url => settings.get('engine_keys')[url];
-  const registry = new EngineRegistry(keyOf, facts);
+  // A cluster's engine is the node's own, and names no folder of a container.
+  const registry = new EngineRegistry(keyOf, facts, url => settings.get('engine_paths')[url] ?? {});
   const loaded = new LoadedModels({ registry, keyOf });
   // Both files are the owner's own statements, read once: a change takes effect when the node starts again.
   const licenseOverrides = await loadLicenseOverrides(join(dataDir, 'licenses.json'));

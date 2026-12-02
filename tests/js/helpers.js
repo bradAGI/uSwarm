@@ -262,14 +262,15 @@ export async function startUnsteadyEngine(t) {
 
 // An engine that answers only requests carrying `key` (tests/keyed-engine.js), or everyone when
 // `key` is empty, and says nothing of its model `model` but its name, so the model's size is
-// unknown, unless it is given the `file` it is to name as the one it loaded. `firstPauseMs` and
-// `piecePauseMs` slow its replies: before the first piece, and between pieces. Resolves to
+// unknown, unless it is given the `file` it is to name as the one it loaded, or the `root` it lists
+// its model with as radiance does. `firstPauseMs` and `piecePauseMs` slow its replies: before the
+// first piece, and between pieces. `model` may be several names, separated by commas. Resolves to
 // { url, model, authorizations() }, the last resolving to every distinct Authorization header
 // the engine was sent, a missing one as null.
-export async function startKeyedEngine(t, key, model, file = '', { firstPauseMs = 0, piecePauseMs = 0 } = {}) {
-  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/keyed-engine.js'), key, model, file, String(firstPauseMs), String(piecePauseMs)], 'stdout', '');
-  const root = `http://127.0.0.1:${line.trim()}`;
-  return { url: `${root}/v1`, model, authorizations: async () => (await fetch(`${root}/authorizations`)).json() };
+export async function startKeyedEngine(t, key, model, file = '', { firstPauseMs = 0, piecePauseMs = 0, root = '' } = {}) {
+  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/keyed-engine.js'), key, model, file, String(firstPauseMs), String(piecePauseMs), root], 'stdout', '');
+  const address = `http://127.0.0.1:${line.trim()}`;
+  return { url: `${address}/v1`, model, authorizations: async () => (await fetch(`${address}/authorizations`)).json() };
 }
 
 // What the tests have a node ask for MODEL: a credit (a microdollar) for each token written and

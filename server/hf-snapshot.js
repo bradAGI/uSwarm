@@ -76,9 +76,15 @@ export async function findSnapshot(cacheDir, repoId) {
   }
 }
 
-// The card's front matter as an object, or null when there is no card or it declares nothing readable.
-export async function readCard(dir) {
-  const file = await openOrNull(join(dir, 'README.md'));
+// The name a model card has in its folder, on the hub and beside a model file alike.
+export const CARD_FILE = 'README.md';
+
+// The card's front matter in the folder `dir` as an object, or null when there is no card or it declares nothing readable.
+export const readCard = dir => readCardFile(join(dir, CARD_FILE));
+
+// The front matter of the card at `path`, as readCard reads it.
+export async function readCardFile(path) {
+  const file = await openOrNull(path);
   if (!file) return null;
   let text;
   try {

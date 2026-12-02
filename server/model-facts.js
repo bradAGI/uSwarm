@@ -1,37 +1,45 @@
 // What is known of the models the engines serve, read from the models themselves and
-// never guessed from a name: the metadata and tensor table of a GGUF file, what Ollama
-// reports of the file it holds, or the card, config and safetensors headers of a
-// repository in the local Hugging Face cache. One thing only is ever asked of the
+// never guessed from a name: the metadata and tensor table of a GGUF file, the header and weight
+// directory of a radiance .rad container and the card beside it, what Ollama reports of the file
+// it holds, or the card, config and safetensors headers of a repository in the local Hugging
+// Face cache. One thing only is ever asked of the
 // network, and only when the owner allows it: a model card (server/hf-hub.js), of a
 // cached repository whose card was not downloaded with it, and of each model a card that
 // declares a license names as its base, when that card is not on this device either.
 //
 // A record of facts:
 //   source           where they were read: one of SOURCES, or null when nothing could be
-//   format           'gguf' or 'safetensors'
+//   format           'gguf', 'rad' or 'safetensors'
 //   parameters       the model's weights, counted from its tensor shapes
 //   bits_per_weight  bytes of tensor data times 8 over `parameters`; from Ollama the
 //                    bytes are the whole file, header included
 //   quantization     how the weights are stored, as { label, bits, scheme } (lib/quantization.js):
 //                    a GGUF header's `general.file_type`, or else the type most of its tensors
 //                    have, as llama.cpp reads a file that states none; Ollama's report of that
-//                    header; an MLX or transformers config's quantization block, or else the
-//                    dtype most of a snapshot's safetensors bytes have
+//                    header; how a .rad container's encodings store its weights, "Mixed" where
+//                    a real share of them is stored at another width; an MLX or transformers
+//                    config's quantization block, or else the dtype most of a snapshot's
+//                    safetensors bytes have
 //   quantization_stated  true when `quantization` is the owner's statement (`model_quantizations`),
 //                    which is taken only for a model of which nothing here read one
 //   file_bytes       the size of the weights on disk, or what the owner stated of it
 //   active_bytes     the part of `file_bytes` an engine reads to make a token: less than
-//                    all of it only for a mixture-of-experts GGUF file read here, whose header
-//                    says how many experts a token goes through (server/gguf-header.js)
+//                    all of it only for a mixture-of-experts GGUF file or .rad container read
+//                    here, which says how many experts a token goes through (server/gguf-header.js,
+//                    server/rad-header.js)
+//   context_length   the context the model was trained for, as its weights state it: a GGUF
+//                    header's `<architecture>.context_length` (Ollama repeats it), a .rad
+//                    container's `n_ctx_train`, or a config's `max_position_embeddings`
 //   size_stated      true when `file_bytes` is the owner's statement (`model_sizes`), which
 //                    is taken only for a model whose size nothing here could read
-//   architecture     `general.architecture` or the config's `model_type`
-//   declared_name    `general.name`
+//   architecture     `general.architecture`, a container's `arch_id` or the config's `model_type`
+//   declared_name    `general.name`, or a container's name
 //   license          { id, name, link } as declared; see license-terms.js for what it allows
 //   license_check    what was checked for the license, as { status, source, url,
 //                    checked_at, failure, retry_at, reason } (see licenseOf in licenses.js).
-//                    The source is 'model-file' (the GGUF header), 'ollama', 'local-card'
-//                    (the card in the local cache) or 'hugging-face' (the card of that
+//                    The source is 'model-file' (the GGUF header, or a container with no card
+//                    beside it), 'ollama', 'local-card' (a card on this device: in the local
+//                    cache, or beside a container) or 'hugging-face' (the card of that
 //                    repository and revision, looked up on the hub). Never null.
 //   base_models      the repositories the card names as what the model was made from
 //   base_licenses    for a license read from a card that names base models, what each of
@@ -39,7 +47,8 @@
 //                    compared with the model's own license, never put in its place
 //   converted_from   the Hugging Face repository whose weights these are a conversion or
 //                    quantization of, as the model itself declares and writes it: a GGUF
-//                    header's `general.source.repo_url`, or a card's one `base_model` with
+//                    header's `general.source.repo_url`, the checkpoint rad-convert says it
+//                    converted a container from, or a card's one `base_model` with
 //                    `base_model_relation: quantized`. A GGUF header's `general.base_model.*`
 //                    and a card's other base models name parents, which are other weights
 //   source_stated    true when `converted_from` is the owner's statement (`model_sources`),
@@ -61,6 +70,8 @@
 //  - llama-server names the file it loaded. A file kept under its own SHA-256, as the
 //    Hugging Face cache keeps weights, is taken at that name; any other is read through
 //    here, in the background, and has no fingerprint until that is done.
+//  - radiance, and vLLM given a path, name the file each model is served from (`root`), which is
+//    read like llama-server's, through the folders the owner mapped where the engine runs in a container.
 //  - Ollama keeps weights under their SHA-256 and names that file in the Modelfile it
 //    shows. Its template and parameters are not part of the identity.
 //  - mlx_lm.server and vLLM serve a Hugging Face repository from the local cache; the
@@ -71,19 +82,21 @@ import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { createReadStream } from 'node:fs';
 import { readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
-import { isAbsolute } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 
 import { CAPABILITIES } from '../lib/protocol.js';
-import { ggufQuantization, ggufQuantizationNamed, statedQuantization } from '../lib/quantization.js';
+import { ggufQuantization, ggufQuantizationNamed, quantizationOfParts, statedQuantization } from '../lib/quantization.js';
+import { hostPathOf } from './engine-paths.js';
 import { GgufError, readGguf } from './gguf-header.js';
 import { CURRENT_REVISION, HubCards } from './hf-hub.js';
-import { baseModelsOf, countWeights, findSnapshot, hubCacheDir, hubRepoOf, quantizationOf, quantizedFromOf, readCard, readConfig } from './hf-snapshot.js';
+import { CARD_FILE, baseModelsOf, countWeights, findSnapshot, hubCacheDir, hubRepoOf, quantizationOf, quantizedFromOf, readCard, readCardFile, readConfig } from './hf-snapshot.js';
+import { RadError, hasRadMagic, readRad } from './rad-header.js';
 
 const isCapabilities = found => found !== null && typeof found === 'object' && CAPABILITIES.every(capability => typeof found[capability] === 'boolean');
 
-export const SOURCES = ['gguf-file', 'ollama', 'hf-cache', 'engine'];
+export const SOURCES = ['gguf-file', 'rad-file', 'ollama', 'hf-cache', 'engine'];
 
-const FACT_FIELDS = ['format', 'parameters', 'bits_per_weight', 'quantization', 'file_bytes', 'active_bytes', 'architecture', 'declared_name', 'license', 'license_check', 'base_models', 'base_licenses', 'converted_from', 'source_license', 'repository', 'fingerprint', 'manifest_digest'];
+const FACT_FIELDS = ['format', 'parameters', 'bits_per_weight', 'quantization', 'file_bytes', 'active_bytes', 'context_length', 'architecture', 'declared_name', 'license', 'license_check', 'base_models', 'base_licenses', 'converted_from', 'source_license', 'repository', 'fingerprint', 'manifest_digest'];
 
 const NO_CHECK = Object.freeze({ status: null, source: null, url: null, checked_at: null, failure: null, retry_at: null, reason: null });
 const notLookedUp = reason => ({ ...NO_CHECK, status: 'not-looked-up', reason });
@@ -127,9 +140,9 @@ const count = value => (Number.isSafeInteger(value) && value > 0 ? value : null)
 const bitsPerWeight = (bytes, parameters) => (bytes && parameters ? Math.round(bytes * BITS_PER_BYTE * BITS_DECIMALS / parameters) / BITS_DECIMALS : null);
 const sha256Of = value => ({ kind: 'sha256', value });
 // A file that is not what it should be, or that the system would not let us read.
-const isUnreadable = e => e instanceof GgufError || e.syscall !== undefined;
+const isUnreadable = e => e instanceof GgufError || e instanceof RadError || e.syscall !== undefined;
 
-// Only a GGUF header read here says that less than the whole file is read for a token.
+// Only a model file read here says that less than the whole file is read for a token.
 const record = (source, known) => ({ ...NOTHING, source, active_bytes: known.file_bytes ?? null, ...known });
 
 // A link is kept only when it can be followed from anywhere: cards also give paths within their repository.
@@ -157,6 +170,10 @@ function declaredInGguf(metadata, source) {
     converted_from: hubRepoOf(metadata['general.source.repo_url']),
   };
 }
+
+// The context a model's config says it was trained for, at its top or, for a model of several
+// parts (a vision-language model), in its text model's.
+const configContext = config => count(config?.max_position_embeddings ?? config?.text_config?.max_position_embeddings);
 
 // The JSON an engine answers with, or null when it has no such endpoint.
 async function ask(url, apiKey, body) {
@@ -186,12 +203,18 @@ async function listing(api, apiKey) {
   return new Map(entries.filter(entry => typeof entry?.id === 'string').map(entry => [entry.id, entry]));
 }
 
-// The file a llama-server model is loaded from. A router lists each model with the command line it starts it with.
-function llamaModelPath(entry, props) {
+// The file an engine serves a model from, as the engine names it: the `root` radiance and vLLM list
+// each model with, the command line a llama-server router starts it with, or the file a llama-server
+// that serves one model says at /props it loaded. An engine of several models in one process answers
+// /props for one of them only, so that file is no other model's.
+function servedPath(entry, props, listed) {
+  if (typeof entry.root === 'string') return entry.root;
   const args = entry.status?.args;
-  if (!Array.isArray(args)) return props.model_path;
-  const flag = args.indexOf('--model');
-  return flag < 0 ? null : args[flag + 1];
+  if (Array.isArray(args)) {
+    const flag = args.indexOf('--model');
+    return flag < 0 ? null : args[flag + 1];
+  }
+  return listed === 1 ? props.model_path : null;
 }
 
 // The repository an engine that serves from the Hugging Face cache loaded a model from, or null for any other engine.
@@ -254,17 +277,20 @@ export class ModelFacts extends EventEmitter {
   // Resolves to a Map from each of `names`, the models an engine lists, to its facts.
   // `url` is the engine's OpenAI base URL. Every name gets a record: an engine that cannot
   // say and a file that cannot be read leave the fields null. Files and the Hugging Face
-  // cache are read only for an engine on this machine; what an engine states of itself is
-  // taken from any engine the owner chose. `stated` holds what the owner stated of models by
+  // cache are read only for an engine on this machine, and a file an engine names inside one of
+  // `paths`, its folders the owner mapped to this machine's (server/engine-paths.js), only in the
+  // folder it is mapped to; what an engine states of itself is taken from any engine the owner
+  // chose. `stated` holds what the owner stated of models by
   // name, each used only where nothing could be read: `sizes`, the size of the weights (the
   // `model_sizes` setting), `sources`, the repository they were converted from (`model_sources`),
   // and `quantizations`, how they are quantized (`model_quantizations`).
-  async describe({ url, apiKey, stated: { sizes = {}, sources = {}, quantizations = {} } = {} }, names) {
+  async describe({ url, apiKey, paths = {}, stated: { sizes = {}, sources = {}, quantizations = {} } = {} }, names) {
     const api = url.replace(/\/+$/, '');
     const root = OPENAI_SUFFIX.test(api) ? api.replace(OPENAI_SUFFIX, '') : null;
     const onThisMachine = LOOPBACK_HOST.test(new URL(api).hostname);
-    const factsOf = (root && (await this.#ollama(root, apiKey) ?? await this.#llamaServer(root, api, apiKey, onThisMachine)))
-      ?? (onThisMachine ? await this.#servedFromHubCache(api, apiKey) : () => NOTHING);
+    const files = path => this.#ofServedFile(path, enginePath => hostPathOf(enginePath, paths, onThisMachine));
+    const factsOf = (root && (await this.#ollama(root, apiKey) ?? await this.#llamaServer(root, api, apiKey, files)))
+      ?? await this.#listed(api, apiKey, files, onThisMachine);
     const described = async name => {
       const read = withStatedQuantization(withStatedSize(await factsOf(name), sizes[name]), quantizations[name]);
       const facts = await this.#withStatedSource(read, sources[name]);
@@ -272,6 +298,53 @@ export class ModelFacts extends EventEmitter {
       return onThisMachine || facts.license_check.status !== 'not-looked-up' ? facts : { ...facts, license_check: notLookedUp('remote-engine') };
     };
     return new Map(await Promise.all(names.map(async name => [name, await described(name)])));
+  }
+
+  // The facts of the model file at `path`, a .rad container or a GGUF file, by what it starts with.
+  // `card` is where a container's card would be.
+  async ofModelFile(path, card) {
+    try {
+      if (await hasRadMagic(path)) return await this.ofRadFile(path, card);
+    } catch (e) {
+      if (!isUnreadable(e)) throw e;
+      return NOTHING;
+    }
+    return this.ofGgufFile(path);
+  }
+
+  // The facts of the radiance container at `path`, and the license of the card at `card`, by
+  // default beside it: the card it was published with, which states the weights' own license. A
+  // container states none itself. The models a card names as its base are read to compare only.
+  async ofRadFile(path, card = join(dirname(path), CARD_FILE)) {
+    try {
+      const header = await this.#radHeader(path);
+      const parameters = count(header.parameters);
+      const fingerprint = await this.#fingerprintOf([path], await realpath(path));
+      const front = card && await readCardFile(card);
+      const license = licenseOnCard(front);
+      const bases = baseModelsOf(front, '');
+      return record('rad-file', {
+        format: 'rad',
+        parameters,
+        bits_per_weight: bitsPerWeight(header.weight_bytes, parameters),
+        quantization: quantizationOfParts(header.stored_as),
+        file_bytes: header.file_bytes,
+        active_bytes: header.active_bytes,
+        context_length: count(header.metadata.n_ctx_train),
+        architecture: text(header.architecture),
+        declared_name: text(header.model_name),
+        license,
+        license_check: readFrom(front ? 'local-card' : 'model-file', license),
+        base_models: bases,
+        base_licenses: license && bases ? await Promise.all(bases.map(base => this.#cardLicense(base))) : null,
+        converted_from: header.converted_from ?? quantizedFromOf(front, ''),
+        fingerprint,
+        hashing: !fingerprint && this.#hashing.has(path),
+      });
+    } catch (e) {
+      if (!isUnreadable(e)) throw e;
+      return NOTHING;
+    }
   }
 
   // The facts of the GGUF model at `path`: one file, or any shard of a split model.
@@ -286,6 +359,7 @@ export class ModelFacts extends EventEmitter {
         quantization: ggufQuantization(header.metadata['general.file_type'], header.common_tensor_type),
         file_bytes: header.file_bytes,
         active_bytes: header.active_bytes,
+        context_length: count(header.context_length),
         ...declaredInGguf(header.metadata, 'model-file'),
         fingerprint,
         hashing: !fingerprint && header.files.some(file => this.#hashing.has(file)),
@@ -317,6 +391,7 @@ export class ModelFacts extends EventEmitter {
       bits_per_weight: bitsPerWeight(weights?.tensor_bytes, weights?.parameters),
       quantization: quantizationOf(config, weights),
       file_bytes: weights?.file_bytes ?? null,
+      context_length: configContext(config),
       architecture: text(config?.model_type),
       license,
       license_check: check,
@@ -399,12 +474,30 @@ export class ModelFacts extends EventEmitter {
   // A split model is remembered by the shard it was named by.
   async #header(path) {
     const file = await this.#remembered(path);
-    // A header kept by a version that did not read the active size, or the types of the tensors, is read again.
-    if (!count(file.header?.active_bytes) || file.header.common_tensor_type === undefined) {
+    // A header kept by a version that did not read the active size, the types of the tensors or the context, is read again.
+    if (!count(file.header?.active_bytes) || file.header.common_tensor_type === undefined || file.header.context_length === undefined) {
       file.header = await readGguf(path);
       await this.#save();
     }
     return file.header;
+  }
+
+  async #radHeader(path) {
+    const file = await this.#remembered(path);
+    if (!file.rad) {
+      file.rad = await readRad(path);
+      await this.#save();
+    }
+    return file.rad;
+  }
+
+  // The facts of the file an engine names `enginePath`, found on this machine by `place`, or
+  // NOTHING where there is none to read. A card is looked for beside it the same way, so that it
+  // too is read only inside a mapped folder.
+  async #ofServedFile(enginePath, place) {
+    const path = await place(enginePath);
+    if (!path) return NOTHING;
+    return this.ofModelFile(path, await place(posix.join(posix.dirname(enginePath), CARD_FILE)));
   }
 
   // The fingerprint of the weights in `files`, or null while any of them is still to be read.
@@ -468,6 +561,7 @@ export class ModelFacts extends EventEmitter {
         bits_per_weight: bitsPerWeight(fileBytes, parameters),
         quantization: ggufQuantization(shown.model_info['general.file_type'], null) ?? ggufQuantizationNamed(shown.details?.quantization_level),
         file_bytes: fileBytes,
+        context_length: count(shown.model_info[`${shown.model_info['general.architecture']}.context_length`]),
         ...declaredInGguf(shown.model_info, 'ollama'),
         fingerprint: weights ? sha256Of(weights) : null,
         manifest_digest: SHA256_HEX.test(listed.digest ?? '') ? listed.digest : null,
@@ -475,8 +569,10 @@ export class ModelFacts extends EventEmitter {
     };
   }
 
-  // llama-server says which file it loaded, and what it counted in it.
-  async #llamaServer(root, api, apiKey, onThisMachine) {
+  // llama-server says which file it loaded, and what it counted in it. `files` reads a file an engine
+  // names; one named by a relative path, which the engine resolves against a working directory this
+  // node cannot know, is not read.
+  async #llamaServer(root, api, apiKey, files) {
     const props = await ask(`${root}/props`, apiKey);
     if (!isObject(props)) return null;
     const entries = await listing(api, apiKey);
@@ -484,23 +580,24 @@ export class ModelFacts extends EventEmitter {
       const entry = entries.get(name);
       if (!entry) return NOTHING;
       const parameters = count(entry.meta?.n_params);
-      const path = onThisMachine ? llamaModelPath(entry, props) : null;
-      // The engine resolves a relative path against a working directory this node cannot know.
-      if (typeof path === 'string' && isAbsolute(path)) {
-        const facts = await this.ofGgufFile(path);
-        // A file that counts differently from what the engine loaded has been replaced since.
-        if (facts.source && (!parameters || facts.parameters === parameters)) return facts;
-      }
+      const facts = await files(servedPath(entry, props, entries.size));
+      // A file that counts differently from what the engine loaded has been replaced since.
+      if (facts.source && (!parameters || facts.parameters === parameters)) return facts;
       const tensorBytes = count(entry.meta?.size);
       return parameters ? record('engine', { parameters, bits_per_weight: bitsPerWeight(tensorBytes, parameters), file_bytes: tensorBytes }) : NOTHING;
     };
   }
 
-  // vLLM and MLX serve a repository by its id, from the cache it was downloaded into.
-  async #servedFromHubCache(api, apiKey) {
+  // radiance names the file it serves each model from, and so does vLLM given a path; vLLM and MLX
+  // otherwise serve a repository by its id, from the cache it was downloaded into on this machine.
+  async #listed(api, apiKey, files, onThisMachine) {
     const entries = await listing(api, apiKey);
-    return name => {
-      const repo = entries.has(name) ? servedRepo(entries.get(name)) : null;
+    return async name => {
+      const entry = entries.get(name);
+      if (!entry) return NOTHING;
+      const file = await files(entry.root);
+      if (file.source) return file;
+      const repo = onThisMachine ? servedRepo(entry) : null;
       return typeof repo === 'string' ? this.ofCachedRepo(repo) : NOTHING;
     };
   }

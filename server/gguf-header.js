@@ -33,7 +33,7 @@ const MAX_DIMENSIONS = 8;
 // Real models have a few thousand tensors; where each one's data starts is kept for this many.
 const MAX_TENSORS = 2 ** 20;
 // The rest (the tokenizer, the chat template, the architecture's other settings) is walked over.
-const KEPT_KEYS = /^(?:general|split)\.|\.expert_(?:used_)?count$/;
+const KEPT_KEYS = /^(?:general|split)\.|\.expert_(?:used_)?count$|\.context_length$/;
 // A tensor of expert weights, and the layer it belongs to.
 const EXPERT_TENSOR = /^blk\.(\d+)\.ffn_(?:(?:gate|up|down|gate_up)_exps|(?:gate|up|down)\.\d+)\.weight$/;
 // A tensor of a layer, and which.
@@ -273,7 +273,9 @@ function idleShare(metadata, layer) {
 
 // What the GGUF model at `path` declares, counted over all of its shards:
 //   version, little_endian   the format
-//   metadata                 its `general.*` and `split.*` pairs and its expert counts; long strings and long arrays are left out
+//   metadata                 its `general.*` and `split.*` pairs, its expert counts and its context
+//                            length; long strings and long arrays are left out
+//   context_length           the context the model was trained for, `<architecture>.context_length`, or null
 //   parameters               the elements of all its tensors
 //   file_bytes, tensor_bytes its size on disk, and that size without the headers
 //   active_bytes             its size on disk without the expert weights a token is not run
@@ -290,7 +292,8 @@ export async function readGguf(path) {
   const [{ version, little_endian, metadata }] = shards;
   const idleBytes = shards.flatMap(shard => shard.expert_bytes).reduce((total, [layer, bytes]) => total + bytes * idleShare(metadata, layer), 0);
   return {
-    version, little_endian, metadata, parameters: sum('parameters'), file_bytes: sum('file_bytes'), tensor_bytes: sum('tensor_bytes'),
+    version, little_endian, metadata, context_length: metadata[`${metadata['general.architecture']}.context_length`] ?? null,
+    parameters: sum('parameters'), file_bytes: sum('file_bytes'), tensor_bytes: sum('tensor_bytes'),
     active_bytes: sum('file_bytes') - Math.floor(idleBytes), common_tensor_type: commonestType(shards.flatMap(shard => shard.types)), files,
   };
 }

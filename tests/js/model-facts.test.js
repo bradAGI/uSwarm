@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { appendFile, copyFile, mkdir, readFile, readdir, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, mkdir, readFile, readdir, realpath, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -21,7 +21,9 @@ import { countWeights, findSnapshot, hubCacheDir, readConfig } from '../../serve
 import { LICENSE_TERMS, PERMISSIONS, UNKNOWN_TERMS, licenseKey, termsOf } from '../../server/license-terms.js';
 import { CHECK_STATUSES, LICENSE_SOURCES, licenseOf } from '../../server/licenses.js';
 import { ModelFacts, SOURCES } from '../../server/model-facts.js';
+import { readRad } from '../../server/rad-header.js';
 import { BIG_ENDIAN_MODEL, ENGINES, MLX_MODEL, MODEL, MODEL_FINGERPRINT, MODEL_PARAMETERS, ON_APPLE_SILICON, ROOT, freePort, rewrittenGguf, scratchDir, sha256OfFile, startKeyedEngine, startNode, startUntil, writtenGguf } from './helpers.js';
+import { MOE_RAD, writtenRad } from './rad-file.js';
 
 const TIMEOUT_MS = 300_000;
 const OLLAMA_TIMEOUT_MS = 900_000;
@@ -33,7 +35,9 @@ const OLLAMA_MANIFEST_TYPE = 'application/vnd.docker.distribution.manifest.v2+js
 const OLLAMA_WEIGHTS_TYPE = 'application/vnd.ollama.image.model';
 // The weights of SmolLM-135M-Instruct, as its publisher's files and every GGUF made from them count them.
 const SMOLLM_PARAMETERS = 134_515_008;
-const EVERY_FIELD = ['format', 'parameters', 'bits_per_weight', 'quantization', 'file_bytes', 'active_bytes', 'architecture', 'declared_name', 'license', 'license_check', 'base_models', 'base_licenses', 'converted_from', 'repository', 'source_license', 'fingerprint', 'manifest_digest'];
+// The card Qwen3.8-Flash-Next's radiance container was published with, as its owner keeps it beside the file.
+const RAD_CARD = join(ROOT, 'tests/fixtures/radiance-card/README.md');
+const EVERY_FIELD = ['format', 'parameters', 'bits_per_weight', 'quantization', 'file_bytes', 'active_bytes', 'context_length', 'architecture', 'declared_name', 'license', 'license_check', 'base_models', 'base_licenses', 'converted_from', 'repository', 'source_license', 'fingerprint', 'manifest_digest'];
 const COMMIT = 'a'.repeat(40);
 const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] };
 const run = promisify(execFile);
@@ -164,6 +168,8 @@ test('a GGUF file gives the facts in its header, and its fingerprint once the fi
     file_bytes: (await stat(MODEL)).size,
     // Every weight of a model without experts is read for every token.
     active_bytes: (await stat(MODEL)).size,
+    // As its header states it, under `llama.context_length`.
+    context_length: 2048,
     architecture: header.metadata['general.architecture'],
     declared_name: header.metadata['general.name'],
     license: null,
@@ -622,6 +628,108 @@ test('an owner states the repository a model\'s weights were converted from, whi
   // A source the file declares stands, whatever the owner stated.
   const read = await described(engine.url, engine.model, { sources });
   assert.deepEqual([read.converted_from, read.source_stated, read.source_license], ['Karpathy/TinyLlamas', false, null]);
+});
+
+// A radiance container as rad-convert writes it, in a folder of its own beside the card it was
+// published with, as the owner keeps one on ai-server. Resolves to { dir, path, header }.
+async function radFolder({ card = true, spec = MOE_RAD } = {}) {
+  const dir = await realpath(await scratchDir());
+  const path = join(dir, 'flash.rad');
+  await writtenRad(path, spec);
+  if (card) await copyFile(RAD_CARD, join(dir, 'README.md'));
+  return { dir, path, header: await readRad(path) };
+}
+
+test('a radiance container gives the facts its header states, the license of the card beside it, and its fingerprint once read', async () => {
+  const { dir, path, header } = await radFolder();
+  // The folder's list of its files states a hash for the container. That is a claim, and changes nothing.
+  await writeFile(join(dir, 'files.txt'), `README.md 5020 -\nflash.rad ${header.file_bytes} ${'0'.repeat(64)}\n`);
+  const facts = await openFacts({ hubCache: await scratchDir() });
+  const base = 'Qwen/Qwen3.8-Flash-Next';
+  const known = {
+    source: 'rad-file',
+    format: 'rad',
+    parameters: header.parameters,
+    bits_per_weight: Math.round(header.weight_bytes * 8 * 1000 / header.parameters) / 1000,
+    // An int8 trunk and 4-bit experts: no one width describes it.
+    quantization: { label: 'Mixed 4+8-bit', bits: null, scheme: null },
+    file_bytes: header.file_bytes,
+    active_bytes: header.active_bytes,
+    context_length: MOE_RAD.metadata.n_ctx_train,
+    architecture: MOE_RAD.architecture,
+    declared_name: MOE_RAD.name,
+    // The card published with the weights declares their license; the base model it names is only compared with it.
+    license: { id: 'other', name: 'qwen-community-1.0', link: null },
+    license_check: { status: 'stated', source: 'local-card', url: null, checked_at: null, failure: null, retry_at: null, reason: null },
+    base_models: [base],
+    base_licenses: [{ model: base, license: null, check: notLookedUp('lookup-off') }],
+    // rad-convert's own note of the checkpoint it converted.
+    converted_from: base,
+    repository: null,
+    source_license: null,
+    manifest_digest: null,
+  };
+  const ready = once(facts, 'changed');
+  assert.deepEqual(await facts.ofRadFile(path), { ...known, fingerprint: null, hashing: true, size_stated: false, source_stated: false, quantization_stated: false });
+  await ready;
+  const read = await facts.ofRadFile(path);
+  assert.deepEqual(read, { ...known, fingerprint: { kind: 'sha256', value: await sha256OfFile(path) }, hashing: false, size_stated: false, source_stated: false, quantization_stated: false });
+  assertWellFormed(read);
+  // The license the card names by its name is one whose text was read.
+  const license = licenseOf({ name: 'flashnext', facts: read });
+  assert.deepEqual([license.license, license.provenance.source], [LICENSE_TERMS['qwen-community-1.0'].name, 'local-card']);
+});
+
+test('a radiance container without a card states no license, and what was read of it is never replaced by what its owner stated', { timeout: TIMEOUT_MS }, async t => {
+  const { path, header } = await radFolder({ card: false });
+  const anonymous = await radFolder({ card: false, spec: { ...MOE_RAD, createdBy: 'converted by hand' } });
+  const [engine, other] = await Promise.all([startKeyedEngine(t, '', 'flashnext', '', { root: path }), startKeyedEngine(t, '', 'flashnext', '', { root: anonymous.path })]);
+  const facts = await openFacts({ hubCache: await scratchDir() });
+  const stated = { sizes: { flashnext: 66e9 }, sources: { flashnext: 'someone/else' }, quantizations: { flashnext: 'Q4_K_M' } };
+  const read = await describedBy(facts, { url: engine.url, stated }, 'flashnext');
+  assertWellFormed(read);
+  assert.deepEqual([read.license, read.license_check.status, read.license_check.source], [null, 'none-stated', 'model-file']);
+  assert.deepEqual(
+    [read.file_bytes, read.size_stated, read.converted_from, read.source_stated, read.quantization.label, read.quantization_stated],
+    [header.file_bytes, false, 'Qwen/Qwen3.8-Flash-Next', false, 'Mixed 4+8-bit', false]);
+  // A container whose note names no repository leaves the source to its owner's word.
+  const unsourced = await describedBy(facts, { url: other.url, stated }, 'flashnext');
+  assert.deepEqual([unsourced.converted_from, unsourced.source_stated, unsourced.file_bytes, unsourced.size_stated], ['someone/else', true, anonymous.header.file_bytes, false]);
+});
+
+test('an engine that names its model file by a path in its container is read through the folder its owner mapped, and nowhere outside it', { timeout: TIMEOUT_MS }, async t => {
+  const { dir, path, header } = await radFolder();
+  const elsewhere = await radFolder();
+  const [inContainer, here, escaping, alsoProps] = await Promise.all([
+    startKeyedEngine(t, '', 'flashnext', '', { root: '/models/flash.rad' }),
+    startKeyedEngine(t, '', 'flashnext', '', { root: path }),
+    startKeyedEngine(t, '', 'flashnext', '', { root: `/models/../${relative(dirname(dir), elsewhere.path)}` }),
+    // An engine that also answers /props as llama-server does: the file each model is listed with is its own.
+    startKeyedEngine(t, '', 'flashnext', MODEL, { root: path }),
+  ]);
+  const facts = await openFacts({ hubCache: await scratchDir() });
+  const describe = (engine, paths) => describedBy(facts, { url: engine.url, paths }, 'flashnext');
+  const folders = { '/models': dir };
+
+  // The container's own path is nothing on this machine until its folder is mapped.
+  assertNothingRead(await describe(inContainer), 'not-hugging-face');
+  const mapped = await describe(inContainer, folders);
+  assert.deepEqual([mapped.source, mapped.file_bytes, mapped.converted_from, mapped.license.name], ['rad-file', header.file_bytes, 'Qwen/Qwen3.8-Flash-Next', 'qwen-community-1.0']);
+  // A path that climbs out of the mapped folder is not read, though a file is there.
+  assertNothingRead(await describe(escaping, folders), 'not-hugging-face');
+  assert.equal((await describe(alsoProps)).format, 'rad');
+
+  // An engine on this machine names a file here as it is; one at another address only through a mapping.
+  assert.equal((await describe(here)).source, 'rad-file');
+  const remote = here.url.replace('127.0.0.1', '0.0.0.0');
+  assertNothingRead(await describedBy(facts, { url: remote }, 'flashnext'), 'remote-engine');
+  assert.equal((await describedBy(facts, { url: remote, paths: { [dir]: dir } }, 'flashnext')).source, 'rad-file');
+});
+
+test('an engine of several models in one process names at /props the file of only one, which is no other model\'s', { timeout: TIMEOUT_MS }, async t => {
+  const fleet = await startKeyedEngine(t, '', 'flashnext,tinfield', MODEL);
+  const facts = await openFacts({ hubCache: await scratchDir() });
+  for (const name of ['flashnext', 'tinfield']) assertNothingRead(await describedBy(facts, fleet, name), 'not-hugging-face');
 });
 
 test('an engine with nothing to tell a model by, an unreachable one and one on another machine all yield no fingerprint', { timeout: TIMEOUT_MS }, async t => {
