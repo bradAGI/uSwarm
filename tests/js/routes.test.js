@@ -245,6 +245,9 @@ test('what a provider answered is kept per model: each offer has its own speed a
   // Each provider's two offers carry what each model did, not one figure for the provider.
   assert.ok(speed(MODEL_ID, first) > speed(otherId, first) && speed(otherId, second) > speed(MODEL_ID, second), JSON.stringify(learned.network_models));
   assert.notEqual(offer(learned, otherId, first).first_token_ms, null);
+  // A peer's own figure pools every model it was asked for, so it lies between its models' and stands for neither.
+  const overall = learned.peers.find(peer => peer.peer_id === idOf(first)).tokens_per_second;
+  assert.ok(overall < speed(MODEL_ID, first) && overall > speed(otherId, first), JSON.stringify(learned.peers));
   assert.equal(learned.network_listings.find(listing => listing.listing_id === otherId).best_tokens_per_second, speed(otherId, second));
 
   // The fastest writer of each model is asked first for it.

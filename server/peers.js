@@ -276,20 +276,18 @@ export class PeerNetwork extends EventEmitter {
       found_by: session.link.foundBy,
       groups: this.#groups.groupsOf(session.remotePeerId),
       ...this.#accounting.account(session.remotePeerId),
-      // The share of this node's recent requests the peer answered, over every model it was asked
-      // for: a peer that drops connections or refuses for want of slots does so whatever the model.
-      // Speed and the first token belong to a model, and are on each offer of `models()`.
-      success_rate: successRate({ recent: this.#memory.answersOf(session.remotePeerId).flatMap(seen => seen.recent) }),
+      // Over every model this node asked the peer for, pooled: an overview of the peer, which no
+      // ranking reads. What a peer does with one model is on that model's offer in `models()`.
+      ...this.#record({ recent: this.#memory.answersOf(session.remotePeerId).flatMap(seen => seen.recent) }),
       spot_checks: this.#spotChecks.ofPeer(session.remotePeerId),
       // What the peer last said this node may spend with it; null until it says.
       credit_to_spend: session.creditToSpend,
     }));
   }
 
-  // How a peer answered this node's requests for one exact model: the share it answered, how
-  // fast it wrote and how long it took to start, each null before it was asked for that model.
-  #record(peerId, modelId) {
-    const seen = this.#memory.observations(peerId, modelId);
+  // What observations (lib/provider-score.js) say of how a peer answered: the share it answered,
+  // how fast it wrote and how long it took to start, each null before it was asked.
+  #record(seen) {
     return { success_rate: successRate(seen), tokens_per_second: tokensPerSecond(seen), first_token_ms: firstTokenMs(seen) };
   }
 
@@ -329,7 +327,7 @@ export class PeerNetwork extends EventEmitter {
           loaded: model.loaded,
           far_above_typical: farAboveTypical(model.price, typical),
           standing: this.#accounting.account(session.remotePeerId).standing,
-          ...this.#record(session.remotePeerId, model_id),
+          ...this.#record(this.#memory.observations(session.remotePeerId, model_id)),
           checks: this.#spotChecks.of(session.remotePeerId, model_id),
         })).sort((a, b) => cheaperFirst(a.price, b.price)),
       };
