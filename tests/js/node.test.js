@@ -573,6 +573,11 @@ test('a model is shared and sold by the license its file declares, until its own
   // Peers are offered the two, each with the license it declares, and never the third.
   const met = await stateWhen(consumer, seen => seen.network_models.length === 2);
   assert.deepEqual(met.network_models.map(model => model.license).sort(), ['apache-2.0', null]);
+  // A buyer reads what each license allows from the terms it knows by that id, and none of an undeclared one.
+  assert.deepEqual(Object.fromEntries(met.network_models.map(model => [model.name, model.license_terms])), {
+    'open-stories': { license: 'Apache-2.0', sharing: 'allowed', paid_serving: 'allowed' },
+    'silent-stories': { license: 'unknown', sharing: 'unknown', paid_serving: 'unknown' },
+  });
   assert.deepEqual(met.peers.map(peer => [...peer.models].sort()), [['open-stories', 'silent-stories']]);
   assert.equal((await request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: researchModel.model_id })).status, 404);
   // Its owner still chats with it.

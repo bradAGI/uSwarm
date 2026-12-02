@@ -93,6 +93,11 @@ export class Accounting extends EventEmitter {
     return this.#receipts.own();
   }
 
+  // The answers to requests for a model that the receipts held here record.
+  answered(modelId) {
+    return this.#receipts.answered(modelId);
+  }
+
   get receiptsHeld() {
     return this.#receipts.size;
   }
