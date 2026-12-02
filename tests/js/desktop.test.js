@@ -630,6 +630,12 @@ test('a chat refused for lack of credit offers a reply that fits, which a peer a
   assert.deepEqual([reply.role, reply.answered_by.peer], ['assistant', provider.sidecar.peerId]);
   // What it cost comes off what the node can spend.
   await page.locator(`#ratio[data-spendable="${allowance - reply.answered_by.cost}"]`).waitFor({ timeout: TIMEOUT_MS });
+
+  // The Peers view shows how the provider is reached: straight to the address the node's traffic goes to.
+  const { connection } = (await stateOf(node)).peers[0];
+  assert.equal(connection.kind, 'direct');
+  await page.locator('#nav [data-view="peers"]').click();
+  await page.locator(`#peers-tbody [data-peer-id="${provider.sidecar.peerId}"] [data-connection="direct"][title="${connection.address}"]`).waitFor();
 });
 
 test('a price its owner types in dollars on a provider\'s page is what a peer\'s chat is billed at, and the reply says what it cost in dollars', { timeout: TIMEOUT_MS }, async t => {

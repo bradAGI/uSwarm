@@ -372,6 +372,7 @@ export async function joinAsPeer(t, relay) {
     remembered: await RememberedPeers.open(join(await scratchDir(), 'peers.json')),
     onPeer: link => changed.emit('changed', links.add(link)),
     onMessage: (link, message) => changed.emit('changed', inbox.push(message)),
+    onPathChanged: () => changed.emit('changed'),
     onPeerGone: link => changed.emit('changed', links.delete(link)),
   });
   t.after(() => swarm.leave());

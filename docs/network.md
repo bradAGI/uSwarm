@@ -15,6 +15,8 @@ Connecting is a separate matter, and it does still lean on servers:
 
 - **iroh relays** help two nodes punch through their routers to a direct connection, and carry the traffic, encrypted end to end, for as long as that fails. The defaults are the four public relays of iroh's makers (`*.relay.n0.iroh.link`); you can run [your own](https://github.com/n0-computer/iroh/tree/main/iroh-relay). With none, a node connects only to peers it can reach directly, such as those on the same network or with a public address. Two nodes that are both behind routers need a relay they share to connect at all, however they found each other.
 
+The Peers view's Connection column shows how traffic with each peer goes right now: Direct (hover for the address) or Relayed, with the relay's host. A connection made through a relay usually turns direct within moments, and the relay then stays open only as a fallback. The relay sees that two nodes talk, never what they say.
+
 A node listens on two UDP ports that follow from its identity and so stay the same from one run to the next: one for connections and one for the DHT. They are what a peer remembers and what you would forward on a router; the node prints both when it starts. If another program holds one of them, the node takes any free port for that run.
 
 Whoever connects is then authenticated by its peer identity, below; an address proves nothing by itself, wherever it came from. That does not stop someone from running many nodes, so a flood of real but useless nodes can still crowd the list of remembered peers.

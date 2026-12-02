@@ -190,6 +190,9 @@ export class PeerNetwork extends EventEmitter {
         const session = this.#sessions.get(link);
         return session && this.#handlers[message.type](session, message);
       },
+      onPathChanged: link => {
+        if (this.#sessions.has(link)) this.emit('changed');
+      },
       onPeerGone: link => this.#disconnected(this.#sessions.get(link)),
     });
   }
@@ -274,6 +277,7 @@ export class PeerNetwork extends EventEmitter {
       nickname: session.nickname,
       models: session.models.map(model => model.name),
       found_by: session.link.foundBy,
+      connection: session.link.connection(),
       groups: this.#groups.groupsOf(session.remotePeerId),
       ...this.#accounting.account(session.remotePeerId),
       // Over every model this node asked the peer for, pooled: an overview of the peer, which no

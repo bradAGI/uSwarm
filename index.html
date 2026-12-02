@@ -512,7 +512,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <section class="view" id="view-peers" hidden>
     <div class="scroll">
       <table>
-        <thead><tr><th>Peer</th><th class="wide">Models</th><th class="fit num" title="Credit for the work you did for this peer, in dollars">Served ↑</th><th class="fit num" title="Credit for the work this peer did for you, in dollars">Used ↓</th><th class="fit wide">Share served</th><th class="fit num" title="Credit it earned by serving you, or a peer that served you, less what you served it, in dollars">Standing</th><th class="fit num wide" title="Credit your node would extend it right now, in dollars">Credit left</th><th class="fit num wide" title="Credit it bought from you with money and has not used yet">Prepaid</th><th class="fit num wide" title="Share of your recent requests this peer answered">Success</th><th class="fit num wide" title="Tokens per second over its recent answers">Speed</th><th class="fit num wide" title="The middle of its recent waits for a first token, from your request">First token</th><th class="fit wide" title="How your node came to be connected to this peer">Found by</th></tr></thead>
+        <thead><tr><th>Peer</th><th class="wide">Models</th><th class="fit num" title="Credit for the work you did for this peer, in dollars">Served ↑</th><th class="fit num" title="Credit for the work this peer did for you, in dollars">Used ↓</th><th class="fit wide">Share served</th><th class="fit num" title="Credit it earned by serving you, or a peer that served you, less what you served it, in dollars">Standing</th><th class="fit num wide" title="Credit your node would extend it right now, in dollars">Credit left</th><th class="fit num wide" title="Credit it bought from you with money and has not used yet">Prepaid</th><th class="fit num wide" title="Share of your recent requests this peer answered">Success</th><th class="fit num wide" title="Tokens per second over its recent answers">Speed</th><th class="fit num wide" title="The middle of its recent waits for a first token, from your request">First token</th><th class="fit wide" title="How your node came to be connected to this peer">Found by</th><th class="fit wide" title="Whether your traffic with this peer goes straight to it or through a relay. Relayed traffic is encrypted end to end: the relay sees only that two nodes talk, never what they say.">Connection</th></tr></thead>
         <tbody id="peers-tbody"></tbody>
       </table>
       <p class="empty" id="standing-note">Standing comes from your own ledger and receipts both sides signed; credit left is that standing plus the allowance every peer gets.</p>
@@ -1942,6 +1942,15 @@ const fmtSigned = microdollars => `${microdollars > 0 ? '+' : ''}${formatDollars
 // Where the address came from that led to the connection; `inbound` is a peer that connected to this node.
 const FOUND_BY = { remembered: 'Memory', exchange: 'A peer', nostr: 'Nostr', dht: 'DHT', inbound: 'It found you' };
 
+// How traffic with a peer goes now: straight to its address, or through a relay, named by its host.
+// Relay hosts are written fully qualified, with a trailing dot nobody reads.
+function connectionCell(connection) {
+  if (!connection) return '<td class="fit wide" title="No path to this peer is in use at the moment">—</td>';
+  if (connection.kind === 'direct') return `<td class="fit wide" data-connection="direct" title="${esc(connection.address)}">Direct</td>`;
+  const host = new URL(connection.relay).hostname.replace(/\.$/, '');
+  return `<td class="fit wide" data-connection="relayed" title="Through the relay at ${esc(connection.relay)}. Your traffic is encrypted end to end: the relay sees only that your node and this peer talk, never what they say.">Relayed · ${esc(host)}</td>`;
+}
+
 // How spot checks of a peer went for a model, in words.
 const checkedText = ({ agreed, probes, spent }) => `${agreed} of ${plural(probes, 'spot check')} answered like this model (${formatDollars(spent)} spent on them)`;
 
@@ -1972,6 +1981,7 @@ function renderPeers() {
       <td class="fit num wide">${fmtSpeed(peer.tokens_per_second)}</td>
       <td class="fit num wide">${fmtSeconds(peer.first_token_ms)}</td>
       <td class="fit wide">${FOUND_BY[peer.found_by]}</td>
+      ${connectionCell(peer.connection)}
     </tr>`;
   }).join('');
   $('peers-empty').hidden = state.peers.length > 0;

@@ -13,7 +13,7 @@ import { generateKeyPair, identityFrom } from '../../lib/identity.js';
 import { MAX_EXCHANGED_PEERS } from '../../lib/protocol.js';
 import { PUBLIC_CHANNEL, announcer, joinBulletin } from '../../server/discovery.js';
 import { RememberedPeers } from '../../server/remembered-peers.js';
-import { MAX_INTRODUCTIONS_PER_PEER, joinSwarm } from '../../server/swarm.js';
+import { MAX_INTRODUCTIONS_PER_PEER, connectionOver, joinSwarm } from '../../server/swarm.js';
 import { freePort, scratchDir, startDht, startRelay } from './helpers.js';
 
 const TIMEOUT_MS = 120_000;
@@ -47,6 +47,7 @@ async function join(t, { nostrRelays = [], dhtBootstrap = [], identity: given, a
     mayIntroduce,
     onPeer: link => member.emit('changed', links.add(link), met.add(link.remotePeerId)),
     onMessage: (link, message) => member.emit('changed', inbox.push({ from: link.remotePeerId, message })),
+    onPathChanged: () => member.emit('changed'),
     onPeerGone: link => member.emit('changed', links.delete(link), member.lost++),
   });
   let leaving = null;
@@ -100,6 +101,36 @@ test('nodes that join at the same moment get one link each way round, carry larg
     const left = a.leave();
     await when(b, () => b.links.size === 0);
     await Promise.all([left, b.leave()]);
+  }
+});
+
+// A path as the binding reports one (`PathSnapshot` in @number0/iroh's index.d.ts): a relay path's
+// address is the relay's URL, a direct one's the peer's ip:port.
+const path = (remoteAddr, isSelected) => {
+  const isRelay = remoteAddr.startsWith('http');
+  return { id: remoteAddr, isSelected, remoteAddr, isIp: !isRelay, isRelay, rttMs: 1, stats: {} };
+};
+
+test('a connection is direct or relayed by the one path its traffic takes, whatever else stays open beside it', () => {
+  const relay = 'https://use1-1.relay.n0.iroh-canary.iroh.link./';
+  // A connection opened through a relay starts there, before a direct path is found.
+  assert.deepEqual(connectionOver([path(relay, true)]), { kind: 'relayed', relay, address: null });
+  assert.deepEqual(connectionOver([path(relay, true), path('192.168.0.68:53635', false)]), { kind: 'relayed', relay, address: null });
+  // Once it is, iroh keeps the relay open as a fallback, and the traffic goes direct.
+  assert.deepEqual(connectionOver([path(relay, false), path('192.168.0.68:53635', true), path('73.60.252.193:55514', false)]), { kind: 'direct', relay: null, address: '192.168.0.68:53635' });
+  assert.deepEqual(connectionOver([path('[::1]:63652', true)]), { kind: 'direct', relay: null, address: '[::1]:63652' });
+  assert.equal(connectionOver([path(relay, false)]), null);
+  assert.equal(connectionOver([]), null);
+});
+
+test('a link says where its traffic goes: to an address the peer is remembered at, when the two reach each other directly', { timeout: TIMEOUT_MS }, async t => {
+  const relay = await startRelay(t);
+  const [a, b] = await Promise.all([join(t, { nostrRelays: [relay.url] }), join(t, { nostrRelays: [relay.url] })]);
+  await Promise.all([linked(a, b), linked(b, a)]);
+  for (const link of [linkTo(a, b), linkTo(b, a)]) {
+    const connection = link.connection();
+    assert.deepEqual([connection.kind, connection.relay], ['direct', null]);
+    assert.ok(EndpointTicket.fromString(link.address()).endpointAddr().directAddresses().includes(connection.address), `reached at ${connection.address}`);
   }
 });
 

@@ -49,6 +49,17 @@ function ifIrohFailure(e, handle) {
   return handle(e);
 }
 
+// What carries a connection's traffic: the one path iroh selected among those open, from the
+// paths a connection reports. A relay path often stays open beside a direct one as a fallback,
+// so only the selected path says whether traffic goes direct. Null while no path is selected.
+export function connectionOver(paths) {
+  const selected = paths.find(path => path.isSelected);
+  if (!selected) return null;
+  return selected.isRelay
+    ? { kind: 'relayed', relay: selected.remoteAddr, address: null }
+    : { kind: 'direct', relay: null, address: selected.remoteAddr };
+}
+
 // One peer on one QUIC connection. Frames share a single stream, each behind its
 // length, so they arrive whole and in the order they were sent.
 class Link {
@@ -95,6 +106,11 @@ class Link {
     const direct = paths.filter(path => path.isIp).map(path => path.remoteAddr);
     if (!relay && !direct.length) return null;
     return EndpointTicket.fromAddr(new EndpointAddr(this.#connection.remoteId(), relay, direct)).toString();
+  }
+
+  // How the peer is reached right now (`connectionOver`).
+  connection() {
+    return connectionOver(this.#connection.paths());
   }
 
   // Resolves once the message is written.
@@ -164,12 +180,13 @@ class Link {
 // `mayIntroduce(peerId, otherPeerId)`.
 //
 // Calls `onPeer(link)` when a connection is authenticated and admitted, `onMessage(link, message)`
-// for each message, and `onPeerGone(link)` when it closes. `link.foundBy` is
-// `remembered`, `exchange`, `nostr` or `dht` for a peer this node dialed, after where
-// its address came from, and `inbound` for a peer that dialed this node.
+// for each message, `onPathChanged(link)` when the paths its connection uses change, and
+// `onPeerGone(link)` when it closes. `link.foundBy` is `remembered`, `exchange`, `nostr` or
+// `dht` for a peer this node dialed, after where its address came from, and `inbound` for a
+// peer that dialed this node; `link.connection()` is how the peer is reached now.
 // Resolves to `{ leave(), rediscover() }`.
 export async function joinSwarm({
-  identity, nostrRelays, dhtBootstrap, irohRelays, remembered, onPeer, onMessage, onPeerGone,
+  identity, nostrRelays, dhtBootstrap, irohRelays, remembered, onPeer, onMessage, onPathChanged, onPeerGone,
   channels = () => [PUBLIC_CHANNEL], admits = () => true, mayIntroduce = () => true,
 }) {
   const derived = await deriver(identity);
@@ -258,8 +275,16 @@ export async function joinSwarm({
     });
     links.set(remoteId, link);
     current?.close('duplicate');
-    // A connection often starts through a relay and finds a direct path later; what is remembered follows.
-    const pathWatch = connection.watchPaths(e => (e ? console.error('[p2p] path watch failed:', e) : remember(link)));
+    // A connection often starts through a relay and finds a direct path later; what is remembered,
+    // and what the layer above shows of the connection, follows.
+    const pathWatch = connection.watchPaths(e => {
+      if (e) {
+        console.error('[p2p] path watch failed:', e);
+        return;
+      }
+      remember(link);
+      if (peers.has(link)) onPathChanged(link);
+    });
     connection.closed().then(() => {
       if (links.get(remoteId) === link) links.delete(remoteId);
       // A link that closed before authenticating was never announced as a peer.

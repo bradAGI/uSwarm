@@ -1190,6 +1190,18 @@ test('a reply from an engine that reports no token usage is handed over as cut s
   assert.deepEqual([closed.receipts_held, provider.sidecar.state().receipts_held], [0, 0]);
 });
 
+test('the state says how each peer is reached: nodes that can reach each other talk directly, at the address their traffic goes to', { timeout: TIMEOUT_MS }, async t => {
+  const relay = await startRelay(t);
+  const swarm = { ...ALONE, nostr_relays: [relay.url] };
+  const [a, b] = await Promise.all([startNode(t, swarm), startNode(t, swarm)]);
+  const reached = (node, other) => pushedStateWhen(node, state => state.peers.find(peer => peer.peer_id === other.sidecar.peerId)?.connection);
+  for (const state of await Promise.all([reached(a, b), reached(b, a)])) {
+    const { connection } = state.peers[0];
+    assert.deepEqual([connection.kind, connection.relay], ['direct', null]);
+    assert.ok(new URL(`udp://${connection.address}`).port, `reached at ${connection.address}`);
+  }
+});
+
 // Nodes in processes of their own, because a node comes back at the address its peers remember only after its process has ended.
 const NO_DISCOVERY = ['--nostr-relays', '', '--dht-bootstrap', '', '--iroh-relays', ''];
 const foundBy = (state, other) => state.peers.find(peer => peer.peer_id === other.peerId)?.found_by;

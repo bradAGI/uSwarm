@@ -47,6 +47,8 @@ The state (`GET /api/state`, `/api/events`) lists, beside the per-file `network_
 
 `route_sorts` lists the values `provider.sort` takes, for a page to offer beside the balanced default. Each offer of a network model (`network_models[].offers`) carries `success_rate`, `tokens_per_second` and `first_token_ms` as this node measured them for that peer and that exact model, each `null` until this node asked that peer for that model. Each of `peers` carries the same three over every model this node asked it for, pooled: an overview of the peer that routing never uses.
 
+Each of `peers` also carries `found_by` (where the address came from that led to the connection: `remembered`, `exchange`, `nostr`, `dht`, or `inbound` for a peer that connected to this node) and `connection`, how traffic with it goes now: `{ kind: "direct", address: "<ip:port>", relay: null }`, `{ kind: "relayed", relay: "<relay URL>", address: null }`, or `null` while no path is in use. It follows the path the connection has selected, so a relay kept open beside a direct path as a fallback does not make it `relayed`, and a change is pushed on `/api/events` as it happens.
+
 ## Routing
 
 Every inference route (`/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/messages`, and so the chat page, which posts to the first) takes OpenRouter's routing fields where they mean something on this network. They choose among peers only: an engine on this device still answers first in `"auto"` mode, and none of this is sent to a peer.
