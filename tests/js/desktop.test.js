@@ -279,6 +279,8 @@ test('the folder an engine in a container names is mapped to this device\'s in S
 
   await page.locator('#nav [data-view="settings"]').click();
   await settingsSection(page, 'engines');
+  // Folded until asked for, since most engines never need it.
+  await page.locator('#engine-folders-open').click();
   await page.locator('#engine-folder-from').fill('/models');
   await page.locator('#engine-folder-to').fill(folder);
   await answered(page, page.locator('#engine-folder-add').click());
