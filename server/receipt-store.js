@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
 
 import { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, isOutdatedReceipt, normalizeReceipt, receiptId, verifyReceipt } from '../lib/receipts.js';
@@ -42,8 +43,9 @@ const newestIds = (list, count) => list.slice(-count).reverse().map(entry => ent
 
 // Verified receipts on disk, one JSON line each, and the served graph they add up to.
 // The graph always equals the sum of the receipts held: a receipt offered twice is
-// counted once, and one that is dropped is taken back out.
-export class ReceiptStore {
+// counted once, and one that is dropped is taken back out. Emits `changed` the moment
+// the receipts held change, before the change is on disk.
+export class ReceiptStore extends EventEmitter {
   #path;
   #selfId;
   #limits;
@@ -62,6 +64,7 @@ export class ReceiptStore {
   #arriving = new Set(); // what `add` has yet to resolve
 
   constructor(path, selfId, limits) {
+    super();
     this.#path = path;
     this.#selfId = selfId;
     this.#limits = limits;
@@ -208,6 +211,7 @@ export class ReceiptStore {
       this.#foreign++;
       while (this.#foreign > this.#limits.foreign) this.#dropOldest(this.#far.length > 0 ? this.#far : this.#fullestNear());
     }
+    this.emit('changed');
     return this.#receipts.has(id);
   }
 

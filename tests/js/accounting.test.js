@@ -183,6 +183,19 @@ test('the ranking is this node\'s own view, bounded, and always shows the node i
   assert.deepEqual(rows.filter(row => row.peer_id === node.peer.peerId), [{ peer_id: node.peer.peerId, backed: 0, served: 0, consumed: 0 }]);
 });
 
+test('the ranking counts a receipt from the moment it is held, though it is not yet on disk', async t => {
+  const node = await party(t);
+  const [first, second, consumer] = await newIdentities(3);
+  await node.accounting.learn(await signedReceipt(first, consumer, { timestamp: Date.now() }));
+  const ranked = () => node.accounting.leaderboard().map(row => row.peer_id);
+  assert.ok(!ranked().includes(second.peerId));
+  // Whatever reads the books while the receipt is being written sees it in the ranking as well as in the count.
+  let seen;
+  node.receipts.once('changed', () => (seen = [node.accounting.receiptsHeld, ranked().includes(second.peerId)]));
+  await node.accounting.learn(await signedReceipt(second, consumer, { timestamp: Date.now() }));
+  assert.deepEqual(seen, [2, true]);
+});
+
 test('standing is worked out once per peer and kept until a receipt or a booking changes it', async t => {
   // A node that was served by twenty peers, in a network of a hundred with a thousand receipts between them.
   const node = await party(t, { limits: { ...LIMITS, newcomer_credit_budget: 1e9 } });

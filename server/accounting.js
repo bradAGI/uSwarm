@@ -67,6 +67,8 @@ export class Accounting extends EventEmitter {
     this.#settings = settings;
     this.#bought = bought;
     this.#countersignTimeoutMs = countersignTimeoutMs;
+    // The count of receipts held moves the moment the store takes one in, so what is worked out from them must too.
+    receipts.on('changed', () => this.#forget());
   }
 
   // A peer's account as the owner sees it: the credits exchanged, its standing here, how
@@ -217,9 +219,10 @@ export class Accounting extends EventEmitter {
   }
 
   // Stores a receipt from anywhere if it verifies and is new. Resolves to whether it was added.
+  // Like a booking, it is announced only once it is on disk.
   async learn(receipt) {
     const added = await this.#receipts.add(receipt, Date.now());
-    if (added) this.#changed();
+    if (added) this.emit('changed');
     return added;
   }
 
