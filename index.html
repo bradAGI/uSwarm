@@ -791,6 +791,8 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <label>Cluster engine</label>
         <div class="inline"><span class="state" id="cluster-engine-state"></span><button type="button" class="btn" id="cluster-start">Start</button><button type="button" class="btn" id="cluster-stop">Stop</button></div>
         <p class="hint" id="cluster-engine-note"></p>
+      </div>
+
       <div class="group" data-section="keys" role="tabpanel" hidden>
         <p class="banner"><span>A key lets someone else use this node's API from another machine: your engines first, then peers, within the key's limits. Each request is checked as a peer's is, and none ever pays from your wallet. The keyed API does not encrypt, and a key travels in every request, so reach it from beyond this machine only through TLS in front of it, such as a reverse proxy or a tunnel.</span></p>
         <label for="k-listen">Listen on</label>
