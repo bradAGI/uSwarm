@@ -111,7 +111,6 @@ It does not encrypt, and every request carries its key, so put TLS in front of i
 ```bash
 caddy reverse-proxy --from api.example.com --to 127.0.0.1:8090   # a reverse proxy that gets its own certificate
 cloudflared tunnel --url http://127.0.0.1:8090                     # or a tunnel, which opens no port at all
-ngrok http 8090
 ```
 
 Clients then use `https://api.example.com/v1` (or the tunnel's address) with their key. Use `0.0.0.0:8090` only when something else on the machine terminates TLS for it.
