@@ -175,6 +175,14 @@ test('stored settings that are no longer valid stop the node instead of being us
   await assert.rejects(SettingsStore.open(path), InvalidSettings);
 });
 
+test('a price cap stored as credits per token is not read as one per million tokens', async () => {
+  const path = join(await scratchDir(), 'settings.json');
+  const defaults = (await SettingsStore.open(join(await scratchDir(), 'settings.json'))).all();
+  // What a node wrote while a cap counted credits per token: read per million, it would refuse every offer.
+  await writeFile(path, JSON.stringify({ max_price_credits: 256 }));
+  assert.deepEqual((await SettingsStore.open(path)).all(), defaults);
+});
+
 test('a settings file from another version opens: settings that do not exist here are dropped, the rest are kept', async () => {
   const path = join(await scratchDir(), 'settings.json');
   await writeFile(path, JSON.stringify({ nickname: 'ada', trackers: ['wss://tracker.example'], max_tokens: 64 }));

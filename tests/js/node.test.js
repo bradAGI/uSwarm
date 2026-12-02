@@ -419,7 +419,7 @@ test('a lone provider is held to the price the active size it claims suggests an
   await peer.until(() => peer.links.size > 0);
   const [link] = peer.links;
   const name = 'plain-model';
-  const { max_price, max_price_credits } = consumer.sidecar.state().settings;
+  const { max_price, max_price_per_million } = consumer.sidecar.state().settings;
   const elsewhere = { kind: 'sha256', value: 'e'.repeat(64) };
   const offer = (price, file_bytes, active_bytes) => link.send({
     type: 'catalog',
@@ -450,7 +450,7 @@ test('a lone provider is held to the price the active size it claims suggests an
   assert.equal((await seenAt(limit)).network_models[0].active_bytes, 1e9);
   assert.equal((await ask()).status, 502);
   // A claim of any size buys no more than the ceiling the buyer set.
-  const pastCeiling = { input: 1, output: max_price_credits + 1 };
+  const pastCeiling = { input: 1, output: max_price_per_million + 1 };
   offer(pastCeiling, 400e9);
   await seenAt(pastCeiling);
   assert.equal((await ask()).status, 502);
@@ -476,14 +476,14 @@ test('a provider that claims a larger model than the one others also serve is he
   const liar = await joinAsPeer(t, relay.url);
   const find = () => [...liar.links].find(link => link.remotePeerId === consumer.sidecar.peerId);
   await liar.until(find);
-  const { max_price, max_price_credits } = consumer.sidecar.state().settings;
+  const { max_price, max_price_per_million } = consumer.sidecar.state().settings;
   // The very model the others serve, said to be four hundred times its size, at a price that size would justify.
   const claim = price => find().send({ type: 'catalog', models: [{ model_id: MODEL_ID, name: engine.model, fingerprint: MODEL_FINGERPRINT, file_bytes: 400e9, parameters: 400e9, price, capabilities: ['chat'] }] });
   const requests = () => liar.inbox.filter(message => message.type === 'request');
   const ask = () => request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID });
   const offerOf = (state, price) => state.network_models[0]?.offers.find(offer => offer.peer_id === liar.identity.peerId && isDeepStrictEqual(offer.price, price));
 
-  const dear = { input: MODEL_PRICE.input, output: max_price_credits - 1 };
+  const dear = { input: MODEL_PRICE.input, output: max_price_per_million - 1 };
   assert.ok(dear.output <= max_price * suggestedPrice(400e9).output, 'alone, the claim would have carried this price');
   claim(dear);
   const { network_models: [model] } = await stateWhen(consumer, state => state.network_models[0]?.peers === 3 && offerOf(state, dear));
@@ -595,10 +595,10 @@ test('a model is shared and sold by the license its file declares, until its own
 test('options given on the command line are saved as settings', { timeout: TIMEOUT_MS }, async t => {
   const dataDir = await scratchDir();
   const options = ['--port', '0', '--data-dir', dataDir, '--nostr-relays', '', '--dht-bootstrap', '127.0.0.1:9,localhost:10', '--iroh-relays', 'http://127.0.0.1:9', '--max-tokens', '64', '--max-concurrent', '3',
-    '--price-floor', '1.5', '--price-ceiling', '6', '--max-price', '2.5', '--max-price-credits', '99000000', '--share', 'one-model', '--share', 'another/model', '--moderation-model', 'llama-guard3:1b', '--refuse-threshold=-500', '--unconfirmed-credit-cap', '300', '--newcomer-budget', '900', '--no-license-lookup', '--spot-check-every', '20', '--no-public-network'];
+    '--price-floor', '1.5', '--price-ceiling', '6', '--max-price', '2.5', '--max-price-per-million', '99000000', '--share', 'one-model', '--share', 'another/model', '--moderation-model', 'llama-guard3:1b', '--refuse-threshold=-500', '--unconfirmed-credit-cap', '300', '--newcomer-budget', '900', '--no-license-lookup', '--spot-check-every', '20', '--no-public-network'];
   await startUntil(t, process.execPath, [join(ROOT, 'server/node.js'), ...options], 'stdout', '"ready"');
   const saved = await readJson(join(dataDir, 'settings.json'));
-  const expected = { max_tokens: 64, max_concurrent: 3, price_floor: 1.5, price_ceiling: 6, max_price: 2.5, max_price_credits: 99_000_000, shared_models: ['one-model', 'another/model'], moderation_model: 'llama-guard3:1b', refuse_threshold: -500, unconfirmed_credit_cap: 300, newcomer_budget: 900, license_lookup: false, spot_check_every: 20, public_network: false, nostr_relays: [], dht_bootstrap: ['127.0.0.1:9', 'localhost:10'], iroh_relays: ['http://127.0.0.1:9'] };
+  const expected = { max_tokens: 64, max_concurrent: 3, price_floor: 1.5, price_ceiling: 6, max_price: 2.5, max_price_per_million: 99_000_000, shared_models: ['one-model', 'another/model'], moderation_model: 'llama-guard3:1b', refuse_threshold: -500, unconfirmed_credit_cap: 300, newcomer_budget: 900, license_lookup: false, spot_check_every: 20, public_network: false, nostr_relays: [], dht_bootstrap: ['127.0.0.1:9', 'localhost:10'], iroh_relays: ['http://127.0.0.1:9'] };
   assert.deepEqual(Object.fromEntries(Object.keys(expected).map(key => [key, saved[key]])), expected);
 });
 
@@ -615,7 +615,7 @@ test('settings apply at once, survive a restart, and bad ones change nothing', {
 
   const stored = await readFile(join(dataDir, 'settings.json'), 'utf8');
   for (const bad of [{ refuse_threshold: 5 }, { unconfirmed_credit_cap: -1 }, { unconfirmed_credit_cap: 1.5 }, { newcomer_budget: '9' }, { newcomer_budget: 100 }, { max_tokens: 0 }, { max_concurrent: 0 }, { max_concurrent: 1.5 }, { engines: ['ftp://x'] }, { nostr_relays: 'ws://x' }, { nostr_relays: ['https://x'] }, { iroh_relays: ['wss://x'] }, { dht_bootstrap: 'x:1' }, { dht_bootstrap: ['x'] }, { dht_bootstrap: ['x:0'] }, { dht_bootstrap: ['x:65536'] }, { dht_bootstrap: ['http://x:1'] }, { nickname: 'x'.repeat(25) }, { color: 'red' },
-    { price_floor: 0 }, { price_ceiling: 0.5 }, { max_price: '4' }, { max_price_credits: 0 }, { max_price_credits: 1.5 }, { moderation_model: null }, { moderation_model: 'x'.repeat(257) },
+    { price_floor: 0 }, { price_ceiling: 0.5 }, { max_price: '4' }, { max_price_per_million: 0 }, { max_price_per_million: 1.5 }, { moderation_model: null }, { moderation_model: 'x'.repeat(257) },
     { shared_models: engine.model }, { shared_models: [7] }, { shared_models: Array(MAX_SHARED_MODELS + 1).fill(engine.model) }, { private_models: [] }]) {
     const refused = await request(node, 'PUT', '/api/settings', { nickname: 'changed', ...bad });
     assert.equal(refused.status, 400, JSON.stringify(bad));

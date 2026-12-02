@@ -20,7 +20,7 @@ Edit these in the app, or pass them when starting a node. In the app, Settings i
 | `price_floor` | `--price-floor` | `1` | Lowest price asked for a model, as a multiple of its base price (the one its size suggests, or yours from `model_prices`) |
 | `price_ceiling` | `--price-ceiling` | `4` | Highest price demand may push a model to, as a multiple of its base price; not below `price_floor` |
 | `max_price` | `--max-price` | `4` | Most you pay a peer, as a multiple of what the other peers serving the same exact model typically ask, or of the price the model's active size suggests where it is the only one; it holds for reading and for writing each by itself, and a peer that asks more is skipped |
-| `max_price_credits` | `--max-price-credits` | `256000000` | Most you pay a peer in credits per million tokens, read or written, whatever the model and whatever the peer claims about it: 256 credits a token |
+| `max_price_per_million` | `--max-price-per-million` | `256000000` | Most you pay a peer in credits per million tokens, read or written, whatever the model and whatever the peer claims about it: 256 credits a token |
 | `public_network` | `--no-public-network` | `true` | Be in the public network as well as in your private groups; off, announce only to your groups and refuse every peer that is not a member |
 | `spot_check_every` | `--spot-check-every` | `50` | About one spot check per this many requests to the network for a model; `0` for none. Each check is billed like a request |
 | `spot_checks_per_minute` | (none) | `2` | Most spot checks started in any minute, from 0 to 60 |

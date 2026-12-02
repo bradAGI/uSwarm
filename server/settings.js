@@ -90,7 +90,7 @@ export const DEFAULT_SETTINGS = {
   max_price: 4,
   // A peer asking more credits per million tokens than this, for reading or for writing, is
   // never asked, whatever the model: 256 credits a token.
-  max_price_credits: 256_000_000,
+  max_price_per_million: 256_000_000,
   // Whether this node is in the public network as well as in its private groups (server/groups.js).
   // Off, it announces itself only to its groups and refuses every peer that is not a member.
   public_network: true,
@@ -216,7 +216,7 @@ const RULES = {
   price_floor: positiveNumber,
   price_ceiling: positiveNumber,
   max_price: positiveNumber,
-  max_price_credits: positiveInteger,
+  max_price_per_million: positiveInteger,
   public_network: boolean,
   spot_check_every: [v => Number.isSafeInteger(v) && v >= 0, 'Must be a whole number of requests, or 0 for no spot checks'],
   spot_checks_per_minute: [v => Number.isInteger(v) && v >= 0 && v <= MAX_SPOT_CHECKS_PER_MINUTE, `Must be a whole number from 0 to ${MAX_SPOT_CHECKS_PER_MINUTE}`],

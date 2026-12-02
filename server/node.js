@@ -34,7 +34,7 @@ const USAGE = `Usage: node server/node.js [options]
   --price-ceiling <x>      Highest price demand may push a model to, as a multiple of its base price
   --max-price <x>          Most this node pays a peer, as a multiple of what the other peers serving the
                            same model typically ask, or of the price the model's size suggests where it is the only one
-  --max-price-credits <n>  Most this node pays a peer in credits per million tokens, read or written, whatever the model
+  --max-price-per-million <n>  Most this node pays a peer in credits per million tokens, read or written, whatever the model
   --spot-check-every <n>   Check a peer against another copy of the model about once in this many
                            requests to the network (0 for never); each check is billed like a request
   --no-public-network      Stay out of the public network: announce only to this node's private groups
@@ -95,7 +95,7 @@ function readOptions() {
       'price-floor': { type: 'string' },
       'price-ceiling': { type: 'string' },
       'max-price': { type: 'string' },
-      'max-price-credits': { type: 'string' },
+      'max-price-per-million': { type: 'string' },
       'spot-check-every': { type: 'string' },
       'no-public-network': { type: 'boolean' },
       'payment-price': { type: 'string' },
@@ -131,7 +131,7 @@ function readOptions() {
     price_floor: values['price-floor'] && Number(values['price-floor']),
     price_ceiling: values['price-ceiling'] && Number(values['price-ceiling']),
     max_price: values['max-price'] && Number(values['max-price']),
-    max_price_credits: values['max-price-credits'] && Number(values['max-price-credits']),
+    max_price_per_million: values['max-price-per-million'] && Number(values['max-price-per-million']),
     spot_check_every: values['spot-check-every'] && Number(values['spot-check-every']),
     // Given, it takes the node out of the public network; left out, the stored choice stands.
     public_network: values['no-public-network'] ? false : undefined,

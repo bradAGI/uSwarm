@@ -527,7 +527,7 @@ export class PeerNetwork extends EventEmitter {
       others,
       activeBytes: own ? own.facts.active_bytes : offer.active_bytes,
       multiple: this.#settings.get('max_price'),
-      ceiling: this.#settings.get('max_price_credits'),
+      ceiling: this.#settings.get('max_price_per_million'),
     });
     return within ? offer : null;
   }

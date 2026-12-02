@@ -594,7 +594,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <div class="group" data-section="asking" role="tabpanel" hidden>
         <label for="s-max_price">Most to pay, × typical price</label><input type="number" id="s-max_price" min="0" step="any">
         <p class="hint">A peer asking more than this times what others ask for the same model, to read or to write, is skipped.</p>
-        <label for="s-max_price_credits">Most to pay, in credits per million tokens</label><input type="number" id="s-max_price_credits" min="1" step="1">
+        <label for="s-max_price_per_million">Most to pay, in credits per million tokens</label><input type="number" id="s-max_price_per_million" min="1" step="1">
         <p class="hint">A ceiling on what reading and writing may each cost, which holds whatever a peer claims about its model.</p>
         <label for="s-spot_check_every">Spot check one request in</label><input type="number" id="s-spot_check_every" min="0" step="1">
         <p class="hint">Now and then a peer is sent a short made-up prompt, and its answer compared with another copy of the same model. A peer that answers like other weights is no longer asked. Each check costs credits like any request; 0 turns checks off.</p>
@@ -2176,7 +2176,7 @@ const SETTING_FIELDS = {
   price_floor: AS_NUMBER,
   price_ceiling: AS_NUMBER,
   max_price: AS_NUMBER,
-  max_price_credits: AS_NUMBER,
+  max_price_per_million: AS_NUMBER,
   spot_check_every: AS_NUMBER,
   spot_checks_per_minute: AS_NUMBER,
 };
