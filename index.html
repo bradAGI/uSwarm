@@ -801,8 +801,8 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <h3>New key</h3>
         <label for="k-name">Name</label><input type="text" id="k-name" maxlength="64" placeholder="Who it is for">
         <label for="k-requests_per_minute">Most requests a minute</label><input type="number" id="k-requests_per_minute" min="1" step="1" placeholder="No limit">
-        <label for="k-tokens_per_day">Most tokens a day (UTC)</label><input type="number" id="k-tokens_per_day" min="1" step="1" placeholder="No limit">
-        <label for="k-max_price_per_million">Most a peer may ask, in credits per million tokens</label><input type="number" id="k-max_price_per_million" min="1" step="1" placeholder="No limit">
+        <label for="k-tokens_per_day">Most tokens a day (UTC)</label><input type="text" inputmode="numeric" id="k-tokens_per_day" spellcheck="false" placeholder="No limit, or such as 200k">
+        <label for="k-max_price_per_million">Most a peer may ask, in credits per million tokens</label><input type="text" inputmode="numeric" id="k-max_price_per_million" spellcheck="false" placeholder="No limit, or such as 2M">
         <label for="k-models">Models it may use, one per line, as the API names them</label><textarea id="k-models" rows="2" placeholder="Every model" spellcheck="false"></textarea>
         <div class="inline"><button type="button" class="btn" id="k-create">Create key</button></div>
         <div class="group" id="k-made" hidden>
@@ -931,7 +931,7 @@ import { markdownBlocks } from './lib/markdown.js';
 import { engineHost, needsAttention, servesNothing, shareChoice, shareState } from './lib/model-status.js';
 import { modelName, titleOf } from './lib/model-name.js';
 import { restoredColumns } from './lib/model-view.js';
-import { TOKEN_DECIMALS, compactCredits, formatCredits, formatTokenAmount, fromBaseUnits, toBaseUnits } from './lib/money.js';
+import { TOKEN_DECIMALS, compactCredits, formatCredits, formatTokenAmount, fromBaseUnits, toBaseUnits, typedCredits } from './lib/money.js';
 import { STATED_QUANTIZATIONS, UNKNOWN_LEVEL } from './lib/quantization.js';
 import { sseEvents } from './lib/sse.js';
 
@@ -952,9 +952,9 @@ const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 const peerName = ({ nickname, peer_id }) => (nickname ? `${nickname} (${peer_id.slice(0, 8)})` : peer_id.slice(0, 16));
 // Credits as a person reads them, with their unit ("1 credit", "2,000 credits").
 const creditsText = credits => `${formatCredits(credits)} credit${Math.round(credits) === 1 ? '' : 's'}`;
-// Credits as typed, thousands separators allowed. Text that is not a whole number of credits is
-// sent as it is, for the node to refuse.
-const typedCredits = text => toBaseUnits(text.replace(/[,\s_]/g, ''), 0) ?? text;
+// Credits as typed ("20,000,000" or "20M"). Text that is not a whole number of credits is sent as
+// it is, for the node to refuse.
+const creditsTyped = text => typedCredits(text) ?? text;
 // A price, `{ input, output }` in credits per million tokens: what reading and what writing cost.
 const priceText = ({ input, output }) => `${formatCredits(input)} in · ${formatCredits(output)} out`;
 
@@ -1364,7 +1364,7 @@ const PRICE_PARTS = [['input', 'Input / M', 'to read'], ['output', 'Output / M',
 function ownPriceFact(model) {
   const set = state.settings.model_base_prices[model.name] ?? {};
   const fields = PRICE_PARTS.map(([part, label, verb]) =>
-    `<span class="muted">${label}</span> <input type="text" inputmode="numeric" id="model-price-${part}" value="${set[part] === undefined ? '' : set[part]}" placeholder="${model.suggested_price[part]}" aria-label="Your base price ${verb} a million tokens, in credits">`).join(' ');
+    `<span class="muted">${label}</span> <input type="text" inputmode="numeric" id="model-price-${part}" value="${set[part] === undefined ? '' : formatCredits(set[part])}" placeholder="${formatCredits(model.suggested_price[part])}" aria-label="Your base price ${verb} a million tokens, in credits">`).join(' ');
   return ['Your prices', `<span class="inline">${fields}<button class="btn" data-set-price="${esc(model.name)}">Set</button></span>
     <span class="muted">Credits per million tokens, before demand moves them. Either left empty is the one its size suggests: ${priceText(model.suggested_price)}.</span>`];
 }
@@ -2146,7 +2146,7 @@ const numberIn = field => (field.value.trim() ? Number(field.value.replace(/[,\s
 // parts filled in, or undefined when neither is. A part that is not a whole number of credits is
 // sent as typed, for the node to refuse.
 function typedPrice(fields) {
-  const parts = PRICE_PARTS.map(([part], i) => [part, fields[i].value.trim()]).filter(([, text]) => text).map(([part, text]) => [part, typedCredits(text)]);
+  const parts = PRICE_PARTS.map(([part], i) => [part, fields[i].value.trim()]).filter(([, text]) => text).map(([part, text]) => [part, creditsTyped(text)]);
   return parts.length ? Object.fromEntries(parts) : undefined;
 }
 
@@ -3309,7 +3309,7 @@ const AS_TEXT = { show: value => value, read: text => text.trim() };
 const AS_LINES = { show: value => value.join('\n'), read: lines };
 const AS_NUMBER = { show: String, read: Number };
 // Credit is typed in whole credits.
-const AS_CREDITS = { show: String, read: typedCredits, invalid: 'Enter a whole number of credits, such as 2000' };
+const AS_CREDITS = { show: formatCredits, read: creditsTyped, invalid: 'Enter a whole number of credits, such as 2,000 or 20M' };
 
 // How each setting is shown in its field and read back from it, and, where the node's own
 // reason would not fit the field as shown, what the owner is told when the node refuses it.
@@ -3735,8 +3735,8 @@ const usageText = used => `${plural(used.requests, 'request')}, ${plural(used.pr
 function keyLimitsText({ requests_per_minute: perMinute, tokens_per_day: perDay, max_price_per_million: price, models }) {
   const limits = [
     perMinute && `${perMinute} a minute`,
-    perDay && `${perDay} tokens a day`,
-    price && `peers at ${price} credits per million at most`,
+    perDay && `${formatCredits(perDay)} tokens a day`,
+    price && `peers at ${formatCredits(price)} credits per million at most`,
     models && `only ${models.join(', ')}`,
   ].filter(Boolean);
   return limits.length ? limits.join(' · ') : 'No limits';
@@ -3775,7 +3775,7 @@ async function keyAction(method, path, body, done) {
 
 $('k-listen-save').addEventListener('click', () => keyAction('PUT', '/api/settings', { api_listen: $('k-listen').value.trim() }, 'Listening address saved'));
 $('k-create').addEventListener('click', async () => {
-  const typed = Object.fromEntries(KEY_NUMBER_LIMITS.filter(limit => $(`k-${limit}`).value.trim()).map(limit => [limit, Number($(`k-${limit}`).value)]));
+  const typed = Object.fromEntries(KEY_NUMBER_LIMITS.filter(limit => $(`k-${limit}`).value.trim()).map(limit => [limit, creditsTyped($(`k-${limit}`).value)]));
   const models = lines($('k-models').value);
   const made = await keyAction('POST', '/api/keys', { name: $('k-name').value, limits: { ...typed, ...(models.length && { models }) } }, 'Key created. Copy it now');
   $('k-made').hidden = !made;

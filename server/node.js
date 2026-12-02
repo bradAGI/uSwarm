@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { TOKEN_DECIMALS, toBaseUnits } from '../lib/money.js';
+import { TOKEN_DECIMALS, toBaseUnits, typedCredits } from '../lib/money.js';
 import { startSidecar } from './app.js';
 import { InvalidSettings } from './settings.js';
 
@@ -84,8 +84,8 @@ function engineKeysFrom(value) {
 // The credits given on the command line, or undefined when none were.
 function creditsFrom(setting, text) {
   if (text === undefined) return undefined;
-  const credits = toBaseUnits(text, 0);
-  if (credits === null) throw new InvalidSettings({ [setting]: 'Must be a whole number of credits, such as 2000' });
+  const credits = typedCredits(text);
+  if (credits === null) throw new InvalidSettings({ [setting]: 'Must be a whole number of credits, such as 2000 or 20M' });
   return credits;
 }
 

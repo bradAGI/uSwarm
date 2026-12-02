@@ -13,7 +13,7 @@ import { _electron as electron } from 'playwright';
 import { privateKeyToAccount } from 'viem/accounts';
 
 import { summarize } from '../../lib/activity.js';
-import { formatCredits, formatTokenAmount } from '../../lib/money.js';
+import { formatCredits, formatTokenAmount, typedCredits } from '../../lib/money.js';
 import { postedPrice, suggestedPrice } from '../../lib/pricing.js';
 import { RECENT_REQUESTS } from '../../lib/provider-score.js';
 import { modelIdOf } from '../../server/engines.js';
@@ -117,19 +117,19 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   await settingsSection(page, 'asking');
   await page.locator('#s-max_price').fill('2.5');
   await settingsSection(page, 'advanced');
-  // Credit is typed and stored in whole credits, thousands separators allowed.
+  // Credit is typed and stored in whole credits, thousands separators or k and M allowed.
   const storedAllowance = (await stateOf(node)).settings.newcomer_credit;
-  assert.equal(await page.locator('#s-newcomer_credit').inputValue(), String(storedAllowance));
+  assert.equal(typedCredits(await page.locator('#s-newcomer_credit').inputValue()), storedAllowance);
   await page.locator('#s-newcomer_credit').fill('1,000');
   await page.locator('#s-receipt_credit_cap').fill('512');
-  await page.locator('#s-newcomer_credit_budget').fill('4096');
+  await page.locator('#s-newcomer_credit_budget').fill('4k');
   // Entry points nobody answers at: the app joins the DHT in earnest and reaches no public server.
   await page.locator('#s-dht_bootstrap').fill('127.0.0.1:9\nlocalhost:10');
   // The status already reads as saved from adding the engine, so the node's answer is what is waited for.
   await answered(page, page.locator('#settings-save').click());
   const stored = JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8'));
   assert.deepEqual([stored.engines, stored.nickname, stored.max_concurrent], [[engine.url], 'ada', 2]);
-  assert.deepEqual([stored.newcomer_credit, stored.receipt_credit_cap, stored.newcomer_credit_budget], [1000, 512, 4096]);
+  assert.deepEqual([stored.newcomer_credit, stored.receipt_credit_cap, stored.newcomer_credit_budget], [1000, 512, 4000]);
   assert.deepEqual([stored.price_floor, stored.price_ceiling, stored.max_price], [1.5, 6, 2.5]);
   assert.deepEqual([stored.nostr_relays, stored.dht_bootstrap, stored.iroh_relays], [[], ['127.0.0.1:9', 'localhost:10'], []]);
   assert.equal(stored.moderation_model, engine.model);
@@ -137,7 +137,7 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   await page.locator('#nav [data-view="chat"]').click();
   await page.locator('#nav [data-view="settings"]').click();
   await settingsSection(page, 'advanced');
-  assert.equal(await page.locator('#s-newcomer_credit').inputValue(), '1000');
+  assert.equal(typedCredits(await page.locator('#s-newcomer_credit').inputValue()), 1000);
   // Looking licenses up on Hugging Face is on until its owner turns it off, which holds at once.
   assert.equal(stored.license_lookup, true);
   await settingsSection(page, 'general');
@@ -363,7 +363,7 @@ test('an engine behind a key is added with its key in the settings, and its mode
   await answered(page, page.locator('#model-pane [data-set-price]').click());
   assert.deepEqual(await storedPrices(), { 'remote-model': { input: 90_000, output: 400_000 } });
   assert.deepEqual(await postedPrice(), { input: 90_000, output: 400_000 });
-  assert.equal(await page.locator('#model-price-output').inputValue(), '400000');
+  assert.equal(typedCredits(await page.locator('#model-price-output').inputValue()), 400_000);
   // One left empty is the one the model's size suggests.
   await page.locator('#model-price-input').fill('');
   await answered(page, page.locator('#model-pane [data-set-price]').click());

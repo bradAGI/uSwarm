@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { esc } from '../../lib/html.js';
 import { ACTIVITY_PERIODS, activityRows, dayOf, summarize } from '../../lib/activity.js';
 import { IMAGE_PROMPT_TOKENS, billedPromptTokens, billedRequest, billedTokens, interruptedTokens, longestReplyWithin, promptTokenBound, textTokenBound, worstCaseTokens } from '../../lib/credits.js';
-import { TOKEN_DECIMALS, compactCredits, formatCredits, formatTokenAmount, fromBaseUnits, sumDecimals, toBaseUnits } from '../../lib/money.js';
+import { TOKEN_DECIMALS, compactCredits, formatCredits, formatTokenAmount, fromBaseUnits, sumDecimals, toBaseUnits, typedCredits } from '../../lib/money.js';
 import { MAX_PAYMENT_OPTIONS } from '../../lib/payment-wire.js';
 import {
   DEMAND_DECAY, DEMAND_RISE, MIN_PRICE, OUTPUT_PRICE_PER_INPUT_PRICE, TOKENS_PER_PRICE, UNSIZED_OUTPUT_PRICE,
@@ -808,6 +808,20 @@ test('where space is tight, credits are shown to three significant digits with k
     assert.equal(compactIn(compactCredits(-units)), -back, 'a debt is shown as the same amount with its sign');
     assert.ok(back >= previous, `${units} shown below a smaller amount`);
     previous = back;
+  }
+});
+
+test('credits are typed as they are shown, with separators or with k, M, B or T, and anything not a whole number of credits is refused', () => {
+  const typed = [['2000', 2000], ['2,000', 2000], [' 20 000 000 ', 20_000_000], ['20_000', 20_000], ['20M', 20_000_000], ['20m', 20_000_000],
+    ['150k', 150_000], ['150K', 150_000], ['1.5k', 1500], ['0.47M', 470_000], ['2.5B', 2_500_000_000], ['0', 0]];
+  for (const [text, credits] of typed) assert.equal(typedCredits(text), credits, text);
+  for (const text of ['', 'k', '1.5', '1.2345k', '-5', '2,000k5', '1e6', '20 M credits', '9007199254740993', '0x10']) assert.equal(typedCredits(text), null, text);
+  const random = generator(41);
+  for (let i = 0; i < 5000; i++) {
+    const units = Math.floor(10 ** (random() * 15));
+    assert.equal(typedCredits(formatCredits(units)), units, 'what is shown reads back as itself');
+    const compact = compactCredits(units);
+    if (compactIn(compact) === units) assert.equal(typedCredits(compact), units, `${compact} reads back exactly`);
   }
 });
 
