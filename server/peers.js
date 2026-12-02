@@ -16,7 +16,7 @@ import { SERVICES } from '../lib/model-status.js';
 import { receiptId } from '../lib/receipts.js';
 import { PUBLIC_CHANNEL } from './discovery.js';
 import { modelIdOf, publicName } from './engines.js';
-import { licenseKey } from './license-terms.js';
+import { licenseKey, termsOf } from './license-terms.js';
 import { maySell, mayShare } from './licenses.js';
 import { PaymentError } from './payments.js';
 import { ReceiptGossip } from './receipt-gossip.js';
@@ -76,6 +76,12 @@ const probeRequest = (messages, maxTokens) => ({ kind: 'chat', messages, max_tok
 const ADVERTISED_FACTS = ['parameters', 'bits_per_weight', 'format', 'converted_from', 'repository', 'file_bytes', 'active_bytes', 'declared_name'];
 // Ollama pulls a model by the name it lists it under, so for a model read through Ollama that name is how others get it.
 const OLLAMA_SOURCE = 'ollama';
+
+// What a license id a catalog names allows: its name, sharing and paid serving, all unknown for an id nobody has read.
+function licenseTermsOf(key) {
+  const { license, sharing, paid_serving } = termsOf({ id: key });
+  return { license, sharing, paid_serving };
+}
 
 // What most of the peers serving a model say of it, for a model this node does not hold:
 // the middle figure, or the commonest wording. Null when none of them says.
@@ -319,6 +325,10 @@ export class PeerNetwork extends EventEmitter {
         verified,
         name: claimed('name'),
         ...Object.fromEntries([...ADVERTISED_FACTS, 'license', 'ollama_tag'].map(field => [field, claimed(field)])),
+        // What the license its peers name allows, read from the terms this node knows by that license's id.
+        license_terms: licenseTermsOf(claimed('license')),
+        // Answers to requests for it on the receipts this node holds: how much it is used, as far as this node can tell.
+        answered: this.#accounting.answered(model_id),
         // What at least one of them says it does with the model.
         capabilities: CAPABILITIES.filter(capability => served.some(({ model }) => model.capabilities.includes(capability))),
         peers: served.length,

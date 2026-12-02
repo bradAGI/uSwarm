@@ -174,6 +174,50 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .key.used { color: var(--amber); }
 .key span { color: var(--text-muted); }
 
+/* --- Explore: the network's models as cards to search, filter and compare, and a page for each --- */
+#explore-search { flex: 0 1 420px; min-width: 0; height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-base); }
+#explore-search:focus { border-color: var(--accent); outline: none; }
+.explore-catalog { flex: 1; min-height: 0; display: flex; }
+.explore-filters { flex: none; display: flex; flex-direction: column; gap: 16px; width: 208px; padding: 14px; overflow-y: auto; background: var(--bg-surface); border-right: 1px solid var(--border); }
+.explore-filters fieldset { display: flex; flex-direction: column; gap: 2px; min-width: 0; border: 0; }
+.explore-filters legend { margin-bottom: 6px; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+.explore-filters label { display: flex; align-items: center; gap: 8px; min-height: 24px; cursor: pointer; }
+.explore-filters input[type="checkbox"] { flex: none; width: 15px; height: 15px; accent-color: var(--accent); }
+.explore-filters input[type="range"] { width: 100%; accent-color: var(--accent); }
+.explore-range { display: flex; justify-content: space-between; font: 500 11px var(--mono); color: var(--text-muted); }
+.explore-filters-toggle { display: none; }
+.explore-list { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.explore-head strong { font: 700 16px var(--display); letter-spacing: -0.01em; }
+.explore-cards { display: flex; flex-direction: column; gap: 8px; padding: 12px 16px 16px; list-style: none; }
+.card { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; width: 100%; padding: 12px 14px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 8px; text-align: left; cursor: pointer; }
+.card:hover { border-color: var(--border-active); }
+.card-name { min-width: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.card-name .muted { font-weight: 500; }
+.card-stat { font: 500 12px var(--mono); color: var(--text-secondary); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.card-meta { grid-column: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font: 12px var(--mono); color: var(--text-muted); }
+.chip { padding: 1px 7px; border-radius: 999px; background: var(--bg-raised); color: var(--text-secondary); font: 500 11px var(--sans); white-space: nowrap; }
+.chip[data-tone="ok"] { background: var(--green-soft); color: var(--green); }
+.chip[data-tone="warn"] { background: var(--orange-soft); color: var(--orange); }
+.explore-model { display: flex; flex-direction: column; gap: 14px; padding: 16px 20px 24px; }
+.crumb { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-muted); }
+.crumb button { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
+.model-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; }
+.model-head > div { min-width: 0; }
+.model-head h2 { font: 700 24px/1.15 var(--display); letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.model-head h2:focus { outline: none; }
+.model-head p { margin-top: 4px; color: var(--text-secondary); }
+.model-head .actions { display: flex; gap: 8px; margin-left: auto; }
+.explore-model .tiles { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.explore-model .tabs { border: 1px solid var(--border); border-bottom: 0; border-radius: 8px 8px 0 0; }
+.explore-panel { margin-top: -14px; overflow-x: auto; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 0 0 8px 8px; }
+.explore-panel table { min-width: 640px; }
+/* Every column keeps its whole text: the panel scrolls sideways where the window is too narrow. */
+.explore-panel td { max-width: none; }
+.explore-panel .strip:last-child { border-bottom: 0; }
+.code { margin: 0; padding: 12px 14px; overflow-x: auto; border-bottom: 1px solid var(--border); font: 400 12.5px/1.55 var(--mono); white-space: pre; }
+.code code { padding: 0; background: none; font: inherit; }
+.explore-note { padding: 10px 14px; }
+
 /* --- Detail pane under the list --- */
 .pane { flex: none; height: 34%; min-height: 120px; display: flex; flex-direction: column; border-top: 1px solid var(--border-active); background: var(--bg-surface); }
 .tabs { display: flex; overflow-x: auto; background: var(--bg-raised); border-bottom: 1px solid var(--border); }
@@ -406,6 +450,19 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   .tabs button { padding: 0 10px; }
   .strip.model-filters { display: flex; }
   .composer label span { display: none; }
+  /* Explore's filters wait behind a button, above the cards, and a card stacks its figures under its name. */
+  .explore-catalog { flex-direction: column; overflow-y: auto; }
+  .explore-catalog .scroll { flex: none; overflow: visible; }
+  /* The list's head, with the Filters button, comes before the filters it opens, and the cards after them. */
+  .explore-list { display: contents; }
+  .explore-head { order: -1; }
+  .explore-filters { display: none; width: auto; border-right: 0; border-bottom: 1px solid var(--border); }
+  .explore-filters.open { display: flex; }
+  .explore-filters-toggle { display: inline-flex; }
+  .card { grid-template-columns: minmax(0, 1fr); }
+  .card-stat { text-align: left; white-space: normal; }
+  .explore-model { padding: 12px 10px 20px; }
+  .model-head .actions { margin-left: 0; }
   /* The list and its details scroll as one, the details under the list, so names get the whole width. */
   #view-models { overflow-y: auto; }
   #view-models > .scroll, #view-models .pane .scroll { flex: none; overflow: visible; }
@@ -441,6 +498,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <button class="btn" id="add-engine" data-views="models settings" aria-label="Add engine">＋ <span>Add engine</span></button>
   <button class="btn" id="refresh-engines" data-views="models settings" aria-label="Check engines" title="Ask the engines again what they serve, and look for new ones">⟳ <span>Check engines</span></button>
   <button class="btn btn-primary" id="chat-selected" data-views="models" aria-label="Chat with model" disabled>▶ <span>Chat with model</span></button>
+  <input type="search" id="explore-search" data-views="explore" placeholder="Search models, publishers, providers" aria-label="Search the network's models by name, publisher or provider" aria-keyshortcuts="/" spellcheck="false" autocomplete="off">
   <button class="btn labeled" id="chat-clear" data-views="chat" title="Remove every message of this conversation">✕ <span>Clear chat</span></button>
   <span class="spacer"></span>
   <button class="btn" id="theme-toggle" title="Switch between light, dark and the system's theme">◐ <span id="theme-name"></span></button>
@@ -480,6 +538,45 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <button type="button" class="btn" id="chat-stop" hidden>■ Stop</button>
       </form>
     </div>
+  </section>
+
+  <section class="view" id="view-explore" hidden>
+    <div class="explore-catalog" id="explore-catalog">
+      <aside class="explore-filters" id="explore-filters" aria-label="Filters">
+        <fieldset><legend>Can do</legend><div id="explore-capabilities"></div></fieldset>
+        <fieldset>
+          <legend>Output price, $ per M tokens</legend>
+          <input type="range" id="explore-price" min="0" step="1" aria-describedby="explore-price-value">
+          <div class="explore-range"><span>$0</span><output id="explore-price-value" for="explore-price"></output></div>
+        </fieldset>
+        <fieldset><legend>Size</legend><div id="explore-sizes"></div></fieldset>
+        <fieldset>
+          <legend>License</legend>
+          <label><input type="checkbox" id="explore-sharing" data-flag="sharing">Allows sharing</label>
+          <label><input type="checkbox" id="explore-paid" data-flag="paidServing">Allows paid serving</label>
+          <label title="A license no provider names, or one your node has not read"><input type="checkbox" id="explore-unknown" data-flag="unknownLicense">Include unknown</label>
+        </fieldset>
+        <fieldset>
+          <legend>Providers</legend>
+          <label><input type="checkbox" id="explore-several" data-flag="severalProviders">2 or more</label>
+          <label title="Known by the exact weights, not only by a name"><input type="checkbox" id="explore-verified" data-flag="verifiedOnly">Verified copies only</label>
+        </fieldset>
+        <button type="button" class="btn" id="explore-clear">Clear filters</button>
+      </aside>
+      <div class="explore-list">
+        <div class="strip explore-head">
+          <strong>Models</strong><span class="muted" id="explore-count" role="status" aria-live="polite"></span>
+          <button type="button" class="btn explore-filters-toggle" id="explore-filters-toggle" aria-expanded="false" aria-controls="explore-filters">Filters</button>
+          <span class="spacer"></span>
+          <div class="segmented" id="explore-sorts" role="group" aria-label="Sort by"></div>
+        </div>
+        <div class="scroll">
+          <ul class="explore-cards" id="explore-cards" aria-label="Models on the network"></ul>
+          <div class="empty" id="explore-empty" hidden></div>
+        </div>
+      </div>
+    </div>
+    <div class="scroll explore-model" id="explore-model" hidden></div>
   </section>
 
   <section class="view" id="view-models" hidden>
@@ -773,6 +870,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 // happen in the node.
 import { ACTIVITY_PERIODS, DEFAULT_PERIOD, summarize } from './lib/activity.js';
 import { conversationModel, conversationTitle, newConversation, requestMessages, requestRouting, restoreConversations, trimConversations } from './lib/conversations.js';
+import { DEFAULT_FILTERS, EXPLORE_SORTS, SIZE_BUCKETS, apiKindOf, apiSnippet, catalogCapabilities, catalogEntries, filteredCatalog, highestOutputPrice, sortedCatalog } from './lib/explore.js';
 import { esc } from './lib/html.js';
 import { isListingId, meetsBits } from './lib/listings.js';
 import { markdownBlocks } from './lib/markdown.js';
@@ -919,10 +1017,12 @@ function applyState(next) {
   const first = state === null;
   state = next;
   attention = needsAttention(state.engines);
+  catalog = catalogEntries(state.network_listings, state.network_models);
   renderNav();
   renderStatusBar();
   renderModelPicker();
   renderModels();
+  renderExplore();
   renderSetup();
   renderPeers();
   renderModeration();
@@ -986,6 +1086,7 @@ const WANTED = 'wanted';
 // `short` is the label where the sidebar is a row of tabs, and `brief` a model filter's in the Models view's own strip there.
 const NAV = [
   { view: 'chat', label: 'Chat' },
+  { view: 'explore', label: 'Explore', count: () => catalog.length },
   { heading: 'Models' },
   { view: 'models', filter: 'all', label: 'All models', short: 'Models', brief: 'All', count: () => modelRows().length },
   { view: 'models', filter: 'local', label: 'Yours', brief: 'Yours', sub: true, count: () => modelRows().filter(MODEL_FILTERS.local).length },
@@ -1027,6 +1128,7 @@ function switchView(view, filter = modelFilter) {
   }
   if (view === 'wallet') refreshWallet();
   if (view === 'activity') renderActivity();
+  if (view === 'explore') renderExplore();
   if (view === 'models') {
     renderModels();
     if (needsStarter() && !pulling) loadStarter();
@@ -1931,6 +2033,265 @@ $('refresh-engines').addEventListener('click', async e => {
 });
 
 // ============================================================
+// Explore
+// ============================================================
+// The network's listings as a catalog (lib/explore.js), worked out once for each state the node pushes.
+let catalog = [];
+let exploreFilters = { ...DEFAULT_FILTERS };
+let exploreSort = EXPLORE_SORTS[0];
+// The entry whose page is open, by id, or '' for the catalog; the page's tab; and the route its API code asks for, null for balanced.
+let exploreOpen = '';
+let exploreTab = 'providers';
+let exploreRoute = null;
+
+// What each sort orders by, in words: only figures this node really has.
+const EXPLORE_SORT_NAMES = {
+  popular: ['Popular', 'Most answers on the receipts your node holds, its own and those it learned from peers'],
+  cheapest: ['Cheapest', 'Lowest price to write a million tokens, then to read them'],
+  fastest: ['Fastest', 'Most tokens per second any provider wrote for you, then the quickest first token'],
+};
+const CAPABILITY_NAMES = { chat: 'Chat', completions: 'Completions', embeddings: 'Embeddings', tools: 'Tools', images: 'Images' };
+const EXPLORE_TABS = [['providers', 'Providers'], ['api', 'API'], ['about', 'About']];
+const UNKNOWN_LICENSE = 'unknown';
+
+const copiesText = count => `${count} ${count === 1 ? 'copy' : 'copies'}`;
+const gigabytes = bytes => `${bytes / BYTES_PER_GB} GB`;
+const sizeBucketName = ({ min, max }) => (min === undefined ? `Under ${gigabytes(max)}` : max === undefined ? `Over ${gigabytes(min)}` : `${gigabytes(min)} to ${gigabytes(max)}`);
+
+// What chatting with an entry talks to: the listing where more than one of its copies chats,
+// else the one copy that does, or null when none chats.
+function exploreChatTarget(entry) {
+  const chatting = entry.copies.filter(copy => copy.capabilities.includes('chat'));
+  if (!chatting.length) return null;
+  return chatting.length > 1 ? entry.id : chatting[0].model_id;
+}
+
+// The licenses its copies' providers name, as chips: one nobody here has read is flagged.
+const licenseChips = entry => entry.licenses.map(terms => (terms.license === UNKNOWN_LICENSE
+  ? '<span class="chip" data-tone="warn">License unknown</span>'
+  : `<span class="chip"${terms.sharing === 'allowed' ? ' data-tone="ok"' : ''}>${esc(terms.license)}</span>`)).join('');
+
+// Whether the copies are known by their exact weights: all, none, or some of them.
+function verifiedChip({ verified, copies }) {
+  if (verified === copies.length) return '<span class="chip" data-tone="ok">Verified</span>';
+  return verified ? `<span class="chip">${verified} of ${copies.length} verified</span>` : '<span class="chip" data-tone="warn">Not verified</span>';
+}
+
+const capabilityChips = entry => entry.capabilities.map(capability => `<span class="chip">${CAPABILITY_NAMES[capability] ?? esc(capability)}</span>`).join('');
+const priceLine = entry => `${rangeText(entry.price_range, 'input', false)} in · ${rangeText(entry.price_range, 'output', false)} out / M`;
+const speedLine = entry => (entry.tokens_per_second === null && entry.first_token_ms === null
+  ? 'Not asked yet'
+  : `${fmtSpeed(entry.tokens_per_second)} · ${fmtSeconds(entry.first_token_ms)} first token`);
+
+function exploreCard(entry) {
+  const publisher = entry.publisher ? ` <span class="muted">· ${esc(entry.publisher)}</span>` : '';
+  return `<li><button type="button" class="card" data-entry="${esc(entry.id)}">
+      <span class="card-name">${esc(entry.title)}${publisher}</span>
+      <span class="card-stat" title="Lowest price among its providers, in dollars per million tokens">${priceLine(entry)}</span>
+      <span class="card-meta">${capabilityChips(entry)}${licenseChips(entry)}${verifiedChip(entry)}<span>${plural(entry.providers, 'provider')}</span>${entry.copies.length > 1 ? `<span>${copiesText(entry.copies.length)}</span>` : ''}${entry.answered ? `<span>${plural(entry.answered, 'answer')} seen</span>` : ''}</span>
+      <span class="card-stat" title="The best any provider did for you">${speedLine(entry)}</span>
+    </button></li>`;
+}
+
+const checkbox = (attributes, checked, label) => `<label><input type="checkbox" ${attributes}${checked ? ' checked' : ''}>${label}</label>`;
+
+// The filters that follow the catalog: what its models can do, and the price slider's reach.
+function renderExploreFilters() {
+  part('explore-capabilities').html = catalogCapabilities(catalog).map(capability =>
+    checkbox(`data-capability="${esc(capability)}"`, exploreFilters.capabilities.includes(capability), CAPABILITY_NAMES[capability] ?? esc(capability))).join('');
+  part('explore-sizes').html = SIZE_BUCKETS.map(bucket => checkbox(`data-size="${bucket.key}"`, exploreFilters.sizes.includes(bucket.key), sizeBucketName(bucket))).join('');
+  const highest = highestOutputPrice(catalog);
+  const slider = $('explore-price');
+  slider.max = highest;
+  slider.value = Math.min(exploreFilters.maxOutputPrice ?? highest, highest);
+  $('explore-price-value').textContent = exploreFilters.maxOutputPrice === null ? 'Any' : `Up to ${formatDollars(exploreFilters.maxOutputPrice)}`;
+  for (const box of $('explore-filters').querySelectorAll('[data-flag]')) box.checked = exploreFilters[box.dataset.flag];
+}
+
+function renderExplore() {
+  if (currentView !== 'explore') return;
+  $('explore-catalog').hidden = Boolean(exploreOpen);
+  $('explore-model').hidden = !exploreOpen;
+  if (exploreOpen) {
+    part('explore-model').html = exploreModelPage(catalog.find(entry => entry.id === exploreOpen));
+    return;
+  }
+  renderExploreFilters();
+  part('explore-sorts').html = EXPLORE_SORTS.map(sort =>
+    `<button type="button" data-sort="${sort}" aria-pressed="${sort === exploreSort}" title="${EXPLORE_SORT_NAMES[sort][1]}">${EXPLORE_SORT_NAMES[sort][0]}</button>`).join('');
+  const shown = sortedCatalog(filteredCatalog(catalog, exploreFilters), exploreSort);
+  $('explore-count').textContent = shown.length === catalog.length ? `${catalog.length} on the network` : `${shown.length} of ${catalog.length} on the network`;
+  part('explore-cards').html = shown.map(exploreCard).join('');
+  $('explore-empty').hidden = shown.length > 0;
+  part('explore-empty').html = catalog.length
+    ? '<p>No model on the network meets these filters.</p>'
+    : '<p>No peer serves a model yet. Models appear here as your node finds peers that share them.</p>';
+}
+
+// --- A model's page ---
+// How this node reaches each peer, once the node says (`connection` on its peers); until then the column is left out.
+const connectionsKnown = () => state.peers.some(peer => Object.hasOwn(peer, 'connection'));
+const connectionText = connection => (typeof connection === 'string' ? connection
+  : connection ? Object.values(connection).filter(value => typeof value === 'string').join(' · ') : '—');
+
+function exploreProviders(entry) {
+  const connections = connectionsKnown();
+  const rows = entry.offers.map(offer => {
+    const copy = entry.copies.find(candidate => candidate.model_id === offer.model_id);
+    const price = part => (offer.far_above_typical ? `<span class="steep" title="Far above what peers typically ask">${formatDollars(offer.price[part])}</span>` : formatDollars(offer.price[part]));
+    const peer = state.peers.find(candidate => candidate.peer_id === offer.peer_id);
+    return `<tr data-peer-id="${esc(offer.peer_id)}" data-model-id="${esc(offer.model_id)}">
+        <td>${esc(peerName(offer))}</td>
+        <td title="${esc(copy.name)}">${esc(copyLabel(copy))}</td>
+        <td class="fit num">${price('input')}</td>
+        <td class="fit num">${price('output')}</td>
+        <td class="fit num">${fmtSpeed(offer.tokens_per_second)}</td>
+        <td class="fit num">${fmtSeconds(offer.first_token_ms)}</td>
+        <td class="fit num">${fmtRate(offer.success_rate)}</td>
+        ${connections ? `<td class="fit">${esc(connectionText(peer?.connection))}</td>` : ''}
+        <td class="fit">${offer.checks ? offerChecks(offer) : '<span class="muted">not checked yet</span>'}</td>
+      </tr>`;
+  }).join('');
+  return `<table><thead><tr><th>Provider</th><th>Copy</th><th class="fit num" title="Dollars per million tokens read">Input / M</th><th class="fit num" title="Dollars per million tokens written">Output / M</th><th class="fit num" title="Tokens per second over its recent answers to you">Speed</th><th class="fit num" title="The middle of its recent waits for a first token">First token</th><th class="fit num" title="Share of your recent requests it answered">Answered</th>${connections ? '<th class="fit" title="How your node reaches this peer">Connection</th>' : ''}<th class="fit" title="How its answers compared with another copy of the model">Spot checks</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function exploreApi(entry) {
+  const code = apiSnippet({ baseUrl: location.origin, model: entry.target, kind: apiKindOf(entry.capabilities), sort: exploreRoute });
+  const routes = ['<option value="">Balanced</option>', ...state.route_sorts.map(sort => `<option value="${esc(sort)}"${sort === exploreRoute ? ' selected' : ''}>${esc(ROUTE_NAMES[sort] ?? sort)}</option>`)].join('');
+  return `<div class="strip"><label class="field"><span>Route</span><select id="explore-route" aria-label="How the peer that answers is chosen">${routes}</select></label>
+      <span class="spacer"></span><button type="button" class="btn" data-copy="${esc(code)}">Copy code</button></div>
+    <pre class="code" id="explore-snippet"><code>${esc(code)}</code></pre>
+    <p class="hint explore-note">Your node answers on this machine only. <code>model</code> is ${entry.target === entry.id && entry.copies.length > 1 ? 'the listing, so any of its copies may answer, each billed as itself' : 'this exact model'}; the route chooses among its providers and never leaves your node.</p>`;
+}
+
+// What its providers say of a license, in words, beside what its terms allow.
+const licenseFactText = terms => (terms.license === UNKNOWN_LICENSE
+  ? 'Not known: no provider names a license your node has read the terms of'
+  : `${esc(terms.license)}. Sharing: ${PERMISSIONS[terms.sharing].toLowerCase()}. Paid serving: ${PERMISSIONS[terms.paid_serving].toLowerCase()}`);
+
+function exploreAbout(entry) {
+  const copies = entry.copies.map(copy => `${esc(copy.name)} (${esc(copyLabel(copy))}): ${copy.verified
+    ? `verified, <span class="mono" title="${esc(fullFingerprint(copy.fingerprint))}">${esc(shortFingerprint(copy.fingerprint))}…</span>`
+    : 'not verified: nothing states which weights it is, so it goes by its name'}`).join('<br>');
+  return facts([
+    ['Model', entry.base ? `${hubLink(entry.base)}, as its copies declare` : esc(entry.name)],
+    ...entry.licenses.map(terms => ['License', licenseFactText(terms)]),
+    ['Copies', copies],
+    ['Answers seen', `${entry.answered.toLocaleString()} on the receipts your node holds`],
+    ['Ask for it as', `<span class="mono">${esc(entry.target)}</span> <button class="chat-action" data-copy="${esc(entry.target)}">Copy</button>`],
+    ['Where this comes from', 'Prices, speeds, first tokens and answers are what your node measured or holds receipts for; names, sizes, licenses and sources are what its providers claim.'],
+  ]);
+}
+
+const EXPLORE_PANELS = { providers: exploreProviders, api: exploreApi, about: exploreAbout };
+
+function exploreModelPage(entry) {
+  if (!entry) return '<p class="empty">This model is no longer on the network: every peer that served it has gone. <button type="button" class="btn" data-explore-back>Back to Explore</button></p>';
+  const target = exploreChatTarget(entry);
+  const what = entry.capabilities.map(capability => CAPABILITY_NAMES[capability] ?? capability).join(', ');
+  const tiles = [
+    ['input', rangeText(entry.price_range, 'input', false), 'Input per M tokens'],
+    ['output', rangeText(entry.price_range, 'output', false), 'Output per M tokens'],
+    ['speed', fmtSpeed(entry.tokens_per_second), 'Best speed you measured'],
+    ['first-token', fmtSeconds(entry.first_token_ms), 'Quickest first token'],
+    ['answered', fmtRate(entry.success_rate), 'Answered, best provider'],
+  ];
+  return `<nav class="crumb" aria-label="Breadcrumb"><button type="button" data-explore-back>Explore</button><span aria-hidden="true">›</span><span aria-current="page">${esc(entry.title)}</span></nav>
+    <div class="model-head">
+      <div><h2 id="explore-title" tabindex="-1">${esc(entry.title)}</h2>
+        <p>${[entry.publisher && esc(entry.publisher), esc(what), plural(entry.providers, 'provider'), copiesText(entry.copies.length)].filter(Boolean).join(' · ')}</p></div>
+      <div class="actions"><button type="button" class="btn" data-copy="${esc(entry.target)}">Copy API id</button><button type="button" class="btn btn-primary" id="explore-chat"${target ? ` data-chat="${esc(target)}"` : ' disabled title="None of its copies chats"'}>▶ Chat</button></div>
+    </div>
+    <div class="tiles">${tiles.map(([key, value, label]) => `<div class="tile" data-kpi="${key}"><strong>${value}</strong><span>${label}</span></div>`).join('')}</div>
+    <div class="tabs" role="tablist" aria-label="About this model">${EXPLORE_TABS.map(([tab, label]) =>
+    `<button type="button" role="tab" id="explore-tab-${tab}" data-tab="${tab}" aria-controls="explore-panel" aria-selected="${tab === exploreTab}" tabindex="${tab === exploreTab ? 0 : -1}">${label}</button>`).join('')}</div>
+    <div class="explore-panel" id="explore-panel" role="tabpanel" aria-labelledby="explore-tab-${exploreTab}">${EXPLORE_PANELS[exploreTab](entry)}</div>`;
+}
+
+function openExploreModel(id) {
+  exploreOpen = id;
+  exploreTab = 'providers';
+  renderExplore();
+  $('explore-title')?.focus();
+}
+
+// Back to the catalog, with the keyboard on the card the page was opened from.
+function closeExploreModel() {
+  const id = exploreOpen;
+  exploreOpen = '';
+  renderExplore();
+  $('explore-cards').querySelector(`[data-entry="${CSS.escape(id)}"]`)?.focus();
+}
+
+function changeExploreFilters(change) {
+  exploreFilters = { ...exploreFilters, ...change };
+  renderExplore();
+}
+
+$('explore-search').addEventListener('input', e => {
+  exploreOpen = '';
+  changeExploreFilters({ query: e.target.value });
+});
+$('explore-filters').addEventListener('input', e => {
+  const box = e.target;
+  if (box.id === 'explore-price') {
+    const price = Number(box.value);
+    return changeExploreFilters({ maxOutputPrice: price >= highestOutputPrice(catalog) ? null : price });
+  }
+  const toggled = (list, value) => (box.checked ? [...list, value] : list.filter(item => item !== value));
+  if (box.dataset.capability) changeExploreFilters({ capabilities: toggled(exploreFilters.capabilities, box.dataset.capability) });
+  else if (box.dataset.size) changeExploreFilters({ sizes: toggled(exploreFilters.sizes, box.dataset.size) });
+  else if (box.dataset.flag) changeExploreFilters({ [box.dataset.flag]: box.checked });
+});
+$('explore-clear').addEventListener('click', () => {
+  $('explore-search').value = '';
+  changeExploreFilters({ ...DEFAULT_FILTERS });
+});
+$('explore-filters-toggle').addEventListener('click', e => {
+  const open = !$('explore-filters').classList.contains('open');
+  $('explore-filters').classList.toggle('open', open);
+  e.currentTarget.setAttribute('aria-expanded', String(open));
+});
+$('explore-sorts').addEventListener('click', e => {
+  const sort = e.target.closest('[data-sort]')?.dataset.sort;
+  if (!sort) return;
+  exploreSort = sort;
+  renderExplore();
+});
+$('explore-cards').addEventListener('click', e => {
+  const card = e.target.closest('[data-entry]');
+  if (card) openExploreModel(card.dataset.entry);
+});
+$('explore-model').addEventListener('click', e => {
+  const copy = e.target.closest('[data-copy]');
+  if (copy) return copyText(copy, copy.dataset.copy);
+  if (e.target.closest('[data-explore-back]')) return closeExploreModel();
+  const chat = e.target.closest('[data-chat]');
+  if (chat) return chatWith(chat.dataset.chat);
+  const tab = e.target.closest('[role="tab"]');
+  if (!tab) return;
+  exploreTab = tab.dataset.tab;
+  renderExplore();
+  $(`explore-tab-${exploreTab}`).focus();
+});
+// The arrow keys move between the page's tabs, as in any tab list.
+$('explore-model').addEventListener('keydown', e => {
+  if (!e.target.matches('[role="tab"]') || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+  e.preventDefault();
+  const tabs = EXPLORE_TABS.map(([tab]) => tab);
+  const at = tabs.indexOf(exploreTab);
+  exploreTab = { ArrowLeft: tabs.at(at - 1), ArrowRight: tabs[(at + 1) % tabs.length], Home: tabs[0], End: tabs.at(-1) }[e.key];
+  renderExplore();
+  $(`explore-tab-${exploreTab}`).focus();
+});
+$('explore-model').addEventListener('change', e => {
+  if (e.target.id !== 'explore-route') return;
+  exploreRoute = e.target.value || null;
+  renderExplore();
+  $('explore-route').focus();
+});
+
+// ============================================================
 // Peers and leaderboard
 // ============================================================
 // Both are null until this node has asked the peer for something.
@@ -2523,7 +2884,13 @@ document.addEventListener('click', e => {
   if (!e.composedPath().some(el => el === $('chat-list') || el === $('chat-list-toggle'))) showConversationList(false);
 });
 document.addEventListener('keydown', e => {
+  if (e.key === '/' && currentView === 'explore' && !e.target.closest('input, textarea, select, [contenteditable]')) {
+    e.preventDefault();
+    $('explore-search').focus();
+  }
   if (e.key !== 'Escape') return;
+  // A model's page in Explore closes back to the catalog, unless a dialog or a menu was what Escape was for.
+  if (currentView === 'explore' && exploreOpen && !$('modal-backdrop').classList.contains('open') && $('model-menu').hidden) closeExploreModel();
   showModelMenu(false);
   showConversationList(false);
   hideColumnMenu();

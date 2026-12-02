@@ -779,6 +779,70 @@ test('a listing of two copies is one row whose chat is answered and billed as th
   assert.deepEqual((await sharedModels()).sort(), ['full', 'q8']);
 });
 
+// Resolves once the cards Explore shows are exactly the entries `ids`, in that order.
+const cardsAre = (page, ids) => page.waitForFunction(
+  expected => JSON.stringify([...document.querySelectorAll('#explore-cards [data-entry]')].map(card => card.dataset.entry)) === JSON.stringify(expected), ids,
+);
+
+test('Explore finds a network model by search, filter and sort, opens its page from the keyboard, and starts a chat with it that its provider answers', { timeout: TIMEOUT_MS }, async t => {
+  // Two providers of two models: the fixture, known by its weights, and a model behind an engine
+  // that names nothing but itself, at twice the price.
+  const tunnelModel = 'tunnel-stories';
+  const [fileEngine, nameEngine, relay] = await Promise.all([ENGINES['llama-server'](t), startKeyedEngine(t, '', tunnelModel), startRelay(t)]);
+  const [, dear] = await Promise.all([
+    startNode(t, { ...pinned(relay), ...sharing(fileEngine), nickname: 'storyteller' }),
+    startNode(t, { ...pinned(relay), ...sharing(nameEngine), model_base_prices: { [tunnelModel]: postedPrice(TOKEN_PRICE, 2) }, nickname: 'tunnel keeper' }),
+  ]);
+  const { page, node } = await launchApp(t, { ...pinned(relay), max_price: TOKEN_MAX_PRICE });
+  await acceptNotice(page);
+  const met = await pushedStateWhen(node, state => state.network_models.length === 2);
+  const tunnelId = met.network_models.find(model => model.name === tunnelModel).model_id;
+
+  await page.locator('#nav [data-view="explore"]').click();
+  await page.locator('#explore-sorts [data-sort="cheapest"]').click();
+  await cardsAre(page, [MODEL_ID, tunnelId]);
+  // Each filter leaves the one model that meets it, and clearing it brings the other back.
+  await page.locator('#explore-verified').check();
+  await cardsAre(page, [MODEL_ID]);
+  await page.locator('#explore-verified').uncheck();
+  await page.locator('#explore-price').fill(String(TOKEN_PRICE.output));
+  await cardsAre(page, [MODEL_ID]);
+  await page.locator('#explore-price').fill(String(postedPrice(TOKEN_PRICE, 2).output));
+  await cardsAre(page, [MODEL_ID, tunnelId]);
+  await page.locator('#explore-unknown').uncheck();
+  await cardsAre(page, []);
+  await page.locator('#explore-unknown').check();
+  // A provider is found by its nickname.
+  await page.locator('#explore-search').fill('tunnel keeper');
+  await cardsAre(page, [tunnelId]);
+
+  // The model's page, opened from the keyboard, lists its provider and the API call that reaches it through this node.
+  await page.locator(`#explore-cards [data-entry="${tunnelId}"]`).focus();
+  await page.keyboard.press('Enter');
+  await page.locator(`#explore-model tr[data-peer-id="${idOf(dear)}"]`).waitFor();
+  await page.locator('#explore-model [role="tab"][data-tab="api"]').click();
+  const snippet = await page.locator('#explore-snippet').textContent();
+  assert.ok(snippet.includes(JSON.stringify(`${node.url}/v1`)) && snippet.includes(JSON.stringify(tunnelId)), snippet);
+
+  // Its Chat button opens a conversation with it, which its provider answers.
+  await page.locator('#explore-chat').click();
+  await page.locator('#chat-max-tokens').fill('12');
+  const { body, reply } = await chatIn(page, 'Once upon a time');
+  assert.equal(body.model, tunnelId);
+  assert.equal(reply.answered_by.peer, idOf(dear), JSON.stringify(reply));
+
+  // Back in Explore, Escape leaves the page for the catalog with the keyboard on the model's card,
+  // and the answer on the receipt both sides signed puts it first among the popular.
+  await pushedStateWhen(node, state => state.network_models.some(model => model.model_id === tunnelId && model.answered > 0));
+  await page.locator('#nav [data-view="explore"]').click();
+  await page.locator('#explore-chat').waitFor();
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(id => document.activeElement?.dataset.entry === id, tunnelId);
+  await page.locator('#explore-search').fill('');
+  await page.locator('#explore-sorts [data-sort="popular"]').click();
+  await cardsAre(page, [tunnelId, MODEL_ID]);
+});
+
 test('the app lives on without its window, admits one instance per profile, follows stored sharing rules and quits cleanly from the menu', { timeout: TIMEOUT_MS }, async t => {
   const stored = { ...ALONE, share_when_idle: true, idle_minutes: NEVER_IDLE_MINUTES, auto_update: false };
   const { app, profile, node } = await launchApp(t, stored);

@@ -139,6 +139,33 @@ test('the graph is always the sum of the receipts held, within the limits, whate
   assert.equal(reopened.size, store.size);
 });
 
+test('the answers counted for each model are always the receipts held for it, within the limits, whatever arrives', async () => {
+  const limits = { ownPerCounterparty: 3, foreign: 8 };
+  const rng = generator(11);
+  const everyone = [self, ...peers];
+  const models = ['model-a', 'model-b', 'model-c'];
+  const path = await newPath();
+  const store = await openStore(limits, path);
+  const offeredSoFar = [];
+  for (let i = 0; i < 120; i++) {
+    const provider = everyone[Math.floor(rng() * everyone.length)];
+    const consumer = everyone.filter(peer => peer !== provider)[Math.floor(rng() * (everyone.length - 1))];
+    const modelId = models[Math.floor(rng() * models.length)];
+    const receipt = await signedReceipt(provider, consumer, { timestamp: NOW - Math.floor(rng() * 1000), modelId });
+    offeredSoFar.push(receipt);
+    await store.add(receipt, NOW);
+    await store.add(offeredSoFar[Math.floor(rng() * offeredSoFar.length)], NOW);
+  }
+  const ids = await idsOf(offeredSoFar);
+  const held = offeredSoFar.filter((_, index) => store.has(ids[index]));
+  const reopened = await openStore(limits, path);
+  for (const modelId of [...models, 'never-served']) {
+    const count = held.filter(receipt => receipt.model_id === modelId).length;
+    assert.equal(store.answered(modelId), count, modelId);
+    assert.equal(reopened.answered(modelId), count, modelId);
+  }
+});
+
 test('no flood of foreign receipts pushes out an own receipt or cuts a counterparty below its share', async () => {
   const limits = { ownPerCounterparty: 4, foreign: 20 };
   const store = await openStore(limits);

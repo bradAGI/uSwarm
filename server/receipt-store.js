@@ -49,6 +49,7 @@ export class ReceiptStore {
   #limits;
   #receipts = new Map(); // receipt id -> receipt, in order of arrival
   #graph = new ServedGraph();
+  #answered = new Map(); // model id -> receipts held for it
   // Each list holds `{ id, timestamp }`, oldest first.
   #own = new Map(); // counterparty -> own receipts with it
   #near = new Map(); // counterparty -> foreign receipts naming it
@@ -111,6 +112,12 @@ export class ReceiptStore {
 
   has(id) {
     return this.#receipts.has(id);
+  }
+
+  // How many receipts held here are for `modelId`: the answers to requests for it that this
+  // node knows of, its own and those it learned from peers.
+  answered(modelId) {
+    return this.#answered.get(modelId) ?? 0;
   }
 
   get(id) {
@@ -192,6 +199,7 @@ export class ReceiptStore {
     const file = this.#fileOf(receipt);
     this.#receipts.set(id, receipt);
     this.#graph.add(receipt.provider, receipt.consumer, receipt.credits);
+    this.#count(receipt.model_id, 1);
     insert(file, entry);
     insert(receipt.provider === this.#selfId ? this.#provided : this.#relayed, entry);
     if (this.#isOwn(receipt)) {
@@ -203,6 +211,12 @@ export class ReceiptStore {
     return this.#receipts.has(id);
   }
 
+  #count(modelId, change) {
+    const count = this.answered(modelId) + change;
+    if (count) this.#answered.set(modelId, count);
+    else this.#answered.delete(modelId);
+  }
+
   #fullestNear() {
     return [...this.#near.values()].reduce((fullest, file) => (file.length > fullest.length ? file : fullest));
   }
@@ -212,6 +226,7 @@ export class ReceiptStore {
     const receipt = this.#receipts.get(entry.id);
     this.#receipts.delete(entry.id);
     this.#graph.add(receipt.provider, receipt.consumer, -receipt.credits);
+    this.#count(receipt.model_id, -1);
     remove(receipt.provider === this.#selfId ? this.#provided : this.#relayed, entry);
     if (!this.#isOwn(receipt)) this.#foreign--;
   }
