@@ -16,7 +16,10 @@ It costs no money unless you turn payments on: you earn credit by letting peers 
 A prompt answered on your device stays there. One answered by a peer is read by that peer's machine. Receipts that travel across the network say who served whom, how much and on which model, never the prompt or the reply.
 
 **Why is my model not shared?**
-Every model is private until you share it. A shared model is also left out when its license forbids sharing or when it cannot chat, complete or embed, which the node finds out by asking the model once. See [How it works](how-it-works.md).
+Every model is private until you share it, or until an engine lists it for the first time while **Share new models automatically** is on and its license is known to allow sharing. A shared model is also left out when its license forbids sharing or when it cannot chat, complete or embed, which the node finds out by asking the model once; its row then says why. **Needs attention** in the sidebar lists such models. See [The Models list](how-it-works.md#the-models-list).
+
+**Why was my chat refused for lack of credit?**
+Every peer serving the model would have had to extend you more credit than it does for a reply that long. The chat offers to retry with the longest reply your credit holds. You earn credit by answering peers: share a model and leave your node running. See [Credit, prices and demand](economy.md).
 
 **Why did a thinking model give no answer?**
 It spent every token of **Max tokens** thinking. The chat says so and offers to retry with twice the tokens or with thinking off. See [the chat](how-it-works.md#the-chat).

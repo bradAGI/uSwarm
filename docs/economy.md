@@ -19,7 +19,7 @@ line = min(standing, its balance with you if positive + unconfirmed_credit_cap),
      + min(newcomer allowance - how far its standing is below zero, what is left of newcomer_budget)
 ```
 
-The newcomer allowance is `refuse_threshold` without its sign, and what is left of `newcomer_budget` is that budget less everything peers owe you that no service of theirs covers. A request is served only if its worst case, with everything already in flight for that peer, fits the line. The Peers view shows each peer's standing and line.
+The newcomer allowance is `refuse_threshold` without its sign, and what is left of `newcomer_budget` is that budget less everything peers owe you that no service of theirs covers. A request is served only if its worst case, with everything already in flight for that peer, fits the line. The Peers view shows each peer's standing and line. Each node also tells every peer what is left of its line there, less what its requests in flight hold, when they meet, before refusing it for lack of credit and after every reply it books; the asking node shows the sum as **Can spend** in the status bar and, after a refusal, offers a reply short enough to fit. That figure is the provider's word, used for nothing but showing and sizing a request.
 
 **What this guarantees.** Two identities that sign receipts for each other gain nothing with a node neither has served, however large the receipts. A crowd of new identities gets one newcomer budget, not one allowance each. Nothing a peer says about itself counts: only receipts with both signatures, and your own ledger.
 

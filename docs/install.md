@@ -36,7 +36,7 @@ To keep a node running in the background on a server, see [Run on a server](serv
 
 ![The Models view offering a first model through Ollama](screenshots/first-model.png)
 
-Open **Models**. While this device has no model, the page offers a first one through [Ollama](https://ollama.com):
+The empty chat of a new node lists the steps to take: connect an engine, choose what to share, meet peers. **Add engine** there, or **Models**, leads here. While this device has no model, the page offers a first one through [Ollama](https://ollama.com):
 
 - **Ollama is not installed**: the page links to Ollama's download for your platform, and shows the install command where there is one (`brew install ollama` when Homebrew is present, Ollama's own install script on Linux). Sidecar never runs an installer for you. Come back to the window and it looks again.
 - **Ollama is installed but not running**: **Start Ollama** runs `ollama serve` as a child of the node, on Ollama's usual address. The node stops it again when it closes. An Ollama that is already running is used as it is and never stopped.

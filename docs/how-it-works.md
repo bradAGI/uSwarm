@@ -31,12 +31,28 @@ Reading a file of many gigabytes takes a while. Until that is done the model is 
 
 **Which copy others serve.** Each row of the Models list shows how many peers serve that exact model. When enough peers serve a different copy that calls itself by the same name as one of yours, and more than serve yours, the model's details say so and name that copy exactly: the Hugging Face repository and revision, or the file's SHA-256 and what peers call it. Peers count by their standing with you where any has some, so a crowd of new identities cannot make a copy look popular. It is a hint and nothing more: nothing is downloaded, replaced or ranked lower.
 
-**Can it chat?** Engines also list speech, embedding and other models. When you share a model, the node asks it for one token; a model that fails is marked **Cannot chat** and is not offered to peers. Only models you share are asked, because an engine loads a model to answer. The answer is remembered per fingerprint; sharing the model again asks once more.
+**Can it chat?** Engines also list speech, embedding and other models. When you share a model, the node asks it for one token each way: a chat, a completion and an embedding. A model that answers none of them is not offered to peers, and its row says **Can't share: can't chat** with no box to tick; **Keep it private** in its details takes the request back, and sharing it again later asks once more. Only models you share are asked, because an engine loads a model to answer. The answer is remembered per fingerprint.
+
+## The Models list
+
+![The Models list, with a model's prices in the Pricing tab](screenshots/models.png)
+
+One row per exact model, those on this device first. The name leads, with the publisher an engine puts in front of it (`mlx-community/`, `Qwen/`) in gray after it. The columns shown at first are Name, Runs on, Size, In / Out per M (what a million tokens cost to read and to write, as `36k / 145k`), Peers, License and Sharing. Click a header to sort by it, again to turn the order round. Right-click the header, or press Shift+F10 on it, to choose the columns: Format, Verified and Loaded can be brought back. The order and the columns are kept in this browser only.
+
+**Sharing** says one thing per model: **Shared**, **Shared, no license** (shared, though nobody knows its license allows it), **Checking** (being asked what it can do), **Private**, **Groups only**, or **Can't share** with the reason, where nothing can be ticked.
+
+The pane under the list has four tabs: **General** (names, format, size, peers, license and fingerprint), **Pricing** (your prices for reading and writing, the size the suggestion follows from, the price asked now and the typical one), **Providers** (each peer's price, whether the model is loaded there, its spot checks and its standing, for a model you do not hold) and **Engines**.
+
+**Needs attention**, under Models in the sidebar, counts and lists a model you share whose license is not known, one you share that cannot be shared (its license forbids it, or it answered nothing), and an engine that cannot be reached. A model you keep private needs nothing, whatever its license.
 
 ## The chat
 
 ![A thinking model's reasoning folded above its answer](screenshots/chat-thinking.png)
 
 The app keeps several conversations, each with its own messages, model and optional system prompt. A reply is drawn as Markdown while it arrives and can be stopped, which cancels it at the engine and keeps the text so far; the last reply can be regenerated and the last message edited and sent again. A thinking model's reasoning is shown folded away above its answer, and never sent back to the model; the **Thinking** switch beside the message box turns thinking off for a conversation. A reply that reached **Max tokens** (2048 by default, room for a small model to think and then answer) while the model was still thinking says so, with one click to retry with twice the tokens or without thinking. Links in a reply open only if they are `http` or `https`, images are never loaded, and nothing a model writes can become markup or script.
+
+**Not enough credit.** When every peer serving a model refuses a request for lack of credit, the chat says so in plain words, offers **Retry with N tokens**, the longest reply the credit those peers told your node of holds, and **How to earn credit**. Each provider tells every peer what it may still spend there, when they meet and after every request; the status bar adds that up as **Can spend**, beside what you earned and spent. It is what the peers you are connected to last said, and a peer that has said nothing is left out.
+
+**A new node.** While a node is not set up, its empty chat lists three steps, each done or next: **Connect an engine**, **Choose what to share** and **Meet peers**. Choosing what to share lists every model of this device: those whose license is known to allow sharing and that did not fail to answer are ticked to begin with, the others say why not (a model whose license nobody knows is listed unticked), and nothing is shared until you confirm. The sample prompts appear only once a model can answer them.
 
 Conversations live in the browser profile's `localStorage`, never on the node. At most 50 conversations of 200 messages each are kept, in about four million characters all told; past any of these limits the oldest conversations go first, then the oldest messages of the open one.
