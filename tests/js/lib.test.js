@@ -14,6 +14,7 @@ import {
   FINGERPRINT_KINDS, InvalidRequest, MAX_EMBEDDING_INPUTS, MAX_EXCHANGED_PEERS, MAX_FRAGMENT_LENGTH, MAX_FRAME_BYTES, MAX_IMAGES, MAX_IMAGE_BYTES, MAX_REQUEST_BYTES, MAX_SCHEMA_CHARS, MAX_STOP_SEQUENCES, MAX_TOOLS, MAX_WANTED_MODELS, Reply, UNMETERED_REFUSAL,
   DEFAULT_ROUTE, MAX_FALLBACK_MODELS, MAX_ROUTE_PEERS, capabilitiesNeeded, contentText, imageCount, inferenceRequest, normalizeFingerprint, parseFrame, parseMessage, routePreferences, wireDeltas,
 } from '../../lib/protocol.js';
+import { QUANTIZATION_LEVELS } from '../../lib/quantization.js';
 import {
   NO_OBSERVATIONS, RECENT_REQUESTS, ROUTE_SORTS, afterFailure, afterSuccess, firstTokenMs, inCooldown, rankProviders, routeProviders, successRate, tokensPerSecond,
 } from '../../lib/provider-score.js';
@@ -638,7 +639,7 @@ const FULL_CHAT = {
 const FINGERPRINT = { kind: 'sha256', value: 'ab'.repeat(32) };
 const CATALOG_ENTRY = {
   model_id: 'f'.repeat(64), name: 'qwen2.5:0.5b', price: { input: 100_000, output: 400_000 }, fingerprint: FINGERPRINT, verified: true,
-  parameters: 494_032_768, bits_per_weight: 6.44, format: 'gguf', converted_from: 'Qwen/Qwen2.5-0.5B-Instruct', repository: null, file_bytes: 397_821_952, active_bytes: 120_000_000,
+  parameters: 494_032_768, bits_per_weight: 6.44, quantization: { label: 'Q4_K_M', bits: 4, scheme: 'int' }, format: 'gguf', converted_from: 'Qwen/Qwen2.5-0.5B-Instruct', repository: null, file_bytes: 397_821_952, active_bytes: 120_000_000,
   declared_name: 'Qwen2.5 0.5B Instruct', license: 'apache-2.0', loaded: true, ollama_tag: 'qwen2.5:0.5b',
   capabilities: ['chat', 'completions', 'tools'],
 };
@@ -648,7 +649,7 @@ const VALID_MESSAGES = [
   { type: 'announce', nickname: 'ada' },
   { type: 'announce', nickname: '' },
   { type: 'peers', peers: [{ peer_id: 'b'.repeat(32), address: 'endpointabc' }] },
-  { type: 'catalog', models: [CATALOG_ENTRY, { ...CATALOG_ENTRY, fingerprint: null, verified: false, parameters: null, bits_per_weight: null, format: null, converted_from: null, repository: null, file_bytes: null, active_bytes: null, declared_name: null, license: null, loaded: false, ollama_tag: null, capabilities: [] },
+  { type: 'catalog', models: [CATALOG_ENTRY, { ...CATALOG_ENTRY, fingerprint: null, verified: false, parameters: null, bits_per_weight: null, quantization: null, format: null, converted_from: null, repository: null, file_bytes: null, active_bytes: null, declared_name: null, license: null, loaded: false, ollama_tag: null, capabilities: [] },
     { ...CATALOG_ENTRY, fingerprint: { kind: 'hf-revision', value: `huggingfacetb/smollm2-360m-instruct@${'c'.repeat(40)}` }, converted_from: null, repository: 'HuggingFaceTB/SmolLM2-360M-Instruct' }] },
   { type: 'wanted', models: [WANTED_ENTRY, { model_id: 'e'.repeat(64), name: null, fingerprint: null, ollama_tag: null }] },
   { type: 'wanted', models: [] },
@@ -843,7 +844,7 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
       {
         model_id: '"><img src=x>', name: 9, price: { ...PRICE, per_request: 5 }, extra: 'dropped', verified: true, fingerprint: { kind: 'sha256', value: 'short' },
         file_bytes: '<b>', active_bytes: 5, parameters: -4, bits_per_weight: 1e300, declared_name: 'x'.repeat(5000), license: ['mit'],
-        loaded: 'yes', ollama_tag: 'x; rm -rf /', format: 'pickle', converted_from: 'https://huggingface.co/Qwen/Qwen3-0.6B',
+        loaded: 'yes', ollama_tag: 'x; rm -rf /', format: 'pickle', converted_from: 'https://huggingface.co/Qwen/Qwen3-0.6B', quantization: { label: '<b>Q4</b>', bits: 4, scheme: 'int' },
       },
       // A model nobody could bill for is not listed at all.
       ...[undefined, 0, -3, 2.5, '2', 1e300, 2, { input: 2 }, { input: 2, output: 0 }, { input: -1, output: 2 }].map(price => ({ model_id: 'm', name: 'unpriced', price }))],
@@ -851,7 +852,7 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
   // What is left of an entry is of the right type or absent, and an entry is fingerprinted only by a fingerprint that holds up.
   assert.deepEqual(catalog.models, [{
     model_id: '"><img src=x>', name: '', price: PRICE, fingerprint: null, verified: false,
-    parameters: null, bits_per_weight: null, format: null, converted_from: null, repository: null, file_bytes: null, active_bytes: null, declared_name: null, license: null, loaded: null, ollama_tag: null, capabilities: [],
+    parameters: null, bits_per_weight: null, quantization: null, format: null, converted_from: null, repository: null, file_bytes: null, active_bytes: null, declared_name: null, license: null, loaded: null, ollama_tag: null, capabilities: [],
   }]);
   // The active size is part of the file: a claim of more, or of none, leaves the size of the file.
   const sized = activeBytes => parseMessage(JSON.stringify({ type: 'catalog', models: [{ ...CATALOG_ENTRY, active_bytes: activeBytes }] })).models[0].active_bytes;
@@ -989,12 +990,15 @@ test('a client\'s routing fields are read into what the node can honor, and ever
     models: ['second', 'third', 'second'],
     provider: {
       sort: { by: 'throughput', partition: 'model' }, order: [b, a, b], only: [a, b], ignore: [], allow_fallbacks: false, require_parameters: true, data_collection: 'allow', zdr: false,
-      max_price: { completion: 0.5 },
+      max_price: { completion: 0.5 }, quantizations: ['fp8', 'int4', 'fp8', 'unknown'],
     },
     sidecar: { min_bits_per_weight: 4.5 },
   }), {
-    models: ['second', 'third'], sort: 'throughput', order: [b, a], only: [a, b], ignore: [], allow_fallbacks: false, max_price: { input: null, output: 500_000 }, min_bits_per_weight: 4.5,
+    models: ['second', 'third'], sort: 'throughput', order: [b, a], only: [a, b], ignore: [], allow_fallbacks: false, max_price: { input: null, output: 500_000 }, quantizations: ['fp8', 'int4', 'unknown'], min_bits_per_weight: 4.5,
   });
+  // Every level OpenRouter names is taken, and an empty list takes no copy at all.
+  assert.deepEqual(routePreferences({ provider: { quantizations: QUANTIZATION_LEVELS } }).quantizations, QUANTIZATION_LEVELS);
+  assert.deepEqual(routePreferences({ provider: { quantizations: [] } }).quantizations, []);
   for (const sort of ['price', 'latency']) assert.equal(routePreferences({ provider: { sort } }).sort, sort);
   // OpenRouter's limit is in dollars per million tokens, as a price is here: it is read to the microdollar, exactly.
   const limits = [[{ prompt: 1, completion: 2 }, { input: 1_000_000, output: 2_000_000 }], [{ prompt: 0.000001 }, { input: 1, output: null }], [{ completion: 0.15 }, { input: null, output: 150_000 }]];
@@ -1005,7 +1009,6 @@ test('a client\'s routing fields are read into what the node can honor, and ever
     'max_price.prompt and .completion must be': { provider: { max_price: { completion: 0.0000001 } } },
     'must be dollars per million tokens': { provider: { max_price: { prompt: -1 } } },
     'provider.max_price must be': { provider: { max_price: 5 } },
-    'sidecar.min_bits_per_weight': { provider: { quantizations: ['int4'] } },
     'provider.sort "throughput"': { provider: { preferred_min_throughput: 50 } },
     'provider.sort "latency"': { provider: { preferred_max_latency: 2 } },
     'data_collection "deny"': { provider: { data_collection: 'deny' } },
@@ -1025,6 +1028,10 @@ test('a client\'s routing fields are read into what the node can honor, and ever
     'sidecar.surprise is not supported': { sidecar: { surprise: true } },
   };
   for (const [reason, body] of Object.entries(refused)) assert.throws(() => routePreferences(body), { constructor: InvalidRequest, message: new RegExp(reason) }, reason);
+  // Only OpenRouter's own levels, as it writes them, in a list.
+  for (const quantizations of [['int3'], 'int4', ['INT4'], [['int4']], { 0: 'int4' }, ['mixed']]) {
+    assert.throws(() => routePreferences({ provider: { quantizations } }), { constructor: InvalidRequest, message: /provider.quantizations must be a list of/ }, JSON.stringify(quantizations));
+  }
 });
 
 // JSON.parse reads nesting of any depth, and JSON.stringify and recursive walks overflow on it.

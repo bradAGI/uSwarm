@@ -162,6 +162,59 @@ test('copies that declare the same source are one listing, which routes across t
   assert.deepEqual(receipts.map(receipt => receipt.model_id).sort(), [q8Id, fullId, q8Id, fullId].sort());
 });
 
+test('a request takes only the copies in the quantization levels it names, by what each copy\'s file states or its owner says of weights nothing can read', { timeout: TIMEOUT_MS }, async t => {
+  const dir = await scratchDir();
+  const source = { 'general.source.repo_url': `https://huggingface.co/${SOURCE_REPO}` };
+  await run('llama-quantize', [MODEL, join(dir, 'q8-bare.gguf'), 'Q8_0']);
+  const [fullCopy, q8Copy] = await Promise.all([
+    rewrittenGguf(MODEL, join(dir, 'full.gguf'), source), rewrittenGguf(join(dir, 'q8-bare.gguf'), join(dir, 'q8.gguf'), source),
+  ]);
+  const [fullEngine, q8Engine, custom, relay] = await Promise.all([
+    ENGINES['llama-server'](t, fullCopy, { alias: 'full' }), ENGINES['llama-server'](t, q8Copy, { alias: 'q8' }), startKeyedEngine(t, '', 'flashnext'), startRelay(t),
+  ]);
+  const serving = (engine, settings) => startNode(t, { ...pinned(relay), ...sharing(engine), ...settings });
+  // The full-precision copy asks twice the eight-bit one's price, so a route by price takes the eight-bit one when it may.
+  const [full, q8, stated] = await Promise.all([
+    serving(fullEngine, { model_base_prices: { [fullEngine.model]: postedPrice(TOKEN_PRICE, 2) } }), serving(q8Engine), serving(custom, { model_quantizations: { flashnext: 'Q4_K_M' } }),
+  ]);
+  const consumer = await startNode(t, pinned(relay));
+  await Promise.all([offering(consumer, full, q8, stated), offering(full, q8, stated)]);
+  const [fullId, q8Id] = await Promise.all([fullCopy, q8Copy].map(async path => modelIdOf({ kind: 'sha256', value: await sha256OfFile(path) })));
+  const customId = modelIdOf(null, 'flashnext');
+  const listingId = `hf:${SOURCE_REPO.toLowerCase()}`;
+
+  // Each provider tells what its copy is stored as: the fixture's 32-bit floats and llama-quantize's Q8_0 as their
+  // files have them, and the custom weights as their owner states them, which nothing checks.
+  assert.deepEqual([stated.sidecar.state().engines[0].models[0].facts.quantization_stated], [true]);
+  const { network_models: models } = await stateWhen(consumer, state => state.network_models.length === 3);
+  const claimed = Object.fromEntries(models.map(model => [model.model_id, model.quantization]));
+  assert.deepEqual([claimed[fullId], claimed[q8Id], claimed[customId]], [
+    { label: 'F32', bits: 32, scheme: 'fp' }, { label: 'Q8_0', bits: 8, scheme: 'int' }, { label: 'Q4_K_M', bits: 4, scheme: 'int' },
+  ]);
+
+  const ask = (node, model, provider) => request(node, 'POST', '/v1/chat/completions', { ...CHAT, model, mode: node === consumer ? 'p2p' : undefined, provider });
+  const answeredBy = async (...asked) => {
+    const answer = await ask(...asked);
+    assert.equal(answer.status, 200, JSON.stringify(answer.body));
+    return [answer.body.sidecar.model_id, answer.body.sidecar.peer];
+  };
+  // OpenRouter's levels, as a client of it writes them, choose among the copies of the listing.
+  assert.deepEqual(await answeredBy(consumer, listingId, { sort: 'price' }), [q8Id, idOf(q8)]);
+  assert.deepEqual(await answeredBy(consumer, listingId, { sort: 'price', quantizations: ['fp32'] }), [fullId, idOf(full)]);
+  assert.deepEqual(await answeredBy(consumer, listingId, { sort: 'price', quantizations: ['fp32', 'int8'] }), [q8Id, idOf(q8)]);
+  // A copy whose quantization is stated is in its level; one whose quantization is known is never "unknown".
+  assert.deepEqual(await answeredBy(consumer, customId, { quantizations: ['int4'] }), [customId, idOf(stated)]);
+  const before = (await request(consumer, 'GET', '/api/state')).body.totals.used;
+  for (const [model, quantizations] of [[listingId, ['int4']], [listingId, ['unknown']], [listingId, []], [customId, ['int8', 'unknown']]]) {
+    const refused = await ask(consumer, model, { quantizations });
+    assert.equal(refused.status, 404, `${model} ${quantizations}: ${JSON.stringify(refused.body)}`);
+  }
+  assert.equal((await request(consumer, 'GET', '/api/state')).body.totals.used, before);
+  // A node's own copy that the request rules out is passed over for a peer's, as a peer's would be.
+  assert.deepEqual(await answeredBy(full, listingId, { quantizations: ['int8'] }), [q8Id, idOf(q8)]);
+  assert.deepEqual(await answeredBy(full, listingId, { quantizations: ['fp32'] }), [fullId, null]);
+});
+
 test('weights nothing can be read of join the listing of the source their owner states, which peers are told and a restart keeps, and are still billed as their own model', { timeout: TIMEOUT_MS }, async t => {
   // An engine of custom weights that reports only a name, beside a file that declares the source itself.
   const declaring = await rewrittenGguf(MODEL, join(await scratchDir(), 'declaring.gguf'), { 'general.source.repo_url': `https://huggingface.co/${SOURCE_REPO}` });

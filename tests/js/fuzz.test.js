@@ -17,6 +17,7 @@ import { WireSession } from '../../lib/peer-wire.js';
 import { suggestedPrice } from '../../lib/pricing.js';
 import { ROUTE_SORTS } from '../../lib/provider-score.js';
 import * as protocol from '../../lib/protocol.js';
+import { MAX_QUANT_LABEL_LENGTH, QUANTIZATION_LEVELS, QUANT_SCHEMES } from '../../lib/quantization.js';
 import * as receipts from '../../lib/receipts.js';
 import * as anthropic from '../../server/anthropic-api.js';
 import { PUBLIC_CHANNEL, announcedAddress, announcer } from '../../server/discovery.js';
@@ -79,6 +80,7 @@ function assertRouteWithinLimits(route) {
   assert.equal(typeof route.allow_fallbacks, 'boolean');
   if (route.max_price) assert.deepEqual(Object.keys(route.max_price).sort(), ['input', 'output']);
   assert.ok(route.min_bits_per_weight === null || Number.isFinite(route.min_bits_per_weight));
+  if (route.quantizations) assert.ok(new Set(route.quantizations).size === route.quantizations.length && route.quantizations.every(level => QUANTIZATION_LEVELS.includes(level)));
 }
 
 // The request a client's body becomes, on whichever route.
@@ -86,7 +88,7 @@ const ROUTES = { chat: openai.chatCompletions, completion: openai.completions, e
 // What a client may ask of its providers, the same on every route.
 const ROUTING = {
   models: ['second', 'third'],
-  provider: { sort: { by: 'latency', partition: 'model' }, order: ['a'.repeat(32)], only: ['a'.repeat(32), 'b'.repeat(32)], ignore: ['c'.repeat(32)], allow_fallbacks: false, require_parameters: true, data_collection: 'allow', max_price: { prompt: 0.0001, completion: 0.0004 } },
+  provider: { sort: { by: 'latency', partition: 'model' }, order: ['a'.repeat(32)], only: ['a'.repeat(32), 'b'.repeat(32)], ignore: ['c'.repeat(32)], allow_fallbacks: false, require_parameters: true, data_collection: 'allow', max_price: { prompt: 0.0001, completion: 0.0004 }, quantizations: ['int4', 'fp8', 'unknown'] },
   sidecar: { min_bits_per_weight: 4 },
 };
 const PIXEL = `data:image/png;base64,${Buffer.from('a pixel').toString('base64')}`;
@@ -149,7 +151,7 @@ async function wireSamples() {
     {
       type: 'catalog',
       models: [{
-        model_id, name: 'qwen2.5:0.5b', price, fingerprint, verified: true, parameters: 494_032_768, bits_per_weight: 6.44, format: 'gguf', converted_from: 'Qwen/Qwen2.5-0.5B-Instruct', repository: null, file_bytes, active_bytes: file_bytes,
+        model_id, name: 'qwen2.5:0.5b', price, fingerprint, verified: true, parameters: 494_032_768, bits_per_weight: 6.44, quantization: { label: 'Q4_K_M', bits: 4, scheme: 'int' }, format: 'gguf', converted_from: 'Qwen/Qwen2.5-0.5B-Instruct', repository: null, file_bytes, active_bytes: file_bytes,
         declared_name: 'Qwen2.5 0.5B Instruct', license: 'apache-2.0', loaded: true, ollama_tag: 'qwen2.5:0.5b', capabilities: protocol.CAPABILITIES,
       }],
     },
@@ -201,6 +203,13 @@ function assertMessageWithinLimits(message, raw) {
   if (cut) assert.ok(message[cut[0]].length <= cut[1]);
   if (message.type === 'announce') assert.ok(message.nickname.length <= MAX_NICKNAME_LENGTH);
   if (message.type === 'catalog') for (const model of message.models) assert.ok(model.name.length <= MAX_NAME_LENGTH);
+  // A quantization is a claim of three plain parts, or none.
+  for (const { quantization: claim } of message.type === 'catalog' ? message.models : []) {
+    if (claim === null) continue;
+    assertPlain(claim);
+    assert.deepEqual(Object.keys(claim).sort(), ['bits', 'label', 'scheme']);
+    assert.ok(typeof claim.label === 'string' && claim.label.length <= MAX_QUANT_LABEL_LENGTH && (claim.bits === null || Number.isInteger(claim.bits)) && (claim.scheme === null || QUANT_SCHEMES.includes(claim.scheme)));
+  }
   for (const model of ['catalog', 'wanted'].includes(message.type) ? message.models : []) {
     assert.ok(model.fingerprint === null || protocol.FINGERPRINT_KINDS.includes(model.fingerprint.kind));
   }

@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 
 import { ACTIVITY_PERIODS, activityRows, dayOf, periodStart } from '../lib/activity.js';
-import { asCopy, isListingId, listingIdOf, listingOf, localListings, meetsBits, networkListings } from '../lib/listings.js';
+import { asCopy, isListingId, listingIdOf, listingOf, localListings, meetsPrecision, networkListings } from '../lib/listings.js';
 import { dollars } from '../lib/money.js';
 import { farAboveTypical, suggestedPrice } from '../lib/pricing.js';
 import { DEFAULT_ROUTE, Reply } from '../lib/protocol.js';
@@ -406,8 +406,8 @@ export class Sidecar extends EventEmitter {
     const onNetwork = this.#network.models();
     const { locals, remotes } = this.#copiesOf(model, onNetwork);
     if (model === undefined && !locals.length) throw new ChatError(400, 'Name a model: no engine on this device serves one');
-    // A copy here that is below the request's least bits per weight is passed over, as a peer's would be.
-    const local = locals.find(({ model: own }) => meetsBits(own.facts.bits_per_weight, route.min_bits_per_weight));
+    // A copy here that is less precise than the request asks for is passed over, as a peer's would be.
+    const local = locals.find(({ model: own }) => meetsPrecision(own.facts, route));
     const streamAs = name => ({ signal, onDelta: delta => onDelta?.(delta, name) });
     try {
       if (local && mode !== 'p2p') {
