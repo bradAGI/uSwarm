@@ -1511,11 +1511,23 @@ function sharingNote(model) {
   }
   if (model.share_requested && servesNothing(model)) return 'This model answered none of a chat, a completion or an embedding, so it is not offered to peers. Keep it private, or share it again from this list later to have it asked once more.';
   if (!model.share_requested) return model.shared ? 'Only the members of the groups you share it with in Settings, Groups, can use this model.' : 'Only you can use this model.';
+  const { overridable } = shareState(model);
+  if (overridable && !model.public_override) {
+    const groups = model.shared ? 'only the members of the groups you share it with in Settings, Groups, can use it' : 'it reaches only your groups, and you share it with none of them yet (Settings, Groups)';
+    return `Its license doesn’t clearly allow public sharing, so ${groups}. If you hold terms that allow it, state them in <code>licenses.json</code> in the data directory.`;
+  }
   if (model.capabilities === null) return 'Asking the model for one token each way, to see what it can do before peers are offered it.';
   if (!state.settings.public_network) return 'You are out of the public network, so this model reaches only the groups you share it with in Settings, Groups.';
-  return model.license.sharing === 'unknown'
-    ? 'Peers can use this model. Its license is not known: make sure it lets you share it, or state its terms in <code>licenses.json</code> in the data directory.'
+  return model.shared_publicly && overridable
+    ? 'Peers on the public network can use this model on your word alone: its license doesn’t clearly allow that, and you are responsible for having the right to share it.'
     : 'Peers can use this model.';
+}
+
+// The owner's choice to offer a model publicly although its license doesn't clearly allow that
+// (`public_override`): offered only where the license neither allows nor forbids it, and never ticked for them.
+function publicOverrideControl(model) {
+  if (!model.local || !shareState(model).overridable) return '';
+  return `<label class="choice"><input type="checkbox" data-public-override="${esc(model.name)}"${model.public_override ? ' checked' : ''}><span class="choice-main"><strong>Offer it on the public network anyway</strong><span>Its license doesn’t clearly allow sharing it with strangers. Turn this on only if you know you have the right to: you are responsible for it, not Sidecar.</span></span></label>`;
 }
 
 // Tells the owner of a copy few peers hold that many hold another one of the same name. Nothing is fetched for them.
@@ -1595,7 +1607,7 @@ const MODEL_TABS = {
     // A model its owner shares that cannot be shared leaves nothing to tick in the list: taking the request back is offered here.
     const keep = model.local && model.share_requested && shareState(model).box === null
       ? `<button class="btn" data-unshare="${esc(model.name)}">Keep it private</button>` : '';
-    const sharing = model.local ? `<div class="strip"><span>${sharingNote(model)}</span>${keep}</div>${copyNote(model)}` : '';
+    const sharing = model.local ? `<div class="strip"><span>${sharingNote(model)}</span>${keep}</div>${publicOverrideControl(model)}${copyNote(model)}` : '';
     return sharing + facts([
       nameFact(model),
       ...servedAsFact(model),
@@ -2024,20 +2036,23 @@ $('model-tabs').addEventListener('click', e => {
   renderModelSelection();
 });
 $('chat-selected').addEventListener('click', () => chatWith(chatTargetOf(selectedRow())));
-// Saves which models are offered to peers, with the control that asked held still until the
-// node has answered. A refused change puts the list back as the node has it.
-async function shareModels(control, names) {
+// Saves how models are offered to peers, with the control that asked held still until the
+// node has answered. A refused change puts the controls back as the node has them.
+async function saveSharing(control, patch) {
   control.disabled = true;
   try {
-    applyState(await api('PUT', '/api/settings', { shared_models: names }));
+    applyState(await api('PUT', '/api/settings', patch));
   } catch (err) {
     console.error('[models] sharing not changed:', err.message);
     drawnParts.delete('models-tbody');
+    drawnParts.delete('model-pane');
     renderModels();
+    renderModelSelection();
   } finally {
     control.disabled = false;
   }
 }
+const shareModels = (control, names) => saveSharing(control, { shared_models: names });
 $('models-tbody').addEventListener('change', e => {
   const group = e.target.closest('[data-share-group]');
   if (group) {
@@ -2082,6 +2097,12 @@ function typedPrice(fields) {
 }
 
 $('model-pane').addEventListener('change', e => {
+  const override = e.target.closest('[data-public-override]');
+  if (override) {
+    const name = override.dataset.publicOverride;
+    const others = state.settings.public_override.filter(other => other !== name);
+    return saveSharing(override, { public_override: override.checked ? [...others, name] : others });
+  }
   if (e.target.id !== 'least-bits') return;
   if (e.target.value) leastBits.set(e.target.dataset.listing, Number(e.target.value));
   else leastBits.delete(e.target.dataset.listing);

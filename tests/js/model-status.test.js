@@ -19,11 +19,20 @@ function* everyModel() {
     for (const capabilities of CAPABILITIES) {
       for (const shareRequested of [false, true]) {
         for (const shared of [false, true]) {
-          const shareable = sharing !== 'forbidden';
-          const servesSomething = capabilities !== null && SERVICES.some(service => capabilities[service]);
-          // Peers are offered a model only when its license and its abilities allow it.
-          if (shared && !(shareable && servesSomething)) continue;
-          yield { model_id: `m${index++}`, name: `model ${index}`, share_requested: shareRequested, shared, shareable, capabilities, license: { license: sharing === 'unknown' ? 'unknown' : 'Some-License', sharing } };
+          for (const publicOverride of [false, true]) {
+            for (const sharedPublicly of [false, true]) {
+              const shareable = sharing !== 'forbidden';
+              const servesSomething = capabilities !== null && SERVICES.some(service => capabilities[service]);
+              // Peers are offered a model only when its license and its abilities allow it, and the
+              // public network only one its owner shares whose license allows it or that they override.
+              if (shared && !(shareable && servesSomething)) continue;
+              if (sharedPublicly && !(shared && shareRequested && (sharing === 'allowed' || (shareable && publicOverride)))) continue;
+              yield {
+                model_id: `m${index++}`, name: `model ${index}`, share_requested: shareRequested, shared, shared_publicly: sharedPublicly, public_override: publicOverride,
+                shareable, capabilities, license: { license: sharing === 'unknown' ? 'unknown' : 'Some-License', sharing },
+              };
+            }
+          }
         }
       }
     }
@@ -43,6 +52,16 @@ test('a model has one share state: a ticked box only beside a model the owner sh
     // A model peers are offered never reads as anything else, and one they are not never reads as shared.
     assert.equal(['ok', 'unverified'].includes(state.tone), model.shared, label);
     assert.ok(state.text && (state.box !== null || state.reason), label);
+  }
+});
+
+test('a model public only on its owner\'s word reads as such, one kept to groups by its license says why, and the override is offered exactly where the license neither allows nor forbids sharing', () => {
+  for (const model of everyModel()) {
+    const state = shareState(model);
+    const label = JSON.stringify(model);
+    assert.equal(state.tone === 'unverified', model.shared_publicly && model.license.sharing !== 'allowed', label);
+    assert.equal(state.overridable, model.shareable && model.license.sharing !== 'allowed', label);
+    if (model.share_requested && !model.shared_publicly && state.box !== null) assert.ok(state.reason, label);
   }
 });
 

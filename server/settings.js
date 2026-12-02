@@ -77,6 +77,10 @@ export const DEFAULT_SETTINGS = {
   max_tokens: 2048,
   // Names of models, as the engines report them, that are offered to peers. A model is private until its owner lists it here.
   shared_models: [],
+  // Names of shared models offered on the public network although their license does not clearly
+  // allow that: the owner's own decision, taken model by model. A model whose license neither
+  // allows nor forbids sharing otherwise reaches only the owner's groups. Nothing sets it for them.
+  public_override: [],
   // Share a model the engines list for the first time, without being asked, when its license
   // is known to allow sharing. Off: every model is private until its owner shares it.
   share_new_models: false,
@@ -254,6 +258,7 @@ const RULES = {
   spot_checks_per_minute: [v => Number.isInteger(v) && v >= 0 && v <= MAX_SPOT_CHECKS_PER_MINUTE, `Must be a whole number from 0 to ${MAX_SPOT_CHECKS_PER_MINUTE}`],
   shared_models: [isModelList, `Must be a list of at most ${MAX_SHARED_MODELS} model names`],
   share_new_models: boolean,
+  public_override: [isModelList, `Must be a list of at most ${MAX_SHARED_MODELS} model names`],
   model_sizes: [isPerModel(isWholeAmount), `Must map at most ${MAX_SHARED_MODELS} model names each to a size in whole bytes, 1 or more`],
   model_sources: [isPerModel(isSource), `Must map at most ${MAX_SHARED_MODELS} model names each to a Hugging Face repository id, such as Qwen/Qwen3-0.6B`],
   model_quantizations: [isPerModel(label => statedQuantization(label) !== null), `Must map at most ${MAX_SHARED_MODELS} model names each to one of ${STATED_QUANTIZATIONS.join(', ')}`],

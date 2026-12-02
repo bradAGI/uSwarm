@@ -244,3 +244,29 @@ test('a node in both the public network and a group serves its group-only model 
   assert.equal((await askPeers(friend)).status, 200);
   assert.ok(![...outsider.links].some(link => link.remotePeerId === idOf(friend)));
 });
+
+test('a model whose license is not known reaches a group member and no stranger on the public network, until its owner overrides that', { timeout: TIMEOUT_MS }, async t => {
+  const [engine, relay, dht] = await Promise.all([ENGINES['llama-server'](t), startRelay(t), startDht(t)]);
+  const swarm = network(relay, dht);
+  // The fixture declares no license. Its owner shares it publicly as well as with the group.
+  const { owner, friend } = await groupOfTwo(t, swarm, engine, { public_network: true, shared_models: [engine.model] });
+  const outsider = await joinAsPeer(t, relay.url);
+  const findOwner = () => [...outsider.links].find(link => link.remotePeerId === idOf(owner));
+  await outsider.until(findOwner);
+  const ownModel = state => state.engines.flatMap(listed => listed.models).find(model => model.model_id === MODEL_ID);
+  const before = await stateWhen(owner, now => now.peers.length === 2 && ownModel(now)?.shared);
+  assert.deepEqual([ownModel(before).share_requested, ownModel(before).shared_publicly, ownModel(before).public_override], [true, false, false]);
+
+  // The member is served; the stranger is offered nothing.
+  assert.equal((await askPeers(friend)).status, 200);
+  await outsider.until(() => outsider.inbox.some(message => message.type === 'catalog'));
+  const offeredToOutsider = () => outsider.inbox.filter(message => message.type === 'catalog').at(-1).models.map(model => model.model_id);
+  assert.deepEqual(offeredToOutsider(), []);
+
+  // The owner's override puts it on the public network, and taking it back takes it off.
+  assert.equal((await request(owner, 'PUT', '/api/settings', { public_override: [engine.model] })).status, 200);
+  await outsider.until(() => offeredToOutsider().includes(MODEL_ID));
+  assert.equal(ownModel(owner.sidecar.state()).shared_publicly, true);
+  assert.equal((await request(owner, 'PUT', '/api/settings', { public_override: [] })).status, 200);
+  await outsider.until(() => offeredToOutsider().length === 0);
+});

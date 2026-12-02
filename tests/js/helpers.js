@@ -236,9 +236,11 @@ export async function startUsagelessEngine(t, pauseMs = 0) {
 }
 
 // Whether a node has found out what it was going to about its models: no fingerprint is
-// still being worked out, and every model its owner shares has been asked whether it can chat.
+// still being worked out, and every model its owner shares publicly has been asked whether it
+// can chat. One whose license keeps it to groups, with no override, is asked only for a group.
+const reachesPublic = model => model.license.sharing === 'allowed' || model.public_override;
 export const settled = state => state.engines.every(engine => engine.models.every(model =>
-  !model.hashing && !(model.share_requested && model.shareable && model.capabilities === null)));
+  !model.hashing && !(model.share_requested && model.shareable && reachesPublic(model) && model.capabilities === null)));
 
 // An engine whose one model, `model`, refuses every chat (tests/chatless-engine.js). Resolves to { url, model }.
 export async function startChatlessEngine(t) {
@@ -285,7 +287,9 @@ export const tokenPriced = engine => ({ model_base_prices: { [engine.model]: TOK
 export const TOKEN_MAX_PRICE = DEFAULT_SETTINGS.max_price * TOKEN_PRICE.output / suggestedPrice(statSync(MODEL).size).output;
 
 // The settings of a node that uses an engine and offers its model to peers, at TOKEN_PRICE: models start private.
-export const sharing = engine => ({ engines: [engine.url], shared_models: [engine.model], ...tokenPriced(engine) });
+// The fixtures declare no license, so reaching the public network takes the owner's override.
+export const publicly = engine => ({ shared_models: [engine.model], public_override: [engine.model] });
+export const sharing = engine => ({ engines: [engine.url], ...publicly(engine), ...tokenPriced(engine) });
 
 // Who answered a reply (its `sidecar` object) without what changes from one reply to the next:
 // which exact model answered and how fast. Those are checked for their kind here, so a test can

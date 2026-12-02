@@ -6,7 +6,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { LICENSE_TERMS, PERMISSIONS, termsOf } from '../../server/license-terms.js';
-import { CHECK_STATUSES, InvalidLicenseOverrides, LICENSE_SOURCES, NOT_LOOKED_UP_REASONS, allowsSharing, licenseOf, loadLicenseOverrides, maySell, mayShare } from '../../server/licenses.js';
+import { CHECK_STATUSES, InvalidLicenseOverrides, LICENSE_SOURCES, NOT_LOOKED_UP_REASONS, allowsSharing, licenseOf, loadLicenseOverrides, maySell, mayShare, maySharePublicly } from '../../server/licenses.js';
 import { scratchDir } from './helpers.js';
 
 const UNKNOWN = { license: 'unknown', paid_serving: 'unknown', sharing: 'unknown', conditions: [], source_url: null };
@@ -43,7 +43,7 @@ test('a model is under the license it declares, whatever it is called', () => {
   });
 });
 
-test('a model under the Qwen Community License is never sold, and shared only when its owner asks', () => {
+test('a model under the Qwen Community License is never sold, shared only when its owner asks, and public only on the owner\'s override', () => {
   // As Qwen/Qwen3.8-Flash-Next's card declares it: the hub's `other`, with the name beside it and a link relative to the repository.
   const community = { id: 'other', name: 'qwen-community-1.0', link: null };
   const record = licenseOf(declaring(community));
@@ -51,9 +51,25 @@ test('a model under the Qwen Community License is never sold, and shared only wh
     LICENSE_TERMS['qwen-community-1.0'].name, 'forbidden', 'unknown', 'https://huggingface.co/Qwen/Qwen3.8-Flash-Next/raw/main/LICENSE',
   ]);
   assert.deepEqual([maySell(record), mayShare(record), allowsSharing(record)], [false, true, false]);
+  assert.deepEqual([maySharePublicly(record, false), maySharePublicly(record, true)], [false, true]);
 });
 
-test('every license says where it was read, and one that is undeclared or unread is shared for credit and never sold', () => {
+test('groups get any model whose license does not forbid sharing; the public network only one whose license allows it, or that its owner overrides, and never one whose license forbids it', () => {
+  for (const sharing of PERMISSIONS) {
+    for (const paid_serving of PERMISSIONS) {
+      for (const overridden of [false, true]) {
+        const record = { ...UNKNOWN, license: 'Some-License', sharing, paid_serving };
+        const label = JSON.stringify({ sharing, paid_serving, overridden });
+        assert.equal(mayShare(record), sharing !== 'forbidden', label);
+        assert.equal(maySharePublicly(record, overridden), sharing === 'allowed' || (sharing === 'unknown' && overridden), label);
+        // Whatever reaches the public network may also reach a group.
+        if (maySharePublicly(record, overridden)) assert.ok(mayShare(record), label);
+      }
+    }
+  }
+});
+
+test('every license says where it was read, and one that is undeclared or unread is shared with groups for credit, never publicly unless overridden, and never sold', () => {
   for (const id of Object.keys(LICENSE_TERMS)) {
     const record = licenseOf(declaring(hub(id)));
     assert.deepEqual(Object.keys(record).sort(), [...Object.keys(UNKNOWN), 'declared', 'provenance', 'base_check', 'stated_source'].sort(), id);
@@ -64,7 +80,7 @@ test('every license says where it was read, and one that is undeclared or unread
   }
   for (const unread of [null, hub('other'), hub('deepseek'), { id: 'other', name: 'modified-mit', link: null }]) {
     const record = licenseOf(declaring(unread));
-    assert.deepEqual([record.license, mayShare(record), maySell(record), record.declared], ['unknown', true, false, unread], JSON.stringify(unread));
+    assert.deepEqual([record.license, mayShare(record), maySharePublicly(record, false), maySell(record), record.declared], ['unknown', true, false, false, unread], JSON.stringify(unread));
   }
 });
 

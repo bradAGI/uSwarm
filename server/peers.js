@@ -17,7 +17,7 @@ import { receiptId } from '../lib/receipts.js';
 import { PUBLIC_CHANNEL } from './discovery.js';
 import { modelIdOf, publicName } from './engines.js';
 import { licenseKey, termsOf } from './license-terms.js';
-import { maySell, mayShare } from './licenses.js';
+import { maySell, mayShare, maySharePublicly } from './licenses.js';
 import { PaymentError } from './payments.js';
 import { ReceiptGossip } from './receipt-gossip.js';
 import { joinSwarm } from './swarm.js';
@@ -369,7 +369,7 @@ export class PeerNetwork extends EventEmitter {
     return listed ? { model_id: modelId, name: listed.name, fingerprint: listed.fingerprint, ollama_tag: listed.ollama_tag } : { model_id: modelId };
   }
 
-  // Whether the owner offers a local model to anyone, publicly or in a group, and its license does not forbid it. Models start private.
+  // Whether the owner offers a local model to anyone, publicly or in a group, and its license lets it go there. Models start private.
   wouldOffer(model) {
     return mayShare(this.#licenses(model)) && (this.#sharedPublicly(model) || this.#groups.list().some(group => group.shared_models.includes(model.name)));
   }
@@ -377,7 +377,7 @@ export class PeerNetwork extends EventEmitter {
   // Whether peers may use a local model: its owner shares it, its license lets them, and it has
   // shown it can do something a peer could ask of it.
   offers(model) {
-    return this.wouldOffer(model) && this.capabilitiesOffered(model).some(capability => SERVICES.includes(capability));
+    return this.wouldOffer(model) && this.#servesSomething(model);
   }
 
   // What peers are offered a local model for: what it showed it can do, but images only when
@@ -387,9 +387,21 @@ export class PeerNetwork extends EventEmitter {
     return CAPABILITIES.filter(capability => model.capabilities?.[capability] === true && (capability !== 'images' || takesImages));
   }
 
-  // A model shared publicly reaches nobody while this node is out of the public network.
+  // Whether strangers on the public network are offered a local model, as `offers` says for anyone.
+  offersPublicly(model) {
+    return this.#sharedPublicly(model) && this.#servesSomething(model);
+  }
+
+  // Whether a model showed it can do something a peer could ask of it.
+  #servesSomething(model) {
+    return this.capabilitiesOffered(model).some(capability => SERVICES.includes(capability));
+  }
+
+  // A model shared publicly reaches nobody while this node is out of the public network, and
+  // strangers only when its license allows that or its owner overrides it (`maySharePublicly`).
   #sharedPublicly(model) {
-    return this.#settings.get('public_network') && this.#settings.get('shared_models').includes(model.name);
+    return this.#settings.get('public_network') && this.#settings.get('shared_models').includes(model.name)
+      && maySharePublicly(this.#licenses(model), this.#settings.get('public_override').includes(model.name));
   }
 
   // What this node asks for one of its models right now, as `{ input, output }` in credits per million tokens.
@@ -643,7 +655,7 @@ export class PeerNetwork extends EventEmitter {
     for (const entry of this.#registry.entries()) {
       const { model } = entry;
       const toThisPeer = this.#sharedPublicly(model) || inGroups.has(model.name);
-      const serves = this.capabilitiesOffered(model).some(capability => SERVICES.includes(capability));
+      const serves = this.#servesSomething(model);
       if (toThisPeer && mayShare(this.#licenses(model)) && serves && !byId.has(model.model_id)) byId.set(model.model_id, entry);
     }
     return [...byId.values()];

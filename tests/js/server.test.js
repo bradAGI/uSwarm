@@ -439,6 +439,8 @@ test('a model listed for the first time is shared when its owner asks for new mo
   // What was listed while it was off is not new; of what is, the licenses that allow sharing decide.
   assert.deepEqual(await settings.noteListed(listed(['before', 'fresh', 'fresh', 'unknown-terms'])), ['fresh']);
   assert.deepEqual(settings.get('shared_models'), ['fresh']);
+  // Offering a model publicly in spite of its license is the owner's decision alone, never made for them.
+  assert.deepEqual(settings.get('public_override'), []);
   // A model its owner took back is not new the next time it is listed, in this run or after a restart.
   await settings.update({ shared_models: [] });
   const reopened = await SettingsStore.open(path);

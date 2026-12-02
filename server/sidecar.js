@@ -185,6 +185,8 @@ export class Sidecar extends EventEmitter {
   // (`better_supported`). `share_requested` is the owner's choice and `shared` whether
   // peers are offered the model: not when its license forbids sharing (`shareable`) or it
   // showed it can do nothing a peer could ask of it (`capabilities`, null until it was asked).
+  // `shared_publicly` is whether strangers on the public network are, which also needs a license
+  // known to allow sharing or the owner's `public_override`.
   // `sellable` says whether the model may be served for payment.
   #localModel({ former_id, ...model }, onNetwork) {
     const license = this.#licenses(model);
@@ -197,6 +199,8 @@ export class Sidecar extends EventEmitter {
       loaded: this.#loaded.of(model),
       share_requested: this.#settings.get('shared_models').includes(model.name),
       shared: this.#network.offers(model),
+      shared_publicly: this.#network.offersPublicly(model),
+      public_override: this.#settings.get('public_override').includes(model.name),
       price,
       // What the price would start from without an owner's price of its own (`settings.model_base_prices`).
       suggested_price: suggestedPrice(model.facts.active_bytes),

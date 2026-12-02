@@ -19,7 +19,7 @@ import { KNOWN_ENGINES, detectEngines } from '../../server/detect.js';
 import { modelIdOf } from '../../server/engines.js';
 import { startSidecar } from '../../server/app.js';
 import { DEFAULT_SETTINGS, MAX_SHARED_MODELS } from '../../server/settings.js';
-import { ALONE, CHAT, untimed, ENGINES, chatRequest, idOf, offering, pinned, replyOf, MODEL, MODEL_FINGERPRINT, MODEL_ID, ON_APPLE_SILICON, ROOT, joinAsPeer, openStream, request, pushedStateWhen, rewrittenGguf, scratchDir, settled, sha256OfFile, sharing, startChatlessEngine, startDht, startKeyedEngine, startOneAtATimeEngine, startNode, startNodeProcess, startRelay, startUnsteadyEngine, startUntil, startUsagelessEngine, stateWhen, tokenPriced, TOKEN_MAX_PRICE, TOKEN_PRICE, writtenGguf } from './helpers.js';
+import { ALONE, CHAT, untimed, ENGINES, chatRequest, idOf, offering, pinned, publicly, replyOf, MODEL, MODEL_FINGERPRINT, MODEL_ID, ON_APPLE_SILICON, ROOT, joinAsPeer, openStream, request, pushedStateWhen, rewrittenGguf, scratchDir, settled, sha256OfFile, sharing, startChatlessEngine, startDht, startKeyedEngine, startOneAtATimeEngine, startNode, startNodeProcess, startRelay, startUnsteadyEngine, startUntil, startUsagelessEngine, stateWhen, tokenPriced, TOKEN_MAX_PRICE, TOKEN_PRICE, writtenGguf } from './helpers.js';
 import { signedReceipt } from './receipt-fixtures.js';
 
 const TIMEOUT_MS = 300_000;
@@ -552,7 +552,8 @@ test('a model is shared and sold by the license its file declares, until its own
   ]);
   const swarm = { ...ALONE, nostr_relays: [relay.url] };
   const engines = [kept, open, silent];
-  const everything = { engines: engines.map(engine => engine.url), shared_models: engines.map(engine => engine.model) };
+  // Its owner offers the one with no license publicly on their own word.
+  const everything = { engines: engines.map(engine => engine.url), shared_models: engines.map(engine => engine.model), public_override: [silent.model] };
   const dataDir = await scratchDir();
   const verdicts = node => Object.fromEntries(node.sidecar.state().engines.flatMap(engine => engine.models)
     .map(model => [model.name, [model.license.license, model.shared, model.shareable, model.sellable, model.license.provenance.source]]));
@@ -620,7 +621,7 @@ test('settings apply at once, survive a restart, and bad ones change nothing', {
   const stored = await readFile(join(dataDir, 'settings.json'), 'utf8');
   for (const bad of [{ newcomer_credit: -5 }, { newcomer_credit: 0 }, { receipt_credit_cap: -1 }, { receipt_credit_cap: 1.5 }, { newcomer_credit_budget: '9' }, { newcomer_credit_budget: 100 }, { max_tokens: 0 }, { max_concurrent: 0 }, { max_concurrent: 1.5 }, { engines: ['ftp://x'] }, { nostr_relays: 'ws://x' }, { nostr_relays: ['https://x'] }, { iroh_relays: ['wss://x'] }, { dht_bootstrap: 'x:1' }, { dht_bootstrap: ['x'] }, { dht_bootstrap: ['x:0'] }, { dht_bootstrap: ['x:65536'] }, { dht_bootstrap: ['http://x:1'] }, { nickname: 'x'.repeat(25) }, { color: 'red' },
     { price_floor: 0 }, { price_ceiling: 0.5 }, { max_price: '4' }, { price_cap_per_million: 0 }, { price_cap_per_million: 1.5 }, { moderation_model: null }, { moderation_model: 'x'.repeat(257) },
-    { shared_models: engine.model }, { shared_models: [7] }, { shared_models: Array(MAX_SHARED_MODELS + 1).fill(engine.model) }, { private_models: [] }]) {
+    { shared_models: engine.model }, { shared_models: [7] }, { shared_models: Array(MAX_SHARED_MODELS + 1).fill(engine.model) }, { public_override: engine.model }, { public_override: [7] }, { private_models: [] }]) {
     const refused = await request(node, 'PUT', '/api/settings', { nickname: 'changed', ...bad });
     assert.equal(refused.status, 400, JSON.stringify(bad));
     assert.deepEqual(Object.keys(refused.body.error.errors), Object.keys(bad));
@@ -767,7 +768,7 @@ test('a model whose size the node cannot read is priced, advertised and bought b
   const stated = 66e9;
   const price = suggestedPrice(stated);
   const providerDir = await scratchDir();
-  const provider = await startNode(t, { ...pinned(relay), engines: [engine.url], shared_models: [engine.model], model_sizes: { [engine.model]: stated } }, providerDir);
+  const provider = await startNode(t, { ...pinned(relay), engines: [engine.url], ...publicly(engine), model_sizes: { [engine.model]: stated } }, providerDir);
   // The buyer keeps its default limits, holds no copy, and sees nobody else serving the model:
   // the size the provider advertises is all its yardstick has.
   const consumer = await startNode(t, { ...pinned(relay), max_price: DEFAULT_SETTINGS.max_price });
@@ -801,7 +802,7 @@ test('a mixture-of-experts model is priced, advertised and bought by the part of
   const price = suggestedPrice(activeBytes);
   assert.ok(price.output < suggestedPrice(fileBytes).output / 2, 'the experts a token skips are most of this file');
 
-  const provider = await startNode(t, { ...pinned(relay), engines: [engine.url], shared_models: [engine.model] });
+  const provider = await startNode(t, { ...pinned(relay), engines: [engine.url], ...publicly(engine) });
   const [own] = provider.sidecar.state().engines[0].models;
   assert.deepEqual([own.facts.source, own.facts.file_bytes, own.facts.active_bytes, own.facts.size_stated], ['gguf-file', fileBytes, activeBytes, false]);
   assert.deepEqual([own.price, own.suggested_price], [price, price]);
@@ -826,8 +827,8 @@ test('credit earned by serving one peer is honored by a peer of that peer, a str
   const swarm = { ...pinned(relay), engines: [engine.url], ...tokenPriced(engine) };
   const modelId = MODEL_ID;
   const price = MODEL_PRICE;
-  const kept = { shared_models: [] };
-  const shared = { shared_models: [engine.model] };
+  const kept = { shared_models: [], public_override: [engine.model] };
+  const shared = publicly(engine);
   // Less than any request costs, so that C serves nobody on trust alone.
   const allowance = 1;
   const a = await startNode(t, { ...swarm, ...shared, nickname: 'a' });
@@ -898,8 +899,8 @@ test('standing earned once is honored by each provider only up to its cap at a t
   const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
   const swarm = { ...pinned(relay), engines: [engine.url], ...tokenPriced(engine) };
   const modelId = MODEL_ID;
-  const kept = { shared_models: [] };
-  const shared = { shared_models: [engine.model] };
+  const kept = { shared_models: [], public_override: [engine.model] };
+  const shared = publicly(engine);
   // The spender's requests: long enough that the others arrive while the first is still being generated.
   const spendTokens = 96;
   const worstCase = cost(worstCaseTokens(chatRequest(spendTokens)), MODEL_PRICE);
@@ -1180,7 +1181,7 @@ test('a provider that goes silent mid-reply is given up on, and one whose receip
 
 test('a reply from an engine that reports no token usage is handed over as cut short, and nobody is billed for it', { timeout: TIMEOUT_MS }, async t => {
   const [engineUrl, relay] = await Promise.all([startUsagelessEngine(t), startRelay(t)]);
-  const provider = await startNode(t, { ...pinned(relay), engines: [engineUrl], shared_models: ['unmetered-stories'] });
+  const provider = await startNode(t, { ...pinned(relay), engines: [engineUrl], shared_models: ['unmetered-stories'], public_override: ['unmetered-stories'] });
   const consumer = await startNode(t, pinned(relay));
   const { network_models: [model] } = await stateWhen(consumer, state => state.network_models.length > 0);
 
@@ -1313,7 +1314,7 @@ test('a price that demand raised is still posted after its node restarts', { tim
   const [engineUrl, relay] = await Promise.all([startUsagelessEngine(t, 500), startRelay(t)]);
   const swarm = { ...ALONE, nostr_relays: [relay.url], spot_check_every: 0 };
   const providerDir = await scratchDir();
-  let provider = await startNode(t, { ...swarm, engines: [engineUrl], shared_models: ['unmetered-stories'], max_concurrent: 1 }, providerDir);
+  let provider = await startNode(t, { ...swarm, engines: [engineUrl], shared_models: ['unmetered-stories'], public_override: ['unmetered-stories'], max_concurrent: 1 }, providerDir);
   const consumer = await startNode(t, swarm);
   const postedPrice = () => provider.sidecar.state().engines[0].models[0].price;
   const basePrice = postedPrice();
@@ -1510,7 +1511,7 @@ test('a model that cannot chat is found out when its owner shares it, never befo
 
   // Nothing is asked of a model that stays private: an engine would have to load it to answer.
   assert.deepEqual(models(provider), { [engine.model]: [null, false, false], [speech.model]: [null, false, false] });
-  await provider.sidecar.updateSettings({ shared_models: [engine.model, speech.model] });
+  await provider.sidecar.updateSettings({ shared_models: [engine.model, speech.model], public_override: [engine.model, speech.model] });
   await stateWhen(provider, settled);
   assert.deepEqual(models(provider), { [engine.model]: [true, true, true], [speech.model]: [false, true, false] });
 
@@ -1536,7 +1537,7 @@ test('an engine that serves one request at a time learns what every shared model
   const names = node.sidecar.state().engines[0].models.map(model => model.name);
   assert.ok(names.length > 1);
 
-  await node.sidecar.updateSettings({ shared_models: names });
+  await node.sidecar.updateSettings({ shared_models: names, public_override: names });
   const state = await stateWhen(node, settled);
   assert.deepEqual(state.engines[0].models.map(model => [model.name, model.shared]), names.map(name => [name, true]));
 });

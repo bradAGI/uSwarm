@@ -8,7 +8,7 @@ import { copyFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { modelIdOf } from '../../server/engines.js';
-import { ROOT, chatRequest, pinned, scratchDir, sha256OfFile, startKeyedEngine, startNode, startRelay, stateWhen, tokenPriced } from './helpers.js';
+import { ROOT, chatRequest, pinned, publicly, scratchDir, sha256OfFile, startKeyedEngine, startNode, startRelay, stateWhen, tokenPriced } from './helpers.js';
 import { MOE_RAD, writtenRad } from './rad-file.js';
 
 const TIMEOUT_MS = 120_000;
@@ -23,7 +23,7 @@ test('a model radiance serves from a container in a mapped folder reaches peers 
   const fingerprint = { kind: 'sha256', value: await sha256OfFile(file) };
 
   // The node starts once the container has been hashed and its model asked what it can do.
-  const provider = await startNode(t, { ...pinned(relay), engines: [engine.url], engine_paths: { [engine.url]: { '/models': folder } }, shared_models: [engine.model], ...tokenPriced(engine) });
+  const provider = await startNode(t, { ...pinned(relay), engines: [engine.url], engine_paths: { [engine.url]: { '/models': folder } }, ...publicly(engine), ...tokenPriced(engine) });
   const [own] = provider.sidecar.state().engines[0].models;
   assert.deepEqual(
     [own.model_id, own.verified, own.facts.source, own.facts.format, own.facts.converted_from, own.facts.context_length, own.facts.quantization.label, own.license.license, own.shared],

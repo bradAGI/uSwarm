@@ -261,7 +261,7 @@ test('a request falls back on the models it lists, in order, when one finds no p
   const [stories, busy, unmetered] = await Promise.all([
     startNode(t, { ...pinned(relay), ...sharing(storiesEngine) }),
     startNode(t, { ...pinned(relay), ...sharing(otherEngine) }),
-    startNode(t, { ...pinned(relay), engines: [unmeteredUrl], shared_models: ['unmetered-stories'] }),
+    startNode(t, { ...pinned(relay), engines: [unmeteredUrl], shared_models: ['unmetered-stories'], public_override: ['unmetered-stories'] }),
   ]);
   // Its owner has stopped serving peers: it still lists the model, and refuses every request as busy.
   busy.sidecar.toggleSharing();
@@ -304,7 +304,7 @@ test('what a provider answered is kept per model: each offer has its own speed a
     ENGINES['llama-server'](t, other, { alias: 'other' }),
   ]);
   const serving = (nickname, ...engines) => startNode(t, {
-    ...pinned(relay), nickname, engines: engines.map(engine => engine.url), shared_models: engines.map(engine => engine.model),
+    ...pinned(relay), nickname, engines: engines.map(engine => engine.url), shared_models: engines.map(engine => engine.model), public_override: engines.map(engine => engine.model),
     model_base_prices: Object.fromEntries(engines.map(engine => [engine.model, TOKEN_PRICE])),
   });
   const [first, second] = await Promise.all([serving('first', fastFixture, slowOther), serving('second', slowFixture, fastOther)]);
