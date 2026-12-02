@@ -148,9 +148,14 @@ test('a peer may draw its allowance, plus its standing through peers this node w
   // The line is what a reservation is held against: all of it, counting what is already held, and not a credit more.
   assert.equal(node.accounting.reserve(earner.peerId, ALLOWANCE + 27), null);
   const release = node.accounting.reserve(earner.peerId, ALLOWANCE + 20);
+  // What the peer is told it may still draw is exactly what one more reservation could take.
+  assert.equal(node.accounting.creditLeft(earner.peerId), 6);
   assert.equal(node.accounting.reserve(earner.peerId, 7), null);
-  assert.ok(node.accounting.reserve(earner.peerId, 6));
+  const last = node.accounting.reserve(earner.peerId, 6);
+  assert.equal(node.accounting.creditLeft(earner.peerId), 0);
+  last();
   release();
+  assert.equal(node.accounting.creditLeft(earner.peerId), line(earner));
   assert.equal(node.accounting.reserve(stranger.peerId, ALLOWANCE + 1), null);
 
   // Standing that rests on others' receipts counts only up to the cap.

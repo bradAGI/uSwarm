@@ -136,6 +136,7 @@ async function wireSamples() {
     { type: 'cancel', job_id },
     { type: 'response', job_id, usage: { completion_tokens: 2, prompt_tokens: 1 }, finish_reason: 'tool_calls' },
     { type: 'response', job_id, error: protocol.BUSY_REFUSAL },
+    { type: 'credit', credit: 2048 },
     { type: 'receipt_offer', job_id, offer },
     { type: 'receipt_signed', job_id, receipt },
     { type: 'receipt_summary', ids: [await receipts.receiptId(receipt)] },

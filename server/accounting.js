@@ -125,6 +125,12 @@ export class Accounting extends EventEmitter {
     return this.#ledger.reserve(peerId, credits, this.#lineOf(peerId, forSale));
   }
 
+  // How many credits a peer could still set aside for a request of a model that is not sold:
+  // its line less what its requests in flight hold. It is what the peer is told it may spend here.
+  creditLeft(peerId) {
+    return Math.max(0, this.#lineOf(peerId, false) - this.#ledger.held(peerId));
+  }
+
   // How much credit a peer would have to buy for a request of `credits`, for a model that may
   // be sold, to fit its line `TOP_UP_REQUESTS` times over. What it buys pays first for what it
   // was already served, so a peer this node extends credit to pays after the fact, a little at

@@ -8,7 +8,7 @@ import { request as httpRequest } from 'node:http';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { basename, dirname, join, relative } from 'node:path';
 
-import { DEFAULT_REFUSE_THRESHOLD, billedRequest, worstCaseTokens } from '../../lib/credits.js';
+import { DEFAULT_REFUSE_THRESHOLD, billedRequest, longestReplyWithin, worstCaseTokens } from '../../lib/credits.js';
 import { TOKENS_PER_PRICE, cost, postedPrice, suggestedPrice } from '../../lib/pricing.js';
 import { COUNTERSIGN_REFUSAL, CREDIT_REFUSAL } from '../../lib/protocol.js';
 import { RECENT_REQUESTS } from '../../lib/provider-score.js';
@@ -595,10 +595,10 @@ test('a model is shared and sold by the license its file declares, until its own
 test('options given on the command line are saved as settings', { timeout: TIMEOUT_MS }, async t => {
   const dataDir = await scratchDir();
   const options = ['--port', '0', '--data-dir', dataDir, '--nostr-relays', '', '--dht-bootstrap', '127.0.0.1:9,localhost:10', '--iroh-relays', 'http://127.0.0.1:9', '--max-tokens', '64', '--max-concurrent', '3',
-    '--price-floor', '1.5', '--price-ceiling', '6', '--max-price', '2.5', '--max-price-per-million', '99000000', '--share', 'one-model', '--share', 'another/model', '--moderation-model', 'llama-guard3:1b', '--refuse-threshold=-500', '--unconfirmed-credit-cap', '300', '--newcomer-budget', '900', '--no-license-lookup', '--spot-check-every', '20', '--no-public-network'];
+    '--price-floor', '1.5', '--price-ceiling', '6', '--max-price', '2.5', '--max-price-per-million', '99000000', '--share', 'one-model', '--share', 'another/model', '--share-new-models', '--moderation-model', 'llama-guard3:1b', '--refuse-threshold=-500', '--unconfirmed-credit-cap', '300', '--newcomer-budget', '900', '--no-license-lookup', '--spot-check-every', '20', '--no-public-network'];
   await startUntil(t, process.execPath, [join(ROOT, 'server/node.js'), ...options], 'stdout', '"ready"');
   const saved = await readJson(join(dataDir, 'settings.json'));
-  const expected = { max_tokens: 64, max_concurrent: 3, price_floor: 1.5, price_ceiling: 6, max_price: 2.5, max_price_per_million: 99_000_000, shared_models: ['one-model', 'another/model'], moderation_model: 'llama-guard3:1b', refuse_threshold: -500, unconfirmed_credit_cap: 300, newcomer_budget: 900, license_lookup: false, spot_check_every: 20, public_network: false, nostr_relays: [], dht_bootstrap: ['127.0.0.1:9', 'localhost:10'], iroh_relays: ['http://127.0.0.1:9'] };
+  const expected = { max_tokens: 64, max_concurrent: 3, price_floor: 1.5, price_ceiling: 6, max_price: 2.5, max_price_per_million: 99_000_000, shared_models: ['one-model', 'another/model'], share_new_models: true, moderation_model: 'llama-guard3:1b', refuse_threshold: -500, unconfirmed_credit_cap: 300, newcomer_budget: 900, license_lookup: false, spot_check_every: 20, public_network: false, nostr_relays: [], dht_bootstrap: ['127.0.0.1:9', 'localhost:10'], iroh_relays: ['http://127.0.0.1:9'] };
   assert.deepEqual(Object.fromEntries(Object.keys(expected).map(key => [key, saved[key]])), expected);
 });
 
@@ -698,6 +698,34 @@ async function linkTo(peer, node) {
   return find();
 }
 const missing = path => assert.rejects(stat(path), { code: 'ENOENT' });
+
+test('a provider tells each peer how much it may spend there, and a request refused for lack of credit says how long a reply that credit holds', { timeout: TIMEOUT_MS }, async t => {
+  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
+  const provider = await startNode(t, { ...pinned(relay), ...sharing(engine), nickname: 'provider' });
+  const consumer = await startNode(t, pinned(relay));
+  await offering(consumer, provider);
+  const toSpend = state => peerRow(state, idOf(provider))?.credit_to_spend;
+  // A newcomer is told of its allowance as soon as the two meet.
+  const allowance = -DEFAULT_REFUSE_THRESHOLD;
+  await stateWhen(consumer, state => toSpend(state) === allowance);
+  assert.equal(peerRow(provider.sidecar.state(), idOf(consumer)).credit, allowance);
+
+  // A reply that could cost more than that is refused, with the longest that it holds.
+  const long = 2 * allowance;
+  const refused = await askPeers(consumer, MODEL_ID, long);
+  assert.equal(refused.status, 502);
+  assert.ok(refused.body.error.message.includes(CREDIT_REFUSAL), refused.body.error.message);
+  const shorter = longestReplyWithin(chatRequest(long), allowance, TOKEN_PRICE);
+  assert.ok(shorter > 0 && shorter < long);
+  assert.deepEqual([refused.body.error.code, refused.body.error.retry_max_tokens], ['insufficient_credit', shorter]);
+  // One token more is still refused; at that length the reply is answered.
+  const tooLong = await askPeers(consumer, MODEL_ID, shorter + 1);
+  assert.deepEqual([tooLong.status, tooLong.body.error.retry_max_tokens], [502, shorter]);
+  const answered = await askPeers(consumer, MODEL_ID, shorter);
+  assert.equal(answered.status, 200, JSON.stringify(answered.body));
+  // What the reply cost is gone from what the consumer is told it may spend.
+  await stateWhen(consumer, state => toSpend(state) === allowance - answered.body.sidecar.credits);
+});
 
 test('a model is offered and billed at the price its owner set, demand moves it as any price, and it survives a restart', { timeout: TIMEOUT_MS }, async t => {
   const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
@@ -1524,6 +1552,34 @@ test('models start private, and a node that shared every model before sharing wa
   await upgraded.close();
   const restarted = await startNode(t, {}, dataDir);
   assert.deepEqual(chosen(restarted), { [first.model]: [true, true], 'kept-stories': [false, false], 'later-stories': [false, false] });
+});
+
+test('an owner who has new models shared gets each one shared the first time an engine lists it, when its license allows', { timeout: TIMEOUT_MS }, async t => {
+  const [first, allowed, unstated] = await Promise.all([
+    ENGINES['llama-server'](t), ENGINES['llama-server'](t, MODEL, { alias: 'allowed-stories' }), ENGINES['llama-server'](t, MODEL, { alias: 'unstated-stories' }),
+  ]);
+  const dataDir = await scratchDir();
+  // The fixture declares no license: the owner states terms that allow sharing for two of its names.
+  const terms = { license: 'Apache-2.0', sharing: 'allowed', paid_serving: 'allowed' };
+  await writeFile(join(dataDir, 'licenses.json'), JSON.stringify({ [first.model]: terms, 'allowed-stories': terms }));
+  const chosen = node => Object.fromEntries(node.sidecar.state().engines.flatMap(engine => engine.models).map(model => [model.name, model.share_requested]));
+  const node = await startNode(t, { ...ALONE, engines: [first.url] }, dataDir);
+  // Listed while the owner had not asked for it, the first model stays private when it is turned on.
+  await node.sidecar.updateSettings({ share_new_models: true });
+  assert.deepEqual(chosen(node), { [first.model]: false });
+
+  // Of the models that turn up afterwards, the one whose license allows it is shared, and peers are offered it.
+  await node.sidecar.updateSettings({ engines: [first.url, allowed.url, unstated.url] });
+  assert.deepEqual(chosen(node), { [first.model]: false, 'allowed-stories': true, 'unstated-stories': false });
+  await stateWhen(node, state => state.engines.flatMap(engine => engine.models).find(model => model.name === 'allowed-stories').shared);
+  assert.deepEqual((await readJson(join(dataDir, 'settings.json'))).shared_models, ['allowed-stories']);
+
+  // It was new once: taken back by its owner, it stays private when listed again and after a restart.
+  await node.sidecar.updateSettings({ shared_models: [] });
+  await node.sidecar.refreshEngines();
+  await node.close();
+  const restarted = await startNode(t, {}, dataDir);
+  assert.deepEqual(chosen(restarted), { [first.model]: false, 'allowed-stories': false, 'unstated-stories': false });
 });
 
 test('an owner whose copy no peer serves is told when enough peers serve another copy that goes by the same name', { timeout: TIMEOUT_MS }, async t => {

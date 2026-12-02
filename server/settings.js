@@ -15,6 +15,10 @@ const MAX_PORT = 65535;
 export const MAX_SHARED_MODELS = 256;
 // The setting that listed the models kept from peers, when every other model was shared.
 const LEGACY_PRIVATE_MODELS = 'private_models';
+// Kept in the same file but no setting: the names of the models the engines have listed, so
+// that a model is new only the first time (`SettingsStore.noteListed`). The oldest go first past the limit.
+const LISTED_MODELS = 'listed_models';
+const MAX_LISTED_MODELS = 4 * MAX_SHARED_MODELS;
 const OWNER_ONLY = 0o600;
 // `payment_facilitator` when the node submits transfers itself instead of naming a facilitator's URL.
 export const SELF_FACILITATOR = 'self';
@@ -61,6 +65,9 @@ export const DEFAULT_SETTINGS = {
   max_tokens: 2048,
   // Names of models, as the engines report them, that are offered to peers. A model is private until its owner lists it here.
   shared_models: [],
+  // Share a model the engines list for the first time, without being asked, when its license
+  // is known to allow sharing. Off: every model is private until its owner shares it.
+  share_new_models: false,
   // The owner's base price of a model, by the name its engine reports, as { input, output } in
   // whole credits per million tokens read and written. Either part may be left out, and is then
   // the one its size suggests (lib/pricing.js). Demand moves it like any other.
@@ -172,7 +179,8 @@ function isHostAndPort(value) {
 }
 
 const isPeerIdList = v => Array.isArray(v) && v.length <= MAX_OWN_MACHINES && v.every(id => typeof id === 'string' && PEER_ID.test(id));
-const isModelList = v => Array.isArray(v) && v.length <= MAX_SHARED_MODELS && v.every(name => typeof name === 'string');
+const isNameList = most => v => Array.isArray(v) && v.length <= most && v.every(name => typeof name === 'string');
+const isModelList = isNameList(MAX_SHARED_MODELS);
 const isMap = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isEngineKeys = v => isMap(v) && Object.keys(v).length <= MAX_URLS
   && Object.entries(v).every(([url, key]) => isUrl(url, ['http:', 'https:']) && typeof key === 'string' && key.length <= MAX_ENGINE_KEY_LENGTH && ENGINE_KEY.test(key));
@@ -221,6 +229,7 @@ const RULES = {
   spot_check_every: [v => Number.isSafeInteger(v) && v >= 0, 'Must be a whole number of requests, or 0 for no spot checks'],
   spot_checks_per_minute: [v => Number.isInteger(v) && v >= 0 && v <= MAX_SPOT_CHECKS_PER_MINUTE, `Must be a whole number from 0 to ${MAX_SPOT_CHECKS_PER_MINUTE}`],
   shared_models: [isModelList, `Must be a list of at most ${MAX_SHARED_MODELS} model names`],
+  share_new_models: boolean,
   model_sizes: [isPerModel(isWholeAmount), `Must map at most ${MAX_SHARED_MODELS} model names each to a size in whole bytes, 1 or more`],
   model_prices: [isPerModel(isOwnerPrice), `Must map at most ${MAX_SHARED_MODELS} model names each to { input, output }: whole numbers of credits per million tokens, 1 or more, either of which may be left out`],
   license_lookup: boolean,
@@ -305,11 +314,13 @@ export class SettingsStore {
   #path;
   #values;
   #legacyPrivate;
+  #listed;
 
-  constructor(path, values, legacyPrivate) {
+  constructor(path, values, legacyPrivate, listed) {
     this.#path = path;
     this.#values = values;
     this.#legacyPrivate = legacyPrivate;
+    this.#listed = listed;
   }
 
   static async open(path) {
@@ -319,15 +330,16 @@ export class SettingsStore {
     } catch (e) {
       if (e.code !== 'ENOENT') throw e;
     }
-    const { [LEGACY_PRIVATE_MODELS]: legacyPrivate, ...current } = stored;
+    const { [LEGACY_PRIVATE_MODELS]: legacyPrivate, [LISTED_MODELS]: listed = [], ...current } = stored;
     if (legacyPrivate !== undefined && !isModelList(legacyPrivate)) throw new InvalidSettings({ [LEGACY_PRIVATE_MODELS]: RULES.shared_models[1] });
+    if (!isNameList(MAX_LISTED_MODELS)(listed)) throw new InvalidSettings({ [LISTED_MODELS]: `Must be a list of at most ${MAX_LISTED_MODELS} model names` });
     // A file written by another version may hold settings this one does not have. Those are
     // left out, so an upgrade never stops a node; a known setting with a bad value still does.
     const isKnown = key => Object.hasOwn(RULES, key);
     const unknown = Object.keys(current).filter(key => !isKnown(key));
     if (unknown.length) console.warn(`[settings] ignored stored settings this version does not have: ${unknown.join(', ')}`);
     const values = applySettings(DEFAULT_SETTINGS, Object.fromEntries(Object.entries(current).filter(([key]) => isKnown(key))));
-    return new SettingsStore(path, values, legacyPrivate ?? null);
+    return new SettingsStore(path, values, legacyPrivate ?? null, listed);
   }
 
   get(key) {
@@ -360,9 +372,30 @@ export class SettingsStore {
     console.warn(`[settings] sharing is now chosen model by model: ${shared.length} of the ${names.length} models the engines list stay shared, the rest are private`);
   }
 
+  // Notes the models the engines list now, as { name, allowed }, where `allowed` says whether
+  // the model's license is known to allow sharing it. Of those never listed before, the allowed
+  // ones are shared when `share_new_models` is on. Every name is remembered either way, so a
+  // model is new once: turning the setting on later, or a model its owner took back, shares
+  // nothing that was listed before. Resolves to the names it shared.
+  async noteListed(models) {
+    const fresh = [...new Map(models.filter(({ name }) => !this.#listed.includes(name)).map(model => [model.name, model])).values()];
+    if (!fresh.length) return [];
+    const wanted = this.#values.share_new_models ? fresh.filter(model => model.allowed && !this.#values.shared_models.includes(model.name)).map(model => model.name) : [];
+    const sharedModels = [...this.#values.shared_models, ...wanted].slice(0, MAX_SHARED_MODELS);
+    const shared = wanted.filter(name => sharedModels.includes(name));
+    this.#listed = [...this.#listed, ...fresh.map(model => model.name)].slice(-MAX_LISTED_MODELS);
+    await this.#save(applySettings(this.#values, { shared_models: sharedModels }));
+    if (shared.length) console.warn(`[settings] shared new models, as their licenses allow: ${shared.join(', ')}`);
+    return shared;
+  }
+
   async #save(next) {
     // Until the old list has been carried over it stays in the file, so a node that stops first loses nothing.
-    const stored = this.#legacyPrivate ? { ...next, [LEGACY_PRIVATE_MODELS]: this.#legacyPrivate } : next;
+    const stored = {
+      ...next,
+      ...(this.#listed.length && { [LISTED_MODELS]: this.#listed }),
+      ...(this.#legacyPrivate && { [LEGACY_PRIVATE_MODELS]: this.#legacyPrivate }),
+    };
     // Through a rename, so a crash never leaves half a file. Readable by its owner only: an RPC URL can carry a key.
     await writeFile(`${this.#path}.tmp`, JSON.stringify(stored, null, 2), { mode: OWNER_ONLY });
     await rename(`${this.#path}.tmp`, this.#path);

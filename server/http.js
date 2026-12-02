@@ -24,6 +24,7 @@ const STATIC_FILES = {
   '/lib/conversations.js': ['lib/conversations.js', 'text/javascript; charset=utf-8'],
   '/lib/html.js': ['lib/html.js', 'text/javascript; charset=utf-8'],
   '/lib/markdown.js': ['lib/markdown.js', 'text/javascript; charset=utf-8'],
+  '/lib/model-status.js': ['lib/model-status.js', 'text/javascript; charset=utf-8'],
   '/lib/money.js': ['lib/money.js', 'text/javascript; charset=utf-8'],
   '/lib/sse.js': ['lib/sse.js', 'text/javascript; charset=utf-8'],
 };
@@ -297,7 +298,8 @@ export function createHttpServer(sidecar) {
       if (!request.complete) response.setHeader('Connection', 'close');
       const { pathname } = new URL(request.url, 'http://localhost');
       if (speaksAnthropic(request, pathname)) return sendJson(response, status, anthropic.errorBody(status, message));
-      sendJson(response, status, openai.errorBody(status, message, e instanceof InvalidSettings ? { errors: e.errors } : {}));
+      const details = e instanceof InvalidSettings ? { errors: e.errors } : e instanceof ChatError ? e.details : {};
+      sendJson(response, status, openai.errorBody(status, message, details));
     });
   });
 }

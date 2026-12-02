@@ -6,18 +6,19 @@ import { Reply } from '../lib/protocol.js';
 import { betterSupportedCopy, fetchOf } from '../lib/standard-copy.js';
 import { MAX_UNSIGNED_IN_A_ROW } from './accounting.js';
 import { EngineError, modelIdOf } from './engines.js';
-import { maySell, mayShare } from './licenses.js';
+import { LOOKING_UP, allowsSharing, maySell, mayShare } from './licenses.js';
 import { csvField } from './payments.js';
-import { PeerDeclinedContent, PeerError, PeerIncapable, PeerUnavailable } from './peers.js';
+import { PeerDeclinedContent, PeerError, PeerIncapable, PeerShortOfCredit, PeerUnavailable } from './peers.js';
 import { InvalidSettings } from './settings.js';
 
 export const CHAT_MODES = ['auto', 'local', 'p2p'];
 
-// A chat that could not be answered, with the HTTP status that says why.
+// A chat that could not be answered, with the HTTP status that says why and any `details` a client can act on.
 export class ChatError extends Error {
-  constructor(status, message) {
+  constructor(status, message, details = {}) {
     super(message);
     this.status = status;
+    this.details = details;
   }
 }
 
@@ -27,6 +28,9 @@ const CONTENT_REFUSED_STATUS = 422;
 // Answers a request that needs what no peer serving the model does with it (tools, images,
 // embeddings...): the client asked for something this model cannot give it here.
 const INCAPABLE_STATUS = 400;
+// Says that every peer serving the model refused for lack of credit; `retry_max_tokens` beside
+// it is the longest reply the credit they told of would hold, or null when it holds none.
+export const INSUFFICIENT_CREDIT = 'insufficient_credit';
 
 // Settings the swarm is joined with; it is joined afresh when one changes.
 const NETWORK_SETTINGS = ['nostr_relays', 'dht_bootstrap', 'iroh_relays'];
@@ -270,6 +274,9 @@ export class Sidecar extends EventEmitter {
     await this.#loaded.check();
     // Does something only at the first listing after an upgrade from a version in which every model was shared.
     await this.#settings.carryOverSharing(this.#registry.models().map(model => model.name));
+    // A model whose license is still being looked up is noted once the answer is in, which lists the engines again.
+    const known = this.#registry.models().map(model => ({ model, license: this.#licenses(model) })).filter(({ license }) => license.provenance.status !== LOOKING_UP);
+    await this.#settings.noteListed(known.map(({ model, license }) => ({ name: model.name, allowed: allowsSharing(license) })));
     this.#modelsChanged();
   }
 
@@ -387,6 +394,7 @@ export class Sidecar extends EventEmitter {
       if (e instanceof PeerDeclinedContent) throw new ChatError(CONTENT_REFUSED_STATUS, e.message);
       if (e instanceof PeerIncapable) throw new ChatError(INCAPABLE_STATUS, e.message);
       if (e instanceof PeerUnavailable) throw new ChatError(503, e.message);
+      if (e instanceof PeerShortOfCredit) throw new ChatError(502, e.message, { code: INSUFFICIENT_CREDIT, retry_max_tokens: e.retryMaxTokens });
       if (e instanceof EngineError || e instanceof PeerError) throw new ChatError(502, e.message);
       throw e;
     }

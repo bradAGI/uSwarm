@@ -26,7 +26,8 @@ export const LICENSE_SOURCES = ['model-file', 'ollama', 'local-card', 'hugging-f
 // What came of looking for a model's license (the `status` of a check, see licenseOf):
 // a license was found; the source was read and states none; looking it up failed; the
 // lookup is under way; or nothing was looked at, for one of NOT_LOOKED_UP_REASONS.
-export const CHECK_STATUSES = ['stated', 'none-stated', 'failed', 'looking-up', 'not-looked-up'];
+export const LOOKING_UP = 'looking-up';
+export const CHECK_STATUSES = ['stated', 'none-stated', 'failed', LOOKING_UP, 'not-looked-up'];
 // The owner turned lookups off; nothing this node can read says where the model came
 // from; or the engine is on another machine, whose files this node cannot read.
 export const NOT_LOOKED_UP_REASONS = ['lookup-off', 'not-hugging-face', 'remote-engine'];
@@ -43,6 +44,8 @@ const PERMISSION_FIELDS = ['paid_serving', 'sharing'];
 // license is known to allow that.
 export const mayShare = record => record.sharing !== 'forbidden';
 export const maySell = record => record.paid_serving === 'allowed';
+// Whether the license is known to let the model be shared: what sharing a model unasked needs.
+export const allowsSharing = record => record.sharing === 'allowed';
 
 const stricter = (a, b) => (STRICTNESS.indexOf(a) >= STRICTNESS.indexOf(b) ? a : b);
 

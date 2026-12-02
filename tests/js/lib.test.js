@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { esc } from '../../lib/html.js';
 import { ACTIVITY_PERIODS, activityRows, dayOf, summarize } from '../../lib/activity.js';
-import { IMAGE_PROMPT_TOKENS, billedPromptTokens, billedRequest, billedTokens, interruptedTokens, promptTokenBound, textTokenBound, worstCaseTokens } from '../../lib/credits.js';
+import { IMAGE_PROMPT_TOKENS, billedPromptTokens, billedRequest, billedTokens, interruptedTokens, longestReplyWithin, promptTokenBound, textTokenBound, worstCaseTokens } from '../../lib/credits.js';
 import { fromBaseUnits, perMillionTokens, sumDecimals, toBaseUnits } from '../../lib/money.js';
 import { MAX_PAYMENT_OPTIONS } from '../../lib/payment-wire.js';
 import {
@@ -460,6 +460,25 @@ test('a request is billed for its prompt too: from the text both ends hold, capp
   }
 });
 
+test('the reply suggested within a credit is the longest shorter one whose worst case fits it, or none when not even one token does', () => {
+  const random = generator(11);
+  for (let i = 0; i < 2000; i++) {
+    const request = sampleChat(random);
+    const price = samplePrice(random);
+    const credit = Math.floor(random() * 2 * cost(worstCaseTokens(request), price));
+    const fits = maxTokens => cost(worstCaseTokens({ ...request, max_tokens: maxTokens }), price) <= credit;
+    const longest = longestReplyWithin(request, credit, price);
+    if (longest === null) {
+      assert.ok(request.max_tokens === 1 || !fits(1), `${credit} credits hold a reply of one token`);
+      continue;
+    }
+    assert.ok(Number.isInteger(longest) && longest >= 1 && longest < request.max_tokens);
+    assert.ok(fits(longest), `${longest} tokens could cost more than ${credit} credits`);
+    assert.ok(longest === request.max_tokens - 1 || !fits(longest + 1), `${longest + 1} tokens would fit ${credit} credits too`);
+  }
+  assert.equal(longestReplyWithin(inferenceRequest({ kind: 'embedding', input: ['one'] }), 1e9, { input: 1, output: 1 }), null, 'an embedding writes no reply to shorten');
+});
+
 test('embeddings are billed as prompt tokens, input by input as each embedding is delivered, the same on both ends', () => {
   const random = generator(8);
   for (let i = 0; i < 500; i++) {
@@ -567,6 +586,8 @@ const VALID_MESSAGES = [
   { type: 'response', job_id: 'job1', usage: { completion_tokens: 2, prompt_tokens: 1 }, finish_reason: 'stop' },
   { type: 'response', job_id: 'job1', usage: { completion_tokens: 2, prompt_tokens: 1 }, finish_reason: 'tool_calls' },
   { type: 'response', job_id: 'job1', error: 'Model not served here' },
+  { type: 'credit', credit: 2048 },
+  { type: 'credit', credit: 0 },
   { type: 'receipt_summary', ids: ['a'.repeat(64)] },
   { type: 'receipt_request', ids: [] },
   { type: 'receipt_batch', receipts: [] },
@@ -691,6 +712,7 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
     { type: 'leaderboard', entries: [], my_total_served: 5 },
     { type: 'response', usage: { completion_tokens: 2, prompt_tokens: 1 } },
     { type: 'response', job_id: 'j', error: 7 },
+    ...[undefined, -1, 1.5, '9', 1e300, null].map(credit => ({ type: 'credit', credit })),
     { type: 'fragment', text: 'no job id' },
     { type: 'fragment', job_id: 'j', text: 7 },
     { type: 'fragment', job_id: 'j', text: '' },

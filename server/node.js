@@ -15,6 +15,8 @@ const USAGE = `Usage: node server/node.js [options]
                            http://localhost:8080/v1 (llama-server, MLX)
   --share <model>          Name of a model, as its engine reports it, to offer to peers; repeat for more.
                            A model is private until it is shared here or in the Models list
+  --share-new-models       Share each model an engine lists for the first time when its license is known
+                           to allow that. Models listed before are left as they are
   --port <n>               Port for the page and the API (default: ${DEFAULT_PORT}; 0 picks a free one)
   --host <address>         Interface to listen on (default: 127.0.0.1)
   --nickname <name>        Name shown to peers
@@ -81,6 +83,7 @@ function readOptions() {
     options: {
       engine: { type: 'string', multiple: true },
       share: { type: 'string', multiple: true },
+      'share-new-models': { type: 'boolean' },
       port: { type: 'string', default: String(DEFAULT_PORT) },
       host: { type: 'string', default: '127.0.0.1' },
       nickname: { type: 'string' },
@@ -117,6 +120,8 @@ function readOptions() {
   const given = {
     engines: values.engine,
     shared_models: values.share,
+    // Given, new models are shared as their licenses allow; left out, the stored choice stands.
+    share_new_models: values['share-new-models'] ? true : undefined,
     nickname: values.nickname,
     max_tokens: values['max-tokens'] && Number(values['max-tokens']),
     max_concurrent: values['max-concurrent'] && Number(values['max-concurrent']),

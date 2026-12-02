@@ -337,6 +337,31 @@ test('a settings file from when every model was shared keeps that meaning once, 
   assert.deepEqual(fresh.get('shared_models'), []);
 });
 
+test('a model listed for the first time is shared when its owner asks for new models to be and its license allows it, and never again after that', async () => {
+  const path = join(await scratchDir(), 'settings.json');
+  const settings = await SettingsStore.open(path);
+  const listed = names => names.map(name => ({ name, allowed: !name.startsWith('unknown') }));
+  // Off, which it is unless the owner turns it on: what is listed is noted and nothing is shared.
+  assert.equal(settings.get('share_new_models'), false);
+  assert.deepEqual(await settings.noteListed(listed(['before'])), []);
+  await settings.update({ share_new_models: true });
+  // What was listed while it was off is not new; of what is, the licenses that allow sharing decide.
+  assert.deepEqual(await settings.noteListed(listed(['before', 'fresh', 'fresh', 'unknown-terms'])), ['fresh']);
+  assert.deepEqual(settings.get('shared_models'), ['fresh']);
+  // A model its owner took back is not new the next time it is listed, in this run or after a restart.
+  await settings.update({ shared_models: [] });
+  const reopened = await SettingsStore.open(path);
+  for (const store of [settings, reopened]) {
+    assert.deepEqual(await store.noteListed(listed(['before', 'fresh', 'unknown-terms'])), []);
+    assert.deepEqual(store.get('shared_models'), []);
+  }
+  // What was listed is no setting: it cannot be set, and is never shown with the settings.
+  assert.ok(!Object.hasOwn(reopened.all(), 'listed_models'));
+  await assert.rejects(settings.update({ listed_models: [] }), InvalidSettings);
+  await writeFile(path, JSON.stringify({ listed_models: 'everything' }));
+  await assert.rejects(SettingsStore.open(path), InvalidSettings);
+});
+
 test('an Anthropic tool use whose input nests too deep to write as arguments is refused as invalid', () => {
   const input = JSON.parse(`${'{"a":'.repeat(100_000)}1${'}'.repeat(100_000)}`);
   const body = { max_tokens: 1, messages: [{ role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'f', input }] }] };

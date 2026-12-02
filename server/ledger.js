@@ -44,6 +44,11 @@ export class Ledger {
     };
   }
 
+  // Credits held now for a peer's requests in flight.
+  held(peerId) {
+    return this.#reserved.get(peerId) ?? 0;
+  }
+
   accounts() {
     return [...this.#accounts.keys()].map(peerId => ({ peer_id: peerId, ...this.account(peerId) }));
   }

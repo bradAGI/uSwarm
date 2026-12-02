@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { isAbsolute, win32 } from 'node:path';
 
+import { SERVICES } from '../lib/model-status.js';
 import { FINISH_REASONS, UNMETERED_REFUSAL } from '../lib/protocol.js';
 import { sseEvents } from '../lib/sse.js';
 import { KNOWN_ENGINES, detectEngines } from './detect.js';
@@ -33,8 +34,6 @@ const NOT_YET_STATUSES = [408, 429, 502, 503, 504];
 // starting, or loading the model. Each failure in a row doubles the wait, up to the cap.
 const ASK_AGAIN_MS = 2000;
 const ASK_AGAIN_MAX_MS = 300_000;
-// What a model must be able to do, at least one of, to be of use to anyone.
-export const SERVICES = ['chat', 'completions', 'embeddings'];
 // Where engines put what a thinking model reasons before it answers: llama-server
 // (`--reasoning-format deepseek`) and vLLM in `reasoning_content`, mlx_lm.server and Ollama in
 // `reasoning`, and Ollama's own API in `thinking`.

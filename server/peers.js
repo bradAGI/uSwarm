@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 
-import { billedRequest, worstCaseTokens } from '../lib/credits.js';
+import { billedRequest, longestReplyWithin, worstCaseTokens } from '../lib/credits.js';
 import { newNonce } from '../lib/identity.js';
 import {
   basePrice, boundedMultiplier, cheaperFirst, cost, farAboveTypical, median, postedPrice, samePrice, steppedMultiplier, typicalPrice, withinPriceLimit,
@@ -11,9 +11,10 @@ import {
   capabilitiesNeeded, deltaFits, wireDeltas,
 } from '../lib/protocol.js';
 import { afterFailure, afterSuccess, rankProviders, successRate, tokensPerSecond } from '../lib/provider-score.js';
+import { SERVICES } from '../lib/model-status.js';
 import { receiptId } from '../lib/receipts.js';
 import { PUBLIC_CHANNEL } from './discovery.js';
-import { SERVICES, modelIdOf, publicName } from './engines.js';
+import { modelIdOf, publicName } from './engines.js';
 import { licenseKey } from './license-terms.js';
 import { maySell, mayShare } from './licenses.js';
 import { PaymentError } from './payments.js';
@@ -43,8 +44,17 @@ export class PeerDeclinedContent extends PeerError {}
 // The peer cannot do what the request needs with this model (tools, images, embeddings...), or will not take it from peers.
 export class PeerIncapable extends PeerError {}
 
+// The peer refused for lack of credit. Where every peer did, `retryMaxTokens` is the longest
+// reply the credit they told this node of would hold, or null when it holds none.
+export class PeerShortOfCredit extends PeerError {
+  constructor(message, retryMaxTokens = null) {
+    super(message);
+    this.retryMaxTokens = retryMaxTokens;
+  }
+}
+
 // The peer refused for lack of credit and sells some: `quote` is the `payment_required` it sent first.
-class PeerWantsPayment extends PeerError {
+class PeerWantsPayment extends PeerShortOfCredit {
   constructor(message, quote) {
     super(message);
     this.quote = quote;
@@ -76,7 +86,7 @@ function commonClaim(claims) {
 
 const REFUSALS = new Map([
   [BUSY_REFUSAL, PeerUnavailable], [PRICE_REFUSAL, PeerRepriced], [CONTENT_REFUSAL, PeerDeclinedContent],
-  [CAPABILITY_REFUSAL, PeerIncapable], [IMAGES_REFUSAL, PeerIncapable],
+  [CAPABILITY_REFUSAL, PeerIncapable], [IMAGES_REFUSAL, PeerIncapable], [CREDIT_REFUSAL, PeerShortOfCredit],
 ]);
 const able = (offer, needed) => needed.every(capability => offer.capabilities.includes(capability));
 
@@ -112,7 +122,7 @@ export class PeerNetwork extends EventEmitter {
   #swarm = null;
   // Connections closed because their peer is not admitted, since this node started.
   refused = 0;
-  #sessions = new Map(); // link -> what we know of the peer on it: { link, remotePeerId, publicKey, send, nickname, models, groups }
+  #sessions = new Map(); // link -> what we know of the peer on it: { link, remotePeerId, publicKey, send, nickname, models, groups, creditToSpend }
   #pending = new Map(); // job id -> a request of ours a peer is answering, see #request
   #serving = new Set(); // { session, jobId, modelId, controller } per peer request an engine is working on
   #paying = new Map(); // nonce of a payment of ours -> { session, answered, failed } while its provider has yet to answer
@@ -261,6 +271,8 @@ export class PeerNetwork extends EventEmitter {
       success_rate: successRate(this.#memory.observations(session.remotePeerId)),
       tokens_per_second: tokensPerSecond(this.#memory.observations(session.remotePeerId)),
       spot_checks: this.#spotChecks.ofPeer(session.remotePeerId),
+      // What the peer last said this node may spend with it; null until it says.
+      credit_to_spend: session.creditToSpend,
     }));
   }
 
@@ -391,6 +403,8 @@ export class PeerNetwork extends EventEmitter {
     if (!queue.length) throw new PeerError('Every peer that serves this model within your price limit failed spot checks: its answers are not those of this model');
 
     const failures = [];
+    // What each peer that refused for lack of credit asked, and the credit it says this node has there.
+    const shortOf = [];
     const repriced = new Set();
     // What peers that refused for lack of credit offered to sell, and the peers a payment was
     // tried with. Credit is bought only once every peer has been asked without it, and once per peer.
@@ -420,6 +434,7 @@ export class PeerNetwork extends EventEmitter {
         // A caller that has left is not waiting for another peer, and its leaving says nothing about this one.
         if (!(e instanceof PeerError) || signal?.aborted) throw e;
         failures.push(e);
+        if (e instanceof PeerShortOfCredit) shortOf.push({ credit: session.creditToSpend ?? 0, price: offer.price });
         // A peer that sells credit is not held to have failed: it is paid, after the others, and asked again.
         if (e instanceof PeerWantsPayment && this.#cashier.paying && !quotes.has(session)) {
           quotes.set(session, e.quote);
@@ -454,9 +469,14 @@ export class PeerNetwork extends EventEmitter {
     if (failures.every(e => e instanceof PeerIncapable)) {
       throw new PeerIncapable(`No peer that serves this model would do what the request needs (${needed.join(', ')}): ${failures.map(e => e.message).join('; ')}`);
     }
+    const reasons = failures.map(e => e.message).join('; ');
+    if (failures.every(e => e instanceof PeerShortOfCredit)) {
+      const longest = Math.max(0, ...shortOf.map(({ credit, price }) => longestReplyWithin(request, credit, price) ?? 0));
+      throw new PeerShortOfCredit(`No peer answered: ${reasons}`, longest || null);
+    }
     // Peers that were only busy or repricing free up by themselves, so the caller is told when nothing else stood in the way.
     const Failure = failures.every(e => e instanceof PeerUnavailable) ? PeerUnavailable : PeerError;
-    throw new Failure(`No peer answered: ${failures.map(e => e.message).join('; ')}`);
+    throw new Failure(`No peer answered: ${reasons}`);
   }
 
   // The sessions of the peers that offer a model, one per peer.
@@ -599,6 +619,12 @@ export class PeerNetwork extends EventEmitter {
   #introduce(session) {
     session.send({ type: 'announce', nickname: this.#settings.get('nickname') });
     this.#sendCatalog(session);
+    this.#tellCredit(session);
+  }
+
+  // Tells a peer what it may spend here now, so that it can say so to its owner and size what it asks.
+  #tellCredit(session) {
+    session.send({ type: 'credit', credit: this.#accounting.creditLeft(session.remotePeerId) });
   }
 
   // Asks one peer. Rejects when it failed before sending any of its reply; otherwise resolves
@@ -715,7 +741,7 @@ export class PeerNetwork extends EventEmitter {
 
   #connected(link) {
     const session = {
-      link, remotePeerId: link.remotePeerId, publicKey: link.remotePublicKey, send: message => link.send(message), nickname: '', models: [],
+      link, remotePeerId: link.remotePeerId, publicKey: link.remotePublicKey, send: message => link.send(message), nickname: '', models: [], creditToSpend: null,
       groups: this.#groups.groupsOf(link.remotePeerId),
     };
     this.#sessions.set(link, session);
@@ -761,6 +787,11 @@ export class PeerNetwork extends EventEmitter {
     request: (session, request) => this.#serve(session, request),
     fragment: (session, fragment) => this.#receive(session, fragment),
     response: (session, response) => this.#settle(session, response),
+    credit: (session, { credit }) => {
+      if (session.creditToSpend === credit) return;
+      session.creditToSpend = credit;
+      this.emit('changed');
+    },
     cancel: (session, { job_id }) => {
       for (const job of this.#serving) if (job.session === session && job.jobId === job_id) job.controller.abort();
     },
@@ -839,8 +870,9 @@ export class PeerNetwork extends EventEmitter {
     const worstCase = cost(worstCaseTokens(asked), price);
     const release = this.#accounting.reserve(peerId, worstCase, forSale);
     if (!release) {
-      // The offer goes out before the refusal, so the peer holds it by the time it is refused.
+      // The offer and the credit left go out before the refusal, so the peer holds both by the time it is refused.
       if (forSale) await this.#offerCredit(session, job_id, worstCase);
+      this.#tellCredit(session);
       return refuse(CREDIT_REFUSAL);
     }
 
@@ -897,7 +929,10 @@ export class PeerNetwork extends EventEmitter {
     // The receipt names the model as the request did, the one id both sides hold.
     const offer = await this.#accounting.served({ peer: partyOf(session), jobId: job_id, modelId: model_id, price, nonce }, billed, forSale);
     // Sent after the closing message, so the peer has everything it bills from before it is asked to sign.
-    if (offer && this.#sessions.has(session.link)) session.send({ type: 'receipt_offer', job_id, offer });
+    if (offer && this.#sessions.has(session.link)) {
+      session.send({ type: 'receipt_offer', job_id, offer });
+      this.#tellCredit(session);
+    }
     this.#noteDemand(local.model, false);
   }
 }
