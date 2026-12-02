@@ -266,9 +266,11 @@ export async function loadedModels(url, apiKey) {
 // is what server/model-facts.js read of it, `verified` whether it has a fingerprint, and
 // `capabilities` what it showed it can do when asked (Engine.capabilities), null until then.
 // Emits `due` when a model the engine could not be asked about should be asked again.
-// `keyOf(url)` is the bearer key of the engine at `url`, read at every refresh.
+// `keyOf(url)` is the bearer key of the engine at `url`, and `pathsOf(url)` the folders it names
+// files by that the owner mapped to this machine's (`engine_paths`), both read at every refresh.
 export class EngineRegistry extends EventEmitter {
   #keyOf;
+  #pathsOf;
   #facts;
   #engines = []; // { url, engine, error, models }
   #asked = new Map(); // model id -> its capabilities, as found out since this node started
@@ -278,10 +280,11 @@ export class EngineRegistry extends EventEmitter {
   #closed = false;
   #refreshing = Promise.resolve();
 
-  constructor(keyOf, facts) {
+  constructor(keyOf, facts, pathsOf) {
     super();
     this.#keyOf = keyOf;
     this.#facts = facts;
+    this.#pathsOf = pathsOf;
   }
 
   // Asks every engine what it serves. An engine that cannot be reached is kept, with the
@@ -302,7 +305,7 @@ export class EngineRegistry extends EventEmitter {
       const engine = new Engine(url, apiKey);
       try {
         const names = await engine.models();
-        const facts = await this.#facts.describe({ url, apiKey, stated }, names);
+        const facts = await this.#facts.describe({ url, apiKey, paths: this.#pathsOf(url), stated }, names);
         return { url, engine, error: null, models: names.map(name => this.#model(name, facts.get(name), before.get(key(url, name)))) };
       } catch (e) {
         if (!(e instanceof EngineError)) throw e;

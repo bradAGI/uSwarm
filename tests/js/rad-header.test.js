@@ -7,43 +7,18 @@ import { open, truncate } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { RadError, convertedFrom, readRad } from '../../server/rad-header.js';
-import { RAD_ENTRY, RAD_ENTRY_BYTES, RAD_HEADER, writtenRad } from './rad-file.js';
+import { MOE_RAD, RAD_ENTRY, RAD_ENTRY_BYTES, RAD_HEADER, writtenRad } from './rad-file.js';
 import { scratchDir } from './helpers.js';
 
-const CREATED_BY = 'rad-convert Nov 12 2026 from Qwen/Qwen3.8-Flash-Next';
-const EXPERTS = 4;
-const EXPERTS_USED = 1;
-const LAYERS = 2;
-const CONTEXT = 262_144;
-
-// As rad-convert writes them: an int8 trunk, 4-bit codes into a sixteen-value table for the
-// experts (two adjacent entries per expert, each layer's experts together), bf16 norms.
-const ENCODINGS = [
-  { scheme: 'affine', planes: [{ role: 'codes', dtype: 'i8', block: [1, 1] }, { role: 'scale', dtype: 'bf16', block: [1, 128] }] },
-  { scheme: 'affine', transform: 'fwht128', planes: [{ role: 'codes', dtype: 'u4', block: [1, 1] }, { role: 'scale', dtype: 'fp8_e4m3', block: [1, 64] }, { role: 'table', dtype: 'bf16', table: [1, 16] }] },
-  { scheme: 'plain', planes: [{ role: 'codes', dtype: 'bf16', block: [1, 1] }] },
-];
+const MOE = MOE_RAD;
+const { createdBy: CREATED_BY, encodings: ENCODINGS } = MOE;
+const { n_ctx_train: CONTEXT, n_expert: EXPERTS, n_expert_used: EXPERTS_USED } = MOE.metadata;
+// MOE_RAD's encodings, in its order.
 const [INT8, CODEBOOK4, BF16] = [0, 1, 2];
-const TRUNK = [
-  { name: 'token_embd.weight', encoding: INT8, shape: [512, 256] },
-  ...Array.from({ length: LAYERS }, (_, layer) => [
-    { name: `blk.${layer}.attn_norm.weight`, encoding: BF16, shape: [256] },
-    { name: `blk.${layer}.attn_qkv.weight`, encoding: INT8, shape: [768, 256] },
-  ]).flat(),
-];
-const EXPERT_ENTRIES = Array.from({ length: LAYERS }, (_, layer) => Array.from({ length: EXPERTS }, (_, expert) => [
-  { name: `blk.${layer}.ffn_gate_up_exps.${expert}.weight`, encoding: CODEBOOK4, shape: [256, 256], layer, expert, slot: 0, quantizer: 'gptq', options: 'group=64' },
-  { name: `blk.${layer}.ffn_down_exps.${expert}.weight`, encoding: CODEBOOK4, shape: [256, 128], layer, expert, slot: 1, quantizer: 'gptq', options: 'group=64' },
-]).flat()).flat();
-const MOE = {
-  architecture: 'qwen4exp',
-  name: 'Flash-Next test',
-  createdBy: CREATED_BY,
-  recipe: 'blk.*.ffn_*_exps.*.weight gptq table=w4nl group=64\n',
-  metadata: { n_ctx_train: CONTEXT, n_expert: EXPERTS, n_expert_used: EXPERTS_USED, rope_theta: { f64: 1e7 }, model_type: 'qwen4_exp' },
-  encodings: ENCODINGS,
-  entries: [...TRUNK, ...EXPERT_ENTRIES],
-};
+const TRUNK = MOE.entries.filter(entry => entry.expert === undefined);
+const EXPERT_ENTRIES = MOE.entries.filter(entry => entry.expert !== undefined);
+assert.ok([INT8, CODEBOOK4, BF16].every(i => MOE.entries.some(entry => entry.encoding === i)));
+assert.deepEqual(EXPERT_ENTRIES.map(entry => entry.encoding), EXPERT_ENTRIES.map(() => CODEBOOK4));
 const elementsOf = shape => shape.reduce((product, n) => product * n, 1);
 const parametersOf = entries => entries.reduce((sum, entry) => sum + elementsOf(entry.shape), 0);
 

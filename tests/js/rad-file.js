@@ -41,6 +41,36 @@ export const RAD_DTYPES = Object.freeze({
   i4: [16, 4], i2: [17, 2], fp4_e2m1: [18, 4], u4: [19, 4], u2: [20, 2], e8m0: [21, 8], u1: [22, 1], u3: [24, 3], u5: [26, 5], fp6_e2m3: [35, 6],
 });
 
+const LAYERS = 2;
+const EXPERTS = 4;
+// A mixture-of-experts container as rad-convert writes one: an int8 trunk, the experts as 4-bit
+// codes into a sixteen-value table (two adjacent entries per expert, each layer's experts
+// together), bf16 norms, and what the converter states of the checkpoint. Its encodings, in
+// order: int8, the 4-bit codebook, bf16.
+export const MOE_RAD = Object.freeze({
+  architecture: 'qwen4exp',
+  name: 'Flash-Next test',
+  createdBy: 'rad-convert Nov 12 2026 from Qwen/Qwen3.8-Flash-Next',
+  recipe: 'blk.*.ffn_*_exps.*.weight gptq table=w4nl group=64\n',
+  metadata: { n_ctx_train: 262_144, n_expert: EXPERTS, n_expert_used: 1, rope_theta: { f64: 1e7 }, model_type: 'qwen4_exp' },
+  encodings: [
+    { scheme: 'affine', planes: [{ role: 'codes', dtype: 'i8', block: [1, 1] }, { role: 'scale', dtype: 'bf16', block: [1, 128] }] },
+    { scheme: 'affine', transform: 'fwht128', planes: [{ role: 'codes', dtype: 'u4', block: [1, 1] }, { role: 'scale', dtype: 'fp8_e4m3', block: [1, 64] }, { role: 'table', dtype: 'bf16', table: [1, 16] }] },
+    { scheme: 'plain', planes: [{ role: 'codes', dtype: 'bf16', block: [1, 1] }] },
+  ],
+  entries: [
+    { name: 'token_embd.weight', encoding: 0, shape: [512, 256] },
+    ...Array.from({ length: LAYERS }, (_, layer) => [
+      { name: `blk.${layer}.attn_norm.weight`, encoding: 2, shape: [256] },
+      { name: `blk.${layer}.attn_qkv.weight`, encoding: 0, shape: [768, 256] },
+    ]).flat(),
+    ...Array.from({ length: LAYERS }, (_, layer) => Array.from({ length: EXPERTS }, (_, expert) => [
+      { name: `blk.${layer}.ffn_gate_up_exps.${expert}.weight`, encoding: 1, shape: [256, 256], layer, expert, slot: 0, quantizer: 'gptq', options: 'group=64' },
+      { name: `blk.${layer}.ffn_down_exps.${expert}.weight`, encoding: 1, shape: [256, 128], layer, expert, slot: 1, quantizer: 'gptq', options: 'group=64' },
+    ]).flat()).flat(),
+  ],
+});
+
 const aligned = (value, to) => Math.ceil(value / to) * to;
 const elementsOf = shape => shape.reduce((product, n) => product * n, 1);
 

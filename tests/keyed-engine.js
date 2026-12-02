@@ -10,11 +10,16 @@
 // GET /authorizations lists every distinct Authorization header it was sent, a missing one as null.
 // A fourth and a fifth argument pace its replies, for tests that compare how fast engines are: the
 // milliseconds it waits before the first piece of a reply, and between pieces (0 when not given).
+// A sixth is a path it lists each model with as its `root`, as radiance and vLLM name the file
+// they serve a model from, the way an engine in a container names it. Its model's name may be
+// several, separated by commas, as an engine of several models in one process lists them; it
+// answers a chat for any of them alike.
 // Listens on a free port, prints the port, then runs until killed.
 import { createServer } from 'node:http';
 import { setTimeout as pause } from 'node:timers/promises';
 
-const [key, model, file, firstPauseMs = '0', piecePauseMs = '0'] = process.argv.slice(2);
+const [key, model, file, firstPauseMs = '0', piecePauseMs = '0', root = ''] = process.argv.slice(2);
+const listed = model.split(',').map(id => ({ id, object: 'model', ...(root && { owned_by: 'radiance', root }) }));
 const PIECES = ['Once', ' upon', ' a', ' time', ' there', ' was', ' a', ' tunnel', '.'];
 // What the engine says it read of any prompt.
 const PROMPT_TOKENS = 8;
@@ -44,7 +49,7 @@ const server = createServer((request, response) => {
   seen.add(authorization);
   if (key && authorization !== `Bearer ${key}`) return answer(401, { error: { message: 'Invalid API key', type: 'authentication_error' } });
   if (file && request.method === 'GET' && request.url === '/props') return answer(200, { model_path: file });
-  if (request.method === 'GET' && request.url === '/v1/models') return answer(200, { object: 'list', data: [{ id: model, object: 'model' }] });
+  if (request.method === 'GET' && request.url === '/v1/models') return answer(200, { object: 'list', data: listed });
   if (request.method === 'POST' && request.url === '/v1/chat/completions') {
     let body = '';
     request.setEncoding('utf8');

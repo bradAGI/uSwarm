@@ -334,8 +334,8 @@ export class Sidecar extends EventEmitter {
     // Sharing a model again is the owner's way of having it asked once more what it can do.
     await this.#registry.askAgain(after.shared_models.filter(name => !before.shared_models.includes(name)));
     // Lookups that were turned on start when the models are described again, a new key is used
-    // once the engine is asked again, and a stated size, source or quantization is taken when the models are described.
-    const described = ['model_sizes', 'model_sources', 'model_quantizations', 'engine_keys'].some(key => !sameMap(before[key], after[key]));
+    // once the engine is asked again, and a stated size, source or quantization, or a mapped folder, is taken when the models are described.
+    const described = ['model_sizes', 'model_sources', 'model_quantizations', 'engine_keys', 'engine_paths'].some(key => !sameMap(before[key], after[key]));
     if (described || !sameList(before.engines, after.engines) || before.license_lookup !== after.license_lookup) await this.refreshEngines();
     else this.#modelsChanged();
     if (before.start_at_login !== after.start_at_login) this.#shell?.setLoginItem?.(after.start_at_login);
