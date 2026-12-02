@@ -18,9 +18,10 @@ import { MAX_UNSIGNED_IN_A_ROW } from '../../server/accounting.js';
 import { KNOWN_ENGINES, detectEngines } from '../../server/detect.js';
 import { modelIdOf } from '../../server/engines.js';
 import { startSidecar } from '../../server/app.js';
+import { loadOrCreateIdentity } from '../../server/identity-store.js';
 import { DEFAULT_SETTINGS, MAX_SHARED_MODELS } from '../../server/settings.js';
 import { ALONE, CHAT, untimed, ENGINES, chatRequest, idOf, offering, pinned, promptTokensRead, publicly, replyOf, MODEL, MODEL_FINGERPRINT, MODEL_ID, ON_APPLE_SILICON, ROOT, joinAsPeer, openStream, request, pushedStateWhen, rewrittenGguf, scratchDir, settled, sha256OfFile, sharing, startChatlessEngine, startDht, startKeyedEngine, startOneAtATimeEngine, startNode, startNodeProcess, startRelay, startUnsteadyEngine, startUntil, startUsagelessEngine, stateWhen, tokenPriced, TOKEN_MAX_PRICE, TOKEN_PRICE, writtenGguf } from './helpers.js';
-import { signedReceipt } from './receipt-fixtures.js';
+import { newIdentity, signedReceipt } from './receipt-fixtures.js';
 
 const TIMEOUT_MS = 300_000;
 // Requests sent at once, enough that some are still being served when others arrive.
@@ -591,14 +592,37 @@ test('a model is shared and sold by the license its file declares, until its own
   await stateWhen(consumer, seen => seen.network_models.some(model => model.model_id === researchModel.model_id));
 });
 
-test('options given on the command line are saved as settings', { timeout: TIMEOUT_MS }, async t => {
+test('options given on the command line are saved as settings, credit in base units', { timeout: TIMEOUT_MS }, async t => {
   const dataDir = await scratchDir();
   const options = ['--port', '0', '--data-dir', dataDir, '--nostr-relays', '', '--dht-bootstrap', '127.0.0.1:9,localhost:10', '--iroh-relays', 'http://127.0.0.1:9', '--max-tokens', '64', '--max-concurrent', '3',
-    '--price-floor', '1.5', '--price-ceiling', '6', '--max-price', '2.5', '--price-cap-per-million', '99000000', '--share', 'one-model', '--share', 'another/model', '--share-new-models', '--moderation-model', 'llama-guard3:1b', '--newcomer-credit', '500', '--receipt-credit-cap', '300', '--newcomer-credit-budget', '900', '--payment-max-per-payment', '0.25', '--payment-max-per-day', '2.5', '--no-license-lookup', '--spot-check-every', '20', '--no-public-network'];
+    '--price-floor', '1.5', '--price-ceiling', '6', '--max-price', '2.5', '--price-cap-per-million', '2000', '--share', 'one-model', '--share', 'another/model', '--share-new-models', '--moderation-model', 'llama-guard3:1b', '--newcomer-credit', '0.05', '--receipt-credit-cap', '0.03k', '--newcomer-credit-budget', '0.09', '--payment-max-per-payment', '0.25', '--payment-max-per-day', '2.5', '--no-license-lookup', '--spot-check-every', '20', '--no-public-network'];
   await startUntil(t, process.execPath, [join(ROOT, 'server/node.js'), ...options], 'stdout', '"ready"');
   const saved = await readJson(join(dataDir, 'settings.json'));
-  const expected = { max_tokens: 64, max_concurrent: 3, price_floor: 1.5, price_ceiling: 6, max_price: 2.5, price_cap_per_million: 99_000_000, shared_models: ['one-model', 'another/model'], share_new_models: true, moderation_model: 'llama-guard3:1b', newcomer_credit: 500, receipt_credit_cap: 300, newcomer_credit_budget: 900, payment_max_per_payment: 250_000, payment_max_per_day: 2_500_000, license_lookup: false, spot_check_every: 20, public_network: false, nostr_relays: [], dht_bootstrap: ['127.0.0.1:9', 'localhost:10'], iroh_relays: ['http://127.0.0.1:9'] };
+  const expected = { max_tokens: 64, max_concurrent: 3, price_floor: 1.5, price_ceiling: 6, max_price: 2.5, price_cap_per_million: 20_000_000, shared_models: ['one-model', 'another/model'], share_new_models: true, moderation_model: 'llama-guard3:1b', newcomer_credit: 500, receipt_credit_cap: 300_000, newcomer_credit_budget: 900, payment_max_per_payment: 250_000, payment_max_per_day: 2_500_000, license_lookup: false, spot_check_every: 20, public_network: false, nostr_relays: [], dht_bootstrap: ['127.0.0.1:9', 'localhost:10'], iroh_relays: ['http://127.0.0.1:9'] };
   assert.deepEqual(Object.fromEntries(Object.keys(expected).map(key => [key, saved[key]])), expected);
+});
+
+test('an amount of credits the command line cannot read, or finer than a base unit, stops the node', { timeout: TIMEOUT_MS }, async () => {
+  for (const amount of ['0.00001', '0,2', 'lots']) {
+    const options = ['--port', '0', '--data-dir', await scratchDir(), '--nostr-relays', '', '--dht-bootstrap', '', '--iroh-relays', '', '--newcomer-credit', amount];
+    await assert.rejects(run(process.execPath, [join(ROOT, 'server/node.js'), ...options]), e => e.code === 1 && e.stderr.includes('newcomer_credit'), amount);
+  }
+});
+
+test('the activity export writes credit as exact decimal credits, from one base unit to more than a billion', { timeout: TIMEOUT_MS }, async t => {
+  const dataDir = await scratchDir();
+  const [own, peer] = [await loadOrCreateIdentity(join(dataDir, 'identity.json')), await newIdentity()];
+  // What a person reads for each amount of base units served, worked out by hand.
+  const served = { smallest: [1, '0.0001'], part: [1971, '0.1971'], whole: [470_000, '47'], large: [1_234_567_891, '123456.7891'] };
+  const receipts = await Promise.all(Object.entries(served).map(([modelId, [units]]) => signedReceipt(own, peer, { modelId, tokens: 1, price: units, timestamp: Date.now() })));
+  await writeFile(join(dataDir, 'receipts.jsonl'), receipts.map(receipt => `${JSON.stringify(receipt)}\n`).join(''));
+  const node = await startNode(t, ALONE, dataDir);
+  const csv = await (await fetch(`${node.url}/api/activity/export?days=7`)).text();
+  const [header, ...rows] = csv.trimEnd().split('\n').map(line => line.split(','));
+  const column = (row, name) => row[header.indexOf(name)];
+  assert.deepEqual(Object.fromEntries(rows.map(row => [column(row, 'model_id'), column(row, 'served_credits')])),
+    Object.fromEntries(Object.entries(served).map(([modelId, [, text]]) => [modelId, text])));
+  assert.ok(rows.every(row => column(row, 'used_credits') === '0'));
 });
 
 test('settings apply at once, survive a restart, and bad ones change nothing', { timeout: TIMEOUT_MS }, async t => {

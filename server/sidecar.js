@@ -4,6 +4,7 @@ import { ACTIVITY_PERIODS, activityRows, dayOf, periodStart } from '../lib/activ
 import { asCopy, isListingId, listingIdOf, listingOf, localListings, meetsPrecision, networkListings } from '../lib/listings.js';
 import { farAboveTypical, suggestedPrice } from '../lib/pricing.js';
 import { billedRequest } from '../lib/credits.js';
+import { CREDIT_DECIMALS, fromBaseUnits } from '../lib/money.js';
 import { DEFAULT_ROUTE, Reply, imageCount } from '../lib/protocol.js';
 import { ROUTE_SORTS, replySpeed } from '../lib/provider-score.js';
 import { betterSupportedCopy, fetchOf } from '../lib/standard-copy.js';
@@ -59,7 +60,8 @@ const sameMap = (a, b) => sameList(Object.keys(a), Object.keys(b)) && Object.key
 // A model asked for by its id rather than by a name.
 const MODEL_ID = /^[0-9a-f]{64}$/;
 // The activity rows, in the order the export writes them.
-// Credit served and used is in whole credits; what payments moved, in whole tokens of the payment token.
+// Credit served and used is in credits, as a person reads it in a spreadsheet; what payments moved, in
+// whole tokens of the payment token. Both are exact decimal text.
 const ACTIVITY_COLUMNS = ['day', 'peer_id', 'model_id', 'served_credits', 'used_credits', 'received_usd', 'paid_usd'];
 
 // What a copy of a model calls itself, for telling the owner about another copy of that name.
@@ -260,7 +262,7 @@ export class Sidecar extends EventEmitter {
     const { rows } = this.#activityState();
     const from = dayOf(periodStart(days, Date.now()));
     const lines = rows.filter(row => row.day >= from)
-      .map(row => ({ ...row, served_credits: row.served, used_credits: row.used }))
+      .map(row => ({ ...row, served_credits: fromBaseUnits(row.served, CREDIT_DECIMALS), used_credits: fromBaseUnits(row.used, CREDIT_DECIMALS) }))
       .map(row => ACTIVITY_COLUMNS.map(column => csvField(row[column])).join(','));
     return `${[ACTIVITY_COLUMNS.join(','), ...lines].join('\n')}\n`;
   }

@@ -17,6 +17,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { ACTIVITY_PERIODS, dayOf, summarize } from '../../lib/activity.js';
 import { worstCaseTokens } from '../../lib/credits.js';
 import { generateKeyPair, identityFrom } from '../../lib/identity.js';
+import { CREDIT_DECIMALS, fromBaseUnits } from '../../lib/money.js';
 import { cost, suggestedPrice } from '../../lib/pricing.js';
 import { CREDIT_REFUSAL } from '../../lib/protocol.js';
 import { TOP_UP_REQUESTS } from '../../server/accounting.js';
@@ -230,7 +231,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
         const [header, ...lines] = csv.trimEnd().split('\n').map(line => line.split(','));
         assert.deepEqual(
           lines.map(line => Object.fromEntries(line.map((value, i) => [header[i], value]))),
-          state.activity.rows.map(row => ({ ...row, served_credits: row.served, used_credits: row.used }))
+          state.activity.rows.map(row => ({ ...row, served_credits: fromBaseUnits(row.served, CREDIT_DECIMALS), used_credits: fromBaseUnits(row.used, CREDIT_DECIMALS) }))
             .map(row => Object.fromEntries(header.map(column => [column, String(row[column])]))));
       }
       assert.equal((await request(node, 'GET', '/api/activity/export?days=5')).status, 400);
