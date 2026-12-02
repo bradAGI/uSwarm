@@ -234,7 +234,8 @@ async function askEngine(url, apiKey) {
 }
 
 // Which models the engine at `url` (its OpenAI base URL, with `apiKey` its own key) holds in memory now, as a Map from
-// the name it lists a model under to true or false; null when the engine does not say.
+// the name it lists a model under to true or false: empty when the engine does not say, null when it
+// does not list its models at all.
 //  - llama-server in router mode states each model's `status`; on its own it serves the one
 //    model it loaded at start, and vLLM likewise keeps its model loaded while it runs.
 //  - Ollama lists what it holds in memory at /api/ps.
@@ -244,7 +245,8 @@ export async function loadedModels(url, apiKey) {
   const api = url.replace(/\/+$/, '');
   const root = api.replace(/\/v1$/, '');
   const listed = await askEngine(`${api}/models`, apiKey);
-  const entries = Array.isArray(listed?.data) ? listed.data.filter(entry => typeof entry?.id === 'string') : [];
+  if (!Array.isArray(listed?.data)) return null;
+  const entries = listed.data.filter(entry => typeof entry?.id === 'string');
   const answer = isLoaded => new Map(entries.map(entry => [entry.id, isLoaded(entry)]));
   if (entries.some(entry => typeof entry.status?.value === 'string')) return answer(entry => entry.status?.value === ROUTER_LOADED);
   if (entries.length && entries.every(entry => ALWAYS_LOADED_OWNERS.includes(entry.owned_by))) return answer(() => true);
@@ -258,7 +260,7 @@ export async function loadedModels(url, apiKey) {
     const loaded = new Set(lmStudio.models.filter(model => model?.loaded_instances?.length).flatMap(model => [model.key, ...model.loaded_instances.map(instance => instance?.id)]));
     return answer(entry => loaded.has(entry.id));
   }
-  return null;
+  return new Map();
 }
 
 // The engines this node is configured with and the models each one serves. A model is

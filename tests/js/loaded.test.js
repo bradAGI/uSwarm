@@ -7,7 +7,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { once } from 'node:events';
 import { copyFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -57,6 +59,55 @@ test('llama-server reports its model loaded, a router reports a model it unloade
   const reply = await request(asker, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID, mode: 'p2p' });
   assert.equal(reply.status, 200, JSON.stringify(reply.body));
   assert.equal(reply.body.sidecar.peer, warmNode.sidecar.peerId);
+});
+
+// A server that lists one model, under `ownedBy`, and counts the times it was asked for the list.
+// `asked(times)` resolves once it has been asked that many times in all.
+async function startLister(t, ownedBy) {
+  let count = 0;
+  const server = createServer((req, res) => {
+    const found = req.url === '/v1/models';
+    res.writeHead(found ? 200 : 404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(found ? { data: [{ id: ownedBy, owned_by: ownedBy }] } : {}));
+    if (found) {
+      count += 1;
+      server.emit('listed');
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  return {
+    url: `http://127.0.0.1:${server.address().port}/v1`,
+    count: () => count,
+    async asked(times) {
+      while (count < times) await once(server, 'listed');
+    },
+  };
+}
+
+test('an engine that does not say what is loaded is told apart from one that cannot be reached', async t => {
+  const silent = await startLister(t, 'radiance');
+  assert.deepEqual(await loadedModels(silent.url), new Map());
+  assert.equal(await loadedModels(`http://127.0.0.1:${await freePort()}/v1`), null);
+});
+
+test('an engine that does not say what is loaded is left to sleep between listings, while one that does is asked again and again', { timeout: TIMEOUT_MS }, async t => {
+  const silent = await startLister(t, 'radiance');
+  const telling = await startLister(t, 'llamacpp');
+  const node = await startNode(t, { ...ALONE, engines: [silent.url, telling.url] }, undefined, { loadedCheckMs: 20 });
+  // Listing the engines asked both. One check asks them side by side, so one already under way may still end.
+  await telling.asked(telling.count() + 2);
+  const atRest = silent.count();
+  await telling.asked(telling.count() + 5);
+  assert.equal(silent.count(), atRest);
+
+  // Listing the engines again asks it again.
+  assert.equal((await request(node, 'POST', '/api/refresh', {})).status, 200);
+  assert.ok(silent.count() > atRest);
 });
 
 test('Ollama says which models it holds in memory: none until one is asked, then that one', {
