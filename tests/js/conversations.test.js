@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 
 import {
   MAX_CONVERSATIONS, MAX_MESSAGES, MAX_STORED_LENGTH,
-  conversationModel, conversationTitle, newConversation, requestMessages, restoreConversations, trimConversations,
+  conversationModel, conversationTitle, newConversation, requestMessages, requestRouting, restoreConversations, trimConversations,
 } from '../../lib/conversations.js';
-import { inferenceRequest } from '../../lib/protocol.js';
+import { ROUTE_SORTS } from '../../lib/provider-score.js';
+import { DEFAULT_ROUTE, inferenceRequest, routePreferences } from '../../lib/protocol.js';
 
 const turn = (role, content) => ({ role, content });
 
@@ -119,4 +120,19 @@ test('a conversation keeps its model by id, follows it by name when the id has c
   // A new conversation takes over the model of the one it was started from.
   const next = newConversation({ ...newConversation({ model_id: 'c', model_name: 'beta' }), messages: ['kept out'] });
   assert.deepEqual([next.model_id, next.model_name, next.messages], ['c', 'beta', []]);
+});
+
+test('a conversation asks its peers for the route it chose, when the node offers it, and for the least bits per weight chosen for a listing, as the node reads a request', () => {
+  const routed = fields => requestRouting({ ...newConversation(), ...fields }, ROUTE_SORTS);
+  const read = fields => routePreferences(routed(fields));
+  // Balanced is no route at all: the node's own order.
+  assert.deepEqual([routed({}), routed({ route: null })], [{}, {}]);
+  assert.deepEqual(read({}), DEFAULT_ROUTE);
+  for (const sort of ROUTE_SORTS) assert.deepEqual(read({ route: sort }), { ...DEFAULT_ROUTE, sort });
+  // A route the node does not offer, such as one a newer page stored, is not sent.
+  assert.deepEqual(requestRouting({ ...newConversation(), route: 'latency' }, ['price']), {});
+  assert.deepEqual(read({ route: 'price', min_bits_per_weight: 8.5 }), { ...DEFAULT_ROUTE, sort: 'price', min_bits_per_weight: 8.5 });
+  // A new conversation keeps the route of the one it was started from, and not a listing's least bits per weight.
+  const next = newConversation({ ...newConversation({ model_id: 'hf:a/b', model_name: 'a/b' }), route: 'price', min_bits_per_weight: 8 });
+  assert.deepEqual([next.model_id, next.route, next.min_bits_per_weight], ['hf:a/b', 'price', undefined]);
 });
