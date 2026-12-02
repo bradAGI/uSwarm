@@ -1464,11 +1464,12 @@ function renderModelColumns() {
 }
 
 // The header's menu of columns, opened by a right-click or from the keyboard at `x`, `y` in the
-// window. The keyboard goes back to where it was when the menu closes.
-let columnMenuOpener = null;
+// window. The keyboard goes back to the header it came from when the menu closes; that header is
+// found again by its column, since choosing columns draws the header afresh.
+let columnMenuOpener = '';
 
-function showColumnMenu(x, y, opener) {
-  columnMenuOpener = opener;
+function showColumnMenu(x, y, column) {
+  columnMenuOpener = column;
   const menu = $('column-menu');
   menu.innerHTML = MODEL_COLUMNS.map(column => `<label><input type="checkbox" data-column="${column.key}"${shownColumns().includes(column) ? ' checked' : ''}${column.always ? ' disabled' : ''}><span>${column.label}</span></label>`).join('');
   menu.hidden = false;
@@ -1481,7 +1482,7 @@ function showColumnMenu(x, y, opener) {
 function hideColumnMenu() {
   if ($('column-menu').hidden) return;
   $('column-menu').hidden = true;
-  columnMenuOpener?.focus();
+  ($('models-head').querySelector(`[data-sort="${columnMenuOpener}"]`) ?? $('models-head').querySelector('[data-sort]')).focus();
 }
 
 $('models-head').addEventListener('click', e => {
@@ -1490,14 +1491,14 @@ $('models-head').addEventListener('click', e => {
 });
 $('models-head').addEventListener('contextmenu', e => {
   e.preventDefault();
-  showColumnMenu(e.clientX, e.clientY, e.target.closest('[data-sort]'));
+  showColumnMenu(e.clientX, e.clientY, e.target.closest('[data-sort]')?.dataset.sort ?? '');
 });
 // The keyboard's way to the same menu: the context menu key, or Shift+F10.
 $('models-head').addEventListener('keydown', e => {
   if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return;
   e.preventDefault();
   const { left, bottom } = e.target.getBoundingClientRect();
-  showColumnMenu(left, bottom, e.target);
+  showColumnMenu(left, bottom, e.target.dataset.sort);
 });
 $('column-menu').addEventListener('change', e => {
   const key = e.target.dataset.column;
@@ -3149,7 +3150,7 @@ function showEarnCredit() {
   openModal(`<h3>How to earn credit</h3>
     <div class="prose">
       <p>Peers extend credit to the nodes that serve them. A peer you answer lets you spend there what your answers earned, and peers that learn of your work from the receipts it signed extend you some credit too.</p>
-      <p>Until then each peer gives a newcomer a small allowance, which is what a refusal for lack of credit has run through. <strong>Share a model</strong> and leave your node running to earn more.</p>
+      <p>Until you have earned some, each peer lets a newcomer spend a small allowance. <strong>Share a model</strong> and leave your node running to earn more.</p>
     </div>
     <div class="inline">${models.length ? '<button class="btn btn-primary" id="earn-share">Choose what to share</button>' : '<button class="btn btn-primary" id="earn-engine">Connect an engine</button>'}<button class="btn" id="earn-close">Close</button></div>`, true);
   $('earn-close').onclick = closeModal;

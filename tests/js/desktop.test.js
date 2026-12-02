@@ -566,6 +566,8 @@ test('a first run walks from no engine to choosing what to share, and the models
   await page.keyboard.press('Shift+F10');
   await page.locator('#column-menu [data-column="format"]').check();
   await page.keyboard.press('Escape');
+  // Closed, the menu gives the keyboard back to the header it was opened from.
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.sort), 'name');
   // Both choices are this viewer's and outlast the page.
   await page.reload();
   await acceptNotice(page);
