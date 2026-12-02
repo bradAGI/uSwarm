@@ -684,12 +684,19 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <div class="inline"><input type="url" id="engine-address" placeholder="http://192.168.1.20:8000/v1" spellcheck="false"><input type="password" id="engine-key" placeholder="API key, if it needs one" aria-label="API key" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="engine-add">Add</button></div>
         <p class="hint">A key is sent to its own engine only and is never shown again. Add an engine's address again with a new key to replace it; taking the engine off the list forgets it.</p>
 
-        <label>Engines in Docker</label>
-        <div class="inline" id="engine-folders-intro"><button type="button" class="btn" id="engine-folders-open">Map a model folder…</button><span class="hint">Only for an engine that runs in a container, such as Docker.</span></div>
-        <label class="engine-folders-part" hidden>Mapped folders</label><div class="choices engine-folders-part" id="engine-folders" hidden></div>
-        <label class="engine-folders-part" for="engine-folder-engine" hidden>Map a folder</label>
-        <div class="inline engine-folders-part" hidden><select id="engine-folder-engine" aria-label="Engine"></select><input type="text" id="engine-folder-from" placeholder="Inside the container, e.g. /models" aria-label="Folder inside the container" spellcheck="false" autocomplete="off"><span aria-hidden="true">→</span><input type="text" id="engine-folder-to" placeholder="On this machine, e.g. /data/models" aria-label="The same folder on this machine" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="engine-folder-add">Map</button></div>
-        <p class="hint engine-folders-part" hidden>An engine in a container reports its model files by paths inside the container. Give the folder it uses and the same folder on this machine, and Sidecar reads each model's file there: its size, quantization, the license on the card beside it, and its fingerprint. Nothing outside that folder is read.</p>
+        <div class="group" id="engine-folders-folded">
+          <label>Engines in Docker</label>
+          <div class="inline"><button type="button" class="btn" id="engine-folders-open">Map a model folder…</button></div>
+          <p class="hint">Only for an engine that runs in a container, such as Docker. Most engines need nothing here.</p>
+        </div>
+        <div class="group" id="engine-folders-unfolded" hidden>
+          <label>Docker folders</label><div class="choices" id="engine-folders"></div>
+          <label for="engine-folder-engine">Engine</label><select id="engine-folder-engine"></select>
+          <label for="engine-folder-from">Folder inside the container</label><input type="text" id="engine-folder-from" placeholder="/models" spellcheck="false" autocomplete="off">
+          <label for="engine-folder-to">Same folder on this machine</label>
+          <div class="inline"><input type="text" id="engine-folder-to" placeholder="/data/models" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="engine-folder-add">Map</button></div>
+          <p class="hint">An engine in a container reports its model files by paths inside the container. Give the folder it uses and the same folder on this machine, and Sidecar reads each model's file there: its size, quantization, the license on the card beside it, and its fingerprint. Nothing outside that folder is read.</p>
+        </div>
 
         <h3>Cluster: one model across your own machines</h3>
         <p class="banner" id="cluster-warning"><span>llama.cpp's <code>rpc-server</code> has no password of its own. Sidecar starts it only for machines you paired, and only an authenticated tunnel reaches it, but the model's data crosses your network unencrypted. Use a cluster on a network you trust, such as your home or office LAN, never on public Wi-Fi.</span></p>
@@ -3376,14 +3383,17 @@ function renderEngineFolders() {
       <button type="button" class="btn" data-unmap-engine="${esc(url)}" data-unmap-folder="${esc(from)}">Remove</button>
     </div>`).join('') || '<p class="empty">No folder mapped.</p>';
   part('engine-folder-engine').html = chosenEngines().map(engine => `<option value="${esc(engine.url)}">${esc(engine.url)}</option>`).join('');
-  // Most engines run directly on the machine and never need this: it stays folded until opened or used.
-  showEngineFolders(engineFoldersOpen || mapped.length > 0);
+  // Most engines run directly on the machine and never need this: it stays folded until opened or
+  // used, and with no engine there is nothing to map a folder for.
+  const engines = chosenEngines().length > 0;
+  showEngineFolders(engines && (engineFoldersOpen || mapped.length > 0));
+  $('engine-folders-folded').hidden = !engines || engineFoldersOpen || mapped.length > 0;
 }
 
 let engineFoldersOpen = false;
 function showEngineFolders(open) {
-  for (const element of document.querySelectorAll('.engine-folders-part')) element.hidden = !open;
-  $('engine-folders-intro').hidden = open;
+  $('engine-folders-unfolded').hidden = !open;
+  $('engine-folders-folded').hidden = open;
 }
 $('engine-folders-open').addEventListener('click', () => {
   engineFoldersOpen = true;
