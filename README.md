@@ -8,7 +8,7 @@
 
 > **Experimental** — this project is under active development and not yet stable.
 
-Sidecar connects your inference servers (vLLM, Ollama, llama-server, LM Studio, MLX) to a network of peers: you chat with any model on the network, and peers chat with yours. It runs no models itself. A chat is answered on your device when you have the model and by the best peer that serves it when you do not, paid for in credit that every node earns by serving and spends by asking, counted in credits and kept by no central keeper. Credit is not money and has no cash value. Your programs reach it through an OpenAI- and Anthropic-compatible API on localhost.
+Sidecar connects your inference servers (vLLM, Ollama, llama-server, LM Studio, MLX) to a network of peers: you chat with any model on the network, and peers chat with yours. It runs no models itself. A chat is answered on your device when you have the model and by the best peer that serves it when you do not, paid for in credit that every node earns by serving and spends by asking, counted in credits and kept by no central keeper. A credit is a unit for counting work, 10,000 base units to a credit (the API, `settings.json` and receipts count base units); it is not money, has no cash value and is never cashed out. Your programs reach it through an OpenAI- and Anthropic-compatible API on localhost.
 
 | | |
 |---|---|

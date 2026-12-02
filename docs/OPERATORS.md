@@ -16,7 +16,7 @@ Each node decides what to honor: work done for it or for a peer that served it, 
 
 - Credit reaches two hops, no further.
 - Fake identities behind one real peer can draw up to twice what that peer served you.
-- The same work can briefly be spent with several nodes; `receipt_credit_cap` bounds what each honors at a time.
+- The same work can briefly be spent with several nodes; `receipt_credit_cap` bounds what each honors.
 - A consumer can refuse to sign a receipt; after three in a row your node stops serving it.
 
 ## The content check
@@ -76,7 +76,7 @@ The project holds no key or funds, routes no payment and takes no fee: money goe
 
 What it does not do:
 
-- **No refunds.** Nothing in Sidecar returns a payment. Credit is not money and has no cash value: bought credit cannot be turned back into money.
+- **No refunds.** Nothing returns a payment. A credit counts work (10,000 base units, which the API, settings and receipts count), has no cash value and is never cashed out.
 - **A payment buys credit, not an answer.** If the provider's content check then declines your request, the credit stays with that provider.
 - **Buying costs standing elsewhere.** A paid request leaves the same receipt as any other, so other nodes count it as something you were served.
 - **A provider can take a payment and not serve.** Your node pays it nothing more until it restarts; the day's cap bounds the loss. A peer refused over the sanctions list is tried again after a restart, and refused again.
