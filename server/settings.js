@@ -39,6 +39,19 @@ const MAX_OWN_MACHINES = 64;
 const PEER_ID = /^[0-9a-f]{32}$/;
 // Addresses that mean every interface at once, which a cluster helper never listens on.
 const EVERY_INTERFACE = ['0.0.0.0', '::'];
+// Where the keyed API may listen: a host this machine answers on, written out, and a port. An
+// address of every interface is taken only as the owner writes it; there is no default and no
+// bare port that would mean it. Parsed by `listenAddressOf`.
+const LISTEN_ADDRESS = /^(localhost|[0-9.]+|\[[0-9a-fA-F:.]+\]):([0-9]{1,5})$/;
+
+// `{ host, port }` of an address as `api_listen` holds it, or null when it is none.
+export function listenAddressOf(value) {
+  const [, host, port] = (typeof value === 'string' && value.match(LISTEN_ADDRESS)) || [];
+  const bare = host?.replace(/^\[|\]$/g, '');
+  const valid = host !== undefined && (host === 'localhost' || isIP(bare) === (host.startsWith('[') ? 6 : 4)) && Number(port) >= 1 && Number(port) <= MAX_PORT;
+  return valid ? { host: bare, port: Number(port) } : null;
+}
+
 // Probes cost credits, so no setting may spend them faster than this.
 const MAX_SPOT_CHECKS_PER_MINUTE = 60;
 const MAX_ENGINE_KEY_LENGTH = 4096;
@@ -166,6 +179,10 @@ export const DEFAULT_SETTINGS = {
   // Most paid in one payment, ten cents, and in any 24 hours, a dollar.
   payment_max_per_payment: 100_000,
   payment_max_per_day: 1_000_000,
+  // The address, as host:port, of a second listener that serves the inference API alone, to
+  // whoever holds one of the owner's API keys (server/api-keys.js). Empty: none. It does not
+  // encrypt: anything beyond this machine reaches it through TLS in front of it.
+  api_listen: '',
   // Running one large model across the owner's own machines (server/cluster.js).
   // Peer ids of the owner's other machines, paired by code. Only these may use this machine as
   // a cluster helper, or be used as one.
@@ -277,6 +294,7 @@ const RULES = {
   pay_automatically: boolean,
   payment_max_per_payment: amount,
   payment_max_per_day: amount,
+  api_listen: [v => v === '' || listenAddressOf(v) !== null, 'Must be host:port, the host an address of this machine (127.0.0.1, [::1], 0.0.0.0 for every interface...) or localhost, and the port 1 to 65535; or empty for none'],
   own_machines: [isPeerIdList, `Must be a list of at most ${MAX_OWN_MACHINES} peer ids`],
   cluster_helper: boolean,
   cluster_interface: [v => v === '' || (isIP(v) !== 0 && !EVERY_INTERFACE.includes(v)), 'Must be the address of one network interface, or empty for none'],
