@@ -57,17 +57,20 @@ function meaningOf(license) {
   return [...PERMISSION_FIELDS.map(field => terms[field]), [...terms.conditions].sort()];
 }
 
+// The license record of what the card of another repository, `model`, declares: its terms,
+// with `model` and its own `provenance`.
+function cardRecord({ model, license, check }) {
+  const { text_url, ...terms } = termsOf(license);
+  return { model, ...terms, source_url: text_url, declared: license, provenance: check };
+}
+
 // How the license a conversion declares compares with what the models it names as its
 // base declare, as { verdict, bases }: 'conflicting' when any base declares a license
 // that permits otherwise (in either permission or in its conditions), 'agrees' when every
 // base declares one that permits the same, and 'unconfirmed' when no base differs but one
-// states nothing or could not be read. Each of `bases` is the base's license record, with
-// `model` and its own `provenance`.
+// states nothing or could not be read. Each of `bases` is the base's license record (cardRecord).
 function baseCheckOf(declared, baseLicenses) {
-  const bases = baseLicenses.map(({ model, license, check }) => {
-    const { text_url, ...terms } = termsOf(license);
-    return { model, ...terms, source_url: text_url, declared: license, provenance: check };
-  });
+  const bases = baseLicenses.map(cardRecord);
   const own = meaningOf(declared);
   const declaring = bases.filter(base => base.declared);
   const verdict = declaring.some(base => !isDeepStrictEqual(meaningOf(base.declared), own))
@@ -86,7 +89,7 @@ function strictestOf(records) {
 }
 
 // What the license of one of this node's models allows, as { license, paid_serving,
-// sharing, conditions, source_url, declared, provenance, base_check }. It follows from the
+// sharing, conditions, source_url, declared, provenance, base_check, stated_source }. It follows from the
 // license the model itself declares (`declared`, the { id, name, link } in its facts, or
 // null), unless `overrides` (see loadLicenseOverrides) lists the model: the owner's
 // statement then replaces the verdict whole, and what it leaves out is unknown.
@@ -107,15 +110,22 @@ function strictestOf(records) {
 // read too (`base_check`, see baseCheckOf; null otherwise), and where they differ the
 // stricter of each permission and every condition apply. A base never lends a license
 // to a conversion that declares none: that would be a guess about someone else's rights.
+//
+// For a model whose source its owner stated (`source_stated` in its facts), what that
+// repository's card declares is `stated_source` (a cardRecord; null otherwise), shown so the
+// owner can state the model's terms in licenses.json knowingly. It decides nothing, not even as a
+// base would: a base is named by the card of the weights themselves, while a stated source rests
+// on the owner's word alone, about weights this node cannot read.
 export function licenseOf({ name, facts }, overrides = {}) {
+  const statedSource = facts.source_license ? cardRecord(facts.source_license) : null;
   if (Object.hasOwn(overrides, name)) {
     const { text_url, ...terms } = UNKNOWN_TERMS;
-    return { ...terms, source_url: text_url, ...overrides[name], declared: facts.license, provenance: STATED_BY_OWNER_CHECK, base_check: null };
+    return { ...terms, source_url: text_url, ...overrides[name], declared: facts.license, provenance: STATED_BY_OWNER_CHECK, base_check: null, stated_source: statedSource };
   }
   const { text_url, ...terms } = termsOf(facts.license);
   const baseCheck = facts.license && facts.base_licenses ? baseCheckOf(facts.license, facts.base_licenses) : null;
   const applied = baseCheck ? strictestOf([terms, ...baseCheck.bases.filter(base => base.declared)]) : {};
-  return { ...terms, ...applied, source_url: text_url, declared: facts.license, provenance: facts.license_check, base_check: baseCheck };
+  return { ...terms, ...applied, source_url: text_url, declared: facts.license, provenance: facts.license_check, base_check: baseCheck, stated_source: statedSource };
 }
 
 // The owner's own statements about their models: a JSON object from model name, exactly

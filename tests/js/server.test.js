@@ -8,7 +8,7 @@ import { join } from 'node:path';
 
 import { generateKeyPair, identityFrom } from '../../lib/identity.js';
 import { WireSession } from '../../lib/peer-wire.js';
-import { InvalidRequest } from '../../lib/protocol.js';
+import { InvalidRequest, MAX_NAME_LENGTH, parseMessage } from '../../lib/protocol.js';
 import * as anthropic from '../../server/anthropic-api.js';
 import { MAX_BODY_BYTES } from '../../server/http.js';
 import { loadOrCreateIdentity } from '../../server/identity-store.js';
@@ -16,6 +16,7 @@ import { Ledger } from '../../server/ledger.js';
 import { MAX_AGE_MS, MAX_REMEMBERED_PEERS, RememberedPeers } from '../../server/remembered-peers.js';
 import { InvalidSettings, MAX_SHARED_MODELS, SettingsStore } from '../../server/settings.js';
 import { request, startNode } from './helpers.js';
+import { generator } from './receipt-fixtures.js';
 
 const scratchDir = () => mkdtemp(join(tmpdir(), 'sidecar-test-'));
 const newIdentity = () => generateKeyPair().then(identityFrom);
@@ -273,6 +274,37 @@ test('an owner\'s statement of a model\'s size is a whole number of bytes, by th
   for (const bad of [{ m: 0 }, { m: 1.5 }, { m: '66e9' }, { m: null }, { m: Number.MAX_SAFE_INTEGER + 1 }, [], null, tooMany, { ['x'.repeat(257)]: 1e9 }]) {
     await assert.rejects(settings.update({ model_sizes: bad }), e => e instanceof InvalidSettings && Object.keys(e.errors).join() === 'model_sizes');
   }
+});
+
+test('an owner\'s statement of where a model\'s weights came from is a Hugging Face repository id, by the model\'s name, and every one taken crosses the wire as written', async () => {
+  const path = join(await scratchDir(), 'settings.json');
+  const settings = await SettingsStore.open(path);
+  assert.deepEqual(settings.get('model_sources'), {});
+  await settings.update({ model_sources: { flashnext: 'Qwen/Qwen3-0.6B' } });
+  assert.deepEqual((await SettingsStore.open(path)).get('model_sources'), { flashnext: 'Qwen/Qwen3-0.6B' });
+  const tooMany = Object.fromEntries(Array.from({ length: MAX_SHARED_MODELS + 1 }, (_, i) => [`m${i}`, 'org/model']));
+  const badRepos = ['', 'https://huggingface.co/Qwen/Qwen3-0.6B', 'a/b/c', '../etc', 'org/..', '-org/model', 'org/model-', 'org model', `org/${'x'.repeat(MAX_NAME_LENGTH)}`, 7, null];
+  for (const bad of [...badRepos.map(repo => ({ m: repo })), [], null, tooMany]) {
+    await assert.rejects(settings.update({ model_sources: bad }), e => e instanceof InvalidSettings && Object.keys(e.errors).join() === 'model_sources', JSON.stringify(bad)?.slice(0, 80));
+  }
+  // Whatever an owner may state, a peer reads back unchanged.
+  const random = generator(11);
+  const characters = 'aZ09_.-/';
+  const pick = () => characters[Math.floor(random() * characters.length)];
+  let taken = 0;
+  for (let run = 0; run < 2000; run++) {
+    const repo = Array.from({ length: 1 + Math.floor(random() * 12) }, pick).join('');
+    try {
+      await settings.update({ model_sources: { m: repo } });
+    } catch (e) {
+      if (!(e instanceof InvalidSettings)) throw e;
+      continue;
+    }
+    taken++;
+    const entry = { model_id: 'm', name: 'm', price: { input: 1, output: 4 }, converted_from: repo };
+    assert.equal(parseMessage(JSON.stringify({ type: 'catalog', models: [entry] })).models[0].converted_from, repo, repo);
+  }
+  assert.ok(taken > 100, String(taken));
 });
 
 test('remembered peers are bounded in number and in age, most recently met kept, and survive a reopen', async () => {

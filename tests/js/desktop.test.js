@@ -263,7 +263,7 @@ const HOSTILE_REPLY = [
   '[honest](https://example.com/)',
 ].join('\n\n');
 
-test('an engine behind a key is added with its key in the settings, and its model is given a size and a price of its own', { timeout: TIMEOUT_MS }, async t => {
+test('an engine behind a key is added with its key in the settings, and its model is given a size, a price and a source of its own', { timeout: TIMEOUT_MS }, async t => {
   const engine = await startKeyedEngine(t, 'tunnel-key', 'remote-model');
   const { page, profile, node } = await launchApp(t, ALONE);
   await acceptNotice(page);
@@ -313,6 +313,24 @@ test('an engine behind a key is added with its key in the settings, and its mode
   await page.locator('#model-price-output').fill('0.5');
   await answered(page, page.locator('#model-pane [data-set-price]').click());
   assert.deepEqual([await storedPrices(), await postedPrice()], [{}, suggestedPrice(66e9)]);
+
+  // Where its weights came from is the owner's statement too, which puts the model in that repository's listing.
+  await page.locator('#model-tabs [data-tab="general"]').click();
+  const storedSources = async () => (await readJson(join(profile, 'settings.json'))).model_sources ?? {};
+  const source = 'Qwen/Qwen3-0.6B';
+  await page.locator('#model-source').fill(`https://huggingface.co/${source}`);
+  await answered(page, page.locator('#model-pane [data-set-source]').click());
+  assert.deepEqual(await storedSources(), {}, 'only a repository id is taken');
+  await page.locator('#model-source').fill(source);
+  await answered(page, page.locator('#model-pane [data-set-source]').click());
+  assert.deepEqual(await storedSources(), { 'remote-model': source });
+  const sourced = await pushedStateWhen(node, state => state.engines[0].models[0].facts.source_stated);
+  assert.deepEqual([sourced.engines[0].models[0].facts.converted_from, sourced.local_listings[0].listing_id], [source, `hf:${source.toLowerCase()}`]);
+  // Emptied, the statement is taken back.
+  await page.locator('#model-source').fill('');
+  await answered(page, page.locator('#model-pane [data-set-source]').click());
+  assert.deepEqual(await storedSources(), {});
+  await pushedStateWhen(node, state => state.engines[0].models[0].facts.converted_from === null);
 });
 
 test('the desktop app keeps conversations apart, stops a reply on request and draws replies safely', { timeout: TIMEOUT_MS }, async t => {

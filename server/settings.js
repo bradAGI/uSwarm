@@ -5,6 +5,7 @@ import { isAbsolute } from 'node:path';
 import { DEFAULT_NEWCOMER_BUDGET, DEFAULT_REFUSE_THRESHOLD, DEFAULT_UNCONFIRMED_CREDIT_CAP } from '../lib/credits.js';
 import { MAX_NAME_LENGTH, MAX_NICKNAME_LENGTH } from '../lib/protocol.js';
 import { DEFAULT_DHT_BOOTSTRAP } from './dht.js';
+import { isRepoId } from './hf-snapshot.js';
 import { DEFAULT_NOSTR_RELAYS } from './discovery.js';
 import { BASE, PAYMENT_NETWORKS } from './payment-networks.js';
 import { OFAC_SDN_URL } from './sanctions.js';
@@ -77,6 +78,11 @@ export const DEFAULT_SETTINGS = {
   // machine). It is used only while the size is unknown (server/model-facts.js): a size read
   // from the weights or reported by the engine always wins.
   model_sizes: {},
+  // The owner's statement of the Hugging Face repository a model's weights were converted from,
+  // by the name its engine reports, for a model whose own files say nothing of it. It is used only
+  // while nothing read gives one (server/model-facts.js), puts the model in that repository's
+  // listing, and is sent to peers as the owner's claim, which nothing checks.
+  model_sources: {},
   // For a model from Hugging Face whose card is not on this device, ask huggingface.co once what
   // license the repository declares. Only the repository's name and revision are sent.
   license_lookup: true,
@@ -185,6 +191,8 @@ const isMap = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isEngineKeys = v => isMap(v) && Object.keys(v).length <= MAX_URLS
   && Object.entries(v).every(([url, key]) => isUrl(url, ['http:', 'https:']) && typeof key === 'string' && key.length <= MAX_ENGINE_KEY_LENGTH && ENGINE_KEY.test(key));
 const isWholeAmount = v => Number.isSafeInteger(v) && v > 0;
+// A repository id a catalog can carry as it is written.
+const isSource = v => isRepoId(v) && v.length <= MAX_NAME_LENGTH;
 // A map from model names, as many as may be shared, to values that each pass `isValue`.
 const isPerModel = isValue => v => isMap(v) && Object.keys(v).length <= MAX_SHARED_MODELS
   && Object.entries(v).every(([name, value]) => name.length <= MAX_NAME_LENGTH && isValue(value));
@@ -231,6 +239,7 @@ const RULES = {
   shared_models: [isModelList, `Must be a list of at most ${MAX_SHARED_MODELS} model names`],
   share_new_models: boolean,
   model_sizes: [isPerModel(isWholeAmount), `Must map at most ${MAX_SHARED_MODELS} model names each to a size in whole bytes, 1 or more`],
+  model_sources: [isPerModel(isSource), `Must map at most ${MAX_SHARED_MODELS} model names each to a Hugging Face repository id, such as Qwen/Qwen3-0.6B`],
   model_prices: [isPerModel(isOwnerPrice), `Must map at most ${MAX_SHARED_MODELS} model names each to { input, output }: whole numbers of credits per million tokens, 1 or more, either of which may be left out`],
   license_lookup: boolean,
   start_at_login: boolean,

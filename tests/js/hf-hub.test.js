@@ -17,7 +17,7 @@ import { LICENSE_TERMS, termsOf } from '../../server/license-terms.js';
 import { licenseOf } from '../../server/licenses.js';
 import { ModelFacts } from '../../server/model-facts.js';
 import { InvalidSettings, SettingsStore } from '../../server/settings.js';
-import { ENGINES, MLX_MODEL, MODEL, ON_APPLE_SILICON, freePort, scratchDir, settled, startChatlessEngine, stateWhen } from './helpers.js';
+import { ENGINES, MLX_MODEL, MODEL, ON_APPLE_SILICON, freePort, scratchDir, settled, startChatlessEngine, startKeyedEngine, stateWhen } from './helpers.js';
 import { HUB_ANSWERS, startHubReplay, targetOf } from './hub-replay.js';
 
 const TIMEOUT_MS = 300_000;
@@ -337,6 +337,27 @@ test('with lookups turned off nothing is asked, and turning them on asks', async
   assert.deepEqual(await hub.seen(), []);
   enabled = true;
   assert.equal((await lookedUp(cards, 'permissive')).card.license, 'apache-2.0');
+});
+
+test('the source an owner states of weights this node cannot read is asked about at its current card, only while lookups are on, and its license is shown and never taken', { timeout: TIMEOUT_MS }, async t => {
+  const hub = await startHubReplay(t);
+  const engine = await startKeyedEngine(t, '', 'flashnext');
+  const remote = { url: engine.url.replace('127.0.0.1', '0.0.0.0'), stated: { sources: { flashnext: 'Qwen/Qwen2.5-0.5B' } } };
+  let enabled = false;
+  const facts = await openFacts(t, hub, { hubCache: await scratchDir(), enabled: () => enabled });
+  const described = async () => (await facts.describe(remote, ['flashnext'])).get('flashnext');
+
+  assert.deepEqual((await described()).source_license.check, notLookedUp('lookup-off'));
+  assert.deepEqual(await hub.seen(), []);
+  enabled = true;
+  const asked = once(facts, 'changed');
+  assert.deepEqual((await described()).source_license.check, LOOKING_UP);
+  await asked;
+  const read = await described();
+  assert.deepEqual((await hub.seen()).map(request => request.path), [currentCardUrl(hub, 'Qwen/Qwen2.5-0.5B').slice(hub.url.length)]);
+  assert.deepEqual([read.source_license.license?.id, read.source_license.check.status, read.source_license.check.source], ['apache-2.0', 'stated', 'hugging-face']);
+  const license = licenseOf({ name: 'flashnext', facts: read });
+  assert.deepEqual([license.license, license.sharing, license.stated_source.license, license.stated_source.model], ['unknown', 'unknown', 'Apache-2.0', 'Qwen/Qwen2.5-0.5B']);
 });
 
 test('lookups are on until the owner turns them off, and the choice is kept', async () => {
