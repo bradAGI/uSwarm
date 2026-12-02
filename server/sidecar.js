@@ -4,7 +4,7 @@ import { ACTIVITY_PERIODS, activityRows, dayOf, periodStart } from '../lib/activ
 import { isListingId, listingOf, localListings, meetsBits, networkListings } from '../lib/listings.js';
 import { farAboveTypical, suggestedPrice } from '../lib/pricing.js';
 import { DEFAULT_ROUTE, Reply } from '../lib/protocol.js';
-import { replySpeed } from '../lib/provider-score.js';
+import { ROUTE_SORTS, replySpeed } from '../lib/provider-score.js';
 import { betterSupportedCopy, fetchOf } from '../lib/standard-copy.js';
 import { MAX_UNSIGNED_IN_A_ROW } from './accounting.js';
 import { EngineError, modelIdOf } from './engines.js';
@@ -156,6 +156,8 @@ export class Sidecar extends EventEmitter {
       receipts_held: this.#accounting.receiptsHeld,
       // The rule the page explains: this many receipts in a row left unsigned and a peer is no longer served.
       unsigned_receipt_limit: MAX_UNSIGNED_IN_A_ROW,
+      // The routes a request can ask for by `provider.sort`; without one the order is balanced.
+      route_sorts: ROUTE_SORTS,
       leaderboard: this.#network.leaderboard(),
       activity: this.#activityState(),
       wanted: this.#wanted(onNetwork),

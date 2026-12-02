@@ -67,6 +67,11 @@ test('a route puts first the cheaper, the faster or the quicker provider where t
   const firstToken = node => seen.find(peer => peer.peer_id === idOf(node)).first_token_ms;
   assert.ok(firstToken(slowStart) >= SLOW_START_MS && firstToken(fast) < SLOW_START_MS, JSON.stringify(seen));
 
+  // Every route the state offers a page is one a request may ask for.
+  const { route_sorts: sorts } = (await request(consumer, 'GET', '/api/state')).body;
+  assert.ok(sorts.length > 0);
+  for (const sort of sorts) await ask({ sort, ignore: ids(untried) });
+
   // A full record makes the dearer peer the balanced choice over an untried one; price still takes the cheaper.
   for (let i = 0; i < RECENT_REQUESTS; i++) await ask({ only: ids(fast) });
   const proven = { only: ids(fast, untried) };
