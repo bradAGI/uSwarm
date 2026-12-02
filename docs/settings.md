@@ -1,6 +1,6 @@
 # Settings
 
-Edit these in the app, or pass them when starting a node. In the app, Settings is split into General, Engines, Sharing, Using peers, Groups and Advanced (credit caps and the ways of finding peers); payment settings are in the Wallet view. They are saved in `settings.json` in the data directory (`~/.sidecar`, or the app's own folder for the desktop app).
+Edit these in the app, or pass them when starting a node. In the app, Settings is split into General, Engines, Sharing, Using peers, Groups, Cluster and Advanced (credit caps and the ways of finding peers); payment settings are in the Wallet view. They are saved in `settings.json` in the data directory (`~/.sidecar`, or the app's own folder for the desktop app).
 
 **Credit and money.** Credit settings are whole credits everywhere: the page, the command line (`--newcomer-credit 2000`), `settings.json` and `PUT /api/settings`. Credit is not money and has no cash value. The payment limits are USDC, real money: the page and the command line take them in USDC (`--payment-max-per-day 1`), and `settings.json` keeps them in its smallest unit (`1000000` is 1 USDC), each of which buys one credit. Settings that counted credits of an earlier, smaller size were renamed (`refuse_threshold`, `unconfirmed_credit_cap`, `newcomer_budget`, `max_price_per_million`, `model_prices`), and `payment_price` and `payment_max_price` are gone: a stored file that still holds any of them starts with the default instead, and one line in the log names what was dropped. Nothing is converted.
 
@@ -50,11 +50,11 @@ Edit these in the app, or pass them when starting a node. In the app, Settings i
 | `share_on_ac_only` | (none; desktop app) | `false` | Serve peers only while the machine is not on its battery |
 | `start_at_login` | (none; installed desktop app on macOS and Windows) | `false` | Start the app at login, in the menu bar or tray |
 | `auto_update` | (none; installed desktop app) | `true` | Look for a new version at every launch |
-| `own_machines` | (none; the page) | none | Peer ids of your other machines, added by pairing. Only these may use this machine in a cluster, or be used by it |
-| `cluster_helper` | (none; the page) | `false` | Lend this machine's memory to a model one of your machines runs. Needs `cluster_interface` and `cluster_network_trusted` |
-| `cluster_interface` | (none; the page) | (empty) | The address of the interface a helper's tunnel listens on; never every interface at once |
-| `cluster_network_trusted` | (none; the page) | `false` | You confirm that the network between your machines is trusted |
-| `cluster_helpers`, `cluster_model` | (none; the page) | none | As the main machine: which of your machines help, and the full path of the GGUF file to run |
+| `own_machines` | (none; Settings, Cluster) | none | Peer ids of your other machines, added by pairing. Only these may use this machine in a cluster, or be used by it |
+| `cluster_helper` | (none; Settings, Cluster) | `false` | Lend this machine's memory to a model one of your machines runs. Needs `cluster_interface` and `cluster_network_trusted` |
+| `cluster_interface` | (none; Settings, Cluster) | (empty) | The address of the interface a helper's tunnel listens on; never every interface at once |
+| `cluster_network_trusted` | (none; Settings, Cluster) | `false` | You confirm that the network between your machines is trusted |
+| `cluster_helpers`, `cluster_model` | (none; Settings, Cluster) | none | As the main machine: which of your machines help, and the full path of the GGUF file to run |
 
 `npm start -- --help` lists the remaining options (`--port`, `--host`, `--data-dir`).
 

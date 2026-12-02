@@ -254,14 +254,14 @@ test('a peer that is not one of the owner\'s machines is refused, cannot pair wi
   assert.deepEqual(await descendants(helper.pid), []);
 });
 
-// The page of a node, in an Electron window, opened on Settings, Engines.
-async function openEnginesSettings(t, node) {
+// The page of a node, in an Electron window, opened on Settings, Cluster.
+async function openClusterSettings(t, node) {
   const app = await electron.launch({ args: [join(ROOT, 'tests/js/page-window.js'), node.url] });
   t.after(() => app.close());
   const page = await app.firstWindow();
   await page.locator('#disclaimer-accept-btn').click();
   await page.locator('#nav [data-view="settings"]').click();
-  await page.locator('#settings-tabs [data-section="engines"]').click();
+  await page.locator('#settings-tabs [data-section="cluster"]').click();
   return page;
 }
 
@@ -274,7 +274,7 @@ test('the owner pairs two machines, lends one, and starts and stops the cluster 
   const relay = await startRelay(t);
   const [helper, main] = [await startMachine(t, relay), await startMachine(t, relay)];
   await Promise.all([meets(main, helper), meets(helper, main)]);
-  const [helperPage, mainPage] = [await openEnginesSettings(t, helper), await openEnginesSettings(t, main)];
+  const [helperPage, mainPage] = [await openClusterSettings(t, helper), await openClusterSettings(t, main)];
 
   // Helping is refused until an interface is chosen and the network is vouched for, and then taken.
   // A click, not check(): the refused tick is taken back, which check() would report as a failure.
@@ -306,10 +306,12 @@ test('the owner pairs two machines, lends one, and starts and stops the cluster 
   // Choosing engines while the cluster runs never saves the cluster's own engine as one of them.
   await pushedStateWhen(main, state => state.engines.some(engine => engine.url === running.url));
   const added = 'http://127.0.0.1:9/v1';
+  await mainPage.locator('#settings-tabs [data-section="engines"]').click();
   await mainPage.locator('#engine-address').fill(added);
   await answered(mainPage, '/api/settings', mainPage.locator('#engine-add').click());
   assert.deepEqual((await stateOf(main)).settings.engines, [added]);
 
+  await mainPage.locator('#settings-tabs [data-section="cluster"]').click();
   await answered(mainPage, '/api/cluster/stop', mainPage.locator('#cluster-stop').click());
   assert.equal((await stateOf(main)).cluster.engine.status, 'stopped');
   assert.equal((await stateOf(helper)).cluster.helping, null);

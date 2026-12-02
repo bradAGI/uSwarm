@@ -656,6 +656,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <button type="button" role="tab" data-section="sharing">Sharing</button>
       <button type="button" role="tab" data-section="asking">Using peers</button>
       <button type="button" role="tab" data-section="groups">Groups</button>
+      <button type="button" role="tab" data-section="cluster">Cluster</button>
       <button type="button" role="tab" data-section="advanced">Advanced</button>
     </div>
     <form id="settings-form" class="form scroll" novalidate>
@@ -697,26 +698,6 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
           <div class="inline"><input type="text" id="engine-folder-to" placeholder="/data/models" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="engine-folder-add">Map</button></div>
           <p class="hint">An engine in a container reports its model files by paths inside the container. Give the folder it uses and the same folder on this machine, and Sidecar reads each model's file there: its size, quantization, the license on the card beside it, and its fingerprint. Nothing outside that folder is read.</p>
         </div>
-
-        <h3>Cluster: one model across your own machines</h3>
-        <p class="banner" id="cluster-warning"><span>llama.cpp's <code>rpc-server</code> has no password of its own. Sidecar starts it only for machines you paired, and only an authenticated tunnel reaches it, but the model's data crosses your network unencrypted. Use a cluster on a network you trust, such as your home or office LAN, never on public Wi-Fi.</span></p>
-        <label>Network</label>
-        <div class="choices"><label class="choice"><input type="checkbox" id="c-cluster_network_trusted" data-cluster-setting="cluster_network_trusted"><span class="choice-main"><strong>My machines share a network I trust</strong><span>Needed to help or to start a cluster.</span></span></label></div>
-        <label>Your machines</label><div class="choices" id="cluster-machines"></div>
-        <label for="cluster-pair-peer">Pair a machine</label>
-        <div class="inline"><select id="cluster-pair-peer" aria-label="Connected machine"></select><input type="text" id="cluster-pair-code" placeholder="Code it shows" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="cluster-pair">Pair</button></div>
-        <p class="hint">Press Show a code on the other machine, then type that code here.</p>
-        <label>Pairing code</label>
-        <div class="inline"><button type="button" class="btn" id="cluster-show-code">Show a code</button><strong class="mono" id="cluster-code"></strong></div>
-        <label>Help my other machines</label>
-        <div class="choices"><label class="choice"><input type="checkbox" id="c-cluster_helper" data-cluster-setting="cluster_helper"><span class="choice-main"><strong>Lend this machine's memory</strong><span id="cluster-helping"></span></span></label></div>
-        <label for="c-cluster_interface">Listen on</label><select id="c-cluster_interface" data-cluster-setting="cluster_interface"></select>
-        <p class="hint">The network your other machines reach this one on. rpc-server itself listens on this machine alone.</p>
-        <label>Helpers for this machine</label><div class="choices" id="cluster-helpers"></div>
-        <label for="c-cluster_model">Model file</label><input type="text" id="c-cluster_model" data-cluster-setting="cluster_model" placeholder="/models/model.gguf" spellcheck="false">
-        <label>Cluster engine</label>
-        <div class="inline"><span class="state" id="cluster-engine-state"></span><button type="button" class="btn" id="cluster-start">Start</button><button type="button" class="btn" id="cluster-stop">Stop</button></div>
-        <p class="hint" id="cluster-engine-note"></p>
       </div>
 
       <div class="group" data-section="sharing" role="tabpanel" hidden>
@@ -776,6 +757,28 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
           <div class="inline"><input type="text" id="g-invite-out" readonly><button type="button" class="btn" id="g-copy-invite" disabled>Copy</button></div>
           <p class="hint">It lets in only that peer. It holds the group's secret, so send it privately.</p>
         </div>
+      </div>
+
+      <div class="group" data-section="cluster" role="tabpanel" hidden>
+        <h3>Run one model across your own machines</h3>
+        <p class="banner" id="cluster-warning"><span>llama.cpp's <code>rpc-server</code> has no password of its own. Sidecar starts it only for machines you paired, and only an authenticated tunnel reaches it, but the model's data crosses your network unencrypted. Use a cluster on a network you trust, such as your home or office LAN, never on public Wi-Fi.</span></p>
+        <label>Network</label>
+        <div class="choices"><label class="choice"><input type="checkbox" id="c-cluster_network_trusted" data-cluster-setting="cluster_network_trusted"><span class="choice-main"><strong>My machines share a network I trust</strong><span>Needed to help or to start a cluster.</span></span></label></div>
+        <label>Your machines</label><div class="choices" id="cluster-machines"></div>
+        <label for="cluster-pair-peer">Pair a machine</label>
+        <div class="inline"><select id="cluster-pair-peer" aria-label="Connected machine"></select><input type="text" id="cluster-pair-code" placeholder="Code it shows" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="cluster-pair">Pair</button></div>
+        <p class="hint">Press Show a code on the other machine, then type that code here.</p>
+        <label>Pairing code</label>
+        <div class="inline"><button type="button" class="btn" id="cluster-show-code">Show a code</button><strong class="mono" id="cluster-code"></strong></div>
+        <label>Help my other machines</label>
+        <div class="choices"><label class="choice"><input type="checkbox" id="c-cluster_helper" data-cluster-setting="cluster_helper"><span class="choice-main"><strong>Lend this machine's memory</strong><span id="cluster-helping"></span></span></label></div>
+        <label for="c-cluster_interface">Listen on</label><select id="c-cluster_interface" data-cluster-setting="cluster_interface"></select>
+        <p class="hint">The network your other machines reach this one on. rpc-server itself listens on this machine alone.</p>
+        <label>Helpers for this machine</label><div class="choices" id="cluster-helpers"></div>
+        <label for="c-cluster_model">Model file</label><input type="text" id="c-cluster_model" data-cluster-setting="cluster_model" placeholder="/models/model.gguf" spellcheck="false">
+        <label>Cluster engine</label>
+        <div class="inline"><span class="state" id="cluster-engine-state"></span><button type="button" class="btn" id="cluster-start">Start</button><button type="button" class="btn" id="cluster-stop">Stop</button></div>
+        <p class="hint" id="cluster-engine-note"></p>
       </div>
 
       <div class="group" data-section="advanced" role="tabpanel" hidden>
