@@ -24,7 +24,7 @@ const offer = (peer_id, nickname, output, figures = {}) => ({
 const networkModel = (model_id, overrides = {}) => {
   const offers = overrides.offers ?? [offer('p1', 'one', 100)];
   return {
-    model_id, name: model_id, fingerprint: null, verified: true, format: 'gguf', bits_per_weight: 4, quantization: null, file_bytes: 1e9, active_bytes: 1e9,
+    model_id, name: model_id, fingerprint: null, verified: true, format: 'gguf', bits_per_weight: 4, quantization: null, file_bytes: 1e9, active_bytes: 1e9, context_length: null,
     converted_from: null, repository: null, declared_name: null, parameters: null, license: null, ollama_tag: null,
     capabilities: ['chat'], license_terms: UNKNOWN, answered: 0, typical_price: offers[0].price, price: offers[0].price,
     ...overrides, offers, peers: offers.length,
@@ -123,6 +123,16 @@ test('a listing is in the quantization level of each of its copies, and shows ea
   const [entry] = entriesOf(models);
   assert.deepEqual(entry.quantizations, ['int4', 'mxfp4', 'unknown']);
   assert.deepEqual(entry.quantization_labels, ['Q4_K_M', 'MXFP4_MOE']);
+});
+
+test('a listing\'s context is the least its copies claim, so that every copy takes what it shows, and none when no copy claims one', () => {
+  const [entry] = entriesOf([
+    networkModel('long', { converted_from: 'a/one', context_length: 262_144 }),
+    networkModel('short', { converted_from: 'a/one', context_length: 32_768 }),
+    networkModel('unsaid', { converted_from: 'a/one' }),
+  ]);
+  assert.equal(entry.context_length, 32_768);
+  assert.equal(entriesOf([networkModel('unsaid')])[0].context_length, null);
 });
 
 test('the size buckets meet end to end, so every known size falls in exactly one', () => {

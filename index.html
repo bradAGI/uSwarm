@@ -1315,7 +1315,10 @@ function typicalFact(model) {
 }
 
 const PERMISSIONS = { allowed: 'Allowed by the license', forbidden: 'Forbidden by the license', unknown: 'Not known' };
-const FORMATS = { gguf: 'GGUF', safetensors: 'Safetensors' };
+const FORMATS = { gguf: 'GGUF', rad: 'RAD', safetensors: 'Safetensors' };
+const TOKENS_PER_K = 1024;
+// A context in tokens as models are known by it, "256K" for 262,144.
+const contextText = tokens => (tokens % TOKENS_PER_K === 0 ? `${tokens / TOKENS_PER_K}K` : tokens.toLocaleString());
 const REVISION_KIND = 'hf-revision';
 
 // The file format where it was read, then the average bits per weight, as "GGUF 4.9-bit".
@@ -1381,7 +1384,7 @@ const DAY_MS = 24 * HOUR_MS;
 const LICENSE_PLACES = {
   'model-file': 'the model file',
   ollama: 'Ollama',
-  'local-card': 'its card in the local cache',
+  'local-card': 'its card on this device',
   'hugging-face': 'its page on Hugging Face',
   owner: 'you, in <code>licenses.json</code>',
 };
@@ -1553,6 +1556,7 @@ const MODEL_TABS = {
       ['Format', esc(formatOf(model)) || 'Not known'],
       quantizationFact(model),
       ['Parameters', model.parameters ? model.parameters.toLocaleString() : 'Not known'],
+      ['Context', model.context_length ? `${contextText(model.context_length)} tokens, as trained${model.local ? '' : ', by the peers\' account'}` : 'Not known'],
       ['Size', sizeText(model)],
       ['Peers', `${model.peers.toLocaleString()} serve${model.peers === 1 ? 's' : ''} this exact model${model.local ? ' besides you' : ''}`],
       ['Loaded', `${esc(loadedOf(model).text)}. ${LOADED_NOTES[loadedOf(model).tone]}${model.local ? '' : ', by the peers\' account'}`],
@@ -2105,6 +2109,7 @@ function verifiedChip({ verified, copies }) {
 
 const capabilityChips = entry => entry.capabilities.map(capability => `<span class="chip">${CAPABILITY_NAMES[capability] ?? esc(capability)}</span>`).join('');
 const quantizationChips = entry => entry.quantization_labels.map(label => `<span class="chip" title="How a copy's weights are quantized, as its providers claim">${esc(label)}</span>`).join('');
+const contextChip = entry => (entry.context_length ? `<span class="chip" title="The context the model was trained for, in tokens, as its providers claim">${contextText(entry.context_length)} context</span>` : '');
 const priceLine = entry => `${rangeText(entry.price_range, 'input', false)} in · ${rangeText(entry.price_range, 'output', false)} out / M`;
 const speedLine = entry => (entry.tokens_per_second === null && entry.first_token_ms === null
   ? 'Not asked yet'
@@ -2115,7 +2120,7 @@ function exploreCard(entry) {
   return `<li><button type="button" class="card" data-entry="${esc(entry.id)}">
       <span class="card-name">${esc(entry.title)}${publisher}</span>
       <span class="card-stat" title="Lowest price among its providers, in dollars per million tokens">${priceLine(entry)}</span>
-      <span class="card-meta">${capabilityChips(entry)}${quantizationChips(entry)}${licenseChips(entry)}${verifiedChip(entry)}<span>${plural(entry.providers, 'provider')}</span>${entry.copies.length > 1 ? `<span>${copiesText(entry.copies.length)}</span>` : ''}${entry.answered ? `<span>${plural(entry.answered, 'answer')} seen</span>` : ''}</span>
+      <span class="card-meta">${capabilityChips(entry)}${contextChip(entry)}${quantizationChips(entry)}${licenseChips(entry)}${verifiedChip(entry)}<span>${plural(entry.providers, 'provider')}</span>${entry.copies.length > 1 ? `<span>${copiesText(entry.copies.length)}</span>` : ''}${entry.answered ? `<span>${plural(entry.answered, 'answer')} seen</span>` : ''}</span>
       <span class="card-stat" title="The best any provider did for you">${speedLine(entry)}</span>
     </button></li>`;
 }
