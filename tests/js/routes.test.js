@@ -231,10 +231,11 @@ test('weights nothing can be read of join the listing of the source their owner 
   const ownFacts = node => node.sidecar.state().engines[0].models[0].facts;
   assert.deepEqual([ownFacts(owner).converted_from, ownFacts(owner).source_stated], [SOURCE_REPO, true]);
   assert.deepEqual(owner.sidecar.state().local_listings.map(listing => [listing.listing_id, listing.base]), [[listingId, SOURCE_REPO]]);
-  // Peers are told the source as a claim like any other, and group the model with the copies that declare it.
+  // Peers are told the source as a claim like any other, marked as its owner's statement, and group the model with the copies that declare it.
   const { network_models: models, network_listings: listings } = await stateWhen(consumer, state => state.network_listings.some(listing => listing.listing_id === listingId && listing.copies.length === 2));
   const offered = models.find(model => model.model_id === customId);
-  assert.deepEqual([offered.converted_from, offered.verified], [SOURCE_REPO, false]);
+  assert.deepEqual([offered.converted_from, offered.source_stated, offered.verified], [SOURCE_REPO, true, false]);
+  assert.deepEqual(models.filter(model => model.model_id !== customId).map(model => [model.converted_from, model.source_stated]), [[SOURCE_REPO, false]]);
   assert.deepEqual(listings.find(listing => listing.listing_id === listingId).copies.map(copy => copy.model_id).sort(), [customId, ...models.filter(model => model.model_id !== customId).map(model => model.model_id)].sort());
 
   // Asked for by the listing, it answers as itself, and is billed and receipted as itself.
