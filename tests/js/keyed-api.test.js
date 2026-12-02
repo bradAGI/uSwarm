@@ -170,6 +170,26 @@ test('the keyed listener follows its setting: it moves, stops, and an address th
   await assert.rejects(asks(`http://${moved}`), OpenAI.APIConnectionError);
 });
 
+test('a node whose keyed address is taken at start runs without it, says why, takes other settings meanwhile, and listens once the address is named again and free', { timeout: TIMEOUT_MS }, async t => {
+  const engine = await ENGINES['llama-server'](t);
+  const taken = createServer().listen(0, '127.0.0.1');
+  await once(taken, 'listening');
+  t.after(() => taken.listening && taken.close());
+  const address = `127.0.0.1:${taken.address().port}`;
+  const node =await startNode(t, { ...ALONE, engines: [engine.url], api_listen: address });
+  const { listener } = node.sidecar.state().api_keys;
+  assert.equal(listener.url, null);
+  assert.match(listener.error, /EADDRINUSE/);
+
+  assert.equal((await request(node, 'PUT', '/api/settings', { nickname: 'still here' })).status, 200);
+  taken.close();
+  await once(taken, 'close');
+  const named = await request(node, 'PUT', '/api/settings', { api_listen: address });
+  assert.equal(named.status, 200, JSON.stringify(named.body));
+  const { key } = await newKey(node, 'friend');
+  await openai(`http://${address}`, key).chat.completions.create(chat(engine.model));
+});
+
 test('a key\'s request goes to a peer as the owner\'s would, its credit is counted against the key, and a peer above the key\'s price limit is never asked', { timeout: TIMEOUT_MS }, async t => {
   const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
   const provider = await startNode(t, { ...pinned(relay), ...sharing(engine) });

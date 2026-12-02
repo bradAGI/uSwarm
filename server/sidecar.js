@@ -341,7 +341,9 @@ export class Sidecar extends EventEmitter {
     const before = this.#settings.all();
     const objections = await this.#cashier.objections(this.#settings.preview(patch));
     if (Object.keys(objections).length) throw new InvalidSettings(objections);
-    await this.#listenForKeys(this.#settings.preview(patch).api_listen, before.api_listen);
+    // Only a change that names the address moves the listener, so one that cannot have its address
+    // never holds up an unrelated setting; naming the same address again tries it once more.
+    if (Object.hasOwn(patch, 'api_listen')) await this.#listenForKeys(patch.api_listen, before.api_listen);
     await this.#settings.update(patch);
     await this.#cashier.sync();
     const after = this.#settings.all();
@@ -365,13 +367,17 @@ export class Sidecar extends EventEmitter {
   }
 
   // Moves the keyed API to `address` before the setting is saved, so an address that cannot be
-  // had is refused as a setting, and the listener goes back to where it was.
+  // had is refused as a setting, and the listener goes back to where it was, if it still can.
   async #listenForKeys(address, before) {
     try {
       await this.#keyListener.listen(address);
     } catch (e) {
       if (e.syscall !== 'listen') throw e;
-      await this.#keyListener.listen(before);
+      await this.#keyListener.listen(before).catch(restoring => {
+        if (restoring.syscall !== 'listen') throw restoring;
+        // The listener's state says so too, for the page.
+        console.error(`[api keys] the keyed API is not listening: ${restoring.message}`);
+      });
       throw new InvalidSettings({ api_listen: `Could not listen there: ${e.message}` });
     }
   }
