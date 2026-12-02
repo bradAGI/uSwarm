@@ -1279,7 +1279,7 @@ function sizeFact(model) {
 // The repository a model's weights are a copy of: for a local model the model's own declaration,
 // or else the owner's statement of it, which the owner can make, change or take back here.
 function sourceFact(model) {
-  if (!model.local) return model.converted_from ? [['Converted from', `${hubLink(model.converted_from)}, by the peers' account`]] : [];
+  if (!model.local) return model.converted_from ? [['Converted from', `${hubLink(model.converted_from)}, ${model.source_stated ? 'as its provider\'s owner states it: nothing read from the weights confirms it' : 'as its providers claim'}`]] : [];
   if (model.converted_from && !model.source_stated) return [['Converted from', `${hubLink(model.converted_from)}, as the model declares it`]];
   const field = `<input type="text" id="model-source" value="${esc(model.source_stated ? model.converted_from : '')}" placeholder="org/repository" spellcheck="false" aria-label="Hugging Face repository its weights were converted from">`;
   const note = model.source_stated
@@ -1712,7 +1712,8 @@ function rowRunsOn(row) {
   return { tone: 'ok', text: places.join(', ') };
 }
 
-const rowName = row => shownName(row).title;
+// By the name shown, then, for copies that are shown alike, by the id each is served as.
+const rowName = row => [shownName(row).title, row.listing ? '' : row.name];
 
 // One part of a row's price: a range across its copies or its providers, or the one price of a
 // copy shown under its listing, which carries no range of its own.
