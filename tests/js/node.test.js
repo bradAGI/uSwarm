@@ -9,6 +9,7 @@ import { basename, dirname, join, relative } from 'node:path';
 import { DEFAULT_REFUSE_THRESHOLD, billedRequest, worstCaseTokens } from '../../lib/credits.js';
 import { defaultPrice } from '../../lib/pricing.js';
 import { COUNTERSIGN_REFUSAL, CREDIT_REFUSAL } from '../../lib/protocol.js';
+import { RECENT_REQUESTS } from '../../lib/provider-score.js';
 import { MIN_SUPPORT } from '../../lib/standard-copy.js';
 import { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, countersign, receiptBody, receiptId, signAsProvider, verifyReceipt } from '../../lib/receipts.js';
 import { MAX_UNSIGNED_IN_A_ROW } from '../../server/accounting.js';
@@ -1051,6 +1052,62 @@ test('peers pass each other on: two nodes that each know only a third end up con
   // What a peer passed on is remembered once it has been verified, like any other peer.
   await a.stop();
   assert.deepEqual(Object.values(await readJson(join(dirs.a, 'peers.json'))).map(peer => peer.peer_id).sort(), [b.peerId, c.peerId].sort());
+});
+
+test('how a provider answered survives the asking node\'s restart, and still decides whom it asks first', { timeout: TIMEOUT_MS }, async t => {
+  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
+  // At twice the price of the provider that comes later, only what the consumer learned of it can put it first.
+  const proven = await startNode(t, { ...pinned(relay), ...sharing(engine), nickname: 'proven', price_floor: 2, price_ceiling: 2 });
+  const consumerDir = await scratchDir();
+  const consumerOptions = ['--nostr-relays', relay.url, '--dht-bootstrap', '', '--iroh-relays', '', '--no-license-lookup', '--spot-check-every', '0'];
+  const ask = node => request(node, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID });
+  const recordOf = state => state.peers.find(peer => peer.peer_id === proven.sidecar.peerId);
+
+  let consumer = await startNodeProcess(t, consumerDir, consumerOptions);
+  await pushedStateWhen(consumer, state => state.network_models.length > 0);
+  // A full record of answers, enough to outweigh the price.
+  for (let i = 0; i < RECENT_REQUESTS; i++) assert.equal((await ask(consumer)).body.sidecar.peer, proven.sidecar.peerId);
+  const learned = recordOf((await request(consumer, 'GET', '/api/state')).body);
+  assert.equal(learned.success_rate, 1);
+  assert.ok(learned.tokens_per_second > 0);
+  await consumer.stop();
+  // Figures only: nothing of what was asked or answered is kept.
+  assert.ok(!(await readFile(join(consumerDir, 'network-memory.json'), 'utf8')).includes(CHAT.messages[0].content));
+
+  await startNode(t, { ...pinned(relay), ...sharing(engine), nickname: 'cheaper' });
+  consumer = await startNodeProcess(t, consumerDir, consumerOptions);
+  const restarted = await pushedStateWhen(consumer, state => state.network_models[0]?.offers.length === 2 && recordOf(state));
+  assert.deepEqual([recordOf(restarted).success_rate, recordOf(restarted).tokens_per_second], [learned.success_rate, learned.tokens_per_second]);
+  // An untried peer at half the price would be asked first; the record kept from before outweighs that.
+  assert.equal((await ask(consumer)).body.sidecar.peer, proven.sidecar.peerId);
+});
+
+test('a price that demand raised is still posted after its node restarts', { timeout: TIMEOUT_MS }, async t => {
+  // A slow engine that reports no usage: its reply holds the only slot while the others are turned
+  // away, and, billed at nothing, it does not bring the price back down when it ends.
+  const [engineUrl, relay] = await Promise.all([startUsagelessEngine(t, 500), startRelay(t)]);
+  const swarm = { ...ALONE, nostr_relays: [relay.url], spot_check_every: 0 };
+  const providerDir = await scratchDir();
+  let provider = await startNode(t, { ...swarm, engines: [engineUrl], shared_models: ['unmetered-stories'], max_concurrent: 1 }, providerDir);
+  const consumer = await startNode(t, swarm);
+  const postedPrice = () => provider.sidecar.state().engines[0].models[0].price;
+  const basePrice = postedPrice();
+  const { network_models: [{ name }] } = await stateWhen(consumer, state => state.network_models.length > 0);
+
+  const { chunks } = await openStream(consumer, { ...CHAT, model: name });
+  const holding = chunks[Symbol.asyncIterator]();
+  // Once a piece of the reply has arrived, the provider's engine is at work on it.
+  while (!(await holding.next()).value.choices[0]?.delta.content);
+  for (let i = 0; i < 3; i++) assert.equal((await request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: name })).status, 503);
+  while (!(await holding.next()).done);
+  const raised = postedPrice();
+  assert.ok(raised > basePrice, `posted ${raised}`);
+
+  await provider.close();
+  await stateWhen(consumer, state => state.network_models.length === 0);
+  provider = await startNode(t, swarm, providerDir);
+  assert.equal(postedPrice(), raised);
+  await stateWhen(consumer, state => state.network_models[0]?.price === raised);
 });
 
 test('an engine that cannot be reached is reported, not fatal', { timeout: TIMEOUT_MS }, async t => {

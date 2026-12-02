@@ -23,7 +23,7 @@ Between two peers that score the same, the one that says it has the model **load
 | LM Studio | The models with loaded instances at `/api/v1/models` |
 | MLX (`mlx_lm.server`) and any other | Unknown: it does not say |
 
-A peer that fails or says it is busy is held back for two seconds, doubling with each failure in a row up to five minutes, and its next answer clears that. While it is held back it is asked only after every other peer. The record is kept in memory and starts over when the node restarts. The Peers list shows each peer's success rate and speed, and every reply in the chat names who answered it.
+A peer that fails or says it is busy is held back for two seconds, doubling with each failure in a row up to five minutes, and its next answer clears that. While it is held back it is asked only after every other peer. The record of each peer's last 20 answers, and its failures in a row, is kept in `network-memory.json` in the data directory for the 512 peers most recently asked, so a restarted node still knows whom it can rely on; a hold-back lasts minutes at most and ends with the node. Only counts and timings are kept, never what was asked or answered. The Peers list shows each peer's success rate and speed, and every reply in the chat names who answered it.
 
 ## Spot checks
 

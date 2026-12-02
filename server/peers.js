@@ -8,7 +8,7 @@ import {
   BUSY_REFUSAL, CAPABILITIES, CAPABILITY_REFUSAL, CONTENT_REFUSAL, COUNTERSIGN_REFUSAL, CREDIT_REFUSAL, IMAGES_REFUSAL, PRICE_REFUSAL, Reply,
   capabilitiesNeeded, deltaFits, wireDeltas,
 } from '../lib/protocol.js';
-import { NO_OBSERVATIONS, afterFailure, afterSuccess, rankProviders, successRate, tokensPerSecond } from '../lib/provider-score.js';
+import { afterFailure, afterSuccess, rankProviders, successRate, tokensPerSecond } from '../lib/provider-score.js';
 import { receiptId } from '../lib/receipts.js';
 import { PUBLIC_CHANNEL } from './discovery.js';
 import { SERVICES, modelIdOf, publicName } from './engines.js';
@@ -114,8 +114,7 @@ export class PeerNetwork extends EventEmitter {
   #pending = new Map(); // job id -> a request of ours a peer is answering, see #request
   #serving = new Set(); // { session, jobId, modelId, controller } per peer request an engine is working on
   #paying = new Map(); // nonce of a payment of ours -> { session, answered, failed } while its provider has yet to answer
-  #demand = new Map(); // model id -> the multiple of its default price that demand has pushed a model to
-  #observed = new Map(); // peer id -> how its answers to our requests went; kept across reconnects, not restarts
+  #memory; // how peers answered our requests, and how far demand moved each model's price; kept across restarts
   #loaded;
   #wanted;
 
@@ -125,8 +124,9 @@ export class PeerNetwork extends EventEmitter {
   // peers and buys it from them where the owner allows (server/cashier.js). A peer that sends
   // nothing for `replyInactivityMs` while it owes a reply is given up on. `loaded` says which local
   // models an engine holds in memory (server/loaded-models.js). `groups` are the private groups
-  // this node is in, and `spotChecks` what it found out about the peers it asks (server/spot-checks.js).
-  constructor({ identity, settings, registry, accounting, receipts, remembered, moderator, licenses, cashier, loaded, groups, spotChecks, replyInactivityMs = REPLY_INACTIVITY_TIMEOUT_MS }) {
+  // this node is in, `spotChecks` what it found out about the peers it asks (server/spot-checks.js),
+  // and `memory` the rest of what it learned on the network (server/network-memory.js).
+  constructor({ identity, settings, registry, accounting, receipts, remembered, moderator, licenses, cashier, loaded, groups, spotChecks, memory, replyInactivityMs = REPLY_INACTIVITY_TIMEOUT_MS }) {
     super();
     this.#identity = identity;
     this.#settings = settings;
@@ -144,6 +144,7 @@ export class PeerNetwork extends EventEmitter {
     this.#wanted.on('changed', () => this.emit('changed'));
     this.#groups = groups;
     this.#spotChecks = spotChecks;
+    this.#memory = memory;
     groups.on('changed', () => this.reconsider());
     spotChecks.on('changed', () => this.emit('changed'));
   }
@@ -255,8 +256,8 @@ export class PeerNetwork extends EventEmitter {
       found_by: session.link.foundBy,
       groups: this.#groups.groupsOf(session.remotePeerId),
       ...this.#accounting.account(session.remotePeerId),
-      success_rate: successRate(this.#observations(session.remotePeerId)),
-      tokens_per_second: tokensPerSecond(this.#observations(session.remotePeerId)),
+      success_rate: successRate(this.#memory.observations(session.remotePeerId)),
+      tokens_per_second: tokensPerSecond(this.#memory.observations(session.remotePeerId)),
       spot_checks: this.#spotChecks.ofPeer(session.remotePeerId),
     }));
   }
@@ -378,7 +379,7 @@ export class PeerNetwork extends EventEmitter {
     const affordable = capable.flatMap(session => {
       const offer = this.#affordable(session, modelId);
       const peerId = session.remotePeerId;
-      return offer ? [{ session, price: offer.price, warm: offer.loaded, standing: this.#accounting.standingWith(peerId), observations: this.#observations(peerId), failedChecks: this.#spotChecks.failed(peerId, modelId) }] : [];
+      return offer ? [{ session, price: offer.price, warm: offer.loaded, standing: this.#accounting.standingWith(peerId), observations: this.#memory.observations(peerId), failedChecks: this.#spotChecks.failed(peerId, modelId) }] : [];
     });
     if (!affordable.length) throw new PeerError('Every peer that serves this model asks more than your price limit');
     const queue = rankProviders(affordable, performance.now()).map(candidate => candidate.session);
@@ -526,24 +527,20 @@ export class PeerNetwork extends EventEmitter {
     return within ? offer : null;
   }
 
-  #observations(peerId) {
-    return this.#observed.get(peerId) ?? NO_OBSERVATIONS;
-  }
-
   #observe(peerId, update) {
-    this.#observed.set(peerId, update(this.#observations(peerId)));
+    this.#memory.observe(peerId, update(this.#memory.observations(peerId)));
     this.emit('changed');
   }
 
   #multiplier(modelId) {
     const floor = this.#settings.get('price_floor');
-    return boundedMultiplier(this.#demand.get(modelId) ?? floor, floor, this.#settings.get('price_ceiling'));
+    return boundedMultiplier(this.#memory.multiplier(modelId) ?? floor, floor, this.#settings.get('price_ceiling'));
   }
 
   // Moves a model's price with demand: `busy` when a request met full slots, otherwise it was served.
   #noteDemand(model, busy) {
     const before = this.price(model);
-    this.#demand.set(model.model_id,
+    this.#memory.priced(model.model_id,
       steppedMultiplier(this.#multiplier(model.model_id), busy, this.#settings.get('price_floor'), this.#settings.get('price_ceiling')));
     if (this.price(model) === before) return;
     for (const session of this.#sessions.values()) this.#sendCatalog(session);

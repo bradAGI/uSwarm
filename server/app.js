@@ -16,6 +16,7 @@ import { ModelFacts } from './model-facts.js';
 import { licenseOf, loadLicenseOverrides } from './licenses.js';
 import { LoadedModels } from './loaded-models.js';
 import { createModerator, loadBlockedTerms } from './moderation.js';
+import { NetworkMemory } from './network-memory.js';
 import { PeerNetwork } from './peers.js';
 import { ReceiptStore } from './receipt-store.js';
 import { RememberedPeers } from './remembered-peers.js';
@@ -64,6 +65,7 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
   const remembered = await RememberedPeers.open(join(dataDir, 'peers.json'));
   const groups = await Groups.open(join(dataDir, 'groups.json'), identity);
   const spotChecks = await SpotChecks.open(join(dataDir, 'spot-checks.json'), settings);
+  const memory = await NetworkMemory.open(join(dataDir, 'network-memory.json'));
   const facts = await ModelFacts.open(join(dataDir, 'model-facts.json'), { lookup: { baseUrl: hubUrl, enabled: () => settings.get('license_lookup') } });
   const registry = new EngineRegistry(apiKey, facts);
   const loaded = new LoadedModels({ registry, apiKey });
@@ -84,7 +86,7 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
   const accounting = new Accounting({ identity, ledger, receipts, settings, countersignTimeoutMs, bought: peerId => cashier.boughtBy(peerId) });
   // Credit counts from the moment the journal holds a settled payment, however the node came to know of it.
   cashier.on('sold', () => accounting.purchased());
-  const network = new PeerNetwork({ identity, settings, registry, accounting, receipts, remembered, moderator, licenses, cashier, loaded, groups, spotChecks, replyInactivityMs });
+  const network = new PeerNetwork({ identity, settings, registry, accounting, receipts, remembered, moderator, licenses, cashier, loaded, groups, spotChecks, memory, replyInactivityMs });
   const sharing = new SharingGate(settings, shell);
   network.admits = () => sharing.admits();
   const starter = new Starter({ engineUrl: ollamaUrl });
@@ -107,7 +109,7 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
     await new Promise(resolve => server.close(resolve));
     await sidecar.stop();
     // The process may exit as soon as this resolves.
-    await accounting.close();
+    await Promise.all([accounting.close(), memory.close()]);
     cashier.close();
   };
   return {
