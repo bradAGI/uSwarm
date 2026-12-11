@@ -1278,6 +1278,26 @@ test('an owner makes an API key in Settings, its holder uses it from the SDK, wh
   await assert.rejects(client.chat.completions.create({ model: engine.model, ...CHAT }), OpenAI.AuthenticationError);
 });
 
+test('copy buttons write to the clipboard inside Electron and keep Peer ID visible', { timeout: TIMEOUT_MS }, async t => {
+  const { app, node, page } = await launchApp(t, { ...ALONE, nickname: 'Tester', auto_update: false });
+  const { peer_id: peerId } = await stateOf(node);
+  const previous = await app.evaluate(({ clipboard }) => clipboard.readText());
+  t.after(() => app.evaluate(({ clipboard }, text) => clipboard.writeText(text), previous).catch(() => {}));
+
+  await app.evaluate(({ clipboard }) => clipboard.writeText(''));
+  const ack = page.getByRole('button', { name: 'I understand' });
+  if (await ack.isVisible()) await ack.click();
+  await page.locator('#self-id').click();
+  await page.locator('#self-id').filter({ hasText: `Tester (${peerId.slice(0, 8)}) ✓` }).waitFor();
+  assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), peerId);
+
+  await app.evaluate(({ clipboard }) => clipboard.writeText(''));
+  await page.locator('#nav button[data-view="settings"]').click();
+  await page.locator('#s-copy-id').click();
+  await page.locator('#s-copy-id').filter({ hasText: 'Copied' }).waitFor();
+  assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), peerId);
+});
+
 test('the built app starts, updates enabled but not checking when told not to, and quits cleanly', { timeout: TIMEOUT_MS, skip: !BUILT_APP && 'set SIDECAR_BUILT_APP to the built executable' }, async t => {
   const { app, node } = await launchApp(t, { ...ALONE, auto_update: false }, BUILT_APP);
   const { shell } = await stateOf(node);

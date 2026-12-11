@@ -810,7 +810,9 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <div class="group" data-section="general" role="tabpanel">
         <label for="s-nickname">Nickname</label><input type="text" id="s-nickname" maxlength="24" placeholder="Pick a nickname">
         <p class="hint">Peers see it next to your peer ID.</p>
-        <label for="s-peer-id">Peer ID</label><input type="text" id="s-peer-id" readonly>
+        <label for="s-peer-id">Peer ID</label>
+        <div class="inline"><input type="text" id="s-peer-id" readonly><button type="button" class="btn" id="s-copy-id">Copy</button></div>
+        <p class="hint">Permanent for this device — kept across restarts and app updates.</p>
         <label for="s-models_dir">Downloaded models folder</label><input type="text" id="s-models_dir" spellcheck="false" autocomplete="off">
         <p class="hint">Where verified model files downloaded P2P over iroh QUIC are saved. Leave blank to use the default folder.</p>
         <label>Model licenses</label>
@@ -1467,7 +1469,7 @@ function renderStatusBar() {
   const selfLabel = state.settings.nickname
     ? peerName({ nickname: state.settings.nickname, peer_id: state.peer_id })
     : `You: ${state.peer_id.slice(0, 8)}`;
-  $('self-id').textContent = `${selfLabel} ⧉`;
+  if (!$('self-id').dataset.copying) $('self-id').textContent = `${selfLabel} ⧉`;
 }
 
 // Clickable uTorrent status bar actions.
@@ -2792,7 +2794,7 @@ $('row-menu').addEventListener('click', e => {
   else if (act === 'download' && !row.local && !row.listing) {
     modelsPaneControl.expand();
     modelDownloadAction('/api/models/download', row.model_id, null);
-  } else if (act === 'copy-id' || act === 'copy-fp') navigator.clipboard?.writeText(item.dataset.val).catch(() => {});
+  } else if (act === 'copy-id' || act === 'copy-fp') writeClipboard(item.dataset.val).catch(() => {});
   else if (act === 'api') {
     modelTab = 'api';
     modelsPaneControl.expand();
@@ -5078,19 +5080,54 @@ function stopEditing() {
   renderComposer();
 }
 
-async function copyText(button, text) {
-  const label = button.textContent;
-  button.disabled = true;
+async function writeClipboard(text) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall back to execCommand when Clipboard API permission is unavailable.
+    }
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  ta.style.pointerEvents = 'none';
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
   try {
-    await navigator.clipboard.writeText(text);
-    button.textContent = 'Copied';
+    ok = document.execCommand('copy');
+  } finally {
+    ta.remove();
+  }
+  return ok;
+}
+
+async function copyText(button, text) {
+  if (button.dataset.copying) return;
+  const label = button.textContent;
+  const width = button.offsetWidth;
+  button.dataset.copying = '1';
+  if (width) button.style.minWidth = `${width}px`;
+  button.disabled = true;
+  const keepLabel = button.id === 'self-id';
+  try {
+    const ok = await writeClipboard(text);
+    if (!ok) throw new Error('Clipboard write failed');
+    button.textContent = keepLabel ? `${label.replace(/\s*⧉$/, '')} ✓` : 'Copied';
   } catch (e) {
-    console.warn('[chat] could not copy:', e);
+    console.warn('[copy] could not copy:', e);
     button.textContent = 'Could not copy';
   }
   setTimeout(() => {
+    delete button.dataset.copying;
+    button.style.minWidth = '';
     button.textContent = label;
     button.disabled = false;
+    if (keepLabel && state) renderStatus();
   }, COPIED_NOTICE_MS);
 }
 
@@ -5609,6 +5646,7 @@ $('g-public_network').addEventListener('change', async ({ target }) => {
   savingPublic = false;
   if (!saved) target.checked = state.settings.public_network;
 });
+$('s-copy-id').addEventListener('click', e => state && copyText(e.currentTarget, state.peer_id));
 $('g-copy-id').addEventListener('click', e => copyText(e.currentTarget, state.peer_id));
 $('g-create').addEventListener('click', async () => {
   if (await groupAction('POST', '/api/groups', { name: $('g-new-name').value }, 'Group created. Invite peers below')) $('g-new-name').value = '';

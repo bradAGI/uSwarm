@@ -175,6 +175,10 @@ export async function checkAndDownloadMacUpdate({
 
   onChecking?.();
   const feedRes = await fetchSafe(`${base}/latest-mac.yml`, { baseOrigin, allowLoopback, signal, timeoutMs: FEED_TIMEOUT_MS });
+  if (feedRes.status === 404) {
+    await feedRes.body?.cancel();
+    return { available: false, version: currentVersion };
+  }
   if (!feedRes.ok) {
     await feedRes.body?.cancel();
     throw new Error(`Update feed answered with HTTP ${feedRes.status}`);

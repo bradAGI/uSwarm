@@ -49,12 +49,13 @@ function showWindow(appUrl) {
   window = new BrowserWindow({
     ...WINDOW_SIZE,
     show: !IN_BACKGROUND,
-    title: app.name,
+    title: 'Sidecar',
     icon: ICON,
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
   // The window only ever shows the app; other links open in the browser.
   const appOrigin = new URL(appUrl).origin;
+  const isOwnOrigin = url => URL.canParse(url) && new URL(url).origin === appOrigin;
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (URL.canParse(url) && new URL(url).protocol === 'https:') {
       shell.openExternal(url).catch(e => console.error('[desktop] could not open link:', e));
@@ -62,9 +63,13 @@ function showWindow(appUrl) {
     return { action: 'deny' };
   });
   window.webContents.on('will-navigate', (event, url) => {
-    if (!URL.canParse(url) || new URL(url).origin !== appOrigin) event.preventDefault();
+    if (!isOwnOrigin(url)) event.preventDefault();
   });
-  window.webContents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  // Deny all browser permissions except user-triggered clipboard writes from Sidecar's own origin.
+  window.webContents.session.setPermissionCheckHandler((wc, permission, origin) =>
+    permission === 'clipboard-sanitized-write' && isOwnOrigin(origin || wc?.getURL?.() || ''));
+  window.webContents.session.setPermissionRequestHandler((wc, permission, callback, details) =>
+    callback(permission === 'clipboard-sanitized-write' && isOwnOrigin(details?.requestingUrl || wc?.getURL?.() || '')));
   // Closing the window leaves the node serving peers; the page stays loaded for the next time.
   window.on('close', event => {
     if (quitting) return;
