@@ -267,7 +267,7 @@ export async function checkAndDownloadMacUpdate({
 const SWAP_SCRIPT = `
 const { renameSync, rmSync } = require('node:fs');
 const { execFileSync, spawn } = require('node:child_process');
-const [parentPidStr, targetApp, newApp, stageDir, zipPath] = process.argv.slice(1);
+const [parentPidStr, targetApp, newApp, stageDir, zipPath, shouldRelaunch] = process.argv.slice(1);
 const parentPid = Number(parentPidStr);
 const backupApp = targetApp + '.prev-' + Date.now();
 function alive(pid) {
@@ -294,8 +294,10 @@ const timer = setInterval(() => {
     rmSync(backupApp, { recursive: true, force: true });
     rmSync(stageDir, { recursive: true, force: true });
     rmSync(zipPath, { force: true });
-    const relaunch = spawn('/usr/bin/open', ['-n', targetApp], { detached: true, stdio: 'ignore' });
-    relaunch.unref();
+    if (shouldRelaunch === '1') {
+      const relaunch = spawn('/usr/bin/open', ['-n', targetApp], { detached: true, stdio: 'ignore' });
+      relaunch.unref();
+    }
   } catch (err) {
     console.error('[sidecar-updater] swap failed:', err);
   }
@@ -304,7 +306,7 @@ const timer = setInterval(() => {
 `;
 
 // Extracts a verified `.zip`, clears quarantine, and schedules an atomic bundle swap on exit.
-export async function applyMacUpdateAndRelaunch({ zipPath, appPath, pid = process.pid }) {
+export async function applyMacUpdateAndRelaunch({ zipPath, appPath, pid = process.pid, relaunch = true }) {
   const stageDir = join(dirname(zipPath), `stage-${Date.now()}`);
   await rm(stageDir, { recursive: true, force: true }).catch(() => {});
   await mkdir(stageDir, { recursive: true, mode: 0o700 });
@@ -318,7 +320,7 @@ export async function applyMacUpdateAndRelaunch({ zipPath, appPath, pid = proces
     await access(join(extractedApp, 'Contents', 'MacOS', basename(appPath, '.app')), fsConstants.X_OK);
     // Clear com.apple.quarantine so the updated unsigned app launches smoothly.
     await execFile('/usr/bin/xattr', ['-cr', extractedApp]).catch(() => {});
-    const helper = spawn(process.execPath, ['-e', SWAP_SCRIPT, String(pid), appPath, extractedApp, stageDir, zipPath], {
+    const helper = spawn(process.execPath, ['-e', SWAP_SCRIPT, String(pid), appPath, extractedApp, stageDir, zipPath, relaunch ? '1' : '0'], {
       detached: true,
       stdio: 'ignore',
       env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },

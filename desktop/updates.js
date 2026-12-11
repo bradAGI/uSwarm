@@ -9,7 +9,7 @@
 import { EventEmitter } from 'node:events';
 import path from 'node:path';
 
-import { app, shell } from 'electron';
+import { Notification, app, shell } from 'electron';
 import electronUpdater from 'electron-updater';
 
 import {
@@ -25,6 +25,7 @@ export const UPDATES = {
 };
 
 const PERIODIC_CHECK_MS = 4 * 60 * 60 * 1000;
+const IN_BACKGROUND = process.env.SIDECAR_IN_BACKGROUND === '1';
 
 export class Updates extends EventEmitter {
   #status = app.isPackaged ? UPDATES.IDLE : UPDATES.DISABLED;
@@ -32,9 +33,12 @@ export class Updates extends EventEmitter {
   #progress = null;
   #macZipPath = null;
   #timer = null;
+  #notifiedVersion = null;
+  #installing = false;
 
-  constructor() {
+  constructor({ onNotifyClick } = {}) {
     super();
+    this.#onNotifyClick = onNotifyClick ?? null;
     if (!app.isPackaged || process.platform === 'darwin') return;
     // Read from the default export: the package is CommonJS and its `autoUpdater` is a getter
     // that Node cannot see as a named export.
@@ -47,9 +51,14 @@ export class Updates extends EventEmitter {
     autoUpdater.on('download-progress', ({ percent }) => {
       if (this.#status === UPDATES.DOWNLOADING) this.#set(UPDATES.DOWNLOADING, this.#version, Math.round(percent ?? 0));
     });
-    autoUpdater.on('update-downloaded', ({ version }) => this.#set(UPDATES.READY, version));
+    autoUpdater.on('update-downloaded', ({ version }) => {
+      this.#set(UPDATES.READY, version);
+      this.#notifyReady(version);
+    });
     autoUpdater.on('error', () => this.#set(UPDATES.FAILED));
   }
+
+  #onNotifyClick = null;
 
   // `version` is the release being downloaded or waiting to be installed, else null.
   // Keeps exact `{ status, version }` shape when idle/ready/failed (and adds `progress` while downloading).
@@ -57,6 +66,10 @@ export class Updates extends EventEmitter {
     return this.#progress === null
       ? { status: this.#status, version: this.#version }
       : { status: this.#status, version: this.#version, progress: this.#progress };
+  }
+
+  isReady() {
+    return this.#status === UPDATES.READY;
   }
 
   startSchedule(enabled) {
@@ -100,30 +113,54 @@ export class Updates extends EventEmitter {
       }
       this.#macZipPath = result.zipPath;
       this.#set(UPDATES.READY, result.version);
+      this.#notifyReady(result.version);
     } catch (e) {
       console.error('[updates] macOS update check failed:', e.message);
       this.#set(UPDATES.FAILED);
     }
   }
 
+  // Shows one non-blocking desktop notification per version so users running in the tray know an update is ready.
+  #notifyReady(version) {
+    if (!version || this.#notifiedVersion === version || IN_BACKGROUND || !Notification.isSupported()) return;
+    this.#notifiedVersion = version;
+    try {
+      const note = new Notification({
+        title: `Sidecar v${version} is ready`,
+        body: 'Verified from GitHub Releases. Click to open Sidecar and restart to update.',
+      });
+      if (this.#onNotifyClick) note.on('click', () => this.#onNotifyClick());
+      note.show();
+    } catch {
+      // Notifications are optional; in-app banner and tray still show the update.
+    }
+  }
+
   // Quits the app and starts the downloaded version. The node must be closed before this.
-  async install() {
-    if (this.#status !== UPDATES.READY) return;
+  async install({ relaunch = true } = {}) {
+    if (this.#status !== UPDATES.READY || this.#installing) return;
+    this.#installing = true;
     if (process.platform === 'darwin') {
       const appPath = bundlePathOf(process.execPath);
       if (this.#macZipPath && await isWritableAppBundle(appPath)) {
         try {
-          await applyMacUpdateAndRelaunch({ zipPath: this.#macZipPath, appPath, pid: process.pid });
-          app.quit();
+          await applyMacUpdateAndRelaunch({ zipPath: this.#macZipPath, appPath, pid: process.pid, relaunch });
+          if (relaunch) app.quit();
           return;
         } catch (e) {
           console.error('[updates] macOS swap failed, opening release page:', e.message);
         }
       }
-      shell.openExternal(GITHUB_RELEASES_PAGE).catch(() => {});
+      if (relaunch) shell.openExternal(GITHUB_RELEASES_PAGE).catch(() => {});
       return;
     }
-    electronUpdater.autoUpdater.quitAndInstall();
+    if (relaunch) electronUpdater.autoUpdater.quitAndInstall();
+  }
+
+  // Called during normal quit so macOS also upgrades silently on exit (matching autoInstallOnAppQuit on Win/Linux).
+  async installOnQuit() {
+    if (process.platform !== 'darwin' || !this.isReady()) return;
+    await this.install({ relaunch: false });
   }
 
   #set(status, version = null, progress = null) {

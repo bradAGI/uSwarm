@@ -434,6 +434,7 @@ export class Sidecar extends EventEmitter {
     if (described || !sameList(before.engines, after.engines) || before.license_lookup !== after.license_lookup) await this.refreshEngines();
     else this.#modelsChanged();
     if (before.start_at_login !== after.start_at_login) this.#shell?.setLoginItem?.(after.start_at_login);
+    if (!before.auto_update && after.auto_update) this.#shell?.checkForUpdates?.();
     await this.#cluster.settingsChanged();
     this.#sharing.refresh();
     this.emit('changed');

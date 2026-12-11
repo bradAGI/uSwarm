@@ -98,9 +98,19 @@ button, input, select, textarea { font: inherit; color: inherit; }
 h3 { font: 600 11px var(--sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); }
 
 /* --- Main panes --- */
-#main { min-height: 0; overflow: hidden; }
-.view { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+#main { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .scroll { flex: 1; min-height: 0; overflow: auto; }
+
+/* --- Update banner --- */
+#update-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 9px 14px; background: var(--accent-glow); border-bottom: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border)); flex: none; }
+#update-banner .update-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+#update-banner .update-copy { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; flex: 1 1 280px; }
+#update-banner .update-copy strong { color: var(--text-primary); font-weight: 600; }
+#update-banner .update-copy span { color: var(--text-secondary); font-size: 12.5px; }
+#update-banner .update-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+#update-banner a.btn { text-decoration: none; }
+#toolbar-update[data-state="downloading"] { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: var(--accent-glow); color: var(--accent); font-weight: 600; }
 
 /* --- Tables: one row per model or peer, as in a transfer list --- */
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
@@ -487,7 +497,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 #peer-count[data-state="offline"]::before { background: var(--red); }
 #live-transfers { color: var(--accent); font-weight: 600; }
 #update-status { border-left: 1px solid var(--border); border-right: 0; color: var(--accent); font-weight: 600; }
-#update-status[data-state="ready"] { background: var(--accent-soft); color: var(--accent); }
+#update-status[data-state="ready"] { background: var(--accent-glow); color: var(--accent); }
 #update-status[data-state="ready"]:hover { background: var(--accent); color: var(--on-accent); }
 #ratio[data-state="low"] { color: var(--orange); }
 #sharing-state:not([data-state="active"]) { color: var(--orange); }
@@ -564,6 +574,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <button class="btn labeled" id="chat-clear" data-views="chat" title="Remove every message of this conversation">✕ <span>Clear chat</span></button>
   <span class="spacer"></span>
   <input type="search" id="list-search" data-views="models peers" placeholder="Filter… (/)" aria-label="Filter models or peers" aria-keyshortcuts="/" spellcheck="false" autocomplete="off">
+  <button class="btn btn-primary" id="toolbar-update" hidden></button>
   <button class="btn" id="toggle-sharing" aria-label="Pause or resume sharing" title="Pause or resume serving peers">⏸ <span id="toggle-sharing-label">Pause sharing</span></button>
   <button class="btn" id="theme-toggle" title="Switch between light, dark and the system's theme">◐ <span id="theme-name"></span></button>
 </header>
@@ -571,6 +582,18 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 <nav id="nav" aria-label="Sections"></nav>
 
 <main id="main">
+  <div id="update-banner" role="region" aria-label="App update" hidden>
+    <span class="update-dot" aria-hidden="true"></span>
+    <div class="update-copy">
+      <strong id="update-banner-title">Update ready</strong>
+      <span id="update-banner-desc">Verified from GitHub Releases — restart now for the latest fixes, or it installs when you quit.</span>
+    </div>
+    <div class="update-actions">
+      <button type="button" class="btn btn-primary btn-sm" id="update-banner-install">Restart &amp; update</button>
+      <a class="btn btn-sm" id="update-banner-notes" target="_blank" rel="noopener">Release notes ↗</a>
+      <button type="button" class="btn btn-sm" id="update-banner-later">Later</button>
+    </div>
+  </div>
   <section class="view" id="view-chat">
     <aside class="chat-list" id="chat-list" aria-label="Conversations">
       <div class="chat-list-head"><h3>Conversations</h3><button class="btn" id="chat-new">＋ New</button></div>
@@ -5713,13 +5736,14 @@ const UPDATE_NOTES = {
   idle: () => 'Up to date.',
   checking: () => 'Checking GitHub Releases for updates…',
   downloading: (version, progress) => `Downloading version ${version}${typeof progress === 'number' ? ` (${progress}%)` : ''}…`,
-  ready: version => `Version ${version} is verified and ready to install on restart.`,
+  ready: version => `Version ${version} is verified and ready — restart now to update, or it will install automatically when you quit.`,
   failed: () => 'The last update check failed. Try again in a moment.',
 };
 
 // Fields whose change is on its way to the node. A state pushed meanwhile still holds the
 // old value and must not put it back over what the owner just chose.
 const savingDesktop = new Set();
+let dismissedUpdateBanner = null;
 
 async function triggerCheckUpdates() {
   const btn = $('update-check-btn');
@@ -5734,27 +5758,43 @@ async function triggerCheckUpdates() {
 }
 
 async function triggerInstallUpdate() {
-  const btn = $('update-install-btn');
-  const pill = $('update-status');
-  if (btn) btn.disabled = true;
-  if (pill) pill.disabled = true;
+  const controls = [$('update-install-btn'), $('update-banner-install'), $('toolbar-update'), $('update-status')];
+  for (const el of controls) if (el) el.disabled = true;
   try {
     await api('POST', '/api/updates/install', {});
   } catch (err) {
-    if (btn) btn.disabled = false;
-    if (pill) pill.disabled = false;
+    for (const el of controls) if (el) el.disabled = false;
     showSettingsStatus(err.message, 'err');
   }
 }
 
 $('update-check-btn').addEventListener('click', triggerCheckUpdates);
 $('update-install-btn').addEventListener('click', triggerInstallUpdate);
+$('update-banner-install').addEventListener('click', triggerInstallUpdate);
+$('update-banner-later').addEventListener('click', () => {
+  dismissedUpdateBanner = state?.shell?.updates?.version ?? '__dismissed__';
+  renderDesktopSettings();
+});
+$('toolbar-update').addEventListener('click', async () => {
+  const upd = state?.shell?.updates;
+  if (!upd) return;
+  if (upd.status === 'ready') {
+    await triggerInstallUpdate();
+    return;
+  }
+  switchView('settings');
+  showSettingsSection('general');
+});
 
 function renderDesktopSettings() {
   for (const group of document.querySelectorAll('.shell-only')) group.hidden = !state.shell;
   const pill = $('update-status');
+  const banner = $('update-banner');
+  const toolbarBtn = $('toolbar-update');
   if (!state.shell) {
     pill.hidden = true;
+    banner.hidden = true;
+    toolbarBtn.hidden = true;
     return;
   }
   for (const key of DESKTOP_TOGGLES) if (!savingDesktop.has(`d-${key}`)) $(`d-${key}`).checked = state.settings[key];
@@ -5781,15 +5821,38 @@ function renderDesktopSettings() {
     pill.dataset.state = 'downloading';
     pill.textContent = `↓ Update v${version}${typeof progress === 'number' ? ` · ${progress}%` : ''}`;
     pill.title = 'Downloading verified update from GitHub Releases. Click to view in Settings.';
+    toolbarBtn.hidden = false;
+    toolbarBtn.disabled = false;
+    toolbarBtn.className = 'btn';
+    toolbarBtn.dataset.state = 'downloading';
+    toolbarBtn.textContent = `↓ Updating v${version}${typeof progress === 'number' ? ` · ${progress}%` : ''}`;
+    toolbarBtn.title = 'Downloading verified update in the background. Click to view details.';
+    banner.hidden = true;
   } else if (status === 'ready') {
+    const verTag = version ? `v${String(version).replace(/^v/i, '')}` : '';
     pill.hidden = false;
     pill.disabled = false;
     pill.dataset.state = 'ready';
-    pill.textContent = `↻ Update ready: v${version}`;
-    pill.title = `Version ${version} is verified and ready. Click to restart and install.`;
+    pill.textContent = `↻ Update ready: ${verTag}`;
+    pill.title = `Sidecar ${verTag} is verified and ready. Click to restart and install.`;
+    toolbarBtn.hidden = false;
+    toolbarBtn.disabled = false;
+    toolbarBtn.className = 'btn btn-primary';
+    toolbarBtn.dataset.state = 'ready';
+    toolbarBtn.textContent = `↻ Update to ${verTag}`;
+    toolbarBtn.title = `Restart Sidecar now to install verified release ${verTag}.`;
+    $('update-banner-title').textContent = `Sidecar ${verTag} is ready to install`;
+    $('update-banner-install').disabled = false;
+    $('update-banner-notes').href = verTag
+      ? `https://github.com/bradAGI/sidecar/releases/tag/${encodeURIComponent(verTag)}`
+      : 'https://github.com/bradAGI/sidecar/releases/latest';
+    banner.hidden = dismissedUpdateBanner === (version ?? '__dismissed__');
   } else {
     pill.hidden = true;
     delete pill.dataset.state;
+    toolbarBtn.hidden = true;
+    delete toolbarBtn.dataset.state;
+    banner.hidden = true;
   }
 }
 

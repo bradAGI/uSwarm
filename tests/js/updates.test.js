@@ -6,6 +6,8 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import test from 'node:test';
 
+import { chromium } from 'playwright';
+
 import {
   bundlePathOf,
   checkAndDownloadMacUpdate,
@@ -241,5 +243,61 @@ test('POST /api/updates/check and /api/updates/install validate shell state and 
   const installRes = await post(desktop.url, '/api/updates/install');
   assert.equal(installRes.status, 200);
   assert.deepEqual(await installRes.json(), { ok: true });
+  assert.equal(installed, 1);
+
+  // Turning auto_update on triggers an immediate update check.
+  const disableRes = await fetch(`${desktop.url}/api/settings`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ auto_update: false }),
+  });
+  assert.equal(disableRes.status, 200);
+  const before = checked;
+  const enableRes = await fetch(`${desktop.url}/api/settings`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ auto_update: true }),
+  });
+  assert.equal(enableRes.status, 200);
+  assert.equal(checked, before + 1);
+});
+
+test('UI prominently surfaces ready updates via top banner, toolbar CTA, and status bar', async t => {
+  let installed = 0;
+  const shell = {
+    version: '3.1.0',
+    idleSeconds: () => 0,
+    onBattery: () => false,
+    updates: () => ({ status: 'ready', version: '3.2.0' }),
+    checkForUpdates: () => {},
+    installUpdate: () => { installed++; },
+  };
+  const node = await startNode(t, { ...ALONE, nickname: 'Tester' }, undefined, { shell });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1240, height: 860 } });
+  await page.goto(node.url);
+  await page.locator('#update-banner').waitFor({ state: 'visible' });
+  const ack = page.getByRole('button', { name: 'I understand' });
+  if (await ack.isVisible()) await ack.click();
+
+  assert.equal(await page.locator('#update-banner-title').textContent(), 'Sidecar v3.2.0 is ready to install');
+  assert.equal(await page.locator('#update-banner-notes').getAttribute('href'), 'https://github.com/bradAGI/sidecar/releases/tag/v3.2.0');
+  assert.equal(await page.locator('#toolbar-update').isVisible(), true);
+  assert.equal(await page.locator('#toolbar-update').textContent(), '↻ Update to v3.2.0');
+  assert.equal(await page.locator('#update-status').isVisible(), true);
+  assert.equal(await page.locator('#update-status').textContent(), '↻ Update ready: v3.2.0');
+
+  // Dismissing the banner keeps the toolbar CTA and status-bar pill visible.
+  await page.locator('#update-banner-later').click();
+  assert.equal(await page.locator('#update-banner').isVisible(), false);
+  assert.equal(await page.locator('#toolbar-update').isVisible(), true);
+  assert.equal(await page.locator('#update-status').isVisible(), true);
+
+  // Clicking the toolbar CTA triggers installation.
+  await Promise.all([
+    page.waitForResponse(res => res.url().endsWith('/api/updates/install') && res.status() === 200),
+    page.locator('#toolbar-update').click(),
+  ]);
   assert.equal(installed, 1);
 });

@@ -103,7 +103,8 @@ function shellFor(updates, { checkForUpdates, installUpdate }) {
 
 async function run() {
   await app.whenReady();
-  const updates = new Updates();
+  let openMainWindow = () => {};
+  const updates = new Updates({ onNotifyClick: () => openMainWindow() });
   let triggerInstall = () => {};
   const node = await startSidecar({
     dataDir: app.getPath('userData'),
@@ -135,10 +136,11 @@ async function run() {
   app.on('before-quit', event => {
     if (nodeClosed) return;
     event.preventDefault();
-    shutDown(() => app.quit());
+    shutDown(() => updates.installOnQuit().finally(() => app.quit()));
   });
 
   const openWindow = () => showWindow(node.url);
+  openMainWindow = openWindow;
   tray = createMenus(sidecar, APP_ROOT, {
     openWindow,
     toggleSharing: () => sidecar.toggleSharing(),
