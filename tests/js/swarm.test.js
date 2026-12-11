@@ -137,7 +137,10 @@ test('a link says where its traffic goes: to an address the peer is remembered a
 test('a node that leaves while a relay has yet to answer its connection leaves quietly', { timeout: TIMEOUT_MS }, async t => {
   // A server that takes the connection and never speaks: the WebSocket handshake stays open.
   const reached = new EventEmitter();
-  const silent = createServer(socket => reached.emit('socket', socket)).listen(0, '127.0.0.1');
+  const silent = createServer(socket => {
+    socket.resume();
+    reached.emit('socket', socket);
+  }).listen(0, '127.0.0.1');
   t.after(() => silent.close());
   await once(silent, 'listening');
   const bulletin = joinBulletin({ relays: [`ws://127.0.0.1:${silent.address().port}`], places: () => [publicPlace(() => 'an address')], onAddress() {} });

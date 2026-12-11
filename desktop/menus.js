@@ -23,9 +23,12 @@ function toggleLabel({ status, override }) {
   return status === SHARING.ACTIVE ? 'Pause sharing' : 'Share now';
 }
 
-function updateItem({ status, version }, { checkForUpdates, restartToUpdate }) {
+function updateItem({ status, version, progress }, { checkForUpdates, restartToUpdate }) {
   if (status === UPDATES.READY) return { label: `Restart to update to ${version}`, click: restartToUpdate };
-  if (status === UPDATES.DOWNLOADING) return { label: `Downloading version ${version}`, enabled: false };
+  if (status === UPDATES.DOWNLOADING) {
+    const pct = typeof progress === 'number' ? ` (${progress}%)` : '';
+    return { label: `Downloading version ${version}${pct}`, enabled: false };
+  }
   if (status === UPDATES.CHECKING) return { label: 'Checking for updates', enabled: false };
   const label = status === UPDATES.FAILED ? 'Update check failed. Check again' : 'Check for updates';
   return { label, enabled: status !== UPDATES.DISABLED, click: checkForUpdates };

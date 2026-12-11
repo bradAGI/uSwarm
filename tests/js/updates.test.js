@@ -1,0 +1,245 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { readdir, readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { join } from 'node:path';
+import test from 'node:test';
+
+import {
+  bundlePathOf,
+  checkAndDownloadMacUpdate,
+  compareVersions,
+  isAllowedReleaseUrl,
+  parseMacFeed,
+} from '../../desktop/mac-updater.js';
+import { ALONE, scratchDir, startNode } from './helpers.js';
+
+const sha512Base64 = buf => createHash('sha512').update(buf).digest('base64');
+
+async function startMockReleaseServer(t, handlers) {
+  const server = createServer((req, res) => {
+    const fn = handlers[req.url];
+    if (!fn) {
+      res.writeHead(404).end('not found');
+      return;
+    }
+    fn(req, res);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+test('compareVersions compares semver, v-prefixes, and prereleases', () => {
+  assert.equal(compareVersions('3.1.0', '3.1.0'), 0);
+  assert.equal(compareVersions('v3.1.0', '3.1.0'), 0);
+  assert.ok(compareVersions('3.2.0', '3.1.0') > 0);
+  assert.ok(compareVersions('3.1.1', '3.1.0') > 0);
+  assert.ok(compareVersions('4.0.0', '3.9.9') > 0);
+  assert.ok(compareVersions('3.1.0', '3.2.0') < 0);
+  assert.ok(compareVersions('3.2.0', '3.2.0-rc.1') > 0);
+  assert.ok(compareVersions('3.2.0-rc.2', '3.2.0-rc.1') > 0);
+  assert.equal(compareVersions('not-a-version', '3.1.0'), 0);
+});
+
+test('isAllowedReleaseUrl enforces HTTPS and trusted GitHub hosts', () => {
+  const base = 'https://github.com';
+  assert.equal(isAllowedReleaseUrl('https://github.com/bradAGI/sidecar/releases/latest/download/latest-mac.yml', base), true);
+  assert.equal(isAllowedReleaseUrl('https://objects.githubusercontent.com/github-production-release-asset-2e65be/asset.zip', base), true);
+  assert.equal(isAllowedReleaseUrl('https://release-assets.githubusercontent.com/sidecar.zip', base), true);
+  assert.equal(isAllowedReleaseUrl('http://github.com/bradAGI/sidecar/releases/latest/download/latest-mac.yml', base), false);
+  assert.equal(isAllowedReleaseUrl('https://evil.example/Sidecar.zip', base), false);
+  assert.equal(isAllowedReleaseUrl('file:///etc/passwd', base), false);
+  assert.equal(isAllowedReleaseUrl('http://127.0.0.1:4567/latest-mac.yml', 'http://127.0.0.1:4567', false), false);
+  assert.equal(isAllowedReleaseUrl('http://127.0.0.1:4567/latest-mac.yml', 'http://127.0.0.1:4567', true), true);
+});
+
+test('bundlePathOf extracts .app bundle path safely', () => {
+  assert.equal(bundlePathOf('/Applications/Sidecar.app/Contents/MacOS/Sidecar'), '/Applications/Sidecar.app');
+  assert.equal(bundlePathOf('/Users/alice/Apps/Sidecar.app/Contents/MacOS/Sidecar'), '/Users/alice/Apps/Sidecar.app');
+  assert.equal(bundlePathOf('/usr/local/bin/node'), null);
+  assert.equal(bundlePathOf(null), null);
+});
+
+test('parseMacFeed picks matching architecture zip and rejects unsafe entries', () => {
+  const armSha = sha512Base64(Buffer.from('arm64-zip'));
+  const x64Sha = sha512Base64(Buffer.from('x64-zip'));
+  const feed = [
+    'version: 3.2.0',
+    'files:',
+    '  - url: Sidecar-3.2.0-arm64-mac.zip',
+    `    sha512: ${armSha}`,
+    '    size: 9',
+    '  - url: Sidecar-3.2.0-x64-mac.zip',
+    `    sha512: ${x64Sha}`,
+    '    size: 7',
+    '  - url: Sidecar-3.2.0-arm64.dmg',
+    `    sha512: ${armSha}`,
+    '    size: 9',
+  ].join('\n');
+
+  assert.deepEqual(parseMacFeed(feed, 'arm64'), {
+    version: '3.2.0',
+    file: 'Sidecar-3.2.0-arm64-mac.zip',
+    sha512: armSha,
+    size: 9,
+  });
+  assert.deepEqual(parseMacFeed(feed, 'x64'), {
+    version: '3.2.0',
+    file: 'Sidecar-3.2.0-x64-mac.zip',
+    sha512: x64Sha,
+    size: 7,
+  });
+
+  const traversalFeed = [
+    'version: 3.2.0',
+    'files:',
+    '  - url: ../evil-arm64.zip',
+    `    sha512: ${armSha}`,
+  ].join('\n');
+  assert.throws(() => parseMacFeed(traversalFeed, 'arm64'), /No matching macOS arm64 zip asset/);
+
+  const badShaFeed = [
+    'version: 3.2.0',
+    'files:',
+    '  - url: Sidecar-3.2.0-arm64-mac.zip',
+    '    sha512: not-a-sha512',
+  ].join('\n');
+  assert.throws(() => parseMacFeed(badShaFeed, 'arm64'), /No matching macOS arm64 zip asset/);
+});
+
+test('checkAndDownloadMacUpdate downloads, verifies SHA-512, caches, and rejects tampered assets', async t => {
+  const payload = Buffer.from('PK\x03\x04fake-sidecar-release-zip-payload-1234567890');
+  const digest = sha512Base64(payload);
+  let assetHits = 0;
+  let tamper = false;
+  let redirectEvil = false;
+
+  const feedYaml = [
+    'version: 3.2.0',
+    'files:',
+    '  - url: Sidecar-3.2.0-arm64-mac.zip',
+    `    sha512: ${digest}`,
+    `    size: ${payload.length}`,
+  ].join('\n');
+
+  const feedBase = await startMockReleaseServer(t, {
+    '/latest-mac.yml': (_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/yaml' }).end(feedYaml);
+    },
+    '/Sidecar-3.2.0-arm64-mac.zip': (_req, res) => {
+      assetHits++;
+      if (redirectEvil) {
+        res.writeHead(302, { Location: 'https://evil.example/Sidecar.zip' }).end();
+        return;
+      }
+      const body = tamper ? Buffer.from('X'.repeat(payload.length)) : payload;
+      res.writeHead(200, { 'Content-Length': String(body.length) }).end(body);
+    },
+  });
+
+  const cacheDir = join(await scratchDir(), 'updates');
+
+  // Already up to date: does not download.
+  const same = await checkAndDownloadMacUpdate({ currentVersion: '3.2.0', arch: 'arm64', feedBase, cacheDir });
+  assert.deepEqual(same, { available: false, version: '3.2.0' });
+  assert.equal(assetHits, 0);
+
+  // Newer release: downloads, emits lifecycle callbacks, verifies SHA-512.
+  const events = [];
+  const downloaded = await checkAndDownloadMacUpdate({
+    currentVersion: '3.1.0',
+    arch: 'arm64',
+    feedBase,
+    cacheDir,
+    onChecking: () => events.push('checking'),
+    onDownloading: version => events.push(`downloading:${version}`),
+    onProgress: pct => events.push(`progress:${pct}`),
+  });
+  assert.equal(downloaded.available, true);
+  assert.equal(downloaded.version, '3.2.0');
+  assert.equal(downloaded.sha512, digest);
+  assert.deepEqual(await readFile(downloaded.zipPath), payload);
+  assert.equal(assetHits, 1);
+  assert.ok(events.includes('checking'));
+  assert.ok(events.includes('downloading:3.2.0'));
+  assert.ok(events.includes('progress:100'));
+
+  // Second check reuses verified cached zip without re-downloading.
+  const cached = await checkAndDownloadMacUpdate({ currentVersion: '3.1.0', arch: 'arm64', feedBase, cacheDir });
+  assert.equal(cached.available, true);
+  assert.equal(cached.zipPath, downloaded.zipPath);
+  assert.equal(assetHits, 1);
+
+  // Tampered payload in a fresh cache directory fails SHA-512 check and leaves no partial/corrupt files.
+  tamper = true;
+  const freshCache = join(await scratchDir(), 'updates-tamper');
+  await assert.rejects(
+    checkAndDownloadMacUpdate({ currentVersion: '3.1.0', arch: 'arm64', feedBase, cacheDir: freshCache }),
+    /SHA-512 verification failed/,
+  );
+  assert.deepEqual(await readdir(freshCache), []);
+
+  // Redirect to untrusted host is refused.
+  tamper = false;
+  redirectEvil = true;
+  await assert.rejects(
+    checkAndDownloadMacUpdate({ currentVersion: '3.1.0', arch: 'arm64', feedBase, cacheDir: freshCache }),
+    /Refused update redirect to untrusted host/,
+  );
+});
+
+test('POST /api/updates/check and /api/updates/install validate shell state and invoke callbacks', async t => {
+  const post = (url, path) => fetch(`${url}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+
+  // Standalone CLI node (no desktop shell): both routes return 409.
+  const standalone = await startNode(t, ALONE);
+  assert.equal((await post(standalone.url, '/api/updates/check')).status, 409);
+  assert.equal((await post(standalone.url, '/api/updates/install')).status, 409);
+
+  // Desktop node with mock shell.
+  let updateState = { status: 'disabled', version: null };
+  let checked = 0;
+  let installed = 0;
+  const shell = {
+    version: '3.1.0',
+    idleSeconds: () => 0,
+    onBattery: () => false,
+    updates: () => updateState,
+    checkForUpdates: () => {
+      checked++;
+      updateState = { status: 'checking', version: null };
+    },
+    installUpdate: () => {
+      installed++;
+    },
+  };
+  const desktop = await startNode(t, ALONE, undefined, { shell });
+
+  // Disabled (source run) refuses check.
+  assert.equal((await post(desktop.url, '/api/updates/check')).status, 409);
+  assert.equal(checked, 0);
+
+  // Idle allows check, refuses install until ready.
+  updateState = { status: 'idle', version: null };
+  const checkRes = await post(desktop.url, '/api/updates/check');
+  assert.equal(checkRes.status, 200);
+  const checkState = await checkRes.json();
+  assert.equal(checked, 1);
+  assert.deepEqual(checkState.shell.updates, { status: 'checking', version: null });
+  assert.equal((await post(desktop.url, '/api/updates/install')).status, 409);
+  assert.equal(installed, 0);
+
+  // Ready allows install.
+  updateState = { status: 'ready', version: '3.2.0' };
+  const installRes = await post(desktop.url, '/api/updates/install');
+  assert.equal(installRes.status, 200);
+  assert.deepEqual(await installRes.json(), { ok: true });
+  assert.equal(installed, 1);
+});

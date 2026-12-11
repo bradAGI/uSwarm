@@ -258,6 +258,14 @@ export function createHttpServer(sidecar) {
       sidecar.toggleSharing();
       return sidecar.state();
     },
+    'POST /api/updates/check': async request => {
+      await readJson(request);
+      return sidecar.checkForUpdates();
+    },
+    'POST /api/updates/install': async request => {
+      await readJson(request);
+      return sidecar.installUpdate();
+    },
     'PUT /api/settings': async request => {
       await sidecar.updateSettings(await readJson(request));
       return sidecar.state();

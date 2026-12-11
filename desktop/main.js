@@ -79,7 +79,7 @@ function showWindow(appUrl) {
 }
 
 // What the node may ask of the app around it, see `startSidecar`.
-function shellFor(updates) {
+function shellFor(updates, { checkForUpdates, installUpdate }) {
   // A locked screen means the owner is away, however recently a key was pressed to lock it.
   let locked = false;
   powerMonitor.on('lock-screen', () => {
@@ -93,6 +93,8 @@ function shellFor(updates) {
     idleSeconds: () => (locked ? Infinity : powerMonitor.getSystemIdleTime()),
     onBattery: () => powerMonitor.isOnBatteryPower(),
     updates: () => updates.state(),
+    checkForUpdates,
+    installUpdate,
     ...(CAN_START_AT_LOGIN && {
       setLoginItem: openAtLogin => app.setLoginItemSettings({ openAtLogin, args: [HIDDEN_FLAG] }),
     }),
@@ -102,8 +104,14 @@ function shellFor(updates) {
 async function run() {
   await app.whenReady();
   const updates = new Updates();
+  let triggerInstall = () => {};
   const node = await startSidecar({
-    dataDir: app.getPath('userData'), port, shell: shellFor(updates),
+    dataDir: app.getPath('userData'),
+    port,
+    shell: shellFor(updates, {
+      checkForUpdates: () => updates.check(),
+      installUpdate: () => triggerInstall(),
+    }),
   });
   const { sidecar } = node;
   for (const event of POWER_EVENTS) powerMonitor.on(event, () => sidecar.shellChanged());
@@ -115,6 +123,7 @@ async function run() {
   let nodeClosed = false;
   const shutDown = leave => {
     quitting = true;
+    updates.stopSchedule();
     closing ??= node.close()
       .catch(e => console.error('[desktop] node close failed:', e))
       .finally(() => {
@@ -122,6 +131,7 @@ async function run() {
         leave();
       });
   };
+  triggerInstall = () => shutDown(() => updates.install());
   app.on('before-quit', event => {
     if (nodeClosed) return;
     event.preventDefault();
@@ -133,7 +143,7 @@ async function run() {
     openWindow,
     toggleSharing: () => sidecar.toggleSharing(),
     checkForUpdates: () => updates.check(),
-    restartToUpdate: () => shutDown(() => updates.install()),
+    restartToUpdate: () => triggerInstall(),
     quit: () => app.quit(),
   });
   // A packaged app carries its icon; run from source, macOS would show Electron's.
@@ -142,6 +152,7 @@ async function run() {
   app.on('activate', openWindow);
   app.on('second-instance', openWindow);
   if (!startsHidden()) openWindow();
+  updates.startSchedule(() => sidecar.state().settings.auto_update);
   if (sidecar.state().settings.auto_update) updates.check();
 }
 

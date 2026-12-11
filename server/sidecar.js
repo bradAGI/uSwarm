@@ -340,6 +340,27 @@ export class Sidecar extends EventEmitter {
     this.emit('changed');
   }
 
+  // Triggers a desktop app update check from the UI or local API.
+  checkForUpdates() {
+    if (!this.#shell?.checkForUpdates || this.#shell.updates().status === 'disabled') {
+      throw new ChatError(409, 'Auto-updates are only available in the packaged desktop app');
+    }
+    this.#shell.checkForUpdates();
+    return this.state();
+  }
+
+  // Restarts the desktop app to apply a verified, downloaded update.
+  installUpdate() {
+    if (!this.#shell?.installUpdate) {
+      throw new ChatError(409, 'Auto-updates are only available in the packaged desktop app');
+    }
+    if (this.#shell.updates().status !== 'ready') {
+      throw new ChatError(409, 'No downloaded update is ready to install');
+    }
+    this.#shell.installUpdate();
+    return { ok: true };
+  }
+
   detectEngines(ownPort) {
     return this.#registry.detect(ownPort);
   }

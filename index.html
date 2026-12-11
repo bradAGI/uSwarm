@@ -486,6 +486,9 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 #peer-count[data-state="ok"]::before { background: var(--green); }
 #peer-count[data-state="offline"]::before { background: var(--red); }
 #live-transfers { color: var(--accent); font-weight: 600; }
+#update-status { border-left: 1px solid var(--border); border-right: 0; color: var(--accent); font-weight: 600; }
+#update-status[data-state="ready"] { background: var(--accent-soft); color: var(--accent); }
+#update-status[data-state="ready"]:hover { background: var(--accent); color: var(--on-accent); }
 #ratio[data-state="low"] { color: var(--orange); }
 #sharing-state:not([data-state="active"]) { color: var(--orange); }
 #sharing-state[data-state="halted"] { color: var(--red); font-weight: 600; }
@@ -795,9 +798,13 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
           <label>Desktop app</label>
           <div class="choices">
             <label class="choice"><input type="checkbox" id="d-start_at_login"><span class="choice-main"><strong>Start at login</strong><span>In the menu bar or tray, without a window.</span></span></label>
-            <label class="choice"><input type="checkbox" id="d-auto_update"><span class="choice-main"><strong>Check for updates at launch</strong><span>Checks for newer releases on launch; unsigned builds are not installed automatically.</span></span></label>
+            <label class="choice"><input type="checkbox" id="d-auto_update"><span class="choice-main"><strong>Check and download updates automatically</strong><span>Checks GitHub Releases on launch and periodically, verifies SHA-512, and prepares updates to install on restart.</span></span></label>
           </div>
           <p class="hint" id="app-version"></p>
+          <div class="inline" id="update-actions">
+            <button type="button" class="btn" id="update-check-btn">Check for updates</button>
+            <button type="button" class="btn btn-primary" id="update-install-btn" hidden>Restart to update</button>
+          </div>
         </div>
       </div>
 
@@ -1031,6 +1038,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <button type="button" id="payments-state" title="What your node does with money. Click to open Wallet." hidden></button>
   <button type="button" id="engine-count" title="Connected inference engines. Click to open Engines settings."></button>
   <span class="spacer"></span>
+  <button type="button" id="update-status" hidden></button>
   <button type="button" id="self-id" title="Your peer ID. Click to copy."></button>
 </footer>
 
@@ -1453,6 +1461,16 @@ $('payments-state').addEventListener('click', () => switchView('wallet'));
 $('engine-count').addEventListener('click', () => {
   switchView('settings');
   showSettingsSection('engines');
+});
+$('update-status').addEventListener('click', async () => {
+  const upd = state?.shell?.updates;
+  if (!upd) return;
+  if (upd.status === 'ready') {
+    await triggerInstallUpdate();
+    return;
+  }
+  switchView('settings');
+  showSettingsSection('general');
 });
 $('self-id').addEventListener('click', e => state && copyText(e.currentTarget, state.peer_id));
 
@@ -5692,26 +5710,87 @@ $('settings-form').querySelector('[data-section="keys"]').addEventListener('keyd
 const DESKTOP_TOGGLES = ['share_when_idle', 'share_on_ac_only', 'auto_update', 'start_at_login'];
 const UPDATE_NOTES = {
   disabled: () => 'Updates are off when run from source.',
-  idle: () => '',
-  checking: () => 'Checking for updates.',
-  downloading: version => `Downloading version ${version}.`,
-  ready: version => `Version ${version} is installed when you quit, or now with Restart to update in the menu bar or tray.`,
-  failed: () => 'The last update check failed.',
+  idle: () => 'Up to date.',
+  checking: () => 'Checking GitHub Releases for updates…',
+  downloading: (version, progress) => `Downloading version ${version}${typeof progress === 'number' ? ` (${progress}%)` : ''}…`,
+  ready: version => `Version ${version} is verified and ready to install on restart.`,
+  failed: () => 'The last update check failed. Try again in a moment.',
 };
 
 // Fields whose change is on its way to the node. A state pushed meanwhile still holds the
 // old value and must not put it back over what the owner just chose.
 const savingDesktop = new Set();
 
+async function triggerCheckUpdates() {
+  const btn = $('update-check-btn');
+  if (btn) btn.disabled = true;
+  try {
+    applyState(await api('POST', '/api/updates/check', {}));
+  } catch (err) {
+    showSettingsStatus(err.message, 'err');
+  } finally {
+    renderDesktopSettings();
+  }
+}
+
+async function triggerInstallUpdate() {
+  const btn = $('update-install-btn');
+  const pill = $('update-status');
+  if (btn) btn.disabled = true;
+  if (pill) pill.disabled = true;
+  try {
+    await api('POST', '/api/updates/install', {});
+  } catch (err) {
+    if (btn) btn.disabled = false;
+    if (pill) pill.disabled = false;
+    showSettingsStatus(err.message, 'err');
+  }
+}
+
+$('update-check-btn').addEventListener('click', triggerCheckUpdates);
+$('update-install-btn').addEventListener('click', triggerInstallUpdate);
+
 function renderDesktopSettings() {
   for (const group of document.querySelectorAll('.shell-only')) group.hidden = !state.shell;
-  if (!state.shell) return;
+  const pill = $('update-status');
+  if (!state.shell) {
+    pill.hidden = true;
+    return;
+  }
   for (const key of DESKTOP_TOGGLES) if (!savingDesktop.has(`d-${key}`)) $(`d-${key}`).checked = state.settings[key];
   $('d-start_at_login').closest('.choice').hidden = !state.shell.can_start_at_login;
   // A pushed state must not overwrite a number that is being typed.
   if (document.activeElement !== $('d-idle_minutes')) $('d-idle_minutes').value = state.settings.idle_minutes;
-  const { status, version } = state.shell.updates;
-  $('app-version').textContent = [`Version ${state.shell.version}.`, UPDATE_NOTES[status](version)].filter(Boolean).join(' ');
+  const { status, version, progress } = state.shell.updates;
+  $('app-version').textContent = [`Version ${state.shell.version}.`, UPDATE_NOTES[status]?.(version, progress) ?? ''].filter(Boolean).join(' ');
+  const checkBtn = $('update-check-btn');
+  const installBtn = $('update-install-btn');
+  checkBtn.hidden = status === 'ready';
+  checkBtn.disabled = !['idle', 'failed'].includes(status);
+  checkBtn.textContent = status === 'checking' ? 'Checking…'
+    : status === 'downloading' ? `Downloading${typeof progress === 'number' ? ` ${progress}%` : '…'}`
+      : status === 'failed' ? 'Try update check again'
+        : 'Check for updates';
+  installBtn.hidden = status !== 'ready';
+  installBtn.disabled = false;
+  installBtn.textContent = version ? `Restart to update to v${version}` : 'Restart to update';
+
+  if (status === 'downloading') {
+    pill.hidden = false;
+    pill.disabled = false;
+    pill.dataset.state = 'downloading';
+    pill.textContent = `↓ Update v${version}${typeof progress === 'number' ? ` · ${progress}%` : ''}`;
+    pill.title = 'Downloading verified update from GitHub Releases. Click to view in Settings.';
+  } else if (status === 'ready') {
+    pill.hidden = false;
+    pill.disabled = false;
+    pill.dataset.state = 'ready';
+    pill.textContent = `↻ Update ready: v${version}`;
+    pill.title = `Version ${version} is verified and ready. Click to restart and install.`;
+  } else {
+    pill.hidden = true;
+    delete pill.dataset.state;
+  }
 }
 
 $('settings-form').addEventListener('change', async e => {

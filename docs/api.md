@@ -115,3 +115,12 @@ A node can transfer verified model files directly between peers over secondary e
 | `POST /api/models/pull-hf` | `{ "repo": "<org/name>", "revision": "main", "file": "<optional filename>" }`. Swarm-first pull: downloads over iroh QUIC if a Sidecar peer already seeds the repository, otherwise pulls verified files over HTTPS from Hugging Face into `models_dir` and automatically seeds them to the P2P swarm. Multi-quant GGUF repositories require `file` (otherwise returns 409). |
 
 The state (`GET /api/state`, `/api/events`) also includes `downloads` (active and recent P2P and Hugging Face transfers, each with `source`: `"p2p"` or `"huggingface"`), `models_dir`, `seeded_models` (models scanned directly from `models_dir` without an inference engine), and `swarm_models` (seeders discovered across the Nostr/DHT swarm before connecting).
+
+## Desktop auto-updates
+
+In the packaged desktop app, `state.shell.updates` reports `{ status, version }` (plus `progress` `0–100` while `status` is `"downloading"`), where `status` is `"disabled"`, `"idle"`, `"checking"`, `"downloading"`, `"ready"`, or `"failed"`. On macOS, updates verify the `latest-mac.yml` SHA-512 digest against GitHub Releases and atomically swap the `.app` bundle on restart without requiring Apple Developer ID signing; on Windows and Linux, `electron-updater` downloads in the background and installs on restart.
+
+| Route | Purpose |
+|---|---|
+| `POST /api/updates/check` | Triggers an immediate check against GitHub Releases and downloads any newer release in the background. Returns `409` outside a packaged desktop app. |
+| `POST /api/updates/install` | Closes the node cleanly, swaps/applies the downloaded update, and relaunches the app. Returns `409` if no update is `"ready"`. |
