@@ -8,6 +8,7 @@ import * as anthropic from './anthropic-api.js';
 import { ApiKeyError } from './api-keys.js';
 import { ClusterError } from './cluster.js';
 import { GroupError } from './groups.js';
+import { ManagedEngineError } from './managed-engine.js';
 import { TransferError } from './model-transfer.js';
 import * as openai from './openai-api.js';
 import { PaymentError } from './payments.js';
@@ -330,6 +331,22 @@ export function createHttpServer(sidecar) {
       await readJson(request);
       return sidecar.stopClusterEngine();
     },
+    // On-demand managed llama-server engine (download, start on a local GGUF, stop).
+    'POST /api/managed-engine/install': async request => {
+      await readJson(request);
+      return sidecar.installManagedEngine();
+    },
+    'POST /api/managed-engine/start': async request => {
+      const { model_path: modelPath } = await readJson(request);
+      if (modelPath !== undefined && modelPath !== null && typeof modelPath !== 'string') {
+        throw new HttpError(400, 'model_path must be a string');
+      }
+      return sidecar.startManagedEngine(modelPath ?? null);
+    },
+    'POST /api/managed-engine/stop': async request => {
+      await readJson(request);
+      return sidecar.stopManagedEngine();
+    },
     // Payments. Nothing here sends money: that happens only between nodes, within the owner's
     // limits. These show the wallet and the records, and take the owner's acceptance of the disclosure.
     'GET /api/wallet': () => sidecar.walletStatus(),
@@ -459,7 +476,7 @@ export function createKeyServer(sidecar) {
 
 // Answers a request that failed, in its API's own error shape, with the status that says why.
 function answerError(request, response, e) {
-  const status = e instanceof HttpError || e instanceof ChatError || e instanceof StarterError || e instanceof ClusterError || e instanceof ApiKeyError || e instanceof TransferError ? e.status
+  const status = e instanceof HttpError || e instanceof ChatError || e instanceof StarterError || e instanceof ClusterError || e instanceof ApiKeyError || e instanceof TransferError || e instanceof ManagedEngineError ? e.status
     : e instanceof InvalidSettings || e instanceof GroupError || e instanceof InvalidRequest ? 400
       // A payments request that cannot be met as things stand, such as accepting a disclosure that is no longer in force.
       : e instanceof PaymentError ? 409 : 500;

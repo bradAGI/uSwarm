@@ -57,7 +57,7 @@ function cappedRoute(route, cap) {
 }
 
 // Settings the swarm is joined with; it is joined afresh when one changes.
-const NETWORK_SETTINGS = ['nostr_relays', 'dht_bootstrap', 'iroh_relays'];
+const NETWORK_SETTINGS = ['nostr_relays', 'dht_bootstrap', 'iroh_relays', 'privacy_relay_only'];
 
 const sameList = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
 const sameMap = (a, b) => sameList(Object.keys(a), Object.keys(b)) && Object.keys(a).every(key => a[key] === b[key]);
@@ -100,12 +100,13 @@ export class Sidecar extends EventEmitter {
   #keyListener;
   #transfers;
   #library;
+  #managedEngine;
   #hubUrl;
   // The activity rows as last worked out, for the day they were worked out on; dropped when the books change.
   #activity = null;
   #updating = Promise.resolve();
 
-  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, groups, loaded, apiKeys, keyListener, transfers = null, library = null, hubUrl = HUB_URL, shell }) {
+  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, groups, loaded, apiKeys, keyListener, transfers = null, library = null, managedEngine = null, hubUrl = HUB_URL, shell }) {
     super();
     this.#identity = identity;
     this.#settings = settings;
@@ -125,8 +126,11 @@ export class Sidecar extends EventEmitter {
     this.#keyListener = keyListener;
     this.#transfers = transfers;
     this.#library = library;
+    this.#managedEngine = managedEngine;
     this.#hubUrl = hubUrl;
     transfers?.on('changed', () => this.emit('changed'));
+    managedEngine?.on('changed', () => this.emit('changed'));
+    managedEngine?.on('engines', this.#managedEngineChanged);
     apiKeys.on('changed', () => this.emit('changed'));
     const booksChanged = () => {
       this.#activity = null;
@@ -148,6 +152,7 @@ export class Sidecar extends EventEmitter {
   }
 
   #clusterEnginesChanged = () => this.refreshEngines().catch(e => console.error('[cluster] could not list the engines again:', e));
+  #managedEngineChanged = () => this.refreshEngines().catch(e => console.error('[managed-engine] could not list the engines again:', e));
 
   get peerId() {
     return this.#identity.peerId;
@@ -222,6 +227,7 @@ export class Sidecar extends EventEmitter {
       models_dir: this.#transfers?.modelsDir() ?? null,
       seeded_models: seededModels,
       swarm_models: swarmModels,
+      managed_engine: this.#managedEngine?.state() ?? null,
       cluster: this.#cluster.state(),
       // The keyed API: where it listens, and every key with its limits and what it used; never a key itself.
       api_keys: { listener: this.#keyListener.state(), keys: this.#apiKeys.list() },
@@ -368,7 +374,7 @@ export class Sidecar extends EventEmitter {
   // Asks the engines again what they serve, and tells peers.
   async refreshEngines() {
     await this.#registry.refresh(
-      [...this.#settings.get('engines'), ...this.#cluster.engineUrls()],
+      [...this.#settings.get('engines'), ...this.#cluster.engineUrls(), ...(this.#managedEngine?.engineUrls() ?? [])],
       { sizes: this.#settings.get('model_sizes'), sources: this.#settings.get('model_sources'), quantizations: this.#settings.get('model_quantizations') },
     );
     await this.#loaded.check();
@@ -419,7 +425,7 @@ export class Sidecar extends EventEmitter {
     await this.#settings.update(patch);
     await this.#cashier.sync();
     const after = this.#settings.all();
-    if (NETWORK_SETTINGS.some(key => !sameList(before[key], after[key]))) {
+    if (NETWORK_SETTINGS.some(key => !isDeepStrictEqual(before[key], after[key]))) {
       await this.#network.stop();
       await this.#network.start();
     } else if (before.public_network !== after.public_network) {
@@ -430,7 +436,10 @@ export class Sidecar extends EventEmitter {
     // Lookups that were turned on start when the models are described again, a new key is used
     // once the engine is asked again, and a stated size, source or quantization, or a mapped folder, is taken when the models are described.
     const described = ['model_sizes', 'model_sources', 'model_quantizations', 'engine_keys', 'engine_paths'].some(key => !isDeepStrictEqual(before[key], after[key]));
-    if (before.models_dir !== after.models_dir) await this.#library?.scan();
+    if (before.models_dir !== after.models_dir) {
+      await this.#library?.scan();
+      await this.#managedEngine?.refresh();
+    }
     if (described || !sameList(before.engines, after.engines) || before.license_lookup !== after.license_lookup) await this.refreshEngines();
     else this.#modelsChanged();
     if (before.start_at_login !== after.start_at_login) this.#shell?.setLoginItem?.(after.start_at_login);
@@ -1081,6 +1090,27 @@ export class Sidecar extends EventEmitter {
     return this.state();
   }
 
+  // On-demand managed llama-server engine (server/managed-engine.js).
+  async installManagedEngine() {
+    if (!this.#managedEngine) throw new ChatError(409, 'Managed inference engine is not enabled');
+    await this.#managedEngine.install();
+    return this.state();
+  }
+
+  async startManagedEngine(modelPath = null) {
+    if (!this.#managedEngine) throw new ChatError(409, 'Managed inference engine is not enabled');
+    await this.#managedEngine.start(modelPath);
+    await this.refreshEngines();
+    return this.state();
+  }
+
+  async stopManagedEngine() {
+    if (!this.#managedEngine) throw new ChatError(409, 'Managed inference engine is not enabled');
+    await this.#managedEngine.stop();
+    await this.refreshEngines();
+    return this.state();
+  }
+
   async stop() {
     // First, so no key holder's request starts while the rest stops.
     await this.#keyListener.close();
@@ -1090,7 +1120,9 @@ export class Sidecar extends EventEmitter {
     // Before the network: the helpers are told to stop while they can still be reached. The
     // engines are not listed again on the way out.
     this.#cluster.off('engines', this.#clusterEnginesChanged);
+    this.#managedEngine?.off('engines', this.#managedEngineChanged);
     await this.#cluster.stop();
+    await this.#managedEngine?.stop();
     await this.#starter.stop();
     await this.#network.stop();
   }

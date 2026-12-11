@@ -107,6 +107,13 @@ export function connectionOver(paths) {
     : { kind: 'direct', relay: null, address: selected.remoteAddr };
 }
 
+// Returns a copy of `addr` containing only its relay URL (no direct IP:port addresses), or null if no relay URL is present.
+export function stripDirectFromAddr(addr) {
+  const relay = addr?.relayUrl?.() ?? null;
+  if (!relay) return null;
+  return new EndpointAddr(addr.id(), relay, []);
+}
+
 // One peer on one QUIC connection. Frames share a single stream, each behind its
 // length, so they arrive whole and in the order they were sent.
 class Link {
@@ -115,17 +122,19 @@ class Link {
   #connection;
   #stream;
   #session;
+  #relayOnly;
   #writes = Promise.resolve();
   #queuedBytes = 0;
   #activeStreams = 0;
 
   // `foundBy` says how this node came to be connected to the peer, and `claimedPeerId`
   // who was said to answer at the address, when its source named anyone.
-  constructor(connection, stream, { identity, localEndpointId, foundBy, claimedPeerId, onReady, onMessage }) {
+  constructor(connection, stream, { identity, localEndpointId, foundBy, claimedPeerId, relayOnly = false, onReady, onMessage }) {
     this.foundBy = foundBy;
     this.claimedPeerId = claimedPeerId;
     this.#connection = connection;
     this.#stream = stream;
+    this.#relayOnly = relayOnly;
     this.#session = new WireSession({
       identity,
       localEndpointId,
@@ -156,7 +165,7 @@ class Link {
   address() {
     const paths = this.#connection.paths();
     const relay = paths.find(path => path.isRelay)?.remoteAddr ?? null;
-    const direct = paths.filter(path => path.isIp).map(path => path.remoteAddr);
+    const direct = this.#relayOnly ? [] : paths.filter(path => path.isIp).map(path => path.remoteAddr);
     if (!relay && !direct.length) return null;
     return EndpointTicket.fromAddr(new EndpointAddr(this.#connection.remoteId(), relay, direct)).toString();
   }
@@ -286,7 +295,7 @@ class Link {
 // peer that dialed this node; `link.connection()` is how the peer is reached now.
 // Resolves to `{ leave(), rediscover() }`.
 export async function joinSwarm({
-  identity, nostrRelays, dhtBootstrap, irohRelays, remembered, onPeer, onMessage, onStream = null, onPathChanged, onPeerGone,
+  identity, nostrRelays, dhtBootstrap, irohRelays, remembered, relayOnly = false, onPeer, onMessage, onStream = null, onPathChanged, onPeerGone,
   channels = () => [PUBLIC_CHANNEL], admits = () => true, mayIntroduce = () => true,
   seedModels = () => [], onSeedListing = null,
 }) {
@@ -426,7 +435,7 @@ export async function joinSwarm({
       return;
     }
     const link = new Link(connection, stream, {
-      identity, localEndpointId: selfId, foundBy: attempt?.foundBy ?? 'inbound', claimedPeerId: attempt?.claimedPeerId, onReady: authenticated, onMessage: received,
+      identity, localEndpointId: selfId, foundBy: attempt?.foundBy ?? 'inbound', claimedPeerId: attempt?.claimedPeerId, relayOnly, onReady: authenticated, onMessage: received,
     });
     links.set(remoteId, link);
     if (attempt === null) pendingInbound.add(link);
@@ -490,9 +499,11 @@ export async function joinSwarm({
       }
     }
     const allowLoopback = foundBy === 'remembered' || allowLoopbackDiscovery;
-    const direct = raw.directAddresses()
-      .filter(addr => !isDisallowedDirect(addr, allowLoopback))
-      .slice(0, MAX_DIRECT_ADDRESSES);
+    const direct = relayOnly
+      ? []
+      : raw.directAddresses()
+        .filter(addr => !isDisallowedDirect(addr, allowLoopback))
+        .slice(0, MAX_DIRECT_ADDRESSES);
     if (!relay && !direct.length) return null;
     return new EndpointAddr(raw.id(), relay, direct);
   }
@@ -570,7 +581,11 @@ export async function joinSwarm({
 
   // This node's place on each channel it is on: the key it announces with there, and its announcement.
   // A place is kept for as long as its channel is, since its announcer orders what it signs.
-  const ownAddress = () => EndpointTicket.fromAddr(endpoint.addr()).toString();
+  const ownAddress = () => {
+    const raw = endpoint.addr();
+    const addr = relayOnly ? (stripDirectFromAddr(raw) ?? new EndpointAddr(raw.id(), null, [])) : raw;
+    return EndpointTicket.fromAddr(addr).toString();
+  };
   const known = new Map(); // channel tag -> place
   const placeOn = channel => {
     if (!known.has(channel.tag)) {
@@ -605,7 +620,7 @@ export async function joinSwarm({
         onSeedListing,
       }));
     }
-    if (dhtBootstrap.length) {
+    if (dhtBootstrap.length && !relayOnly) {
       dhtService = await joinDht({
         places: () => places,
         bootstrap: dhtBootstrap,

@@ -19,6 +19,7 @@ import { ModelLibrary } from './model-library.js';
 import { ModelTransfers } from './model-transfer.js';
 import { licenseOf, loadLicenseOverrides } from './licenses.js';
 import { LoadedModels } from './loaded-models.js';
+import { ManagedEngine } from './managed-engine.js';
 import { createModerator, loadBlockedTerms } from './moderation.js';
 import { NetworkMemory } from './network-memory.js';
 import { PeerNetwork } from './peers.js';
@@ -108,11 +109,12 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
   network.admits = () => sharing.admits();
   const starter = new Starter({ engineUrl: ollamaUrl });
   const cluster = new Cluster({ settings, network });
+  const managedEngine = new ManagedEngine({ dataDir, modelsDir: () => transfers.modelsDir() });
   const apiKeys = await ApiKeys.open(join(dataDir, 'api-keys.json'));
   // The sidecar is made before its keyed server, which answers through it.
   let sidecar = null;
   const keyListener = new KeyListener(() => createKeyServer(sidecar));
-  sidecar = new Sidecar({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, groups, loaded, apiKeys, keyListener, transfers, library, hubUrl, shell });
+  sidecar = new Sidecar({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, groups, loaded, apiKeys, keyListener, transfers, library, managedEngine, hubUrl, shell });
 
   // A fingerprint that took time to work out changes the model's id, and a license that was looked up
   // changes what may be shared and sold; peers and the page are then told.
@@ -129,9 +131,13 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
         newlyDone = true;
       }
     }
-    if (newlyDone) library.scan().catch(e => console.error('[library] could not rescan after download:', e));
+    if (newlyDone) {
+      library.scan().catch(e => console.error('[library] could not rescan after download:', e));
+      managedEngine.refresh().catch(e => console.error('[managed-engine] could not rescan after download:', e));
+    }
   };
   const onLibraryChanged = () => {
+    managedEngine.refresh().catch(() => {});
     network.republish();
     sidecar.emit('changed');
   };
@@ -155,7 +161,7 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
     transfers.on('changed', onTransferChanged);
     library.on('changed', onLibraryChanged);
     await network.start();
-    await Promise.all([sidecar.refreshEngines(), library.scan()]);
+    await Promise.all([sidecar.refreshEngines(), library.scan(), managedEngine.refresh()]);
     await new Promise((resolve, reject) => server.once('error', reject).listen(port, host, resolve));
     // A keyed listener that cannot have its address leaves the rest of the node running; the page says why.
     try {

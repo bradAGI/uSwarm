@@ -149,6 +149,9 @@ export const DEFAULT_SETTINGS = {
   // Whether this node is in the public network as well as in its private groups (server/groups.js).
   // Off, it announces itself only to its groups and refuses every peer that is not a member.
   public_network: true,
+  // Relay-only privacy mode: strips direct IP addresses from announcements and dials, disables
+  // Mainline DHT IP announcements, and hides your nickname from peers.
+  privacy_relay_only: false,
   // Check now and then that a peer answers like the model it claims (server/spot-checks.js):
   // about one probe in this many requests to the network for a model, 0 for none, and never
   // more than `spot_checks_per_minute`. A probe is billed like any request.
@@ -293,6 +296,7 @@ const RULES = {
   max_price: positiveNumber,
   price_cap_per_million: [v => Number.isSafeInteger(v) && v > 0, `Must be a ${WHOLE_CREDIT} per million tokens, 1 or more`],
   public_network: boolean,
+  privacy_relay_only: boolean,
   spot_check_every: [v => Number.isSafeInteger(v) && v >= 0, 'Must be a whole number of requests, or 0 for no spot checks'],
   spot_checks_per_minute: [v => Number.isInteger(v) && v >= 0 && v <= MAX_SPOT_CHECKS_PER_MINUTE, `Must be a whole number from 0 to ${MAX_SPOT_CHECKS_PER_MINUTE}`],
   shared_models: [isModelList, `Must be a list of at most ${MAX_SHARED_MODELS} model names`],
@@ -347,6 +351,7 @@ const TOGETHER = [
   ['cluster_interface', s => !s.cluster_helper || s.cluster_interface !== '', 'Choose the network interface other machines reach this one on before helping them'],
   ['cluster_network_trusted', s => !s.cluster_helper || s.cluster_network_trusted, 'Confirm that the network is one you trust before helping other machines'],
   ['cluster_helpers', s => s.cluster_helpers.every(id => s.own_machines.includes(id)), 'Every helper must be one of your own machines'],
+  ['privacy_relay_only', s => !s.privacy_relay_only || s.iroh_relays.length > 0, 'Relay-only privacy mode requires at least one iroh relay'],
 ];
 
 export class InvalidSettings extends Error {

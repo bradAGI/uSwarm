@@ -205,6 +205,7 @@ export class PeerNetwork extends EventEmitter {
       dhtBootstrap: this.#settings.get('dht_bootstrap'),
       irohRelays: this.#settings.get('iroh_relays'),
       remembered: this.#remembered,
+      relayOnly: this.#settings.get('privacy_relay_only'),
       channels: () => [...(this.#settings.get('public_network') ? [PUBLIC_CHANNEL] : []), ...this.#groups.channels()],
       admits: peerId => {
         if (this.#admits(peerId)) return true;
@@ -954,7 +955,8 @@ export class PeerNetwork extends EventEmitter {
   }
 
   #introduce(session) {
-    session.send({ type: 'announce', nickname: this.#settings.get('nickname') });
+    const nickname = this.#settings.get('privacy_relay_only') ? '' : this.#settings.get('nickname');
+    session.send({ type: 'announce', nickname });
     this.#sendCatalog(session);
     this.#tellCredit(session);
   }

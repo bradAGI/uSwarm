@@ -10,34 +10,39 @@
 <style>
 :root {
   color-scheme: light dark;
-  --bg-base: light-dark(#f1f4f4, #0e1618);
-  --bg-surface: light-dark(#ffffff, #152023);
-  --bg-raised: light-dark(#e7ecec, #1c2a2e);
-  --bg-hover: light-dark(#dce3e4, #24363b);
-  --border: light-dark(#d5dddd, #27383d);
-  --border-active: light-dark(#a9b8ba, #3d565c);
-  --text-primary: light-dark(#111c1f, #e8eeee);
-  --text-secondary: light-dark(#4d5d61, #9bacaf);
-  --text-muted: light-dark(#5a6a6e, #84979b);
-  --accent: light-dark(#0e5a6b, #6fcfe0);
-  --accent-hover: light-dark(#0a4856, #8fdcea);
-  --accent-glow: light-dark(rgba(14,90,107,0.10), rgba(111,207,224,0.14));
-  --on-accent: light-dark(#ffffff, #06222a);
+  --bg-base: light-dark(#f0f0f0, #1f2225);
+  --bg-surface: light-dark(#ffffff, #17191b);
+  --bg-raised: light-dark(#e4e6e8, #292d31);
+  --bg-zebra: light-dark(#f5f7f9, #1c1f22);
+  --bg-hover: light-dark(#e6eef7, #2a3138);
+  --border: light-dark(#c5cacf, #363c42);
+  --border-active: light-dark(#868e96, #68727c);
+  --text-primary: light-dark(#1a1d20, #e6e8ea);
+  --text-secondary: light-dark(#474e55, #aab2b9);
+  --text-muted: light-dark(#5f666d, #8f98a0);
+  --accent: light-dark(#1f62ad, #6cb2f2);
+  --accent-hover: light-dark(#184e8b, #8ac5f8);
+  --accent-glow: light-dark(rgba(31,98,173,0.11), rgba(108,178,242,0.16));
+  --select: #2468b4;
+  --on-accent: #ffffff;
   --amber: light-dark(#d98a00, #f5b63f);
   --amber-text: light-dark(#955200, #f5b63f);
-  --green: light-dark(#17794c, #56d69a);
-  --green-soft: light-dark(rgba(23,121,76,0.10), rgba(86,214,154,0.13));
-  --red: light-dark(#bb352c, #f58279);
-  --red-soft: light-dark(rgba(187,53,44,0.09), rgba(245,130,121,0.13));
+  --green: light-dark(#1e7a34, #6fd07a);
+  --green-soft: light-dark(rgba(30,122,52,0.11), rgba(111,208,122,0.14));
+  --bar-fill: light-dark(#8fd18a, #256a31);
+  --bar-track: light-dark(#e1e4e7, #30353a);
+  --bar-warn: light-dark(#f0c36a, #7a5a12);
+  --red: light-dark(#b3261e, #f58279);
+  --red-soft: light-dark(rgba(179,38,30,0.09), rgba(245,130,121,0.14));
   --orange: light-dark(#955200, #f5b63f);
   --orange-soft: light-dark(rgba(217,138,0,0.13), rgba(245,182,63,0.13));
   --scrim: light-dark(rgba(17,28,31,0.38), rgba(3,8,9,0.68));
-  --shadow: light-dark(0 1px 2px rgba(17,28,31,0.05), 0 1px 2px rgba(0,0,0,0.3));
-  --shadow-lift: light-dark(0 12px 32px -12px rgba(17,28,31,0.22), 0 16px 40px -12px rgba(0,0,0,0.6));
+  --shadow: none;
+  --shadow-lift: light-dark(0 8px 24px -8px rgba(17,28,31,0.22), 0 12px 32px -8px rgba(0,0,0,0.6));
   --display: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', system-ui, sans-serif;
   --sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif;
   --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
-  --radius: 6px;
+  --radius: 3px;
   --row: 26px;
 }
 :root[data-theme="light"] { color-scheme: light; }
@@ -53,7 +58,7 @@
 ::-webkit-scrollbar-thumb { background: var(--border-active); border-radius: 999px; border: 2px solid transparent; background-clip: content-box; }
 ::-webkit-scrollbar-thumb:hover { background: var(--text-muted); border: 2px solid transparent; background-clip: content-box; }
 html, body { height: 100%; overflow: hidden; }
-body { display: grid; grid-template: auto minmax(0, 1fr) auto / 208px minmax(0, 1fr); background: var(--bg-base); color: var(--text-primary); font: 400 13px/1.45 var(--sans); -webkit-font-smoothing: antialiased; }
+body { display: grid; grid-template: auto minmax(0, 1fr) auto / 200px minmax(0, 1fr); background: var(--bg-base); color: var(--text-primary); font: 400 13px/1.45 var(--sans); -webkit-font-smoothing: antialiased; }
 button, input, select, textarea { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 ::selection { background: var(--accent-glow); }
@@ -63,39 +68,47 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .steep { color: var(--orange); font-weight: 600; }
 .spacer { flex: 1; }
 
-/* --- Toolbar --- */
-#toolbar { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; background: var(--bg-surface); border-bottom: 1px solid var(--border); }
-.brand { display: flex; align-items: center; gap: 8px; margin-right: 6px; font: 700 17px var(--display); letter-spacing: -0.02em; white-space: nowrap; }
-.brand svg { width: 27px; height: 18px; color: var(--accent); }
-.mark-sidecar { fill: var(--amber); }
-.btn { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); color: inherit; font-weight: 500; white-space: nowrap; cursor: pointer; }
-.btn:hover { border-color: var(--border-active); background: var(--bg-raised); }
+/* --- Toolbar (classic uTorrent flat chrome) --- */
+#toolbar { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 36px; padding: 4px 8px; background: var(--bg-base); border-bottom: 1px solid var(--border); }
+.brand { display: flex; align-items: center; gap: 7px; margin-right: 4px; padding-right: 8px; border-right: 1px solid var(--border); font: 700 15px var(--display); letter-spacing: -0.02em; white-space: nowrap; }
+.brand svg { width: 24px; height: 16px; color: var(--green); }
+.mark-sidecar { fill: var(--accent); }
+.btn { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-surface); color: inherit; font-weight: 500; white-space: nowrap; cursor: pointer; }
+.btn:hover { border-color: var(--border-active); background: var(--bg-hover); }
 .btn:disabled { opacity: 0.45; cursor: default; }
-.btn-primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
+#toolbar .btn:not(.btn-primary):not(.btn-warn) { height: 28px; border-color: transparent; background: transparent; }
+#toolbar .btn:not(.btn-primary):not(.btn-warn):hover:not(:disabled) { border-color: var(--border-active); background: var(--bg-hover); }
+.btn-primary { border-color: var(--select); background: var(--select); color: var(--on-accent); font-weight: 600; }
 .btn-primary:hover { border-color: var(--accent-hover); background: var(--accent-hover); }
 .btn-warn { border-color: var(--amber); background: var(--orange-soft); color: var(--orange); font-weight: 600; }
 .btn-warn:hover { border-color: var(--orange); background: var(--orange-soft); }
-.btn-sm { height: 22px; padding: 0 8px; font-size: 12px; }
+.btn-sm { height: 20px; padding: 0 7px; border-radius: 2px; font-size: 11.5px; }
 .toolbar-sep { width: 1px; height: 18px; background: var(--border); margin: 0 2px; flex: none; }
-.search { height: 26px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-base); color: var(--text-primary); }
+.search { height: 24px; padding: 0 8px; border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-surface); color: var(--text-primary); }
 .search:focus { border-color: var(--accent); outline: none; }
-.select-sm { height: 26px; padding: 0 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-base); color: var(--text-primary); font-size: 12px; }
+.select-sm { height: 24px; padding: 0 6px; border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-surface); color: var(--text-primary); font-size: 12px; }
 .select-sm:focus { border-color: var(--accent); outline: none; }
-#list-search { flex: 1 1 140px; max-width: 220px; min-width: 110px; height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-base); }
+#list-search { flex: 1 1 140px; max-width: 220px; min-width: 110px; height: 26px; padding: 0 8px; border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-surface); }
 #list-search:focus { border-color: var(--accent); outline: none; }
 #discover-search { flex: 1 1 140px; min-width: 110px; max-width: 210px; }
 
-/* --- Sidebar --- */
-#nav { display: flex; flex-direction: column; gap: 1px; padding: 8px 6px; background: var(--bg-surface); border-right: 1px solid var(--border); overflow-y: auto; }
-#nav button { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 28px; padding: 0 10px; border: 0; border-radius: var(--radius); background: none; font-weight: 500; text-align: left; white-space: nowrap; cursor: pointer; }
-#nav button:hover { background: var(--bg-raised); }
-#nav button[aria-current="page"] { background: var(--accent-glow); color: var(--accent); font-weight: 600; }
-#nav button.sub { padding-left: 26px; font-weight: 400; color: var(--text-secondary); }
-#nav .count { font: 500 11px var(--mono); color: var(--text-muted); }
-#nav .count.alert { padding: 1px 6px; border-radius: 999px; background: var(--red-soft); color: var(--red); font-weight: 600; }
+/* --- Sidebar (uTorrent category tree) --- */
+#nav { display: flex; flex-direction: column; gap: 0; padding: 6px 0; background: var(--bg-base); border-right: 1px solid var(--border); overflow-y: auto; }
+#nav button { display: flex; align-items: center; gap: 7px; height: 24px; padding: 0 10px; border: 0; border-radius: 0; background: none; font-size: 12.5px; font-weight: 500; text-align: left; white-space: nowrap; cursor: pointer; }
+#nav button:hover { background: var(--bg-hover); }
+#nav button[aria-current="page"] { background: var(--select); color: #ffffff; font-weight: 600; }
+#nav button[aria-current="page"] .nav-ico, #nav button[aria-current="page"] .count { color: rgba(255,255,255,0.9); }
+#nav button[aria-current="page"] .count.alert { background: rgba(255,255,255,0.22); color: #ffffff; }
+#nav button.sub { padding-left: 24px; font-weight: 400; color: var(--text-secondary); }
+#nav button.sub[aria-current="page"] { color: #ffffff; font-weight: 600; }
+#nav .nav-ico { flex: none; width: 14px; height: 14px; color: var(--text-muted); }
+#nav .nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#nav .count { margin-left: auto; font: 500 11px var(--mono); color: var(--text-muted); }
+#nav .count.alert { padding: 0 5px; border-radius: 2px; background: var(--red-soft); color: var(--red); font-weight: 600; }
 #nav .short { display: none; }
-#nav h3 { padding: 12px 10px 4px; }
-h3 { font: 600 11px var(--sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); }
+#nav h3 { padding: 10px 10px 3px; font-size: 10.5px; }
+#nav .nav-divider { height: 1px; background: var(--border); margin: 6px 0; }
+h3 { font: 600 11px var(--sans); letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
 
 /* --- Main panes --- */
 #main { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
@@ -112,10 +125,10 @@ h3 { font: 600 11px var(--sans); letter-spacing: 0.08em; text-transform: upperca
 #update-banner a.btn { text-decoration: none; }
 #toolbar-update[data-state="downloading"] { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: var(--accent-glow); color: var(--accent); font-weight: 600; }
 
-/* --- Tables: one row per model or peer, as in a transfer list --- */
-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+/* --- Tables: classic uTorrent dense transfer list --- */
+table { width: 100%; border-collapse: collapse; background: var(--bg-surface); font-variant-numeric: tabular-nums; }
 th { position: sticky; top: 0; z-index: 1; height: 24px; padding: 0 8px; background: var(--bg-raised); border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); color: var(--text-secondary); font-size: 11px; font-weight: 600; text-align: left; white-space: nowrap; }
-td { height: var(--row); padding: 0 8px; border-bottom: 1px solid var(--border); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 0; }
+td { height: var(--row); padding: 0 8px; border-bottom: 0; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 0; }
 td.fit, th.fit { width: 1%; max-width: none; }
 /* A listing of this device's copies opens and closes like a folder; its copies are indented under it. */
 .disclosure { width: 18px; height: 18px; margin: 0 4px 0 -4px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--text-muted); vertical-align: middle; cursor: pointer; }
@@ -147,21 +160,27 @@ th.col-gear button { width: 28px; height: 26px; border: 0; background: none; col
 th.col-gear button:hover { color: var(--text-primary); background: var(--bg-hover); }
 td.col-gear { width: 28px; max-width: none; padding: 0; }
 td.num, th.num { text-align: right; }
-tbody tr:nth-child(even) { background: color-mix(in srgb, var(--bg-surface) 55%, transparent); }
+tbody tr { background: var(--bg-surface); }
+tbody tr:nth-child(odd) { background: var(--bg-zebra); }
 tbody tr[data-model-id] { cursor: default; }
-td input[type="checkbox"] { display: block; width: 15px; height: 15px; margin: 0 auto; accent-color: var(--accent); }
-td .btn { height: 20px; padding: 0 8px; font-size: 11.5px; }
-tbody tr:hover { background: var(--bg-raised); }
-tbody tr[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 16%, var(--bg-surface)); box-shadow: inset 2px 0 var(--accent); }
-tbody tr[aria-selected="true"]:hover { background: color-mix(in srgb, var(--accent) 20%, var(--bg-surface)); }
+td input[type="checkbox"] { display: block; width: 14px; height: 14px; margin: 0 auto; accent-color: var(--accent); }
+td .btn { height: 20px; padding: 0 7px; border: 1px solid var(--border-active); border-radius: 2px; font-size: 11.5px; }
+tbody tr:hover { background: var(--bg-hover); }
+tbody tr[aria-selected="true"] { background: var(--select); color: #ffffff; }
+tbody tr[aria-selected="true"]:hover { background: var(--select); }
+tbody tr[aria-selected="true"] .muted, tbody tr[aria-selected="true"] .verified, tbody tr[aria-selected="true"] .steep, tbody tr[aria-selected="true"] a, tbody tr[aria-selected="true"] .disclosure { color: rgba(255,255,255,0.92); }
+tbody tr[aria-selected="true"] .tag, tbody tr[aria-selected="true"] .chip { background: rgba(255,255,255,0.18); border-color: rgba(255,255,255,0.45); color: #ffffff; }
+tbody tr[aria-selected="true"] .btn { background: rgba(255,255,255,0.16); border-color: rgba(255,255,255,0.75); color: #ffffff; }
+tbody tr[aria-selected="true"] .btn:hover { background: rgba(255,255,255,0.28); }
+tbody tr[aria-selected="true"] .btn-primary { background: #ffffff; border-color: #ffffff; color: var(--select); }
 tr[data-self] td { font-weight: 600; }
 #discover-table th.col-action, #discover-table td.col-action { width: 120px; }
 #discover-table td.col-action .btn { width: 100%; justify-content: center; }
-#discover-table td.col-action .btn:not(.btn-primary) { border-color: var(--text-muted); color: var(--text-primary); }
+#discover-table tbody tr:not([aria-selected="true"]) td.col-action .btn:not(.btn-primary) { border-color: var(--border-active); color: var(--text-primary); }
 #discover-table tbody tr:not([aria-selected="true"]) .btn-primary { background: none; border-color: var(--accent); color: var(--accent); }
 #discover-table tbody tr:not([aria-selected="true"]) .btn-primary:hover { background: var(--accent-glow); border-color: var(--accent); }
 #discover-detail td .btn-primary { background: none; border-color: var(--accent); color: var(--accent); }
-#discover-detail td .btn-primary:hover { background: var(--accent); color: var(--on-accent); }
+#discover-detail td .btn-primary:hover { background: var(--select); border-color: var(--select); color: var(--on-accent); }
 .state { display: inline-flex; align-items: center; gap: 7px; }
 .state::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--text-muted); }
 .state[data-tone="ok"]::before { background: var(--green); }
@@ -196,9 +215,18 @@ tr[data-self] td { font-weight: 600; }
 .starter-action { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 a.btn { text-decoration: none; }
 code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font: 400 12px var(--mono); }
-/* Share of a peer's exchange that we served, as a transfer client shows progress. */
-.bar { position: relative; display: block; height: 14px; min-width: 70px; border-radius: 3px; background: var(--bg-raised); overflow: hidden; }
-.bar i { position: absolute; inset: 0 auto 0 0; background: var(--accent); opacity: 0.75; }
+/* Classic uTorrent inline progress/ratio bar with crisp 1px border & centered tabular label. */
+.bar { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 100%; min-width: 84px; height: 16px; border: 1px solid var(--border-active); border-radius: 2px; background: var(--bar-track); overflow: hidden; vertical-align: middle; }
+.bar i { position: absolute; inset: 0 auto 0 0; background: var(--bar-fill); }
+.bar[data-tone="warn"] i { background: var(--bar-warn); }
+.bar span { position: relative; z-index: 1; padding: 0 4px; font: 600 10.5px/1 var(--mono); color: var(--text-primary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.managed-card { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.managed-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.managed-head-title { display: flex; align-items: center; gap: 8px; }
+.managed-actions { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; }
+.form .managed-actions select, .managed-actions select { width: auto; height: 26px; padding: 0 24px 0 8px; border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-surface); color: var(--text-primary); font-size: 12px; line-height: 24px; max-width: 280px; }
+.privacy-facts { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 4px; padding: 8px 11px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); font-size: 12px; color: var(--text-secondary); }
+.privacy-facts strong { color: var(--text-primary); }
 
 /* A model held in its engine's memory answers at once; one that is not reads its weights first. */
 .state[data-tone="warm"]::before { background: var(--amber); }
@@ -235,7 +263,8 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .filter-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; padding: 6px 10px; background: var(--bg-surface); border-bottom: 1px solid var(--border); }
 .filter-bar .btn { height: 26px; }
 .filter-bar .segmented button { padding: 0 8px; font-size: 12px; }
-.filter-pill { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-base); color: var(--text-secondary); font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; }
+#view-models > .scroll, #view-peers > .scroll, #view-discover > .scroll { background: var(--bg-surface); }
+.filter-pill { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-surface); color: var(--text-secondary); font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; }
 .filter-pill input[type="checkbox"] { width: 13px; height: 13px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 .filter-pill:hover { border-color: var(--border-active); color: var(--text-primary); }
 .filter-pill[aria-pressed="true"], .filter-pill[data-active="true"] { border-color: var(--accent); background: var(--accent-glow); color: var(--accent); font-weight: 600; }
@@ -245,7 +274,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .filter-pop-menu input[type="checkbox"] { flex: none; width: 15px; height: 15px; accent-color: var(--accent); }
 .filter-pop-menu input[type="range"] { width: 180px; accent-color: var(--accent); }
 .explore-range { display: flex; justify-content: space-between; font: 500 11px var(--mono); color: var(--text-muted); }
-.chip { padding: 1px 7px; border-radius: 999px; background: var(--bg-raised); color: var(--text-secondary); font: 500 11px var(--sans); white-space: nowrap; }
+.chip { padding: 1px 6px; border-radius: 2px; background: var(--bg-raised); color: var(--text-secondary); font: 500 11px var(--sans); white-space: nowrap; }
 .chip[data-tone="ok"] { background: var(--green-soft); color: var(--green); }
 .chip[data-tone="warn"] { background: var(--orange-soft); color: var(--orange); }
 .code { margin: 0; padding: 12px 14px; overflow-x: auto; border-bottom: 1px solid var(--border); font: 400 12.5px/1.55 var(--mono); white-space: pre; }
@@ -266,7 +295,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .pane[data-collapsed="true"] { height: auto !important; }
 .pane[data-collapsed="true"] > .scroll { display: none; }
 .tabs { display: flex; align-items: center; overflow-x: auto; background: var(--bg-raised); border-bottom: 1px solid var(--border); }
-.tabs button[role="tab"] { flex: none; height: 28px; padding: 0 14px; border: 0; border-right: 1px solid var(--border); background: none; font-weight: 500; color: var(--text-secondary); cursor: pointer; }
+.tabs button[role="tab"] { flex: none; height: 24px; padding: 0 12px; border: 0; border-right: 1px solid var(--border); border-radius: 0; background: none; font-size: 12px; font-weight: 500; color: var(--text-secondary); cursor: pointer; }
 .tabs button[role="tab"][aria-selected="true"] { background: var(--bg-surface); color: var(--text-primary); font-weight: 600; box-shadow: inset 0 2px var(--accent); }
 .pane-toggle { flex: none; margin-left: auto; margin-right: 6px; height: 22px; padding: 0 8px; border: 0; border-radius: 4px; background: none; color: var(--text-muted); font-size: 11px; cursor: pointer; }
 .pane-toggle:hover { background: var(--bg-hover); color: var(--text-primary); }
@@ -484,18 +513,19 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .status-msg.ok { color: var(--green); }
 .status-msg.err { color: var(--red); }
 
-/* --- Status bar --- */
-#statusbar { grid-column: 1 / -1; display: flex; align-items: center; height: 24px; background: var(--bg-surface); border-top: 1px solid var(--border); font: 500 11px var(--mono); color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+/* --- Status bar (uTorrent 22px chrome) --- */
+#statusbar { grid-column: 1 / -1; display: flex; align-items: center; height: 22px; background: var(--bg-base); border-top: 1px solid var(--border); font: 500 11px var(--mono); color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 #statusbar::-webkit-scrollbar { display: none; }
-#statusbar > span, #statusbar > button { display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 11px; border: 0; border-right: 1px solid var(--border); background: none; font: inherit; color: inherit; white-space: nowrap; }
+#statusbar > span, #statusbar > button { display: flex; align-items: center; gap: 5px; height: 100%; padding: 0 9px; border: 0; border-right: 1px solid var(--border); background: none; font: inherit; color: inherit; white-space: nowrap; }
 #statusbar > button { cursor: pointer; }
-#statusbar > button:hover { background: var(--bg-raised); color: var(--text-primary); }
+#statusbar > button:hover { background: var(--bg-hover); color: var(--text-primary); }
 #statusbar > .spacer { border: 0; }
 #statusbar > :last-child { border-right: 0; border-left: 1px solid var(--border); overflow: hidden; text-overflow: ellipsis; }
 #peer-count::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--text-muted); }
 #peer-count[data-state="ok"]::before { background: var(--green); }
 #peer-count[data-state="offline"]::before { background: var(--red); }
-#live-transfers { color: var(--accent); font-weight: 600; }
+#live-transfers { color: var(--green); font-weight: 600; }
+#privacy-state { background: var(--accent-glow); color: var(--accent); font-weight: 600; }
 #update-status { border-left: 1px solid var(--border); border-right: 0; color: var(--accent); font-weight: 600; }
 #update-status[data-state="ready"] { background: var(--accent-glow); color: var(--accent); }
 #update-status[data-state="ready"]:hover { background: var(--accent); color: var(--on-accent); }
@@ -698,7 +728,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 
   <section class="view" id="view-discover" hidden>
     <div class="filter-bar">
-      <input type="search" id="discover-search" class="search" placeholder="Search models or org/repo… (/)" aria-label="Search available models" aria-keyshortcuts="/" spellcheck="false" autocomplete="off">
+      <input type="search" id="discover-search" class="search" placeholder="Search models… (/)" aria-label="Search available models" aria-keyshortcuts="/" spellcheck="false" autocomplete="off">
       <button type="button" class="btn btn-sm btn-primary" id="discover-go">Search</button>
       <div class="segmented" id="discover-sources" role="group" aria-label="Model source">
         <button type="button" data-discover-source="all" aria-pressed="true" title="Show both P2P Swarm / DHT models and Hugging Face models">All</button>
@@ -809,7 +839,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
     <form id="settings-form" class="form scroll" novalidate>
       <div class="group" data-section="general" role="tabpanel">
         <label for="s-nickname">Nickname</label><input type="text" id="s-nickname" maxlength="24" placeholder="Pick a nickname">
-        <p class="hint">Peers see it next to your peer ID.</p>
+        <p class="hint" id="s-nickname-hint">Peers see it next to your peer ID.</p>
         <label for="s-peer-id">Peer ID</label>
         <div class="inline"><input type="text" id="s-peer-id" readonly><button type="button" class="btn" id="s-copy-id">Copy</button></div>
         <p class="hint">Permanent for this device — kept across restarts and app updates.</p>
@@ -834,7 +864,8 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       </div>
 
       <div class="group" data-section="engines" role="tabpanel" hidden>
-        <label>Engines to use</label><div class="choices" id="engine-choices"></div>
+        <div class="managed-card" id="managed-engine-box"></div>
+        <label>External engines</label><div class="choices" id="engine-choices"></div>
         <p class="hint">Engines running here at their usual addresses are listed for you.</p>
         <label for="engine-address">Add one by address</label>
         <div class="inline"><input type="url" id="engine-address" placeholder="http://192.168.1.20:8000/v1" spellcheck="false"><input type="password" id="engine-key" placeholder="API key, if it needs one" aria-label="API key" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="engine-add">Add</button></div>
@@ -888,6 +919,17 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       </div>
 
       <div class="group" data-section="asking" role="tabpanel" hidden>
+        <h3>Network privacy</h3>
+        <label>Relay-only mode</label>
+        <div class="choices">
+          <label class="choice"><input type="checkbox" id="s-privacy_relay_only"><span class="choice-main"><strong>Relay-only privacy mode</strong><span>Hides your IP address and nickname from peers by routing all peer traffic through encrypted iroh relays.</span></span></label>
+        </div>
+        <div class="privacy-facts">
+          <div><strong>What changes:</strong> Direct peer-to-peer IP connections are disabled, BitTorrent DHT IP announcements are turned off, and your nickname is hidden from peers.</div>
+          <div><strong>In transit:</strong> Prompts, replies, and model downloads stay end-to-end encrypted with QUIC TLS 1.3.</div>
+          <div><strong>What still sees your IP:</strong> Your configured iroh relays, Nostr relays, and Hugging Face lookups (unless turned off). The remote GPU provider still processes prompt tokens — use local models or Private Groups for strictly private chats.</div>
+        </div>
+        <h3>Peer limits</h3>
         <label for="s-max_price">Never pay more than</label>
         <div class="inline"><input type="number" id="s-max_price" min="0" step="any" aria-describedby="s-max_price-unit"><span class="unit" id="s-max_price-unit">× what others charge</span></div>
         <p class="hint">A peer asking more than this times what others ask for the same model, to read or to write, is skipped.</p>
@@ -1058,6 +1100,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 <footer id="statusbar">
   <button type="button" id="peer-count" data-state="idle" title="Open Peers">Connecting</button>
   <button type="button" id="live-transfers" title="Active peer transfers" hidden></button>
+  <button type="button" id="privacy-state" title="Relay-only privacy mode is active — hides your IP and nickname from peers. Click to open Privacy settings." hidden><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.5l5.5 2.2v4.5c0 3.2-2.3 5.4-5.5 6.3-3.2-.9-5.5-3.1-5.5-6.3V3.7z"/></svg>Relay only</button>
   <button type="button" id="ratio" title="What the peers you are connected to last said you may spend with them, added up; then the credits you earned serving peers and spent on their answers. Click to open Activity."></button>
   <button type="button" id="sharing-state" title="Whether peers are being served. Click to pause or resume sharing."></button>
   <button type="button" id="payments-state" title="What your node does with money. Click to open Wallet." hidden></button>
@@ -1333,20 +1376,24 @@ function applyState(next) {
   } else if (currentView === 'activity') {
     renderActivity();
   } else if (currentView === 'settings') {
+    renderManagedEngine();
     renderEngineChoices();
     renderEngineFolders();
     renderCluster();
     renderDesktopSettings();
     renderGroups();
     renderApiKeys();
+    renderPrivacyUi();
   } else if (currentView === 'wallet') {
     renderPayments();
   }
   renderPaymentsStatus();
   if (first) {
     renderModelPicker();
+    renderManagedEngine();
     renderDesktopSettings();
     fillSettings();
+    renderPrivacyUi();
     fillPayments();
     renderPayments();
     $('loading-overlay').remove();
@@ -1465,7 +1512,13 @@ function renderStatusBar() {
     $('sharing-state').title = 'Whether peers are being served. Click to pause or resume sharing.';
   }
   const reachable = state.engines.filter(engine => !engine.error).length;
-  $('engine-count').textContent = `Engines ${reachable}/${state.engines.length}`;
+  const managed = state.managed_engine;
+  $('engine-count').textContent = managed?.status === 'running'
+    ? `llama-server · ${reachable} active`
+    : managed?.status === 'installing'
+      ? `Installing engine${typeof managed.progress === 'number' ? ` ${managed.progress}%` : '…'}`
+      : `Engines ${reachable}/${state.engines.length}`;
+  $('privacy-state').hidden = !state.settings.privacy_relay_only;
   const selfLabel = state.settings.nickname
     ? peerName({ nickname: state.settings.nickname, peer_id: state.peer_id })
     : `You: ${state.peer_id.slice(0, 8)}`;
@@ -1474,6 +1527,10 @@ function renderStatusBar() {
 
 // Clickable uTorrent status bar actions.
 $('peer-count').addEventListener('click', () => switchView('peers'));
+$('privacy-state').addEventListener('click', () => {
+  switchView('settings');
+  showSettingsSection('asking');
+});
 $('live-transfers').addEventListener('click', () => {
   modelTab = 'transfers';
   switchView('models', 'all');
@@ -1508,23 +1565,41 @@ const MODEL_FILTERS = { all: () => true, local: row => row.local, network: row =
 const WANTED = 'wanted';
 const attentionTotal = () => attention.count + (state?.moderation.error ? 1 : 0);
 // `short` is the label where the sidebar is a row of tabs, and `brief` a model filter's in the Models view's own strip there.
+const NAV_ICONS = {
+  chat: '<path d="M2.5 3.5h11v7.5h-6l-3 2.5v-2.5h-2z"/>',
+  all: '<rect x="2.5" y="2.5" width="11" height="11" rx="1"/><path d="M5 6h6M5 9.5h6"/>',
+  local: '<path d="M3 10.5v2h10v-2M8 2.5v7M5.5 6.5L8 9l2.5-2.5"/>',
+  network: '<circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5a8 8 0 0 1 0 11M8 2.5a8 8 0 0 0 0 11"/>',
+  discover: '<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5l3 3"/>',
+  wanted: '<path d="M8 2.5v8M5 7.5l3 3 3-3M3 13h10"/>',
+  attention: '<path d="M8 2.5l5.5 10.5h-11zM8 6.5v3M8 11.2v.5"/>',
+  peers: '<circle cx="5.5" cy="5.5" r="2.2"/><circle cx="11" cy="6.5" r="1.8"/><path d="M2 13a3.5 3.5 0 0 1 7 0M9 13a2.7 2.7 0 0 1 5 0"/>',
+  leaderboard: '<path d="M3 13V8h3v5M6.5 13V4h3v9M10 13V6.5h3V13"/>',
+  activity: '<path d="M2 10.5l3-3 2.5 2 3.5-5 3 3"/>',
+  engines: '<rect x="3.5" y="3.5" width="9" height="9" rx="1"/><path d="M6 1.5v2M10 1.5v2M6 12.5v2M10 12.5v2M1.5 6h2M1.5 10h2M12.5 6h2M12.5 10h2"/>',
+  wallet: '<rect x="2" y="4" width="12" height="8.5" rx="1"/><path d="M10 8.2h4"/>',
+  settings: '<circle cx="8" cy="8" r="2.2"/><path d="M8 2v2M8 12v2M2 8h2M12 8h2M3.8 3.8l1.4 1.4M10.8 10.8l1.4 1.4M12.2 3.8l-1.4 1.4M5.2 10.8l-1.4 1.4"/>',
+};
+const navIconSvg = key => `<svg class="nav-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${NAV_ICONS[key] ?? ''}</svg>`;
+
 const NAV = [
-  { view: 'chat', label: 'Chat' },
+  { view: 'chat', icon: 'chat', label: 'Chat' },
   { heading: 'Models' },
-  { view: 'models', filter: 'all', label: 'All models', short: 'Models', brief: 'All', count: () => modelRows().length },
-  { view: 'models', filter: 'local', label: 'Yours', brief: 'Yours', sub: true, count: () => modelRows().filter(MODEL_FILTERS.local).length },
-  { view: 'models', filter: 'network', label: 'On the network', brief: 'Network', sub: true, count: () => modelRows().filter(MODEL_FILTERS.network).length },
-  { view: 'discover', label: 'Discover', short: 'Discover', sub: true },
-  { view: 'models', filter: WANTED, label: 'Wanted', sub: true, count: () => state.wanted.length },
-  { view: 'models', filter: 'attention', label: 'Needs attention', brief: 'Attention', sub: true, count: attentionTotal, alert: true },
+  { view: 'models', filter: 'all', icon: 'all', label: 'All models', short: 'Models', brief: 'All', count: () => modelRows().length },
+  { view: 'models', filter: 'local', icon: 'local', label: 'Yours', brief: 'Yours', sub: true, count: () => modelRows().filter(MODEL_FILTERS.local).length },
+  { view: 'models', filter: 'network', icon: 'network', label: 'On the network', brief: 'Network', sub: true, count: () => modelRows().filter(MODEL_FILTERS.network).length },
+  { view: 'discover', icon: 'discover', label: 'Discover', short: 'Discover', sub: true },
+  { view: 'models', filter: WANTED, icon: 'wanted', label: 'Wanted', sub: true, count: () => state.wanted.length },
+  { view: 'models', filter: 'attention', icon: 'attention', label: 'Needs attention', brief: 'Attention', sub: true, count: attentionTotal, alert: true },
   { heading: 'Network' },
-  { view: 'peers', label: 'Peers', count: () => state.peers.length },
-  { view: 'leaderboard', label: 'Leaderboard', short: 'Ranking' },
+  { view: 'peers', icon: 'peers', label: 'Peers', count: () => state.peers.length },
+  { view: 'leaderboard', icon: 'leaderboard', label: 'Leaderboard', short: 'Ranking' },
   { heading: 'Node' },
-  { view: 'activity', label: 'Activity' },
-  { shortcut: 'engines', label: 'Engines', status: () => `${state.engines.filter(engine => !engine.error).length}/${state.engines.length}` },
-  { view: 'wallet', label: 'Wallet', status: () => (state.payments.accepting || state.payments.paying ? 'On' : 'Off') },
-  { view: 'settings', label: 'Settings' },
+  { view: 'activity', icon: 'activity', label: 'Activity' },
+  { shortcut: 'engines', icon: 'engines', label: 'Engines', status: () => `${state.engines.filter(engine => !engine.error).length}/${state.engines.length}` },
+  { divider: true },
+  { view: 'wallet', icon: 'wallet', label: 'Wallet', status: () => (state.payments.accepting || state.payments.paying ? 'On' : 'Off') },
+  { view: 'settings', icon: 'settings', label: 'Settings' },
 ];
 let currentView = 'chat';
 let modelFilter = 'all';
@@ -1533,17 +1608,18 @@ let settingsSection = 'general';
 function renderNav() {
   part('nav').html = NAV.map((item, index) => {
     if (item.heading) return `<h3>${item.heading}</h3>`;
+    if (item.divider) return '<div class="nav-divider" aria-hidden="true"></div>';
     const current = item.shortcut === 'engines'
       ? currentView === 'settings' && settingsSection === 'engines'
       : item.view === currentView && !(item.view === 'settings' && settingsSection === 'engines') && (item.filter ?? modelFilter) === modelFilter;
     const n = state && item.count ? item.count() : null;
     const count = n !== null ? `<span class="count${item.alert && n > 0 ? ' alert' : ''}">${n}</span>`
       : state && item.status ? `<span class="count status">${item.status()}</span>` : '';
-    const label = item.short ? `<span class="long">${item.label}</span><span class="short">${item.short}</span>` : item.label;
+    const label = item.short ? `<span class="nav-label"><span class="long">${item.label}</span><span class="short">${item.short}</span></span>` : `<span class="nav-label">${item.label}</span>`;
     const attrs = item.shortcut
       ? `data-shortcut="${item.shortcut}"`
       : `data-view="${item.view}"${item.filter ? ` data-filter="${item.filter}"` : ''}`;
-    return `<button data-nav="${index}" ${attrs} class="${item.sub ? 'sub' : ''}" aria-current="${current ? 'page' : 'false'}">${label}${count}</button>`;
+    return `<button data-nav="${index}" ${attrs} class="${item.sub ? 'sub' : ''}" aria-current="${current ? 'page' : 'false'}">${navIconSvg(item.icon)}${label}${count}</button>`;
   }).join('');
 }
 
@@ -1563,6 +1639,7 @@ function switchView(view, filter = modelFilter) {
   modelFilter = filter;
   for (const el of document.querySelectorAll('.view')) el.hidden = el.id !== `view-${view}`;
   for (const el of document.querySelectorAll('#toolbar [data-views]')) el.hidden = !el.dataset.views.split(' ').includes(view);
+  $('models-toolbar-sep').hidden = view !== 'models' || filter === WANTED;
   syncSearchInput();
   renderNav();
   if (!state) return;
@@ -1571,6 +1648,7 @@ function switchView(view, filter = modelFilter) {
     renderSetup();
   }
   if (view === 'settings') {
+    renderManagedEngine();
     renderEngineChoices();
     renderEngineFolders();
     renderCluster();
@@ -1578,6 +1656,7 @@ function switchView(view, filter = modelFilter) {
     renderGroups();
     renderApiKeys();
     fillSettings();
+    renderPrivacyUi();
     scanEngines();
   }
   if (view === 'wallet') {
@@ -1745,11 +1824,19 @@ function starterModels({ models, pull }) {
 
 function starterPanel() {
   const otherEngines = starter?.other_engines ?? [];
+  const managed = state?.managed_engine;
   const error = starterError ? `<p class="status-msg err">${esc(starterError)}</p>` : '';
   const detected = otherEngines.length
     ? otherEngines.map(engine =>
       `<div class="setup-cmd"><span class="muted">${esc(engine.name)}:</span><code>${esc(engine.start_command)}</code><button type="button" class="btn btn-sm" data-copy="${esc(engine.start_command)}">Copy</button></div>`).join('')
-    : '<p>Install an open local server like <code>llama.cpp</code> (<code>brew install llama.cpp</code>) for GGUF or <code>mlx-lm</code> (<code>pip install mlx-lm</code>) for Apple Silicon safetensors.</p>';
+    : '<p>Sidecar can install and run <code>llama-server</code> automatically for any GGUF model you download, or connect any OpenAI-compatible server.</p>';
+  const managedBtn = managed?.status === 'installing'
+    ? `<button type="button" class="btn" disabled>Installing llama-server${typeof managed.progress === 'number' ? ` (${managed.progress}%)` : '…'}</button>`
+    : managed?.installed && managed?.available_models?.length
+      ? `<button type="button" class="btn btn-primary" data-managed-start="${esc(managed.available_models[0].path)}">▶ Run ${esc(managed.available_models[0].name)}</button>`
+      : !managed?.installed
+        ? '<button type="button" class="btn" id="starter-install-engine">↓ Install llama-server</button>'
+        : '';
   return `<div class="setup">
     <div class="setup-head">
       <h2>No model on this device yet</h2>
@@ -1770,9 +1857,10 @@ function starterPanel() {
       <span class="step-mark">2</span>
       <div>
         <strong>Run or connect a local inference server</strong>
-        <p>Start an engine with any downloaded model, then check engines or add a remote URL.</p>
+        <p>Install Sidecar's managed <code>llama-server</code> in one click, or connect an existing server.</p>
         ${detected}
         <div class="starter-action">
+          ${managedBtn}
           <button type="button" class="btn" id="starter-check">Check engines</button>
           <button type="button" class="btn" id="starter-add-engine">Add engine</button>
         </div>
@@ -2317,12 +2405,15 @@ function transfersPanel(row) {
     let progress;
     let action;
     if (isActiveDownload(dl)) {
-      const label = dl.status === 'verifying' ? 'Verifying SHA-256…' : `${pct}% (${fmtSize(dl.downloaded_bytes) || '0 B'} / ${fmtSize(dl.total_bytes) || '…'})`;
-      progress = `<span class="bar download-bar"><i style="width:${dl.status === 'verifying' ? 100 : pct}%"></i></span> <span class="mono">${esc(label)}</span>`;
+      const label = dl.status === 'verifying' ? 'Verifying…' : `${pct}%`;
+      const tone = dl.status === 'verifying' ? ' data-tone="warn"' : '';
+      progress = `<span class="bar"${tone}><i style="width:${dl.status === 'verifying' ? 100 : pct}%"></i><span>${esc(label)}</span></span>`;
       action = `<button type="button" class="btn btn-sm" data-download-cancel="${esc(dl.model_id)}">Cancel</button>`;
     } else if (dl.status === 'completed') {
-      progress = `<span class="state" data-tone="ok">Verified</span> <code title="${esc(dl.path)}">${esc(dl.path)}</code>`;
-      action = `<button type="button" class="btn btn-sm" data-copy="${esc(dl.path)}">Copy path</button> <button type="button" class="btn btn-sm" data-download-dismiss="${esc(dl.model_id)}">Dismiss</button>`;
+      const canLoad = typeof dl.path === 'string' && dl.path.toLowerCase().endsWith('.gguf');
+      progress = `<span class="bar"><i style="width:100%"></i><span>Seeding 100%</span></span>`;
+      const loadBtn = canLoad ? `<button type="button" class="btn btn-sm btn-primary" data-managed-start="${esc(dl.path)}">▶ Load</button> ` : '';
+      action = `${loadBtn}<button type="button" class="btn btn-sm" data-copy="${esc(dl.path)}">Copy path</button> <button type="button" class="btn btn-sm" data-download-dismiss="${esc(dl.model_id)}">Dismiss</button>`;
     } else {
       progress = `<span class="state" data-tone="${dl.status === 'failed' ? 'err' : ''}">${dl.status === 'failed' ? esc(dl.error ?? 'Failed') : 'Canceled'}</span>`;
       action = `<button type="button" class="btn btn-sm" data-download-dismiss="${esc(dl.model_id)}">Dismiss</button>`;
@@ -3443,6 +3534,8 @@ $('discover-detail').addEventListener('click', async e => {
   }
   const copy = e.target.closest('[data-copy]');
   if (copy) return copyText(copy, copy.dataset.copy);
+  const startManaged = e.target.closest('[data-managed-start]');
+  if (startManaged) return managedEngineAction('/api/managed-engine/start', { model_path: startManaged.dataset.managedStart }, startManaged);
   const cancel = e.target.closest('[data-download-cancel]');
   if (cancel) return modelDownloadAction('/api/models/download/cancel', cancel.dataset.downloadCancel, cancel);
   const dismiss = e.target.closest('[data-download-dismiss]');
@@ -3626,6 +3719,8 @@ $('models-empty').addEventListener('click', e => {
   if (pull) starterAction(() => pullStarterModel(pull.dataset.starterPull));
   else if (e.target.closest('[data-starter-cancel]')) starterAction(() => api('POST', '/api/starter/cancel', {}));
   else if (e.target.closest('#starter-pull-hf')) openDiscover();
+  else if (e.target.closest('#starter-install-engine')) managedEngineAction('/api/managed-engine/install', {}, e.target.closest('#starter-install-engine'));
+  else if (e.target.closest('[data-managed-start]')) managedEngineAction('/api/managed-engine/start', { model_path: e.target.closest('[data-managed-start]').dataset.managedStart }, e.target.closest('[data-managed-start]'));
   else if (e.target.closest('#starter-add-engine')) {
     switchView('settings');
     showSettingsSection('engines');
@@ -3852,6 +3947,8 @@ async function modelDownloadAction(path, modelId, button, extra = {}) {
 $('model-pane').addEventListener('click', e => {
   const copy = e.target.closest('[data-copy]');
   if (copy) return copyText(copy, copy.dataset.copy);
+  const startManaged = e.target.closest('[data-managed-start]');
+  if (startManaged) return managedEngineAction('/api/managed-engine/start', { model_path: startManaged.dataset.managedStart }, startManaged);
   const startDl = e.target.closest('[data-download-model]');
   if (startDl) return modelDownloadAction('/api/models/download', startDl.dataset.downloadModel, startDl);
   const startHf = e.target.closest('[data-download-hf]');
@@ -5312,8 +5409,92 @@ showSettingsSection('general');
 // Engines are chosen from what is running, not typed: a tick takes effect at once.
 let detectedEngines = [];
 
-// The engines the owner chose. A cluster engine is run by the node, and is never one of them.
-const chosenEngines = () => state.engines.filter(engine => !engine.cluster);
+// The engines the owner chose. Cluster and managed engines are run by the node itself.
+const chosenEngines = () => state.engines.filter(engine => !engine.cluster && engine.url !== state.managed_engine?.url);
+
+function renderManagedEngine() {
+  const box = $('managed-engine-box');
+  const m = state?.managed_engine;
+  if (!box || !m) return;
+  const models = m.available_models ?? [];
+  const prevSelect = $('managed-model-select')?.value ?? '';
+  let statusHtml;
+  if (m.status === 'installing') {
+    const pct = typeof m.progress === 'number' ? m.progress : 0;
+    statusHtml = `<span class="bar" style="width:150px"><i style="width:${pct}%"></i><span>Installing ${pct}%</span></span>`;
+  } else if (m.status === 'starting') {
+    statusHtml = `<span class="bar" data-tone="warn" style="width:150px"><i style="width:100%"></i><span>Loading model…</span></span>`;
+  } else if (m.status === 'running') {
+    statusHtml = `<span class="state" data-tone="ok">Running · ${esc(m.model_name ?? '')}</span>`;
+  } else if (m.status === 'error') {
+    statusHtml = `<span class="state" data-tone="err">${esc(m.error ?? 'Error')}</span>`;
+  } else if (m.installed) {
+    statusHtml = `<span class="state" data-tone="kept">Ready (${m.source === 'system' ? 'system' : 'managed'}${m.version ? ` ${esc(m.version)}` : ''})</span>`;
+  } else {
+    statusHtml = '<span class="state">Not installed</span>';
+  }
+  const selectHtml = models.length
+    ? `<select id="managed-model-select" aria-label="GGUF model to load">${models.map(item =>
+      `<option value="${esc(item.path)}"${(m.model_path || prevSelect) === item.path ? ' selected' : ''}>${esc(item.name)} (${fmtSize(item.size_bytes)})</option>`).join('')}</select>`
+    : '';
+  let actionsHtml;
+  if (!m.installed && m.status !== 'installing') {
+    actionsHtml = '<button type="button" class="btn btn-primary" id="managed-install-btn">↓ Install llama-server</button>';
+  } else if (m.status === 'installing' || m.status === 'starting') {
+    actionsHtml = '<button type="button" class="btn" disabled>Working…</button>';
+  } else if (m.status === 'running') {
+    actionsHtml = `${selectHtml}<button type="button" class="btn" id="managed-start-btn"${models.length ? '' : ' disabled'}>Switch model</button><button type="button" class="btn btn-warn" id="managed-stop-btn">■ Stop</button>`;
+  } else {
+    actionsHtml = `${selectHtml}<button type="button" class="btn btn-primary" id="managed-start-btn"${models.length ? '' : ' disabled'}>▶ Start engine</button>${models.length ? '' : '<button type="button" class="btn" id="managed-discover-btn">↓ Pull a GGUF model</button>'}`;
+  }
+  const detail = m.status === 'running'
+    ? `Serving <code>${esc(m.model_name ?? '')}</code> on <code class="mono">${esc(m.url ?? '')}</code> — automatically connected to Sidecar.`
+    : m.installed
+      ? (models.length ? 'Pick any downloaded GGUF file and start llama-server locally in one click.' : 'llama-server is ready. Pull a GGUF model from Discover to run it here.')
+      : 'Download the official llama.cpp server binary on demand (verified via GitHub Releases, zero manual setup).';
+  box.innerHTML = `<div class="managed-head">
+      <div class="managed-head-title"><strong>llama-server</strong><span class="chip">Managed</span>${statusHtml}</div>
+      <div class="managed-actions">${actionsHtml}</div>
+    </div>
+    <p class="hint">${detail}</p>`;
+}
+
+async function managedEngineAction(path, body, button) {
+  if (button) button.disabled = true;
+  try {
+    applyState(await api('POST', path, body));
+    if (currentView === 'settings') showSettingsStatus(path.endsWith('/stop') ? 'Managed engine stopped' : 'Managed engine ready', 'ok');
+  } catch (err) {
+    if (currentView === 'settings') showSettingsStatus(err.message, 'err');
+    else starterError = err.message;
+    renderModels();
+  } finally {
+    if (button) button.disabled = false;
+    renderManagedEngine();
+  }
+}
+
+$('managed-engine-box').addEventListener('click', e => {
+  if (e.target.closest('#managed-install-btn')) {
+    managedEngineAction('/api/managed-engine/install', {}, e.target.closest('#managed-install-btn'));
+  } else if (e.target.closest('#managed-start-btn')) {
+    const modelPath = $('managed-model-select')?.value || null;
+    managedEngineAction('/api/managed-engine/start', { model_path: modelPath }, e.target.closest('#managed-start-btn'));
+  } else if (e.target.closest('#managed-stop-btn')) {
+    managedEngineAction('/api/managed-engine/stop', {}, e.target.closest('#managed-stop-btn'));
+  } else if (e.target.closest('#managed-discover-btn')) {
+    openDiscover();
+  }
+});
+
+function renderPrivacyUi() {
+  if (!state) return;
+  const on = Boolean(state.settings.privacy_relay_only);
+  $('s-nickname').disabled = on;
+  $('s-nickname-hint').textContent = on
+    ? 'Hidden from peers while relay-only privacy mode is on.'
+    : 'Peers see it next to your peer ID.';
+}
 
 function renderEngineChoices() {
   const configured = chosenEngines().map(engine => engine.url);
@@ -5577,7 +5758,7 @@ function showSettingsStatus(message, tone) {
 
 // Switches that take effect as soon as they are changed: nothing more is looked up once the
 // owner says no, and models are shared, or not, from the next one an engine lists.
-const INSTANT_SETTINGS = ['license_lookup', 'share_new_models', 'share_model_files', 'seed_models_dir'];
+const INSTANT_SETTINGS = ['license_lookup', 'share_new_models', 'share_model_files', 'seed_models_dir', 'privacy_relay_only'];
 for (const key of INSTANT_SETTINGS) {
   $(`s-${key}`).addEventListener('change', async ({ target }) => {
     try {

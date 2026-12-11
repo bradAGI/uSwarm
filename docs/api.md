@@ -124,3 +124,12 @@ In the packaged desktop app, `state.shell.updates` reports `{ status, version }`
 |---|---|
 | `POST /api/updates/check` | Triggers an immediate check against GitHub Releases and downloads any newer release in the background. Returns `409` outside a packaged desktop app. |
 | `POST /api/updates/install` | Closes the node cleanly, swaps/applies the downloaded update, and relaunches the app. Returns `409` if no update is `"ready"`. |
+
+## Managed `llama-server` engine & Relay-only privacy mode
+
+| Route / Setting | Purpose |
+|---|---|
+| `POST /api/managed-engine/install` | Detects an existing `llama-server` or downloads & verifies the official `ggml-org/llama.cpp` release binary for this OS/architecture into `dataDir/engines/llama-cpp/`. |
+| `POST /api/managed-engine/start` | `{ "model_path": "<optional .gguf inside models_dir>" }`. Starts managed `llama-server` on loopback (`127.0.0.1`), waits for `/health`, and attaches it automatically to Sidecar's engines. |
+| `POST /api/managed-engine/stop` | Stops the managed `llama-server` cleanly. |
+| `settings.privacy_relay_only` | When `true`, strips direct IP addresses from peer announcements and outbound dials (routing traffic through configured iroh relays), disables Mainline DHT IP announcements, and hides your nickname from peers. Requires at least one `iroh_relays` URL. |
