@@ -331,6 +331,14 @@ export function createHttpServer(sidecar) {
       await readJson(request);
       return sidecar.stopClusterEngine();
     },
+    'POST /api/pipeline/start': async request => {
+      const body = await readJson(request);
+      return sidecar.startPipeline(body && typeof body === 'object' ? body : {});
+    },
+    'POST /api/pipeline/stop': async request => {
+      await readJson(request);
+      return sidecar.stopPipeline();
+    },
     // On-demand managed llama-server engine (download, start on a local GGUF, stop).
     'POST /api/managed-engine/install': async request => {
       await readJson(request);

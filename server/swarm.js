@@ -134,6 +134,8 @@ class Link {
     this.claimedPeerId = claimedPeerId;
     this.#connection = connection;
     this.#stream = stream;
+    // Control frames always outrank bulk file or tensor data streams on the same QUIC connection.
+    try { stream.send?.setPriority?.(10); } catch {}
     this.#relayOnly = relayOnly;
     this.#session = new WireSession({
       identity,

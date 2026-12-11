@@ -23,6 +23,7 @@ import { ManagedEngine } from './managed-engine.js';
 import { createModerator, loadBlockedTerms } from './moderation.js';
 import { NetworkMemory } from './network-memory.js';
 import { PeerNetwork } from './peers.js';
+import { PipelineCluster } from './pipeline-cluster.js';
 import { ReceiptStore } from './receipt-store.js';
 import { RememberedPeers } from './remembered-peers.js';
 import { InvalidSettings, SettingsStore } from './settings.js';
@@ -52,7 +53,7 @@ const MODERATION_TIMEOUT_MS = 30_000;
 //   setLoginItem(on)  registers the app to start at login; absent where that cannot be done
 // The shell calls `sidecar.shellChanged()` when any of what it reports may have changed.
 // Resolves to { sidecar, url, close }.
-export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings: initial = {}, ollamaUrl = OLLAMA_URL, hubUrl = HUB_URL, hubCache, replyInactivityMs, countersignTimeoutMs, loadedCheckMs, paymentConfirmationMs, sanctionsRefreshMs, shell = null }) {
+export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings: initial = {}, ollamaUrl = OLLAMA_URL, hubUrl = HUB_URL, hubCache, replyInactivityMs, countersignTimeoutMs, loadedCheckMs, paymentConfirmationMs, sanctionsRefreshMs, pipelineWorkerCommand = null, hfCacheDir, shell = null }) {
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
   const identity = await loadOrCreateIdentity(join(dataDir, 'identity.json'));
   const settings = await SettingsStore.open(join(dataDir, 'settings.json'));
@@ -109,12 +110,13 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
   network.admits = () => sharing.admits();
   const starter = new Starter({ engineUrl: ollamaUrl });
   const cluster = new Cluster({ settings, network });
+  const pipeline = new PipelineCluster({ settings, network, modelsDir: () => transfers.modelsDir(), ...(hfCacheDir !== undefined ? { hfCacheDir } : {}), workerCommand: pipelineWorkerCommand });
   const managedEngine = new ManagedEngine({ dataDir, modelsDir: () => transfers.modelsDir() });
   const apiKeys = await ApiKeys.open(join(dataDir, 'api-keys.json'));
   // The sidecar is made before its keyed server, which answers through it.
   let sidecar = null;
   const keyListener = new KeyListener(() => createKeyServer(sidecar));
-  sidecar = new Sidecar({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, groups, loaded, apiKeys, keyListener, transfers, library, managedEngine, hubUrl, shell });
+  sidecar = new Sidecar({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, pipeline, groups, loaded, apiKeys, keyListener, transfers, library, managedEngine, hubUrl, shell });
 
   // A fingerprint that took time to work out changes the model's id, and a license that was looked up
   // changes what may be shared and sold; peers and the page are then told.

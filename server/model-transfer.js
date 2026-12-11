@@ -276,14 +276,14 @@ export class ModelTransfers extends EventEmitter {
   // Handles one inbound secondary QUIC stream from an authenticated peer asking for a
   // manifest or a raw binary piece of a shared local model file or HF/MLX snapshot folder.
   // `resolveSource(modelId)` returns `{ kind: 'file', filePath, sha256 }` or `{ kind: 'dir', dirPath, revision }` or null.
-  async serveStream(stream, resolveSource) {
+  async serveStream(stream, resolveSource, firstHeader = null) {
     if (this.#uploads >= MAX_CONCURRENT_UPLOADS) {
       await writeReply(stream.send, STATUS_ERROR, 'Too many model file transfers in progress').catch(() => {});
       return;
     }
     this.#uploads++;
     try {
-      const lenBuf = await readExact(stream.recv, LENGTH_BYTES, null, 'request header');
+      const lenBuf = firstHeader ?? await readExact(stream.recv, LENGTH_BYTES, null, 'request header');
       const length = lenBuf.readUInt32BE(0);
       if (!length || length > MAX_REQUEST_BYTES) {
         await writeReply(stream.send, STATUS_ERROR, 'Invalid transfer request');

@@ -221,6 +221,14 @@ export const DEFAULT_SETTINGS = {
   // As the main machine: the helpers to spread a model across, and the GGUF file of that model.
   cluster_helpers: [],
   cluster_model: '',
+  // Multi-peer pipeline-parallel inference cluster (Apple MLX + NVIDIA CUDA + AMD ROCm) over iroh QUIC.
+  pipeline_helper: false,
+  pipeline_backend: 'auto',
+  pipeline_python: '',
+  pipeline_model_dir: '',
+  pipeline_draft_dir: '',
+  pipeline_helpers: [],
+  pipeline_wire_dtype: 'auto',
 };
 
 function isUrl(value, protocols) {
@@ -335,6 +343,13 @@ const RULES = {
   seed_models_dir: boolean,
   models_dir: [v => v === '' || (typeof v === 'string' && v.length <= MAX_PATH_LENGTH && !v.includes('\0') && isAbsolute(v)), 'Must be an absolute folder path, or empty for the default models folder'],
   cluster_model: [v => v === '' || (typeof v === 'string' && v.length <= MAX_PATH_LENGTH && isAbsolute(v)), 'Must be the full path of a GGUF file, or empty for none'],
+  pipeline_helper: boolean,
+  pipeline_backend: [v => ['auto', 'mlx', 'torch'].includes(v), 'Must be one of auto, mlx, or torch'],
+  pipeline_python: [v => v === '' || (typeof v === 'string' && v.length <= MAX_PATH_LENGTH && !v.includes('\0')), 'Must be a Python executable path, or empty for default python3'],
+  pipeline_model_dir: [v => v === '' || (typeof v === 'string' && v.length <= MAX_PATH_LENGTH && !v.includes('\0') && isAbsolute(v)), 'Must be an absolute model snapshot folder path, or empty for none'],
+  pipeline_draft_dir: [v => v === '' || (typeof v === 'string' && v.length <= MAX_PATH_LENGTH && !v.includes('\0') && isAbsolute(v)), 'Must be an absolute draft model folder path, or empty for none'],
+  pipeline_helpers: [isPeerIdList, `Must be a list of at most ${MAX_OWN_MACHINES} peer ids`],
+  pipeline_wire_dtype: [v => ['auto', 'bf16', 'mxfp8'].includes(v), 'Must be one of auto, bf16, or mxfp8'],
 };
 
 // What must hold between settings that are each acceptable, as [setting to blame, whether it holds, reason].
@@ -351,6 +366,7 @@ const TOGETHER = [
   ['cluster_interface', s => !s.cluster_helper || s.cluster_interface !== '', 'Choose the network interface other machines reach this one on before helping them'],
   ['cluster_network_trusted', s => !s.cluster_helper || s.cluster_network_trusted, 'Confirm that the network is one you trust before helping other machines'],
   ['cluster_helpers', s => s.cluster_helpers.every(id => s.own_machines.includes(id)), 'Every helper must be one of your own machines'],
+  ['pipeline_helpers', s => s.pipeline_helpers.every(id => s.own_machines.includes(id)), 'Every pipeline helper must be one of your own machines'],
   ['privacy_relay_only', s => !s.privacy_relay_only || s.iroh_relays.length > 0, 'Relay-only privacy mode requires at least one iroh relay'],
 ];
 

@@ -163,6 +163,7 @@ export class PeerNetwork extends EventEmitter {
   #memory; // how peers answered our requests for each model, and how far demand moved each model's price; kept across restarts
   #loaded;
   #wanted;
+  #streamHandlers = new Map(); // 4-byte hex magic -> (peerId, stream, link) => Promise<void>
 
   // `moderator` judges a peer's conversation before an engine reads it (server/moderation.js);
   // `licenses` gives the license record of one of this node's models (server/licenses.js); `receipts` is
@@ -279,6 +280,25 @@ export class PeerNetwork extends EventEmitter {
   // itself, as `handler(peerId, message)`.
   handle(type, handler) {
     this.#handlers[type] = (session, message) => handler(session.remotePeerId, message);
+  }
+
+  // Registers a handler for inbound secondary QUIC streams starting with a 4-byte binary `magic`.
+  handleStream(magic, handler) {
+    const buf = Buffer.isBuffer(magic) ? magic : Buffer.from(magic);
+    if (buf.length !== 4) throw new Error('Stream magic must be exactly 4 bytes');
+    this.#streamHandlers.set(buf.toString('hex'), handler);
+  }
+
+  // Opens a secondary bidirectional QUIC stream on the authenticated link to `peerId`.
+  openStreamTo(peerId) {
+    const session = this.#byPeer().get(peerId);
+    if (!session) return Promise.reject(new Error(`Peer ${peerId.slice(0, 8)} is not connected`));
+    return session.link.openStream();
+  }
+
+  // How `peerId` is reached right now (`{ kind: 'direct' | 'relayed', ... }`), or null.
+  connectionOf(peerId) {
+    return this.#byPeer().get(peerId)?.link.connection() ?? null;
   }
 
   // Sends `message` to a connected peer, and says whether that peer was connected.
@@ -901,10 +921,35 @@ export class PeerNetwork extends EventEmitter {
       session.models.some(model => model.model_id === modelId && model.downloadable && Boolean(model.fingerprint?.kind)));
   }
 
-  // Answers an inbound secondary QUIC data stream for a shared model file or snapshot folder, respecting all sharing/group gates.
+  // Answers an inbound secondary QUIC data stream: either a registered binary protocol stream
+  // (identified by its 4-byte magic, such as pipeline tensor streams) or a model file transfer.
   async #serveStream(link, stream) {
     const session = this.#sessions.get(link);
-    if (!session || !this.#transfers) {
+    if (!session) {
+      stream.recv.stop(0n).catch(() => {});
+      stream.send.reset(0n).catch(() => {});
+      return;
+    }
+    let firstHeader;
+    try {
+      firstHeader = Buffer.from(await stream.recv.readExact(4));
+    } catch {
+      stream.recv.stop(0n).catch(() => {});
+      stream.send.reset(0n).catch(() => {});
+      return;
+    }
+    const handler = this.#streamHandlers.get(firstHeader.toString('hex'));
+    if (handler) {
+      try {
+        await handler(session.remotePeerId, stream, link);
+      } catch (e) {
+        console.error('[p2p] binary stream handler failed:', e);
+        stream.recv.stop(0n).catch(() => {});
+        stream.send.reset(0n).catch(() => {});
+      }
+      return;
+    }
+    if (!this.#transfers) {
       stream.recv.stop(0n).catch(() => {});
       stream.send.reset(0n).catch(() => {});
       return;
@@ -914,7 +959,7 @@ export class PeerNetwork extends EventEmitter {
       const local = this.#findOffered(modelId, session)?.model ?? this.#seededModels(session).find(m => m.model_id === modelId) ?? null;
       if (!local) return null;
       return this.#transferSourceOf(local);
-    });
+    }, firstHeader);
   }
 
   #sendCatalog(session) {

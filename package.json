@@ -33,8 +33,12 @@
       "lib/**",
       "server/**",
       "desktop/**",
+      "workers/**",
       "build/icon.png",
       "build/tray*.png"
+    ],
+    "asarUnpack": [
+      "workers/**"
     ],
     "directories": {
       "output": "dist"

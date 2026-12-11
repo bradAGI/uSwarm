@@ -1095,6 +1095,33 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <label>Cluster engine</label>
         <div class="inline"><span class="state" id="cluster-engine-state"></span><button type="button" class="btn" id="cluster-start">Start</button><button type="button" class="btn" id="cluster-stop">Stop</button></div>
         <p class="hint" id="cluster-engine-note"></p>
+
+        <h3 style="margin-top:20px">Encrypted Pipeline Cluster (Apple MLX · NVIDIA CUDA · AMD ROCm)</h3>
+        <p class="hint">Splits a <code>.safetensors</code> model by layer across your paired machines directly over encrypted iroh QUIC (works on LAN or WAN, with MXFP8 prefill compression and optional head-node speculative decoding). Faster GPUs automatically take proportionally more layers.</p>
+        <label>Pipeline helper</label>
+        <div class="choices"><label class="choice"><input type="checkbox" id="c-pipeline_helper" data-cluster-setting="pipeline_helper"><span class="choice-main"><strong>Serve pipeline layers for my paired machines</strong><span id="pipeline-helping"></span></span></label></div>
+        <label for="c-pipeline_backend">Stage backend</label>
+        <select id="c-pipeline_backend" data-cluster-setting="pipeline_backend">
+          <option value="auto">Auto (Apple MLX on Mac, PyTorch CUDA/ROCm elsewhere)</option>
+          <option value="mlx">Apple Silicon (MLX Metal)</option>
+          <option value="torch">PyTorch (NVIDIA CUDA / AMD ROCm / MPS / CPU)</option>
+        </select>
+        <label for="c-pipeline_python">Python worker executable</label>
+        <input type="text" id="c-pipeline_python" data-cluster-setting="pipeline_python" placeholder="python3 (or path to uv venv python3)" spellcheck="false">
+        <label for="c-pipeline_model_dir">Model snapshot folder (.safetensors)</label>
+        <input type="text" id="c-pipeline_model_dir" data-cluster-setting="pipeline_model_dir" placeholder="/path/to/models--Qwen--Qwen3-32B/snapshots/<rev>" spellcheck="false">
+        <label for="c-pipeline_draft_dir">Speculative draft model folder (optional — 3×–5× WAN speedup)</label>
+        <input type="text" id="c-pipeline_draft_dir" data-cluster-setting="pipeline_draft_dir" placeholder="Optional small draft model snapshot (e.g. Qwen3-0.6B)" spellcheck="false">
+        <label for="c-pipeline_wire_dtype">Activation wire format</label>
+        <select id="c-pipeline_wire_dtype" data-cluster-setting="pipeline_wire_dtype">
+          <option value="auto">Auto (lossless BF16 decode + MXFP8 prefill/speculative)</option>
+          <option value="bf16">Lossless BF16 everywhere</option>
+          <option value="mxfp8">MXFP8 everywhere (48% smaller)</option>
+        </select>
+        <label>Pipeline helpers for this machine</label><div class="choices" id="pipeline-helpers"></div>
+        <label>Pipeline engine</label>
+        <div class="inline"><span class="state" id="pipeline-engine-state"></span><button type="button" class="btn" id="pipeline-start">Start pipeline</button><button type="button" class="btn" id="pipeline-stop">Stop pipeline</button></div>
+        <p class="hint" id="pipeline-engine-note"></p>
       </div>
 
       <div class="group" data-section="keys" role="tabpanel" hidden>
@@ -6085,6 +6112,33 @@ function renderCluster() {
   const lenders = engine.helpers.map(helper => `${machineName(helper.peer_id)} (${fmtSize(helper.memory?.total_mib * MEBIBYTE) || 'memory not known'})`).join(', ');
   $('cluster-engine-note').textContent = engine.status === 'running' ? `Serving ${engine.model} at ${engine.url}, across this machine and ${lenders}. It is listed with your models.`
     : engine.error ?? 'Runs the model file with llama-server, spread over this machine and the helpers you chose.';
+
+  // Encrypted multi-vendor Pipeline Cluster (Apple MLX + NVIDIA CUDA + AMD ROCm)
+  const pipeline = state.pipeline;
+  if (pipeline) {
+    for (const key of ['pipeline_helper']) if (!savingCluster.has(key)) $(`c-${key}`).checked = Boolean(settings[key]);
+    for (const key of ['pipeline_backend', 'pipeline_python', 'pipeline_model_dir', 'pipeline_draft_dir', 'pipeline_wire_dtype']) {
+      if (!savingCluster.has(key) && document.activeElement !== $(`c-${key}`)) $(`c-${key}`).value = settings[key] ?? '';
+    }
+    $('pipeline-helping').textContent = pipeline.helping.length
+      ? pipeline.helping.map(h => `Serving layers ${h.start_layer ?? '?'}–${h.end_layer ?? '?'} of ${h.model ?? 'pending'} for ${machineName(h.peer_id)} (${h.backend}/${h.device})`).join('; ')
+      : settings.pipeline_helper ? 'Ready for encrypted iroh QUIC pipeline streams from your paired machines' : 'Off';
+    part('pipeline-helpers').html = cluster.machines.map(machine => `<label class="choice">
+        <input type="checkbox" data-pipeline-helper="${esc(machine.peer_id)}"${(settings.pipeline_helpers ?? []).includes(machine.peer_id) ? ' checked' : ''}>
+        <span class="choice-main"><strong>${esc(machineName(machine.peer_id))}</strong></span>
+      </label>`).join('') || '<p class="empty">Pair a machine first.</p>';
+    const [pTone, pLabel] = ENGINE_STATES[pipeline.status] ?? ['', pipeline.status];
+    $('pipeline-engine-state').dataset.tone = pTone;
+    $('pipeline-engine-state').textContent = pLabel;
+    $('pipeline-start').disabled = pipeline.status === 'running' || pipeline.status === 'starting';
+    $('pipeline-stop').disabled = pipeline.status === 'stopped' || pipeline.status === 'failed';
+    const stageSummary = pipeline.stages.map(s => `${s.role === 'local' ? 'This machine' : machineName(s.peer_id)} [${s.start_layer}..${s.end_layer}, ${s.backend}/${s.device}]`).join(' → ');
+    const metrics = pipeline.metrics ? ` · ${pipeline.metrics.tokens_per_second} tok/s${pipeline.metrics.first_token_ms != null ? ` · ${pipeline.metrics.first_token_ms}ms TTFT` : ''}${pipeline.metrics.speculative_accept_rate != null ? ` · ${Math.round(pipeline.metrics.speculative_accept_rate * 100)}% spec accept` : ''}` : '';
+    const replicaNote = pipeline.replicas > 1 ? ` · ${pipeline.replicas} parallel replicas` : '';
+    $('pipeline-engine-note').textContent = pipeline.status === 'running'
+      ? `Serving ${pipeline.model}${pipeline.speculative ? ' (speculative)' : ''}${replicaNote}${metrics} at ${pipeline.url}: ${stageSummary}. Listed with your models.`
+      : pipeline.error ?? 'Splits a .safetensors snapshot across this machine and the paired helpers you chose over encrypted iroh QUIC.';
+  }
 }
 
 // Each cluster setting takes effect as soon as it is changed.
@@ -6098,7 +6152,7 @@ async function saveCluster(patch, keys = Object.keys(patch)) {
   } finally {
     for (const key of keys) savingCluster.delete(key);
     // What is on screen is drawn again from the node, whether or not it took the change.
-    for (const id of ['cluster-helpers', 'cluster-machines']) drawnParts.delete(id);
+    for (const id of ['cluster-helpers', 'cluster-machines', 'pipeline-helpers']) drawnParts.delete(id);
     renderCluster();
   }
 }
@@ -6120,12 +6174,15 @@ $('settings-form').addEventListener('change', e => {
   if (field.dataset.clusterHelper) {
     saveCluster({ cluster_helpers: [...$('cluster-helpers').querySelectorAll('input:checked')].map(box => box.dataset.clusterHelper) });
   }
+  if (field.dataset.pipelineHelper) {
+    saveCluster({ pipeline_helpers: [...$('pipeline-helpers').querySelectorAll('input:checked')].map(box => box.dataset.pipelineHelper) });
+  }
 });
 $('cluster-machines').addEventListener('click', e => {
   const peerId = e.target.closest('[data-forget]')?.dataset.forget;
   if (!peerId) return;
   const without = list => list.filter(id => id !== peerId);
-  saveCluster({ own_machines: without(state.settings.own_machines), cluster_helpers: without(state.settings.cluster_helpers) });
+  saveCluster({ own_machines: without(state.settings.own_machines), cluster_helpers: without(state.settings.cluster_helpers), pipeline_helpers: without(state.settings.pipeline_helpers ?? []) });
 });
 $('cluster-show-code').addEventListener('click', () => clusterAction('/api/cluster/pairing', {}));
 async function pairMachine() {
@@ -6144,6 +6201,8 @@ $('cluster-pair-code').addEventListener('keydown', e => {
 });
 $('cluster-start').addEventListener('click', () => clusterAction('/api/cluster/start', {}, 'Cluster started'));
 $('cluster-stop').addEventListener('click', () => clusterAction('/api/cluster/stop', {}, 'Cluster stopped'));
+$('pipeline-start').addEventListener('click', () => clusterAction('/api/pipeline/start', {}, 'Pipeline cluster started'));
+$('pipeline-stop').addEventListener('click', () => clusterAction('/api/pipeline/stop', {}, 'Pipeline cluster stopped'));
 
 function fillSettings() {
   for (const [key, field] of Object.entries(SETTING_FIELDS)) $(`s-${key}`).value = field.show(state.settings[key]);

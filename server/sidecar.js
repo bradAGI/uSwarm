@@ -93,6 +93,7 @@ export class Sidecar extends EventEmitter {
   #sharing;
   #cashier;
   #cluster;
+  #pipeline;
   #groups;
   #shell;
   #loaded;
@@ -106,7 +107,7 @@ export class Sidecar extends EventEmitter {
   #activity = null;
   #updating = Promise.resolve();
 
-  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, groups, loaded, apiKeys, keyListener, transfers = null, library = null, managedEngine = null, hubUrl = HUB_URL, shell }) {
+  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, pipeline = null, groups, loaded, apiKeys, keyListener, transfers = null, library = null, managedEngine = null, hubUrl = HUB_URL, shell }) {
     super();
     this.#identity = identity;
     this.#settings = settings;
@@ -119,6 +120,7 @@ export class Sidecar extends EventEmitter {
     this.#sharing = sharing;
     this.#cashier = cashier;
     this.#cluster = cluster;
+    this.#pipeline = pipeline;
     this.#groups = groups;
     this.#shell = shell;
     this.#loaded = loaded;
@@ -147,11 +149,14 @@ export class Sidecar extends EventEmitter {
     cluster.on('changed', () => this.emit('changed'));
     // The cluster's engine is listed like any other once it runs, and dropped once it stops.
     cluster.on('engines', this.#clusterEnginesChanged);
+    pipeline?.on('changed', () => this.emit('changed'));
+    pipeline?.on('engines', this.#pipelineEnginesChanged);
     sharing.on('changed', () => this.emit('changed'));
     registry.on('due', () => this.#askCapabilities());
   }
 
   #clusterEnginesChanged = () => this.refreshEngines().catch(e => console.error('[cluster] could not list the engines again:', e));
+  #pipelineEnginesChanged = () => this.refreshEngines().catch(e => console.error('[pipeline] could not list the engines again:', e));
   #managedEngineChanged = () => this.refreshEngines().catch(e => console.error('[managed-engine] could not list the engines again:', e));
 
   get peerId() {
@@ -192,7 +197,7 @@ export class Sidecar extends EventEmitter {
         has_key: Object.hasOwn(keys, engine.url),
         models: engine.models.map(model => this.#localModel(model, onNetwork)),
         // The helper machines a cluster engine spreads its model across; null for any other engine.
-        cluster: this.#cluster.engineAt(engine.url),
+        cluster: this.#cluster.engineAt(engine.url) ?? this.#pipeline?.engineAt(engine.url) ?? null,
       })),
       // A model an engine here serves is never listed as a network model.
       network_models: networkModels,
@@ -229,6 +234,7 @@ export class Sidecar extends EventEmitter {
       swarm_models: swarmModels,
       managed_engine: this.#managedEngine?.state() ?? null,
       cluster: this.#cluster.state(),
+      pipeline: this.#pipeline?.state() ?? null,
       // The keyed API: where it listens, and every key with its limits and what it used; never a key itself.
       api_keys: { listener: this.#keyListener.state(), keys: this.#apiKeys.list() },
       // What the desktop app around this node offers; null for a node on its own.
@@ -374,7 +380,7 @@ export class Sidecar extends EventEmitter {
   // Asks the engines again what they serve, and tells peers.
   async refreshEngines() {
     await this.#registry.refresh(
-      [...this.#settings.get('engines'), ...this.#cluster.engineUrls(), ...(this.#managedEngine?.engineUrls() ?? [])],
+      [...this.#settings.get('engines'), ...this.#cluster.engineUrls(), ...(this.#pipeline?.engineUrls() ?? []), ...(this.#managedEngine?.engineUrls() ?? [])],
       { sizes: this.#settings.get('model_sizes'), sources: this.#settings.get('model_sources'), quantizations: this.#settings.get('model_quantizations') },
     );
     await this.#loaded.check();
@@ -445,6 +451,7 @@ export class Sidecar extends EventEmitter {
     if (before.start_at_login !== after.start_at_login) this.#shell?.setLoginItem?.(after.start_at_login);
     if (!before.auto_update && after.auto_update) this.#shell?.checkForUpdates?.();
     await this.#cluster.settingsChanged();
+    await this.#pipeline?.settingsChanged();
     this.#sharing.refresh();
     this.emit('changed');
   }
@@ -1090,6 +1097,20 @@ export class Sidecar extends EventEmitter {
     return this.state();
   }
 
+  async startPipeline(opts = {}) {
+    if (!this.#pipeline) throw new ChatError(409, 'Pipeline cluster is not enabled');
+    await this.#pipeline.start(opts);
+    await this.refreshEngines();
+    return this.state();
+  }
+
+  async stopPipeline() {
+    if (!this.#pipeline) throw new ChatError(409, 'Pipeline cluster is not enabled');
+    await this.#pipeline.stop();
+    await this.refreshEngines();
+    return this.state();
+  }
+
   // On-demand managed llama-server engine (server/managed-engine.js).
   async installManagedEngine() {
     if (!this.#managedEngine) throw new ChatError(409, 'Managed inference engine is not enabled');
@@ -1133,8 +1154,10 @@ export class Sidecar extends EventEmitter {
     // Before the network: the helpers are told to stop while they can still be reached. The
     // engines are not listed again on the way out.
     this.#cluster.off('engines', this.#clusterEnginesChanged);
+    this.#pipeline?.off('engines', this.#pipelineEnginesChanged);
     this.#managedEngine?.off('engines', this.#managedEngineChanged);
     await this.#cluster.stop();
+    await this.#pipeline?.stopAll();
     await this.#managedEngine?.stop();
     await this.#starter.stop();
     await this.#network.stop();

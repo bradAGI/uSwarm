@@ -1,0 +1,194 @@
+#!/usr/bin/env node
+// Deterministic zero-dependency mock stage worker for fast CI testing of Sidecar's
+// multi-peer pipeline cluster (binary UDS framing, proportional layer splitting,
+// speculative draft verification, piggybacked truncate_to, and iroh QUIC transport).
+
+import { readFileSync, unlinkSync, existsSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { join } from 'node:path';
+import {
+  FRAME_HEADER_BYTES,
+  OP_CLOSE,
+  OP_ERROR,
+  OP_FORWARD,
+  OP_INFO,
+  OP_OK,
+  OP_OPEN,
+  OP_TRUNCATE,
+  encodeFrame,
+} from '../server/pipeline-wire.js';
+
+const argv = process.argv.slice(2);
+const arg = name => {
+  const i = argv.indexOf(name);
+  return i >= 0 ? argv[i + 1] : null;
+};
+
+const socketPath = arg('--socket');
+const backend = arg('--backend') || 'mock';
+const device = arg('--device') || process.env.MOCK_STAGE_DEVICE || 'mock-gpu';
+const bandwidthGbps = Number(process.env.MOCK_STAGE_BANDWIDTH_GBPS || 400);
+const vramMb = Number(process.env.MOCK_STAGE_VRAM_MB || 16384);
+
+// Tiny vocabulary for deterministic token-by-token verification.
+const VOCAB = ['<eos>', 'Sidecar', ' runs', ' fast', ' across', ' GPUs', '!'];
+const EOS = 0;
+
+let state = {
+  loaded: false,
+  start_layer: 0,
+  end_layer: 0,
+  num_layers: 0,
+  hidden_size: 32,
+  has_draft: false,
+  sessions: new Map(), // sid -> { len }
+};
+
+function handle(op, meta, payload) {
+  if (op === OP_INFO) {
+    return [OP_OK, {
+      backend,
+      device,
+      vram_mb: vramMb,
+      bandwidth_gbps: bandwidthGbps,
+      wire_dtypes: ['bf16', 'mxfp8'],
+      loaded: state.loaded,
+      start_layer: state.start_layer,
+      end_layer: state.end_layer,
+      num_layers: state.num_layers,
+      hidden_size: state.hidden_size,
+      eos_token_ids: [EOS],
+      has_draft: state.has_draft,
+    }, null];
+  }
+
+  if (op === OP_OPEN) {
+    const cfg = JSON.parse(readFileSync(join(meta.model_dir, 'config.json'), 'utf8'));
+    state.loaded = true;
+    state.start_layer = Number(meta.start_layer);
+    state.end_layer = Number(meta.end_layer);
+    state.num_layers = Number(cfg.num_hidden_layers);
+    state.hidden_size = Number(cfg.hidden_size) || 32;
+    state.has_draft = Boolean(meta.draft_dir);
+    state.sessions.clear();
+    return handle(OP_INFO, {}, null);
+  }
+
+  if (op === OP_CLOSE) {
+    state.sessions.delete(meta.session_id);
+    return [OP_OK, { session_id: meta.session_id, closed: true }, null];
+  }
+
+  if (op === OP_TRUNCATE) {
+    const s = state.sessions.get(meta.session_id) ?? { len: 0 };
+    s.len = Number(meta.new_len);
+    state.sessions.set(meta.session_id, s);
+    return [OP_OK, { session_id: meta.session_id, seq_len: s.len }, null];
+  }
+
+  if (op === OP_FORWARD) {
+    if (meta.helper === 'tokenize') {
+      const text = (meta.messages ?? []).map(m => m.content).join(' ');
+      const promptIds = [10, 11, 12, Math.max(1, text.length % 7)];
+      return [OP_OK, { token_ids: promptIds, eos_token_ids: [EOS] }, null];
+    }
+    if (meta.helper === 'decode') {
+      const text = (meta.token_ids ?? []).map(id => VOCAB[id] ?? '').join('');
+      return [OP_OK, { text }, null];
+    }
+    if (meta.helper === 'draft') {
+      // Propose [2, 3, 99] so first 2 drafts match target sequence [1, 2, 3, 4, 5, 6, 0] and 3rd rejects!
+      return [OP_OK, { draft_ids: [2, 3, 99] }, null];
+    }
+
+    const sid = meta.session_id;
+    const sess = state.sessions.get(sid) ?? { len: 0 };
+    if (meta.truncate_to !== undefined && meta.truncate_to !== null) {
+      sess.len = Number(meta.truncate_to);
+    }
+    const isFirst = state.start_layer === 0;
+    const isLast = state.end_layer === state.num_layers;
+    const seqLen = isFirst ? (meta.token_ids?.length ?? 1) : Number(meta.seq_len ?? 1);
+    const outWire = meta.out_wire_dtype || meta.wire_dtype || (seqLen > 1 ? 'mxfp8' : 'bf16');
+
+    // Deterministic activation bytes carrying the current step count across stages.
+    const startLen = sess.len;
+    sess.len += seqLen;
+    state.sessions.set(sid, sess);
+
+    if (!isLast) {
+      const bytesPerTok = outWire === 'mxfp8' ? state.hidden_size + (state.hidden_size / 32) : state.hidden_size * 2;
+      const outBuf = Buffer.alloc(seqLen * bytesPerTok);
+      // Stamp startLen and layer end so downstream stage verifies real binary transport occurred.
+      outBuf.writeUInt16BE((startLen + state.end_layer) & 0xffff, 0);
+      return [OP_OK, {
+        session_id: sid,
+        seq_len: seqLen,
+        hidden_size: state.hidden_size,
+        wire_dtype: outWire,
+        cache_len: sess.len,
+      }, outBuf];
+    }
+
+    // Final stage: deterministic target sequence [1, 2, 3, 4, 5, 6, 0].
+    const targetSeq = [1, 2, 3, 4, 5, 6, 0];
+    // Prompt is 4 tokens, so generated token index is (startLen - 4).
+    if (Array.isArray(meta.draft_ids)) {
+      const genPos = Math.max(0, startLen - 3);
+      const accepted = [];
+      for (let i = 0; i < meta.draft_ids.length; i++) {
+        const expected = targetSeq[Math.min(genPos + i, targetSeq.length - 1)];
+        if (meta.draft_ids[i] === expected) {
+          accepted.push(expected);
+        } else {
+          return [OP_OK, { session_id: sid, sampled: true, cache_len: sess.len, accepted_count: accepted.length, tokens: [...accepted, expected] }, null];
+        }
+      }
+      const bonus = targetSeq[Math.min(genPos + accepted.length, targetSeq.length - 1)];
+      return [OP_OK, { session_id: sid, sampled: true, cache_len: sess.len, accepted_count: accepted.length, tokens: [...accepted, bonus] }, null];
+    }
+
+    const genIdx = Math.max(0, sess.len - 4);
+    const nextTok = targetSeq[Math.min(genIdx, targetSeq.length - 1)];
+    return [OP_OK, { session_id: sid, sampled: true, tokens: [nextTok], accepted_count: 0, cache_len: sess.len }, null];
+  }
+
+  return [OP_ERROR, { error: `Unknown op ${op}` }, null];
+}
+
+if (existsSync(socketPath)) unlinkSync(socketPath);
+const server = createServer(sock => {
+  let buf = Buffer.alloc(0);
+  sock.on('data', chunk => {
+    buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
+    while (buf.length >= FRAME_HEADER_BYTES) {
+      const op = buf.readUInt8(0);
+      const metaLen = buf.readUInt32BE(2);
+      const payloadLen = buf.readUInt32BE(6);
+      const total = FRAME_HEADER_BYTES + metaLen + payloadLen;
+      if (buf.length < total) break;
+      const meta = metaLen ? JSON.parse(buf.subarray(FRAME_HEADER_BYTES, FRAME_HEADER_BYTES + metaLen).toString('utf8')) : {};
+      const payload = buf.subarray(FRAME_HEADER_BYTES + metaLen, total);
+      buf = buf.subarray(total);
+      try {
+        const [rop, rmeta, rpay] = handle(op, meta, payload);
+        sock.write(encodeFrame(rop, rmeta, rpay));
+      } catch (err) {
+        sock.write(encodeFrame(OP_ERROR, { error: err.message }));
+      }
+    }
+  });
+});
+
+server.listen(socketPath, () => {
+  process.stdout.write(`${JSON.stringify({ ready: true, socket: socketPath, backend, device, vram_mb: vramMb, bandwidth_gbps: bandwidthGbps })}\n`);
+});
+
+const shutdown = () => {
+  server.close(() => {
+    try { if (existsSync(socketPath)) unlinkSync(socketPath); } catch {}
+    process.exit(0);
+  });
+};
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
