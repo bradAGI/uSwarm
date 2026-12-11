@@ -213,8 +213,8 @@ tr[data-self] td { font-weight: 600; }
 .panel-num[data-done="true"] { background: var(--green); }
 .panel-empty { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 12px; color: var(--text-secondary); font-size: 12.5px; }
 .panel-empty-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.engine-table th.col-action, .engine-table td.col-action { width: 132px; max-width: none; text-align: right; }
-.engine-table td.col-action .btn { min-width: 82px; justify-content: center; }
+.engine-table th.col-action, .engine-table td.col-action { width: 176px; max-width: none; text-align: right; }
+.engine-table td.col-action .btn { min-width: 74px; justify-content: center; }
 .engine-table td.col-status { width: 220px; max-width: 240px; }
 .engine-table td.col-models { width: 72px; }
 .engine-table td.col-addr { width: 190px; }
@@ -553,6 +553,20 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .prose strong { color: var(--text-primary); }
 #loading-overlay { position: fixed; inset: 0; z-index: 200; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; background: var(--bg-base); text-align: center; }
 #loading-overlay .brand { width: auto; font-size: 24px; }
+#welcome-screen { position: fixed; inset: 0; z-index: 150; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 32px 24px; background: var(--bg-surface); color: var(--text-primary); text-align: center; overflow-y: auto; }
+.welcome-brand { display: inline-flex; align-items: center; gap: 10px; font: 700 22px/1 var(--display); letter-spacing: -0.025em; color: var(--text-primary); }
+.welcome-brand img { width: 36px; height: 36px; display: block; }
+.welcome-art { width: 268px; height: 176px; display: block; margin: 2px 0; }
+.welcome-title { max-width: 520px; font: 700 44px/1.06 var(--display); letter-spacing: -0.032em; color: var(--text-primary); }
+.welcome-cta { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 214px; height: 40px; margin-top: 6px; padding: 0 22px; border: 1px solid var(--select); border-radius: 6px; background: var(--select); color: #ffffff; font: 600 14px/1 var(--sans); cursor: pointer; }
+.welcome-cta:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.welcome-cta:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.welcome-version { margin-top: 2px; font: 500 12px var(--sans); color: var(--text-muted); }
+.welcome-terms { max-width: 520px; font-size: 12px; color: var(--text-muted); line-height: 1.5; }
+.welcome-terms .link-btn { margin-left: 2px; padding: 0 2px; text-decoration: underline; }
+.welcome-details { max-width: 520px; margin-top: 4px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-base); color: var(--text-secondary); font-size: 12px; line-height: 1.55; text-align: left; }
+.welcome-details p + p { margin-top: 6px; }
+.welcome-details strong { color: var(--text-primary); }
 
 /* Narrow windows: the sidebar becomes a row of tabs and the lists keep only their main columns. */
 @media (max-width: 700px) {
@@ -881,6 +895,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
           <div class="inline" id="update-actions">
             <button type="button" class="btn" id="update-check-btn">Check for updates</button>
             <button type="button" class="btn btn-primary" id="update-install-btn" hidden>Restart to update</button>
+            <button type="button" class="btn" id="show-welcome-btn">Welcome screen</button>
           </div>
         </div>
       </div>
@@ -1131,6 +1146,75 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <button type="button" id="update-status" hidden></button>
   <button type="button" id="self-id" title="Your peer ID. Click to copy."></button>
 </footer>
+
+<div id="welcome-screen" role="dialog" aria-modal="true" aria-labelledby="welcome-heading" hidden>
+  <div class="welcome-brand">
+    <img src="icon.svg" alt="" aria-hidden="true">
+    <span>Sidecar</span>
+  </div>
+  <svg class="welcome-art" viewBox="0 0 268 176" aria-hidden="true">
+    <defs>
+      <radialGradient id="w-globe" cx="38%" cy="32%" r="68%">
+        <stop offset="0%" stop-color="#3b82d6"/>
+        <stop offset="65%" stop-color="#1f62ad"/>
+        <stop offset="100%" stop-color="#102a4e"/>
+      </radialGradient>
+      <linearGradient id="w-beam" x1="0" y1="0.5" x2="1" y2="0.5">
+        <stop offset="0%" stop-color="#f5b63f" stop-opacity="0.55"/>
+        <stop offset="100%" stop-color="#f5b63f" stop-opacity="0"/>
+      </linearGradient>
+      <mask id="w-bike-gap" maskUnits="userSpaceOnUse" x="0" y="0" width="36" height="24">
+        <rect width="36" height="24" fill="#fff"/>
+        <path d="M13.1 18H12.4C11.3 18 10.6 17.3 10.6 16.2V15.2C10.6 13.4 11.9 12.2 13.8 12.2H20.6C24.2 12.2 27.2 14.3 27.2 16.2C27.2 17.3 26.4 18 25.2 18H21.3A4.3 4.3 0 0 0 13.1 18Z" stroke="#000" stroke-width="2.2" stroke-linejoin="round"/>
+        <circle cx="17.2" cy="19.3" r="4.3"/>
+        <path d="M22.3 12.6L21.1 10.4" fill="none" stroke="#000" stroke-width="3.3" stroke-linecap="round"/>
+      </mask>
+    </defs>
+    <!-- Soft ground shadow -->
+    <ellipse cx="142" cy="154" rx="88" ry="10" fill="currentColor" opacity="0.14"/>
+    <!-- P2P Earth globe -->
+    <circle cx="164" cy="84" r="58" fill="url(#w-globe)"/>
+    <path d="M138 42 C152 38 164 46 168 58 C173 70 162 82 152 80 C142 78 134 62 138 42 Z" fill="#6fd07a" opacity="0.9"/>
+    <path d="M174 52 C192 48 208 62 212 80 C215 96 202 114 186 118 C174 120 168 104 174 92 C180 80 164 62 174 52 Z" fill="#6fd07a" opacity="0.9"/>
+    <path d="M126 98 C138 94 148 104 146 118 C144 128 130 132 122 122 C116 114 118 102 126 98 Z" fill="#6fd07a" opacity="0.85"/>
+    <!-- Subtle P2P mesh arcs & peer nodes -->
+    <path d="M108 74 Q148 22 214 54" fill="none" stroke="#a6d2ff" stroke-width="1.5" stroke-dasharray="4 4" opacity="0.75"/>
+    <path d="M118 122 Q178 148 224 102" fill="none" stroke="#a6d2ff" stroke-width="1.5" stroke-dasharray="4 4" opacity="0.65"/>
+    <circle cx="214" cy="54" r="4.5" fill="#6fd07a" stroke="#102a4e" stroke-width="1.5"/>
+    <circle cx="224" cy="102" r="4" fill="#f5b63f" stroke="#102a4e" stroke-width="1.5"/>
+    <circle cx="122" cy="40" r="3.8" fill="#ffffff" stroke="#102a4e" stroke-width="1.5"/>
+    <!-- Speech bubble -->
+    <g transform="translate(26 30)">
+      <rect x="0" y="0" width="60" height="28" rx="14" fill="var(--bg-raised)" stroke="var(--border)" stroke-width="1"/>
+      <path d="M44 26 L54 34 L50 24 Z" fill="var(--bg-raised)"/>
+      <text x="30" y="18" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="600" fill="var(--text-primary)">Hello!</text>
+    </g>
+    <!-- Headlight glow cone -->
+    <path d="M180 94 L252 74 L252 118 Z" fill="url(#w-beam)"/>
+    <!-- Crisp pure-vector motorcycle with emerald sidecar in foreground -->
+    <g transform="translate(46 54) scale(4.5)">
+      <g mask="url(#w-bike-gap)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="6.6" cy="16.9" r="4.6"/>
+        <circle cx="29.4" cy="16.9" r="4.6"/>
+        <path d="M29.4 16.9L24.8 5.4L21.6 4.2M6.6 16.9L8.6 10"/>
+        <path d="M4 11.2C4 9.7 5.1 8.8 6.6 8.8H12.4C13.4 8.8 14 8.2 14.8 7.5C16.4 6.1 21 5.9 23.9 7.7L24.4 8.9C21.6 9 19.8 9.9 19.2 11.2Z" fill="currentColor" stroke="none"/>
+      </g>
+      <circle cx="27.5" cy="8.1" r="1.9" fill="#f5b63f"/>
+      <path d="M13.1 18H12.4C11.3 18 10.6 17.3 10.6 16.2V15.2C10.6 13.4 11.9 12.2 13.8 12.2H20.6C24.2 12.2 27.2 14.3 27.2 16.2C27.2 17.3 26.4 18 25.2 18H21.3A4.3 4.3 0 0 0 13.1 18Z" fill="#52c465"/>
+      <rect x="-0.65" y="-0.65" width="3.8" height="1.3" rx="0.65" transform="translate(21.1 10.4) rotate(61.4)" fill="#52c465"/>
+      <circle cx="17.2" cy="19.3" r="2.4" fill="none" stroke="currentColor" stroke-width="1.6"/>
+    </g>
+  </svg>
+  <h1 class="welcome-title" id="welcome-heading">Peer-to-peer AI<br>on your computer.</h1>
+  <button type="button" class="welcome-cta" id="disclaimer-accept-btn">Get Started →</button>
+  <p class="welcome-version" id="welcome-version">Version 3.1.0</p>
+  <p class="welcome-terms">Run local models or share encrypted inference across peers. By continuing you agree to the <button type="button" class="link-btn" id="welcome-terms-toggle">Terms &amp; Privacy Notice</button>.</p>
+  <div class="welcome-details" id="welcome-details" hidden>
+    <p><strong>Peers see what you send.</strong> A prompt answered by a remote peer is read by that peer's machine, and peers learn your IP address unless Relay-only privacy mode is enabled.</p>
+    <p><strong>Model licenses are yours to follow.</strong> Serve a model to peers only if its license allows it.</p>
+    <p><strong>No warranty.</strong> Sidecar is provided as is, and model answers may be wrong.</p>
+  </div>
+</div>
 
 <div id="loading-overlay">
   <div class="brand"><svg viewBox="0 0 36 24" aria-hidden="true"><use href="#mark"/></svg>Sidecar</div>
@@ -1863,6 +1947,10 @@ function engineCatalogHtml({ includeUninstall = false } = {}) {
     const modelsCell = runningEngine ? String(runningEngine.models.length) : '—';
     const addrCell = m.url ? `<span class="mono">${esc(m.url.replace(/^http:\/\//, ''))}</span>` : '<span class="muted">—</span>';
 
+    const uninstallBtn = m.source === 'managed'
+      ? ' <button type="button" class="btn btn-sm" data-managed-uninstall title="Stop and delete the Sidecar-installed llama-server binary">Uninstall</button>'
+      : '';
+
     if (m.status === 'installing') {
       const pct = typeof m.progress === 'number' ? m.progress : 0;
       const tone = pct >= 99 ? ' data-tone="warn"' : '';
@@ -1874,18 +1962,15 @@ function engineCatalogHtml({ includeUninstall = false } = {}) {
       actionCell = '<button type="button" class="btn btn-sm btn-warn" data-managed-stop>Stop</button>';
     } else if (m.status === 'running') {
       statusCell = `<span class="state" data-tone="ok">Running${m.model_name ? ` · ${esc(m.model_name)}` : ''}</span>`;
-      actionCell = '<button type="button" class="btn btn-sm btn-warn" data-managed-stop>Stop</button>';
+      actionCell = `<button type="button" class="btn btn-sm btn-warn" data-managed-stop>Stop</button>${uninstallBtn}`;
     } else if (m.status === 'error') {
       statusCell = `<span class="state" data-tone="err" title="${esc(m.error ?? 'Error')}">${esc(m.error ?? 'Error')}</span>`;
       actionCell = m.installed
-        ? `<button type="button" class="btn btn-sm" data-managed-start="${esc(availableModels[0]?.path ?? '')}"${availableModels.length ? '' : ' disabled title="Download a GGUF model first"'}>Retry</button>`
+        ? `<button type="button" class="btn btn-sm" data-managed-start="${esc(availableModels[0]?.path ?? '')}"${availableModels.length ? '' : ' disabled title="Download a GGUF model first"'}>Retry</button>${uninstallBtn}`
         : '<button type="button" class="btn btn-sm btn-primary" data-managed-install>Retry</button>';
     } else if (m.installed) {
       const src = m.source === 'managed' && m.version ? `Installed · ${m.version}` : `Installed (${m.source_label ?? 'system'})`;
       statusCell = `<span class="state" data-tone="kept">${esc(src)}</span>`;
-      const uninstallBtn = includeUninstall && m.source === 'managed'
-        ? ' <button type="button" class="btn btn-sm" data-managed-uninstall title="Remove Sidecar-managed llama-server">Uninstall</button>'
-        : '';
       actionCell = `<button type="button" class="btn btn-sm btn-primary" data-managed-start="${esc(availableModels[0]?.path ?? '')}"${availableModels.length ? '' : ' disabled title="Download a GGUF model first"'}>Start</button>${uninstallBtn}`;
     } else {
       statusCell = '<span class="state">Not installed</span>';
@@ -3858,6 +3943,7 @@ $('models-empty').addEventListener('click', e => {
   else if (e.target.closest('#starter-pull-hf')) openDiscover();
   else if (e.target.closest('[data-managed-install]')) managedEngineAction('/api/managed-engine/install', {}, e.target.closest('[data-managed-install]'));
   else if (e.target.closest('[data-managed-cancel]')) managedEngineAction('/api/managed-engine/cancel', {}, e.target.closest('[data-managed-cancel]'));
+  else if (e.target.closest('[data-managed-uninstall]')) managedEngineAction('/api/managed-engine/uninstall', {}, e.target.closest('[data-managed-uninstall]'));
   else if (e.target.closest('[data-managed-stop]')) managedEngineAction('/api/managed-engine/stop', {}, e.target.closest('[data-managed-stop]'));
   else if (e.target.closest('[data-managed-start]')) managedEngineAction('/api/managed-engine/start', { model_path: e.target.closest('[data-managed-start]').dataset.managedStart || null }, e.target.closest('[data-managed-start]'));
   else if (e.target.closest('[data-engine-connect]')) useEngines([...new Set([...chosenEngines().map(eng => eng.url), e.target.closest('[data-engine-connect]').dataset.engineConnect])]);
@@ -6148,6 +6234,7 @@ function renderDesktopSettings() {
   $('d-start_at_login').closest('.choice').hidden = !state.shell.can_start_at_login;
   // A pushed state must not overwrite a number that is being typed.
   if (document.activeElement !== $('d-idle_minutes')) $('d-idle_minutes').value = state.settings.idle_minutes;
+  if (state.shell?.version) $('welcome-version').textContent = `Version ${state.shell.version}`;
   const { status, version, progress } = state.shell.updates;
   $('app-version').textContent = [`Version ${state.shell.version}.`, UPDATE_NOTES[status]?.(version, progress) ?? ''].filter(Boolean).join(' ');
   const checkBtn = $('update-check-btn');
@@ -6639,25 +6726,29 @@ const savedTheme = storage.read(THEME_KEY, 'system');
 applyTheme(Object.hasOwn(THEMES, savedTheme) ? savedTheme : 'system');
 
 // ============================================================
-// First run
+// First run (LM Studio-inspired full-window welcome screen)
 // ============================================================
 const DISCLAIMER_KEY = 'sidecar_disclaimer_accepted';
 
+function openWelcomeScreen() {
+  $('welcome-details').hidden = true;
+  $('welcome-screen').hidden = false;
+  $('disclaimer-accept-btn').focus();
+}
+
 function showDisclaimer() {
   if (storage.read(DISCLAIMER_KEY, null)) return;
-  openModal(`<h3>Before you start</h3>
-    <div class="prose">
-      <p><strong>Sidecar</strong> connects your inference servers to a peer-to-peer network. By using it you agree to the following.</p>
-      <p><strong>Peers see what you send.</strong> A prompt answered by a peer is read by that peer's machine, and peers learn your IP address.</p>
-      <p><strong>Model licenses are yours to follow.</strong> Serve a model to peers only if its license lets you.</p>
-      <p><strong>No warranty.</strong> The software is provided as is, and answers may be wrong.</p>
-    </div>
-    <div><button class="btn btn-primary" id="disclaimer-accept-btn">I understand</button></div>`, false);
-  $('disclaimer-accept-btn').onclick = () => {
-    storage.write(DISCLAIMER_KEY, 1);
-    closeModal();
-  };
+  openWelcomeScreen();
 }
+
+$('disclaimer-accept-btn').addEventListener('click', () => {
+  storage.write(DISCLAIMER_KEY, 1);
+  $('welcome-screen').hidden = true;
+});
+$('welcome-terms-toggle').addEventListener('click', () => {
+  $('welcome-details').hidden = !$('welcome-details').hidden;
+});
+$('show-welcome-btn')?.addEventListener('click', openWelcomeScreen);
 
 switchView('chat');
 renderChat();

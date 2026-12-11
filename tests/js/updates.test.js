@@ -278,7 +278,7 @@ test('UI prominently surfaces ready updates via top banner, toolbar CTA, and sta
   const page = await browser.newPage({ viewport: { width: 1240, height: 860 } });
   await page.goto(node.url);
   await page.locator('#update-banner').waitFor({ state: 'visible' });
-  const ack = page.getByRole('button', { name: 'I understand' });
+  const ack = page.locator('#disclaimer-accept-btn');
   if (await ack.isVisible()) await ack.click();
 
   assert.equal(await page.locator('#update-banner-title').textContent(), 'Sidecar v3.2.0 is ready to install');

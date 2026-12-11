@@ -1285,8 +1285,7 @@ test('copy buttons write to the clipboard inside Electron and keep Peer ID visib
   t.after(() => app.evaluate(({ clipboard }, text) => clipboard.writeText(text), previous).catch(() => {}));
 
   await app.evaluate(({ clipboard }) => clipboard.writeText(''));
-  const ack = page.getByRole('button', { name: 'I understand' });
-  if (await ack.isVisible()) await ack.click();
+  await acceptNotice(page);
   await page.locator('#self-id').click();
   await page.locator('#self-id').filter({ hasText: `Tester (${peerId.slice(0, 8)}) ✓` }).waitFor();
   assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), peerId);
