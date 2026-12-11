@@ -553,20 +553,36 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .prose strong { color: var(--text-primary); }
 #loading-overlay { position: fixed; inset: 0; z-index: 200; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; background: var(--bg-base); text-align: center; }
 #loading-overlay .brand { width: auto; font-size: 24px; }
-#welcome-screen { position: fixed; inset: 0; z-index: 150; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 32px 24px; background: var(--bg-surface); color: var(--text-primary); text-align: center; overflow-y: auto; }
-.welcome-brand { display: inline-flex; align-items: center; gap: 10px; font: 700 22px/1 var(--display); letter-spacing: -0.025em; color: var(--text-primary); }
-.welcome-brand img { width: 36px; height: 36px; display: block; }
-.welcome-art { width: 268px; height: 176px; display: block; margin: 2px 0; }
-.welcome-title { max-width: 520px; font: 700 44px/1.06 var(--display); letter-spacing: -0.032em; color: var(--text-primary); }
-.welcome-cta { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 214px; height: 40px; margin-top: 6px; padding: 0 22px; border: 1px solid var(--select); border-radius: 6px; background: var(--select); color: #ffffff; font: 600 14px/1 var(--sans); cursor: pointer; }
-.welcome-cta:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+#welcome-screen { position: fixed; inset: 0; z-index: 150; display: grid; grid-template-rows: auto 1fr auto; justify-items: center; gap: 12px; padding: 28px 24px 22px; color: var(--text-primary); text-align: center; overflow-y: auto;
+  --w-ink: light-dark(#1b2534, #eef2f6); --w-metal: light-dark(#647184, #93a1b2); --w-tank: light-dark(#1f62ad, #3d86dc); --w-node: light-dark(#1b2534, #ffffff);
+  --w-line: light-dark(rgba(31,98,173,0.30), rgba(150,195,255,0.28)); --w-ring: light-dark(rgba(31,98,173,0.14), rgba(150,195,255,0.12));
+  --w-ground: light-dark(#e3eaf2, #1c2634); --w-shadow: light-dark(rgba(27,37,52,0.16), rgba(0,0,0,0.45)); --w-star: light-dark(0, 0.55); --w-beam: light-dark(0.5, 0.6); --w-glass: light-dark(#7fb2e6, #bcdcff);
+  background:
+    radial-gradient(60% 46% at 50% 36%, light-dark(rgba(31,98,173,0.13), rgba(46,118,214,0.24)), transparent 72%),
+    radial-gradient(120% 90% at 50% 50%, transparent 55%, light-dark(rgba(27,37,52,0.06), rgba(0,0,0,0.38))),
+    light-dark(#fbfcfd, #13161a); }
+.welcome-brand { display: inline-flex; align-items: center; gap: 9px; font: 650 15px/1 var(--display); letter-spacing: -0.01em; color: var(--text-secondary); }
+.welcome-brand img { width: 26px; height: 26px; display: block; }
+.welcome-main { align-self: center; display: flex; flex-direction: column; align-items: center; width: 100%; }
+.welcome-art { display: block; width: min(620px, 100%); height: auto; aspect-ratio: 640 / 290; }
+.welcome-title { max-width: 560px; margin-top: 4px; font: 700 46px/1.04 var(--display); letter-spacing: -0.035em; color: var(--text-primary); text-wrap: balance; }
+.welcome-lede { max-width: 420px; margin-top: 14px; font: 400 15px/1.5 var(--sans); color: var(--text-secondary); text-wrap: balance; }
+.welcome-cta { display: inline-flex; align-items: center; justify-content: center; min-width: 220px; height: 44px; margin-top: 26px; padding: 0 26px; border: 1px solid light-dark(#184e8b, #2f76cc); border-radius: 10px; background: linear-gradient(180deg, #2f7bd2, #2468b4); box-shadow: inset 0 1px 0 rgba(255,255,255,0.22), 0 1px 2px rgba(0,0,0,0.25), 0 8px 22px -8px rgba(36,104,180,0.65); color: #ffffff; font: 600 15px/1 var(--sans); letter-spacing: -0.005em; cursor: pointer; transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.12s ease; }
+.welcome-cta:hover { filter: brightness(1.08); box-shadow: inset 0 1px 0 rgba(255,255,255,0.26), 0 1px 2px rgba(0,0,0,0.25), 0 12px 26px -8px rgba(36,104,180,0.8); transform: translateY(-1px); }
+.welcome-cta:active { transform: translateY(0); filter: brightness(0.96); }
 .welcome-cta:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.welcome-version { margin-top: 2px; font: 500 12px var(--sans); color: var(--text-muted); }
+.welcome-foot { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%; }
 .welcome-terms { max-width: 520px; font-size: 12px; color: var(--text-muted); line-height: 1.5; }
-.welcome-terms .link-btn { margin-left: 2px; padding: 0 2px; text-decoration: underline; }
-.welcome-details { max-width: 520px; margin-top: 4px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-base); color: var(--text-secondary); font-size: 12px; line-height: 1.55; text-align: left; }
-.welcome-details p + p { margin-top: 6px; }
-.welcome-details strong { color: var(--text-primary); }
+.welcome-terms .link-btn { margin: 0; padding: 0; color: var(--text-secondary); text-decoration: underline; text-underline-offset: 2px; }
+.welcome-terms .link-btn:hover { color: var(--accent); }
+.welcome-version { font: 500 11px var(--mono); color: var(--text-muted); opacity: 0.8; }
+.welcome-details { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px 22px; width: min(720px, 100%); padding: 14px 18px; border: 1px solid var(--border); border-radius: 10px; background: light-dark(rgba(255,255,255,0.7), rgba(255,255,255,0.04)); color: var(--text-secondary); font-size: 12px; line-height: 1.5; text-align: left; }
+.welcome-details[hidden] { display: none; }
+.welcome-details strong { display: block; margin-bottom: 2px; color: var(--text-primary); }
+.w-pulse { animation: w-pulse 3.2s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes w-pulse { 50% { transform: scale(1.5); opacity: 0.4; } }
+@media (prefers-reduced-motion: reduce) { .w-pulse { animation: none; } .welcome-cta { transition: none; } }
+@media (max-height: 640px) { .welcome-art { width: min(440px, 100%); } .welcome-title { font-size: 36px; } }
 
 /* Narrow windows: the sidebar becomes a row of tabs and the lists keep only their main columns. */
 @media (max-width: 700px) {
@@ -1152,67 +1168,108 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
     <img src="icon.svg" alt="" aria-hidden="true">
     <span>Sidecar</span>
   </div>
-  <svg class="welcome-art" viewBox="0 0 268 176" aria-hidden="true">
+  <div class="welcome-main">
+  <svg class="welcome-art" viewBox="0 0 640 290" aria-hidden="true">
     <defs>
-      <radialGradient id="w-globe" cx="38%" cy="32%" r="68%">
-        <stop offset="0%" stop-color="#3b82d6"/>
-        <stop offset="65%" stop-color="#1f62ad"/>
-        <stop offset="100%" stop-color="#102a4e"/>
-      </radialGradient>
-      <linearGradient id="w-beam" x1="0" y1="0.5" x2="1" y2="0.5">
-        <stop offset="0%" stop-color="#f5b63f" stop-opacity="0.55"/>
-        <stop offset="100%" stop-color="#f5b63f" stop-opacity="0"/>
+      <linearGradient id="w-fade" x1="0" x2="1" y1="0" y2="0">
+        <stop offset="0" stop-color="#000"/><stop offset="0.17" stop-color="#fff"/><stop offset="0.83" stop-color="#fff"/><stop offset="1" stop-color="#000"/>
       </linearGradient>
-      <mask id="w-bike-gap" maskUnits="userSpaceOnUse" x="0" y="0" width="36" height="24">
-        <rect width="36" height="24" fill="#fff"/>
-        <path d="M13.1 18H12.4C11.3 18 10.6 17.3 10.6 16.2V15.2C10.6 13.4 11.9 12.2 13.8 12.2H20.6C24.2 12.2 27.2 14.3 27.2 16.2C27.2 17.3 26.4 18 25.2 18H21.3A4.3 4.3 0 0 0 13.1 18Z" stroke="#000" stroke-width="2.2" stroke-linejoin="round"/>
-        <circle cx="17.2" cy="19.3" r="4.3"/>
-        <path d="M22.3 12.6L21.1 10.4" fill="none" stroke="#000" stroke-width="3.3" stroke-linecap="round"/>
+      <mask id="w-edges" maskUnits="userSpaceOnUse" x="0" y="0" width="640" height="290"><rect width="640" height="290" fill="url(#w-fade)"/></mask>
+      <clipPath id="w-sky"><path d="M-40 262Q320 214 680 262V-20H-40Z"/></clipPath>
+      <linearGradient id="w-ground" x1="0" x2="0" y1="236" y2="290" gradientUnits="userSpaceOnUse">
+        <stop offset="0" style="stop-color: var(--w-ground)"/><stop offset="1" style="stop-color: var(--w-ground)" stop-opacity="0"/>
+      </linearGradient>
+      <radialGradient id="w-halo" cx="320" cy="238" r="210" gradientUnits="userSpaceOnUse">
+        <stop offset="0" style="stop-color: var(--w-tank)" stop-opacity="0.34"/><stop offset="1" style="stop-color: var(--w-tank)" stop-opacity="0"/>
+      </radialGradient>
+      <linearGradient id="w-beam" x1="184" x2="318" y1="0" y2="0" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stop-color="#f5b63f" stop-opacity="0.85"/><stop offset="1" stop-color="#f5b63f" stop-opacity="0"/>
+      </linearGradient>
+      <linearGradient id="w-pod" x1="0" x2="0" y1="60" y2="96" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stop-color="#7fdc8a"/><stop offset="1" stop-color="#2e9a45"/>
+      </linearGradient>
+      <linearGradient id="w-route" x1="85" x2="552" y1="0" y2="0" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stop-color="#6fd07a"/><stop offset="0.55" style="stop-color: var(--w-tank)"/><stop offset="1" stop-color="#f5b63f"/>
+      </linearGradient>
+      <g id="w-wheel">
+        <circle r="20.5" fill="none" stroke="var(--w-ink)" stroke-width="7"/>
+        <circle r="13.5" fill="none" stroke="var(--w-metal)" stroke-width="1.5"/>
+        <path d="M-13 0H13M0-13V13M-9.2-9.2L9.2 9.2M-9.2 9.2L9.2-9.2" stroke="var(--w-metal)" stroke-width="1" opacity="0.75"/>
+        <circle r="4.2" fill="var(--w-ink)"/>
+      </g>
+      <path id="w-pod-shape" d="M83.4 96H66C61 96 58 93 58 88V76C58 67 65 60 76 60H118C146 60 166 74 166 86C166 92 161 96 154 96H124.6A21 21 0 0 0 83.4 96Z"/>
+      <mask id="w-behind-pod" maskUnits="userSpaceOnUse" x="-10" y="-10" width="360" height="140">
+        <rect x="-10" y="-10" width="360" height="140" fill="#fff"/>
+        <use href="#w-pod-shape" stroke="#000" stroke-width="7" stroke-linejoin="round"/>
+        <circle cx="104" cy="92" r="21"/>
+        <path d="M149 68L141 41Q147 38.5 153 41L163 74Z" stroke="#000" stroke-width="6" stroke-linejoin="round"/>
       </mask>
     </defs>
-    <!-- Soft ground shadow -->
-    <ellipse cx="142" cy="154" rx="88" ry="10" fill="currentColor" opacity="0.14"/>
-    <!-- P2P Earth globe -->
-    <circle cx="164" cy="84" r="58" fill="url(#w-globe)"/>
-    <path d="M138 42 C152 38 164 46 168 58 C173 70 162 82 152 80 C142 78 134 62 138 42 Z" fill="#6fd07a" opacity="0.9"/>
-    <path d="M174 52 C192 48 208 62 212 80 C215 96 202 114 186 118 C174 120 168 104 174 92 C180 80 164 62 174 52 Z" fill="#6fd07a" opacity="0.9"/>
-    <path d="M126 98 C138 94 148 104 146 118 C144 128 130 132 122 122 C116 114 118 102 126 98 Z" fill="#6fd07a" opacity="0.85"/>
-    <!-- Subtle P2P mesh arcs & peer nodes -->
-    <path d="M108 74 Q148 22 214 54" fill="none" stroke="#a6d2ff" stroke-width="1.5" stroke-dasharray="4 4" opacity="0.75"/>
-    <path d="M118 122 Q178 148 224 102" fill="none" stroke="#a6d2ff" stroke-width="1.5" stroke-dasharray="4 4" opacity="0.65"/>
-    <circle cx="214" cy="54" r="4.5" fill="#6fd07a" stroke="#102a4e" stroke-width="1.5"/>
-    <circle cx="224" cy="102" r="4" fill="#f5b63f" stroke="#102a4e" stroke-width="1.5"/>
-    <circle cx="122" cy="40" r="3.8" fill="#ffffff" stroke="#102a4e" stroke-width="1.5"/>
-    <!-- Speech bubble -->
-    <g transform="translate(26 30)">
-      <rect x="0" y="0" width="60" height="28" rx="14" fill="var(--bg-raised)" stroke="var(--border)" stroke-width="1"/>
-      <path d="M44 26 L54 34 L50 24 Z" fill="var(--bg-raised)"/>
-      <text x="30" y="18" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="600" fill="var(--text-primary)">Hello!</text>
-    </g>
-    <!-- Headlight glow cone -->
-    <path d="M180 94 L252 74 L252 118 Z" fill="url(#w-beam)"/>
-    <!-- Crisp pure-vector motorcycle with emerald sidecar in foreground -->
-    <g transform="translate(46 54) scale(4.5)">
-      <g mask="url(#w-bike-gap)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <circle cx="6.6" cy="16.9" r="4.6"/>
-        <circle cx="29.4" cy="16.9" r="4.6"/>
-        <path d="M29.4 16.9L24.8 5.4L21.6 4.2M6.6 16.9L8.6 10"/>
-        <path d="M4 11.2C4 9.7 5.1 8.8 6.6 8.8H12.4C13.4 8.8 14 8.2 14.8 7.5C16.4 6.1 21 5.9 23.9 7.7L24.4 8.9C21.6 9 19.8 9.9 19.2 11.2Z" fill="currentColor" stroke="none"/>
+    <g mask="url(#w-edges)">
+      <circle cx="320" cy="238" r="210" fill="url(#w-halo)" clip-path="url(#w-sky)"/>
+      <g clip-path="url(#w-sky)" fill="none" stroke="var(--w-ring)" stroke-width="1">
+        <circle cx="320" cy="238" r="120"/><circle cx="320" cy="238" r="180"/><circle cx="320" cy="238" r="228"/>
       </g>
-      <circle cx="27.5" cy="8.1" r="1.9" fill="#f5b63f"/>
-      <path d="M13.1 18H12.4C11.3 18 10.6 17.3 10.6 16.2V15.2C10.6 13.4 11.9 12.2 13.8 12.2H20.6C24.2 12.2 27.2 14.3 27.2 16.2C27.2 17.3 26.4 18 25.2 18H21.3A4.3 4.3 0 0 0 13.1 18Z" fill="#52c465"/>
-      <rect x="-0.65" y="-0.65" width="3.8" height="1.3" rx="0.65" transform="translate(21.1 10.4) rotate(61.4)" fill="#52c465"/>
-      <circle cx="17.2" cy="19.3" r="2.4" fill="none" stroke="currentColor" stroke-width="1.6"/>
+      <g fill="#fff" opacity="var(--w-star)">
+        <circle cx="52" cy="60" r="1"/><circle cx="120" cy="96" r="0.8"/><circle cx="208" cy="22" r="1.1"/><circle cx="268" cy="150" r="0.8"/><circle cx="296" cy="58" r="0.9"/><circle cx="372" cy="26" r="0.8"/>
+        <circle cx="436" cy="118" r="1"/><circle cx="520" cy="84" r="0.9"/><circle cx="584" cy="40" r="1.1"/><circle cx="600" cy="170" r="0.8"/><circle cx="36" cy="196" r="0.9"/><circle cx="136" cy="200" r="0.8"/><circle cx="508" cy="206" r="0.9"/>
+      </g>
+      <!-- Peers and the links between them -->
+      <path d="M85 152.5L164 148L235.5 79L166 41ZM235.5 79L299 120L404.5 79L481 46.5L552 144L479 153.5L404.5 79" fill="none" stroke="var(--w-line)" stroke-width="1" stroke-linejoin="round"/>
+      <path d="M85 152.5Q320 -62 552 144" fill="none" stroke="url(#w-route)" stroke-width="1.75" stroke-linecap="round" stroke-dasharray="1 7"/>
+      <g>
+        <circle class="w-pulse" cx="85" cy="152.5" r="9" fill="#6fd07a" opacity="0.2"/><circle cx="85" cy="152.5" r="4" fill="#6fd07a"/>
+        <circle cx="166" cy="41" r="2.8" fill="var(--w-node)"/>
+        <circle cx="164" cy="148" r="2.6" fill="var(--w-tank)"/>
+        <circle cx="235.5" cy="79" r="3.2" fill="var(--w-node)"/>
+        <circle cx="299" cy="120" r="2.4" fill="var(--w-tank)"/>
+        <circle cx="404.5" cy="79" r="3.2" fill="#6fd07a"/>
+        <circle cx="481" cy="46.5" r="2.8" fill="var(--w-node)"/>
+        <circle cx="479" cy="153.5" r="2.6" fill="var(--w-tank)"/>
+        <circle class="w-pulse" cx="552" cy="144" r="9" fill="#f5b63f" opacity="0.22" style="animation-delay: -1.6s"/><circle cx="552" cy="144" r="4" fill="#f5b63f"/>
+      </g>
+      <!-- Ground -->
+      <path d="M-40 262Q320 214 680 262V290H-40Z" fill="url(#w-ground)"/>
+      <path d="M-40 262Q320 214 680 262" fill="none" stroke="var(--w-line)" stroke-width="1.25"/>
+      <ellipse cx="320" cy="240.5" rx="150" ry="5" fill="var(--w-shadow)"/>
+      <!-- Motorcycle, drawn behind its sidecar -->
+      <g transform="translate(320 238.8) scale(1.18) translate(-118 -108)">
+        <path d="M184 40L338 6V84Z" fill="url(#w-beam)" opacity="var(--w-beam)"/>
+        <g mask="url(#w-behind-pod)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+          <use href="#w-wheel" x="40" y="84"/>
+          <use href="#w-wheel" x="196" y="84"/>
+          <path d="M12.4 79.1A28 28 0 0 1 62.9 67.9M171.8 70A28 28 0 0 1 217.4 66" stroke="var(--w-ink)" stroke-width="4.5"/>
+          <path d="M40 84L54 54M150 54L166 34M96 58L74 92" stroke="var(--w-metal)" stroke-width="4"/>
+          <path d="M10 97H74" stroke="var(--w-metal)" stroke-width="6"/>
+          <path d="M196 84L167 28" stroke="var(--w-ink)" stroke-width="5.5"/>
+          <path d="M169 32L164 20L148 15" stroke="var(--w-ink)" stroke-width="4.5"/>
+          <rect x="26" y="45" width="70" height="12" rx="6" fill="var(--w-ink)"/>
+          <path d="M92 56C92 42 104 33 122 33C139 33 151 39 153 50C154 55 151 58 145 58H96C93 58 92 57.5 92 56Z" fill="var(--w-tank)"/>
+          <path d="M103 42C112 37.5 130 37 142 41.5" stroke="#fff" stroke-opacity="0.4" stroke-width="2"/>
+        </g>
+        <circle cx="178" cy="41" r="8.5" fill="#f5b63f"/>
+        <circle cx="178" cy="41" r="8.5" fill="none" stroke="var(--w-ink)" stroke-width="2.5"/>
+        <path d="M149 68L141 41Q147 38.5 153 41L163 74Z" fill="var(--w-glass)" fill-opacity="0.3" stroke="var(--w-glass)" stroke-width="1.75" stroke-linejoin="round"/>
+        <use href="#w-pod-shape" fill="url(#w-pod)"/>
+        <path d="M76 67H118C137 67 151 74 158 83" fill="none" stroke="#fff" stroke-opacity="0.45" stroke-width="2.25" stroke-linecap="round"/>
+        <path d="M64 86H80M128 86H160" fill="none" stroke="#1f7a35" stroke-opacity="0.55" stroke-width="2" stroke-linecap="round"/>
+        <circle cx="159.5" cy="80" r="2.4" fill="#fff3d6"/>
+        <use href="#w-wheel" transform="translate(104 92) scale(0.667)"/>
+      </g>
     </g>
   </svg>
   <h1 class="welcome-title" id="welcome-heading">Peer-to-peer AI<br>on your computer.</h1>
+  <p class="welcome-lede">Run models on this device, or share encrypted inference with peers.</p>
   <button type="button" class="welcome-cta" id="disclaimer-accept-btn">Get Started →</button>
-  <p class="welcome-version" id="welcome-version">Version 3.1.0</p>
-  <p class="welcome-terms">Run local models or share encrypted inference across peers. By continuing you agree to the <button type="button" class="link-btn" id="welcome-terms-toggle">Terms &amp; Privacy Notice</button>.</p>
+  </div>
+  <div class="welcome-foot">
   <div class="welcome-details" id="welcome-details" hidden>
     <p><strong>Peers see what you send.</strong> A prompt answered by a remote peer is read by that peer's machine, and peers learn your IP address unless Relay-only privacy mode is enabled.</p>
     <p><strong>Model licenses are yours to follow.</strong> Serve a model to peers only if its license allows it.</p>
     <p><strong>No warranty.</strong> Sidecar is provided as is, and model answers may be wrong.</p>
+  </div>
+  <p class="welcome-terms">By continuing you agree to the <button type="button" class="link-btn" id="welcome-terms-toggle">Terms &amp; Privacy Notice</button>.</p>
+  <p class="welcome-version" id="welcome-version">Version 3.1.0</p>
   </div>
 </div>
 
@@ -6728,7 +6785,7 @@ applyTheme(Object.hasOwn(THEMES, savedTheme) ? savedTheme : 'system');
 // ============================================================
 // First run (LM Studio-inspired full-window welcome screen)
 // ============================================================
-const DISCLAIMER_KEY = 'sidecar_welcome_seen_v3_1';
+const DISCLAIMER_KEY = 'sidecar_welcome_v3_1';
 
 function openWelcomeScreen() {
   $('welcome-details').hidden = true;
