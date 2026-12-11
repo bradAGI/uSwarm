@@ -41,6 +41,7 @@ Sidecar connects the inference servers you already run to a network of peers. Th
 - [Finding peers, groups and identity](network.md): discovery, relays, private groups, peer keys
 - [Payments (optional)](payments.md): buying and selling credit with USDC over x402
 - [Run a big model across your own machines](cluster.md): llama.cpp RPC clusters, and their security
+- [Encrypted cross-vendor pipeline clusters](pipeline-cluster.md): pooling Apple MLX, NVIDIA CUDA, and AMD ROCm GPUs with pinned TLS 1.3, Head-and-Tail Shielded privacy, speculative decoding, and continuous batching
 
 ## Reference
 

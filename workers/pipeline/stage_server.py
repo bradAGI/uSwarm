@@ -9,6 +9,7 @@ on Stage 0 (and optional local draft-model speculation) so Node.js requires zero
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import signal
@@ -78,10 +79,18 @@ class StageServer:
         # Zero-VRAM prompt-lookup (n-gram + tree) drafter
         self.ngram_drafter = PromptLookupDrafter()
         # Zero-copy pinned-TLS 1.3 direct tensor transport (server for inbound, client for next stage)
+        # Dedicated 1-thread GPU executor ensures Apple MLX Metal Stream(gpu, 0) always runs on ONE
+        # consistent thread while 2-4 network threads overlap WAN TLS 1.3 transit in parallel!
+        self._gpu_exec = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sidecar-gpu")
         self._lock = threading.RLock()
         self.direct_server: Optional[DirectTensorServer] = None
         self.direct_next: Optional[DirectTensorClient] = None
         self._direct_needs_ple_ids = False
+
+    def _run_on_gpu(self, fn):
+        if threading.current_thread().name.startswith("sidecar-gpu"):
+            return fn()
+        return self._gpu_exec.submit(fn).result()
 
     def _load_tokenizer(self, model_dir: str) -> None:
         from transformers import AutoTokenizer
@@ -155,8 +164,62 @@ class StageServer:
         return self.direct_next.request(op, meta, payload)
 
     def handle(self, op: int, meta: dict[str, Any], payload: bytes):
-        with self._lock:
-            return self._handle_locked(op, meta, payload)
+        # Fast-path pipelined overlap for OP_FORWARD_BATCH over Direct TLS 1.3:
+        # Runs local GPU compute on our dedicated 1-thread GPU executor (preserving MLX Metal stream
+        # affinity!), then RELEASES the GPU thread during remote TLS 1.3 transit & downstream GPU
+        # execution so Stage 0 computes Micro-Batch B/C while Stage 1 runs Micro-Batch A!
+        if op == OP_FORWARD_BATCH and not meta.get("tail_stage"):
+            def _stage0_batch():
+                decode_prev_map = meta.get("decode_prev_map")
+                decoded_deltas: dict[str, str] = {}
+                if isinstance(decode_prev_map, dict):
+                    for sid, ids in decode_prev_map.items():
+                        d = self._decode_delta(str(sid), ids)
+                        if d:
+                            decoded_deltas[str(sid)] = d
+                om, opay = self.backend.forward_batch(meta, payload)
+                return om, opay, decoded_deltas, self.direct_next, self.backend.model.is_last, (self.tail_backend is not None), self._direct_needs_ple_ids
+
+            out_meta, out_payload, decoded_deltas, direct_next, is_last, shielded, needs_ple = self._run_on_gpu(_stage0_batch)
+
+            if direct_next is not None and not is_last and meta.get("chain_direct", True):
+                next_meta: dict[str, Any] = {
+                    "session_ids": meta["session_ids"],
+                    "batch_size": len(meta["session_ids"]),
+                    "seq_len": 1,
+                    "wire_dtype": out_meta["wire_dtype"],
+                    "out_wire_dtype": meta.get("out_wire_dtype", out_meta["wire_dtype"]),
+                    "chain_direct": True,
+                }
+                if not shielded:
+                    if needs_ple and meta.get("token_ids") is not None:
+                        next_meta["token_ids"] = meta["token_ids"]
+                    for sk in ("temperatures", "top_ps", "seeds"):
+                        if sk in meta and meta[sk] is not None:
+                            next_meta[sk] = meta[sk]
+                # GPU executor is FREE during network/remote GPU compute — Stage 0 runs Micro-Batch B/C!
+                out_meta, out_payload = direct_next.request(OP_FORWARD_BATCH, next_meta, out_payload)
+                if shielded:
+                    def _tail_batch():
+                        assert self.tail_backend is not None
+                        tail_meta: dict[str, Any] = {
+                            "session_ids": meta["session_ids"],
+                            "batch_size": len(meta["session_ids"]),
+                            "seq_len": 1,
+                            "wire_dtype": out_meta["wire_dtype"],
+                        }
+                        for sk in ("temperatures", "top_ps", "seeds"):
+                            if sk in meta and meta[sk] is not None:
+                                tail_meta[sk] = meta[sk]
+                        return self.tail_backend.forward_batch(tail_meta, out_payload)
+                    out_meta, out_payload = self._run_on_gpu(_tail_batch)
+                out_meta["direct_chained"] = True
+
+            if decoded_deltas:
+                out_meta["decoded_deltas"] = decoded_deltas
+            return OP_OK, out_meta, out_payload
+
+        return self._run_on_gpu(lambda: self._handle_locked(op, meta, payload))
 
     def _handle_locked(self, op: int, meta: dict[str, Any], payload: bytes):
         if op == OP_INFO:
@@ -407,7 +470,11 @@ class StageServer:
                     k = int(meta.get("k", 5))
                     truncate_to = meta.get("truncate_to")
                     if truncate_to is not None:
-                        self.draft_backend.truncate(sid, int(truncate_to))
+                        try:
+                            d_cur = self.draft_backend.truncate(sid, int(truncate_to))
+                        except ValueError:
+                            # Draft cache can be 1 token shorter than target cache right after a 100%-accepted step.
+                            pass
                     cur = [int(x) for x in meta.get("draft_seed_tokens", [])]
                     temperature = float(meta.get("temperature", 0.0))
                     top_p = float(meta.get("top_p", 1.0))
@@ -648,26 +715,59 @@ def serve(sock_path: str, backend_name: str, device: str) -> None:
             active_conn.append(conn)
             try:
                 with conn:
-                    while not stop:
+                    # Ordered concurrent pipeline dispatcher: allows 2-4 OP_FORWARD_BATCH frames
+                    # to overlap Stage 0 GPU with Stage 1 remote execution while writing replies back
+                    # to Node's SocketFrameClient in strict FIFO sequence order!
+                    pool = ThreadPoolExecutor(max_workers=4)
+                    out_cond = threading.Condition()
+                    ready_replies: dict[int, tuple[int, dict[str, Any], bytes]] = {}
+                    next_write_seq = 0
+                    conn_broken = False
+
+                    def _run_and_emit(seq_id: int, f_op: int, f_meta: dict[str, Any], f_payload: bytes) -> None:
+                        nonlocal next_write_seq, conn_broken
                         try:
-                            op, _flags, meta, payload = read_frame(conn)
-                        except (EOFError, OSError):
-                            break
-                        except Exception as exc:
-                            try:
-                                write_frame(conn, OP_ERROR, {"error": str(exc)})
-                            except OSError:
-                                pass
-                            break
-                        try:
-                            out_op, out_meta, out_payload = server.handle(op, meta, payload)
-                            write_frame(conn, out_op, out_meta, out_payload)
+                            res = server.handle(f_op, f_meta, f_payload)
                         except Exception as exc:
                             traceback.print_exc(file=sys.stderr)
+                            res = (OP_ERROR, {"error": str(exc)}, b"")
+                        with out_cond:
+                            ready_replies[seq_id] = res
+                            while next_write_seq in ready_replies:
+                                o_op, o_meta, o_pay = ready_replies.pop(next_write_seq)
+                                next_write_seq += 1
+                                if not conn_broken:
+                                    try:
+                                        write_frame(conn, o_op, o_meta, o_pay)
+                                    except OSError:
+                                        conn_broken = True
+                            out_cond.notify_all()
+
+                    seq = 0
+                    try:
+                        while not stop and not conn_broken:
                             try:
-                                write_frame(conn, OP_ERROR, {"error": str(exc)})
-                            except OSError:
-                                pass
+                                op, _flags, meta, payload = read_frame(conn)
+                            except (EOFError, OSError):
+                                break
+                            except Exception as exc:
+                                try:
+                                    write_frame(conn, OP_ERROR, {"error": str(exc)})
+                                except OSError:
+                                    pass
+                                break
+                            cur_seq = seq
+                            seq += 1
+                            if op == OP_FORWARD_BATCH and server.direct_next is not None:
+                                pool.submit(_run_and_emit, cur_seq, op, meta, payload)
+                            else:
+                                # Wait for any earlier pipelined batches to flush before running control/single-step ops.
+                                with out_cond:
+                                    while next_write_seq < cur_seq and not conn_broken:
+                                        out_cond.wait(timeout=0.002)
+                                _run_and_emit(cur_seq, op, meta, payload)
+                    finally:
+                        pool.shutdown(wait=True)
             finally:
                 if conn in active_conn:
                     active_conn.remove(conn)

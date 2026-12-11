@@ -711,6 +711,11 @@ export class Sidecar extends EventEmitter {
     return this.#cashier.recoveryKey();
   }
 
+  // Sends USDC from this node's own wallet to `to` (amount in base units).
+  withdrawFromWallet({ to, amount }) {
+    return this.#cashier.withdraw({ to, amount });
+  }
+
   starterStatus() {
     return this.#starter.status();
   }

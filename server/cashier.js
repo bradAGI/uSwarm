@@ -272,6 +272,29 @@ export class Cashier extends EventEmitter {
     return readWalletKey(this.#walletPath);
   }
 
+  // Withdraws `amount` (base units) of the active USDC asset from this node's own wallet to `to`.
+  async withdraw({ to, amount }) {
+    if (!this.#wallet) throw new PaymentError('no_wallet', 'No wallet has been created on this machine yet');
+    const network = this.#settings.get('payment_network');
+    const rpcUrl = this.#effectiveRpcUrl();
+    if (!rpcUrl) throw new PaymentError('no_rpc', 'Set an RPC server in Advanced payment settings first');
+    try {
+      this.#listed.assertAllowed(to);
+    } catch (e) {
+      if (e instanceof SanctionedAddress) throw new PaymentError(SANCTIONED_REFUSAL, 'That destination address is on the sanctions list');
+      throw e;
+    }
+    const asset = this.#settings.get('payment_asset').address;
+    try {
+      const result = await this.#asked(() => this.#wallet.withdraw({ rpcUrl, network, asset, to, amount }));
+      this.emit('changed');
+      return result;
+    } catch (e) {
+      if (e instanceof PaymentError) throw e;
+      throw new PaymentError('withdraw_failed', e.message);
+    }
+  }
+
   #scope() {
     return { network: this.#settings.get('payment_network'), asset: this.#settings.get('payment_asset').address };
   }
@@ -317,9 +340,11 @@ export class Cashier extends EventEmitter {
         .reduce((sum, entry) => sum + parseUnits(entry.usd, TOKEN_DECIMALS), 0n),
       TOKEN_DECIMALS);
     let balance = null;
+    let ethBalance = null;
     let balanceError = null;
     try {
       balance = await this.#balance();
+      ethBalance = await this.#ethBalance();
     } catch (e) {
       if (!(e instanceof PaymentError)) throw e;
       balanceError = e.message;
@@ -327,6 +352,7 @@ export class Cashier extends EventEmitter {
     return {
       address: this.#wallet?.address ?? null,
       balance: balance?.toString() ?? null,
+      eth_balance: ethBalance?.toString() ?? null,
       balance_error: balanceError,
       spent_usd: total('paid'),
       earned_usd: total('received'),
@@ -496,11 +522,24 @@ export class Cashier extends EventEmitter {
     return selfFacilitator({ network: this.#settings.get('payment_network'), rpcUrl: this.#settings.get('payment_rpc_url'), account: this.#wallet.account });
   }
 
+  #effectiveRpcUrl() {
+    const saved = this.#settings.get('payment_rpc_url');
+    if (saved) return saved;
+    const net = this.#settings.get('payment_network');
+    return PAYMENT_NETWORKS[net]?.rpcUrl ?? '';
+  }
+
   // The wallet's balance of the payment token, or null when there is no wallet or no RPC server to ask.
   #balance() {
-    const rpcUrl = this.#settings.get('payment_rpc_url');
+    const rpcUrl = this.#effectiveRpcUrl();
     if (!this.#wallet || !rpcUrl) return null;
     return this.#asked(() => this.#wallet.balance({ rpcUrl, network: this.#settings.get('payment_network'), asset: this.#settings.get('payment_asset').address }));
+  }
+
+  #ethBalance() {
+    const rpcUrl = this.#effectiveRpcUrl();
+    if (!this.#wallet || !rpcUrl) return null;
+    return this.#asked(() => this.#wallet.ethBalance({ rpcUrl, network: this.#settings.get('payment_network') }));
   }
 
   // Runs a question to the RPC server. One it could not answer becomes a PaymentError whose

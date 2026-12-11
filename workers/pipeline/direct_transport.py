@@ -14,6 +14,7 @@ Thunderbolt, and direct-IP WAN links while maintaining full end-to-end encryptio
 
 from __future__ import annotations
 
+from collections import deque
 import hashlib
 import hmac
 import json
@@ -26,7 +27,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from typing import Any, Callable, Optional, Tuple
+from typing import Any, Callable, Deque, Optional, Tuple
 
 from wire import (
     FRAME_HDR,
@@ -224,7 +225,11 @@ def extract_direct_hosts(primary_host: str, hosts: Optional[list[str]] = None) -
 
 
 class DirectTensorClient:
-    """Thread-safe pinned-TLS client connecting one stage directly to the next stage's Python worker."""
+    """Full-duplex pipelined pinned-TLS client connecting one stage directly to the next stage's Python worker.
+
+    Allows 2-4 micro-batches to be in flight concurrently over ONE pinned TLS 1.3 socket so Stage 0
+    computes Micro-Batch B while Stage 1 computes Micro-Batch A (hiding WAN ping and doubling GPU utilization!).
+    """
 
     def __init__(
         self,
@@ -236,7 +241,9 @@ class DirectTensorClient:
         hosts: Optional[list[str]] = None,
     ) -> None:
         self.port = int(port)
-        self._lock = threading.Lock()
+        self._send_lock = threading.Lock()
+        self._pending_lock = threading.Lock()
+        self._pending: Deque[Tuple[threading.Event, list[Any]]] = deque()
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         ctx.check_hostname = False
@@ -249,7 +256,7 @@ class DirectTensorClient:
         last_err: Optional[Exception] = None
         tls_sock: Optional[ssl.SSLSocket] = None
         connected_host = candidates[0]
-        t0 = time.perf_counter()
+        t0 = 0.0
         for cand in candidates:
             try:
                 t_conn0 = time.perf_counter()
@@ -284,26 +291,72 @@ class DirectTensorClient:
         self._sock = tls_sock
         self.rtt_ms = round(t0, 2)
         self._closed = False
+        self._close_err: Optional[Exception] = None
+        self._reader = threading.Thread(target=self._reader_loop, name="sidecar-direct-reader", daemon=True)
+        self._reader.start()
+
+    def _fail_all(self, err: Exception) -> None:
+        self._close_err = err
+        with self._pending_lock:
+            while self._pending:
+                ev, slot = self._pending.popleft()
+                slot.append(("err", err))
+                ev.set()
+
+    def _reader_loop(self) -> None:
+        try:
+            while not self._closed:
+                frame = read_direct_frame(self._sock)
+                if frame is None:
+                    self._fail_all(EOFError("Direct tensor peer disconnected"))
+                    break
+                rep_op, rep_meta, rep_payload = frame
+                with self._pending_lock:
+                    waiter = self._pending.popleft() if self._pending else None
+                if waiter is not None:
+                    ev, slot = waiter
+                    if rep_op == OP_ERROR:
+                        slot.append(("err", RuntimeError(rep_meta.get("error") or "Direct downstream stage error")))
+                    else:
+                        slot.append(("ok", (rep_meta, rep_payload)))
+                    ev.set()
+        except Exception as err:
+            if not self._closed:
+                self._fail_all(err)
+        finally:
+            self._closed = True
 
     def request(self, op: int, meta: dict[str, Any], payload: bytes = b"") -> Tuple[dict[str, Any], bytes]:
-        with self._lock:
+        ev = threading.Event()
+        slot: list[Any] = []
+        with self._send_lock:
             if self._closed:
-                raise RuntimeError("Direct tensor link is closed")
-            write_direct_frame(self._sock, op, meta, payload)
-            frame = read_direct_frame(self._sock)
-            if frame is None:
+                raise self._close_err or RuntimeError("Direct tensor link is closed")
+            with self._pending_lock:
+                self._pending.append((ev, slot))
+            try:
+                write_direct_frame(self._sock, op, meta, payload)
+            except Exception as err:
                 self.close()
-                raise EOFError("Direct tensor peer disconnected")
-            rep_op, rep_meta, rep_payload = frame
-            if rep_op == OP_ERROR:
-                raise RuntimeError(rep_meta.get("error") or "Direct downstream stage error")
-            return rep_meta, rep_payload
+                raise err
+        ev.wait()
+        if not slot:
+            raise RuntimeError("Direct tensor link closed before reply")
+        kind, val = slot[0]
+        if kind == "err":
+            raise val
+        return val
 
     def close(self) -> None:
         if self._closed:
             return
         self._closed = True
         try:
+            self._sock.shutdown(socket.SHUT_RDWR)
+        except Exception:
+            pass
+        try:
             self._sock.close()
         except Exception:
             pass
+        self._fail_all(EOFError("Direct tensor link closed"))

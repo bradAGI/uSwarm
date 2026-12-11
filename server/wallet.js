@@ -2,7 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 
 import { x402Version } from '@x402/core';
 import { ExactEvmScheme } from '@x402/evm/exact/client';
-import { createPublicClient, erc20Abi, http, isAddress, isHex, verifyMessage } from 'viem';
+import { createPublicClient, createWalletClient, erc20Abi, http, isAddress, isHex, verifyMessage } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 
 import { importPeerKey } from '../lib/identity.js';
@@ -65,6 +65,52 @@ export class Wallet {
     const chainId = await client.getChainId();
     if (chainId !== chainIdOf(network)) throw new WrongChain(chainId, network);
     return client.readContract({ address: asset, abi: erc20Abi, functionName: 'balanceOf', args: [this.address] });
+  }
+
+  // Native ETH balance (in wei) on `network`, used to check whether the wallet can pay gas for a withdrawal.
+  async ethBalance({ rpcUrl, network }) {
+    const client = createPublicClient({ transport: http(rpcUrl) });
+    const chainId = await client.getChainId();
+    if (chainId !== chainIdOf(network)) throw new WrongChain(chainId, network);
+    return client.getBalance({ address: this.address });
+  }
+
+  // Sends `amount` (BigInt base units) of ERC-20 `asset` to `to` on `network` and waits for confirmation.
+  async withdraw({ rpcUrl, network, asset, to, amount }) {
+    if (!isAddress(to)) throw new Error('Destination must be a valid 0x address');
+    const value = BigInt(amount);
+    if (value <= 0n) throw new Error('Withdrawal amount must be greater than zero');
+    const expectedChainId = chainIdOf(network);
+    const transport = http(rpcUrl);
+    const pub = createPublicClient({ transport });
+    const chainId = await pub.getChainId();
+    if (chainId !== expectedChainId) throw new WrongChain(chainId, network);
+
+    const [tokenBal, gasBal] = await Promise.all([
+      pub.readContract({ address: asset, abi: erc20Abi, functionName: 'balanceOf', args: [this.address] }),
+      pub.getBalance({ address: this.address }),
+    ]);
+    if (tokenBal < value) throw new Error('Insufficient USDC balance in this wallet');
+    if (gasBal === 0n) {
+      throw new Error('This wallet needs a small amount of ETH on Base (~$0.01) to pay network gas for a withdrawal');
+    }
+
+    const chain = {
+      id: expectedChainId,
+      name: network,
+      nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+      rpcUrls: { default: { http: [rpcUrl] } },
+    };
+    const walletClient = createWalletClient({ account: this.#account, chain, transport });
+    const hash = await walletClient.writeContract({
+      address: asset,
+      abi: erc20Abi,
+      functionName: 'transfer',
+      args: [to, value],
+    });
+    const receipt = await pub.waitForTransactionReceipt({ hash });
+    if (receipt.status !== 'success') throw new Error('Withdrawal transaction reverted on-chain');
+    return { hash, to, amount: value.toString(), network };
   }
 
   // Signs an x402 `exact` payment for `requirements` and resolves to the PaymentPayload.

@@ -408,6 +408,14 @@ export function createHttpServer(sidecar) {
       if ((await readJson(request)).confirm !== true) throw new HttpError(400, 'confirm must be true');
       return { recovery_key: await sidecar.walletRecoveryKey() };
     },
+    'POST /api/wallet/withdraw': async request => {
+      const { to, amount, confirm } = await readJson(request);
+      if (confirm !== true) throw new HttpError(400, 'confirm must be true');
+      if (typeof to !== 'string' || !WALLET_ADDRESS.test(to)) throw new HttpError(400, 'to must be 0x and 40 hexadecimal digits');
+      const amt = Number(amount);
+      if (!Number.isInteger(amt) || amt <= 0 || amt > 1e12) throw new HttpError(400, 'amount must be a positive integer in USDC base units');
+      return sidecar.withdrawFromWallet({ to, amount: amt });
+    },
     // API keys for the keyed listener. A new key is in this answer and nowhere else, ever.
     'POST /api/keys': async request => {
       const { name, limits } = await readJson(request);

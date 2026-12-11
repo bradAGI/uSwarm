@@ -1095,9 +1095,9 @@ test('payments are switched on in the page only through the disclosure, the page
   const { page, profile, node } = await launchApp(t, { ...swarm, max_price: TOKEN_MAX_PRICE });
   await acceptNotice(page);
   await page.locator('#nav [data-view="wallet"]').click();
-  await page.locator('#wallet-tabs [data-wsection="paying"]').click();
+  await page.locator('#wallet-advanced > summary').click();
   await page.locator('#p-payment_max_per_payment').fill('0.05');
-  await page.locator('#wallet-tabs [data-wsection="overview"]').click();
+  await page.locator('#wallet-advanced > summary').click();
   // The switch shows only what the node does. Every frame it is drawn in is sampled from here
   // until just before the disclosure is accepted, all of which time the node has it off.
   const payingSwitch = page.locator('#p-pay_automatically');
@@ -1154,6 +1154,17 @@ test('payments are switched on in the page only through the disclosure, the page
   const left = await chain.balanceOf(asset.address, shown);
   assert.equal(left, funds - BigInt(journal[0].amount));
   await page.waitForFunction(balance => document.querySelector('#wallet-balance')?.value.startsWith(`${balance} `), formatTokenAmount(left));
+
+  // Verify the simple Withdraw USDC button moves real USDC on-chain to an external address!
+  await chain.fundGas(shown);
+  const destAddr = '0x000000000000000000000000000000000000dEaD';
+  await page.locator('#wallet-withdraw').click();
+  await page.locator('#withdraw-to').fill(destAddr);
+  await page.locator('#withdraw-amount').fill('1.25');
+  await page.locator('#withdraw-confirm').click();
+  await page.locator('#withdraw-ok:not([hidden])').waitFor();
+  assert.equal(await chain.balanceOf(asset.address, destAddr), 1_250_000n);
+  await page.locator('#withdraw-close').click();
 
   // What the page's export link gives is the journal, row for row.
   const csv = await page.evaluate(async () => (await fetch(document.querySelector('#payments-export').href)).text());

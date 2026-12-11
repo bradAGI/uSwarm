@@ -359,7 +359,10 @@ test('pipeline-shards downloads ONLY the shards covering a helper stage [start, 
     res.end(files[name]);
   });
   await new Promise(r => srv.listen(0, '127.0.0.1', r));
-  t.after(() => new Promise(r => srv.close(r)));
+  t.after(() => new Promise(r => {
+    srv.closeAllConnections?.();
+    srv.close(r);
+  }));
   const origin = `http://127.0.0.1:${srv.address().port}`;
 
   const dest = await mkdtemp(join(tmpdir(), 'sidecar-shards-'));
