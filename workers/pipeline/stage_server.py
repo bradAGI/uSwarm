@@ -14,17 +14,21 @@ import os
 import signal
 import socket
 import sys
+import threading
 import traceback
 from pathlib import Path
 from typing import Any, Optional
 
-# Ensure sibling modules (`wire.py`, `stage_mlx.py`, `stage_torch.py`) resolve regardless of CWD.
+# Ensure sibling modules (`wire.py`, `stage_mlx.py`, `stage_torch.py`, `direct_transport.py`, `speculative.py`) resolve regardless of CWD.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from direct_transport import DirectTensorClient, DirectTensorServer  # noqa: E402
+from speculative import PromptLookupDrafter  # noqa: E402
 from wire import (  # noqa: E402
     OP_CLOSE,
     OP_ERROR,
     OP_FORWARD,
+    OP_FORWARD_BATCH,
     OP_INFO,
     OP_OK,
     OP_OPEN,
@@ -68,6 +72,13 @@ class StageServer:
         self._draft_sessions: dict[str, int] = {}
         # Per-session incremental detokenizer state: sid -> (last_tokens_list, emitted_text_len)
         self._detok_state: dict[str, tuple[list[int], str]] = {}
+        # Zero-VRAM prompt-lookup (n-gram + tree) drafter
+        self.ngram_drafter = PromptLookupDrafter()
+        # Zero-copy pinned-TLS 1.3 direct tensor transport (server for inbound, client for next stage)
+        self._lock = threading.RLock()
+        self.direct_server: Optional[DirectTensorServer] = None
+        self.direct_next: Optional[DirectTensorClient] = None
+        self._direct_needs_ple_ids = False
 
     def _load_tokenizer(self, model_dir: str) -> None:
         from transformers import AutoTokenizer
@@ -136,22 +147,38 @@ class StageServer:
         self._detok_state[session_id] = (merged, full)
         return delta
 
+    def _forward_next_direct(self, op: int, meta: dict[str, Any], payload: bytes):
+        assert self.direct_next is not None
+        return self.direct_next.request(op, meta, payload)
+
     def handle(self, op: int, meta: dict[str, Any], payload: bytes):
+        with self._lock:
+            return self._handle_locked(op, meta, payload)
+
+    def _handle_locked(self, op: int, meta: dict[str, Any], payload: bytes):
         if op == OP_INFO:
             info = self.backend.info()
             info["eos_token_ids"] = sorted(self.eos_token_ids)
             info["has_draft"] = self.draft_backend is not None
+            info["direct_connected"] = self.direct_next is not None
+            if self.direct_server is not None:
+                info.update(self.direct_server.info())
             return OP_OK, info, b""
 
         if op == OP_OPEN:
             model_dir = str(meta["model_dir"])
             start_layer = int(meta["start_layer"])
             end_layer = int(meta["end_layer"])
-            extra = {}
+            if self.direct_next is not None:
+                self.direct_next.close()
+                self.direct_next = None
+            extra: dict[str, Any] = {}
             if self.backend.backend_name == "torch" and "max_seq_len" in meta:
                 extra["max_seq_len"] = int(meta["max_seq_len"])
-            if self.backend.backend_name == "mlx" and "quantize_bits" in meta:
+            if "quantize_bits" in meta:
                 extra["quantize_bits"] = int(meta["quantize_bits"])
+            if "tp_size" in meta:
+                extra["tp_size"] = int(meta["tp_size"])
             try:
                 info = self.backend.open(model_dir, start_layer, end_layer, **extra)
             except Exception:
@@ -160,7 +187,13 @@ class StageServer:
                 if self.requested_backend == "auto" and self.backend.backend_name == "mlx":
                     try:
                         self.backend = _create_backend("torch", device=self.device)
-                        t_extra = {"max_seq_len": int(meta["max_seq_len"])} if "max_seq_len" in meta else {}
+                        t_extra: dict[str, Any] = {}
+                        if "max_seq_len" in meta:
+                            t_extra["max_seq_len"] = int(meta["max_seq_len"])
+                        if "quantize_bits" in meta:
+                            t_extra["quantize_bits"] = int(meta["quantize_bits"])
+                        if "tp_size" in meta:
+                            t_extra["tp_size"] = int(meta["tp_size"])
                         info = self.backend.open(model_dir, start_layer, end_layer, **t_extra)
                     except Exception:
                         raise
@@ -177,15 +210,48 @@ class StageServer:
                     dcfg = dcfg_raw.get("text_config") or dcfg_raw
                     d_layers = int(dcfg["num_hidden_layers"])
                     self.draft_backend = _create_backend(self.backend.backend_name)
-                    d_extra = {"quantize_bits": 4} if self.draft_backend.backend_name == "mlx" else {}
+                    d_extra = {"quantize_bits": 4} if self.draft_backend.backend_name in ("mlx", "torch") else {}
                     self.draft_backend.open(str(draft_dir), 0, d_layers, **d_extra)
+            # Start an ephemeral pinned-TLS 1.3 direct tensor listener on remote stages (start_layer > 0)
+            # so upstream Python workers can stream tensors directly at 10+ Gbps with zero Node/iroh copies!
+            if meta.get("enable_direct", start_layer > 0):
+                if self.direct_server is None:
+                    try:
+                        self.direct_server = DirectTensorServer(self.handle)
+                    except Exception:
+                        self.direct_server = None
+                if self.direct_server is not None:
+                    info.update(self.direct_server.info())
             info["eos_token_ids"] = sorted(self.eos_token_ids)
             info["has_draft"] = self.draft_backend is not None
             return OP_OK, info, b""
 
         if op == OP_FORWARD:
-            # Optional tokenizer helpers on Stage 0 so Node.js stays zero-dep.
+            # Optional tokenizer / transport / speculative helpers on Stage 0 so Node.js stays zero-dep.
             helper = meta.get("helper")
+            if helper == "connect_direct":
+                if self.direct_next is not None:
+                    self.direct_next.close()
+                    self.direct_next = None
+                try:
+                    client = DirectTensorClient(
+                        host=str(meta.get("host") or ""),
+                        hosts=[str(h) for h in (meta.get("hosts") or [])],
+                        port=int(meta["port"]),
+                        cert_sha256=str(meta["cert_sha256"]),
+                        auth_token=str(meta["auth_token"]),
+                        timeout_s=float(meta.get("timeout_s", 0.6)),
+                    )
+                    self.direct_next = client
+                    self._direct_needs_ple_ids = bool(meta.get("needs_ple_ids", False))
+                    return OP_OK, {"direct_connected": True, "direct_rtt_ms": client.rtt_ms}, b""
+                except Exception as err:
+                    return OP_OK, {"direct_connected": False, "error": str(err)}, b""
+            if helper == "disconnect_direct":
+                if self.direct_next is not None:
+                    self.direct_next.close()
+                    self.direct_next = None
+                return OP_OK, {"direct_connected": False}, b""
             if helper == "tokenize":
                 ids = self._tokenize_messages(meta["messages"], thinking=meta.get("thinking"))
                 return OP_OK, {"token_ids": ids, "eos_token_ids": sorted(self.eos_token_ids)}, b""
@@ -224,12 +290,78 @@ class StageServer:
                     cur = [nxt]
                 return OP_OK, {"draft_ids": draft_ids}, b""
 
+            if helper == "ngram_and_forward":
+                sid = str(meta["session_id"])
+                decoded_delta = ""
+                if meta.get("decode_prev_ids"):
+                    decoded_delta = self._decode_delta(sid, meta["decode_prev_ids"])
+                history = [int(x) for x in meta.get("history", [])]
+                next_tok = int(meta["next_token"])
+                use_tree = bool(meta.get("use_tree", False))
+                k = int(meta.get("k", 5))
+                if use_tree:
+                    tree_tokens, tree_parents, _ = self.ngram_drafter.propose_tree(
+                        next_tok, history, max_nodes=max(2, k + 2), max_branches=3, branch_len=k
+                    )
+                    draft_ids = tree_tokens[1:]
+                else:
+                    draft_ids = self.ngram_drafter.propose(history, k=k)
+                    tree_tokens = None
+                    tree_parents = None
+
+                fwd_tokens = tree_tokens if (use_tree and tree_tokens and len(tree_tokens) > 1) else ([next_tok] + draft_ids)
+                fwd_meta: dict[str, Any] = {
+                    "session_id": sid,
+                    "token_ids": fwd_tokens,
+                    "out_wire_dtype": meta.get("out_wire_dtype", "mxfp8" if len(fwd_tokens) > 1 else "bf16"),
+                }
+                if meta.get("truncate_to") is not None:
+                    fwd_meta["truncate_to"] = meta["truncate_to"]
+                if meta.get("compact_tree") is not None:
+                    fwd_meta["compact_tree"] = meta["compact_tree"]
+                if use_tree and tree_parents and len(tree_parents) > 1:
+                    fwd_meta["tree_parents"] = tree_parents
+                out_meta, out_payload = self.backend.forward(fwd_meta, b"")
+
+                if self.direct_next is not None and not self.backend.model.is_last and meta.get("chain_direct", True):
+                    next_meta: dict[str, Any] = {
+                        "session_id": sid,
+                        "seq_len": out_meta["seq_len"],
+                        "wire_dtype": out_meta["wire_dtype"],
+                        "out_wire_dtype": meta.get("out_wire_dtype", out_meta["wire_dtype"]),
+                        "chain_direct": True,
+                    }
+                    if self._direct_needs_ple_ids:
+                        next_meta["token_ids"] = fwd_tokens
+                    if meta.get("truncate_to") is not None:
+                        next_meta["truncate_to"] = meta["truncate_to"]
+                    if meta.get("compact_tree") is not None:
+                        next_meta["compact_tree"] = meta["compact_tree"]
+                    if use_tree and tree_parents and len(tree_parents) > 1:
+                        next_meta["tree_parents"] = tree_parents
+                        next_meta["tree_tokens"] = tree_tokens
+                    elif draft_ids:
+                        next_meta["draft_ids"] = draft_ids
+                    for sk in ("temperature", "top_p", "seed"):
+                        if sk in meta and meta[sk] is not None:
+                            next_meta[sk] = meta[sk]
+                    out_meta, out_payload = self._forward_next_direct(OP_FORWARD, next_meta, out_payload)
+                    out_meta["direct_chained"] = True
+
+                out_meta["draft_ids"] = draft_ids
+                if use_tree and tree_parents and len(tree_parents) > 1:
+                    out_meta["tree_tokens"] = tree_tokens
+                    out_meta["tree_parents"] = tree_parents
+                if decoded_delta:
+                    out_meta["decoded_delta"] = decoded_delta
+                return OP_OK, out_meta, out_payload
+
             if helper == "draft_and_forward":
                 sid = str(meta["session_id"])
                 decoded_delta = ""
                 if meta.get("decode_prev_ids"):
                     decoded_delta = self._decode_delta(sid, meta["decode_prev_ids"])
-                draft_ids: list[int] = []
+                draft_ids = []
                 if self.draft_backend is not None:
                     k = int(meta.get("k", 5))
                     truncate_to = meta.get("truncate_to")
@@ -256,14 +388,35 @@ class StageServer:
                             break
                         cur = [nxt]
                 next_tok = int(meta["next_token"])
+                fwd_tokens = [next_tok] + draft_ids
                 fwd_meta = {
                     "session_id": sid,
-                    "token_ids": [next_tok] + draft_ids,
+                    "token_ids": fwd_tokens,
                     "out_wire_dtype": meta.get("out_wire_dtype", "mxfp8"),
                 }
                 if meta.get("truncate_to") is not None:
                     fwd_meta["truncate_to"] = meta["truncate_to"]
                 out_meta, out_payload = self.backend.forward(fwd_meta, b"")
+
+                if self.direct_next is not None and not self.backend.model.is_last and meta.get("chain_direct", True):
+                    next_meta = {
+                        "session_id": sid,
+                        "seq_len": out_meta["seq_len"],
+                        "wire_dtype": out_meta["wire_dtype"],
+                        "out_wire_dtype": meta.get("out_wire_dtype", out_meta["wire_dtype"]),
+                        "draft_ids": draft_ids,
+                        "chain_direct": True,
+                    }
+                    if self._direct_needs_ple_ids:
+                        next_meta["token_ids"] = fwd_tokens
+                    if meta.get("truncate_to") is not None:
+                        next_meta["truncate_to"] = meta["truncate_to"]
+                    for sk in ("temperature", "top_p", "seed"):
+                        if sk in meta and meta[sk] is not None:
+                            next_meta[sk] = meta[sk]
+                    out_meta, out_payload = self._forward_next_direct(OP_FORWARD, next_meta, out_payload)
+                    out_meta["direct_chained"] = True
+
                 out_meta["draft_ids"] = draft_ids
                 if decoded_delta:
                     out_meta["decoded_delta"] = decoded_delta
@@ -273,8 +426,57 @@ class StageServer:
             if meta.get("decode_prev_ids"):
                 decoded_delta = self._decode_delta(str(meta["session_id"]), meta["decode_prev_ids"])
             out_meta, out_payload = self.backend.forward(meta, payload)
+
+            # Zero-copy direct TLS 1.3 hop: pass raw hidden-state bytes straight to next stage's Python worker!
+            if self.direct_next is not None and not self.backend.model.is_last and meta.get("chain_direct", True):
+                next_meta = {
+                    "session_id": str(meta["session_id"]),
+                    "seq_len": out_meta["seq_len"],
+                    "wire_dtype": out_meta["wire_dtype"],
+                    "out_wire_dtype": meta.get("out_wire_dtype", out_meta["wire_dtype"]),
+                    "chain_direct": True,
+                }
+                if self._direct_needs_ple_ids and meta.get("token_ids") is not None:
+                    next_meta["token_ids"] = meta["token_ids"]
+                for passthrough in ("truncate_to", "compact_tree", "tree_parents", "tree_tokens", "draft_ids", "temperature", "top_p", "seed"):
+                    if passthrough in meta and meta[passthrough] is not None:
+                        next_meta[passthrough] = meta[passthrough]
+                out_meta, out_payload = self._forward_next_direct(OP_FORWARD, next_meta, out_payload)
+                out_meta["direct_chained"] = True
+
             if decoded_delta:
                 out_meta["decoded_delta"] = decoded_delta
+            return OP_OK, out_meta, out_payload
+
+        if op == OP_FORWARD_BATCH:
+            decode_prev_map = meta.get("decode_prev_map")
+            decoded_deltas: dict[str, str] = {}
+            if isinstance(decode_prev_map, dict):
+                for sid, ids in decode_prev_map.items():
+                    d = self._decode_delta(str(sid), ids)
+                    if d:
+                        decoded_deltas[str(sid)] = d
+            out_meta, out_payload = self.backend.forward_batch(meta, payload)
+
+            if self.direct_next is not None and not self.backend.model.is_last and meta.get("chain_direct", True):
+                next_meta = {
+                    "session_ids": meta["session_ids"],
+                    "batch_size": len(meta["session_ids"]),
+                    "seq_len": 1,
+                    "wire_dtype": out_meta["wire_dtype"],
+                    "out_wire_dtype": meta.get("out_wire_dtype", out_meta["wire_dtype"]),
+                    "chain_direct": True,
+                }
+                if self._direct_needs_ple_ids and meta.get("token_ids") is not None:
+                    next_meta["token_ids"] = meta["token_ids"]
+                for sk in ("temperatures", "top_ps", "seeds"):
+                    if sk in meta and meta[sk] is not None:
+                        next_meta[sk] = meta[sk]
+                out_meta, out_payload = self._forward_next_direct(OP_FORWARD_BATCH, next_meta, out_payload)
+                out_meta["direct_chained"] = True
+
+            if decoded_deltas:
+                out_meta["decoded_deltas"] = decoded_deltas
             return OP_OK, out_meta, out_payload
 
         if op == OP_TRUNCATE:
@@ -282,6 +484,11 @@ class StageServer:
             if self.draft_backend is not None and meta.get("include_draft", True):
                 try:
                     self.draft_backend.truncate(str(meta["session_id"]), int(meta["new_len"]))
+                except Exception:
+                    pass
+            if self.direct_next is not None and meta.get("chain_direct", True):
+                try:
+                    self._forward_next_direct(OP_TRUNCATE, meta, b"")
                 except Exception:
                     pass
             return OP_OK, res, b""
@@ -292,6 +499,11 @@ class StageServer:
             res = self.backend.close(sid)
             if self.draft_backend is not None:
                 self.draft_backend.close(sid)
+            if self.direct_next is not None and meta.get("chain_direct", True):
+                try:
+                    self._forward_next_direct(OP_CLOSE, meta, b"")
+                except Exception:
+                    pass
             return OP_OK, res, b""
 
         raise ValueError(f"Unknown pipeline op: {op}")

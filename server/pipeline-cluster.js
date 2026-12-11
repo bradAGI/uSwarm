@@ -32,6 +32,7 @@ import {
   OP_CLOSE,
   OP_ERROR,
   OP_FORWARD,
+  OP_FORWARD_BATCH,
   OP_INFO,
   OP_OK,
   OP_OPEN,
@@ -44,6 +45,8 @@ import {
   writeIrohChunked,
   writeIrohFrame,
 } from './pipeline-wire.js';
+import { PipelineAutoTuner, orderHelpersByRtt, planHybridTopology } from './pipeline-tuner.js';
+import { ensureStageShards } from './pipeline-shards.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const RAW_STAGE_SERVER = resolve(HERE, '../workers/pipeline/stage_server.py');
@@ -53,8 +56,19 @@ const STATUS = { stopped: 'stopped', starting: 'starting', running: 'running', f
 const WORKER_READY_TIMEOUT_MS = 60_000;
 const MAX_HTTP_BODY_BYTES = 10 * 1024 * 1024;
 const DEFAULT_SPECULATIVE_K = 5;
-const PREFILL_CHUNK_TOKENS = 512;
+const MAX_DECODE_BATCH = 8;
+const BATCH_COALESCE_MS = 2;
 const NOT_OWN = 'This machine helps only machines its owner paired with it';
+
+function extractHost(address) {
+  if (!address || typeof address !== 'string') return null;
+  if (address.startsWith('[')) {
+    const end = address.indexOf(']');
+    return end > 1 ? address.slice(1, end) : null;
+  }
+  const colon = address.lastIndexOf(':');
+  return colon > 0 ? address.slice(0, colon) : address;
+}
 
 // Extracts `{ repo, revision }` if `dirPath` is inside a standard Hugging Face cache snapshot
 // (`.../models--org--repo/snapshots/<rev>`), else derives a clean local repo id + dir name.
@@ -218,28 +232,59 @@ class RemoteStageClient {
   }
 }
 
-// One active N-stage pipeline replica: Stage 0 (local) + Stages 1..N-1 (remote over iroh QUIC).
-// Concurrent sessions interleave naturally across stages (while Session A is traversing iroh QUIC
-// or running on Stage 1, Session B computes on Stage 0) — maximizing GPU utilization & aggregate tok/s!
+// One active N-stage pipeline replica: Stage 0 (local) + Stages 1..N-1 (remote over iroh QUIC,
+// either direct stage-to-stage chained ring or star-routed). Supports true continuous GPU
+// micro-batching (OP_FORWARD_BATCH), RTT/bandwidth auto-tuning (PipelineAutoTuner), and
+// adaptive fused speculative decoding.
 class PipelineReplica {
   #headWorker;
   #stages; // [{ role: 'local' | 'remote', peerId, client, start_layer, end_layer, info }]
+  #execStages; // Active RPC stages (when direct TLS 1.3 or ring chaining is active, this is [Stage 0] or [Stage 0, Stage 1]!)
+  #ringChained;
+  #directTransport;
   #modelInfo;
   #wireDtype;
+  #speculativeMode;
   #eosIds;
   #hasDraft;
   #needsPleIds;
+  #supportsBatch;
+  #tuner;
   #inFlight = 0;
+  #decodeInFlight = 0;
+  #batchQueue = [];
+  #batchTimer = null;
+  #batchRunning = 0;
   #onStats;
 
-  constructor({ headWorker, stages, modelInfo, wireDtype = 'auto', eosIds = [], hasDraft = false, onStats = null }) {
+  constructor({
+    headWorker,
+    stages,
+    execStages = null,
+    ringChained = false,
+    directTransport = false,
+    modelInfo,
+    wireDtype = 'auto',
+    speculativeMode = 'auto',
+    eosIds = [],
+    hasDraft = false,
+    initialRttMs = 1,
+    initialLinkMbps = 180,
+    onStats = null,
+  }) {
     this.#headWorker = headWorker;
     this.#stages = stages;
+    this.#execStages = execStages ?? stages;
+    this.#ringChained = ringChained;
+    this.#directTransport = directTransport;
     this.#modelInfo = modelInfo;
     this.#wireDtype = wireDtype;
+    this.#speculativeMode = speculativeMode;
     this.#eosIds = new Set(eosIds);
     this.#hasDraft = hasDraft;
     this.#needsPleIds = stages.some(s => Boolean(s.info?.needs_ple_ids)) || Boolean(modelInfo.config?.ple_layer_ids?.length);
+    this.#supportsBatch = stages.every(s => s.info?.supports_batch !== false);
+    this.#tuner = new PipelineAutoTuner({ initialRttMs, initialLinkMbps });
     this.#onStats = onStats;
   }
 
@@ -248,12 +293,20 @@ class PipelineReplica {
   }
 
   describe() {
+    const snap = this.#tuner.snapshot();
     return {
       model: this.#modelInfo.modelName,
       repo: this.#modelInfo.repo,
       revision: this.#modelInfo.revision,
       num_layers: this.#modelInfo.numLayers,
-      speculative: this.#hasDraft,
+      speculative: this.#hasDraft || this.#speculativeMode === 'ngram' || this.#speculativeMode === 'tree',
+      speculative_mode: this.#hasDraft ? 'draft' : this.#speculativeMode,
+      ring_chained: this.#ringChained,
+      direct_transport: this.#directTransport,
+      ring_rtt_ms: snap.ring_rtt_ms,
+      wire_dtype: this.#wireDtype,
+      batched: this.#supportsBatch,
+      tuner: snap,
       stages: this.#stages.map(s => ({
         role: s.role,
         peer_id: s.peerId,
@@ -263,18 +316,21 @@ class PipelineReplica {
         device: s.info?.device ?? 'unknown',
         vram_mb: s.info?.vram_mb ?? 0,
         bandwidth_gbps: s.info?.bandwidth_gbps ?? 0,
+        measured_gbps: s.info?.measured_gbps ?? null,
+        quantized_bits: s.info?.quantized_bits ?? 0,
+        quant_backend: s.info?.quant_backend ?? null,
+        tp_size: s.info?.tp_size ?? 1,
         active_mb: s.info?.active_mb ?? 0,
       })),
     };
   }
 
   #wireForSeqLen(seqLen) {
-    if (this.#wireDtype === 'bf16' || this.#wireDtype === 'mxfp8') return this.#wireDtype;
-    // Choose by frame size: lossless BF16 for single-token decode, MXFP8 for multi-token prefill/verify.
-    return seqLen > 1 ? 'mxfp8' : 'bf16';
+    const hidden = this.#stages[0]?.info?.hidden_size || this.#modelInfo.hiddenSize || 1024;
+    return this.#tuner.chooseWireDtype(this.#wireDtype, seqLen, hidden);
   }
 
-  async #forwardAllStages(sessionId, { tokenIds, truncateTo = null, draftIds = null, decodePrevIds = null, temperature = 0, topP = 1, seed = null, onDecodedDelta = null }) {
+  async #forwardAllStages(sessionId, { tokenIds, truncateTo = null, compactTree = null, treeParents = null, treeTokens = null, draftIds = null, decodePrevIds = null, temperature = 0, topP = 1, seed = null, onDecodedDelta = null }) {
     const seqLen = tokenIds.length;
     const wire = this.#wireForSeqLen(seqLen);
     const samplingFields = {
@@ -282,31 +338,39 @@ class PipelineReplica {
       ...(topP < 1 ? { top_p: topP } : {}),
       ...(temperature > 0 && seed !== null ? { seed } : {}),
       ...(draftIds ? { draft_ids: draftIds } : {}),
+      ...(treeTokens ? { tree_tokens: treeTokens } : {}),
+      ...(treeParents ? { tree_parents: treeParents } : {}),
     };
     let currentMeta = {
       session_id: sessionId,
       token_ids: tokenIds,
       out_wire_dtype: wire,
       ...(truncateTo !== null ? { truncate_to: truncateTo } : {}),
+      ...(compactTree ? { compact_tree: compactTree } : {}),
+      ...(treeParents ? { tree_parents: treeParents } : {}),
       ...(decodePrevIds?.length ? { decode_prev_ids: decodePrevIds } : {}),
     };
     let currentPayload = null;
 
-    for (let i = 0; i < this.#stages.length; i++) {
-      const stage = this.#stages[i];
+    const t0 = performance.now();
+    let wireBytes = 0;
+    for (let i = 0; i < this.#execStages.length; i++) {
+      const stage = this.#execStages[i];
       const isFirst = i === 0;
-      const isLast = i === this.#stages.length - 1;
+      const isLast = i === this.#execStages.length - 1;
       const reqMeta = isFirst
         ? { ...currentMeta, ...(isLast ? samplingFields : {}) }
         : {
             session_id: sessionId,
             seq_len: currentMeta.seq_len,
             wire_dtype: currentMeta.wire_dtype,
-            // Only transmit token_ids on downstream hops for models with Per-Layer Embeddings (Qwen4-MoE).
             ...(this.#needsPleIds ? { token_ids: tokenIds } : {}),
             ...(truncateTo !== null ? { truncate_to: truncateTo } : {}),
+            ...(compactTree ? { compact_tree: compactTree } : {}),
+            ...(treeParents ? { tree_parents: treeParents } : {}),
             ...(isLast ? samplingFields : { out_wire_dtype: wire }),
           };
+      if (!isFirst && currentPayload) wireBytes += currentPayload.length;
       const reply = await stage.client.request(OP_FORWARD, reqMeta, isFirst ? null : currentPayload);
       if (isFirst && reply.meta.decoded_delta && onDecodedDelta) {
         onDecodedDelta(reply.meta.decoded_delta);
@@ -314,28 +378,37 @@ class PipelineReplica {
       currentMeta = reply.meta;
       currentPayload = reply.payload;
     }
+    if (!draftIds && !treeTokens && seqLen === 1) {
+      this.#tuner.recordPlainStep({ totalMs: performance.now() - t0, payloadBytes: wireBytes });
+    }
     return currentMeta;
   }
 
-  async #forwardFromStage1(sessionId, stage0Meta, stage0Payload, { tokenIds, truncateTo = null, draftIds = null, temperature = 0, topP = 1, seed = null }) {
+  async #forwardFromStage1(sessionId, stage0Meta, stage0Payload, { tokenIds, truncateTo = null, compactTree = null, treeParents = null, treeTokens = null, draftIds = null, temperature = 0, topP = 1, seed = null }) {
+    // When Stage 0 already chained directly over pinned TLS 1.3 all the way to the final stage, we're done!
+    if (stage0Meta.direct_chained || stage0Meta.sampled) return stage0Meta;
     const wire = this.#wireForSeqLen(stage0Meta.seq_len);
     const samplingFields = {
       ...(temperature > 0 ? { temperature } : {}),
       ...(topP < 1 ? { top_p: topP } : {}),
       ...(temperature > 0 && seed !== null ? { seed } : {}),
       ...(draftIds ? { draft_ids: draftIds } : {}),
+      ...(treeTokens ? { tree_tokens: treeTokens } : {}),
+      ...(treeParents ? { tree_parents: treeParents } : {}),
     };
     let currentMeta = stage0Meta;
     let currentPayload = stage0Payload;
-    for (let i = 1; i < this.#stages.length; i++) {
-      const stage = this.#stages[i];
-      const isLast = i === this.#stages.length - 1;
+    for (let i = 1; i < this.#execStages.length; i++) {
+      const stage = this.#execStages[i];
+      const isLast = i === this.#execStages.length - 1;
       const reqMeta = {
         session_id: sessionId,
         seq_len: currentMeta.seq_len,
         wire_dtype: currentMeta.wire_dtype,
         ...(this.#needsPleIds ? { token_ids: tokenIds } : {}),
         ...(truncateTo !== null ? { truncate_to: truncateTo } : {}),
+        ...(compactTree ? { compact_tree: compactTree } : {}),
+        ...(treeParents ? { tree_parents: treeParents } : {}),
         ...(isLast ? samplingFields : { out_wire_dtype: wire }),
       };
       const reply = await stage.client.request(OP_FORWARD, reqMeta, currentPayload);
@@ -345,14 +418,120 @@ class PipelineReplica {
     return currentMeta;
   }
 
-  async #closeSession(sessionId) {
-    await Promise.allSettled(this.#stages.map(s => s.client.request(OP_CLOSE, { session_id: sessionId })));
+  // Continuous-batching lock-step scheduler: keeps batch membership rock-solid so GPU persistent
+  // BatchKVCache pools stay 100% hot (ZERO per-step merge/extract thrashing!), with 0 ms delay
+  // when 1 user is active.
+  #enqueueBatchedDecode(item) {
+    return new Promise((resolve, reject) => {
+      this.#batchQueue.push({ ...item, resolve, reject });
+      this.#maybeDispatchBatch();
+    });
   }
 
-  // Runs one chat completion end-to-end across all stages, interleaving concurrently with other
-  // sessions at the hop level (no whole-request lock!) and piggybacking streaming detokenization
-  // onto Stage 0 forward calls (zero extra IPC round-trips per token!).
-  async generate({ messages, maxTokens = 256, temperature = 0, topP = 1, seed = null, thinking = null, signal = null, onToken = null }) {
+  #maybeDispatchBatch() {
+    if (!this.#batchQueue.length) return;
+    // Wait for the active batch on Stage 0 to complete so arriving sessions coalesce into ONE stable batch!
+    if (this.#batchRunning >= 1) return;
+    const target = Math.min(Math.max(1, this.#decodeInFlight), MAX_DECODE_BATCH);
+    if (this.#batchQueue.length >= target) {
+      clearTimeout(this.#batchTimer);
+      this.#batchTimer = null;
+      this.#flushDecodeBatch();
+    } else if (!this.#batchTimer) {
+      this.#batchTimer = setTimeout(() => {
+        this.#batchTimer = null;
+        this.#flushDecodeBatch();
+      }, BATCH_COALESCE_MS);
+      this.#batchTimer.unref?.();
+    }
+  }
+
+  async #flushDecodeBatch() {
+    if (!this.#batchQueue.length || this.#batchRunning >= 1) return;
+    const items = this.#batchQueue.splice(0, MAX_DECODE_BATCH);
+    this.#batchRunning++;
+    try {
+      if (items.length === 1) {
+        const it = items[0];
+        const res = await this.#forwardAllStages(it.sessionId, {
+          tokenIds: [it.tokenId],
+          decodePrevIds: it.decodePrevIds,
+          temperature: it.temperature,
+          topP: it.topP,
+          seed: it.seed,
+          onDecodedDelta: it.onDecodedDelta,
+        });
+        it.resolve(res.tokens?.[0]);
+        return;
+      }
+
+      const sessionIds = items.map(it => it.sessionId);
+      const tokenIds = items.map(it => it.tokenId);
+      const temperatures = items.map(it => it.temperature);
+      const topPs = items.map(it => it.topP);
+      const seeds = items.map(it => it.seed);
+      const decodePrevMap = {};
+      for (const it of items) {
+        if (it.decodePrevIds?.length) decodePrevMap[it.sessionId] = it.decodePrevIds;
+      }
+      const wire = this.#wireForSeqLen(items.length);
+      let currentMeta = {
+        session_ids: sessionIds,
+        token_ids: tokenIds,
+        out_wire_dtype: wire,
+        ...(Object.keys(decodePrevMap).length ? { decode_prev_map: decodePrevMap } : {}),
+      };
+      let currentPayload = null;
+      const t0 = performance.now();
+      let wireBytes = 0;
+
+      for (let i = 0; i < this.#execStages.length; i++) {
+        const stage = this.#execStages[i];
+        const isFirst = i === 0;
+        const isLast = i === this.#execStages.length - 1;
+        const reqMeta = isFirst
+          ? { ...currentMeta, ...(isLast ? { temperatures, top_ps: topPs, seeds } : {}) }
+          : {
+              session_ids: sessionIds,
+              batch_size: items.length,
+              seq_len: 1,
+              wire_dtype: currentMeta.wire_dtype,
+              ...(this.#needsPleIds ? { token_ids: tokenIds } : {}),
+              ...(isLast ? { temperatures, top_ps: topPs, seeds } : { out_wire_dtype: wire }),
+            };
+        if (!isFirst && currentPayload) wireBytes += currentPayload.length;
+        const reply = await stage.client.request(OP_FORWARD_BATCH, reqMeta, isFirst ? null : currentPayload);
+        if (isFirst && reply.meta.decoded_deltas) {
+          for (const it of items) {
+            const d = reply.meta.decoded_deltas[it.sessionId];
+            if (d) it.onDecodedDelta?.(d);
+          }
+        }
+        currentMeta = reply.meta;
+        currentPayload = reply.payload;
+      }
+
+      this.#tuner.recordPlainStep({ totalMs: performance.now() - t0, payloadBytes: wireBytes });
+      const tokens = currentMeta.tokens ?? [];
+      for (let i = 0; i < items.length; i++) {
+        items[i].resolve(tokens[i]);
+      }
+    } catch (err) {
+      for (const it of items) it.reject(err);
+    } finally {
+      this.#batchRunning--;
+      if (this.#batchQueue.length) this.#maybeDispatchBatch();
+    }
+  }
+
+  async #closeSession(sessionId) {
+    await Promise.allSettled(this.#execStages.map(s => s.client.request(OP_CLOSE, { session_id: sessionId })));
+  }
+
+  // Runs one chat completion end-to-end across all stages, automatically coalescing concurrent
+  // sessions into batched GPU + TLS/QUIC forward passes (`OP_FORWARD_BATCH`), running Prompt-Lookup
+  // N-gram / Tree / Draft speculation, and supporting mid-stream token-history replay failover!
+  async generate({ messages, maxTokens = 256, temperature = 0, topP = 1, seed = null, thinking = null, signal = null, onToken = null, replayPrefixIds = null, onProgress = null }) {
     this.#inFlight++;
     const sessionId = randomUUID();
     const useSeed = seed ?? randomInt(1, 0x7fffffff);
@@ -360,8 +539,7 @@ class PipelineReplica {
     let firstTokenMs = null;
     let specDrafted = 0;
     let specAccepted = 0;
-    let specK = DEFAULT_SPECULATIVE_K;
-    let specPauseSteps = 0;
+    let inDecode = false;
     try {
       if (signal?.aborted) throw new Error('Request canceled');
       const tokRes = await this.#headWorker.client.request(OP_FORWARD, {
@@ -369,17 +547,20 @@ class PipelineReplica {
         messages,
         ...(thinking === false ? { thinking: false } : {}),
       });
-      const promptIds = tokRes.meta.token_ids ?? [];
+      const basePromptIds = tokRes.meta.token_ids ?? [];
+      const promptIds = replayPrefixIds?.length ? [...basePromptIds, ...replayPrefixIds] : basePromptIds;
       if (Array.isArray(tokRes.meta.eos_token_ids)) {
         for (const id of tokRes.meta.eos_token_ids) this.#eosIds.add(id);
       }
       if (!promptIds.length) throw new Error('Empty prompt after tokenization');
 
-      // Chunked prefill (512-token micro-chunks) keeps memory & wire frames bounded on long prompts.
+      // Adaptive prefill chunk size based on measured link Mbps + model width (minimizes TTFT).
+      const hidden = this.#stages[0]?.info?.hidden_size || this.#modelInfo.hiddenSize || 1024;
+      const chunkTokens = this.#tuner.choosePrefillChunkSize(hidden);
       let lastReply = null;
-      for (let offset = 0; offset < promptIds.length; offset += PREFILL_CHUNK_TOKENS) {
+      for (let offset = 0; offset < promptIds.length; offset += chunkTokens) {
         if (signal?.aborted) throw new Error('Request canceled');
-        const chunk = promptIds.slice(offset, offset + PREFILL_CHUNK_TOKENS);
+        const chunk = promptIds.slice(offset, offset + chunkTokens);
         lastReply = await this.#forwardAllStages(sessionId, {
           tokenIds: chunk,
           temperature,
@@ -388,11 +569,16 @@ class PipelineReplica {
         });
       }
 
-      const generatedIds = [];
+      const generatedIds = replayPrefixIds?.length ? [...replayPrefixIds] : [];
       let emittedText = '';
+      if (replayPrefixIds?.length) {
+        const preDec = await this.#headWorker.client.request(OP_FORWARD, { helper: 'decode', token_ids: replayPrefixIds });
+        emittedText = preDec.meta.text ?? '';
+      }
       let pendingDecodeIds = [];
       let finishReason = 'length';
       let pendingTruncate = null;
+      let pendingCompactTree = null;
       let kvLen = promptIds.length;
 
       const emitDelta = delta => {
@@ -418,7 +604,10 @@ class PipelineReplica {
             break;
           }
         }
-        if (onToken && accepted.length) pendingDecodeIds.push(...accepted);
+        if (accepted.length) {
+          onProgress?.([...generatedIds]);
+          if (onToken) pendingDecodeIds.push(...accepted);
+        }
         return hitStop;
       };
 
@@ -428,16 +617,20 @@ class PipelineReplica {
       let done = recordNewTokens([firstTok]);
       let nextInputTok = firstTok;
       let draftSynced = false;
+      inDecode = true;
+      this.#decodeInFlight++;
 
       while (!done && generatedIds.length < maxTokens) {
         if (signal?.aborted) throw new Error('Request canceled');
         const toDecode = pendingDecodeIds.length ? pendingDecodeIds : null;
         pendingDecodeIds = [];
 
-        if (this.#hasDraft && specPauseSteps === 0 && maxTokens - generatedIds.length >= 2) {
-          const k = Math.min(specK, maxTokens - generatedIds.length);
+        // 1. Dedicated Draft Model speculation (when loaded and single-user).
+        const optimalK = this.#hasDraft && this.#decodeInFlight === 1 ? this.#tuner.chooseSpeculativeK(8) : 0;
+        if (optimalK > 0 && maxTokens - generatedIds.length >= 2) {
+          const k = Math.min(optimalK, maxTokens - generatedIds.length);
           const draftSeedTokens = draftSynced ? [nextInputTok] : [...promptIds, nextInputTok];
-          // Fused draft + Stage 0 forward in ONE single local RPC (zero extra IPC hop!).
+          const tDraft0 = performance.now();
           const fused = await this.#headWorker.client.request(OP_FORWARD, {
             helper: 'draft_and_forward',
             session_id: sessionId,
@@ -451,10 +644,12 @@ class PipelineReplica {
             ...(pendingTruncate !== null ? { truncate_to: pendingTruncate } : {}),
             ...(toDecode ? { decode_prev_ids: toDecode } : {}),
           });
+          const draftAndS0Ms = performance.now() - tDraft0;
           if (fused.meta.decoded_delta) emitDelta(fused.meta.decoded_delta);
           draftSynced = true;
           const draftIds = fused.meta.draft_ids ?? [];
           if (draftIds.length) {
+            const tVerify0 = performance.now();
             const verifyReply = await this.#forwardFromStage1(sessionId, fused.meta, fused.payload, {
               tokenIds: [nextInputTok, ...draftIds],
               truncateTo: pendingTruncate,
@@ -463,43 +658,118 @@ class PipelineReplica {
               topP,
               seed: useSeed,
             });
+            const verifyMs = performance.now() - tVerify0;
             const accepted = Number(verifyReply.accepted_count ?? 0);
             specDrafted += draftIds.length;
             specAccepted += accepted;
-            // Dynamically adapt draft length k to maximize tok/s and prevent slowdowns on low acceptance.
-            const rate = accepted / draftIds.length;
-            if (rate >= 0.85) specK = Math.min(8, specK + 1);
-            else if (rate < 0.35) specK = Math.max(2, specK - 1);
-            if (specDrafted >= 15 && (specAccepted / specDrafted) < 0.25) specPauseSteps = 8;
+            this.#tuner.recordSpecStep({
+              k: draftIds.length,
+              accepted,
+              draftMs: draftAndS0Ms * 0.65,
+              verifyTotalMs: verifyMs + draftAndS0Ms * 0.35,
+              payloadBytes: fused.payload?.length ?? 0,
+            });
 
             const emitted = verifyReply.tokens ?? [];
             kvLen += 1 + accepted;
             pendingTruncate = accepted < draftIds.length ? kvLen : null;
+            pendingCompactTree = null;
             done = recordNewTokens(emitted);
             nextInputTok = emitted.at(-1);
             continue;
           }
         }
-        if (specPauseSteps > 0) specPauseSteps--;
 
-        const stepReply = await this.#forwardAllStages(sessionId, {
-          tokenIds: [nextInputTok],
-          truncateTo: pendingTruncate,
-          decodePrevIds: toDecode,
-          temperature,
-          topP,
-          seed: useSeed,
-          onDecodedDelta: emitDelta,
-        });
+        // 2. Zero-VRAM Prompt-Lookup (N-gram) / Multi-Branch Tree Speculation (works on EVERY model!).
+        const useNgram = !this.#hasDraft && this.#decodeInFlight === 1 && (
+          this.#speculativeMode === 'ngram'
+          || this.#speculativeMode === 'tree'
+          || (this.#speculativeMode === 'auto' && this.#tuner.snapshot().ring_rtt_ms >= 6)
+        );
+        if (useNgram && maxTokens - generatedIds.length >= 2) {
+          const useTree = this.#speculativeMode === 'tree';
+          const k = Math.min(5, maxTokens - generatedIds.length);
+          const history = [...promptIds, ...generatedIds];
+          const fused = await this.#headWorker.client.request(OP_FORWARD, {
+            helper: 'ngram_and_forward',
+            session_id: sessionId,
+            next_token: nextInputTok,
+            history,
+            k,
+            use_tree: useTree,
+            out_wire_dtype: this.#wireForSeqLen(1 + k),
+            ...(temperature > 0 ? { temperature } : {}),
+            ...(topP < 1 ? { top_p: topP } : {}),
+            ...(temperature > 0 ? { seed: useSeed } : {}),
+            ...(pendingTruncate !== null ? { truncate_to: pendingTruncate } : {}),
+            ...(pendingCompactTree ? { compact_tree: pendingCompactTree } : {}),
+            ...(toDecode ? { decode_prev_ids: toDecode } : {}),
+          });
+          if (fused.meta.decoded_delta) emitDelta(fused.meta.decoded_delta);
+          const draftIds = fused.meta.draft_ids ?? [];
+          const treeTokens = fused.meta.tree_tokens ?? null;
+          const treeParents = fused.meta.tree_parents ?? null;
+          const verifyReply = await this.#forwardFromStage1(sessionId, fused.meta, fused.payload, {
+            tokenIds: treeTokens ?? [nextInputTok, ...draftIds],
+            truncateTo: pendingTruncate,
+            compactTree: pendingCompactTree,
+            ...(treeTokens && treeParents ? { treeTokens, treeParents } : (draftIds.length ? { draftIds } : {})),
+            temperature,
+            topP,
+            seed: useSeed,
+          });
+          const emitted = verifyReply.tokens ?? [];
+          const accepted = Number(verifyReply.accepted_count ?? 0);
+          if (draftIds.length) {
+            specDrafted += draftIds.length;
+            specAccepted += accepted;
+          }
+          const baseKv = kvLen;
+          kvLen += 1 + accepted;
+          if (treeTokens && verifyReply.accepted_indices) {
+            pendingCompactTree = { base_len: baseKv, keep_indices: verifyReply.accepted_indices };
+            pendingTruncate = null;
+          } else {
+            pendingCompactTree = null;
+            pendingTruncate = (draftIds.length > 0 && accepted < draftIds.length) ? kvLen : null;
+          }
+          done = recordNewTokens(emitted);
+          nextInputTok = emitted.at(-1);
+          continue;
+        }
+
+        let nextTok;
+        if (this.#supportsBatch && pendingTruncate === null && pendingCompactTree === null && this.#decodeInFlight >= 2) {
+          nextTok = await this.#enqueueBatchedDecode({
+            sessionId,
+            tokenId: nextInputTok,
+            decodePrevIds: toDecode,
+            temperature,
+            topP,
+            seed: useSeed,
+            onDecodedDelta: emitDelta,
+          });
+        } else {
+          const stepReply = await this.#forwardAllStages(sessionId, {
+            tokenIds: [nextInputTok],
+            truncateTo: pendingTruncate,
+            compactTree: pendingCompactTree,
+            decodePrevIds: toDecode,
+            temperature,
+            topP,
+            seed: useSeed,
+            onDecodedDelta: emitDelta,
+          });
+          nextTok = stepReply.tokens?.[0];
+        }
         kvLen += 1;
         pendingTruncate = null;
-        const nextTok = stepReply.tokens?.[0];
+        pendingCompactTree = null;
         if (nextTok === undefined) break;
         done = recordNewTokens([nextTok]);
         nextInputTok = nextTok;
       }
 
-      // Flush any final un-emitted token(s) once at end of generation.
       const finalDec = await this.#headWorker.client.request(OP_FORWARD, {
         helper: 'decode',
         token_ids: generatedIds,
@@ -515,6 +785,7 @@ class PipelineReplica {
         tokens_per_second: tokPerSec,
         first_token_ms: firstTokenMs,
         speculative_accept_rate: specDrafted > 0 ? Number((specAccepted / specDrafted).toFixed(2)) : null,
+        tuner: this.#tuner.snapshot(),
       });
 
       return {
@@ -527,14 +798,17 @@ class PipelineReplica {
         },
       };
     } finally {
+      if (inDecode) this.#decodeInFlight--;
       await this.#closeSession(sessionId);
       this.#inFlight--;
     }
   }
 
   async stop() {
+    clearTimeout(this.#batchTimer);
+    this.#batchTimer = null;
     for (const s of this.#stages) {
-      if (s.role === 'remote') s.client.close();
+      if (s.role === 'remote' && s.client) s.client.close();
     }
     await this.#headWorker.stop();
   }
@@ -543,7 +817,32 @@ class PipelineReplica {
 // Minimal loopback OpenAI-compatible HTTP server wrapping one or more PipelineReplicas.
 // When multiple replicas are present, routes each incoming request to the least-in-flight replica
 // so aggregate throughput scales linearly as more GPUs are added.
-function startOpenAiBridge({ modelInfo, replicas }) {
+// Supports transparent mid-stream replay failover if a helper peer disconnects mid-reply!
+function startOpenAiBridge({ modelInfo, getReplicas, awaitRecovery }) {
+  async function generateWithFailover(params) {
+    let progressIds = [];
+    const maxAttempts = 2;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const replicas = getReplicas();
+      if (!replicas?.length) throw new Error('Pipeline has no active replicas');
+      const replica = replicas.reduce((best, r) => (r.inFlight < best.inFlight ? r : best), replicas[0]);
+      try {
+        return await replica.generate({
+          ...params,
+          ...(progressIds.length ? { replayPrefixIds: progressIds } : {}),
+          onProgress: ids => {
+            progressIds = ids;
+          },
+        });
+      } catch (err) {
+        if (params.signal?.aborted || attempt + 1 >= maxAttempts) throw err;
+        const recovered = await awaitRecovery?.();
+        if (!recovered) throw err;
+      }
+    }
+    throw new Error('Pipeline failover exhausted');
+  }
+
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://127.0.0.1');
@@ -581,8 +880,6 @@ function startOpenAiBridge({ modelInfo, replicas }) {
         const thinking = body.chat_template_kwargs?.enable_thinking === false || body.reasoning_effort === 'none' ? false : null;
         const stream = Boolean(body.stream);
 
-        // Pick least-in-flight replica so added GPU pipelines increase aggregate throughput monotonically.
-        const replica = replicas.reduce((best, r) => (r.inFlight < best.inFlight ? r : best), replicas[0]);
         const controller = new AbortController();
         res.on('close', () => {
           if (!res.writableEnded) controller.abort();
@@ -597,7 +894,7 @@ function startOpenAiBridge({ modelInfo, replicas }) {
             'cache-control': 'no-cache',
             connection: 'keep-alive',
           });
-          const result = await replica.generate({
+          const result = await generateWithFailover({
             messages,
             maxTokens,
             temperature,
@@ -631,7 +928,7 @@ function startOpenAiBridge({ modelInfo, replicas }) {
           return;
         }
 
-        const result = await replica.generate({
+        const result = await generateWithFailover({
           messages,
           maxTokens,
           temperature,
@@ -686,7 +983,7 @@ export class PipelineCluster extends EventEmitter {
   #workerCommand;
   #status = STATUS.stopped;
   #error = null;
-  #run = null; // { bridge, replicas, modelInfo, helpers }
+  #run = null; // { bridge, replicas, modelInfo, helpers, standbyHelpers, startOpts, failoverCount, recoveryPromise }
   #lastStats = null; // { tokens_per_second, first_token_ms, speculative_accept_rate }
   #helping = new Map(); // peerId -> { worker, start_layer, end_layer, model, backend, device }
   #queue = Promise.resolve();
@@ -733,9 +1030,17 @@ export class PipelineCluster extends EventEmitter {
       error: this.#error,
       url: this.url,
       model: firstReplica?.model ?? null,
+      model_name: firstReplica?.model ?? null,
       repo: firstReplica?.repo ?? null,
       revision: firstReplica?.revision ?? null,
       speculative: Boolean(firstReplica?.speculative),
+      speculative_mode: firstReplica?.speculative_mode ?? 'off',
+      ring_chained: Boolean(firstReplica?.ring_chained),
+      direct_transport: Boolean(firstReplica?.direct_transport),
+      ring_rtt_ms: firstReplica?.ring_rtt_ms ?? null,
+      wire_dtype: firstReplica?.wire_dtype ?? null,
+      tuner: firstReplica?.tuner ?? null,
+      failover_count: this.#run?.failoverCount ?? 0,
       replicas: this.#run?.replicas.length ?? 0,
       stages: firstReplica?.stages ?? [],
       metrics: this.#lastStats,
@@ -772,6 +1077,7 @@ export class PipelineCluster extends EventEmitter {
     }
 
     let worker = null;
+    let nextRemote = null;
     try {
       const backend = this.#settings.get('pipeline_backend') || 'auto';
       worker = await spawnStageWorker({ command: this.#resolveWorkerCommand(), backend });
@@ -799,22 +1105,93 @@ export class PipelineCluster extends EventEmitter {
             continue;
           }
           if (frame.op === OP_OPEN) {
-            const modelInfo = await resolveHelperModelDir({
-              repo: frame.meta.repo ?? null,
-              revision: frame.meta.revision ?? null,
-              configuredDir: this.#settings.get('pipeline_model_dir') || '',
-              modelsDir: this.#modelsDir(),
-              hfCacheDir: this.#hfCacheDir,
-            });
             const startLayer = Number(frame.meta.start_layer);
             const endLayer = Number(frame.meta.end_layer);
+            let modelInfo;
+            try {
+              modelInfo = await resolveHelperModelDir({
+                repo: frame.meta.repo ?? null,
+                revision: frame.meta.revision ?? null,
+                configuredDir: this.#settings.get('pipeline_model_dir') || '',
+                modelsDir: this.#modelsDir(),
+                hfCacheDir: this.#hfCacheDir,
+              });
+            } catch (missingErr) {
+              // Automatic Per-Layer .safetensors Shard Download: if the helper does not have the
+              // full checkpoint yet, pull ONLY config.json + the shards for [startLayer, endLayer)!
+              if (frame.meta.auto_download && frame.meta.repo && Number(frame.meta.num_layers) > 0) {
+                const targetBase = this.#modelsDir() || this.#hfCacheDir;
+                const safeSlug = String(frame.meta.repo).replace('/', '--');
+                const rev = String(frame.meta.revision || 'main');
+                const targetDir = join(targetBase, `models--${safeSlug}`, 'snapshots', rev);
+                await ensureStageShards({
+                  repo: String(frame.meta.repo),
+                  revision: rev,
+                  targetDir,
+                  startLayer,
+                  endLayer,
+                  numLayers: Number(frame.meta.num_layers),
+                  tieWordEmbeddings: Boolean(frame.meta.tie_word_embeddings),
+                  includeTokenizer: false,
+                  origin: frame.meta.shard_origin || undefined,
+                });
+                modelInfo = await describeModelDir(targetDir);
+              } else {
+                throw missingErr;
+              }
+            }
             const reply = await worker.client.request(OP_OPEN, {
               model_dir: modelInfo.dir,
               start_layer: startLayer,
               end_layer: endLayer,
+              enable_direct: frame.meta.enable_direct !== false,
               ...(frame.meta.max_seq_len ? { max_seq_len: Number(frame.meta.max_seq_len) } : {}),
               ...(frame.meta.quantize_bits ? { quantize_bits: Number(frame.meta.quantize_bits) } : {}),
+              ...(frame.meta.tp_size ? { tp_size: Number(frame.meta.tp_size) } : {}),
             });
+            // Optional direct stage-to-stage ring chaining: if Head asked us to forward straight
+            // to `next_peer_id` (and that peer is directly connected & paired), open a direct
+            // iroh QUIC stream to it AND upgrade the tensor plane to pinned TLS 1.3 if reachable!
+            let chained = false;
+            let chainDirect = false;
+            let chainInfos = [];
+            if (frame.meta.next_peer_id && frame.meta.next_open) {
+              const nextPeer = String(frame.meta.next_peer_id);
+              const nextConn = this.#network.connectionOf(nextPeer);
+              if (this.#settings.get('own_machines').includes(nextPeer) && nextConn && nextConn.kind === 'direct') {
+                try {
+                  const nextStream = await this.#network.openStreamTo(nextPeer);
+                  const candidate = new RemoteStageClient(nextStream);
+                  await candidate.init();
+                  const nextReply = await candidate.request(OP_OPEN, frame.meta.next_open);
+                  nextRemote = candidate;
+                  chained = true;
+                  chainInfos = [nextReply.meta, ...(nextReply.meta.chain_infos ?? [])];
+                  // Attempt zero-copy pinned TLS 1.3 tensor lane from our Python worker -> next peer's Python worker!
+                  const nextHost = extractHost(nextConn.address);
+                  const nextHosts = [...new Set([nextHost, ...(this.#network.directAddressesOf?.(nextPeer) ?? []).map(extractHost)].filter(Boolean))];
+                  if (
+                    frame.meta.enable_direct !== false
+                    && nextHosts.length
+                    && nextReply.meta.direct_port
+                    && nextReply.meta.direct_cert_sha256
+                    && nextReply.meta.direct_auth_token
+                    && (nextReply.meta.chain_direct !== false)
+                  ) {
+                    const dc = await worker.client.request(OP_FORWARD, {
+                      helper: 'connect_direct',
+                      host: nextHosts[0],
+                      hosts: nextHosts,
+                      port: nextReply.meta.direct_port,
+                      cert_sha256: nextReply.meta.direct_cert_sha256,
+                      auth_token: nextReply.meta.direct_auth_token,
+                      needs_ple_ids: Boolean(nextReply.meta.needs_ple_ids),
+                    });
+                    chainDirect = Boolean(dc.meta.direct_connected);
+                  }
+                } catch {}
+              }
+            }
             this.#helping.set(peerId, {
               worker,
               model: modelInfo.modelName,
@@ -824,12 +1201,54 @@ export class PipelineCluster extends EventEmitter {
               device: reply.meta.device ?? worker.info.device,
             });
             this.emit('changed');
-            await writeIrohFrame(stream.send, OP_OK, reply.meta);
+            await writeIrohFrame(stream.send, OP_OK, {
+              ...reply.meta,
+              chained,
+              ...(chained ? { chain_direct: chainDirect, chain_infos: chainInfos } : {}),
+            });
             continue;
           }
-          if (frame.op === OP_FORWARD || frame.op === OP_TRUNCATE || frame.op === OP_CLOSE) {
-            const reply = await worker.client.request(frame.op, frame.meta, frame.payload);
-            await writeIrohFrame(stream.send, OP_OK, reply.meta, reply.payload);
+          if (frame.op === OP_FORWARD || frame.op === OP_FORWARD_BATCH) {
+            const localReply = await worker.client.request(frame.op, frame.meta, frame.payload);
+            if (nextRemote) {
+              // Forward activations directly to next stage over our direct iroh QUIC ring link!
+              const nextMeta = frame.op === OP_FORWARD_BATCH
+                ? {
+                    session_ids: frame.meta.session_ids,
+                    batch_size: frame.meta.batch_size,
+                    seq_len: 1,
+                    wire_dtype: localReply.meta.wire_dtype,
+                    ...(frame.meta.token_ids ? { token_ids: frame.meta.token_ids } : {}),
+                    ...(frame.meta.temperatures ? { temperatures: frame.meta.temperatures } : {}),
+                    ...(frame.meta.top_ps ? { top_ps: frame.meta.top_ps } : {}),
+                    ...(frame.meta.seeds ? { seeds: frame.meta.seeds } : {}),
+                    ...(frame.meta.out_wire_dtype ? { out_wire_dtype: frame.meta.out_wire_dtype } : {}),
+                  }
+                : {
+                    session_id: frame.meta.session_id,
+                    seq_len: localReply.meta.seq_len,
+                    wire_dtype: localReply.meta.wire_dtype,
+                    ...(frame.meta.token_ids ? { token_ids: frame.meta.token_ids } : {}),
+                    ...(frame.meta.truncate_to !== undefined ? { truncate_to: frame.meta.truncate_to } : {}),
+                    ...(frame.meta.draft_ids ? { draft_ids: frame.meta.draft_ids } : {}),
+                    ...(frame.meta.temperature !== undefined ? { temperature: frame.meta.temperature } : {}),
+                    ...(frame.meta.top_p !== undefined ? { top_p: frame.meta.top_p } : {}),
+                    ...(frame.meta.seed !== undefined ? { seed: frame.meta.seed } : {}),
+                    ...(frame.meta.out_wire_dtype ? { out_wire_dtype: frame.meta.out_wire_dtype } : {}),
+                  };
+              const downstream = await nextRemote.request(frame.op, nextMeta, localReply.payload);
+              await writeIrohFrame(stream.send, OP_OK, downstream.meta, downstream.payload);
+            } else {
+              await writeIrohFrame(stream.send, OP_OK, localReply.meta, localReply.payload);
+            }
+            continue;
+          }
+          if (frame.op === OP_TRUNCATE || frame.op === OP_CLOSE) {
+            const [localReply] = await Promise.all([
+              worker.client.request(frame.op, frame.meta, frame.payload),
+              nextRemote ? nextRemote.request(frame.op, frame.meta).catch(() => {}) : Promise.resolve(),
+            ]);
+            await writeIrohFrame(stream.send, OP_OK, localReply.meta, localReply.payload);
             continue;
           }
           await writeIrohFrame(stream.send, OP_ERROR, { error: `Unknown pipeline op ${frame.op}` });
@@ -840,6 +1259,7 @@ export class PipelineCluster extends EventEmitter {
     } catch (err) {
       await reject(err.message);
     } finally {
+      if (nextRemote) nextRemote.close();
       const entry = this.#helping.get(peerId);
       if (entry?.worker === worker) {
         this.#helping.delete(peerId);
@@ -883,7 +1303,45 @@ export class PipelineCluster extends EventEmitter {
       this.emit('changed');
     }
     if (this.#run?.helpers.includes(peerId)) {
-      await this.#serially(() => this.#stopNow(`Pipeline helper ${peerId.slice(0, 8)} disconnected`));
+      await this.#serially(() => this.#handleHelperFailover(peerId));
+    }
+  }
+
+  // Petals-style hot replay failover: if a standby helper or surviving healthy helpers remain,
+  // transparently re-split and rebuild the replica(s) in-place while keeping the HTTP bridge open
+  // so in-flight requests replay their generated prefix and continue streaming uninterrupted!
+  async #handleHelperFailover(failedPeerId) {
+    const run = this.#run;
+    if (!run || !run.helpers.includes(failedPeerId)) return;
+    const surviving = run.helpers.filter(id => id !== failedPeerId && Boolean(this.#network.connectionOf(id)));
+    const nextStandby = (run.standbyHelpers ?? []).find(id => id !== failedPeerId && !surviving.includes(id) && Boolean(this.#network.connectionOf(id)));
+    const nextHelpers = nextStandby ? [...surviving, nextStandby] : surviving;
+    if (!nextHelpers.length) {
+      await this.#stopNow(`Pipeline helper ${failedPeerId.slice(0, 8)} disconnected`);
+      return;
+    }
+
+    let resolveRecovery;
+    run.recoveryPromise = new Promise(r => { resolveRecovery = r; });
+    try {
+      const oldReplicas = run.replicas;
+      const rebuilt = await this.#buildReplicas({
+        ...run.startOpts,
+        helpers: nextHelpers,
+        modelInfo: run.modelInfo,
+      });
+      run.replicas = rebuilt.replicas;
+      run.helpers = rebuilt.activeHelpers;
+      run.standbyHelpers = (run.standbyHelpers ?? []).filter(id => id !== nextStandby && id !== failedPeerId);
+      run.failoverCount = (run.failoverCount ?? 0) + 1;
+      await Promise.allSettled(oldReplicas.map(r => r.stop()));
+      this.emit('changed');
+      resolveRecovery(true);
+    } catch (err) {
+      resolveRecovery(false);
+      await this.#stopNow(`Pipeline failover failed after ${failedPeerId.slice(0, 8)} disconnected: ${err.message}`);
+    } finally {
+      if (this.#run === run) run.recoveryPromise = null;
     }
   }
 
@@ -893,21 +1351,248 @@ export class PipelineCluster extends EventEmitter {
     return run;
   }
 
+  async #buildReplicas({
+    helpers,
+    modelInfo,
+    draftDir,
+    backend,
+    wireDtype,
+    speculativeMode,
+    explicitSplit,
+    stagesPerReplica,
+    quantizeBits,
+    directRing,
+    directTransport,
+    allowRelayed,
+    autoDownload,
+    shardOrigin,
+  }) {
+    const replicaGroups = planReplicas(helpers, stagesPerReplica);
+    const replicas = [];
+    const openedWorkers = [];
+    const openedRemotes = [];
+    try {
+      for (const groupHelpers of replicaGroups) {
+        const headWorker = await spawnStageWorker({ command: this.#resolveWorkerCommand(), backend });
+        openedWorkers.push(headWorker);
+        const headInfo = (await headWorker.client.request(OP_INFO, {})).meta;
+        const probed = [];
+
+        for (const peerId of groupHelpers) {
+          const conn = this.#network.connectionOf(peerId);
+          if (!conn) throw new ClusterError(409, `Machine ${peerId.slice(0, 8)} is not connected`);
+          if (conn.kind === 'relayed' && allowRelayed !== true) {
+            throw new ClusterError(409, `Machine ${peerId.slice(0, 8)} is connected via a relay; pipeline stages require a direct link`);
+          }
+          const stream = await this.#network.openStreamTo(peerId);
+          const remote = new RemoteStageClient(stream);
+          await remote.init();
+          openedRemotes.push(remote);
+          // 1st OP_INFO wakes/boots remote worker; 2nd OP_INFO measures true live network RTT (not Python boot time!).
+          const remoteInfo = (await remote.request(OP_INFO, {})).meta;
+          const tPing = performance.now();
+          await remote.request(OP_INFO, {});
+          const rttMs = Number((performance.now() - tPing).toFixed(2));
+          const hosts = [...new Set([extractHost(conn.address), ...(this.#network.directAddressesOf?.(peerId) ?? []).map(extractHost)].filter(Boolean))];
+          probed.push({ peerId, client: remote, info: remoteInfo, rttMs, host: hosts[0] ?? null, hosts });
+        }
+
+        // Order helpers by ascending live RTT (fastest/closest first) and split layers by empirical GPU bandwidth!
+        const orderedRemotes = orderHelpersByRtt(probed);
+        const profiles = [headInfo, ...orderedRemotes.map(r => r.info)];
+        const splits = computeLayerSplits(modelInfo.numLayers, profiles, explicitSplit);
+        let estimatedRingRttMs = orderedRemotes.reduce((sum, r) => sum + r.rttMs, 0);
+
+        // Open Stage 0 locally (plus optional local draft model for head-node speculative decoding).
+        const headOpen = (await headWorker.client.request(OP_OPEN, {
+          model_dir: modelInfo.dir,
+          start_layer: splits[0].start_layer,
+          end_layer: splits[0].end_layer,
+          enable_direct: false,
+          ...(draftDir ? { draft_dir: draftDir } : {}),
+          ...(quantizeBits ? { quantize_bits: quantizeBits } : {}),
+        })).meta;
+
+        // Shared metadata for automatic per-layer shard downloads on helpers without the full model yet.
+        const shardMeta = {
+          num_layers: modelInfo.numLayers,
+          tie_word_embeddings: Boolean(modelInfo.config?.tie_word_embeddings),
+          ...(autoDownload ? { auto_download: true } : {}),
+          ...(shardOrigin ? { shard_origin: shardOrigin } : {}),
+          enable_direct: directTransport !== false,
+        };
+
+        // Try direct stage-to-stage ring chaining when >=2 remote helpers are in this replica
+        // (Head -> Helper 1 -> Helper 2 -> ...), cutting WAN hops in half! Falls back to star routing seamlessly.
+        let ringChained = false;
+        let usedDirectTransport = false;
+        let stages = [];
+        let execStages = [];
+
+        if (orderedRemotes.length >= 2 && directRing !== false) {
+          let nestedOpen = null;
+          for (let idx = orderedRemotes.length - 1; idx >= 0; idx--) {
+            const openPayload = {
+              repo: modelInfo.repo,
+              revision: modelInfo.revision,
+              start_layer: splits[idx + 1].start_layer,
+              end_layer: splits[idx + 1].end_layer,
+              ...shardMeta,
+              ...(quantizeBits ? { quantize_bits: quantizeBits } : {}),
+              ...(nestedOpen ? { next_peer_id: orderedRemotes[idx + 1].peerId, next_open: nestedOpen } : {}),
+            };
+            nestedOpen = openPayload;
+          }
+          const firstReply = await orderedRemotes[0].client.request(OP_OPEN, nestedOpen);
+          if (firstReply.meta.chained && (firstReply.meta.chain_infos?.length ?? 0) === orderedRemotes.length - 1) {
+            ringChained = true;
+            for (let idx = 1; idx < orderedRemotes.length; idx++) orderedRemotes[idx].client.close();
+            const allRemoteInfos = [firstReply.meta, ...firstReply.meta.chain_infos];
+            stages = [
+              { role: 'local', peerId: this.#network.peerId, client: headWorker.client, ...splits[0], info: headOpen },
+              ...orderedRemotes.map((r, idx) => ({
+                role: 'remote',
+                peerId: r.peerId,
+                client: idx === 0 ? r.client : null,
+                start_layer: splits[idx + 1].start_layer,
+                end_layer: splits[idx + 1].end_layer,
+                info: allRemoteInfos[idx],
+              })),
+            ];
+            execStages = [stages[0], stages[1]];
+            // Upgrade Head -> Stage 1 to zero-copy pinned TLS 1.3 if Stage 1 -> Stage 2..N-1 also connected directly!
+            if (
+              directTransport !== false
+              && firstReply.meta.chain_direct
+              && orderedRemotes[0].hosts?.length
+              && firstReply.meta.direct_port
+              && firstReply.meta.direct_cert_sha256
+              && firstReply.meta.direct_auth_token
+            ) {
+              const dc = await headWorker.client.request(OP_FORWARD, {
+                helper: 'connect_direct',
+                host: orderedRemotes[0].hosts[0],
+                hosts: orderedRemotes[0].hosts,
+                port: firstReply.meta.direct_port,
+                cert_sha256: firstReply.meta.direct_cert_sha256,
+                auth_token: firstReply.meta.direct_auth_token,
+                needs_ple_ids: stages.slice(1).some(s => Boolean(s.info?.needs_ple_ids)),
+              });
+              if (dc.meta.direct_connected) {
+                usedDirectTransport = true;
+                execStages = [stages[0]];
+                estimatedRingRttMs = Math.min(estimatedRingRttMs, Number(dc.meta.direct_rtt_ms || 0.4) * orderedRemotes.length);
+              }
+            }
+          } else {
+            const restOpens = await Promise.all(orderedRemotes.slice(1).map((r, i) =>
+              r.client.request(OP_OPEN, {
+                repo: modelInfo.repo,
+                revision: modelInfo.revision,
+                start_layer: splits[i + 2].start_layer,
+                end_layer: splits[i + 2].end_layer,
+                ...shardMeta,
+                ...(quantizeBits ? { quantize_bits: quantizeBits } : {}),
+              }).then(reply => ({ ...r, ...splits[i + 2], info: reply.meta })),
+            ));
+            stages = [
+              { role: 'local', peerId: this.#network.peerId, client: headWorker.client, ...splits[0], info: headOpen },
+              { role: 'remote', peerId: orderedRemotes[0].peerId, client: orderedRemotes[0].client, ...splits[1], info: firstReply.meta },
+              ...restOpens.map(r => ({ role: 'remote', peerId: r.peerId, client: r.client, start_layer: r.start_layer, end_layer: r.end_layer, info: r.info })),
+            ];
+            execStages = stages;
+          }
+        } else {
+          const remoteOpens = await Promise.all(orderedRemotes.map((r, idx) =>
+            r.client.request(OP_OPEN, {
+              repo: modelInfo.repo,
+              revision: modelInfo.revision,
+              start_layer: splits[idx + 1].start_layer,
+              end_layer: splits[idx + 1].end_layer,
+              ...shardMeta,
+              ...(quantizeBits ? { quantize_bits: quantizeBits } : {}),
+            }).then(reply => ({ ...r, ...splits[idx + 1], info: reply.meta })),
+          ));
+          stages = [
+            { role: 'local', peerId: this.#network.peerId, client: headWorker.client, ...splits[0], info: headOpen },
+            ...remoteOpens.map(r => ({ role: 'remote', peerId: r.peerId, client: r.client, start_layer: r.start_layer, end_layer: r.end_layer, info: r.info })),
+          ];
+          execStages = stages;
+          // 2-stage zero-copy pinned TLS 1.3 tensor lane: Head Python worker -> Helper Python worker!
+          if (
+            orderedRemotes.length === 1
+            && directTransport !== false
+            && orderedRemotes[0].hosts?.length
+            && remoteOpens[0].info.direct_port
+            && remoteOpens[0].info.direct_cert_sha256
+            && remoteOpens[0].info.direct_auth_token
+          ) {
+            const dc = await headWorker.client.request(OP_FORWARD, {
+              helper: 'connect_direct',
+              host: orderedRemotes[0].hosts[0],
+              hosts: orderedRemotes[0].hosts,
+              port: remoteOpens[0].info.direct_port,
+              cert_sha256: remoteOpens[0].info.direct_cert_sha256,
+              auth_token: remoteOpens[0].info.direct_auth_token,
+              needs_ple_ids: Boolean(remoteOpens[0].info.needs_ple_ids),
+            });
+            if (dc.meta.direct_connected) {
+              usedDirectTransport = true;
+              execStages = [stages[0]];
+              estimatedRingRttMs = Math.min(estimatedRingRttMs, Number(dc.meta.direct_rtt_ms || 0.4));
+            }
+          }
+        }
+
+        replicas.push(new PipelineReplica({
+          headWorker,
+          stages,
+          execStages,
+          ringChained,
+          directTransport: usedDirectTransport,
+          modelInfo,
+          wireDtype,
+          speculativeMode,
+          eosIds: headOpen.eos_token_ids ?? [],
+          hasDraft: Boolean(headOpen.has_draft),
+          initialRttMs: estimatedRingRttMs,
+          initialLinkMbps: usedDirectTransport ? 5000 : 180,
+          onStats: stats => {
+            this.#lastStats = stats;
+            this.emit('changed');
+          },
+        }));
+      }
+      return { replicas, activeHelpers: replicaGroups.flat() };
+    } catch (err) {
+      for (const r of openedRemotes) r.close();
+      await Promise.allSettled(openedWorkers.map(w => w.stop()));
+      throw err;
+    }
+  }
+
   async #start(opts = {}) {
     if (this.#run) throw new ClusterError(409, 'Pipeline cluster is already running');
     const own = this.#settings.get('own_machines');
-    const helpers = opts.helpers ?? this.#settings.get('pipeline_helpers');
-    const modelDir = opts.modelDir ?? this.#settings.get('pipeline_model_dir');
-    const draftDir = opts.draftDir ?? this.#settings.get('pipeline_draft_dir');
+    const helpers = opts.helpers ?? opts.helper_peers ?? this.#settings.get('pipeline_helpers');
+    const standbyHelpers = opts.standbyHelpers ?? opts.standby_helpers ?? [];
+    const modelDir = opts.modelDir ?? opts.model_dir ?? this.#settings.get('pipeline_model_dir');
+    const draftDir = opts.draftDir ?? opts.draft_dir ?? this.#settings.get('pipeline_draft_dir');
     const backend = opts.backend ?? this.#settings.get('pipeline_backend') ?? 'auto';
-    const wireDtype = opts.wireDtype ?? this.#settings.get('pipeline_wire_dtype') ?? 'auto';
-    const explicitSplit = Number(opts.splitLayer ?? 0);
-    const stagesPerReplica = Number(opts.stagesPerReplica ?? 0);
-    const quantizeBits = Number(opts.quantizeBits ?? 0);
+    const wireDtype = opts.wireDtype ?? opts.wire_dtype ?? this.#settings.get('pipeline_wire_dtype') ?? 'auto';
+    const speculativeMode = opts.speculativeMode ?? opts.speculative_mode ?? 'auto';
+    const explicitSplit = Number(opts.splitLayer ?? opts.split_layer ?? 0);
+    const stagesPerReplica = Number(opts.stagesPerReplica ?? opts.stages_per_replica ?? 0);
+    const quantizeBits = Number(opts.quantizeBits ?? opts.quantize_bits ?? 0);
+    const directRing = opts.directRing ?? opts.direct_ring ?? true;
+    const directTransport = opts.directTransport ?? opts.direct_transport ?? true;
+    const allowRelayed = opts.allowRelayed ?? opts.allow_relayed ?? false;
+    const autoDownload = Boolean(opts.autoDownload ?? opts.auto_download ?? false);
+    const shardOrigin = opts.shardOrigin ?? opts.shard_origin ?? null;
 
     if (!modelDir) throw new ClusterError(400, 'Choose the local model folder (.safetensors snapshot) to run');
     if (!helpers.length) throw new ClusterError(400, 'Choose at least one paired machine to serve remote stages');
-    for (const peerId of helpers) {
+    for (const peerId of [...helpers, ...standbyHelpers]) {
       if (!own.includes(peerId)) throw new ClusterError(403, `Machine ${peerId.slice(0, 8)} is not one of your paired machines`);
     }
 
@@ -921,86 +1606,50 @@ export class PipelineCluster extends EventEmitter {
     this.#lastStats = null;
     this.emit('changed');
 
-    const replicaGroups = planReplicas(helpers, stagesPerReplica);
-    const replicas = [];
-    const openedWorkers = [];
-    const openedRemotes = [];
+    const startOpts = {
+      draftDir,
+      backend,
+      wireDtype,
+      speculativeMode,
+      explicitSplit,
+      stagesPerReplica,
+      quantizeBits,
+      directRing,
+      directTransport,
+      allowRelayed,
+      autoDownload,
+      shardOrigin,
+    };
+
     try {
-      for (const groupHelpers of replicaGroups) {
-        const headWorker = await spawnStageWorker({ command: this.#resolveWorkerCommand(), backend });
-        openedWorkers.push(headWorker);
-        const headInfo = (await headWorker.client.request(OP_INFO, {})).meta;
-        const profiles = [headInfo];
-        const remotes = [];
-
-        for (const peerId of groupHelpers) {
-          const conn = this.#network.connectionOf(peerId);
-          if (!conn) throw new ClusterError(409, `Machine ${peerId.slice(0, 8)} is not connected`);
-          if (conn.kind === 'relayed' && opts.allowRelayed !== true) {
-            throw new ClusterError(409, `Machine ${peerId.slice(0, 8)} is connected via a relay; pipeline stages require a direct link`);
-          }
-          const stream = await this.#network.openStreamTo(peerId);
-          const remote = new RemoteStageClient(stream);
-          await remote.init();
-          openedRemotes.push(remote);
-          const remoteInfo = (await remote.request(OP_INFO, {})).meta;
-          remotes.push({ peerId, client: remote, info: remoteInfo });
-          profiles.push(remoteInfo);
-        }
-
-        // Weighted proportional layer sharding so faster GPUs carry more layers (monotonic scaling).
-        const splits = computeLayerSplits(modelInfo.numLayers, profiles, explicitSplit);
-
-        // Open Stage 0 locally (plus optional local draft model for head-node speculative decoding).
-        const headOpen = (await headWorker.client.request(OP_OPEN, {
-          model_dir: modelInfo.dir,
-          start_layer: splits[0].start_layer,
-          end_layer: splits[0].end_layer,
-          ...(draftDir ? { draft_dir: draftDir } : {}),
-          ...(quantizeBits ? { quantize_bits: quantizeBits } : {}),
-        })).meta;
-
-        // Open Stages 1..N-1 in parallel across all helpers in this replica!
-        const remoteOpens = await Promise.all(remotes.map((r, idx) =>
-          r.client.request(OP_OPEN, {
-            repo: modelInfo.repo,
-            revision: modelInfo.revision,
-            start_layer: splits[idx + 1].start_layer,
-            end_layer: splits[idx + 1].end_layer,
-            ...(quantizeBits ? { quantize_bits: quantizeBits } : {}),
-          }).then(reply => ({ ...r, ...splits[idx + 1], info: reply.meta })),
-        ));
-
-        const stages = [
-          { role: 'local', peerId: this.#network.peerId, client: headWorker.client, ...splits[0], info: headOpen },
-          ...remoteOpens.map(r => ({ role: 'remote', peerId: r.peerId, client: r.client, start_layer: r.start_layer, end_layer: r.end_layer, info: r.info })),
-        ];
-
-        replicas.push(new PipelineReplica({
-          headWorker,
-          stages,
-          modelInfo,
-          wireDtype,
-          eosIds: headOpen.eos_token_ids ?? [],
-          hasDraft: Boolean(headOpen.has_draft),
-          onStats: stats => {
-            this.#lastStats = stats;
-            this.emit('changed');
-          },
-        }));
-      }
-
-      const bridge = await startOpenAiBridge({ modelInfo, replicas });
-      const activeHelpers = replicaGroups.flat();
-      this.#run = { bridge, replicas, modelInfo, helpers: activeHelpers };
+      const { replicas, activeHelpers } = await this.#buildReplicas({ ...startOpts, helpers, modelInfo });
+      const runObj = {
+        bridge: null,
+        replicas,
+        modelInfo,
+        helpers: activeHelpers,
+        standbyHelpers: [...standbyHelpers],
+        startOpts,
+        failoverCount: 0,
+        recoveryPromise: null,
+      };
+      const bridge = await startOpenAiBridge({
+        modelInfo,
+        getReplicas: () => runObj.replicas,
+        awaitRecovery: async () => {
+          // Wait briefly in case `#peerGone` is queued right behind the broken socket error.
+          if (!runObj.recoveryPromise) await new Promise(r => setTimeout(r, 80));
+          return runObj.recoveryPromise ? await runObj.recoveryPromise : false;
+        },
+      });
+      runObj.bridge = bridge;
+      this.#run = runObj;
       this.#status = STATUS.running;
       this.#error = null;
       this.emit('engines');
       this.emit('changed');
       return this.state();
     } catch (err) {
-      for (const r of openedRemotes) r.close();
-      await Promise.allSettled(openedWorkers.map(w => w.stop()));
       this.#status = STATUS.failed;
       this.#error = err.message;
       this.emit('changed');

@@ -6132,11 +6132,12 @@ function renderCluster() {
     $('pipeline-engine-state').textContent = pLabel;
     $('pipeline-start').disabled = pipeline.status === 'running' || pipeline.status === 'starting';
     $('pipeline-stop').disabled = pipeline.status === 'stopped' || pipeline.status === 'failed';
-    const stageSummary = pipeline.stages.map(s => `${s.role === 'local' ? 'This machine' : machineName(s.peer_id)} [${s.start_layer}..${s.end_layer}, ${s.backend}/${s.device}]`).join(' → ');
+    const stageSummary = pipeline.stages.map(s => `${s.role === 'local' ? 'This machine' : machineName(s.peer_id)} [${s.start_layer}..${s.end_layer}, ${s.backend}/${s.device}${s.measured_gbps ? `, ${s.measured_gbps} GB/s` : ''}${s.quantized_bits ? `, ${s.quantized_bits}b` : ''}]`).join(' → ');
     const metrics = pipeline.metrics ? ` · ${pipeline.metrics.tokens_per_second} tok/s${pipeline.metrics.first_token_ms != null ? ` · ${pipeline.metrics.first_token_ms}ms TTFT` : ''}${pipeline.metrics.speculative_accept_rate != null ? ` · ${Math.round(pipeline.metrics.speculative_accept_rate * 100)}% spec accept` : ''}` : '';
+    const transportNote = `${pipeline.direct_transport ? ' · Direct TLS 1.3' : ''}${pipeline.ring_chained ? ' · Ring' : ''}${pipeline.failover_count ? ` · ${pipeline.failover_count} failover` : ''}`;
     const replicaNote = pipeline.replicas > 1 ? ` · ${pipeline.replicas} parallel replicas` : '';
     $('pipeline-engine-note').textContent = pipeline.status === 'running'
-      ? `Serving ${pipeline.model}${pipeline.speculative ? ' (speculative)' : ''}${replicaNote}${metrics} at ${pipeline.url}: ${stageSummary}. Listed with your models.`
+      ? `Serving ${pipeline.model}${pipeline.speculative ? ` (${pipeline.speculative_mode || 'speculative'})` : ''}${transportNote}${replicaNote}${metrics} at ${pipeline.url}: ${stageSummary}. Listed with your models.`
       : pipeline.error ?? 'Splits a .safetensors snapshot across this machine and the paired helpers you chose over encrypted iroh QUIC.';
   }
 }

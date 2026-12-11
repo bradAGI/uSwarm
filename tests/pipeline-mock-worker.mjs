@@ -11,6 +11,7 @@ import {
   OP_CLOSE,
   OP_ERROR,
   OP_FORWARD,
+  OP_FORWARD_BATCH,
   OP_INFO,
   OP_OK,
   OP_OPEN,
@@ -51,6 +52,8 @@ function handle(op, meta, payload) {
       device,
       vram_mb: vramMb,
       bandwidth_gbps: bandwidthGbps,
+      measured_gbps: bandwidthGbps,
+      supports_batch: true,
       wire_dtypes: ['bf16', 'mxfp8'],
       loaded: state.loaded,
       start_layer: state.start_layer,
@@ -84,6 +87,31 @@ function handle(op, meta, payload) {
     s.len = Number(meta.new_len);
     state.sessions.set(meta.session_id, s);
     return [OP_OK, { session_id: meta.session_id, seq_len: s.len }, null];
+  }
+
+  if (op === OP_FORWARD_BATCH) {
+    const sids = meta.session_ids ?? [];
+    const B = sids.length;
+    const isFirst = state.start_layer === 0;
+    const isLast = state.end_layer === state.num_layers;
+    const stride = payload && B > 0 ? Math.floor(payload.length / B) : 0;
+    const chunks = [];
+    const tokens = [];
+    for (let i = 0; i < B; i++) {
+      const subMeta = {
+        session_id: sids[i],
+        seq_len: 1,
+        wire_dtype: meta.wire_dtype || 'bf16',
+        out_wire_dtype: meta.out_wire_dtype || meta.wire_dtype || 'bf16',
+        ...(isFirst ? { token_ids: [meta.token_ids[i]] } : {}),
+      };
+      const subPay = isFirst ? null : payload.subarray(i * stride, (i + 1) * stride);
+      const [, rm, rp] = handle(OP_FORWARD, subMeta, subPay);
+      if (isLast) tokens.push(rm.tokens[0]);
+      else chunks.push(rp);
+    }
+    if (isLast) return [OP_OK, { session_ids: sids, sampled: true, tokens }, null];
+    return [OP_OK, { session_ids: sids, batch_size: B, seq_len: 1, hidden_size: state.hidden_size, wire_dtype: meta.out_wire_dtype || meta.wire_dtype || 'bf16' }, Buffer.concat(chunks)];
   }
 
   if (op === OP_FORWARD) {

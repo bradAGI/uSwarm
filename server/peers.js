@@ -301,6 +301,11 @@ export class PeerNetwork extends EventEmitter {
     return this.#byPeer().get(peerId)?.link.connection() ?? null;
   }
 
+  // All live direct IP endpoints (`ip:port`) open to `peerId` (for direct TLS tensor lanes).
+  directAddressesOf(peerId) {
+    return this.#byPeer().get(peerId)?.link.directAddresses?.() ?? [];
+  }
+
   // Sends `message` to a connected peer, and says whether that peer was connected.
   sendTo(peerId, message) {
     const session = this.#byPeer().get(peerId);

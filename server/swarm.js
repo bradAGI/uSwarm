@@ -177,6 +177,12 @@ class Link {
     return connectionOver(this.#connection.paths());
   }
 
+  // All live direct IP addresses (`ip:port` / `[ipv6]:port`) currently open on this link.
+  directAddresses() {
+    if (this.#relayOnly) return [];
+    return this.#connection.paths().filter(path => path.isIp && path.remoteAddr).map(path => path.remoteAddr);
+  }
+
   // Resolves once the message is written.
   send(message) {
     return this.#session.send(message);

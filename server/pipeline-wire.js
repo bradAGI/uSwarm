@@ -17,6 +17,7 @@ export const OP_OPEN = 2;
 export const OP_FORWARD = 3;
 export const OP_TRUNCATE = 4;
 export const OP_CLOSE = 5;
+export const OP_FORWARD_BATCH = 6;
 export const OP_OK = 0x80;
 export const OP_ERROR = 0xff;
 
@@ -223,14 +224,14 @@ export function computeLayerSplits(numLayers, stageProfiles, explicitSplitLayer 
     ];
   }
 
-  // Weight each stage by bandwidth_gbps (decode is memory-bandwidth bound), falling back to vram_mb,
-  // and mildly accounting for embedding / lm_head overhead on the first and last stages so end stages
-  // don't exceed memory on smaller GPUs.
+  // Weight each stage by empirically measured GPU memory bandwidth (`measured_gbps`) first,
+  // falling back to static `bandwidth_gbps` then `vram_mb`, with a slight 5% headroom discount
+  // on first/last stage for embed_tokens / lm_head.
   const weights = stageProfiles.map((p, idx) => {
-    const bw = Number(p?.bandwidth_gbps) > 0 ? Number(p.bandwidth_gbps) : 0;
+    const measured = Number(p?.measured_gbps) > 0 ? Number(p.measured_gbps) : 0;
+    const bw = measured > 0 ? measured : (Number(p?.bandwidth_gbps) > 0 ? Number(p.bandwidth_gbps) : 0);
     const vram = Number(p?.vram_mb) > 0 ? Number(p.vram_mb) : 0;
     const base = bw > 0 ? bw : (vram > 0 ? vram / 100 : 100);
-    // Slight 5% headroom discount on first/last stage for embed_tokens / lm_head.
     const endFactor = (idx === 0 || idx === n - 1) ? 0.95 : 1.0;
     return Math.max(1, base * endFactor);
   });

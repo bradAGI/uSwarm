@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -14,6 +15,15 @@ import {
   planReplicas,
   toByteArray,
 } from '../../server/pipeline-wire.js';
+import {
+  PipelineAutoTuner,
+  optimalSpeculativeK,
+  orderHelpersByRtt,
+  planHybridTopology,
+  selectPrefillChunkSize,
+  selectWireDtype,
+} from '../../server/pipeline-tuner.js';
+import { ensureStageShards, shardsForLayerRange } from '../../server/pipeline-shards.js';
 import { DEFAULT_STAGE_SERVER } from '../../server/pipeline-cluster.js';
 import { ALONE, request, startNode, startRelay, stateWhen } from './helpers.js';
 
@@ -247,10 +257,183 @@ test('3-stage multi-GPU pipeline spans 3 paired Sidecar nodes over iroh QUIC and
   assert.equal(r2.choices[0].message.content, 'Sidecar runs fast across GPUs!');
   assert.ok(head.sidecar.state().pipeline.metrics?.tokens_per_second > 0);
 
-  // Dropping helper2 automatically tears down the pipeline with a clear status.
+  // Dropping helper2 triggers Petals-style hot failover onto surviving helper1 (failover_count = 1)!
   await helper2.close();
+  await stateWhen(head, s => s.pipeline.failover_count === 1 && s.pipeline.status === 'running');
+  assert.equal(head.sidecar.state().pipeline.replicas, 1);
+  const afterFailover = await fetch(`${startedReplicas.body.pipeline.url}/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'TestOrg/Giant-70B', messages: [{ role: 'user', content: 'after failover' }], max_tokens: 16 }),
+  }).then(r => r.json());
+  assert.equal(afterFailover.choices[0].message.content, 'Sidecar runs fast across GPUs!');
+
+  // Dropping the last surviving helper (helper1) tears down cleanly with a clear status.
+  await helper1.close();
   await stateWhen(head, s => s.pipeline.status === 'failed');
   assert.match(head.sidecar.state().pipeline.error, /disconnected/i);
+});
+
+test('pipeline-tuner scales speculative k* across LAN/Metro/Regional/Cross-Country and plans 2D TP x PP topology', () => {
+  // On 0.5 ms LAN with slow 2.5ms draft, k* is small or 0; on 80 ms Cross-Country WAN, k* scales up to 8-10!
+  const kLan = optimalSpeculativeK({ ringRttMs: 0.5, draftMsPerTok: 2.5, verifyBaseMs: 3, acceptRate: 0.75, maxK: 10 });
+  const kMetro = optimalSpeculativeK({ ringRttMs: 12, draftMsPerTok: 2.0, verifyBaseMs: 4, acceptRate: 0.78, maxK: 10 });
+  const kWan = optimalSpeculativeK({ ringRttMs: 80, draftMsPerTok: 1.5, verifyBaseMs: 5, acceptRate: 0.80, maxK: 10 });
+  assert.ok(kWan >= kMetro && kMetro >= kLan, `Expected monotonic k* across RTT: LAN=${kLan}, Metro=${kMetro}, WAN=${kWan}`);
+  assert.ok(kWan >= 5, `Expected high k* on 80ms WAN, got ${kWan}`);
+
+  // Wire dtype selects lossless BF16 on fast links for 1-token small hidden, MXFP8 for multi-token or slow/wide models.
+  assert.equal(selectWireDtype({ mode: 'auto', seqLen: 1, hiddenSize: 1024, linkMbps: 5000 }), 'bf16');
+  assert.equal(selectWireDtype({ mode: 'auto', seqLen: 6, hiddenSize: 1024, linkMbps: 5000 }), 'mxfp8');
+  assert.equal(selectWireDtype({ mode: 'auto', seqLen: 1, hiddenSize: 8192, linkMbps: 100 }), 'mxfp8');
+
+  // Prefill chunk size adapts to link Mbps.
+  assert.ok(selectPrefillChunkSize({ linkMbps: 5000, hiddenSize: 1024 }) > selectPrefillChunkSize({ linkMbps: 50, hiddenSize: 4096 }));
+
+  // Helpers ordered by ascending RTT.
+  const ordered = orderHelpersByRtt([
+    { peerId: 'far', rttMs: 45, info: { measured_gbps: 900 } },
+    { peerId: 'near', rttMs: 3, info: { measured_gbps: 400 } },
+  ]);
+  assert.equal(ordered[0].peerId, 'near');
+
+  // 2D Hybrid TP x PP: 2 Thunderbolt Macs (<0.4ms, 40Gbps) group into 1 TP super-stage, WAN GPU stays a PP stage!
+  const topo = planHybridTopology([
+    { peerId: 'mac1', rttMs: 0, linkMbps: 40000, info: { backend: 'mlx', supports_tp: true, measured_gbps: 500, vram_mb: 65536 } },
+    { peerId: 'mac2', rttMs: 0.15, linkMbps: 40000, info: { backend: 'mlx', supports_tp: true, measured_gbps: 500, vram_mb: 65536 } },
+    { peerId: 'rtx-wan', rttMs: 28, linkMbps: 500, info: { backend: 'torch', supports_tp: false, measured_gbps: 1000, vram_mb: 24576 } },
+  ]);
+  assert.equal(topo.length, 2);
+  assert.equal(topo[0].mode, 'tp');
+  assert.equal(topo[0].tp_size, 2);
+  assert.equal(topo[0].effective_gbps, 1000);
+  assert.equal(topo[1].mode, 'pp');
+  assert.equal(topo[1].tp_size, 1);
+
+  const tuner = new PipelineAutoTuner({ initialRttMs: 25, initialLinkMbps: 200 });
+  tuner.recordPlainStep({ totalMs: 32, payloadBytes: 16384 });
+  tuner.recordSpecStep({ k: 5, accepted: 4, draftMs: 5, verifyTotalMs: 36, payloadBytes: 24576 });
+  const snap = tuner.snapshot();
+  assert.ok(snap.ring_rtt_ms > 0 && snap.spec_k >= 2);
+});
+
+test('pipeline-shards downloads ONLY the shards covering a helper stage [start, end) and saves >=50% disk', async t => {
+  const index = {
+    weight_map: {
+      'model.embed_tokens.weight': 'model-00001-of-00004.safetensors',
+      'model.layers.0.self_attn.q_proj.weight': 'model-00001-of-00004.safetensors',
+      'model.layers.7.self_attn.q_proj.weight': 'model-00002-of-00004.safetensors',
+      'model.layers.14.self_attn.q_proj.weight': 'model-00003-of-00004.safetensors',
+      'model.layers.21.self_attn.q_proj.weight': 'model-00004-of-00004.safetensors',
+      'model.norm.weight': 'model-00004-of-00004.safetensors',
+      'lm_head.weight': 'model-00004-of-00004.safetensors',
+    },
+  };
+  const stage1Plan = shardsForLayerRange(index, { startLayer: 14, endLayer: 28, numLayers: 28 });
+  assert.deepEqual(stage1Plan.shards, ['model-00003-of-00004.safetensors', 'model-00004-of-00004.safetensors']);
+  assert.equal(stage1Plan.savedRatio, 0.5);
+
+  // Spin up a local mock Hugging Face HTTP server and verify automatic per-layer download!
+  const fetched = [];
+  const minimalSafetensors = (() => {
+    const h = Buffer.from(JSON.stringify({ 'model.layers.14.w': { dtype: 'BF16', shape: [2, 2], data_offsets: [0, 8] } }));
+    const l = Buffer.alloc(8);
+    l.writeBigUInt64LE(BigInt(h.length));
+    return Buffer.concat([l, h, Buffer.alloc(8)]);
+  })();
+  const files = {
+    'config.json': Buffer.from(JSON.stringify({ model_type: 'qwen3', num_hidden_layers: 28, hidden_size: 32, vocab_size: 100 })),
+    'model.safetensors.index.json': Buffer.from(JSON.stringify(index)),
+    'model-00001-of-00004.safetensors': minimalSafetensors,
+    'model-00002-of-00004.safetensors': minimalSafetensors,
+    'model-00003-of-00004.safetensors': minimalSafetensors,
+    'model-00004-of-00004.safetensors': minimalSafetensors,
+  };
+  const srv = createServer((req, res) => {
+    const name = req.url.split('/').pop();
+    fetched.push(name);
+    if (!files[name]) { res.writeHead(404); res.end(); return; }
+    res.writeHead(200);
+    res.end(files[name]);
+  });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise(r => srv.close(r)));
+  const origin = `http://127.0.0.1:${srv.address().port}`;
+
+  const dest = await mkdtemp(join(tmpdir(), 'sidecar-shards-'));
+  t.after(() => rm(dest, { recursive: true, force: true }));
+  const res = await ensureStageShards({
+    repo: 'TestOrg/Sharded-70B',
+    revision: 'abc123',
+    targetDir: dest,
+    startLayer: 14,
+    endLayer: 28,
+    numLayers: 28,
+    origin,
+  });
+  assert.equal(res.savedRatio, 0.5);
+  assert.ok(!fetched.includes('model-00001-of-00004.safetensors'), 'Must NOT download stage 0 shards');
+  assert.ok(!fetched.includes('model-00002-of-00004.safetensors'), 'Must NOT download stage 0 shards');
+  const onDisk = await readdir(dest);
+  assert.ok(onDisk.includes('model-00003-of-00004.safetensors'));
+  assert.ok(onDisk.includes('model-00004-of-00004.safetensors'));
+  assert.ok(!onDisk.includes('model-00001-of-00004.safetensors'));
+});
+
+test('3-node direct ring chaining (Head -> Helper 1 -> Helper 2) and concurrent 4-user batched decode', async t => {
+  const relay = await startRelay(t);
+  const cacheDir = await mkdtemp(join(tmpdir(), 'sidecar-ring-'));
+  t.after(() => rm(cacheDir, { recursive: true, force: true }));
+  const snapshotDir = await createFakeSnapshot(cacheDir, 'TestOrg/Ring-70B', 'feedface12345678', 30);
+
+  const helper1 = await startNode(t, { ...ALONE, nostr_relays: [relay.url], nickname: 'RingH1', pipeline_helper: true }, undefined, {
+    pipelineWorkerCommand: MOCK_WORKER,
+    hfCacheDir: cacheDir,
+  });
+  const helper2 = await startNode(t, { ...ALONE, nostr_relays: [relay.url], nickname: 'RingH2', pipeline_helper: true }, undefined, {
+    pipelineWorkerCommand: MOCK_WORKER,
+    hfCacheDir: cacheDir,
+  });
+  const head = await startNode(t, { ...ALONE, nostr_relays: [relay.url], nickname: 'RingHead', pipeline_model_dir: snapshotDir }, undefined, {
+    pipelineWorkerCommand: MOCK_WORKER,
+    hfCacheDir: cacheDir,
+  });
+
+  const h1Id = helper1.sidecar.peerId;
+  const h2Id = helper2.sidecar.peerId;
+  await stateWhen(head, s => s.peers.some(p => p.peer_id === h1Id) && s.peers.some(p => p.peer_id === h2Id));
+  await stateWhen(helper1, s => s.peers.some(p => p.peer_id === h2Id));
+
+  // Pair Head -> H1, Head -> H2, AND H1 <-> H2 so H1 can ring-chain directly to H2!
+  for (const h of [helper1, helper2]) {
+    await request(h, 'POST', '/api/cluster/pairing', {});
+    const code = h.sidecar.state().cluster.pairing.code;
+    assert.equal((await request(head, 'POST', '/api/cluster/pair', { peer_id: h.sidecar.peerId, code })).status, 200);
+  }
+  await request(helper2, 'POST', '/api/cluster/pairing', {});
+  const h2Code = helper2.sidecar.state().cluster.pairing.code;
+  assert.equal((await request(helper1, 'POST', '/api/cluster/pair', { peer_id: h2Id, code: h2Code })).status, 200);
+  await request(head, 'PUT', '/api/settings', { pipeline_helpers: [h1Id, h2Id] });
+
+  const started = await request(head, 'POST', '/api/pipeline/start', {});
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  assert.equal(started.body.pipeline.ring_chained, true, 'Expected direct stage-to-stage ring chaining H1 -> H2');
+  assert.equal(started.body.pipeline.stages.length, 3);
+
+  // Fire 4 concurrent requests to exercise OP_FORWARD_BATCH across the 3-node direct ring!
+  const resps = await Promise.all(
+    [1, 2, 3, 4].map(i =>
+      fetch(`${started.body.pipeline.url}/chat/completions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'TestOrg/Ring-70B', messages: [{ role: 'user', content: `batch ${i}` }], max_tokens: 16 }),
+      }).then(r => r.json()),
+    ),
+  );
+  for (const r of resps) {
+    assert.equal(r.choices[0].message.content, 'Sidecar runs fast across GPUs!');
+  }
+  assert.equal((await request(head, 'POST', '/api/pipeline/stop', {})).status, 200);
 });
 
 const LIVE_MLX_PY = process.env.SIDECAR_PIPELINE_MLX_PYTHON;
@@ -339,6 +522,67 @@ test('LIVE cross-vendor Apple MLX Stage 0 -> PyTorch Stage 1 over two real Sidec
   const specBody = await specRes.json();
   const sm = head.sidecar.state().pipeline.metrics;
   assert.ok(specBody.choices[0].message.content.length > 10);
-  t.diagnostic(`LIVE SPECULATIVE (k=5, Q4 MLX -> iroh QUIC -> PyTorch): ${sm?.tokens_per_second} tok/s, ${sm?.first_token_ms}ms TTFT, accept=${Math.round((sm?.speculative_accept_rate ?? 0) * 100)}%`);
+  t.diagnostic(`LIVE SPECULATIVE (k=5, Q4 MLX -> Direct TLS 1.3 -> PyTorch): ${sm?.tokens_per_second} tok/s, ${sm?.first_token_ms}ms TTFT, accept=${Math.round((sm?.speculative_accept_rate ?? 0) * 100)}%`);
+  assert.equal((await request(head, 'POST', '/api/pipeline/stop', {})).status, 200);
+});
+
+test('LIVE 3-node Direct TLS 1.3 Ring Chaining (MLX -> MLX -> PyTorch) + 4-user Continuous Batching + Prompt-Lookup Tree Spec', {
+  skip: !(LIVE_MLX_PY && LIVE_TORCH_PY && LIVE_MODEL_DIR) ? 'set SIDECAR_PIPELINE_MLX_PYTHON, SIDECAR_PIPELINE_TORCH_PYTHON, SIDECAR_PIPELINE_MODEL' : false,
+}, async t => {
+  const relay = await startRelay(t);
+  const h1 = await startNode(t, {
+    ...ALONE, nostr_relays: [relay.url], nickname: 'LiveRingH1', pipeline_helper: true, pipeline_backend: 'mlx', pipeline_model_dir: LIVE_MODEL_DIR,
+  }, undefined, { pipelineWorkerCommand: [LIVE_MLX_PY, DEFAULT_STAGE_SERVER] });
+  const h2 = await startNode(t, {
+    ...ALONE, nostr_relays: [relay.url], nickname: 'LiveRingH2', pipeline_helper: true, pipeline_backend: 'torch', pipeline_model_dir: LIVE_MODEL_DIR,
+  }, undefined, { pipelineWorkerCommand: [LIVE_TORCH_PY, DEFAULT_STAGE_SERVER] });
+  const head = await startNode(t, {
+    ...ALONE, nostr_relays: [relay.url], nickname: 'LiveRingHead', pipeline_backend: 'mlx', pipeline_model_dir: LIVE_MODEL_DIR,
+  }, undefined, { pipelineWorkerCommand: [LIVE_MLX_PY, DEFAULT_STAGE_SERVER] });
+
+  const h1Id = h1.sidecar.peerId;
+  const h2Id = h2.sidecar.peerId;
+  await stateWhen(head, s => s.peers.some(p => p.peer_id === h1Id) && s.peers.some(p => p.peer_id === h2Id));
+  await stateWhen(h1, s => s.peers.some(p => p.peer_id === h2Id));
+
+  for (const h of [h1, h2]) {
+    await request(h, 'POST', '/api/cluster/pairing', {});
+    const code = h.sidecar.state().cluster.pairing.code;
+    assert.equal((await request(head, 'POST', '/api/cluster/pair', { peer_id: h.sidecar.peerId, code })).status, 200);
+  }
+  await request(h2, 'POST', '/api/cluster/pairing', {});
+  const h2Code = h2.sidecar.state().cluster.pairing.code;
+  assert.equal((await request(h1, 'POST', '/api/cluster/pair', { peer_id: h2Id, code: h2Code })).status, 200);
+  await request(head, 'PUT', '/api/settings', { pipeline_helpers: [h1Id, h2Id] });
+
+  const started = await request(head, 'POST', '/api/pipeline/start', { speculative_mode: 'off' });
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  const p = started.body.pipeline;
+  assert.equal(p.stages.length, 3);
+  assert.equal(p.ring_chained, true, 'Expected 3-node direct ring chaining');
+  assert.equal(p.direct_transport, true, 'Expected zero-copy Direct TLS 1.3 across all 3 nodes!');
+
+  // 4 concurrent users across 3 real Sidecar nodes (MLX -> Direct TLS 1.3 -> MLX -> Direct TLS 1.3 -> PyTorch MPS)!
+  const t0 = performance.now();
+  const resps = await Promise.all(
+    [
+      'Explain why distributed pipelines scale across machines.',
+      'List three planets in our solar system.',
+      'Write a haiku about fast GPUs.',
+      'What is memory bandwidth?',
+    ].map(content =>
+      fetch(`${p.url}/chat/completions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: p.model, messages: [{ role: 'user', content }], max_tokens: 32, temperature: 0 }),
+      }).then(r => r.json()),
+    ),
+  );
+  const dt = (performance.now() - t0) / 1000;
+  const totalToks = resps.reduce((s, r) => s + (r.usage?.completion_tokens || 0), 0);
+  for (const r of resps) {
+    assert.ok((r.choices?.[0]?.message?.content || '').length > 10);
+  }
+  t.diagnostic(`LIVE 3-NODE DIRECT TLS 1.3 RING (MLX -> MLX -> PyTorch, B=4): ${(totalToks / dt).toFixed(1)} tok/s across ${p.stages.map(s => `${s.backend}[${s.start_layer}..${s.end_layer})`).join(' -> ')}`);
   assert.equal((await request(head, 'POST', '/api/pipeline/stop', {})).status, 200);
 });
