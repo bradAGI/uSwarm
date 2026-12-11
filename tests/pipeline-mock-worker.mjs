@@ -100,6 +100,16 @@ function handle(op, meta, payload) {
       // Propose [2, 3, 99] so first 2 drafts match target sequence [1, 2, 3, 4, 5, 6, 0] and 3rd rejects!
       return [OP_OK, { draft_ids: [2, 3, 99] }, null];
     }
+    if (meta.helper === 'draft_and_forward') {
+      const draftIds = [2, 3, 99];
+      const [rop, rmeta, rpay] = handle(OP_FORWARD, {
+        session_id: meta.session_id,
+        token_ids: [meta.next_token, ...draftIds],
+        out_wire_dtype: meta.out_wire_dtype || 'mxfp8',
+        ...(meta.truncate_to !== undefined ? { truncate_to: meta.truncate_to } : {}),
+      }, null);
+      return [rop, { ...rmeta, draft_ids: draftIds }, rpay];
+    }
 
     const sid = meta.session_id;
     const sess = state.sessions.get(sid) ?? { len: 0 };

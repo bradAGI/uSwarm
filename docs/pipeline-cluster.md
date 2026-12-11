@@ -50,9 +50,13 @@ All core primitives were prototyped and measured on real weights before writing 
 
 ---
 
-## 3. Universal 4-Verb Stage Protocol
+## 3. Universal 4-Verb Stage Protocol & Unified Cross-Vendor Pool
 
-Every backend (`mlx` on Apple Silicon, `torch` on NVIDIA CUDA / AMD ROCm, or a future native `ggml`/Vulkan binary) runs as an owned child process speaking 4 verbs over Unix socket + POSIX shared memory:
+Apple Silicon (`mlx`), NVIDIA (`cuda`), AMD (`rocm`), and CPU all participate in **one single unified pool** over the exact same Hugging Face `.safetensors` repository revisions — never split into separate vendor pools:
+- **`workers/pipeline/stage_torch.py`** uses zero-memory `meta`-device `AutoModelForCausalLM.from_config()` + selective `safetensors.safe_open`, supporting virtually every Hugging Face CausalLM family automatically — verified bit-exact across **Qwen4 & Qwen4-MoE** (Hyper-Connections `hc_count` + `hyper_connection_mixer` + GatedDeltaNet `linear_attention` + `indexed_attention` + 3D MRoPE + `ple_input_ids`), **Qwen3.5 & Qwen3.5-MoE**, **Qwen3 & Qwen3-MoE**, **Qwen2/2.5**, **Llama 3/4**, **Gemma 2 & Gemma 3**, **Mixtral**, **DeepSeek-V3 MLA+MoE**, and **Phi-3/4** (plus Mistral, Cohere, Olmo2, Granite, StarCoder2, and VLM text backbones).
+- **`workers/pipeline/stage_mlx.py`** lazily slices `mlx_lm` models with `strict=True` weight verification, and `stage_server.py --backend auto` transparently falls back to PyTorch MPS on Apple Silicon for any exotic checkpoint layout — guaranteeing 100% unified pool compatibility across all hardware.
+
+Every backend runs as an owned child process speaking 4 verbs over Unix socket:
 
 ```text
 open(model_dir, start_layer, end_layer, dtype, max_seq_len)

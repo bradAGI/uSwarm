@@ -61,7 +61,8 @@ const NOT_OWN = 'This machine helps only machines its owner paired with it';
 export async function describeModelDir(dirPath) {
   const real = await realpath(dirPath);
   const configPath = join(real, 'config.json');
-  const config = JSON.parse(await readFile(configPath, 'utf8'));
+  const rawConfig = JSON.parse(await readFile(configPath, 'utf8'));
+  const config = rawConfig.text_config && typeof rawConfig.text_config === 'object' ? rawConfig.text_config : rawConfig;
   const numLayers = Number(config.num_hidden_layers);
   if (!Number.isInteger(numLayers) || numLayers < 1) {
     throw new ClusterError(400, `Model config at ${dirPath} is missing a valid num_hidden_layers`);
@@ -218,6 +219,8 @@ class RemoteStageClient {
 }
 
 // One active N-stage pipeline replica: Stage 0 (local) + Stages 1..N-1 (remote over iroh QUIC).
+// Concurrent sessions interleave naturally across stages (while Session A is traversing iroh QUIC
+// or running on Stage 1, Session B computes on Stage 0) — maximizing GPU utilization & aggregate tok/s!
 class PipelineReplica {
   #headWorker;
   #stages; // [{ role: 'local' | 'remote', peerId, client, start_layer, end_layer, info }]
@@ -225,8 +228,8 @@ class PipelineReplica {
   #wireDtype;
   #eosIds;
   #hasDraft;
+  #needsPleIds;
   #inFlight = 0;
-  #serial = Promise.resolve();
   #onStats;
 
   constructor({ headWorker, stages, modelInfo, wireDtype = 'auto', eosIds = [], hasDraft = false, onStats = null }) {
@@ -236,6 +239,7 @@ class PipelineReplica {
     this.#wireDtype = wireDtype;
     this.#eosIds = new Set(eosIds);
     this.#hasDraft = hasDraft;
+    this.#needsPleIds = stages.some(s => Boolean(s.info?.needs_ple_ids)) || Boolean(modelInfo.config?.ple_layer_ids?.length);
     this.#onStats = onStats;
   }
 
@@ -270,14 +274,21 @@ class PipelineReplica {
     return seqLen > 1 ? 'mxfp8' : 'bf16';
   }
 
-  async #forwardAllStages(sessionId, { tokenIds, truncateTo = null, draftIds = null, temperature = 0, topP = 1, seed = null }) {
+  async #forwardAllStages(sessionId, { tokenIds, truncateTo = null, draftIds = null, decodePrevIds = null, temperature = 0, topP = 1, seed = null, onDecodedDelta = null }) {
     const seqLen = tokenIds.length;
     const wire = this.#wireForSeqLen(seqLen);
+    const samplingFields = {
+      ...(temperature > 0 ? { temperature } : {}),
+      ...(topP < 1 ? { top_p: topP } : {}),
+      ...(temperature > 0 && seed !== null ? { seed } : {}),
+      ...(draftIds ? { draft_ids: draftIds } : {}),
+    };
     let currentMeta = {
       session_id: sessionId,
       token_ids: tokenIds,
       out_wire_dtype: wire,
       ...(truncateTo !== null ? { truncate_to: truncateTo } : {}),
+      ...(decodePrevIds?.length ? { decode_prev_ids: decodePrevIds } : {}),
     };
     let currentPayload = null;
 
@@ -286,20 +297,48 @@ class PipelineReplica {
       const isFirst = i === 0;
       const isLast = i === this.#stages.length - 1;
       const reqMeta = isFirst
-        ? {
-            ...currentMeta,
-            ...(isLast ? { temperature, top_p: topP, seed, ...(draftIds ? { draft_ids: draftIds } : {}) } : {}),
-          }
+        ? { ...currentMeta, ...(isLast ? samplingFields : {}) }
         : {
             session_id: sessionId,
             seq_len: currentMeta.seq_len,
             wire_dtype: currentMeta.wire_dtype,
+            // Only transmit token_ids on downstream hops for models with Per-Layer Embeddings (Qwen4-MoE).
+            ...(this.#needsPleIds ? { token_ids: tokenIds } : {}),
             ...(truncateTo !== null ? { truncate_to: truncateTo } : {}),
-            ...(isLast
-              ? { temperature, top_p: topP, seed, ...(draftIds ? { draft_ids: draftIds } : {}) }
-              : { out_wire_dtype: wire }),
+            ...(isLast ? samplingFields : { out_wire_dtype: wire }),
           };
       const reply = await stage.client.request(OP_FORWARD, reqMeta, isFirst ? null : currentPayload);
+      if (isFirst && reply.meta.decoded_delta && onDecodedDelta) {
+        onDecodedDelta(reply.meta.decoded_delta);
+      }
+      currentMeta = reply.meta;
+      currentPayload = reply.payload;
+    }
+    return currentMeta;
+  }
+
+  async #forwardFromStage1(sessionId, stage0Meta, stage0Payload, { tokenIds, truncateTo = null, draftIds = null, temperature = 0, topP = 1, seed = null }) {
+    const wire = this.#wireForSeqLen(stage0Meta.seq_len);
+    const samplingFields = {
+      ...(temperature > 0 ? { temperature } : {}),
+      ...(topP < 1 ? { top_p: topP } : {}),
+      ...(temperature > 0 && seed !== null ? { seed } : {}),
+      ...(draftIds ? { draft_ids: draftIds } : {}),
+    };
+    let currentMeta = stage0Meta;
+    let currentPayload = stage0Payload;
+    for (let i = 1; i < this.#stages.length; i++) {
+      const stage = this.#stages[i];
+      const isLast = i === this.#stages.length - 1;
+      const reqMeta = {
+        session_id: sessionId,
+        seq_len: currentMeta.seq_len,
+        wire_dtype: currentMeta.wire_dtype,
+        ...(this.#needsPleIds ? { token_ids: tokenIds } : {}),
+        ...(truncateTo !== null ? { truncate_to: truncateTo } : {}),
+        ...(isLast ? samplingFields : { out_wire_dtype: wire }),
+      };
+      const reply = await stage.client.request(OP_FORWARD, reqMeta, currentPayload);
       currentMeta = reply.meta;
       currentPayload = reply.payload;
     }
@@ -310,169 +349,187 @@ class PipelineReplica {
     await Promise.allSettled(this.#stages.map(s => s.client.request(OP_CLOSE, { session_id: sessionId })));
   }
 
-  // Runs one chat completion end-to-end across all stages, calling `onToken(textChunk)` for streaming.
-  generate({ messages, maxTokens = 256, temperature = 0, topP = 1, seed = null, thinking = null, signal = null, onToken = null }) {
+  // Runs one chat completion end-to-end across all stages, interleaving concurrently with other
+  // sessions at the hop level (no whole-request lock!) and piggybacking streaming detokenization
+  // onto Stage 0 forward calls (zero extra IPC round-trips per token!).
+  async generate({ messages, maxTokens = 256, temperature = 0, topP = 1, seed = null, thinking = null, signal = null, onToken = null }) {
     this.#inFlight++;
-    const run = this.#serial.then(async () => {
-      const sessionId = randomUUID();
-      const useSeed = seed ?? randomInt(1, 0x7fffffff);
-      const tStart = performance.now();
-      let firstTokenMs = null;
-      let specDrafted = 0;
-      let specAccepted = 0;
-      try {
-        if (signal?.aborted) throw new Error('Request canceled');
-        const tokRes = await this.#headWorker.client.request(OP_FORWARD, {
-          helper: 'tokenize',
-          messages,
-          ...(thinking === false ? { thinking: false } : {}),
-        });
-        const promptIds = tokRes.meta.token_ids ?? [];
-        if (Array.isArray(tokRes.meta.eos_token_ids)) {
-          for (const id of tokRes.meta.eos_token_ids) this.#eosIds.add(id);
-        }
-        if (!promptIds.length) throw new Error('Empty prompt after tokenization');
-
-        // Chunked prefill (512-token micro-chunks) keeps memory & wire frames bounded on long prompts.
-        let lastReply = null;
-        for (let offset = 0; offset < promptIds.length; offset += PREFILL_CHUNK_TOKENS) {
-          if (signal?.aborted) throw new Error('Request canceled');
-          const chunk = promptIds.slice(offset, offset + PREFILL_CHUNK_TOKENS);
-          lastReply = await this.#forwardAllStages(sessionId, {
-            tokenIds: chunk,
-            temperature,
-            topP,
-            seed: useSeed,
-          });
-        }
-
-        const generatedIds = [];
-        let emittedText = '';
-        let finishReason = 'length';
-        let pendingTruncate = null;
-        let kvLen = promptIds.length;
-
-        const emitNewTokens = async newIds => {
-          for (const id of newIds) {
-            if (this.#eosIds.has(id)) {
-              finishReason = 'stop';
-              return true;
-            }
-            generatedIds.push(id);
-            if (generatedIds.length >= maxTokens) {
-              finishReason = 'length';
-              return true;
-            }
-          }
-          if (onToken && generatedIds.length) {
-            const dec = await this.#headWorker.client.request(OP_FORWARD, {
-              helper: 'decode',
-              token_ids: generatedIds,
-            });
-            const fullText = dec.meta.text ?? '';
-            if (fullText.length > emittedText.length) {
-              const delta = fullText.slice(emittedText.length);
-              emittedText = fullText;
-              onToken(delta);
-            }
-          }
-          return false;
-        };
-
-        let firstTok = lastReply.tokens?.[0];
-        if (firstTok === undefined) throw new Error('Final stage returned no token');
-        firstTokenMs = Math.round(performance.now() - tStart);
-        let done = await emitNewTokens([firstTok]);
-        let nextInputTok = firstTok;
-        let draftSynced = false;
-
-        while (!done && generatedIds.length < maxTokens) {
-          if (signal?.aborted) throw new Error('Request canceled');
-
-          if (this.#hasDraft && maxTokens - generatedIds.length >= 2) {
-            const k = Math.min(DEFAULT_SPECULATIVE_K, maxTokens - generatedIds.length);
-            const draftSeedTokens = draftSynced ? [nextInputTok] : [...promptIds, nextInputTok];
-            const draftRes = await this.#headWorker.client.request(OP_FORWARD, {
-              helper: 'draft',
-              session_id: sessionId,
-              token_ids: draftSeedTokens,
-              k,
-              temperature,
-              top_p: topP,
-              seed: useSeed,
-              ...(pendingTruncate !== null ? { truncate_to: pendingTruncate } : {}),
-            });
-            draftSynced = true;
-            const draftIds = draftRes.meta.draft_ids ?? [];
-            if (draftIds.length) {
-              const verifyReply = await this.#forwardAllStages(sessionId, {
-                tokenIds: [nextInputTok, ...draftIds],
-                truncateTo: pendingTruncate,
-                draftIds,
-                temperature,
-                topP,
-                seed: useSeed,
-              });
-              const accepted = Number(verifyReply.accepted_count ?? 0);
-              specDrafted += draftIds.length;
-              specAccepted += accepted;
-              const emitted = verifyReply.tokens ?? [];
-              // Target KV cache advanced by (1 + draftIds.length), but only (1 + accepted) positions are valid!
-              kvLen += 1 + accepted;
-              pendingTruncate = accepted < draftIds.length ? kvLen : null;
-              done = await emitNewTokens(emitted);
-              nextInputTok = emitted.at(-1);
-              continue;
-            }
-          }
-
-          const stepReply = await this.#forwardAllStages(sessionId, {
-            tokenIds: [nextInputTok],
-            truncateTo: pendingTruncate,
-            temperature,
-            topP,
-            seed: useSeed,
-          });
-          kvLen += 1;
-          pendingTruncate = null;
-          const nextTok = stepReply.tokens?.[0];
-          if (nextTok === undefined) break;
-          done = await emitNewTokens([nextTok]);
-          nextInputTok = nextTok;
-        }
-
-        const finalDec = await this.#headWorker.client.request(OP_FORWARD, {
-          helper: 'decode',
-          token_ids: generatedIds,
-        });
-        const fullText = finalDec.meta.text ?? '';
-        if (onToken && fullText.length > emittedText.length) {
-          onToken(fullText.slice(emittedText.length));
-        }
-
-        const elapsedSec = Math.max(0.001, (performance.now() - tStart) / 1000);
-        const tokPerSec = Number((generatedIds.length / elapsedSec).toFixed(1));
-        this.#onStats?.({
-          tokens_per_second: tokPerSec,
-          first_token_ms: firstTokenMs,
-          speculative_accept_rate: specDrafted > 0 ? Number((specAccepted / specDrafted).toFixed(2)) : null,
-        });
-
-        return {
-          text: fullText,
-          finishReason,
-          usage: {
-            prompt_tokens: promptIds.length,
-            completion_tokens: generatedIds.length,
-            total_tokens: promptIds.length + generatedIds.length,
-          },
-        };
-      } finally {
-        await this.#closeSession(sessionId);
+    const sessionId = randomUUID();
+    const useSeed = seed ?? randomInt(1, 0x7fffffff);
+    const tStart = performance.now();
+    let firstTokenMs = null;
+    let specDrafted = 0;
+    let specAccepted = 0;
+    let specK = DEFAULT_SPECULATIVE_K;
+    let specPauseSteps = 0;
+    try {
+      if (signal?.aborted) throw new Error('Request canceled');
+      const tokRes = await this.#headWorker.client.request(OP_FORWARD, {
+        helper: 'tokenize',
+        messages,
+        ...(thinking === false ? { thinking: false } : {}),
+      });
+      const promptIds = tokRes.meta.token_ids ?? [];
+      if (Array.isArray(tokRes.meta.eos_token_ids)) {
+        for (const id of tokRes.meta.eos_token_ids) this.#eosIds.add(id);
       }
-    });
-    this.#serial = run.then(() => {}, () => {});
-    return run.finally(() => { this.#inFlight--; });
+      if (!promptIds.length) throw new Error('Empty prompt after tokenization');
+
+      // Chunked prefill (512-token micro-chunks) keeps memory & wire frames bounded on long prompts.
+      let lastReply = null;
+      for (let offset = 0; offset < promptIds.length; offset += PREFILL_CHUNK_TOKENS) {
+        if (signal?.aborted) throw new Error('Request canceled');
+        const chunk = promptIds.slice(offset, offset + PREFILL_CHUNK_TOKENS);
+        lastReply = await this.#forwardAllStages(sessionId, {
+          tokenIds: chunk,
+          temperature,
+          topP,
+          seed: useSeed,
+        });
+      }
+
+      const generatedIds = [];
+      let emittedText = '';
+      let pendingDecodeIds = [];
+      let finishReason = 'length';
+      let pendingTruncate = null;
+      let kvLen = promptIds.length;
+
+      const emitDelta = delta => {
+        if (!delta) return;
+        emittedText += delta;
+        onToken?.(delta);
+      };
+
+      const recordNewTokens = newIds => {
+        const accepted = [];
+        let hitStop = false;
+        for (const id of newIds) {
+          if (this.#eosIds.has(id)) {
+            finishReason = 'stop';
+            hitStop = true;
+            break;
+          }
+          generatedIds.push(id);
+          accepted.push(id);
+          if (generatedIds.length >= maxTokens) {
+            finishReason = 'length';
+            hitStop = true;
+            break;
+          }
+        }
+        if (onToken && accepted.length) pendingDecodeIds.push(...accepted);
+        return hitStop;
+      };
+
+      let firstTok = lastReply.tokens?.[0];
+      if (firstTok === undefined) throw new Error('Final stage returned no token');
+      firstTokenMs = Math.round(performance.now() - tStart);
+      let done = recordNewTokens([firstTok]);
+      let nextInputTok = firstTok;
+      let draftSynced = false;
+
+      while (!done && generatedIds.length < maxTokens) {
+        if (signal?.aborted) throw new Error('Request canceled');
+        const toDecode = pendingDecodeIds.length ? pendingDecodeIds : null;
+        pendingDecodeIds = [];
+
+        if (this.#hasDraft && specPauseSteps === 0 && maxTokens - generatedIds.length >= 2) {
+          const k = Math.min(specK, maxTokens - generatedIds.length);
+          const draftSeedTokens = draftSynced ? [nextInputTok] : [...promptIds, nextInputTok];
+          // Fused draft + Stage 0 forward in ONE single local RPC (zero extra IPC hop!).
+          const fused = await this.#headWorker.client.request(OP_FORWARD, {
+            helper: 'draft_and_forward',
+            session_id: sessionId,
+            next_token: nextInputTok,
+            draft_seed_tokens: draftSeedTokens,
+            k,
+            out_wire_dtype: this.#wireForSeqLen(1 + k),
+            ...(temperature > 0 ? { temperature } : {}),
+            ...(topP < 1 ? { top_p: topP } : {}),
+            ...(temperature > 0 ? { seed: useSeed } : {}),
+            ...(pendingTruncate !== null ? { truncate_to: pendingTruncate } : {}),
+            ...(toDecode ? { decode_prev_ids: toDecode } : {}),
+          });
+          if (fused.meta.decoded_delta) emitDelta(fused.meta.decoded_delta);
+          draftSynced = true;
+          const draftIds = fused.meta.draft_ids ?? [];
+          if (draftIds.length) {
+            const verifyReply = await this.#forwardFromStage1(sessionId, fused.meta, fused.payload, {
+              tokenIds: [nextInputTok, ...draftIds],
+              truncateTo: pendingTruncate,
+              draftIds,
+              temperature,
+              topP,
+              seed: useSeed,
+            });
+            const accepted = Number(verifyReply.accepted_count ?? 0);
+            specDrafted += draftIds.length;
+            specAccepted += accepted;
+            // Dynamically adapt draft length k to maximize tok/s and prevent slowdowns on low acceptance.
+            const rate = accepted / draftIds.length;
+            if (rate >= 0.85) specK = Math.min(8, specK + 1);
+            else if (rate < 0.35) specK = Math.max(2, specK - 1);
+            if (specDrafted >= 15 && (specAccepted / specDrafted) < 0.25) specPauseSteps = 8;
+
+            const emitted = verifyReply.tokens ?? [];
+            kvLen += 1 + accepted;
+            pendingTruncate = accepted < draftIds.length ? kvLen : null;
+            done = recordNewTokens(emitted);
+            nextInputTok = emitted.at(-1);
+            continue;
+          }
+        }
+        if (specPauseSteps > 0) specPauseSteps--;
+
+        const stepReply = await this.#forwardAllStages(sessionId, {
+          tokenIds: [nextInputTok],
+          truncateTo: pendingTruncate,
+          decodePrevIds: toDecode,
+          temperature,
+          topP,
+          seed: useSeed,
+          onDecodedDelta: emitDelta,
+        });
+        kvLen += 1;
+        pendingTruncate = null;
+        const nextTok = stepReply.tokens?.[0];
+        if (nextTok === undefined) break;
+        done = recordNewTokens([nextTok]);
+        nextInputTok = nextTok;
+      }
+
+      // Flush any final un-emitted token(s) once at end of generation.
+      const finalDec = await this.#headWorker.client.request(OP_FORWARD, {
+        helper: 'decode',
+        token_ids: generatedIds,
+      });
+      const fullText = finalDec.meta.text ?? '';
+      if (onToken && fullText.length > emittedText.length) {
+        onToken(fullText.slice(emittedText.length));
+      }
+
+      const elapsedSec = Math.max(0.001, (performance.now() - tStart) / 1000);
+      const tokPerSec = Number((generatedIds.length / elapsedSec).toFixed(1));
+      this.#onStats?.({
+        tokens_per_second: tokPerSec,
+        first_token_ms: firstTokenMs,
+        speculative_accept_rate: specDrafted > 0 ? Number((specAccepted / specDrafted).toFixed(2)) : null,
+      });
+
+      return {
+        text: fullText,
+        finishReason,
+        usage: {
+          prompt_tokens: promptIds.length,
+          completion_tokens: generatedIds.length,
+          total_tokens: promptIds.length + generatedIds.length,
+        },
+      };
+    } finally {
+      await this.#closeSession(sessionId);
+      this.#inFlight--;
+    }
   }
 
   async stop() {

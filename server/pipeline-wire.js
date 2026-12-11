@@ -39,20 +39,25 @@ export function toByteArray(buf) {
 }
 
 export function encodeFrame(op, meta = {}, payload = null, flags = 0) {
-  const metaBuf = Buffer.from(JSON.stringify(meta ?? {}), 'utf8');
-  if (metaBuf.length > MAX_META_BYTES) {
+  const metaStr = meta && Object.keys(meta).length ? JSON.stringify(meta) : '';
+  const metaLen = metaStr ? Buffer.byteLength(metaStr, 'utf8') : 0;
+  if (metaLen > MAX_META_BYTES) {
     throw new Error(`Pipeline frame metadata exceeds ${MAX_META_BYTES} bytes`);
   }
-  const payloadBuf = payload ? (Buffer.isBuffer(payload) ? payload : Buffer.from(payload.buffer, payload.byteOffset, payload.byteLength)) : Buffer.alloc(0);
-  if (payloadBuf.length > MAX_PAYLOAD_BYTES) {
+  const payloadBuf = payload ? (Buffer.isBuffer(payload) ? payload : Buffer.from(payload.buffer, payload.byteOffset, payload.byteLength)) : null;
+  const payloadLen = payloadBuf ? payloadBuf.length : 0;
+  if (payloadLen > MAX_PAYLOAD_BYTES) {
     throw new Error(`Pipeline frame payload exceeds ${MAX_PAYLOAD_BYTES} bytes`);
   }
-  const header = Buffer.allocUnsafe(FRAME_HEADER_BYTES);
-  header.writeUInt8(op & 0xff, 0);
-  header.writeUInt8(flags & 0xff, 1);
-  header.writeUInt32BE(metaBuf.length, 2);
-  header.writeUInt32BE(payloadBuf.length, 6);
-  return payloadBuf.length ? Buffer.concat([header, metaBuf, payloadBuf]) : Buffer.concat([header, metaBuf]);
+  // Single contiguous allocation — zero Buffer.concat copies on the hot decode path.
+  const out = Buffer.allocUnsafe(FRAME_HEADER_BYTES + metaLen + payloadLen);
+  out.writeUInt8(op & 0xff, 0);
+  out.writeUInt8(flags & 0xff, 1);
+  out.writeUInt32BE(metaLen, 2);
+  out.writeUInt32BE(payloadLen, 6);
+  if (metaLen) out.write(metaStr, FRAME_HEADER_BYTES, metaLen, 'utf8');
+  if (payloadLen) payloadBuf.copy(out, FRAME_HEADER_BYTES + metaLen);
+  return out;
 }
 
 // Writes `buf` to an iroh SendStream in bounded chunks so the JS event loop never stalls.
@@ -94,16 +99,18 @@ export async function readIrohFrame(recv) {
   const payloadLen = header.readUInt32BE(6);
   if (metaLen > MAX_META_BYTES) throw new Error(`Pipeline frame metadata too large (${metaLen})`);
   if (payloadLen > MAX_PAYLOAD_BYTES) throw new Error(`Pipeline frame payload too large (${payloadLen})`);
-  const metaRaw = metaLen ? await readIrohExact(recv, metaLen) : Buffer.alloc(0);
-  const payload = payloadLen ? await readIrohExact(recv, payloadLen) : Buffer.alloc(0);
+  // Coalesce meta + payload into ONE readIrohExact call (cuts N-API async wakeups by 33% per hop!).
+  const bodyLen = metaLen + payloadLen;
+  const body = bodyLen ? await readIrohExact(recv, bodyLen) : Buffer.alloc(0);
   let meta = {};
   if (metaLen) {
     try {
-      meta = JSON.parse(metaRaw.toString('utf8'));
+      meta = JSON.parse(body.toString('utf8', 0, metaLen));
     } catch {
       throw new Error('Malformed pipeline frame metadata JSON');
     }
   }
+  const payload = payloadLen ? body.subarray(metaLen, bodyLen) : Buffer.alloc(0);
   return { op, flags, meta, payload };
 }
 

@@ -59,11 +59,15 @@ def _create_backend(name: str, device: str = "auto"):
 
 class StageServer:
     def __init__(self, backend_name: str = "auto", device: str = "auto") -> None:
+        self.requested_backend = backend_name
+        self.device = device
         self.backend = _create_backend(backend_name, device=device)
         self.tokenizer: Optional[Any] = None
         self.eos_token_ids: set[int] = set()
         self.draft_backend: Optional[Any] = None
         self._draft_sessions: dict[str, int] = {}
+        # Per-session incremental detokenizer state: sid -> (last_tokens_list, emitted_text_len)
+        self._detok_state: dict[str, tuple[list[int], str]] = {}
 
     def _load_tokenizer(self, model_dir: str) -> None:
         from transformers import AutoTokenizer
@@ -113,6 +117,25 @@ class StageServer:
             return ""
         return self.tokenizer.decode(token_ids, skip_special_tokens=True)
 
+    def _decode_delta(self, session_id: str, new_ids: list[int]) -> str:
+        """O(1) incremental UTF-8/SentencePiece-safe detokenizer piggybacked on Stage 0 forward."""
+        if self.tokenizer is None or not new_ids:
+            return ""
+        prev_ids, prev_text = self._detok_state.get(session_id, ([], ""))
+        # Keep a small sliding window (last 12 tokens) so subword spaces & multi-byte UTF-8 join cleanly.
+        if len(prev_ids) > 12:
+            prev_ids = prev_ids[-8:]
+            prev_text = self.tokenizer.decode(prev_ids, skip_special_tokens=True)
+        merged = prev_ids + [int(x) for x in new_ids]
+        full = self.tokenizer.decode(merged, skip_special_tokens=True)
+        # Hold back trailing replacement char (incomplete multi-byte UTF-8 sequence) until next token.
+        if full.endswith("\ufffd"):
+            self._detok_state[session_id] = (merged, prev_text)
+            return ""
+        delta = full[len(prev_text) :] if full.startswith(prev_text) else self.tokenizer.decode(new_ids, skip_special_tokens=True)
+        self._detok_state[session_id] = (merged, full)
+        return delta
+
     def handle(self, op: int, meta: dict[str, Any], payload: bytes):
         if op == OP_INFO:
             info = self.backend.info()
@@ -129,15 +152,33 @@ class StageServer:
                 extra["max_seq_len"] = int(meta["max_seq_len"])
             if self.backend.backend_name == "mlx" and "quantize_bits" in meta:
                 extra["quantize_bits"] = int(meta["quantize_bits"])
-            info = self.backend.open(model_dir, start_layer, end_layer, **extra)
+            try:
+                info = self.backend.open(model_dir, start_layer, end_layer, **extra)
+            except Exception:
+                # Unified pool resilience: in --backend auto mode on Apple Silicon, if MLX does not
+                # support an exotic HF architecture yet, seamlessly fall back to PyTorch MPS/CPU!
+                if self.requested_backend == "auto" and self.backend.backend_name == "mlx":
+                    try:
+                        self.backend = _create_backend("torch", device=self.device)
+                        t_extra = {"max_seq_len": int(meta["max_seq_len"])} if "max_seq_len" in meta else {}
+                        info = self.backend.open(model_dir, start_layer, end_layer, **t_extra)
+                    except Exception:
+                        raise
+                else:
+                    raise
             if start_layer == 0:
-                self._load_tokenizer(model_dir)
+                try:
+                    self._load_tokenizer(model_dir)
+                except Exception:
+                    self.tokenizer = None
                 draft_dir = meta.get("draft_dir")
                 if draft_dir:
-                    dcfg = json.loads((Path(draft_dir) / "config.json").read_text())
+                    dcfg_raw = json.loads((Path(draft_dir) / "config.json").read_text())
+                    dcfg = dcfg_raw.get("text_config") or dcfg_raw
                     d_layers = int(dcfg["num_hidden_layers"])
                     self.draft_backend = _create_backend(self.backend.backend_name)
-                    self.draft_backend.open(str(draft_dir), 0, d_layers)
+                    d_extra = {"quantize_bits": 4} if self.draft_backend.backend_name == "mlx" else {}
+                    self.draft_backend.open(str(draft_dir), 0, d_layers, **d_extra)
             info["eos_token_ids"] = sorted(self.eos_token_ids)
             info["has_draft"] = self.draft_backend is not None
             return OP_OK, info, b""
@@ -183,7 +224,57 @@ class StageServer:
                     cur = [nxt]
                 return OP_OK, {"draft_ids": draft_ids}, b""
 
+            if helper == "draft_and_forward":
+                sid = str(meta["session_id"])
+                decoded_delta = ""
+                if meta.get("decode_prev_ids"):
+                    decoded_delta = self._decode_delta(sid, meta["decode_prev_ids"])
+                draft_ids: list[int] = []
+                if self.draft_backend is not None:
+                    k = int(meta.get("k", 5))
+                    truncate_to = meta.get("truncate_to")
+                    if truncate_to is not None:
+                        self.draft_backend.truncate(sid, int(truncate_to))
+                    cur = [int(x) for x in meta.get("draft_seed_tokens", [])]
+                    temperature = float(meta.get("temperature", 0.0))
+                    top_p = float(meta.get("top_p", 1.0))
+                    seed = meta.get("seed")
+                    for _ in range(k):
+                        d_meta, _ = self.draft_backend.forward(
+                            {
+                                "session_id": sid,
+                                "token_ids": cur,
+                                "temperature": temperature,
+                                "top_p": top_p,
+                                "seed": seed,
+                            },
+                            b"",
+                        )
+                        nxt = int(d_meta["tokens"][0])
+                        draft_ids.append(nxt)
+                        if nxt in self.eos_token_ids:
+                            break
+                        cur = [nxt]
+                next_tok = int(meta["next_token"])
+                fwd_meta = {
+                    "session_id": sid,
+                    "token_ids": [next_tok] + draft_ids,
+                    "out_wire_dtype": meta.get("out_wire_dtype", "mxfp8"),
+                }
+                if meta.get("truncate_to") is not None:
+                    fwd_meta["truncate_to"] = meta["truncate_to"]
+                out_meta, out_payload = self.backend.forward(fwd_meta, b"")
+                out_meta["draft_ids"] = draft_ids
+                if decoded_delta:
+                    out_meta["decoded_delta"] = decoded_delta
+                return OP_OK, out_meta, out_payload
+
+            decoded_delta = ""
+            if meta.get("decode_prev_ids"):
+                decoded_delta = self._decode_delta(str(meta["session_id"]), meta["decode_prev_ids"])
             out_meta, out_payload = self.backend.forward(meta, payload)
+            if decoded_delta:
+                out_meta["decoded_delta"] = decoded_delta
             return OP_OK, out_meta, out_payload
 
         if op == OP_TRUNCATE:
@@ -197,6 +288,7 @@ class StageServer:
 
         if op == OP_CLOSE:
             sid = str(meta["session_id"])
+            self._detok_state.pop(sid, None)
             res = self.backend.close(sid)
             if self.draft_backend is not None:
                 self.draft_backend.close(sid)
