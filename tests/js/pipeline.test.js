@@ -11,6 +11,8 @@ import {
   OP_FORWARD,
   PIPELINE_MAGIC,
   computeLayerSplits,
+  computePayoutShares,
+  computeShieldedLayerSplits,
   encodeFrame,
   planReplicas,
   toByteArray,
@@ -118,8 +120,8 @@ test('two paired Sidecar nodes run a 2-stage pipeline over iroh QUIC with stream
   assert.equal((await request(head, 'POST', '/api/cluster/pair', { peer_id: helperId, code })).status, 200);
   assert.equal((await request(head, 'PUT', '/api/settings', { pipeline_helpers: [helperId] })).status, 200);
 
-  // Start the 2-stage pipeline across real iroh QUIC!
-  const started = await request(head, 'POST', '/api/pipeline/start', {});
+  // Start the 2-stage unshielded pipeline across real iroh QUIC!
+  const started = await request(head, 'POST', '/api/pipeline/start', { shielded: false });
   assert.equal(started.status, 200, JSON.stringify(started.body));
   const pState = started.body.pipeline;
   assert.equal(pState.status, 'running');
@@ -221,7 +223,7 @@ test('3-stage multi-GPU pipeline spans 3 paired Sidecar nodes over iroh QUIC and
   }
   await request(head, 'PUT', '/api/settings', { pipeline_helpers: [h1Id, h2Id] });
 
-  const started = await request(head, 'POST', '/api/pipeline/start', {});
+  const started = await request(head, 'POST', '/api/pipeline/start', { shielded: false });
   assert.equal(started.status, 200, JSON.stringify(started.body));
   assert.equal(started.body.pipeline.stages.length, 3);
   assert.equal(started.body.pipeline.stages[0].start_layer, 0);
@@ -238,7 +240,7 @@ test('3-stage multi-GPU pipeline spans 3 paired Sidecar nodes over iroh QUIC and
 
   // Also verify parallel multi-replica scale-out: 2 helpers with stagesPerReplica=2 run 2 parallel 2-stage replicas!
   assert.equal((await request(head, 'POST', '/api/pipeline/stop', {})).status, 200);
-  const startedReplicas = await request(head, 'POST', '/api/pipeline/start', { stagesPerReplica: 2 });
+  const startedReplicas = await request(head, 'POST', '/api/pipeline/start', { stagesPerReplica: 2, shielded: false });
   assert.equal(startedReplicas.status, 200, JSON.stringify(startedReplicas.body));
   assert.equal(startedReplicas.body.pipeline.replicas, 2);
   const [r1, r2] = await Promise.all([
@@ -415,7 +417,7 @@ test('3-node direct ring chaining (Head -> Helper 1 -> Helper 2) and concurrent 
   assert.equal((await request(helper1, 'POST', '/api/cluster/pair', { peer_id: h2Id, code: h2Code })).status, 200);
   await request(head, 'PUT', '/api/settings', { pipeline_helpers: [h1Id, h2Id] });
 
-  const started = await request(head, 'POST', '/api/pipeline/start', {});
+  const started = await request(head, 'POST', '/api/pipeline/start', { shielded: false });
   assert.equal(started.status, 200, JSON.stringify(started.body));
   assert.equal(started.body.pipeline.ring_chained, true, 'Expected direct stage-to-stage ring chaining H1 -> H2');
   assert.equal(started.body.pipeline.stages.length, 3);
@@ -434,6 +436,101 @@ test('3-node direct ring chaining (Head -> Helper 1 -> Helper 2) and concurrent 
     assert.equal(r.choices[0].message.content, 'Sidecar runs fast across GPUs!');
   }
   assert.equal((await request(head, 'POST', '/api/pipeline/stop', {})).status, 200);
+});
+
+test('Head-and-Tail Shielded privacy mode + Symmetric Co-op helper access + exact 10,000 bps payout split', async t => {
+  const sPlan = computeShieldedLayerSplits(28, [
+    { measured_gbps: 400, vram_mb: 16384 },
+    { measured_gbps: 400, vram_mb: 16384 },
+  ]);
+  assert.equal(sPlan.head.start_layer, 0);
+  assert.equal(sPlan.head.end_layer, sPlan.middles[0].start_layer);
+  assert.equal(sPlan.middles[0].end_layer, sPlan.tail.start_layer);
+  assert.equal(sPlan.tail.end_layer, 28);
+  const shares = computePayoutShares([
+    { peer_id: 'head', ...sPlan.head },
+    { peer_id: 'helper', ...sPlan.middles[0] },
+    { peer_id: 'head', ...sPlan.tail },
+  ]);
+  assert.equal(shares.reduce((s, x) => s + x.share_bps, 0), 10000);
+  assert.equal(shares.length, 2);
+
+  const relay = await startRelay(t);
+  const cacheDir = await mkdtemp(join(tmpdir(), 'sidecar-shielded-'));
+  t.after(() => rm(cacheDir, { recursive: true, force: true }));
+  const snapshotDir = await createFakeSnapshot(cacheDir, 'TestOrg/Private-70B', 'abcd1234567890ef', 28);
+
+  const helper = await startNode(t, { ...ALONE, nostr_relays: [relay.url], nickname: 'ShieldHelper', pipeline_helper: true }, undefined, {
+    pipelineWorkerCommand: MOCK_WORKER,
+    hfCacheDir: cacheDir,
+  });
+  const head = await startNode(t, { ...ALONE, nostr_relays: [relay.url], nickname: 'ShieldHead', pipeline_model_dir: snapshotDir }, undefined, {
+    pipelineWorkerCommand: MOCK_WORKER,
+    hfCacheDir: cacheDir,
+  });
+
+  const helperId = helper.sidecar.peerId;
+  await stateWhen(head, s => s.peers.some(p => p.peer_id === helperId));
+  await request(helper, 'POST', '/api/cluster/pairing', {});
+  const code = helper.sidecar.state().cluster.pairing.code;
+  assert.equal((await request(head, 'POST', '/api/cluster/pair', { peer_id: helperId, code })).status, 200);
+  await request(head, 'PUT', '/api/settings', { pipeline_helpers: [helperId] });
+
+  // Start with defaults (pipeline_shielded=true, pipeline_symmetric_access=true)!
+  const started = await request(head, 'POST', '/api/pipeline/start', {});
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  const p = started.body.pipeline;
+  assert.equal(p.shielded, true, 'Shielded mode should be ON by default');
+  assert.equal(p.symmetric_access, true, 'Symmetric co-op access should be ON by default');
+  assert.equal(p.stages.length, 3, 'Shielded 2-machine pipeline has Head + Remote Middle + Local Tail');
+  assert.equal(p.stages[0].role, 'local');
+  assert.equal(p.stages[1].role, 'remote');
+  assert.equal(p.stages[2].role, 'local-tail');
+  assert.equal(p.stages[0].peer_id, p.stages[2].peer_id);
+  assert.equal(p.payout_shares.reduce((s, x) => s + x.share_bps, 0), 10000);
+
+  // Run 4 concurrent batched chats on Head (exercises OP_FORWARD + OP_FORWARD_BATCH in shielded mode).
+  const headReplies = await Promise.all(
+    [1, 2, 3, 4].map(i =>
+      fetch(`${p.url}/chat/completions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: p.model, messages: [{ role: 'user', content: `secret prompt ${i}` }], max_tokens: 16 }),
+      }).then(r => r.json()),
+    ),
+  );
+  for (const r of headReplies) {
+    assert.equal(r.choices[0].message.content, 'Sidecar runs fast across GPUs!');
+  }
+
+  // Verify Symmetric Co-op Access: Helper's OWN EngineRegistry automatically discovers the pooled model!
+  const helperHelping = helper.sidecar.state().pipeline.helping[0];
+  assert.equal(helperHelping.shielded, true);
+  assert.ok(helperHelping.coop_url, 'Helper should expose a local co-op OpenAI URL automatically');
+  await stateWhen(helper, s => s.engines.some(e => e.url === helperHelping.coop_url && e.models.length > 0));
+  const coopEngine = helper.sidecar.state().engines.find(e => e.url === helperHelping.coop_url);
+  assert.equal(coopEngine.cluster?.mode, 'pipeline-coop');
+
+  // Helper chats with the pooled model directly through its OWN local co-op endpoint (JSON & SSE)!
+  const coopJson = await fetch(`${helperHelping.coop_url}/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ model: p.model, messages: [{ role: 'user', content: 'hi from helper' }], max_tokens: 16 }),
+  }).then(r => r.json());
+  assert.equal(coopJson.choices[0].message.content, 'Sidecar runs fast across GPUs!');
+
+  const coopStreamRes = await fetch(`${helperHelping.coop_url}/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ model: p.model, messages: [{ role: 'user', content: 'stream from helper' }], max_tokens: 16, stream: true }),
+  });
+  assert.equal(coopStreamRes.status, 200);
+  const sseText = await coopStreamRes.text();
+  assert.match(sseText, /Sidecar/);
+  assert.match(sseText, /\[DONE\]/);
+
+  assert.equal((await request(head, 'POST', '/api/pipeline/stop', {})).status, 200);
+  await stateWhen(helper, s => s.pipeline.helping.length === 0);
 });
 
 const LIVE_MLX_PY = process.env.SIDECAR_PIPELINE_MLX_PYTHON;
@@ -472,7 +569,7 @@ test('LIVE cross-vendor Apple MLX Stage 0 -> PyTorch Stage 1 over two real Sidec
   assert.equal((await request(head, 'POST', '/api/cluster/pair', { peer_id: helperId, code })).status, 200);
   await request(head, 'PUT', '/api/settings', { pipeline_helpers: [helperId] });
 
-  const started = await request(head, 'POST', '/api/pipeline/start', {});
+  const started = await request(head, 'POST', '/api/pipeline/start', { shielded: false });
   assert.equal(started.status, 200, JSON.stringify(started.body));
   const { stages, url } = started.body.pipeline;
   assert.equal(stages[0].backend, 'mlx');
@@ -505,6 +602,7 @@ test('LIVE cross-vendor Apple MLX Stage 0 -> PyTorch Stage 1 over two real Sidec
   const startedSpec = await request(head, 'POST', '/api/pipeline/start', {
     draftDir: LIVE_MODEL_DIR,
     quantizeBits: 4,
+    shielded: false,
   });
   assert.equal(startedSpec.status, 200, JSON.stringify(startedSpec.body));
   const specRes = await fetch(`${startedSpec.body.pipeline.url}/chat/completions`, {
@@ -555,7 +653,7 @@ test('LIVE 3-node Direct TLS 1.3 Ring Chaining (MLX -> MLX -> PyTorch) + 4-user 
   assert.equal((await request(h1, 'POST', '/api/cluster/pair', { peer_id: h2Id, code: h2Code })).status, 200);
   await request(head, 'PUT', '/api/settings', { pipeline_helpers: [h1Id, h2Id] });
 
-  const started = await request(head, 'POST', '/api/pipeline/start', { speculative_mode: 'off' });
+  const started = await request(head, 'POST', '/api/pipeline/start', { speculative_mode: 'off', shielded: false });
   assert.equal(started.status, 200, JSON.stringify(started.body));
   const p = started.body.pipeline;
   assert.equal(p.stages.length, 3);
@@ -584,5 +682,71 @@ test('LIVE 3-node Direct TLS 1.3 Ring Chaining (MLX -> MLX -> PyTorch) + 4-user 
     assert.ok((r.choices?.[0]?.message?.content || '').length > 10);
   }
   t.diagnostic(`LIVE 3-NODE DIRECT TLS 1.3 RING (MLX -> MLX -> PyTorch, B=4): ${(totalToks / dt).toFixed(1)} tok/s across ${p.stages.map(s => `${s.backend}[${s.start_layer}..${s.end_layer})`).join(' -> ')}`);
+  assert.equal((await request(head, 'POST', '/api/pipeline/stop', {})).status, 200);
+});
+
+test('LIVE Head-and-Tail Shielded Direct TLS 1.3 (MLX Head -> PyTorch Middle -> MLX Tail) + Symmetric Helper Co-op Chat', {
+  skip: !(LIVE_MLX_PY && LIVE_TORCH_PY && LIVE_MODEL_DIR) ? 'set SIDECAR_PIPELINE_MLX_PYTHON, SIDECAR_PIPELINE_TORCH_PYTHON, SIDECAR_PIPELINE_MODEL' : false,
+}, async t => {
+  const relay = await startRelay(t);
+  const helper = await startNode(t, {
+    ...ALONE, nostr_relays: [relay.url], nickname: 'LiveShieldHelper', pipeline_helper: true, pipeline_backend: 'torch', pipeline_model_dir: LIVE_MODEL_DIR,
+  }, undefined, { pipelineWorkerCommand: [LIVE_TORCH_PY, DEFAULT_STAGE_SERVER] });
+  const head = await startNode(t, {
+    ...ALONE, nostr_relays: [relay.url], nickname: 'LiveShieldHead', pipeline_backend: 'mlx', pipeline_model_dir: LIVE_MODEL_DIR,
+  }, undefined, { pipelineWorkerCommand: [LIVE_MLX_PY, DEFAULT_STAGE_SERVER] });
+
+  const helperId = helper.sidecar.peerId;
+  await stateWhen(head, s => s.peers.some(p => p.peer_id === helperId));
+  await request(helper, 'POST', '/api/cluster/pairing', {});
+  const code = helper.sidecar.state().cluster.pairing.code;
+  assert.equal((await request(head, 'POST', '/api/cluster/pair', { peer_id: helperId, code })).status, 200);
+  await request(head, 'PUT', '/api/settings', { pipeline_helpers: [helperId] });
+
+  // Start with DEFAULT shielded=true and symmetric_access=true!
+  const started = await request(head, 'POST', '/api/pipeline/start', { speculative_mode: 'off' });
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  const p = started.body.pipeline;
+  assert.equal(p.shielded, true);
+  assert.equal(p.direct_transport, true);
+  assert.equal(p.stages.length, 3);
+  assert.equal(p.stages[0].role, 'local');
+  assert.equal(p.stages[1].role, 'remote');
+  assert.equal(p.stages[2].role, 'local-tail');
+
+  // 1. Head runs a real shielded chat (PyTorch helper ONLY runs middle layers and never sees prompt or output tokens!).
+  const t0 = performance.now();
+  const rHead = await fetch(`${p.url}/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      model: p.model,
+      messages: [{ role: 'user', content: 'Explain what a motorcycle sidecar is in one short sentence.' }],
+      max_tokens: 32,
+      temperature: 0,
+      chat_template_kwargs: { enable_thinking: false },
+    }),
+  }).then(r => r.json());
+  const dt = (performance.now() - t0) / 1000;
+  const reply = rHead.choices?.[0]?.message?.content || '';
+  assert.match(reply.toLowerCase(), /sidecar|motorcycle|wheel|attach/);
+  const tps = (rHead.usage?.completion_tokens || 0) / dt;
+
+  // 2. Helper chats with the exact same pooled model via its auto-registered co-op OpenAI endpoint!
+  const coopUrl = helper.sidecar.state().pipeline.helping[0]?.coop_url;
+  assert.ok(coopUrl, 'Helper should expose co-op URL');
+  const rCoop = await fetch(`${coopUrl}/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      model: p.model,
+      messages: [{ role: 'user', content: 'Name two planets in our solar system.' }],
+      max_tokens: 24,
+      temperature: 0,
+      chat_template_kwargs: { enable_thinking: false },
+    }),
+  }).then(r => r.json());
+  assert.ok((rCoop.choices?.[0]?.message?.content || '').length > 5);
+  t.diagnostic(`LIVE SHIELDED DIRECT TLS 1.3 (${p.stages.map(s => `${s.role}:${s.backend}[${s.start_layer}..${s.end_layer})`).join(' -> ')}): ${tps.toFixed(1)} tok/s | Head reply: ${JSON.stringify(reply)} | Helper co-op reply: ${JSON.stringify(rCoop.choices[0].message.content)}`);
   assert.equal((await request(head, 'POST', '/api/pipeline/stop', {})).status, 200);
 });

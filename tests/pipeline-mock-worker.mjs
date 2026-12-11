@@ -42,7 +42,12 @@ let state = {
   num_layers: 0,
   hidden_size: 32,
   has_draft: false,
+  shielded: false,
+  tail_start_layer: null,
+  tail_end_layer: null,
+  saw_sensitive_tokens: false,
   sessions: new Map(), // sid -> { len }
+  tail_sessions: new Map(), // sid -> { len }
 };
 
 function handle(op, meta, payload) {
@@ -62,6 +67,8 @@ function handle(op, meta, payload) {
       hidden_size: state.hidden_size,
       eos_token_ids: [EOS],
       has_draft: state.has_draft,
+      shielded: state.shielded,
+      saw_sensitive_tokens: state.saw_sensitive_tokens,
     }, null];
   }
 
@@ -73,12 +80,22 @@ function handle(op, meta, payload) {
     state.num_layers = Number(cfg.num_hidden_layers);
     state.hidden_size = Number(cfg.hidden_size) || 32;
     state.has_draft = Boolean(meta.draft_dir);
+    state.shielded = meta.tail_start_layer !== undefined && meta.tail_start_layer !== null;
+    state.tail_start_layer = state.shielded ? Number(meta.tail_start_layer) : null;
+    state.tail_end_layer = state.shielded ? Number(meta.tail_end_layer) : null;
+    state.saw_sensitive_tokens = false;
     state.sessions.clear();
-    return handle(OP_INFO, {}, null);
+    state.tail_sessions.clear();
+    const [, infoMeta] = handle(OP_INFO, {}, null);
+    if (state.shielded) {
+      infoMeta.tail_info = { ...infoMeta, start_layer: state.tail_start_layer, end_layer: state.tail_end_layer };
+    }
+    return [OP_OK, infoMeta, null];
   }
 
   if (op === OP_CLOSE) {
     state.sessions.delete(meta.session_id);
+    state.tail_sessions.delete(meta.session_id);
     return [OP_OK, { session_id: meta.session_id, closed: true }, null];
   }
 
@@ -86,14 +103,23 @@ function handle(op, meta, payload) {
     const s = state.sessions.get(meta.session_id) ?? { len: 0 };
     s.len = Number(meta.new_len);
     state.sessions.set(meta.session_id, s);
+    if (state.shielded) {
+      const ts = state.tail_sessions.get(meta.session_id) ?? { len: 0 };
+      ts.len = Number(meta.new_len);
+      state.tail_sessions.set(meta.session_id, ts);
+    }
     return [OP_OK, { session_id: meta.session_id, seq_len: s.len }, null];
   }
 
   if (op === OP_FORWARD_BATCH) {
     const sids = meta.session_ids ?? [];
     const B = sids.length;
-    const isFirst = state.start_layer === 0;
-    const isLast = state.end_layer === state.num_layers;
+    const isTail = Boolean(meta.tail_stage);
+    const isFirst = !isTail && state.start_layer === 0;
+    const isLast = isTail || state.end_layer === state.num_layers;
+    if (!isFirst && !isLast && (meta.token_ids || meta.draft_ids || meta.tree_tokens)) {
+      state.saw_sensitive_tokens = true;
+    }
     const stride = payload && B > 0 ? Math.floor(payload.length / B) : 0;
     const chunks = [];
     const tokens = [];
@@ -103,6 +129,7 @@ function handle(op, meta, payload) {
         seq_len: 1,
         wire_dtype: meta.wire_dtype || 'bf16',
         out_wire_dtype: meta.out_wire_dtype || meta.wire_dtype || 'bf16',
+        ...(isTail ? { helper: 'tail_forward' } : {}),
         ...(isFirst ? { token_ids: [meta.token_ids[i]] } : {}),
       };
       const subPay = isFirst ? null : payload.subarray(i * stride, (i + 1) * stride);
@@ -139,20 +166,25 @@ function handle(op, meta, payload) {
       return [rop, { ...rmeta, draft_ids: draftIds }, rpay];
     }
 
+    const isTail = meta.helper === 'tail_forward';
     const sid = meta.session_id;
-    const sess = state.sessions.get(sid) ?? { len: 0 };
+    const sessMap = isTail ? state.tail_sessions : state.sessions;
+    const sess = sessMap.get(sid) ?? { len: 0 };
     if (meta.truncate_to !== undefined && meta.truncate_to !== null) {
       sess.len = Number(meta.truncate_to);
     }
-    const isFirst = state.start_layer === 0;
-    const isLast = state.end_layer === state.num_layers;
+    const isFirst = !isTail && state.start_layer === 0;
+    const isLast = isTail || state.end_layer === state.num_layers;
+    if (!isFirst && !isLast && (meta.token_ids || meta.draft_ids || meta.tree_tokens)) {
+      state.saw_sensitive_tokens = true;
+    }
     const seqLen = isFirst ? (meta.token_ids?.length ?? 1) : Number(meta.seq_len ?? 1);
     const outWire = meta.out_wire_dtype || meta.wire_dtype || (seqLen > 1 ? 'mxfp8' : 'bf16');
 
     // Deterministic activation bytes carrying the current step count across stages.
     const startLen = sess.len;
     sess.len += seqLen;
-    state.sessions.set(sid, sess);
+    sessMap.set(sid, sess);
 
     if (!isLast) {
       const bytesPerTok = outWire === 'mxfp8' ? state.hidden_size + (state.hidden_size / 32) : state.hidden_size * 2;

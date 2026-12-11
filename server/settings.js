@@ -229,6 +229,12 @@ export const DEFAULT_SETTINGS = {
   pipeline_draft_dir: '',
   pipeline_helpers: [],
   pipeline_wire_dtype: 'auto',
+  // Head-and-Tail Shielded Privacy Mode: keeps prompt embedding + first layers AND final layers +
+  // lm_head + sampling on this device so remote helpers NEVER see plaintext prompts or output tokens.
+  pipeline_shielded: true,
+  // Symmetric Co-op Access: peers contributing layers to a cluster automatically get access to chat
+  // with the pooled model through their own Sidecar Chat & local OpenAI endpoint.
+  pipeline_symmetric_access: true,
 };
 
 function isUrl(value, protocols) {
@@ -350,6 +356,8 @@ const RULES = {
   pipeline_draft_dir: [v => v === '' || (typeof v === 'string' && v.length <= MAX_PATH_LENGTH && !v.includes('\0') && isAbsolute(v)), 'Must be an absolute draft model folder path, or empty for none'],
   pipeline_helpers: [isPeerIdList, `Must be a list of at most ${MAX_OWN_MACHINES} peer ids`],
   pipeline_wire_dtype: [v => ['auto', 'bf16', 'mxfp8'].includes(v), 'Must be one of auto, bf16, or mxfp8'],
+  pipeline_shielded: boolean,
+  pipeline_symmetric_access: boolean,
 };
 
 // What must hold between settings that are each acceptable, as [setting to blame, whether it holds, reason].

@@ -565,8 +565,8 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
     radial-gradient(120% 90% at 50% 50%, transparent 55%, light-dark(rgba(27,37,52,0.06), rgba(0,0,0,0.38))),
     light-dark(#fbfcfd, #13161a); }
 .welcome-step { flex: 1; display: grid; grid-template-rows: auto 1fr auto; justify-items: center; gap: 12px; min-width: 0; }
-.welcome-brand { display: inline-flex; align-items: center; gap: 9px; font: 650 15px/1 var(--display); letter-spacing: -0.01em; color: var(--text-secondary); }
-.welcome-brand img { width: 26px; height: 26px; display: block; }
+.welcome-brand { display: inline-flex; align-items: center; gap: 11px; font: 700 24px/1 var(--display); letter-spacing: -0.025em; color: var(--text-primary); }
+.welcome-brand img { width: 36px; height: 36px; display: block; }
 .welcome-main { align-self: center; display: flex; flex-direction: column; align-items: center; width: 100%; }
 .welcome-art { display: block; width: min(620px, 100%); height: auto; aspect-ratio: 640 / 290; }
 .welcome-title { max-width: 560px; margin-top: 4px; font: 700 46px/1.04 var(--display); letter-spacing: -0.035em; color: var(--text-primary); text-wrap: balance; }
@@ -1118,6 +1118,11 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
           <option value="bf16">Lossless BF16 everywhere</option>
           <option value="mxfp8">MXFP8 everywhere (48% smaller)</option>
         </select>
+        <label>Privacy &amp; Co-op access</label>
+        <div class="choices">
+          <label class="choice"><input type="checkbox" id="c-pipeline_shielded" data-cluster-setting="pipeline_shielded"><span class="choice-main"><strong>Shield prompts &amp; replies on this machine (Head-and-Tail)</strong><span>Keeps input embeddings, final layers, and output sampling local so remote helpers only run middle layers and never see raw prompt or output tokens.</span></span></label>
+          <label class="choice"><input type="checkbox" id="c-pipeline_symmetric_access" data-cluster-setting="pipeline_symmetric_access"><span class="choice-main"><strong>Give layer contributors access to the pooled model</strong><span>Every helper serving layers automatically sees the full pooled model in its own Chat and API.</span></span></label>
+        </div>
         <label>Pipeline helpers for this machine</label><div class="choices" id="pipeline-helpers"></div>
         <label>Pipeline engine</label>
         <div class="inline"><span class="state" id="pipeline-engine-state"></span><button type="button" class="btn" id="pipeline-start">Start pipeline</button><button type="button" class="btn" id="pipeline-stop">Stop pipeline</button></div>
@@ -6116,12 +6121,14 @@ function renderCluster() {
   // Encrypted multi-vendor Pipeline Cluster (Apple MLX + NVIDIA CUDA + AMD ROCm)
   const pipeline = state.pipeline;
   if (pipeline) {
-    for (const key of ['pipeline_helper']) if (!savingCluster.has(key)) $(`c-${key}`).checked = Boolean(settings[key]);
+    for (const key of ['pipeline_helper', 'pipeline_shielded', 'pipeline_symmetric_access']) {
+      if (!savingCluster.has(key)) $(`c-${key}`).checked = Boolean(settings[key]);
+    }
     for (const key of ['pipeline_backend', 'pipeline_python', 'pipeline_model_dir', 'pipeline_draft_dir', 'pipeline_wire_dtype']) {
       if (!savingCluster.has(key) && document.activeElement !== $(`c-${key}`)) $(`c-${key}`).value = settings[key] ?? '';
     }
     $('pipeline-helping').textContent = pipeline.helping.length
-      ? pipeline.helping.map(h => `Serving layers ${h.start_layer ?? '?'}–${h.end_layer ?? '?'} of ${h.model ?? 'pending'} for ${machineName(h.peer_id)} (${h.backend}/${h.device})`).join('; ')
+      ? pipeline.helping.map(h => `Serving layers ${h.start_layer ?? '?'}–${h.end_layer ?? '?'} of ${h.model ?? 'pending'} for ${machineName(h.peer_id)} (${h.backend}/${h.device}${h.shielded ? ', shielded' : ''}${h.coop_url ? ', co-op model available in your Chat' : ''})`).join('; ')
       : settings.pipeline_helper ? 'Ready for encrypted iroh QUIC pipeline streams from your paired machines' : 'Off';
     part('pipeline-helpers').html = cluster.machines.map(machine => `<label class="choice">
         <input type="checkbox" data-pipeline-helper="${esc(machine.peer_id)}"${(settings.pipeline_helpers ?? []).includes(machine.peer_id) ? ' checked' : ''}>
@@ -6132,9 +6139,9 @@ function renderCluster() {
     $('pipeline-engine-state').textContent = pLabel;
     $('pipeline-start').disabled = pipeline.status === 'running' || pipeline.status === 'starting';
     $('pipeline-stop').disabled = pipeline.status === 'stopped' || pipeline.status === 'failed';
-    const stageSummary = pipeline.stages.map(s => `${s.role === 'local' ? 'This machine' : machineName(s.peer_id)} [${s.start_layer}..${s.end_layer}, ${s.backend}/${s.device}${s.measured_gbps ? `, ${s.measured_gbps} GB/s` : ''}${s.quantized_bits ? `, ${s.quantized_bits}b` : ''}]`).join(' → ');
+    const stageSummary = pipeline.stages.map(s => `${s.role === 'local' ? 'This machine (head)' : s.role === 'local-tail' ? 'This machine (tail)' : machineName(s.peer_id)} [${s.start_layer}..${s.end_layer}, ${s.backend}/${s.device}${s.measured_gbps ? `, ${s.measured_gbps} GB/s` : ''}${s.quantized_bits ? `, ${s.quantized_bits}b` : ''}]`).join(' → ');
     const metrics = pipeline.metrics ? ` · ${pipeline.metrics.tokens_per_second} tok/s${pipeline.metrics.first_token_ms != null ? ` · ${pipeline.metrics.first_token_ms}ms TTFT` : ''}${pipeline.metrics.speculative_accept_rate != null ? ` · ${Math.round(pipeline.metrics.speculative_accept_rate * 100)}% spec accept` : ''}` : '';
-    const transportNote = `${pipeline.direct_transport ? ' · Direct TLS 1.3' : ''}${pipeline.ring_chained ? ' · Ring' : ''}${pipeline.failover_count ? ` · ${pipeline.failover_count} failover` : ''}`;
+    const transportNote = `${pipeline.shielded ? ' · Shielded (prompts/replies stay local)' : ''}${pipeline.direct_transport ? ' · Direct TLS 1.3' : ''}${pipeline.ring_chained ? ' · Ring' : ''}${pipeline.failover_count ? ` · ${pipeline.failover_count} failover` : ''}`;
     const replicaNote = pipeline.replicas > 1 ? ` · ${pipeline.replicas} parallel replicas` : '';
     $('pipeline-engine-note').textContent = pipeline.status === 'running'
       ? `Serving ${pipeline.model}${pipeline.speculative ? ` (${pipeline.speculative_mode || 'speculative'})` : ''}${transportNote}${replicaNote}${metrics} at ${pipeline.url}: ${stageSummary}. Listed with your models.`

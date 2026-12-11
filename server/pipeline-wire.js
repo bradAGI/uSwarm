@@ -11,6 +11,9 @@
 // extra handshake overhead.
 
 export const PIPELINE_MAGIC = Buffer.from('SP01', 'ascii');
+// Secondary iroh QUIC stream magic for Symmetric Co-op Chat (helpers automatically get access to
+// chat with the pooled model they contribute layers to).
+export const COOP_MAGIC = Buffer.from('SP02', 'ascii');
 
 export const OP_INFO = 1;
 export const OP_OPEN = 2;
@@ -254,6 +257,72 @@ export function computeLayerSplits(numLayers, stageProfiles, explicitSplitLayer 
     cursor += count;
   }
   return splits;
+}
+
+// Head-and-Tail Shielded layer split: keeps BOTH the opening layers + embed_tokens AND the closing
+// layers + lm_head + sampling on the requester's local Head device, while remote helpers only run
+// middle transformer layers (so remote peers NEVER receive plaintext prompts or output tokens!).
+// Returns `{ head: { start_layer, end_layer }, middles: [{ start_layer, end_layer }...], tail: { start_layer, end_layer } }`.
+export function computeShieldedLayerSplits(numLayers, stageProfiles) {
+  const n = stageProfiles.length;
+  if (!Number.isInteger(numLayers) || numLayers < 3) {
+    throw new Error('Shielded Head-and-Tail mode requires at least 3 layers');
+  }
+  if (n < 2) throw new Error('Shielded mode requires Head plus at least 1 remote helper');
+  if (n + 1 > numLayers) {
+    throw new Error(`Cannot shield-split ${numLayers} layers across Head+Tail and ${n - 1} helpers`);
+  }
+
+  // First compute total layer budget per machine using empirical bandwidth weights.
+  const baseSplits = computeLayerSplits(numLayers, stageProfiles, 0);
+  const counts = baseSplits.map(s => s.end_layer - s.start_layer);
+  // Ensure Head has at least 2 layers so it can hold >=1 head layer AND >=1 tail layer.
+  if (counts[0] < 2) {
+    const donor = counts.slice(1).reduce((best, c, idx) => (c > counts[best] ? idx + 1 : best), 1);
+    if (counts[donor] <= 1) throw new Error('Not enough layers to allocate shielded Head + Tail');
+    counts[donor] -= 1;
+    counts[0] += 1;
+  }
+  const headCount = Math.floor(counts[0] / 2);
+  const tailCount = counts[0] - headCount;
+
+  const head = { start_layer: 0, end_layer: headCount };
+  const middles = [];
+  let cursor = headCount;
+  for (let i = 1; i < n; i++) {
+    middles.push({ start_layer: cursor, end_layer: cursor + counts[i] });
+    cursor += counts[i];
+  }
+  const tail = { start_layer: cursor, end_layer: cursor + tailCount };
+  return { head, middles, tail };
+}
+
+// Exact proportional revenue/credit share split across all peers hosting layers of a pipeline.
+// Combines multiple stages owned by the same peer (e.g. Head + Tail in shielded mode) and guarantees
+// `sum(share_bps) === 10000` (100.00%) with zero rounding drift.
+export function computePayoutShares(stages) {
+  const byPeer = new Map();
+  let totalLayers = 0;
+  for (const s of stages) {
+    const layers = Math.max(0, Number(s.end_layer) - Number(s.start_layer));
+    if (!layers || !s.peer_id) continue;
+    byPeer.set(s.peer_id, (byPeer.get(s.peer_id) ?? 0) + layers);
+    totalLayers += layers;
+  }
+  if (!totalLayers) return [];
+  const entries = [...byPeer.entries()].map(([peer_id, layers]) => {
+    const exact = (layers * 10000) / totalLayers;
+    return { peer_id, layers, bps: Math.floor(exact), frac: exact - Math.floor(exact) };
+  });
+  let rem = 10000 - entries.reduce((sum, e) => sum + e.bps, 0);
+  const byRem = [...entries].sort((a, b) => b.frac - a.frac || b.layers - a.layers);
+  for (let i = 0; i < rem; i++) byRem[i].bps += 1;
+  return entries.map(({ peer_id, layers, bps }) => ({
+    peer_id,
+    layers,
+    share_bps: bps,
+    share_pct: Number((bps / 100).toFixed(2)),
+  }));
 }
 
 // Partitions available helpers into parallel replicas when more GPUs are attached than needed

@@ -66,6 +66,9 @@ class StageServer:
         self.requested_backend = backend_name
         self.device = device
         self.backend = _create_backend(backend_name, device=device)
+        # Optional local Tail stage on Head for Head-and-Tail Shielded Privacy Mode
+        # (remote peers only run middle layers and NEVER see prompt or output tokens!).
+        self.tail_backend: Optional[Any] = None
         self.tokenizer: Optional[Any] = None
         self.eos_token_ids: set[int] = set()
         self.draft_backend: Optional[Any] = None
@@ -172,6 +175,7 @@ class StageServer:
             if self.direct_next is not None:
                 self.direct_next.close()
                 self.direct_next = None
+            self.tail_backend = None
             extra: dict[str, Any] = {}
             if self.backend.backend_name == "torch" and "max_seq_len" in meta:
                 extra["max_seq_len"] = int(meta["max_seq_len"])
@@ -212,6 +216,15 @@ class StageServer:
                     self.draft_backend = _create_backend(self.backend.backend_name)
                     d_extra = {"quantize_bits": 4} if self.draft_backend.backend_name in ("mlx", "torch") else {}
                     self.draft_backend.open(str(draft_dir), 0, d_layers, **d_extra)
+                # Head-and-Tail Shielded Privacy Mode: also load the final layers + lm_head locally on Head!
+                if meta.get("tail_start_layer") is not None and meta.get("tail_end_layer") is not None:
+                    t_start = int(meta["tail_start_layer"])
+                    t_end = int(meta["tail_end_layer"])
+                    self.tail_backend = _create_backend(self.backend.backend_name, device=self.device)
+                    t_extra = dict(extra)
+                    tail_info = self.tail_backend.open(model_dir, t_start, t_end, **t_extra)
+                    info["tail_info"] = tail_info
+                    info["shielded"] = True
             # Start an ephemeral pinned-TLS 1.3 direct tensor listener on remote stages (start_layer > 0)
             # so upstream Python workers can stream tensors directly at 10+ Gbps with zero Node/iroh copies!
             if meta.get("enable_direct", start_layer > 0):
@@ -252,6 +265,11 @@ class StageServer:
                     self.direct_next.close()
                     self.direct_next = None
                 return OP_OK, {"direct_connected": False}, b""
+            if helper == "tail_forward":
+                if self.tail_backend is None:
+                    raise RuntimeError("Tail backend is not open on this stage")
+                out_meta, out_payload = self.tail_backend.forward(meta, payload)
+                return OP_OK, out_meta, out_payload
             if helper == "tokenize":
                 ids = self._tokenize_messages(meta["messages"], thinking=meta.get("thinking"))
                 return OP_OK, {"token_ids": ids, "eos_token_ids": sorted(self.eos_token_ids)}, b""
@@ -324,6 +342,7 @@ class StageServer:
                 out_meta, out_payload = self.backend.forward(fwd_meta, b"")
 
                 if self.direct_next is not None and not self.backend.model.is_last and meta.get("chain_direct", True):
+                    shielded = self.tail_backend is not None
                     next_meta: dict[str, Any] = {
                         "session_id": sid,
                         "seq_len": out_meta["seq_len"],
@@ -331,7 +350,7 @@ class StageServer:
                         "out_wire_dtype": meta.get("out_wire_dtype", out_meta["wire_dtype"]),
                         "chain_direct": True,
                     }
-                    if self._direct_needs_ple_ids:
+                    if not shielded and self._direct_needs_ple_ids:
                         next_meta["token_ids"] = fwd_tokens
                     if meta.get("truncate_to") is not None:
                         next_meta["truncate_to"] = meta["truncate_to"]
@@ -339,13 +358,35 @@ class StageServer:
                         next_meta["compact_tree"] = meta["compact_tree"]
                     if use_tree and tree_parents and len(tree_parents) > 1:
                         next_meta["tree_parents"] = tree_parents
-                        next_meta["tree_tokens"] = tree_tokens
-                    elif draft_ids:
+                        if not shielded:
+                            next_meta["tree_tokens"] = tree_tokens
+                    elif draft_ids and not shielded:
                         next_meta["draft_ids"] = draft_ids
-                    for sk in ("temperature", "top_p", "seed"):
-                        if sk in meta and meta[sk] is not None:
-                            next_meta[sk] = meta[sk]
+                    if not shielded:
+                        for sk in ("temperature", "top_p", "seed"):
+                            if sk in meta and meta[sk] is not None:
+                                next_meta[sk] = meta[sk]
                     out_meta, out_payload = self._forward_next_direct(OP_FORWARD, next_meta, out_payload)
+                    if shielded:
+                        assert self.tail_backend is not None
+                        tail_meta: dict[str, Any] = {
+                            "session_id": sid,
+                            "seq_len": out_meta["seq_len"],
+                            "wire_dtype": out_meta["wire_dtype"],
+                        }
+                        if meta.get("truncate_to") is not None:
+                            tail_meta["truncate_to"] = meta["truncate_to"]
+                        if meta.get("compact_tree") is not None:
+                            tail_meta["compact_tree"] = meta["compact_tree"]
+                        if use_tree and tree_parents and len(tree_parents) > 1:
+                            tail_meta["tree_parents"] = tree_parents
+                            tail_meta["tree_tokens"] = tree_tokens
+                        elif draft_ids:
+                            tail_meta["draft_ids"] = draft_ids
+                        for sk in ("temperature", "top_p", "seed"):
+                            if sk in meta and meta[sk] is not None:
+                                tail_meta[sk] = meta[sk]
+                        out_meta, out_payload = self.tail_backend.forward(tail_meta, out_payload)
                     out_meta["direct_chained"] = True
 
                 out_meta["draft_ids"] = draft_ids
@@ -399,22 +440,38 @@ class StageServer:
                 out_meta, out_payload = self.backend.forward(fwd_meta, b"")
 
                 if self.direct_next is not None and not self.backend.model.is_last and meta.get("chain_direct", True):
+                    shielded = self.tail_backend is not None
                     next_meta = {
                         "session_id": sid,
                         "seq_len": out_meta["seq_len"],
                         "wire_dtype": out_meta["wire_dtype"],
                         "out_wire_dtype": meta.get("out_wire_dtype", out_meta["wire_dtype"]),
-                        "draft_ids": draft_ids,
                         "chain_direct": True,
                     }
-                    if self._direct_needs_ple_ids:
-                        next_meta["token_ids"] = fwd_tokens
+                    if not shielded:
+                        next_meta["draft_ids"] = draft_ids
+                        if self._direct_needs_ple_ids:
+                            next_meta["token_ids"] = fwd_tokens
+                        for sk in ("temperature", "top_p", "seed"):
+                            if sk in meta and meta[sk] is not None:
+                                next_meta[sk] = meta[sk]
                     if meta.get("truncate_to") is not None:
                         next_meta["truncate_to"] = meta["truncate_to"]
-                    for sk in ("temperature", "top_p", "seed"):
-                        if sk in meta and meta[sk] is not None:
-                            next_meta[sk] = meta[sk]
                     out_meta, out_payload = self._forward_next_direct(OP_FORWARD, next_meta, out_payload)
+                    if shielded:
+                        assert self.tail_backend is not None
+                        tail_meta = {
+                            "session_id": sid,
+                            "seq_len": out_meta["seq_len"],
+                            "wire_dtype": out_meta["wire_dtype"],
+                            "draft_ids": draft_ids,
+                        }
+                        if meta.get("truncate_to") is not None:
+                            tail_meta["truncate_to"] = meta["truncate_to"]
+                        for sk in ("temperature", "top_p", "seed"):
+                            if sk in meta and meta[sk] is not None:
+                                tail_meta[sk] = meta[sk]
+                        out_meta, out_payload = self.tail_backend.forward(tail_meta, out_payload)
                     out_meta["direct_chained"] = True
 
                 out_meta["draft_ids"] = draft_ids
@@ -428,7 +485,10 @@ class StageServer:
             out_meta, out_payload = self.backend.forward(meta, payload)
 
             # Zero-copy direct TLS 1.3 hop: pass raw hidden-state bytes straight to next stage's Python worker!
+            # In Shielded mode, remote peers NEVER see token_ids, draft_ids, tree_tokens, or sampling params;
+            # they return hidden states straight back to our local tail_backend for local sampling!
             if self.direct_next is not None and not self.backend.model.is_last and meta.get("chain_direct", True):
+                shielded = self.tail_backend is not None
                 next_meta = {
                     "session_id": str(meta["session_id"]),
                     "seq_len": out_meta["seq_len"],
@@ -436,12 +496,24 @@ class StageServer:
                     "out_wire_dtype": meta.get("out_wire_dtype", out_meta["wire_dtype"]),
                     "chain_direct": True,
                 }
-                if self._direct_needs_ple_ids and meta.get("token_ids") is not None:
+                if not shielded and self._direct_needs_ple_ids and meta.get("token_ids") is not None:
                     next_meta["token_ids"] = meta["token_ids"]
-                for passthrough in ("truncate_to", "compact_tree", "tree_parents", "tree_tokens", "draft_ids", "temperature", "top_p", "seed"):
+                safe_keys = ("truncate_to", "compact_tree", "tree_parents") if shielded else ("truncate_to", "compact_tree", "tree_parents", "tree_tokens", "draft_ids", "temperature", "top_p", "seed")
+                for passthrough in safe_keys:
                     if passthrough in meta and meta[passthrough] is not None:
                         next_meta[passthrough] = meta[passthrough]
                 out_meta, out_payload = self._forward_next_direct(OP_FORWARD, next_meta, out_payload)
+                if shielded:
+                    assert self.tail_backend is not None
+                    tail_meta = {
+                        "session_id": str(meta["session_id"]),
+                        "seq_len": out_meta["seq_len"],
+                        "wire_dtype": out_meta["wire_dtype"],
+                    }
+                    for passthrough in ("truncate_to", "compact_tree", "tree_parents", "tree_tokens", "draft_ids", "temperature", "top_p", "seed"):
+                        if passthrough in meta and meta[passthrough] is not None:
+                            tail_meta[passthrough] = meta[passthrough]
+                    out_meta, out_payload = self.tail_backend.forward(tail_meta, out_payload)
                 out_meta["direct_chained"] = True
 
             if decoded_delta:
@@ -449,6 +521,11 @@ class StageServer:
             return OP_OK, out_meta, out_payload
 
         if op == OP_FORWARD_BATCH:
+            if meta.get("tail_stage"):
+                if self.tail_backend is None:
+                    raise RuntimeError("Tail backend is not open on this stage")
+                out_meta, out_payload = self.tail_backend.forward_batch(meta, payload)
+                return OP_OK, out_meta, out_payload
             decode_prev_map = meta.get("decode_prev_map")
             decoded_deltas: dict[str, str] = {}
             if isinstance(decode_prev_map, dict):
@@ -459,6 +536,7 @@ class StageServer:
             out_meta, out_payload = self.backend.forward_batch(meta, payload)
 
             if self.direct_next is not None and not self.backend.model.is_last and meta.get("chain_direct", True):
+                shielded = self.tail_backend is not None
                 next_meta = {
                     "session_ids": meta["session_ids"],
                     "batch_size": len(meta["session_ids"]),
@@ -467,12 +545,25 @@ class StageServer:
                     "out_wire_dtype": meta.get("out_wire_dtype", out_meta["wire_dtype"]),
                     "chain_direct": True,
                 }
-                if self._direct_needs_ple_ids and meta.get("token_ids") is not None:
-                    next_meta["token_ids"] = meta["token_ids"]
-                for sk in ("temperatures", "top_ps", "seeds"):
-                    if sk in meta and meta[sk] is not None:
-                        next_meta[sk] = meta[sk]
+                if not shielded:
+                    if self._direct_needs_ple_ids and meta.get("token_ids") is not None:
+                        next_meta["token_ids"] = meta["token_ids"]
+                    for sk in ("temperatures", "top_ps", "seeds"):
+                        if sk in meta and meta[sk] is not None:
+                            next_meta[sk] = meta[sk]
                 out_meta, out_payload = self._forward_next_direct(OP_FORWARD_BATCH, next_meta, out_payload)
+                if shielded:
+                    assert self.tail_backend is not None
+                    tail_meta = {
+                        "session_ids": meta["session_ids"],
+                        "batch_size": len(meta["session_ids"]),
+                        "seq_len": 1,
+                        "wire_dtype": out_meta["wire_dtype"],
+                    }
+                    for sk in ("temperatures", "top_ps", "seeds"):
+                        if sk in meta and meta[sk] is not None:
+                            tail_meta[sk] = meta[sk]
+                    out_meta, out_payload = self.tail_backend.forward_batch(tail_meta, out_payload)
                 out_meta["direct_chained"] = True
 
             if decoded_deltas:
@@ -481,6 +572,8 @@ class StageServer:
 
         if op == OP_TRUNCATE:
             res = self.backend.truncate(str(meta["session_id"]), int(meta["new_len"]))
+            if self.tail_backend is not None:
+                self.tail_backend.truncate(str(meta["session_id"]), int(meta["new_len"]))
             if self.draft_backend is not None and meta.get("include_draft", True):
                 try:
                     self.draft_backend.truncate(str(meta["session_id"]), int(meta["new_len"]))
@@ -497,6 +590,8 @@ class StageServer:
             sid = str(meta["session_id"])
             self._detok_state.pop(sid, None)
             res = self.backend.close(sid)
+            if self.tail_backend is not None:
+                self.tail_backend.close(sid)
             if self.draft_backend is not None:
                 self.draft_backend.close(sid)
             if self.direct_next is not None and meta.get("chain_direct", True):

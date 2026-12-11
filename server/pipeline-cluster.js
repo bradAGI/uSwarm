@@ -29,6 +29,7 @@ import { fileURLToPath } from 'node:url';
 
 import { ClusterError } from './cluster-programs.js';
 import {
+  COOP_MAGIC,
   OP_CLOSE,
   OP_ERROR,
   OP_FORWARD,
@@ -40,6 +41,8 @@ import {
   PIPELINE_MAGIC,
   SocketFrameClient,
   computeLayerSplits,
+  computePayoutShares,
+  computeShieldedLayerSplits,
   planReplicas,
   readIrohFrame,
   writeIrohChunked,
@@ -238,10 +241,11 @@ class RemoteStageClient {
 // adaptive fused speculative decoding.
 class PipelineReplica {
   #headWorker;
-  #stages; // [{ role: 'local' | 'remote', peerId, client, start_layer, end_layer, info }]
-  #execStages; // Active RPC stages (when direct TLS 1.3 or ring chaining is active, this is [Stage 0] or [Stage 0, Stage 1]!)
+  #stages; // [{ role: 'local' | 'remote' | 'local-tail', peerId, client, start_layer, end_layer, info }]
+  #execStages; // Active RPC stages (when direct TLS 1.3 or ring chaining is active, this is [Stage 0] or [Stage 0, Stage 1, ...])
   #ringChained;
   #directTransport;
+  #shielded;
   #modelInfo;
   #wireDtype;
   #speculativeMode;
@@ -263,6 +267,7 @@ class PipelineReplica {
     execStages = null,
     ringChained = false,
     directTransport = false,
+    shielded = false,
     modelInfo,
     wireDtype = 'auto',
     speculativeMode = 'auto',
@@ -277,12 +282,14 @@ class PipelineReplica {
     this.#execStages = execStages ?? stages;
     this.#ringChained = ringChained;
     this.#directTransport = directTransport;
+    this.#shielded = shielded;
     this.#modelInfo = modelInfo;
     this.#wireDtype = wireDtype;
     this.#speculativeMode = speculativeMode;
     this.#eosIds = new Set(eosIds);
     this.#hasDraft = hasDraft;
-    this.#needsPleIds = stages.some(s => Boolean(s.info?.needs_ple_ids)) || Boolean(modelInfo.config?.ple_layer_ids?.length);
+    // In shielded mode, never send raw token_ids to remote stages.
+    this.#needsPleIds = !shielded && (stages.some(s => Boolean(s.info?.needs_ple_ids)) || Boolean(modelInfo.config?.ple_layer_ids?.length));
     this.#supportsBatch = stages.every(s => s.info?.supports_batch !== false);
     this.#tuner = new PipelineAutoTuner({ initialRttMs, initialLinkMbps });
     this.#onStats = onStats;
@@ -294,6 +301,24 @@ class PipelineReplica {
 
   describe() {
     const snap = this.#tuner.snapshot();
+    const stageDesc = this.#stages.map(s => ({
+      role: s.role,
+      peer_id: s.peerId,
+      start_layer: s.start_layer,
+      end_layer: s.end_layer,
+      backend: s.info?.backend ?? 'unknown',
+      device: s.info?.device ?? 'unknown',
+      vram_mb: s.info?.vram_mb ?? 0,
+      bandwidth_gbps: s.info?.bandwidth_gbps ?? 0,
+      measured_gbps: s.info?.measured_gbps ?? null,
+      quantized_bits: s.info?.quantized_bits ?? 0,
+      quant_backend: s.info?.quant_backend ?? null,
+      tp_size: s.info?.tp_size ?? 1,
+      active_mb: s.info?.active_mb ?? 0,
+    }));
+    const payoutShares = computePayoutShares(stageDesc);
+    const shareByPeer = new Map(payoutShares.map(p => [p.peer_id, p.share_pct]));
+    for (const s of stageDesc) s.share_pct = shareByPeer.get(s.peer_id) ?? 0;
     return {
       model: this.#modelInfo.modelName,
       repo: this.#modelInfo.repo,
@@ -303,25 +328,13 @@ class PipelineReplica {
       speculative_mode: this.#hasDraft ? 'draft' : this.#speculativeMode,
       ring_chained: this.#ringChained,
       direct_transport: this.#directTransport,
+      shielded: this.#shielded,
+      payout_shares: payoutShares,
       ring_rtt_ms: snap.ring_rtt_ms,
       wire_dtype: this.#wireDtype,
       batched: this.#supportsBatch,
       tuner: snap,
-      stages: this.#stages.map(s => ({
-        role: s.role,
-        peer_id: s.peerId,
-        start_layer: s.start_layer,
-        end_layer: s.end_layer,
-        backend: s.info?.backend ?? 'unknown',
-        device: s.info?.device ?? 'unknown',
-        vram_mb: s.info?.vram_mb ?? 0,
-        bandwidth_gbps: s.info?.bandwidth_gbps ?? 0,
-        measured_gbps: s.info?.measured_gbps ?? null,
-        quantized_bits: s.info?.quantized_bits ?? 0,
-        quant_backend: s.info?.quant_backend ?? null,
-        tp_size: s.info?.tp_size ?? 1,
-        active_mb: s.info?.active_mb ?? 0,
-      })),
+      stages: stageDesc,
     };
   }
 
@@ -358,13 +371,15 @@ class PipelineReplica {
       const stage = this.#execStages[i];
       const isFirst = i === 0;
       const isLast = i === this.#execStages.length - 1;
+      const isTail = stage.role === 'local-tail';
       const reqMeta = isFirst
         ? { ...currentMeta, ...(isLast ? samplingFields : {}) }
         : {
+            ...(isTail ? { helper: 'tail_forward' } : {}),
             session_id: sessionId,
             seq_len: currentMeta.seq_len,
             wire_dtype: currentMeta.wire_dtype,
-            ...(this.#needsPleIds ? { token_ids: tokenIds } : {}),
+            ...(this.#needsPleIds && !isTail ? { token_ids: tokenIds } : {}),
             ...(truncateTo !== null ? { truncate_to: truncateTo } : {}),
             ...(compactTree ? { compact_tree: compactTree } : {}),
             ...(treeParents ? { tree_parents: treeParents } : {}),
@@ -401,11 +416,13 @@ class PipelineReplica {
     for (let i = 1; i < this.#execStages.length; i++) {
       const stage = this.#execStages[i];
       const isLast = i === this.#execStages.length - 1;
+      const isTail = stage.role === 'local-tail';
       const reqMeta = {
+        ...(isTail ? { helper: 'tail_forward' } : {}),
         session_id: sessionId,
         seq_len: currentMeta.seq_len,
         wire_dtype: currentMeta.wire_dtype,
-        ...(this.#needsPleIds ? { token_ids: tokenIds } : {}),
+        ...(this.#needsPleIds && !isTail ? { token_ids: tokenIds } : {}),
         ...(truncateTo !== null ? { truncate_to: truncateTo } : {}),
         ...(compactTree ? { compact_tree: compactTree } : {}),
         ...(treeParents ? { tree_parents: treeParents } : {}),
@@ -489,14 +506,16 @@ class PipelineReplica {
         const stage = this.#execStages[i];
         const isFirst = i === 0;
         const isLast = i === this.#execStages.length - 1;
+        const isTail = stage.role === 'local-tail';
         const reqMeta = isFirst
           ? { ...currentMeta, ...(isLast ? { temperatures, top_ps: topPs, seeds } : {}) }
           : {
+              ...(isTail ? { tail_stage: true } : {}),
               session_ids: sessionIds,
               batch_size: items.length,
               seq_len: 1,
               wire_dtype: currentMeta.wire_dtype,
-              ...(this.#needsPleIds ? { token_ids: tokenIds } : {}),
+              ...(this.#needsPleIds && !isTail ? { token_ids: tokenIds } : {}),
               ...(isLast ? { temperatures, top_ps: topPs, seeds } : { out_wire_dtype: wire }),
             };
         if (!isFirst && currentPayload) wireBytes += currentPayload.length;
@@ -967,6 +986,138 @@ function startOpenAiBridge({ modelInfo, getReplicas, awaitRecovery }) {
       const { port } = server.address();
       resolveSrv({
         url: `http://127.0.0.1:${port}/v1`,
+        generateWithFailover,
+        close: () => new Promise(r => server.close(() => r())),
+      });
+    });
+  });
+}
+
+// Symmetric Co-op OpenAI bridge on a Helper node: whenever this peer contributes layers to a
+// pooled pipeline, it automatically exposes the full pooled model locally on loopback and forwards
+// chat completions over an authenticated "SP02" (COOP_MAGIC) iroh QUIC stream to the Head!
+function startCoopOpenAiBridge({ modelName, modelDir = '', headPeerId, network }) {
+  const server = createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, 'http://127.0.0.1');
+      if (req.method === 'GET' && url.pathname === '/v1/models') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({
+          object: 'list',
+          data: [{
+            id: modelName,
+            object: 'model',
+            owned_by: 'sidecar-pipeline-coop',
+            ...(modelDir ? { root: modelDir } : {}),
+          }],
+        }));
+        return;
+      }
+      if (req.method === 'POST' && url.pathname === '/v1/chat/completions') {
+        const chunks = [];
+        let size = 0;
+        for await (const chunk of req) {
+          size += chunk.length;
+          if (size > MAX_HTTP_BODY_BYTES) {
+            res.writeHead(413, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ error: { message: 'Request too large' } }));
+            return;
+          }
+          chunks.push(chunk);
+        }
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        const streamMode = Boolean(body.stream);
+        const completionId = `chatcmpl-${randomUUID().slice(0, 12)}`;
+        const created = Math.floor(Date.now() / 1000);
+
+        const qStream = await network.openStreamTo(headPeerId);
+        try {
+          await writeIrohChunked(qStream.send, COOP_MAGIC);
+          await writeIrohFrame(qStream.send, OP_FORWARD, {
+            messages: Array.isArray(body.messages) ? body.messages : [],
+            max_tokens: Math.max(1, Math.min(Number(body.max_tokens) || 256, 8192)),
+            temperature: typeof body.temperature === 'number' ? body.temperature : 0,
+            top_p: typeof body.top_p === 'number' ? body.top_p : 1,
+            seed: Number.isInteger(body.seed) ? body.seed : null,
+            thinking: body.chat_template_kwargs?.enable_thinking === false || body.reasoning_effort === 'none' ? false : null,
+            stream: streamMode,
+          });
+          if (streamMode) {
+            res.writeHead(200, {
+              'content-type': 'text/event-stream',
+              'cache-control': 'no-cache',
+              connection: 'keep-alive',
+            });
+          }
+          for (;;) {
+            const frame = await readIrohFrame(qStream.recv);
+            if (frame.op === OP_FORWARD && frame.meta.delta && streamMode && !res.writableEnded) {
+              res.write(`data: ${JSON.stringify({
+                id: completionId,
+                object: 'chat.completion.chunk',
+                created,
+                model: modelName,
+                choices: [{ index: 0, delta: { role: 'assistant', content: frame.meta.delta }, finish_reason: null }],
+              })}\n\n`);
+              continue;
+            }
+            if (frame.op === OP_OK) {
+              if (streamMode) {
+                if (!res.writableEnded) {
+                  res.write(`data: ${JSON.stringify({
+                    id: completionId,
+                    object: 'chat.completion.chunk',
+                    created,
+                    model: modelName,
+                    choices: [{ index: 0, delta: {}, finish_reason: frame.meta.finish_reason || 'stop' }],
+                    usage: frame.meta.usage,
+                  })}\n\n`);
+                  res.write('data: [DONE]\n\n');
+                  res.end();
+                }
+              } else {
+                res.writeHead(200, { 'content-type': 'application/json' });
+                res.end(JSON.stringify({
+                  id: completionId,
+                  object: 'chat.completion',
+                  created,
+                  model: modelName,
+                  choices: [{ index: 0, message: { role: 'assistant', content: frame.meta.text || '' }, finish_reason: frame.meta.finish_reason || 'stop' }],
+                  usage: frame.meta.usage,
+                }));
+              }
+              break;
+            }
+            if (frame.op === OP_ERROR) {
+              throw new Error(frame.meta.error || 'Co-op pipeline head error');
+            }
+          }
+        } finally {
+          await qStream.send.finish().catch(() => {});
+        }
+        return;
+      }
+
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: 'Not found' } }));
+    } catch (err) {
+      if (!res.headersSent) {
+        res.writeHead(502, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: err.message } }));
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    }
+  });
+
+  return new Promise((resolveSrv, rejectSrv) => {
+    server.once('error', rejectSrv);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      resolveSrv({
+        url: `http://127.0.0.1:${port}/v1`,
+        modelName,
+        headPeerId,
         close: () => new Promise(r => server.close(() => r())),
       });
     });
@@ -1003,6 +1154,7 @@ export class PipelineCluster extends EventEmitter {
     this.#workerCommand = workerCommand;
 
     network.handleStream(PIPELINE_MAGIC, (peerId, stream) => this.handleStream(peerId, stream));
+    network.handleStream(COOP_MAGIC, (peerId, stream) => this.#handleCoopStream(peerId, stream));
     network.on('gone', peerId => this.#peerGone(peerId));
   }
 
@@ -1011,16 +1163,37 @@ export class PipelineCluster extends EventEmitter {
   }
 
   engineUrls() {
-    return this.url ? [this.url] : [];
+    const urls = [];
+    if (this.url) urls.push(this.url);
+    for (const h of this.#helping.values()) {
+      if (h.coopBridge?.url) urls.push(h.coopBridge.url);
+    }
+    return urls;
   }
 
   engineAt(url) {
-    if (!url || url !== this.url || !this.#run) return null;
-    return {
-      mode: 'pipeline',
-      helpers: this.#run.helpers.map(peerId => ({ peer_id: peerId })),
-      stages: this.#run.replicas[0]?.describe().stages ?? [],
-    };
+    if (!url) return null;
+    if (url === this.url && this.#run) {
+      const desc = this.#run.replicas[0]?.describe();
+      return {
+        mode: 'pipeline',
+        shielded: Boolean(desc?.shielded),
+        helpers: this.#run.helpers.map(peerId => ({ peer_id: peerId })),
+        stages: desc?.stages ?? [],
+        payout_shares: desc?.payout_shares ?? [],
+      };
+    }
+    for (const [peerId, h] of this.#helping.entries()) {
+      if (h.coopBridge?.url === url) {
+        return {
+          mode: 'pipeline-coop',
+          head_peer_id: peerId,
+          model: h.model,
+          shielded: Boolean(h.shielded),
+        };
+      }
+    }
+    return null;
   }
 
   state() {
@@ -1037,6 +1210,9 @@ export class PipelineCluster extends EventEmitter {
       speculative_mode: firstReplica?.speculative_mode ?? 'off',
       ring_chained: Boolean(firstReplica?.ring_chained),
       direct_transport: Boolean(firstReplica?.direct_transport),
+      shielded: Boolean(firstReplica?.shielded),
+      symmetric_access: Boolean(this.#run?.symmetricAccess),
+      payout_shares: firstReplica?.payout_shares ?? [],
       ring_rtt_ms: firstReplica?.ring_rtt_ms ?? null,
       wire_dtype: firstReplica?.wire_dtype ?? null,
       tuner: firstReplica?.tuner ?? null,
@@ -1051,8 +1227,64 @@ export class PipelineCluster extends EventEmitter {
         end_layer: h.end_layer,
         backend: h.backend,
         device: h.device,
+        shielded: Boolean(h.shielded),
+        coop_url: h.coopBridge?.url ?? null,
       })),
     };
+  }
+
+  // Head side: answers "SP02" (COOP_MAGIC) chat streams from helpers contributing layers to our
+  // active pipeline so every contributor automatically gets full access to chat with the pooled model!
+  async #handleCoopStream(peerId, stream) {
+    const reject = async msg => {
+      await writeIrohFrame(stream.send, OP_ERROR, { error: msg }).catch(() => {});
+      await stream.send.finish().catch(() => {});
+    };
+    const run = this.#run;
+    if (!run || this.#status !== STATUS.running) {
+      await reject('No active pipeline cluster on this machine');
+      return;
+    }
+    if (!run.symmetricAccess) {
+      await reject('Symmetric co-op access is disabled on this cluster');
+      return;
+    }
+    const isContributor = run.helpers.includes(peerId) || this.#settings.get('own_machines').includes(peerId);
+    if (!isContributor) {
+      await reject('Only peers contributing layers to this cluster may use co-op access');
+      return;
+    }
+    try {
+      const frame = await readIrohFrame(stream.recv);
+      if (frame.op !== OP_FORWARD) {
+        await reject(`Unexpected co-op op ${frame.op}`);
+        return;
+      }
+      const m = frame.meta || {};
+      const streamTokens = Boolean(m.stream);
+      const result = await run.bridge.generateWithFailover({
+        messages: Array.isArray(m.messages) ? m.messages : [],
+        maxTokens: Math.max(1, Math.min(Number(m.max_tokens) || 256, 8192)),
+        temperature: typeof m.temperature === 'number' ? m.temperature : 0,
+        topP: typeof m.top_p === 'number' ? m.top_p : 1,
+        seed: Number.isInteger(m.seed) ? m.seed : null,
+        thinking: m.thinking === false ? false : null,
+        onToken: streamTokens
+          ? delta => {
+              writeIrohFrame(stream.send, OP_FORWARD, { delta }).catch(() => {});
+            }
+          : null,
+      });
+      await writeIrohFrame(stream.send, OP_OK, {
+        text: result.text,
+        finish_reason: result.finishReason,
+        usage: result.usage,
+      });
+    } catch (err) {
+      await writeIrohFrame(stream.send, OP_ERROR, { error: err.message }).catch(() => {});
+    } finally {
+      await stream.send.finish().catch(() => {});
+    }
   }
 
   #resolveWorkerCommand() {
@@ -1192,6 +1424,21 @@ export class PipelineCluster extends EventEmitter {
                 } catch {}
               }
             }
+            let coopBridge = this.#helping.get(peerId)?.coopBridge ?? null;
+            if (frame.meta.coop_access && !coopBridge) {
+              const coopHeadPeer = String(frame.meta.coop_head_peer || peerId);
+              const coopModelName = String(frame.meta.coop_model_name || modelInfo.modelName);
+              try {
+                coopBridge = await startCoopOpenAiBridge({
+                  modelName: coopModelName,
+                  modelDir: modelInfo.dir,
+                  headPeerId: coopHeadPeer,
+                  network: this.#network,
+                });
+              } catch {
+                coopBridge = null;
+              }
+            }
             this.#helping.set(peerId, {
               worker,
               model: modelInfo.modelName,
@@ -1199,7 +1446,10 @@ export class PipelineCluster extends EventEmitter {
               end_layer: endLayer,
               backend: reply.meta.backend ?? worker.info.backend,
               device: reply.meta.device ?? worker.info.device,
+              shielded: Boolean(frame.meta.shielded),
+              coopBridge,
             });
+            if (coopBridge) this.emit('engines');
             this.emit('changed');
             await writeIrohFrame(stream.send, OP_OK, {
               ...reply.meta,
@@ -1263,6 +1513,10 @@ export class PipelineCluster extends EventEmitter {
       const entry = this.#helping.get(peerId);
       if (entry?.worker === worker) {
         this.#helping.delete(peerId);
+        if (entry.coopBridge) {
+          await entry.coopBridge.close().catch(() => {});
+          this.emit('engines');
+        }
         this.emit('changed');
       }
       if (worker) await worker.stop().catch(() => {});
@@ -1284,6 +1538,10 @@ export class PipelineCluster extends EventEmitter {
     for (const [peerId, entry] of [...this.#helping.entries()]) {
       if (!helperOn || !own.includes(peerId)) {
         this.#helping.delete(peerId);
+        if (entry.coopBridge) {
+          await entry.coopBridge.close().catch(() => {});
+          this.emit('engines');
+        }
         await entry.worker.stop().catch(() => {});
         this.emit('changed');
       }
@@ -1299,6 +1557,10 @@ export class PipelineCluster extends EventEmitter {
     const helping = this.#helping.get(peerId);
     if (helping) {
       this.#helping.delete(peerId);
+      if (helping.coopBridge) {
+        await helping.coopBridge.close().catch(() => {});
+        this.emit('engines');
+      }
       await helping.worker.stop().catch(() => {});
       this.emit('changed');
     }
@@ -1363,6 +1625,8 @@ export class PipelineCluster extends EventEmitter {
     quantizeBits,
     directRing,
     directTransport,
+    shielded,
+    symmetricAccess,
     allowRelayed,
     autoDownload,
     shardOrigin,
@@ -1400,26 +1664,53 @@ export class PipelineCluster extends EventEmitter {
         // Order helpers by ascending live RTT (fastest/closest first) and split layers by empirical GPU bandwidth!
         const orderedRemotes = orderHelpersByRtt(probed);
         const profiles = [headInfo, ...orderedRemotes.map(r => r.info)];
-        const splits = computeLayerSplits(modelInfo.numLayers, profiles, explicitSplit);
+        // Head-and-Tail Shielded Privacy Mode keeps BOTH opening layers + embed_tokens AND closing
+        // layers + lm_head + sampling locally on Head (when enough layers exist & no manual split).
+        const useShielded = Boolean(shielded) && !explicitSplit && modelInfo.numLayers >= orderedRemotes.length + 2;
+        const shieldedPlan = useShielded ? computeShieldedLayerSplits(modelInfo.numLayers, profiles) : null;
+        const headSplit = shieldedPlan ? shieldedPlan.head : computeLayerSplits(modelInfo.numLayers, profiles, explicitSplit)[0];
+        const remoteSplits = shieldedPlan
+          ? shieldedPlan.middles
+          : computeLayerSplits(modelInfo.numLayers, profiles, explicitSplit).slice(1);
+        const tailSplit = shieldedPlan ? shieldedPlan.tail : null;
         let estimatedRingRttMs = orderedRemotes.reduce((sum, r) => sum + r.rttMs, 0);
 
-        // Open Stage 0 locally (plus optional local draft model for head-node speculative decoding).
+        // Open Stage 0 locally (plus local Tail stage when shielded, plus optional draft model).
         const headOpen = (await headWorker.client.request(OP_OPEN, {
           model_dir: modelInfo.dir,
-          start_layer: splits[0].start_layer,
-          end_layer: splits[0].end_layer,
+          start_layer: headSplit.start_layer,
+          end_layer: headSplit.end_layer,
           enable_direct: false,
+          ...(tailSplit ? { tail_start_layer: tailSplit.start_layer, tail_end_layer: tailSplit.end_layer } : {}),
           ...(draftDir ? { draft_dir: draftDir } : {}),
           ...(quantizeBits ? { quantize_bits: quantizeBits } : {}),
         })).meta;
 
-        // Shared metadata for automatic per-layer shard downloads on helpers without the full model yet.
+        const tailStageEntry = tailSplit
+          ? {
+              role: 'local-tail',
+              peerId: this.#network.peerId,
+              client: headWorker.client,
+              ...tailSplit,
+              info: headOpen.tail_info ?? headOpen,
+            }
+          : null;
+
+        // Shared metadata for automatic per-layer shard downloads, shielded privacy flag, & symmetric co-op access!
         const shardMeta = {
           num_layers: modelInfo.numLayers,
           tie_word_embeddings: Boolean(modelInfo.config?.tie_word_embeddings),
           ...(autoDownload ? { auto_download: true } : {}),
           ...(shardOrigin ? { shard_origin: shardOrigin } : {}),
           enable_direct: directTransport !== false,
+          shielded: useShielded,
+          ...(symmetricAccess !== false
+            ? {
+                coop_access: true,
+                coop_head_peer: this.#network.peerId,
+                coop_model_name: modelInfo.modelName,
+              }
+            : {}),
         };
 
         // Try direct stage-to-stage ring chaining when >=2 remote helpers are in this replica
@@ -1435,8 +1726,8 @@ export class PipelineCluster extends EventEmitter {
             const openPayload = {
               repo: modelInfo.repo,
               revision: modelInfo.revision,
-              start_layer: splits[idx + 1].start_layer,
-              end_layer: splits[idx + 1].end_layer,
+              start_layer: remoteSplits[idx].start_layer,
+              end_layer: remoteSplits[idx].end_layer,
               ...shardMeta,
               ...(quantizeBits ? { quantize_bits: quantizeBits } : {}),
               ...(nestedOpen ? { next_peer_id: orderedRemotes[idx + 1].peerId, next_open: nestedOpen } : {}),
@@ -1449,17 +1740,18 @@ export class PipelineCluster extends EventEmitter {
             for (let idx = 1; idx < orderedRemotes.length; idx++) orderedRemotes[idx].client.close();
             const allRemoteInfos = [firstReply.meta, ...firstReply.meta.chain_infos];
             stages = [
-              { role: 'local', peerId: this.#network.peerId, client: headWorker.client, ...splits[0], info: headOpen },
+              { role: 'local', peerId: this.#network.peerId, client: headWorker.client, ...headSplit, info: headOpen },
               ...orderedRemotes.map((r, idx) => ({
                 role: 'remote',
                 peerId: r.peerId,
                 client: idx === 0 ? r.client : null,
-                start_layer: splits[idx + 1].start_layer,
-                end_layer: splits[idx + 1].end_layer,
+                start_layer: remoteSplits[idx].start_layer,
+                end_layer: remoteSplits[idx].end_layer,
                 info: allRemoteInfos[idx],
               })),
+              ...(tailStageEntry ? [tailStageEntry] : []),
             ];
-            execStages = [stages[0], stages[1]];
+            execStages = tailStageEntry ? [stages[0], stages[1], tailStageEntry] : [stages[0], stages[1]];
             // Upgrade Head -> Stage 1 to zero-copy pinned TLS 1.3 if Stage 1 -> Stage 2..N-1 also connected directly!
             if (
               directTransport !== false
@@ -1476,7 +1768,7 @@ export class PipelineCluster extends EventEmitter {
                 port: firstReply.meta.direct_port,
                 cert_sha256: firstReply.meta.direct_cert_sha256,
                 auth_token: firstReply.meta.direct_auth_token,
-                needs_ple_ids: stages.slice(1).some(s => Boolean(s.info?.needs_ple_ids)),
+                needs_ple_ids: !useShielded && stages.slice(1).some(s => Boolean(s.info?.needs_ple_ids)),
               });
               if (dc.meta.direct_connected) {
                 usedDirectTransport = true;
@@ -1489,16 +1781,17 @@ export class PipelineCluster extends EventEmitter {
               r.client.request(OP_OPEN, {
                 repo: modelInfo.repo,
                 revision: modelInfo.revision,
-                start_layer: splits[i + 2].start_layer,
-                end_layer: splits[i + 2].end_layer,
+                start_layer: remoteSplits[i + 1].start_layer,
+                end_layer: remoteSplits[i + 1].end_layer,
                 ...shardMeta,
                 ...(quantizeBits ? { quantize_bits: quantizeBits } : {}),
-              }).then(reply => ({ ...r, ...splits[i + 2], info: reply.meta })),
+              }).then(reply => ({ ...r, ...remoteSplits[i + 1], info: reply.meta })),
             ));
             stages = [
-              { role: 'local', peerId: this.#network.peerId, client: headWorker.client, ...splits[0], info: headOpen },
-              { role: 'remote', peerId: orderedRemotes[0].peerId, client: orderedRemotes[0].client, ...splits[1], info: firstReply.meta },
+              { role: 'local', peerId: this.#network.peerId, client: headWorker.client, ...headSplit, info: headOpen },
+              { role: 'remote', peerId: orderedRemotes[0].peerId, client: orderedRemotes[0].client, ...remoteSplits[0], info: firstReply.meta },
               ...restOpens.map(r => ({ role: 'remote', peerId: r.peerId, client: r.client, start_layer: r.start_layer, end_layer: r.end_layer, info: r.info })),
+              ...(tailStageEntry ? [tailStageEntry] : []),
             ];
             execStages = stages;
           }
@@ -1507,18 +1800,19 @@ export class PipelineCluster extends EventEmitter {
             r.client.request(OP_OPEN, {
               repo: modelInfo.repo,
               revision: modelInfo.revision,
-              start_layer: splits[idx + 1].start_layer,
-              end_layer: splits[idx + 1].end_layer,
+              start_layer: remoteSplits[idx].start_layer,
+              end_layer: remoteSplits[idx].end_layer,
               ...shardMeta,
               ...(quantizeBits ? { quantize_bits: quantizeBits } : {}),
-            }).then(reply => ({ ...r, ...splits[idx + 1], info: reply.meta })),
+            }).then(reply => ({ ...r, ...remoteSplits[idx], info: reply.meta })),
           ));
           stages = [
-            { role: 'local', peerId: this.#network.peerId, client: headWorker.client, ...splits[0], info: headOpen },
+            { role: 'local', peerId: this.#network.peerId, client: headWorker.client, ...headSplit, info: headOpen },
             ...remoteOpens.map(r => ({ role: 'remote', peerId: r.peerId, client: r.client, start_layer: r.start_layer, end_layer: r.end_layer, info: r.info })),
+            ...(tailStageEntry ? [tailStageEntry] : []),
           ];
           execStages = stages;
-          // 2-stage zero-copy pinned TLS 1.3 tensor lane: Head Python worker -> Helper Python worker!
+          // 2-machine zero-copy pinned TLS 1.3 tensor lane: Head Python worker -> Helper Python worker (-> Local Tail if shielded)!
           if (
             orderedRemotes.length === 1
             && directTransport !== false
@@ -1534,7 +1828,7 @@ export class PipelineCluster extends EventEmitter {
               port: remoteOpens[0].info.direct_port,
               cert_sha256: remoteOpens[0].info.direct_cert_sha256,
               auth_token: remoteOpens[0].info.direct_auth_token,
-              needs_ple_ids: Boolean(remoteOpens[0].info.needs_ple_ids),
+              needs_ple_ids: !useShielded && Boolean(remoteOpens[0].info.needs_ple_ids),
             });
             if (dc.meta.direct_connected) {
               usedDirectTransport = true;
@@ -1550,6 +1844,7 @@ export class PipelineCluster extends EventEmitter {
           execStages,
           ringChained,
           directTransport: usedDirectTransport,
+          shielded: useShielded,
           modelInfo,
           wireDtype,
           speculativeMode,
@@ -1586,6 +1881,8 @@ export class PipelineCluster extends EventEmitter {
     const quantizeBits = Number(opts.quantizeBits ?? opts.quantize_bits ?? 0);
     const directRing = opts.directRing ?? opts.direct_ring ?? true;
     const directTransport = opts.directTransport ?? opts.direct_transport ?? true;
+    const shielded = opts.shielded ?? this.#settings.get('pipeline_shielded') ?? true;
+    const symmetricAccess = opts.symmetricAccess ?? opts.symmetric_access ?? this.#settings.get('pipeline_symmetric_access') ?? true;
     const allowRelayed = opts.allowRelayed ?? opts.allow_relayed ?? false;
     const autoDownload = Boolean(opts.autoDownload ?? opts.auto_download ?? false);
     const shardOrigin = opts.shardOrigin ?? opts.shard_origin ?? null;
@@ -1616,6 +1913,8 @@ export class PipelineCluster extends EventEmitter {
       quantizeBits,
       directRing,
       directTransport,
+      shielded,
+      symmetricAccess,
       allowRelayed,
       autoDownload,
       shardOrigin,
@@ -1630,6 +1929,7 @@ export class PipelineCluster extends EventEmitter {
         helpers: activeHelpers,
         standbyHelpers: [...standbyHelpers],
         startOpts,
+        symmetricAccess: Boolean(symmetricAccess),
         failoverCount: 0,
         recoveryPromise: null,
       };
@@ -1675,6 +1975,7 @@ export class PipelineCluster extends EventEmitter {
     await this.stop();
     for (const [peerId, entry] of [...this.#helping.entries()]) {
       this.#helping.delete(peerId);
+      if (entry.coopBridge) await entry.coopBridge.close().catch(() => {});
       await entry.worker.stop().catch(() => {});
     }
   }
