@@ -65,10 +65,13 @@ export class Denylist {
   }
 }
 
+const SANCTIONS_FETCH_TIMEOUT_MS = 60_000;
+
 // The EVM addresses in the text of an SDN list, in lower case and without duplicates.
 export function parseOfacAddresses(xml) {
   const addresses = new Set();
-  for (const [, address] of xml.matchAll(OFAC_ADDRESS)) {
+  for (const [, raw] of xml.matchAll(OFAC_ADDRESS)) {
+    const address = raw.trim();
     if (EVM_ADDRESS.test(address)) addresses.add(address.toLowerCase());
   }
   return [...addresses].sort();
@@ -77,15 +80,18 @@ export function parseOfacAddresses(xml) {
 // Downloads the SDN list from `url` and writes its EVM addresses to `path` as a denylist file.
 // Resolves to the number of addresses written.
 export async function updateOfacList(path, url = OFAC_SDN_URL) {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`Could not fetch the sanctions list from ${url}: HTTP ${response.status}`);
+  const response = await fetch(url, { signal: AbortSignal.timeout(SANCTIONS_FETCH_TIMEOUT_MS) });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`Could not fetch the sanctions list from ${url}: HTTP ${response.status}`);
+  }
   const addresses = parseOfacAddresses(await response.text());
   // The real list has never been empty; nothing found means the format changed, and an
   // empty file would silently switch the check off.
   if (!addresses.length) throw new Error(`No digital currency addresses found in the sanctions list from ${url}`);
   const header = `# EVM addresses from the OFAC SDN list at ${url}, fetched ${new Date().toISOString()}`;
   // Through a rename, so a crash never leaves half a list.
-  await writeFile(`${path}.tmp`, `${[header, ...addresses].join('\n')}\n`);
+  await writeFile(`${path}.tmp`, `${[header, ...addresses].join('\n')}\n`, { flush: true });
   await rename(`${path}.tmp`, path);
   return addresses.length;
 }

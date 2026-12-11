@@ -15,7 +15,7 @@
 //   terms:  { network, asset, payTo, maxTimeoutSeconds }                           what a provider asks
 //   limits: { network, asset, maxPerPayment, maxPerDay, maxTimeoutSeconds, balance }  what a buyer allows
 // `balance` is what the buyer's wallet holds, or null when that could not be read.
-import { appendFile, readFile } from 'node:fs/promises';
+import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
 
 import { x402Version } from '@x402/core';
 import { x402Facilitator } from '@x402/core/facilitator';
@@ -35,6 +35,8 @@ import { WrongChain, chainIdOf } from './wallet.js';
 const OWNER_ONLY = 0o600;
 const SCHEME = 'exact';
 const DAY_MS = 24 * 60 * 60 * 1000;
+// A transfer authorization must last long enough to avoid rapid expire-and-lapse abuse.
+const MIN_TIMEOUT_SECONDS = 30;
 const RESOURCE = /^sidecar:\/\/([0-9a-f]+)\/credits\/([1-9]\d*)$/;
 const CSV_COLUMNS = ['timestamp', 'direction', 'peer_id', 'wallet', 'amount', 'network', 'asset', 'transaction', 'usd', 'status'];
 // What a token's contract logs when a transfer authorization is used (EIP-3009) and when tokens move (ERC-20).
@@ -43,6 +45,9 @@ const LOG_SEARCH_BLOCKS = 2000n;
 const SETTLEMENT_EVENTS = parseAbi([
   'event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)',
   'event Transfer(address indexed from, address indexed to, uint256 value)',
+]);
+const AUTHORIZATION_STATE_ABI = parseAbi([
+  'function authorizationState(address authorizer, bytes32 nonce) view returns (bool)',
 ]);
 
 // A payment that was refused. `reason` is a stable code; the message is for people.
@@ -156,7 +161,21 @@ export async function findSettlement({ rpcUrl, network, asset, from, to, value, 
   return null;
 }
 
-const journalKey = ({ direction, wallet, nonce }) => [direction, wallet.toLowerCase(), nonce.toLowerCase()].join(':');
+// Whether the EIP-3009 transfer authorization `nonce` of `from` has already been used on chain.
+export async function authorizationUsed({ rpcUrl, network, asset, from, nonce }) {
+  const client = await clientFor(rpcUrl, network);
+  return Boolean(await client.readContract({
+    address: asset,
+    abi: AUTHORIZATION_STATE_ABI,
+    functionName: 'authorizationState',
+    args: [from, nonce],
+  }));
+}
+
+const journalKey = ({ direction, wallet, nonce, network = '', asset = '' }) =>
+  [direction, network, asset.toLowerCase(), wallet.toLowerCase(), nonce.toLowerCase()].join(':');
+const matchesScope = (entry, scope) =>
+  !scope || (entry.network === scope.network && entry.asset.toLowerCase() === scope.asset.toLowerCase());
 
 const isEarlierCredit = entry => Object.hasOwn(entry, 'credits');
 // The credit a payment in the journal bought.
@@ -207,10 +226,19 @@ export class PaymentJournal {
     const key = journalKey(entry);
     const replaced = this.#entries.get(key);
     this.#entries.set(key, entry);
-    const totals = this.#credits.get(entry.peer_id) ?? { paid: 0, received: 0 };
-    if (replaced?.transaction) totals[replaced.direction] -= creditOf(replaced);
-    if (entry.transaction) totals[entry.direction] += creditOf(entry);
-    this.#credits.set(entry.peer_id, totals);
+    const scopeKey = (e) => `${e.peer_id}:${e.network}:${e.asset.toLowerCase()}`;
+    if (replaced?.transaction) {
+      const k = scopeKey(replaced);
+      const prev = this.#credits.get(k) ?? { paid: 0, received: 0 };
+      prev[replaced.direction] -= creditOf(replaced);
+      this.#credits.set(k, prev);
+    }
+    if (entry.transaction) {
+      const k = scopeKey(entry);
+      const totals = this.#credits.get(k) ?? { paid: 0, received: 0 };
+      totals[entry.direction] += creditOf(entry);
+      this.#credits.set(k, totals);
+    }
   }
 
   static async open(path) {
@@ -221,7 +249,27 @@ export class PaymentJournal {
       if (e.code !== 'ENOENT') throw e;
       return new PaymentJournal(path, []);
     }
-    const entries = text.split('\n').filter(Boolean).map(line => JSON.parse(line));
+    const lines = text.split('\n').filter(Boolean);
+    const entries = [];
+    let torn = text.length > 0 && !text.endsWith('\n');
+    for (let i = 0; i < lines.length; i++) {
+      try {
+        entries.push(JSON.parse(lines[i]));
+      } catch (e) {
+        if (i === lines.length - 1 && e instanceof SyntaxError) {
+          console.warn(`[payments] ignored incomplete trailing line in ${path}: ${e.message}`);
+          torn = true;
+          break;
+        }
+        throw e;
+      }
+    }
+    // Rewrite cleanly when a crash left a torn trailing line or missing newline, so the next append never joins onto it.
+    if (torn) {
+      const clean = entries.map(entry => JSON.stringify(entry)).join('\n') + (entries.length ? '\n' : '');
+      await writeFile(`${path}.tmp`, clean, { mode: OWNER_ONLY, flush: true });
+      await rename(`${path}.tmp`, path);
+    }
     const earlier = new Set(entries.filter(isEarlierCredit).map(journalKey)).size;
     if (earlier) console.warn(`[payments] ${earlier} payments in ${path} bought credit of an earlier size: they stay on record and buy no credit now`);
     return new PaymentJournal(path, entries);
@@ -231,17 +279,31 @@ export class PaymentJournal {
   record(entry) {
     this.#keep(entry);
     // Appends are chained so lines never interleave, and flushed so a settled payment survives a crash.
-    this.#writing = this.#writing.then(() =>
+    this.#writing = this.#writing.catch(() => {}).then(() =>
       appendFile(this.#path, `${JSON.stringify(entry)}\n`, { mode: OWNER_ONLY, flush: true }));
     return this.#writing;
+  }
+
+  close() {
+    return this.#writing.catch(() => {});
+  }
+
+  // Total base units signed away in still-unsettled outbound authorizations.
+  pendingPaid(scope = null) {
+    return this.entries()
+      .filter(entry => entry.direction === 'paid' && entry.status === 'signed' && matchesScope(entry, scope))
+      .reduce((sum, entry) => sum + BigInt(entry.amount), 0n);
   }
 
   entries() {
     return [...this.#entries.values()];
   }
 
-  find(direction, wallet, nonce) {
-    return this.#entries.get(journalKey({ direction, wallet, nonce }));
+  find(direction, wallet, nonce, scope = null) {
+    if (scope) return this.#entries.get(journalKey({ direction, wallet, nonce, ...scope }));
+    const w = wallet.toLowerCase();
+    const n = nonce.toLowerCase();
+    return this.entries().find(entry => entry.direction === direction && entry.wallet.toLowerCase() === w && entry.nonce.toLowerCase() === n);
   }
 
   // The payment this node signed for `peerId` with the authorization `nonce`, if any.
@@ -256,15 +318,26 @@ export class PaymentJournal {
 
   // Base units signed away since `time` (milliseconds), settled or not: a signed
   // authorization can still be collected, so it counts as spent until it has lapsed.
-  paidSince(time) {
+  paidSince(time, scope = null) {
     return this.entries()
-      .filter(entry => entry.direction === 'paid' && entry.status !== 'lapsed' && Date.parse(entry.timestamp) >= time)
+      .filter(entry => entry.direction === 'paid' && entry.status !== 'lapsed' && matchesScope(entry, scope) && Date.parse(entry.timestamp) >= time)
       .reduce((sum, entry) => sum + BigInt(entry.amount), 0n);
   }
 
   // Credits bought in settled payments: `paid` is what we bought from the peer, `received` what it bought from us.
-  creditsWith(peerId) {
-    return { paid: 0, received: 0, ...this.#credits.get(peerId) };
+  creditsWith(peerId, scope = null) {
+    if (scope) {
+      return { paid: 0, received: 0, ...this.#credits.get(`${peerId}:${scope.network}:${scope.asset.toLowerCase()}`) };
+    }
+    let paid = 0;
+    let received = 0;
+    const prefix = `${peerId}:`;
+    for (const [key, totals] of this.#credits) {
+      if (!key.startsWith(prefix)) continue;
+      paid += totals.paid;
+      received += totals.received;
+    }
+    return { paid, received };
   }
 
   // The journal as CSV, one row per payment, for tax records.
@@ -344,13 +417,21 @@ export class PaymentProvider {
     if (accepted.amount !== expected.amount || authorization.value !== expected.amount) {
       throw new PaymentError('wrong_amount', `${credits} base units of credit cost ${expected.amount} base units of the token`);
     }
+    if (terms.minSale && credits < terms.minSale) {
+      throw new PaymentError('below_minimum', `Payments must buy at least ${terms.minSale} base units of credit`);
+    }
+    const nowSec = Math.floor(Date.now() / 1000);
     if (BigInt(authorization.validBefore) * 1000n <= BigInt(Date.now())) {
       throw new PaymentError('expired', 'The transfer authorization has expired');
     }
+    if (terms.maxTimeoutSeconds && BigInt(authorization.validBefore) > BigInt(nowSec + terms.maxTimeoutSeconds + 60)) {
+      throw new PaymentError('timeout_too_long', `The authorization stays valid past the ${terms.maxTimeoutSeconds}s limit`);
+    }
     this.#denylist.assertAllowed(authorization.from);
 
-    const key = journalKey({ direction: 'received', wallet: authorization.from, nonce: authorization.nonce });
-    const begun = this.#journal.find('received', authorization.from, authorization.nonce);
+    const scope = { network: expected.network, asset: expected.asset };
+    const key = journalKey({ direction: 'received', wallet: authorization.from, nonce: authorization.nonce, ...scope });
+    const begun = this.#journal.find('received', authorization.from, authorization.nonce, scope);
     // One that was begun and never seen to settle may be tried again: the chain carries out an authorization once.
     if (this.#settling.has(key) || begun?.status === 'settled') {
       throw new PaymentError('replay', 'This payment has already been used');
@@ -438,11 +519,22 @@ export class PaymentBuyer {
       throw new PaymentError('wrong_amount', `${requirements.amount} base units of the token for ${credits} base units of credit: a payment buys exactly its amount in credit`);
     }
     if (amount > BigInt(limits.maxPerPayment)) throw new PaymentError('over_payment_cap', `${requirements.amount} is above the cap for one payment`);
-    if (limits.balance !== null && amount > BigInt(limits.balance)) throw new PaymentError('insufficient_funds', `The wallet holds less than ${requirements.amount}`);
-    if (this.#journal.paidSince(Date.now() - DAY_MS) + amount > BigInt(limits.maxPerDay)) {
+    const scope = { network: limits.network, asset: limits.asset.address };
+    if (requirements.extra?.name !== limits.asset.name || requirements.extra?.version !== limits.asset.version) {
+      throw new PaymentError('asset_not_allowed', 'The payment domain parameters do not match the configured asset');
+    }
+    const rawBalance = typeof limits.readBalance === 'function' ? await limits.readBalance() : limits.balance;
+    if (rawBalance !== null && rawBalance !== undefined) {
+      const available = BigInt(rawBalance) - this.#journal.pendingPaid(scope);
+      if (amount > available) throw new PaymentError('insufficient_funds', `The wallet holds less than ${requirements.amount}`);
+    }
+    if (this.#journal.paidSince(Date.now() - DAY_MS, scope) + amount > BigInt(limits.maxPerDay)) {
       throw new PaymentError('over_daily_cap', `${requirements.amount} would pass the daily spending cap`);
     }
-    // The authorization can be collected for this long, so the provider may not stretch it.
+    // The authorization must neither be too short (enabling rapid lapse abuse) nor longer than the owner allows.
+    if (requirements.maxTimeoutSeconds < Math.min(MIN_TIMEOUT_SECONDS, limits.maxTimeoutSeconds)) {
+      throw new PaymentError('timeout_too_short', `The payment timeout of ${requirements.maxTimeoutSeconds} seconds is too short`);
+    }
     if (requirements.maxTimeoutSeconds > limits.maxTimeoutSeconds) {
       throw new PaymentError('timeout_too_long', `The payment would stay valid for ${requirements.maxTimeoutSeconds} seconds`);
     }

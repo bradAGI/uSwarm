@@ -87,7 +87,7 @@ Releases are not signed: the Mac app is ad-hoc signed, which needs no certificat
 An installed app looks for a newer release on this repository's [GitHub Releases](https://github.com/bradAGI/sidecar/releases) at launch and when you choose **Check for updates**, downloads it in the background, and installs it when you quit or choose **Restart to update**. It uses [electron-updater](https://www.npmjs.com/package/electron-updater); the feed is the `repository` in `package.json`. An app run from source never checks.
 
 - **macOS** does not update itself: macOS installs an update only into an app signed with a Developer ID certificate. Install each new version by hand.
-- **Windows x64** updates itself. Nothing proves where an unsigned update came from beyond the release it was downloaded from. **Windows arm64** is updated by hand: both Windows builds write `latest.yml`, and the release keeps the x64 one.
-- **Linux** updates only the AppImage, and only when it is run from a place the user can write to.
+- **Windows x64** updates itself. Nothing proves where an unsigned update came from beyond the release it was downloaded from (release artifacts also ship with `SHA256SUMS.txt` for manual verification). **Windows arm64** is updated by hand: both Windows builds write `latest.yml`, and the release keeps the x64 one.
+- **Linux** updates only the AppImage, and only when it is run from a place the user can write to. Like Windows, the AppImage is unsigned, so nothing proves where an update came from beyond the release it was downloaded from.
 
 The Docker image and a node run from a terminal do not update themselves.

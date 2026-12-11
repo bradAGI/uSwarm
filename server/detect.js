@@ -24,8 +24,11 @@ const PROBE_TIMEOUT_MS = 2000;
 async function probe(url) {
   let listing;
   try {
-    const response = await fetch(`${url}/models`, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
-    if (!response.ok) return null;
+    const response = await fetch(`${url}/models`, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS), redirect: 'error' });
+    if (!response.ok) {
+      await response.body?.cancel();
+      return null;
+    }
     listing = await response.json();
   } catch (e) {
     // Nothing listening, no answer in time, or an answer that is not JSON: not an engine.

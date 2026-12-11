@@ -16,7 +16,8 @@ import { ServedGraph } from '../lib/standing.js';
 //    whatever is flooded in, the receipts about a peer this node deals with are
 //    never cut below an equal share: `foreign` divided by the number of such peers.
 // A receipt is filed once, when it arrives.
-export const DEFAULT_LIMITS = { ownPerCounterparty: 1024, foreign: 50_000 };
+export const DEFAULT_LIMITS = { ownPerCounterparty: 1024, ownTotal: 50_000, foreign: 50_000 };
+const OWNER_ONLY = 0o600;
 
 // The file is rewritten once it has grown to twice the receipts held, and never for a small one.
 const MIN_LINES_BEFORE_COMPACTION = 1024;
@@ -58,6 +59,7 @@ export class ReceiptStore extends EventEmitter {
   #far = [];
   #provided = []; // receipts this node earned
   #relayed = []; // every other receipt
+  #ownTotal = 0;
   #foreign = 0;
   #lines = 0;
   #writing = Promise.resolve();
@@ -199,20 +201,29 @@ export class ReceiptStore extends EventEmitter {
   // Files a receipt, then drops whatever the limits no longer allow. Returns whether the receipt itself stayed.
   #keep(id, receipt) {
     const entry = { id, timestamp: receipt.timestamp };
+    const own = this.#isOwn(receipt);
+    // Reject a far receipt older than the current eviction frontier before mutating state or emitting.
+    if (!own && this.#foreign >= this.#limits.foreign && this.#far.length > 0 && ![receipt.provider, receipt.consumer].some(peer => this.#own.has(peer))) {
+      if (older(entry, this.#far[0]) < 0) return false;
+    }
     const file = this.#fileOf(receipt);
     this.#receipts.set(id, receipt);
     this.#graph.add(receipt.provider, receipt.consumer, receipt.credits);
     this.#count(receipt.model_id, 1);
     insert(file, entry);
     insert(receipt.provider === this.#selfId ? this.#provided : this.#relayed, entry);
-    if (this.#isOwn(receipt)) {
+    if (own) {
+      this.#ownTotal++;
       if (file.length > this.#limits.ownPerCounterparty) this.#dropOldest(file);
+      const maxOwn = this.#limits.ownTotal ?? DEFAULT_LIMITS.ownTotal;
+      while (this.#ownTotal > maxOwn) this.#dropOldest(this.#fullestOf(this.#own));
     } else {
       this.#foreign++;
-      while (this.#foreign > this.#limits.foreign) this.#dropOldest(this.#far.length > 0 ? this.#far : this.#fullestNear());
+      while (this.#foreign > this.#limits.foreign) this.#dropOldest(this.#far.length > 0 ? this.#far : this.#fullestOf(this.#near));
     }
-    this.emit('changed');
-    return this.#receipts.has(id);
+    const stayed = this.#receipts.has(id);
+    if (stayed) this.emit('changed');
+    return stayed;
   }
 
   #count(modelId, change) {
@@ -221,8 +232,8 @@ export class ReceiptStore extends EventEmitter {
     else this.#answered.delete(modelId);
   }
 
-  #fullestNear() {
-    return [...this.#near.values()].reduce((fullest, file) => (file.length > fullest.length ? file : fullest));
+  #fullestOf(buckets) {
+    return [...buckets.values()].reduce((fullest, file) => (file.length > fullest.length ? file : fullest));
   }
 
   #dropOldest(file) {
@@ -232,20 +243,37 @@ export class ReceiptStore extends EventEmitter {
     this.#graph.add(receipt.provider, receipt.consumer, -receipt.credits);
     this.#count(receipt.model_id, -1);
     remove(receipt.provider === this.#selfId ? this.#provided : this.#relayed, entry);
-    if (!this.#isOwn(receipt)) this.#foreign--;
+    if (this.#isOwn(receipt)) {
+      this.#ownTotal--;
+      if (file.length === 0) {
+        const counterparty = receipt.provider === this.#selfId ? receipt.consumer : receipt.provider;
+        if (this.#own.get(counterparty) === file) this.#own.delete(counterparty);
+      }
+    } else {
+      this.#foreign--;
+      if (file.length === 0 && file !== this.#far) {
+        for (const [peer, list] of this.#near) {
+          if (list === file) {
+            this.#near.delete(peer);
+            break;
+          }
+        }
+      }
+    }
   }
 
   // Resolves once every receipt that was arriving is on disk or turned away. A receipt is
   // verified before its line is queued, so waiting on the queue alone would miss those still
   // being verified, and a node that exits after closing would lose a receipt its peer holds.
   async close() {
-    await Promise.all(this.#arriving);
+    await Promise.allSettled(this.#arriving);
+    await this.#writing.catch(() => {});
   }
 
   // Appends are chained so lines never interleave, and flushed so a receipt reported as added survives a crash.
   #write(receipt) {
-    this.#writing = this.#writing.then(async () => {
-      await appendFile(this.#path, `${JSON.stringify(receipt)}\n`, { flush: true });
+    this.#writing = this.#writing.catch(() => {}).then(async () => {
+      await appendFile(this.#path, `${JSON.stringify(receipt)}\n`, { flush: true, mode: OWNER_ONLY });
       this.#lines++;
       if (this.#lines > 2 * Math.max(this.#receipts.size, MIN_LINES_BEFORE_COMPACTION)) await this.#compact();
     });
@@ -255,7 +283,7 @@ export class ReceiptStore extends EventEmitter {
   // Rewrites the file as the receipts now held, through a rename so a crash never leaves half a file.
   async #compact() {
     const lines = [...this.#receipts.values()].map(receipt => `${JSON.stringify(receipt)}\n`);
-    await writeFile(`${this.#path}.tmp`, lines.join(''), { flush: true });
+    await writeFile(`${this.#path}.tmp`, lines.join(''), { flush: true, mode: OWNER_ONLY });
     await rename(`${this.#path}.tmp`, this.#path);
     this.#lines = lines.length;
   }

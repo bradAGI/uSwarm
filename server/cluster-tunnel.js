@@ -14,6 +14,9 @@ const ANSWER_BYTES = 32; // an HMAC-SHA256
 // Keeps an answer for this tunnel from passing for anything else keyed by the same token.
 const CONTEXT = 'sidecar-cluster-tunnel-v1\n';
 const AUTH_TIMEOUT_MS = 10_000;
+const MAX_TUNNEL_CONNECTIONS = 64;
+// Unauthenticated handshaking sockets are capped separately so LAN attackers cannot starve active tunnels.
+const MAX_UNAUTH_CONNECTIONS = 16;
 const LOOPBACK = '127.0.0.1';
 
 class TunnelClosed extends Error {}
@@ -26,6 +29,10 @@ function readExactly(socket, size) {
     const attempt = () => {
       const bytes = socket.read(size);
       if (bytes === null) return;
+      if (bytes.length < size) {
+        done();
+        return reject(new TunnelClosed('The connection ended before the handshake completed'));
+      }
       done();
       resolve(bytes);
     };
@@ -35,9 +42,11 @@ function readExactly(socket, size) {
     };
     const done = () => {
       socket.off('readable', attempt);
+      socket.off('end', closed);
       socket.off('close', closed);
     };
     socket.on('readable', attempt);
+    socket.on('end', closed);
     socket.on('close', closed);
     attempt();
   });
@@ -67,7 +76,16 @@ async function trackedServer(host, onConnection) {
     socket.on('close', () => sockets.delete(socket));
     return socket;
   };
-  const server = createServer(socket => onConnection(track(socket), track));
+  const server = createServer(socket => {
+    if (sockets.size >= MAX_TUNNEL_CONNECTIONS) {
+      socket.destroy();
+      return;
+    }
+    Promise.resolve(onConnection(track(socket), track)).catch(e => {
+      logFailure(e);
+      socket.destroy();
+    });
+  });
   server.listen(0, host);
   await once(server, 'listening');
   return {
@@ -83,17 +101,33 @@ async function trackedServer(host, onConnection) {
 // The helper's end: listens on `host` and joins each connection that proves it holds `token`
 // to 127.0.0.1:`targetPort`. Resolves to { address: 'host:port', close() }.
 export async function listenTunnel({ host, token, targetPort, authTimeoutMs = AUTH_TIMEOUT_MS }) {
+  const handshaking = new Set();
   const server = await trackedServer(host, async (socket, track) => {
-    socket.setTimeout(authTimeoutMs, () => socket.destroy());
+    if (handshaking.size >= MAX_UNAUTH_CONNECTIONS) {
+      socket.destroy();
+      return;
+    }
+    handshaking.add(socket);
+    // Hard wall-clock deadline so trickling 1 byte at a time cannot stretch the auth window.
+    const authTimer = setTimeout(() => socket.destroy(), authTimeoutMs);
+    authTimer.unref();
+    const finishAuth = () => {
+      clearTimeout(authTimer);
+      handshaking.delete(socket);
+    };
+    socket.once('close', finishAuth);
     const challenge = randomBytes(CHALLENGE_BYTES);
     socket.write(challenge);
     try {
       const answer = await readExactly(socket, ANSWER_BYTES);
       if (!timingSafeEqual(answer, answerTo(token, challenge))) return socket.destroy();
     } catch (e) {
+      socket.destroy();
       return logFailure(e);
+    } finally {
+      finishAuth();
     }
-    socket.setTimeout(0);
+    if (socket.destroyed) return;
     const target = track(connect(targetPort, LOOPBACK));
     bind(socket, target);
     join(socket, target);
@@ -104,17 +138,24 @@ export async function listenTunnel({ host, token, targetPort, authTimeoutMs = AU
 
 // The main node's end: listens on loopback and carries each connection to the helper's
 // tunnel at `address`, answering its challenge with `token`. Resolves to { port, close() }.
-export async function openTunnel({ address, token }) {
+export async function openTunnel({ address, token, authTimeoutMs = AUTH_TIMEOUT_MS }) {
   const { hostname, port } = new URL(`tcp://${address}`);
   const host = hostname.replace(/^\[|\]$/g, '');
   return trackedServer(LOOPBACK, async (local, track) => {
     const remote = track(connect(Number(port), host));
+    const authTimer = setTimeout(() => remote.destroy(), authTimeoutMs);
+    authTimer.unref();
+    remote.once('close', () => clearTimeout(authTimer));
     bind(local, remote);
     try {
       remote.write(answerTo(token, await readExactly(remote, CHALLENGE_BYTES)));
     } catch (e) {
+      remote.destroy();
       return logFailure(e);
+    } finally {
+      clearTimeout(authTimer);
     }
+    if (local.destroyed || remote.destroyed) return;
     join(local, remote);
   });
 }

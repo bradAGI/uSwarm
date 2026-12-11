@@ -7,7 +7,7 @@
 // holds its own wallet and nobody else's funds, and the only parties to a payment are the two
 // peers and the facilitator the provider's owner chose.
 import { EventEmitter } from 'node:events';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { BaseError, formatUnits, isAddressEqual, parseUnits } from 'viem';
@@ -16,7 +16,7 @@ import { TOKEN_DECIMALS } from '../lib/money.js';
 import { PAYMENT_DISCLOSURE } from './payment-disclosure.js';
 import { PAYMENT_NETWORKS } from './payment-networks.js';
 import {
-  PaymentBuyer, PaymentError, PaymentJournal, PaymentProvider, chainHead, findSettlement, remoteFacilitator, seenOnChain, selfFacilitator,
+  PaymentBuyer, PaymentError, PaymentJournal, PaymentProvider, authorizationUsed, chainHead, findSettlement, remoteFacilitator, seenOnChain, selfFacilitator,
 } from './payments.js';
 import { BUNDLED_SNAPSHOT, Denylist, SanctionedAddress, updateOfacList } from './sanctions.js';
 import { SELF_FACILITATOR } from './settings.js';
@@ -74,14 +74,18 @@ export class Cashier extends EventEmitter {
   #fetchedList;
   #sanctionsRefreshMs;
   #refreshing = null;
+  #sanctionsUrl = null;
   #sanctions = { refreshed_at: null, error: null };
   #wallet;
+  #walletLoading = null;
   #accepted;
   #confirmationTimeoutMs;
   #provider;
   #listed;
   // Payments begun and being looked up on the chain right now, by nonce, so each is looked up once at a time.
   #reconciling = new Map();
+  // Outbound payment resolutions in flight, by peer+nonce, so duplicate settlement frames resolve once.
+  #resolving = new Map();
   // One buyer for the life of the node: it makes payments one at a time, so the daily cap holds.
   #payer = null;
   // peer id -> why it is not paid again while this node runs: a sanctions list refused a
@@ -158,22 +162,32 @@ export class Cashier extends EventEmitter {
   // None of the last two is waited for: a node starts whether or not anyone answers.
   async sync() {
     if (!this.#agreed || !SWITCHES.some(key => this.#settings.get(key))) return;
-    this.#wallet ??= await loadOrCreateWallet(this.#walletPath);
-    if (this.#refreshing) return;
+    if (!this.#wallet) {
+      this.#walletLoading ??= loadOrCreateWallet(this.#walletPath).finally(() => { this.#walletLoading = null; });
+      this.#wallet = await this.#walletLoading;
+    }
+    const url = this.#settings.get('sanctions_list_url');
+    if (this.#refreshing) {
+      if (url !== this.#sanctionsUrl) this.#refreshSanctions();
+      return;
+    }
     this.#refreshing = setInterval(() => this.#refreshSanctions(), this.#sanctionsRefreshMs);
     this.#refreshing.unref();
     this.#refreshSanctions();
-    this.#reconcileAll();
+    this.#reconcileAll().catch(e => console.error('[payments] reconciling payments failed:', e));
   }
 
-  close() {
+  async close() {
     clearInterval(this.#refreshing);
+    this.#refreshing = null;
+    await Promise.allSettled([...this.#reconciling.values(), ...this.#resolving.values(), this.#journal.close()]);
   }
 
   // Fetches the publisher's list anew and reads the denylist again. When that fails, for
   // whatever reason, the lists already on this machine stay in force and the owner is told.
   async #refreshSanctions() {
     const url = this.#settings.get('sanctions_list_url');
+    this.#sanctionsUrl = url;
     if (!url || !SWITCHES.some(key => this.#settings.get(key))) return;
     try {
       await updateOfacList(this.#fetchedList, url);
@@ -216,10 +230,11 @@ export class Cashier extends EventEmitter {
       this.emit(transaction ? 'sold' : 'changed');
       return resolved;
     };
-    if (!this.#reconciling.has(entry.nonce)) {
-      this.#reconciling.set(entry.nonce, lookup().finally(() => this.#reconciling.delete(entry.nonce)));
+    const reconcileKey = `${entry.wallet.toLowerCase()}:${entry.nonce.toLowerCase()}`;
+    if (!this.#reconciling.has(reconcileKey)) {
+      this.#reconciling.set(reconcileKey, lookup().finally(() => this.#reconciling.delete(reconcileKey)));
     }
-    return this.#reconciling.get(entry.nonce);
+    return this.#reconciling.get(reconcileKey);
   }
 
   // What stands in the way of the settings `next`, which are valid in themselves, as
@@ -241,7 +256,8 @@ export class Cashier extends EventEmitter {
   async acceptDisclosure(version) {
     if (version !== PAYMENT_DISCLOSURE.version) throw new PaymentError('wrong_disclosure', `The disclosure in force is version ${PAYMENT_DISCLOSURE.version}`);
     const accepted = { version, accepted_at: new Date().toISOString() };
-    await writeFile(this.#disclosurePath, JSON.stringify(accepted, null, 2), { mode: OWNER_ONLY });
+    await writeFile(`${this.#disclosurePath}.tmp`, JSON.stringify(accepted, null, 2), { mode: OWNER_ONLY, flush: true });
+    await rename(`${this.#disclosurePath}.tmp`, this.#disclosurePath);
     this.#accepted = accepted;
     await this.sync();
   }
@@ -256,9 +272,13 @@ export class Cashier extends EventEmitter {
     return readWalletKey(this.#walletPath);
   }
 
-  // Credit `peerId` has bought from this node in settled payments.
+  #scope() {
+    return { network: this.#settings.get('payment_network'), asset: this.#settings.get('payment_asset').address };
+  }
+
+  // Credit `peerId` has bought from this node in settled payments on the active network and asset.
   boughtBy(peerId) {
-    return this.#journal.creditsWith(peerId).received;
+    return this.#journal.creditsWith(peerId, this.#scope()).received;
   }
 
   entries() {
@@ -290,8 +310,10 @@ export class Cashier extends EventEmitter {
   // (`balance_error` says why not), what the journal adds up to in whole tokens, and the latest payments.
   async status() {
     const entries = this.#journal.entries();
+    const { network, asset } = this.#scope();
+    const activeEntries = entries.filter(entry => entry.network === network && entry.asset.toLowerCase() === asset.toLowerCase());
     const total = direction => formatUnits(
-      entries.filter(entry => entry.direction === direction && entry.transaction)
+      activeEntries.filter(entry => entry.direction === direction && entry.transaction)
         .reduce((sum, entry) => sum + parseUnits(entry.usd, TOKEN_DECIMALS), 0n),
       TOKEN_DECIMALS);
     let balance = null;
@@ -350,14 +372,18 @@ export class Cashier extends EventEmitter {
   // and for one that was begun and not seen to end, from the chain.
   async lookup(peerId, payer, nonce) {
     const network = this.#settings.get('payment_network');
-    let known;
-    try {
-      known = await this.#known(payer, nonce);
-    } catch (e) {
-      if (!(e instanceof PaymentError)) throw e;
-      return refused(network, PENDING_SETTLEMENT);
+    const entry = this.#journal.find('received', payer, nonce);
+    if (entry?.peer_id !== peerId) return refused(network, UNKNOWN_PAYMENT);
+    let known = entry;
+    if (entry.status === 'settling') {
+      try {
+        known = await this.#reconciled(entry);
+      } catch (e) {
+        if (!(e instanceof PaymentError)) throw e;
+        return refused(network, PENDING_SETTLEMENT);
+      }
     }
-    if (known?.peer_id !== peerId || known.status === 'not_settled') return refused(network, UNKNOWN_PAYMENT);
+    if (known.status === 'not_settled') return refused(network, UNKNOWN_PAYMENT);
     return known.status === 'settled' ? settled(known) : refused(network, PENDING_SETTLEMENT);
   }
 
@@ -385,7 +411,8 @@ export class Cashier extends EventEmitter {
       maxPerPayment: this.#settings.get('payment_max_per_payment'),
       maxPerDay: this.#settings.get('payment_max_per_day'),
       maxTimeoutSeconds: MAX_PAYMENT_VALIDITY_SECONDS,
-      balance: await this.#balance(),
+      balance: null,
+      readBalance: () => this.#balance(),
     };
     try {
       return await this.#buyer().pay(required, limits, peerId);
@@ -405,14 +432,29 @@ export class Cashier extends EventEmitter {
   // Takes a provider's answer about the payment this node signed for it with `nonce`, and
   // resolves to the credits bought once the answer is believed: where an RPC server is set,
   // only if the chain shows the transfer. Throws PaymentError otherwise.
-  async resolve(peerId, nonce, settlement) {
+  resolve(peerId, nonce, settlement) {
+    const key = `${peerId}:${nonce.toLowerCase()}`;
+    if (!this.#resolving.has(key)) {
+      this.#resolving.set(key, this.#resolve(peerId, nonce, settlement).finally(() => this.#resolving.delete(key)));
+    }
+    return this.#resolving.get(key);
+  }
+
+  async #resolve(peerId, nonce, settlement) {
+    if (!this.#wallet) throw new PaymentError('payments_off', 'No wallet is loaded');
     const entry = this.#journal.paidTo(peerId, nonce);
     if (entry?.status !== 'signed') throw new PaymentError(UNKNOWN_PAYMENT, 'No payment of this node\'s is waiting for that answer');
     if (settlement.errorReason === SANCTIONED_REFUSAL) this.#barred.set(peerId, SANCTIONED_REFUSAL);
-    if (settlement.errorReason === UNKNOWN_PAYMENT && Date.now() / 1000 > entry.valid_before + LAPSE_GRACE_SECONDS) {
-      await this.#journal.record({ ...entry, status: 'lapsed' });
-    }
     const rpcUrl = this.#settings.get('payment_rpc_url');
+    // Never mark a signed authorization `lapsed` on the provider's word alone: only after
+    // expiry AND on-chain verification that the authorization nonce was never used.
+    if (rpcUrl && settlement.errorReason === UNKNOWN_PAYMENT && Date.now() / 1000 > entry.valid_before + LAPSE_GRACE_SECONDS) {
+      const used = await this.#asked(() => authorizationUsed({
+        rpcUrl, network: entry.network, asset: entry.asset, from: this.#wallet.address, nonce: entry.nonce,
+      }));
+      if (!used) await this.#journal.record({ ...entry, status: 'lapsed' });
+      else this.notServedBy(peerId);
+    }
     const onChain = rpcUrl && (transaction => this.#asked(() => seenOnChain({
       rpcUrl, network: entry.network, asset: entry.asset, from: this.#wallet.address, to: entry.wallet,
       value: entry.amount, nonce: entry.nonce, transaction, timeoutMs: this.#confirmationTimeoutMs,
@@ -439,6 +481,7 @@ export class Cashier extends EventEmitter {
       asset: this.#settings.get('payment_asset'),
       payTo: this.#settings.get('payment_pay_to') || this.#wallet.address,
       maxTimeoutSeconds: PAYMENT_VALIDITY_SECONDS,
+      minSale: this.#settings.get('payment_min_sale'),
     };
   }
 

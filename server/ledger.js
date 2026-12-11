@@ -62,6 +62,19 @@ export class Ledger {
     return this.#reserved.get(peerId) ?? 0;
   }
 
+  // Every peer with credits currently reserved in flight, as [peerId, held] entries.
+  reservedEntries() {
+    return [...this.#reserved.entries()];
+  }
+
+  get hasReservations() {
+    return this.#reserved.size > 0;
+  }
+
+  hasOtherReservations(peerId) {
+    return this.#reserved.size > (this.#reserved.has(peerId) ? 1 : 0);
+  }
+
   accounts() {
     return [...this.#accounts.keys()].map(peerId => ({ peer_id: peerId, ...this.account(peerId) }));
   }
@@ -82,9 +95,9 @@ export class Ledger {
 
   // Writes are chained and go through a rename so a crash never leaves half a file.
   #save() {
-    this.#saving = this.#saving.then(async () => {
+    this.#saving = this.#saving.catch(() => {}).then(async () => {
       const snapshot = JSON.stringify({ unit: LEDGER_UNIT, accounts: Object.fromEntries(this.#accounts) }, null, 2);
-      await writeFile(`${this.#path}.tmp`, snapshot);
+      await writeFile(`${this.#path}.tmp`, snapshot, { flush: true, mode: 0o600 });
       await rename(`${this.#path}.tmp`, this.#path);
     });
     return this.#saving;
@@ -92,6 +105,6 @@ export class Ledger {
 
   // Resolves once every booking made so far is on disk, so a node that exits next loses none.
   close() {
-    return this.#saving;
+    return this.#saving.catch(() => {});
   }
 }

@@ -1,5 +1,12 @@
 node_modules
 tests
 docs
+dist
+coverage
+desktop
+scripts
+build
+sidecar.png
+.claude
 .git
 .venv

@@ -169,9 +169,15 @@ function readOptions() {
     iroh_relays: values['iroh-relays']?.split(',').filter(Boolean),
     engine_keys: process.env[ENGINE_KEYS_VARIABLE] && engineKeysFrom(process.env[ENGINE_KEYS_VARIABLE]),
   };
+  // Scrub engine secrets from the environment so spawned child processes never inherit them.
+  delete process.env[ENGINE_KEYS_VARIABLE];
+  const port = Number(values.port);
+  if (!/^\d+$/.test(values.port) || !Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new InvalidSettings({ port: 'Must be an integer from 0 to 65535' });
+  }
   return {
     dataDir: values['data-dir'],
-    port: Number(values.port),
+    port,
     host: values.host,
     settings: Object.fromEntries(Object.entries(given).filter(([, value]) => value !== undefined)),
   };

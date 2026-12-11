@@ -2,7 +2,9 @@ import { SimplePool, useWebSocketImplementation } from 'nostr-tools/pool';
 import { finalizeEvent, validateEvent, verifyEvent } from 'nostr-tools/pure';
 import WebSocket from 'ws';
 
-import { EXTENSION_NAME } from '../lib/protocol.js';
+import { EXTENSION_NAME, FINGERPRINT_KINDS } from '../lib/protocol.js';
+import { normalizeQuantization } from '../lib/quantization.js';
+import { modelIdOf } from './engines.js';
 
 // A relay connection that says so when it is closed before it was ever made. nostr-tools takes
 // its handlers off a socket before it closes it, and `ws` reports the closing of a socket that
@@ -38,6 +40,10 @@ export const DEFAULT_NOSTR_RELAYS = [
 const ANNOUNCEMENT_KIND = 30078;
 // A node that left without a word stops being announced once its last announcement expires.
 const ANNOUNCEMENT_TTL_S = 300;
+const MAX_CLOCK_SKEW_S = 60;
+const MAX_CONTENT_BYTES = 2048;
+const MAX_SEED_CONTENT_BYTES = 8192;
+export const MAX_SEED_MODELS = 24;
 // Relays and the DHT forget what they are told, so telling them again on a timer is how both protocols work.
 export const REFRESH_MS = 120_000;
 
@@ -47,6 +53,100 @@ export const REFRESH_MS = 120_000;
 // protocol's name, so nodes that speak another wire version never meet. A private group has
 // a channel of its own (server/groups.js).
 export const PUBLIC_CHANNEL = Object.freeze({ tag: EXTENSION_NAME, seal: async address => address, open: async content => content });
+// Public replaceable NIP-78 tag where nodes optionally list the models they seed for P2P download.
+export const SEED_INDEX_TAG = `${EXTENSION_NAME}:seeds`;
+
+const SEED_FORMATS = new Set(['gguf', 'rad', 'safetensors']);
+const HEX_64 = /^[0-9a-f]{64}$/;
+const REPO_LIKE = /^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?(?:\/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)?$/i;
+
+// Deterministic DHT topic tag for a model_id or normalized repo/name.
+export function modelTopicKey(term) {
+  if (typeof term !== 'string') return null;
+  const cleaned = term.trim().toLowerCase();
+  if (!cleaned || cleaned.length > 128 || /[\x00-\x1f\x7f]/.test(cleaned)) return null;
+  return `${EXTENSION_NAME}:m:${cleaned}`;
+}
+
+// Signs an expiring NIP-78 event listing this node's publicly downloadable models and its iroh ticket.
+// Resolves to null when the node has never seeded any public models; if it previously seeded models
+// and now seeds none, publishes one empty replacement event so relays and peers drop stale listings.
+export function seedAnnouncer(secretKey, address, modelsFn) {
+  let lastCreatedAt = 0;
+  let publishedAny = false;
+  return async () => {
+    const models = modelsFn().slice(0, MAX_SEED_MODELS);
+    if (!models.length && !publishedAny) return null;
+    publishedAny = models.length > 0;
+    const content = JSON.stringify({ addr: address(), models });
+    if (content.length > MAX_SEED_CONTENT_BYTES) return null;
+    const now = nowSeconds();
+    lastCreatedAt = Math.max(now, lastCreatedAt + 1);
+    return finalizeEvent({
+      kind: ANNOUNCEMENT_KIND,
+      created_at: lastCreatedAt,
+      tags: [['d', SEED_INDEX_TAG], ['expiration', String(now + ANNOUNCEMENT_TTL_S)]],
+      content,
+    }, secretKey);
+  };
+}
+
+function cleanSeedModel(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const fp = raw.fingerprint && typeof raw.fingerprint === 'object'
+    && FINGERPRINT_KINDS.includes(raw.fingerprint.kind)
+    && typeof raw.fingerprint.value === 'string' && raw.fingerprint.value.length <= 256
+    ? { kind: raw.fingerprint.kind, value: raw.fingerprint.value }
+    : null;
+  if (!fp) return null;
+  const name = typeof raw.name === 'string' ? raw.name.slice(0, 256) : '';
+  const modelId = typeof raw.model_id === 'string' && HEX_64.test(raw.model_id) ? raw.model_id : null;
+  if (!modelId || modelId !== modelIdOf(fp, name)) return null;
+  const optRepo = v => (typeof v === 'string' && v.length <= 256 && REPO_LIKE.test(v) ? v : null);
+  return {
+    model_id: modelId,
+    name: name || modelId.slice(0, 12),
+    fingerprint: fp,
+    format: SEED_FORMATS.has(raw.format) ? raw.format : null,
+    file_bytes: Number.isSafeInteger(raw.file_bytes) && raw.file_bytes > 0 ? raw.file_bytes : null,
+    quantization: normalizeQuantization(raw.quantization),
+    converted_from: optRepo(raw.converted_from),
+    repository: optRepo(raw.repository),
+    declared_name: typeof raw.declared_name === 'string' && raw.declared_name.length <= 256 ? raw.declared_name : null,
+    license: typeof raw.license === 'string' && raw.license.length <= 64 ? raw.license : null,
+  };
+}
+
+// Verifies and parses another node's public seed-index announcement, or returns null.
+export function parseSeedAnnouncement(event, self) {
+  if (!validateEvent(event) || event.kind !== ANNOUNCEMENT_KIND || event.pubkey === self) return null;
+  if (typeof event.content !== 'string' || event.content.length > MAX_SEED_CONTENT_BYTES) return null;
+  const now = nowSeconds();
+  const expiration = Number(tagOf(event, 'expiration'));
+  const current = tagOf(event, 'd') === SEED_INDEX_TAG
+    && event.created_at <= now + MAX_CLOCK_SKEW_S
+    && expiration > now
+    && expiration <= event.created_at + ANNOUNCEMENT_TTL_S + MAX_CLOCK_SKEW_S;
+  if (!current || !verifyEvent(event)) return null;
+  let parsed;
+  try {
+    parsed = JSON.parse(event.content);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || typeof parsed.addr !== 'string' || parsed.addr.length > MAX_CONTENT_BYTES || !Array.isArray(parsed.models)) {
+    return null;
+  }
+  const models = [];
+  const seen = new Set();
+  for (const item of parsed.models.slice(0, MAX_SEED_MODELS)) {
+    const clean = cleanSeedModel(item);
+    if (!clean || seen.has(clean.model_id)) continue;
+    seen.add(clean.model_id);
+    models.push(clean);
+  }
+  return { pubkey: event.pubkey, addr: parsed.addr, models, expires_at: expiration * 1000 };
+}
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 const tagOf = (event, name) => event.tags.find(([key]) => key === name)?.[1];
@@ -74,8 +174,14 @@ export function announcer(secretKey, channel, address) {
 // whoever answers at the address is authenticated once connected.
 export async function announcedAddress(event, channel, self) {
   if (!validateEvent(event) || event.kind !== ANNOUNCEMENT_KIND || event.pubkey === self) return null;
-  // Not every relay drops an event when it expires, so the reader checks too.
-  const current = tagOf(event, 'd') === channel.tag && Number(tagOf(event, 'expiration')) > nowSeconds();
+  if (typeof event.content !== 'string' || event.content.length > MAX_CONTENT_BYTES) return null;
+  // Not every relay drops an event when it expires, so the reader checks too; reject far-future timestamps.
+  const now = nowSeconds();
+  const expiration = Number(tagOf(event, 'expiration'));
+  const current = tagOf(event, 'd') === channel.tag
+    && event.created_at <= now + MAX_CLOCK_SKEW_S
+    && expiration > now
+    && expiration <= event.created_at + ANNOUNCEMENT_TTL_S + MAX_CLOCK_SKEW_S;
   return current && verifyEvent(event) ? channel.open(event.content) : null;
 }
 
@@ -102,36 +208,89 @@ export function healthLog() {
 // `announcement()` signs one. `onAddress(text)` is called with every other node's address.
 // Returns { announce(), refresh(), stop() }; call `announce()` when the address changes, and
 // `refresh()` when the channels do.
-export function joinBulletin({ relays, places, onAddress, refreshMs = REFRESH_MS }) {
+// Cap how many distinct peers a relay flood can trigger dials for in one refresh window, per channel.
+const MAX_ANNOUNCEMENTS_PER_WINDOW = 128;
+const MAX_INVALID_PER_CHANNEL = 512;
+
+export function joinBulletin({ relays, places, onAddress, seedAnnouncement = null, onSeedListing = null, refreshMs = REFRESH_MS }) {
   const pool = new SimplePool();
   const report = healthLog();
-  let subscription = null;
+  let subscriptions = [];
+  const seenByChannel = new Map(); // channel tag -> Set(pubkey) of opened announcements
+  const triedByChannel = new Map(); // channel tag -> Set(pubkey) of attempted pubkeys
+  let stopped = false;
+
+  const publicPlace = () => places().find(place => place.channel.tag === PUBLIC_CHANNEL.tag) ?? null;
 
   async function announce() {
-    for (const event of await Promise.all(places().map(place => place.announcement()))) {
-      pool.publish(relays, event).forEach((published, i) =>
-        published.then(() => report(relays[i]), reason => report(relays[i], reason)));
+    const active = places();
+    for (let i = 0; i < active.length; i++) {
+      if (stopped) return;
+      const event = await active[i].announcement();
+      if (stopped) return;
+      pool.publish(relays, event).forEach((published, j) =>
+        published.then(() => report(relays[j]), reason => report(relays[j], reason)));
     }
+    if (stopped || !seedAnnouncement || !publicPlace()) return;
+    const seedEvent = await seedAnnouncement();
+    if (!seedEvent || stopped) return;
+    pool.publish(relays, seedEvent).forEach((published, j) =>
+      published.then(() => report(relays[j]), reason => report(relays[j], reason)));
   }
 
   // Subscribing afresh reaches relays that were down the last time, and has every relay
   // repeat the announcements it holds, so a node that could not be reached is tried again.
+  // Each channel subscribes separately so a public relay flood cannot eclipse private groups
+  // and one REQ filter does not bundle all of a node's channels together.
   function listen() {
-    subscription?.close();
-    subscription = null;
+    for (const sub of subscriptions) sub.close();
+    subscriptions = [];
+    seenByChannel.clear();
+    triedByChannel.clear();
     const listening = places();
-    // A filter without tags would ask a relay for every node's announcements.
     if (!listening.length) return;
-    const filter = { kinds: [ANNOUNCEMENT_KIND], '#d': listening.map(place => place.channel.tag), since: nowSeconds() - ANNOUNCEMENT_TTL_S };
-    subscription = pool.subscribe(relays, filter, {
-      onevent: event => {
-        const place = listening.find(({ channel }) => channel.tag === tagOf(event, 'd'));
-        if (!place) return;
-        announcedAddress(event, place.channel, place.self)
-          .then(address => address && onAddress(address))
-          .catch(e => console.error('[discovery] reading an announcement failed:', e));
-      },
-    });
+    const since = nowSeconds() - ANNOUNCEMENT_TTL_S;
+    for (const place of listening) {
+      const seen = new Set();
+      const tried = new Set();
+      seenByChannel.set(place.channel.tag, seen);
+      triedByChannel.set(place.channel.tag, tried);
+      const filter = { kinds: [ANNOUNCEMENT_KIND], '#d': [place.channel.tag], since };
+      subscriptions.push(pool.subscribe(relays, filter, {
+        onevent: event => {
+          const pubkey = event?.pubkey;
+          if (!pubkey || pubkey === place.self || seen.has(pubkey) || seen.size >= MAX_ANNOUNCEMENTS_PER_WINDOW) return;
+          if (tried.has(pubkey) || tried.size >= MAX_INVALID_PER_CHANNEL) return;
+          tried.add(pubkey);
+          announcedAddress(event, place.channel, place.self)
+            .then(address => {
+              if (!address || stopped || seen.has(pubkey) || seen.size >= MAX_ANNOUNCEMENTS_PER_WINDOW) return;
+              seen.add(pubkey);
+              onAddress(address);
+            })
+            .catch(e => console.error('[discovery] reading an announcement failed:', e));
+        },
+      }));
+    }
+    const pub = publicPlace();
+    if (pub && onSeedListing) {
+      const seenSeeds = new Set();
+      let invalidSeeds = 0;
+      const filter = { kinds: [ANNOUNCEMENT_KIND], '#d': [SEED_INDEX_TAG], since };
+      subscriptions.push(pool.subscribe(relays, filter, {
+        onevent: event => {
+          const pubkey = event?.pubkey;
+          if (!pubkey || pubkey === pub.self || seenSeeds.size >= MAX_ANNOUNCEMENTS_PER_WINDOW || invalidSeeds >= MAX_INVALID_PER_CHANNEL) return;
+          const listing = parseSeedAnnouncement(event, pub.self);
+          if (!listing) {
+            invalidSeeds++;
+            return;
+          }
+          seenSeeds.add(pubkey);
+          if (!stopped) onSeedListing(listing);
+        },
+      }));
+    }
   }
 
   const announced = () => announce().catch(e => console.error('[discovery] announcing failed:', e));
@@ -146,8 +305,10 @@ export function joinBulletin({ relays, places, onAddress, refreshMs = REFRESH_MS
     announce: announced,
     refresh,
     stop() {
+      stopped = true;
       clearInterval(timer);
-      subscription?.close();
+      for (const sub of subscriptions) sub.close();
+      subscriptions = [];
       pool.destroy();
     },
   };

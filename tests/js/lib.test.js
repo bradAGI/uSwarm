@@ -640,7 +640,7 @@ const CATALOG_ENTRY = {
   model_id: 'f'.repeat(64), name: 'qwen2.5:0.5b', price: { input: 100_000, output: 400_000 }, fingerprint: FINGERPRINT, verified: true,
   parameters: 494_032_768, bits_per_weight: 6.44, quantization: { label: 'Q4_K_M', bits: 4, scheme: 'int' }, format: 'gguf', converted_from: 'Qwen/Qwen2.5-0.5B-Instruct', source_stated: false, repository: null, file_bytes: 397_821_952, active_bytes: 120_000_000, context_length: 32_768,
   declared_name: 'Qwen2.5 0.5B Instruct', license: 'apache-2.0', loaded: true, ollama_tag: 'qwen2.5:0.5b',
-  capabilities: ['chat', 'completions', 'tools'],
+  capabilities: ['chat', 'completions', 'tools'], downloadable: false,
 };
 const WANTED_ENTRY = { model_id: 'f'.repeat(64), name: 'qwen2.5:0.5b', fingerprint: FINGERPRINT, ollama_tag: 'hf.co/org/model:Q4_K_M' };
 const VALID_MESSAGES = [
@@ -648,10 +648,10 @@ const VALID_MESSAGES = [
   { type: 'announce', nickname: 'ada' },
   { type: 'announce', nickname: '' },
   { type: 'peers', peers: [{ peer_id: 'b'.repeat(32), address: 'endpointabc' }] },
-  { type: 'catalog', models: [CATALOG_ENTRY, { ...CATALOG_ENTRY, fingerprint: null, verified: false, parameters: null, bits_per_weight: null, quantization: null, format: null, converted_from: null, source_stated: false, repository: null, file_bytes: null, active_bytes: null, context_length: null, declared_name: null, license: null, loaded: false, ollama_tag: null, capabilities: [] },
-    { ...CATALOG_ENTRY, fingerprint: { kind: 'hf-revision', value: `huggingfacetb/smollm2-360m-instruct@${'c'.repeat(40)}` }, converted_from: null, source_stated: false, repository: 'HuggingFaceTB/SmolLM2-360M-Instruct' },
+  { type: 'catalog', models: [CATALOG_ENTRY, { ...CATALOG_ENTRY, model_id: 'e'.repeat(64), fingerprint: null, verified: false, parameters: null, bits_per_weight: null, quantization: null, format: null, converted_from: null, source_stated: false, repository: null, file_bytes: null, active_bytes: null, context_length: null, declared_name: null, license: null, loaded: false, ollama_tag: null, capabilities: [] },
+    { ...CATALOG_ENTRY, model_id: 'd'.repeat(64), fingerprint: { kind: 'hf-revision', value: `huggingfacetb/smollm2-360m-instruct@${'c'.repeat(40)}` }, converted_from: null, source_stated: false, repository: 'HuggingFaceTB/SmolLM2-360M-Instruct' },
     // A radiance container whose weights are stored at several widths.
-    { ...CATALOG_ENTRY, format: 'rad', quantization: { label: 'Mixed 4+8-bit', bits: null, scheme: null }, context_length: 262_144 }] },
+    { ...CATALOG_ENTRY, model_id: 'c'.repeat(64), format: 'rad', quantization: { label: 'Mixed 4+8-bit', bits: null, scheme: null }, context_length: 262_144 }] },
   { type: 'wanted', models: [WANTED_ENTRY, { model_id: 'e'.repeat(64), name: null, fingerprint: null, ollama_tag: null }] },
   { type: 'wanted', models: [] },
   { type: 'request', job_id: 'job1', model_id: 'f'.repeat(40), price: { input: 3, output: 12 }, nonce: 'bm9uY2U=', request: FULL_CHAT },
@@ -884,7 +884,7 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
       {
         model_id: '"><img src=x>', name: 9, price: { ...PRICE, per_request: 5 }, extra: 'dropped', verified: true, fingerprint: { kind: 'sha256', value: 'short' },
         file_bytes: '<b>', active_bytes: 5, context_length: 2 ** 60, parameters: -4, bits_per_weight: 1e300, declared_name: 'x'.repeat(5000), license: ['mit'],
-        loaded: 'yes', ollama_tag: 'x; rm -rf /', format: 'pickle', converted_from: 'https://huggingface.co/Qwen/Qwen3-0.6B', source_stated: true, quantization: { label: '<b>Q4</b>', bits: 4, scheme: 'int' },
+        loaded: 'yes', downloadable: 'yes', ollama_tag: 'x; rm -rf /', format: 'pickle', converted_from: 'https://huggingface.co/Qwen/Qwen3-0.6B', source_stated: true, quantization: { label: '<b>Q4</b>', bits: 4, scheme: 'int' },
       },
       // A model nobody could bill for is not listed at all.
       ...[undefined, 0, -3, 2.5, '2', 1e300, 2, { input: 2 }, { input: 2, output: 0 }, { input: -1, output: 2 }].map(price => ({ model_id: 'm', name: 'unpriced', price }))],
@@ -892,7 +892,7 @@ test('malformed or hostile protocol messages are rejected or stripped to safe ty
   // What is left of an entry is of the right type or absent, and an entry is fingerprinted only by a fingerprint that holds up.
   assert.deepEqual(catalog.models, [{
     model_id: '"><img src=x>', name: '', price: PRICE, fingerprint: null, verified: false,
-    parameters: null, bits_per_weight: null, quantization: null, format: null, converted_from: null, source_stated: false, repository: null, file_bytes: null, active_bytes: null, context_length: null, declared_name: null, license: null, loaded: null, ollama_tag: null, capabilities: [],
+    parameters: null, bits_per_weight: null, quantization: null, format: null, converted_from: null, source_stated: false, repository: null, file_bytes: null, active_bytes: null, context_length: null, declared_name: null, license: null, loaded: null, ollama_tag: null, capabilities: [], downloadable: false,
   }]);
   // The active size is part of the file: a claim of more, or of none, leaves the size of the file.
   const sized = activeBytes => parseMessage(JSON.stringify({ type: 'catalog', models: [{ ...CATALOG_ENTRY, active_bytes: activeBytes }] })).models[0].active_bytes;
@@ -1099,12 +1099,13 @@ test('a message, frame or fingerprint whose type is a list holding a type is not
 });
 
 test('frames are either a hello or a signed envelope, nothing else', () => {
-  const hello = { type: 'hello', public_key: 'QUJD', nonce: 'bm9uY2U=' };
+  const hello = { type: 'hello', public_key: `${'A'.repeat(87)}=`, nonce: 'bm9uY2U=' };
   const signed = { type: 'signed', payload: '{"type":"choke"}', seq: 1, signature: 'c2ln' };
   assert.deepEqual(parseFrame(JSON.stringify(hello)), hello);
   assert.deepEqual(parseFrame(JSON.stringify(signed)), signed);
   for (const bad of [
-    { type: 'announce' }, { type: 'hello', public_key: 'QUJD' }, { type: 'hello', public_key: 7, nonce: 'n' },
+    { type: 'announce' }, { type: 'hello', public_key: hello.public_key }, { type: 'hello', public_key: 'QUJD', nonce: 'bm9uY2U=' },
+    { type: 'hello', public_key: 7, nonce: 'n' },
     { ...signed, seq: 0 }, { ...signed, seq: 1.5 }, { ...signed, payload: {} }, { ...signed, signature: '' },
   ]) assert.equal(parseFrame(JSON.stringify(bad)), null);
 });

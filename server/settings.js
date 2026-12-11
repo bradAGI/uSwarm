@@ -39,7 +39,17 @@ const MAX_TOKEN_LABEL_LENGTH = 64;
 const MAX_OWN_MACHINES = 64;
 const PEER_ID = /^[0-9a-f]{32}$/;
 // Addresses that mean every interface at once, which a cluster helper never listens on.
-const EVERY_INTERFACE = ['0.0.0.0', '::'];
+// Canonicalized via WHATWG URL parsing so non-canonical IPv6 zeros (::0, 0:0:..., ::ffff:0.0.0.0) are caught too.
+function isEveryInterface(ip) {
+  if (ip === '0.0.0.0') return true;
+  if (isIP(ip) !== 6) return false;
+  try {
+    const canonical = new URL(`http://[${ip}]/`).hostname;
+    return canonical === '[::]' || canonical === '[::ffff:0:0]';
+  } catch {
+    return true;
+  }
+}
 // Where the keyed API may listen: a host this machine answers on, written out, and a port. An
 // address of every interface is taken only as the owner writes it; there is no default and no
 // bare port that would mean it. Parsed by `listenAddressOf`.
@@ -144,6 +154,12 @@ export const DEFAULT_SETTINGS = {
   // more than `spot_checks_per_minute`. A probe is billed like any request.
   spot_check_every: 50,
   spot_checks_per_minute: 2,
+  // Whether peers may download verified weights of models you share over iroh QUIC.
+  share_model_files: true,
+  // Whether verified models stored in `models_dir` are seeded over iroh QUIC even when no engine has them loaded.
+  seed_models_dir: true,
+  // Folder where P2P-downloaded model files are saved; empty uses `<data-dir>/models`.
+  models_dir: '',
   // The rest take effect only in the desktop app, which can register itself with the system,
   // tell how long the owner has been away, and update itself.
   start_at_login: false,
@@ -153,7 +169,8 @@ export const DEFAULT_SETTINGS = {
   // Peers are served only while the machine is not running on its battery.
   share_on_ac_only: false,
   // Look for a new version at every launch.
-  auto_update: true,
+  // Off by default until release builds are cryptographically signed.
+  auto_update: false,
   // Payments. Both switches are off, and neither works until the owner has accepted the
   // payments disclosure (server/cashier.js). Amounts of payments are in base units of the payment
   // token, which has six decimals, and a payment buys one base unit of credit for each of them.
@@ -214,10 +231,13 @@ const urlList = protocols => value =>
 // A host name or IPv4 address, then a port: the DHT speaks IPv4 only.
 function isHostAndPort(value) {
   const [host, port, ...rest] = typeof value === 'string' ? value.split(':') : [];
-  return rest.length === 0 && /^[a-z0-9.-]+$/i.test(host) && /^[0-9]+$/.test(port ?? '') && Number(port) >= 1 && Number(port) <= MAX_PORT;
+  if (rest.length !== 0 || !host || !/^[a-z0-9.-]+$/i.test(host) || !/^[0-9]+$/.test(port ?? '')) return false;
+  if (/^[0-9.]+$/.test(host) && isIP(host) !== 4) return false;
+  return Number(port) >= 1 && Number(port) <= MAX_PORT;
 }
 
-const isPeerIdList = v => Array.isArray(v) && v.length <= MAX_OWN_MACHINES && v.every(id => typeof id === 'string' && PEER_ID.test(id));
+const isPeerIdList = v => Array.isArray(v) && v.length <= MAX_OWN_MACHINES
+  && v.every(id => typeof id === 'string' && PEER_ID.test(id)) && new Set(v).size === v.length;
 const isNameList = most => v => Array.isArray(v) && v.length <= most && v.every(name => typeof name === 'string');
 const isModelList = isNameList(MAX_SHARED_MODELS);
 const isMap = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -233,7 +253,7 @@ const isPerModel = isValue => v => isMap(v) && Object.keys(v).length <= MAX_SHAR
 const PRICE_PARTS = ['input', 'output'];
 // A price of the owner's: one or both parts, each a positive whole number of base units of credit per million tokens, and nothing else.
 const isOwnerPrice = v => isMap(v) && Object.keys(v).length > 0
-  && Object.entries(v).every(([part, credits]) => PRICE_PARTS.includes(part) && isWholeAmount(credits));
+  && Object.entries(v).every(([part, credits]) => PRICE_PARTS.includes(part) && isWholeAmount(credits) && credits <= MAX_AMOUNT);
 const positiveInteger = [v => Number.isInteger(v) && v > 0, 'Must be a positive integer'];
 const positiveNumber = [v => Number.isFinite(v) && v > 0, 'Must be a positive number'];
 const boolean = [v => typeof v === 'boolean', 'Must be true or false'];
@@ -304,9 +324,12 @@ const RULES = {
   api_listen: [v => v === '' || listenAddressOf(v) !== null, 'Must be host:port, the host an address of this machine (127.0.0.1, [::1], 0.0.0.0 for every interface...) or localhost, and the port 1 to 65535; or empty for none'],
   own_machines: [isPeerIdList, `Must be a list of at most ${MAX_OWN_MACHINES} peer ids`],
   cluster_helper: boolean,
-  cluster_interface: [v => v === '' || (isIP(v) !== 0 && !EVERY_INTERFACE.includes(v)), 'Must be the address of one network interface, or empty for none'],
+  cluster_interface: [v => v === '' || (isIP(v) !== 0 && !isEveryInterface(v)), 'Must be the address of one network interface, or empty for none'],
   cluster_network_trusted: boolean,
   cluster_helpers: [isPeerIdList, `Must be a list of at most ${MAX_OWN_MACHINES} peer ids`],
+  share_model_files: boolean,
+  seed_models_dir: boolean,
+  models_dir: [v => v === '' || (typeof v === 'string' && v.length <= MAX_PATH_LENGTH && !v.includes('\0') && isAbsolute(v)), 'Must be an absolute folder path, or empty for the default models folder'],
   cluster_model: [v => v === '' || (typeof v === 'string' && v.length <= MAX_PATH_LENGTH && isAbsolute(v)), 'Must be the full path of a GGUF file, or empty for none'],
 };
 
@@ -366,12 +389,19 @@ export class SettingsStore {
   #values;
   #legacyPrivate;
   #listed;
+  #turn = Promise.resolve();
 
   constructor(path, values, legacyPrivate, listed) {
     this.#path = path;
     this.#values = values;
     this.#legacyPrivate = legacyPrivate;
     this.#listed = listed;
+  }
+
+  #serialized(work) {
+    const running = this.#turn.catch(() => {}).then(work);
+    this.#turn = running.catch(() => {});
+    return running;
   }
 
   static async open(path) {
@@ -406,21 +436,22 @@ export class SettingsStore {
     return applySettings(this.#values, patch);
   }
 
-  async update(patch) {
-    await this.#save(applySettings(this.#values, patch));
+  update(patch) {
+    return this.#serialized(() => this.#save(applySettings(this.#values, patch), this.#listed, this.#legacyPrivate));
   }
 
   // A file from before sharing was chosen model by model lists the models kept private,
   // and every other model was shared. That choice is carried over once: of `names`, the
   // models the engines list now, those not kept private are shared, and the file is
   // written in the new form. A model that appears later starts private like any other.
-  async carryOverSharing(names) {
-    if (!this.#legacyPrivate) return;
-    const kept = this.#legacyPrivate;
-    const shared = [...new Set([...this.#values.shared_models, ...names.filter(name => !kept.includes(name))])].slice(0, MAX_SHARED_MODELS);
-    this.#legacyPrivate = null;
-    await this.#save(applySettings(this.#values, { shared_models: shared }));
-    console.warn(`[settings] sharing is now chosen model by model: ${shared.length} of the ${names.length} models the engines list stay shared, the rest are private`);
+  carryOverSharing(names) {
+    return this.#serialized(async () => {
+      if (!this.#legacyPrivate) return;
+      const kept = this.#legacyPrivate;
+      const shared = [...new Set([...this.#values.shared_models, ...names.filter(name => !kept.includes(name))])].slice(0, MAX_SHARED_MODELS);
+      await this.#save(applySettings(this.#values, { shared_models: shared }), this.#listed, null);
+      console.warn(`[settings] sharing is now chosen model by model: ${shared.length} of the ${names.length} models the engines list stay shared, the rest are private`);
+    });
   }
 
   // Notes the models the engines list now, as { name, allowed }, where `allowed` says whether
@@ -428,28 +459,32 @@ export class SettingsStore {
   // ones are shared when `share_new_models` is on. Every name is remembered either way, so a
   // model is new once: turning the setting on later, or a model its owner took back, shares
   // nothing that was listed before. Resolves to the names it shared.
-  async noteListed(models) {
-    const fresh = [...new Map(models.filter(({ name }) => !this.#listed.includes(name)).map(model => [model.name, model])).values()];
-    if (!fresh.length) return [];
-    const wanted = this.#values.share_new_models ? fresh.filter(model => model.allowed && !this.#values.shared_models.includes(model.name)).map(model => model.name) : [];
-    const sharedModels = [...this.#values.shared_models, ...wanted].slice(0, MAX_SHARED_MODELS);
-    const shared = wanted.filter(name => sharedModels.includes(name));
-    this.#listed = [...this.#listed, ...fresh.map(model => model.name)].slice(-MAX_LISTED_MODELS);
-    await this.#save(applySettings(this.#values, { shared_models: sharedModels }));
-    if (shared.length) console.warn(`[settings] shared new models, as their licenses allow: ${shared.join(', ')}`);
-    return shared;
+  noteListed(models) {
+    return this.#serialized(async () => {
+      const fresh = [...new Map(models.filter(({ name }) => !this.#listed.includes(name)).map(model => [model.name, model])).values()];
+      if (!fresh.length) return [];
+      const wanted = this.#values.share_new_models ? fresh.filter(model => model.allowed && !this.#values.shared_models.includes(model.name)).map(model => model.name) : [];
+      const sharedModels = [...this.#values.shared_models, ...wanted].slice(0, MAX_SHARED_MODELS);
+      const shared = wanted.filter(name => sharedModels.includes(name));
+      const nextListed = [...this.#listed, ...fresh.map(model => model.name)].slice(-MAX_LISTED_MODELS);
+      await this.#save(applySettings(this.#values, { shared_models: sharedModels }), nextListed, this.#legacyPrivate);
+      if (shared.length) console.warn(`[settings] shared new models, as their licenses allow: ${shared.join(', ')}`);
+      return shared;
+    });
   }
 
-  async #save(next) {
+  async #save(next, nextListed, nextLegacyPrivate) {
     // Until the old list has been carried over it stays in the file, so a node that stops first loses nothing.
     const stored = {
       ...next,
-      ...(this.#listed.length && { [LISTED_MODELS]: this.#listed }),
-      ...(this.#legacyPrivate && { [LEGACY_PRIVATE_MODELS]: this.#legacyPrivate }),
+      ...(nextListed.length && { [LISTED_MODELS]: nextListed }),
+      ...(nextLegacyPrivate && { [LEGACY_PRIVATE_MODELS]: nextLegacyPrivate }),
     };
     // Through a rename, so a crash never leaves half a file. Readable by its owner only: an RPC URL can carry a key.
-    await writeFile(`${this.#path}.tmp`, JSON.stringify(stored, null, 2), { mode: OWNER_ONLY });
+    await writeFile(`${this.#path}.tmp`, JSON.stringify(stored, null, 2), { mode: OWNER_ONLY, flush: true });
     await rename(`${this.#path}.tmp`, this.#path);
     this.#values = next;
+    this.#listed = nextListed;
+    this.#legacyPrivate = nextLegacyPrivate;
   }
 }

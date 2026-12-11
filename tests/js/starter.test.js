@@ -114,7 +114,7 @@ test('starting Ollama is refused where it is not installed', { timeout: TIMEOUT_
   assert.equal((await request(node, 'GET', '/api/starter')).body.ollama.started_here, false);
 });
 
-test('the page of a node with no model offers Ollama: its download where it is missing, a start where it is idle', { timeout: TIMEOUT_MS }, async t => {
+test('the page of a node with no model offers P2P/HF pull and open engines without encouraging Ollama', { timeout: TIMEOUT_MS }, async t => {
   const { node } = await startNodeWithoutOllama(t);
   const app = await electron.launch({ args: [join(ROOT, 'tests/js/page-window.js'), node.url] });
   t.after(() => app.close());
@@ -122,14 +122,12 @@ test('the page of a node with no model offers Ollama: its download where it is m
   await page.locator('#disclaimer-accept-btn').click();
   await page.locator('#nav [data-filter="local"]').click();
 
-  if (ollamaPath) {
-    await page.locator('#starter-start').waitFor();
-    assert.equal(await page.locator('#starter-download').count(), 0);
-  } else {
-    await page.locator('#starter-download').waitFor();
-    assert.equal(await page.locator('#starter-download').getAttribute('href'), OLLAMA.download_url[process.platform]);
-    assert.equal(await page.locator('#starter-start').count(), 0);
-  }
-  // No model can be downloaded before Ollama runs.
+  await page.locator('#starter-pull-hf').waitFor();
+  await page.locator('#models-empty', { hasText: 'llama-server' }).waitFor();
+  assert.equal(await page.locator('#starter-download').count(), 0);
+  assert.equal(await page.locator('#starter-start').count(), 0);
   assert.equal(await page.locator('[data-starter-pull]').count(), 0);
+  const text = await page.locator('#models-empty').innerText();
+  assert.doesNotMatch(text, /ollama/i);
+  assert.match(text, /llama-server/i);
 });

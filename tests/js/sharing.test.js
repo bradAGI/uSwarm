@@ -92,7 +92,7 @@ test('the settings behind the rules accept only what the rules can use', async (
   }
   assert.deepEqual(
     [store.get('share_when_idle'), store.get('share_on_ac_only'), store.get('start_at_login'), store.get('auto_update')],
-    [false, false, false, true],
+    [false, false, false, false],
   );
 });
 

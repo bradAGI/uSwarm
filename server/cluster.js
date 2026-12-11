@@ -3,7 +3,7 @@
 // this machine to lend its memory, or be asked. Pairing, the cluster messages and the state
 // the page shows are here; the helper's side is server/cluster-lending.js, the main
 // machine's server/cluster-engine.js.
-import { randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { homedir, networkInterfaces } from 'node:os';
 
@@ -20,17 +20,31 @@ const PAIRING_GROUP_LENGTH = 4;
 const PAIRING_TTL_MS = 5 * 60_000;
 // Wrong codes a pairing window takes before it closes. With 40 bits a code, a guesser's chance is nil.
 export const MAX_PAIRING_ATTEMPTS = 5;
+// Wrong codes any single peer may try per pairing window, so a stranger cannot DoS pairing globally.
+const MAX_PAIRING_ATTEMPTS_PER_PEER = 2;
 // A helper starts rpc-server before it answers, which takes a few seconds.
 const REPLY_TIMEOUT_MS = 60_000;
+const STOP_REPLY_TIMEOUT_MS = 5_000;
+const PAIRING_NONCE_BYTES = 16;
 const NOT_OWN = 'This machine helps only machines its owner paired with it';
 
 const typed = code => code.toUpperCase().replace(/[\s-]/g, '');
 
+// Mutual HMAC proof bound to the pairing code, both peer IDs, direction ('client' | 'server'), and nonce.
+// Neither side ever sends the raw code on the wire, and both prove possession of it.
+export const pairProof = (code, role, initiatorId, responderId, nonce) =>
+  createHmac('sha256', Buffer.from(typed(code)))
+    .update(`sidecar-pair-v2:${role}:${initiatorId}:${responderId}:${nonce}`)
+    .digest('hex');
+
+const sameHex = (a, b) => typeof a === 'string' && typeof b === 'string' && a.length === b.length
+  && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
 // The code one machine shows for the owner to type on another. While it is shown, the first
-// peer to send it becomes one of the owner's machines.
+// peer to prove possession of it becomes one of the owner's machines.
 export class Pairing {
   #now;
-  #open = null; // { code, expires_at, attempts }
+  #open = null; // { code, expires_at, attempts, byPeer: Map(peerId -> misses) }
 
   constructor({ now = Date.now } = {}) {
     this.#now = now;
@@ -40,7 +54,7 @@ export class Pairing {
   open() {
     const groups = Array.from({ length: PAIRING_GROUPS }, () =>
       Array.from({ length: PAIRING_GROUP_LENGTH }, () => PAIRING_ALPHABET[randomInt(PAIRING_ALPHABET.length)]).join(''));
-    this.#open = { code: groups.join('-'), expires_at: this.#now() + PAIRING_TTL_MS, attempts: 0 };
+    this.#open = { code: groups.join('-'), expires_at: this.#now() + PAIRING_TTL_MS, attempts: 0, byPeer: new Map() };
     return this.state();
   }
 
@@ -60,6 +74,25 @@ export class Pairing {
     }
     if (++this.#open.attempts >= MAX_PAIRING_ATTEMPTS) this.#open = null;
     return false;
+  }
+
+  // Verifies a peer's HMAC proof without exposing the raw code; returns the responder's confirmation
+  // HMAC on success (closing the window), or null on failure. Per-peer failures are capped so one
+  // stranger cannot exhaust the global pairing budget.
+  verify(initiatorId, responderId, nonce, proof) {
+    if (!this.state()) return null;
+    const peerMisses = this.#open.byPeer.get(initiatorId) ?? 0;
+    if (peerMisses >= MAX_PAIRING_ATTEMPTS_PER_PEER) return null;
+    const expected = pairProof(this.#open.code, 'client', initiatorId, responderId, nonce);
+    if (sameHex(proof, expected)) {
+      const confirm = pairProof(this.#open.code, 'server', initiatorId, responderId, nonce);
+      this.#open = null;
+      return confirm;
+    }
+    this.#open.byPeer.set(initiatorId, peerMisses + 1);
+    // Count only distinct peers' first misses toward the global cap so one stranger cannot DoS pairing.
+    if (peerMisses === 0 && ++this.#open.attempts >= MAX_PAIRING_ATTEMPTS) this.#open = null;
+    return null;
   }
 }
 
@@ -86,12 +119,17 @@ export class Cluster extends EventEmitter {
     this.#settings = settings;
     this.#network = network;
     const changed = () => this.emit('changed');
-    this.#lending = new Lending({ settings, where, onChange: changed });
+    this.#lending = new Lending({
+      settings,
+      where,
+      isConnected: peerId => network.isConnected?.(peerId) ?? true,
+      onChange: changed,
+    });
     let url = null;
     this.#engine = new ClusterEngine({
       settings,
       where,
-      ask: (peerId, body) => this.#ask(peerId, body),
+      ask: (peerId, body, opts) => this.#ask(peerId, body, opts),
       onChange: () => {
         if (this.#engine.url !== url) {
           url = this.#engine.url;
@@ -134,10 +172,18 @@ export class Cluster extends EventEmitter {
     this.emit('changed');
   }
 
-  // Sends `code`, as read off another machine, to that machine; once it takes the code, each is one of the other's own machines.
+  // Proves possession of `code` to `peerId` via mutual HMAC without sending the raw code,
+  // and adds `peerId` to `own_machines` only after `peerId` proves it holds the same code.
   async pair(peerId, code) {
-    const reply = await this.#ask(peerId, { action: 'pair', code });
+    const nonce = randomBytes(PAIRING_NONCE_BYTES).toString('hex');
+    const selfId = this.#network.peerId;
+    const proof = pairProof(code, 'client', selfId, peerId, nonce);
+    const reply = await this.#ask(peerId, { action: 'pair', nonce, proof });
     if (reply.error) throw new ClusterError(403, reply.error);
+    const expectedConfirm = pairProof(code, 'server', selfId, peerId, nonce);
+    if (!sameHex(reply.confirm, expectedConfirm)) {
+      throw new ClusterError(403, 'That machine did not prove it holds the pairing code');
+    }
     await this.#addOwnMachine(peerId);
   }
 
@@ -150,12 +196,15 @@ export class Cluster extends EventEmitter {
   }
 
   async settingsChanged() {
-    await this.#lending.settingsChanged();
+    await Promise.all([this.#lending.settingsChanged(), this.#engine.settingsChanged()]);
   }
 
   async stop() {
     clearTimeout(this.#pairingTimer);
-    await this.#engine.stop();
+    for (const requestId of [...this.#pending.keys()]) {
+      this.#settle(requestId, new ClusterError(409, 'Cluster is stopping'));
+    }
+    await this.#engine.stop({ timeoutMs: STOP_REPLY_TIMEOUT_MS });
     await this.#lending.stop();
   }
 
@@ -165,14 +214,18 @@ export class Cluster extends EventEmitter {
     this.emit('changed');
   }
 
-  #ask(peerId, body) {
+  #ask(peerId, body, { timeoutMs = REPLY_TIMEOUT_MS, signal } = {}) {
     const request_id = randomUUID();
     return new Promise((resolve, reject) => {
+      if (signal?.aborted) return reject(new ClusterError(409, 'Cluster request was canceled'));
       if (!this.#network.sendTo(peerId, { type: 'cluster', request_id, ...body })) {
         return reject(new ClusterError(409, `Machine ${peerId.slice(0, 8)} is not connected`));
       }
-      const timer = setTimeout(() => this.#settle(request_id, new ClusterError(504, `Machine ${peerId.slice(0, 8)} did not answer`)), REPLY_TIMEOUT_MS);
-      this.#pending.set(request_id, { peerId, resolve, reject, timer });
+      const onAbort = () => this.#settle(request_id, new ClusterError(409, 'Cluster request was canceled'));
+      signal?.addEventListener('abort', onAbort, { once: true });
+      const timer = setTimeout(() => this.#settle(request_id, new ClusterError(504, `Machine ${peerId.slice(0, 8)} did not answer`)), timeoutMs);
+      timer.unref();
+      this.#pending.set(request_id, { peerId, resolve, reject, timer, signal, onAbort });
     });
   }
 
@@ -181,6 +234,7 @@ export class Cluster extends EventEmitter {
     if (!pending) return;
     this.#pending.delete(requestId);
     clearTimeout(pending.timer);
+    pending.signal?.removeEventListener('abort', pending.onAbort);
     if (outcome instanceof Error) pending.reject(outcome);
     else pending.resolve(outcome);
   }
@@ -190,14 +244,15 @@ export class Cluster extends EventEmitter {
     if (this.#pending.get(request_id)?.peerId === peerId) this.#settle(request_id, reply);
   }
 
-  async #answer(peerId, { request_id, action, code, token }) {
+  async #answer(peerId, { request_id, action, nonce, proof, token }) {
     const reply = body => this.#network.sendTo(peerId, { type: 'cluster_reply', request_id, ...body });
     const done = { address: null, memory: null };
     try {
       if (action === 'pair') {
-        if (!this.#pairing.accept(code)) return reply({ error: 'That code is not the one shown, or it has expired' });
+        const confirm = this.#pairing.verify(peerId, this.#network.peerId, nonce, proof);
+        if (!confirm) return reply({ error: 'That code is not the one shown, or it has expired' });
         await this.#addOwnMachine(peerId);
-        return reply(done);
+        return reply({ ...done, confirm });
       }
       if (!this.#settings.get('own_machines').includes(peerId)) return reply({ error: NOT_OWN });
       if (action === 'start') return reply(await this.#lending.start(peerId, token));

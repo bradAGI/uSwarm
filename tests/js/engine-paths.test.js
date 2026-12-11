@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { mkdir, realpath, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { hostPathOf, isEngineFolders } from '../../server/engine-paths.js';
+import { hostFileAllowed, hostPathOf, isEngineFolders } from '../../server/engine-paths.js';
 import { scratchDir } from './helpers.js';
 
 // A host folder of models, a file beside it that no mapping covers, and a link inside it to that file.
@@ -49,14 +49,23 @@ test('nothing outside a mapped folder is handed out, however the path or a link 
   assert.equal(await hostPathOf('/models/top.rad', { '/models': join(root, 'linked') }, false), join(models, 'top.rad'));
 });
 
-test('a path no mapping covers is read as it is only from an engine on this machine', async () => {
+test('a path no mapping covers is refused once folders are mapped, and read as it is only from an unmapped local engine', async () => {
   const { root, models } = await folders();
   const here = join(root, 'other', 'secret.rad');
-  // `/models2` is another folder than `/models`.
-  assert.equal(await hostPathOf(here, { '/models': models }, true), here);
+  // Once an engine has mapped folders (e.g. a container on loopback), paths outside them are refused.
+  assert.equal(await hostPathOf(here, { '/models': models }, true), null);
   assert.equal(await hostPathOf(here, { '/models': models }, false), null);
+  assert.equal(await hostPathOf('/models2/top.rad', { '/models': models }, true), null);
   assert.equal(await hostPathOf('/models2/top.rad', { '/models': models }, false), null);
+  // An unmapped engine on this machine reads its host paths as named.
   assert.equal(await hostPathOf(here, {}, true), here);
+  assert.equal(await hostPathOf(here, {}, false), null);
+  // Sibling-file containment follows symlinks against mapped folders.
+  assert.equal(await hostFileAllowed(join(models, 'inside.rad'), { '/models': models }, true), true);
+  assert.equal(await hostFileAllowed(join(models, 'escape.rad'), { '/models': models }, true), false);
+  assert.equal(await hostFileAllowed(here, { '/models': models }, true), false);
+  assert.equal(await hostFileAllowed(here, {}, true), true);
+  assert.equal(await hostFileAllowed(here, {}, false), false);
   // What is no absolute path is nothing to read, wherever the engine is.
   for (const path of ['models/top.rad', '', null, 42, ['/models/top.rad'], '/models/top.rad\0x']) {
     assert.equal(await hostPathOf(path, { '/models': models }, true), null, JSON.stringify(path));

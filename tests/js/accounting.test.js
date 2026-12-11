@@ -305,3 +305,16 @@ test('a peer is asked to buy what its request needs a few times over, and enough
   buy(debtor, asked);
   assert.deepEqual([fits(debtor, TOP_UP_REQUESTS * request, true), fits(debtor, TOP_UP_REQUESTS * request + 1, true)], [true, false]);
 });
+
+test('concurrent newcomer reservations cannot collectively exceed newcomer_credit_budget', async t => {
+  const provider = await party(t, { limits: { ...LIMITS, newcomer_credit: 200, newcomer_credit_budget: 250 } });
+  const [first, second] = await Promise.all([party(t), party(t)]);
+  const heldFirst = provider.accounting.reserve(first.peer.peerId, 200, false);
+  assert.ok(heldFirst, 'first newcomer gets its allowance within budget');
+  // Only 50 of the 250 budget remains while the first request is in flight.
+  assert.equal(provider.accounting.reserve(second.peer.peerId, 100, false), null);
+  const heldSecond = provider.accounting.reserve(second.peer.peerId, 50, false);
+  assert.ok(heldSecond, 'second newcomer fits inside remaining budget');
+  heldFirst();
+  heldSecond();
+});

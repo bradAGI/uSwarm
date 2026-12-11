@@ -1,7 +1,8 @@
 {
   "name": "sidecar",
-  "version": "3.0.0",
-  "description": "Peer-to-peer inference over the engines you already run",
+  "version": "3.1.0",
+  "description": "Peer-to-peer inference and verified model sharing over the engines you already run",
+  "author": "Sidecar Contributors",
   "license": "MIT",
   "engines": {
     "node": ">=22"
@@ -29,7 +30,6 @@
     "files": [
       "index.html",
       "icon.svg",
-      "sidecar.png",
       "lib/**",
       "server/**",
       "desktop/**",
@@ -46,7 +46,9 @@
       ],
       "category": "public.app-category.developer-tools",
       "identity": "-",
-      "hardenedRuntime": false
+      "hardenedRuntime": true,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist"
     },
     "win": {
       "target": [
@@ -87,5 +89,10 @@
     "nostr-tools": "^2.26.1",
     "viem": "^2.58.1",
     "ws": "^8.23.0"
+  },
+  "overrides": {
+    "abitype": {
+      "zod": "^4.6.6"
+    }
   }
 }

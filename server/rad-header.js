@@ -13,7 +13,10 @@
 // adjacent, each marked with its layer and its expert (`expert` < 0 for every other weight), and
 // rad-convert states the model's expert counts as `n_expert` and `n_expert_used`. A token goes
 // through `n_expert_used` of a layer's experts, so the rest of their bytes are not read for it.
+import { constants as fsConstants } from 'node:fs';
 import { open } from 'node:fs/promises';
+
+const OPEN_FLAGS = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
 
 import { isRepoId } from './hf-snapshot.js';
 
@@ -95,8 +98,13 @@ class Reader {
   }
 
   async read(offset, length) {
-    const { bytesRead, buffer } = await this.#file.read(Buffer.alloc(length), 0, length, offset);
-    if (bytesRead < length) throw new RadError(`The file ends at byte ${offset + bytesRead}, inside a table`);
+    const buffer = Buffer.alloc(length);
+    let read = 0;
+    while (read < length) {
+      const { bytesRead } = await this.#file.read(buffer, read, length - read, offset + read);
+      if (bytesRead === 0) throw new RadError(`The file ends at byte ${offset + read}, inside a table`);
+      read += bytesRead;
+    }
     return buffer;
   }
 }
@@ -264,9 +272,11 @@ function idleShare({ n_expert: count, n_expert_used: used }) {
 // Rejects with RadError for a file that is not a sound container, and with the file system's own
 // error for one that cannot be opened.
 export async function readRad(path) {
-  const file = await open(path);
+  const file = await open(path, OPEN_FLAGS);
   try {
-    const reader = new Reader(file, (await file.stat()).size);
+    const info = await file.stat();
+    if (!info.isFile()) throw new RadError(`${path} is not a regular file`);
+    const reader = new Reader(file, info.size);
     const header = await readHeader(reader);
     const strings = await Strings.of(reader, header.blob);
     const [architecture, modelName, , , createdBy] = await Promise.all(header.strings.map(offset => strings.at(offset, 'header')));
@@ -292,8 +302,9 @@ export async function readRad(path) {
 
 // Whether the file at `path` starts as a .rad container does. Rejects with the file system's error.
 export async function hasRadMagic(path) {
-  const file = await open(path);
+  const file = await open(path, OPEN_FLAGS);
   try {
+    if (!(await file.stat()).isFile()) return false;
     const { bytesRead, buffer } = await file.read(Buffer.alloc(4), 0, 4, 0);
     return bytesRead === 4 && buffer.readUInt32LE(0) === MAGIC;
   } finally {

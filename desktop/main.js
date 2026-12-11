@@ -54,13 +54,17 @@ function showWindow(appUrl) {
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
   // The window only ever shows the app; other links open in the browser.
+  const appOrigin = new URL(appUrl).origin;
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://')) shell.openExternal(url);
+    if (URL.canParse(url) && new URL(url).protocol === 'https:') {
+      shell.openExternal(url).catch(e => console.error('[desktop] could not open link:', e));
+    }
     return { action: 'deny' };
   });
   window.webContents.on('will-navigate', (event, url) => {
-    if (!url.startsWith(appUrl)) event.preventDefault();
+    if (!URL.canParse(url) || new URL(url).origin !== appOrigin) event.preventDefault();
   });
+  window.webContents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
   // Closing the window leaves the node serving peers; the page stays loaded for the next time.
   window.on('close', event => {
     if (quitting) return;
@@ -111,15 +115,17 @@ async function run() {
   let nodeClosed = false;
   const shutDown = leave => {
     quitting = true;
-    closing ??= node.close().finally(() => {
-      nodeClosed = true;
-      leave();
-    });
+    closing ??= node.close()
+      .catch(e => console.error('[desktop] node close failed:', e))
+      .finally(() => {
+        nodeClosed = true;
+        leave();
+      });
   };
   app.on('before-quit', event => {
     if (nodeClosed) return;
     event.preventDefault();
-    shutDown(() => app.exit(0));
+    shutDown(() => app.quit());
   });
 
   const openWindow = () => showWindow(node.url);

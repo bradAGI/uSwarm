@@ -8,11 +8,14 @@ import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { createInterface } from 'node:readline';
 
+import { childEnv } from './owned-program.js';
 import { termsOf } from './license-terms.js';
 import { OLLAMA, OTHER_ENGINES, PERMISSIVE_LICENSES, STARTER_MODELS } from './starter-data.js';
 
 // A port with nothing behind it refuses at once; this bounds the wait on one that accepts and then says nothing.
 const PROBE_TIMEOUT_MS = 2000;
+const START_TIMEOUT_MS = 30_000;
+const STOP_GRACE_MS = 5_000;
 // What `ollama serve` logs once it accepts requests.
 const OLLAMA_READY_TEXT = 'Listening on';
 // The status that closes a download that worked.
@@ -43,7 +46,7 @@ async function isProgram(path) {
     await access(path, constants.X_OK);
     return (await stat(path)).isFile();
   } catch (e) {
-    if (['ENOENT', 'ENOTDIR', 'EACCES'].includes(e.code)) return false;
+    if (['ENOENT', 'ENOTDIR', 'EACCES', 'ELOOP', 'ENAMETOOLONG'].includes(e.code)) return false;
     throw e;
   }
 }
@@ -80,6 +83,8 @@ export class Starter {
   #apiUrl;
   #where;
   #child = null;
+  #starting = false;
+  #stopped = false;
   #pull = null; // { progress: { model, status, completed, total }, cancel }
   #killChild = () => this.#child?.kill();
 
@@ -97,8 +102,12 @@ export class Starter {
   // What Ollama answers at `path`, or null when nothing answers there.
   async #ask(path) {
     try {
-      const response = await fetch(this.#apiUrl + path, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
-      return response.ok ? await response.json() : null;
+      const response = await fetch(this.#apiUrl + path, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS), redirect: 'error' });
+      if (!response.ok) {
+        await response.body?.cancel();
+        return null;
+      }
+      return await response.json();
     } catch (e) {
       // Nothing listening, no answer in time, or an answer that is not JSON: not Ollama.
       if (e instanceof TypeError || e instanceof SyntaxError || e.name === 'TimeoutError') return null;
@@ -145,41 +154,64 @@ export class Starter {
   // Runs `ollama serve` as a child of this node and resolves once it accepts requests.
   // An Ollama that already answers is left alone, so there is never a second copy.
   async start() {
-    if (this.#child) throw new StarterError(409, 'Ollama was already started here');
-    if (await this.#ask('/api/version')) throw new StarterError(409, 'Ollama is already running');
-    const path = await findBinary(OLLAMA, this.#where);
-    if (!path) throw new StarterError(409, 'Ollama is not installed on this device');
+    if (this.#stopped) throw new StarterError(409, 'Starter is stopping');
+    if (this.#child || this.#starting) throw new StarterError(409, 'Ollama was already started here');
+    this.#starting = true;
+    try {
+      if (await this.#ask('/api/version')) throw new StarterError(409, 'Ollama is already running');
+      if (this.#stopped) throw new StarterError(409, 'Starter is stopping');
+      const path = await findBinary(OLLAMA, this.#where);
+      if (!path) throw new StarterError(409, 'Ollama is not installed on this device');
+      if (this.#stopped) throw new StarterError(409, 'Starter is stopping');
 
-    const child = spawn(path, ['serve'], {
-      env: { ...this.#where.env, OLLAMA_HOST: new URL(this.#apiUrl).host },
-      stdio: ['ignore', 'ignore', 'pipe'],
-    });
-    this.#child = child;
-    const gone = () => {
-      this.#child = null;
-      process.off('exit', this.#killChild);
-    };
-    // The last chance to stop it when the node ends without being closed.
-    process.once('exit', this.#killChild);
-    const log = createInterface({ input: child.stderr });
-    let last = '';
-    await new Promise((resolve, reject) => {
-      // Reading goes on after it is ready, so Ollama never blocks on a full pipe.
-      log.on('line', line => {
-        if (line.includes(OLLAMA_READY_TEXT)) resolve();
-        else last = line;
+      const child = spawn(path, ['serve'], {
+        env: { ...childEnv(this.#where.env), OLLAMA_HOST: new URL(this.#apiUrl).host },
+        stdio: ['ignore', 'ignore', 'pipe'],
       });
-      child.once('exit', () => {
-        gone();
-        reject(new StarterError(502, `Ollama stopped before it was ready: ${last.slice(0, MAX_REASON_LENGTH)}`));
+      this.#child = child;
+      const gone = () => {
+        if (this.#child === child) this.#child = null;
+        process.off('exit', this.#killChild);
+      };
+      // The last chance to stop it when the node ends without being closed.
+      process.once('exit', this.#killChild);
+      const log = createInterface({ input: child.stderr });
+      let last = '';
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          child.kill();
+          const escalate = setTimeout(() => {
+            if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+          }, STOP_GRACE_MS);
+          escalate.unref();
+          child.once('exit', () => clearTimeout(escalate));
+          gone();
+          reject(new StarterError(502, `Ollama did not become ready within ${START_TIMEOUT_MS / 1000} seconds`));
+        }, START_TIMEOUT_MS);
+        timer.unref();
+        // Reading goes on after it is ready, so Ollama never blocks on a full pipe.
+        log.on('line', line => {
+          if (line.includes(OLLAMA_READY_TEXT)) {
+            clearTimeout(timer);
+            resolve();
+          } else last = line;
+        });
+        child.once('exit', () => {
+          clearTimeout(timer);
+          gone();
+          reject(new StarterError(502, `Ollama stopped before it was ready: ${last.slice(0, MAX_REASON_LENGTH)}`));
+        });
+        child.on('error', e => {
+          clearTimeout(timer);
+          console.warn('[starter]', e);
+          // A program that never started has no exit to wait for.
+          if (child.pid === undefined) gone();
+          reject(new StarterError(502, `Could not run ${path}: ${e.message}`));
+        });
       });
-      child.on('error', e => {
-        console.warn('[starter]', e);
-        // A program that never started has no exit to wait for.
-        if (child.pid === undefined) gone();
-        reject(new StarterError(502, `Could not run ${path}: ${e.message}`));
-      });
-    });
+    } finally {
+      this.#starting = false;
+    }
   }
 
   // Downloads a starter model through Ollama, calling `onProgress` with { model, status,
@@ -228,10 +260,20 @@ export class Starter {
 
   // Ends any download and the Ollama this node started; one it did not start is left running.
   async stop() {
+    this.#stopped = true;
     this.#pull?.cancel();
     const child = this.#child;
-    if (!child) return;
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    const exited = once(child, 'exit');
     child.kill();
-    await once(child, 'exit');
+    const escalate = setTimeout(() => {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    }, STOP_GRACE_MS);
+    escalate.unref();
+    try {
+      await exited;
+    } finally {
+      clearTimeout(escalate);
+    }
   }
 }

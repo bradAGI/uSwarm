@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const INSTALLER = join(ROOT, 'scripts/install.sh');
 // The tree a release holds, as far as the installer reads it.
-const RELEASE_FILES = ['package.json', 'package-lock.json', 'index.html', 'icon.svg', 'sidecar.png', 'lib', 'server', 'scripts'];
+const RELEASE_FILES = ['package.json', 'package-lock.json', 'index.html', 'icon.svg', 'lib', 'server', 'scripts'];
 const ON_MAC = process.platform === 'darwin';
 const HAS_SYSTEMD = !ON_MAC && existsSync('/usr/bin/systemctl');
 const TAG = 'v0.0.0-test';

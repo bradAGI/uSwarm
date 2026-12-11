@@ -81,20 +81,21 @@
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { createReadStream } from 'node:fs';
-import { readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
-import { dirname, join, posix } from 'node:path';
+import { readFile, readdir, realpath, rename, stat, writeFile } from 'node:fs/promises';
+import { dirname, isAbsolute, join, posix } from 'node:path';
 
 import { CAPABILITIES } from '../lib/protocol.js';
 import { ggufQuantization, ggufQuantizationNamed, quantizationOfParts, statedQuantization } from '../lib/quantization.js';
-import { hostPathOf } from './engine-paths.js';
+import { hostFileAllowed, hostPathOf } from './engine-paths.js';
 import { GgufError, readGguf } from './gguf-header.js';
 import { CURRENT_REVISION, HubCards } from './hf-hub.js';
-import { CARD_FILE, baseModelsOf, countWeights, findSnapshot, hubCacheDir, hubRepoOf, quantizationOf, quantizedFromOf, readCard, readCardFile, readConfig } from './hf-snapshot.js';
+import { CARD_FILE, baseModelsOf, countSingleSafetensors, countWeights, findSnapshot, hubCacheDir, hubRepoOf, isRepoId, quantizationOf, quantizedFromOf, readAdapterConfig, readCard, readCardFile, readConfig } from './hf-snapshot.js';
+import { isSafeBundleFileName } from './model-transfer.js';
 import { RadError, hasRadMagic, readRad } from './rad-header.js';
 
 const isCapabilities = found => found !== null && typeof found === 'object' && CAPABILITIES.every(capability => typeof found[capability] === 'boolean');
 
-export const SOURCES = ['gguf-file', 'rad-file', 'ollama', 'hf-cache', 'engine'];
+export const SOURCES = ['gguf-file', 'rad-file', 'safetensors-file', 'safetensors-dir', 'ollama', 'hf-cache', 'engine'];
 
 const FACT_FIELDS = ['format', 'parameters', 'bits_per_weight', 'quantization', 'file_bytes', 'active_bytes', 'context_length', 'architecture', 'declared_name', 'license', 'license_check', 'base_models', 'base_licenses', 'converted_from', 'source_license', 'repository', 'fingerprint', 'manifest_digest'];
 
@@ -183,6 +184,7 @@ async function ask(url, apiKey, body) {
       headers: { 'Content-Type': 'application/json', ...(apiKey && { Authorization: `Bearer ${apiKey}` }) },
       body: body && JSON.stringify(body),
       signal: AbortSignal.timeout(ENGINE_TIMEOUT_MS),
+      redirect: 'error',
     });
     if (!response.ok) {
       await response.body?.cancel();
@@ -238,11 +240,16 @@ export class ModelFacts extends EventEmitter {
   #mayAsk; // the owner's switch for asking the hub
   #lookups; // what the hub said in earlier runs, kept as it was while there is no hub to ask
   #files; // model file -> { size, mtime_ms, header, sha256 }
+  #pathsBySha = new Map(); // sha256 hex -> canonical host file path (never serialized or exposed)
+  #partsByHash = new Map(); // sha256-parts hex -> { kind: 'parts', files, format, partsSha256 } (never serialized or exposed)
+  #dirsByRevision = new Map(); // hf-revision -> canonical host snapshot dir (never serialized or exposed)
   #capabilities; // model id -> { chat, completions, embeddings, tools, images }
   #hashing = new Set(); // the files waiting to be read or being read
   // One file at a time: several multi-gigabyte reads at once only slow each other down.
   #queue = Promise.resolve();
   #saving = Promise.resolve();
+  #activeStream = null;
+  #closed = false;
 
   constructor(path, hubCache, lookup, { files = {}, capabilities = {}, lookups = {} }) {
     super();
@@ -267,9 +274,13 @@ export class ModelFacts extends EventEmitter {
   static async open(path, { hubCache = hubCacheDir(), lookup = null } = {}) {
     let stored = {};
     try {
-      stored = JSON.parse(await readFile(path, 'utf8'));
+      const parsed = JSON.parse(await readFile(path, 'utf8'));
+      if (isObject(parsed)) stored = parsed;
+      else console.warn(`[models] ignoring malformed cache in ${path}`);
     } catch (e) {
-      if (e.code !== 'ENOENT') throw e;
+      if (e.code === 'ENOENT') stored = {};
+      else if (e instanceof SyntaxError) console.warn(`[models] ignoring corrupt cache in ${path}: ${e.message}`);
+      else throw e;
     }
     return new ModelFacts(path, hubCache, lookup, stored);
   }
@@ -288,7 +299,9 @@ export class ModelFacts extends EventEmitter {
     const api = url.replace(/\/+$/, '');
     const root = OPENAI_SUFFIX.test(api) ? api.replace(OPENAI_SUFFIX, '') : null;
     const onThisMachine = LOOPBACK_HOST.test(new URL(api).hostname);
-    const files = path => this.#ofServedFile(path, enginePath => hostPathOf(enginePath, paths, onThisMachine));
+    const hasMappedFolders = Object.keys(paths).length > 0;
+    const allowFile = file => hostFileAllowed(file, paths, onThisMachine);
+    const files = path => this.#ofServedFile(path, enginePath => hostPathOf(enginePath, paths, onThisMachine), hasMappedFolders, allowFile);
     const factsOf = (root && (await this.#ollama(root, apiKey) ?? await this.#llamaServer(root, api, apiKey, files)))
       ?? await this.#listed(api, apiKey, files, onThisMachine);
     const described = async name => {
@@ -300,16 +313,104 @@ export class ModelFacts extends EventEmitter {
     return new Map(await Promise.all(names.map(async name => [name, await described(name)])));
   }
 
-  // The facts of the model file at `path`, a .rad container or a GGUF file, by what it starts with.
-  // `card` is where a container's card would be.
-  async ofModelFile(path, card) {
+  // The facts of the model at `path`: a directory of safetensors/LoRA files, a .rad container,
+  // a standalone .safetensors file, or a GGUF file. `card` is where a file's card would be.
+  async ofModelFile(path, card, allowFile = null) {
     try {
+      const info = await stat(path);
+      if (info.isDirectory()) return await this.ofModelDir(path, allowFile);
       if (await hasRadMagic(path)) return await this.ofRadFile(path, card);
+      if (/\.safetensors$/i.test(path)) return await this.ofSafetensorsFile(path, card);
     } catch (e) {
       if (!isUnreadable(e)) throw e;
       return NOTHING;
     }
-    return this.ofGgufFile(path);
+    return this.ofGgufFile(path, allowFile);
+  }
+
+  // The facts of a standalone single .safetensors file (weights or single-file LoRA adapter).
+  async ofSafetensorsFile(path, card = join(dirname(path), CARD_FILE)) {
+    try {
+      const weights = await countSingleSafetensors(path);
+      if (!weights) return NOTHING;
+      const real = await realpath(path);
+      const fingerprint = await this.#fingerprintOf([path], real);
+      if (fingerprint?.kind === 'sha256') this.#pathsBySha.set(fingerprint.value, real);
+      const front = card && await readCardFile(card);
+      const license = licenseOnCard(front);
+      const bases = baseModelsOf(front, '');
+      return record('safetensors-file', {
+        format: 'safetensors',
+        parameters: weights.parameters,
+        bits_per_weight: bitsPerWeight(weights.tensor_bytes, weights.parameters),
+        quantization: quantizationOf(null, weights),
+        file_bytes: weights.file_bytes,
+        active_bytes: weights.file_bytes,
+        license,
+        license_check: readFrom(front ? 'local-card' : 'model-file', license),
+        base_models: bases,
+        base_licenses: license && bases ? await Promise.all(bases.map(base => this.#cardLicense(base))) : null,
+        converted_from: quantizedFromOf(front, ''),
+        fingerprint,
+        hashing: !fingerprint && this.#hashing.has(path),
+      });
+    } catch (e) {
+      if (!isUnreadable(e)) throw e;
+      return NOTHING;
+    }
+  }
+
+  // The facts of a local safetensors model folder or LoRA adapter folder outside the HF cache
+  // (e.g., `mlx_lm.server --model /path/to/dir` or `vllm serve /path/to/dir`).
+  async ofModelDir(dirPath, allowFile = null) {
+    try {
+      const realDir = await realpath(dirPath);
+      const [config, adapterConfig] = await Promise.all([readConfig(realDir), readAdapterConfig(realDir)]);
+      if (!config && !adapterConfig) return NOTHING;
+      const weights = await countWeights(realDir, config?.quantization);
+      if (!weights) return NOTHING;
+      const entries = (await readdir(realDir)).sort();
+      const safePaths = [];
+      for (const name of entries) {
+        if (!isSafeBundleFileName(name)) continue;
+        const target = join(realDir, name);
+        let info;
+        try { info = await stat(target); } catch { continue; }
+        if (!info.isFile()) continue;
+        if (allowFile && !(await allowFile(target))) return NOTHING;
+        safePaths.push(target);
+      }
+      if (safePaths.length < 2) return NOTHING;
+      const fingerprint = await this.#fingerprintOf(safePaths, safePaths[0]);
+      if (fingerprint?.kind === 'sha256-parts') {
+        const realFiles = await Promise.all(safePaths.map(f => realpath(f)));
+        this.#partsByHash.set(fingerprint.value, { kind: 'parts', files: realFiles, format: 'safetensors', partsSha256: fingerprint.value });
+      }
+      const front = await readCard(realDir);
+      const license = licenseOnCard(front);
+      const adapterBase = isRepoId(adapterConfig?.base_model_name_or_path) ? adapterConfig.base_model_name_or_path : null;
+      const bases = baseModelsOf(front, '') ?? (adapterBase ? [adapterBase] : null);
+      return record('safetensors-dir', {
+        format: 'safetensors',
+        parameters: weights.parameters,
+        bits_per_weight: bitsPerWeight(weights.tensor_bytes, weights.parameters),
+        quantization: quantizationOf(config, weights),
+        file_bytes: weights.file_bytes,
+        active_bytes: weights.file_bytes,
+        context_length: configContext(config),
+        architecture: text(config?.model_type ?? adapterConfig?.peft_type),
+        license,
+        license_check: readFrom(front ? 'local-card' : 'model-file', license),
+        base_models: bases,
+        base_licenses: license && bases ? await Promise.all(bases.map(base => this.#cardLicense(base))) : null,
+        converted_from: quantizedFromOf(front, ''),
+        fingerprint,
+        hashing: !fingerprint && safePaths.some(file => this.#hashing.has(file)),
+      });
+    } catch (e) {
+      if (!isUnreadable(e)) throw e;
+      return NOTHING;
+    }
   }
 
   // The facts of the radiance container at `path`, and the license of the card at `card`, by
@@ -319,7 +420,9 @@ export class ModelFacts extends EventEmitter {
     try {
       const header = await this.#radHeader(path);
       const parameters = count(header.parameters);
-      const fingerprint = await this.#fingerprintOf([path], await realpath(path));
+      const real = await realpath(path);
+      const fingerprint = await this.#fingerprintOf([path], real);
+      if (fingerprint?.kind === 'sha256') this.#pathsBySha.set(fingerprint.value, real);
       const front = card && await readCardFile(card);
       const license = licenseOnCard(front);
       const bases = baseModelsOf(front, '');
@@ -348,11 +451,23 @@ export class ModelFacts extends EventEmitter {
   }
 
   // The facts of the GGUF model at `path`: one file, or any shard of a split model.
-  async ofGgufFile(path) {
+  async ofGgufFile(path, allowFile = null) {
     try {
-      const header = await this.#header(path);
+      const header = await this.#header(path, allowFile);
+      if (allowFile) {
+        for (const file of header.files) {
+          if (file !== path && !(await allowFile(file))) return NOTHING;
+        }
+      }
       const parameters = count(header.parameters);
-      const fingerprint = await this.#fingerprintOf(header.files, await realpath(path));
+      const real = await realpath(path);
+      const fingerprint = await this.#fingerprintOf(header.files, real);
+      if (fingerprint?.kind === 'sha256' && header.files.length === 1) {
+        this.#pathsBySha.set(fingerprint.value, real);
+      } else if (fingerprint?.kind === 'sha256-parts' && header.files.length > 1) {
+        const realFiles = await Promise.all(header.files.map(file => realpath(file)));
+        this.#partsByHash.set(fingerprint.value, { kind: 'parts', files: realFiles, format: 'gguf', partsSha256: fingerprint.value });
+      }
       return record('gguf-file', {
         parameters,
         bits_per_weight: bitsPerWeight(header.tensor_bytes, parameters),
@@ -374,7 +489,11 @@ export class ModelFacts extends EventEmitter {
   async ofCachedRepo(repoId) {
     const snapshot = await findSnapshot(this.#hubCache, repoId);
     if (!snapshot) return NOTHING;
-    const [{ card, check }, config] = await Promise.all([this.#cardOf(repoId, snapshot), readConfig(snapshot.dir)]);
+    const [{ card, check }, config, adapterConfig] = await Promise.all([
+      this.#cardOf(repoId, snapshot),
+      readConfig(snapshot.dir),
+      readAdapterConfig(snapshot.dir),
+    ]);
     const weights = await countWeights(snapshot.dir, config?.quantization);
     // The card of this repository at this revision is its publisher's own statement about
     // these weights, wherever it is read, so a license looked up counts as much as one read
@@ -383,8 +502,20 @@ export class ModelFacts extends EventEmitter {
     // license is someone else's statement about other weights, and never fills in for a
     // license the conversion does not declare.
     const license = licenseOnCard(card);
-    const bases = baseModelsOf(card, repoId);
+    const adapterBase = isRepoId(adapterConfig?.base_model_name_or_path) && adapterConfig.base_model_name_or_path.toLowerCase() !== repoId.toLowerCase()
+      ? adapterConfig.base_model_name_or_path
+      : null;
+    const bases = baseModelsOf(card, repoId) ?? (adapterBase ? [adapterBase] : null);
     const baseLicenses = license && bases ? await Promise.all(bases.map(base => this.#cardLicense(base))) : null;
+    // The hub takes a repository's name in any case, so one spelling stands for all.
+    const revision = `${repoId.toLowerCase()}@${snapshot.commit}`;
+    if (weights && (config || adapterConfig)) {
+      try {
+        this.#dirsByRevision.set(revision, await realpath(snapshot.dir));
+      } catch {
+        // Snapshot vanished before realpath; leave unset.
+      }
+    }
     return record('hf-cache', {
       format: weights && 'safetensors',
       parameters: weights?.parameters ?? null,
@@ -392,15 +523,14 @@ export class ModelFacts extends EventEmitter {
       quantization: quantizationOf(config, weights),
       file_bytes: weights?.file_bytes ?? null,
       context_length: configContext(config),
-      architecture: text(config?.model_type),
+      architecture: text(config?.model_type ?? adapterConfig?.peft_type),
       license,
       license_check: check,
       base_models: bases,
       base_licenses: baseLicenses,
       converted_from: quantizedFromOf(card, repoId),
       repository: repoId,
-      // The hub takes a repository's name in any case, so one spelling stands for all.
-      fingerprint: { kind: 'hf-revision', value: `${repoId.toLowerCase()}@${snapshot.commit}` },
+      fingerprint: { kind: 'hf-revision', value: revision },
     });
   }
 
@@ -443,25 +573,55 @@ export class ModelFacts extends EventEmitter {
     await this.#save();
   }
 
-  // Stops asking the hub, and resolves once what was learned is on disk.
-  close() {
+  // Stops asking the hub and any in-flight hashing, and resolves once what was learned is on disk.
+  async close() {
+    this.#closed = true;
+    this.#activeStream?.destroy();
     this.#hub?.close();
-    return this.#saving;
+    await this.#queue.catch(() => {});
+    await this.#saving.catch(() => {});
   }
 
   // Writes are chained and go through a rename so a crash never leaves half a file.
   #save() {
-    this.#saving = this.#saving.then(async () => {
+    this.#saving = this.#saving.catch(() => {}).then(async () => {
       const kept = { files: Object.fromEntries(this.#files), capabilities: Object.fromEntries(this.#capabilities), lookups: this.#hub?.records() ?? this.#lookups };
-      await writeFile(`${this.#path}.tmp`, JSON.stringify(kept));
+      await writeFile(`${this.#path}.tmp`, JSON.stringify(kept), { flush: true, mode: 0o600 });
       await rename(`${this.#path}.tmp`, this.#path);
     });
     return this.#saving;
   }
 
+  // The canonical host path for a verified single-file `sha256` fingerprint on this device, or null.
+  filePathOf(fingerprint) {
+    return fingerprint?.kind === 'sha256' ? this.#pathsBySha.get(fingerprint.value) ?? null : null;
+  }
+
+  // Local disk source for P2P model transfers:
+  //   - `{ kind: 'file', filePath, sha256 }` for single-file GGUF, RAD, or standalone .safetensors
+  //   - `{ kind: 'parts', files, format, partsSha256 }` for split GGUFs or local safetensors/LoRA directories
+  //   - `{ kind: 'dir', dirPath, revision }` for HF-cached MLX/vLLM/LoRA snapshot directories
+  // Never serialized or sent in facts.
+  transferSourceOf(fingerprint) {
+    if (fingerprint?.kind === 'sha256') {
+      const filePath = this.#pathsBySha.get(fingerprint.value);
+      return filePath ? { kind: 'file', filePath, sha256: fingerprint.value } : null;
+    }
+    if (fingerprint?.kind === 'sha256-parts') {
+      return this.#partsByHash.get(fingerprint.value) ?? null;
+    }
+    if (fingerprint?.kind === 'hf-revision') {
+      const dirPath = this.#dirsByRevision.get(fingerprint.value);
+      return dirPath ? { kind: 'dir', dirPath, revision: fingerprint.value } : null;
+    }
+    return null;
+  }
+
   // What is remembered of a file, which is nothing once its size or modification time has changed.
   async #remembered(path) {
-    const { size, mtimeMs } = await stat(path);
+    const info = await stat(path);
+    if (!info.isFile()) throw new GgufError(`${path} is not a regular file`);
+    const { size, mtimeMs } = info;
     const known = this.#files.get(path);
     if (known?.size === size && known.mtime_ms === mtimeMs) return known;
     const fresh = { size, mtime_ms: mtimeMs };
@@ -472,11 +632,11 @@ export class ModelFacts extends EventEmitter {
   }
 
   // A split model is remembered by the shard it was named by.
-  async #header(path) {
+  async #header(path, allowFile = null) {
     const file = await this.#remembered(path);
     // A header kept by a version that did not read the active size, the types of the tensors or the context, is read again.
     if (!count(file.header?.active_bytes) || file.header.common_tensor_type === undefined || file.header.context_length === undefined) {
-      file.header = await readGguf(path);
+      file.header = await readGguf(path, { allowFile });
       await this.#save();
     }
     return file.header;
@@ -494,10 +654,11 @@ export class ModelFacts extends EventEmitter {
   // The facts of the file an engine names `enginePath`, found on this machine by `place`, or
   // NOTHING where there is none to read. A card is looked for beside it the same way, so that it
   // too is read only inside a mapped folder.
-  async #ofServedFile(enginePath, place) {
+  async #ofServedFile(enginePath, place, mapped = false, allowFile = null) {
     const path = await place(enginePath);
     if (!path) return NOTHING;
-    return this.ofModelFile(path, await place(posix.join(posix.dirname(enginePath), CARD_FILE)));
+    const cardPath = mapped ? posix.join(posix.dirname(enginePath), CARD_FILE) : join(dirname(enginePath), CARD_FILE);
+    return this.ofModelFile(path, await place(cardPath), allowFile);
   }
 
   // The fingerprint of the weights in `files`, or null while any of them is still to be read.
@@ -518,15 +679,23 @@ export class ModelFacts extends EventEmitter {
     // A hash is given out once it has been stored, so a node never says more of a model than it would after a restart.
     if (this.#hashing.has(path)) return null;
     if (file.sha256) return file.sha256;
+    if (this.#closed) return null;
     this.#hashing.add(path);
-    this.#queue = this.#queue.then(() => this.#hash(path, file));
+    this.#queue = this.#queue.catch(() => {}).then(() => this.#hash(path, file));
     return null;
   }
 
   async #hash(path, file) {
     try {
+      if (this.#closed) return;
       const hash = createHash('sha256');
-      for await (const chunk of createReadStream(path)) hash.update(chunk);
+      const stream = createReadStream(path);
+      this.#activeStream = stream;
+      for await (const chunk of stream) {
+        if (this.#closed) return;
+        hash.update(chunk);
+      }
+      if (this.#closed) return;
       const after = await stat(path);
       // A file that changed while it was read has a hash that describes neither version; asking again starts over.
       if (after.size === file.size && after.mtimeMs === file.mtime_ms) {
@@ -535,10 +704,12 @@ export class ModelFacts extends EventEmitter {
       }
     } catch (e) {
       // A file that went away meanwhile has no fingerprint, which asking again will find out.
-      if (!isUnreadable(e)) throw e;
+      if (!this.#closed && !isUnreadable(e)) console.error(`[models] hashing ${path} failed:`, e);
+    } finally {
+      this.#activeStream = null;
+      this.#hashing.delete(path);
+      if (!this.#closed) this.emit('changed');
     }
-    this.#hashing.delete(path);
-    this.emit('changed');
   }
 
   // Each of the three below resolves to a function from a model's name to its facts, or
@@ -589,7 +760,7 @@ export class ModelFacts extends EventEmitter {
   }
 
   // radiance names the file it serves each model from, and so does vLLM given a path; vLLM and MLX
-  // otherwise serve a repository by its id, from the cache it was downloaded into on this machine.
+  // otherwise serve a repository by its id (from the HF cache) or a local model/LoRA folder path.
   async #listed(api, apiKey, files, onThisMachine) {
     const entries = await listing(api, apiKey);
     return async name => {
@@ -598,7 +769,9 @@ export class ModelFacts extends EventEmitter {
       const file = await files(entry.root);
       if (file.source) return file;
       const repo = onThisMachine ? servedRepo(entry) : null;
-      return typeof repo === 'string' ? this.ofCachedRepo(repo) : NOTHING;
+      if (typeof repo !== 'string') return NOTHING;
+      if (isAbsolute(repo)) return files(repo);
+      return this.ofCachedRepo(repo);
     };
   }
 }

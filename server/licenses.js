@@ -129,7 +129,12 @@ export function licenseOf({ name, facts }, overrides = {}) {
   }
   const { text_url, ...terms } = termsOf(facts.license);
   const baseCheck = facts.license && facts.base_licenses ? baseCheckOf(facts.license, facts.base_licenses) : null;
-  const applied = baseCheck ? strictestOf([terms, ...baseCheck.bases.filter(base => base.declared)]) : {};
+  // Fail closed to unknown while any base model's card is still being looked up, so conversions of
+  // restricted base models cannot be shared publicly or sold before the base's terms arrive.
+  const pendingBase = baseCheck?.bases.some(base => base.provenance?.status === LOOKING_UP) ?? false;
+  const applied = baseCheck
+    ? strictestOf([terms, ...baseCheck.bases.filter(base => base.declared), ...(pendingBase ? [UNKNOWN_TERMS] : [])])
+    : {};
   return { ...terms, ...applied, source_url: text_url, declared: facts.license, provenance: facts.license_check, base_check: baseCheck, stated_source: statedSource };
 }
 

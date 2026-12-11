@@ -496,11 +496,40 @@ test('a body refused before it was read is answered with word that the connectio
 test('a body that is not a JSON object is refused as a bad request on every route that reads one', async t => {
   const node = await startNode(t, { engines: [], nostr_relays: [], dht_bootstrap: [], iroh_relays: [] });
   const routes = [
-    ['PUT', '/api/settings'], ['POST', '/api/groups'], ['POST', '/api/groups/invite'], ['POST', '/api/groups/remove'], ['POST', '/api/groups/join'],
+    ['PUT', '/api/settings'], ['POST', '/api/sharing/toggle'], ['POST', '/api/groups'], ['POST', '/api/groups/invite'], ['POST', '/api/groups/remove'], ['POST', '/api/groups/join'],
     ['POST', '/api/groups/leave'], ['PUT', '/api/groups/models'], ['POST', '/api/cluster/pair'], ['POST', '/api/payments/disclosure'],
     ['POST', '/api/wallet/recovery-key'], ['POST', '/api/starter/pull'], ['POST', '/v1/chat/completions'], ['POST', '/v1/messages'],
   ];
   for (const [method, path] of routes) {
     for (const body of [null, [], 7, 'text']) assert.equal((await request(node, method, path, body)).status, 400, `${method} ${path} ${JSON.stringify(body)}`);
   }
+});
+
+test('an unsigned hello alone never authenticates a wire session or impersonates another peer', async () => {
+  const [victim, spoofed] = await Promise.all([newIdentity(), newIdentity()]);
+  let readyFired = false;
+  const session = new WireSession({
+    identity: victim,
+    write: () => {},
+    onReady: () => { readyFired = true; },
+    onMessage: () => {},
+  });
+  session.hello();
+  // Replay a real peer's public key in an unsigned hello without ever signing over the local nonce.
+  await session.receive(JSON.stringify({ type: 'hello', public_key: spoofed.publicKey, nonce: 'ZmFrZW5vbmNlMTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM=' }));
+  assert.equal(readyFired, false);
+  assert.equal(session.remotePeerId, null);
+});
+
+test('a malformed HTTP request URL returns 400 without crashing the node', async t => {
+  const node = await startNode(t, { engines: [], nostr_relays: [], dht_bootstrap: [], iroh_relays: [] });
+  const socket = createConnection(Number(new URL(node.url).port), '127.0.0.1');
+  await once(socket, 'connect');
+  socket.write('GET //evil:99999/v1/models HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n');
+  let answer = '';
+  socket.setEncoding('utf8');
+  for await (const chunk of socket) answer += chunk;
+  assert.match(answer.split('\r\n')[0], / 400 /);
+  // The node is still up and answering normal requests.
+  assert.equal((await request(node, 'GET', '/v1/models')).status, 200);
 });

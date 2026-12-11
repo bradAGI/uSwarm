@@ -2,17 +2,23 @@
   <img src="sidecar.png" alt="Sidecar Banner" width="100%" />
 </p>
 
-# Sidecar: peer-to-peer inference over the engines you already run
+# Sidecar: peer-to-peer inference & verified model sharing
 
 **Documentation:** [docs](docs/README.md) · [API](docs/api.md) · [Settings](docs/settings.md) · [Operator's guide](docs/OPERATORS.md)
 
 > **Experimental** — this project is under active development and not yet stable.
 
-Sidecar connects your inference servers (vLLM, Ollama, llama-server, LM Studio, MLX) to a network of peers: you chat with any model on the network, and peers chat with yours. It runs no models itself. A chat is answered on your device when you have the model and by the best peer that serves it when you do not, paid for in credit that every node earns by serving and spends by asking, counted in credits and kept by no central keeper. A credit is a unit for counting work, 10,000 base units to a credit (the API, `settings.json` and receipts count base units); it is not money, has no cash value and is never cashed out. Your programs reach it through an OpenAI- and Anthropic-compatible API on localhost.
+Sidecar connects your local inference servers (`llama-server`, `mlx_lm.server`, `vLLM`, `radiance`, `LM Studio`, or any OpenAI-compatible server) to an encrypted peer-to-peer network over **iroh QUIC**:
+
+- **Peer-to-peer inference:** Chat or call your local OpenAI- and Anthropic-compatible API. Requests run on your own device when you hold the model, or route automatically to the best peer that serves it — accounted in credit earned by serving and spent by asking, with signed receipts and no central ledger.
+- **Direct encrypted P2P model distribution:** Discover and download verified **GGUF** (single & split), **MLX / Hugging Face safetensors**, **`.rad`**, and **LoRA** adapters directly from Sidecar peers over secondary QUIC streams — with automatic **Hugging Face HTTPS** fallback (verified against official LFS SHA-256 checksums and a strict static-file allowlist that never pulls `.py` scripts or pickle checkpoints). Every downloaded model automatically seeds to the Sidecar swarm from `models_dir`, even with no inference engine running.
+- **Three independent discovery layers:** Mainline DHT, Nostr relays, and authenticated peer exchange (plus remembered peers).
+
+A credit is a unit for counting work, 10,000 base units to a credit (the API, `settings.json` and receipts count base units); it is not money, has no cash value and is never cashed out.
 
 | | |
 |---|---|
-| ![Models on this device and on the network](docs/screenshots/models.png) | ![A thinking model answering in the chat](docs/screenshots/chat-thinking.png) |
+| ![Discover models on the P2P swarm and Hugging Face](docs/screenshots/discover.png) | ![Models on this device and on the network](docs/screenshots/models.png) |
 
 ## Documentation
 
@@ -26,11 +32,11 @@ Sidecar needs [Node.js](https://nodejs.org) 22 or newer, on macOS (Apple Silicon
 git clone https://github.com/bradAGI/sidecar.git
 cd sidecar
 npm install
-npm run desktop                                    # the desktop app
-npm start -- --engine http://localhost:11434/v1    # or headless, with the page at http://localhost:8000
+npm run desktop                                   # the desktop app
+npm start -- --engine http://localhost:8080/v1    # or headless, with the page at http://localhost:8000
 ```
 
-Docker, servers, Windows and a first model for a device with none are in [Getting started](docs/install.md) and [Run on a server](docs/server.md).
+Prebuilt desktop installers for macOS, Windows, and Linux are published on [GitHub Releases](https://github.com/bradAGI/sidecar/releases). On macOS, unsigned builds can be cleared with `xattr -cr /Applications/Sidecar.app`. Docker, servers, and headless installs are in [Getting started](docs/install.md) and [Run on a server](docs/server.md).
 
 ## Use it from your code
 
@@ -41,7 +47,7 @@ from openai import OpenAI
 
 client = OpenAI(base_url="http://localhost:8000/v1", api_key="unused")
 reply = client.chat.completions.create(
-    model="qwen2.5:0.5b",
+    model="hf:Qwen/Qwen3-8B",
     messages=[{"role": "user", "content": "Hello!"}],
 )
 print(reply.choices[0].message.content)

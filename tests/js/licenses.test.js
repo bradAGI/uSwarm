@@ -170,13 +170,17 @@ test('every base is checked: one that differs is a conflict, and one that cannot
   assert.equal(verdictOf([['a/one', null], ['b/two', hub('mnpl')]]), 'conflicting');
 
   const failed = check('failed', 'hugging-face', { ...LOOKED_UP, failure: 'no answer came in time', retry_at: '2026-11-19T00:15:00.000Z' });
-  for (const silent of [check('none-stated', 'hugging-face', LOOKED_UP), failed, check('looking-up', 'hugging-face'), check('not-looked-up', null, { reason: 'lookup-off' })]) {
+  for (const silent of [check('none-stated', 'hugging-face', LOOKED_UP), failed, check('not-looked-up', null, { reason: 'lookup-off' })]) {
     const record = licenseOf(conversion(apache, [['a/one', apache], ['b/two', null, silent]]));
     assert.equal(record.base_check.verdict, 'unconfirmed', silent.status);
     // A base that cannot confirm takes nothing away: the conversion's own license stands.
     assert.deepEqual([record.license, record.paid_serving, record.sharing], ['Apache-2.0', 'allowed', 'allowed'], silent.status);
     assert.deepEqual(record.base_check.bases[1].provenance, silent, silent.status);
   }
+  // While a base lookup is still in flight, fail closed so restricted base models are not prematurely shared or sold.
+  const pending = licenseOf(conversion(apache, [['a/one', apache], ['b/two', null, check('looking-up', 'hugging-face')]]));
+  assert.equal(pending.base_check.verdict, 'unconfirmed');
+  assert.deepEqual([pending.license, pending.paid_serving, pending.sharing], ['Apache-2.0', 'unknown', 'unknown']);
 });
 
 test('a license is never taken from a base when the conversion declares none', () => {

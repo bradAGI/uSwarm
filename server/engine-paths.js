@@ -4,50 +4,89 @@
 // `engine_paths` setting): `{ "<engine url>": { "/models": "/data/models/rad" } }`. Nothing outside
 // a mapped folder is ever handed out, whatever the path or a link inside the folder says.
 import { realpath } from 'node:fs/promises';
-import { isAbsolute, join, normalize, relative, sep } from 'node:path';
+import { isAbsolute, join, normalize, posix, relative, sep } from 'node:path';
 
 export const MAX_PATH_LENGTH = 4096;
 // More folders than any engine mounts.
 export const MAX_FOLDERS_PER_ENGINE = 8;
 
 const isMap = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const isPlainPath = value => typeof value === 'string' && value.length <= MAX_PATH_LENGTH && !value.includes('\0');
 // An absolute folder written plainly: no `.` or `..`, no doubled or trailing separator, so that
-// what the owner wrote is the folder read.
-const isFolder = value => typeof value === 'string' && value.length <= MAX_PATH_LENGTH && !value.includes('\0') && isAbsolute(value)
+// what the owner wrote is the folder read. Container paths use POSIX syntax even on Windows.
+const isHostFolder = value => isPlainPath(value) && isAbsolute(value)
   && normalize(value) === value && (value === sep || !value.endsWith(sep));
+const isEngineFolder = value => isPlainPath(value) && (
+  (posix.isAbsolute(value) && posix.normalize(value) === value && (value === '/' || !value.endsWith('/')))
+  || isHostFolder(value)
+);
 
 // Whether `value` is one engine's entry of `engine_paths`: its folders, each to a folder here.
 export const isEngineFolders = value => isMap(value) && Object.keys(value).length <= MAX_FOLDERS_PER_ENGINE
-  && Object.entries(value).every(([enginePath, hostPath]) => isFolder(enginePath) && isFolder(hostPath));
+  && Object.entries(value).every(([enginePath, hostPath]) => isEngineFolder(enginePath) && isHostFolder(hostPath));
 
-const holds = (folder, path) => path === folder || path.startsWith(folder.endsWith('/') ? folder : `${folder}/`);
+const folderSep = folder => (posix.isAbsolute(folder) ? '/' : sep);
+const holds = (folder, path) => {
+  const s = folderSep(folder);
+  return path === folder || path.startsWith(folder.endsWith(s) ? folder : `${folder}${s}`);
+};
 const isInside = (path, folder) => {
   const rest = relative(folder, path);
   return rest === '' || (rest.split(sep)[0] !== '..' && !isAbsolute(rest));
 };
+const UNREADABLE_PATH_ERRORS = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'ELOOP', 'ENAMETOOLONG']);
 const refused = (path, folder, mapped) => {
   console.warn(`[models] ${path} leads outside ${mapped}, the folder its engine's ${folder} is mapped to: not read`);
   return null;
 };
 
 // The file on this machine that the engine path `path` names, through the engine's `folders`
-// (its entry of `engine_paths`), or null when there is none to read. The longest mapped folder that
-// holds the path decides, and the file must really lie in that folder once links are followed. A
-// path no folder holds is read as it is only from an engine on this machine (`local`).
+// (its entry of `engine_paths`), or null when there is none to read. When any folder is mapped
+// for this engine, ONLY paths under a mapped folder are read (never falling through to arbitrary
+// host paths even on loopback); the longest mapped folder that holds the path decides, and the
+// file must really lie in that folder once links are followed. When no folders are mapped, a path
+// is read as it is only from an engine on this machine (`local`).
 export async function hostPathOf(path, folders, local) {
-  if (typeof path !== 'string' || path.includes('\0') || !isAbsolute(path)) return null;
-  const [folder] = Object.keys(folders).filter(enginePath => holds(enginePath, path)).sort((a, b) => b.length - a.length);
-  if (folder === undefined) return local ? path : null;
+  if (!isPlainPath(path)) return null;
+  const entries = Object.keys(folders);
+  if (entries.length === 0) return local && isAbsolute(path) ? path : null;
+  if (!posix.isAbsolute(path) && !isAbsolute(path)) return null;
+  const [folder] = entries.filter(enginePath => holds(enginePath, path)).sort((a, b) => b.length - a.length);
+  if (folder === undefined) return null;
   const mapped = folders[folder];
-  const lexical = join(mapped, ...path.slice(folder.length).split('/'));
+  const lexical = join(mapped, ...path.slice(folder.length).split(folderSep(folder)));
   if (!isInside(lexical, mapped)) return refused(path, folder, mapped);
   let real;
   let realFolder;
   try {
     [real, realFolder] = await Promise.all([realpath(lexical), realpath(mapped)]);
   } catch (e) {
-    if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return null;
+    if (UNREADABLE_PATH_ERRORS.has(e.code)) return null;
     throw e;
   }
   return isInside(real, realFolder) ? real : refused(path, folder, mapped);
+}
+
+// Whether a resolved host file (such as a sibling shard of a split GGUF) is permitted under
+// this engine's mapped `folders`, following symlinks.
+export async function hostFileAllowed(hostPath, folders, local = false) {
+  if (!isPlainPath(hostPath) || !isAbsolute(hostPath)) return false;
+  const mappedFolders = Object.values(folders);
+  if (mappedFolders.length === 0) return Boolean(local);
+  let real;
+  try {
+    real = await realpath(hostPath);
+  } catch (e) {
+    if (UNREADABLE_PATH_ERRORS.has(e.code)) return false;
+    throw e;
+  }
+  for (const mapped of mappedFolders) {
+    try {
+      const realFolder = await realpath(mapped);
+      if (isInside(real, realFolder)) return true;
+    } catch (e) {
+      if (!UNREADABLE_PATH_ERRORS.has(e.code)) throw e;
+    }
+  }
+  return false;
 }

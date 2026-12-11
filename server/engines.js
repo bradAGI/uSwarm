@@ -9,6 +9,8 @@ import { KNOWN_ENGINES, detectEngines } from './detect.js';
 
 // How long a model may take to answer a probe: an engine may have to load the model first.
 const PROBE_TIMEOUT_MS = 300_000;
+const MODELS_TIMEOUT_MS = 10_000;
+const MAX_ERROR_BODY_BYTES = 16_384;
 const PROBE_TEXT = 'Hello';
 // A 1x1 PNG: the smallest image a vision model is asked to look at.
 const PROBE_IMAGE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -77,6 +79,26 @@ export class Engine {
     this.#apiKey = apiKey;
   }
 
+  // Reads up to MAX_ERROR_BODY_BYTES of a non-OK response body so a misbehaving server cannot OOM us.
+  async #readErrorSnippet(response) {
+    if (!response.body) return '';
+    const reader = response.body.getReader();
+    const chunks = [];
+    let received = 0;
+    try {
+      while (received < MAX_ERROR_BODY_BYTES) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const take = Math.min(value.byteLength, MAX_ERROR_BODY_BYTES - received);
+        chunks.push(Buffer.from(value.buffer, value.byteOffset, take));
+        received += take;
+      }
+    } finally {
+      reader.cancel().catch(() => {});
+    }
+    return Buffer.concat(chunks).toString('utf8');
+  }
+
   // Resolves to the engine's response once it has answered with success; the body is still unread.
   async #request(path, body, signal) {
     const headers = { 'Content-Type': 'application/json' };
@@ -84,8 +106,8 @@ export class Engine {
     let response;
     let refusal;
     try {
-      response = await fetch(this.#baseUrl + path, { method: body ? 'POST' : 'GET', headers, body: body && JSON.stringify(body), signal });
-      if (!response.ok) refusal = await response.text();
+      response = await fetch(this.#baseUrl + path, { method: body ? 'POST' : 'GET', headers, body: body && JSON.stringify(body), signal, redirect: 'error' });
+      if (!response.ok) refusal = await this.#readErrorSnippet(response);
     } catch (e) {
       throw this.#failure(e, signal);
     }
@@ -99,6 +121,7 @@ export class Engine {
 
   // What went wrong while talking to the engine, as an EngineError. Anything else is a bug and comes back as it is.
   #failure(e, signal) {
+    if (e?.name === 'TimeoutError') return new EngineError(`${this.#baseUrl} did not answer in time`);
     if (signal?.aborted) return new EngineError('The request was canceled');
     // fetch reports every network failure as a TypeError whose cause says what happened. A
     // refused connection is an AggregateError (one per address tried) whose message is empty.
@@ -109,12 +132,13 @@ export class Engine {
 
   // The names of the models the engine lists.
   async models() {
-    const response = await this.#request('/models');
+    const signal = AbortSignal.timeout(MODELS_TIMEOUT_MS);
+    const response = await this.#request('/models', undefined, signal);
     let data;
     try {
       ({ data } = await response.json());
     } catch (e) {
-      throw this.#failure(e);
+      throw this.#failure(e, signal);
     }
     if (!Array.isArray(data)) throw new EngineError(`${this.#baseUrl} did not list its models`);
     return data.map(model => model?.id).filter(id => typeof id === 'string');
@@ -172,7 +196,7 @@ export class Engine {
     let calledTools = false;
     try {
       for await (const chunk of sseEvents(response.body)) {
-        if (chunk.error) throw new EngineError(`${this.#baseUrl} stopped the reply: ${chunk.error.message ?? JSON.stringify(chunk.error)}`);
+        if (chunk.error) throw new EngineError(`${this.#baseUrl} stopped the reply: ${String(chunk.error.message ?? JSON.stringify(chunk.error)).slice(0, 300)}`);
         const choice = chunk.choices?.[0];
         const text = choice?.delta?.content ?? choice?.text;
         if (typeof text === 'string' && text) onDelta({ text });
@@ -221,7 +245,7 @@ const ALWAYS_LOADED_OWNERS = ['vllm', 'llamacpp'];
 // The JSON an engine answers a GET with, or null when it has no such endpoint or does not answer.
 async function askEngine(url, apiKey) {
   try {
-    const response = await fetch(url, { headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {}, signal: AbortSignal.timeout(LOADED_CHECK_TIMEOUT_MS) });
+    const response = await fetch(url, { headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {}, signal: AbortSignal.timeout(LOADED_CHECK_TIMEOUT_MS), redirect: 'error' });
     if (!response.ok) {
       await response.body?.cancel();
       return null;
@@ -436,6 +460,16 @@ export class EngineRegistry extends EventEmitter {
 
   models() {
     return this.entries().map(({ model }) => model);
+  }
+
+  // The canonical host path for a verified single-file local model, or null when unavailable.
+  filePathOf(model) {
+    return this.#facts.filePathOf(model?.fingerprint);
+  }
+
+  // The local file or HF/MLX snapshot directory backing a verified local model, or null.
+  transferSourceOf(model) {
+    return this.#facts.transferSourceOf(model?.fingerprint);
   }
 
   // The engine and model for a model id or name, or null; the first engine listed answers for a model two serve.

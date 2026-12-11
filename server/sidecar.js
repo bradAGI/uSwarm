@@ -1,16 +1,21 @@
 import { EventEmitter } from 'node:events';
+import { isDeepStrictEqual } from 'node:util';
 
 import { ACTIVITY_PERIODS, activityRows, dayOf, periodStart } from '../lib/activity.js';
 import { asCopy, isListingId, listingIdOf, listingOf, localListings, meetsPrecision, networkListings } from '../lib/listings.js';
 import { farAboveTypical, suggestedPrice } from '../lib/pricing.js';
-import { billedRequest } from '../lib/credits.js';
+import { billedRequest, worstCaseTokens } from '../lib/credits.js';
 import { CREDIT_DECIMALS, fromBaseUnits } from '../lib/money.js';
 import { DEFAULT_ROUTE, Reply, imageCount } from '../lib/protocol.js';
 import { ROUTE_SORTS, replySpeed } from '../lib/provider-score.js';
 import { betterSupportedCopy, fetchOf } from '../lib/standard-copy.js';
 import { MAX_UNSIGNED_IN_A_ROW } from './accounting.js';
 import { EngineError, modelIdOf } from './engines.js';
+import { listHfRepoFiles, searchHfModels, validateRevision } from './hf-download.js';
+import { HUB_URL } from './hf-hub.js';
+import { isRepoId } from './hf-snapshot.js';
 import { LOOKING_UP, allowsSharing, maySell, mayShare } from './licenses.js';
+import { TransferError } from './model-transfer.js';
 import { csvField } from './payments.js';
 import { PeerDeclinedContent, PeerError, PeerExcluded, PeerIncapable, PeerShortOfCredit, PeerUnavailable } from './peers.js';
 import { InvalidSettings } from './settings.js';
@@ -93,10 +98,14 @@ export class Sidecar extends EventEmitter {
   #loaded;
   #apiKeys;
   #keyListener;
+  #transfers;
+  #library;
+  #hubUrl;
   // The activity rows as last worked out, for the day they were worked out on; dropped when the books change.
   #activity = null;
+  #updating = Promise.resolve();
 
-  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, groups, loaded, apiKeys, keyListener, shell }) {
+  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, groups, loaded, apiKeys, keyListener, transfers = null, library = null, hubUrl = HUB_URL, shell }) {
     super();
     this.#identity = identity;
     this.#settings = settings;
@@ -114,12 +123,17 @@ export class Sidecar extends EventEmitter {
     this.#loaded = loaded;
     this.#apiKeys = apiKeys;
     this.#keyListener = keyListener;
+    this.#transfers = transfers;
+    this.#library = library;
+    this.#hubUrl = hubUrl;
+    transfers?.on('changed', () => this.emit('changed'));
     apiKeys.on('changed', () => this.emit('changed'));
     const booksChanged = () => {
       this.#activity = null;
       this.emit('changed');
     };
-    network.on('changed', booksChanged);
+    accounting.on('changed', booksChanged);
+    network.on('changed', () => this.emit('changed'));
     for (const event of ['changed', 'sold']) cashier.on(event, booksChanged);
     // Peers are told which models answer at once, so they can prefer this node for those.
     loaded.on('changed', () => {
@@ -144,6 +158,23 @@ export class Sidecar extends EventEmitter {
     const { engine_keys: keys, ...settings } = this.#settings.all();
     const onNetwork = this.#network.models();
     const networkModels = onNetwork.filter(model => !local.has(model.model_id));
+    const connectedDownloadable = new Set(onNetwork.filter(m => m.downloadable).map(m => m.model_id));
+    const swarmModels = this.#network.swarmModels()
+      .filter(m => !local.has(m.model_id) && !connectedDownloadable.has(m.model_id))
+      .map(({ tickets, ...model }) => model);
+    const seededModels = (this.#library?.models() ?? [])
+      .filter(model => !local.has(model.model_id))
+      .map(model => {
+        const license = this.#licenses(model);
+        return {
+          ...model,
+          license,
+          shareable: mayShare(license),
+          public_override: this.#settings.get('public_override').includes(model.name),
+          seeding: this.#network.seeds(model),
+          seeding_publicly: this.#network.seedsPublicly(model),
+        };
+      });
     const peers = this.#network.peers();
     return {
       peer_id: this.#identity.peerId,
@@ -186,6 +217,11 @@ export class Sidecar extends EventEmitter {
       wanted: this.#wanted(onNetwork),
       moderation: { error: this.#moderationError(settings.moderation_model), refusals: this.#moderator.refusals() },
       sharing: this.#sharing.state(),
+      transfers: this.#network.activeTransfers(),
+      downloads: this.#transfers?.list() ?? [],
+      models_dir: this.#transfers?.modelsDir() ?? null,
+      seeded_models: seededModels,
+      swarm_models: swarmModels,
       cluster: this.#cluster.state(),
       // The keyed API: where it listens, and every key with its limits and what it used; never a key itself.
       api_keys: { listener: this.#keyListener.state(), keys: this.#apiKeys.list() },
@@ -315,10 +351,13 @@ export class Sidecar extends EventEmitter {
       { sizes: this.#settings.get('model_sizes'), sources: this.#settings.get('model_sources'), quantizations: this.#settings.get('model_quantizations') },
     );
     await this.#loaded.check();
+    await this.#library?.scan();
     // Does something only at the first listing after an upgrade from a version in which every model was shared.
     await this.#settings.carryOverSharing(this.#registry.models().map(model => model.name));
-    // A model whose license is still being looked up is noted once the answer is in, which lists the engines again.
-    const known = this.#registry.models().map(model => ({ model, license: this.#licenses(model) })).filter(({ license }) => license.provenance.status !== LOOKING_UP);
+    // A model whose own or base license is still being looked up is noted once all answers are in.
+    const isLookingUp = license => license.provenance.status === LOOKING_UP
+      || (license.base_check?.bases.some(base => base.provenance?.status === LOOKING_UP) ?? false);
+    const known = this.#registry.models().map(model => ({ model, license: this.#licenses(model) })).filter(({ license }) => !isLookingUp(license));
     await this.#settings.noteListed(known.map(({ model, license }) => ({ name: model.name, allowed: allowsSharing(license) })));
     this.#modelsChanged();
   }
@@ -337,12 +376,19 @@ export class Sidecar extends EventEmitter {
       if (!learned) return;
       // Answering loaded the model, so whether it is loaded is asked again.
       await this.#loaded.check();
+    await this.#library?.scan();
       this.#network.republish();
       this.emit('changed');
-    });
+    }).catch(e => console.error('[models] asking model capabilities failed:', e));
   }
 
-  async updateSettings(patch) {
+  updateSettings(patch) {
+    const running = this.#updating.catch(() => {}).then(() => this.#updateSettings(patch));
+    this.#updating = running.catch(() => {});
+    return running;
+  }
+
+  async #updateSettings(patch) {
     const before = this.#settings.all();
     const objections = await this.#cashier.objections(this.#settings.preview(patch));
     if (Object.keys(objections).length) throw new InvalidSettings(objections);
@@ -362,7 +408,8 @@ export class Sidecar extends EventEmitter {
     await this.#registry.askAgain(after.shared_models.filter(name => !before.shared_models.includes(name)));
     // Lookups that were turned on start when the models are described again, a new key is used
     // once the engine is asked again, and a stated size, source or quantization, or a mapped folder, is taken when the models are described.
-    const described = ['model_sizes', 'model_sources', 'model_quantizations', 'engine_keys', 'engine_paths'].some(key => !sameMap(before[key], after[key]));
+    const described = ['model_sizes', 'model_sources', 'model_quantizations', 'engine_keys', 'engine_paths'].some(key => !isDeepStrictEqual(before[key], after[key]));
+    if (before.models_dir !== after.models_dir) await this.#library?.scan();
     if (described || !sameList(before.engines, after.engines) || before.license_lookup !== after.license_lookup) await this.refreshEngines();
     else this.#modelsChanged();
     if (before.start_at_login !== after.start_at_login) this.#shell?.setLoginItem?.(after.start_at_login);
@@ -546,11 +593,17 @@ export class Sidecar extends EventEmitter {
     this.#apiKeys.admit(key);
   }
 
-  // The models a key may use, as the model lists read them from the state.
+  admitKeyRate(key) {
+    this.#apiKeys.admitRate(key);
+  }
+
+  // The models a key may use, built directly without recomputing the full UI state snapshot.
   modelsFor(key) {
-    const { engines, network_models: networkModels } = this.state();
     const allowed = model => !key.limits.models || key.limits.models.includes(model.name);
-    return { engines: engines.map(engine => ({ ...engine, models: engine.models.filter(allowed) })), network_models: networkModels.filter(allowed) };
+    const localIds = new Set(this.#registry.models().map(model => model.model_id));
+    const engines = this.#registry.status().map(engine => ({ ...engine, models: engine.models.filter(allowed) }));
+    const networkModels = this.#network.models().filter(model => !localIds.has(model.model_id) && allowed(model));
+    return { engines, network_models: networkModels };
   }
 
   // Answers a request through an API key as `infer` answers the owner's, local engines first and
@@ -561,17 +614,24 @@ export class Sidecar extends EventEmitter {
   async inferForKey(key, { model, request, mode, route, onDelta, signal }) {
     this.#apiKeys.assertModels(key, [model, ...route.models]);
     if (imageCount(request) && !this.#settings.get('peer_images')) throw new ChatError(INCAPABLE_STATUS, IMAGES_DECLINED);
-    if (!(await this.#moderator.check(request)).allowed) {
-      // The moderator has counted the refusal by category; nothing of the request is logged or kept.
-      this.emit('changed');
-      throw new ChatError(CONTENT_REFUSED_STATUS, CONTENT_DECLINED);
+    // Reserve prompt + worst-case reply tokens before moderation so concurrent calls cannot bypass
+    // `tokens_per_day` or flood a local moderation model.
+    const worst = worstCaseTokens(request);
+    const { left, release } = this.#apiKeys.reserveTokens(key, { prompt: worst.prompt, reply: request.max_tokens ?? 0 });
+    const asked = left !== null && request.max_tokens && request.max_tokens > left ? { ...request, max_tokens: left } : request;
+    try {
+      if (!(await this.#moderator.check(asked, { signal })).allowed) {
+        // The moderator has counted the refusal by category; nothing of the request is logged or kept.
+        this.emit('changed');
+        throw new ChatError(CONTENT_REFUSED_STATUS, CONTENT_DECLINED);
+      }
+      const result = await this.infer({ model, request: asked, mode: mode === 'p2p' ? 'auto' : mode, route: cappedRoute(route, key.limits.max_price_per_million), mayPay: false, onDelta, signal });
+      const billed = billedRequest(asked, result.reply, result.usage ? { usage: result.usage } : { error: 'cut short' });
+      this.#apiKeys.used(key.id, { prompt_tokens: billed.prompt, completion_tokens: billed.reply, credits: result.credits });
+      return result;
+    } finally {
+      release();
     }
-    const left = this.#apiKeys.replyTokensLeft(key);
-    const asked = left !== null && request.max_tokens > left ? { ...request, max_tokens: left } : request;
-    const result = await this.infer({ model, request: asked, mode, route: cappedRoute(route, key.limits.max_price_per_million), mayPay: false, onDelta, signal });
-    const billed = billedRequest(asked, result.reply, result.usage ? { usage: result.usage } : { error: 'cut short' });
-    this.#apiKeys.used(key.id, { prompt_tokens: billed.prompt, completion_tokens: billed.reply, credits: result.credits });
-    return result;
   }
 
   // Makes an API key. Resolves to { id, key }: the only time the key is ever shown.
@@ -643,6 +703,338 @@ export class Sidecar extends EventEmitter {
 
   cancelStarterPull() {
     this.#starter.cancel();
+  }
+
+  // Starts a verified multi-peer P2P download of a network model file over iroh QUIC.
+  // When `allowHfFallback` is true and no Sidecar peer is sharing the files yet, falls back to
+  // pulling the Hugging Face repository directly over HTTPS and seeding it to the swarm.
+  async downloadModel(modelId, { allowHfFallback = false } = {}) {
+    if (!this.#transfers) throw new TransferError(409, 'P2P model downloads are not enabled');
+    if (typeof modelId !== 'string' || !MODEL_ID.test(modelId)) {
+      throw new TransferError(400, 'model_id must be a 64-character hexadecimal model id');
+    }
+    let model = this.#network.models().find(candidate => candidate.model_id === modelId);
+    const swarmCandidate = this.#network.swarmModels().find(candidate => candidate.model_id === modelId);
+    if (!model && !swarmCandidate) throw new TransferError(404, 'No peer on the swarm advertises this model');
+
+    // If no currently connected peer shares this model file yet, dial discovered swarm seeders / query DHT on demand.
+    if (!this.#network.downloadPeers(modelId).length) {
+      const { dialed, dht_queried: dhtQueried } = this.#network.dialSeedersFor(modelId);
+      if (dialed > 0 || dhtQueried) {
+        await this.#waitForDownloadPeer(modelId, 10_000);
+        model = this.#network.models().find(candidate => candidate.model_id === modelId) ?? model;
+      }
+    }
+
+    const chosen = model ?? swarmCandidate;
+    if (!this.#network.downloadPeers(modelId).length && allowHfFallback) {
+      let hfRepo = null;
+      let hfRev = 'main';
+      if (chosen.fingerprint?.kind === 'hf-revision' && typeof chosen.fingerprint.value === 'string') {
+        const at = chosen.fingerprint.value.lastIndexOf('@');
+        if (at > 0) {
+          hfRepo = chosen.fingerprint.value.slice(0, at);
+          hfRev = chosen.fingerprint.value.slice(at + 1);
+        }
+      } else if (isRepoId(chosen.repository)) {
+        hfRepo = chosen.repository;
+      }
+      if (hfRepo) {
+        await this.#transfers.startHfDownload({
+          id: modelId,
+          repo: hfRepo,
+          revision: hfRev,
+          hubUrl: this.#hubUrl,
+          name: chosen.repository ?? chosen.declared_name ?? chosen.name,
+        });
+        return this.state();
+      }
+    }
+
+    if (!chosen.fingerprint?.kind) {
+      throw new TransferError(400, 'Only verified models (.gguf, split .gguf, .rad, .safetensors, MLX snapshots, or LoRA adapters) can be downloaded P2P');
+    }
+    this.#transfers.startDownload({
+      modelId: chosen.model_id,
+      name: chosen.repository ?? chosen.declared_name ?? chosen.converted_from ?? chosen.name,
+      format: chosen.format,
+      fingerprint: chosen.fingerprint,
+      fileBytes: chosen.file_bytes,
+      getPeers: () => this.#network.downloadPeers(modelId),
+    });
+    return this.state();
+  }
+
+  // Lists safe downloadable files in a Hugging Face repository for inspection / quantization selection.
+  listHfFiles(repo, revision = 'main', { signal } = {}) {
+    return listHfRepoFiles(repo, { revision, hubUrl: this.#hubUrl, signal });
+  }
+
+  // Discovers available models across both the live Sidecar P2P swarm (DHT/Nostr/peers) and Hugging Face,
+  // enriching each entry with live P2P seeder availability and local status.
+  // Automatically triggers non-blocking Mainline DHT + Nostr swarm lookups in the background when searching.
+  async discoverModels({ query = '', format = 'all', source = 'all', sort = 'downloads', limit = 30, signal = null } = {}) {
+    const cleanQuery = typeof query === 'string' ? query.trim() : '';
+    const lowerQuery = cleanQuery.toLowerCase();
+    const cleanSource = source === 'swarm' || source === 'hf' ? source : 'all';
+
+    // Seamlessly query Mainline DHT & dial matching swarm seeders in the background on every search.
+    if (cleanQuery && cleanSource !== 'hf') {
+      try {
+        this.#network.findModel(cleanQuery);
+      } catch {
+        // Best-effort background lookup.
+      }
+    }
+
+    const localRepos = new Set();
+    const localIds = new Set();
+    for (const m of [...this.#registry.models(), ...(this.#library?.models() ?? [])]) {
+      localIds.add(m.model_id);
+      for (const r of [m.facts?.repository, m.facts?.converted_from, m.name]) {
+        if (typeof r === 'string' && isRepoId(r)) localRepos.add(r.toLowerCase());
+      }
+    }
+
+    const swarmByRepo = new Map();
+    const swarmExtras = [];
+    const registerSwarm = (m, downloadable) => {
+      const repo = [m.repository, m.converted_from, m.name].find(r => typeof r === 'string' && isRepoId(r)) ?? null;
+      const peers = downloadable
+        ? Math.max(1, (m.offers ?? []).filter(o => o.downloadable).length || (m.seeders ?? 0) || 1)
+        : (m.peers ?? 0);
+      if (repo) {
+        const key = repo.toLowerCase();
+        const prev = swarmByRepo.get(key);
+        if (!prev || (!prev.swarm_downloadable && downloadable) || peers > prev.swarm_peers) {
+          swarmByRepo.set(key, {
+            repo,
+            swarm_peers: peers,
+            swarm_downloadable: downloadable,
+            swarm_model_id: m.model_id,
+            format: m.format || (m.fingerprint?.kind === 'hf-revision' ? 'mlx' : 'other'),
+            license: m.license ?? null,
+            file_bytes: m.file_bytes ?? null,
+            name: m.declared_name ?? m.name ?? repo,
+          });
+        }
+      } else if (downloadable) {
+        swarmExtras.push({
+          repo: null,
+          name: m.declared_name ?? m.name ?? m.model_id.slice(0, 12),
+          format: m.format || 'gguf',
+          downloads: null,
+          likes: null,
+          gated: false,
+          license: m.license ?? null,
+          file_bytes: m.file_bytes ?? null,
+          swarm_peers: peers,
+          swarm_downloadable: true,
+          swarm_model_id: m.model_id,
+          local: localIds.has(m.model_id),
+        });
+      }
+    };
+    for (const m of this.#network.models()) registerSwarm(m, Boolean(m.downloadable));
+    for (const m of this.#network.swarmModels()) registerSwarm(m, true);
+
+    let hfItems = [];
+    let hfError = null;
+    if (cleanSource !== 'swarm') {
+      try {
+        hfItems = await searchHfModels({ query: cleanQuery, format, sort, limit, hubUrl: this.#hubUrl, signal });
+      } catch (e) {
+        hfError = e.message;
+      }
+    }
+
+    // Quietly probe DHT for the top matching HF repositories so P2P seeders appear seamlessly.
+    if (cleanSource !== 'hf' && hfItems.length) {
+      for (const item of hfItems.slice(0, 5)) {
+        try {
+          this.#network.findModel(item.repo);
+        } catch {
+          // Best-effort background lookup.
+        }
+      }
+    }
+
+    const seenRepos = new Set();
+    const results = [];
+
+    // Prepend any matching live Sidecar P2P swarm models so P2P-seeded models are always surfaced first.
+    const matchesFilter = item => {
+      if (format && format !== 'all' && item.format !== format && !(format === 'safetensors' && item.format === 'mlx')) return false;
+      if (!lowerQuery) return true;
+      return (item.repo ?? '').toLowerCase().includes(lowerQuery)
+        || (item.name ?? '').toLowerCase().includes(lowerQuery)
+        || (item.swarm_model_id ?? '').toLowerCase().includes(lowerQuery);
+    };
+
+    if (cleanSource !== 'hf') {
+      for (const extra of swarmExtras) {
+        if (matchesFilter(extra)) results.push(extra);
+      }
+    }
+
+    const hfByRepo = new Map(hfItems.map(item => [item.repo.toLowerCase(), item]));
+    if (cleanSource !== 'hf') {
+      for (const [key, sw] of swarmByRepo) {
+        if (!sw.swarm_downloadable) continue;
+        const hf = hfByRepo.get(key);
+        const merged = {
+          repo: hf?.repo ?? sw.repo,
+          name: hf?.repo ?? sw.name,
+          format: hf?.format ?? sw.format,
+          downloads: hf?.downloads ?? null,
+          likes: hf?.likes ?? null,
+          gated: hf?.gated ?? false,
+          license: hf?.license ?? sw.license,
+          file_bytes: sw.file_bytes,
+          last_modified: hf?.last_modified ?? null,
+          swarm_peers: sw.swarm_peers,
+          swarm_downloadable: true,
+          swarm_model_id: sw.swarm_model_id,
+          local: localRepos.has(key) || localIds.has(sw.swarm_model_id),
+        };
+        if (matchesFilter(merged)) {
+          seenRepos.add(key);
+          results.push(merged);
+        }
+      }
+    }
+
+    // If the user typed an exact org/repo id not yet in results, surface it directly for inspection.
+    if (cleanSource !== 'swarm' && isRepoId(cleanQuery) && !seenRepos.has(lowerQuery) && !hfByRepo.has(lowerQuery)) {
+      const sw = swarmByRepo.get(lowerQuery);
+      seenRepos.add(lowerQuery);
+      results.push({
+        repo: cleanQuery,
+        name: cleanQuery,
+        format: sw?.format ?? (lowerQuery.includes('gguf') ? 'gguf' : lowerQuery.startsWith('mlx-community/') ? 'mlx' : 'safetensors'),
+        downloads: null,
+        likes: null,
+        gated: false,
+        license: sw?.license ?? null,
+        file_bytes: sw?.file_bytes ?? null,
+        last_modified: null,
+        swarm_peers: sw?.swarm_peers ?? 0,
+        swarm_downloadable: Boolean(sw?.swarm_downloadable),
+        swarm_model_id: sw?.swarm_model_id ?? null,
+        local: localRepos.has(lowerQuery),
+      });
+    }
+
+    if (cleanSource !== 'swarm') {
+      for (const hf of hfItems) {
+        const key = hf.repo.toLowerCase();
+        if (seenRepos.has(key)) continue;
+        seenRepos.add(key);
+        const sw = swarmByRepo.get(key);
+        results.push({
+          ...hf,
+          name: hf.repo,
+          file_bytes: sw?.file_bytes ?? null,
+          swarm_peers: sw?.swarm_peers ?? 0,
+          swarm_downloadable: Boolean(sw?.swarm_downloadable),
+          swarm_model_id: sw?.swarm_model_id ?? null,
+          local: localRepos.has(key) || (sw?.swarm_model_id ? localIds.has(sw.swarm_model_id) : false),
+        });
+      }
+    }
+
+    return { items: results, hf_error: hfError };
+  }
+
+  // Swarm-first Hugging Face pull: downloads over iroh QUIC P2P if a Sidecar peer already seeds this
+  // repository/revision, otherwise pulls directly from Hugging Face over HTTPS into `models_dir`
+  // (where ModelLibrary immediately hashes and seeds it P2P to the swarm).
+  async pullFromHuggingFace({ repo, revision = 'main', file = null } = {}) {
+    if (!this.#transfers) throw new TransferError(409, 'Model downloads are not enabled');
+    if (typeof repo !== 'string' || !isRepoId(repo.trim())) {
+      throw new TransferError(400, 'Enter a Hugging Face repository id like org/model-name');
+    }
+    const cleanRepo = repo.trim();
+    const cleanRev = validateRevision(revision);
+    const cleanFile = typeof file === 'string' && file.trim() ? file.trim() : null;
+
+    // Try Sidecar P2P swarm first whenever pulling a full bundle (or exact hf-revision).
+    if (!cleanFile) {
+      const lowerRepo = cleanRepo.toLowerCase();
+      const exactRev = cleanRev !== 'main' ? `${lowerRepo}@${cleanRev}` : null;
+      const matches = candidate => (exactRev
+        ? candidate.fingerprint?.kind === 'hf-revision' && candidate.fingerprint.value === exactRev
+        : candidate.repository?.toLowerCase() === lowerRepo);
+      const connectedMatch = this.#network.models().find(m => m.downloadable && matches(m));
+      const swarmMatch = connectedMatch ?? this.#network.swarmModels().find(matches);
+      if (swarmMatch) {
+        if (!this.#network.downloadPeers(swarmMatch.model_id).length) {
+          const { dialed, dht_queried: dhtQueried } = this.#network.dialSeedersFor(swarmMatch.model_id);
+          if (dialed > 0 || dhtQueried) await this.#waitForDownloadPeer(swarmMatch.model_id, 4_000);
+        }
+        if (this.#network.downloadPeers(swarmMatch.model_id).length && swarmMatch.fingerprint?.kind) {
+          this.#transfers.startDownload({
+            modelId: swarmMatch.model_id,
+            name: swarmMatch.repository ?? swarmMatch.declared_name ?? cleanRepo,
+            format: swarmMatch.format,
+            fingerprint: swarmMatch.fingerprint,
+            fileBytes: swarmMatch.file_bytes,
+            getPeers: () => this.#network.downloadPeers(swarmMatch.model_id),
+          });
+          return { source: 'p2p', model_id: swarmMatch.model_id, state: this.state() };
+        }
+      }
+    }
+
+    const id = `hf:${cleanRepo.toLowerCase()}@${cleanRev}${cleanFile ? `/${cleanFile}` : ''}`;
+    await this.#transfers.startHfDownload({
+      id,
+      repo: cleanRepo,
+      revision: cleanRev,
+      file: cleanFile,
+      hubUrl: this.#hubUrl,
+    });
+    return { source: 'huggingface', model_id: id, state: this.state() };
+  }
+
+  #waitForDownloadPeer(modelId, timeoutMs) {
+    if (this.#network.downloadPeers(modelId).length) return Promise.resolve(true);
+    return new Promise(resolve => {
+      const done = found => {
+        clearTimeout(timer);
+        this.#network.off('changed', check);
+        resolve(found);
+      };
+      const check = () => {
+        if (this.#network.downloadPeers(modelId).length) done(true);
+      };
+      const timer = setTimeout(() => done(false), timeoutMs);
+      timer.unref();
+      this.#network.on('changed', check);
+      check();
+    });
+  }
+
+  findModel(query) {
+    if (typeof query !== 'string' || !query.trim() || query.trim().length > 128) {
+      throw new TransferError(400, 'Enter a model id or repository name to search for on the swarm');
+    }
+    const result = this.#network.findModel(query.trim());
+    return { ...result, state: this.state() };
+  }
+
+  async cancelDownload(modelId) {
+    if (!this.#transfers) throw new TransferError(409, 'P2P model downloads are not enabled');
+    if (typeof modelId !== 'string') throw new TransferError(400, 'model_id must be a string');
+    await this.#transfers.cancel(modelId);
+    return this.state();
+  }
+
+  dismissDownload(modelId) {
+    if (!this.#transfers) throw new TransferError(409, 'P2P model downloads are not enabled');
+    if (typeof modelId !== 'string') throw new TransferError(400, 'model_id must be a string');
+    this.#transfers.dismiss(modelId);
+    return this.state();
   }
 
   // Shows a code for the owner to type on another of their machines, which pairs the two.

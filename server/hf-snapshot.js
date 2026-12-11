@@ -1,6 +1,7 @@
 // Reads what a model in the local Hugging Face cache says about itself: the front
 // matter of its model card, its config.json, and the tensor shapes in the headers of
 // its safetensors files. The weights are never read, and nothing is fetched here.
+import { constants as fsConstants } from 'node:fs';
 import { open, readFile, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -19,6 +20,8 @@ const COMMIT = /^[0-9a-f]{40}$/;
 const FRONT_MATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 // A card's front matter is a few dozen lines; the prose after it can be long.
 const MAX_CARD_BYTES = 2 ** 18;
+const MAX_CONFIG_BYTES = 4 * 1024 * 1024;
+const MAX_YAML_ALIASES = 16;
 // A merge names a handful of models; more than this is not a list anyone reads, and each
 // may be looked up on the hub.
 export const MAX_BASE_MODELS = 8;
@@ -40,9 +43,12 @@ export function hubCacheDir(env = process.env) {
   return env.HF_HUB_CACHE ?? join(env.HF_HOME ?? join(env.XDG_CACHE_HOME ?? join(homedir(), '.cache'), 'huggingface'), 'hub');
 }
 
+// Non-blocking read-only flags so opening a FIFO never deadlocks model inspection.
+const OPEN_FLAGS = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
+
 async function openOrNull(path) {
   try {
-    return await open(path);
+    return await open(path, OPEN_FLAGS);
   } catch (e) {
     if (isAbsent(e)) return null;
     throw e;
@@ -88,6 +94,7 @@ export async function readCardFile(path) {
   if (!file) return null;
   let text;
   try {
+    if (!(await file.stat()).isFile()) return null;
     const { bytesRead, buffer } = await file.read(Buffer.alloc(MAX_CARD_BYTES), 0, MAX_CARD_BYTES, 0);
     text = buffer.toString('utf8', 0, bytesRead);
   } finally {
@@ -95,8 +102,10 @@ export async function readCardFile(path) {
   }
   const [, frontMatter] = FRONT_MATTER.exec(text) ?? [];
   if (frontMatter === undefined) return null;
+  // Guard against YAML alias-expansion ("billion laughs") bombs, including non-alphanumeric anchor names.
+  if ((frontMatter.match(/(?:^|[\s,\[{])\*[^\s,\[\]{}]+/gm)?.length ?? 0) > MAX_YAML_ALIASES) return null;
   try {
-    const card = yaml.load(frontMatter);
+    const card = yaml.load(frontMatter, { schema: yaml.JSON_SCHEMA });
     return isObject(card) ? card : null;
   } catch (e) {
     // Cards are written by hand, and one that is not YAML declares nothing.
@@ -136,10 +145,18 @@ export function quantizedFromOf(card, repoId) {
   return bases?.length === 1 ? bases[0] : null;
 }
 
-// config.json as an object, or null when it is absent or is not a JSON object.
-export async function readConfig(dir) {
-  const text = await readOrNull(join(dir, 'config.json'), 'utf8');
-  if (text === null) return null;
+// config.json (or adapter_config.json for LoRA adapters) as an object, or null when absent or not a JSON object.
+async function readJsonConfig(dir, fileName) {
+  const file = await openOrNull(join(dir, fileName));
+  if (!file) return null;
+  let text;
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || info.size > MAX_CONFIG_BYTES) return null;
+    text = await file.readFile('utf8');
+  } finally {
+    await file.close();
+  }
   try {
     const config = JSON.parse(text);
     return isObject(config) ? config : null;
@@ -149,20 +166,38 @@ export async function readConfig(dir) {
   }
 }
 
+export const readConfig = dir => readJsonConfig(dir, 'config.json');
+export const readAdapterConfig = dir => readJsonConfig(dir, 'adapter_config.json');
+
+async function readExact(file, length, position) {
+  const buffer = Buffer.alloc(length);
+  let offset = 0;
+  while (offset < length) {
+    const { bytesRead } = await file.read(buffer, offset, length - offset, position + offset);
+    if (bytesRead === 0) return null;
+    offset += bytesRead;
+  }
+  return buffer;
+}
+
 // The tensor table of one safetensors file and its sizes, or null for a file that is
 // not sound safetensors or was never downloaded (a snapshot links to it all the same).
-async function readTensorTable(path) {
+export async function readTensorTable(path) {
   const file = await openOrNull(path);
   if (!file) return null;
   try {
-    const { size } = await file.stat();
-    const length = Buffer.alloc(HEADER_LENGTH_BYTES);
-    if ((await file.read(length, 0, HEADER_LENGTH_BYTES, 0)).bytesRead < HEADER_LENGTH_BYTES) return null;
+    const info = await file.stat();
+    if (!info.isFile()) return null;
+    const { size } = info;
+    const length = await readExact(file, HEADER_LENGTH_BYTES, 0);
+    if (!length) return null;
     const headerBytes = length.readBigUInt64LE();
     if (headerBytes > BigInt(Math.min(MAX_HEADER_BYTES, size - HEADER_LENGTH_BYTES))) return null;
-    const header = Buffer.alloc(Number(headerBytes));
-    if ((await file.read(header, 0, header.length, HEADER_LENGTH_BYTES)).bytesRead < header.length) return null;
-    const { __metadata__, ...tensors } = JSON.parse(header.toString('utf8'));
+    const header = await readExact(file, Number(headerBytes), HEADER_LENGTH_BYTES);
+    if (!header) return null;
+    const parsed = JSON.parse(header.toString('utf8'));
+    if (!isObject(parsed)) return null;
+    const { __metadata__, ...tensors } = parsed;
     return { tensors, file_bytes: size, tensor_bytes: size - HEADER_LENGTH_BYTES - header.length };
   } catch (e) {
     if (e instanceof SyntaxError) return null;
@@ -184,6 +219,7 @@ function parametersIn(tensors, quantization) {
     const packed = layer !== undefined && tensors[`${layer}.weight`]?.dtype === PACKED_DTYPE && Object.hasOwn(tensors, `${layer}.scales`);
     if (packed && part !== 'weight') continue;
     const bits = packed ? (quantization?.[layer]?.bits ?? quantization?.bits) : PACKED_WORD_BITS;
+    if (!wholeBits(bits)) return NaN;
     if (packed && !VERIFIED_PACKINGS.includes(quantization?.[layer]?.mode ?? quantization?.mode)) return NaN;
     parameters += elementsOf(tensor?.shape) * PACKED_WORD_BITS / bits;
   }
@@ -203,6 +239,19 @@ function commonestDtype(tables) {
   return [...bytes].sort(([a, bytesA], [b, bytesB]) => bytesB - bytesA || (a < b ? -1 : 1))[0]?.[0] ?? null;
 }
 
+// Summarizes a single safetensors file as `countWeights` summarizes a directory.
+export async function countSingleSafetensors(path) {
+  const table = await readTensorTable(path);
+  if (!table) return null;
+  const parameters = parametersIn(table.tensors, null);
+  return {
+    parameters: Number.isSafeInteger(parameters) && parameters > 0 ? parameters : null,
+    file_bytes: table.file_bytes,
+    tensor_bytes: table.tensor_bytes,
+    dtype: commonestDtype([table]),
+  };
+}
+
 // What the safetensors files in a snapshot hold, or null when it has none:
 //   parameters               the model's weights, null when the files do not let them be counted
 //   file_bytes, tensor_bytes their size on disk, and that size without the headers
@@ -216,8 +265,13 @@ export async function countWeights(dir, quantization) {
     if (isAbsent(e)) return null;
     throw e;
   }
-  const tables = await Promise.all(names.map(name => readTensorTable(join(dir, name))));
-  if (!tables.length || tables.includes(null)) return null;
+  const tables = [];
+  for (const name of names) {
+    const table = await readTensorTable(join(dir, name));
+    if (!table) return null;
+    tables.push(table);
+  }
+  if (!tables.length) return null;
   const sum = count => tables.reduce((total, table) => total + count(table), 0);
   const parameters = sum(table => parametersIn(table.tensors, quantization));
   return {

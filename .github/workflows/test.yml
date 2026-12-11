@@ -10,6 +10,9 @@ concurrency:
   group: test-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
   # llama.cpp's own Linux build; the tests run llama-server, llama-gguf-split and llama-quantize.
   LLAMA_CPP_BUILD: b12870

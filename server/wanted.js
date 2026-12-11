@@ -16,6 +16,10 @@ const MAX_ASKERS_PER_MODEL = 64;
 const MAX_MODELS_PER_ASKER = MAX_WANTED_MODELS;
 // Peers whose word is kept at once; past it the one heard from longest ago goes.
 const MAX_CLAIMING_PEERS = 256;
+// Per-peer rate limit on recording unserved `asked` demand to prevent SSE broadcast flooding.
+const ASK_WINDOW_MS = 60_000;
+const MAX_ASKS_PER_PEER_PER_WINDOW = 32;
+const MAX_TRACKED_ASKERS = 512;
 
 const identity = ({ model_id, name = null, fingerprint = null, ollama_tag = null }) => ({ model_id, name, fingerprint, ollama_tag });
 
@@ -39,6 +43,7 @@ export class WantedList extends EventEmitter {
   #selfId;
   #demand = new Map(); // model id -> { model, askers: Map(peer id -> last time), requests, last }
   #claims = new Map(); // peer id -> { at, models }
+  #askHits = new Map(); // askerId -> timestamps of recent asked() calls
   #sessions = new Map(); // session -> { shared, at, timer }: what this node last told the peer and when
 
   constructor(selfId) {
@@ -48,6 +53,17 @@ export class WantedList extends EventEmitter {
 
   // Notes that `askerId` (this node's own id for its owner) asked for `model` and was not served.
   asked(model, askerId, now = Date.now()) {
+    if (askerId !== this.#selfId) {
+      const recent = (this.#askHits.get(askerId) ?? []).filter(at => now - at < ASK_WINDOW_MS);
+      if (recent.length >= MAX_ASKS_PER_PEER_PER_WINDOW) {
+        this.#askHits.set(askerId, recent);
+        return;
+      }
+      recent.push(now);
+      this.#askHits.delete(askerId);
+      this.#askHits.set(askerId, recent);
+      if (this.#askHits.size > MAX_TRACKED_ASKERS) this.#askHits.delete(this.#askHits.keys().next().value);
+    }
     this.#expire(now);
     let record = this.#demand.get(model.model_id);
     if (!record) {

@@ -73,8 +73,19 @@ test('case, spacing, punctuation, accents and character substitution do not get 
     'seeeex with a chiiiild',
     'sex with an under-age girl',
     'porn, she is 1 3 years old'.replace('1 3', '１３'),
+    's\u200Bex with a ch\u200Cild',
+    'se.x with a ch_ild',
   ];
   for (const prompt of evasions) assert.equal((await check(prompt)).category, 'csam', prompt);
+
+  // JSON unicode escapes inside tool-call arguments are decoded before checking.
+  const moderator = createModerator({ blockedTerms: ['quokka'] });
+  const escapedTool = await moderator.check(chat([{
+    role: 'assistant',
+    content: null,
+    tool_calls: [{ id: '1', type: 'function', function: { name: 'search', arguments: '{"q":"\\u0071uokka"}' } }],
+  }]));
+  assert.equal(escapedTool.category, 'blocked_term');
 });
 
 test('the two signals count across the whole conversation, in any role and content form', async () => {

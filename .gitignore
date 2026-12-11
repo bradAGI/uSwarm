@@ -1,9 +1,5 @@
 .ralph/
-__pycache__/
-*.pyc
-.pytest_cache/
-sidecar-hype/node_modules
+.claude/
 node_modules/
-.venv/
 dist/
 coverage/

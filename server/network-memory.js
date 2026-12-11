@@ -105,7 +105,7 @@ export class NetworkMemory {
   // Resolves once everything learned so far is on disk.
   close() {
     if (this.#timer) this.#write();
-    return this.#saving;
+    return this.#saving.catch(() => {});
   }
 
   #changed() {
@@ -122,7 +122,7 @@ export class NetworkMemory {
         observed: [...this.#observed.values()].map(({ peerId, modelId, seen: { recent, strikes } }) => [peerId, modelId, { recent, strikes }]),
         demand: [...this.#demand],
       };
-      await writeFile(`${this.#path}.tmp`, JSON.stringify(snapshot));
+      await writeFile(`${this.#path}.tmp`, JSON.stringify(snapshot), { flush: true, mode: 0o600 });
       await rename(`${this.#path}.tmp`, this.#path);
     };
     this.#saving = this.#saving.then(write, write);

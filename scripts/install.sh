@@ -15,11 +15,11 @@
 set -eu
 
 # The release installed when neither --version nor --ref is given.
-DEFAULT_VERSION="v3.0.0"
+DEFAULT_VERSION="v3.1.0"
 DEFAULT_REPO="https://github.com/bradAGI/sidecar.git"
 MIN_NODE_MAJOR=22
 # What a node needs at run time; tests, docs and the desktop shell stay behind.
-APP_FILES="package.json package-lock.json index.html icon.svg sidecar.png lib server"
+APP_FILES="package.json package-lock.json index.html icon.svg lib server"
 SERVICE_USER="sidecar"
 SYSTEMD_UNIT="sidecar.service"
 LAUNCHD_LABEL="app.sidecar.node"
@@ -86,9 +86,11 @@ layout() {
   launcher=$bin_dir/sidecar
   config_file=$config_dir/sidecar.env
   manifest=$prefix/manifest
-  # These paths are written into generated files between double quotes.
+  # These paths are written into generated shell, systemd and XML plist files.
+  nl='
+'
   case "$prefix$bin_dir$config_dir$data_dir" in
-    *[\"\$\`\\]*) die "paths containing quotes, dollar signs or backslashes are not supported" ;;
+    *[\"\'\$\`\\\<\&\>\%\ \	"$nl"]*) die "paths containing whitespace, quotes, %, dollar signs, backslashes, XML metacharacters or newlines are not supported" ;;
   esac
 }
 
@@ -107,6 +109,9 @@ launchd_loaded() { launchctl print "$(launchd_domain)/$LAUNCHD_LABEL" >/dev/null
 find_node() {
   node_path=$(command -v node) || die "Node.js $MIN_NODE_MAJOR or newer is needed and none was found.
 $(node_hint)"
+  case "$node_path" in
+    *[\"\'\$\`\\\<\&\>\%\ \	"$nl"]*) die "unsupported characters in node path: $node_path" ;;
+  esac
   node_major=$("$node_path" -p 'process.versions.node.split(".")[0]')
   [ "$node_major" -ge "$MIN_NODE_MAJOR" ] || die "Node.js $MIN_NODE_MAJOR or newer is needed; $node_path is $("$node_path" --version).
 $(node_hint)"
@@ -137,19 +142,21 @@ is new enough (check with: node --version). Then run this script again."
 # Fetches $fetch_ref of $repo into $1 and checks that what arrived is what was asked for.
 fetch_release() {
   command -v git >/dev/null || die "git is needed to fetch $fetch_ref; install it, or use --source"
-  git init -q "$1"
-  git -C "$1" remote add origin "$repo"
-  git -C "$1" fetch -q --depth 1 origin "$fetch_ref"
-  git -C "$1" -c advice.detachedHead=false checkout -q --detach FETCH_HEAD
-  commit=$(git -C "$1" rev-parse HEAD)
+  case "$repo" in -*) die "invalid --repo: $repo" ;; esac
+  case "$fetch_ref" in -*) die "invalid --ref: $fetch_ref" ;; esac
+  git init -q -- "$1"
+  git -C "$1" remote add -- origin "$repo"
+  git -C "$1" fetch -q --depth 1 origin -- "$fetch_ref"
+  commit=$(git -C "$1" rev-parse FETCH_HEAD)
   if is_commit_id "$fetch_ref"; then
     expected=$fetch_ref
   else
     # Asked a second time, the host must name the same commit. This catches a tag and a
     # branch that share a name, or a mirror that is behind; it cannot catch a host that lies.
-    expected=$(git -C "$1" ls-remote origin "$fetch_ref" "$fetch_ref^{}" | awk 'END { print $1 }')
+    expected=$(git -C "$1" ls-remote origin -- "$fetch_ref" "$fetch_ref^{}" | awk 'END { print $1 }')
   fi
   [ "$commit" = "$expected" ] || die "asked for $fetch_ref (${expected:-not found}) but fetched $commit"
+  git -C "$1" -c advice.detachedHead=false checkout -q --detach "$commit"
   say "Fetched $fetch_ref at commit $commit"
 }
 
@@ -162,6 +169,9 @@ local_source() {
   [ -f "$opt_source" ] || die "$opt_source is neither a directory nor a file"
   mkdir "$work/source"
   tar -xf "$opt_source" -C "$work/source"
+  if [ -n "$(find "$work/source" -type l 2>/dev/null)" ]; then
+    die "$opt_source contains symbolic links, which are not allowed"
+  fi
   # A release tarball holds the tree inside one directory.
   set -- "$work/source"/*
   if [ ! -f "$work/source/package.json" ] && [ "$#" -eq 1 ] && [ -d "$1" ]; then
@@ -227,8 +237,10 @@ if [ "\${SIDECAR_IROH_RELAYS+set}" = set ]; then set -- --iroh-relays "\$SIDECAR
 if [ "\${SIDECAR_NOSTR_RELAYS+set}" = set ]; then set -- --nostr-relays "\$SIDECAR_NOSTR_RELAYS" "\$@"; fi
 if [ -n "\${SIDECAR_PORT-}" ]; then set -- --port "\$SIDECAR_PORT" "\$@"; fi
 if [ -n "\${SIDECAR_NICKNAME-}" ]; then set -- --nickname "\$SIDECAR_NICKNAME" "\$@"; fi
+set -f
 for engine in \${SIDECAR_ENGINES-}; do set -- --engine "\$engine" "\$@"; done
 for model in \${SIDECAR_SHARE-}; do set -- --share "\$model" "\$@"; done
+set +f
 exec "$node_path" "$prefix/app/server/node.js" --data-dir "$data_dir" "\$@"
 EOF
   chmod 755 "$launcher"
@@ -292,7 +304,7 @@ Wants=network-online.target
 [Service]
 User=$SERVICE_USER
 Group=$SERVICE_USER
-ExecStart=$launcher
+ExecStart="$launcher"
 Restart=on-failure
 RestartSec=5
 # Creates $data_dir for the service user; with the rest of the file system
@@ -324,7 +336,7 @@ Description=Sidecar node
 Documentation=https://github.com/bradAGI/sidecar
 
 [Service]
-ExecStart=$launcher
+ExecStart="$launcher"
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
@@ -445,7 +457,7 @@ run_install() {
     die "$prefix exists and was not created by this script; choose another --prefix"
   fi
   work=$(mktemp -d)
-  trap 'rm -rf "$work"' EXIT
+  trap 'rm -rf -- "$work"' EXIT INT TERM
   if [ -n "$opt_source" ]; then
     source_dir=$(local_source)
   else
@@ -457,8 +469,8 @@ run_install() {
   created_user=0
   created_config=0
   if [ -f "$manifest" ]; then
-    if grep -q "^user $SERVICE_USER\$" "$manifest"; then created_user=1; fi
-    if grep -q "^file $config_file\$" "$manifest"; then created_config=1; fi
+    if grep -Fxq "user $SERVICE_USER" "$manifest"; then created_user=1; fi
+    if grep -Fxq "file $config_file" "$manifest"; then created_config=1; fi
   fi
 
   mkdir -p "$prefix"
@@ -496,19 +508,19 @@ run_uninstall() {
     done < "$manifest"
     while read -r kind value; do
       case "$kind" in
-        file) rm -f "$value" ;;
-        dir) if [ -d "$value" ] && [ -z "$(ls -A "$value")" ]; then rmdir "$value"; fi ;;
+        file) rm -f -- "$value" ;;
+        dir) if [ -d "$value" ] && [ -z "$(ls -A -- "$value")" ]; then rmdir -- "$value"; fi ;;
         user) remove_service_user ;;
       esac
     done < "$manifest"
-    if grep -q '^service systemd-system$' "$manifest" && service_manager_running; then systemctl daemon-reload; fi
-    rm -rf "$prefix"
+    if grep -Fxq 'service systemd-system' "$manifest" && service_manager_running; then systemctl daemon-reload; fi
+    rm -rf -- "$prefix"
     say "Sidecar was removed from $prefix"
   else
     say "Sidecar is not installed in $prefix"
   fi
   if [ "$opt_purge" -eq 1 ]; then
-    rm -rf "$data_dir"
+    rm -rf -- "$data_dir"
     say "Its data in $data_dir was removed"
   elif [ -d "$data_dir" ]; then
     say "Its data is still in $data_dir; --uninstall --purge removes that too"

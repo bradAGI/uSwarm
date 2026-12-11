@@ -2,9 +2,11 @@ import { randomInt } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 
-import { NO_PROBES, PROBE_TOKENS, afterProbe, probeMessages, sameAnswer } from '../lib/spot-check.js';
+import { NO_PROBES, afterProbe, firstWord, probeMaxTokens, probeMessages, sameAnswer } from '../lib/spot-check.js';
 
 const MINUTE_MS = 60_000;
+// Consecutive probe refusals before a refusal counts as a failed probe (defeating selective probe dodging).
+const REFUSALS_PER_STRIKE = 3;
 
 const keyOf = (peerId, modelId) => `${peerId} ${modelId}`;
 
@@ -22,6 +24,7 @@ export class SpotChecks extends EventEmitter {
   #path;
   #settings;
   #records; // `peer id model id` -> { recent, failed, spent }: `spent` is what its probes cost, in credits
+  #refusals = new Map(); // `peer id model id` -> consecutive probe refusals
   #started = []; // when each probe of the last minute started
   #saving = Promise.resolve();
 
@@ -35,9 +38,13 @@ export class SpotChecks extends EventEmitter {
   static async open(path, settings) {
     let stored = {};
     try {
-      stored = JSON.parse(await readFile(path, 'utf8'));
+      const parsed = JSON.parse(await readFile(path, 'utf8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) stored = parsed;
+      else console.warn(`[spot check] ignoring malformed records in ${path}`);
     } catch (e) {
-      if (e.code !== 'ENOENT') throw e;
+      if (e.code === 'ENOENT') stored = {};
+      else if (e instanceof SyntaxError) console.warn(`[spot check] ignoring corrupt records in ${path}: ${e.message}`);
+      else throw e;
     }
     // A record from before credit took its present size counts what its probes cost in `credits` of
     // an earlier size. What the probes found still holds; what they cost starts again.
@@ -81,24 +88,40 @@ export class SpotChecks extends EventEmitter {
   async #probe(modelId, providers, own) {
     const target = providers[randomInt(providers.length)];
     const messages = probeMessages();
-    const answer = await this.#asked(target, modelId, messages);
-    if (!answer) return;
+    const maxTokens = probeMaxTokens();
+    const answer = await this.#asked(target, modelId, messages, maxTokens);
+    if (answer === null) {
+      // Track repeated selective refusals of probes so a dishonest peer cannot dodge spot checks for free.
+      const key = keyOf(target.peerId, modelId);
+      const count = (this.#refusals.get(key) ?? 0) + 1;
+      if (count >= REFUSALS_PER_STRIKE) {
+        this.#refusals.set(key, 0);
+        await this.#record(target, modelId, false);
+      } else {
+        this.#refusals.set(key, count);
+      }
+      return;
+    }
+    this.#refusals.delete(keyOf(target.peerId, modelId));
+    if (!firstWord(answer)) return;
     if (own) {
-      await this.#record(target, modelId, sameAnswer(answer, await own(messages, PROBE_TOKENS)));
+      const truth = await own(messages, maxTokens);
+      if (!firstWord(truth)) return;
+      await this.#record(target, modelId, sameAnswer(answer, truth));
       return;
     }
     // A provider that failed its checks is no yardstick for another.
     const others = providers.filter(provider => provider !== target && !this.failed(provider.peerId, modelId));
     const drawn = () => (others.length ? others.splice(randomInt(others.length), 1)[0] : null);
     const [reference, tieBreaker] = [drawn(), drawn()];
-    const second = reference && await this.#asked(reference, modelId, messages);
-    if (!second) return;
+    const second = reference && await this.#asked(reference, modelId, messages, maxTokens);
+    if (second === null || !firstWord(second)) return;
     if (sameAnswer(answer, second)) {
       await Promise.all([this.#record(target, modelId, true), this.#record(reference, modelId, true)]);
       return;
     }
-    const third = tieBreaker && await this.#asked(tieBreaker, modelId, messages);
-    if (!third) return;
+    const third = tieBreaker && await this.#asked(tieBreaker, modelId, messages, maxTokens);
+    if (third === null || !firstWord(third)) return;
     const [withTarget, withReference] = [sameAnswer(third, answer), sameAnswer(third, second)];
     // Three different answers say nothing about any one of them.
     if (withTarget === withReference) return;
@@ -106,8 +129,8 @@ export class SpotChecks extends EventEmitter {
   }
 
   // The provider's answer, after its cost is counted against it; null when it gave none.
-  async #asked(provider, modelId, messages) {
-    const answer = await provider.ask(messages, PROBE_TOKENS);
+  async #asked(provider, modelId, messages, maxTokens) {
+    const answer = await provider.ask(messages, maxTokens);
     if (!answer) return null;
     const record = this.#recordOf(provider.peerId, modelId);
     record.spent += answer.credits;
@@ -127,11 +150,15 @@ export class SpotChecks extends EventEmitter {
     this.#records.set(keyOf(peerId, modelId), { ...judged, spent: record.spent });
     // Through a rename, so a crash never leaves half a file, and chained, so writes land in order.
     const snapshot = JSON.stringify(Object.fromEntries(this.#records));
-    this.#saving = this.#saving.then(async () => {
-      await writeFile(`${this.#path}.tmp`, snapshot);
+    this.#saving = this.#saving.catch(() => {}).then(async () => {
+      await writeFile(`${this.#path}.tmp`, snapshot, { flush: true, mode: 0o600 });
       await rename(`${this.#path}.tmp`, this.#path);
     });
     await this.#saving;
     this.emit('changed');
+  }
+
+  close() {
+    return this.#saving.catch(() => {});
   }
 }

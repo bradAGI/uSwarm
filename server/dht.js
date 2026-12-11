@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import DHT from 'bittorrent-dht';
 import krpc from 'k-rpc';
 
-import { REFRESH_MS, announcedAddress, healthLog } from './discovery.js';
+import { PUBLIC_CHANNEL, REFRESH_MS, announcedAddress, healthLog } from './discovery.js';
 
 // Long-standing entry points to the BitTorrent Mainline DHT, each run by a different project.
 // They only introduce a node to the DHT; what is stored there lives on the nodes it then finds.
@@ -15,11 +15,20 @@ const ANNOUNCEMENT_QUERY = 'sidecar_announcement';
 const MAX_ANNOUNCEMENT_BYTES = 2048;
 // Anyone can list addresses under a key, so only this many are asked between two refreshes.
 const MAX_ANNOUNCERS_ASKED = 64;
+// Rate limits on responding to inbound `sidecar_announcement` UDP queries to prevent reflection/amplification.
+const QUERY_WINDOW_MS = 60_000;
+const MAX_QUERIES_PER_IP = 8;
+const MAX_QUERIES_GLOBAL = 128;
+const MAX_TRACKED_QUERY_IPS = 512;
 // How long this node keeps what others announce to it; the DHT at large keeps it about as long.
 const ANNOUNCED_PEER_MAX_AGE_MS = 30 * 60 * 1000;
+const MAX_ANNOUNCED_MODEL_TOPICS = 64;
+const MAX_PENDING_LOOKUPS = 32;
+const LOOKUP_TTL_MS = 60_000;
 
 // The DHT key a channel's nodes announce under. Nodes on another channel, or that speak another wire version, never meet.
 const topicOf = channel => createHash('sha1').update(channel.tag).digest();
+const hashTag = tag => createHash('sha1').update(tag).digest('hex');
 
 const destroyed = dht => new Promise(resolve => dht.destroy(resolve));
 
@@ -59,32 +68,106 @@ async function openDht(bootstrap, port) {
 // place on each channel, as for `joinBulletin` (server/discovery.js). `onAddress(text)` is
 // called with other nodes' addresses. Resolves to { announce(), refresh(), stop() }; call
 // `announce()` when the address changes, and `refresh()` when the channels do.
-export async function joinDht({ bootstrap, port, places, onAddress, refreshMs = REFRESH_MS }) {
+function isPublicIpv4(host) {
+  const parts = typeof host === 'string' && /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!parts) return false;
+  const [a, b] = [Number(parts[1]), Number(parts[2])];
+  if (parts.slice(1).some(part => Number(part) > 255)) return false;
+  if (a === 0 || a === 10 || a === 127 || a >= 224) return false;
+  if (a === 169 && b === 254) return false;
+  if (a === 172 && b >= 16 && b <= 31) return false;
+  if (a === 192 && b === 168) return false;
+  if (a === 100 && b >= 64 && b <= 127) return false;
+  return true;
+}
+
+const isLocalBootstrap = bootstrap => bootstrap.some(entry => {
+  const host = String(entry).replace(/:\d+$/, '').replace(/^\[|\]$/g, '').toLowerCase();
+  return host === 'localhost' || host === '::1' || host.startsWith('127.');
+});
+
+export async function joinDht({ bootstrap, port, places, onAddress, modelTopics = () => [], refreshMs = REFRESH_MS }) {
   const { rpc, dht } = await openDht(bootstrap, port);
   console.warn(`[discovery] in the DHT on UDP port ${dht.address().port}`);
   const report = healthLog();
-  const asked = new Set(); // `host:port topic` of the announcers asked since the last refresh
+  const allowNonGlobal = isLocalBootstrap(bootstrap);
+  // Per-channel budgets so a flood on the public topic cannot eclipse private groups.
+  const askedLookup = new Map(); // topic -> Set(`host:port`)
+  const askedDirect = new Map(); // topic -> Set(`host:port`)
+  const queryHitsByIp = new Map(); // ip -> recent timestamps
+  let queryHitsGlobal = [];
   let current = new Map(); // topic in hex -> { place, event }: this node's announcement on each channel
+  let extraTopics = new Set(); // hex SHA-1 of publicly seeded model/repo topic tags
+  const pendingLookups = new Map(); // hex SHA-1 -> { place, expiresAt } for on-demand model lookups
+  const publicTopicHex = hashTag(PUBLIC_CHANNEL.tag);
   let stopped = false;
+
+  function allowQueryResponse(ip) {
+    const now = performance.now();
+    queryHitsGlobal = queryHitsGlobal.filter(at => now - at < QUERY_WINDOW_MS);
+    if (queryHitsGlobal.length >= MAX_QUERIES_GLOBAL) return false;
+    const recent = (queryHitsByIp.get(ip) ?? []).filter(at => now - at < QUERY_WINDOW_MS);
+    if (recent.length >= MAX_QUERIES_PER_IP) {
+      queryHitsByIp.set(ip, recent);
+      return false;
+    }
+    recent.push(now);
+    queryHitsByIp.delete(ip);
+    queryHitsByIp.set(ip, recent);
+    if (queryHitsByIp.size > MAX_TRACKED_QUERY_IPS) queryHitsByIp.delete(queryHitsByIp.keys().next().value);
+    queryHitsGlobal.push(now);
+    return true;
+  }
 
   async function sign() {
     const signed = await Promise.all(places().map(async place => [topicOf(place.channel).toString('hex'), { place, event: await place.announcement() }]));
     current = new Map(signed);
+    if (current.has(publicTopicHex)) {
+      const next = new Set();
+      for (const tag of modelTopics()) {
+        if (typeof tag === 'string' && tag) next.add(hashTag(tag));
+        if (next.size >= MAX_ANNOUNCED_MODEL_TOPICS) break;
+      }
+      extraTopics = next;
+    } else {
+      extraTopics = new Set();
+    }
   }
 
   rpc.on('query', (query, peer) => {
     if (query.q?.toString() !== ANNOUNCEMENT_QUERY) return;
     const topic = query.a?.topic;
-    const mine = Buffer.isBuffer(topic) && current.get(topic.toString('hex'));
-    // A channel this node is not on goes unanswered, so asking says nothing of which channels it is on.
-    if (mine) rpc.response(peer, query, { announcement: Buffer.from(JSON.stringify(mine.event)) });
+    const hex = Buffer.isBuffer(topic) ? topic.toString('hex') : null;
+    const mine = hex && (current.get(hex) ?? (extraTopics.has(hex) ? current.get(publicTopicHex) : null));
+    // A channel or model topic this node does not serve goes unanswered.
+    if (mine && allowQueryResponse(peer.address ?? '')) rpc.response(peer, query, { announcement: Buffer.from(JSON.stringify(mine.event)) });
   });
 
-  function ask({ host, port }, topic) {
-    const key = `${host}:${port} ${topic}`;
-    const { place } = current.get(topic) ?? {};
-    if (!place || asked.has(key) || asked.size >= MAX_ANNOUNCERS_ASKED) return;
-    asked.add(key);
+  function lookupPlaceFor(topic) {
+    const direct = current.get(topic);
+    if (direct) return direct.place;
+    const pending = pendingLookups.get(topic);
+    if (!pending) return null;
+    if (Date.now() > pending.expiresAt) {
+      pendingLookups.delete(topic);
+      return null;
+    }
+    return pending.place;
+  }
+
+  function ask({ host, port }, topic, buckets) {
+    if (!allowNonGlobal && !isPublicIpv4(host)) return;
+    const place = lookupPlaceFor(topic);
+    if (!place) return;
+    const addr = `${host}:${port}`;
+    if (askedLookup.get(topic)?.has(addr) || askedDirect.get(topic)?.has(addr)) return;
+    let bucket = buckets.get(topic);
+    if (!bucket) {
+      bucket = new Set();
+      buckets.set(topic, bucket);
+    }
+    if (bucket.size >= MAX_ANNOUNCERS_ASKED) return;
+    bucket.add(addr);
     rpc.query({ host, port }, { q: ANNOUNCEMENT_QUERY, a: { topic: Buffer.from(topic, 'hex') } }, (error, reply) => {
       // No answer is the usual case, not a fault: most announcers sit behind a router, and anyone can announce anything.
       const text = error ? null : reply.r?.announcement;
@@ -97,17 +180,18 @@ export async function joinDht({ bootstrap, port, places, onAddress, refreshMs = 
     });
   }
 
-  const onTopic = (peer, infoHash) => ask(peer, infoHash.toString('hex'));
-  dht.on('peer', onTopic);
-  // A node that announces to this one directly is asked at once, without waiting for the next lookup.
-  dht.on('announce', onTopic);
+  dht.on('peer', (peer, infoHash) => ask(peer, infoHash.toString('hex'), askedLookup));
+  // A node that announces to this one directly is asked at once, using a separate budget from lookups.
+  dht.on('announce', (peer, infoHash) => ask(peer, infoHash.toString('hex'), askedDirect));
   dht.on('error', e => console.error('[discovery] DHT error:', e));
 
   // Reads who has announced on each channel, then announces this node to the DHT nodes each lookup found.
   async function refresh() {
-    asked.clear();
+    askedLookup.clear();
+    askedDirect.clear();
     await sign();
-    for (const topic of current.keys()) {
+    if (stopped) return;
+    for (const topic of [...current.keys(), ...extraTopics]) {
       const finished = error => stopped || report('the DHT', error);
       const key = Buffer.from(topic, 'hex');
       dht.lookup(key, error => {
@@ -118,6 +202,24 @@ export async function joinDht({ bootstrap, port, places, onAddress, refreshMs = 
     }
   }
 
+  // On-demand Mainline DHT lookup for a model topic tag (e.g. `sidecar_v9:m:<model_id>` or `sidecar_v9:m:<repo>`).
+  function lookupTopic(tag) {
+    if (stopped || typeof tag !== 'string' || !tag) return false;
+    const pub = current.get(publicTopicHex)?.place ?? places().find(p => p.channel.tag === PUBLIC_CHANNEL.tag);
+    if (!pub) return false;
+    const hex = hashTag(tag);
+    askedLookup.delete(hex);
+    pendingLookups.delete(hex);
+    pendingLookups.set(hex, { place: pub, expiresAt: Date.now() + LOOKUP_TTL_MS });
+    if (pendingLookups.size > MAX_PENDING_LOOKUPS) pendingLookups.delete(pendingLookups.keys().next().value);
+    const run = () => {
+      if (!stopped) dht.lookup(Buffer.from(hex, 'hex'), error => stopped || report('the DHT', error));
+    };
+    if (dht.ready) run();
+    else dht.once('ready', run);
+    return true;
+  }
+
   const refreshed = () => refresh().catch(e => console.error('[discovery] DHT refresh failed:', e));
   const signed = () => sign().catch(e => console.error('[discovery] signing an announcement failed:', e));
   if (dht.ready) refreshed();
@@ -126,6 +228,7 @@ export async function joinDht({ bootstrap, port, places, onAddress, refreshMs = 
 
   return {
     announce: signed,
+    lookupTopic,
     // A channel that was joined is looked up and announced on at once; one that was left stops being answered for.
     refresh: () => (dht.ready ? refreshed() : signed()),
     async stop() {

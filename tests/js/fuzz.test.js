@@ -152,7 +152,7 @@ async function wireSamples() {
       type: 'catalog',
       models: [{
         model_id, name: 'qwen2.5:0.5b', price, fingerprint, verified: true, parameters: 494_032_768, bits_per_weight: 6.44, quantization: { label: 'Q4_K_M', bits: 4, scheme: 'int' }, format: 'gguf', converted_from: 'Qwen/Qwen2.5-0.5B-Instruct', source_stated: false, repository: null, file_bytes, active_bytes: file_bytes, context_length: 32_768,
-        declared_name: 'Qwen2.5 0.5B Instruct', license: 'apache-2.0', loaded: true, ollama_tag: 'qwen2.5:0.5b', capabilities: protocol.CAPABILITIES,
+        declared_name: 'Qwen2.5 0.5B Instruct', license: 'apache-2.0', loaded: true, ollama_tag: 'qwen2.5:0.5b', capabilities: protocol.CAPABILITIES, downloadable: false,
       }],
     },
     { type: 'wanted', models: [{ model_id, name: 'qwen2.5:0.5b', fingerprint, ollama_tag: 'hf.co/org/model:Q4_K_M' }] },
@@ -176,7 +176,7 @@ async function wireSamples() {
     { type: 'payment_response', nonce: hash('e'), settlement: { success: true, transaction: hash('2'), network: 'eip155:8453', payer: address('d') } },
     { type: 'payment_response', nonce: hash('e'), settlement: { success: false, transaction: '', network: 'eip155:8453', errorReason: 'expired' } },
     { type: 'payment_query', payer: address('d'), nonce: hash('e') },
-    { type: 'cluster', request_id: job_id, action: 'pair', code: '123456' },
+    { type: 'cluster', request_id: job_id, action: 'pair', nonce: 'a'.repeat(32), proof: 'b'.repeat(64) },
     { type: 'cluster', request_id: job_id, action: 'start', token: 'c'.repeat(64) },
     { type: 'cluster', request_id: job_id, action: 'stop' },
     { type: 'cluster_reply', request_id: job_id, address: '192.168.1.2:50052', memory: { total_mib: 16384, free_mib: 8000 } },

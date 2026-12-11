@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 
 import { GgufError, readGguf } from '../../server/gguf-header.js';
+import { countWeights } from '../../server/hf-snapshot.js';
 import { BIG_ENDIAN_MODEL, MODEL, MODEL_PARAMETERS, scratchDir, writtenGguf } from './helpers.js';
 
 const run = promisify(execFile);
@@ -240,4 +241,20 @@ test('a length no file could hold is rejected without setting memory aside for i
 
 test('a file that is missing is reported as such, not as a bad file', async () => {
   await assert.rejects(readGguf(join(await scratchDir(), 'absent.gguf')), { code: 'ENOENT' });
+});
+
+test('a split GGUF sibling shard outside allowFile is rejected', async () => {
+  const dir = await scratchDir();
+  await run('llama-gguf-split', ['--split', '--split-max-tensors', '20', MODEL, join(dir, 'split')]);
+  const [first, second] = (await readdir(dir)).sort().map(name => join(dir, name));
+  await assert.rejects(readGguf(first, { allowFile: async file => file !== second }), GgufError);
+});
+
+test('a safetensors file whose JSON header is null yields null instead of throwing', async () => {
+  const dir = await scratchDir();
+  const payload = Buffer.from('null');
+  const len = Buffer.alloc(8);
+  len.writeBigUInt64LE(BigInt(payload.length));
+  await writeFile(join(dir, 'model.safetensors'), Buffer.concat([len, payload]));
+  assert.equal(await countWeights(dir), null);
 });

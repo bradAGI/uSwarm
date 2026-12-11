@@ -241,6 +241,18 @@ describe('payments on a local chain', { timeout: TIMEOUT_MS }, () => {
     await assertNothingSold(m);
   });
 
+  test('a payment below payment_min_sale or with an overly distant validBefore is refused', async () => {
+    const m = await newMarket();
+    const small = await m.buyer.pay(m.provider.quote(500, m.terms), m.limits, m.providerId);
+    await assert.rejects(m.provider.settle(small, { ...m.terms, minSale: 1000 }, m.buyerId), refusedFor('below_minimum'));
+
+    // Far-future validBefore exceeds the provider's maxTimeoutSeconds window.
+    const farQuote = m.provider.quote(1000, { ...m.terms, maxTimeoutSeconds: 3600 });
+    const farPayload = await m.buyer.pay(farQuote, { ...m.limits, maxTimeoutSeconds: 7200 }, m.providerId);
+    await assert.rejects(m.provider.settle(farPayload, m.terms, m.buyerId), refusedFor('timeout_too_long'));
+    await assertNothingSold(m);
+  });
+
   test('no credits are granted for a payment the payer cannot cover', async () => {
     const m = await newMarket({ buyerFunds: 999n });
     const payload = await m.buyer.pay(m.provider.quote(1000, m.terms), m.limits, m.providerId);

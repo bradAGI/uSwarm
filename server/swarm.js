@@ -6,7 +6,7 @@ import { getPublicKey } from 'nostr-tools/pure';
 import { WireSession } from '../lib/peer-wire.js';
 import { EXTENSION_NAME, MAX_EXCHANGED_PEERS, MAX_FRAME_BYTES } from '../lib/protocol.js';
 import { joinDht } from './dht.js';
-import { PUBLIC_CHANNEL, announcer, joinBulletin } from './discovery.js';
+import { PUBLIC_CHANNEL, announcer, joinBulletin, modelTopicKey, seedAnnouncer } from './discovery.js';
 
 // The relays iroh's makers run for everyone. A relay helps two endpoints connect
 // directly and carries their (encrypted) traffic for as long as they cannot.
@@ -21,6 +21,53 @@ const LENGTH_BYTES = 4;
 // Dials that the addresses one peer passes on can start over the life of its link. Peers pass
 // on whom they are connected to, so a peer that needs more than this is making them up.
 export const MAX_INTRODUCTIONS_PER_PEER = 64;
+const HANDSHAKE_TIMEOUT_MS = 10_000;
+const WELCOME_TIMEOUT_MS = 5_000;
+// How long an inbound connection waits for a simultaneous outranking dial before adopting the live inbound link.
+const SIMULTANEOUS_DIAL_WAIT_MS = 2_000;
+const MAX_LINKS = 256;
+// Unauthenticated inbound links are capped separately so strangers cannot starve authenticated peers.
+const MAX_PENDING_INBOUND = 32;
+// Concurrent QUIC handshakes waiting for accept()/connect()/acceptBi().
+const MAX_WELCOMING = 32;
+// Large enough that one peer exhausting its own MAX_INTRODUCTIONS_PER_PEER cannot starve honest peers.
+const MAX_DIALING = 256;
+// Cap direct addresses carried by a peer's ticket, outbound write backlog, and secondary data streams.
+const MAX_DIRECT_ADDRESSES = 8;
+const MAX_OUTBOUND_BYTES = 2 * MAX_FRAME_BYTES;
+const MAX_DATA_STREAMS_PER_PEER = 4;
+
+function isLoopbackHost(host) {
+  const bare = host.replace(/^\[|\]$/g, '').toLowerCase();
+  return bare === 'localhost' || bare === '::1' || bare.startsWith('127.') || bare === '::ffff:127.0.0.1';
+}
+
+function isDisallowedDirect(addr, allowLoopback) {
+  const m = typeof addr === 'string' && /^(?:\[([^\]]+)\]|([^:]+)):(\d+)$/.exec(addr);
+  if (!m) return true;
+  const host = (m[1] ?? m[2]).toLowerCase();
+  const port = Number(m[3]);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return true;
+  if (host === '0.0.0.0' || host === '::' || host === '::0' || host === '0:0:0:0:0:0:0:0') return true;
+  if (host.startsWith('ff')) return true; // IPv6 multicast
+  const firstOctet = Number(host.split('.')[0]);
+  if (host.includes('.') && firstOctet >= 224) return true; // IPv4 multicast / reserved
+  if (!allowLoopback && isLoopbackHost(host)) return true;
+  return false;
+}
+
+function withTimeout(promise, ms, label) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const e = new Error(`${label} timed out`);
+      e.code = 'GenericFailure';
+      reject(e);
+    }, ms);
+    timer.unref();
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
 
 // The iroh binding takes and returns bytes as arrays of numbers.
 const bytes = data => Array.from(Buffer.from(data));
@@ -69,20 +116,26 @@ class Link {
   #stream;
   #session;
   #writes = Promise.resolve();
+  #queuedBytes = 0;
+  #activeStreams = 0;
 
   // `foundBy` says how this node came to be connected to the peer, and `claimedPeerId`
   // who was said to answer at the address, when its source named anyone.
-  constructor(connection, stream, { identity, foundBy, claimedPeerId, onReady, onMessage }) {
+  constructor(connection, stream, { identity, localEndpointId, foundBy, claimedPeerId, onReady, onMessage }) {
     this.foundBy = foundBy;
     this.claimedPeerId = claimedPeerId;
     this.#connection = connection;
     this.#stream = stream;
     this.#session = new WireSession({
       identity,
+      localEndpointId,
+      remoteEndpointId: connection.remoteId().toString(),
+      strictOrder: true,
       write: frame => this.#write(frame),
       onReady: () => this.#run('ready', () => onReady(this)),
       // Not awaited: a long inference must not hold up the frames behind it.
       onMessage: message => this.#run(message.type, () => onMessage(this, message)),
+      onInvalid: reason => this.close(reason),
     });
   }
 
@@ -123,6 +176,38 @@ class Link {
     this.#read().catch(e => this.#failed('read', e));
   }
 
+  // Opens a secondary bidirectional QUIC stream on this authenticated connection (e.g. for P2P model file transfer).
+  openStream() {
+    if (this.closed) {
+      const e = new Error('The peer connection is closed');
+      e.code = 'GenericFailure';
+      return Promise.reject(e);
+    }
+    return this.#connection.openBi();
+  }
+
+  // Accepts secondary bidirectional QUIC streams opened by the peer once authenticated.
+  acceptStreams(onStream) {
+    (async () => {
+      for (;;) {
+        const stream = await this.#connection.acceptBi();
+        if (this.closed) return;
+        if (this.#activeStreams >= MAX_DATA_STREAMS_PER_PEER) {
+          stream.recv.stop(0n).catch(() => {});
+          stream.send.reset(0n).catch(() => {});
+          continue;
+        }
+        this.#activeStreams++;
+        Promise.resolve()
+          .then(() => onStream(this, stream))
+          .catch(e => console.error('[p2p] data stream handler failed:', e))
+          .finally(() => { this.#activeStreams--; });
+      }
+    })().catch(e => {
+      if (!this.closed) ifIrohFailure(e, () => {});
+    });
+  }
+
   // Whether the connection has closed, from either end.
   get closed() {
     return this.#connection.closeReason() !== null;
@@ -142,12 +227,22 @@ class Link {
   }
 
   #write(frame) {
+    if (this.closed) return this.#writes;
     const body = Buffer.from(frame);
+    const total = LENGTH_BYTES + body.length;
+    if (this.#queuedBytes + total > MAX_OUTBOUND_BYTES) {
+      this.close('write backlog');
+      return this.#writes;
+    }
+    this.#queuedBytes += total;
     const header = Buffer.alloc(LENGTH_BYTES);
     header.writeUInt32BE(body.length);
     this.#writes = this.#writes
       .then(() => this.#stream.send.writeAll(bytes(Buffer.concat([header, body]))))
-      .catch(e => this.#failed('write', e));
+      .catch(e => this.#failed('write', e))
+      .finally(() => {
+        this.#queuedBytes = Math.max(0, this.#queuedBytes - total);
+      });
     return this.#writes;
   }
 
@@ -191,32 +286,62 @@ class Link {
 // peer that dialed this node; `link.connection()` is how the peer is reached now.
 // Resolves to `{ leave(), rediscover() }`.
 export async function joinSwarm({
-  identity, nostrRelays, dhtBootstrap, irohRelays, remembered, onPeer, onMessage, onPathChanged, onPeerGone,
+  identity, nostrRelays, dhtBootstrap, irohRelays, remembered, onPeer, onMessage, onStream = null, onPathChanged, onPeerGone,
   channels = () => [PUBLIC_CHANNEL], admits = () => true, mayIntroduce = () => true,
+  seedModels = () => [], onSeedListing = null,
 }) {
   const derived = await deriver(identity);
   const secretKey = Array.from(derived.key('sidecar iroh key'));
-  const bind = address => {
+  const bind = addresses => {
     const builder = Endpoint.builder();
     presetMinimal(builder);
     builder.secretKey(secretKey);
     builder.relayMode(irohRelays.length ? RelayMode.customFromUrls(irohRelays) : RelayMode.disabled());
     builder.alpns([ALPN]);
-    if (address) builder.bindAddr(address);
+    for (const address of addresses) builder.bindAddr(address);
     return builder.bind();
   };
   const port = derived.port('sidecar iroh port');
-  // Something else may hold the port, as an endpoint this process closed does until it exits. Then
-  // any port does, and peers that remember this node have to find it again some other way.
-  const endpoint = await bind(`0.0.0.0:${port}`).catch(e => ifIrohFailure(e, () => bind(null)));
+  // Pin both IPv4 and IPv6 to the identity-derived port so remembered peers stay reachable across
+  // restarts regardless of which address family iroh selected. Fall back to IPv4-only (on IPv4-only
+  // hosts), then ephemeral ports if the derived port is already held.
+  const endpoint = await bind([`0.0.0.0:${port}`, `[::]:${port}`])
+    .catch(e => ifIrohFailure(e, () => bind([`0.0.0.0:${port}`])))
+    .catch(e => ifIrohFailure(e, () => bind([])));
   console.warn(`[p2p] listening for peers on UDP ${endpoint.boundSockets().join(' and ')}`);
 
   const selfId = endpoint.id().toString();
+  const allowedRelayOrigins = new Set(irohRelays.flatMap(url => {
+    try {
+      return [new URL(url).origin];
+    } catch {
+      return [];
+    }
+  }));
+  // Loopback direct addresses from external discovery are kept only when discovery itself is local (tests/LAN).
+  const allowLoopbackDiscovery = nostrRelays.some(url => {
+    try {
+      return isLoopbackHost(new URL(url).hostname);
+    } catch {
+      return false;
+    }
+  }) || dhtBootstrap.some(entry => isLoopbackHost(entry.replace(/:\d+$/, '')))
+    || (!nostrRelays.length && !dhtBootstrap.length);
   const links = new Map(); // endpoint id -> the link to that endpoint
   const peers = new Set(); // the links whose peer has authenticated, longest connected first
-  const dialing = new Map(); // endpoint id -> { address being tried, newer: one that arrived meanwhile, done: settles when the dial is over }
+  const pendingInbound = new Set(); // unauthenticated inbound links, capped separately from `peers`
+  let welcoming = 0;
+  const handshakeTimers = new WeakMap(); // link -> timer closing links that never authenticate
+  const dialing = new Map(); // endpoint id -> { address being tried, newer: { address, foundBy, claimedPeerId }, done }
   let saving = Promise.resolve();
   let left = false;
+
+  const clearHandshakeTimer = link => {
+    const timer = handshakeTimers.get(link);
+    if (!timer) return;
+    clearTimeout(timer);
+    handshakeTimers.delete(link);
+  };
 
   // When two nodes dial each other at the same moment, both keep the connection the lower id opened.
   const outranks = (remoteId, outgoing) => outgoing === (selfId < remoteId);
@@ -234,9 +359,15 @@ export async function joinSwarm({
   }
 
   function authenticated(link) {
+    clearHandshakeTimer(link);
+    pendingInbound.delete(link);
     // The peer's hello can be read after the connection closed, as when the other end let it go
     // once it had read ours. Its closing has been handled already, so this link must not become a peer.
     if (link.closed) return;
+    if (peers.size >= MAX_LINKS) {
+      link.close('busy');
+      return;
+    }
     // Whoever passed this address on named another peer, so nothing it said is acted on.
     if (link.claimedPeerId && link.claimedPeerId !== link.remotePeerId) {
       link.close('not the peer it was introduced as');
@@ -246,8 +377,16 @@ export async function joinSwarm({
       link.close('not admitted');
       return;
     }
+    // Never let a second connection shadow an already-authenticated peer id.
+    for (const other of peers) {
+      if (other !== link && other.remotePeerId === link.remotePeerId) {
+        link.close('duplicate peer');
+        return;
+      }
+    }
     const others = [...peers];
     peers.add(link);
+    if (onStream) link.acceptStreams(onStream);
     remember(link);
     // One connection leads to the rest of the network: the newcomer hears of the peers
     // already here, longest connected first, and each of them hears of the newcomer, as far
@@ -274,15 +413,29 @@ export async function joinSwarm({
   function adopt(connection, stream, attempt) {
     const remoteId = connection.remoteId().toString();
     const current = links.get(remoteId);
-    if (current && !outranks(remoteId, attempt !== null)) {
+    if (!current && attempt === null && pendingInbound.size >= MAX_PENDING_INBOUND) {
+      connection.close(0n, bytes('busy'));
+      return;
+    }
+    if (!current && peers.size >= MAX_LINKS) {
+      connection.close(0n, bytes('busy'));
+      return;
+    }
+    if (current && (!outranks(remoteId, attempt !== null) || (attempt === null && current.foundBy === 'inbound' && !peers.has(current)))) {
       connection.close(0n, bytes('duplicate'));
       return;
     }
     const link = new Link(connection, stream, {
-      identity, foundBy: attempt?.foundBy ?? 'inbound', claimedPeerId: attempt?.claimedPeerId, onReady: authenticated, onMessage: received,
+      identity, localEndpointId: selfId, foundBy: attempt?.foundBy ?? 'inbound', claimedPeerId: attempt?.claimedPeerId, onReady: authenticated, onMessage: received,
     });
     links.set(remoteId, link);
+    if (attempt === null) pendingInbound.add(link);
     current?.close('duplicate');
+    const handshakeTimer = setTimeout(() => {
+      if (!peers.has(link) && !link.closed) link.close('handshake timeout');
+    }, HANDSHAKE_TIMEOUT_MS);
+    handshakeTimer.unref();
+    handshakeTimers.set(link, handshakeTimer);
     // A connection often starts through a relay and finds a direct path later; what is remembered,
     // and what the layer above shows of the connection, follows.
     const pathWatch = connection.watchPaths(e => {
@@ -294,6 +447,8 @@ export async function joinSwarm({
       if (peers.has(link)) onPathChanged(link);
     });
     connection.closed().then(() => {
+      clearHandshakeTimer(link);
+      pendingInbound.delete(link);
       if (links.get(remoteId) === link) links.delete(remoteId);
       // A link that closed before authenticating was never announced as a peer.
       if (peers.delete(link)) onPeerGone(link);
@@ -315,9 +470,31 @@ export async function joinSwarm({
         });
       }
       if (!attempt.newer || left || links.has(remoteId)) return;
-      attempt.address = attempt.newer;
+      attempt.address = attempt.newer.address;
+      attempt.foundBy = attempt.newer.foundBy;
+      attempt.claimedPeerId = attempt.newer.claimedPeerId;
       attempt.newer = null;
     }
+  }
+
+  // Sanitizes an untrusted ticket's EndpointAddr so it can only use configured iroh relays
+  // and bounded, valid direct addresses (defeating HTTP/WebSocket SSRF via arbitrary relayUrl).
+  function sanitizeAddress(raw, foundBy) {
+    let relay = null;
+    const rawRelay = raw.relayUrl();
+    if (rawRelay) {
+      try {
+        if (allowedRelayOrigins.has(new URL(rawRelay).origin)) relay = rawRelay;
+      } catch {
+        relay = null;
+      }
+    }
+    const allowLoopback = foundBy === 'remembered' || allowLoopbackDiscovery;
+    const direct = raw.directAddresses()
+      .filter(addr => !isDisallowedDirect(addr, allowLoopback))
+      .slice(0, MAX_DIRECT_ADDRESSES);
+    if (!relay && !direct.length) return null;
+    return new EndpointAddr(raw.id(), relay, direct);
   }
 
   // Dials the address in `ticket` unless its endpoint is connected or being dialed already.
@@ -325,21 +502,23 @@ export async function joinSwarm({
   function dial(ticket, foundBy, claimedPeerId) {
     let address;
     try {
-      address = EndpointTicket.fromString(ticket).endpointAddr();
+      address = sanitizeAddress(EndpointTicket.fromString(ticket).endpointAddr(), foundBy);
     } catch (e) {
       return ifIrohFailure(e, () => {
         console.warn(`[p2p] ignored something that is not an address (${foundBy})`);
         return false;
       });
     }
+    if (!address) return false;
     const remoteId = address.id().toString();
     if (left || remoteId === selfId || links.has(remoteId)) return false;
     const inFlight = dialing.get(remoteId);
     if (inFlight) {
       // A node's first address may not be reachable from here; the next one is tried when this attempt gives up.
-      if (!inFlight.address.equal(address)) inFlight.newer = address;
+      if (!inFlight.address.equal(address)) inFlight.newer = { address, foundBy, claimedPeerId };
       return false;
     }
+    if (dialing.size >= MAX_DIALING) return false;
     const attempt = { address, newer: null, foundBy, claimedPeerId };
     attempt.done = reach(remoteId, attempt)
       .catch(e => console.error('[p2p] dial failed:', e))
@@ -349,17 +528,33 @@ export async function joinSwarm({
   }
 
   async function welcome(incoming) {
-    const connection = await (await incoming.accept()).connect();
-    const remoteId = connection.remoteId().toString();
-    // Our own dial to this node gives the connection both ends keep, so this one waits to learn whether it is needed.
-    if (outranks(remoteId, true)) await dialing.get(remoteId)?.done;
+    if (welcoming >= MAX_WELCOMING || pendingInbound.size >= MAX_PENDING_INBOUND) {
+      incoming.refuse().catch(() => {});
+      return;
+    }
+    welcoming++;
+    let connection = null;
     try {
-      adopt(connection, await connection.acceptBi(), null);
+      const accepting = await withTimeout(incoming.accept(), WELCOME_TIMEOUT_MS, 'incoming accept');
+      connection = await withTimeout(accepting.connect(), WELCOME_TIMEOUT_MS, 'incoming connect');
+      const remoteId = connection.remoteId().toString();
+      // Our own dial to this node gives the connection both ends keep, so this one waits briefly
+      // to learn whether our dial succeeds, without stalling if our dial is stuck on a dead address.
+      if (outranks(remoteId, true) && dialing.has(remoteId)) {
+        await Promise.race([dialing.get(remoteId).done, new Promise(resolve => setTimeout(resolve, SIMULTANEOUS_DIAL_WAIT_MS).unref())]);
+      }
+      const stream = await withTimeout(connection.acceptBi(), WELCOME_TIMEOUT_MS, 'incoming stream');
+      adopt(connection, stream, null);
     } catch (e) {
+      if (connection && connection.closeReason() === null) connection.close(0n, bytes('timeout'));
       ifIrohFailure(e, () => {
         // The other end drops its connection the same way once ours has become the link.
-        if (!left && !links.has(remoteId)) console.warn(`[p2p] ${connection.remoteId().fmtShort()} connected and left: ${e.message}`);
+        if (!left && (!connection || !links.has(connection.remoteId().toString()))) {
+          console.warn(`[p2p] an incoming connection ended before ready: ${e.message}`);
+        }
       });
+    } finally {
+      welcoming--;
     }
   }
 
@@ -385,17 +580,63 @@ export async function joinSwarm({
     return known.get(channel.tag);
   };
   let places = channels().map(placeOn);
+  const publicKey = derived.key(announcementKeyPurpose(PUBLIC_CHANNEL));
+  const seedAnnouncement = seedAnnouncer(publicKey, ownAddress, seedModels);
+  const modelTopics = () => {
+    const topics = [];
+    for (const model of seedModels()) {
+      for (const candidate of [model.model_id, model.repository, model.converted_from, model.name]) {
+        const key = modelTopicKey(candidate);
+        if (key) topics.push(key);
+      }
+    }
+    return topics;
+  };
   const services = [];
-  if (nostrRelays.length) services.push(joinBulletin({ places: () => places, relays: nostrRelays, onAddress: address => dial(address, 'nostr') }));
-  if (dhtBootstrap.length) {
-    services.push(await joinDht({
-      places: () => places, bootstrap: dhtBootstrap, port: derived.port('sidecar dht port'), onAddress: address => dial(address, 'dht'),
-    }));
+  let dhtService = null;
+  let addressWatch;
+  try {
+    if (nostrRelays.length) {
+      services.push(joinBulletin({
+        places: () => places,
+        relays: nostrRelays,
+        onAddress: address => dial(address, 'nostr'),
+        seedAnnouncement,
+        onSeedListing,
+      }));
+    }
+    if (dhtBootstrap.length) {
+      dhtService = await joinDht({
+        places: () => places,
+        bootstrap: dhtBootstrap,
+        port: derived.port('sidecar dht port'),
+        onAddress: address => dial(address, 'dht'),
+        modelTopics,
+      });
+      services.push(dhtService);
+    }
+    // Reports the address at once, and again whenever the endpoint learns a new way to be reached.
+    addressWatch = endpoint.watchAddr(e => (e ? console.error('[p2p] address watch failed:', e) : services.forEach(service => service.announce())));
+  } catch (e) {
+    left = true;
+    await Promise.allSettled(services.map(service => service.stop()));
+    for (const link of links.values()) link.close('startup failed');
+    await endpoint.close().catch(() => {});
+    await accepting.catch(() => {});
+    throw e;
   }
-  // Reports the address at once, and again whenever the endpoint learns a new way to be reached.
-  const addressWatch = endpoint.watchAddr(e => (e ? console.error('[p2p] address watch failed:', e) : services.forEach(service => service.announce())));
 
   return {
+    dialAddress(ticket, foundBy = 'swarm') {
+      return dial(ticket, foundBy);
+    },
+    lookupModel(term) {
+      const key = modelTopicKey(term);
+      return key && dhtService ? dhtService.lookupTopic(key) : false;
+    },
+    announceSeeds() {
+      for (const service of services) service.announce();
+    },
     rediscover() {
       places = channels().map(placeOn);
       for (const service of services) service.refresh();

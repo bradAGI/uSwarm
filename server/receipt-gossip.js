@@ -5,6 +5,7 @@ import { MAX_RECEIPT_IDS, receiptId } from '../lib/receipts.js';
 // costs its bytes, so both directions are metered, each on its own.
 export const RECEIPT_BURST = MAX_RECEIPT_IDS;
 export const RECEIPTS_PER_SECOND = 32;
+const MAX_TRACKED_ALLOWANCES = 512;
 
 // A budget that refills at a steady rate up to a ceiling.
 class Allowance {
@@ -39,6 +40,7 @@ export class ReceiptGossip {
   #learn;
   #shows;
   #peers = new Map(); // peer -> { asked, receiving, sending, working }
+  #allowances = new Map(); // remotePeerId -> { receiving, sending } (survives reconnects)
 
   constructor({ receipts, learn, shows }) {
     this.#receipts = receipts;
@@ -46,8 +48,25 @@ export class ReceiptGossip {
     this.#shows = shows;
   }
 
+  #budgetFor(peer) {
+    const id = peer?.remotePeerId;
+    if (!id) return { receiving: new Allowance(), sending: new Allowance() };
+    let budget = this.#allowances.get(id);
+    if (!budget) {
+      budget = { receiving: new Allowance(), sending: new Allowance() };
+    } else {
+      this.#allowances.delete(id);
+    }
+    this.#allowances.set(id, budget);
+    if (this.#allowances.size > MAX_TRACKED_ALLOWANCES) {
+      this.#allowances.delete(this.#allowances.keys().next().value);
+    }
+    return budget;
+  }
+
   connected(peer) {
-    this.#peers.set(peer, { asked: new Set(), receiving: new Allowance(), sending: new Allowance(), working: Promise.resolve() });
+    const { receiving, sending } = this.#budgetFor(peer);
+    this.#peers.set(peer, { asked: new Set(), receiving, sending, working: Promise.resolve() });
     this.#name(peer, this.#receipts.summary());
   }
 
@@ -62,7 +81,9 @@ export class ReceiptGossip {
 
   // A peer named receipts it holds: the ones missing here are asked for, as far as its allowance goes.
   summarized(peer, ids) {
-    const { asked, receiving } = this.#peers.get(peer);
+    const state = this.#peers.get(peer);
+    if (!state) return;
+    const { asked, receiving } = state;
     const missing = this.#receipts.missing(ids).filter(id => !asked.has(id));
     // What was asked for and never sent still counts, so a peer is never owed more than one summary's worth.
     const wanted = missing.slice(0, receiving.take(Math.min(missing.length, MAX_RECEIPT_IDS - asked.size)));
@@ -73,15 +94,18 @@ export class ReceiptGossip {
 
   // A peer asked for receipts: it gets the ones held here, as many as one message and its allowance carry.
   requested(peer, ids) {
+    const state = this.#peers.get(peer);
+    if (!state) return;
     const held = this.#receipts.select(ids).filter(receipt => this.#shows(peer, receipt));
-    const receipts = held.slice(0, this.#peers.get(peer).sending.take(held.length));
+    const receipts = held.slice(0, state.sending.take(held.length));
     if (receipts.length) peer.send({ type: 'receipt_batch', receipts });
   }
 
   // A peer sent receipts. Resolves once this batch, and every batch of its before, has been worked through.
   delivered(peer, receipts) {
     const state = this.#peers.get(peer);
-    state.working = state.working.then(() => this.#take(peer, state.asked, receipts));
+    if (!state) return Promise.resolve();
+    state.working = state.working.catch(() => {}).then(() => this.#take(peer, state.asked, receipts));
     return state.working;
   }
 
@@ -101,7 +125,10 @@ export class ReceiptGossip {
   }
 
   #name(peer, ids) {
-    const shown = ids.filter(id => this.#shows(peer, this.#receipts.get(id)));
+    const shown = ids.filter(id => {
+      const receipt = this.#receipts.get(id);
+      return receipt && this.#shows(peer, receipt);
+    });
     if (shown.length) peer.send({ type: 'receipt_summary', ids: shown });
   }
 }

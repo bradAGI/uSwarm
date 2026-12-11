@@ -5,11 +5,11 @@ import { billedRequest, longestReplyWithin, worstCaseTokens } from '../lib/credi
 import { newNonce } from '../lib/identity.js';
 import { meetsPrecision } from '../lib/listings.js';
 import {
-  basePrice, boundedMultiplier, cheaperFirst, cost, farAboveTypical, median, postedPrice, samePrice, steppedMultiplier, typicalPrice, withinPriceLimit,
+  basePrice, boundedMultiplier, cheaperFirst, cost, farAboveTypical, median, postedPrice, samePrice, steppedMultiplier, suggestedPrice, typicalPrice, withinPriceLimit,
 } from '../lib/pricing.js';
 import {
   BUSY_REFUSAL, CAPABILITIES, CAPABILITY_REFUSAL, CONTENT_REFUSAL, COUNTERSIGN_REFUSAL, CREDIT_REFUSAL, DEFAULT_ROUTE, IMAGES_REFUSAL, PRICE_REFUSAL, Reply,
-  capabilitiesNeeded, deltaFits, wireDeltas,
+  UNMETERED_REFUSAL, capabilitiesNeeded, deltaFits, wireDeltas,
 } from '../lib/protocol.js';
 import { afterFailure, afterSuccess, firstTokenMs, replySpeed, routeProviders, successRate, tokensPerSecond } from '../lib/provider-score.js';
 import { SERVICES } from '../lib/model-status.js';
@@ -112,6 +112,14 @@ const able = (offer, needed) => needed.every(capability => offer.capabilities.in
 const REMOVAL_NOTICE_MS = 5_000;
 // The circle of a peer that is in none of this node's groups. Group ids are hexadecimal, so none is this.
 const PUBLIC_CIRCLE = 'public';
+// Per-peer payment/query rate limit so one peer cannot flood facilitator/RPC calls.
+const PAYMENT_RATE_WINDOW_MS = 60_000;
+const MAX_PAYMENTS_PER_WINDOW = 20;
+const MAX_TRACKED_PAYMENT_PEERS = 512;
+const HEX_MODEL_ID = /^[0-9a-f]{64}$/;
+const GENERIC_ENGINE_FAILURE = 'The inference server could not complete the request';
+const MAX_FRAGMENTS_SLACK = 64;
+const TRANSFER_TICK_MS = 1000;
 
 // This node's place in the swarm: it answers peers from the local engines and
 // asks peers for models the local engines do not serve. Emits `changed`
@@ -137,13 +145,21 @@ export class PeerNetwork extends EventEmitter {
   #cashier;
   #groups;
   #spotChecks;
+  #transfers;
+  #library;
+  #facts;
   #swarm = null;
+  // Swarm-wide seed listings received from Nostr relays, keyed by publisher pubkey.
+  #swarmSeeds = new Map(); // pubkey -> { addr, models, expires_at }
   // Connections closed because their peer is not admitted, since this node started.
   refused = 0;
   #sessions = new Map(); // link -> what we know of the peer on it: { link, remotePeerId, publicKey, send, nickname, models, groups, creditToSpend }
   #pending = new Map(); // job id -> a request of ours a peer is answering, see #request
   #serving = new Set(); // { session, jobId, modelId, controller } per peer request an engine is working on
   #paying = new Map(); // nonce of a payment of ours -> { session, answered, failed } while its provider has yet to answer
+  #buying = new Map(); // peerId -> in-flight #buyCredit promise so concurrent requests don't double-pay
+  #paymentHits = new Map(); // peerId -> timestamps of recent inbound payment/payment_query messages
+  #transferTimer = null;
   #memory; // how peers answered our requests for each model, and how far demand moved each model's price; kept across restarts
   #loaded;
   #wanted;
@@ -156,7 +172,7 @@ export class PeerNetwork extends EventEmitter {
   // models an engine holds in memory (server/loaded-models.js). `groups` are the private groups
   // this node is in, `spotChecks` what it found out about the peers it asks (server/spot-checks.js),
   // and `memory` the rest of what it learned on the network (server/network-memory.js).
-  constructor({ identity, settings, registry, accounting, receipts, remembered, moderator, licenses, cashier, loaded, groups, spotChecks, memory, replyInactivityMs = REPLY_INACTIVITY_TIMEOUT_MS }) {
+  constructor({ identity, settings, registry, accounting, receipts, remembered, moderator, licenses, cashier, loaded, groups, spotChecks, memory, transfers = null, library = null, facts = null, replyInactivityMs = REPLY_INACTIVITY_TIMEOUT_MS }) {
     super();
     this.#identity = identity;
     this.#settings = settings;
@@ -175,6 +191,9 @@ export class PeerNetwork extends EventEmitter {
     this.#groups = groups;
     this.#spotChecks = spotChecks;
     this.#memory = memory;
+    this.#transfers = transfers;
+    this.#library = library;
+    this.#facts = facts;
     groups.on('changed', () => this.reconsider());
     spotChecks.on('changed', () => this.emit('changed'));
   }
@@ -194,12 +213,15 @@ export class PeerNetwork extends EventEmitter {
         return false;
       },
       mayIntroduce: (peerId, otherPeerId) => this.#acquainted(peerId, otherPeerId),
+      seedModels: () => this.#publicSeedSummary(),
+      onSeedListing: listing => this.#recordSeedListing(listing),
       onPeer: link => this.#connected(link),
       onMessage: (link, message) => {
         // A message can still be on its way in when this node has let go of the peer that sent it.
         const session = this.#sessions.get(link);
         return session && this.#handlers[message.type](session, message);
       },
+      onStream: (link, stream) => this.#serveStream(link, stream),
       onPathChanged: link => {
         if (this.#sessions.has(link)) this.emit('changed');
       },
@@ -208,10 +230,48 @@ export class PeerNetwork extends EventEmitter {
   }
 
   async stop() {
+    clearInterval(this.#transferTimer);
+    this.#transferTimer = null;
+    this.#wanted.close();
     const swarm = this.#swarm;
     this.#swarm = null;
     for (const session of [...this.#sessions.values()]) this.#disconnected(session);
-    await swarm.leave();
+    await swarm?.leave();
+  }
+
+  #syncTransferTimer() {
+    const active = this.#serving.size > 0 || this.#pending.size > 0;
+    if (active && !this.#transferTimer) {
+      this.#transferTimer = setInterval(() => this.emit('changed'), TRANSFER_TICK_MS);
+      this.#transferTimer.unref();
+    } else if (!active && this.#transferTimer) {
+      clearInterval(this.#transferTimer);
+      this.#transferTimer = null;
+    }
+  }
+
+  #allowPaymentMessage(peerId) {
+    const now = performance.now();
+    const recent = (this.#paymentHits.get(peerId) ?? []).filter(at => now - at < PAYMENT_RATE_WINDOW_MS);
+    if (recent.length >= MAX_PAYMENTS_PER_WINDOW) {
+      this.#paymentHits.set(peerId, recent);
+      return false;
+    }
+    recent.push(now);
+    this.#paymentHits.delete(peerId);
+    this.#paymentHits.set(peerId, recent);
+    if (this.#paymentHits.size > MAX_TRACKED_PAYMENT_PEERS) {
+      this.#paymentHits.delete(this.#paymentHits.keys().next().value);
+    }
+    return true;
+  }
+
+  get peerId() {
+    return this.#identity.peerId;
+  }
+
+  isConnected(peerId) {
+    return this.#byPeer().has(peerId);
   }
 
   // Lets another part of the node take the messages of a kind this class does not handle
@@ -230,6 +290,7 @@ export class PeerNetwork extends EventEmitter {
   // Tells every peer who we are and what we serve; call after either changes.
   republish() {
     for (const session of this.#sessions.values()) this.#introduce(session);
+    this.#swarm?.announceSeeds();
   }
 
   // Applies what this node's groups and `public_network` now say: where it announces itself,
@@ -299,6 +360,36 @@ export class PeerNetwork extends EventEmitter {
     }));
   }
 
+  // Requests in flight right now: inbound peer requests being served and outbound requests to peers.
+  activeTransfers() {
+    const now = performance.now();
+    const rateOf = (chars, since) => {
+      if (!chars || since === null) return null;
+      const seconds = (now - since) / 1000;
+      return seconds > 0.15 ? Math.round((chars / 4) / seconds) : null;
+    };
+    return [
+      ...[...this.#serving].map(job => ({
+        id: job.jobId,
+        direction: 'serving',
+        peer_id: job.session.remotePeerId,
+        nickname: job.session.nickname,
+        model_id: job.modelId,
+        started_at: job.startedAt,
+        tokens_per_second: rateOf(job.sent.writtenChars, job.firstTextAt),
+      })),
+      ...[...this.#pending.entries()].map(([jobId, job]) => ({
+        id: jobId,
+        direction: 'asking',
+        peer_id: job.session.remotePeerId,
+        nickname: job.session.nickname,
+        model_id: job.modelId,
+        started_at: job.sentWallAt,
+        tokens_per_second: rateOf(job.reply.writtenChars, job.firstTextAt),
+      })),
+    ];
+  }
+
   // What observations (lib/provider-score.js) say of how a peer answered: the share it answered,
   // how fast it wrote and how long it took to start, each null before it was asked.
   #record(seen) {
@@ -335,6 +426,7 @@ export class PeerNetwork extends EventEmitter {
         answered: this.#accounting.answered(model_id),
         // What at least one of them says it does with the model.
         capabilities: CAPABILITIES.filter(capability => served.some(({ model }) => model.capabilities.includes(capability))),
+        downloadable: served.some(({ model }) => model.downloadable && Boolean(model.fingerprint?.kind)),
         peers: served.length,
         price: [...prices].sort(cheaperFirst)[0],
         typical_price: typical,
@@ -343,6 +435,7 @@ export class PeerNetwork extends EventEmitter {
           nickname: session.nickname,
           price: model.price,
           loaded: model.loaded,
+          downloadable: Boolean(model.downloadable && model.fingerprint?.kind),
           far_above_typical: farAboveTypical(model.price, typical),
           standing: this.#accounting.account(session.remotePeerId).standing,
           ...this.#record(this.#memory.observations(session.remotePeerId, model_id)),
@@ -480,14 +573,19 @@ export class PeerNetwork extends EventEmitter {
         continue;
       }
       let reply;
+      let boughtAmount = 0n;
       try {
         if (payFirst.has(candidate) && !paid.has(session)) {
           paid.add(session);
-          await this.#buyCredit(session, quotes.get(session));
+          boughtAmount = await this.#buyCredit(session, quotes.get(session));
+          if (signal?.aborted) throw new PeerError('Request canceled');
         }
         reply = await this.#request(session, modelId, request, offer.price, { onDelta, signal });
       } catch (e) {
         if (e instanceof PaymentError) {
+          if (['settlement_failed', 'not_on_chain', 'no_answer'].includes(e.reason)) {
+            this.#cashier.notServedBy(peerId);
+          }
           failures.push(new PeerError(`No credit was bought from a peer (${e.reason}): ${e.message}`));
           continue;
         }
@@ -502,8 +600,10 @@ export class PeerNetwork extends EventEmitter {
           queue.push(candidate);
           continue;
         }
-        if (e instanceof PeerWantsPayment && paid.has(session)) {
-          console.warn(`[p2p] ${peerId} was paid and refused again for lack of credit; it is not paid again until this node restarts`);
+        const expectedAmount = BigInt(quotes.get(session)?.required?.accepts?.[0]?.amount ?? '0');
+        const paidEnough = paid.has(session) && boughtAmount >= expectedAmount;
+        if (paidEnough && (e instanceof PeerShortOfCredit || e instanceof PeerDeclinedContent || e instanceof PeerRepriced)) {
+          console.warn(`[p2p] ${peerId} was paid and did not serve the request; it is not paid again until this node restarts`);
           this.#cashier.notServedBy(peerId);
         }
         // A peer that declined the content did what it is there to do, and the next one may judge
@@ -581,7 +681,10 @@ export class PeerNetwork extends EventEmitter {
     const own = this.#registry.entries().find(({ model }) => model.model_id === modelId && model.capabilities?.chat !== false);
     this.#spotChecks.consider(modelId, providers, own && (async (messages, maxTokens) => {
       const reply = new Reply();
-      await own.engine.infer(own.model.name, probeRequest(messages, maxTokens), { onDelta: delta => reply.add(delta) });
+      await own.engine.infer(own.model.name, probeRequest(messages, maxTokens), {
+        onDelta: delta => reply.add(delta),
+        signal: AbortSignal.timeout(this.#replyInactivityMs),
+      });
       return reply.text;
     }));
   }
@@ -663,20 +766,185 @@ export class PeerNetwork extends EventEmitter {
     return [...byId.values()];
   }
 
-  #sendCatalog(session) {
-    session.send({
-      type: 'catalog',
-      models: this.#offered(session).map(({ model }) => ({
+  // Whether a disk-only model in `models_dir` is seeded publicly (license allows, or owner override).
+  seedsPublicly(model) {
+    if (!this.#settings.get('share_model_files') || !this.#settings.get('seed_models_dir')) return false;
+    if (!this.#settings.get('public_network')) return false;
+    const license = this.#licenses(model);
+    if (!mayShare(license)) return false;
+    return maySharePublicly(license, this.#settings.get('public_override').includes(model.name));
+  }
+
+  // Whether a disk-only model in `models_dir` is seeded to at least one peer (publicly or via groups).
+  seeds(model) {
+    if (!this.#settings.get('share_model_files') || !this.#settings.get('seed_models_dir')) return false;
+    const license = this.#licenses(model);
+    if (!mayShare(license)) return false;
+    return this.seedsPublicly(model) || this.#groups.list().some(group => group.shared_models.includes(model.name));
+  }
+
+  // Disk-only `models_dir` models offered for P2P download to `session` (not already served by an engine).
+  #seededModels(session) {
+    if (!this.#library || !this.#settings.get('share_model_files') || !this.#settings.get('seed_models_dir')) return [];
+    const servedIds = new Set(this.#offered(session).map(({ model }) => model.model_id));
+    const inGroups = new Set(this.#groups.groupsOf(session.remotePeerId).flatMap(groupId => this.#groups.sharedWith(groupId)));
+    const out = [];
+    for (const model of this.#library.models()) {
+      if (servedIds.has(model.model_id) || !model.verified) continue;
+      if (!this.#transferSourceOf(model)) continue;
+      const toThisPeer = this.seedsPublicly(model) || inGroups.has(model.name);
+      if (toThisPeer && mayShare(this.#licenses(model))) out.push(model);
+    }
+    return out;
+  }
+
+  #transferSourceOf(model) {
+    return this.#facts?.transferSourceOf(model?.fingerprint) ?? this.#registry.transferSourceOf(model);
+  }
+
+  // Compact list of all publicly downloadable models (engines + `models_dir` library) advertised on Nostr & DHT.
+  #publicSeedSummary() {
+    if (!this.#settings.get('public_network') || !this.#settings.get('share_model_files')) return [];
+    const byId = new Map();
+    const add = model => {
+      if (!model.verified || byId.has(model.model_id) || !this.#transferSourceOf(model)) return;
+      byId.set(model.model_id, {
         model_id: model.model_id,
         name: publicName(model.name),
-        price: this.price(model),
         fingerprint: model.fingerprint,
-        ...Object.fromEntries(ADVERTISED_FACTS.map(field => [field, model.facts[field]])),
+        format: model.facts.format,
+        file_bytes: model.facts.file_bytes,
+        quantization: model.facts.quantization,
+        converted_from: model.facts.converted_from,
+        repository: model.facts.repository,
+        declared_name: model.facts.declared_name,
         license: licenseKey(model.facts.license),
-        loaded: this.#loaded.of(model),
-        ollama_tag: model.facts.source === OLLAMA_SOURCE ? model.name : null,
-        capabilities: this.capabilitiesOffered(model),
-      })),
+      });
+    };
+    for (const { model } of this.#registry.entries()) {
+      if (this.offersPublicly(model)) add(model);
+    }
+    if (this.#library && this.#settings.get('seed_models_dir')) {
+      for (const model of this.#library.models()) {
+        if (this.seedsPublicly(model)) add(model);
+      }
+    }
+    return [...byId.values()];
+  }
+
+  #recordSeedListing(listing) {
+    const now = Date.now();
+    for (const [k, v] of this.#swarmSeeds) if (v.expires_at <= now) this.#swarmSeeds.delete(k);
+    this.#swarmSeeds.delete(listing.pubkey);
+    if (listing.models.length) {
+      this.#swarmSeeds.set(listing.pubkey, listing);
+      if (this.#swarmSeeds.size > 128) this.#swarmSeeds.delete(this.#swarmSeeds.keys().next().value);
+    }
+    this.emit('changed');
+  }
+
+  // Models discovered across the public Sidecar swarm via Nostr seed announcements (including unconnected peers).
+  swarmModels() {
+    const now = Date.now();
+    const byId = new Map();
+    for (const [pubkey, entry] of this.#swarmSeeds) {
+      if (entry.expires_at <= now) {
+        this.#swarmSeeds.delete(pubkey);
+        continue;
+      }
+      for (const model of entry.models) {
+        let agg = byId.get(model.model_id);
+        if (!agg) {
+          agg = { ...model, verified: true, downloadable: true, seeders: 0, tickets: [], license_terms: licenseTermsOf(model.license) };
+          byId.set(model.model_id, agg);
+        }
+        agg.seeders++;
+        if (agg.tickets.length < 8 && !agg.tickets.includes(entry.addr)) agg.tickets.push(entry.addr);
+      }
+    }
+    return [...byId.values()].sort((a, b) => b.seeders - a.seeders || (a.model_id < b.model_id ? -1 : 1));
+  }
+
+  // Dials any known Nostr seeders for `modelId` and triggers an on-demand Mainline DHT lookup.
+  dialSeedersFor(modelId) {
+    let dialed = 0;
+    const entry = this.swarmModels().find(m => m.model_id === modelId);
+    for (const ticket of entry?.tickets ?? []) {
+      if (this.#swarm?.dialAddress(ticket, 'swarm')) dialed++;
+    }
+    const dhtQueried = Boolean(this.#swarm?.lookupModel(modelId));
+    if (entry?.repository) this.#swarm?.lookupModel(entry.repository);
+    return { dialed, dht_queried: dhtQueried };
+  }
+
+  // Searches the Mainline DHT for `query` (exact model_id or repo/name) and dials any matching Nostr swarm seeders.
+  findModel(query) {
+    const cleaned = typeof query === 'string' ? query.trim() : '';
+    if (!cleaned) return { dialed: 0, dht_queried: false };
+    const lower = cleaned.toLowerCase();
+    let dialed = 0;
+    for (const model of this.swarmModels()) {
+      const hay = [model.model_id, model.name, model.repository, model.converted_from, model.declared_name].filter(Boolean).join(' ').toLowerCase();
+      if (!hay.includes(lower)) continue;
+      for (const ticket of model.tickets) {
+        if (this.#swarm?.dialAddress(ticket, 'swarm')) dialed++;
+      }
+    }
+    const dhtQueried = Boolean(this.#swarm?.lookupModel(cleaned));
+    return { dialed, dht_queried: dhtQueried };
+  }
+
+  // Connected peers currently advertising a downloadable verified copy (single-file, split parts, or MLX/HF snapshot) of `modelId`.
+  downloadPeers(modelId) {
+    return [...this.#byPeer().values()].filter(session =>
+      session.models.some(model => model.model_id === modelId && model.downloadable && Boolean(model.fingerprint?.kind)));
+  }
+
+  // Answers an inbound secondary QUIC data stream for a shared model file or snapshot folder, respecting all sharing/group gates.
+  async #serveStream(link, stream) {
+    const session = this.#sessions.get(link);
+    if (!session || !this.#transfers) {
+      stream.recv.stop(0n).catch(() => {});
+      stream.send.reset(0n).catch(() => {});
+      return;
+    }
+    await this.#transfers.serveStream(stream, modelId => {
+      if (!this.#settings.get('share_model_files') || !this.admits()) return null;
+      const local = this.#findOffered(modelId, session)?.model ?? this.#seededModels(session).find(m => m.model_id === modelId) ?? null;
+      if (!local) return null;
+      return this.#transferSourceOf(local);
+    });
+  }
+
+  #sendCatalog(session) {
+    const sharingFiles = this.#settings.get('share_model_files');
+    const engineModels = this.#offered(session).map(({ model }) => ({
+      model_id: model.model_id,
+      name: publicName(model.name),
+      price: this.price(model),
+      fingerprint: model.fingerprint,
+      ...Object.fromEntries(ADVERTISED_FACTS.map(field => [field, model.facts[field]])),
+      license: licenseKey(model.facts.license),
+      loaded: this.#loaded.of(model),
+      ollama_tag: model.facts.source === OLLAMA_SOURCE ? model.name : null,
+      capabilities: this.capabilitiesOffered(model),
+      downloadable: Boolean(sharingFiles && this.#transferSourceOf(model)),
+    }));
+    const seededOnly = this.#seededModels(session).map(model => ({
+      model_id: model.model_id,
+      name: publicName(model.name),
+      price: suggestedPrice(model.facts.active_bytes),
+      fingerprint: model.fingerprint,
+      ...Object.fromEntries(ADVERTISED_FACTS.map(field => [field, model.facts[field]])),
+      license: licenseKey(model.facts.license),
+      loaded: null,
+      ollama_tag: null,
+      capabilities: [],
+      downloadable: true,
+    }));
+    session.send({
+      type: 'catalog',
+      models: [...engineModels, ...seededOnly],
     });
   }
 
@@ -702,16 +970,23 @@ export class PeerNetwork extends EventEmitter {
   // runs from the request to its first fragment, null when none came. The job
   // id and the nonce are what its receipt will be known by.
   #request(session, modelId, request, price, { onDelta, signal }) {
+    if (signal?.aborted) return Promise.reject(new PeerError('Request canceled'));
     return new Promise((resolve, reject) => {
       const jobId = randomUUID();
       const nonce = newNonce();
       const cancel = () => session.send({ type: 'cancel', job_id: jobId });
+      const maxFragments = request.kind === 'embedding'
+        ? request.input.length
+        : (request.max_tokens ?? 0) * MAX_REPLY_CHARS_PER_TOKEN + MAX_FRAGMENTS_SLACK;
       this.#pending.set(jobId, {
-        session, resolve, reject, cancel, onDelta, signal, nonce, request,
-        reply: new Reply(), sentAt: performance.now(), firstTextAt: null, timeout: null, maxLength: (request.max_tokens ?? 0) * MAX_REPLY_CHARS_PER_TOKEN,
+        session, modelId, resolve, reject, cancel, onDelta, signal, nonce, request,
+        reply: new Reply(), fragments: 0, maxFragments,
+        sentAt: performance.now(), sentWallAt: Date.now(), firstTextAt: null, timeout: null, maxLength: (request.max_tokens ?? 0) * MAX_REPLY_CHARS_PER_TOKEN,
         // The credit the peer offers to sell, if it says so before it refuses.
         quote: null,
       });
+      this.emit('changed');
+      this.#syncTransferTimer();
       this.#awaitMore(jobId);
       // The job stays open after a cancel: the peer's closing message is what tells this node
       // that it has every fragment the peer sent, so both book the same text.
@@ -739,6 +1014,8 @@ export class PeerNetwork extends EventEmitter {
     this.#pending.delete(jobId);
     clearTimeout(job.timeout);
     job.signal?.removeEventListener('abort', job.cancel);
+    this.#syncTransferTimer();
+    this.emit('changed');
     if (failure && job.reply.empty) return job.reject(failure);
     const now = performance.now();
     job.resolve({
@@ -751,10 +1028,22 @@ export class PeerNetwork extends EventEmitter {
     const job = this.#pending.get(job_id);
     if (job?.session !== session) return;
     if (!deltaFits(job.request, delta)) return this.#abandon(job_id, 'The peer sent a reply that does not fit the request');
+    if (delta.embedding && job.reply.embeddings[delta.embedding.index] !== undefined) {
+      return this.#abandon(job_id, 'The peer sent a duplicate embedding');
+    }
+    if (delta.tool_call) {
+      const { index, name, arguments: args } = delta.tool_call;
+      if (!name && !args && job.reply.toolCalls[index]?.id) {
+        return this.#abandon(job_id, 'The peer sent an empty tool call fragment');
+      }
+    }
+    if (++job.fragments > job.maxFragments) {
+      return this.#abandon(job_id, 'The peer sent too many fragments');
+    }
     job.firstTextAt ??= performance.now();
     job.reply.add(delta);
     if (!job.signal?.aborted) job.onDelta?.(delta);
-    if (job.reply.written.length > job.maxLength) this.#abandon(job_id, 'The reply ran longer than the tokens asked for can hold');
+    if (job.reply.writtenChars > job.maxLength) this.#abandon(job_id, 'The reply ran longer than the tokens asked for can hold');
     else this.#awaitMore(job_id);
   }
 
@@ -769,25 +1058,39 @@ export class PeerNetwork extends EventEmitter {
 
   // Pays a peer for the credit it offered and resolves once the payment has settled and this
   // node believes it. Throws PaymentError when no payment was made, or none this node can confirm.
-  async #buyCredit(session, quote) {
+  #buyCredit(session, quote) {
+    const peerId = session.remotePeerId;
+    if (!this.#buying.has(peerId)) {
+      const buying = this.#executeBuyCredit(session, quote).finally(() => this.#buying.delete(peerId));
+      this.#buying.set(peerId, buying);
+    }
+    return this.#buying.get(peerId);
+  }
+
+  async #executeBuyCredit(session, quote) {
+    if (!this.#sessions.has(session.link)) throw new PaymentError('no_answer', 'The peer disconnected before payment began');
     const payload = await this.#cashier.pay(partyOf(session), quote);
+    if (!this.#sessions.has(session.link)) throw new PaymentError('no_answer', 'The peer disconnected before the payment could be sent');
     const { nonce } = payload.payload.authorization;
+    const key = nonce.toLowerCase();
     const settlement = await new Promise((answered, failed) => {
       const timeout = setTimeout(() => failed(new PaymentError('no_answer', 'The peer did not say what became of the payment')), this.#replyInactivityMs);
-      this.#paying.set(nonce, { session, answered, failed, timeout });
+      this.#paying.set(key, { session, answered, failed, timeout });
       session.send({ type: 'payment', payload });
     }).finally(() => {
-      clearTimeout(this.#paying.get(nonce).timeout);
-      this.#paying.delete(nonce);
+      const pending = this.#paying.get(key);
+      if (pending) clearTimeout(pending.timeout);
+      this.#paying.delete(key);
     });
     await this.#cashier.resolve(session.remotePeerId, nonce, settlement);
     this.emit('changed');
+    return BigInt(payload.accepted.amount);
   }
 
   // A provider's word on a payment of ours: the answer a payment in hand is waiting for, or
   // the answer to what this node asked on connecting about one whose first answer was lost.
   async #paymentAnswered(session, nonce, settlement) {
-    const waiting = this.#paying.get(nonce);
+    const waiting = this.#paying.get(nonce.toLowerCase());
     if (waiting?.session === session) return waiting.answered(settlement);
     try {
       await this.#cashier.resolve(session.remotePeerId, nonce, settlement);
@@ -825,6 +1128,10 @@ export class PeerNetwork extends EventEmitter {
     this.#wanted.connected(session);
     // A payment whose answer was lost, to a crash or a dropped connection, is asked about again.
     for (const query of this.#cashier.unsettled(session.remotePeerId)) session.send({ type: 'payment_query', ...query });
+    // Any receipt offer that could not be delivered before a previous disconnect is re-offered now.
+    for (const { jobId, offer } of this.#accounting.pendingOffersFor(session.remotePeerId)) {
+      session.send({ type: 'receipt_offer', job_id: jobId, offer });
+    }
     this.emit('changed');
   }
 
@@ -848,13 +1155,18 @@ export class PeerNetwork extends EventEmitter {
   // What to do with each kind of message a peer sends.
   #handlers = {
     announce: (session, { nickname }) => {
+      if (session.nickname === nickname) return;
       session.nickname = nickname;
       this.emit('changed');
     },
     catalog: (session, { models }) => {
       // A model's id follows from the fingerprint the peer gives for it, or from its name when
       // it gives none, so no entry can pass for another model than the one it describes.
-      session.models = models.filter(model => model.model_id === modelIdOf(model.fingerprint, model.name));
+      const filtered = [...new Map(
+        models.filter(model => model.model_id === modelIdOf(model.fingerprint, model.name)).map(model => [model.model_id, model]),
+      ).values()];
+      if (JSON.stringify(session.models) === JSON.stringify(filtered)) return;
+      session.models = filtered;
       this.emit('changed');
     },
     request: (session, request) => this.#serve(session, request),
@@ -880,14 +1192,19 @@ export class PeerNetwork extends EventEmitter {
       const job = this.#pending.get(job_id);
       if (job?.session === session) job.quote = { required, binding };
     },
-    payment: (session, { payload }) => this.#sellCredit(session, payload),
+    payment: (session, { payload }) => {
+      if (!this.#allowPaymentMessage(session.remotePeerId)) return;
+      return this.#sellCredit(session, payload);
+    },
     payment_response: (session, { nonce, settlement }) => this.#paymentAnswered(session, nonce, settlement),
     payment_query: async (session, { payer, nonce }) => {
+      if (!this.#allowPaymentMessage(session.remotePeerId)) return;
       session.send({ type: 'payment_response', nonce, settlement: await this.#cashier.lookup(session.remotePeerId, payer, nonce) });
     },
     // A newer roster changes the groups (`changed`), which passes it on to the other members connected here.
+    // Any connected peer may deliver a newer owner-signed roster for a group this node belongs to (e.g. a newly invited member).
     group_roster: (session, { roster }) => {
-      if (session.groups.includes(roster.group_id)) return this.#groups.adopt(roster);
+      if (this.#groups.rosterOf(roster.group_id)) return this.#groups.adopt(roster);
     },
   };
 
@@ -919,7 +1236,7 @@ export class PeerNetwork extends EventEmitter {
     if (this.#accounting.withholdsReceipts(peerId)) return refuse(COUNTERSIGN_REFUSAL);
     const local = this.#findOffered(model_id, session);
     if (!local) {
-      this.#wanted.asked(this.#knownAs(model_id), peerId);
+      if (HEX_MODEL_ID.test(model_id)) this.#wanted.asked(this.#knownAs(model_id), peerId);
       return refuse('Model not served here');
     }
     // A request this node does not take for the model is no demand for it, and moves no price.
@@ -928,11 +1245,6 @@ export class PeerNetwork extends EventEmitter {
     if (missing.length) return refuse(missing.includes('images') && local.model.capabilities.images ? IMAGES_REFUSAL : CAPABILITY_REFUSAL);
     // Refused as busy, so the asker moves on to another peer; demand is not counted against a node that is not serving.
     if (!this.admits()) return refuse(BUSY_REFUSAL);
-    if (this.#serving.size >= this.#settings.get('max_concurrent')) {
-      // The raised price goes out before the refusal, so the peer holds it by the time it asks again.
-      this.#noteDemand(local.model, true);
-      return refuse(BUSY_REFUSAL);
-    }
     // Both sides bill at the price in the request, so it is served only while that is the posted price.
     if (!samePrice(price, this.price(local.model))) return refuse(PRICE_REFUSAL);
     // The engine is asked for no more than this node allows; embeddings generate nothing to limit.
@@ -941,32 +1253,55 @@ export class PeerNetwork extends EventEmitter {
     const forSale = maySell(this.#licenses(local.model));
     // The prompt's cost is known before anything is generated, so it is set aside with the reply's worst case.
     const worstCase = cost(worstCaseTokens(asked), price);
+    if (this.#serving.size >= this.#settings.get('max_concurrent')) {
+      // Only creditworthy demand at the posted price moves the price.
+      if (this.#accounting.creditLeft(peerId, forSale) >= worstCase) this.#noteDemand(local.model, true);
+      return refuse(BUSY_REFUSAL);
+    }
     const release = this.#accounting.reserve(peerId, worstCase, forSale);
     if (!release) {
       // The offer and the credit left go out before the refusal, so the peer holds both by the time it is refused.
-      if (forSale) await this.#offerCredit(session, job_id, worstCase);
+      if (forSale) {
+        try {
+          await this.#offerCredit(session, job_id, worstCase);
+        } catch (e) {
+          console.warn('[p2p] could not quote credit for peer:', e.message);
+        }
+      }
       this.#tellCredit(session);
       return refuse(CREDIT_REFUSAL);
     }
 
-    const job = { session, jobId: job_id, modelId: local.model.model_id, controller: new AbortController() };
-    this.#serving.add(job);
     const sent = new Reply();
+    const job = { session, jobId: job_id, modelId: local.model.model_id, controller: new AbortController(), sent, startedAt: Date.now(), firstTextAt: null };
+    this.#serving.add(job);
+    this.#syncTransferTimer();
+    this.emit('changed');
     let usage;
     let finishReason;
     let failure = null;
+    let publicFailure = null;
     let declined = false;
+    let engineTimer = null;
+    const resetEngineTimer = () => {
+      clearTimeout(engineTimer);
+      engineTimer = setTimeout(() => job.controller.abort(), this.#replyInactivityMs);
+      engineTimer.unref();
+    };
     try {
       // The slot and the credit are held while the request is judged, so a safety model is
       // asked no more often than the engines are. No engine sees a request that is declined.
-      declined = !(await this.#moderator.check(request)).allowed;
+      declined = !(await this.#moderator.check(request, { signal: job.controller.signal })).allowed;
       if (!declined) {
+        resetEngineTimer();
         ({ usage, finish_reason: finishReason } = await local.engine.infer(local.model.name, asked, {
           signal: job.controller.signal,
           // Forwarded at once and never batched: what this node holds back is what the peer
           // would not have if the connection dropped, though this node generated it. A piece the
           // wire would not take is never sent, and so is billed by neither side.
           onDelta: delta => {
+            resetEngineTimer();
+            job.firstTextAt ??= performance.now();
             for (const piece of wireDeltas(delta)) {
               session.send({ type: 'fragment', job_id, ...piece });
               sent.add(piece);
@@ -976,13 +1311,17 @@ export class PeerNetwork extends EventEmitter {
       }
     } catch (e) {
       failure = job.controller.signal.aborted ? CANCELED : e.message;
+      // Only send protocol sentinels verbatim; never leak internal engine URLs or backend stack details to peers.
+      publicFailure = failure === CANCELED || failure === UNMETERED_REFUSAL ? failure : GENERIC_ENGINE_FAILURE;
     } finally {
+      clearTimeout(engineTimer);
       this.#serving.delete(job);
+      this.#syncTransferTimer();
       release();
+      this.emit('changed');
     }
     if (declined) {
       // The moderator has counted the refusal by category for the owner; nothing of the conversation is logged or kept.
-      this.emit('changed');
       return refuse(CONTENT_REFUSAL);
     }
     // Billed against the request's own `max_tokens`, the one number both sides hold. When this
@@ -990,18 +1329,21 @@ export class PeerNetwork extends EventEmitter {
     // aside for it, because its text is billed at its bound and not at the engine's count.
     const billed = billedRequest(request, sent, failure ? { error: failure } : { usage });
     if (failure) console.warn('[p2p] reply not finished:', failure);
+    const hasCost = cost(billed, price) > 0;
+    // Book and prepare the receipt offer BEFORE sending `response` so `response` and `receipt_offer`
+    // go out back-to-back, and a peer cannot dodge receipt accountability by disconnecting in the gap.
+    const offer = hasCost
+      ? await this.#accounting.served({ peer: partyOf(session), jobId: job_id, modelId: model_id, price, nonce }, billed, forSale)
+      : null;
     // A peer that has gone cannot be told how its reply ended; it books what it received.
     if (this.#sessions.has(session.link)) {
-      session.send(failure ? { type: 'response', job_id, error: failure } : { type: 'response', job_id, usage, finish_reason: finishReason });
+      session.send(failure ? { type: 'response', job_id, error: publicFailure } : { type: 'response', job_id, usage, finish_reason: finishReason });
     }
-    if (!cost(billed, price)) {
+    if (!hasCost) {
       // A whole reply that came to nothing was still served; one that failed first was not. Neither has a receipt.
       if (!failure) this.#noteDemand(local.model, false);
       return;
     }
-    // The receipt names the model as the request did, the one id both sides hold.
-    const offer = await this.#accounting.served({ peer: partyOf(session), jobId: job_id, modelId: model_id, price, nonce }, billed, forSale);
-    // Sent after the closing message, so the peer has everything it bills from before it is asked to sign.
     if (offer && this.#sessions.has(session.link)) {
       session.send({ type: 'receipt_offer', job_id, offer });
       this.#tellCredit(session);

@@ -710,11 +710,15 @@ test('a chat refused for lack of credit offers a reply that fits, which a peer a
   // What it cost comes off what the node can spend.
   await page.locator(`#ratio[data-spendable="${allowance - reply.answered_by.cost}"]`).waitFor({ timeout: TIMEOUT_MS });
 
-  // The Peers view shows how the provider is reached: straight to the address the node's traffic goes to.
+  // The Peers view shows how the provider is reached and its bottom inspector lists the models it offers.
   const { connection } = (await stateOf(node)).peers[0];
   assert.equal(connection.kind, 'direct');
   await page.locator('#nav [data-view="peers"]').click();
-  await page.locator(`#peers-tbody [data-peer-id="${provider.sidecar.peerId}"] [data-connection="direct"][title="${connection.address}"]`).waitFor();
+  const peerRow = page.locator(`#peers-tbody [data-peer-id="${provider.sidecar.peerId}"]`);
+  await peerRow.locator(`[data-connection="direct"][title="${connection.address}"]`).waitFor();
+  await peerRow.click();
+  await page.locator('#peer-tabs [data-tab="models"]').click();
+  await page.locator('#peer-pane [data-peer-chat]').first().waitFor();
 });
 
 test('a price its owner types in credits on a provider\'s page is what a peer\'s chat is billed at, and the reply and status bar say it in credits', { timeout: TIMEOUT_MS }, async t => {
@@ -874,7 +878,7 @@ test('a listing of two copies is one row whose chat is answered and billed as th
   // Once this device holds both copies they are one row of its own, opened from the keyboard,
   // and each copy is shared by itself or with the other from the listing's row.
   assert.equal((await request(node, 'PUT', '/api/settings', { engines: [fullEngine.url, q8Engine.url] })).status, 200);
-  await pushedStateWhen(node, state => state.local_listings.some(listing => listing.listing_id === listingId && listing.copies.length === 2));
+  await pushedStateWhen(node, state => state.local_listings.some(listing => listing.listing_id === listingId && listing.copies.length === 2 && listing.copies.every(copy => copy.verified)));
   await page.locator('#nav [data-filter="local"]').click();
   await page.locator(`#models-tbody [data-listing-id="${listingId}"]`).waitFor();
   assert.deepEqual(await rows(), [listingId]);
@@ -890,12 +894,12 @@ test('a listing of two copies is one row whose chat is answered and billed as th
   assert.deepEqual((await sharedModels()).sort(), ['full', 'q8']);
 });
 
-// Resolves once the cards Explore shows are exactly the entries `ids`, in that order.
-const cardsAre = (page, ids) => page.waitForFunction(
-  expected => JSON.stringify([...document.querySelectorAll('#explore-cards [data-entry]')].map(card => card.dataset.entry)) === JSON.stringify(expected), ids,
+// Resolves once the network rows shown in Models are exactly the entries `ids`, in that order.
+const networkEntriesAre = (page, ids) => page.waitForFunction(
+  expected => JSON.stringify([...document.querySelectorAll('#models-tbody tr[data-entry]')].map(row => row.dataset.entry)) === JSON.stringify(expected), ids,
 );
 
-test('Explore finds a network model by search, filter and sort, opens its page from the keyboard, and starts a chat with it that its provider answers', { timeout: TIMEOUT_MS }, async t => {
+test('Models → On the network finds a model by search, filter and sort, inspects its providers and API snippet, and starts a chat with it that its provider answers', { timeout: TIMEOUT_MS }, async t => {
   // Two providers of two models: the fixture, known by its weights, and a model behind an engine
   // that names nothing but itself, at twice the price.
   const tunnelModel = 'tunnel-stories';
@@ -909,56 +913,58 @@ test('Explore finds a network model by search, filter and sort, opens its page f
   const met = await pushedStateWhen(node, state => state.network_models.length === 2);
   const tunnelId = met.network_models.find(model => model.name === tunnelModel).model_id;
 
-  await page.locator('#nav [data-view="explore"]').click();
+  await page.locator('#nav [data-filter="network"]').click();
   await page.locator('#explore-sorts [data-sort="cheapest"]').click();
-  await cardsAre(page, [MODEL_ID, tunnelId]);
+  await networkEntriesAre(page, [MODEL_ID, tunnelId]);
   // Each filter leaves the one model that meets it, and clearing it brings the other back.
   await page.locator('#explore-verified').check();
-  await cardsAre(page, [MODEL_ID]);
+  await networkEntriesAre(page, [MODEL_ID]);
   await page.locator('#explore-verified').uncheck();
+  await page.locator('#network-filters [data-pop="pop-price"]').click();
   await page.locator('#explore-price').fill(String(TOKEN_PRICE.output));
-  await cardsAre(page, [MODEL_ID]);
+  await networkEntriesAre(page, [MODEL_ID]);
   await page.locator('#explore-price').fill(String(postedPrice(TOKEN_PRICE, 2).output));
-  await cardsAre(page, [MODEL_ID, tunnelId]);
+  await networkEntriesAre(page, [MODEL_ID, tunnelId]);
+  await page.locator('#network-filters [data-pop="pop-license"]').click();
   await page.locator('#explore-unknown').uncheck();
-  await cardsAre(page, []);
+  await networkEntriesAre(page, []);
   await page.locator('#explore-unknown').check();
   // By quantization level, as a request names it: the fixture's header says 32-bit floats, and nothing says what the other is.
+  await page.locator('#network-filters [data-pop="pop-quant"]').click();
   await page.locator('#explore-quantizations [data-quantization="fp32"]').check();
-  await cardsAre(page, [MODEL_ID]);
+  await networkEntriesAre(page, [MODEL_ID]);
   await page.locator('#explore-quantizations [data-quantization="fp32"]').uncheck();
   await page.locator('#explore-quantizations [data-quantization="unknown"]').check();
-  await cardsAre(page, [tunnelId]);
+  await networkEntriesAre(page, [tunnelId]);
   await page.locator('#explore-quantizations [data-quantization="unknown"]').uncheck();
-  // A provider is found by its nickname.
-  await page.locator('#explore-search').fill('tunnel keeper');
-  await cardsAre(page, [tunnelId]);
+  await page.keyboard.press('Escape');
+  // A provider is found by its nickname via the toolbar quick-filter.
+  await page.locator('#list-search').fill('tunnel keeper');
+  await networkEntriesAre(page, [tunnelId]);
 
-  // The model's page, opened from the keyboard, lists its provider and the API call that reaches it through this node.
-  await page.locator(`#explore-cards [data-entry="${tunnelId}"]`).focus();
-  await page.keyboard.press('Enter');
-  await page.locator(`#explore-model tr[data-peer-id="${idOf(dear)}"]`).waitFor();
-  await page.locator('#explore-model [role="tab"][data-tab="api"]').click();
-  const snippet = await page.locator('#explore-snippet').textContent();
+  // Selecting the row inspects its provider and the API snippet in the bottom pane, and right-click offers actions.
+  const tunnelRow = page.locator(`#models-tbody tr[data-entry="${tunnelId}"]`);
+  await tunnelRow.click();
+  await page.locator('#model-tabs [data-tab="providers"]').click();
+  await page.locator(`#model-pane tr[data-peer-id="${idOf(dear)}"]`).waitFor();
+  await page.locator('#model-tabs [data-tab="api"]').click();
+  const snippet = await page.locator('#model-api-snippet').textContent();
   assert.ok(snippet.includes(JSON.stringify(`${node.url}/v1`)) && snippet.includes(JSON.stringify(tunnelId)), snippet);
 
-  // Its Chat button opens a conversation with it, which its provider answers.
-  await page.locator('#explore-chat').click();
+  // Starting a chat from the row context menu opens a conversation with it, which its provider answers.
+  await tunnelRow.click({ button: 'right' });
+  await page.locator('#row-menu [data-row-act="chat"]').click();
   await page.locator('#chat-max-tokens').fill('12');
   const { body, reply } = await chatIn(page, 'Once upon a time');
   assert.equal(body.model, tunnelId);
   assert.equal(reply.answered_by.peer, idOf(dear), JSON.stringify(reply));
 
-  // Back in Explore, Escape leaves the page for the catalog with the keyboard on the model's card,
-  // and the answer on the receipt both sides signed puts it first among the popular.
+  // Back in On the network, clearing the search and sorting by Popular puts the answered model first.
   await pushedStateWhen(node, state => state.network_models.some(model => model.model_id === tunnelId && model.answered > 0));
-  await page.locator('#nav [data-view="explore"]').click();
-  await page.locator('#explore-chat').waitFor();
-  await page.keyboard.press('Escape');
-  await page.waitForFunction(id => document.activeElement?.dataset.entry === id, tunnelId);
-  await page.locator('#explore-search').fill('');
+  await page.locator('#nav [data-filter="network"]').click();
+  await page.locator('#list-search').fill('');
   await page.locator('#explore-sorts [data-sort="popular"]').click();
-  await cardsAre(page, [tunnelId, MODEL_ID]);
+  await networkEntriesAre(page, [tunnelId, MODEL_ID]);
 });
 
 test('the app lives on without its window, admits one instance per profile, follows stored sharing rules and quits cleanly from the menu', { timeout: TIMEOUT_MS }, async t => {
@@ -1027,10 +1033,18 @@ test('peers are turned away as busy while sharing is paused or waiting for the o
   await choose(app, 'toggle-sharing');
   await assertServed();
 
+  // The toolbar Pause button toggles sharing from inside the window too.
+  await acceptNotice(page);
+  await page.locator('#toggle-sharing').click();
+  await page.locator(`#sharing-state[data-state="${SHARING.PAUSED}"]`).waitFor();
+  await assertHeldOff();
+  await page.locator('#toggle-sharing').click();
+  await page.locator(`#sharing-state[data-state="${SHARING.ACTIVE}"]`).waitFor();
+  await assertServed();
+
   // The idle rule, set in the page. The app reads the machine's real idle time; only the
   // threshold is chosen here, once out of reach and once already met.
   const statusShown = status => page.locator(`#sharing-state[data-state="${status}"]`).waitFor();
-  await acceptNotice(page);
   await page.locator('#nav [data-view="settings"]').click();
   await settingsSection(page, 'sharing');
   await page.locator('#d-idle_minutes').fill(String(NEVER_IDLE_MINUTES));
@@ -1044,9 +1058,9 @@ test('peers are turned away as busy while sharing is paused or waiting for the o
   await assertServed();
 
   await settingsSection(page, 'general');
-  await answered(page, page.locator('#d-auto_update').uncheck());
+  await answered(page, page.locator('#d-auto_update').check());
   const kept = await readJson(join(profile, 'settings.json'));
-  assert.deepEqual([kept.share_when_idle, kept.idle_minutes, kept.auto_update, kept.start_at_login], [true, 0, false, false]);
+  assert.deepEqual([kept.share_when_idle, kept.idle_minutes, kept.auto_update, kept.start_at_login], [true, 0, true, false]);
   // A number the node refuses is put back, and nothing is stored.
   await settingsSection(page, 'sharing');
   await page.locator('#d-idle_minutes').fill('-3');
@@ -1079,7 +1093,9 @@ test('payments are switched on in the page only through the disclosure, the page
   const { page, profile, node } = await launchApp(t, { ...swarm, max_price: TOKEN_MAX_PRICE });
   await acceptNotice(page);
   await page.locator('#nav [data-view="wallet"]').click();
+  await page.locator('#wallet-tabs [data-wsection="paying"]').click();
   await page.locator('#p-payment_max_per_payment').fill('0.05');
+  await page.locator('#wallet-tabs [data-wsection="overview"]').click();
   // The switch shows only what the node does. Every frame it is drawn in is sampled from here
   // until just before the disclosure is accepted, all of which time the node has it off.
   const payingSwitch = page.locator('#p-pay_automatically');

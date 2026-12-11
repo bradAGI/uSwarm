@@ -12,8 +12,14 @@ export async function loadOrCreateIdentity(path) {
   } catch (e) {
     if (e.code !== 'ENOENT') throw e;
     const keys = await generateKeyPair({ extractable: true });
-    await writeFile(path, JSON.stringify(await exportKeyPair(keys)), { mode: OWNER_ONLY });
-    return identityFrom(keys);
+    const serialized = JSON.stringify(await exportKeyPair(keys));
+    try {
+      await writeFile(path, serialized, { flag: 'wx', mode: OWNER_ONLY, flush: true });
+      return identityFrom(keys);
+    } catch (writeErr) {
+      if (writeErr.code !== 'EEXIST') throw writeErr;
+      stored = JSON.parse(await readFile(path, 'utf8'));
+    }
   }
   return identityFrom(await importKeyPair(stored));
 }

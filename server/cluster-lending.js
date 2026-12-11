@@ -32,15 +32,18 @@ const systemMemory = () => ({ total_mib: Math.floor(totalmem() / MEBIBYTE), free
 export class Lending {
   #settings;
   #where;
+  #isConnected;
   #onChange;
   #current = null; // { main, host, program, tunnel, address }
+  #starting = null; // { main, controller } while #start is in progress
   #queue = Promise.resolve();
 
   // `where` is { platform, env, homeDir }, for finding and running rpc-server; `onChange` is
   // called whenever this machine starts or stops lending.
-  constructor({ settings, where, onChange }) {
+  constructor({ settings, where, isConnected = () => true, onChange }) {
     this.#settings = settings;
     this.#where = where;
+    this.#isConnected = isConnected;
     this.#onChange = onChange;
   }
 
@@ -50,13 +53,23 @@ export class Lending {
   }
 
   // Starts rpc-server for the main node `main` and opens the tunnel to it under `token`.
-  // Resolves to { address, memory }. A main node that asks again gets a fresh tunnel.
+  // Resolves to { address, memory }. Rejects concurrent start floods rather than queueing unboundedly.
   start(main, token) {
-    return this.#serially(() => this.#start(main, token));
+    if (this.#starting) {
+      return Promise.reject(new ClusterError(409, 'This machine is already starting a helper session'));
+    }
+    const starting = { main, controller: new AbortController() };
+    this.#starting = starting;
+    return this.#serially(() => this.#start(main, token, starting)).finally(() => {
+      if (this.#starting === starting) this.#starting = null;
+    });
   }
 
   // Stops lending to `main`, or to whoever it is when `main` is not given.
   stop(main) {
+    if (this.#starting && (main === undefined || this.#starting.main === main)) {
+      this.#starting.controller.abort();
+    }
     return this.#serially(async () => {
       if (main === undefined || this.#current?.main === main) await this.#stopNow();
     });
@@ -64,10 +77,14 @@ export class Lending {
 
   // Stops lending when the settings no longer allow it to whoever it is lending to.
   settingsChanged() {
+    const { cluster_helper, own_machines } = this.#settings.all();
+    if (this.#starting && (!cluster_helper || !own_machines.includes(this.#starting.main))) {
+      this.#starting.controller.abort();
+    }
     return this.#serially(async () => {
-      const { cluster_helper, own_machines, cluster_interface } = this.#settings.all();
+      const { cluster_helper: helper, own_machines: own, cluster_interface: iface } = this.#settings.all();
       const current = this.#current;
-      if (current && (!cluster_helper || !own_machines.includes(current.main) || current.host !== cluster_interface)) await this.#stopNow();
+      if (current && (!helper || !own.includes(current.main) || current.host !== iface)) await this.#stopNow();
     });
   }
 
@@ -79,21 +96,36 @@ export class Lending {
     return run;
   }
 
-  async #start(main, token) {
-    const { cluster_helper, cluster_interface } = this.#settings.all();
+  #assertAllowed(main, signal) {
+    if (signal.aborted) throw new ClusterError(409, 'Helper session was canceled');
+    const { cluster_helper, own_machines } = this.#settings.all();
     if (!cluster_helper) throw new ClusterError(409, 'This machine is not set to help your other machines');
+    if (!own_machines.includes(main)) throw new ClusterError(403, 'This machine helps only machines its owner paired with it');
+    if (!this.#isConnected(main)) throw new ClusterError(409, 'The requesting machine disconnected');
+  }
+
+  async #start(main, token, { controller }) {
+    const { signal } = controller;
+    this.#assertAllowed(main, signal);
+    const { cluster_interface } = this.#settings.all();
     if (this.#current && this.#current.main !== main) throw new ClusterError(409, 'This machine is already helping another of your machines');
     await this.#stopNow();
+    this.#assertAllowed(main, signal);
     const path = await findProgram(RPC_SERVERS, this.#where);
     if (!path) throw new ClusterError(409, 'rpc-server is not installed on this machine: it comes with llama.cpp built with GGML_RPC=ON');
+    this.#assertAllowed(main, signal);
     const port = await freeLoopbackPort();
     const program = new OwnedProgram(path, ['-H', LOOPBACK, '-p', String(port)], this.#where.env);
     let tunnel;
     try {
-      await accepting(program, port, { timeoutMs: RPC_READY_TIMEOUT_MS, intervalMs: RPC_PROBE_INTERVAL_MS });
+      await accepting(program, port, { timeoutMs: RPC_READY_TIMEOUT_MS, intervalMs: RPC_PROBE_INTERVAL_MS, signal });
+      this.#assertAllowed(main, signal);
       tunnel = await listenTunnel({ host: cluster_interface, token, targetPort: port });
+      this.#assertAllowed(main, signal);
     } catch (e) {
+      await tunnel?.close();
       await program.stop();
+      if (e instanceof ClusterError) throw e;
       if (e instanceof ProgramFailed) throw new ClusterError(502, `rpc-server did not start: ${e.message}`);
       // The interface's address is gone or was never this machine's.
       if (e.syscall === 'listen') throw new ClusterError(409, `Could not listen on ${cluster_interface}: ${e.message}`);

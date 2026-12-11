@@ -129,13 +129,13 @@ export class Accounting extends EventEmitter {
   // that frees them again, or null when the peer's credit line does not reach that far.
   // `forSale` says whether the model asked for may be sold: only then does bought credit count.
   reserve(peerId, credits, forSale) {
-    return this.#ledger.reserve(peerId, credits, this.#lineOf(peerId, forSale));
+    return this.#ledger.reserve(peerId, credits, this.#lineOf(peerId, forSale, true));
   }
 
   // How many credits a peer could still set aside for a request of a model that is not sold:
   // its line less what its requests in flight hold. It is what the peer is told it may spend here.
-  creditLeft(peerId) {
-    return Math.max(0, this.#lineOf(peerId, false) - this.#ledger.held(peerId));
+  creditLeft(peerId, forSale = false) {
+    return Math.max(0, this.#lineOf(peerId, forSale, true) - this.#ledger.held(peerId));
   }
 
   // How much credit a peer would have to buy for a request of `credits`, for a model that may
@@ -173,8 +173,31 @@ export class Accounting extends EventEmitter {
     const key = keyOf(peer.peerId, jobId);
     // A job id used twice leaves the first offer without an answer.
     if (this.#awaited.has(key)) this.#lapsed(key, peer.peerId);
-    this.#awaited.set(key, { id: await receiptId(body), timer: setTimeout(() => this.#lapsed(key, peer.peerId), this.#countersignTimeoutMs) });
+    this.#awaited.set(key, {
+      id: await receiptId(body),
+      jobId,
+      peerId: peer.peerId,
+      offer,
+      timer: setTimeout(() => this.#lapsed(key, peer.peerId), this.#countersignTimeoutMs),
+    });
     return offer;
+  }
+
+  // Any receipt offers still awaiting `peerId`'s countersignature (re-sent on reconnect if a link dropped before delivery).
+  pendingOffersFor(peerId) {
+    return [...this.#awaited.values()]
+      .filter(entry => entry.peerId === peerId)
+      .map(({ jobId, offer }) => ({ jobId, offer }));
+  }
+
+  // Drops a pending offer that could not be delivered (e.g. peer disconnected before it was sent),
+  // so the peer is not penalized for failing to sign an offer it never received.
+  cancelAwaited(peerId, jobId) {
+    const key = keyOf(peerId, jobId);
+    const awaited = this.#awaited.get(key);
+    if (!awaited) return;
+    clearTimeout(awaited.timer);
+    this.#awaited.delete(key);
   }
 
   // Takes the consumer's signature on an offer of ours. Resolves to whether the receipt is
@@ -276,14 +299,29 @@ export class Accounting extends EventEmitter {
   }
 
   // This node's own dealings as its credit decisions read them: what bought credit has paid
-  // for is not owed, so it is left out of what each peer was served.
+  // for is not owed, so it is left out of what each peer was served. When `includeOtherHeldFor`
+  // is set, in-flight reservations held by every OTHER peer are counted as served so concurrent
+  // newcomers or peers sharing a 2-hop intermediary cannot overshoot the trust budget together.
   #dealings() {
     this.#dealingsNow ??= this.#dealingsIf(peerId => this.#bought(peerId));
     return this.#dealingsNow;
   }
 
-  #dealingsIf(bought) {
-    return this.#ledger.accounts().map(account => ({ ...account, served: account.served - Math.min(bought(account.peer_id), account.payable) }));
+  #dealingsIf(bought, excludeHeldFor = null) {
+    const accounts = this.#ledger.accounts().map(account => ({ ...account, served: account.served - Math.min(bought(account.peer_id), account.payable) }));
+    if (excludeHeldFor === null || !this.#ledger.hasReservations) return accounts;
+    const byPeer = new Map(accounts.map(a => [a.peer_id, a]));
+    for (const [peerId, held] of this.#ledger.reservedEntries()) {
+      if (peerId === excludeHeldFor) continue;
+      // Subtract only the portion of `held` that is not already covered by that peer's prepaid balance.
+      const existing = byPeer.get(peerId);
+      const prepaid = Math.max(0, bought(peerId) - (existing?.payable ?? 0));
+      const trustHeld = Math.max(0, held - prepaid);
+      if (!trustHeld) continue;
+      if (existing) existing.served += trustHeld;
+      else byPeer.set(peerId, { peer_id: peerId, served: trustHeld, used: 0, payable: 0 });
+    }
+    return [...byPeer.values()];
   }
 
   #limits() {
@@ -298,10 +336,20 @@ export class Accounting extends EventEmitter {
   // other peers' receipts capped, plus what is left for it of the credit given on trust.
   // For a model that may be sold, what is left of the credit it bought comes on top, whole:
   // it is settled value, so no cap on trust applies to it.
-  #lineOf(peerId, forSale) {
-    this.#owedOnTrust ??= unbacked(this.#receipts.graph, this.#identity.peerId, this.#dealings());
-    const line = creditLine(this.#standing(this.#identity.peerId, peerId), this.#owedOnTrust, this.#limits());
-    return forSale ? line + Math.max(0, this.#bought(peerId) - this.#ledger.account(peerId).payable) : line;
+  #lineOf(peerId, forSale, countOtherHeld = false) {
+    let accountStanding;
+    let owed;
+    if (countOtherHeld && this.#ledger.hasOtherReservations(peerId)) {
+      const dealings = this.#dealingsIf(other => this.#bought(other), peerId);
+      accountStanding = standing(this.#receipts.graph, this.#identity.peerId, peerId, dealings);
+      owed = unbacked(this.#receipts.graph, this.#identity.peerId, dealings);
+    } else {
+      this.#owedOnTrust ??= unbacked(this.#receipts.graph, this.#identity.peerId, this.#dealings());
+      accountStanding = this.#standing(this.#identity.peerId, peerId);
+      owed = this.#owedOnTrust;
+    }
+    const line = creditLine(accountStanding, owed, this.#limits());
+    return forSale ? Math.max(0, line) + Math.max(0, this.#bought(peerId) - this.#ledger.account(peerId).payable) : line;
   }
 
   // The line a peer would have, for a model that may be sold, had it bought `bought` credits in all.
@@ -309,6 +357,6 @@ export class Accounting extends EventEmitter {
     const [graph, self] = [this.#receipts.graph, this.#identity.peerId];
     const dealings = this.#dealingsIf(other => (other === peerId ? bought : this.#bought(other)));
     const line = creditLine(standing(graph, self, peerId, dealings), unbacked(graph, self, dealings), this.#limits());
-    return line + Math.max(0, bought - this.#ledger.account(peerId).payable);
+    return Math.max(0, line) + Math.max(0, bought - this.#ledger.account(peerId).payable);
   }
 }

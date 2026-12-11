@@ -27,13 +27,14 @@ const TOKEN = 'c'.repeat(64);
 test('cluster messages cross the wire whole, and anything else is refused', () => {
   const parsed = message => parseMessage(JSON.stringify(message));
   for (const message of [
-    { type: 'cluster', request_id: 'r1', action: 'pair', code: 'ABCD-EFGH' },
+    { type: 'cluster', request_id: 'r1', action: 'pair', nonce: PEER_A, proof: TOKEN },
     { type: 'cluster', request_id: 'r1', action: 'start', token: TOKEN },
     { type: 'cluster', request_id: 'r1', action: 'stop' },
     { type: 'cluster_reply', request_id: 'r1', error: 'Not one of this owner\'s machines' },
     { type: 'cluster_reply', request_id: 'r1', address: '192.168.1.20:50052', memory: { total_mib: 16384, free_mib: 12000 } },
     { type: 'cluster_reply', request_id: 'r1', address: '[fe80::1]:50052', memory: null },
     { type: 'cluster_reply', request_id: 'r1', address: null, memory: null },
+    { type: 'cluster_reply', request_id: 'r1', address: null, memory: null, confirm: TOKEN },
   ]) assert.deepEqual(parsed(message), message);
 
   for (const message of [
@@ -243,10 +244,10 @@ test('a peer that is not one of the owner\'s machines is refused, cannot pair wi
 
   const refused = await answer({ request_id: 'start', action: 'start', token: randomBytes(32).toString('hex') });
   assert.match(refused.error, /paired/);
-  // Nor does a code it guesses pair it, whether or not one is being shown.
-  assert.match((await answer({ request_id: 'guess', action: 'pair', code: 'ABCD-EFGH' })).error, /code/);
+  // Nor does a proof it guesses pair it, whether or not a code is being shown.
+  assert.match((await answer({ request_id: 'guess', action: 'pair', nonce: randomBytes(16).toString('hex'), proof: randomBytes(32).toString('hex') })).error, /code/);
   await request(helper, 'POST', '/api/cluster/pairing', {});
-  assert.match((await answer({ request_id: 'guess-again', action: 'pair', code: 'ABCD-EFGH' })).error, /code/);
+  assert.match((await answer({ request_id: 'guess-again', action: 'pair', nonce: randomBytes(16).toString('hex'), proof: randomBytes(32).toString('hex') })).error, /code/);
   assert.match((await answer({ request_id: 'start-again', action: 'start', token: randomBytes(32).toString('hex') })).error, /paired/);
 
   const state = await stateOf(helper);

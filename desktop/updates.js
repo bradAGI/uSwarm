@@ -21,9 +21,12 @@ export class Updates extends EventEmitter {
     // Read from the default export: the package is CommonJS and its `autoUpdater` is a getter
     // that Node cannot see as a named export.
     const { autoUpdater } = electronUpdater;
+    // Release builds are unsigned today, so never download or install updates silently in the background.
+    autoUpdater.autoDownload = false;
+    autoUpdater.autoInstallOnAppQuit = false;
     autoUpdater.on('checking-for-update', () => this.#set(UPDATES.CHECKING));
     autoUpdater.on('update-not-available', () => this.#set(UPDATES.IDLE));
-    autoUpdater.on('update-available', ({ version }) => this.#set(UPDATES.DOWNLOADING, version));
+    autoUpdater.on('update-available', ({ version }) => this.#set(UPDATES.READY, version));
     autoUpdater.on('update-downloaded', ({ version }) => this.#set(UPDATES.READY, version));
     autoUpdater.on('error', () => this.#set(UPDATES.FAILED));
   }

@@ -8,6 +8,7 @@ import * as anthropic from './anthropic-api.js';
 import { ApiKeyError } from './api-keys.js';
 import { ClusterError } from './cluster.js';
 import { GroupError } from './groups.js';
+import { TransferError } from './model-transfer.js';
 import * as openai from './openai-api.js';
 import { PaymentError } from './payments.js';
 import { InvalidSettings } from './settings.js';
@@ -21,7 +22,6 @@ const STATIC_FILES = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/lib/activity.js': ['lib/activity.js', 'text/javascript; charset=utf-8'],
   '/icon.svg': ['icon.svg', 'image/svg+xml'],
-  '/sidecar.png': ['sidecar.png', 'image/png'],
   '/lib/conversations.js': ['lib/conversations.js', 'text/javascript; charset=utf-8'],
   '/lib/explore.js': ['lib/explore.js', 'text/javascript; charset=utf-8'],
   '/lib/html.js': ['lib/html.js', 'text/javascript; charset=utf-8'],
@@ -34,16 +34,31 @@ const STATIC_FILES = {
   '/lib/model-view.js': ['lib/model-view.js', 'text/javascript; charset=utf-8'],
   '/lib/money.js': ['lib/money.js', 'text/javascript; charset=utf-8'],
   '/lib/sse.js': ['lib/sse.js', 'text/javascript; charset=utf-8'],
+  '/lib/table-sort.js': ['lib/table-sort.js', 'text/javascript; charset=utf-8'],
 };
-const EVENT_STREAM_HEADERS = { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' };
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+  'Referrer-Policy': 'no-referrer',
+};
+const EVENT_STREAM_HEADERS = { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', ...SECURITY_HEADERS };
 
 // Requests must name this machine in the Host header, which defeats DNS rebinding.
-const LOCAL_HOSTNAMES = ['localhost', '127.0.0.1', '[::1]'];
+const LOCAL_HOST_HEADER = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i;
+const MAX_SSE_CLIENTS = 32;
+const MAX_SSE_BACKLOG_BYTES = 2 * 1024 * 1024;
+const SSE_COALESCE_MS = 50;
 // Room for a request at its largest (MAX_REQUEST_BYTES in lib/protocol.js) in any client's wording.
 export const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const WALLET_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 // An export is offered as a file to keep, under a name that says what it is.
-const csvHeaders = name => ({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'no-store' });
+const csvHeaders = name => ({
+  'Content-Type': 'text/csv; charset=utf-8',
+  'Content-Disposition': `attachment; filename="${name}"`,
+  'Cache-Control': 'no-store',
+  'X-Frame-Options': 'DENY',
+  ...SECURITY_HEADERS,
+});
 // The inference routes, each a translator from its API's wording to the node's one request
 // shape and back (server/openai-api.js, server/anthropic-api.js).
 const INFERENCE_ROUTES = {
@@ -65,8 +80,14 @@ class HttpError extends Error {
 
 function assertLocalHost(request) {
   const host = request.headers.host ?? '';
-  const hostname = URL.canParse(`http://${host}`) ? new URL(`http://${host}`).hostname : null;
-  if (!LOCAL_HOSTNAMES.includes(hostname)) throw new HttpError(403, 'This server only answers requests addressed to localhost');
+  if (!LOCAL_HOST_HEADER.test(host)) throw new HttpError(403, 'This server only answers requests addressed to localhost');
+}
+
+function parseUrl(request) {
+  if (typeof request.url !== 'string' || !URL.canParse(request.url, 'http://localhost')) {
+    throw new HttpError(400, 'Invalid request URL');
+  }
+  return new URL(request.url, 'http://localhost');
 }
 
 // A request that changes anything must come from this server's own page, or from no page at
@@ -80,17 +101,21 @@ function assertLocalHost(request) {
 // page on another port of this machine is another origin and is refused like any website.
 // A program that is not a browser sends no Origin; it runs as the owner and needs no page to
 // reach the data directory, so it is let through.
-function assertOwnPage(request) {
+function assertOwnPage(request, pathname) {
   const { origin, host } = request.headers;
-  if (request.method !== 'GET' && origin !== undefined && origin !== `http://${host}`) {
-    throw new HttpError(403, 'This server takes changes only from its own page');
+  const fetchSite = request.headers['sec-fetch-site'];
+  if (origin !== undefined && origin.toLowerCase() !== `http://${(host ?? '').toLowerCase()}`) {
+    throw new HttpError(403, 'This server takes requests only from its own page');
+  }
+  if (fetchSite === 'cross-site' && (pathname.startsWith('/api/') || pathname.startsWith('/v1/'))) {
+    throw new HttpError(403, 'This server refuses cross-site browser requests to its API');
   }
 }
 
 // Requiring JSON keeps other websites from posting here: a cross-site JSON request needs a
 // preflight, and this server grants none.
 async function readJson(request) {
-  if ((request.headers['content-type'] ?? '').split(';')[0].trim() !== 'application/json') {
+  if ((request.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase() !== 'application/json') {
     throw new HttpError(415, 'Content-Type must be application/json');
   }
   const chunks = [];
@@ -124,6 +149,7 @@ async function answerInference(infer, request, response, translate, anthropicEve
   const asked = { model, mode, route, request: inference, signal: client.signal };
   if (!stream) return sendJson(response, 200, whole(await infer(asked)));
   const writer = chunks((data, event) => {
+    if (response.destroyed || response.writableEnded) return;
     if (!response.headersSent) response.writeHead(200, EVENT_STREAM_HEADERS);
     response.write(`${event ? `event: ${event}\n` : ''}data: ${JSON.stringify(data)}\n\n`);
   });
@@ -145,6 +171,7 @@ async function streamStarterPull(sidecar, request, response) {
   const client = new AbortController();
   response.on('close', () => client.abort());
   const send = event => {
+    if (response.destroyed || response.writableEnded) return;
     if (!response.headersSent) response.writeHead(200, EVENT_STREAM_HEADERS);
     response.write(`data: ${JSON.stringify(event)}\n\n`);
   };
@@ -161,25 +188,74 @@ async function streamStarterPull(sidecar, request, response) {
 }
 
 function sendJson(response, status, body) {
-  response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
+  response.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...SECURITY_HEADERS }).end(JSON.stringify(body));
 }
 
-// Pushes the node's state to the page whenever it changes, so the page never polls.
-function streamState(sidecar, request, response) {
-  response.writeHead(200, EVENT_STREAM_HEADERS);
-  const push = () => response.write(`data: ${JSON.stringify(sidecar.state())}\n\n`);
-  push();
-  sidecar.on('changed', push);
-  request.on('close', () => sidecar.off('changed', push));
+// One shared SSE broadcaster per HTTP server: coalesces bursts, serializes state once for all
+// connected pages, enforces a client cap, and drops stalled clients before memory builds up.
+function createStateStream(sidecar) {
+  const clients = new Set();
+  let timer = null;
+
+  const flush = () => {
+    timer = null;
+    if (!clients.size) return;
+    let payload;
+    try {
+      payload = `data: ${JSON.stringify(sidecar.state())}\n\n`;
+    } catch (e) {
+      console.error('[http] could not serialize state:', e);
+      return;
+    }
+    for (const res of [...clients]) {
+      if (res.destroyed || res.writableEnded || res.writableLength > MAX_SSE_BACKLOG_BYTES) {
+        clients.delete(res);
+        res.destroy();
+        continue;
+      }
+      res.write(payload);
+    }
+  };
+
+  const schedule = () => {
+    if (!clients.size || timer) return;
+    timer = setTimeout(flush, SSE_COALESCE_MS);
+    timer.unref();
+  };
+
+  sidecar.on('changed', schedule);
+
+  return {
+    add(response) {
+      if (clients.size >= MAX_SSE_CLIENTS) throw new HttpError(503, 'Too many open event streams');
+      response.writeHead(200, { ...EVENT_STREAM_HEADERS, 'X-Content-Type-Options': 'nosniff' });
+      response.write(`data: ${JSON.stringify(sidecar.state())}\n\n`);
+      clients.add(response);
+      response.on('close', () => clients.delete(response));
+    },
+    close() {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      sidecar.off('changed', schedule);
+      clients.clear();
+    },
+  };
 }
 
 // The local server: the page, the OpenAI-compatible API, and the page's own API.
 export function createHttpServer(sidecar) {
+  const events = createStateStream(sidecar);
   const routes = {
     'GET /api/state': () => sidecar.state(),
     'GET /api/engines': request => sidecar.detectEngines(request.socket.localPort),
-    'POST /api/refresh': async () => {
+    'POST /api/refresh': async request => {
+      await readJson(request);
       await sidecar.refreshEngines();
+      return sidecar.state();
+    },
+    'POST /api/sharing/toggle': async request => {
+      await readJson(request);
+      sidecar.toggleSharing();
       return sidecar.state();
     },
     'PUT /api/settings': async request => {
@@ -198,6 +274,34 @@ export function createHttpServer(sidecar) {
       await readJson(request);
       sidecar.cancelStarterPull();
       return sidecar.starterStatus();
+    },
+    // Direct P2P model file downloads over iroh QUIC, swarm-wide DHT/Nostr lookup, and HF HTTPS web-seed fallback.
+    'POST /api/models/download': async request => {
+      const body = await readJson(request);
+      return sidecar.downloadModel(body.model_id, { allowHfFallback: body.allow_hf_fallback === true });
+    },
+    'POST /api/models/download/cancel': async request => sidecar.cancelDownload((await readJson(request)).model_id),
+    'POST /api/models/download/dismiss': async request => sidecar.dismissDownload((await readJson(request)).model_id),
+    'POST /api/models/find': async request => sidecar.findModel((await readJson(request)).query),
+    'GET /api/models/discover': request => {
+      const url = parseUrl(request);
+      return sidecar.discoverModels({
+        query: url.searchParams.get('q') ?? '',
+        format: url.searchParams.get('format') ?? 'all',
+        source: url.searchParams.get('source') ?? 'all',
+        sort: url.searchParams.get('sort') ?? 'downloads',
+        limit: Number.parseInt(url.searchParams.get('limit') ?? '30', 10) || 30,
+      });
+    },
+    'GET /api/models/hf-files': request => {
+      const url = parseUrl(request);
+      const repo = url.searchParams.get('repo') ?? '';
+      const revision = url.searchParams.get('revision') ?? 'main';
+      return sidecar.listHfFiles(repo, revision);
+    },
+    'POST /api/models/pull-hf': async request => {
+      const body = await readJson(request);
+      return sidecar.pullFromHuggingFace({ repo: body.repo, revision: body.revision, file: body.file });
     },
     // Running one model across the owner's own machines. Each body is read, which is what keeps
     // another website from posting here.
@@ -276,22 +380,32 @@ export function createHttpServer(sidecar) {
 
   async function handle(request, response) {
     assertLocalHost(request);
-    assertOwnPage(request);
-    const { pathname } = new URL(request.url, 'http://localhost');
+    const url = parseUrl(request);
+    const { pathname } = url;
+    assertOwnPage(request, pathname);
     if (request.method === 'GET' && pathname === '/api/payments/export') return response.writeHead(200, csvHeaders('sidecar-payments.csv')).end(sidecar.paymentsCsv());
     if (request.method === 'GET' && pathname === '/api/activity/export') {
-      const days = Number(new URL(request.url, 'http://localhost').searchParams.get('days'));
+      const days = Number(url.searchParams.get('days'));
       if (!ACTIVITY_PERIODS.includes(days)) throw new HttpError(400, `days must be one of: ${ACTIVITY_PERIODS.join(', ')}`);
       return response.writeHead(200, csvHeaders(`sidecar-activity-${days}-days.csv`)).end(sidecar.activityCsv(days));
     }
-    if (request.method === 'GET' && pathname === '/api/events') return streamState(sidecar, request, response);
+    if (request.method === 'GET' && pathname === '/api/events') return events.add(response);
     if (request.method === 'POST' && Object.hasOwn(INFERENCE_ROUTES, pathname)) {
       return answerInference(asked => sidecar.infer(asked), request, response, INFERENCE_ROUTES[pathname], pathname === '/v1/messages');
     }
     if (request.method === 'POST' && pathname === '/api/starter/pull') return streamStarterPull(sidecar, request, response);
     if (request.method === 'GET' && Object.hasOwn(STATIC_FILES, pathname)) {
       const [file, type] = STATIC_FILES[pathname];
-      return response.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' })
+      const headers = {
+        'Content-Type': type,
+        'Cache-Control': 'no-store',
+        'X-Frame-Options': 'DENY',
+        ...SECURITY_HEADERS,
+        ...(pathname === '/' && {
+          'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+        }),
+      };
+      return response.writeHead(200, headers)
         .end(await readFile(fileURLToPath(new URL(file, APP_ROOT))));
     }
     const route = routes[`${request.method} ${pathname}`];
@@ -299,9 +413,11 @@ export function createHttpServer(sidecar) {
     return sendJson(response, 200, await route(request));
   }
 
-  return createServer((request, response) => {
+  const server = createServer((request, response) => {
     handle(request, response).catch(e => answerError(request, response, e));
   });
+  server.on('close', () => events.close());
+  return server;
 }
 
 // The key a client presents: Anthropic's SDKs send it as x-api-key, OpenAI's as a bearer token.
@@ -318,8 +434,9 @@ function presentedKey({ headers }) {
 export function createKeyServer(sidecar) {
   async function handle(request, response) {
     const key = sidecar.apiKey(presentedKey(request));
-    const { pathname } = new URL(request.url, 'http://localhost');
+    const { pathname } = parseUrl(request);
     if (request.method === 'GET' && pathname === '/v1/models') {
+      sidecar.admitKeyRate(key);
       return sendJson(response, 200, (speaksAnthropic(request, pathname) ? anthropic : openai).modelList(sidecar.modelsFor(key)));
     }
     if (request.method !== 'POST' || !Object.hasOwn(INFERENCE_ROUTES, pathname)) throw new HttpError(404, 'Not found');
@@ -334,7 +451,7 @@ export function createKeyServer(sidecar) {
 
 // Answers a request that failed, in its API's own error shape, with the status that says why.
 function answerError(request, response, e) {
-  const status = e instanceof HttpError || e instanceof ChatError || e instanceof StarterError || e instanceof ClusterError || e instanceof ApiKeyError ? e.status
+  const status = e instanceof HttpError || e instanceof ChatError || e instanceof StarterError || e instanceof ClusterError || e instanceof ApiKeyError || e instanceof TransferError ? e.status
     : e instanceof InvalidSettings || e instanceof GroupError || e instanceof InvalidRequest ? 400
       // A payments request that cannot be met as things stand, such as accepting a disclosure that is no longer in force.
       : e instanceof PaymentError ? 409 : 500;
@@ -346,7 +463,8 @@ function answerError(request, response, e) {
   // that is not told so sends its next request on it and has that one reset.
   if (!request.complete) response.setHeader('Connection', 'close');
   if (e instanceof ApiKeyError && e.retryAfter !== null) response.setHeader('Retry-After', String(e.retryAfter));
-  const { pathname } = new URL(request.url, 'http://localhost');
+  const pathname = typeof request.url === 'string' && URL.canParse(request.url, 'http://localhost')
+    ? new URL(request.url, 'http://localhost').pathname : '';
   if (speaksAnthropic(request, pathname)) return sendJson(response, status, anthropic.errorBody(status, message));
   const details = e instanceof InvalidSettings ? { errors: e.errors } : e instanceof ChatError ? e.details : {};
   sendJson(response, status, openai.errorBody(status, message, details));

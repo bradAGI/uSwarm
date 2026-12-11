@@ -115,10 +115,17 @@ test('a key\'s limits hold: a model it may not use is 403, too many requests a m
   await assert.rejects(anthropic(keyed, paced.key).messages.create(chat(engine.model)), Anthropic.RateLimitError);
   assert.equal(await promptTokensRead(engine), readOnce, 'no request over the minute\'s limit reached the engine');
 
-  const daily = await newKey(node, 'daily', { tokens_per_day: 8 });
+  // A prompt whose bound exceeds the key's daily token budget is refused before reaching the engine.
+  const tiny = await newKey(node, 'tiny', { tokens_per_day: 8 });
+  await assert.rejects(openai(keyed, tiny.key).chat.completions.create({ ...chat(engine.model), max_tokens: 100 }), e => e instanceof OpenAI.RateLimitError && Number(e.headers.get('retry-after')) > 0);
+  assert.equal(await promptTokensRead(engine), readOnce, 'no request whose prompt exceeds tokens_per_day reached the engine');
+
+  const daily = await newKey(node, 'daily', { tokens_per_day: 20 });
   const cut = await openai(keyed, daily.key).chat.completions.create({ ...chat(engine.model), max_tokens: 100 });
-  // The reply was cut to what the day had left.
-  assert.ok(cut.usage.completion_tokens <= 8, `${cut.usage.completion_tokens} tokens written`);
+  // The reply was cut to what the day had left after the prompt's billed bound.
+  const dailyUsed = usageOf(node, daily.id).today;
+  assert.ok(dailyUsed.prompt_tokens + dailyUsed.completion_tokens <= 20, `${dailyUsed.prompt_tokens}+${dailyUsed.completion_tokens} tokens billed`);
+  assert.ok(cut.usage.completion_tokens <= 20 - dailyUsed.prompt_tokens, `${cut.usage.completion_tokens} tokens written`);
   const readCut = await promptTokensRead(engine);
   await assert.rejects(openai(keyed, daily.key).chat.completions.create(chat(engine.model)), e => e instanceof OpenAI.RateLimitError && Number(e.headers.get('retry-after')) > 0);
   assert.equal(await promptTokensRead(engine), readCut, 'no request over the day\'s limit reached the engine');

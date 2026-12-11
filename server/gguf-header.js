@@ -13,7 +13,10 @@
 //
 // A model file comes from a stranger, so nothing it declares is trusted: every length
 // is checked against what is left of the file before a byte is set aside for it.
+import { constants as fsConstants } from 'node:fs';
 import { open } from 'node:fs/promises';
+
+const OPEN_FLAGS = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
 
 // The file is not GGUF, or is damaged, or is laid out in a way this reader refuses.
 export class GgufError extends Error {}
@@ -32,6 +35,7 @@ const MAX_ARRAY_DEPTH = 4;
 const MAX_DIMENSIONS = 8;
 // Real models have a few thousand tensors; where each one's data starts is kept for this many.
 const MAX_TENSORS = 2 ** 20;
+const MAX_SHARDS = 256;
 // The rest (the tokenizer, the chat template, the architecture's other settings) is walked over.
 const KEPT_KEYS = /^(?:general|split)\.|\.expert_(?:used_)?count$|\.context_length$/;
 // A tensor of expert weights, and the layer it belongs to.
@@ -129,8 +133,11 @@ class Cursor {
     const length = await this.count('an array length');
     const keepItems = keep && length <= MAX_KEPT_ITEMS;
     if (!keepItems && Object.hasOwn(SCALARS, itemType)) return void this.skip(length * SCALARS[itemType][0]);
-    const items = [];
-    for (let i = 0; i < length; i++) items.push(await this.value(itemType, keepItems, depth + 1));
+    const items = keepItems ? [] : null;
+    for (let i = 0; i < length; i++) {
+      const item = await this.value(itemType, keepItems, depth + 1);
+      if (keepItems) items.push(item);
+    }
     return keepItems && !items.includes(undefined) ? items : undefined;
   }
 }
@@ -194,12 +201,13 @@ function commonestType(types) {
 // elements. A table that places data outside the file is a damaged or a lying one: such a
 // tensor counts for nothing, and all of them together for no more than the data there is.
 function expertBytesByLayer({ starts, experts }, tensorBytes) {
-  const ends = [...starts, tensorBytes].sort((a, b) => a - b);
+  const ends = [...starts.filter(s => s >= 0 && s < tensorBytes), tensorBytes].sort((a, b) => a - b);
   const byLayer = new Map();
   let left = tensorBytes;
   let next = 0;
   // Walked in the order of the data, so each tensor's end is found without searching the table again.
   for (const { layer, start } of experts.toSorted((a, b) => a.start - b.start)) {
+    if (start < 0 || start >= tensorBytes) continue;
     while (next < ends.length && ends[next] <= start) next++;
     const bytes = Math.min(left, next < ends.length ? ends[next] - start : 0);
     left -= bytes;
@@ -209,9 +217,11 @@ function expertBytesByLayer({ starts, experts }, tensorBytes) {
 }
 
 async function readShard(path) {
-  const file = await open(path);
+  const file = await open(path, OPEN_FLAGS);
   try {
-    const { size } = await file.stat();
+    const info = await file.stat();
+    if (!info.isFile()) throw new GgufError(`${path} is not a regular file`);
+    const { size } = info;
     const cursor = new Cursor(file, size);
     if ((await cursor.take(MAGIC.length)).toString('latin1') !== MAGIC) throw new GgufError(`${path} is not a GGUF file`);
     const version = await readByteOrder(cursor);
@@ -227,7 +237,7 @@ async function readShard(path) {
     }
     const table = await readTensorTable(cursor, tensorCount);
     const alignment = metadata['general.alignment'] ?? DEFAULT_ALIGNMENT;
-    if (!(alignment > 0)) throw new GgufError(`${path} declares an alignment of ${alignment}`);
+    if (!Number.isSafeInteger(alignment) || alignment <= 0) throw new GgufError(`${path} declares an alignment of ${alignment}`);
     const dataAt = Math.ceil(cursor.position / alignment) * alignment;
     if (dataAt > size) throw new GgufError(`${path} ends before its tensor data begins`);
     const tensorBytes = size - dataAt;
@@ -241,20 +251,26 @@ async function readShard(path) {
 }
 
 // Every file of the model that `path` is one shard of, first shard first.
-async function readShards(path, named) {
+async function readShards(path, named, allowFile) {
   const count = named.metadata['split.count'];
+  if (!Number.isSafeInteger(count) || count < 1 || count > MAX_SHARDS) throw new GgufError(`${path} declares ${count} shards, over the limit of ${MAX_SHARDS}`);
   const [, , total] = SHARD_NAME.exec(path) ?? [];
   if (Number(total) !== count) throw new GgufError(`${path} is one of ${count} shards but is not named as one`);
   const files = Array.from({ length: count }, (_, i) => path.replace(SHARD_NAME, `-${String(i + 1).padStart(5, '0')}-of-${total}.gguf`));
-  const shards = await Promise.all(files.map(async file => {
-    if (file === path) return named;
+  const shards = [];
+  for (const file of files) {
+    if (file === path) {
+      shards.push(named);
+      continue;
+    }
+    if (allowFile && !(await allowFile(file))) throw new GgufError(`${file} lies outside the engine's mapped folders`);
     try {
-      return await readShard(file);
+      shards.push(await readShard(file));
     } catch (e) {
       if (e.code !== 'ENOENT') throw e;
       throw new GgufError(`${path} is one of ${count} shards and ${file} is missing`, { cause: e });
     }
-  }));
+  }
   shards.forEach((shard, i) => {
     if (shard.metadata['split.no'] !== i) throw new GgufError(`${files[i]} is not shard ${i + 1} of its model`);
   });
@@ -285,9 +301,9 @@ function idleShare(metadata, layer) {
 //   files                    the files it is made of, in order
 // Rejects with GgufError for a file that is not sound GGUF, and with the file system's
 // own error for one that cannot be opened.
-export async function readGguf(path) {
+export async function readGguf(path, { allowFile = null } = {}) {
   const named = await readShard(path);
-  const { files, shards } = named.metadata['split.count'] > 1 ? await readShards(path, named) : { files: [path], shards: [named] };
+  const { files, shards } = named.metadata['split.count'] > 1 ? await readShards(path, named, allowFile) : { files: [path], shards: [named] };
   const sum = field => shards.reduce((total, shard) => total + shard[field], 0);
   const [{ version, little_endian, metadata }] = shards;
   const idleBytes = shards.flatMap(shard => shard.expert_bytes).reduce((total, [layer, bytes]) => total + bytes * idleShare(metadata, layer), 0);

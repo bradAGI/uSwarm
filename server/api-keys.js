@@ -84,6 +84,7 @@ export class ApiKeys extends EventEmitter {
   #keys; // in the order they were made
   #usage; // key id -> Map(day -> usage)
   #recent = new Map(); // key id -> times of the requests admitted in the last minute; on this run's clock, never kept
+  #reserved = new Map(); // `${key.id} ${day}` -> tokens held for in-flight requests today
   #timer = null;
   #saving = Promise.resolve();
 
@@ -155,10 +156,21 @@ export class ApiKeys extends EventEmitter {
     return { id: found.id, limits: found.limits };
   }
 
+  // Enforces only the per-minute request limit (used for lightweight read endpoints like GET /v1/models).
+  admitRate(key, now = Date.now()) {
+    const perMinute = key.limits.requests_per_minute;
+    if (perMinute === null) return;
+    const recent = (this.#recent.get(key.id) ?? []).filter(at => at > now - MINUTE_MS);
+    if (recent.length >= perMinute) {
+      throw new ApiKeyError(429, `This key may make ${perMinute} requests a minute`, Math.ceil((recent[recent.length - perMinute] + MINUTE_MS - now) / 1000));
+    }
+    this.#recent.set(key.id, [...recent, now]);
+  }
+
   // Lets a request through `key` in, within its requests a minute and its tokens a day, and counts
   // it. Refused requests are not counted, so they hold nothing up.
   admit(key, now = Date.now()) {
-    const { requests_per_minute: perMinute, tokens_per_day: perDay } = key.limits;
+    const perMinute = key.limits.requests_per_minute;
     const recent = (this.#recent.get(key.id) ?? []).filter(at => at > now - MINUTE_MS);
     if (perMinute !== null && recent.length >= perMinute) {
       throw new ApiKeyError(429, `This key may make ${perMinute} requests a minute`, Math.ceil((recent[recent.length - perMinute] + MINUTE_MS - now) / 1000));
@@ -186,6 +198,49 @@ export class ApiKeys extends EventEmitter {
     return perDay === null ? null : perDay - this.#tokensOn(key.id, dayOf(now));
   }
 
+  // Reserves tokens for an in-flight request so concurrent calls (or huge prompts) on one key
+  // cannot bypass `tokens_per_day`. Accepts either `{ prompt, reply }` or a plain token count.
+  // Returns `{ left, release }` where `left` is the cap for `max_tokens` (or null when unlimited).
+  reserveTokens(key, wanted, now = Date.now()) {
+    const left = this.replyTokensLeft(key, now);
+    if (left === null) return { left: null, release: () => {} };
+    const day = dayOf(now);
+    const bucket = `${key.id} ${day}`;
+    let hold;
+    let replyCap = left;
+    if (wanted && typeof wanted === 'object') {
+      const prompt = Math.max(0, wanted.prompt ?? 0);
+      const reply = Math.max(0, wanted.reply ?? 0);
+      const retryAfter = Math.ceil((DAY_MS - (now % DAY_MS)) / 1000);
+      if (reply > 0) {
+        replyCap = left - prompt;
+        if (replyCap < 1) {
+          throw new ApiKeyError(429, `This key has ${left} tokens left today, which is not enough for this prompt`, retryAfter);
+        }
+        hold = prompt + Math.min(reply, replyCap);
+      } else {
+        if (prompt > left) {
+          throw new ApiKeyError(429, `This key has ${left} tokens left today, which is not enough for this request`, retryAfter);
+        }
+        hold = Math.max(1, prompt);
+      }
+    } else {
+      hold = Math.max(1, Math.min(left, wanted || left));
+    }
+    this.#reserved.set(bucket, (this.#reserved.get(bucket) ?? 0) + hold);
+    let freed = false;
+    return {
+      left: replyCap,
+      release: () => {
+        if (freed) return;
+        freed = true;
+        const next = (this.#reserved.get(bucket) ?? 0) - hold;
+        if (next > 0) this.#reserved.set(bucket, next);
+        else this.#reserved.delete(bucket);
+      },
+    };
+  }
+
   // Counts what a request through key `id` used: tokens read and written, and credits spent on peers.
   used(id, { prompt_tokens, completion_tokens, credits }, now = Date.now()) {
     this.#count(id, now, { prompt_tokens, completion_tokens, credits });
@@ -208,7 +263,7 @@ export class ApiKeys extends EventEmitter {
   // Resolves once every count so far is on disk.
   close() {
     if (this.#timer) this.#write();
-    return this.#saving;
+    return this.#saving.catch(() => {});
   }
 
   #assertDayLeft(key, now) {
@@ -220,7 +275,7 @@ export class ApiKeys extends EventEmitter {
 
   #tokensOn(id, day) {
     const used = this.#usage.get(id)?.get(day) ?? NO_USAGE;
-    return used.prompt_tokens + used.completion_tokens;
+    return used.prompt_tokens + used.completion_tokens + (this.#reserved.get(`${id} ${day}`) ?? 0);
   }
 
   #count(id, now, added) {
@@ -243,7 +298,7 @@ export class ApiKeys extends EventEmitter {
     this.#timer = null;
     const write = async () => {
       const usage = Object.fromEntries([...this.#usage].map(([id, days]) => [id, Object.fromEntries(days)]));
-      await writeFile(`${this.#path}.tmp`, JSON.stringify({ keys: this.#keys, usage }), { mode: OWNER_ONLY });
+      await writeFile(`${this.#path}.tmp`, JSON.stringify({ keys: this.#keys, usage }), { mode: OWNER_ONLY, flush: true });
       await rename(`${this.#path}.tmp`, this.#path);
     };
     this.#saving = this.#saving.then(write, write);

@@ -48,6 +48,18 @@ export const OTHER_ENGINES = [
     start_command: 'llama-server -hf <user>/<repository>',
   },
   {
+    name: 'mlx_lm.server',
+    binary: 'mlx_lm.server',
+    locations: { darwin: ['/opt/homebrew/bin', '/usr/local/bin', '~/.local/bin'] },
+    start_command: 'mlx_lm.server --model <path-or-repo>',
+  },
+  {
+    name: 'vLLM',
+    binary: 'vllm',
+    locations: { linux: ['/usr/local/bin', '/usr/bin', '~/.local/bin'], darwin: ['/opt/homebrew/bin', '/usr/local/bin', '~/.local/bin'] },
+    start_command: 'vllm serve <path-or-repo>',
+  },
+  {
     name: 'LM Studio',
     binary: 'lms',
     locations: { darwin: ['~/.lmstudio/bin'], linux: ['~/.lmstudio/bin'], win32: ['~/.lmstudio/bin'] },

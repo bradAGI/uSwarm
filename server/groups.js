@@ -103,6 +103,13 @@ export class Groups extends EventEmitter {
   #identity;
   #groups; // group id -> { group_id, name, secret, owner_key, owner_id, roster, shared_models }
   #saving = Promise.resolve();
+  #turn = Promise.resolve();
+
+  #serialized(work) {
+    const running = this.#turn.catch(() => {}).then(work);
+    this.#turn = running.catch(() => {});
+    return running;
+  }
 
   constructor(path, identity, groups) {
     super();
@@ -145,70 +152,86 @@ export class Groups extends EventEmitter {
     return [...this.#groups.values()].map(group => groupChannel(group.secret));
   }
 
-  async create(name) {
-    const label = this.#name(name);
-    if (this.#groups.size >= MAX_GROUPS) throw new GroupError(`A node can be in at most ${MAX_GROUPS} groups`);
-    const secret = randomBytes(SECRET_BYTES).toString('base64url');
-    const group_id = groupIdOf(secret);
-    const roster = await signedRoster(this.#identity.privateKey, group_id, 1, [this.#identity.peerId]);
-    await this.#store({ group_id, name: label, secret, owner_key: this.#identity.publicKey, owner_id: this.#identity.peerId, roster, shared_models: [] });
-    return group_id;
+  create(name) {
+    return this.#serialized(async () => {
+      const label = this.#name(name);
+      if (this.#groups.size >= MAX_GROUPS) throw new GroupError(`A node can be in at most ${MAX_GROUPS} groups`);
+      const secret = randomBytes(SECRET_BYTES).toString('base64url');
+      const group_id = groupIdOf(secret);
+      const roster = await signedRoster(this.#identity.privateKey, group_id, 1, [this.#identity.peerId]);
+      await this.#store({ group_id, name: label, secret, owner_key: this.#identity.publicKey, owner_id: this.#identity.peerId, roster, shared_models: [] });
+      return group_id;
+    });
   }
 
   // Adds the peer to the roster unless it is on it, and returns the invite that lets it join.
-  async invite(groupId, peerId) {
-    const group = this.#owned(groupId);
-    if (!/^[0-9a-f]{32}$/.test(peerId ?? '')) throw new GroupError('A peer ID is 32 hexadecimal characters');
-    if (!group.roster.members.includes(peerId)) {
-      if (group.roster.members.length >= MAX_GROUP_MEMBERS) throw new GroupError(`A group can have at most ${MAX_GROUP_MEMBERS} members`);
-      await this.#resign(group, [...group.roster.members, peerId]);
-    }
-    const { name, secret, owner_key, roster } = this.#group(groupId);
-    return INVITE_PREFIX + Buffer.from(JSON.stringify({ name, secret, owner_key, roster })).toString('base64url');
+  invite(groupId, peerId) {
+    return this.#serialized(async () => {
+      const group = this.#owned(groupId);
+      if (typeof peerId !== 'string' || !/^[0-9a-f]{32}$/.test(peerId)) throw new GroupError('A peer ID is 32 hexadecimal characters');
+      if (!group.roster.members.includes(peerId)) {
+        if (group.roster.members.length >= MAX_GROUP_MEMBERS) throw new GroupError(`A group can have at most ${MAX_GROUP_MEMBERS} members`);
+        await this.#resign(group, [...group.roster.members, peerId]);
+      }
+      const { name, secret, owner_key, roster } = this.#group(groupId);
+      return INVITE_PREFIX + Buffer.from(JSON.stringify({ name, secret, owner_key, roster })).toString('base64url');
+    });
   }
 
-  async remove(groupId, peerId) {
-    const group = this.#owned(groupId);
-    if (peerId === this.#identity.peerId) throw new GroupError('The owner cannot remove itself; leave the group instead');
-    if (!group.roster.members.includes(peerId)) throw new GroupError('That peer is not a member');
-    await this.#resign(group, group.roster.members.filter(member => member !== peerId));
-    this.emit('removed', groupId, peerId);
+  remove(groupId, peerId) {
+    return this.#serialized(async () => {
+      const group = this.#owned(groupId);
+      if (peerId === this.#identity.peerId) throw new GroupError('The owner cannot remove itself; leave the group instead');
+      if (!group.roster.members.includes(peerId)) throw new GroupError('That peer is not a member');
+      await this.#resign(group, group.roster.members.filter(member => member !== peerId));
+      this.emit('removed', groupId, peerId);
+    });
   }
 
-  async join(text) {
-    const invite = readInvite(text);
-    if (!invite || !(await signedByOwner(invite.roster, invite.owner_key))) throw new GroupError('This is not a Sidecar invite, or it was changed after it was made');
-    if (!invite.roster.members.includes(this.#identity.peerId)) {
-      throw new GroupError('This invite was made for another peer. Send your peer ID to whoever invited you and ask for a new one');
-    }
-    const groupId = invite.roster.group_id;
-    if (this.#groups.has(groupId)) {
-      await this.adopt(invite.roster);
+  join(text) {
+    return this.#serialized(async () => {
+      const invite = readInvite(text);
+      if (!invite || !(await signedByOwner(invite.roster, invite.owner_key))) throw new GroupError('This is not a Sidecar invite, or it was changed after it was made');
+      if (!invite.roster.members.includes(this.#identity.peerId)) {
+        throw new GroupError('This invite was made for another peer. Send your peer ID to whoever invited you and ask for a new one');
+      }
+      const groupId = invite.roster.group_id;
+      if (this.#groups.has(groupId)) {
+        await this.#adopt(invite.roster);
+        return groupId;
+      }
+      if (this.#groups.size >= MAX_GROUPS) throw new GroupError(`A node can be in at most ${MAX_GROUPS} groups`);
+      const owner = await importPeerKey(invite.owner_key);
+      await this.#store({ ...invite, group_id: groupId, name: this.#name(invite.name), owner_id: owner.peerId, shared_models: [] });
       return groupId;
-    }
-    if (this.#groups.size >= MAX_GROUPS) throw new GroupError(`A node can be in at most ${MAX_GROUPS} groups`);
-    const owner = await importPeerKey(invite.owner_key);
-    await this.#store({ ...invite, group_id: groupId, name: this.#name(invite.name), owner_id: owner.peerId, shared_models: [] });
-    return groupId;
+    });
   }
 
-  async leave(groupId) {
-    this.#group(groupId);
-    this.#groups.delete(groupId);
-    await this.#save();
+  leave(groupId) {
+    return this.#serialized(async () => {
+      this.#group(groupId);
+      this.#groups.delete(groupId);
+      await this.#save();
+    });
   }
 
-  async share(groupId, names) {
-    const group = this.#group(groupId);
-    if (!Array.isArray(names) || !names.every(name => typeof name === 'string' && name.length <= MAX_NAME_LENGTH)) throw new GroupError('Name the models to share as a list');
-    group.shared_models = [...new Set(names)];
-    await this.#save();
+  share(groupId, names) {
+    return this.#serialized(async () => {
+      const group = this.#group(groupId);
+      if (!Array.isArray(names) || !names.every(name => typeof name === 'string' && name.length <= MAX_NAME_LENGTH)) throw new GroupError('Name the models to share as a list');
+      group.shared_models = [...new Set(names)];
+      await this.#save();
+    });
   }
 
   // Takes a roster a peer passed on if the group's owner signed it and it is newer than the one
   // held. A roster that leaves this node out means it was removed: it leaves the group. Resolves
   // to whether anything changed.
-  async adopt(roster) {
+  adopt(roster) {
+    return this.#serialized(() => this.#adopt(roster));
+  }
+
+  async #adopt(roster) {
     const group = this.#groups.get(roster.group_id);
     if (!group || roster.version <= group.roster.version || !(await signedByOwner(roster, group.owner_key))) return false;
     if (!roster.members.includes(this.#identity.peerId)) {
@@ -219,6 +242,10 @@ export class Groups extends EventEmitter {
     }
     await this.#save();
     return true;
+  }
+
+  close() {
+    return this.#turn.catch(() => {}).then(() => this.#saving.catch(() => {}));
   }
 
   #name(name) {
@@ -252,8 +279,8 @@ export class Groups extends EventEmitter {
   // Through a rename, so a crash never leaves half a file, and chained, so writes land in order.
   async #save() {
     const snapshot = JSON.stringify([...this.#groups.values()], null, 2);
-    this.#saving = this.#saving.then(async () => {
-      await writeFile(`${this.#path}.tmp`, snapshot, { mode: OWNER_ONLY });
+    this.#saving = this.#saving.catch(() => {}).then(async () => {
+      await writeFile(`${this.#path}.tmp`, snapshot, { mode: OWNER_ONLY, flush: true });
       await rename(`${this.#path}.tmp`, this.#path);
     });
     await this.#saving;

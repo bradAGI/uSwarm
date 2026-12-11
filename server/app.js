@@ -15,6 +15,8 @@ import { KeyListener } from './key-listener.js';
 import { loadOrCreateIdentity } from './identity-store.js';
 import { Ledger } from './ledger.js';
 import { ModelFacts } from './model-facts.js';
+import { ModelLibrary } from './model-library.js';
+import { ModelTransfers } from './model-transfer.js';
 import { licenseOf, loadLicenseOverrides } from './licenses.js';
 import { LoadedModels } from './loaded-models.js';
 import { createModerator, loadBlockedTerms } from './moderation.js';
@@ -30,6 +32,7 @@ import { Starter } from './starter.js';
 
 // Enough for any supported verdict; a safety model answers in a few tokens.
 const VERDICT_TOKENS = 16;
+const MODERATION_TIMEOUT_MS = 30_000;
 
 // Starts a node: its engines, its place in the swarm and its local HTTP server.
 // `settings` are saved over the stored ones first. `ollamaUrl` is where a starter model is
@@ -48,8 +51,8 @@ const VERDICT_TOKENS = 16;
 //   setLoginItem(on)  registers the app to start at login; absent where that cannot be done
 // The shell calls `sidecar.shellChanged()` when any of what it reports may have changed.
 // Resolves to { sidecar, url, close }.
-export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings: initial = {}, ollamaUrl = OLLAMA_URL, hubUrl = HUB_URL, replyInactivityMs, countersignTimeoutMs, loadedCheckMs, paymentConfirmationMs, sanctionsRefreshMs, shell = null }) {
-  await mkdir(dataDir, { recursive: true });
+export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings: initial = {}, ollamaUrl = OLLAMA_URL, hubUrl = HUB_URL, hubCache, replyInactivityMs, countersignTimeoutMs, loadedCheckMs, paymentConfirmationMs, sanctionsRefreshMs, shell = null }) {
+  await mkdir(dataDir, { recursive: true, mode: 0o700 });
   const identity = await loadOrCreateIdentity(join(dataDir, 'identity.json'));
   const settings = await SettingsStore.open(join(dataDir, 'settings.json'));
   const cashier = await Cashier.open({ identity, settings, dataDir, confirmationTimeoutMs: paymentConfirmationMs, sanctionsRefreshMs });
@@ -69,7 +72,7 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
   const groups = await Groups.open(join(dataDir, 'groups.json'), identity);
   const spotChecks = await SpotChecks.open(join(dataDir, 'spot-checks.json'), settings);
   const memory = await NetworkMemory.open(join(dataDir, 'network-memory.json'));
-  const facts = await ModelFacts.open(join(dataDir, 'model-facts.json'), { lookup: { baseUrl: hubUrl, enabled: () => settings.get('license_lookup') } });
+  const facts = await ModelFacts.open(join(dataDir, 'model-facts.json'), { hubCache, lookup: { baseUrl: hubUrl, enabled: () => settings.get('license_lookup') } });
   // Each engine is sent its own key only, so one engine never learns another's.
   const keyOf = url => settings.get('engine_keys')[url];
   // A cluster's engine is the node's own, and names no folder of a container.
@@ -81,18 +84,26 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
   const moderator = createModerator({
     blockedTerms: await loadBlockedTerms(join(dataDir, 'blocked-terms.txt')),
     model: () => settings.get('moderation_model') || null,
-    classify: async (model, messages) => {
+    classify: async (model, messages, { signal } = {}) => {
       const local = registry.find(model);
       if (!local) throw new EngineError(`No engine serves the moderation model "${model}"`);
       const verdict = new Reply();
-      await local.engine.infer(local.model.name, { kind: 'chat', messages, max_tokens: VERDICT_TOKENS, temperature: 0 }, { onDelta: delta => verdict.add(delta) });
+      const timeout = AbortSignal.timeout(MODERATION_TIMEOUT_MS);
+      const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+      await local.engine.infer(local.model.name, { kind: 'chat', messages, max_tokens: VERDICT_TOKENS, temperature: 0, thinking: false }, {
+        signal: combined,
+        onDelta: delta => verdict.add(delta),
+      });
       return verdict.text;
     },
   });
   const accounting = new Accounting({ identity, ledger, receipts, settings, countersignTimeoutMs, bought: peerId => cashier.boughtBy(peerId) });
   // Credit counts from the moment the journal holds a settled payment, however the node came to know of it.
   cashier.on('sold', () => accounting.purchased());
-  const network = new PeerNetwork({ identity, settings, registry, accounting, receipts, remembered, moderator, licenses, cashier, loaded, groups, spotChecks, memory, replyInactivityMs });
+  const modelsDir = join(dataDir, 'models');
+  const library = new ModelLibrary({ defaultDir: modelsDir, settings, facts });
+  const transfers = new ModelTransfers({ defaultDir: modelsDir, settings });
+  const network = new PeerNetwork({ identity, settings, registry, accounting, receipts, remembered, moderator, licenses, cashier, loaded, groups, spotChecks, memory, transfers, library, facts, replyInactivityMs });
   const sharing = new SharingGate(settings, shell);
   network.admits = () => sharing.admits();
   const starter = new Starter({ engineUrl: ollamaUrl });
@@ -101,34 +112,62 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
   // The sidecar is made before its keyed server, which answers through it.
   let sidecar = null;
   const keyListener = new KeyListener(() => createKeyServer(sidecar));
-  sidecar = new Sidecar({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, groups, loaded, apiKeys, keyListener, shell });
+  sidecar = new Sidecar({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, groups, loaded, apiKeys, keyListener, transfers, library, hubUrl, shell });
 
   // A fingerprint that took time to work out changes the model's id, and a license that was looked up
   // changes what may be shared and sold; peers and the page are then told.
-  const reidentify = () => sidecar.refreshEngines();
-  facts.on('changed', reidentify);
-  await network.start();
-  await sidecar.refreshEngines();
+  const reidentify = () => Promise.all([
+    sidecar.refreshEngines().catch(e => console.error('[models] could not refresh engines:', e)),
+    library.scan().catch(e => console.error('[library] could not scan models folder:', e)),
+  ]);
+  const completedDownloads = new Set();
+  const onTransferChanged = () => {
+    let newlyDone = false;
+    for (const dl of transfers.list()) {
+      if (dl.status === 'completed' && !completedDownloads.has(dl.model_id)) {
+        completedDownloads.add(dl.model_id);
+        newlyDone = true;
+      }
+    }
+    if (newlyDone) library.scan().catch(e => console.error('[library] could not rescan after download:', e));
+  };
+  const onLibraryChanged = () => {
+    network.republish();
+    sidecar.emit('changed');
+  };
   const server = createHttpServer(sidecar);
-  await new Promise((resolve, reject) => server.once('error', reject).listen(port, host, resolve));
-  // A keyed listener that cannot have its address leaves the rest of the node running; the page says why.
-  try {
-    await keyListener.listen(settings.get('api_listen'));
-  } catch (e) {
-    if (e.syscall !== 'listen') throw e;
-    console.error(`[api keys] the keyed API is not listening: ${e.message}`);
-  }
   let closing = null;
   const shutDown = async () => {
     facts.off('changed', reidentify);
+    transfers.off('changed', onTransferChanged);
+    library.off('changed', onLibraryChanged);
     await facts.close();
-    server.closeAllConnections();
-    await new Promise(resolve => server.close(resolve));
+    if (server.listening) {
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
     await sidecar.stop();
     // The process may exit as soon as this resolves.
-    await Promise.all([accounting.close(), memory.close(), apiKeys.close()]);
-    cashier.close();
+    await Promise.allSettled([transfers.close(), accounting.close(), memory.close(), apiKeys.close(), cashier.close(), spotChecks.close(), groups.close()]);
   };
+  try {
+    facts.on('changed', reidentify);
+    transfers.on('changed', onTransferChanged);
+    library.on('changed', onLibraryChanged);
+    await network.start();
+    await Promise.all([sidecar.refreshEngines(), library.scan()]);
+    await new Promise((resolve, reject) => server.once('error', reject).listen(port, host, resolve));
+    // A keyed listener that cannot have its address leaves the rest of the node running; the page says why.
+    try {
+      await keyListener.listen(settings.get('api_listen'));
+    } catch (e) {
+      if (e.syscall !== 'listen') throw e;
+      console.error(`[api keys] the keyed API is not listening: ${e.message}`);
+    }
+  } catch (e) {
+    await (closing ??= shutDown());
+    throw e;
+  }
   return {
     sidecar,
     url: `http://localhost:${server.address().port}`,

@@ -21,12 +21,18 @@ export class RememberedPeers {
   static async open(path) {
     let stored = {};
     try {
-      stored = JSON.parse(await readFile(path, 'utf8'));
+      const parsed = JSON.parse(await readFile(path, 'utf8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) stored = parsed;
+      else console.warn(`[p2p] ignoring malformed remembered peers in ${path}`);
     } catch (e) {
-      if (e.code !== 'ENOENT') throw e;
+      if (e.code === 'ENOENT') stored = {};
+      else if (e instanceof SyntaxError) console.warn(`[p2p] ignoring corrupt remembered peers in ${path}: ${e.message}`);
+      else throw e;
     }
     const oldest = Date.now() - MAX_AGE_MS;
-    return new RememberedPeers(path, new Map(Object.entries(stored).filter(([, peer]) => peer.seen > oldest)));
+    const valid = Object.entries(stored).filter(([, peer]) =>
+      peer && typeof peer === 'object' && typeof peer.address === 'string' && typeof peer.peer_id === 'string' && Number.isFinite(peer.seen) && peer.seen > oldest);
+    return new RememberedPeers(path, new Map(valid));
   }
 
   list() {
@@ -39,9 +45,9 @@ export class RememberedPeers {
     this.#peers.set(endpointId, { address, peer_id, seen: Date.now() });
     if (this.#peers.size > MAX_REMEMBERED_PEERS) this.#peers.delete(this.#peers.keys().next().value);
     // Writes are chained and go through a rename so a crash never leaves half a file.
-    this.#saving = this.#saving.then(async () => {
+    this.#saving = this.#saving.catch(() => {}).then(async () => {
       const snapshot = JSON.stringify(Object.fromEntries(this.#peers), null, 2);
-      await writeFile(`${this.#path}.tmp`, snapshot);
+      await writeFile(`${this.#path}.tmp`, snapshot, { mode: 0o600, flush: true });
       await rename(`${this.#path}.tmp`, this.#path);
     });
     return this.#saving;

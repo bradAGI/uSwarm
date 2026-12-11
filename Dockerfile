@@ -1,11 +1,17 @@
 FROM node:22-slim
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev
-COPY index.html icon.svg sidecar.png ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
+  && mkdir -p /data \
+  && chown -R node:node /data \
+  && chmod 700 /data
+COPY index.html icon.svg ./
 COPY lib lib
 COPY server server
+USER node
 EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
+  CMD node -e "fetch('http://127.0.0.1:8000/v1/models').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 # Listens on every interface inside the container; the compose file publishes it on loopback only.
 # Arguments given to the container (compose's `command`) are added to these.
 ENTRYPOINT ["node", "server/node.js", "--host", "0.0.0.0", "--data-dir", "/data"]
