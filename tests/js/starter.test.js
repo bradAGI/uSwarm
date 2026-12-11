@@ -120,6 +120,8 @@ test('the page of a node with no model offers P2P/HF pull and open engines witho
   t.after(() => app.close());
   const page = await app.firstWindow();
   await page.locator('#disclaimer-accept-btn').click();
+  const skip = page.locator('#welcome-skip-btn');
+  if (await skip.isVisible()) await skip.click();
   await page.locator('#nav [data-filter="local"]').click();
 
   await page.locator('#starter-pull-hf').waitFor();

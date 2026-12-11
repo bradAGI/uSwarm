@@ -261,6 +261,8 @@ async function openClusterSettings(t, node) {
   t.after(() => app.close());
   const page = await app.firstWindow();
   await page.locator('#disclaimer-accept-btn').click();
+  const skip = page.locator('#welcome-skip-btn');
+  if (await skip.isVisible()) await skip.click();
   await page.locator('#nav [data-view="settings"]').click();
   await page.locator('#settings-tabs [data-section="cluster"]').click();
   return page;

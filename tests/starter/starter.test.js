@@ -108,6 +108,8 @@ test('a download can be canceled, and the page downloads a starter model with it
   t.after(() => app.close());
   const page = await app.firstWindow();
   await page.locator('#disclaimer-accept-btn').click();
+  const skip = page.locator('#welcome-skip-btn');
+  if (await skip.isVisible().catch(() => false)) await skip.click();
   await page.locator('#nav [data-filter="local"]').click();
   const download = page.locator(`[data-starter-pull="${MODEL.name}"]`);
   await download.waitFor();

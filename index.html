@@ -556,7 +556,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .prose strong { color: var(--text-primary); }
 #loading-overlay { position: fixed; inset: 0; z-index: 200; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; background: var(--bg-base); text-align: center; }
 #loading-overlay .brand { width: auto; font-size: 24px; }
-#welcome-screen { position: fixed; inset: 0; z-index: 150; display: grid; grid-template-rows: auto 1fr auto; justify-items: center; gap: 12px; padding: 28px 24px 22px; color: var(--text-primary); text-align: center; overflow-y: auto;
+#welcome-screen { position: fixed; inset: 0; z-index: 150; display: flex; padding: 28px 24px 22px; color: var(--text-primary); text-align: center; overflow-y: auto;
   --w-ink: light-dark(#1b2534, #eef2f6); --w-metal: light-dark(#647184, #93a1b2); --w-tank: light-dark(#1f62ad, #3d86dc); --w-node: light-dark(#1b2534, #ffffff);
   --w-line: light-dark(rgba(31,98,173,0.30), rgba(150,195,255,0.28)); --w-ring: light-dark(rgba(31,98,173,0.14), rgba(150,195,255,0.12));
   --w-ground: light-dark(#e3eaf2, #1c2634); --w-shadow: light-dark(rgba(27,37,52,0.16), rgba(0,0,0,0.45)); --w-star: light-dark(0, 0.55); --w-beam: light-dark(0.5, 0.6); --w-glass: light-dark(#7fb2e6, #bcdcff);
@@ -564,6 +564,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
     radial-gradient(60% 46% at 50% 36%, light-dark(rgba(31,98,173,0.13), rgba(46,118,214,0.24)), transparent 72%),
     radial-gradient(120% 90% at 50% 50%, transparent 55%, light-dark(rgba(27,37,52,0.06), rgba(0,0,0,0.38))),
     light-dark(#fbfcfd, #13161a); }
+.welcome-step { flex: 1; display: grid; grid-template-rows: auto 1fr auto; justify-items: center; gap: 12px; min-width: 0; }
 .welcome-brand { display: inline-flex; align-items: center; gap: 9px; font: 650 15px/1 var(--display); letter-spacing: -0.01em; color: var(--text-secondary); }
 .welcome-brand img { width: 26px; height: 26px; display: block; }
 .welcome-main { align-self: center; display: flex; flex-direction: column; align-items: center; width: 100%; }
@@ -582,9 +583,58 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .welcome-details { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px 22px; width: min(720px, 100%); padding: 14px 18px; border: 1px solid var(--border); border-radius: 10px; background: light-dark(rgba(255,255,255,0.7), rgba(255,255,255,0.04)); color: var(--text-secondary); font-size: 12px; line-height: 1.5; text-align: left; }
 .welcome-details[hidden] { display: none; }
 .welcome-details strong { display: block; margin-bottom: 2px; color: var(--text-primary); }
+.welcome-step { animation: w-step 0.22s ease-out; }
+.welcome-step:focus-visible { outline: none; }
+@keyframes w-step { from { opacity: 0; transform: translateY(6px); } }
+.welcome-bar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; width: 100%; margin-top: -10px; }
+.welcome-bar button, .welcome-skip { border: 0; background: none; color: var(--text-muted); font: 500 13px var(--sans); cursor: pointer; }
+.welcome-bar button { justify-self: start; height: 28px; padding: 0 8px; border-radius: 6px; }
+.welcome-bar button:last-child { justify-self: end; }
+.welcome-bar button:hover { background: var(--bg-hover); color: var(--text-primary); }
+.welcome-dots { display: flex; gap: 7px; }
+.welcome-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--border-active); opacity: 0.6; }
+.welcome-dots i.on { background: var(--accent); opacity: 1; transform: scale(1.35); }
+.welcome-emblem { display: block; width: 190px; height: auto; aspect-ratio: 180 / 104; }
+.welcome-step:not([data-welcome-step="1"]) .welcome-title { margin-top: 10px; }
+.welcome-step:not([data-welcome-step="1"]) .welcome-lede { max-width: 470px; }
+.welcome-card { display: flex; flex-direction: column; width: min(620px, 100%); margin-top: 30px; border: 1px solid var(--border); border-radius: 10px; background: light-dark(rgba(255,255,255,0.75), rgba(255,255,255,0.045)); box-shadow: 0 1px 2px light-dark(rgba(27,37,52,0.05), rgba(0,0,0,0.3)); text-align: left; }
+.welcome-card > * { padding: 13px 16px; }
+.welcome-card > * + * { border-top: 1px solid var(--border); }
+.welcome-card-section { display: flex; flex-direction: column; gap: 6px; }
+.welcome-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.welcome-card-name { display: inline-flex; align-items: center; gap: 7px; margin-right: auto; font-size: 14px; color: var(--text-secondary); }
+.welcome-card-name strong { color: var(--text-primary); font-weight: 650; }
+.welcome-card-name svg { flex: none; width: 15px; height: 15px; }
+.welcome-pill { padding: 1px 7px; border-radius: 999px; background: var(--bg-raised); font: 500 11px var(--sans); color: var(--text-secondary); }
+.welcome-card-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.welcome-card-tags span { padding: 1px 6px; border: 1px solid var(--border-active); border-radius: 5px; font: 500 11px var(--mono); color: var(--text-secondary); }
+.welcome-card-tags .welcome-ready { border-color: transparent; background: var(--green-soft); color: var(--green); font: 600 11.5px var(--sans); }
+.welcome-card-tags .btn { height: 22px; border-radius: 5px; }
+.welcome-card p { font-size: 13.5px; line-height: 1.5; color: var(--text-secondary); }
+.welcome-status { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--text-muted); }
+.welcome-status[data-tone="ok"] { color: var(--text-secondary); }
+.welcome-status[data-tone="ok"]::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
+.welcome-status[data-tone="err"] { color: var(--red); }
+#welcome-downloading { margin-top: 16px; }
+.welcome-toggle { display: flex; align-items: center; gap: 16px; cursor: pointer; }
+.welcome-toggle[hidden] { display: none; }
+.welcome-toggle > span { flex: 1; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.welcome-toggle strong { font-size: 13.5px; font-weight: 600; color: var(--text-primary); }
+.welcome-toggle small { font-size: 12.5px; line-height: 1.45; color: var(--text-muted); }
+.welcome-toggle input { appearance: none; flex: none; position: relative; width: 36px; height: 21px; margin: 0; border-radius: 999px; background: light-dark(#c3c9d0, #4a525b); cursor: pointer; transition: background 0.15s ease; }
+.welcome-toggle input::after { content: ''; position: absolute; top: 2px; left: 2px; width: 17px; height: 17px; border-radius: 50%; background: #ffffff; box-shadow: 0 1px 2px rgba(0,0,0,0.3); transition: transform 0.15s ease; }
+.welcome-toggle input:checked { background: var(--select); }
+.welcome-toggle input:checked::after { transform: translateX(15px); }
+.welcome-toggle input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.welcome-cta-size { margin-left: 10px; font-weight: 500; opacity: 0.72; }
+.welcome-step:not([data-welcome-step="1"]) .welcome-cta { margin-top: 28px; }
+.welcome-cta:disabled { filter: saturate(0.6) brightness(0.9); cursor: default; transform: none; }
+.welcome-error { max-width: 520px; margin-top: 12px; font-size: 13px; }
+.welcome-skip { margin-top: 14px; padding: 2px 4px; font-size: 12.5px; text-decoration: underline; text-underline-offset: 2px; }
+.welcome-skip:hover { color: var(--text-primary); }
 .w-pulse { animation: w-pulse 3.2s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
 @keyframes w-pulse { 50% { transform: scale(1.5); opacity: 0.4; } }
-@media (prefers-reduced-motion: reduce) { .w-pulse { animation: none; } .welcome-cta { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .w-pulse, .welcome-step { animation: none; } .welcome-cta, .welcome-toggle input, .welcome-toggle input::after { transition: none; } }
 @media (max-height: 640px) { .welcome-art { width: min(440px, 100%); } .welcome-title { font-size: 36px; } }
 
 /* Narrow windows: the sidebar becomes a row of tabs and the lists keep only their main columns. */
@@ -1171,6 +1221,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 </footer>
 
 <div id="welcome-screen" role="dialog" aria-modal="true" aria-labelledby="welcome-heading" hidden>
+  <div class="welcome-step" data-welcome-step="1" tabindex="-1">
   <div class="welcome-brand">
     <img src="icon.svg" alt="" aria-hidden="true">
     <span>Sidecar</span>
@@ -1291,6 +1342,91 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   </div>
   <p class="welcome-terms">By continuing you agree to the <button type="button" class="link-btn" id="welcome-terms-toggle">Terms &amp; Privacy Notice</button>.</p>
   <p class="welcome-version" id="welcome-version">Version 3.1.0</p>
+  </div>
+  </div>
+  <!-- What the emblems of the later steps share. Zero-sized rather than hidden, so that its gradients still paint. -->
+  <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+    <defs>
+      <linearGradient id="w2-pod" x1="0" x2="0" y1="65" y2="104" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stop-color="#7fdc8a"/><stop offset="1" stop-color="#2e9a45"/>
+      </linearGradient>
+      <linearGradient id="w2-chip" x1="0" x2="0" y1="30" y2="70" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stop-color="#4f97e8"/><stop offset="1" stop-color="#1f62ad"/>
+      </linearGradient>
+      <!-- The sidecar alone; the wheel and the tub are the hero's own shapes. Its passenger is drawn before it. -->
+      <g id="w-pod-emblem">
+        <path d="M86 66V62C86 59.5 88 58 90.5 58C93.5 58 96 59.5 96 62V66Z" fill="#17602b"/>
+        <path d="M151 68.6C149.5 60 142.5 53 132 51.2Q129 50.8 129.3 53.6C131 57.5 131.8 61.5 131.2 65.3Z" fill="var(--w-glass)" fill-opacity="0.36" stroke="var(--w-glass)" stroke-width="1.7" stroke-linejoin="round"/>
+        <use href="#w-pod-shape" fill="url(#w2-pod)"/>
+        <path d="M84 65Q108 71.5 131 65Z" fill="#17602b"/>
+        <path d="M60 70H128C144 70 157 74.5 164 81" fill="none" stroke="#fff" stroke-opacity="0.42" stroke-width="2" stroke-linecap="round"/>
+        <path d="M36 87H158" fill="none" stroke="#e9eef3" stroke-width="2.2" stroke-linecap="round"/>
+        <circle cx="162.5" cy="87" r="3" fill="#f5b63f"/><circle cx="162.5" cy="87" r="3" fill="none" stroke="#e9eef3" stroke-width="1"/>
+        <circle cx="72" cy="92" r="19" fill="#17602b"/>
+        <use href="#w-wheel" transform="translate(72 92) scale(0.808)"/>
+        <path d="M48.5 100.6A25 25 0 0 1 96.9 89.8" fill="none" stroke="#1f7a35" stroke-width="8" stroke-linecap="round"/>
+        <path d="M48.5 100.6A25 25 0 0 1 96.9 89.8" fill="none" stroke="#56c96a" stroke-width="5" stroke-linecap="round"/>
+      </g>
+    </defs>
+  </svg>
+  <div class="welcome-step" data-welcome-step="2" tabindex="-1" hidden>
+  <div class="welcome-bar">
+    <button type="button" id="welcome-back-btn">← Back</button>
+    <span class="welcome-dots" role="img" aria-label="Step 2 of 3"><i></i><i class="on"></i><i></i></span>
+    <button type="button" id="welcome-skip-btn">Skip →</button>
+  </div>
+  <div class="welcome-main">
+  <svg class="welcome-emblem" viewBox="10 18 180 104" aria-hidden="true">
+    <ellipse cx="100" cy="114" rx="78" ry="4" fill="var(--w-shadow)"/>
+    <g transform="rotate(-7 110 52)">
+      <rect x="94" y="34" width="34" height="36" rx="7" fill="url(#w2-chip)"/>
+      <path d="M103 47L118 43.5L113.5 58Z" fill="none" stroke="#fff" stroke-opacity="0.7" stroke-width="1.4" stroke-linejoin="round"/>
+      <circle cx="103" cy="47" r="2.6" fill="#fff"/><circle cx="118" cy="43.5" r="2.6" fill="#fff"/><circle cx="113.5" cy="58" r="2.6" fill="#f5b63f"/>
+    </g>
+    <use href="#w-pod-emblem"/>
+  </svg>
+  <h1 class="welcome-title">Engine &amp; first model</h1>
+  <p class="welcome-lede">Sidecar needs a local engine and a model to run on this device or share with peers.</p>
+  <div class="welcome-card">
+    <div class="welcome-card-section" id="welcome-engine"></div>
+    <div class="welcome-card-section">
+      <div class="welcome-card-head">
+        <span class="welcome-card-name"><span><span id="welcome-model-publisher"></span> / <strong id="welcome-model-name"></strong></span>
+          <svg viewBox="0 0 16 16" role="img" aria-label="Published by the model's own maker"><circle cx="8" cy="8" r="8" fill="var(--w-tank)"/><path d="M4.6 8.3L7 10.6L11.4 5.8" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <span class="welcome-card-tags" id="welcome-model-tags"></span>
+      </div>
+      <p>Fast 4B reasoning and tool-calling model. Pulls over P2P when peers seed it, or verified HTTPS.</p>
+    </div>
+  </div>
+  <button type="button" class="welcome-cta" id="welcome-download-btn"></button>
+  <p class="welcome-error status-msg err" id="welcome-error" role="alert" hidden></p>
+  <button type="button" class="welcome-skip" id="welcome-next-btn">Continue without downloading →</button>
+  </div>
+  <div></div>
+  </div>
+  <div class="welcome-step" data-welcome-step="3" tabindex="-1" hidden>
+  <div class="welcome-bar">
+    <button type="button" id="welcome-back-3">← Back</button>
+    <span class="welcome-dots" role="img" aria-label="Step 3 of 3"><i></i><i></i><i class="on"></i></span>
+    <button type="button" id="welcome-skip-btn-3">Skip →</button>
+  </div>
+  <div class="welcome-main">
+  <svg class="welcome-emblem" viewBox="10 18 180 104" aria-hidden="true">
+    <ellipse cx="100" cy="114" rx="78" ry="4" fill="var(--w-shadow)"/>
+    <g transform="rotate(-7 110 52)">
+      <path d="M111 30L127 36V50C127 60.5 120 67 111 71C102 67 95 60.5 95 50V36Z" fill="url(#w2-chip)" stroke-linejoin="round"/>
+      <path d="M103.5 49.5L109 55L119 43.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <use href="#w-pod-emblem"/>
+  </svg>
+  <h1 class="welcome-title">Preferences &amp; privacy</h1>
+  <p class="welcome-lede">Choose how Sidecar connects to peers and runs on this device.</p>
+  <div class="welcome-card" id="welcome-toggles"></div>
+  <p class="welcome-status" id="welcome-downloading" data-tone="ok" hidden></p>
+  <button type="button" class="welcome-cta" id="welcome-finish-btn">Continue to Sidecar →</button>
+  <p class="welcome-error status-msg err" id="welcome-error-3" role="alert" hidden></p>
+  </div>
+  <div></div>
   </div>
 </div>
 
@@ -1572,6 +1708,8 @@ function applyState(next) {
     renderPayments();
   }
   renderPaymentsStatus();
+  if (!$('welcome-screen').hidden && welcomeStep === 2) renderWelcomeEngine();
+  if (first && !$('welcome-screen').hidden && welcomeStep === 3) fillWelcomeToggles();
   if (first) {
     renderModelPicker();
     renderManagedEngine();
@@ -6806,12 +6944,90 @@ applyTheme(Object.hasOwn(THEMES, savedTheme) ? savedTheme : 'system');
 // ============================================================
 // First run (LM Studio-inspired full-window welcome screen)
 // ============================================================
-const DISCLAIMER_KEY = 'sidecar_welcome_v3_1';
+const DISCLAIMER_KEY = 'sidecar_welcome_v3_2';
+// The model the second step offers: the file as its repository lists it (size read 2026-12-11).
+const FIRST_MODEL = {
+  publisher: 'Qwen',
+  name: 'Qwen3-4B',
+  repo: 'Qwen/Qwen3-4B-GGUF',
+  revision: 'main',
+  file: 'Qwen3-4B-Q4_K_M.gguf',
+  bytes: 2_497_280_256,
+  tags: ['Q4_K_M', '4B', 'Apache-2.0'],
+};
+// The settings the third step offers, each shown only where it applies.
+const WELCOME_TOGGLES = [
+  { id: 'w-privacy-relay', setting: 'privacy_relay_only', title: 'Relay-only privacy mode', hint: 'Route peer traffic through encrypted iroh relays to hide your IP address and nickname.', shown: () => true },
+  { id: 'w-share-new', setting: 'share_new_models', title: 'Share open-license models automatically', hint: 'Offer each new model whose license is known to allow sharing to peers, and earn credit.', shown: () => true },
+  { id: 'w-seed-files', setting: 'share_model_files', title: 'Seed downloaded model files', hint: 'Let connected peers download the verified model files you share.', shown: () => !state.shell },
+  { id: 'w-start-login', setting: 'start_at_login', title: 'Start Sidecar at login', hint: 'Launch quietly in the menu bar when you log in.', shown: () => Boolean(state.shell?.can_start_at_login) },
+  { id: 'w-auto-update', setting: 'auto_update', title: 'Check for updates automatically', hint: 'Download verified GitHub Releases in the background and install on restart.', shown: () => Boolean(state.shell) },
+];
+$('welcome-model-publisher').textContent = FIRST_MODEL.publisher;
+$('welcome-model-name').textContent = FIRST_MODEL.name;
+$('welcome-model-tags').innerHTML = FIRST_MODEL.tags.map(tag => `<span>${esc(tag)}</span>`).join('');
+$('welcome-toggles').innerHTML = WELCOME_TOGGLES.map(t => `<label class="welcome-toggle" for="${t.id}"><span><strong>${esc(t.title)}</strong><small>${esc(t.hint)}</small></span><input type="checkbox" id="${t.id}"></label>`).join('');
+
+let welcomeStep = 1;
+let welcomeStartedDownload = false;
+
+const engineToInstall = () => Boolean(state?.managed_engine && !state.managed_engine.installed && state.managed_engine.status !== 'installing');
+
+function welcomeEngineStatus(m) {
+  if (!m) return ['muted', 'Not available on this node. Add an engine of your own under Engines.'];
+  if (m.status === 'running') return ['ok', 'Running'];
+  if (m.status === 'installing') return ['muted', `Installing… ${m.progress ?? 0}%`];
+  if (m.installed) return ['ok', m.source === 'managed' && m.version ? `Installed · ${m.version}` : `Ready (${m.source_label ?? 'system'})`];
+  if (m.status === 'error') return ['err', m.error ?? 'Could not be installed'];
+  return ['muted', 'Not installed yet — installs automatically when you download below'];
+}
+
+// The engine row and the button's wording follow the node's state while the second step shows.
+function renderWelcomeEngine() {
+  const m = state?.managed_engine;
+  const [tone, text] = welcomeEngineStatus(m);
+  const action = m?.installed || m?.status === 'running'
+    ? '<span class="welcome-ready">✓ Ready</span>'
+    : engineToInstall() ? '<button type="button" class="btn btn-sm" id="welcome-install-engine-btn">Install</button>' : '';
+  $('welcome-engine').innerHTML = `<div class="welcome-card-head">
+    <span class="welcome-card-name"><strong>llama-server</strong><span class="welcome-pill">Managed</span></span>
+    <span class="welcome-card-tags"><span>GGUF</span>${action}</span>
+  </div>
+  <p class="welcome-status" data-tone="${tone}">${esc(text)}</p>`;
+  $('welcome-download-btn').innerHTML = `↓ ${engineToInstall() ? 'Install engine &amp; download' : 'Download'} ${esc(FIRST_MODEL.name)}<span class="welcome-cta-size">${fmtSize(FIRST_MODEL.bytes)}</span>`;
+}
+
+function fillWelcomeToggles() {
+  for (const t of WELCOME_TOGGLES) {
+    $(t.id).closest('.welcome-toggle').hidden = !state || !t.shown();
+    $(t.id).checked = Boolean(state?.settings[t.setting]);
+  }
+  $('welcome-downloading').hidden = !welcomeStartedDownload;
+  $('welcome-downloading').textContent = `Downloading ${FIRST_MODEL.name} in the background — Transfers will open next.`;
+}
+
+function showWelcomeStep(step) {
+  welcomeStep = step;
+  for (const id of ['welcome-error', 'welcome-error-3']) $(id).hidden = true;
+  if (step === 2) renderWelcomeEngine();
+  if (step === 3) fillWelcomeToggles();
+  for (const el of document.querySelectorAll('[data-welcome-step]')) {
+    el.hidden = el.dataset.welcomeStep !== String(step);
+    // The step itself takes the focus, so that Tab starts at its top and no button is ringed unasked.
+    if (!el.hidden) el.focus();
+  }
+}
 
 function openWelcomeScreen() {
+  welcomeStartedDownload = false;
   $('welcome-details').hidden = true;
   $('welcome-screen').hidden = false;
-  $('disclaimer-accept-btn').focus();
+  showWelcomeStep(1);
+}
+
+function closeWelcomeScreen() {
+  storage.write(DISCLAIMER_KEY, 1);
+  $('welcome-screen').hidden = true;
 }
 
 function showDisclaimer() {
@@ -6819,12 +7035,69 @@ function showDisclaimer() {
   openWelcomeScreen();
 }
 
+// The engine's whole download is awaited by the node, so nothing here waits for it: the row
+// follows the pushed state, and a failure arrives there as the engine's own error.
+function installWelcomeEngine() {
+  api('POST', '/api/managed-engine/install', {}).then(applyState, err => console.warn(`Managed engine install: ${err.message}`));
+}
+
 $('disclaimer-accept-btn').addEventListener('click', () => {
   storage.write(DISCLAIMER_KEY, 1);
-  $('welcome-screen').hidden = true;
+  showWelcomeStep(2);
 });
 $('welcome-terms-toggle').addEventListener('click', () => {
   $('welcome-details').hidden = !$('welcome-details').hidden;
+});
+$('welcome-back-btn').addEventListener('click', () => showWelcomeStep(1));
+$('welcome-back-3').addEventListener('click', () => showWelcomeStep(2));
+$('welcome-skip-btn').addEventListener('click', closeWelcomeScreen);
+$('welcome-skip-btn-3').addEventListener('click', closeWelcomeScreen);
+$('welcome-next-btn').addEventListener('click', () => showWelcomeStep(3));
+$('welcome-engine').addEventListener('click', e => {
+  if (e.target.closest('#welcome-install-engine-btn')) installWelcomeEngine();
+});
+$('welcome-download-btn').addEventListener('click', async e => {
+  const button = e.currentTarget;
+  button.disabled = true;
+  $('welcome-error').hidden = true;
+  if (engineToInstall()) installWelcomeEngine();
+  try {
+    const { repo, revision, file } = FIRST_MODEL;
+    const pulled = await api('POST', '/api/models/pull-hf', { repo, revision, file });
+    applyState(pulled.state);
+    welcomeStartedDownload = true;
+    showWelcomeStep(3);
+  } catch (err) {
+    $('welcome-error').textContent = err.message;
+    $('welcome-error').hidden = false;
+  } finally {
+    button.disabled = false;
+  }
+});
+$('welcome-toggles').addEventListener('change', () => { $('welcome-error-3').hidden = true; });
+$('welcome-finish-btn').addEventListener('click', async e => {
+  const button = e.currentTarget;
+  const changed = state ? WELCOME_TOGGLES.filter(t => t.shown() && $(t.id).checked !== Boolean(state.settings[t.setting])) : [];
+  button.disabled = true;
+  $('welcome-error-3').hidden = true;
+  try {
+    if (changed.length) {
+      applyState(await api('PUT', '/api/settings', Object.fromEntries(changed.map(t => [t.setting, $(t.id).checked]))));
+      fillSettings();
+    }
+  } catch (err) {
+    $('welcome-error-3').textContent = Object.values(err.errors ?? {}).join('; ') || err.message;
+    $('welcome-error-3').hidden = false;
+    return;
+  } finally {
+    button.disabled = false;
+  }
+  closeWelcomeScreen();
+  if (!welcomeStartedDownload) return;
+  discoverTab = 'transfers';
+  switchView('discover');
+  discoverPaneControl.expand();
+  renderDiscover();
 });
 $('show-welcome-btn')?.addEventListener('click', openWelcomeScreen);
 

@@ -280,6 +280,8 @@ test('UI prominently surfaces ready updates via top banner, toolbar CTA, and sta
   await page.locator('#update-banner').waitFor({ state: 'visible' });
   const ack = page.locator('#disclaimer-accept-btn');
   if (await ack.isVisible()) await ack.click();
+  const skip = page.locator('#welcome-skip-btn');
+  if (await skip.isVisible()) await skip.click();
 
   assert.equal(await page.locator('#update-banner-title').textContent(), 'Sidecar v3.2.0 is ready to install');
   assert.equal(await page.locator('#update-banner-notes').getAttribute('href'), 'https://github.com/bradAGI/sidecar/releases/tag/v3.2.0');
@@ -300,4 +302,48 @@ test('UI prominently surfaces ready updates via top banner, toolbar CTA, and sta
     page.locator('#toolbar-update').click(),
   ]);
   assert.equal(installed, 1);
+});
+
+test('3-screen onboarding steps through Welcome, Engine & First Model, and Preferences & Privacy', async t => {
+  const shell = {
+    version: '3.1.0',
+    canStartAtLogin: true,
+    idleSeconds: () => 0,
+    onBattery: () => false,
+    updates: () => ({ status: 'idle', version: null }),
+    checkForUpdates: () => {},
+    installUpdate: () => {},
+  };
+  const node = await startNode(t, { ...ALONE, iroh_relays: ['https://relay.example.com'], nickname: 'Onboarder' }, undefined, { shell });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1240, height: 860 } });
+  await page.goto(node.url);
+  await page.locator('#nav button').first().waitFor();
+
+  // Step 1: Welcome
+  await page.locator('#disclaimer-accept-btn').waitFor({ state: 'visible' });
+  await page.locator('#disclaimer-accept-btn').click();
+
+  // Step 2: Engine & first model
+  await page.locator('#welcome-engine').waitFor({ state: 'visible' });
+  assert.match(await page.locator('#welcome-engine').textContent(), /llama-server/);
+  assert.equal(await page.locator('#welcome-model-name').textContent(), 'Qwen3-4B');
+  await page.locator('#welcome-next-btn').click();
+
+  // Step 3: Preferences & privacy (desktop shell exposes login + auto-update toggles)
+  await page.locator('#welcome-toggles').waitFor({ state: 'visible' });
+  await page.locator('label[for="w-privacy-relay"]').click();
+  await page.locator('label[for="w-share-new"]').click();
+  await page.locator('label[for="w-auto-update"]').click();
+  await Promise.all([
+    page.waitForResponse(res => res.url().endsWith('/api/settings') && res.request().method() === 'PUT' && res.status() === 200),
+    page.locator('#welcome-finish-btn').click(),
+  ]);
+  await page.locator('#welcome-screen').waitFor({ state: 'hidden' });
+
+  const saved = (await (await fetch(`${node.url}/api/state`)).json()).settings;
+  assert.equal(saved.privacy_relay_only, true);
+  assert.equal(saved.share_new_models, true);
+  assert.equal(saved.auto_update, true);
 });

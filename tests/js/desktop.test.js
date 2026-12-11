@@ -62,6 +62,8 @@ async function acceptNotice(page) {
   const notice = page.locator('#disclaimer-accept-btn');
   await page.locator('#nav button').first().waitFor();
   if (await notice.isVisible()) await notice.click();
+  const skip = page.locator('#welcome-skip-btn');
+  if (await skip.isVisible()) await skip.click();
 }
 
 // Opens one section of the Settings view.
