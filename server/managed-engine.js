@@ -242,6 +242,7 @@ export class ManagedEngine extends EventEmitter {
   #availableModels = [];
   #child = null;
   #installTask = null;
+  #installAbort = null;
   #stopping = false;
 
   constructor({
@@ -274,10 +275,19 @@ export class ManagedEngine extends EventEmitter {
   }
 
   state() {
+    const sourceLabel = this.#source === 'managed'
+      ? 'Sidecar managed'
+      : this.#source === 'system'
+        ? (this.#binaryPath?.includes('/homebrew/') ? 'Homebrew' : 'System')
+        : null;
     return {
       status: this.#status,
       installed: Boolean(this.#binaryPath),
       source: this.#source,
+      source_label: sourceLabel,
+      binary_path: this.#binaryPath,
+      platform: this.#platform,
+      arch: this.#arch,
       version: this.#version,
       progress: this.#progress,
       url: this.#url,
@@ -322,10 +332,38 @@ export class ManagedEngine extends EventEmitter {
   // Downloads and extracts the official `ggml-org/llama.cpp` release binary into `dataDir/engines/llama-cpp/`.
   async install({ signal } = {}) {
     if (this.#installTask) return this.#installTask;
-    this.#installTask = this.#doInstall({ signal }).finally(() => {
+    const ac = new AbortController();
+    this.#installAbort = ac;
+    const combined = signal ? AbortSignal.any([signal, ac.signal]) : ac.signal;
+    this.#installTask = this.#doInstall({ signal: combined }).finally(() => {
+      if (this.#installAbort === ac) this.#installAbort = null;
       this.#installTask = null;
     });
     return this.#installTask;
+  }
+
+  cancelInstall() {
+    if (this.#installAbort) {
+      this.#installAbort.abort();
+      this.#installAbort = null;
+    }
+    return this.state();
+  }
+
+  async uninstall() {
+    await this.stop();
+    if (this.#source !== 'managed') {
+      throw new ManagedEngineError(409, 'Only Sidecar-managed llama-server copies can be uninstalled here');
+    }
+    await rm(this.#installDir, { recursive: true, force: true });
+    this.#binaryPath = null;
+    this.#source = null;
+    this.#version = null;
+    this.#error = null;
+    this.#status = 'not_installed';
+    await this.#detectBinary();
+    this.emit('changed');
+    return this.state();
   }
 
   async #doInstall({ signal }) {
@@ -414,14 +452,16 @@ export class ManagedEngine extends EventEmitter {
         throw e;
       }
 
-      // Verify SHA-256 digest when provided by GitHub Releases API (`sha256:<64-hex>`).
+      // Require a published SHA-256 digest from GitHub Releases API (`sha256:<64-hex>`) — never run an unverified binary.
       const digestMatch = typeof asset.digest === 'string' && /^sha256:([0-9a-f]{64})$/i.exec(asset.digest.trim());
-      if (digestMatch) {
-        const actual = hash.digest('hex');
-        if (actual !== digestMatch[1].toLowerCase()) {
-          await unlink(archivePath).catch(() => {});
-          throw new ManagedEngineError(502, 'Downloaded llama-server archive failed SHA-256 verification');
-        }
+      if (!digestMatch) {
+        await unlink(archivePath).catch(() => {});
+        throw new ManagedEngineError(502, 'Release did not publish a SHA-256 checksum; refusing unverified binary');
+      }
+      const actual = hash.digest('hex');
+      if (actual !== digestMatch[1].toLowerCase()) {
+        await unlink(archivePath).catch(() => {});
+        throw new ManagedEngineError(502, 'The download did not match its published checksum and was deleted.');
       }
 
       const extractDir = join(this.#installDir, 'bin');

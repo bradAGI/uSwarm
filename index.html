@@ -200,19 +200,27 @@ tr[data-self] td { font-weight: 600; }
 .empty strong { color: var(--text-primary); }
 .empty p + p { margin-top: 6px; }
 .note { padding: 8px 12px; font-size: 12px; color: var(--text-secondary); }
-/* The offer of a first model, where the list of models is empty. */
-#models-empty { max-width: 760px; }
-#models-empty[data-starter="true"] { max-width: none; min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 28px 20px; }
-#models-empty .setup { width: min(620px, 100%); box-shadow: var(--shadow); }
-#models-empty .setup-head h2 { color: var(--text-primary); }
-#models-empty .setup-head p { margin-top: 4px; color: var(--text-secondary); }
-#models-empty .setup-step { align-items: flex-start; }
-#models-empty .setup-step p { margin-top: 3px; color: var(--text-secondary); font-size: 12.5px; }
-#models-empty .setup-cmd { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
-#models-empty .starter-action { margin-top: 10px; }
-#models-empty > * + * { margin-top: 8px; }
-#models-empty table { border: 1px solid var(--border); color: var(--text-primary); }
-#models-empty th { position: static; }
+/* Full-width uTorrent 2-panel onboarding when no local model is running yet. */
+#models-empty { max-width: none; padding: 0; }
+#models-empty[data-starter="true"] { display: flex; flex-direction: column; padding: 0; }
+.setup-workspace { display: flex; flex-direction: column; width: 100%; }
+.setup-panel { display: flex; flex-direction: column; border-bottom: 1px solid var(--border); background: var(--bg-surface); }
+.panel-strip { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 3px 10px; background: var(--bg-raised); border-bottom: 1px solid var(--border); font-size: 12px; }
+.panel-strip strong { font: 600 11px var(--sans); letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-primary); }
+.panel-strip .muted { font-size: 12px; }
+.form .panel-strip select, .panel-strip select { width: auto; height: 22px; padding: 0 22px 0 6px; border: 1px solid var(--border-active); border-radius: 2px; background: var(--bg-surface); color: var(--text-primary); font-size: 11.5px; line-height: 20px; max-width: 280px; }
+.panel-num { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 2px; background: var(--select); color: #ffffff; font: 700 10.5px/1 var(--mono); flex: none; }
+.panel-num[data-done="true"] { background: var(--green); }
+.panel-empty { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 12px; color: var(--text-secondary); font-size: 12.5px; }
+.panel-empty-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.engine-table th.col-action, .engine-table td.col-action { width: 132px; max-width: none; text-align: right; }
+.engine-table td.col-action .btn { min-width: 82px; justify-content: center; }
+.engine-table td.col-status { width: 220px; max-width: 240px; }
+.engine-table td.col-models { width: 72px; }
+.engine-table td.col-addr { width: 190px; }
+.engine-table .engine-name { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--text-primary); }
+.engine-table .engine-sub { margin-left: 6px; font-size: 11.5px; font-weight: 400; color: var(--text-muted); }
+.engine-card-wrap { grid-column: 1 / -1; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--bg-surface); }
 .starter-action { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 a.btn { text-decoration: none; }
 code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font: 400 12px var(--mono); }
@@ -878,7 +886,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       </div>
 
       <div class="group" data-section="engines" role="tabpanel" hidden>
-        <div class="managed-card" id="managed-engine-box"></div>
+        <div class="engine-card-wrap" id="managed-engine-box"></div>
         <label>External engines</label><div class="choices" id="engine-choices"></div>
         <p class="hint">Engines running here at their usual addresses are listed for you.</p>
         <label for="engine-address">Add one by address</label>
@@ -1836,49 +1844,164 @@ function starterModels({ models, pull }) {
   }).join('')}</tbody></table>`;
 }
 
-function starterPanel() {
-  const otherEngines = starter?.other_engines ?? [];
-  const managed = state?.managed_engine;
-  const error = starterError ? `<p class="status-msg err">${esc(starterError)}</p>` : '';
-  const detected = otherEngines.length
-    ? otherEngines.map(engine =>
-      `<div class="setup-cmd"><span class="muted">${esc(engine.name)}:</span><code>${esc(engine.start_command)}</code><button type="button" class="btn btn-sm" data-copy="${esc(engine.start_command)}">Copy</button></div>`).join('')
-    : '<p>Sidecar can install and run <code>llama-server</code> automatically for any GGUF model you download, or connect any OpenAI-compatible server.</p>';
-  const managedBtn = managed?.status === 'installing'
-    ? `<button type="button" class="btn" disabled>Installing llama-server${typeof managed.progress === 'number' ? ` (${managed.progress}%)` : '…'}</button>`
-    : managed?.installed && managed?.available_models?.length
-      ? `<button type="button" class="btn btn-primary" data-managed-start="${esc(managed.available_models[0].path)}">▶ Run ${esc(managed.available_models[0].name)}</button>`
-      : !managed?.installed
-        ? '<button type="button" class="btn" id="starter-install-engine">↓ Install llama-server</button>'
+// Unified uTorrent-style engine table shared by Empty Models (Panel 1) and Settings → Engines.
+function engineCatalogHtml({ includeUninstall = false } = {}) {
+  const m = state?.managed_engine;
+  const engines = state?.engines ?? [];
+  const otherInstalled = new Map((starter?.other_engines ?? []).map(e => [e.binary, e]));
+  const platform = m?.platform ?? 'darwin';
+  const arch = m?.arch ?? 'arm64';
+  const availableModels = m?.available_models ?? [];
+
+  const rows = [];
+
+  // 1) Pinned first: Managed llama-server (all platforms, real 1-click install / start / stop).
+  if (m) {
+    const runningEngine = m.url ? engines.find(e => e.url === m.url && !e.error) : null;
+    let statusCell;
+    let actionCell;
+    const modelsCell = runningEngine ? String(runningEngine.models.length) : '—';
+    const addrCell = m.url ? `<span class="mono">${esc(m.url.replace(/^http:\/\//, ''))}</span>` : '<span class="muted">—</span>';
+
+    if (m.status === 'installing') {
+      const pct = typeof m.progress === 'number' ? m.progress : 0;
+      const tone = pct >= 99 ? ' data-tone="warn"' : '';
+      const label = pct >= 99 ? 'Verifying…' : `Downloading ${pct}%`;
+      statusCell = `<span class="bar"${tone}><i style="width:${pct}%"></i><span>${esc(label)}</span></span>`;
+      actionCell = '<button type="button" class="btn btn-sm" data-managed-cancel>Cancel</button>';
+    } else if (m.status === 'starting') {
+      statusCell = '<span class="state" data-tone="unverified">Starting…</span>';
+      actionCell = '<button type="button" class="btn btn-sm btn-warn" data-managed-stop>Stop</button>';
+    } else if (m.status === 'running') {
+      statusCell = `<span class="state" data-tone="ok">Running${m.model_name ? ` · ${esc(m.model_name)}` : ''}</span>`;
+      actionCell = '<button type="button" class="btn btn-sm btn-warn" data-managed-stop>Stop</button>';
+    } else if (m.status === 'error') {
+      statusCell = `<span class="state" data-tone="err" title="${esc(m.error ?? 'Error')}">${esc(m.error ?? 'Error')}</span>`;
+      actionCell = m.installed
+        ? `<button type="button" class="btn btn-sm" data-managed-start="${esc(availableModels[0]?.path ?? '')}"${availableModels.length ? '' : ' disabled title="Download a GGUF model first"'}>Retry</button>`
+        : '<button type="button" class="btn btn-sm btn-primary" data-managed-install>Retry</button>';
+    } else if (m.installed) {
+      const src = m.source === 'managed' && m.version ? `Installed · ${m.version}` : `Installed (${m.source_label ?? 'system'})`;
+      statusCell = `<span class="state" data-tone="kept">${esc(src)}</span>`;
+      const uninstallBtn = includeUninstall && m.source === 'managed'
+        ? ' <button type="button" class="btn btn-sm" data-managed-uninstall title="Remove Sidecar-managed llama-server">Uninstall</button>'
         : '';
-  return `<div class="setup">
-    <div class="setup-head">
-      <h2>No model on this device yet</h2>
-      <p>Pull verified weights directly from the Sidecar P2P swarm or Hugging Face, or connect any open OpenAI-compatible inference engine.</p>
-      ${error}
-    </div>
-    <div class="setup-step" data-state="now">
-      <span class="step-mark">1</span>
-      <div>
-        <strong>Discover &amp; download models</strong>
-        <p>Browse GGUF, MLX safetensors, and LoRA models. Pulls over encrypted iroh QUIC when peers seed it, or pulls verified HTTPS and automatically seeds P2P.</p>
-        <div class="starter-action">
+      actionCell = `<button type="button" class="btn btn-sm btn-primary" data-managed-start="${esc(availableModels[0]?.path ?? '')}"${availableModels.length ? '' : ' disabled title="Download a GGUF model first"'}>Start</button>${uninstallBtn}`;
+    } else {
+      statusCell = '<span class="state">Not installed</span>';
+      actionCell = '<button type="button" class="btn btn-sm btn-primary" data-managed-install>Install</button>';
+    }
+
+    rows.push(`<tr>
+      <td><span class="engine-name">llama-server</span> <span class="chip">Managed</span><span class="engine-sub">GGUF</span></td>
+      <td class="col-status">${statusCell}</td>
+      <td class="col-models num">${modelsCell}</td>
+      <td class="col-addr">${addrCell}</td>
+      <td class="col-action">${actionCell}</td>
+    </tr>`);
+  }
+
+  // 2) Open local engines (honest Detect / Running status; no Ollama promotion).
+  const externalCatalog = [
+    ...(platform === 'darwin' && arch === 'arm64' ? [{ name: 'mlx_lm.server', format: 'MLX / Safetensors', binary: 'mlx_lm.server', port: '8080' }] : []),
+    { name: 'LM Studio', format: 'GGUF / MLX', binary: 'lms', port: '1234' },
+    ...(platform !== 'win32' ? [{ name: 'vLLM', format: 'Safetensors / FP8', binary: 'vllm', port: '8000' }] : []),
+    { name: 'radiance', format: '.rad', binary: 'radiance', port: '8081' },
+  ];
+
+  for (const item of externalCatalog) {
+    const running = engines.find(e => !e.error && e.url.includes(`:${item.port}`));
+    const detected = detectedEngines.find(e => e.url.includes(`:${item.port}`) || e.name.toLowerCase().includes(item.name.toLowerCase()));
+    const onDisk = otherInstalled.has(item.binary);
+    let statusCell;
+    let actionCell;
+    let modelsCell = '—';
+    let addrCell = '<span class="muted">—</span>';
+    if (running) {
+      statusCell = '<span class="state" data-tone="ok">Running</span>';
+      modelsCell = String(running.models.length);
+      addrCell = `<span class="mono">${esc(running.url.replace(/^http:\/\//, ''))}</span>`;
+      actionCell = '<span class="muted">Connected</span>';
+    } else if (detected) {
+      statusCell = '<span class="state" data-tone="ok">Detected</span>';
+      modelsCell = String(detected.models.length);
+      addrCell = `<span class="mono">${esc(detected.url.replace(/^http:\/\//, ''))}</span>`;
+      actionCell = `<button type="button" class="btn btn-sm btn-primary" data-engine-connect="${esc(detected.url)}">Connect</button>`;
+    } else if (onDisk) {
+      statusCell = '<span class="state" data-tone="kept">Installed</span>';
+      actionCell = '<button type="button" class="btn btn-sm" data-engine-detect>Detect</button>';
+    } else {
+      statusCell = '<span class="state">Not found</span>';
+      actionCell = '<button type="button" class="btn btn-sm" data-engine-detect>Detect</button>';
+    }
+    rows.push(`<tr>
+      <td><span class="engine-name">${esc(item.name)}</span><span class="engine-sub">${esc(item.format)}</span></td>
+      <td class="col-status">${statusCell}</td>
+      <td class="col-models num">${modelsCell}</td>
+      <td class="col-addr">${addrCell}</td>
+      <td class="col-action">${actionCell}</td>
+    </tr>`);
+  }
+
+  // 3) Custom OpenAI-compatible server row.
+  rows.push(`<tr>
+    <td><span class="engine-name">Custom address</span><span class="engine-sub">Any OpenAI-compatible URL</span></td>
+    <td class="col-status"><span class="muted">Remote or local</span></td>
+    <td class="col-models num">—</td>
+    <td class="col-addr"><span class="muted">—</span></td>
+    <td class="col-action"><button type="button" class="btn btn-sm" id="starter-add-engine" data-engine-add-open>Add…</button></td>
+  </tr>`);
+
+  return `<table class="engine-table">
+    <thead><tr><th>Engine</th><th>Status</th><th class="num">Models</th><th>Address</th><th class="col-action">Action</th></tr></thead>
+    <tbody>${rows.join('')}</tbody>
+  </table>`;
+}
+
+function starterPanel() {
+  const m = state?.managed_engine;
+  const enginesRunning = (state?.engines ?? []).some(e => !e.error);
+  const availableModels = m?.available_models ?? [];
+  const error = starterError ? `<p class="status-msg err" style="padding:6px 12px">${esc(starterError)}</p>` : '';
+
+  const modelRows = availableModels.length
+    ? `<table class="engine-table">
+        <thead><tr><th>Model file</th><th class="num fit">Size</th><th class="col-action">Action</th></tr></thead>
+        <tbody>${availableModels.map(item => `<tr>
+          <td><span class="mono">${esc(item.name)}</span></td>
+          <td class="num fit">${fmtSize(item.size_bytes)}</td>
+          <td class="col-action"><button type="button" class="btn btn-sm btn-primary" data-managed-start="${esc(item.path)}"${m?.installed ? '' : ' disabled title="Install llama-server first"'}>▶ Run</button></td>
+        </tr>`).join('')}</tbody>
+      </table>`
+    : `<div class="panel-empty">
+        <span>No model file yet. Pull a verified GGUF, MLX, or LoRA model from the Sidecar swarm or Hugging Face.</span>
+        <div class="panel-empty-actions">
           <button type="button" class="btn btn-primary" id="starter-pull-hf">↓ Discover models</button>
-        </div>
-      </div>
-    </div>
-    <div class="setup-step">
-      <span class="step-mark">2</span>
-      <div>
-        <strong>Run or connect a local inference server</strong>
-        <p>Install Sidecar's managed <code>llama-server</code> in one click, or connect an existing server.</p>
-        ${detected}
-        <div class="starter-action">
-          ${managedBtn}
           <button type="button" class="btn" id="starter-check">Check engines</button>
-          <button type="button" class="btn" id="starter-add-engine">Add engine</button>
         </div>
+      </div>`;
+
+  return `<div class="setup-workspace">
+    ${error}
+    <div class="setup-panel">
+      <div class="panel-strip">
+        <span class="panel-num" data-done="${enginesRunning}">${enginesRunning ? '✓' : '1'}</span>
+        <strong>Engine</strong>
+        <span class="muted">Sidecar runs no models itself — install or connect an engine</span>
+        <span class="spacer"></span>
+        ${availableModels.length ? '<button type="button" class="btn btn-sm" id="starter-check">Check engines</button>' : ''}
       </div>
+      ${engineCatalogHtml()}
+    </div>
+    <div class="setup-panel">
+      <div class="panel-strip">
+        <span class="panel-num" data-done="false">2</span>
+        <strong>Model</strong>
+        <span class="muted">What the engine runs &amp; shares</span>
+        <span class="spacer"></span>
+        ${availableModels.length ? '<button type="button" class="btn btn-sm btn-primary" id="starter-pull-hf">↓ Discover models</button>' : ''}
+      </div>
+      ${modelRows}
     </div>
   </div>`;
 }
@@ -3733,15 +3856,19 @@ $('models-empty').addEventListener('click', e => {
   if (pull) starterAction(() => pullStarterModel(pull.dataset.starterPull));
   else if (e.target.closest('[data-starter-cancel]')) starterAction(() => api('POST', '/api/starter/cancel', {}));
   else if (e.target.closest('#starter-pull-hf')) openDiscover();
-  else if (e.target.closest('#starter-install-engine')) managedEngineAction('/api/managed-engine/install', {}, e.target.closest('#starter-install-engine'));
-  else if (e.target.closest('[data-managed-start]')) managedEngineAction('/api/managed-engine/start', { model_path: e.target.closest('[data-managed-start]').dataset.managedStart }, e.target.closest('[data-managed-start]'));
-  else if (e.target.closest('#starter-add-engine')) {
+  else if (e.target.closest('[data-managed-install]')) managedEngineAction('/api/managed-engine/install', {}, e.target.closest('[data-managed-install]'));
+  else if (e.target.closest('[data-managed-cancel]')) managedEngineAction('/api/managed-engine/cancel', {}, e.target.closest('[data-managed-cancel]'));
+  else if (e.target.closest('[data-managed-stop]')) managedEngineAction('/api/managed-engine/stop', {}, e.target.closest('[data-managed-stop]'));
+  else if (e.target.closest('[data-managed-start]')) managedEngineAction('/api/managed-engine/start', { model_path: e.target.closest('[data-managed-start]').dataset.managedStart || null }, e.target.closest('[data-managed-start]'));
+  else if (e.target.closest('[data-engine-connect]')) useEngines([...new Set([...chosenEngines().map(eng => eng.url), e.target.closest('[data-engine-connect]').dataset.engineConnect])]);
+  else if (e.target.closest('[data-engine-add-open]') || e.target.closest('#starter-add-engine')) {
     switchView('settings');
     showSettingsSection('engines');
     $('engine-address').focus();
   }
   else if (e.target.closest('#starter-start')) starterAction(() => api('POST', '/api/starter/start', {}));
-  else if (e.target.closest('#starter-check')) starterAction(async () => {
+  else if (e.target.closest('[data-engine-detect]') || e.target.closest('#starter-check')) starterAction(async () => {
+    scanEngines();
     applyState(await api('POST', '/api/refresh', {}));
     await scanEngines();
   });
@@ -5431,56 +5558,28 @@ const chosenEngines = () => state.engines.filter(engine => !engine.cluster && en
 
 function renderManagedEngine() {
   const box = $('managed-engine-box');
-  const m = state?.managed_engine;
-  if (!box || !m) return;
+  if (!box || !state?.managed_engine) return;
+  const m = state.managed_engine;
   const models = m.available_models ?? [];
   const prevSelect = $('managed-model-select')?.value ?? '';
-  let statusHtml;
-  if (m.status === 'installing') {
-    const pct = typeof m.progress === 'number' ? m.progress : 0;
-    statusHtml = `<span class="bar" style="width:150px"><i style="width:${pct}%"></i><span>Installing ${pct}%</span></span>`;
-  } else if (m.status === 'starting') {
-    statusHtml = `<span class="bar" data-tone="warn" style="width:150px"><i style="width:100%"></i><span>Loading model…</span></span>`;
-  } else if (m.status === 'running') {
-    statusHtml = `<span class="state" data-tone="ok">Running · ${esc(m.model_name ?? '')}</span>`;
-  } else if (m.status === 'error') {
-    statusHtml = `<span class="state" data-tone="err">${esc(m.error ?? 'Error')}</span>`;
-  } else if (m.installed) {
-    statusHtml = `<span class="state" data-tone="kept">Ready (${m.source === 'system' ? 'system' : 'managed'}${m.version ? ` ${esc(m.version)}` : ''})</span>`;
-  } else {
-    statusHtml = '<span class="state">Not installed</span>';
-  }
-  const selectHtml = models.length
-    ? `<select id="managed-model-select" aria-label="GGUF model to load">${models.map(item =>
-      `<option value="${esc(item.path)}"${(m.model_path || prevSelect) === item.path ? ' selected' : ''}>${esc(item.name)} (${fmtSize(item.size_bytes)})</option>`).join('')}</select>`
-    : '';
-  let actionsHtml;
-  if (!m.installed && m.status !== 'installing') {
-    actionsHtml = '<button type="button" class="btn btn-primary" id="managed-install-btn">↓ Install llama-server</button>';
-  } else if (m.status === 'installing' || m.status === 'starting') {
-    actionsHtml = '<button type="button" class="btn" disabled>Working…</button>';
-  } else if (m.status === 'running') {
-    actionsHtml = `${selectHtml}<button type="button" class="btn" id="managed-start-btn"${models.length ? '' : ' disabled'}>Switch model</button><button type="button" class="btn btn-warn" id="managed-stop-btn">■ Stop</button>`;
-  } else {
-    actionsHtml = `${selectHtml}<button type="button" class="btn btn-primary" id="managed-start-btn"${models.length ? '' : ' disabled'}>▶ Start engine</button>${models.length ? '' : '<button type="button" class="btn" id="managed-discover-btn">↓ Pull a GGUF model</button>'}`;
-  }
-  const detail = m.status === 'running'
-    ? `Serving <code>${esc(m.model_name ?? '')}</code> on <code class="mono">${esc(m.url ?? '')}</code> — automatically connected to Sidecar.`
-    : m.installed
-      ? (models.length ? 'Pick any downloaded GGUF file and start llama-server locally in one click.' : 'llama-server is ready. Pull a GGUF model from Discover to run it here.')
-      : 'Download the official llama.cpp server binary on demand (verified via GitHub Releases, zero manual setup).';
-  box.innerHTML = `<div class="managed-head">
-      <div class="managed-head-title"><strong>llama-server</strong><span class="chip">Managed</span>${statusHtml}</div>
-      <div class="managed-actions">${actionsHtml}</div>
-    </div>
-    <p class="hint">${detail}</p>`;
+  const pickerStrip = m.installed && models.length
+    ? `<div class="panel-strip"><span class="muted">Active GGUF model:</span><select id="managed-model-select" aria-label="GGUF model to load">${models.map(item =>
+      `<option value="${esc(item.path)}"${(m.model_path || prevSelect) === item.path ? ' selected' : ''}>${esc(item.name)} (${fmtSize(item.size_bytes)})</option>`).join('')}</select>${m.status === 'running' ? '<button type="button" class="btn btn-sm" data-managed-switch>Switch</button>' : ''}<span class="spacer"></span><button type="button" class="btn btn-sm" id="managed-discover-btn">↓ Pull more</button></div>`
+    : `<div class="panel-strip"><strong>Local Engines</strong><span class="muted">One-click managed llama-server or local OpenAI-compatible servers</span><span class="spacer"></span><button type="button" class="btn btn-sm" id="managed-discover-btn">↓ Discover models</button></div>`;
+  box.innerHTML = `${pickerStrip}${engineCatalogHtml({ includeUninstall: true })}`;
 }
 
 async function managedEngineAction(path, body, button) {
   if (button) button.disabled = true;
   try {
     applyState(await api('POST', path, body));
-    if (currentView === 'settings') showSettingsStatus(path.endsWith('/stop') ? 'Managed engine stopped' : 'Managed engine ready', 'ok');
+    if (currentView === 'settings') {
+      const msg = path.endsWith('/stop') ? 'Managed engine stopped'
+        : path.endsWith('/cancel') ? 'Download canceled'
+          : path.endsWith('/uninstall') ? 'Managed llama-server removed'
+            : 'Managed engine ready';
+      showSettingsStatus(msg, 'ok');
+    }
   } catch (err) {
     if (currentView === 'settings') showSettingsStatus(err.message, 'err');
     else starterError = err.message;
@@ -5492,13 +5591,25 @@ async function managedEngineAction(path, body, button) {
 }
 
 $('managed-engine-box').addEventListener('click', e => {
-  if (e.target.closest('#managed-install-btn')) {
-    managedEngineAction('/api/managed-engine/install', {}, e.target.closest('#managed-install-btn'));
-  } else if (e.target.closest('#managed-start-btn')) {
-    const modelPath = $('managed-model-select')?.value || null;
-    managedEngineAction('/api/managed-engine/start', { model_path: modelPath }, e.target.closest('#managed-start-btn'));
-  } else if (e.target.closest('#managed-stop-btn')) {
-    managedEngineAction('/api/managed-engine/stop', {}, e.target.closest('#managed-stop-btn'));
+  if (e.target.closest('[data-managed-install]')) {
+    managedEngineAction('/api/managed-engine/install', {}, e.target.closest('[data-managed-install]'));
+  } else if (e.target.closest('[data-managed-cancel]')) {
+    managedEngineAction('/api/managed-engine/cancel', {}, e.target.closest('[data-managed-cancel]'));
+  } else if (e.target.closest('[data-managed-uninstall]')) {
+    managedEngineAction('/api/managed-engine/uninstall', {}, e.target.closest('[data-managed-uninstall]'));
+  } else if (e.target.closest('[data-managed-start]') || e.target.closest('[data-managed-switch]')) {
+    const btn = e.target.closest('[data-managed-start],[data-managed-switch]');
+    const modelPath = $('managed-model-select')?.value || btn.dataset.managedStart || null;
+    managedEngineAction('/api/managed-engine/start', { model_path: modelPath }, btn);
+  } else if (e.target.closest('[data-managed-stop]')) {
+    managedEngineAction('/api/managed-engine/stop', {}, e.target.closest('[data-managed-stop]'));
+  } else if (e.target.closest('[data-engine-connect]')) {
+    useEngines([...new Set([...chosenEngines().map(eng => eng.url), e.target.closest('[data-engine-connect]').dataset.engineConnect])]);
+  } else if (e.target.closest('[data-engine-detect]')) {
+    scanEngines();
+    api('POST', '/api/refresh', {}).then(applyState).catch(() => {});
+  } else if (e.target.closest('[data-engine-add-open]')) {
+    $('engine-address').focus();
   } else if (e.target.closest('#managed-discover-btn')) {
     openDiscover();
   }

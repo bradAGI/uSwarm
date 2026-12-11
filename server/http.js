@@ -347,6 +347,14 @@ export function createHttpServer(sidecar) {
       await readJson(request);
       return sidecar.stopManagedEngine();
     },
+    'POST /api/managed-engine/cancel': async request => {
+      await readJson(request);
+      return sidecar.cancelManagedEngineInstall();
+    },
+    'POST /api/managed-engine/uninstall': async request => {
+      await readJson(request);
+      return sidecar.uninstallManagedEngine();
+    },
     // Payments. Nothing here sends money: that happens only between nodes, within the owner's
     // limits. These show the wallet and the records, and take the owner's acceptance of the disclosure.
     'GET /api/wallet': () => sidecar.walletStatus(),

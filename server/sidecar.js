@@ -1111,6 +1111,19 @@ export class Sidecar extends EventEmitter {
     return this.state();
   }
 
+  cancelManagedEngineInstall() {
+    if (!this.#managedEngine) throw new ChatError(409, 'Managed inference engine is not enabled');
+    this.#managedEngine.cancelInstall();
+    return this.state();
+  }
+
+  async uninstallManagedEngine() {
+    if (!this.#managedEngine) throw new ChatError(409, 'Managed inference engine is not enabled');
+    await this.#managedEngine.uninstall();
+    await this.refreshEngines();
+    return this.state();
+  }
+
   async stop() {
     // First, so no key holder's request starts while the rest stops.
     await this.#keyListener.close();

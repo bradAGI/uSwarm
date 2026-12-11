@@ -129,7 +129,9 @@ In the packaged desktop app, `state.shell.updates` reports `{ status, version }`
 
 | Route / Setting | Purpose |
 |---|---|
-| `POST /api/managed-engine/install` | Detects an existing `llama-server` or downloads & verifies the official `ggml-org/llama.cpp` release binary for this OS/architecture into `dataDir/engines/llama-cpp/`. |
+| `POST /api/managed-engine/install` | Detects an existing `llama-server` or downloads & SHA-256-verifies the official `ggml-org/llama.cpp` release binary for this OS/architecture into `dataDir/engines/llama-cpp/` (refuses if no published SHA-256 digest is present). |
+| `POST /api/managed-engine/cancel` | Cancels an in-progress `llama-server` download and cleans up partial files. |
+| `POST /api/managed-engine/uninstall` | Stops and removes a Sidecar-managed `llama-server` copy (refuses with `409` for system/Homebrew binaries). |
 | `POST /api/managed-engine/start` | `{ "model_path": "<optional .gguf inside models_dir>" }`. Starts managed `llama-server` on loopback (`127.0.0.1`), waits for `/health`, and attaches it automatically to Sidecar's engines. |
 | `POST /api/managed-engine/stop` | Stops the managed `llama-server` cleanly. |
 | `settings.privacy_relay_only` | When `true`, strips direct IP addresses from peer announcements and outbound dials (routing traffic through configured iroh relays), disables Mainline DHT IP announcements, and hides your nickname from peers. Requires at least one `iroh_relays` URL. |

@@ -73,6 +73,7 @@ process.on('SIGTERM', () => srv.close(() => process.exit(0)));
   const sha256 = createHash('sha256').update(archiveBytes).digest('hex');
 
   let tamper = false;
+  let omitDigest = false;
   const server = createServer((req, res) => {
     if (req.url === '/releases/latest') {
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
@@ -80,7 +81,7 @@ process.on('SIGTERM', () => srv.close(() => process.exit(0)));
         assets: [{
           name: 'llama-b9999-bin-macos-arm64.tar.gz',
           size: archiveBytes.length,
-          digest: `sha256:${sha256}`,
+          ...(omitDigest ? {} : { digest: `sha256:${sha256}` }),
           browser_download_url: `http://127.0.0.1:${server.address().port}/download/llama.tar.gz`,
         }],
       }));
@@ -116,10 +117,15 @@ process.on('SIGTERM', () => srv.close(() => process.exit(0)));
     detectSystem: false,
   });
 
+  // Missing checksum is refused.
+  omitDigest = true;
+  await assert.rejects(makeEngine(join(work, 'nodigest-data')).install(), /did not publish a SHA-256 checksum/);
+  omitDigest = false;
+
   // Tampered archive fails SHA-256 verification.
   tamper = true;
   const badEngine = makeEngine(join(work, 'bad-data'));
-  await assert.rejects(badEngine.install(), /SHA-256 verification/);
+  await assert.rejects(badEngine.install(), /did not match its published checksum/);
   tamper = false;
 
   // Clean install, start, and stop lifecycle.
@@ -147,6 +153,11 @@ process.on('SIGTERM', () => srv.close(() => process.exit(0)));
   const stopped = await engine.stop();
   assert.equal(stopped.status, 'ready');
   assert.deepEqual(engine.engineUrls(), []);
+
+  // Uninstall removes Sidecar-managed binary cleanly.
+  const removed = await engine.uninstall();
+  assert.equal(removed.installed, false);
+  assert.equal(removed.status, 'not_installed');
 });
 
 test('privacy_relay_only strips direct addresses and requires an iroh relay', async t => {
