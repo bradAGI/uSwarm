@@ -5287,7 +5287,10 @@ $('chat-messages').addEventListener('click', e => {
   const codeCopy = e.target.closest('.md-copy');
   const action = e.target.closest('[data-act]');
   const setup = e.target.closest('[data-setup]')?.dataset.setup;
-  if (setup === 'setup-engine') switchView('models', 'local');
+  if (setup === 'setup-engine') {
+    switchView('settings');
+    showSettingsSection('engines');
+  }
   else if (setup === 'setup-share') openShareChooser();
   else if (sample) {
     $('chat-prompt').value = sample.textContent;
@@ -6481,7 +6484,8 @@ function showEarnCredit() {
   } else {
     $('earn-engine').onclick = () => {
       closeModal();
-      switchView('models', 'local');
+      switchView('settings');
+      showSettingsSection('engines');
     };
   }
 }
