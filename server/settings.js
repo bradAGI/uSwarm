@@ -358,7 +358,10 @@ const RULES = {
   pipeline_use_public_swarm: boolean,
   pipeline_backend: [v => ['auto', 'mlx', 'torch'].includes(v), 'Must be one of auto, mlx, or torch'],
   pipeline_python: [v => v === '' || (typeof v === 'string' && v.length <= MAX_PATH_LENGTH && !v.includes('\0')), 'Must be a Python executable path, or empty for default python3'],
-  pipeline_model_dir: [v => v === '' || (typeof v === 'string' && v.length <= MAX_PATH_LENGTH && !v.includes('\0') && isAbsolute(v)), 'Must be an absolute model snapshot folder path, or empty for none'],
+  pipeline_model_dir: [
+    v => v === '' || (typeof v === 'string' && v.length <= MAX_PATH_LENGTH && !v.includes('\0') && (isAbsolute(v) || /^[\w.-]+\/[\w.-]+$/.test(v))),
+    'Must be an absolute model snapshot folder path, a Hugging Face repo id (org/model), or empty for none',
+  ],
   pipeline_draft_dir: [v => v === '' || (typeof v === 'string' && v.length <= MAX_PATH_LENGTH && !v.includes('\0') && isAbsolute(v)), 'Must be an absolute draft model folder path, or empty for none'],
   pipeline_helpers: [isPeerIdList, `Must be a list of at most ${MAX_OWN_MACHINES} peer ids`],
   pipeline_wire_dtype: [v => ['auto', 'bf16', 'mxfp8'].includes(v), 'Must be one of auto, bf16, or mxfp8'],

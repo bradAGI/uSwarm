@@ -1008,11 +1008,15 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <label for="c-pipeline_model_select">Pooled model (.safetensors)</label>
         <div class="path-field">
           <div class="inline">
-            <select id="c-pipeline_model_select" aria-label="Detected local .safetensors models"></select>
+            <select id="c-pipeline_model_select" aria-label="Detected local or auto-sharded Hugging Face models"></select>
             <button type="button" class="btn" data-pick-target="c-pipeline_model_dir" data-pick-kind="directory" data-pick-title="Choose model snapshot folder">Choose folder…</button>
             <button type="button" class="btn" data-clear-target="c-pipeline_model_dir" title="Clear selected model">Clear</button>
           </div>
-          <div class="folder-pill" id="c-pipeline_model_display" data-empty="true">No model folder selected</div>
+          <div class="inline">
+            <input type="text" id="c-pipeline_model_repo" placeholder="Or any Hugging Face repo (e.g. Qwen/Qwen3-32B) — downloads only your shards" spellcheck="false" autocomplete="off">
+            <button type="button" class="btn" id="c-pipeline_model_repo_use">Use repo</button>
+          </div>
+          <div class="folder-pill" id="c-pipeline_model_display" data-empty="true">No model selected</div>
           <input type="hidden" id="c-pipeline_model_dir" data-cluster-setting="pipeline_model_dir">
         </div>
 
@@ -6213,8 +6217,18 @@ $('swarms-tabs').addEventListener('click', e => {
   if (btn) showSwarmsTab(btn.dataset.swarmsTab);
 });
 
+const SHARD_ONLY_POOL_PRESETS = [
+  { repo: 'Qwen/Qwen3-32B', label: 'Qwen/Qwen3-32B · 64L (auto-sharded)' },
+  { repo: 'Qwen/Qwen3-235B-A22B', label: 'Qwen/Qwen3-235B-A22B · MoE (auto-sharded)' },
+  { repo: 'moonshotai/Kimi-K2.5', label: 'moonshotai/Kimi-K2.5 · 1T INT4 (auto-sharded)' },
+  { repo: 'moonshotai/Kimi-K2-Instruct', label: 'moonshotai/Kimi-K2-Instruct · 1T FP8 (auto-sharded)' },
+  { repo: 'deepseek-ai/DeepSeek-V3', label: 'deepseek-ai/DeepSeek-V3 · 671B (auto-sharded)' },
+  { repo: 'Qwen/Qwen3-0.6B', label: 'Qwen/Qwen3-0.6B · 28L (fast smoke test)' },
+];
+
 function shortFolderLabel(value, emptyLabel) {
   if (!value) return emptyLabel;
+  if (/^[\w.-]+\/[\w.-]+$/.test(value)) return `Shard-only HF: ${value} (each GPU downloads only its assigned layers)`;
   const snap = (localModelsCache.snapshots ?? []).find(s => s.path === value);
   if (snap) return formatLocalModelOption(snap);
   const gguf = (localModelsCache.ggufs ?? []).find(g => g.path === value);
@@ -6291,13 +6305,24 @@ function renderLocalModelSelects() {
     el.value = currentValue || '';
   };
 
-  fillSelect(
-    'c-pipeline_model_select',
-    snaps,
-    settings.pipeline_model_dir || '',
-    'No .safetensors snapshots detected — click Choose folder…',
-    'Choose a local .safetensors model…',
-  );
+  // Main pooled model selector: combines local snapshots + huge auto-sharded HF presets!
+  const poolSel = $('c-pipeline_model_select');
+  if (poolSel) {
+    const cur = settings.pipeline_model_dir || '';
+    const opts = ['<option value="">Choose a local model or a huge auto-sharded model…</option>'];
+    const inSnaps = cur && snaps.some(s => s.path === cur);
+    const inPresets = cur && SHARD_ONLY_POOL_PRESETS.some(p => p.repo === cur);
+    if (cur && !inSnaps && !inPresets) {
+      const short = /^[\w.-]+\/[\w.-]+$/.test(cur) ? `Shard-only HF: ${cur}` : `Custom: ${cur.split(/[\\/]/).filter(Boolean).slice(-2).join('/') || cur}`;
+      opts.push(`<option value="${esc(cur)}">${esc(short)}</option>`);
+    }
+    if (snaps.length) {
+      opts.push(`<optgroup label="On this machine">${snaps.map(item => `<option value="${esc(item.path)}">${esc(formatLocalModelOption(item))}</option>`).join('')}</optgroup>`);
+    }
+    opts.push(`<optgroup label="Huge models — download ONLY your GPU's shards">${SHARD_ONLY_POOL_PRESETS.map(p => `<option value="${esc(p.repo)}">${esc(p.label)}</option>`).join('')}</optgroup>`);
+    part('c-pipeline_model_select').html = opts.join('');
+    poolSel.value = cur;
+  }
   // Sort draft models smallest-first so 0.5B–3B drafts sit right at the top.
   const draftSnaps = [...snaps].sort((a, b) => (a.size_bytes - b.size_bytes) || a.label.localeCompare(b.label));
   fillSelect(
@@ -6563,6 +6588,15 @@ for (const [selectId, { inputId, setting }] of Object.entries(LOCAL_MODEL_SELECT
     saveCluster({ [setting]: val });
   });
 }
+$('c-pipeline_model_repo_use').addEventListener('click', () => {
+  const repo = $('c-pipeline_model_repo').value.trim();
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) {
+    return showSwarmsStatus('Enter a Hugging Face repo like Qwen/Qwen3-32B or moonshotai/Kimi-K2.5', 'err');
+  }
+  $('c-pipeline_model_dir').value = repo;
+  $('c-pipeline_model_repo').value = '';
+  saveCluster({ pipeline_model_dir: repo });
+});
 
 async function applyPickedPath(target, value) {
   target.value = value;

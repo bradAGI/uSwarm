@@ -1051,3 +1051,81 @@ test('Public Swarm GPU Pooling: unpaired peers discover public GPUs, enforce Shi
   await request(helper, 'PUT', '/api/settings', { pipeline_public_helper: false });
   await stateWhen(head, s => s.peers.some(p => p.peer_id === helper.sidecar.peerId && p.gpu_pool === null));
 });
+
+test('Shard-Only Huge Model: Head & Public Helper NEVER download the full model — each pulls ONLY its own layer shards', async t => {
+  const { createServer } = await import('node:http');
+  const relay = await startRelay(t);
+  const numLayers = 12;
+  const weightMap = {
+    'vision_tower.blocks.0.attn.weight': 'vision-00001.safetensors',
+    'model.embed_tokens.weight': 'shard-embed.safetensors',
+    'model.norm.weight': 'shard-head.safetensors',
+    'lm_head.weight': 'shard-head.safetensors',
+  };
+  for (let i = 0; i < numLayers; i++) {
+    weightMap[`model.layers.${i}.self_attn.q_proj.weight`] = `shard-L${String(i).padStart(2, '0')}.safetensors`;
+  }
+  const files = {
+    'config.json': JSON.stringify({ num_hidden_layers: numLayers, hidden_size: 256, tie_word_embeddings: false }),
+    'model.safetensors.index.json': JSON.stringify({ metadata: { total_size: 12 * 1024 * 1024 }, weight_map: weightMap }),
+    'tokenizer.json': '{}',
+    'shard-embed.safetensors': 'EMBED',
+    'shard-head.safetensors': 'LMHEAD',
+    'vision-00001.safetensors': 'SHOULD_NEVER_BE_FETCHED',
+  };
+  for (let i = 0; i < numLayers; i++) {
+    files[`shard-L${String(i).padStart(2, '0')}.safetensors`] = `LAYER_${i}`;
+  }
+  const requestedFiles = [];
+  const hfServer = createServer((req, res) => {
+    const file = decodeURIComponent(req.url.split('/').pop());
+    requestedFiles.push(file);
+    if (!Object.hasOwn(files, file)) {
+      res.writeHead(404).end();
+      return;
+    }
+    res.writeHead(200).end(files[file]);
+  });
+  await new Promise(r => hfServer.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise(r => hfServer.close(r)));
+  const shardOrigin = `http://127.0.0.1:${hfServer.address().port}`;
+
+  const helper = await startNode(t, { ...ALONE, nostr_relays: [relay.url], nickname: 'ShardHelper', pipeline_public_helper: true }, undefined, {
+    pipelineWorkerCommand: MOCK_WORKER,
+  });
+  // Head specifies ONLY a Hugging Face repo ID — zero local files on disk!
+  const head = await startNode(t, {
+    ...ALONE,
+    nostr_relays: [relay.url],
+    nickname: 'ShardHead',
+    pipeline_model_dir: 'TestOrg/Mega-1T',
+    pipeline_use_public_swarm: true,
+  }, undefined, {
+    pipelineWorkerCommand: MOCK_WORKER,
+  });
+
+  await stateWhen(head, s => s.peers.some(p => p.peer_id === helper.sidecar.peerId && p.gpu_pool?.public === true));
+  const started = await request(head, 'POST', '/api/pipeline/start', { shard_origin: shardOrigin });
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  assert.equal(started.body.pipeline.shielded, true);
+  assert.ok(!requestedFiles.includes('vision-00001.safetensors'), 'Vision shards must NEVER be downloaded');
+
+  // Verify Head's folder does NOT hold the Helper's middle layer shards!
+  const { readdir } = await import('node:fs/promises');
+  const headShardDir = join(head.sidecar.state().models_dir, 'pipeline-shards', 'TestOrg--Mega-1T', 'main');
+  const headFiles = await readdir(headShardDir);
+  const midStage = started.body.pipeline.stages[1];
+  for (let l = midStage.start_layer; l < midStage.end_layer; l++) {
+    const midShard = `shard-L${String(l).padStart(2, '0')}.safetensors`;
+    assert.ok(!headFiles.includes(midShard), `Head must NOT download helper's middle shard ${midShard}`);
+  }
+
+  const res = await fetch(`${started.body.pipeline.url}/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'TestOrg/Mega-1T', messages: [{ role: 'user', content: 'Huge sharded test' }], max_tokens: 16 }),
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.choices[0].message.content, 'Sidecar runs fast across GPUs!');
+});

@@ -100,6 +100,36 @@ async function downloadFileAtomic(url, destPath, { fetchFn = fetch, signal = nul
   }
 }
 
+// Downloads ONLY `config.json` + `model.safetensors.index.json` (~50 KB) into `targetDir` so Head
+// can inspect layer count & total model size and plan VRAM-safe splits BEFORE downloading any shards!
+export async function ensureModelMetadata({
+  repo,
+  revision = 'main',
+  targetDir,
+  fetchFn = fetch,
+  signal = null,
+  token = null,
+  origin = HF_ORIGIN,
+}) {
+  if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo)) {
+    throw new Error(`Invalid Hugging Face repository id: ${repo}`);
+  }
+  const dir = resolve(targetDir);
+  await mkdir(dir, { recursive: true });
+  const baseUrl = `${origin.replace(/\/$/, '')}/${repo}/resolve/${encodeURIComponent(revision)}`;
+
+  const cfgPath = join(dir, 'config.json');
+  if (!(await existsNonEmpty(cfgPath))) {
+    const ok = await downloadFileAtomic(`${baseUrl}/config.json`, cfgPath, { fetchFn, signal, token });
+    if (!ok) throw new Error(`Missing config.json in ${repo}@${revision}`);
+  }
+  const idxPath = join(dir, 'model.safetensors.index.json');
+  if (!(await existsNonEmpty(idxPath))) {
+    await downloadFileAtomic(`${baseUrl}/model.safetensors.index.json`, idxPath, { fetchFn, signal, token });
+  }
+  return { dir, repo, revision };
+}
+
 // Ensures a stage's local snapshot directory has `config.json`, optional tokenizer files (Stage 0),
 // and ONLY the `.safetensors` shards needed for `[startLayer, endLayer)`.
 export async function ensureStageShards({

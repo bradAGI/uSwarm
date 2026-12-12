@@ -24,7 +24,7 @@ import { access, constants, mkdtemp, readdir, readFile, realpath, rm, stat } fro
 import { createServer } from 'node:http';
 import { connect as connectSocket } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { generateEphemeralTlsCert } from '../lib/ephemeral-tls.js';
@@ -50,7 +50,7 @@ import {
   writeIrohFrame,
 } from './pipeline-wire.js';
 import { PipelineAutoTuner, orderHelpersByRtt, planHybridTopology } from './pipeline-tuner.js';
-import { ensureStageShards } from './pipeline-shards.js';
+import { ensureModelMetadata, ensureStageShards } from './pipeline-shards.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const RAW_STAGE_SERVER = resolve(HERE, '../workers/pipeline/stage_server.py');
@@ -1841,6 +1841,36 @@ export class PipelineCluster extends EventEmitter {
         const tailSplit = shieldedPlan ? shieldedPlan.tail : null;
         let estimatedRingRttMs = orderedRemotes.reduce((sum, r) => sum + r.rttMs, 0);
 
+        // If Head is starting from a Hugging Face repo ID (shard-only mode), download ONLY Head's
+        // opening shards (+ Tail shards when shielded + tokenizer) — NEVER the full huge model!
+        if (modelInfo.shardOnly && modelInfo.repo) {
+          const tie = Boolean(modelInfo.config?.tie_word_embeddings);
+          await ensureStageShards({
+            repo: modelInfo.repo,
+            revision: modelInfo.revision || 'main',
+            targetDir: modelInfo.dir,
+            startLayer: headSplit.start_layer,
+            endLayer: headSplit.end_layer,
+            numLayers: modelInfo.numLayers,
+            tieWordEmbeddings: tie,
+            includeTokenizer: true,
+            ...(shardOrigin ? { origin: shardOrigin } : {}),
+          });
+          if (tailSplit) {
+            await ensureStageShards({
+              repo: modelInfo.repo,
+              revision: modelInfo.revision || 'main',
+              targetDir: modelInfo.dir,
+              startLayer: tailSplit.start_layer,
+              endLayer: tailSplit.end_layer,
+              numLayers: modelInfo.numLayers,
+              tieWordEmbeddings: tie,
+              includeTokenizer: false,
+              ...(shardOrigin ? { origin: shardOrigin } : {}),
+            });
+          }
+        }
+
         // Open Stage 0 locally (plus local Tail stage when shielded, plus optional draft model).
         const headOpen = (await headWorker.client.request(OP_OPEN, {
           model_dir: modelInfo.dir,
@@ -2078,10 +2108,30 @@ export class PipelineCluster extends EventEmitter {
       if (!allowed) throw new ClusterError(403, `Machine ${peerId.slice(0, 8)} is neither paired nor lending on the Public Swarm`);
     }
 
-    await access(modelDir, constants.R_OK).catch(() => {
-      throw new ClusterError(400, `Cannot read model folder ${modelDir}`);
-    });
-    const modelInfo = await describeModelDir(modelDir);
+    let modelInfo;
+    const isHfRepo = !isAbsolute(modelDir) && /^[\w.-]+\/[\w.-]+$/.test(modelDir);
+    if (isHfRepo) {
+      const baseRoot = typeof this.#modelsDir === 'function' ? this.#modelsDir() : this.#modelsDir;
+      if (!baseRoot) throw new ClusterError(400, 'No models folder configured for automatic shard downloads');
+      const revision = String(opts.revision || 'main');
+      const targetDir = join(baseRoot, 'pipeline-shards', modelDir.replace(/\//g, '--'), revision);
+      await ensureModelMetadata({
+        repo: modelDir,
+        revision,
+        targetDir,
+        ...(shardOrigin ? { origin: shardOrigin } : {}),
+      });
+      modelInfo = await describeModelDir(targetDir);
+      modelInfo.repo = modelDir;
+      modelInfo.revision = revision;
+      modelInfo.modelName = modelDir;
+      modelInfo.shardOnly = true;
+    } else {
+      await access(modelDir, constants.R_OK).catch(() => {
+        throw new ClusterError(400, `Cannot read model folder ${modelDir}`);
+      });
+      modelInfo = await describeModelDir(modelDir);
+    }
 
     this.#status = STATUS.starting;
     this.#error = null;
