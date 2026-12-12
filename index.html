@@ -216,20 +216,31 @@ tbody tr[aria-selected="true"] .share-seg button[aria-pressed="true"] { backgrou
 .kpi { padding: 8px 16px; border-right: 1px solid var(--border); min-width: 130px; }
 .kpi small { display: block; font-size: 10.5px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .kpi strong { font: 600 15px/1.35 var(--mono); color: var(--text-primary); font-variant-numeric: tabular-nums; }
-.util-bar { display: flex; align-items: center; flex-wrap: nowrap; gap: 6px 10px; padding: 6px 12px; background: var(--bg-raised); border-bottom: 1px solid var(--border); overflow-x: auto; }
-.util-bar label { font-size: 12px; font-weight: 600; color: var(--text-secondary); white-space: nowrap; }
-.util-bar select { height: 26px; padding: 0 22px 0 8px; border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-surface); color: var(--text-primary); font: 12px var(--sans); max-width: 240px; }
-.vram-cap-card { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); }
-.vram-cap-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
-.vram-bar-track { height: 10px; width: 100%; border-radius: 4px; background: var(--bg-raised); border: 1px solid var(--border); overflow: hidden; display: flex; }
-.vram-seg { height: 100%; transition: width .2s ease; }
-.vram-seg.local { background: var(--green); }
-.vram-seg.peer { background: var(--accent); }
-.vram-seg.gap { background: repeating-linear-gradient(45deg, transparent, transparent 4px, color-mix(in srgb, var(--border-active) 45%, transparent) 4px, color-mix(in srgb, var(--border-active) 45%, transparent) 8px); }
+.pool-lend-pill { height: 26px; padding: 0 22px 0 9px; border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-surface); color: var(--text-primary); font: 600 12px var(--sans); cursor: pointer; }
+.pool-lend-pill[data-mode="public"] { background: var(--green-soft); border-color: color-mix(in srgb, var(--green) 45%, var(--border)); color: var(--green); }
+.pool-lend-pill[data-mode="private"] { background: var(--accent-glow); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); color: var(--accent); }
+.pool-vram-cell { display: inline-flex; align-items: center; gap: 8px; }
+.pool-bar { position: relative; display: inline-block; width: 108px; height: 11px; border-radius: 3px; background: var(--bg-raised); border: 1px solid var(--border); overflow: hidden; flex: none; }
+.pool-bar i { position: absolute; inset: 0 auto 0 0; display: block; background: var(--green); border-radius: 2px; transition: width .2s ease; }
+.pool-bar[data-tone="wait"] i { background: repeating-linear-gradient(135deg, var(--accent), var(--accent) 5px, color-mix(in srgb, var(--accent) 70%, #ffffff) 5px, color-mix(in srgb, var(--accent) 70%, #ffffff) 10px); }
+.pool-bar-text { font: 500 11.5px var(--mono); font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+tbody tr[aria-selected="true"] .pool-bar { border-color: rgba(255,255,255,0.45); background: rgba(255,255,255,0.2); }
+tbody tr[aria-selected="true"] .pool-bar[data-tone="wait"] i { background: repeating-linear-gradient(135deg, rgba(255,255,255,0.95), rgba(255,255,255,0.95) 5px, rgba(255,255,255,0.65) 5px, rgba(255,255,255,0.65) 10px); }
+tbody tr[aria-selected="true"] .pool-bar-text { color: rgba(255,255,255,0.92); }
+tbody tr[aria-selected="true"] .state[data-tone="kept"]::before { box-shadow: inset 0 0 0 2px rgba(255,255,255,0.9); }
+.pool-gpu-list { display: flex; flex-direction: column; }
+.pool-gpu-row { display: grid; grid-template-columns: 56px minmax(180px, 1fr) 220px 156px 136px; align-items: center; gap: 12px; padding: 7px 14px; border-bottom: 1px solid var(--border); font-size: 12.5px; cursor: default; user-select: none; }
+.pool-gpu-row:last-child { border-bottom: 0; }
+.pool-gpu-role { font-weight: 600; color: var(--text-secondary); font-size: 12px; }
+.pool-gpu-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.piece-bar { position: relative; height: 14px; width: 100%; border-radius: 2px; overflow: hidden; background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--border-active) 55%, transparent) 0 4px, transparent 4px 5px); }
+.piece-seg { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(90deg, var(--green) 0 4px, transparent 4px 5px); }
+.piece-seg.peer { background: repeating-linear-gradient(90deg, var(--accent) 0 4px, transparent 4px 5px); }
+.pool-gpu-layers { font: 500 11.5px var(--mono); color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pool-gpu-meta { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; font-size: 12px; color: var(--text-secondary); white-space: nowrap; }
+.pool-pane-foot { display: flex; align-items: center; gap: 8px; padding: 7px 14px; border-top: 1px solid var(--border); background: var(--bg-raised); font-size: 12px; color: var(--text-secondary); }
+@media (max-width: 780px) { .pool-gpu-row { grid-template-columns: 52px minmax(120px, 1fr) minmax(90px, 1fr) auto; } .pool-gpu-layers { display: none; } }
 .privacy-pill { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; background: color-mix(in srgb, var(--green) 14%, transparent); color: var(--green); border: 1px solid color-mix(in srgb, var(--green) 32%, transparent); white-space: nowrap; }
-.layer-map { position: relative; display: inline-block; width: 96px; height: 8px; margin-right: 8px; border-radius: 3px; background: var(--bg-raised); border: 1px solid var(--border); vertical-align: middle; overflow: hidden; }
-.layer-seg { position: absolute; top: 0; bottom: 0; background: var(--green); }
-.layer-seg.peer { background: var(--accent); }
 .composer-opt-wrap { position: relative; flex: none; }
 .composer-pop { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 30; display: flex; flex-direction: column; gap: 8px; min-width: 220px; padding: 10px 12px; background: var(--bg-surface); border: 1px solid var(--border-active); border-radius: var(--radius); box-shadow: var(--shadow-lift); }
 .composer-pop[hidden] { display: none; }
@@ -809,8 +820,16 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <button class="btn" id="models-get-btn" data-views="models" aria-label="Get models">↓ <span>Get models</span></button>
   <button class="btn btn-primary" id="swarms-tb-create" data-views="swarms" aria-label="New private swarm">＋ <span>New private swarm</span></button>
   <button class="btn" id="swarms-tb-connect" data-views="swarms" aria-label="Connect device or join invite">＋ <span>Connect / Join</span></button>
+  <button class="btn btn-primary" id="pool-add-btn" data-views="pool" aria-label="Add model to GPU Pool">＋ <span>Add model</span></button>
+  <button class="btn" id="pipeline-start" data-views="pool" aria-label="Start selected model swarm">▶ <span>Start</span></button>
+  <button class="btn" id="pipeline-stop" data-views="pool" aria-label="Stop running model swarm">■ <span>Stop</span></button>
   <button class="btn labeled" id="chat-clear" data-views="chat" title="Remove every message of this conversation">✕ <span>Clear chat</span></button>
   <span class="spacer"></span>
+  <select class="pool-lend-pill" id="pool-lend-select" data-views="pool" data-mode="off" aria-label="Lend this GPU to peers">
+    <option value="off">Lend GPU: Off</option>
+    <option value="private">Lend GPU: Friends</option>
+    <option value="public">Lend GPU: Public</option>
+  </select>
   <input type="search" id="list-search" data-views="models peers" placeholder="Filter… (/)" aria-label="Filter models or peers" aria-keyshortcuts="/" spellcheck="false" autocomplete="off">
   <button class="btn btn-primary" id="toolbar-update" hidden></button>
   <button class="btn" id="toggle-sharing" aria-label="Pause or resume sharing" title="Pause or resume serving peers">⏸ <span id="toggle-sharing-label">Pause sharing</span></button>
@@ -1051,30 +1070,14 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   </section>
 
   <section class="view" id="view-pool" hidden>
-    <div class="util-bar">
-      <label for="c-pipeline_model_select">Model</label>
-      <select id="c-pipeline_model_select" aria-label="Detected local or auto-sharded models"></select>
+    <input type="hidden" id="c-pipeline_model_dir" data-cluster-setting="pipeline_model_dir">
+    <div class="strip" id="pool-add-bar" hidden>
+      <select id="c-pipeline_model_select" class="select-sm" aria-label="Choose a model to add" style="max-width:260px"></select>
+      <input type="text" id="pool-inline-repo" placeholder="or paste org/repo (e.g. Qwen/Qwen4-35B-A3B-FP8)" spellcheck="false" autocomplete="off" style="flex:1;min-width:190px;max-width:340px;height:24px;padding:0 8px;border:1px solid var(--border-active);border-radius:var(--radius);background:var(--bg-surface);color:var(--text-primary);font-size:12px">
       <button type="button" class="btn btn-sm" data-pick-target="c-pipeline_model_dir" data-pick-kind="directory" data-pick-title="Choose model snapshot folder">Folder…</button>
-      <input type="hidden" id="c-pipeline_model_dir" data-cluster-setting="pipeline_model_dir">
-      <label for="c-pipeline_swarm">Swarm</label>
-      <select id="c-pipeline_swarm" data-cluster-setting="pipeline_swarm" aria-label="Swarm to join for this model"></select>
-      <button type="button" class="btn btn-sm btn-primary" id="pipeline-start">▶ Start pool</button>
-      <button type="button" class="btn btn-sm" id="pipeline-stop">Stop</button>
-      <span class="spacer"></span>
-      <span class="inline" style="gap:6px;white-space:nowrap">
-        <label>Lend</label>
-        <span class="share-seg" id="pool-lend-seg" role="group" aria-label="Lend this GPU">
-          <button type="button" data-pool-lend="off" aria-pressed="true">Off</button>
-          <button type="button" data-pool-lend="private" aria-pressed="false" data-tone="peer">Swarms</button>
-          <button type="button" data-pool-lend="public" aria-pressed="false" data-tone="ok">Public</button>
-        </span>
-      </span>
-    </div>
-    <div class="strip" id="pool-custom-repo-bar" hidden>
-      <label for="pool-inline-repo" style="font-weight:600;white-space:nowrap">Hugging Face repo</label>
-      <input type="text" id="pool-inline-repo" placeholder="e.g. Qwen/Qwen4-35B-A3B-FP8 or moonshotai/Kimi-K2.5" spellcheck="false" autocomplete="off" style="flex:1;max-width:380px">
-      <button type="button" class="btn btn-sm btn-primary" id="pool-inline-repo-use">Use repo</button>
-      <button type="button" class="btn btn-sm" id="pool-inline-repo-cancel">Cancel</button>
+      <select id="pool-add-swarm" class="select-sm" aria-label="Network for this model"></select>
+      <button type="button" class="btn btn-sm btn-primary" id="pool-add-confirm">Add</button>
+      <button type="button" class="btn btn-sm" id="pool-add-cancel">Cancel</button>
     </div>
     <div class="strip strip-info" id="pipeline-env-banner" hidden>
       <span class="state" id="pipeline-env-live-state"></span>
@@ -1086,58 +1089,63 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <table id="pool-table">
         <thead>
           <tr>
-            <th class="fit">Role</th>
-            <th>Machine</th>
-            <th class="fit">Swarm</th>
+            <th>Model Swarm</th>
+            <th class="fit">Network</th>
+            <th style="width:230px">VRAM Ready</th>
             <th class="fit">Status</th>
-            <th>Assigned layers</th>
-            <th class="fit">Action</th>
+            <th class="fit num">GPUs</th>
+            <th class="fit num">Speed</th>
           </tr>
         </thead>
-        <tbody id="pool-tbody" tabindex="0" aria-label="GPU Pool machines"></tbody>
+        <tbody id="pool-tbody" tabindex="0" aria-label="Model swarms"></tbody>
       </table>
     </div>
     <div class="splitter" id="pool-splitter" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize GPU Pool details pane" title="Drag or use ↑/↓ to resize details pane"></div>
     <div class="pane" id="pool-pane">
       <div class="tabs" id="pool-tabs" role="tablist" aria-label="GPU Pool details">
-        <button type="button" role="tab" data-pool-tab="details" aria-selected="true">Pool details</button>
-        <button type="button" role="tab" data-pool-tab="advanced">Engine tuning</button>
+        <button type="button" role="tab" data-pool-tab="details" aria-selected="true">GPUs &amp; Layers</button>
+        <button type="button" role="tab" data-pool-tab="memory">Memory &amp; Privacy</button>
+        <button type="button" role="tab" data-pool-tab="advanced">Tuning</button>
         <span class="spacer"></span>
         <span class="status-msg" id="pool-status" role="status" style="margin-right:8px"></span>
         <button type="button" class="pane-toggle" id="pool-pane-toggle" title="Hide or show details pane">▾ Hide</button>
       </div>
       <div class="scroll" id="pool-detail-panel">
-        <div style="padding:10px 14px;display:flex;flex-direction:column;gap:8px">
-          <div class="vram-cap-card" id="pool-vram-card">
-            <div class="vram-cap-head">
-              <span class="state" id="pipeline-engine-state"></span>
-              <span id="pipeline-engine-note" style="flex:1"></span>
-              <span class="privacy-pill" id="pool-privacy-pill" title="Stage 0 + Tail stay on your device so helper GPUs never see raw text">🔒 Prompts stay local</span>
-            </div>
-            <div class="vram-bar-track" id="pool-vram-track" aria-label="Swarm VRAM capacity"></div>
-            <div class="inline" style="justify-content:space-between;font-size:11.5px">
-              <span class="muted" id="pool-vram-legend"></span>
-              <span class="muted" id="pool-lending-summary"></span>
-            </div>
-          </div>
-          <div class="inline" id="pool-mem-cap-row" style="gap:8px;flex-wrap:wrap;align-items:center">
-            <label for="c-pipeline_max_vram_gb" style="font-weight:600;white-space:nowrap">Memory cap</label>
-            <span class="share-seg" id="pool-mem-presets" role="group" aria-label="GPU memory cap presets"></span>
-            <input type="number" id="c-pipeline_max_vram_gb" data-cluster-setting="pipeline_max_vram_gb" min="0" max="4096" step="1" placeholder="Auto" style="width:76px" aria-label="Memory cap in GB (0 for Auto)">
-            <span class="muted">GB</span>
-            <span class="muted" id="pool-mem-cap-hint"></span>
-          </div>
+        <div class="pool-gpu-list" id="pool-gpu-list"></div>
+        <div class="pool-pane-foot">
+          <span class="state" id="pipeline-engine-state"></span>
+          <span id="pipeline-engine-note" style="flex:1;min-width:0"></span>
+          <button type="button" class="btn btn-sm" id="pool-remove-model" hidden>Remove</button>
         </div>
       </div>
-      <div class="scroll form" id="pool-advanced-panel" hidden>
-        <label for="c-pipeline_model_repo">Custom Hugging Face repo</label>
-        <div class="inline">
-          <input type="text" id="c-pipeline_model_repo" placeholder="e.g. Qwen/Qwen3-32B or moonshotai/Kimi-K2.5" spellcheck="false" autocomplete="off">
-          <button type="button" class="btn" id="c-pipeline_model_repo_use">Use repo</button>
-          <button type="button" class="btn" data-clear-target="c-pipeline_model_dir">Clear model</button>
-        </div>
-        <div class="folder-pill" id="c-pipeline_model_display" data-empty="true" style="grid-column:2">No model selected</div>
+      <div class="scroll form" id="pool-memory-panel" hidden>
+        <label for="c-pipeline_swarm">Network for selected model</label>
+        <select id="c-pipeline_swarm" data-cluster-setting="pipeline_swarm" aria-label="Network for this model"></select>
 
+        <label for="c-pipeline_max_vram_gb">Memory cap</label>
+        <div class="inline" style="flex-wrap:wrap;align-items:center">
+          <span class="share-seg" id="pool-mem-presets" role="group" aria-label="GPU memory cap presets"></span>
+          <input type="number" id="c-pipeline_max_vram_gb" data-cluster-setting="pipeline_max_vram_gb" min="0" max="4096" step="1" placeholder="Auto" style="width:76px" aria-label="Memory cap in GB (0 for Auto)">
+          <span class="muted">GB</span>
+        </div>
+        <p class="hint" id="pool-mem-cap-hint"></p>
+
+        <label>Privacy &amp; access</label>
+        <div class="choices">
+          <label class="choice"><input type="checkbox" id="c-pipeline_shielded" data-cluster-setting="pipeline_shielded"><span class="choice-main"><strong>Keep prompts and replies on this device</strong><span>Runs input and output layers locally so remote helper GPUs never see raw text.</span></span></label>
+          <label class="choice"><input type="checkbox" id="c-pipeline_symmetric_access" data-cluster-setting="pipeline_symmetric_access"><span class="choice-main"><strong>Give contributing machines access to the pooled model</strong><span>Every helper serving layers automatically sees the pooled model in its own Chat and API.</span></span></label>
+        </div>
+
+        <label for="c-pipeline_max_shard_cache_gb">Shard disk cache cap</label>
+        <div class="inline" style="align-items:center">
+          <input type="number" id="c-pipeline_max_shard_cache_gb" data-cluster-setting="pipeline_max_shard_cache_gb" min="0" max="10000" step="5" style="width:90px">
+          <span class="muted">GB (0 = unlimited · auto-evicts oldest downloaded shards)</span>
+        </div>
+
+        <label>GPU lending</label>
+        <div class="muted" id="pool-lending-summary" style="align-self:center;font-size:12.5px"></div>
+      </div>
+      <div class="scroll form" id="pool-advanced-panel" hidden>
         <label for="c-pipeline_draft_select">Speculative draft model</label>
         <div class="path-field">
           <div class="inline">
@@ -1147,18 +1155,6 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
           </div>
           <div class="folder-pill" id="c-pipeline_draft_display" data-empty="true">Auto — uses Native MTP, EAGLE-3, or a tiny matching draft model automatically</div>
           <input type="hidden" id="c-pipeline_draft_dir" data-cluster-setting="pipeline_draft_dir">
-        </div>
-
-        <label>Privacy &amp; access</label>
-        <div class="choices">
-          <label class="choice"><input type="checkbox" id="c-pipeline_shielded" data-cluster-setting="pipeline_shielded"><span class="choice-main"><strong>Keep prompts and replies on this device</strong><span>Runs input and output layers locally so remote helper GPUs never see raw text.</span></span></label>
-          <label class="choice"><input type="checkbox" id="c-pipeline_symmetric_access" data-cluster-setting="pipeline_symmetric_access"><span class="choice-main"><strong>Give contributing machines access to the pooled model</strong><span>Every helper serving layers automatically sees the pooled model in its own Chat and API.</span></span></label>
-        </div>
-
-        <label for="c-pipeline_max_shard_cache_gb">Shard disk cache cap</label>
-        <div class="inline">
-          <input type="number" id="c-pipeline_max_shard_cache_gb" data-cluster-setting="pipeline_max_shard_cache_gb" min="0" max="10000" step="5" style="width:90px">
-          <span class="muted">GB (0 = unlimited · auto-evicts oldest downloaded shards so lending never fills your SSD)</span>
         </div>
 
         <label for="c-pipeline_backend">GPU backend</label>
@@ -4311,6 +4307,7 @@ wireTablistKeys($('discover-tabs'), tab => {
 $('discover-detail').addEventListener('click', async e => {
   const poolRepo = e.target.closest('[data-discover-pool]')?.dataset.discoverPool;
   if (poolRepo) {
+    addPoolModel(poolRepo, state?.settings?.pipeline_swarm || 'auto');
     await saveCluster({ pipeline_model_dir: poolRepo });
     switchView('pool');
     return;
@@ -6514,13 +6511,14 @@ const poolPaneControl = wirePaneSplitter('pool-splitter', 'pool-pane', 'pool-pan
 const swarmsPaneControl = wirePaneSplitter('swarms-splitter', 'swarms-pane', 'swarms-pane-toggle', 'sidecar_swarms_pane');
 
 function showPoolTab(tab) {
-  poolTab = tab === 'advanced' ? 'advanced' : 'details';
+  poolTab = tab === 'advanced' || tab === 'memory' ? tab : 'details';
   for (const btn of $('pool-tabs').querySelectorAll('[data-pool-tab]')) {
     const active = btn.dataset.poolTab === poolTab;
     btn.setAttribute('aria-selected', String(active));
     btn.tabIndex = active ? 0 : -1;
   }
   $('pool-detail-panel').hidden = poolTab !== 'details';
+  $('pool-memory-panel').hidden = poolTab !== 'memory';
   $('pool-advanced-panel').hidden = poolTab !== 'advanced';
 }
 $('pool-tabs').addEventListener('click', e => {
@@ -6530,13 +6528,88 @@ $('pool-tabs').addEventListener('click', e => {
 wireTablistKeys($('pool-tabs'), btn => { showPoolTab(btn.dataset.poolTab); poolPaneControl.expand(); });
 
 const SHARD_ONLY_POOL_PRESETS = [
-  { repo: 'Qwen/Qwen3-32B', label: 'Qwen/Qwen3-32B · 64L (auto-sharded)' },
-  { repo: 'Qwen/Qwen3-235B-A22B', label: 'Qwen/Qwen3-235B-A22B · MoE (auto-sharded)' },
-  { repo: 'moonshotai/Kimi-K2.5', label: 'moonshotai/Kimi-K2.5 · 1T INT4 (auto-sharded)' },
-  { repo: 'moonshotai/Kimi-K2-Instruct', label: 'moonshotai/Kimi-K2-Instruct · 1T FP8 (auto-sharded)' },
-  { repo: 'deepseek-ai/DeepSeek-V3', label: 'deepseek-ai/DeepSeek-V3 · 671B (auto-sharded)' },
-  { repo: 'Qwen/Qwen3-0.6B', label: 'Qwen/Qwen3-0.6B · 28L (fast smoke test)' },
+  { repo: 'Qwen/Qwen3-32B', label: 'Qwen/Qwen3-32B · 64L (~62 GB)', gb: 62, layers: 64 },
+  { repo: 'Qwen/Qwen4-35B-A3B-FP8', label: 'Qwen/Qwen4-35B-A3B-FP8 · 40L (~56 GB)', gb: 56, layers: 40 },
+  { repo: 'Qwen/Qwen3.8-Flash-Next-FP8', label: 'Qwen/Qwen3.8-Flash-Next-FP8 · 48L (~173 GB)', gb: 173, layers: 48 },
+  { repo: 'Qwen/Qwen3-235B-A22B', label: 'Qwen/Qwen3-235B-A22B · MoE (~120 GB)', gb: 120, layers: 94 },
+  { repo: 'moonshotai/Kimi-K2.5', label: 'moonshotai/Kimi-K2.5 · 1T INT4 (~620 GB)', gb: 620, layers: 61 },
+  { repo: 'moonshotai/Kimi-K2-Instruct', label: 'moonshotai/Kimi-K2-Instruct · 1T FP8 (~980 GB)', gb: 980, layers: 61 },
+  { repo: 'deepseek-ai/DeepSeek-V3', label: 'deepseek-ai/DeepSeek-V3 · 671B (~680 GB)', gb: 680, layers: 61 },
+  { repo: 'Qwen/Qwen3-0.6B', label: 'Qwen/Qwen3-0.6B · 28L (~2 GB smoke test)', gb: 2, layers: 28 },
 ];
+const POOL_MODELS_STORAGE_KEY = 'sidecar_pool_models';
+const DEFAULT_POOL_MODELS = [
+  { repo: 'Qwen/Qwen3-32B', swarm: 'auto' },
+  { repo: 'Qwen/Qwen4-35B-A3B-FP8', swarm: 'auto' },
+  { repo: 'moonshotai/Kimi-K2.5', swarm: 'auto' },
+];
+let selectedPoolRepo = '';
+
+function loadPoolModels() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(POOL_MODELS_STORAGE_KEY) || 'null');
+    if (Array.isArray(raw) && raw.length) {
+      return raw.filter(m => m && typeof m.repo === 'string' && m.repo.trim()).map(m => ({
+        repo: m.repo.trim(),
+        swarm: typeof m.swarm === 'string' && m.swarm ? m.swarm : 'auto',
+      }));
+    }
+  } catch {}
+  return DEFAULT_POOL_MODELS.map(m => ({ ...m }));
+}
+function savePoolModels(list) {
+  try { localStorage.setItem(POOL_MODELS_STORAGE_KEY, JSON.stringify(list)); } catch {}
+}
+function addPoolModel(repo, swarm = 'auto') {
+  const clean = String(repo || '').trim();
+  if (!clean) return;
+  const list = loadPoolModels();
+  const existing = list.find(m => m.repo === clean);
+  if (existing) {
+    if (swarm) existing.swarm = swarm;
+  } else {
+    list.unshift({ repo: clean, swarm: swarm || 'auto' });
+  }
+  savePoolModels(list);
+  selectedPoolRepo = clean;
+}
+function removePoolModel(repo) {
+  const list = loadPoolModels().filter(m => m.repo !== repo);
+  savePoolModels(list.length ? list : DEFAULT_POOL_MODELS.slice(0, 1));
+  if (selectedPoolRepo === repo) selectedPoolRepo = list[0]?.repo || '';
+}
+function estimateModelGb(repo, pipeline) {
+  if (pipeline?.waiting?.needed_gb && (pipeline.waiting.model === repo || state?.settings?.pipeline_model_dir === repo)) {
+    return Number(pipeline.waiting.needed_gb);
+  }
+  const snap = (localModelsCache.snapshots ?? []).find(s => s.path === repo);
+  if (snap?.size_bytes) return Math.max(1, Math.ceil(snap.size_bytes / (1024 ** 3)));
+  const preset = SHARD_ONLY_POOL_PRESETS.find(p => p.repo.toLowerCase() === String(repo).toLowerCase());
+  if (preset?.gb) return preset.gb;
+  const m = String(repo).match(/(\d+(?:\.\d+)?)\s*B\b/i);
+  if (m) {
+    const b = parseFloat(m[1]);
+    const isSmallQuant = /4bit|int4|q4|awq|gptq|fp4/i.test(repo);
+    const is8bit = /fp8|8bit|int8|q8/i.test(repo);
+    return Math.max(2, Math.round(b * (isSmallQuant ? 0.65 : is8bit ? 1.15 : 2.0)));
+  }
+  return 0;
+}
+function poolModelDisplayName(repo) {
+  if (!repo) return 'Unnamed model';
+  if (/^[\w.-]+\/[\w.-]+$/.test(repo)) return repo;
+  const snap = (localModelsCache.snapshots ?? []).find(s => s.path === repo);
+  if (snap?.label) return snap.label;
+  const parts = String(repo).split(/[\\/]/).filter(Boolean);
+  return parts.length > 2 ? parts.slice(-2).join('/') : repo;
+}
+function swarmDisplayName(swarmId) {
+  if (!swarmId || swarmId === 'auto') return 'Public Swarm';
+  if (swarmId === 'public') return 'Public Swarm';
+  if (swarmId === 'private') return 'My Devices';
+  const grp = (state?.groups ?? []).find(g => g.group_id === swarmId);
+  return grp ? grp.name : 'Private Swarm';
+}
 
 function shortFolderLabel(value, emptyLabel) {
   if (!value) return emptyLabel;
@@ -6588,21 +6661,12 @@ function renderLocalModelSelects() {
 
   const poolSel = $('c-pipeline_model_select');
   if (poolSel) {
-    const cur = settings.pipeline_model_dir || '';
-    const opts = ['<option value="">Choose a model to pool…</option>'];
-    const inSnaps = cur && snaps.some(s => s.path === cur);
-    const inPresets = cur && SHARD_ONLY_POOL_PRESETS.some(p => p.repo === cur);
-    if (cur && !inSnaps && !inPresets) {
-      const short = /^[\w.-]+\/[\w.-]+$/.test(cur) ? `Auto-sharded: ${cur}` : `Custom: ${cur.split(/[\\/]/).filter(Boolean).slice(-2).join('/') || cur}`;
-      opts.push(`<option value="${esc(cur)}">${esc(short)}</option>`);
-    }
+    const opts = ['<option value="">Choose a preset or local model…</option>'];
     if (snaps.length) {
       opts.push(`<optgroup label="On this machine">${snaps.map(item => `<option value="${esc(item.path)}">${esc(formatLocalModelOption(item))}</option>`).join('')}</optgroup>`);
     }
     opts.push(`<optgroup label="Large models — each GPU downloads only its own layers">${SHARD_ONLY_POOL_PRESETS.map(p => `<option value="${esc(p.repo)}">${esc(p.label)}</option>`).join('')}</optgroup>`);
-    opts.push('<option value="__custom_repo__">＋ Paste Hugging Face repo…</option>');
     part('c-pipeline_model_select').html = opts.join('');
-    poolSel.value = cur;
   }
   const DRAFT_PRESETS = [
     { repo: 'Qwen/Qwen3-0.6B', label: 'Qwen/Qwen3-0.6B · for Qwen3 models (~350 MB 4-bit)' },
@@ -6672,123 +6736,257 @@ function renderCluster() {
     connectBar.hidden = true;
   }
 
-  // Swarm selector (1 model = 1 swarm — Auto, Public Swarm, My paired devices, or any Private Group)
-  const swarmSel = $('c-pipeline_swarm');
-  if (swarmSel) {
-    const groups = state.groups ?? [];
-    const curSwarm = settings.pipeline_swarm || 'auto';
-    const opts = [
-      '<option value="auto">Auto (My devices + Public)</option>',
-      '<option value="public">Public Swarm (1 swarm / model)</option>',
-      '<option value="private">My paired devices only</option>',
-      ...groups.map(g => `<option value="${esc(g.group_id)}">Private: ${esc(g.name)}</option>`),
-    ];
-    part('c-pipeline_swarm').html = opts.join('');
-    if (!savingCluster.has('pipeline_swarm')) {
-      const valid = ['auto', 'public', 'private', ...groups.map(g => g.group_id)].includes(curSwarm);
-      swarmSel.value = valid ? curSwarm : 'auto';
+  // Swarm dropdowns (Add bar + Memory & Privacy tab)
+  const groups = state.groups ?? [];
+  const swarmOptsHtml = [
+    '<option value="auto">Public + My Devices (Auto)</option>',
+    '<option value="public">Public Swarm only</option>',
+    '<option value="private">My paired devices only</option>',
+    ...groups.map(g => `<option value="${esc(g.group_id)}">Friends: ${esc(g.name)}</option>`),
+  ].join('');
+  const validSwarms = ['auto', 'public', 'private', ...groups.map(g => g.group_id)];
+  const addSwarmSel = $('pool-add-swarm');
+  if (addSwarmSel) {
+    const prev = addSwarmSel.value || settings.pipeline_swarm || 'auto';
+    part('pool-add-swarm').html = swarmOptsHtml;
+    addSwarmSel.value = validSwarms.includes(prev) ? prev : 'auto';
+  }
+
+  // Toolbar Lend GPU pill (Off / Friends / Public)
+  const lendMode = settings.pipeline_public_helper ? 'public' : settings.pipeline_helper ? 'private' : 'off';
+  const lendSel = $('pool-lend-select');
+  if (lendSel) {
+    lendSel.dataset.mode = lendMode;
+    if (!savingCluster.has('pipeline_helper') && !savingCluster.has('pipeline_public_helper')) {
+      lendSel.value = lendMode;
     }
   }
 
-  // Unified 3-way Lend this GPU switch
-  const lendMode = settings.pipeline_public_helper ? 'public' : settings.pipeline_helper ? 'private' : 'off';
-  for (const btn of $('pool-lend-seg').querySelectorAll('[data-pool-lend]')) {
-    btn.setAttribute('aria-pressed', String(btn.dataset.poolLend === lendMode));
+  // Build 1-row-per-model-swarm list (Concept A classic µTorrent list)
+  const poolModels = loadPoolModels();
+  const configuredRepo = (settings.pipeline_model_dir || '').trim();
+  const activePipelineRepo = (pipeline?.status && pipeline.status !== 'stopped' && pipeline.status !== 'failed')
+    ? (configuredRepo || pipeline.waiting?.model || pipeline.model || '')
+    : '';
+  let listChanged = false;
+  if (configuredRepo && !poolModels.some(m => m.repo === configuredRepo)) {
+    poolModels.unshift({ repo: configuredRepo, swarm: settings.pipeline_swarm || 'auto' });
+    listChanged = true;
+  } else if (configuredRepo) {
+    const entry = poolModels.find(m => m.repo === configuredRepo);
+    if (entry && settings.pipeline_swarm && entry.swarm !== settings.pipeline_swarm) {
+      entry.swarm = settings.pipeline_swarm;
+      listChanged = true;
+    }
+  }
+  if (listChanged) savePoolModels(poolModels);
+  if (!selectedPoolRepo || !poolModels.some(m => m.repo === selectedPoolRepo)) {
+    selectedPoolRepo = activePipelineRepo || configuredRepo || poolModels[0]?.repo || '';
+  }
+  const selectedEntry = poolModels.find(m => m.repo === selectedPoolRepo) || poolModels[0] || null;
+  const selectedSwarm = selectedEntry?.swarm || settings.pipeline_swarm || 'auto';
+  const swarmSel = $('c-pipeline_swarm');
+  if (swarmSel) {
+    part('c-pipeline_swarm').html = swarmOptsHtml;
+    if (!savingCluster.has('pipeline_swarm')) {
+      swarmSel.value = validSwarms.includes(selectedSwarm) ? selectedSwarm : 'auto';
+    }
   }
 
-  // µTorrent GPU Pool table: zero manual GPU checkboxes — Sidecar picks the fastest GPUs in the chosen swarm automatically!
+  // Compute local & peer VRAM capacity helpers
   const stages = pipeline?.stages ?? [];
-  const totalLayers = stages.reduce((max, s) => Math.max(max, Number(s.end_layer) || 0), 0);
-  const layerMapHtml = (slices, peer = false) => {
-    if (!totalLayers || !slices.length) return '';
-    const segs = slices.map(s => {
-      const left = ((Number(s.start_layer) || 0) / totalLayers) * 100;
-      const width = Math.max(2, (((Number(s.end_layer) || 0) - (Number(s.start_layer) || 0)) / totalLayers) * 100);
-      return `<span class="layer-seg${peer ? ' peer' : ''}" style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"></span>`;
-    }).join('');
-    return `<span class="layer-map" aria-hidden="true">${segs}</span>`;
-  };
-  const activeSwarm = settings.pipeline_swarm || 'auto';
-  const isGroupSwarm = !['auto', 'public', 'private'].includes(activeSwarm);
-  const localStages = stages.filter(s => s.role === 'local' || s.role === 'local-tail');
-  const localShare = localStages[0]?.share_pct ? ` · ${Math.round(localStages[0].share_pct)}% share` : '';
-  const localLayersText = localStages.length
-    ? `${localStages.map(s => `${s.start_layer}–${s.end_layer}`).join(' & ')}${localShare}`
-    : 'First & last layers (holds prompts)';
-  const localLayersHtml = localStages.length
-    ? `${layerMapHtml(localStages, false)}${esc(localLayersText)}`
-    : esc(pipeline?.status === 'waiting' && pipeline.waiting ? `Holding ${pipeline.waiting.local_gb} / ${pipeline.waiting.needed_gb} GB — waiting for helpers` : localLayersText);
-  const localHw = pipeline?.env?.label || 'This device';
   const capGb = Number(settings.pipeline_max_vram_gb || 0);
   const sysGb = Number(pipeline?.system_memory_gb || 0);
+  const localHw = pipeline?.env?.label || 'This device';
+  const localVramGb = capGb > 0
+    ? capGb
+    : (pipeline?.unified_memory && sysGb > 0 ? Math.floor(sysGb * 0.75) : Math.max(8, Math.round((stages[0]?.vram_mb || 16384) / 1024)));
   const memTag = capGb > 0
-    ? ` · Cap ${capGb} GB`
-    : (pipeline?.unified_memory && sysGb > 0 ? ` · Auto ${Math.floor(sysGb * 0.75)}/${sysGb} GB` : '');
-  const rows = [
-    `<tr data-self>
-      <td class="fit"><span class="badge badge-ok">Head</span></td>
-      <td><strong>This device</strong> <span class="muted">· ${esc(localHw)}${esc(memTag)}</span></td>
-      <td class="fit">Local</td>
-      <td class="fit"><span class="state" data-tone="${pipeline?.status === 'waiting' ? 'kept' : 'ok'}">${pipeline?.status === 'running' ? 'Active' : pipeline?.status === 'waiting' ? 'Waiting' : 'Ready'}</span></td>
-      <td class="mono">${localLayersHtml}</td>
-      <td class="fit"><span class="muted">—</span></td>
-    </tr>`,
-  ];
-  const shownPeers = new Set();
-  for (const machine of cluster.machines) {
-    shownPeers.add(machine.peer_id);
-    const st = stages.find(s => s.peer_id === machine.peer_id);
-    const layerCell = st
-      ? `${layerMapHtml([st], true)}${esc(`${st.start_layer}–${st.end_layer} (${st.backend}/${st.device})${st.share_pct ? ` · ${Math.round(st.share_pct)}% share` : ''}`)}`
-      : 'Auto-assigned when started';
-    const roleBadge = st ? '<span class="badge badge-ok">Active</span>' : machine.connected ? '<span class="badge">Auto</span>' : '<span class="muted">—</span>';
-    rows.push(`<tr>
-      <td class="fit">${roleBadge}</td>
-      <td><strong>${esc(machineName(machine.peer_id))}</strong> <span class="mono muted">${esc(machine.peer_id.slice(0, 8))}</span></td>
-      <td class="fit">My Devices</td>
-      <td class="fit"><span class="state" data-tone="${machine.connected ? 'ok' : ''}">${machine.connected ? 'Online' : 'Offline'}</span></td>
-      <td class="mono">${layerCell}</td>
-      <td class="fit"><button type="button" class="btn btn-sm" data-forget="${esc(machine.peer_id)}">Forget</button></td>
-    </tr>`);
-  }
-  // Private Swarm GPU helpers (when a Private Swarm is selected or peers lend privately to our swarm)
-  const groupPeersOnline = state.peers.filter(p => !shownPeers.has(p.peer_id) && (p.gpu_pool?.private || p.gpu_pool?.public) && (p.groups?.length > 0) && (!isGroupSwarm || p.groups.includes(activeSwarm)));
-  for (const p of groupPeersOnline) {
-    shownPeers.add(p.peer_id);
-    const st = stages.find(s => s.peer_id === p.peer_id);
-    const gNames = (p.groups ?? []).map(gid => (state.groups ?? []).find(g => g.group_id === gid)?.name || gid.slice(0, 8)).join(', ');
-    const layerCell = st
-      ? `${layerMapHtml([st], true)}${esc(`${st.start_layer}–${st.end_layer} (${st.backend}/${st.device})${st.share_pct ? ` · ${Math.round(st.share_pct)}% share` : ''}`)}`
-      : esc(p.gpu_pool.busy ? 'Helping another pool' : `Auto-selected (${p.gpu_pool.label})`);
-    const roleBadge = st ? '<span class="badge badge-ok">Active</span>' : !p.gpu_pool.busy ? '<span class="badge">Auto</span>' : '<span class="muted">Busy</span>';
-    rows.push(`<tr>
-      <td class="fit">${roleBadge}</td>
-      <td><strong>${esc(peerName(p))}</strong> <span class="mono muted">${esc(p.peer_id.slice(0, 8))}</span></td>
-      <td class="fit">${esc(gNames || 'Private swarm')}</td>
-      <td class="fit"><span class="state" data-tone="${p.gpu_pool.busy ? '' : 'ok'}">${p.gpu_pool.busy ? 'Busy' : 'Ready'}</span></td>
-      <td class="mono">${layerCell}</td>
-      <td class="fit"><span class="muted">—</span></td>
-    </tr>`);
-  }
-  // Public Swarm GPUs (shown when Swarm is Auto or Public)
-  if (activeSwarm === 'auto' || activeSwarm === 'public') {
-    const publicHelpersOnline = state.peers.filter(p => !shownPeers.has(p.peer_id) && p.gpu_pool?.public);
-    const freePublic = publicHelpersOnline.filter(p => !p.gpu_pool.busy);
-    const activePublic = stages.filter(s => s.role === 'remote' && publicHelpersOnline.some(p => p.peer_id === s.peer_id));
-    const selModelLow = String(settings.pipeline_model_dir || '').toLowerCase();
-    const isWarmPeer = p => Boolean(selModelLow && Array.isArray(p.gpu_pool?.cached_models) && p.gpu_pool.cached_models.some(r => selModelLow.includes(String(r).toLowerCase())));
-    rows.push(`<tr>
-      <td class="fit">${activePublic.length ? '<span class="badge badge-ok">Active</span>' : '<span class="badge">Auto</span>'}</td>
-      <td><strong>Public Swarm GPUs</strong> <span class="muted">· prompts stay on this device</span></td>
-      <td class="fit">Public Swarm</td>
-      <td class="fit"><span class="state" data-tone="${freePublic.length || activePublic.length ? 'ok' : ''}">${activePublic.length ? `${plural(activePublic.length, 'GPU')} active` : freePublic.length ? `${plural(freePublic.length, 'GPU')} free` : 'None online'}</span></td>
-      <td class="muted">${publicHelpersOnline.length ? publicHelpersOnline.map(p => `${esc(peerName(p))} (${esc(p.gpu_pool.label)})${isWarmPeer(p) ? ' <span class="badge badge-ok">⚡ Warm</span>' : ''}`).join(', ') : 'Automatically joins available public GPUs for this model'}</td>
-      <td class="fit"><span class="muted">—</span></td>
-    </tr>`);
-  }
-  part('pool-tbody').html = rows.join('');
+    ? `${capGb} GB cap`
+    : (pipeline?.unified_memory && sysGb > 0 ? `Auto ${Math.floor(sysGb * 0.75)}/${sysGb} GB` : `${localVramGb} GB`);
 
-  // Legacy LAN RPC controls in Advanced tab
+  const peersForSwarm = swarmId => {
+    const ids = new Set();
+    const list = [];
+    const allowDevices = swarmId === 'auto' || swarmId === 'private';
+    const allowPublic = swarmId === 'auto' || swarmId === 'public';
+    const isGroup = !['auto', 'public', 'private'].includes(swarmId);
+    if (allowDevices) {
+      for (const m of cluster.machines) {
+        if (!m.connected || ids.has(m.peer_id)) continue;
+        ids.add(m.peer_id);
+        const peerObj = state.peers.find(p => p.peer_id === m.peer_id);
+        list.push({ peer_id: m.peer_id, name: machineName(m.peer_id), label: peerObj?.gpu_pool?.label || 'Paired device', vram_gb: Math.round((peerObj?.gpu_pool?.vram_mb || 24576) / 1024), group: 'My Devices', busy: Boolean(peerObj?.gpu_pool?.busy), cached_models: peerObj?.gpu_pool?.cached_models || [], paired: true });
+      }
+    }
+    for (const p of state.peers) {
+      if (ids.has(p.peer_id)) continue;
+      const isPrivateOk = (p.gpu_pool?.private || p.gpu_pool?.public) && (p.groups?.length > 0) && (!isGroup || p.groups.includes(swarmId));
+      const isPublicOk = allowPublic && p.gpu_pool?.public;
+      if (isGroup ? isPrivateOk : (isPrivateOk || isPublicOk)) {
+        ids.add(p.peer_id);
+        const gNames = (p.groups ?? []).map(gid => groups.find(g => g.group_id === gid)?.name || gid.slice(0, 8)).join(', ');
+        list.push({ peer_id: p.peer_id, name: peerName(p), label: p.gpu_pool?.label || 'Remote GPU', vram_gb: Math.round((p.gpu_pool?.vram_mb || 24576) / 1024), group: isPrivateOk && gNames ? gNames : 'Public Swarm', busy: Boolean(p.gpu_pool?.busy), cached_models: p.gpu_pool?.cached_models || [], paired: false });
+      }
+    }
+    return list;
+  };
+
+  // Render main µTorrent Model Swarms table (1 row = 1 model swarm)
+  const modelRows = poolModels.map(entry => {
+    const isSelected = entry.repo === selectedPoolRepo;
+    const isRowActive = Boolean(activePipelineRepo && (entry.repo === activePipelineRepo || entry.repo === configuredRepo));
+    const isRunning = isRowActive && pipeline?.status === 'running';
+    const isStarting = isRowActive && pipeline?.status === 'starting';
+    const isWaiting = isRowActive && pipeline?.status === 'waiting';
+    const swarmPeers = peersForSwarm(entry.swarm);
+    const freePeers = swarmPeers.filter(p => !p.busy);
+    const activeRemoteStages = isRunning ? stages.filter(s => s.role === 'remote') : [];
+    const peerVramGb = isRunning
+      ? activeRemoteStages.reduce((sum, s) => sum + Math.round((s.vram_mb || 24576) / 1024), 0)
+      : freePeers.reduce((sum, p) => sum + p.vram_gb, 0);
+    const availGb = localVramGb + peerVramGb;
+    const neededGb = estimateModelGb(entry.repo, isRowActive ? pipeline : null);
+    const pct = neededGb > 0 ? Math.min(100, Math.round((availGb / neededGb) * 100)) : 100;
+    const readyEnough = isRunning || !neededGb || availGb >= neededGb;
+    const barTone = readyEnough ? 'ok' : 'wait';
+    const vramText = neededGb > 0 ? `${pct}% · ${availGb}/${neededGb} GB` : `${availGb} GB ready`;
+    const gpuCount = isRunning ? Math.max(1, 1 + activeRemoteStages.length) : 1 + freePeers.length;
+
+    let statusTone = '';
+    let statusLabel = 'Ready';
+    if (isRunning) { statusTone = 'ok'; statusLabel = 'Running'; }
+    else if (isStarting) { statusTone = 'peer'; statusLabel = 'Starting…'; }
+    else if (isWaiting) { statusTone = 'unverified'; statusLabel = 'Waiting for GPUs'; }
+    else if (readyEnough) { statusTone = 'ok'; statusLabel = 'Ready'; }
+    else { statusTone = 'kept'; statusLabel = `Needs +${Math.max(1, neededGb - availGb)} GB`; }
+
+    const speedText = isRunning && pipeline?.metrics?.tokens_per_second
+      ? `${pipeline.metrics.tokens_per_second} tok/s`
+      : '—';
+
+    return `<tr data-pool-repo="${esc(entry.repo)}" aria-selected="${isSelected}">
+      <td><strong>${esc(poolModelDisplayName(entry.repo))}</strong></td>
+      <td class="fit">${esc(swarmDisplayName(entry.swarm))}</td>
+      <td><span class="pool-vram-cell"><span class="pool-bar" data-tone="${barTone}"><i style="width:${Math.max(6, pct)}%"></i></span><span class="pool-bar-text">${esc(vramText)}</span></span></td>
+      <td class="fit"><span class="state" data-tone="${statusTone}">${esc(statusLabel)}</span></td>
+      <td class="fit num">${esc(plural(gpuCount, 'GPU'))}</td>
+      <td class="fit num mono">${esc(speedText)}</td>
+    </tr>`;
+  });
+  part('pool-tbody').html = modelRows.join('');
+
+  // Render Bottom Inspector: GPUs & Layers (Concept A µTorrent piece-map bars)
+  const isSelActive = Boolean(selectedEntry && activePipelineRepo && (selectedEntry.repo === activePipelineRepo || selectedEntry.repo === configuredRepo));
+  const selRunning = isSelActive && pipeline?.status === 'running';
+  const selWaiting = isSelActive && pipeline?.status === 'waiting';
+  const selPreset = SHARD_ONLY_POOL_PRESETS.find(p => p.repo.toLowerCase() === String(selectedPoolRepo).toLowerCase());
+  const totalLayers = selRunning
+    ? stages.reduce((max, s) => Math.max(max, Number(s.end_layer) || 0), 0)
+    : (selPreset?.layers || 64);
+
+  const pieceBarHtml = (slices, peer = false) => {
+    const segs = slices.map(s => {
+      const left = Math.max(0, Math.min(100, ((Number(s.start_layer) || 0) / Math.max(1, totalLayers)) * 100));
+      const width = Math.max(4, Math.min(100 - left, (((Number(s.end_layer) || 0) - (Number(s.start_layer) || 0)) / Math.max(1, totalLayers)) * 100));
+      return `<span class="piece-seg${peer ? ' peer' : ''}" style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"></span>`;
+    }).join('');
+    return `<div class="piece-bar" aria-hidden="true">${segs}</div>`;
+  };
+
+  const localStages = selRunning ? stages.filter(s => s.role === 'local' || s.role === 'local-tail') : [];
+  const shieldedOn = selRunning ? Boolean(pipeline?.shielded) : Boolean(settings.pipeline_shielded ?? true);
+  const previewHeadEnd = Math.max(2, Math.round(totalLayers * 0.16));
+  const previewTailStart = Math.max(previewHeadEnd + 1, totalLayers - previewHeadEnd);
+  const headSlices = localStages.length
+    ? localStages
+    : (shieldedOn ? [{ start_layer: 0, end_layer: previewHeadEnd }, { start_layer: previewTailStart, end_layer: totalLayers }] : [{ start_layer: 0, end_layer: previewHeadEnd }]);
+  const headLayersText = localStages.length
+    ? `Layers ${localStages.map(s => `${s.start_layer}–${s.end_layer}`).join(' & ')}`
+    : selWaiting && pipeline?.waiting
+      ? `Holding ${pipeline.waiting.local_gb}/${pipeline.waiting.needed_gb} GB`
+      : shieldedOn ? 'First & last layers' : 'First layers';
+  const headMeta = shieldedOn
+    ? '<span class="privacy-pill" title="Input & output layers stay on your device so helpers never see raw text">🔒 Prompts local</span>'
+    : (localStages[0]?.share_pct ? `${Math.round(localStages[0].share_pct)}% share` : '<span class="muted">Local</span>');
+
+  const gpuRows = [
+    `<div class="pool-gpu-row">
+      <span class="pool-gpu-role">Head</span>
+      <span class="pool-gpu-name"><strong>This device</strong> <span class="muted">· ${esc(localHw)} (${esc(memTag)})</span></span>
+      ${pieceBarHtml(headSlices, false)}
+      <span class="pool-gpu-layers">${esc(headLayersText)}</span>
+      <span class="pool-gpu-meta">${headMeta}</span>
+    </div>`,
+  ];
+
+  const selSwarmPeers = peersForSwarm(selectedSwarm);
+  const selModelLow = String(selectedPoolRepo || '').toLowerCase();
+  const isWarmPeer = p => Boolean(selModelLow && Array.isArray(p.cached_models) && p.cached_models.some(r => selModelLow.includes(String(r).toLowerCase())));
+  const shownGpuPeerIds = new Set();
+
+  // Include paired machines (even if offline) when swarm allows them
+  if (selectedSwarm === 'auto' || selectedSwarm === 'private') {
+    for (const m of cluster.machines) {
+      shownGpuPeerIds.add(m.peer_id);
+      const st = selRunning ? stages.find(s => s.peer_id === m.peer_id) : null;
+      const peerObj = selSwarmPeers.find(p => p.peer_id === m.peer_id);
+      const slices = st ? [st] : [];
+      const layersLabel = st ? `Layers ${st.start_layer}–${st.end_layer}` : m.connected ? 'Auto-assigned' : 'Offline';
+      const meta = [
+        st?.share_pct ? `${Math.round(st.share_pct)}% share` : '',
+        peerObj && isWarmPeer(peerObj) ? '<span class="badge badge-ok">⚡ Warm</span>' : '',
+        `<button type="button" class="btn btn-sm" data-forget="${esc(m.peer_id)}">Forget</button>`,
+      ].filter(Boolean).join(' ');
+      gpuRows.push(`<div class="pool-gpu-row">
+        <span class="pool-gpu-role">Helper</span>
+        <span class="pool-gpu-name"><strong>${esc(machineName(m.peer_id))}</strong> <span class="muted">· ${esc(peerObj?.label || 'Paired device')}${peerObj ? ` (${peerObj.vram_gb} GB)` : ''}</span></span>
+        ${pieceBarHtml(slices, true)}
+        <span class="pool-gpu-layers">${esc(layersLabel)}</span>
+        <span class="pool-gpu-meta">${meta}</span>
+      </div>`);
+    }
+  }
+
+  // Online Friends & Public helper peers in this swarm
+  for (const p of selSwarmPeers) {
+    if (shownGpuPeerIds.has(p.peer_id)) continue;
+    shownGpuPeerIds.add(p.peer_id);
+    const st = selRunning ? stages.find(s => s.peer_id === p.peer_id) : null;
+    const slices = st ? [st] : [];
+    const layersLabel = st ? `Layers ${st.start_layer}–${st.end_layer}` : p.busy ? 'Helping another pool' : 'Auto-assigned';
+    const meta = [
+      st?.share_pct ? `${Math.round(st.share_pct)}% share` : esc(p.group),
+      isWarmPeer(p) ? '<span class="badge badge-ok">⚡ Warm</span>' : '',
+    ].filter(Boolean).join(' ');
+    gpuRows.push(`<div class="pool-gpu-row">
+      <span class="pool-gpu-role">Helper</span>
+      <span class="pool-gpu-name"><strong>${esc(p.name)}</strong> <span class="muted">· ${esc(p.label)} (${p.vram_gb} GB)</span></span>
+      ${pieceBarHtml(slices, true)}
+      <span class="pool-gpu-layers">${esc(layersLabel)}</span>
+      <span class="pool-gpu-meta">${meta}</span>
+    </div>`);
+  }
+
+  // If no remote helper GPUs are online yet, show the automatic swarm slot cleanly
+  if (shownGpuPeerIds.size === 0 && (selectedSwarm === 'auto' || selectedSwarm === 'public')) {
+    gpuRows.push(`<div class="pool-gpu-row">
+      <span class="pool-gpu-role">Public</span>
+      <span class="pool-gpu-name"><strong>Public Swarm GPUs</strong> <span class="muted">· auto-joins idle GPUs for this model</span></span>
+      ${pieceBarHtml([], true)}
+      <span class="pool-gpu-layers">Waiting for peers</span>
+      <span class="pool-gpu-meta"><span class="muted">None online</span></span>
+    </div>`);
+  }
+  part('pool-gpu-list').html = gpuRows.join('');
+
+  // Show Remove button for non-running rows when >1 model in list
+  const removeBtn = $('pool-remove-model');
+  if (removeBtn) {
+    removeBtn.hidden = poolModels.length <= 1 || isSelActive;
+  }
+
+  // Legacy LAN RPC controls in Tuning tab
   const choices = [...cluster.interfaces];
   if (settings.cluster_interface && !choices.some(choice => choice.address === settings.cluster_interface)) choices.push({ name: 'gone', address: settings.cluster_interface, internal: false });
   part('c-cluster_interface').html = `<option value="">Choose an interface</option>${choices.map(choice =>
@@ -6848,10 +7046,10 @@ function renderCluster() {
     $('pool-lending-summary').innerHTML = pipeline.helping.length
       ? `<strong>Currently lending:</strong> ${esc(pipeline.helping.map(h => `layers ${h.start_layer ?? '?'}–${h.end_layer ?? '?'} of ${h.model ?? 'model'} for ${machineName(h.peer_id)}`).join('; '))}`
       : lendMode === 'public'
-        ? '<strong>Lending:</strong> Advertising this GPU to the Public Swarm (max 1 public session; prompts never leave the requester).'
+        ? 'Advertising this GPU to the Public Swarm (max 1 public session; prompts never leave the requester).'
         : lendMode === 'private'
-          ? '<strong>Lending:</strong> Ready to serve middle layers for your paired devices and Private Groups.'
-          : '<strong>Lending:</strong> Off — turn on "My groups" or "Public swarm" above to contribute this GPU.';
+          ? 'Ready to serve middle layers for your paired devices and Friends swarms.'
+          : 'Off — use the Lend GPU menu in the toolbar to contribute this GPU.';
 
     const env = pipeline.env;
     if (env) {
@@ -6886,53 +7084,30 @@ function renderCluster() {
         $('pipeline-env-retry').hidden = env.status !== 'error';
       }
     }
-    setFolderPill('c-pipeline_model_display', settings.pipeline_model_dir || '', 'No model selected');
     setFolderPill('c-pipeline_draft_display', settings.pipeline_draft_dir || '', 'Auto — uses Native MTP, EAGLE-3, or a tiny matching draft model automatically');
     setFolderPill('c-pipeline_python_display', settings.pipeline_python || '', 'Auto-managed by Sidecar');
     setFolderPill('c-cluster_model_display', settings.cluster_model || '', 'No GGUF file selected');
-    const [pTone, pLabel] = ENGINE_STATES[pipeline.status] ?? ['', pipeline.status];
+
+    const [pTone, pLabel] = isSelActive
+      ? (ENGINE_STATES[pipeline.status] ?? ['', pipeline.status])
+      : ['', 'Stopped'];
     $('pipeline-engine-state').dataset.tone = pTone;
     $('pipeline-engine-state').textContent = pLabel;
-    $('pipeline-start').disabled = pipeline.status === 'running' || pipeline.status === 'starting' || pipeline.status === 'waiting';
+    $('pipeline-start').disabled = !selectedPoolRepo || pipeline.status === 'starting' || isSelActive;
     $('pipeline-stop').disabled = pipeline.status === 'stopped' || pipeline.status === 'failed';
     const metrics = pipeline.metrics ? ` · ${pipeline.metrics.tokens_per_second} tok/s` : '';
     const specTag = pipeline.speculative_mode && pipeline.speculative_mode !== 'off' && pipeline.speculative_mode !== 'auto'
       ? ` · ${pipeline.speculative_mode === 'eagle3' ? 'EAGLE-3' : pipeline.speculative_mode === 'mtp' ? 'Native MTP' : pipeline.speculative_mode === 'draft' ? 'Auto-Draft' : pipeline.speculative_mode}`
       : '';
-    // Visual µTorrent VRAM Capacity Bar
-    const localVramGb = capGb > 0
-      ? capGb
-      : (pipeline.unified_memory && sysGb > 0 ? Math.floor(sysGb * 0.75) : Math.max(8, Math.round((stages[0]?.vram_mb || 16384) / 1024)));
-    const remotePoolPeers = state.peers.filter(p => (p.gpu_pool?.public || p.gpu_pool?.private) && !p.gpu_pool?.busy);
-    const remoteStageGb = stages.filter(s => s.role === 'remote').reduce((sum, s) => sum + Math.round((s.vram_mb || 24576) / 1024), 0);
-    const peerVramGb = pipeline.status === 'running'
-      ? remoteStageGb
-      : remotePoolPeers.reduce((sum, p) => sum + Math.round((p.gpu_pool?.vram_mb || 24576) / 1024), 0);
-    const neededVramGb = pipeline.waiting?.needed_gb ?? Math.max(localVramGb + peerVramGb, 1);
-    const denomGb = Math.max(neededVramGb, localVramGb + peerVramGb, 1);
-    const localPct = Math.min(100, (localVramGb / denomGb) * 100);
-    const peerPct = Math.min(100 - localPct, (peerVramGb / denomGb) * 100);
-    const gapPct = Math.max(0, 100 - localPct - peerPct);
-    const track = $('pool-vram-track');
-    if (track) {
-      part('pool-vram-track').html = `<span class="vram-seg local" style="width:${localPct.toFixed(1)}%" title="This device: ${localVramGb} GB"></span>`
-        + (peerPct > 0 ? `<span class="vram-seg peer" style="width:${peerPct.toFixed(1)}%" title="Swarm GPUs: ${peerVramGb} GB"></span>` : '')
-        + (gapPct > 0.5 ? `<span class="vram-seg gap" style="width:${gapPct.toFixed(1)}%" title="Waiting for ${Math.max(1, neededVramGb - localVramGb - peerVramGb)} GB more"></span>` : '');
-    }
-    const legendEl = $('pool-vram-legend');
-    if (legendEl) {
-      const totalAvail = localVramGb + peerVramGb;
-      legendEl.textContent = pipeline.waiting
-        ? `This device ${localVramGb} GB${peerVramGb ? ` + Swarm ${peerVramGb} GB` : ''} · ${totalAvail} / ${pipeline.waiting.needed_gb} GB`
-        : `Available pool VRAM: ${localVramGb} GB local${peerVramGb ? ` + ${peerVramGb} GB swarm` : ''}`;
-    }
-    const privacyPill = $('pool-privacy-pill');
-    if (privacyPill) privacyPill.hidden = pipeline.status === 'running' && !pipeline.shielded;
-    $('pipeline-engine-note').textContent = pipeline.status === 'running'
-      ? `Running ${pipeline.model}${metrics}${specTag} across ${plural(stages.length || 1, 'stage')}. Listed in Library and ready for Chat.`
-      : pipeline.status === 'waiting' && pipeline.waiting
-        ? `Waiting for GPUs for ${pipeline.waiting.model} (~${pipeline.waiting.needed_gb} GB needed) — starts automatically as soon as helpers connect.`
-        : pipeline.error ?? 'Pick a model and swarm above, then click Start pool. Fits locally? Starts right away. Too big? Opens a swarm and auto-launches when GPUs join.';
+    $('pipeline-engine-note').textContent = selRunning
+      ? `Running ${pipeline.model}${metrics}${specTag} across ${plural(stages.length || 1, 'stage')}. Ready in Chat and Library.`
+      : selWaiting && pipeline.waiting
+        ? `Swarm open for ${pipeline.waiting.model} (~${pipeline.waiting.needed_gb} GB needed) — launches automatically as soon as helper GPUs join.`
+        : isSelActive && pipeline.error
+          ? pipeline.error
+          : selectedEntry
+            ? `Click ▶ Start to run ${poolModelDisplayName(selectedEntry.repo)} on ${swarmDisplayName(selectedEntry.swarm)}.`
+            : 'Click ＋ Add model above to add a model to GPU Pool.';
   }
   renderLocalModelSelects();
 }
@@ -6978,34 +7153,88 @@ $('view-pool').addEventListener('change', e => {
       : field.type === 'number'
         ? Math.max(0, Number(field.value) || 0)
         : field.value.trim();
+    if (key === 'pipeline_swarm' && selectedPoolRepo) {
+      addPoolModel(selectedPoolRepo, val);
+    }
     saveCluster({ [key]: val });
   }
   if (field.dataset.clusterHelper) {
     saveCluster({ cluster_helpers: [...$('cluster-helpers').querySelectorAll('input:checked')].map(box => box.dataset.clusterHelper) });
   }
-  if (field.dataset.pipelineHelper) {
-    saveCluster({ pipeline_helpers: [...$('pool-tbody').querySelectorAll('input[data-pipeline-helper]:checked')].map(box => box.dataset.pipelineHelper) });
-  }
 });
 $('pool-tbody').addEventListener('click', e => {
+  const row = e.target.closest('tr[data-pool-repo]');
+  if (!row) return;
+  selectedPoolRepo = row.dataset.poolRepo;
+  renderCluster();
+});
+$('pool-tbody').addEventListener('dblclick', e => {
+  const row = e.target.closest('tr[data-pool-repo]');
+  if (!row) return;
+  selectedPoolRepo = row.dataset.poolRepo;
+  renderCluster();
+  if (!$('pipeline-start').disabled) $('pipeline-start').click();
+});
+$('pool-tbody').addEventListener('keydown', e => {
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  const rows = [...$('pool-tbody').querySelectorAll('tr[data-pool-repo]')];
+  if (!rows.length) return;
+  e.preventDefault();
+  const idx = Math.max(0, rows.findIndex(r => r.dataset.poolRepo === selectedPoolRepo));
+  const next = e.key === 'ArrowDown' ? Math.min(rows.length - 1, idx + 1) : Math.max(0, idx - 1);
+  selectedPoolRepo = rows[next].dataset.poolRepo;
+  renderCluster();
+});
+$('pool-gpu-list').addEventListener('click', e => {
   const peerId = e.target.closest('[data-forget]')?.dataset.forget;
   if (!peerId) return;
   const without = list => list.filter(id => id !== peerId);
   saveCluster({ own_machines: without(state.settings.own_machines), cluster_helpers: without(state.settings.cluster_helpers), pipeline_helpers: without(state.settings.pipeline_helpers ?? []) });
+});
+$('pool-remove-model').addEventListener('click', () => {
+  if (!selectedPoolRepo) return;
+  removePoolModel(selectedPoolRepo);
+  renderCluster();
 });
 $('pool-mem-presets').addEventListener('click', e => {
   const btn = e.target.closest('[data-mem-cap]');
   if (!btn) return;
   saveCluster({ pipeline_max_vram_gb: Number(btn.dataset.memCap) || 0 });
 });
-$('pool-lend-seg').addEventListener('click', e => {
-  const btn = e.target.closest('[data-pool-lend]');
-  if (!btn) return;
-  const mode = btn.dataset.poolLend;
+$('pool-lend-select').addEventListener('change', e => {
+  const mode = e.target.value;
+  e.target.dataset.mode = mode;
   if (mode === 'off') saveCluster({ pipeline_helper: false, pipeline_public_helper: false });
   else if (mode === 'private') saveCluster({ pipeline_helper: true, pipeline_public_helper: false });
   else if (mode === 'public') saveCluster({ pipeline_helper: true, pipeline_public_helper: true });
 });
+$('pool-add-btn').addEventListener('click', () => {
+  const bar = $('pool-add-bar');
+  bar.hidden = !bar.hidden;
+  if (!bar.hidden) $('pool-inline-repo').focus();
+});
+$('pool-add-cancel').addEventListener('click', () => {
+  $('pool-add-bar').hidden = true;
+  $('pool-inline-repo').value = '';
+});
+$('c-pipeline_model_select').addEventListener('change', e => {
+  const val = e.target.value.trim();
+  if (val) $('pool-inline-repo').value = val;
+});
+async function confirmAddPoolModel() {
+  const raw = ($('pool-inline-repo').value.trim() || $('c-pipeline_model_select').value.trim());
+  if (!raw) return showSwarmsStatus('Choose a model or paste a Hugging Face repo like Qwen/Qwen4-35B-A3B-FP8', 'err');
+  const swarm = $('pool-add-swarm').value || 'auto';
+  addPoolModel(raw, swarm);
+  $('pool-inline-repo').value = '';
+  $('c-pipeline_model_select').value = '';
+  $('pool-add-bar').hidden = true;
+  const active = state?.pipeline?.status === 'running' || state?.pipeline?.status === 'waiting' || state?.pipeline?.status === 'starting';
+  if (!active) await saveCluster({ pipeline_model_dir: raw, pipeline_swarm: swarm });
+  else renderCluster();
+}
+$('pool-add-confirm').addEventListener('click', confirmAddPoolModel);
+$('pool-inline-repo').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); confirmAddPoolModel(); } });
 let swarmsConnectMode = 'pair';
 function openSwarmsConnect(mode = 'pair', toggle = false) {
   const bar = $('swarms-connect-bar');
@@ -7069,56 +7298,44 @@ $('cluster-pair-code').addEventListener('keydown', e => {
 });
 $('cluster-start').addEventListener('click', () => clusterAction('/api/cluster/start', {}, 'Cluster started'));
 $('cluster-stop').addEventListener('click', () => clusterAction('/api/cluster/stop', {}, 'Cluster stopped'));
-$('pipeline-start').addEventListener('click', () => clusterAction('/api/pipeline/start', {}, 'GPU Pool started'));
+$('pipeline-start').addEventListener('click', async () => {
+  const list = loadPoolModels();
+  const entry = list.find(m => m.repo === selectedPoolRepo) || list[0];
+  if (!entry) return showSwarmsStatus('Add a model first', 'err');
+  const patch = {};
+  if (state?.settings?.pipeline_model_dir !== entry.repo) patch.pipeline_model_dir = entry.repo;
+  if (state?.settings?.pipeline_swarm !== entry.swarm) patch.pipeline_swarm = entry.swarm;
+  if (state?.pipeline?.status === 'running' || state?.pipeline?.status === 'waiting') {
+    await clusterAction('/api/pipeline/stop', {});
+  }
+  if (Object.keys(patch).length) await saveCluster(patch);
+  await clusterAction('/api/pipeline/start', {}, 'GPU Pool started');
+});
 $('pipeline-stop').addEventListener('click', () => clusterAction('/api/pipeline/stop', {}, 'GPU Pool stopped'));
 $('pipeline-env-install').addEventListener('click', () => clusterAction('/api/pipeline/env/install', {}, 'GPU worker runtime ready'));
 $('pipeline-env-retry').addEventListener('click', () => clusterAction('/api/pipeline/env/install', {}, 'GPU worker runtime ready'));
 $('pipeline-env-uninstall').addEventListener('click', () => clusterAction('/api/pipeline/env/uninstall', {}, 'GPU worker runtime uninstalled'));
 
 const LOCAL_MODEL_SELECT_MAP = {
-  'c-pipeline_model_select': { inputId: 'c-pipeline_model_dir', setting: 'pipeline_model_dir' },
   'c-pipeline_draft_select': { inputId: 'c-pipeline_draft_dir', setting: 'pipeline_draft_dir' },
   'c-cluster_model_select': { inputId: 'c-cluster_model', setting: 'cluster_model' },
 };
 for (const [selectId, { inputId, setting }] of Object.entries(LOCAL_MODEL_SELECT_MAP)) {
   $(selectId).addEventListener('change', e => {
     const val = e.target.value.trim();
-    if (selectId === 'c-pipeline_model_select' && val === '__custom_repo__') {
-      $('pool-custom-repo-bar').hidden = false;
-      $('pool-inline-repo').focus();
-      e.target.value = state?.settings?.pipeline_model_dir || '';
-      return;
-    }
     $(inputId).value = val;
     saveCluster({ [setting]: val });
   });
 }
-$('pool-inline-repo-use').addEventListener('click', () => {
-  const repo = $('pool-inline-repo').value.trim();
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) {
-    return showSwarmsStatus('Enter a Hugging Face repo like Qwen/Qwen4-35B-A3B-FP8 or moonshotai/Kimi-K2.5', 'err');
-  }
-  $('pool-inline-repo').value = '';
-  $('pool-custom-repo-bar').hidden = true;
-  $('c-pipeline_model_dir').value = repo;
-  saveCluster({ pipeline_model_dir: repo });
-});
-$('pool-inline-repo-cancel').addEventListener('click', () => { $('pool-custom-repo-bar').hidden = true; });
-$('pool-inline-repo').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('pool-inline-repo-use').click(); } });
-$('c-pipeline_model_repo_use').addEventListener('click', () => {
-  const repo = $('c-pipeline_model_repo').value.trim();
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) {
-    return showSwarmsStatus('Enter a Hugging Face repo like Qwen/Qwen3-32B or moonshotai/Kimi-K2.5', 'err');
-  }
-  $('c-pipeline_model_dir').value = repo;
-  $('c-pipeline_model_repo').value = '';
-  saveCluster({ pipeline_model_dir: repo });
-});
 
 async function applyPickedPath(target, value) {
   target.value = value;
   const clusterKey = target.dataset.clusterSetting;
   if (clusterKey) {
+    if (clusterKey === 'pipeline_model_dir' && value) {
+      addPoolModel(value, $('pool-add-swarm')?.value || state?.settings?.pipeline_swarm || 'auto');
+      $('pool-add-bar').hidden = true;
+    }
     await saveCluster({ [clusterKey]: value });
     return;
   }
