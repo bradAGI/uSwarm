@@ -14,7 +14,9 @@ export const PAYMENT_NETWORKS = {
   [BASE]: {
     name: 'Base',
     rpcUrl: 'https://mainnet.base.org',
-    facilitatorUrl: 'https://x402.org/facilitator',
+    // x402.org/facilitator is testnet-only (Base Sepolia); on Base Mainnet default to self-settle over Base RPC
+    // unless the owner configures a mainnet x402 facilitator URL in Advanced.
+    facilitatorUrl: null,
     asset: { address: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', name: 'USD Coin', version: '2', decimals: 6 },
   },
   [BASE_SEPOLIA]: {

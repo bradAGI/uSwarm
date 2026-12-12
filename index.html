@@ -6616,9 +6616,9 @@ function paymentsPatch({ forKey = null } = {}) {
   let facilitator = settler() === 'self'
     ? state.payments.self_facilitator
     : $('p-payment_facilitator').value.trim();
-  // 1-click default: when turning Earn USDC on with no facilitator set, supply the network's default x402 facilitator!
-  if (forKey === 'accept_payments' && !facilitator && defaults?.facilitatorUrl) {
-    facilitator = defaults.facilitatorUrl;
+  // 1-click default: on testnets with a public facilitator use it; on Base Mainnet default to self-settle over Base RPC.
+  if (forKey === 'accept_payments' && !facilitator) {
+    facilitator = defaults?.facilitatorUrl || state.payments.self_facilitator;
   }
   const patch = {
     payment_facilitator: facilitator,

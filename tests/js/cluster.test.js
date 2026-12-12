@@ -263,8 +263,8 @@ async function openClusterSettings(t, node) {
   await page.locator('#disclaimer-accept-btn').click();
   const skip = page.locator('#welcome-skip-btn');
   if (await skip.isVisible()) await skip.click();
-  await page.locator('#nav [data-view="settings"]').click();
-  await page.locator('#settings-tabs [data-section="cluster"]').click();
+  await page.locator('#nav [data-view="swarms"]').click();
+  await page.locator('#legacy-rpc-details > summary').click();
   return page;
 }
 
@@ -309,12 +309,12 @@ test('the owner pairs two machines, lends one, and starts and stops the cluster 
   // Choosing engines while the cluster runs never saves the cluster's own engine as one of them.
   await pushedStateWhen(main, state => state.engines.some(engine => engine.url === running.url));
   const added = 'http://127.0.0.1:9/v1';
-  await mainPage.locator('#settings-tabs [data-section="engines"]').click();
+  await mainPage.locator('#nav [data-shortcut="engines"]').click();
   await mainPage.locator('#engine-address').fill(added);
   await answered(mainPage, '/api/settings', mainPage.locator('#engine-add').click());
   assert.deepEqual((await stateOf(main)).settings.engines, [added]);
 
-  await mainPage.locator('#settings-tabs [data-section="cluster"]').click();
+  await mainPage.locator('#nav [data-view="swarms"]').click();
   await answered(mainPage, '/api/cluster/stop', mainPage.locator('#cluster-stop').click());
   assert.equal((await stateOf(main)).cluster.engine.status, 'stopped');
   assert.equal((await stateOf(helper)).cluster.helping, null);
