@@ -984,11 +984,12 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       </label>
     </div>
     <div class="strip strip-info" id="discover-alert" hidden></div>
-    <div class="scroll">
+    <div class="scroll" id="discover-scroll">
       <table id="discover-table">
         <thead id="discover-head"><tr id="discover-columns"></tr></thead>
         <tbody id="discover-tbody" tabindex="0" aria-label="Available models"></tbody>
       </table>
+      <div class="strip" id="discover-more" hidden></div>
       <div class="empty" id="discover-empty" hidden></div>
       <table id="wanted-table" hidden>
         <thead id="wanted-head"><tr id="wanted-columns"></tr></thead>
@@ -3794,6 +3795,10 @@ async function findOnDht(query, button = null) {
 // Discover (Swarm P2P + Hugging Face catalog, native split pane — zero popups)
 // ============================================================
 let discoverItems = [];
+let discoverTotal = 0;
+let discoverHasMore = false;
+let discoverOffset = 0;
+let discoverLoadingMore = false;
 let discoverQuery = '';
 let discoverSource = 'all';
 let discoverFormat = 'all';
@@ -3876,13 +3881,27 @@ function selectedDiscoverItem() {
 async function loadDiscover() {
   const seq = ++discoverReqSeq;
   discoverLoading = true;
+  discoverLoadingMore = false;
+  discoverOffset = 0;
+  discoverHasMore = false;
   discoverError = '';
   renderDiscover();
   try {
-    const qs = new URLSearchParams({ q: discoverQuery, format: discoverFormat, source: discoverSource, sort: discoverSort });
+    const pageLimit = discoverSource === 'pirateface' ? 100 : 50;
+    const qs = new URLSearchParams({
+      q: discoverQuery,
+      format: discoverFormat,
+      source: discoverSource,
+      sort: discoverSort,
+      limit: String(pageLimit),
+      offset: '0',
+    });
     const res = await api('GET', `/api/models/discover?${qs.toString()}`);
     if (seq !== discoverReqSeq) return;
     discoverItems = res.items ?? [];
+    discoverTotal = res.total ?? discoverItems.length;
+    discoverHasMore = Boolean(res.has_more);
+    discoverOffset = discoverItems.length;
     discoverLoaded = true;
     discoverError = res.hf_error ? `Showing live P2P swarm models only (${res.hf_error})` : '';
     if (discoverSelected && !selectedDiscoverItem()) discoverSelected = null;
@@ -3891,6 +3910,8 @@ async function loadDiscover() {
       discoverSelected = discoverKeyOf(first);
       if (first.repo && !first.swarm_downloadable) inspectDiscoverRepo(first.repo, 'main');
     }
+    const scroller = $('discover-scroll');
+    if (scroller) scroller.scrollTop = 0;
   } catch (err) {
     if (seq !== discoverReqSeq) return;
     discoverError = err.message;
@@ -3900,6 +3921,53 @@ async function loadDiscover() {
       renderDiscover();
     }
   }
+}
+
+async function loadMoreDiscover() {
+  if (discoverLoading || discoverLoadingMore || !discoverHasMore || discoverWantedMode) return;
+  const seq = discoverReqSeq;
+  discoverLoadingMore = true;
+  renderDiscoverMore();
+  try {
+    const pageLimit = 100;
+    const qs = new URLSearchParams({
+      q: discoverQuery,
+      format: discoverFormat,
+      source: discoverSource,
+      sort: discoverSort,
+      limit: String(pageLimit),
+      offset: String(discoverOffset),
+    });
+    const res = await api('GET', `/api/models/discover?${qs.toString()}`);
+    if (seq !== discoverReqSeq) return;
+    const seen = new Set(discoverItems.map(discoverKeyOf));
+    const incoming = (res.items ?? []).filter(item => !seen.has(discoverKeyOf(item)));
+    discoverItems = [...discoverItems, ...incoming];
+    discoverTotal = Math.max(res.total ?? 0, discoverItems.length);
+    discoverOffset += (res.items ?? []).length;
+    discoverHasMore = Boolean(res.has_more) && (res.items ?? []).length > 0;
+  } catch (err) {
+    if (seq === discoverReqSeq) discoverError = err.message;
+  } finally {
+    if (seq === discoverReqSeq) {
+      discoverLoadingMore = false;
+      renderDiscover();
+    }
+  }
+}
+
+function renderDiscoverMore() {
+  const el = $('discover-more');
+  if (!el) return;
+  if (discoverWantedMode || discoverLoading || !discoverItems.length || !discoverHasMore) {
+    el.hidden = true;
+    return;
+  }
+  const remaining = Math.max(0, discoverTotal - discoverItems.length);
+  el.hidden = false;
+  part('discover-more').html = `<span class="muted">Showing ${discoverItems.length.toLocaleString()} of ${discoverTotal.toLocaleString()} models${remaining ? ` (${remaining.toLocaleString()} more in local BitTorrent index)` : ''}</span>
+    <span class="spacer"></span>
+    <button type="button" class="btn btn-sm" id="discover-load-more"${discoverLoadingMore ? ' disabled' : ''}>${discoverLoadingMore ? 'Loading more…' : 'Load 100 more'}</button>`;
 }
 
 async function inspectDiscoverRepo(repo, revision = 'main', force = false) {
@@ -4059,6 +4127,7 @@ function renderDiscover() {
   $('wanted-table').hidden = !discoverWantedMode;
   if (discoverWantedMode) {
     $('discover-empty').hidden = true;
+    $('discover-more').hidden = true;
     $('discover-count').textContent = plural(wantedN, 'requested model');
     renderDiscoverAlert();
     renderWanted();
@@ -4082,9 +4151,12 @@ function renderDiscover() {
   const rows = sortedDiscoverItems();
   const swarmCount = rows.filter(item => item.swarm_downloadable).length;
   const pfCount = rows.filter(item => item.pirateface).length;
+  const countLabel = discoverTotal > rows.length
+    ? `Showing ${rows.length.toLocaleString()} of ${discoverTotal.toLocaleString()}`
+    : plural(rows.length, 'result');
   $('discover-count').textContent = discoverLoading
     ? 'Searching…'
-    : `${plural(rows.length, 'result')}${swarmCount ? ` · ${swarmCount} from peers` : ''}${pfCount ? ` · ${pfCount} BitTorrent` : ''}`;
+    : `${countLabel}${swarmCount ? ` · ${swarmCount} from peers` : ''}${pfCount ? ` · ${pfCount} BitTorrent` : ''}`;
   renderDiscoverAlert();
   part('discover-columns').html = `${headerCells(DISCOVER_COLUMNS, discoverView, 'data-discover-sort')}<th class="fit col-action">Action</th>`;
 
@@ -4173,6 +4245,7 @@ function renderDiscover() {
       ? '<p>Loading available models…</p>'
       : '<p>No models found. Try another search term, change filters, or paste any Hugging Face <code>org/repo</code> id.</p>';
   }
+  renderDiscoverMore();
   renderDiscoverDetail();
 }
 
@@ -4404,6 +4477,15 @@ async function startPirateFaceDownload({ repo = null, magnet = null, filename = 
     if (button) button.disabled = false;
   }
 }
+
+$('discover-more').addEventListener('click', e => {
+  if (e.target.closest('#discover-load-more')) loadMoreDiscover();
+});
+$('discover-scroll').addEventListener('scroll', e => {
+  if (discoverWantedMode || discoverLoading || discoverLoadingMore || !discoverHasMore) return;
+  const el = e.currentTarget;
+  if (el.scrollTop + el.clientHeight >= el.scrollHeight - 240) loadMoreDiscover();
+}, { passive: true });
 
 $('discover-pf-sync').addEventListener('click', async () => {
   const btn = $('discover-pf-sync');

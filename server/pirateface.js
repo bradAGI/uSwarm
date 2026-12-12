@@ -33,10 +33,10 @@ const SHA256_HEX = /^[0-9a-f]{64}$/i;
 const INDEX_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const INDEX_SYNC_TIMEOUT_MS = 45_000;
 const DHT_SCRAPE_TTL_MS = 10 * 60 * 1000;
-const DHT_SCRAPE_TIMEOUT_MS = 3_000;
-const DHT_SCRAPE_CONCURRENCY = 10;
-const DHT_CACHE_MAX = 2_000;
-const DHT_SNAPSHOT_MAX = 250;
+const DHT_SCRAPE_TIMEOUT_MS = 4_500;
+const DHT_SCRAPE_CONCURRENCY = 5;
+const DHT_CACHE_MAX = 4_000;
+const DHT_SNAPSHOT_MAX = 1_000;
 const DHT_EMIT_COALESCE_MS = 300;
 const PROGRESS_EMIT_MS = 250;
 const MAX_AUTO_SEEDS = 8;
@@ -330,6 +330,8 @@ export class PirateFaceManager extends EventEmitter {
   #dhtCounts = new Map(); // infohash -> { seeders, leechers, rawPeers, bep33, at }
   #dhtPending = new Set(); // infohashes queued or in-flight
   #dhtInFlight = new Set(); // infohashes actively mid-walk on DHT
+  #dhtWatched = new Set(); // infohashes on the currently viewed page
+  #dhtRetries = new Map(); // infohash -> retry count for 0-reply walks
   #dhtQueue = []; // prioritized infohashes waiting to scrape
   #dhtActive = 0;
   #dhtEmitTimer = null;
@@ -514,7 +516,7 @@ export class PirateFaceManager extends EventEmitter {
           dht = await this.#createDht();
         } else {
           const { default: DHT } = await import('bittorrent-dht');
-          dht = new DHT({ concurrency: 96 });
+          dht = new DHT({ concurrency: 128 });
           dht.on('error', err => {
             console.warn('[pirateface] Mainline DHT warning:', err?.message || err);
           });
@@ -578,9 +580,14 @@ export class PirateFaceManager extends EventEmitter {
   dhtCountsSnapshot() {
     const counts = {};
     const now = Date.now();
+    // Always include every watched hash on the current page first, then most recent cached entries.
+    for (const hash of this.#dhtWatched) {
+      const rec = this.#dhtCounts.get(hash);
+      if (rec && now - rec.at < DHT_SCRAPE_TTL_MS) counts[hash] = [rec.seeders, rec.leechers];
+    }
     const entries = [...this.#dhtCounts.entries()].slice(-DHT_SNAPSHOT_MAX);
     for (const [hash, rec] of entries) {
-      if (now - rec.at >= DHT_SCRAPE_TTL_MS) continue;
+      if (now - rec.at >= DHT_SCRAPE_TTL_MS || hash in counts) continue;
       counts[hash] = [rec.seeders, rec.leechers];
     }
     return {
@@ -683,20 +690,29 @@ export class PirateFaceManager extends EventEmitter {
   }
 
   // Non-blocking background BEP-33 DHT scrape queue for visible infohashes.
-  // Pass `replace: true` for a new search page so stale queued hashes from an earlier search
-  // yield immediately; pass `replace: false` (default) for single-row inspections so they jump
-  // to the front without wiping out the rest of the current table's queue.
-  queueDhtScrape(infohashes, { replace = false, concurrency = DHT_SCRAPE_CONCURRENCY, timeoutMs = DHT_SCRAPE_TIMEOUT_MS } = {}) {
+  // - `replace: true`: new search page — resets watched set & yields stale queued hashes.
+  // - `append: true`: "Load more" pagination — adds to watched set & appends to queue tail.
+  // - default (`replace: false, append: false`): single-row inspection — jumps to front without wiping.
+  queueDhtScrape(infohashes, { replace = false, append = false, concurrency = DHT_SCRAPE_CONCURRENCY, timeoutMs = DHT_SCRAPE_TIMEOUT_MS } = {}) {
     if (this.#closed || !Array.isArray(infohashes) || infohashes.length === 0) return;
-    const incoming = [];
+    const normalized = [];
     const seen = new Set();
     for (const raw of infohashes) {
       const hash = normalizeInfohash(raw);
       if (!hash || seen.has(hash)) continue;
       seen.add(hash);
-      if (this.getDhtCount(hash) || this.#dhtInFlight.has(hash)) continue;
-      incoming.push(hash);
+      normalized.push(hash);
     }
+    if (replace) {
+      this.#dhtWatched = new Set(normalized);
+      this.#dhtRetries.clear();
+    } else if (append) {
+      for (const hash of normalized) this.#dhtWatched.add(hash);
+    } else {
+      for (const hash of normalized) this.#dhtWatched.add(hash);
+    }
+
+    const incoming = normalized.filter(hash => !this.getDhtCount(hash) && !this.#dhtInFlight.has(hash));
     if (incoming.length === 0) return;
 
     if (replace) {
@@ -704,6 +720,11 @@ export class PirateFaceManager extends EventEmitter {
         if (!seen.has(stale) && !this.#dhtInFlight.has(stale)) this.#dhtPending.delete(stale);
       }
       this.#dhtQueue = incoming;
+    } else if (append) {
+      const queued = new Set(this.#dhtQueue);
+      for (const hash of incoming) {
+        if (!queued.has(hash)) this.#dhtQueue.push(hash);
+      }
     } else {
       const kept = this.#dhtQueue.filter(hash => !seen.has(hash));
       this.#dhtQueue = [...incoming, ...kept];
@@ -721,11 +742,24 @@ export class PirateFaceManager extends EventEmitter {
         this.#dhtActive++;
         this.#dhtInFlight.add(hash);
         this.scrapeDhtInfohash(hash, { timeoutMs })
-          .catch(() => null)
-          .finally(() => {
+          .then(res => {
+            // Auto-retry once if a transient UDP burst caused 0 DHT replies.
+            if (!this.#closed && res && res.seeders === null && res.leechers === null) {
+              const tries = this.#dhtRetries.get(hash) ?? 0;
+              if (tries < 1 && this.#dhtWatched.has(hash)) {
+                this.#dhtRetries.set(hash, tries + 1);
+                this.#dhtQueue.push(hash);
+                this.#dhtPending.add(hash);
+                return true;
+              }
+            }
+            return false;
+          })
+          .catch(() => false)
+          .then(requeued => {
             this.#dhtActive--;
             this.#dhtInFlight.delete(hash);
-            this.#dhtPending.delete(hash);
+            if (!requeued) this.#dhtPending.delete(hash);
             this.#scheduleCountsEmit();
             pump();
           });
@@ -739,40 +773,49 @@ export class PirateFaceManager extends EventEmitter {
     return this.#index.get(String(repo).trim().toLowerCase()) ?? null;
   }
 
-  search({ query = '', format = 'all', limit = 40 } = {}) {
+  searchPage({ query = '', format = 'all', limit = 100, offset = 0 } = {}) {
     const q = String(query || '').trim().toLowerCase();
     const fmt = String(format || 'all').toLowerCase();
-    const results = [];
+    const start = Math.max(0, Number(offset) || 0);
+    const maxItems = Math.max(1, Number(limit) || 100);
+    const items = [];
+    let matched = 0;
     for (const entry of this.#index.values()) {
       const inferred = inferFormatFromRepo(entry.repo);
       if (fmt !== 'all' && inferred !== fmt && !(fmt === 'safetensors' && inferred === 'mlx')) continue;
       if (q && !entry.repo.toLowerCase().includes(q) && !entry.infohash.includes(q)) continue;
-      const dht = this.getDhtCount(entry.infohash);
-      results.push({
-        repo: entry.repo,
-        name: entry.repo,
-        format: inferred,
-        downloads: null,
-        likes: null,
-        gated: false,
-        license: null,
-        file_bytes: null,
-        last_modified: entry.build || null,
-        swarm_peers: 0,
-        swarm_downloadable: false,
-        swarm_model_id: null,
-        pirateface: {
-          infohash: entry.infohash,
-          magnet: entry.magnet,
-          commit: entry.commit,
-          build: entry.build,
-          seeders: dht?.seeders ?? null,
-          leechers: dht?.leechers ?? null,
-        },
-      });
-      if (results.length >= limit) break;
+      if (matched >= start && items.length < maxItems) {
+        const dht = this.getDhtCount(entry.infohash);
+        items.push({
+          repo: entry.repo,
+          name: entry.repo,
+          format: inferred,
+          downloads: null,
+          likes: null,
+          gated: false,
+          license: null,
+          file_bytes: null,
+          last_modified: entry.build || null,
+          swarm_peers: 0,
+          swarm_downloadable: false,
+          swarm_model_id: null,
+          pirateface: {
+            infohash: entry.infohash,
+            magnet: entry.magnet,
+            commit: entry.commit,
+            build: entry.build,
+            seeders: dht?.seeders ?? null,
+            leechers: dht?.leechers ?? null,
+          },
+        });
+      }
+      matched++;
     }
-    return results;
+    return { items, total: matched };
+  }
+
+  search({ query = '', format = 'all', limit = 40, offset = 0 } = {}) {
+    return this.searchPage({ query, format, limit, offset }).items;
   }
 
   // 100% local + P2P lookup: reads strictly from the BitTorrent-synced magnet index and
@@ -1321,6 +1364,8 @@ export class PirateFaceManager extends EventEmitter {
     this.#dhtQueue = [];
     this.#dhtPending.clear();
     this.#dhtInFlight.clear();
+    this.#dhtWatched.clear();
+    this.#dhtRetries.clear();
     this.#stopAllSeeds();
     for (const job of this.#downloads.values()) {
       if (job.torrent && this.#client) {

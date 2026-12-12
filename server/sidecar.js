@@ -845,10 +845,12 @@ export class Sidecar extends EventEmitter {
 
   // Discovers available models across the live Sidecar P2P swarm, the local PirateFace BitTorrent
   // magnet index (~139k models), and Hugging Face — plus direct raw `magnet:?` link paste support.
-  async discoverModels({ query = '', format = 'all', source = 'all', sort = 'downloads', limit = 30, signal = null } = {}) {
+  async discoverModels({ query = '', format = 'all', source = 'all', sort = 'downloads', limit = 50, offset = 0, signal = null } = {}) {
     const cleanQuery = typeof query === 'string' ? query.trim() : '';
     const lowerQuery = cleanQuery.toLowerCase();
     const cleanSource = source === 'swarm' || source === 'hf' || source === 'pirateface' ? source : 'all';
+    const cleanOffset = Math.max(0, Number(offset) || 0);
+    const pageLimit = Math.min(200, Math.max(1, Number(limit) || (cleanSource === 'pirateface' ? 100 : 50)));
 
     // Direct raw magnet:? paste support (just like uTorrent).
     const rawMagnet = parseRawMagnet(cleanQuery);
@@ -968,13 +970,13 @@ export class Sidecar extends EventEmitter {
     let hfItems = [];
     let hfError = null;
     const hfSort = sort === 'seeders' || sort === 'leechers' ? 'downloads' : sort;
-    if (cleanSource !== 'swarm') {
+    if (cleanOffset === 0 && cleanSource !== 'swarm') {
       try {
         hfItems = await searchHfModels({
           query: cleanQuery,
           format,
           sort: hfSort,
-          limit: cleanSource === 'pirateface' ? Math.max(limit, 50) : limit,
+          limit: cleanSource === 'pirateface' ? Math.max(pageLimit, 60) : pageLimit,
           hubUrl: this.#hubUrl,
           signal,
         });
@@ -1006,14 +1008,14 @@ export class Sidecar extends EventEmitter {
         || (item.swarm_model_id ?? '').toLowerCase().includes(lowerQuery);
     };
 
-    if (cleanSource !== 'hf' && cleanSource !== 'pirateface') {
+    if (cleanOffset === 0 && cleanSource !== 'hf' && cleanSource !== 'pirateface') {
       for (const extra of swarmExtras) {
         if (matchesFilter(extra)) results.push(extra);
       }
     }
 
     const hfByRepo = new Map(hfItems.map(item => [item.repo.toLowerCase(), item]));
-    if (cleanSource !== 'hf' && cleanSource !== 'pirateface') {
+    if (cleanOffset === 0 && cleanSource !== 'hf' && cleanSource !== 'pirateface') {
       for (const [key, sw] of swarmByRepo) {
         if (!sw.swarm_downloadable) continue;
         const hf = hfByRepo.get(key);
@@ -1041,7 +1043,7 @@ export class Sidecar extends EventEmitter {
     }
 
     // If the user typed an exact org/repo id not yet in results, surface it directly for inspection.
-    if (cleanSource !== 'swarm' && isRepoId(cleanQuery) && !seenRepos.has(lowerQuery) && !hfByRepo.has(lowerQuery)) {
+    if (cleanOffset === 0 && cleanSource !== 'swarm' && isRepoId(cleanQuery) && !seenRepos.has(lowerQuery) && !hfByRepo.has(lowerQuery)) {
       const sw = swarmByRepo.get(lowerQuery);
       const pf = pfAttach(cleanQuery);
       if (cleanSource !== 'pirateface' || pf) {
@@ -1065,7 +1067,7 @@ export class Sidecar extends EventEmitter {
       }
     }
 
-    if (cleanSource !== 'swarm') {
+    if (cleanOffset === 0 && cleanSource !== 'swarm') {
       for (const hf of hfItems) {
         const key = hf.repo.toLowerCase();
         if (seenRepos.has(key)) continue;
@@ -1087,12 +1089,20 @@ export class Sidecar extends EventEmitter {
       }
     }
 
-    // Include local BitTorrent magnet-index matches when viewing PirateFace source or as offline/extra matches.
-    if (this.#pirateface && (cleanSource === 'pirateface' || (cleanSource === 'all' && results.length < limit))) {
-      const targetCount = cleanSource === 'pirateface' ? Math.max(limit, 50) : limit;
-      const pfLimit = Math.max(0, targetCount - results.length);
-      if (pfLimit > 0) {
-        for (const item of this.#pirateface.search({ query: cleanQuery, format, limit: targetCount })) {
+    // Paginate through ALL matching entries in the local 139K BitTorrent magnet index.
+    let totalMatches = results.length;
+    let hasMore = false;
+    if (this.#pirateface && (cleanSource === 'pirateface' || cleanSource === 'all')) {
+      const needed = cleanOffset === 0 ? Math.max(0, pageLimit - results.length) : pageLimit;
+      const page = this.#pirateface.searchPage({
+        query: cleanQuery,
+        format,
+        limit: Math.max(needed + 20, pageLimit),
+        offset: cleanOffset,
+      });
+      totalMatches = Math.max(results.length, page.total);
+      if (needed > 0) {
+        for (const item of page.items) {
           const key = item.repo.toLowerCase();
           if (seenRepos.has(key)) continue;
           seenRepos.add(key);
@@ -1104,9 +1114,10 @@ export class Sidecar extends EventEmitter {
             swarm_model_id: sw?.swarm_model_id ?? null,
             local: localRepos.has(key) || (sw?.swarm_model_id ? localIds.has(sw.swarm_model_id) : false),
           });
-          if (results.length >= targetCount) break;
+          if (results.length >= pageLimit) break;
         }
       }
+      hasMore = cleanOffset + results.length < page.total;
     }
 
     // Queue 100% P2P Mainline BitTorrent DHT (BEP-33) scrapes in the background for ALL
@@ -1116,7 +1127,9 @@ export class Sidecar extends EventEmitter {
       const hashes = results
         .map(item => item.pirateface?.infohash)
         .filter(Boolean);
-      if (hashes.length > 0) this.#pirateface.queueDhtScrape(hashes, { replace: true });
+      if (hashes.length > 0) {
+        this.#pirateface.queueDhtScrape(hashes, cleanOffset === 0 ? { replace: true } : { append: true });
+      }
     }
 
     for (const item of results) {
@@ -1144,7 +1157,15 @@ export class Sidecar extends EventEmitter {
       });
     }
 
-    return { items: results, hf_error: hfError, pirateface: this.#pirateface?.indexStatus() ?? null };
+    return {
+      items: results,
+      total: totalMatches,
+      has_more: hasMore,
+      offset: cleanOffset,
+      limit: pageLimit,
+      hf_error: hfError,
+      pirateface: this.#pirateface?.indexStatus() ?? null,
+    };
   }
 
   #allowLiveDht() {

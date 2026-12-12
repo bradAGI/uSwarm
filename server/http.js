@@ -302,12 +302,17 @@ export function createHttpServer(sidecar) {
     'POST /api/models/find': async request => sidecar.findModel((await readJson(request)).query),
     'GET /api/models/discover': request => {
       const url = parseUrl(request);
+      const source = url.searchParams.get('source') ?? 'all';
+      const defaultLimit = source === 'pirateface' ? 100 : 50;
+      const parsedLimit = Number.parseInt(url.searchParams.get('limit') ?? String(defaultLimit), 10) || defaultLimit;
+      const offset = Math.max(0, Number.parseInt(url.searchParams.get('offset') ?? '0', 10) || 0);
       return sidecar.discoverModels({
         query: url.searchParams.get('q') ?? '',
         format: url.searchParams.get('format') ?? 'all',
-        source: url.searchParams.get('source') ?? 'all',
+        source,
         sort: url.searchParams.get('sort') ?? 'downloads',
-        limit: Number.parseInt(url.searchParams.get('limit') ?? '30', 10) || 30,
+        limit: Math.min(200, Math.max(1, parsedLimit)),
+        offset,
       });
     },
     'GET /api/models/hf-files': request => {

@@ -340,6 +340,8 @@ test('estimateBloom and PirateFaceManager.queueDhtScrape compute live Seeds & Le
             onMessage({ r: { BFsd: makeBloom(22), BFpe: makeBloom(6) } }); // ~11 seeds, 3 leechers
           } else if (hex === HASH_B) {
             onMessage({ r: { BFsd: makeBloom(4), BFpe: Buffer.alloc(256) } }); // 2 seeds, 0 leechers
+          } else {
+            onMessage({ r: {} }); // 0 seeds, 0 leechers
           }
           onDone();
         });
