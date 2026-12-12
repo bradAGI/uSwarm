@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#f1f4f4" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0e1618" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<title>Sidecar</title>
+<title>µSwarm</title>
 <style>
 :root {
   color-scheme: light dark;
@@ -73,10 +73,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 #sidebar { grid-row: 1 / 3; display: flex; flex-direction: column; min-height: 0; background: var(--bg-base); border-right: 1px solid var(--border); }
 #sidebar .brand { flex: none; height: 37px; padding: 0 10px; }
 #toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 36px; padding: 4px 8px; background: var(--bg-surface); border-bottom: 1px solid var(--border); }
-.brand { display: flex; align-items: center; gap: 7px; font: 700 15px var(--display); letter-spacing: -0.02em; white-space: nowrap; }
-.brand svg { width: 28px; height: 19px; color: var(--text-primary); }
-.mark-sidecar { fill: var(--green); }
-.mark-headlight { fill: var(--amber); }
+.brand { display: flex; align-items: center; gap: 8px; font: 700 15.5px var(--display); letter-spacing: -0.02em; white-space: nowrap; }
+.brand svg { width: 22px; height: 22px; flex: none; }
 .btn { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-surface); color: inherit; font-weight: 500; white-space: nowrap; cursor: pointer; }
 .btn:hover { border-color: var(--border-active); background: var(--bg-hover); }
 .btn:disabled { opacity: 0.45; cursor: default; }
@@ -787,23 +785,15 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 </head>
 <body>
 
-<svg hidden><symbol id="mark" viewBox="0 0 36 24">
-  <mask id="mark-gap" maskUnits="userSpaceOnUse" x="0" y="0" width="36" height="24">
-    <rect width="36" height="24" fill="#fff"/>
-    <path d="M13.1 18H12.4C11.3 18 10.6 17.3 10.6 16.2V15.2C10.6 13.4 11.9 12.2 13.8 12.2H20.6C24.2 12.2 27.2 14.3 27.2 16.2C27.2 17.3 26.4 18 25.2 18H21.3A4.3 4.3 0 0 0 13.1 18Z" stroke="#000" stroke-width="2.2" stroke-linejoin="round"/>
-    <circle cx="17.2" cy="19.3" r="4.3"/>
-    <path d="M22.3 12.6L21.1 10.4" fill="none" stroke="#000" stroke-width="3.3" stroke-linecap="round"/>
-  </mask>
-  <g mask="url(#mark-gap)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-    <circle cx="6.6" cy="16.9" r="4.6"/>
-    <circle cx="29.4" cy="16.9" r="4.6"/>
-    <path d="M29.4 16.9L24.8 5.4L21.6 4.2M6.6 16.9L8.6 10"/>
-    <path d="M4 11.2C4 9.7 5.1 8.8 6.6 8.8H12.4C13.4 8.8 14 8.2 14.8 7.5C16.4 6.1 21 5.9 23.9 7.7L24.4 8.9C21.6 9 19.8 9.9 19.2 11.2Z" fill="currentColor" stroke="none"/>
-  </g>
-  <circle class="mark-headlight" cx="27.5" cy="8.1" r="1.9"/>
-  <path class="mark-sidecar" d="M13.1 18H12.4C11.3 18 10.6 17.3 10.6 16.2V15.2C10.6 13.4 11.9 12.2 13.8 12.2H20.6C24.2 12.2 27.2 14.3 27.2 16.2C27.2 17.3 26.4 18 25.2 18H21.3A4.3 4.3 0 0 0 13.1 18Z"/>
-  <rect class="mark-sidecar" x="-0.65" y="-0.65" width="3.8" height="1.3" rx="0.65" transform="translate(21.1 10.4) rotate(61.4)"/>
-  <circle cx="17.2" cy="19.3" r="2.4" fill="none" stroke="currentColor" stroke-width="1.6"/>
+<svg hidden><symbol id="mark" viewBox="0 0 24 24">
+  <rect x="1" y="1" width="22" height="22" rx="5.2" fill="#131a25"/>
+  <rect x="1.5" y="1.5" width="21" height="21" rx="4.7" fill="none" stroke="#ffffff" stroke-opacity="0.16" stroke-width="0.9"/>
+  <polygon points="12,13.6 18.6,16.5 12,19.4 5.4,16.5" fill="#cbd5e1" opacity="0.9"/>
+  <polygon points="12,9.2 18.6,12.1 12,15.0 5.4,12.1" fill="#38bdf8"/>
+  <polygon points="12,4.8 18.6,7.7 12,10.6 5.4,7.7" fill="#2dd4bf"/>
+  <circle cx="12" cy="4.8" r="1.05" fill="#ffffff"/>
+  <circle cx="18.6" cy="12.1" r="1.05" fill="#5eead4"/>
+  <circle cx="5.4" cy="16.5" r="1.05" fill="#38bdf8"/>
 </symbol></svg>
 
 <script>
@@ -820,7 +810,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 </script>
 
 <aside id="sidebar">
-  <div class="brand"><svg viewBox="0 0 36 24" aria-hidden="true"><use href="#mark"/></svg><span>Sidecar</span></div>
+  <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#mark"/></svg><span>µSwarm</span></div>
   <nav id="nav" aria-label="Sections"></nav>
 </aside>
 
@@ -1212,7 +1202,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 
         <label>Custom Python worker</label>
         <div class="inline">
-          <div class="folder-pill" id="c-pipeline_python_display" data-empty="true">Auto-managed by Sidecar</div>
+          <div class="folder-pill" id="c-pipeline_python_display" data-empty="true">Auto-managed by µSwarm</div>
           <button type="button" class="btn" data-pick-target="c-pipeline_python" data-pick-kind="file" data-pick-title="Choose Python executable">Choose file…</button>
           <button type="button" class="btn" data-clear-target="c-pipeline_python">Auto</button>
           <input type="hidden" id="c-pipeline_python" data-cluster-setting="pipeline_python">
@@ -1221,7 +1211,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <details style="grid-column:1 / -1;margin-top:4px" id="legacy-rpc-details">
           <summary style="cursor:pointer;font-size:12px;color:var(--text-muted)">Legacy LAN llama.cpp RPC cluster (GGUF, unencrypted)</summary>
           <div class="form" style="padding:12px 0 0">
-            <p class="banner" id="cluster-warning"><span>llama.cpp's <code>rpc-server</code> has no password of its own. Sidecar starts it only for machines you paired, and only an authenticated tunnel reaches it, but the model's data crosses your network unencrypted. Use on a trusted home or office LAN only, never on public Wi-Fi.</span></p>
+            <p class="banner" id="cluster-warning"><span>llama.cpp's <code>rpc-server</code> has no password of its own. µSwarm starts it only for machines you paired, and only an authenticated tunnel reaches it, but the model's data crosses your network unencrypted. Use on a trusted home or office LAN only, never on public Wi-Fi.</span></p>
             <label>Network</label>
             <div class="choices"><label class="choice"><input type="checkbox" id="c-cluster_network_trusted" data-cluster-setting="cluster_network_trusted"><span class="choice-main"><strong>My machines share a network I trust</strong><span>Needed to help or to start a legacy LAN RPC cluster.</span></span></label></div>
             <label>Help my other machines</label>
@@ -1435,7 +1425,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
           <label for="engine-folder-from">Folder inside the container</label><input type="text" id="engine-folder-from" placeholder="/models" spellcheck="false" autocomplete="off">
           <label for="engine-folder-to">Same folder on this machine</label>
           <div class="inline"><input type="text" id="engine-folder-to" placeholder="Click Choose folder…" spellcheck="false" autocomplete="off"><button type="button" class="btn" data-pick-target="engine-folder-to" data-pick-kind="directory" data-pick-title="Choose model folder on this machine">Choose folder…</button><button type="button" class="btn" id="engine-folder-add">Map</button></div>
-          <p class="hint">Maps a container's model path to the same folder on this machine so Sidecar can verify its weights and license.</p>
+          <p class="hint">Maps a container's model path to the same folder on this machine so µSwarm can verify its weights and license.</p>
         </div>
       </div>
 
@@ -1489,7 +1479,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
             <label for="s-dht_bootstrap">DHT entry points, one per line</label><textarea id="s-dht_bootstrap" rows="3" spellcheck="false"></textarea>
             <label for="s-iroh_relays">Relay servers, one per line</label><textarea id="s-iroh_relays" rows="4" spellcheck="false"></textarea>
             <label>Optional USDC settlement</label>
-            <div class="inline"><button type="button" class="btn btn-sm" id="open-optional-usdc">Configure optional USDC payments…</button><span class="hint">Off by default — Sidecar uses free BitTorrent-style swarm ratio.</span></div>
+            <div class="inline"><button type="button" class="btn btn-sm" id="open-optional-usdc">Configure optional USDC payments…</button><span class="hint">Off by default — µSwarm uses free BitTorrent-style swarm ratio.</span></div>
           </div>
         </details>
       </div>
@@ -1542,7 +1532,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <div class="welcome-step" data-welcome-step="1" tabindex="-1">
   <div class="welcome-brand">
     <img src="icon.svg" alt="" aria-hidden="true">
-    <span>Sidecar</span>
+    <span>µSwarm</span>
   </div>
   <div class="welcome-main">
   <img class="welcome-art art-dark" src="splash-hero.jpg" alt="" aria-hidden="true">
@@ -1555,7 +1545,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <div class="welcome-details" id="welcome-details" hidden>
     <p><strong>Peers see what you send.</strong> A prompt answered by a remote peer is read by that peer's machine, and peers learn your IP address unless Relay-only privacy mode is enabled.</p>
     <p><strong>Model licenses are yours to follow.</strong> Serve a model to peers only if its license allows it.</p>
-    <p><strong>No warranty.</strong> Sidecar is provided as is, and model answers may be wrong.</p>
+    <p><strong>No warranty.</strong> µSwarm is provided as is, and model answers may be wrong.</p>
   </div>
   <p class="welcome-terms">By continuing you agree to the <button type="button" class="link-btn" id="welcome-terms-toggle">Terms &amp; Privacy Notice</button>.</p>
   <p class="welcome-version" id="welcome-version">Version 3.1.0</p>
@@ -1570,7 +1560,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <div class="welcome-main">
   <img class="welcome-emblem art-dark" src="splash-how.jpg" alt="" aria-hidden="true">
   <img class="welcome-emblem art-light" src="splash-how-light.jpg" alt="" aria-hidden="true">
-  <h1 class="welcome-title">How Sidecar works</h1>
+  <h1 class="welcome-title">How µSwarm works</h1>
   <p class="welcome-lede">Share what your GPU can run, seed model weights, and earn credits to use bigger models across the swarm.</p>
   <div class="welcome-pillars" id="welcome-how-pillars">
     <div class="welcome-pillar">
@@ -1609,7 +1599,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <img class="welcome-emblem art-dark" src="splash-step2.jpg" alt="" aria-hidden="true">
   <img class="welcome-emblem art-light" src="splash-step2-light.jpg" alt="" aria-hidden="true">
   <h1 class="welcome-title">Engine &amp; first model</h1>
-  <p class="welcome-lede">Sidecar needs a local engine and a model to run on this device or share with peers.</p>
+  <p class="welcome-lede">µSwarm needs a local engine and a model to run on this device or share with peers.</p>
   <div class="welcome-card">
     <div class="welcome-card-section" id="welcome-engine"></div>
     <div class="welcome-card-section">
@@ -1637,10 +1627,10 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <img class="welcome-emblem art-dark" src="splash-step3.jpg" alt="" aria-hidden="true">
   <img class="welcome-emblem art-light" src="splash-step3-light.jpg" alt="" aria-hidden="true">
   <h1 class="welcome-title">Preferences &amp; privacy</h1>
-  <p class="welcome-lede">Choose how Sidecar connects to peers and runs on this device.</p>
+  <p class="welcome-lede">Choose how µSwarm connects to peers and runs on this device.</p>
   <div class="welcome-card" id="welcome-toggles"></div>
   <p class="welcome-status" id="welcome-downloading" data-tone="ok" hidden></p>
-  <button type="button" class="welcome-cta" id="welcome-finish-btn">Continue to Sidecar →</button>
+  <button type="button" class="welcome-cta" id="welcome-finish-btn">Continue to µSwarm →</button>
   <p class="welcome-error status-msg err" id="welcome-error-3" role="alert" hidden></p>
   </div>
   <div></div>
@@ -1648,7 +1638,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 </div>
 
 <div id="loading-overlay">
-  <div class="brand"><svg viewBox="0 0 36 24" aria-hidden="true"><use href="#mark"/></svg>Sidecar</div>
+  <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#mark"/></svg>µSwarm</div>
   <div class="hint">Starting up…</div>
   <div class="status-msg err" id="startup-error" hidden></div>
 </div>
@@ -1658,7 +1648,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   const report = reason => {
     const box = document.getElementById('startup-error');
     if (!box) return;
-    box.textContent = `Sidecar could not start: ${reason?.message ?? reason}`;
+    box.textContent = `µSwarm could not start: ${reason?.message ?? reason}`;
     box.hidden = false;
   };
   addEventListener('error', e => report(e.error ?? e.message));
@@ -2485,7 +2475,7 @@ function engineCatalogHtml({ includeUninstall = false } = {}) {
     const addrCell = m.url ? `<span class="mono">${esc(m.url.replace(/^http:\/\//, ''))}</span>` : '<span class="muted">—</span>';
 
     const uninstallBtn = m.source === 'managed'
-      ? ' <button type="button" class="btn btn-sm" data-managed-uninstall title="Stop and delete the Sidecar-installed llama-server binary">Uninstall</button>'
+      ? ' <button type="button" class="btn btn-sm" data-managed-uninstall title="Stop and delete the µSwarm-installed llama-server binary">Uninstall</button>'
       : '';
 
     if (m.status === 'installing') {
@@ -2596,7 +2586,7 @@ function starterPanel() {
         </tr>`).join('')}</tbody>
       </table>`
     : `<div class="panel-empty">
-        <span>No model file yet. Pull a verified GGUF, MLX, or LoRA model from the Sidecar swarm or Hugging Face.</span>
+        <span>No model file yet. Pull a verified GGUF, MLX, or LoRA model from the µSwarm swarm or Hugging Face.</span>
         <div class="panel-empty-actions">
           <button type="button" class="btn btn-primary" id="starter-pull-hf">↓ Discover models</button>
           <button type="button" class="btn" id="starter-check">Check engines</button>
@@ -2609,7 +2599,7 @@ function starterPanel() {
       <div class="panel-strip">
         <span class="panel-num" data-done="${enginesRunning}">${enginesRunning ? '✓' : '1'}</span>
         <strong>Engine</strong>
-        <span class="muted">Sidecar runs no models itself — install or connect an engine</span>
+        <span class="muted">µSwarm runs no models itself — install or connect an engine</span>
         <span class="spacer"></span>
         ${availableModels.length ? '<button type="button" class="btn btn-sm" id="starter-check">Check engines</button>' : ''}
       </div>
@@ -2950,7 +2940,7 @@ function sharingNote(model) {
 // (`public_override`): offered only where the license neither allows nor forbids it, and never ticked for them.
 function publicOverrideControl(model) {
   if (!model.local || !shareState(model).overridable) return '';
-  return `<label class="choice"><input type="checkbox" data-public-override="${esc(model.name)}"${model.public_override ? ' checked' : ''}><span class="choice-main"><strong>Offer it on the public network anyway</strong><span>Its license doesn’t clearly allow sharing it with strangers. Turn this on only if you know you have the right to: you are responsible for it, not Sidecar.</span></span></label>`;
+  return `<label class="choice"><input type="checkbox" data-public-override="${esc(model.name)}"${model.public_override ? ' checked' : ''}><span class="choice-main"><strong>Offer it on the public network anyway</strong><span>Its license doesn’t clearly allow sharing it with strangers. Turn this on only if you know you have the right to: you are responsible for it, not µSwarm.</span></span></label>`;
 }
 
 // Tells the owner of a copy few peers hold that many hold another one of the same name. Nothing is fetched for them.
@@ -3210,7 +3200,7 @@ const MODEL_TABS = {
     if (model.listing) return listingFacts(model);
     let sharing = '';
     const deleteBtn = model.deletable
-      ? `<button type="button" class="btn btn-sm btn-danger" data-delete-model-id="${esc(model.model_id)}" data-delete-model-path="${esc(model.local_path ?? '')}" data-delete-model-label="${esc(modelName(model).full || model.name)}" data-delete-model-size="${model.file_bytes || 0}" title="Permanently delete this model's files from Sidecar's models folder">Delete files${model.file_bytes ? ` (${esc(fmtSize(model.file_bytes))})` : ''}</button>`
+      ? `<button type="button" class="btn btn-sm btn-danger" data-delete-model-id="${esc(model.model_id)}" data-delete-model-path="${esc(model.local_path ?? '')}" data-delete-model-label="${esc(modelName(model).full || model.name)}" data-delete-model-size="${model.file_bytes || 0}" title="Permanently delete this model's files from µSwarm's models folder">Delete files${model.file_bytes ? ` (${esc(fmtSize(model.file_bytes))})` : ''}</button>`
       : '';
     if (model.seeded_only) {
       const seedNote = !model.shareable
@@ -3237,7 +3227,7 @@ const MODEL_TABS = {
     const runsDesc = model.seeded_only
       ? `On disk in ${state.models_dir ?? 'models folder'} (seeded over iroh QUIC without an inference engine)`
       : model.swarm_only
-        ? `Discovered on the Sidecar swarm (${plural(model.seeders, 'seeder')}); clicking Download P2P connects and fetches directly over iroh QUIC`
+        ? `Discovered on the µSwarm network (${plural(model.seeders, 'seeder')}); clicking Download P2P connects and fetches directly over iroh QUIC`
         : model.local ? `${capitalized(placeOf(model))}, through ${model.source}` : `${model.source} on the network, by their account of it`;
     return sharing + downloadBanner + facts([
       nameFact(model),
@@ -3803,7 +3793,7 @@ function renderWanted() {
     const repoHint = model.fetch?.repo ?? (typeof model.name === 'string' && /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(model.name) ? model.name : null);
     const findBtn = `<button type="button" class="btn btn-sm" data-find-dht="${esc(model.model_id)}" title="Query Mainline DHT and Nostr swarm for seeders">Find on DHT</button>`;
     const pullBtn = repoHint
-      ? ` <button type="button" class="btn btn-sm" data-pull-hf-repo="${esc(repoHint)}" data-pull-hf-rev="${esc(model.fetch?.revision ?? 'main')}" title="Open in Discover to pull from the Sidecar swarm or Hugging Face and seed P2P">Open in Discover</button>`
+      ? ` <button type="button" class="btn btn-sm" data-pull-hf-repo="${esc(repoHint)}" data-pull-hf-rev="${esc(model.fetch?.revision ?? 'main')}" title="Open in Get Models to pull from the µSwarm network or Hugging Face and seed P2P">Open in Get Models</button>`
       : '';
     const askedExact = model.last_asked ? new Date(model.last_asked).toLocaleString() : '';
     return `<tr data-wanted-id="${esc(model.model_id)}">
@@ -4118,13 +4108,13 @@ async function startDiscoverPull({ repo, revision = 'main', file = null, swarmMo
   try {
     if (swarmModelId && !file) {
       applyState(await api('POST', '/api/models/download', { model_id: swarmModelId }));
-      discoverNotice = `Downloading ${repo ?? swarmModelId.slice(0, 12)} directly from the Sidecar P2P swarm over encrypted iroh QUIC.`;
+      discoverNotice = `Downloading ${repo ?? swarmModelId.slice(0, 12)} directly from the µSwarm P2P network over encrypted iroh QUIC.`;
     } else {
       const res = await api('POST', '/api/models/pull-hf', { repo, revision, ...(file ? { file } : {}), auto_start: autoStart, auto_share: autoShare });
       applyState(res.state);
       const isGguf = !file || file.toLowerCase().endsWith('.gguf');
       discoverNotice = res.source === 'p2p'
-        ? `Downloading ${repo} directly from the Sidecar P2P swarm over encrypted iroh QUIC${autoStart && isGguf ? ' — will start automatically when done' : ''}.`
+        ? `Downloading ${repo} directly from the µSwarm P2P network over encrypted iroh QUIC${autoStart && isGguf ? ' — will start automatically when done' : ''}.`
         : `Pulling ${file ? `${repo}/${file}` : repo} over verified HTTPS${autoStart && isGguf ? ' — will auto-start llama-server when done' : ''}.`;
     }
     discoverPaneControl.expand();
@@ -4249,7 +4239,7 @@ function renderDiscover() {
   countEl.textContent = discoverLoading ? 'Searching…' : `${countLabel}${suffix}`;
   countEl.title = discoverLoading
     ? ''
-    : `Showing ${rows.length.toLocaleString()} of ${discoverTotal.toLocaleString()} models (${pfCount} BitTorrent${swarmCount ? `, ${swarmCount} from Sidecar peers` : ''})`;
+    : `Showing ${rows.length.toLocaleString()} of ${discoverTotal.toLocaleString()} models (${pfCount} BitTorrent${swarmCount ? `, ${swarmCount} from µSwarm peers` : ''})`;
   renderDiscoverAlert();
   part('discover-columns').html = `${headerCells(DISCOVER_COLUMNS, discoverView, 'data-discover-sort')}<th class="fit col-action">Action</th>`;
 
@@ -4297,7 +4287,7 @@ function renderDiscover() {
       : (typeof item.pirateface?.leechers === 'number' ? item.pirateface.leechers : null);
     const seedTitleParts = [];
     if (btSeeders !== null) seedTitleParts.push(`${btSeeders.toLocaleString()} BitTorrent DHT ${btSeeders === 1 ? 'seeder' : 'seeders'} (BEP-33)`);
-    if (swarmPeers > 0) seedTitleParts.push(`${swarmPeers.toLocaleString()} Sidecar ${swarmPeers === 1 ? 'peer' : 'peers'}`);
+    if (swarmPeers > 0) seedTitleParts.push(`${swarmPeers.toLocaleString()} µSwarm ${swarmPeers === 1 ? 'peer' : 'peers'}`);
     if (item.pirateface && btSeeders === 0) seedTitleParts.push('Hugging Face HTTP web-seed ready');
     const seedsTitle = seedTitleParts.length
       ? seedTitleParts.join(' + ')
@@ -6098,7 +6088,7 @@ function setupPanel(steps) {
   const offered = state.network_models.length;
   const intro = offered
     ? `You can already chat with the ${plural(offered, 'model')} peers share. To earn credit, share a model of your own.`
-    : 'Sidecar answers with models on this device or on your peers\' machines, and peers extend credit to the nodes that serve them.';
+    : 'µSwarm answers with models on this device or on your peers\' machines, guided by your BitTorrent-style swarm ratio.';
   return `<div class="setup" id="setup">
       <div class="setup-head"><h2>Set up your node</h2><p class="hint">${intro}</p></div>
       ${steps.map((step, index) => `<div class="setup-step" data-step="${step.key}" data-state="${step.state}">
@@ -6644,7 +6634,7 @@ function renderManagedEngine() {
   const models = m.available_models ?? [];
   const prevSelect = $('managed-model-select')?.value ?? '';
   const uninstallBtn = m.source === 'managed'
-    ? ' <button type="button" class="btn" data-managed-uninstall title="Stop and remove the Sidecar-installed llama-server binary">Uninstall</button>'
+    ? ' <button type="button" class="btn" data-managed-uninstall title="Stop and remove the µSwarm-installed llama-server binary">Uninstall</button>'
     : '';
   let statusBadge;
   let primaryAction;
@@ -6700,7 +6690,7 @@ function renderManagedEngine() {
     <p class="engine-hero-sub">This is the only engine you need to run local GGUF models on this machine.</p>
     ${modelRow}
     <div class="engine-hero-foot">
-      <span>Pooling GPUs across multiple machines (e.g. Mac + RTX 3090)? Sidecar sets up its multi-GPU worker automatically in <strong>GPU Pool</strong>.</span>
+      <span>Pooling GPUs across multiple machines (e.g. Mac + RTX 3090)? µSwarm sets up its multi-GPU worker automatically in <strong>GPU Pool</strong>.</span>
       <button type="button" class="btn btn-sm" id="open-gpu-pool-btn">Open GPU Pool →</button>
     </div>
   </div>`;
@@ -7501,7 +7491,7 @@ function renderCluster() {
       $('pipeline-env-note').textContent = env.status === 'installing'
         ? (env.message || 'Setting up GPU worker runtime…')
         : env.status === 'ready'
-          ? (env.source === 'system' ? 'Reusing your existing Python GPU environment.' : 'Managed automatically by Sidecar.')
+          ? (env.source === 'system' ? 'Reusing your existing Python GPU environment.' : 'Managed automatically by µSwarm.')
           : env.error || 'Installs automatically when you start a pool or lend this GPU.';
       const banner = $('pipeline-env-banner');
       banner.hidden = env.status !== 'installing' && env.status !== 'error';
@@ -7513,7 +7503,7 @@ function renderCluster() {
       }
     }
     setFolderPill('c-pipeline_draft_display', settings.pipeline_draft_dir || '', 'Auto — uses Native MTP, EAGLE-3, or a tiny matching draft model automatically');
-    setFolderPill('c-pipeline_python_display', settings.pipeline_python || '', 'Auto-managed by Sidecar');
+    setFolderPill('c-pipeline_python_display', settings.pipeline_python || '', 'Auto-managed by µSwarm');
     setFolderPill('c-cluster_model_display', settings.cluster_model || '', 'No GGUF file selected');
 
     const [pTone, pLabel] = isSelActive
@@ -8426,14 +8416,14 @@ function renderDesktopSettings() {
     pill.disabled = false;
     pill.dataset.state = 'ready';
     pill.textContent = `↻ Update ready: ${verTag}`;
-    pill.title = `Sidecar ${verTag} is verified and ready. Click to restart and install.`;
+    pill.title = `µSwarm ${verTag} is verified and ready. Click to restart and install.`;
     toolbarBtn.hidden = false;
     toolbarBtn.disabled = false;
     toolbarBtn.className = 'btn btn-primary';
     toolbarBtn.dataset.state = 'ready';
     toolbarBtn.textContent = `↻ Update to ${verTag}`;
-    toolbarBtn.title = `Restart Sidecar now to install verified release ${verTag}.`;
-    $('update-banner-title').textContent = `Sidecar ${verTag} is ready to install`;
+    toolbarBtn.title = `Restart µSwarm now to install verified release ${verTag}.`;
+    $('update-banner-title').textContent = `µSwarm ${verTag} is ready to install`;
     $('update-banner-install').disabled = false;
     $('update-banner-notes').href = verTag
       ? `https://github.com/bradAGI/sidecar/releases/tag/${encodeURIComponent(verTag)}`
@@ -8608,7 +8598,7 @@ function showPaymentDisclosure(patch) {
   const box = $('payment-disclosure-inline');
   box.hidden = false;
   box.innerHTML = `<div class="wallet-inline-confirm">
-    <p><strong>Enable USDC payments on Base?</strong> Sidecar will create a local hot wallet on this machine. Peer payments are final and non-refundable, and whoever can read your data directory can spend this wallet.</p>
+    <p><strong>Enable USDC payments on Base?</strong> µSwarm will create a local hot wallet on this machine. Peer payments are final and non-refundable, and whoever can read your data directory can spend this wallet.</p>
     <details><summary style="font-size:12px;color:var(--text-secondary);cursor:pointer">Read full payment notice</summary><div class="prose" style="margin-top:6px;font-size:12px">${statements.map(s => `<p>${esc(s)}</p>`).join('')}</div></details>
     <div class="inline"><button type="button" class="btn btn-primary" id="payment-disclosure-accept">Confirm &amp; turn on</button><button type="button" class="btn" id="payment-disclosure-cancel">Cancel</button></div>
   </div>`;
@@ -8700,7 +8690,7 @@ async function refreshWallet() {
   }
   lastWalletData = wallet;
   if (!wallet.address) {
-    part('wallet-panel').html = '<label>Status</label><p class="muted">No wallet created yet. Sidecar creates a local Base wallet automatically when you turn on Earn USDC or Auto-pay below.</p>';
+    part('wallet-panel').html = '<label>Status</label><p class="muted">No wallet created yet. µSwarm creates a local Base wallet automatically when you turn on Earn USDC or Auto-pay below.</p>';
     return;
   }
   const { settings, payments } = state;
@@ -8793,7 +8783,7 @@ function renderPayments() {
   for (const [key, on] of Object.entries(PAYMENT_SWITCHES)) $(`p-${key}`).checked = payments[on];
   part('payments-banner').html = doing.length
     ? `<span class="state" data-tone="ok">On</span><span>${esc(doing.join(' · '))}.</span>`
-    : '<span class="state">Optional</span><span><strong>Sidecar runs on free peer credits by default</strong> — no wallet or crypto required. Turn on USDC below only if you want to settle credit tabs in USDC or auto-top-up.</span>';
+    : '<span class="state">Optional</span><span><strong>µSwarm runs on free swarm ratio by default</strong> — no wallet or crypto required. Turn on USDC below only if you want to settle credit tabs in USDC or auto-top-up.</span>';
   const { addresses, refreshed_at: refreshedAt, error } = payments.sanctions;
   $('p-sanctions-note').textContent = `${addresses.toLocaleString()} addresses listed here, ${refreshedAt ? `last fetched ${new Date(refreshedAt).toLocaleString()}` : 'not fetched since the node started'}.`
     + (error ? ` The last fetch failed: ${error}` : '');
@@ -8976,7 +8966,7 @@ const WELCOME_TOGGLES = [
   { id: 'w-privacy-relay', setting: 'privacy_relay_only', title: 'Relay-only privacy mode', hint: 'Route peer traffic through encrypted iroh relays to hide your IP address and nickname.', shown: () => true },
   { id: 'w-share-new', setting: 'share_new_models', title: 'Share open-license models automatically', hint: 'Offer each new model whose license is known to allow sharing to peers, and earn credit.', shown: () => true },
   { id: 'w-seed-files', setting: 'share_model_files', title: 'Seed downloaded model files', hint: 'Let connected peers download the verified model files you share.', shown: () => true },
-  { id: 'w-start-login', setting: 'start_at_login', title: 'Start Sidecar at login', hint: 'Launch quietly in the menu bar when you log in.', shown: () => Boolean(state.shell?.can_start_at_login) },
+  { id: 'w-start-login', setting: 'start_at_login', title: 'Start µSwarm at login', hint: 'Launch quietly in the menu bar when you log in.', shown: () => Boolean(state.shell?.can_start_at_login) },
   { id: 'w-auto-update', setting: 'auto_update', title: 'Check for updates automatically', hint: 'Download verified GitHub Releases in the background and install on restart.', shown: () => Boolean(state.shell) },
 ];
 $('welcome-model-publisher').textContent = FIRST_MODEL.publisher;

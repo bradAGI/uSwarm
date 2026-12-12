@@ -1,8 +1,8 @@
 {
   "name": "sidecar",
   "version": "3.1.0",
-  "description": "Peer-to-peer inference and verified model sharing over the engines you already run",
-  "author": "Sidecar Contributors",
+  "description": "µTorrent for open-weight AI — BitTorrent model seeding and private cross-vendor GPU layer-splitting swarms",
+  "author": "µSwarm Contributors",
   "license": "MIT",
   "engines": {
     "node": ">=22"
@@ -24,8 +24,8 @@
     "dist": "electron-builder --publish never"
   },
   "build": {
-    "appId": "app.sidecar.desktop",
-    "productName": "Sidecar",
+    "appId": "io.uswarm.desktop",
+    "productName": "uSwarm",
     "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
     "files": [
       "index.html",

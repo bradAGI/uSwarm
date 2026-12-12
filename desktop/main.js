@@ -49,7 +49,7 @@ function showWindow(appUrl) {
   window = new BrowserWindow({
     ...WINDOW_SIZE,
     show: !IN_BACKGROUND,
-    title: 'Sidecar',
+    title: 'µSwarm',
     icon: ICON,
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
   });

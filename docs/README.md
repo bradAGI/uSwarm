@@ -1,6 +1,6 @@
-# Sidecar Documentation
+# µSwarm Documentation
 
-Welcome to the Sidecar documentation. Sidecar connects your local inference engines to an encrypted peer-to-peer swarm over **iroh QUIC** — supporting drop-in OpenAI & Anthropic APIs, verified P2P model distribution, and unified cross-vendor GPU pipeline clusters.
+Welcome to the **µSwarm** *(formerly Sidecar)* documentation. µSwarm pairs a BitTorrent model-seeding client with an encrypted **iroh QUIC** peer-to-peer inference network — supporting drop-in OpenAI & Anthropic APIs, verified P2P weight distribution, and unified cross-vendor GPU layer-splitting swarms.
 
 | | |
 |---|---|
@@ -10,7 +10,7 @@ Welcome to the Sidecar documentation. Sidecar connects your local inference engi
 
 ## Learn
 
-Start here to install Sidecar, connect your first engine, and understand how models and routing work.
+Start here to install µSwarm, connect your first engine, and understand how models and routing work.
 
 | Guide | Description |
 |---|---|
@@ -30,7 +30,7 @@ Pool multiple GPUs across machines, build private team swarms, and tune peer sel
 | [Encrypted Pipeline Clusters](pipeline-cluster.md) | Pool Apple MLX, NVIDIA CUDA, and AMD ROCm GPUs over pinned TLS 1.3 with Shielded privacy, speculative decoding, and WAN overlap |
 | [LAN RPC Clusters](cluster.md) | Split GGUF models across trusted LAN machines with `llama.cpp` `rpc-server` |
 | [Discovery, Groups & Identity](network.md) | Mainline DHT, Nostr relays, peer exchange, iroh relays, invite-only Private Groups, and P-256 identity keys |
-| [Peer Routing & Spot Checks](choosing-peers.md) | How Sidecar ranks peers by speed, reliability, price, and standing — plus spot-check verification |
+| [Peer Routing & Spot Checks](choosing-peers.md) | How µSwarm ranks peers by speed, reliability, ratio, and standing — plus spot-check verification |
 
 ---
 

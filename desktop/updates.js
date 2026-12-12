@@ -126,8 +126,8 @@ export class Updates extends EventEmitter {
     this.#notifiedVersion = version;
     try {
       const note = new Notification({
-        title: `Sidecar v${version} is ready`,
-        body: 'Verified from GitHub Releases. Click to open Sidecar and restart to update.',
+        title: `µSwarm v${version} is ready`,
+        body: 'Verified from GitHub Releases. Click to open µSwarm and restart to update.',
       });
       if (this.#onNotifyClick) note.on('click', () => this.#onNotifyClick());
       note.show();

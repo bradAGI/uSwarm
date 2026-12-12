@@ -122,7 +122,7 @@ async function fetchSafe(url, { baseOrigin, allowLoopback, signal, timeoutMs }) 
     const timeout = AbortSignal.timeout(timeoutMs);
     const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
     const res = await fetch(current, {
-      headers: { 'User-Agent': 'Sidecar-Updater/3.1' },
+      headers: { 'User-Agent': 'uSwarm-Updater/3.1' },
       redirect: 'manual',
       signal: combined,
     });

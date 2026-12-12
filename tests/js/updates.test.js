@@ -283,7 +283,7 @@ test('UI prominently surfaces ready updates via top banner, toolbar CTA, and sta
   const skip = page.locator('#welcome-skip-btn');
   if (await skip.isVisible()) await skip.click();
 
-  assert.equal(await page.locator('#update-banner-title').textContent(), 'Sidecar v3.2.0 is ready to install');
+  assert.equal(await page.locator('#update-banner-title').textContent(), 'µSwarm v3.2.0 is ready to install');
   assert.equal(await page.locator('#update-banner-notes').getAttribute('href'), 'https://github.com/bradAGI/sidecar/releases/tag/v3.2.0');
   assert.equal(await page.locator('#toolbar-update').isVisible(), true);
   assert.equal(await page.locator('#toolbar-update').textContent(), '↻ Update to v3.2.0');

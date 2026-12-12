@@ -1,25 +1,26 @@
 <p align="center">
-  <img src="sidecar.png" alt="Sidecar" width="100%" />
+  <img src="uswarm.jpg" alt="µSwarm — BitTorrent for Open-Weight AI · P2P GPU Swarms" width="100%" />
 </p>
 
-<h1 align="center">Sidecar</h1>
+<h1 align="center">µSwarm</h1>
 
 <p align="center">
-  <strong>Peer-to-peer AI inference, cross-vendor GPU pooling, and verified model sharing.</strong>
+  <strong>µTorrent for open-weight AI — BitTorrent model seeding &amp; private cross-vendor GPU layer-splitting swarms.</strong>
 </p>
 
 <p align="center">
   <a href="docs/README.md">Documentation</a> ·
   <a href="docs/install.md">Quickstart</a> ·
-  <a href="docs/pipeline-cluster.md">Pipeline Clusters</a> ·
+  <a href="docs/pipeline-cluster.md">GPU Swarms</a> ·
   <a href="docs/api.md">API Reference</a> ·
+  <a href="skills/uswarm/SKILL.md">Agent Skill</a> ·
   <a href="https://github.com/bradAGI/sidecar/releases">Releases</a>
 </p>
 
 > [!NOTE]
-> Sidecar is under active development. The wire protocol, settings, and APIs may evolve between releases.
+> **µSwarm** *(formerly Sidecar)* is under active development. Wire protocols, settings, and APIs may evolve between releases.
 
-Sidecar turns the inference servers you already run (`llama-server`, `mlx_lm.server`, `vLLM`, `LM Studio`, `radiance`, or any OpenAI-compatible server) into an encrypted **iroh QUIC** peer-to-peer network — with drop-in OpenAI & Anthropic APIs, verified P2P model distribution, and unified **Apple MLX + NVIDIA CUDA + AMD ROCm** pipeline clusters.
+**µSwarm** is a classic, lightweight desktop P2P client for open-weight AI. Download and seed **138,000+ open-weight models over pure BitTorrent** (with direct Hugging Face BEP-19 web-seeds), connect the local inference engines you already run (`llama-server`, `mlx_lm.server`, `vLLM`, `LM Studio`, `radiance`), and pool mixed **Apple Silicon (MLX) + NVIDIA CUDA + AMD ROCm** GPUs into private or public inference swarms — all behind drop-in **OpenAI & Anthropic** APIs on localhost.
 
 ---
 
@@ -27,11 +28,11 @@ Sidecar turns the inference servers you already run (`llama-server`, `mlx_lm.ser
 
 ### 1. Install
 
-Download the desktop app for **macOS (Apple Silicon)**, **Windows**, or **Linux** from [GitHub Releases](https://github.com/bradAGI/sidecar/releases), or run from source (requires **Node.js 22+**):
+Download **µSwarm** for **macOS (Apple Silicon)**, **Windows (x64)**, or **Linux (AppImage)** from [GitHub Releases](https://github.com/bradAGI/sidecar/releases), or run from source (**Node.js 22+**):
 
 ```bash
-git clone https://github.com/bradAGI/sidecar.git
-cd sidecar
+git clone https://github.com/bradAGI/sidecar.git uswarm
+cd uswarm
 npm install
 
 npm run desktop                                  # Desktop app (API on :47600)
@@ -41,27 +42,27 @@ npm start -- --engine http://localhost:8080/v1   # Headless CLI (UI + API on :80
 > [!TIP]
 > macOS releases are ad-hoc signed. If Gatekeeper blocks first launch, clear quarantine once:
 > ```bash
-> xattr -cr /Applications/Sidecar.app
+> xattr -cr /Applications/uSwarm.app
 > ```
 
 ### 2. Call Any Local or Swarm Model
 
-Point any OpenAI or Anthropic SDK at your local node. Requests run locally whenever you hold the model, or route automatically to the fastest eligible peer.
+Point any OpenAI SDK, Anthropic SDK, or coding agent (Claude Code, Cursor, Codex, etc.) at your local µSwarm node. Requests run locally whenever you hold the model, or route automatically across your devices, private swarms, or the public network.
 
 ```python
 from openai import OpenAI
 
 # Desktop app listens on :47600 · CLI (`npm start`) listens on :8000
-client = OpenAI(base_url="http://127.0.0.1:47600/v1", api_key="unused")
+client = OpenAI(base_url="http://127.0.0.1:47600/v1", api_key="uswarm")
 
 reply = client.chat.completions.create(
-    model="hf:Qwen/Qwen3-8B",
-    messages=[{"role": "user", "content": "Explain pipeline parallelism in one sentence."}],
+    model="hf:Qwen/Qwen3-32B",
+    messages=[{"role": "user", "content": "Explain pipelined LLM inference in one sentence."}],
 )
 print(reply.choices[0].message.content)
 ```
 
-Streaming, reasoning traces, tool calling, vision inputs, embeddings, and Anthropic `/v1/messages` work out of the box. See the [API Reference](docs/api.md).
+Streaming, reasoning traces, tool calling, vision inputs, embeddings, and Anthropic `/v1/messages` work out of the box. See the [API Reference](docs/api.md) or load the [µSwarm Agent Skill](skills/uswarm/SKILL.md).
 
 ---
 
@@ -69,31 +70,27 @@ Streaming, reasoning traces, tool calling, vision inputs, embeddings, and Anthro
 
 | Capability | How it works |
 |---|---|
-| **Cross-Vendor GPU Pooling** | Split `.safetensors` models (Qwen4/3, Llama 3/4, Gemma 2/3, DeepSeek-V3, Mixtral, Phi-3/4) across mixed **Apple MLX**, **NVIDIA CUDA**, and **AMD ROCm** nodes over pinned **TLS 1.3** (`14.2 Gbps`) with automatic iroh QUIC fallback. Includes MLX Q4 / CUDA FP8+INT4 quantization, speculative decoding, WAN micro-batch overlap, per-layer shard pulls, and hot failover. |
-| **Shielded Privacy & Co-op Access** | In **Head-and-Tail Shielded** mode, your machine runs embeddings and final sampling locally so remote peers only execute middle layers and never see raw prompts or output tokens. Layer contributors automatically get symmetric local API access to the pooled model. |
-| **Verified P2P Model Distribution** | Pull **GGUF**, **MLX / Hugging Face `.safetensors`**, **`.rad`**, and **LoRA** weights directly from peers over encrypted QUIC — with automatic **Hugging Face HTTPS** fallback verified against LFS SHA-256 checksums (never pulls `.py` code or pickle files). Downloaded models auto-seed from `models_dir`. |
-| **Zero-Coordinator Discovery** | Nodes find each other independently via **BitTorrent Mainline DHT**, **Nostr relays**, **authenticated peer exchange**, and remembered peers. Supports invite-only **Private Groups** with signed rosters. |
-| **Free Credits + Optional Base USDC** | Peer accounting uses free signed receipts and credits by default (`10,000` base units = `1` credit; no cash value). An optional 1-screen **Wallet** adds Base USDC payouts, auto-pay with daily caps, and on-chain withdrawals via **x402**. |
-
-| Discover (Swarm + Hugging Face) | Models (Local + Network) |
-|---|---|
-| ![Discover models on the P2P swarm and Hugging Face](docs/screenshots/discover.png) | ![Models on this device and on the network](docs/screenshots/models.png) |
+| **Pure BitTorrent Model Seeding** | Browse and pull **138,000+ verified model magnets** (GGUF, MLX, Safetensors, LoRA) with live P2P **Seeds / Leechers** scraped directly via **BEP-15 UDP tracker** and **BEP-33 Mainline DHT** (zero centralized API calls), plus direct **Hugging Face BEP-19 HTTP web-seeds** and SHA-256 verification. Downloaded models auto-seed from `models_dir`. |
+| **Cross-Vendor GPU Layer Swarms** | Split giant `.safetensors` models (**Qwen4 / Qwen3**, **DeepSeek-V3/R1**, **Kimi-K2.5**, **Llama 3/4**, **Gemma 2/3**) across mixed **Apple MLX**, **NVIDIA CUDA (RTX 3090/4090/5090, L4, L40S, H100)**, and **AMD ROCm** GPUs over pinned **TLS 1.3** (`14.2 Gbps`) with encrypted **iroh QUIC** fallback. Each machine downloads **only its own layer shards** and respects your unified-memory / VRAM cap. |
+| **WAN Speed Stack** | Combines **Minimum-Hop Greedy Packing** + **Auto-INT4** hop reduction, **Pairwise-RTT Shortest-Ring TSP**, **EAGLE-3 & Native MTP Speculative Trees** (verifying 8–20 branching tokens per RTT with KV compaction), **Fused Triton Block-FP8 & INT4 MoE kernels**, **Async Double-Buffered WAN Lookahead**, and continuous micro-batch overlap. |
+| **Shielded Privacy & Co-op Access** | In **Head-and-Tail Shielded** mode (always enforced on public swarms), your machine runs the opening embedding layers and final sampling layers locally — remote helpers only execute middle layers and **never see raw prompts or answers**. Contributors automatically get symmetric local API access to the pooled model. |
+| **Zero-Coordinator P2P & Swarm Ratio** | Peers discover each other via **BitTorrent Mainline DHT**, **Nostr relays**, **authenticated peer exchange**, and remembered peers, with invite-only **Private Swarms** and 6-digit **My Devices** pairing. Usage is governed by a free, classic BitTorrent-style **Swarm Ratio** backed by signed receipts (no wallet or crypto required; optional Base USDC settlement is hidden under Settings). |
 
 ---
 
 ## Performance
 
-- **Whole-model P2P (default):** When one peer holds the model, network ping is paid **once** before the first token — tokens stream at **100% of that peer's native GPU speed**.
-- **Split-model Pipeline Clusters:** Used when a model doesn't fit on one machine. Below are end-to-end transport benchmarks (`Qwen/Qwen3-0.6B`, chosen to expose protocol overhead) between an **Apple M5 Max** (MLX Q4) and a cloud **NVIDIA L40S 48 GB** (CUDA `torchao-fp8`) over a real **43.1 ms** public internet link:
+- **Single-peer / local hosting (0 hops):** Network ping is paid **once** before the first token — tokens stream at **100% of native GPU speed**.
+- **Split-model WAN GPU Swarms:** Tested across real cross-country **us-east ↔ us-west (~58–71 ms RTT)** and **regional (~30 ms RTT)** internet links:
 
-| Workload | Topology | Measured Speed | Context |
+| Workload | Topology | Measured WAN Speed | Context |
 |---|---|---|---|
-| **LAN tensor lane** | Pinned TLS 1.3 loopback | **14.22 Gbps** | Zero-copy framing (~95–98% of local multi-GPU speed on 32B–70B) |
-| **LAN batched (`B=8`)** | 2-stage Apple MLX Q4 | **1,480.5 tok/s** | Continuous GPU batching |
-| **LAN cross-vendor (`B=8`)** | Apple MLX → PyTorch | **669.0 tok/s** | 1-ULP BF16 parity across vendors |
-| **WAN speculative (`B=1`, `k=8`)** | Mac MLX Q4 ↔ L40S FP8 (`43.1 ms` RTT) | **43.4 tok/s** | **1.87×** past the `23.2 tok/s` 1-token-per-ping physics ceiling (`4.2×` plain WAN) |
-| **WAN batched (`B=16`)** | Mac MLX Q4 ↔ L40S FP8 (overlapped) | **212.0 tok/s** | Micro-batch overlap hides WAN ping (**20.6×** plain single-user) |
-| **WAN Shielded (`B=1`)** | Mac `[0..5)` → L40S `[5..23)` → Mac `[23..28)` | **12.0 tok/s** | Matches plain WAN (`12.6 tok/s`) with prompts & outputs 100% local |
+| **LAN tensor lane** | Pinned TLS 1.3 loopback | **14.22 Gbps** | Zero-copy framing (~95–98% of local multi-GPU speed) |
+| **Batched Multi-User (`B=256`, 30 ms WAN)** | `2× H100` (`Qwen3-32B`) | **3,569 tok/s** | **~100% of LAN** (`3,548 tok/s` local) — ping hidden by micro-batching |
+| **Batched Multi-User (`B=512`, 60 ms WAN)** | `4× H100` (`Qwen3-32B`) | **3,944 tok/s** | **64.4% of LAN** across cross-country coast-to-coast WAN |
+| **Single-User Speculative (Code, 62.5 ms WAN)** | `2× H100` (`Qwen3-32B`) | **50.1 tok/s** | **143% of single-GPU plain LAN** (`35.0 tok/s`) over coast-to-coast WAN |
+| **Cross-Vendor Mac + Cloud GPU (`43.1 ms` WAN)** | `Apple MLX Q4` ↔ `L40S FP8` | **43.4 tok/s** (`B=1`) · **212.0 tok/s** (`B=16`) | **1.87×** past the `1000 / RTT` 1-token-per-ping ceiling |
+| **Shielded Privacy (`B=1`, `43.1 ms` WAN)** | `Mac [0..5)` → `L40S [5..23)` → `Mac [23..28)` | **Matches unshielded** | Prompts & outputs stay 100% on your device |
 
 ---
 
@@ -102,9 +99,9 @@ Streaming, reasoning traces, tool calling, vision inputs, embeddings, and Anthro
 | Section | Guides |
 |---|---|
 | **Learn** | [Getting Started](docs/install.md) · [Engines & Formats](docs/engines.md) · [How It Works](docs/how-it-works.md) · [FAQ](docs/faq.md) |
-| **Scale & Network** | [Pipeline Clusters](docs/pipeline-cluster.md) · [LAN RPC Clusters](docs/cluster.md) · [Discovery & Groups](docs/network.md) · [Peer Routing](docs/choosing-peers.md) |
-| **Economy & Safety** | [Credits & Pricing](docs/economy.md) · [Optional USDC Wallet](docs/payments.md) · [Content Checks & Licenses](docs/safety-and-licenses.md) |
-| **Reference & Ops** | [API Reference](docs/api.md) · [Settings](docs/settings.md) · [Server Deployment](docs/server.md) · [Operator's Guide](docs/OPERATORS.md) · [Development](docs/development.md) |
+| **Scale & Network** | [GPU Swarms & Pipelines](docs/pipeline-cluster.md) · [LAN RPC Clusters](docs/cluster.md) · [Discovery & Private Swarms](docs/network.md) · [Peer Routing](docs/choosing-peers.md) |
+| **Ratio & Safety** | [Swarm Ratio & Accounting](docs/economy.md) · [Optional USDC Settlement](docs/payments.md) · [Content Checks & Licenses](docs/safety-and-licenses.md) |
+| **Reference & Ops** | [API Reference](docs/api.md) · [Agent Skill (`SKILL.md`)](skills/uswarm/SKILL.md) · [Settings](docs/settings.md) · [Server Deployment](docs/server.md) · [Operator's Guide](docs/OPERATORS.md) · [Development](docs/development.md) |
 
 See [docs/README.md](docs/README.md) for the complete documentation map.
 
@@ -119,10 +116,10 @@ See [docs/README.md](docs/README.md) for the complete documentation map.
 
 Released under the [MIT License](LICENSE).
 
-This software is provided "as is", without warranty of any kind, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose, and noninfringement. In no event shall the authors or copyright holders be liable for any claim, damages, or other liability arising from the software or its use. Users are solely responsible for complying with the licenses of any models they use or share.
+This software is provided "as is", without warranty of any kind, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose, and noninfringement. Users are solely responsible for complying with the licenses of any models they download, seed, or serve.
 
-By running Sidecar, you acknowledge that:
-- Your node publishes its network address on public Nostr relays and the BitTorrent DHT (unless disabled or restricted to private groups), and connected peers exchange addresses with their peers.
-- A prompt answered by a single whole-model peer is visible to that peer's machine (use local execution or **Head-and-Tail Shielded** pipeline clusters when prompts must stay on your device).
-- Every peer-served request produces a signed receipt (who served whom, how much, on which model, and when) shared across the network.
+By running µSwarm, you acknowledge that:
+- Your node publishes its network address on public Nostr relays and the BitTorrent DHT (unless disabled or restricted to private swarms), and connected peers exchange addresses with their peers.
+- A prompt answered by a single whole-model peer is visible to that peer's machine (use local execution or **Head-and-Tail Shielded** GPU swarms when prompts must stay on your device).
+- Every peer-served request produces a signed receipt shared across the network to compute swarm ratio and standing.
 - Model outputs are not guaranteed to be accurate or safe; you use this software entirely at your own risk.

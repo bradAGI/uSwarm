@@ -8,7 +8,7 @@ import { SHARING } from '../server/sharing.js';
 import { UPDATES } from './updates.js';
 
 // The name people know the app by. `app.name` is the package name, which also names the profile folder.
-const APP_TITLE = 'Sidecar';
+const APP_TITLE = 'µSwarm';
 const SHARING_LABELS = {
   [SHARING.ACTIVE]: 'Sharing with peers',
   [SHARING.PAUSED]: 'Sharing paused',
