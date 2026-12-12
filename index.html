@@ -561,8 +561,8 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   --w-line: light-dark(rgba(31,98,173,0.30), rgba(150,195,255,0.28)); --w-ring: light-dark(rgba(31,98,173,0.14), rgba(150,195,255,0.12));
   --w-ground: light-dark(#e3eaf2, #1c2634); --w-shadow: light-dark(rgba(27,37,52,0.16), rgba(0,0,0,0.45)); --w-star: light-dark(0, 0.55); --w-beam: light-dark(0.5, 0.6); --w-glass: light-dark(#7fb2e6, #bcdcff);
   background:
-    radial-gradient(60% 46% at 50% 36%, light-dark(rgba(31,98,173,0.13), rgba(46,118,214,0.24)), transparent 72%),
-    radial-gradient(120% 90% at 50% 50%, transparent 55%, light-dark(rgba(27,37,52,0.06), rgba(0,0,0,0.38))),
+    radial-gradient(60% 46% at 50% 36%, light-dark(rgba(31,98,173,0.13), rgba(46,118,214,0.09)), transparent 72%),
+    radial-gradient(120% 90% at 50% 50%, transparent 55%, light-dark(rgba(27,37,52,0.06), rgba(0,0,0,0.34))),
     light-dark(#fbfcfd, #13161a); }
 .welcome-step { flex: 1; display: grid; grid-template-rows: auto 1fr auto; justify-items: center; gap: 12px; min-width: 0; }
 .welcome-brand { display: inline-flex; align-items: center; gap: 11px; font: 700 24px/1 var(--display); letter-spacing: -0.025em; color: var(--text-primary); }
@@ -574,9 +574,11 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   -webkit-mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 58%, transparent 98%);
   mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 58%, transparent 98%); }
 @media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) .welcome-art { -webkit-mask-image: none; mask-image: none; }
+  :root:not([data-theme="dark"]) .welcome-art,
+  :root:not([data-theme="dark"]) .welcome-emblem { -webkit-mask-image: none; mask-image: none; }
 }
-:root[data-theme="light"] .welcome-art { -webkit-mask-image: none; mask-image: none; }
+:root[data-theme="light"] .welcome-art,
+:root[data-theme="light"] .welcome-emblem { -webkit-mask-image: none; mask-image: none; }
 .welcome-title { max-width: 560px; margin-top: 4px; font: 700 46px/1.04 var(--display); letter-spacing: -0.035em; color: var(--text-primary); text-wrap: balance; }
 .welcome-lede { max-width: 420px; margin-top: 14px; font: 400 15px/1.5 var(--sans); color: var(--text-secondary); text-wrap: balance; }
 .welcome-cta { display: inline-flex; align-items: center; justify-content: center; min-width: 220px; height: 44px; margin-top: 26px; padding: 0 26px; border: 1px solid light-dark(#184e8b, #2f76cc); border-radius: 10px; background: linear-gradient(180deg, #2f7bd2, #2468b4); box-shadow: inset 0 1px 0 rgba(255,255,255,0.22), 0 1px 2px rgba(0,0,0,0.25), 0 8px 22px -8px rgba(36,104,180,0.65); color: #ffffff; font: 600 15px/1 var(--sans); letter-spacing: -0.005em; cursor: pointer; transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.12s ease; }
@@ -602,7 +604,11 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .welcome-dots { display: flex; gap: 7px; }
 .welcome-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--border-active); opacity: 0.6; }
 .welcome-dots i.on { background: var(--accent); opacity: 1; transform: scale(1.35); }
-.welcome-emblem { display: block; width: 190px; height: auto; aspect-ratio: 180 / 104; }
+.welcome-emblem { display: block; width: min(370px, 84%); height: auto; aspect-ratio: 16 / 9; object-fit: cover; border-radius: light-dark(14px, 0); margin: -16px 0 -12px; user-select: none; pointer-events: none;
+  box-shadow: light-dark(0 12px 28px -12px rgba(15,20,28,0.38), none);
+  border: light-dark(1px solid rgba(27,37,52,0.12), none);
+  -webkit-mask-image: radial-gradient(ellipse 46% 46% at 50% 52%, #000 66%, transparent 98%);
+  mask-image: radial-gradient(ellipse 46% 46% at 50% 52%, #000 66%, transparent 98%); }
 .welcome-step:not([data-welcome-step="1"]) .welcome-title { margin-top: 10px; }
 .welcome-step:not([data-welcome-step="1"]) .welcome-lede { max-width: 470px; }
 .welcome-card { display: flex; flex-direction: column; width: min(620px, 100%); margin-top: 30px; border: 1px solid var(--border); border-radius: 10px; background: light-dark(rgba(255,255,255,0.75), rgba(255,255,255,0.045)); box-shadow: 0 1px 2px light-dark(rgba(27,37,52,0.05), rgba(0,0,0,0.3)); text-align: left; }
@@ -1315,31 +1321,6 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <p class="welcome-version" id="welcome-version">Version 3.1.0</p>
   </div>
   </div>
-  <!-- What the emblems of the later steps share. Zero-sized rather than hidden, so that its gradients still paint. -->
-  <svg width="0" height="0" style="position: absolute" aria-hidden="true">
-    <defs>
-      <linearGradient id="w2-pod" x1="0" x2="0" y1="65" y2="104" gradientUnits="userSpaceOnUse">
-        <stop offset="0" stop-color="#7fdc8a"/><stop offset="1" stop-color="#2e9a45"/>
-      </linearGradient>
-      <linearGradient id="w2-chip" x1="0" x2="0" y1="30" y2="70" gradientUnits="userSpaceOnUse">
-        <stop offset="0" stop-color="#4f97e8"/><stop offset="1" stop-color="#1f62ad"/>
-      </linearGradient>
-      <!-- The sidecar alone; the wheel and the tub are the hero's own shapes. Its passenger is drawn before it. -->
-      <g id="w-pod-emblem">
-        <path d="M86 66V62C86 59.5 88 58 90.5 58C93.5 58 96 59.5 96 62V66Z" fill="#17602b"/>
-        <path d="M151 68.6C149.5 60 142.5 53 132 51.2Q129 50.8 129.3 53.6C131 57.5 131.8 61.5 131.2 65.3Z" fill="var(--w-glass)" fill-opacity="0.36" stroke="var(--w-glass)" stroke-width="1.7" stroke-linejoin="round"/>
-        <use href="#w-pod-shape" fill="url(#w2-pod)"/>
-        <path d="M84 65Q108 71.5 131 65Z" fill="#17602b"/>
-        <path d="M60 70H128C144 70 157 74.5 164 81" fill="none" stroke="#fff" stroke-opacity="0.42" stroke-width="2" stroke-linecap="round"/>
-        <path d="M36 87H158" fill="none" stroke="#e9eef3" stroke-width="2.2" stroke-linecap="round"/>
-        <circle cx="162.5" cy="87" r="3" fill="#f5b63f"/><circle cx="162.5" cy="87" r="3" fill="none" stroke="#e9eef3" stroke-width="1"/>
-        <circle cx="72" cy="92" r="19" fill="#17602b"/>
-        <use href="#w-wheel" transform="translate(72 92) scale(0.808)"/>
-        <path d="M48.5 100.6A25 25 0 0 1 96.9 89.8" fill="none" stroke="#1f7a35" stroke-width="8" stroke-linecap="round"/>
-        <path d="M48.5 100.6A25 25 0 0 1 96.9 89.8" fill="none" stroke="#56c96a" stroke-width="5" stroke-linecap="round"/>
-      </g>
-    </defs>
-  </svg>
   <div class="welcome-step" data-welcome-step="2" tabindex="-1" hidden>
   <div class="welcome-bar">
     <button type="button" id="welcome-back-btn">← Back</button>
@@ -1347,15 +1328,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
     <button type="button" id="welcome-skip-btn">Skip →</button>
   </div>
   <div class="welcome-main">
-  <svg class="welcome-emblem" viewBox="10 18 180 104" aria-hidden="true">
-    <ellipse cx="100" cy="114" rx="78" ry="4" fill="var(--w-shadow)"/>
-    <g transform="rotate(-7 110 52)">
-      <rect x="94" y="34" width="34" height="36" rx="7" fill="url(#w2-chip)"/>
-      <path d="M103 47L118 43.5L113.5 58Z" fill="none" stroke="#fff" stroke-opacity="0.7" stroke-width="1.4" stroke-linejoin="round"/>
-      <circle cx="103" cy="47" r="2.6" fill="#fff"/><circle cx="118" cy="43.5" r="2.6" fill="#fff"/><circle cx="113.5" cy="58" r="2.6" fill="#f5b63f"/>
-    </g>
-    <use href="#w-pod-emblem"/>
-  </svg>
+  <img class="welcome-emblem" src="splash-step2.jpg" alt="" aria-hidden="true">
   <h1 class="welcome-title">Engine &amp; first model</h1>
   <p class="welcome-lede">Sidecar needs a local engine and a model to run on this device or share with peers.</p>
   <div class="welcome-card">
@@ -1382,14 +1355,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
     <button type="button" id="welcome-skip-btn-3">Skip →</button>
   </div>
   <div class="welcome-main">
-  <svg class="welcome-emblem" viewBox="10 18 180 104" aria-hidden="true">
-    <ellipse cx="100" cy="114" rx="78" ry="4" fill="var(--w-shadow)"/>
-    <g transform="rotate(-7 110 52)">
-      <path d="M111 30L127 36V50C127 60.5 120 67 111 71C102 67 95 60.5 95 50V36Z" fill="url(#w2-chip)" stroke-linejoin="round"/>
-      <path d="M103.5 49.5L109 55L119 43.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
-    </g>
-    <use href="#w-pod-emblem"/>
-  </svg>
+  <img class="welcome-emblem" src="splash-step3.jpg" alt="" aria-hidden="true">
   <h1 class="welcome-title">Preferences &amp; privacy</h1>
   <p class="welcome-lede">Choose how Sidecar connects to peers and runs on this device.</p>
   <div class="welcome-card" id="welcome-toggles"></div>

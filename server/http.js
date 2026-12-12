@@ -24,6 +24,8 @@ const STATIC_FILES = {
   '/lib/activity.js': ['lib/activity.js', 'text/javascript; charset=utf-8'],
   '/icon.svg': ['icon.svg', 'image/svg+xml'],
   '/splash-hero.jpg': ['splash-hero.jpg', 'image/jpeg'],
+  '/splash-step2.jpg': ['splash-step2.jpg', 'image/jpeg'],
+  '/splash-step3.jpg': ['splash-step3.jpg', 'image/jpeg'],
   '/lib/conversations.js': ['lib/conversations.js', 'text/javascript; charset=utf-8'],
   '/lib/explore.js': ['lib/explore.js', 'text/javascript; charset=utf-8'],
   '/lib/html.js': ['lib/html.js', 'text/javascript; charset=utf-8'],

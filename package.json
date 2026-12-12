@@ -31,6 +31,8 @@
       "index.html",
       "icon.svg",
       "splash-hero.jpg",
+      "splash-step2.jpg",
+      "splash-step3.jpg",
       "lib/**",
       "server/**",
       "desktop/**",
