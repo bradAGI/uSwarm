@@ -1742,8 +1742,8 @@ export class PipelineCluster extends EventEmitter {
         for (const peerId of groupHelpers) {
           const conn = this.#network.connectionOf(peerId);
           if (!conn) throw new ClusterError(409, `Machine ${peerId.slice(0, 8)} is not connected`);
-          if (conn.kind === 'relayed' && allowRelayed !== true) {
-            throw new ClusterError(409, `Machine ${peerId.slice(0, 8)} is connected via a relay; pipeline stages require a direct link`);
+          if (conn.kind === 'relayed' && allowRelayed === false) {
+            throw new ClusterError(409, `Machine ${peerId.slice(0, 8)} is connected via a relay; pass allow_relayed: true or open a direct path`);
           }
           const stream = await this.#network.openStreamTo(peerId);
           const remote = new RemoteStageClient(stream);
@@ -1980,8 +1980,8 @@ export class PipelineCluster extends EventEmitter {
     const directTransport = opts.directTransport ?? opts.direct_transport ?? true;
     const shielded = opts.shielded ?? this.#settings.get('pipeline_shielded') ?? true;
     const symmetricAccess = opts.symmetricAccess ?? opts.symmetric_access ?? this.#settings.get('pipeline_symmetric_access') ?? true;
-    const allowRelayed = opts.allowRelayed ?? opts.allow_relayed ?? false;
-    const autoDownload = Boolean(opts.autoDownload ?? opts.auto_download ?? false);
+    const allowRelayed = opts.allowRelayed ?? opts.allow_relayed ?? true;
+    const autoDownload = Boolean(opts.autoDownload ?? opts.auto_download ?? true);
     const shardOrigin = opts.shardOrigin ?? opts.shard_origin ?? null;
 
     if (!modelDir) throw new ClusterError(400, 'Choose the local model folder (.safetensors snapshot) to run');

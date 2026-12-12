@@ -57,14 +57,23 @@ def resolve_device(device: str = "auto") -> torch.device:
 
 
 def _detect_torch_device_profile(device: torch.device) -> Tuple[str, int, float]:
-    """Return `(device_label, vram_mb, estimated_bandwidth_gbps)` for proportional layer splitting."""
+    """Return `(device_label, vram_mb, estimated_bandwidth_gbps)` for proportional layer splitting.
+
+    Automatically aggregates VRAM across all visible GPUs on multi-GPU rigs (e.g. 2x/4x RTX 3090 = 48/96 GB)
+    when `device` is unqualified (`cuda` without an explicit index).
+    """
     if device.type == "cuda":
-        props = torch.cuda.get_device_properties(device)
-        name = props.name
-        vram_mb = int(props.total_memory // (1024 * 1024))
+        n_gpus = torch.cuda.device_count() if device.index is None else 1
+        props0 = torch.cuda.get_device_properties(device)
+        name = props0.name
+        if n_gpus > 1:
+            vram_mb = int(sum(torch.cuda.get_device_properties(i).total_memory for i in range(n_gpus)) // (1024 * 1024))
+        else:
+            vram_mb = int(props0.total_memory // (1024 * 1024))
         low = name.lower()
         is_rocm = bool(getattr(torch.version, "hip", None))
-        label = f"amd-rocm:{name}" if is_rocm else f"nvidia-cuda:{name}"
+        prefix = f"{n_gpus}x " if n_gpus > 1 else ""
+        label = f"amd-rocm:{prefix}{name}" if is_rocm else f"nvidia-cuda:{prefix}{name}"
         if any(k in low for k in ("h100", "h200", "b200", "mi300", "mi325")):
             bw = 3000.0
         elif any(k in low for k in ("5090", "a100", "mi250")):
@@ -79,6 +88,27 @@ def _detect_torch_device_profile(device: torch.device) -> Tuple[str, int, float]
     if device.type == "mps":
         return "apple-mps", 16384, 350.0
     return "cpu", 4096, 50.0
+
+
+def _resolve_stage_layer_devices(device: torch.device, num_stage_layers: int) -> List[torch.device]:
+    """Shard stage layers evenly across all visible CUDA GPUs on multi-GPU rigs (2x/4x/8x RTX 3090)."""
+    if num_stage_layers <= 0:
+        return []
+    if device.type == "cuda" and device.index is None:
+        n_gpus = min(torch.cuda.device_count(), num_stage_layers)
+        if n_gpus > 1:
+            return [torch.device(f"cuda:{(i * n_gpus) // num_stage_layers}") for i in range(num_stage_layers)]
+    return [device] * num_stage_layers
+
+
+def _move_to_device(obj: Any, device: torch.device) -> Any:
+    if obj is None:
+        return None
+    if isinstance(obj, torch.Tensor):
+        return obj if obj.device == device else obj.to(device=device, non_blocking=True)
+    if isinstance(obj, tuple):
+        return tuple(_move_to_device(x, device) for x in obj)
+    return obj
 
 
 def resolve_dtype(config: Any, device: torch.device, dtype: str = "auto") -> torch.dtype:
@@ -103,18 +133,22 @@ class StaticStageKVCache:
         head_dim: int,
         device: torch.device,
         dtype: torch.dtype,
+        layer_devices: Optional[List[torch.device]] = None,
     ) -> None:
         self.max_seq_len = max_seq_len
         self.seq_len = 0
         self._write_pos: Optional[torch.Tensor] = None
+        self._write_pos_by_dev: Dict[torch.device, torch.Tensor] = {}
         self._end_pos = 0
+        devs = layer_devices if (layer_devices and len(layer_devices) == num_layers) else [device] * num_layers
+        self.layer_devices = devs
         self.k_cache = [
-            torch.zeros((1, num_kv_heads, max_seq_len, head_dim), device=device, dtype=dtype)
-            for _ in range(num_layers)
+            torch.zeros((1, num_kv_heads, max_seq_len, head_dim), device=devs[i], dtype=dtype)
+            for i in range(num_layers)
         ]
         self.v_cache = [
-            torch.zeros((1, num_kv_heads, max_seq_len, head_dim), device=device, dtype=dtype)
-            for _ in range(num_layers)
+            torch.zeros((1, num_kv_heads, max_seq_len, head_dim), device=devs[i], dtype=dtype)
+            for i in range(num_layers)
         ]
 
     def get_seq_length(self, layer_idx: int = 0) -> int:
@@ -122,6 +156,7 @@ class StaticStageKVCache:
 
     def prepare_step(self, cache_position: torch.Tensor, end_pos: int) -> None:
         self._write_pos = cache_position
+        self._write_pos_by_dev = {cache_position.device: cache_position}
         self._end_pos = end_pos
 
     def update(
@@ -133,8 +168,13 @@ class StaticStageKVCache:
         **extra: Any,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         assert self._write_pos is not None
-        self.k_cache[layer_idx].index_copy_(2, self._write_pos, key_states)
-        self.v_cache[layer_idx].index_copy_(2, self._write_pos, value_states)
+        dev = self.k_cache[layer_idx].device
+        wp = self._write_pos_by_dev.get(dev)
+        if wp is None:
+            wp = self._write_pos.to(device=dev, non_blocking=True)
+            self._write_pos_by_dev[dev] = wp
+        self.k_cache[layer_idx].index_copy_(2, wp, key_states)
+        self.v_cache[layer_idx].index_copy_(2, wp, value_states)
         return (
             self.k_cache[layer_idx][:, :, : self._end_pos, :],
             self.v_cache[layer_idx][:, :, : self._end_pos, :],
@@ -356,29 +396,49 @@ class UniversalPartialTorchModule(nn.Module):
                     mapping[lk] = cand
         return mapping
 
-    def load_partial_weights(self, model_dir: Path, device: torch.device, dtype: torch.dtype) -> int:
+    def load_partial_weights(
+        self,
+        model_dir: Path,
+        device: torch.device,
+        dtype: torch.dtype,
+        layer_devices: Optional[List[torch.device]] = None,
+    ) -> int:
         tensor_map = _index_safetensors(model_dir)
         key_map = self._needed_weights(tensor_map)
+        devs = layer_devices if (layer_devices and len(layer_devices) == len(self.layers)) else [device] * len(self.layers)
+        self.layer_devices: List[torch.device] = devs
+        self.tail_device: torch.device = devs[-1] if devs else device
+
+        def _target_dev(local_key: str) -> torch.device:
+            if local_key.startswith("layers."):
+                rest = local_key[len("layers.") :]
+                idx = int(rest[: rest.find(".")])
+                return devs[idx]
+            if local_key.startswith(("norm.", "lm_head.", "hyper_connection_mixer.")):
+                return self.tail_device
+            return devs[0] if devs else device
 
         by_shard: Dict[Path, List[Tuple[str, str]]] = {}
         for local_key, ckpt_key in key_map.items():
             by_shard.setdefault(tensor_map[ckpt_key], []).append((local_key, ckpt_key))
 
         state_dict: Dict[str, torch.Tensor] = {}
-        loaded_ckpt: Dict[str, torch.Tensor] = {}
+        loaded_ckpt: Dict[Tuple[str, torch.device], torch.Tensor] = {}
         loaded_bytes = 0
         for shard_path, pairs in by_shard.items():
             with safe_open(str(shard_path), framework="pt", device="cpu") as f:
                 for local_key, ckpt_key in pairs:
-                    if ckpt_key in loaded_ckpt:
-                        state_dict[local_key] = loaded_ckpt[ckpt_key]
+                    tdev = _target_dev(local_key)
+                    ck = (ckpt_key, tdev)
+                    if ck in loaded_ckpt:
+                        state_dict[local_key] = loaded_ckpt[ck]
                         continue
                     raw = f.get_tensor(ckpt_key)
                     # Preserve per-tensor checkpoint dtypes (e.g. Qwen4/Qwen3.5 float32 A_log / dt_bias)
-                    # while moving weights to `device`; only cast when checkpoint is fp32 and target is reduced precision on non-special params.
+                    # while moving weights to `tdev`; only cast when checkpoint is fp32 and target is reduced precision on non-special params.
                     keep_raw_dtype = (not raw.is_floating_point()) or raw.dtype == dtype or ckpt_key.endswith((".A_log", ".dt_bias"))
-                    t = raw.to(device=device) if keep_raw_dtype else raw.to(device=device, dtype=dtype)
-                    loaded_ckpt[ckpt_key] = t
+                    t = raw.to(device=tdev) if keep_raw_dtype else raw.to(device=tdev, dtype=dtype)
+                    loaded_ckpt[ck] = t
                     state_dict[local_key] = t
                     loaded_bytes += t.numel() * t.element_size()
 
@@ -386,14 +446,15 @@ class UniversalPartialTorchModule(nn.Module):
         # Re-materialize any remaining non-persistent meta buffers (e.g. Gemma2/3 embed_scale).
         for name, buf in list(self.named_buffers()):
             if buf.is_meta:
+                tdev = _target_dev(name)
                 parts = name.split(".")
                 parent = self
                 for part in parts[:-1]:
                     parent = getattr(parent, part)
                 if parts[-1] == "embed_scale":
-                    val = torch.tensor(math.sqrt(float(self.config.hidden_size)), dtype=dtype, device=device)
+                    val = torch.tensor(math.sqrt(float(self.config.hidden_size)), dtype=dtype, device=tdev)
                 else:
-                    val = torch.zeros(buf.shape, dtype=buf.dtype, device=device)
+                    val = torch.zeros(buf.shape, dtype=buf.dtype, device=tdev)
                 setattr(parent, parts[-1], val)
 
         if (
@@ -402,6 +463,7 @@ class UniversalPartialTorchModule(nn.Module):
             and getattr(self.config, "tie_word_embeddings", False)
             and self.lm_head is not None
             and self.embed_tokens is not None
+            and self.lm_head.weight.device == self.embed_tokens.weight.device
             and key_map.get("lm_head.weight") == f"{self.ckpt_prefix}embed_tokens.weight"
         ):
             self.lm_head.weight = self.embed_tokens.weight
@@ -562,11 +624,12 @@ def _quantize_stage_module(
             if isinstance(child, nn.Linear) and child.in_features >= 128 and child.out_features >= 128:
                 if bits == 4 and (child.in_features % 64 != 0 or child.in_features % 2 != 0):
                     continue
+                layer_dev = child.weight.device
                 parts = name.split(".")
                 parent = layer
                 for p in parts[:-1]:
                     parent = getattr(parent, p)
-                setattr(parent, parts[-1], _PackedWeightOnlyLinear(child, bits=bits, group_size=64).to(device))
+                setattr(parent, parts[-1], _PackedWeightOnlyLinear(child, bits=bits, group_size=64).to(layer_dev))
                 replaced += 1
     if replaced == 0:
         return "none", 0
@@ -675,8 +738,9 @@ class TorchStageBackend:
         if start_layer < 0 or end_layer > config.num_hidden_layers or start_layer >= end_layer:
             raise ValueError(f"Invalid layer range [{start_layer}, {end_layer}) for {config.num_hidden_layers} layers")
 
-        mod = UniversalPartialTorchModule(config, start_layer, end_layer, self.device)
-        loaded_bytes = mod.load_partial_weights(model_path, self.device, dtype)
+        layer_devices = _resolve_stage_layer_devices(self.device, end_layer - start_layer)
+        mod = UniversalPartialTorchModule(config, start_layer, end_layer, layer_devices[0])
+        loaded_bytes = mod.load_partial_weights(model_path, layer_devices[0], dtype, layer_devices=layer_devices)
         quant_backend = "none"
         applied_bits = 0
         if quantize_bits in (4, 8):
@@ -686,6 +750,8 @@ class TorchStageBackend:
             elif applied_bits == 8:
                 loaded_bytes = int(loaded_bytes * 0.52)
         mod.eval()
+        self.layer_devices: List[torch.device] = mod.layer_devices
+        self.tail_device: torch.device = mod.tail_device
 
         # DeepSeek-V2/V3 MLA and Qwen4/Qwen3.5 hybrid linear/indexed attention use HF's DynamicCache(config=stage_config).
         model_type = getattr(config, "model_type", "")
@@ -751,6 +817,7 @@ class TorchStageBackend:
                     head_dim=head_dim,
                     device=self.device,
                     dtype=self.dtype,
+                    layer_devices=getattr(self, "layer_devices", None),
                 )
             else:
                 try:
@@ -785,8 +852,9 @@ class TorchStageBackend:
         if isinstance(sess.cache, StaticStageKVCache):
             src = torch.tensor([base_len + i for i in keep_indices], device=self.device, dtype=torch.long)
             for l_idx in range(len(sess.cache.k_cache)):
-                sess.cache.k_cache[l_idx][:, :, base_len:new_len, :] = sess.cache.k_cache[l_idx].index_select(2, src)
-                sess.cache.v_cache[l_idx][:, :, base_len:new_len, :] = sess.cache.v_cache[l_idx].index_select(2, src)
+                l_src = _move_to_device(src, sess.cache.k_cache[l_idx].device)
+                sess.cache.k_cache[l_idx][:, :, base_len:new_len, :] = sess.cache.k_cache[l_idx].index_select(2, l_src)
+                sess.cache.v_cache[l_idx][:, :, base_len:new_len, :] = sess.cache.v_cache[l_idx].index_select(2, l_src)
             sess.cache.seq_len = new_len
             sess.seq_len = new_len
             return {"session_id": session_id, "seq_len": new_len}
@@ -909,20 +977,26 @@ class TorchStageBackend:
                 pos_emb_by_type["linear_attention"] = global_emb
                 pos_emb_by_type["indexed_attention"] = global_emb
 
+        layer_devs = getattr(self, "layer_devices", None)
         for local_idx, layer in enumerate(self.model.layers):
+            ldev = layer_devs[local_idx] if layer_devs else hidden_states.device
+            if hidden_states.device != ldev:
+                hidden_states = hidden_states.to(device=ldev, non_blocking=True)
             sig = self.model._layer_sig_info[local_idx]
             ltype = self.model.layer_types[local_idx]
             # Qwen4 layers expect `attention_mask=indexed_mask` + `conv_mask=None` even on linear_attention layers.
             attn_m = indexed_mask if sig["has_conv_mask"] else causal_mask_mapping.get(ltype, causal_mask)
-            kwargs: dict[str, Any] = {"attention_mask": attn_m}
+            kwargs: dict[str, Any] = {"attention_mask": _move_to_device(attn_m, ldev)}
             if sig["has_conv_mask"]:
                 kwargs["conv_mask"] = None
             if sig["has_ple_ids"] and ple_input_ids is not None:
-                kwargs["ple_input_ids"] = ple_input_ids
+                kwargs["ple_input_ids"] = _move_to_device(ple_input_ids, ldev)
             if sig["has_pos_emb"] and pos_emb_by_type:
-                kwargs["position_embeddings"] = pos_emb_by_type.get(ltype) or next(iter(pos_emb_by_type.values()))
+                kwargs["position_embeddings"] = _move_to_device(
+                    pos_emb_by_type.get(ltype) or next(iter(pos_emb_by_type.values())), ldev
+                )
             if sig["has_pos_ids"]:
-                kwargs["position_ids"] = position_ids
+                kwargs["position_ids"] = _move_to_device(position_ids, ldev)
             if sig["has_use_cache"]:
                 kwargs["use_cache"] = True
             if sig["has_cache"]:
@@ -930,7 +1004,7 @@ class TorchStageBackend:
             elif sig["has_past_kv"]:
                 kwargs["past_key_values"] = sess.cache
             if sig["has_cache_pos"]:
-                kwargs["cache_position"] = cache_position
+                kwargs["cache_position"] = _move_to_device(cache_position, ldev)
             layer_out = layer(hidden_states, **kwargs)
             hidden_states = layer_out[0] if isinstance(layer_out, tuple) else layer_out
 
@@ -1132,8 +1206,9 @@ class TorchStageBackend:
             base_positions = [s.seq_len for s in sessions]
             head_dim = getattr(self.config, "head_dim", None) or (self.config.hidden_size // self.config.num_attention_heads)
             num_kv_heads = getattr(self.config, "num_key_value_heads", self.config.num_attention_heads)
-            batch_k = [torch.zeros((B, num_kv_heads, self.max_seq_len, head_dim), device=self.device, dtype=self.dtype) for _ in range(n_layers)]
-            batch_v = [torch.zeros((B, num_kv_heads, self.max_seq_len, head_dim), device=self.device, dtype=self.dtype) for _ in range(n_layers)]
+            bdevs = getattr(self, "layer_devices", None) or [self.device] * n_layers
+            batch_k = [torch.zeros((B, num_kv_heads, self.max_seq_len, head_dim), device=bdevs[l_idx], dtype=self.dtype) for l_idx in range(n_layers)]
+            batch_v = [torch.zeros((B, num_kv_heads, self.max_seq_len, head_dim), device=bdevs[l_idx], dtype=self.dtype) for l_idx in range(n_layers)]
             for b_i, sess in enumerate(sessions):
                 pos = sess.seq_len
                 if pos > 0:
@@ -1187,6 +1262,8 @@ class TorchStageBackend:
             def __init__(self, bk, bv, b_idx, p_t, width: int):
                 self._bk = bk
                 self._bv = bv
+                self._bi_by_dev = {b_idx.device: b_idx}
+                self._pt_by_dev = {p_t.device: p_t}
                 self._bi = b_idx
                 self._pt = p_t
                 self._w = width
@@ -1196,19 +1273,34 @@ class TorchStageBackend:
 
             def update(self, key_states: torch.Tensor, value_states: torch.Tensor, layer_idx: int, cache_kwargs=None, **extra):
                 # Vectorized in-place GPU scatter — ZERO torch.cat, ZERO allocations!
-                self._bk[layer_idx][self._bi, :, self._pt, :] = key_states[:, :, 0, :]
-                self._bv[layer_idx][self._bi, :, self._pt, :] = value_states[:, :, 0, :]
+                dev = self._bk[layer_idx].device
+                bi = self._bi_by_dev.get(dev)
+                if bi is None:
+                    bi = self._bi.to(device=dev, non_blocking=True)
+                    self._bi_by_dev[dev] = bi
+                pt = self._pt_by_dev.get(dev)
+                if pt is None:
+                    pt = self._pt.to(device=dev, non_blocking=True)
+                    self._pt_by_dev[dev] = pt
+                self._bk[layer_idx][bi, :, pt, :] = key_states[:, :, 0, :]
+                self._bv[layer_idx][bi, :, pt, :] = value_states[:, :, 0, :]
                 return self._bk[layer_idx][:, :, : self._w, :], self._bv[layer_idx][:, :, : self._w, :]
 
         bcache = _PersistentBatchCacheView(batch_k, batch_v, batch_idx, pos_t, max_end)
+        layer_devs = getattr(self, "layer_devices", None)
         for local_idx, layer in enumerate(self.model.layers):
+            ldev = layer_devs[local_idx] if layer_devs else hidden_states.device
+            if hidden_states.device != ldev:
+                hidden_states = hidden_states.to(device=ldev, non_blocking=True)
             sig = self.model._layer_sig_info[local_idx]
             ltype = self.model.layer_types[local_idx]
-            kwargs: dict[str, Any] = {"attention_mask": causal_mask_mapping.get(ltype, causal_mask)}
+            kwargs: dict[str, Any] = {"attention_mask": _move_to_device(causal_mask_mapping.get(ltype, causal_mask), ldev)}
             if sig["has_pos_emb"] and pos_emb_by_type:
-                kwargs["position_embeddings"] = pos_emb_by_type.get(ltype) or next(iter(pos_emb_by_type.values()))
+                kwargs["position_embeddings"] = _move_to_device(
+                    pos_emb_by_type.get(ltype) or next(iter(pos_emb_by_type.values())), ldev
+                )
             if sig["has_pos_ids"]:
-                kwargs["position_ids"] = position_ids
+                kwargs["position_ids"] = _move_to_device(position_ids, ldev)
             if sig["has_use_cache"]:
                 kwargs["use_cache"] = True
             if sig["has_cache"]:
