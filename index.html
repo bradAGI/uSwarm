@@ -1106,27 +1106,20 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <p class="hint" id="cluster-engine-note"></p>
 
         <h3 style="margin-top:20px">Encrypted Pipeline Cluster (Apple MLX · NVIDIA CUDA · AMD ROCm)</h3>
-        <p class="hint">Splits a <code>.safetensors</code> model by layer across your paired machines directly over encrypted iroh QUIC (works on LAN or WAN, with MXFP8 prefill compression and optional head-node speculative decoding). Faster GPUs automatically take proportionally more layers.</p>
+        <p class="hint">Splits a <code>.safetensors</code> model by layer across your paired machines over encrypted pinned TLS 1.3 / iroh QUIC. Sidecar automatically sets up the right GPU runtime (Apple MLX, NVIDIA CUDA, or AMD ROCm) with zero terminal commands.</p>
+        <label>GPU worker runtime</label>
+        <div class="inline">
+          <span class="state" id="pipeline-env-state"></span>
+          <button type="button" class="btn primary" id="pipeline-env-install">Install GPU runtime</button>
+          <button type="button" class="btn" id="pipeline-env-uninstall" hidden>Uninstall</button>
+        </div>
+        <p class="hint" id="pipeline-env-note"></p>
         <label>Pipeline helper</label>
         <div class="choices"><label class="choice"><input type="checkbox" id="c-pipeline_helper" data-cluster-setting="pipeline_helper"><span class="choice-main"><strong>Serve pipeline layers for my paired machines</strong><span id="pipeline-helping"></span></span></label></div>
-        <label for="c-pipeline_backend">Stage backend</label>
-        <select id="c-pipeline_backend" data-cluster-setting="pipeline_backend">
-          <option value="auto">Auto (Apple MLX on Mac, PyTorch CUDA/ROCm elsewhere)</option>
-          <option value="mlx">Apple Silicon (MLX Metal)</option>
-          <option value="torch">PyTorch (NVIDIA CUDA / AMD ROCm / MPS / CPU)</option>
-        </select>
-        <label for="c-pipeline_python">Python worker executable</label>
-        <input type="text" id="c-pipeline_python" data-cluster-setting="pipeline_python" placeholder="python3 (or path to uv venv python3)" spellcheck="false">
         <label for="c-pipeline_model_dir">Model snapshot folder (.safetensors)</label>
         <input type="text" id="c-pipeline_model_dir" data-cluster-setting="pipeline_model_dir" placeholder="/path/to/models--Qwen--Qwen3-32B/snapshots/<rev>" spellcheck="false">
         <label for="c-pipeline_draft_dir">Speculative draft model folder (optional — 3×–5× WAN speedup)</label>
         <input type="text" id="c-pipeline_draft_dir" data-cluster-setting="pipeline_draft_dir" placeholder="Optional small draft model snapshot (e.g. Qwen3-0.6B)" spellcheck="false">
-        <label for="c-pipeline_wire_dtype">Activation wire format</label>
-        <select id="c-pipeline_wire_dtype" data-cluster-setting="pipeline_wire_dtype">
-          <option value="auto">Auto (lossless BF16 decode + MXFP8 prefill/speculative)</option>
-          <option value="bf16">Lossless BF16 everywhere</option>
-          <option value="mxfp8">MXFP8 everywhere (48% smaller)</option>
-        </select>
         <label>Privacy &amp; Co-op access</label>
         <div class="choices">
           <label class="choice"><input type="checkbox" id="c-pipeline_shielded" data-cluster-setting="pipeline_shielded"><span class="choice-main"><strong>Shield prompts &amp; replies on this machine (Head-and-Tail)</strong><span>Keeps input embeddings, final layers, and output sampling local so remote helpers only run middle layers and never see raw prompt or output tokens.</span></span></label>
@@ -1136,6 +1129,25 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <label>Pipeline engine</label>
         <div class="inline"><span class="state" id="pipeline-engine-state"></span><button type="button" class="btn" id="pipeline-start">Start pipeline</button><button type="button" class="btn" id="pipeline-stop">Stop pipeline</button></div>
         <p class="hint" id="pipeline-engine-note"></p>
+        <details style="margin-top:10px">
+          <summary style="cursor:pointer;font-size:12px;color:var(--muted)">Advanced pipeline options</summary>
+          <div style="margin-top:8px">
+            <label for="c-pipeline_backend">Stage backend</label>
+            <select id="c-pipeline_backend" data-cluster-setting="pipeline_backend">
+              <option value="auto">Auto (Apple MLX on Mac, PyTorch CUDA/ROCm elsewhere)</option>
+              <option value="mlx">Apple Silicon (MLX Metal)</option>
+              <option value="torch">PyTorch (NVIDIA CUDA / AMD ROCm / MPS / CPU)</option>
+            </select>
+            <label for="c-pipeline_wire_dtype">Activation wire format</label>
+            <select id="c-pipeline_wire_dtype" data-cluster-setting="pipeline_wire_dtype">
+              <option value="auto">Auto (lossless BF16 decode + MXFP8 prefill/speculative)</option>
+              <option value="bf16">Lossless BF16 everywhere</option>
+              <option value="mxfp8">MXFP8 everywhere (48% smaller)</option>
+            </select>
+            <label for="c-pipeline_python">Custom Python worker path (optional override)</label>
+            <input type="text" id="c-pipeline_python" data-cluster-setting="pipeline_python" placeholder="Auto-managed by Sidecar (leave blank)" spellcheck="false">
+          </div>
+        </details>
       </div>
 
       <div class="group" data-section="keys" role="tabpanel" hidden>
@@ -6131,6 +6143,31 @@ function renderCluster() {
         <input type="checkbox" data-pipeline-helper="${esc(machine.peer_id)}"${(settings.pipeline_helpers ?? []).includes(machine.peer_id) ? ' checked' : ''}>
         <span class="choice-main"><strong>${esc(machineName(machine.peer_id))}</strong></span>
       </label>`).join('') || '<p class="empty">Pair a machine first.</p>';
+    const env = pipeline.env;
+    if (env) {
+      const envTone = env.status === 'ready' ? 'ok' : env.status === 'installing' ? 'busy' : env.status === 'error' ? 'err' : '';
+      const envLabel = env.status === 'ready'
+        ? `Ready · ${env.label || 'GPU runtime'}`
+        : env.status === 'installing'
+          ? `Installing${env.progress != null ? ` (${Math.round(env.progress * 100)}%)` : '…'}`
+          : env.status === 'error'
+            ? 'Install failed'
+            : `Not installed${env.label ? ` · Detected ${env.label}` : ''}`;
+      $('pipeline-env-state').dataset.tone = envTone;
+      $('pipeline-env-state').textContent = envLabel;
+      const installBtn = $('pipeline-env-install');
+      const uninstallBtn = $('pipeline-env-uninstall');
+      installBtn.hidden = env.status === 'ready';
+      installBtn.disabled = env.status === 'installing';
+      installBtn.textContent = env.status === 'installing' ? 'Installing…' : 'Install GPU runtime';
+      uninstallBtn.hidden = env.status !== 'ready';
+      uninstallBtn.disabled = pipeline.status === 'running' || pipeline.status === 'starting';
+      $('pipeline-env-note').textContent = env.status === 'installing'
+        ? (env.message || 'Setting up isolated GPU worker runtime…')
+        : env.status === 'ready'
+          ? 'Managed automatically by Sidecar. Also auto-installs if you turn on helper mode or start a pipeline.'
+          : env.error || 'One-time automatic setup (downloads standalone uv + Python 3.12 + matching GPU packages inside Sidecar\'s data folder — no terminal or Python install required).';
+    }
     const [pTone, pLabel] = ENGINE_STATES[pipeline.status] ?? ['', pipeline.status];
     $('pipeline-engine-state').dataset.tone = pTone;
     $('pipeline-engine-state').textContent = pLabel;
@@ -6208,6 +6245,8 @@ $('cluster-start').addEventListener('click', () => clusterAction('/api/cluster/s
 $('cluster-stop').addEventListener('click', () => clusterAction('/api/cluster/stop', {}, 'Cluster stopped'));
 $('pipeline-start').addEventListener('click', () => clusterAction('/api/pipeline/start', {}, 'Pipeline cluster started'));
 $('pipeline-stop').addEventListener('click', () => clusterAction('/api/pipeline/stop', {}, 'Pipeline cluster stopped'));
+$('pipeline-env-install').addEventListener('click', () => clusterAction('/api/pipeline/env/install', {}, 'GPU worker runtime ready'));
+$('pipeline-env-uninstall').addEventListener('click', () => clusterAction('/api/pipeline/env/uninstall', {}, 'GPU worker runtime uninstalled'));
 
 function fillSettings() {
   for (const [key, field] of Object.entries(SETTING_FIELDS)) $(`s-${key}`).value = field.show(state.settings[key]);

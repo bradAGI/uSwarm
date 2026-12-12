@@ -339,6 +339,14 @@ export function createHttpServer(sidecar) {
       await readJson(request);
       return sidecar.stopPipeline();
     },
+    'POST /api/pipeline/env/install': async request => {
+      await readJson(request);
+      return sidecar.installPipelineEnv();
+    },
+    'POST /api/pipeline/env/uninstall': async request => {
+      await readJson(request);
+      return sidecar.uninstallPipelineEnv();
+    },
     // On-demand managed llama-server engine (download, start on a local GGUF, stop).
     'POST /api/managed-engine/install': async request => {
       await readJson(request);

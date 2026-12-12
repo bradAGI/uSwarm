@@ -1,0 +1,488 @@
+// Zero-CLI managed Python GPU worker runtime for Sidecar Pipeline Clusters.
+//
+// Automatically detects the machine's GPU (Apple Silicon MLX, NVIDIA CUDA including RTX 3090/4090/5090,
+// AMD ROCm, or CPU), bootstraps standalone `uv` (verified by GitHub Releases SHA-256 digest),
+// creates an isolated Python 3.12 venv inside `<dataDir>/pipeline-venv` (no pre-installed Python needed!),
+// and installs the exact matching GPU runtime (`mlx-lm` or `torch --torch-backend=auto` + `transformers` +
+// `safetensors` + `numpy` + optional `torchao`) with live progress events.
+
+import { execFile as execFileCb, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { createWriteStream } from 'node:fs';
+import { access, constants, mkdir, readdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFileCb);
+
+const UV_RELEASE_API = 'https://api.github.com/repos/astral-sh/uv/releases/latest';
+const ALLOWED_UV_HOSTS = new Set([
+  'api.github.com',
+  'github.com',
+  'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com',
+]);
+const MAX_REDIRECTS = 5;
+const READY_MARKER = '.sidecar-ready.json';
+
+export class PipelineEnvError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function pickUvAsset(assets, platform = process.platform, arch = process.arch) {
+  if (!Array.isArray(assets)) return null;
+  const valid = assets.filter(a => a && typeof a.name === 'string' && typeof a.browser_download_url === 'string');
+  const match = re => valid.find(a => re.test(a.name));
+  if (platform === 'darwin') {
+    const target = arch === 'arm64' ? 'aarch64-apple-darwin' : 'x86_64-apple-darwin';
+    return match(new RegExp(`^uv-${target}\\.tar\\.gz$`, 'i')) ?? null;
+  }
+  if (platform === 'win32') {
+    const target = arch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc';
+    return match(new RegExp(`^uv-${target}\\.zip$`, 'i')) ?? null;
+  }
+  if (platform === 'linux') {
+    const target = arch === 'arm64' ? 'aarch64-unknown-linux-gnu' : 'x86_64-unknown-linux-gnu';
+    return match(new RegExp(`^uv-${target}\\.tar\\.gz$`, 'i')) ?? null;
+  }
+  return null;
+}
+
+export function venvPythonPath(venvDir, platform = process.platform) {
+  return platform === 'win32'
+    ? join(venvDir, 'Scripts', 'python.exe')
+    : join(venvDir, 'bin', 'python');
+}
+
+function isAllowedUrl(url, allowLoopback = false) {
+  try {
+    const u = new URL(url);
+    if (allowLoopback && (u.hostname === '127.0.0.1' || u.hostname === 'localhost')) return true;
+    return u.protocol === 'https:' && ALLOWED_UV_HOSTS.has(u.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+async function fetchSafe(url, { allowLoopback = false, timeoutMs = 30_000, headers = {} } = {}) {
+  let current = url;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    if (!isAllowedUrl(current, allowLoopback)) {
+      throw new PipelineEnvError(502, 'Refused uv download redirect to untrusted host');
+    }
+    const res = await fetch(current, {
+      headers: { 'User-Agent': 'Sidecar-Pipeline-Env/3.1', ...headers },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get('location');
+      await res.body?.cancel();
+      if (!loc) throw new PipelineEnvError(502, 'uv download redirect missing Location header');
+      current = new URL(loc, current).toString();
+      continue;
+    }
+    return res;
+  }
+  throw new PipelineEnvError(502, 'Too many redirects while downloading uv');
+}
+
+async function findFileRecursive(root, filename, depth = 0) {
+  if (depth > 4) return null;
+  const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
+  for (const e of entries) {
+    const full = join(root, e.name);
+    if (e.isFile() && e.name.toLowerCase() === filename.toLowerCase()) return full;
+    if (e.isDirectory()) {
+      const found = await findFileRecursive(full, filename, depth + 1);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+function runCommand(bin, args, { env = process.env, timeoutMs = 15 * 60_000, onLine = null } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], env });
+    let tail = '';
+    const handle = chunk => {
+      const text = chunk.toString('utf8');
+      tail = (tail + text).slice(-4000);
+      if (onLine) {
+        for (const line of text.split(/\r?\n/)) {
+          const t = line.trim();
+          if (t) onLine(t);
+        }
+      }
+    };
+    child.stdout.on('data', handle);
+    child.stderr.on('data', handle);
+    const timer = setTimeout(() => {
+      child.kill(process.platform === 'win32' ? undefined : 'SIGTERM');
+      reject(new PipelineEnvError(504, `Timed out running ${bin} ${args[0] ?? ''}`));
+    }, timeoutMs);
+    timer.unref();
+    child.once('error', err => {
+      clearTimeout(timer);
+      reject(new PipelineEnvError(500, `Could not run ${bin}: ${err.message}`));
+    });
+    child.once('exit', (code, signal) => {
+      clearTimeout(timer);
+      if (code === 0) return resolve({ output: tail });
+      const lastLine = tail.trim().split(/\r?\n/).pop() || '';
+      reject(new PipelineEnvError(502, `${bin} ${args[0] ?? ''} failed (${signal ?? code})${lastLine ? `: ${lastLine}` : ''}`));
+    });
+  });
+}
+
+export async function detectPipelineHardware({ platform = process.platform, arch = process.arch, exec = execFileAsync } = {}) {
+  if (platform === 'darwin' && arch === 'arm64') {
+    return {
+      profile: 'mlx',
+      label: 'Apple Silicon (MLX)',
+      torchBackend: null,
+      packages: ['mlx-lm', 'safetensors', 'numpy'],
+      optionalPackages: [],
+    };
+  }
+  // Probe NVIDIA GPU (Windows & Linux, e.g. RTX 3090 / 4090 / 5090 / L40S).
+  try {
+    const { stdout } = await exec('nvidia-smi', ['--query-gpu=name', '--format=csv,noheader'], { timeout: 2500 });
+    const gpuName = stdout.trim().split(/\r?\n/)[0]?.trim();
+    if (gpuName) {
+      return {
+        profile: 'cuda',
+        label: `NVIDIA CUDA (${gpuName})`,
+        torchBackend: 'auto',
+        packages: ['torch', 'transformers', 'safetensors', 'numpy'],
+        optionalPackages: ['torchao'],
+      };
+    }
+  } catch {}
+
+  // Probe AMD ROCm on Linux.
+  if (platform === 'linux') {
+    try {
+      const { stdout } = await exec('rocminfo', [], { timeout: 2500 });
+      if (/gfx\d+/i.test(stdout)) {
+        return {
+          profile: 'rocm',
+          label: 'AMD ROCm',
+          torchBackend: 'auto',
+          packages: ['torch', 'transformers', 'safetensors', 'numpy'],
+          optionalPackages: [],
+        };
+      }
+    } catch {}
+  }
+
+  return {
+    profile: 'cpu',
+    label: 'CPU (PyTorch)',
+    torchBackend: 'cpu',
+    packages: ['torch', 'transformers', 'safetensors', 'numpy'],
+    optionalPackages: [],
+  };
+}
+
+export class PipelineEnvManager extends EventEmitter {
+  #dataDir;
+  #platform;
+  #arch;
+  #uvReleaseApi;
+  #allowLoopback;
+  #exec;
+  #runner;
+  #status = 'idle'; // idle | installing | ready | error
+  #phase = null;
+  #message = null;
+  #progress = null;
+  #error = null;
+  #hardware = null;
+  #installedProfile = null;
+  #installedLabel = null;
+  #installing = null;
+
+  constructor({
+    dataDir,
+    platform = process.platform,
+    arch = process.arch,
+    uvReleaseApi = UV_RELEASE_API,
+    exec = execFileAsync,
+    runner = runCommand,
+  }) {
+    super();
+    this.#dataDir = dataDir;
+    this.#platform = platform;
+    this.#arch = arch;
+    this.#uvReleaseApi = uvReleaseApi;
+    this.#allowLoopback = uvReleaseApi !== UV_RELEASE_API;
+    this.#exec = exec;
+    this.#runner = runner;
+  }
+
+  get venvDir() {
+    return join(this.#dataDir, 'pipeline-venv');
+  }
+
+  get uvDir() {
+    return join(this.#dataDir, 'pipeline-uv');
+  }
+
+  get pythonPath() {
+    return venvPythonPath(this.venvDir, this.#platform);
+  }
+
+  get ready() {
+    return this.#status === 'ready';
+  }
+
+  state() {
+    return {
+      status: this.#status,
+      phase: this.#phase,
+      message: this.#message,
+      progress: this.#progress,
+      profile: this.#installedProfile ?? this.#hardware?.profile ?? null,
+      label: this.#installedLabel ?? this.#hardware?.label ?? null,
+      python_path: this.#status === 'ready' ? this.pythonPath : null,
+      error: this.#error,
+    };
+  }
+
+  #setProgress(phase, message, progress) {
+    this.#phase = phase;
+    this.#message = message;
+    this.#progress = progress;
+    this.emit('changed');
+  }
+
+  async probe() {
+    if (!this.#hardware) {
+      this.#hardware = await detectPipelineHardware({
+        platform: this.#platform,
+        arch: this.#arch,
+        exec: this.#exec,
+      });
+    }
+    if (this.#installing) return this.state();
+    try {
+      await access(this.pythonPath, constants.F_OK);
+      const marker = JSON.parse(await readFile(join(this.venvDir, READY_MARKER), 'utf8'));
+      if (marker && marker.profile) {
+        this.#status = 'ready';
+        this.#installedProfile = marker.profile;
+        this.#installedLabel = marker.label || this.#hardware.label;
+        this.#phase = null;
+        this.#message = null;
+        this.#progress = null;
+        this.#error = null;
+        this.emit('changed');
+        return this.state();
+      }
+    } catch {}
+    if (this.#status === 'ready') {
+      this.#status = 'idle';
+      this.#installedProfile = null;
+      this.#installedLabel = null;
+    }
+    this.emit('changed');
+    return this.state();
+  }
+
+  async #findOrInstallUv() {
+    const binName = this.#platform === 'win32' ? 'uv.exe' : 'uv';
+    // 1. Check previously downloaded Sidecar-managed uv.
+    const managed = await findFileRecursive(this.uvDir, binName);
+    if (managed) return managed;
+
+    // 2. Check uv already on PATH.
+    try {
+      await this.#exec(binName, ['--version'], { timeout: 3000 });
+      return binName;
+    } catch {}
+
+    // 3. Download official standalone uv binary from GitHub Releases (SHA-256 verified).
+    this.#setProgress('downloading_uv', 'Downloading standalone uv package manager…', 0.12);
+    const relRes = await fetchSafe(this.#uvReleaseApi, {
+      allowLoopback: this.#allowLoopback,
+      headers: { Accept: 'application/vnd.github+json' },
+    });
+    if (!relRes.ok) {
+      throw new PipelineEnvError(502, `Could not fetch uv release info (HTTP ${relRes.status})`);
+    }
+    const release = await relRes.json();
+    const asset = pickUvAsset(release.assets, this.#platform, this.#arch);
+    if (!asset) {
+      throw new PipelineEnvError(404, `No standalone uv build available for ${this.#platform}/${this.#arch}`);
+    }
+
+    await mkdir(this.uvDir, { recursive: true, mode: 0o700 });
+    const archivePath = join(this.uvDir, asset.name);
+    const assetRes = await fetchSafe(asset.browser_download_url, {
+      allowLoopback: this.#allowLoopback,
+      timeoutMs: 120_000,
+    });
+    if (!assetRes.ok || !assetRes.body) {
+      throw new PipelineEnvError(502, `Could not download uv (HTTP ${assetRes.status})`);
+    }
+
+    const hash = createHash('sha256');
+    const out = createWriteStream(archivePath, { mode: 0o600 });
+    const reader = assetRes.body.getReader();
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        hash.update(value);
+        if (!out.write(value)) await new Promise(r => out.once('drain', r));
+      }
+      await new Promise((resolve, reject) => out.end(err => (err ? reject(err) : resolve())));
+    } catch (err) {
+      out.destroy();
+      reader.cancel().catch(() => {});
+      await unlink(archivePath).catch(() => {});
+      throw err;
+    }
+
+    const digestMatch = typeof asset.digest === 'string' && /^sha256:([0-9a-f]{64})$/i.exec(asset.digest.trim());
+    if (!digestMatch) {
+      await unlink(archivePath).catch(() => {});
+      throw new PipelineEnvError(502, 'uv release did not publish a SHA-256 checksum; refusing unverified binary');
+    }
+    if (hash.digest('hex') !== digestMatch[1].toLowerCase()) {
+      await unlink(archivePath).catch(() => {});
+      throw new PipelineEnvError(502, 'Downloaded uv archive failed SHA-256 verification and was deleted');
+    }
+
+    const extractDir = join(this.uvDir, 'bin');
+    await rm(extractDir, { recursive: true, force: true }).catch(() => {});
+    await mkdir(extractDir, { recursive: true, mode: 0o700 });
+    try {
+      if (archivePath.toLowerCase().endsWith('.tar.gz')) {
+        await this.#exec('/usr/bin/tar', ['-xzf', archivePath, '-C', extractDir]);
+      } else if (this.#platform === 'win32') {
+        await this.#exec('powershell.exe', [
+          '-NoProfile',
+          '-Command',
+          `Expand-Archive -LiteralPath '${archivePath.replace(/'/g, "''")}' -DestinationPath '${extractDir.replace(/'/g, "''")}' -Force`,
+        ]);
+      } else {
+        await this.#exec('unzip', ['-q', '-o', archivePath, '-d', extractDir]);
+      }
+    } finally {
+      await unlink(archivePath).catch(() => {});
+    }
+
+    const found = await findFileRecursive(extractDir, binName);
+    if (!found) throw new PipelineEnvError(502, 'Downloaded uv archive did not contain uv binary');
+    return found;
+  }
+
+  async ensureInstalled() {
+    await this.probe();
+    if (this.#status === 'ready') return this.pythonPath;
+    await this.install();
+    return this.pythonPath;
+  }
+
+  async install() {
+    if (this.#installing) return this.#installing;
+    this.#installing = this.#doInstall().finally(() => {
+      this.#installing = null;
+    });
+    return this.#installing;
+  }
+
+  async #doInstall() {
+    this.#status = 'installing';
+    this.#error = null;
+    this.#setProgress('detecting', 'Detecting GPU hardware…', 0.05);
+
+    try {
+      this.#hardware = await detectPipelineHardware({
+        platform: this.#platform,
+        arch: this.#arch,
+        exec: this.#exec,
+      });
+      const hw = this.#hardware;
+      const uv = await this.#findOrInstallUv();
+
+      this.#setProgress('creating_venv', `Setting up isolated Python 3.12 runtime for ${hw.label}…`, 0.28);
+      await mkdir(this.#dataDir, { recursive: true, mode: 0o700 });
+      await this.#runner(uv, ['venv', '--python', '3.12', '--clear', this.venvDir]);
+
+      const py = this.pythonPath;
+      this.#setProgress('installing_runtime', `Installing ${hw.label} GPU packages (one-time download)…`, 0.55);
+      const pipArgs = ['pip', 'install', '--python', py];
+      if (hw.torchBackend) pipArgs.push(`--torch-backend=${hw.torchBackend}`);
+      pipArgs.push(...hw.packages);
+      await this.#runner(uv, pipArgs, {
+        timeoutMs: 25 * 60_000,
+        onLine: line => {
+          if (/Downloading|Installing|Installed|Prepared/i.test(line)) {
+            this.#setProgress('installing_runtime', `${hw.label}: ${line.slice(0, 90)}`, 0.72);
+          }
+        },
+      });
+
+      // Best-effort optional packages (e.g. torchao for accelerated Ampere INT8/INT4 & Ada/Hopper FP8).
+      for (const pkg of hw.optionalPackages) {
+        this.#setProgress('installing_quant', `Installing ${pkg} quantization kernels (optional)…`, 0.88);
+        try {
+          await this.#runner(uv, ['pip', 'install', '--python', py, pkg], { timeoutMs: 5 * 60_000 });
+        } catch {}
+      }
+
+      this.#setProgress('verifying', `Verifying ${hw.label} worker runtime…`, 0.95);
+      const verifyCode = hw.profile === 'mlx'
+        ? 'import mlx.core, mlx_lm, safetensors, numpy; print("ok")'
+        : 'import torch, transformers, safetensors, numpy; print("ok")';
+      await this.#runner(py, ['-c', verifyCode], { timeoutMs: 60_000 });
+
+      await writeFile(
+        join(this.venvDir, READY_MARKER),
+        JSON.stringify({ profile: hw.profile, label: hw.label, installed_at: Date.now() }, null, 2),
+        { mode: 0o600 },
+      );
+
+      this.#status = 'ready';
+      this.#installedProfile = hw.profile;
+      this.#installedLabel = hw.label;
+      this.#phase = null;
+      this.#message = null;
+      this.#progress = null;
+      this.#error = null;
+      this.emit('changed');
+      return this.state();
+    } catch (err) {
+      this.#status = 'error';
+      this.#phase = null;
+      this.#message = null;
+      this.#progress = null;
+      this.#error = err.message;
+      this.emit('changed');
+      throw err instanceof PipelineEnvError ? err : new PipelineEnvError(502, err.message);
+    }
+  }
+
+  async uninstall() {
+    if (this.#installing) {
+      throw new PipelineEnvError(409, 'Cannot uninstall while GPU runtime is still installing');
+    }
+    await rm(this.venvDir, { recursive: true, force: true });
+    this.#status = 'idle';
+    this.#installedProfile = null;
+    this.#installedLabel = null;
+    this.#phase = null;
+    this.#message = null;
+    this.#progress = null;
+    this.#error = null;
+    this.emit('changed');
+    return this.state();
+  }
+}

@@ -33,6 +33,7 @@ import {
 } from '../../server/pipeline-tuner.js';
 import { ensureStageShards, shardsForLayerRange } from '../../server/pipeline-shards.js';
 import { DEFAULT_STAGE_SERVER, spawnStageWorker } from '../../server/pipeline-cluster.js';
+import { PipelineEnvManager, detectPipelineHardware, pickUvAsset, venvPythonPath } from '../../server/pipeline-env.js';
 import { ALONE, request, startNode, startRelay, stateWhen } from './helpers.js';
 
 const execFileAsync = promisify(execFile);
@@ -821,4 +822,82 @@ finally:
   assert.equal(out.meta.echo, 'win-rtx3090');
   assert.equal(out.meta.bytes, 5);
   assert.equal(out.pay, 'pong');
+});
+
+test('pipeline-env: detects RTX 3090 on Windows, MLX on Apple Silicon, picks uv assets, and installs/uninstalls cleanly', async () => {
+  // 1. Asset matching across platforms
+  const assets = [
+    { name: 'uv-x86_64-pc-windows-msvc.zip', browser_download_url: 'https://github.com/astral-sh/uv/releases/download/0.7/uv-x86_64-pc-windows-msvc.zip' },
+    { name: 'uv-aarch64-apple-darwin.tar.gz', browser_download_url: 'https://github.com/astral-sh/uv/releases/download/0.7/uv-aarch64-apple-darwin.tar.gz' },
+    { name: 'uv-x86_64-unknown-linux-gnu.tar.gz', browser_download_url: 'https://github.com/astral-sh/uv/releases/download/0.7/uv-x86_64-unknown-linux-gnu.tar.gz' },
+  ];
+  assert.equal(pickUvAsset(assets, 'win32', 'x64')?.name, 'uv-x86_64-pc-windows-msvc.zip');
+  assert.equal(pickUvAsset(assets, 'darwin', 'arm64')?.name, 'uv-aarch64-apple-darwin.tar.gz');
+  assert.equal(pickUvAsset(assets, 'linux', 'x64')?.name, 'uv-x86_64-unknown-linux-gnu.tar.gz');
+
+  // 2. Hardware detection (Windows RTX 3090 vs Apple Silicon MLX)
+  const win3090 = await detectPipelineHardware({
+    platform: 'win32',
+    arch: 'x64',
+    exec: async bin => {
+      if (bin === 'nvidia-smi') return { stdout: 'NVIDIA GeForce RTX 3090\n' };
+      throw new Error('not found');
+    },
+  });
+  assert.equal(win3090.profile, 'cuda');
+  assert.match(win3090.label, /RTX 3090/);
+  assert.equal(win3090.torchBackend, 'auto');
+  assert.deepEqual(win3090.optionalPackages, ['torchao']);
+
+  const macMlx = await detectPipelineHardware({ platform: 'darwin', arch: 'arm64' });
+  assert.equal(macMlx.profile, 'mlx');
+  assert.ok(macMlx.packages.includes('mlx-lm'));
+
+  // 3. Full zero-CLI install -> probe -> uninstall lifecycle on mocked Windows RTX 3090
+  const dir = await mkdtemp(join(tmpdir(), 'sidecar-penv-'));
+  try {
+    const calls = [];
+    const envMgr = new PipelineEnvManager({
+      dataDir: dir,
+      platform: 'win32',
+      arch: 'x64',
+      exec: async bin => {
+        if (bin === 'nvidia-smi') return { stdout: 'NVIDIA GeForce RTX 3090\n' };
+        if (bin === 'uv.exe') return { stdout: 'uv 0.7.0\n' };
+        throw new Error('not found');
+      },
+      runner: async (bin, args) => {
+        calls.push([bin, ...args]);
+        if (args[0] === 'venv') {
+          const py = venvPythonPath(join(dir, 'pipeline-venv'), 'win32');
+          await mkdir(join(dir, 'pipeline-venv', 'Scripts'), { recursive: true });
+          await writeFile(py, '');
+        }
+        return { output: 'ok' };
+      },
+    });
+    const initial = await envMgr.probe();
+    assert.equal(initial.status, 'idle');
+    assert.match(initial.label, /RTX 3090/);
+
+    const installed = await envMgr.install();
+    assert.equal(installed.status, 'ready');
+    assert.equal(installed.profile, 'cuda');
+    assert.ok(installed.python_path.endsWith(join('Scripts', 'python.exe')));
+    assert.ok(calls.some(c => c[0] === 'uv.exe' && c[1] === 'venv' && c.includes('3.12')));
+    assert.ok(calls.some(c => c[0] === 'uv.exe' && c.includes('--torch-backend=auto') && c.includes('torch')));
+    assert.ok(calls.some(c => c[0] === 'uv.exe' && c.includes('torchao')));
+
+    // Fresh manager probing the same dataDir discovers ready state immediately!
+    const reloaded = new PipelineEnvManager({ dataDir: dir, platform: 'win32', arch: 'x64', exec: async () => ({ stdout: 'NVIDIA GeForce RTX 3090\n' }) });
+    const probed = await reloaded.probe();
+    assert.equal(probed.status, 'ready');
+    assert.equal(probed.profile, 'cuda');
+
+    const removed = await reloaded.uninstall();
+    assert.equal(removed.status, 'idle');
+    assert.equal(removed.python_path, null);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

@@ -1189,6 +1189,7 @@ export class PipelineCluster extends EventEmitter {
   #modelsDir;
   #hfCacheDir;
   #workerCommand;
+  #envManager;
   #status = STATUS.stopped;
   #error = null;
   #run = null; // { bridge, replicas, modelInfo, helpers, standbyHelpers, startOpts, failoverCount, recoveryPromise }
@@ -1202,6 +1203,7 @@ export class PipelineCluster extends EventEmitter {
     modelsDir = () => '',
     hfCacheDir = join(homedir(), '.cache', 'huggingface', 'hub'),
     workerCommand = null,
+    envManager = null,
   }) {
     super();
     this.#settings = settings;
@@ -1209,10 +1211,25 @@ export class PipelineCluster extends EventEmitter {
     this.#modelsDir = typeof modelsDir === 'function' ? modelsDir : () => modelsDir;
     this.#hfCacheDir = hfCacheDir;
     this.#workerCommand = workerCommand;
+    this.#envManager = envManager;
+    this.#envManager?.on('changed', () => this.emit('changed'));
 
     network.handleStream(PIPELINE_MAGIC, (peerId, stream) => this.handleStream(peerId, stream));
     network.handleStream(COOP_MAGIC, (peerId, stream) => this.#handleCoopStream(peerId, stream));
     network.on('gone', peerId => this.#peerGone(peerId));
+  }
+
+  async installEnv() {
+    if (!this.#envManager) throw new ClusterError(409, 'Managed GPU runtime is not available');
+    return this.#envManager.install();
+  }
+
+  async uninstallEnv() {
+    if (!this.#envManager) throw new ClusterError(409, 'Managed GPU runtime is not available');
+    if (this.#status === STATUS.running || this.#status === STATUS.starting || this.#helping.size > 0) {
+      throw new ClusterError(409, 'Stop active pipeline sessions before uninstalling the GPU runtime');
+    }
+    return this.#envManager.uninstall();
   }
 
   get url() {
@@ -1277,6 +1294,7 @@ export class PipelineCluster extends EventEmitter {
       replicas: this.#run?.replicas.length ?? 0,
       stages: firstReplica?.stages ?? [],
       metrics: this.#lastStats,
+      env: this.#envManager?.state() ?? null,
       helping: [...this.#helping.entries()].map(([peer_id, h]) => ({
         peer_id,
         model: h.model,
@@ -1344,9 +1362,18 @@ export class PipelineCluster extends EventEmitter {
     }
   }
 
-  #resolveWorkerCommand() {
+  async #resolveWorkerCommand({ autoInstall = false } = {}) {
     if (this.#workerCommand) return this.#workerCommand;
-    const py = this.#settings.get('pipeline_python') || (process.platform === 'win32' ? 'python' : 'python3');
+    const explicit = this.#settings.get('pipeline_python');
+    if (explicit) return [explicit, DEFAULT_STAGE_SERVER];
+    if (this.#envManager) {
+      if (this.#envManager.ready) return [this.#envManager.pythonPath, DEFAULT_STAGE_SERVER];
+      if (autoInstall) {
+        const py = await this.#envManager.ensureInstalled();
+        return [py, DEFAULT_STAGE_SERVER];
+      }
+    }
+    const py = process.platform === 'win32' ? 'python' : 'python3';
     return [py, DEFAULT_STAGE_SERVER];
   }
 
@@ -1370,7 +1397,8 @@ export class PipelineCluster extends EventEmitter {
     let ownCoopBridge = null;
     try {
       const backend = this.#settings.get('pipeline_backend') || 'auto';
-      worker = await spawnStageWorker({ command: this.#resolveWorkerCommand(), backend });
+      const command = await this.#resolveWorkerCommand({ autoInstall: true });
+      worker = await spawnStageWorker({ command, backend });
       this.#helping.set(peerId, {
         worker,
         model: null,
@@ -1599,6 +1627,10 @@ export class PipelineCluster extends EventEmitter {
     const own = this.#settings.get('own_machines');
     // Stop helping any peer removed from own_machines or when helper mode is turned off.
     const helperOn = this.#settings.get('pipeline_helper');
+    // Seamlessly auto-provision the isolated GPU runtime in the background the moment helper mode is enabled.
+    if (helperOn && !this.#workerCommand && !this.#settings.get('pipeline_python') && this.#envManager && this.#envManager.state().status === 'idle') {
+      this.#envManager.install().catch(() => {});
+    }
     for (const [peerId, entry] of [...this.#helping.entries()]) {
       if (!helperOn || !own.includes(peerId)) {
         this.#helping.delete(peerId);
@@ -1700,8 +1732,9 @@ export class PipelineCluster extends EventEmitter {
     const openedWorkers = [];
     const openedRemotes = [];
     try {
+      const workerCmd = await this.#resolveWorkerCommand({ autoInstall: true });
       for (const groupHelpers of replicaGroups) {
-        const headWorker = await spawnStageWorker({ command: this.#resolveWorkerCommand(), backend });
+        const headWorker = await spawnStageWorker({ command: workerCmd, backend });
         openedWorkers.push(headWorker);
         const headInfo = (await headWorker.client.request(OP_INFO, {})).meta;
         const probed = [];

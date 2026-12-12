@@ -1116,6 +1116,18 @@ export class Sidecar extends EventEmitter {
     return this.state();
   }
 
+  async installPipelineEnv() {
+    if (!this.#pipeline) throw new ChatError(409, 'Pipeline cluster is not enabled');
+    await this.#pipeline.installEnv();
+    return this.state();
+  }
+
+  async uninstallPipelineEnv() {
+    if (!this.#pipeline) throw new ChatError(409, 'Pipeline cluster is not enabled');
+    await this.#pipeline.uninstallEnv();
+    return this.state();
+  }
+
   // On-demand managed llama-server engine (server/managed-engine.js).
   async installManagedEngine() {
     if (!this.#managedEngine) throw new ChatError(409, 'Managed inference engine is not enabled');

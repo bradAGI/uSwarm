@@ -24,6 +24,7 @@ import { createModerator, loadBlockedTerms } from './moderation.js';
 import { NetworkMemory } from './network-memory.js';
 import { PeerNetwork } from './peers.js';
 import { PipelineCluster } from './pipeline-cluster.js';
+import { PipelineEnvManager } from './pipeline-env.js';
 import { ReceiptStore } from './receipt-store.js';
 import { RememberedPeers } from './remembered-peers.js';
 import { InvalidSettings, SettingsStore } from './settings.js';
@@ -110,7 +111,9 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
   network.admits = () => sharing.admits();
   const starter = new Starter({ engineUrl: ollamaUrl });
   const cluster = new Cluster({ settings, network });
-  const pipeline = new PipelineCluster({ settings, network, modelsDir: () => transfers.modelsDir(), ...(hfCacheDir !== undefined ? { hfCacheDir } : {}), workerCommand: pipelineWorkerCommand });
+  const pipelineEnv = new PipelineEnvManager({ dataDir });
+  pipelineEnv.probe().catch(() => {});
+  const pipeline = new PipelineCluster({ settings, network, modelsDir: () => transfers.modelsDir(), ...(hfCacheDir !== undefined ? { hfCacheDir } : {}), workerCommand: pipelineWorkerCommand, envManager: pipelineEnv });
   const managedEngine = new ManagedEngine({ dataDir, modelsDir: () => transfers.modelsDir() });
   const apiKeys = await ApiKeys.open(join(dataDir, 'api-keys.json'));
   // The sidecar is made before its keyed server, which answers through it.

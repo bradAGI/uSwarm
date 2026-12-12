@@ -82,9 +82,11 @@ End-to-end measurements across an **Apple M5 Max** (MLX Q4) and a cloud **NVIDIA
 
 ---
 
-## Worker Environment (Zero Installer Bloat)
+## Zero-CLI GPU Worker Setup
 
-Sidecar never bundles PyTorch or MLX inside the Electron app. Pipeline workers run in a lightweight isolated Python venv provisioned via `uv` inside your data directory on first opt-in:
+Sidecar never bundles PyTorch or MLX inside the Electron installer. Under **Settings → Cluster**, Sidecar automatically detects your GPU (**Apple Silicon MLX**, **NVIDIA CUDA** — including RTX 3090/4090/5090 — **AMD ROCm**, or CPU) and provisions an isolated Python 3.12 runtime inside `<dataDir>/pipeline-venv` in **one click** (or automatically when you turn on helper mode or start a pipeline):
 
-- **Apple Silicon:** `uv pip install mlx-lm safetensors numpy` (~407 MB)
-- **Linux / Windows (NVIDIA & AMD):** `uv pip install --torch-backend=auto torch transformers safetensors numpy` (plus optional `torchao` for FP8/INT4 kernels)
+- Downloads standalone `uv` (verified via GitHub Releases SHA-256) if not already installed — **no pre-installed Python or terminal commands required**
+- **Apple Silicon:** installs `mlx-lm safetensors numpy` (~407 MB)
+- **Windows / Linux (NVIDIA & AMD):** installs `torch --torch-backend=auto transformers safetensors numpy` plus optional `torchao` (Ampere `sm_86` GPUs like the RTX 3090 automatically use native INT8/INT4 kernels; Ada/Hopper GPUs use FP8/INT4)
+- Can be uninstalled cleanly in one click from **Settings → Cluster**
