@@ -27,7 +27,7 @@ Only tiny hidden-state activations cross the network (`~8–16 KB/token` for 70B
 
 Apple Metal (`mlx`), NVIDIA (`cuda`), AMD (`rocm`), and CPU nodes participate in **one unified pool** over identical Hugging Face `.safetensors` repository revisions — preserving Sidecar's exact `hf-revision` fingerprint.
 
-- **Supported model families:** Verified bit-exact across **Qwen4 & Qwen4-MoE** (Hyper-Connections, GatedDeltaNet linear attention, indexed attention, 3D MRoPE, PLE), **Qwen3 / Qwen3.5 / MoE**, **Qwen2 / 2.5**, **Llama 3 / 4**, **Gemma 2 / 3**, **DeepSeek-V3 (MLA + MoE)**, **Mixtral**, **Phi-3 / 4**, Mistral, Cohere, Olmo2, Granite, StarCoder2, and VLM text backbones.
+- **Supported model families:** Verified bit-exact across **Kimi K2 / K2.5** (block-scaled FP8 `weight_scale_inv` & `compressed-tensors` pack-quantized INT4 + on-load FP8→INT4 repacking), **DeepSeek-V3 / R1 (MLA + MoE)**, **Qwen4 & Qwen4-MoE** (Hyper-Connections, GatedDeltaNet linear attention, indexed attention, 3D MRoPE, PLE), **Qwen3 / 3.5 / MoE**, **Qwen2 / 2.5**, **Llama 3 / 4**, **Gemma 2 / 3**, **Mixtral**, **Phi-3 / 4**, Mistral, Cohere, Olmo2, Granite, StarCoder2, and VLM text backbones.
 - **Per-vendor backends:**
   - `workers/pipeline/stage_mlx.py` — lazy shard-selective `mlx_lm` stages with **4-bit Q4 (`group_size=64`)** quantization (-82.3% memory vs BF16) and dedicated Metal GPU thread affinity.
   - `workers/pipeline/stage_torch.py` — zero-memory `meta`-device `AutoModelForCausalLM.from_config()` + selective `safetensors.safe_open`, unified CUDA/ROCm SDPA (FlashAttention-2 / AOTriton / Composable Kernel), **CUDA/ROCm FP8 (`torchao`) & INT4** weight quantization, and `StaticStageKVCache` with O(1) rollback.

@@ -58,6 +58,10 @@ export function shardsForLayerRange(indexData, { startLayer, endLayer, numLayers
       if (isLast) needed.add(shard);
       continue;
     }
+    // Skip vision-only tower shards on text-only pipeline splits (e.g. Kimi K2.5 MoonViT).
+    if (low.startsWith('vision_tower.') || low.startsWith('visual.') || low.startsWith('vision_model.')) {
+      continue;
+    }
     // Small global metadata / rotary / MTP tensors: include on first/last stage if present.
     if (isFirst || isLast) needed.add(shard);
   }

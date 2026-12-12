@@ -901,3 +901,21 @@ test('pipeline-env: detects RTX 3090 on Windows, MLX on Apple Silicon, picks uv 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('pipeline-shards: selects Kimi K2.5 language_model INT4/FP8 layer shards and skips vision_tower shards', () => {
+  const index = {
+    weight_map: {
+      'vision_tower.blocks.0.attn.weight': 'vision-00001.safetensors',
+      'language_model.model.embed_tokens.weight': 'shard-embed.safetensors',
+      'language_model.model.layers.0.mlp.experts.0.gate_proj.weight_packed': 'shard-L0.safetensors',
+      'language_model.model.layers.0.mlp.experts.0.gate_proj.weight_scale': 'shard-L0.safetensors',
+      'language_model.model.layers.30.mlp.experts.0.gate_proj.weight': 'shard-L30.safetensors',
+      'language_model.model.layers.30.mlp.experts.0.gate_proj.weight_scale_inv': 'shard-L30.safetensors',
+      'language_model.lm_head.weight': 'shard-head.safetensors',
+    },
+  };
+  const mid = shardsForLayerRange(index, { startLayer: 30, endLayer: 31, numLayers: 61 });
+  assert.deepEqual(mid.shards, ['shard-L30.safetensors']);
+  const head = shardsForLayerRange(index, { startLayer: 0, endLayer: 1, numLayers: 61 });
+  assert.deepEqual(head.shards, ['shard-L0.safetensors', 'shard-embed.safetensors']);
+});

@@ -402,12 +402,20 @@ class UniversalPartialTorchModule(nn.Module):
         device: torch.device,
         dtype: torch.dtype,
         layer_devices: Optional[List[torch.device]] = None,
+        quantize_bits: int = 0,
     ) -> int:
         tensor_map = _index_safetensors(model_dir)
         key_map = self._needed_weights(tensor_map)
+        ckpt_p = _resolve_ckpt_prefix(tensor_map, self.start_layer, self.ckpt_prefix)
         devs = layer_devices if (layer_devices and len(layer_devices) == len(self.layers)) else [device] * len(self.layers)
         self.layer_devices: List[torch.device] = devs
         self.tail_device: torch.device = devs[-1] if devs else device
+        self.prequantized_backend: str = "none"
+        self.prequantized_bits: int = 0
+
+        qcfg = getattr(self.config, "quantization_config", None) or {}
+        raw_bs = qcfg.get("weight_block_size") if isinstance(qcfg, dict) else None
+        default_block_size = (int(raw_bs[0]), int(raw_bs[1])) if (isinstance(raw_bs, (list, tuple)) and len(raw_bs) == 2) else (128, 128)
 
         def _target_dev(local_key: str) -> torch.device:
             if local_key.startswith("layers."):
@@ -417,6 +425,31 @@ class UniversalPartialTorchModule(nn.Module):
             if local_key.startswith(("norm.", "lm_head.", "hyper_connection_mixer.")):
                 return self.tail_device
             return devs[0] if devs else device
+
+        # Detect pre-quantized linear layers in official Kimi K2 (block-scaled FP8 `weight_scale_inv`)
+        # and Kimi K2.5 (`compressed-tensors` `weight_packed` + `weight_scale`) so we load them straight
+        # into compact GPU memory without ever expanding to 2 TB BF16!
+        prequant_specs: List[Tuple[str, str, str, torch.device, int, int]] = []
+        handled_local_keys: set[str] = set()
+        for local_idx, layer in enumerate(self.layers):
+            global_idx = self.start_layer + local_idx
+            ldev = devs[local_idx]
+            for sub_name, child in list(layer.named_modules()):
+                if not isinstance(child, nn.Linear) or not sub_name:
+                    continue
+                local_mod_path = f"layers.{local_idx}.{sub_name}"
+                ckpt_mod_path = f"{ckpt_p}layers.{global_idx}.{sub_name}"
+                if f"{ckpt_mod_path}.weight_packed" in tensor_map and f"{ckpt_mod_path}.weight_scale" in tensor_map:
+                    prequant_specs.append(("compressed-int4", local_mod_path, ckpt_mod_path, ldev, child.out_features, child.in_features))
+                    handled_local_keys.add(f"{local_mod_path}.weight")
+                    handled_local_keys.add(f"{local_mod_path}.bias")
+                elif f"{ckpt_mod_path}.weight" in tensor_map and f"{ckpt_mod_path}.weight_scale_inv" in tensor_map:
+                    prequant_specs.append(("block-fp8", local_mod_path, ckpt_mod_path, ldev, child.out_features, child.in_features))
+                    handled_local_keys.add(f"{local_mod_path}.weight")
+                    handled_local_keys.add(f"{local_mod_path}.bias")
+
+        for hk in handled_local_keys:
+            key_map.pop(hk, None)
 
         by_shard: Dict[Path, List[Tuple[str, str]]] = {}
         for local_key, ckpt_key in key_map.items():
@@ -443,6 +476,101 @@ class UniversalPartialTorchModule(nn.Module):
                     loaded_bytes += t.numel() * t.element_size()
 
         self.load_state_dict(state_dict, strict=False, assign=True)
+
+        # Stream pre-quantized linear layers directly onto their assigned GPUs (one shard opened at a time).
+        if prequant_specs:
+            open_handles: Dict[Path, Any] = {}
+            try:
+                def _get_ckpt(ck_name: str) -> torch.Tensor:
+                    sp = tensor_map[ck_name]
+                    h = open_handles.get(sp)
+                    if h is None:
+                        # Bound open shard file handles for huge 100+ shard checkpoints like Kimi K2.
+                        if len(open_handles) >= 4:
+                            old_p, old_h = next(iter(open_handles.items()))
+                            old_h.__exit__(None, None, None)
+                            del open_handles[old_p]
+                        h = safe_open(str(sp), framework="pt", device="cpu")
+                        h.__enter__()
+                        open_handles[sp] = h
+                    return h.get_tensor(ck_name)
+
+                seen_kinds: set[str] = set()
+                for kind, local_mod_path, ckpt_mod_path, ldev, out_f, in_f in prequant_specs:
+                    bias_key = f"{ckpt_mod_path}.bias"
+                    bias_t = _get_ckpt(bias_key).to(device=ldev, dtype=dtype) if bias_key in tensor_map else None
+                    if kind == "compressed-int4":
+                        w_packed = _get_ckpt(f"{ckpt_mod_path}.weight_packed").to(device=ldev)
+                        w_scale = _get_ckpt(f"{ckpt_mod_path}.weight_scale").to(device=ldev, dtype=dtype)
+                        zp_key = f"{ckpt_mod_path}.weight_zero_point"
+                        w_zp = _get_ckpt(zp_key).to(device=ldev) if zp_key in tensor_map else None
+                        shape_key = f"{ckpt_mod_path}.weight_shape"
+                        if shape_key in tensor_map:
+                            sh = _get_ckpt(shape_key).tolist()
+                            if len(sh) == 2:
+                                out_f, in_f = int(sh[0]), int(sh[1])
+                        qmod: nn.Module = _CompressedInt4Linear(
+                            w_packed, w_scale, out_f, in_f, weight_zero_point=w_zp, bias=bias_t
+                        )
+                        loaded_bytes += w_packed.numel() * w_packed.element_size() + w_scale.numel() * w_scale.element_size()
+                        if w_zp is not None:
+                            loaded_bytes += w_zp.numel() * w_zp.element_size()
+                        seen_kinds.add("checkpoint-compressed-int4")
+                    else:
+                        w_fp8 = _get_ckpt(f"{ckpt_mod_path}.weight")
+                        w_sinv = _get_ckpt(f"{ckpt_mod_path}.weight_scale_inv")
+                        # Infer block size cleanly when weight_block_size isn't explicitly given.
+                        by = default_block_size[0]
+                        bx = default_block_size[1]
+                        if w_sinv.ndim == 2 and w_sinv.shape[0] > 0 and w_sinv.shape[1] > 0:
+                            if math.ceil(w_fp8.shape[0] / by) != w_sinv.shape[0]:
+                                by = math.ceil(w_fp8.shape[0] / w_sinv.shape[0])
+                            if math.ceil(w_fp8.shape[1] / bx) != w_sinv.shape[1]:
+                                bx = math.ceil(w_fp8.shape[1] / w_sinv.shape[1])
+                        if quantize_bits == 4 and (in_f % 64 == 0 and in_f % 2 == 0):
+                            # Repack ONE FP8 tensor at a time into 4-bit (~50% less VRAM than FP8 for RTX 3090 pools!).
+                            w_deq = _dequantize_block_fp8(w_fp8, w_sinv, (by, bx), dtype)
+                            tmp_lin = nn.Linear(in_f, out_f, bias=bias_t is not None, device="cpu", dtype=dtype)
+                            tmp_lin.weight = nn.Parameter(w_deq, requires_grad=False)
+                            if bias_t is not None:
+                                tmp_lin.bias = nn.Parameter(bias_t.cpu(), requires_grad=False)
+                            qmod = _PackedWeightOnlyLinear(tmp_lin, bits=4, group_size=64).to(ldev)
+                            loaded_bytes += qmod.qweight.numel() * qmod.qweight.element_size() + qmod.scales.numel() * qmod.scales.element_size()
+                            seen_kinds.add("checkpoint-fp8-to-int4")
+                        elif ldev.type == "mps":
+                            # Apple MPS lacks float8_e4m3fn storage; repack each FP8 tensor cleanly to INT8 on load.
+                            w_deq = _dequantize_block_fp8(w_fp8, w_sinv, (by, bx), dtype)
+                            tmp_lin = nn.Linear(in_f, out_f, bias=bias_t is not None, device="cpu", dtype=dtype)
+                            tmp_lin.weight = nn.Parameter(w_deq, requires_grad=False)
+                            if bias_t is not None:
+                                tmp_lin.bias = nn.Parameter(bias_t.cpu(), requires_grad=False)
+                            qmod = _PackedWeightOnlyLinear(tmp_lin, bits=8, group_size=64).to(ldev)
+                            loaded_bytes += qmod.qweight.numel() * qmod.qweight.element_size() + qmod.scales.numel() * qmod.scales.element_size()
+                            seen_kinds.add("checkpoint-fp8-to-int8")
+                        else:
+                            qmod = _BlockFP8Linear(w_fp8.to(device=ldev), w_sinv.to(device=ldev), bias=bias_t, block_size=(by, bx))
+                            loaded_bytes += w_fp8.numel() * w_fp8.element_size() + w_sinv.numel() * w_sinv.element_size()
+                            seen_kinds.add("checkpoint-fp8-block")
+                    _set_submodule(self, local_mod_path, qmod)
+
+                if "checkpoint-compressed-int4" in seen_kinds:
+                    self.prequantized_backend = "checkpoint-compressed-int4"
+                    self.prequantized_bits = 4
+                elif "checkpoint-fp8-to-int4" in seen_kinds:
+                    self.prequantized_backend = "checkpoint-fp8-to-int4"
+                    self.prequantized_bits = 4
+                elif "checkpoint-fp8-to-int8" in seen_kinds:
+                    self.prequantized_backend = "checkpoint-fp8-to-int8"
+                    self.prequantized_bits = 8
+                elif "checkpoint-fp8-block" in seen_kinds:
+                    self.prequantized_backend = "checkpoint-fp8-block"
+                    self.prequantized_bits = 8
+            finally:
+                for h in open_handles.values():
+                    try:
+                        h.__exit__(None, None, None)
+                    except Exception:
+                        pass
         # Re-materialize any remaining non-persistent meta buffers (e.g. Gemma2/3 embed_scale).
         for name, buf in list(self.named_buffers()):
             if buf.is_meta:
@@ -507,6 +635,137 @@ def _crop_dynamic_cache(cache: DynamicCache, cur_len: int, new_len: int) -> Dyna
     except ValueError:
         cache.crop(new_len)
     return cache
+
+
+def _load_hf_config_safe(model_path: Path) -> Any:
+    """Load HF config without ever running untrusted remote code, unwrapping VLM/Kimi K2.5 text configs."""
+    cfg_file = model_path / "config.json"
+    raw_dict = json.loads(cfg_file.read_text(encoding="utf-8")) if cfg_file.exists() else {}
+    top_qcfg = raw_dict.get("quantization_config")
+    try:
+        raw_cfg = AutoConfig.from_pretrained(str(model_path), local_files_only=True)
+        config = getattr(raw_cfg, "text_config", None) or raw_cfg
+    except ValueError:
+        # Handle VLM / custom-named configs (e.g. moonshotai/Kimi-K2.5 `kimi_k25` wrapping `deepseek_v3`)
+        # safely using built-in `transformers` config classes with zero `trust_remote_code`.
+        from transformers.models.auto.configuration_auto import CONFIG_MAPPING
+
+        text_dict = dict(raw_dict.get("text_config") or raw_dict)
+        mtype = str(text_dict.get("model_type", "")).lower()
+        if mtype in ("kimi_k2", "kimi_k25", "kimi_vl", "deepseek_v3") or "kv_lora_rank" in text_dict:
+            mtype = "deepseek_v3"
+            text_dict["model_type"] = "deepseek_v3"
+        if mtype not in CONFIG_MAPPING:
+            raise
+        config = CONFIG_MAPPING[mtype](**text_dict)
+    if top_qcfg and not getattr(config, "quantization_config", None):
+        config.quantization_config = top_qcfg
+    return config
+
+
+def _dequantize_block_fp8(
+    qweight: torch.Tensor,
+    scale_inv: torch.Tensor,
+    block_size: Tuple[int, int],
+    dtype: torch.dtype,
+) -> torch.Tensor:
+    out_f, in_f = qweight.shape
+    by, bx = block_size
+    scale = scale_inv.to(torch.float32).repeat_interleave(by, dim=0).repeat_interleave(bx, dim=1)[:out_f, :in_f]
+    return (qweight.to(torch.float32) * scale).to(dtype)
+
+
+class _BlockFP8Linear(nn.Module):
+    """Native block-scaled FP8 E4M3 Linear for official Kimi K2 & DeepSeek-V3/R1 checkpoints (1 byte/param)."""
+
+    def __init__(
+        self,
+        qweight: torch.Tensor,
+        weight_scale_inv: torch.Tensor,
+        bias: Optional[torch.Tensor] = None,
+        block_size: Tuple[int, int] = (128, 128),
+    ) -> None:
+        super().__init__()
+        self.out_features, self.in_features = int(qweight.shape[0]), int(qweight.shape[1])
+        self.block_size = (int(block_size[0]), int(block_size[1]))
+        self.register_buffer("qweight", qweight.contiguous())
+        self.register_buffer("weight_scale_inv", weight_scale_inv.to(torch.float32).contiguous())
+        self.bias = nn.Parameter(bias.detach().clone(), requires_grad=False) if bias is not None else None
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        w = _dequantize_block_fp8(self.qweight, self.weight_scale_inv, self.block_size, x.dtype)
+        return torch.nn.functional.linear(x, w, self.bias)
+
+
+class _CompressedInt4Linear(nn.Module):
+    """Native `compressed-tensors` pack-quantized INT4 Linear for official Kimi K2.5 & vLLM INT4 checkpoints (0.5 bytes/param).
+
+    Loads `weight_packed` (`int32`, 8x 4-bit nibbles per word) and `weight_scale` directly onto GPU with
+    zero BF16 expansion, working identically on RTX 3090 (Ampere sm_86), Ada/Hopper, AMD ROCm, MPS, and CPU.
+    """
+
+    def __init__(
+        self,
+        weight_packed: torch.Tensor,
+        weight_scale: torch.Tensor,
+        out_features: int,
+        in_features: int,
+        weight_zero_point: Optional[torch.Tensor] = None,
+        bias: Optional[torch.Tensor] = None,
+    ) -> None:
+        super().__init__()
+        self.out_features = int(out_features)
+        self.in_features = int(in_features)
+        num_groups = int(weight_scale.shape[1]) if weight_scale.ndim == 2 else 1
+        self.group_size = max(1, self.in_features // num_groups)
+        dev = weight_packed.device
+        self.register_buffer("weight_packed", weight_packed.to(torch.int32).contiguous())
+        self.register_buffer("weight_scale", weight_scale.contiguous())
+        if weight_zero_point is not None:
+            self.register_buffer("weight_zero_point", weight_zero_point.contiguous())
+        else:
+            self.weight_zero_point = None
+        self.register_buffer("_shifts", torch.arange(0, 32, 4, device=dev, dtype=torch.int32), persistent=False)
+        self.bias = nn.Parameter(bias.detach().clone(), requires_grad=False) if bias is not None else None
+
+    def _unpack_zp(self, dtype: torch.dtype) -> torch.Tensor:
+        zp = self.weight_zero_point
+        assert zp is not None
+        num_groups = self.in_features // self.group_size
+        if zp.dtype == torch.int32 and zp.shape[-1] * 8 == num_groups:
+            unpacked = ((zp.unsqueeze(-1) >> self._shifts) & 0x0F).reshape(self.out_features, num_groups)
+            return unpacked.to(dtype)
+        return zp.to(dtype)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        nibbles = ((self.weight_packed.unsqueeze(-1) >> self._shifts) & 0x0F).reshape(self.out_features, self.in_features)
+        grouped = nibbles.to(x.dtype).view(self.out_features, -1, self.group_size)
+        if self.weight_zero_point is not None:
+            signed = grouped - self._unpack_zp(x.dtype).unsqueeze(-1)
+        else:
+            signed = grouped - 8.0
+        scale = self.weight_scale.to(x.dtype)
+        if scale.ndim == 2:
+            scale = scale.unsqueeze(-1)
+        w = (signed * scale).reshape(self.out_features, self.in_features)
+        return torch.nn.functional.linear(x, w, self.bias)
+
+
+def _set_submodule(root: nn.Module, dotted_name: str, new_mod: nn.Module) -> None:
+    parts = dotted_name.split(".")
+    parent = root
+    for p in parts[:-1]:
+        parent = getattr(parent, p)
+    setattr(parent, parts[-1], new_mod)
+
+
+def _resolve_ckpt_prefix(tensor_map: Dict[str, Path], start_layer: int, default_prefix: str) -> str:
+    for cand_p in (default_prefix, "model.language_model.", "language_model.model.", "model.", ""):
+        if f"{cand_p}layers.{start_layer}.input_layernorm.weight" in tensor_map or any(
+            k.startswith(f"{cand_p}layers.{start_layer}.") for k in tensor_map
+        ):
+            return cand_p
+    return default_prefix
 
 
 def _cuda_supports_fp8(device: torch.device) -> bool:
@@ -730,9 +989,7 @@ class TorchStageBackend:
         tp_size: int = 1,
     ) -> dict[str, Any]:
         model_path = Path(model_dir)
-        raw_cfg = AutoConfig.from_pretrained(str(model_path), local_files_only=True)
-        # Unwrap VLM configs (e.g., Gemma 3 4B/12B/27B) to their text backbone config.
-        config = getattr(raw_cfg, "text_config", None) or raw_cfg
+        config = _load_hf_config_safe(model_path)
         config._attn_implementation = "sdpa"
         dtype = resolve_dtype(config, self.device, "auto")
         if start_layer < 0 or end_layer > config.num_hidden_layers or start_layer >= end_layer:
@@ -740,10 +997,16 @@ class TorchStageBackend:
 
         layer_devices = _resolve_stage_layer_devices(self.device, end_layer - start_layer)
         mod = UniversalPartialTorchModule(config, start_layer, end_layer, layer_devices[0])
-        loaded_bytes = mod.load_partial_weights(model_path, layer_devices[0], dtype, layer_devices=layer_devices)
-        quant_backend = "none"
-        applied_bits = 0
-        if quantize_bits in (4, 8):
+        loaded_bytes = mod.load_partial_weights(
+            model_path,
+            layer_devices[0],
+            dtype,
+            layer_devices=layer_devices,
+            quantize_bits=int(quantize_bits),
+        )
+        quant_backend = mod.prequantized_backend
+        applied_bits = mod.prequantized_bits
+        if quant_backend == "none" and quantize_bits in (4, 8):
             quant_backend, applied_bits = _quantize_stage_module(mod, int(quantize_bits), self.device)
             if applied_bits == 4:
                 loaded_bytes = int(loaded_bytes * 0.28)
