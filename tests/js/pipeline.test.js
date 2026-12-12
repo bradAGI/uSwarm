@@ -33,7 +33,8 @@ import {
 } from '../../server/pipeline-tuner.js';
 import { ensureStageShards, shardsForLayerRange } from '../../server/pipeline-shards.js';
 import { DEFAULT_STAGE_SERVER, spawnStageWorker } from '../../server/pipeline-cluster.js';
-import { PipelineEnvManager, detectPipelineHardware, pickUvAsset, venvPythonPath } from '../../server/pipeline-env.js';
+import { PipelineEnvManager, detectExistingPython, detectPipelineHardware, pickUvAsset, venvPythonPath } from '../../server/pipeline-env.js';
+import { discoverRunningEngineCandidates } from '../../server/detect.js';
 import { ALONE, request, startNode, startRelay, stateWhen } from './helpers.js';
 
 const execFileAsync = promisify(execFile);
@@ -947,5 +948,66 @@ test('computeLayerSplits & computeShieldedLayerSplits cap fast low-VRAM GPUs so 
   for (let i = 1; i < kimiSplits.length; i++) {
     const count = kimiSplits[i].end_layer - kimiSplits[i].start_layer;
     assert.ok(count <= 2, `RTX 3090 #${i} got ${count} layers (~${(count * 580 / 61).toFixed(1)} GB > 24 GB)`);
+  }
+});
+
+test('detect: discovers Windows llama-server.exe on arbitrary custom ports via tasklist + netstat', async () => {
+  const found = await discoverRunningEngineCandidates({
+    platform: 'win32',
+    excludePorts: new Set([47600]),
+    exec: async bin => {
+      if (bin === 'tasklist') {
+        return {
+          stdout: [
+            '"System Idle Process","0","Services","0","8 K"',
+            '"llama-server.exe","4120","Console","1","2,400,000 K"',
+            '"ollama.exe","5200","Console","1","500,000 K"',
+          ].join('\r\n'),
+        };
+      }
+      assert.equal(bin, 'netstat');
+      return {
+        stdout: [
+          '  TCP    127.0.0.1:47600        0.0.0.0:0              LISTENING       999',
+          '  TCP    127.0.0.1:12345        0.0.0.0:0              LISTENING       4120',
+          '  TCP    0.0.0.0:11435          0.0.0.0:0              LISTENING       5200',
+        ].join('\r\n'),
+      };
+    },
+  });
+  assert.deepEqual(found, [
+    { name: 'llama-server', url: 'http://127.0.0.1:12345/v1' },
+    { name: 'Ollama', url: 'http://127.0.0.1:11435/v1' },
+  ]);
+});
+
+test('pipeline-env: reuses existing Windows CUDA Python automatically with zero venv creation', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'sidecar-syspy-'));
+  try {
+    const envMgr = new PipelineEnvManager({
+      dataDir: dir,
+      platform: 'win32',
+      arch: 'x64',
+      exec: async (bin, args) => {
+        if (bin === 'nvidia-smi') return { stdout: 'NVIDIA GeForce RTX 3090\n' };
+        if (bin === 'python' && args[0] === '-c') {
+          return { stdout: 'SIDECAR_PY_OK:C:\\Users\\friend\\miniconda3\\python.exe\r\n' };
+        }
+        throw new Error('not found');
+      },
+    });
+    const st = await envMgr.probe();
+    assert.equal(st.status, 'ready');
+    assert.equal(st.source, 'system');
+    assert.equal(st.python_path, 'C:\\Users\\friend\\miniconda3\\python.exe');
+    assert.match(st.label, /Existing Python/);
+    const direct = await detectExistingPython({
+      profile: 'cuda',
+      platform: 'win32',
+      exec: async () => ({ stdout: 'SIDECAR_PY_OK:C:\\Py\\python.exe\n' }),
+    });
+    assert.equal(direct, 'C:\\Py\\python.exe');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });

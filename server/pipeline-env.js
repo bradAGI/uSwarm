@@ -9,8 +9,9 @@
 import { execFile as execFileCb, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { createWriteStream } from 'node:fs';
+import { createWriteStream, existsSync } from 'node:fs';
 import { access, constants, mkdir, readdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -189,6 +190,53 @@ export async function detectPipelineHardware({ platform = process.platform, arch
   };
 }
 
+// Probes existing system / conda / virtual-env Python executables to reuse an already-installed
+// GPU stack (PyTorch CUDA/ROCm or Apple MLX) with 0 MB downloaded and no extra venv created.
+export async function detectExistingPython({
+  profile,
+  platform = process.platform,
+  exec = execFileAsync,
+  env = process.env,
+} = {}) {
+  if (!profile || profile === 'cpu') return null;
+  const isWin = platform === 'win32';
+  const pySub = isWin ? 'python.exe' : join('bin', 'python3');
+  const home = homedir();
+  const candidates = [];
+  const pushUnique = p => {
+    if (p && !candidates.includes(p)) candidates.push(p);
+  };
+  if (env.VIRTUAL_ENV) pushUnique(join(env.VIRTUAL_ENV, isWin ? join('Scripts', 'python.exe') : join('bin', 'python')));
+  if (env.CONDA_PREFIX) pushUnique(join(env.CONDA_PREFIX, pySub));
+  pushUnique(isWin ? 'python' : 'python3');
+  if (!isWin) pushUnique('python');
+  const commonDirs = isWin
+    ? [join(home, 'miniconda3'), join(home, 'anaconda3'), join(home, 'miniforge3'), 'C:\\ProgramData\\miniconda3', 'C:\\ProgramData\\anaconda3']
+    : [join(home, 'miniconda3'), join(home, 'anaconda3'), join(home, 'miniforge3'), '/opt/homebrew/bin'];
+  for (const dir of commonDirs) {
+    const candidate = dir === '/opt/homebrew/bin' ? join(dir, 'python3') : join(dir, pySub);
+    try {
+      if (existsSync(candidate)) pushUnique(candidate);
+    } catch {}
+  }
+
+  const checkCode = profile === 'mlx'
+    ? 'import sys, mlx.core, mlx_lm, transformers, safetensors, numpy; print("SIDECAR_PY_OK:" + sys.executable)'
+    : 'import sys, torch, transformers, safetensors, numpy; assert torch.cuda.is_available(); print("SIDECAR_PY_OK:" + sys.executable)';
+
+  for (const bin of candidates) {
+    try {
+      const { stdout } = await exec(bin, ['-c', checkCode], { timeout: 3500 });
+      const line = String(stdout || '').split(/\r?\n/).find(l => l.startsWith('SIDECAR_PY_OK:'));
+      if (line) {
+        const exe = line.slice('SIDECAR_PY_OK:'.length).trim();
+        if (exe) return exe;
+      }
+    } catch {}
+  }
+  return null;
+}
+
 export class PipelineEnvManager extends EventEmitter {
   #dataDir;
   #platform;
@@ -205,6 +253,8 @@ export class PipelineEnvManager extends EventEmitter {
   #hardware = null;
   #installedProfile = null;
   #installedLabel = null;
+  #source = null; // 'managed' | 'system'
+  #systemPythonPath = null;
   #installing = null;
 
   constructor({
@@ -234,6 +284,7 @@ export class PipelineEnvManager extends EventEmitter {
   }
 
   get pythonPath() {
+    if (this.#source === 'system' && this.#systemPythonPath) return this.#systemPythonPath;
     return venvPythonPath(this.venvDir, this.#platform);
   }
 
@@ -244,6 +295,7 @@ export class PipelineEnvManager extends EventEmitter {
   state() {
     return {
       status: this.#status,
+      source: this.#source,
       phase: this.#phase,
       message: this.#message,
       progress: this.#progress,
@@ -271,10 +323,13 @@ export class PipelineEnvManager extends EventEmitter {
     }
     if (this.#installing) return this.state();
     try {
-      await access(this.pythonPath, constants.F_OK);
+      const managedPy = venvPythonPath(this.venvDir, this.#platform);
+      await access(managedPy, constants.F_OK);
       const marker = JSON.parse(await readFile(join(this.venvDir, READY_MARKER), 'utf8'));
       if (marker && marker.profile) {
         this.#status = 'ready';
+        this.#source = 'managed';
+        this.#systemPythonPath = null;
         this.#installedProfile = marker.profile;
         this.#installedLabel = marker.label || this.#hardware.label;
         this.#phase = null;
@@ -285,8 +340,29 @@ export class PipelineEnvManager extends EventEmitter {
         return this.state();
       }
     } catch {}
+    // Reuse an existing system/conda Python if it already has the GPU stack (0 MB download!).
+    const existing = await detectExistingPython({
+      profile: this.#hardware.profile,
+      platform: this.#platform,
+      exec: this.#exec,
+    });
+    if (existing) {
+      this.#status = 'ready';
+      this.#source = 'system';
+      this.#systemPythonPath = existing;
+      this.#installedProfile = this.#hardware.profile;
+      this.#installedLabel = `Existing Python · ${this.#hardware.label}`;
+      this.#phase = null;
+      this.#message = null;
+      this.#progress = null;
+      this.#error = null;
+      this.emit('changed');
+      return this.state();
+    }
     if (this.#status === 'ready') {
       this.#status = 'idle';
+      this.#source = null;
+      this.#systemPythonPath = null;
       this.#installedProfile = null;
       this.#installedLabel = null;
     }
@@ -451,6 +527,8 @@ export class PipelineEnvManager extends EventEmitter {
       );
 
       this.#status = 'ready';
+      this.#source = 'managed';
+      this.#systemPythonPath = null;
       this.#installedProfile = hw.profile;
       this.#installedLabel = hw.label;
       this.#phase = null;
@@ -476,6 +554,8 @@ export class PipelineEnvManager extends EventEmitter {
     }
     await rm(this.venvDir, { recursive: true, force: true });
     this.#status = 'idle';
+    this.#source = null;
+    this.#systemPythonPath = null;
     this.#installedProfile = null;
     this.#installedLabel = null;
     this.#phase = null;

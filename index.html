@@ -6402,12 +6402,12 @@ function renderCluster() {
       installBtn.hidden = env.status === 'ready';
       installBtn.disabled = env.status === 'installing';
       installBtn.textContent = env.status === 'installing' ? 'Installing…' : 'Pre-install runtime';
-      uninstallBtn.hidden = env.status !== 'ready';
+      uninstallBtn.hidden = env.status !== 'ready' || env.source === 'system';
       uninstallBtn.disabled = pipeline.status === 'running' || pipeline.status === 'starting';
       $('pipeline-env-note').textContent = env.status === 'installing'
         ? (env.message || 'Setting up isolated GPU worker runtime…')
         : env.status === 'ready'
-          ? 'Managed automatically by Sidecar.'
+          ? (env.source === 'system' ? 'Reusing your existing Python GPU environment — no extra venv created.' : 'Managed automatically by Sidecar.')
           : env.error || 'Auto-installs on first use when you contribute your GPU or start a pool.';
 
       // Only surface the runtime status row on the main GPU Pool screen while installing or errored.

@@ -446,7 +446,7 @@ export class EngineRegistry extends EventEmitter {
   // No key is sent: a key belongs to an engine the owner chose, and these are only candidates.
   detect(ownPort) {
     const candidates = KNOWN_ENGINES.filter(({ url }) => Number(new URL(url).port) !== ownPort);
-    return detectEngines({ candidates });
+    return detectEngines({ candidates, ownPort, discoverProcesses: true });
   }
 
   status() {
