@@ -374,4 +374,14 @@ test('estimateBloom and PirateFaceManager.queueDhtScrape compute live Seeds & Le
   pf.queueDhtScrape([HASH_A, HASH_B]);
   await new Promise(r => setTimeout(r, 30));
   assert.equal(rpcCalls, 0);
+
+  // Single-item queue with replace: false must NEVER wipe remaining items queued by a search batch
+  const HASH_C = 'c'.repeat(40);
+  const HASH_D = 'd'.repeat(40);
+  const HASH_E = 'e'.repeat(40);
+  rpcCalls = 0;
+  pf.queueDhtScrape([HASH_C, HASH_D, HASH_E], { replace: true, concurrency: 1, timeoutMs: 2_000 });
+  pf.queueDhtScrape([HASH_C], { replace: false, concurrency: 1, timeoutMs: 2_000 });
+  await new Promise(r => setTimeout(r, 80));
+  assert.equal(rpcCalls, 3, 'all 3 batch hashes still complete after single-row inspection');
 });

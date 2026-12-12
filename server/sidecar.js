@@ -968,11 +968,18 @@ export class Sidecar extends EventEmitter {
     let hfItems = [];
     let hfError = null;
     const hfSort = sort === 'seeders' || sort === 'leechers' ? 'downloads' : sort;
-    if (cleanSource !== 'swarm' && cleanSource !== 'pirateface') {
+    if (cleanSource !== 'swarm') {
       try {
-        hfItems = await searchHfModels({ query: cleanQuery, format, sort: hfSort, limit, hubUrl: this.#hubUrl, signal });
+        hfItems = await searchHfModels({
+          query: cleanQuery,
+          format,
+          sort: hfSort,
+          limit: cleanSource === 'pirateface' ? Math.max(limit, 50) : limit,
+          hubUrl: this.#hubUrl,
+          signal,
+        });
       } catch (e) {
-        hfError = e.message;
+        if (cleanSource !== 'pirateface') hfError = e.message;
       }
     }
 
@@ -1058,10 +1065,13 @@ export class Sidecar extends EventEmitter {
       }
     }
 
-    if (cleanSource !== 'swarm' && cleanSource !== 'pirateface') {
+    if (cleanSource !== 'swarm') {
       for (const hf of hfItems) {
         const key = hf.repo.toLowerCase();
         if (seenRepos.has(key)) continue;
+        const pf = pfAttach(hf.repo);
+        // When filtering to BitTorrent-only, surface only popular models that are verified in the local 139K BitTorrent index.
+        if (cleanSource === 'pirateface' && !pf) continue;
         seenRepos.add(key);
         const sw = swarmByRepo.get(key);
         results.push({
@@ -1072,16 +1082,17 @@ export class Sidecar extends EventEmitter {
           swarm_downloadable: Boolean(sw?.swarm_downloadable),
           swarm_model_id: sw?.swarm_model_id ?? null,
           local: localRepos.has(key) || (sw?.swarm_model_id ? localIds.has(sw.swarm_model_id) : false),
-          pirateface: pfAttach(hf.repo),
+          pirateface: pf,
         });
       }
     }
 
-    // Include local PirateFace magnet-index matches when viewing PirateFace source or as offline/extra matches.
+    // Include local BitTorrent magnet-index matches when viewing PirateFace source or as offline/extra matches.
     if (this.#pirateface && (cleanSource === 'pirateface' || (cleanSource === 'all' && results.length < limit))) {
-      const pfLimit = cleanSource === 'pirateface' ? Math.max(limit, 50) : Math.max(0, limit - results.length);
+      const targetCount = cleanSource === 'pirateface' ? Math.max(limit, 50) : limit;
+      const pfLimit = Math.max(0, targetCount - results.length);
       if (pfLimit > 0) {
-        for (const item of this.#pirateface.search({ query: cleanQuery, format, limit: pfLimit })) {
+        for (const item of this.#pirateface.search({ query: cleanQuery, format, limit: targetCount })) {
           const key = item.repo.toLowerCase();
           if (seenRepos.has(key)) continue;
           seenRepos.add(key);
@@ -1093,6 +1104,7 @@ export class Sidecar extends EventEmitter {
             swarm_model_id: sw?.swarm_model_id ?? null,
             local: localRepos.has(key) || (sw?.swarm_model_id ? localIds.has(sw.swarm_model_id) : false),
           });
+          if (results.length >= targetCount) break;
         }
       }
     }
@@ -1104,7 +1116,7 @@ export class Sidecar extends EventEmitter {
       const hashes = results
         .map(item => item.pirateface?.infohash)
         .filter(Boolean);
-      if (hashes.length > 0) this.#pirateface.queueDhtScrape(hashes);
+      if (hashes.length > 0) this.#pirateface.queueDhtScrape(hashes, { replace: true });
     }
 
     for (const item of results) {

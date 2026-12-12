@@ -33,8 +33,8 @@ const SHA256_HEX = /^[0-9a-f]{64}$/i;
 const INDEX_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const INDEX_SYNC_TIMEOUT_MS = 45_000;
 const DHT_SCRAPE_TTL_MS = 10 * 60 * 1000;
-const DHT_SCRAPE_TIMEOUT_MS = 4_000;
-const DHT_SCRAPE_CONCURRENCY = 6;
+const DHT_SCRAPE_TIMEOUT_MS = 3_000;
+const DHT_SCRAPE_CONCURRENCY = 10;
 const DHT_CACHE_MAX = 2_000;
 const DHT_SNAPSHOT_MAX = 250;
 const DHT_EMIT_COALESCE_MS = 300;
@@ -329,6 +329,7 @@ export class PirateFaceManager extends EventEmitter {
   #syncingPromise = null;
   #dhtCounts = new Map(); // infohash -> { seeders, leechers, rawPeers, bep33, at }
   #dhtPending = new Set(); // infohashes queued or in-flight
+  #dhtInFlight = new Set(); // infohashes actively mid-walk on DHT
   #dhtQueue = []; // prioritized infohashes waiting to scrape
   #dhtActive = 0;
   #dhtEmitTimer = null;
@@ -513,7 +514,7 @@ export class PirateFaceManager extends EventEmitter {
           dht = await this.#createDht();
         } else {
           const { default: DHT } = await import('bittorrent-dht');
-          dht = new DHT({ concurrency: 64 });
+          dht = new DHT({ concurrency: 96 });
           dht.on('error', err => {
             console.warn('[pirateface] Mainline DHT warning:', err?.message || err);
           });
@@ -681,41 +682,49 @@ export class PirateFaceManager extends EventEmitter {
     return result;
   }
 
-  // Non-blocking background BEP-33 DHT scrape queue for all visible infohashes.
-  // Replaces queued hashes from previous searches so the current table always has top priority.
-  queueDhtScrape(infohashes, { concurrency = DHT_SCRAPE_CONCURRENCY, timeoutMs = DHT_SCRAPE_TIMEOUT_MS } = {}) {
+  // Non-blocking background BEP-33 DHT scrape queue for visible infohashes.
+  // Pass `replace: true` for a new search page so stale queued hashes from an earlier search
+  // yield immediately; pass `replace: false` (default) for single-row inspections so they jump
+  // to the front without wiping out the rest of the current table's queue.
+  queueDhtScrape(infohashes, { replace = false, concurrency = DHT_SCRAPE_CONCURRENCY, timeoutMs = DHT_SCRAPE_TIMEOUT_MS } = {}) {
     if (this.#closed || !Array.isArray(infohashes) || infohashes.length === 0) return;
-    const nextQueue = [];
+    const incoming = [];
     const seen = new Set();
     for (const raw of infohashes) {
       const hash = normalizeInfohash(raw);
       if (!hash || seen.has(hash)) continue;
       seen.add(hash);
-      if (this.getDhtCount(hash)) continue;
-      nextQueue.push(hash);
+      if (this.getDhtCount(hash) || this.#dhtInFlight.has(hash)) continue;
+      incoming.push(hash);
     }
-    if (nextQueue.length === 0) return;
+    if (incoming.length === 0) return;
 
-    // Clear unstarted items from the previous search so the new search runs first.
-    for (const stale of this.#dhtQueue) {
-      if (!seen.has(stale)) this.#dhtPending.delete(stale);
+    if (replace) {
+      for (const stale of this.#dhtQueue) {
+        if (!seen.has(stale) && !this.#dhtInFlight.has(stale)) this.#dhtPending.delete(stale);
+      }
+      this.#dhtQueue = incoming;
+    } else {
+      const kept = this.#dhtQueue.filter(hash => !seen.has(hash));
+      this.#dhtQueue = [...incoming, ...kept];
     }
-    this.#dhtQueue = nextQueue;
-    for (const hash of nextQueue) this.#dhtPending.add(hash);
+    for (const hash of incoming) this.#dhtPending.add(hash);
     this.#scheduleCountsEmit();
 
     const pump = () => {
       while (!this.#closed && this.#dhtActive < concurrency && this.#dhtQueue.length > 0) {
         const hash = this.#dhtQueue.shift();
-        if (this.getDhtCount(hash)) {
-          this.#dhtPending.delete(hash);
+        if (this.getDhtCount(hash) || this.#dhtInFlight.has(hash)) {
+          if (!this.#dhtInFlight.has(hash)) this.#dhtPending.delete(hash);
           continue;
         }
         this.#dhtActive++;
+        this.#dhtInFlight.add(hash);
         this.scrapeDhtInfohash(hash, { timeoutMs })
           .catch(() => null)
           .finally(() => {
             this.#dhtActive--;
+            this.#dhtInFlight.delete(hash);
             this.#dhtPending.delete(hash);
             this.#scheduleCountsEmit();
             pump();
@@ -1311,6 +1320,7 @@ export class PirateFaceManager extends EventEmitter {
     }
     this.#dhtQueue = [];
     this.#dhtPending.clear();
+    this.#dhtInFlight.clear();
     this.#stopAllSeeds();
     for (const job of this.#downloads.values()) {
       if (job.torrent && this.#client) {
