@@ -153,6 +153,8 @@ export class PeerNetwork extends EventEmitter {
   #swarmSeeds = new Map(); // pubkey -> { addr, models, expires_at }
   // Connections closed because their peer is not admitted, since this node started.
   refused = 0;
+  // Optional Public Swarm GPU Pool capability advertised in catalog messages.
+  gpuPoolAdvertisement = () => null;
   #sessions = new Map(); // link -> what we know of the peer on it: { link, remotePeerId, publicKey, send, nickname, models, groups, creditToSpend }
   #pending = new Map(); // job id -> a request of ours a peer is answering, see #request
   #serving = new Set(); // { session, jobId, modelId, controller } per peer request an engine is working on
@@ -376,6 +378,7 @@ export class PeerNetwork extends EventEmitter {
       found_by: session.link.foundBy,
       connection: session.link.connection(),
       groups: this.#groups.groupsOf(session.remotePeerId),
+      gpu_pool: session.gpuPool ?? null,
       ...this.#accounting.account(session.remotePeerId),
       // Over every model this node asked the peer for, pooled: an overview of the peer, which no
       // ranking reads. What a peer does with one model is on that model's offer in `models()`.
@@ -967,6 +970,19 @@ export class PeerNetwork extends EventEmitter {
     }, firstHeader);
   }
 
+  // Connected peers currently advertising an opt-in Public Swarm GPU Pool helper.
+  publicGpuPoolPeers() {
+    return [...this.#byPeer().values()]
+      .filter(session => session.gpuPool?.public === true)
+      .map(session => ({ peer_id: session.remotePeerId, nickname: session.nickname, gpu_pool: session.gpuPool }))
+      .sort((a, b) => Number(a.gpu_pool.busy) - Number(b.gpu_pool.busy));
+  }
+
+  isPublicGpuPoolPeer(peerId) {
+    const session = this.#byPeer().get(peerId);
+    return Boolean(session?.gpuPool?.public === true);
+  }
+
   #sendCatalog(session) {
     const sharingFiles = this.#settings.get('share_model_files');
     const engineModels = this.#offered(session).map(({ model }) => ({
@@ -993,9 +1009,11 @@ export class PeerNetwork extends EventEmitter {
       capabilities: [],
       downloadable: true,
     }));
+    const gpuPool = this.gpuPoolAdvertisement?.() ?? null;
     session.send({
       type: 'catalog',
       models: [...engineModels, ...seededOnly],
+      ...(gpuPool ? { gpu_pool: gpuPool } : {}),
     });
   }
 
@@ -1211,14 +1229,18 @@ export class PeerNetwork extends EventEmitter {
       session.nickname = nickname;
       this.emit('changed');
     },
-    catalog: (session, { models }) => {
+    catalog: (session, { models, gpu_pool = null }) => {
       // A model's id follows from the fingerprint the peer gives for it, or from its name when
       // it gives none, so no entry can pass for another model than the one it describes.
       const filtered = [...new Map(
         models.filter(model => model.model_id === modelIdOf(model.fingerprint, model.name)).map(model => [model.model_id, model]),
       ).values()];
-      if (JSON.stringify(session.models) === JSON.stringify(filtered)) return;
+      const nextGpuPool = gpu_pool ?? null;
+      const modelsSame = JSON.stringify(session.models) === JSON.stringify(filtered);
+      const gpuSame = JSON.stringify(session.gpuPool ?? null) === JSON.stringify(nextGpuPool);
+      if (modelsSame && gpuSame) return;
       session.models = filtered;
+      session.gpuPool = nextGpuPool;
       this.emit('changed');
     },
     request: (session, request) => this.#serve(session, request),

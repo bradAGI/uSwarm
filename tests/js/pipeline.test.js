@@ -1011,3 +1011,43 @@ test('pipeline-env: reuses existing Windows CUDA Python automatically with zero 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('Public Swarm GPU Pooling: unpaired peers discover public GPUs, enforce Shielded Privacy, and run a pooled model end to end', async t => {
+  const relay = await startRelay(t);
+  const cacheDir = await mkdtemp(join(tmpdir(), 'sidecar-pubpool-'));
+  t.after(() => rm(cacheDir, { recursive: true, force: true }));
+  const snapshotDir = await createFakeSnapshot(cacheDir, 'TestOrg/Public-70B', 'cafebabe11223344', 12);
+
+  // Neither node is paired (own_machines = []). Helper opts into lending its GPU to the Public Swarm.
+  const helper = await startNode(t, { ...ALONE, nostr_relays: [relay.url], nickname: 'Public3090', pipeline_public_helper: true }, undefined, {
+    pipelineWorkerCommand: MOCK_WORKER,
+    hfCacheDir: cacheDir,
+  });
+  const head = await startNode(t, { ...ALONE, nostr_relays: [relay.url], nickname: 'PublicHead', pipeline_model_dir: snapshotDir, pipeline_use_public_swarm: true }, undefined, {
+    pipelineWorkerCommand: MOCK_WORKER,
+    hfCacheDir: cacheDir,
+  });
+
+  // Head automatically discovers Helper's public GPU Pool advertisement with zero pairing!
+  await stateWhen(head, s => s.peers.some(p => p.peer_id === helper.sidecar.peerId && p.gpu_pool?.public === true && p.gpu_pool?.busy === false));
+
+  // Even if Head passes shielded: false, Sidecar enforces Shielded Head-and-Tail Privacy on public swarm helpers!
+  const started = await request(head, 'POST', '/api/pipeline/start', { shielded: false });
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  assert.equal(started.body.pipeline.shielded, true);
+  assert.equal(started.body.pipeline.stages.length, 3);
+  assert.equal(started.body.pipeline.stages[1].peer_id, helper.sidecar.peerId);
+
+  const res = await fetch(`${started.body.pipeline.url}/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'TestOrg/Public-70B', messages: [{ role: 'user', content: 'Hello public swarm' }], max_tokens: 16 }),
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.choices[0].message.content, 'Sidecar runs fast across GPUs!');
+
+  // Turning off pipeline_public_helper stops helping and removes the Public Swarm GPU advertisement.
+  await request(helper, 'PUT', '/api/settings', { pipeline_public_helper: false });
+  await stateWhen(head, s => s.peers.some(p => p.peer_id === helper.sidecar.peerId && p.gpu_pool === null));
+});

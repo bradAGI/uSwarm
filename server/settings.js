@@ -223,6 +223,10 @@ export const DEFAULT_SETTINGS = {
   cluster_model: '',
   // Multi-peer pipeline-parallel inference cluster (Apple MLX + NVIDIA CUDA + AMD ROCm) over iroh QUIC.
   pipeline_helper: false,
+  // Opt-in: let any peer on the Public Swarm pool layers on this GPU (Shielded Privacy enforced; 1 public session max).
+  pipeline_public_helper: false,
+  // When starting a GPU Pool, automatically include available Public Swarm GPU helpers alongside paired machines.
+  pipeline_use_public_swarm: false,
   pipeline_backend: 'auto',
   pipeline_python: '',
   pipeline_model_dir: '',
@@ -350,6 +354,8 @@ const RULES = {
   models_dir: [v => v === '' || (typeof v === 'string' && v.length <= MAX_PATH_LENGTH && !v.includes('\0') && isAbsolute(v)), 'Must be an absolute folder path, or empty for the default models folder'],
   cluster_model: [v => v === '' || (typeof v === 'string' && v.length <= MAX_PATH_LENGTH && isAbsolute(v)), 'Must be the full path of a GGUF file, or empty for none'],
   pipeline_helper: boolean,
+  pipeline_public_helper: boolean,
+  pipeline_use_public_swarm: boolean,
   pipeline_backend: [v => ['auto', 'mlx', 'torch'].includes(v), 'Must be one of auto, mlx, or torch'],
   pipeline_python: [v => v === '' || (typeof v === 'string' && v.length <= MAX_PATH_LENGTH && !v.includes('\0')), 'Must be a Python executable path, or empty for default python3'],
   pipeline_model_dir: [v => v === '' || (typeof v === 'string' && v.length <= MAX_PATH_LENGTH && !v.includes('\0') && isAbsolute(v)), 'Must be an absolute model snapshot folder path, or empty for none'],

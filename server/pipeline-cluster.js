@@ -1312,6 +1312,18 @@ export class PipelineCluster extends EventEmitter {
     return null;
   }
 
+  publicPoolInfo() {
+    if (!this.#settings.get('pipeline_public_helper') || !this.#settings.get('public_network')) return null;
+    const env = this.#envManager?.state();
+    return {
+      public: true,
+      label: env?.label || 'GPU',
+      backend: env?.profile || 'auto',
+      vram_mb: 0,
+      busy: this.#helping.size > 0,
+    };
+  }
+
   state() {
     const firstReplica = this.#run?.replicas[0]?.describe() ?? null;
     return {
@@ -1425,12 +1437,20 @@ export class PipelineCluster extends EventEmitter {
       await writeIrohFrame(stream.send, OP_ERROR, { error: msg }).catch(() => {});
       await stream.send.finish().catch(() => {});
     };
-    if (!this.#settings.get('own_machines').includes(peerId)) {
+    const isOwn = this.#settings.get('own_machines').includes(peerId);
+    const publicAllowed = !isOwn
+      && Boolean(this.#settings.get('pipeline_public_helper'))
+      && Boolean(this.#settings.get('public_network'));
+    if (!isOwn && !publicAllowed) {
       await reject(NOT_OWN);
       return;
     }
-    if (!this.#settings.get('pipeline_helper')) {
+    if (isOwn && !this.#settings.get('pipeline_helper') && !this.#settings.get('pipeline_public_helper')) {
       await reject('Pipeline helper mode is turned off on this machine');
+      return;
+    }
+    if (!isOwn && this.#helping.size >= 1) {
+      await reject('This public swarm GPU is currently busy helping another pool');
       return;
     }
 
@@ -1518,7 +1538,8 @@ export class PipelineCluster extends EventEmitter {
             if (frame.meta.next_peer_id && frame.meta.next_open) {
               const nextPeer = String(frame.meta.next_peer_id);
               const nextConn = this.#network.connectionOf(nextPeer);
-              if (this.#settings.get('own_machines').includes(nextPeer) && nextConn && nextConn.kind === 'direct') {
+              const nextAllowed = this.#settings.get('own_machines').includes(nextPeer) || this.#network.isPublicGpuPoolPeer?.(nextPeer);
+              if (nextAllowed && nextConn && nextConn.kind === 'direct') {
                 try {
                   const nextStream = await this.#network.openStreamTo(nextPeer);
                   const candidate = new RemoteStageClient(nextStream);
@@ -1667,14 +1688,15 @@ export class PipelineCluster extends EventEmitter {
 
   async settingsChanged() {
     const own = this.#settings.get('own_machines');
-    // Stop helping any peer removed from own_machines or when helper mode is turned off.
     const helperOn = this.#settings.get('pipeline_helper');
+    const publicHelperOn = Boolean(this.#settings.get('pipeline_public_helper')) && Boolean(this.#settings.get('public_network'));
     // Seamlessly auto-provision the isolated GPU runtime in the background the moment helper mode is enabled.
-    if (helperOn && !this.#workerCommand && !this.#settings.get('pipeline_python') && this.#envManager && this.#envManager.state().status === 'idle') {
+    if ((helperOn || publicHelperOn) && !this.#workerCommand && !this.#settings.get('pipeline_python') && this.#envManager && this.#envManager.state().status === 'idle') {
       this.#envManager.install().catch(() => {});
     }
     for (const [peerId, entry] of [...this.#helping.entries()]) {
-      if (!helperOn || !own.includes(peerId)) {
+      const stillAllowed = own.includes(peerId) ? (helperOn || publicHelperOn) : publicHelperOn;
+      if (!stillAllowed) {
         this.#helping.delete(peerId);
         if (entry.coopBridge) {
           await entry.coopBridge.close().catch(() => {});
@@ -1686,7 +1708,11 @@ export class PipelineCluster extends EventEmitter {
     }
     if (this.#run) {
       const helpers = this.#settings.get('pipeline_helpers');
-      const disallowed = this.#run.helpers.some(peerId => !own.includes(peerId) || !helpers.includes(peerId));
+      const allowPublic = Boolean(this.#run.usedPublicSwarm) && Boolean(this.#settings.get('public_network'));
+      const disallowed = this.#run.helpers.some(peerId => {
+        if (own.includes(peerId)) return !helpers.includes(peerId);
+        return !allowPublic;
+      });
       if (disallowed) await this.stop();
     }
   }
@@ -2009,7 +2035,16 @@ export class PipelineCluster extends EventEmitter {
   async #start(opts = {}) {
     if (this.#run) throw new ClusterError(409, 'Pipeline cluster is already running');
     const own = this.#settings.get('own_machines');
-    const helpers = opts.helpers ?? opts.helper_peers ?? this.#settings.get('pipeline_helpers');
+    const usePublicSwarm = Boolean(opts.usePublicSwarm ?? opts.use_public_swarm ?? this.#settings.get('pipeline_use_public_swarm'));
+    let helpers = [...(opts.helpers ?? opts.helper_peers ?? this.#settings.get('pipeline_helpers'))];
+    if (usePublicSwarm && this.#settings.get('public_network')) {
+      const publicPeers = (this.#network.publicGpuPoolPeers?.() ?? [])
+        .filter(p => !p.gpu_pool?.busy)
+        .map(p => p.peer_id);
+      for (const id of publicPeers) {
+        if (!helpers.includes(id)) helpers.push(id);
+      }
+    }
     const standbyHelpers = opts.standbyHelpers ?? opts.standby_helpers ?? [];
     const modelDir = opts.modelDir ?? opts.model_dir ?? this.#settings.get('pipeline_model_dir');
     const draftDir = opts.draftDir ?? opts.draft_dir ?? this.#settings.get('pipeline_draft_dir');
@@ -2021,16 +2056,26 @@ export class PipelineCluster extends EventEmitter {
     const quantizeBits = Number(opts.quantizeBits ?? opts.quantize_bits ?? 0);
     const directRing = opts.directRing ?? opts.direct_ring ?? true;
     const directTransport = opts.directTransport ?? opts.direct_transport ?? true;
-    const shielded = opts.shielded ?? this.#settings.get('pipeline_shielded') ?? true;
+    const hasPublicHelper = helpers.some(peerId => !own.includes(peerId));
+    // Always enforce Head-and-Tail Shielded Privacy whenever a non-paired Public Swarm GPU is used!
+    const shielded = hasPublicHelper ? true : (opts.shielded ?? this.#settings.get('pipeline_shielded') ?? true);
     const symmetricAccess = opts.symmetricAccess ?? opts.symmetric_access ?? this.#settings.get('pipeline_symmetric_access') ?? true;
     const allowRelayed = opts.allowRelayed ?? opts.allow_relayed ?? true;
     const autoDownload = Boolean(opts.autoDownload ?? opts.auto_download ?? true);
     const shardOrigin = opts.shardOrigin ?? opts.shard_origin ?? null;
 
     if (!modelDir) throw new ClusterError(400, 'Choose the local model folder (.safetensors snapshot) to run');
-    if (!helpers.length) throw new ClusterError(400, 'Choose at least one paired machine to serve remote stages');
+    if (!helpers.length) {
+      throw new ClusterError(
+        400,
+        usePublicSwarm
+          ? 'No Public Swarm GPUs are currently available — ask a peer to enable "Lend this GPU to the Public Swarm" or pair a machine'
+          : 'Choose at least one paired machine or turn on Public Swarm GPUs',
+      );
+    }
     for (const peerId of [...helpers, ...standbyHelpers]) {
-      if (!own.includes(peerId)) throw new ClusterError(403, `Machine ${peerId.slice(0, 8)} is not one of your paired machines`);
+      const allowed = own.includes(peerId) || (this.#settings.get('public_network') && this.#network.isPublicGpuPoolPeer?.(peerId));
+      if (!allowed) throw new ClusterError(403, `Machine ${peerId.slice(0, 8)} is neither paired nor lending on the Public Swarm`);
     }
 
     await access(modelDir, constants.R_OK).catch(() => {
@@ -2067,6 +2112,7 @@ export class PipelineCluster extends EventEmitter {
         replicas,
         modelInfo,
         helpers: activeHelpers,
+        usedPublicSwarm: hasPublicHelper,
         standbyHelpers: [...standbyHelpers],
         startOpts,
         symmetricAccess: Boolean(symmetricAccess),

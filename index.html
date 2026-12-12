@@ -993,6 +993,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <label>Contribute this GPU</label>
         <div class="choices">
           <label class="choice"><input type="checkbox" id="c-pipeline_helper" data-cluster-setting="pipeline_helper"><span class="choice-main"><strong>Serve layers for my paired machines</strong><span id="pipeline-helping"></span></span></label>
+          <label class="choice"><input type="checkbox" id="c-pipeline_public_helper" data-cluster-setting="pipeline_public_helper"><span class="choice-main"><strong>Lend this GPU to the Public Swarm</strong><span id="pipeline-public-helping">Let anyone on the public swarm pool layers on this GPU to run giant models together (Shielded Privacy enforced; max 1 public session).</span></span></label>
         </div>
 
         <div class="group" id="pipeline-env-banner" hidden>
@@ -1016,7 +1017,12 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         </div>
 
         <label>Helpers for this pool</label>
-        <div class="choices" id="pipeline-helpers"></div>
+        <div class="path-field">
+          <div class="choices">
+            <label class="choice"><input type="checkbox" id="c-pipeline_use_public_swarm" data-cluster-setting="pipeline_use_public_swarm"><span class="choice-main"><strong>Auto-pool with Public Swarm GPUs</strong><span id="pipeline-public-gpus-note">No pairing required — automatically uses available Public Swarm GPUs (Shielded Privacy enforced).</span></span></label>
+          </div>
+          <div class="choices" id="pipeline-helpers"></div>
+        </div>
 
         <label>GPU Pool</label>
         <div class="inline" style="flex-wrap:wrap;align-items:center">
@@ -6247,9 +6253,9 @@ function renderSwarmsBadges() {
   } else if (p?.helping?.length) {
     poolBadge.textContent = 'Helping';
     poolBadge.dataset.tone = 'ok';
-  } else if (state.settings.pipeline_helper || p?.env?.status === 'ready') {
-    poolBadge.textContent = 'Ready';
-    poolBadge.dataset.tone = '';
+  } else if (state.settings.pipeline_helper || state.settings.pipeline_public_helper || p?.env?.status === 'ready') {
+    poolBadge.textContent = state.settings.pipeline_public_helper ? 'Public' : 'Ready';
+    poolBadge.dataset.tone = state.settings.pipeline_public_helper ? 'ok' : '';
   } else {
     poolBadge.textContent = '';
     poolBadge.dataset.tone = '';
@@ -6372,7 +6378,7 @@ function renderCluster() {
   // Encrypted multi-vendor Pipeline Cluster (Apple MLX + NVIDIA CUDA + AMD ROCm)
   const pipeline = state.pipeline;
   if (pipeline) {
-    for (const key of ['pipeline_helper', 'pipeline_shielded', 'pipeline_symmetric_access']) {
+    for (const key of ['pipeline_helper', 'pipeline_public_helper', 'pipeline_use_public_swarm', 'pipeline_shielded', 'pipeline_symmetric_access']) {
       if (!savingCluster.has(key)) $(`c-${key}`).checked = Boolean(settings[key]);
     }
     for (const key of ['pipeline_backend', 'pipeline_python', 'pipeline_model_dir', 'pipeline_draft_dir', 'pipeline_wire_dtype']) {
@@ -6381,10 +6387,21 @@ function renderCluster() {
     $('pipeline-helping').textContent = pipeline.helping.length
       ? pipeline.helping.map(h => `Serving layers ${h.start_layer ?? '?'}–${h.end_layer ?? '?'} of ${h.model ?? 'pending'} for ${machineName(h.peer_id)} (${h.backend}/${h.device}${h.shielded ? ', shielded' : ''}${h.coop_url ? ', co-op model available in your Chat' : ''})`).join('; ')
       : settings.pipeline_helper ? 'Ready for encrypted iroh QUIC pipeline streams from your paired machines' : 'Off';
+    const publicHelpersOnline = state.peers.filter(p => p.gpu_pool?.public);
+    const freePublic = publicHelpersOnline.filter(p => !p.gpu_pool.busy);
+    $('pipeline-public-helping').textContent = settings.pipeline_public_helper
+      ? (settings.public_network
+        ? 'Advertising your GPU on the Public Swarm (Shielded Privacy enforced; max 1 public session)'
+        : 'Turn on Public Swarm in the Public tab to advertise your GPU publicly')
+      : 'Let anyone on the public swarm pool layers on this GPU to run giant models together (Shielded Privacy enforced; max 1 public session).';
+    $('pipeline-public-gpus-note').textContent = publicHelpersOnline.length
+      ? `${plural(freePublic.length, 'Public Swarm GPU')} available now (${publicHelpersOnline.map(p => `${peerName(p)} · ${p.gpu_pool.label}${p.gpu_pool.busy ? ' [busy]' : ''}`).join(', ')})`
+      : 'No Public Swarm GPUs online yet — any peer that ticks "Lend this GPU to the Public Swarm" appears here automatically.';
     part('pipeline-helpers').html = cluster.machines.map(machine => `<label class="choice">
         <input type="checkbox" data-pipeline-helper="${esc(machine.peer_id)}"${(settings.pipeline_helpers ?? []).includes(machine.peer_id) ? ' checked' : ''}>
         <span class="choice-main"><strong>${esc(machineName(machine.peer_id))}</strong></span>
-      </label>`).join('') || '<p class="empty">Pair a machine first.</p>';
+      </label>`).join('') || (settings.pipeline_use_public_swarm ? '' : '<p class="empty">No paired machines yet — pair one above or tick Auto-pool with Public Swarm GPUs.</p>');
+    $('pipeline-helpers').hidden = !cluster.machines.length && Boolean(settings.pipeline_use_public_swarm);
     const env = pipeline.env;
     if (env) {
       const envTone = env.status === 'ready' ? 'ok' : env.status === 'installing' ? 'busy' : env.status === 'error' ? 'err' : '';
