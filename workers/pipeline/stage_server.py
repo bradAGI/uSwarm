@@ -279,7 +279,8 @@ class StageServer:
                     dcfg = dcfg_raw.get("text_config") or dcfg_raw
                     d_layers = int(dcfg["num_hidden_layers"])
                     self.draft_backend = _create_backend(self.backend.backend_name)
-                    d_extra = {"quantize_bits": 4} if self.draft_backend.backend_name in ("mlx", "torch") else {}
+                    # MLX 4-bit draft is hardware-accelerated on Metal; Torch CUDA draft runs fastest in BF16 + CUDA Graphs.
+                    d_extra = {"quantize_bits": 4} if self.draft_backend.backend_name == "mlx" else {}
                     self.draft_backend.open(str(draft_dir), 0, d_layers, **d_extra)
                 # Head-and-Tail Shielded Privacy Mode: also load the final layers + lm_head locally on Head!
                 if meta.get("tail_start_layer") is not None and meta.get("tail_end_layer") is not None:

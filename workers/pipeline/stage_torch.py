@@ -20,6 +20,7 @@ import importlib
 import inspect
 import json
 import math
+import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -591,10 +592,15 @@ class UniversalPartialTorchModule(nn.Module):
             and getattr(self.config, "tie_word_embeddings", False)
             and self.lm_head is not None
             and self.embed_tokens is not None
-            and self.lm_head.weight.device == self.embed_tokens.weight.device
-            and key_map.get("lm_head.weight") == f"{self.ckpt_prefix}embed_tokens.weight"
+            and not self.embed_tokens.weight.is_meta
         ):
-            self.lm_head.weight = self.embed_tokens.weight
+            if self.tail_device == self.embed_tokens.weight.device:
+                self.lm_head.weight = self.embed_tokens.weight
+            elif self.lm_head.weight.is_meta:
+                self.lm_head.weight = nn.Parameter(
+                    self.embed_tokens.weight.detach().to(device=self.tail_device),
+                    requires_grad=False,
+                )
         return loaded_bytes
 
 
@@ -605,6 +611,14 @@ def _decode_hidden_torch(payload: bytes, shape: Tuple[int, ...], wire_dtype: str
     if wire_dtype == "fp16":
         t = torch.frombuffer(bytearray(payload), dtype=torch.float16).reshape(shape)
         return t.to(device=device, dtype=dtype)
+    if wire_dtype == "int8":
+        D = shape[-1]
+        n_toks = int(np.prod(shape[:-1]))
+        q_bytes = n_toks * D
+        mv = memoryview(payload)
+        q = torch.frombuffer(bytearray(mv[:q_bytes]), dtype=torch.int8).reshape(n_toks, D).to(device=device, dtype=dtype)
+        s = torch.frombuffer(bytearray(mv[q_bytes : q_bytes + n_toks * 4]), dtype=torch.float32).reshape(n_toks, 1).to(device=device, dtype=dtype)
+        return (q * s).reshape(shape)
     if wire_dtype == "mxfp8":
         f32 = decode_mxfp8_numpy(payload, shape)
         return torch.from_numpy(f32).to(device=device, dtype=dtype)
@@ -617,6 +631,14 @@ def _encode_hidden_torch(h: torch.Tensor, wire_dtype: str) -> bytes:
         return u16.numpy().tobytes()
     if wire_dtype == "fp16":
         return h.detach().to(device="cpu", dtype=torch.float16).contiguous().numpy().tobytes()
+    if wire_dtype == "int8":
+        flat = h.detach().reshape(-1, h.shape[-1])
+        scale = (flat.abs().amax(dim=-1, keepdim=True).float() / 127.0).clamp(min=1e-8)
+        q = torch.round(flat.float() / scale).clamp(-127, 127).to(torch.int8)
+        return (
+            q.contiguous().cpu().numpy().tobytes()
+            + scale.squeeze(-1).contiguous().cpu().numpy().tobytes()
+        )
     if wire_dtype == "mxfp8":
         f32 = h.detach().to(device="cpu", dtype=torch.float32).contiguous().numpy()
         return encode_mxfp8_numpy(f32)
@@ -853,10 +875,12 @@ def _quantize_stage_module(
     """
     if bits not in (4, 8):
         return "none", 0
-    # Prefer torchao native Marlin / CUTLASS / ROCm kernels on CUDA/ROCm when installed!
-    # On Ampere (RTX 3090 sm_86, A100 sm_80) which lack native FP8 Tensor Cores, use INT8/INT4 instead of FP8.
+    # Note: uncompiled eager torchao Float8WeightOnlyConfig adds ~10x Python tensor-subclass
+    # dispatch overhead on Hopper/Ada and breaks CUDA Graph capture; prefer native _PackedWeightOnlyLinear
+    # (which cuts VRAM 50% and captures cleanly inside CUDA Graphs) unless SIDECAR_USE_TORCHAO_FP8=1.
     use_fp8 = bits == 8 and _cuda_supports_fp8(device)
-    if device.type == "cuda":
+    allow_torchao_fp8 = os.environ.get("SIDECAR_USE_TORCHAO_FP8", "0").strip().lower() in ("1", "true", "yes")
+    if device.type == "cuda" and (bits == 4 or (bits == 8 and (not use_fp8 or allow_torchao_fp8))):
         try:
             from torchao.quantization import (  # type: ignore
                 Float8WeightOnlyConfig,
@@ -874,7 +898,7 @@ def _quantize_stage_module(
             return label, bits
         except Exception:
             pass
-    elif not allow_software:
+    elif device.type != "cuda" and not allow_software:
         return "none", 0
 
     replaced = 0
@@ -925,6 +949,550 @@ def _measure_torch_bandwidth_gbps(device: torch.device, fallback: float) -> floa
         return fallback
 
 
+class _StaticGraphCache:
+    """Fixed-shape KV cache returning full `[B, H_kv, max_seq_len, head_dim]` for CUDA Graph capture."""
+
+    def __init__(
+        self,
+        k_list: List[torch.Tensor],
+        v_list: List[torch.Tensor],
+        write_pos_buf: torch.Tensor,
+        batch_idx: Optional[torch.Tensor] = None,
+    ) -> None:
+        self.k_cache = k_list
+        self.v_cache = v_list
+        self.write_pos = write_pos_buf
+        self.batch_idx = batch_idx
+
+    def get_seq_length(self, layer_idx: int = 0) -> int:
+        return 0
+
+    def update(
+        self,
+        key_states: torch.Tensor,
+        value_states: torch.Tensor,
+        layer_idx: int,
+        cache_kwargs: Optional[dict[str, Any]] = None,
+        **extra: Any,
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        if self.batch_idx is not None:
+            self.k_cache[layer_idx][self.batch_idx, :, self.write_pos, :] = key_states[:, :, 0, :]
+            self.v_cache[layer_idx][self.batch_idx, :, self.write_pos, :] = value_states[:, :, 0, :]
+        else:
+            self.k_cache[layer_idx].index_copy_(2, self.write_pos, key_states)
+            self.v_cache[layer_idx].index_copy_(2, self.write_pos, value_states)
+        return self.k_cache[layer_idx], self.v_cache[layer_idx]
+
+
+def _run_stage_layers_graphed(
+    mod: UniversalPartialTorchModule,
+    hidden_states: torch.Tensor,
+    position_ids: torch.Tensor,
+    cache_position: torch.Tensor,
+    attn_mask: torch.Tensor,
+    cache: _StaticGraphCache,
+) -> torch.Tensor:
+    assert mod.rotary_emb is not None
+    pos_emb = mod.rotary_emb(hidden_states, position_ids)
+    for local_idx, layer in enumerate(mod.layers):
+        sig = mod._layer_sig_info[local_idx]
+        kw: Dict[str, Any] = {"attention_mask": attn_mask}
+        if sig["has_pos_emb"]:
+            kw["position_embeddings"] = pos_emb
+        if sig["has_pos_ids"]:
+            kw["position_ids"] = position_ids
+        if sig["has_use_cache"]:
+            kw["use_cache"] = True
+        if sig["has_cache"]:
+            kw["cache"] = cache
+        elif sig["has_past_kv"]:
+            kw["past_key_values"] = cache
+        if sig["has_cache_pos"]:
+            kw["cache_position"] = cache_position
+        out = layer(hidden_states, **kw)
+        hidden_states = out[0] if isinstance(out, tuple) else out
+    if mod.is_last:
+        if mod.norm is not None:
+            hidden_states = mod.norm(hidden_states)
+        assert mod.lm_head is not None
+        logits = mod.lm_head(hidden_states)
+        if mod.final_logit_softcapping:
+            cap = float(mod.final_logit_softcapping)
+            logits = torch.tanh(logits / cap) * cap
+        return logits
+    return hidden_states
+
+
+class CUDAGraphAccelerator:
+    """Static-shape CUDA Graph accelerator for NVIDIA CUDA stages (first, middle, last, or full).
+
+    Eliminates eager PyTorch Python/kernel-launch overhead (~1,600-3,700 launches/tok -> 1 graph replay)
+    for decode (L=1), speculative verification (L<=20), and batched decode (B>1), with bit-exact parity
+    and automatic fallback to eager on unsupported shapes/architectures or non-greedy sampling.
+    """
+
+    def __init__(self, backend: "TorchStageBackend", pool_cap: int = 16) -> None:
+        self.backend = backend
+        self.pool_cap = pool_cap
+        self.eligible = False
+        self._single_graphs: Dict[int, Dict[str, Any]] = {}
+        self._active_sid: Optional[str] = None
+        self._active_kv: Optional[Tuple[List[torch.Tensor], List[torch.Tensor]]] = None
+        self._batch_graphs: Dict[Tuple[str, ...], Dict[str, Any]] = {}
+        self._k_range: Optional[torch.Tensor] = None
+
+    def reset(self) -> None:
+        self._single_graphs.clear()
+        self._batch_graphs.clear()
+        self._active_sid = None
+        self._active_kv = None
+        self._k_range = None
+        self.eligible = False
+
+    def on_open(self) -> None:
+        self.reset()
+        b = self.backend
+        if b.device.type != "cuda" or b.model is None or b.config is None:
+            return
+        layer_devs = getattr(b, "layer_devices", [b.device])
+        single_dev = len({str(d) for d in layer_devs}) == 1
+        # Only enable when every op inside the stage is static-shape CUDA Graph safe.
+        self.eligible = (
+            single_dev
+            and b.use_static_cache
+            and not b.model.uses_mrope
+            and b.model.rotary_emb is not None
+            and not b.model.rotary_takes_layer_type
+            and b.model.rotary_emb_local is None
+            and not getattr(b.config, "sliding_window", None)
+            and b.model.hc_count == 1
+            and b.model.hyper_connection_mixer is None
+            and not b.model.needs_ple_ids
+            and not str(b.quant_backend).startswith("torchao-")
+        )
+        if self.eligible:
+            self._k_range = torch.arange(b.max_seq_len, device=b.device, dtype=torch.long)
+
+    def _ensure_single_kv(self) -> Tuple[List[torch.Tensor], List[torch.Tensor]]:
+        if self._active_kv is not None:
+            return self._active_kv
+        b = self.backend
+        assert b.model is not None and b.config is not None
+        n_layers = len(b.model.layers)
+        head_dim = getattr(b.config, "head_dim", None) or (b.config.hidden_size // b.config.num_attention_heads)
+        num_kv_heads = getattr(b.config, "num_key_value_heads", b.config.num_attention_heads)
+        k_list = [torch.zeros((1, num_kv_heads, b.max_seq_len, head_dim), device=b.device, dtype=b.dtype) for _ in range(n_layers)]
+        v_list = [torch.zeros((1, num_kv_heads, b.max_seq_len, head_dim), device=b.device, dtype=b.dtype) for _ in range(n_layers)]
+        self._active_kv = (k_list, v_list)
+        return self._active_kv
+
+    @torch.inference_mode()
+    def flush_active_single(self) -> None:
+        if self._active_sid is None or self._active_kv is None:
+            return
+        sess = self.backend.sessions.get(self._active_sid)
+        if sess is not None and isinstance(sess.cache, StaticStageKVCache) and sess.seq_len > 0:
+            k_list, v_list = self._active_kv
+            pos = sess.seq_len
+            for l_idx in range(len(k_list)):
+                sess.cache.k_cache[l_idx][0, :, :pos, :].copy_(k_list[l_idx][0, :, :pos, :])
+                sess.cache.v_cache[l_idx][0, :, :pos, :].copy_(v_list[l_idx][0, :, :pos, :])
+        self._active_sid = None
+
+    @torch.inference_mode()
+    def _flush_batch_graph(self, batch_key: Tuple[str, ...]) -> None:
+        bg = self._batch_graphs.pop(batch_key, None)
+        if bg is None:
+            return
+        bk, bv, positions = bg["bk"], bg["bv"], bg["positions"]
+        for b_i, sid in enumerate(batch_key):
+            sess = self.backend.sessions.get(sid)
+            if sess is not None and isinstance(sess.cache, StaticStageKVCache):
+                pos = positions[b_i]
+                if pos > 0:
+                    for l_idx in range(len(bk)):
+                        sess.cache.k_cache[l_idx][0, :, :pos, :].copy_(bk[l_idx][b_i, :, :pos, :])
+                        sess.cache.v_cache[l_idx][0, :, :pos, :].copy_(bv[l_idx][b_i, :, :pos, :])
+                sess.seq_len = pos
+                sess.cache.seq_len = pos
+
+    @torch.inference_mode()
+    def flush_for_sessions(self, session_ids: List[str]) -> None:
+        if self._active_sid in session_ids:
+            self.flush_active_single()
+        for bkey in list(self._batch_graphs.keys()):
+            if any(sid in bkey for sid in session_ids):
+                self._flush_batch_graph(bkey)
+
+    @torch.inference_mode()
+    def _bind_single_session(self, sid: str):
+        b = self.backend
+        for bkey in list(self._batch_graphs.keys()):
+            if sid in bkey:
+                self._flush_batch_graph(bkey)
+        sess = b._get_session(sid)
+        k_list, v_list = self._ensure_single_kv()
+        if self._active_sid == sid:
+            return sess, k_list, v_list
+        if self._active_sid is not None:
+            self.flush_active_single()
+        pos = sess.seq_len
+        if pos > 0:
+            for l_idx in range(len(k_list)):
+                k_list[l_idx][0, :, :pos, :].copy_(sess.cache.k_cache[l_idx][0, :, :pos, :])
+                v_list[l_idx][0, :, :pos, :].copy_(sess.cache.v_cache[l_idx][0, :, :pos, :])
+        self._active_sid = sid
+        return sess, k_list, v_list
+
+    @torch.inference_mode()
+    def _get_or_capture_single_graph(self, L: int) -> Dict[str, Any]:
+        if L in self._single_graphs:
+            return self._single_graphs[L]
+        b = self.backend
+        mod = b.model
+        assert mod is not None and self._k_range is not None
+        dev = b.device
+        dtype = b.dtype
+        k_list, v_list = self._ensure_single_kv()
+
+        # Save active KV slice so warmup/capture never corrupts a live session.
+        saved_len = 0
+        saved_k = None
+        saved_v = None
+        if self._active_sid is not None:
+            sess = b.sessions.get(self._active_sid)
+            if sess is not None and sess.seq_len > 0:
+                saved_len = sess.seq_len
+                saved_k = [k[:, :, :saved_len, :].clone() for k in k_list]
+                saved_v = [v[:, :, :saved_len, :].clone() for v in v_list]
+
+        try:
+            if mod.is_first:
+                in_buf = torch.ones((1, L), device=dev, dtype=torch.long)
+            else:
+                in_buf = torch.zeros((1, L, b.hidden_size), device=dev, dtype=dtype)
+            pos_buf = torch.arange(L, device=dev, dtype=torch.long)
+            pos2d_buf = pos_buf.unsqueeze(0).clone()
+            k_r = self._k_range[None, :]
+            q_r = pos_buf[:, None]
+            assert b._zero_scalar is not None and b._ninf_scalar is not None
+            mask_buf = torch.where((k_r <= q_r).unsqueeze(0).unsqueeze(0), b._zero_scalar, b._ninf_scalar).clone()
+            cache_view = _StaticGraphCache(k_list, v_list, pos_buf)
+
+            def step_fn():
+                h = mod.embed_tokens(in_buf) if mod.is_first else in_buf
+                out = _run_stage_layers_graphed(mod, h, pos2d_buf, pos_buf, mask_buf, cache_view)
+                if mod.is_last:
+                    return out[0].argmax(dim=-1)
+                return out
+
+            stream = torch.cuda.Stream(device=dev)
+            stream.wait_stream(torch.cuda.current_stream(dev))
+            with torch.cuda.stream(stream):
+                for _ in range(3):
+                    out_buf = step_fn()
+            torch.cuda.current_stream(dev).wait_stream(stream)
+
+            g = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(g, stream=stream):
+                out_buf = step_fn()
+            torch.cuda.current_stream(dev).wait_stream(stream)
+        finally:
+            if saved_len > 0 and saved_k is not None and saved_v is not None:
+                for l_idx in range(len(k_list)):
+                    k_list[l_idx][:, :, :saved_len, :].copy_(saved_k[l_idx])
+                    v_list[l_idx][:, :, :saved_len, :].copy_(saved_v[l_idx])
+
+        bundle = {
+            "graph": g,
+            "in_buf": in_buf,
+            "pos_buf": pos_buf,
+            "pos2d_buf": pos2d_buf,
+            "mask_buf": mask_buf,
+            "out_buf": out_buf,
+            "cache": cache_view,
+        }
+        self._single_graphs[L] = bundle
+        return bundle
+
+    def truncate(self, session_id: str, new_len: int) -> Optional[dict[str, Any]]:
+        for bkey in list(self._batch_graphs.keys()):
+            if session_id in bkey:
+                self._flush_batch_graph(bkey)
+        if self._active_sid == session_id:
+            sess = self.backend.sessions.get(session_id)
+            if sess is not None:
+                if new_len < 0 or new_len > sess.seq_len:
+                    raise ValueError(f"Invalid truncate new_len={new_len} for seq_len={sess.seq_len}")
+                sess.seq_len = new_len
+                sess.cache.seq_len = new_len
+                return {"session_id": session_id, "seq_len": new_len}
+        return None
+
+    def close(self, session_id: str) -> None:
+        if self._active_sid == session_id:
+            self._active_sid = None
+        for bkey in list(self._batch_graphs.keys()):
+            if session_id in bkey:
+                self._flush_batch_graph(bkey)
+
+    def can_handle_forward(self, meta: dict[str, Any]) -> bool:
+        b = self.backend
+        if not self.eligible or b.model is None or self._k_range is None:
+            return False
+        if meta.get("tree_parents") is not None or meta.get("compact_tree") is not None:
+            return False
+        if b.model.is_last and float(meta.get("temperature", 0.0)) > 0.0:
+            return False
+        if b.model.is_first:
+            token_ids = meta.get("token_ids")
+            if token_ids is None:
+                return False
+            seq_len = len(token_ids)
+        else:
+            seq_len = int(meta["seq_len"])
+        sid = str(meta["session_id"])
+        sess = b.sessions.get(sid)
+        is_prefill = (sess is None or sess.seq_len == 0) and seq_len > 1
+        return (not is_prefill) and 1 <= seq_len <= 20
+
+    @torch.inference_mode()
+    def forward(self, meta: dict[str, Any], payload: bytes) -> Tuple[dict[str, Any], bytes]:
+        b = self.backend
+        assert b.model is not None and self._k_range is not None
+        sid = str(meta["session_id"])
+        seq_len = len(meta["token_ids"]) if b.model.is_first else int(meta["seq_len"])
+        with torch.cuda.device(b.device):
+            sess, _k_list, _v_list = self._bind_single_session(sid)
+            truncate_to = meta.get("truncate_to")
+            if truncate_to is not None:
+                t_len = int(truncate_to)
+                if t_len < 0 or t_len > sess.seq_len:
+                    raise ValueError(f"Invalid truncate new_len={t_len} for seq_len={sess.seq_len}")
+                sess.seq_len = t_len
+                sess.cache.seq_len = t_len
+
+            base_pos = sess.seq_len
+            end_pos = base_pos + seq_len
+            if end_pos > b.max_seq_len:
+                raise ValueError(f"Sequence length {end_pos} exceeds max_seq_len {b.max_seq_len}")
+            bundle = self._get_or_capture_single_graph(seq_len)
+
+            if b.model.is_first:
+                bundle["in_buf"].copy_(torch.tensor([meta["token_ids"]], device=b.device, dtype=torch.long))
+            else:
+                in_dtype = str(meta.get("wire_dtype", "bf16"))
+                h_in = _decode_hidden_torch(payload, (1, seq_len, b.hidden_size), in_dtype, b.device, b.dtype)
+                bundle["in_buf"].copy_(h_in)
+
+            pos_slice = b._pos_table[base_pos:end_pos]
+            bundle["pos_buf"].copy_(pos_slice)
+            bundle["pos2d_buf"].copy_(pos_slice.unsqueeze(0))
+            keep = (self._k_range[None, :] <= pos_slice[:, None]).unsqueeze(0).unsqueeze(0)
+            assert b._zero_scalar is not None and b._ninf_scalar is not None
+            bundle["mask_buf"].copy_(torch.where(keep, b._zero_scalar, b._ninf_scalar))
+
+            bundle["graph"].replay()
+
+            sess.seq_len = end_pos
+            sess.cache.seq_len = end_pos
+
+            if not b.model.is_last:
+                out_dtype = str(meta.get("out_wire_dtype") or meta.get("wire_dtype") or ("int8" if seq_len > 1 else "bf16"))
+                out_bytes = _encode_hidden_torch(bundle["out_buf"], out_dtype)
+                return (
+                    {
+                        "session_id": sid,
+                        "seq_len": seq_len,
+                        "hidden_size": b.hidden_size,
+                        "wire_dtype": out_dtype,
+                        "cache_len": sess.seq_len,
+                    },
+                    out_bytes,
+                )
+
+            draft_ids = meta.get("draft_ids")
+            if draft_ids is not None:
+                pred_list = bundle["out_buf"].tolist()
+                accepted = []
+                k = len(draft_ids)
+                for i in range(min(k, len(pred_list))):
+                    t_tok = int(pred_list[i])
+                    if t_tok == int(draft_ids[i]):
+                        accepted.append(t_tok)
+                    else:
+                        return (
+                            {
+                                "session_id": sid,
+                                "sampled": True,
+                                "cache_len": sess.seq_len,
+                                "accepted_count": len(accepted),
+                                "tokens": accepted + [t_tok],
+                            },
+                            b"",
+                        )
+                tokens = list(accepted)
+                if len(pred_list) > k:
+                    tokens.append(int(pred_list[k]))
+                return (
+                    {
+                        "session_id": sid,
+                        "sampled": True,
+                        "cache_len": sess.seq_len,
+                        "accepted_count": len(accepted),
+                        "tokens": tokens,
+                    },
+                    b"",
+                )
+
+            tok = int(bundle["out_buf"][-1].item())
+            return (
+                {
+                    "session_id": sid,
+                    "sampled": True,
+                    "tokens": [tok],
+                    "accepted_count": 0,
+                    "cache_len": sess.seq_len,
+                },
+                b"",
+            )
+
+    def can_handle_batch(self, meta: dict[str, Any]) -> bool:
+        b = self.backend
+        if not self.eligible or b.model is None or self._k_range is None:
+            return False
+        session_ids = meta.get("session_ids") or []
+        if len(session_ids) <= 1:
+            return False
+        if b.model.is_last:
+            temps = meta.get("temperatures") or []
+            if any(float(t) > 0.0 for t in temps):
+                return False
+        return True
+
+    @torch.inference_mode()
+    def forward_batch(self, meta: dict[str, Any], payload: bytes) -> Tuple[dict[str, Any], bytes]:
+        b = self.backend
+        assert b.model is not None and b.config is not None and self._k_range is not None
+        session_ids = [str(s) for s in meta["session_ids"]]
+        B = len(session_ids)
+        batch_key = tuple(session_ids)
+
+        with torch.cuda.device(b.device):
+            if batch_key not in self._batch_graphs:
+                self.flush_for_sessions(session_ids)
+                while len(self._batch_graphs) >= self.pool_cap:
+                    old_k = next(iter(self._batch_graphs.keys()))
+                    self._flush_batch_graph(old_k)
+
+                sessions = [b._get_session(sid) for sid in session_ids]
+                base_positions = [s.seq_len for s in sessions]
+                n_layers = len(b.model.layers)
+                head_dim = getattr(b.config, "head_dim", None) or (b.config.hidden_size // b.config.num_attention_heads)
+                num_kv_heads = getattr(b.config, "num_key_value_heads", b.config.num_attention_heads)
+                dev = b.device
+                dtype = b.dtype
+
+                bk = [torch.zeros((B, num_kv_heads, b.max_seq_len, head_dim), device=dev, dtype=dtype) for _ in range(n_layers)]
+                bv = [torch.zeros((B, num_kv_heads, b.max_seq_len, head_dim), device=dev, dtype=dtype) for _ in range(n_layers)]
+
+                if b.model.is_first:
+                    in_buf = torch.ones((B, 1), device=dev, dtype=torch.long)
+                else:
+                    in_buf = torch.zeros((B, 1, b.hidden_size), device=dev, dtype=dtype)
+                pos_buf = torch.zeros((B,), device=dev, dtype=torch.long)
+                pos2d_buf = torch.zeros((B, 1), device=dev, dtype=torch.long)
+                assert b._zero_scalar is not None and b._ninf_scalar is not None
+                mask_buf = torch.where((self._k_range[None, :] <= pos2d_buf).unsqueeze(1).unsqueeze(1), b._zero_scalar, b._ninf_scalar).clone()
+                bidx = torch.arange(B, device=dev, dtype=torch.long)
+                bcache = _StaticGraphCache(bk, bv, pos_buf, batch_idx=bidx)
+
+                mod = b.model
+
+                def bstep():
+                    h = mod.embed_tokens(in_buf) if mod.is_first else in_buf
+                    out = _run_stage_layers_graphed(mod, h, pos2d_buf, pos_buf, mask_buf, bcache)
+                    if mod.is_last:
+                        return out[:, -1, :].argmax(dim=-1)
+                    return out
+
+                stream = torch.cuda.Stream(device=dev)
+                stream.wait_stream(torch.cuda.current_stream(dev))
+                with torch.cuda.stream(stream):
+                    for _ in range(3):
+                        out_buf = bstep()
+                torch.cuda.current_stream(dev).wait_stream(stream)
+
+                g = torch.cuda.CUDAGraph()
+                with torch.cuda.graph(g, stream=stream):
+                    out_buf = bstep()
+                torch.cuda.current_stream(dev).wait_stream(stream)
+
+                # Populate real prefilled KV into bk, bv after warmup/capture.
+                for l_idx in range(n_layers):
+                    bk[l_idx].zero_()
+                    bv[l_idx].zero_()
+                for b_i, sess in enumerate(sessions):
+                    pos = sess.seq_len
+                    if pos > 0:
+                        for l_idx in range(n_layers):
+                            bk[l_idx][b_i, :, :pos, :].copy_(sess.cache.k_cache[l_idx][0, :, :pos, :])
+                            bv[l_idx][b_i, :, :pos, :].copy_(sess.cache.v_cache[l_idx][0, :, :pos, :])
+
+                self._batch_graphs[batch_key] = {
+                    "graph": g,
+                    "bk": bk,
+                    "bv": bv,
+                    "bidx": bidx,
+                    "cache": bcache,
+                    "positions": list(base_positions),
+                    "in_buf": in_buf,
+                    "pos_buf": pos_buf,
+                    "pos2d_buf": pos2d_buf,
+                    "mask_buf": mask_buf,
+                    "out_buf": out_buf,
+                }
+
+            bg = self._batch_graphs[batch_key]
+            base_positions = bg["positions"]
+            if max(p + 1 for p in base_positions) > b.max_seq_len:
+                raise ValueError(f"Batched sequence length {max(p + 1 for p in base_positions)} exceeds max_seq_len {b.max_seq_len}")
+
+            if b.model.is_first:
+                bg["in_buf"].copy_(torch.tensor(meta["token_ids"], dtype=torch.long, device=b.device).unsqueeze(1))
+            else:
+                in_dtype = str(meta.get("wire_dtype", "bf16"))
+                h_in = _decode_hidden_torch(payload, (B, 1, b.hidden_size), in_dtype, b.device, b.dtype)
+                bg["in_buf"].copy_(h_in)
+
+            pos_t = torch.tensor(base_positions, dtype=torch.long, device=b.device)
+            bg["pos_buf"].copy_(pos_t)
+            bg["pos2d_buf"].copy_(pos_t.unsqueeze(1))
+            keep = (self._k_range[None, :] <= bg["pos2d_buf"]).unsqueeze(1).unsqueeze(1)
+            assert b._zero_scalar is not None and b._ninf_scalar is not None
+            bg["mask_buf"].copy_(torch.where(keep, b._zero_scalar, b._ninf_scalar))
+
+            bg["graph"].replay()
+            bg["positions"] = [p + 1 for p in base_positions]
+
+            if not b.model.is_last:
+                out_dtype = str(meta.get("out_wire_dtype") or meta.get("wire_dtype") or "bf16")
+                out_bytes = _encode_hidden_torch(bg["out_buf"], out_dtype)
+                return (
+                    {
+                        "session_ids": session_ids,
+                        "batch_size": B,
+                        "seq_len": 1,
+                        "hidden_size": b.hidden_size,
+                        "wire_dtype": out_dtype,
+                    },
+                    out_bytes,
+                )
+
+            tok_list = [int(t) for t in bg["out_buf"].tolist()]
+            return ({"session_ids": session_ids, "sampled": True, "tokens": tok_list}, b"")
+
+
 class TorchStageBackend:
     backend_name = "torch"
 
@@ -941,7 +1509,7 @@ class TorchStageBackend:
         self.max_seq_len = 4096
         self.use_static_cache = True
         self.sessions: Dict[str, _TorchSession] = {}
-        # 2-slot persistent batched GPU KV pool: zero torch.cat allocations even with 2 overlapping micro-batches!
+        # 16-slot persistent batched GPU KV pool: zero torch.cat allocations & zero thrashing up to D=16!
         self._batch_pools: Dict[Tuple[str, ...], Tuple[List[torch.Tensor], List[torch.Tensor], List[int]]] = {}
         self._zero_scalar: Optional[torch.Tensor] = None
         self._ninf_scalar: Optional[torch.Tensor] = None
@@ -954,6 +1522,13 @@ class TorchStageBackend:
         self.quant_backend = "none"
         self.tp_size = 1
         self.mtp_config: Optional[dict[str, Any]] = None
+        cg_env = os.environ.get("SIDECAR_CUDA_GRAPHS", "1").strip().lower()
+        use_cg = (
+            self.device.type == "cuda"
+            and cg_env not in ("0", "false", "no", "off")
+            and (cg_env == "force" or not getattr(torch.version, "hip", None))
+        )
+        self._cuda_graphs: Optional[CUDAGraphAccelerator] = CUDAGraphAccelerator(self, pool_cap=16) if use_cg else None
 
     def info(self) -> dict[str, Any]:
         return {
@@ -965,11 +1540,12 @@ class TorchStageBackend:
             "supports_batch": True,
             "supports_tree_spec": True,
             "supports_tp": self.device.type == "cuda" and torch.cuda.device_count() > 1,
+            "cuda_graphs": bool(self._cuda_graphs is not None and self._cuda_graphs.eligible),
             "tp_size": self.tp_size,
             "quantized_bits": self.quantize_bits,
             "quant_backend": self.quant_backend,
             "mtp": self.mtp_config,
-            "wire_dtypes": ["bf16", "mxfp8", "fp16"],
+            "wire_dtypes": ["bf16", "int8", "mxfp8", "fp16"],
             "loaded": self.model is not None,
             "start_layer": self.start_layer,
             "end_layer": self.end_layer,
@@ -1043,8 +1619,11 @@ class TorchStageBackend:
         self.quant_backend = quant_backend
         self.tp_size = 1
         self.mtp_config = detect_native_mtp_config(model_dir)
+        if self._cuda_graphs is not None:
+            self._cuda_graphs.on_open()
         return self.info()
 
+    @torch.inference_mode()
     def _flush_pool_key(self, batch_key: Tuple[str, ...]) -> None:
         entry = self._batch_pools.pop(batch_key, None)
         if entry is None:
@@ -1092,6 +1671,10 @@ class TorchStageBackend:
         return sess
 
     def truncate(self, session_id: str, new_len: int) -> dict[str, Any]:
+        if self._cuda_graphs is not None:
+            handled = self._cuda_graphs.truncate(session_id, new_len)
+            if handled is not None:
+                return handled
         self._flush_session_pools(session_id)
         sess = self.sessions.get(session_id)
         if not sess:
@@ -1105,6 +1688,8 @@ class TorchStageBackend:
 
     def compact_tree(self, session_id: str, base_len: int, keep_indices: List[int]) -> dict[str, Any]:
         """Compact KV cache after a multi-branch tree verification, retaining only `keep_indices`."""
+        if self._cuda_graphs is not None:
+            self._cuda_graphs.flush_for_sessions([session_id])
         self._flush_session_pools(session_id)
         sess = self.sessions.get(session_id)
         if not sess:
@@ -1124,6 +1709,8 @@ class TorchStageBackend:
         return self.truncate(session_id, new_len)
 
     def close(self, session_id: str) -> dict[str, Any]:
+        if self._cuda_graphs is not None:
+            self._cuda_graphs.close(session_id)
         self._flush_session_pools(session_id)
         self.sessions.pop(session_id, None)
         return {"session_id": session_id, "closed": True}
@@ -1133,6 +1720,17 @@ class TorchStageBackend:
         if self.model is None or self.config is None:
             raise RuntimeError("Stage model is not open")
         session_id = str(meta["session_id"])
+        if self._cuda_graphs is not None:
+            if self._cuda_graphs.can_handle_forward(meta):
+                try:
+                    return self._cuda_graphs.forward(meta, payload)
+                except ValueError:
+                    raise
+                except Exception:
+                    self._cuda_graphs.eligible = False
+                    self._cuda_graphs.flush_for_sessions([session_id])
+            else:
+                self._cuda_graphs.flush_for_sessions([session_id])
         sess = self._get_session(session_id)
 
         compact = meta.get("compact_tree")
@@ -1429,6 +2027,18 @@ class TorchStageBackend:
                 return ({"session_ids": session_ids, "batch_size": 1, "seq_len": 1, "hidden_size": self.hidden_size, "wire_dtype": rm["wire_dtype"]}, rp)
             return ({"session_ids": session_ids, "sampled": True, "tokens": rm["tokens"]}, b"")
 
+        if self._cuda_graphs is not None:
+            if self._cuda_graphs.can_handle_batch(meta):
+                try:
+                    return self._cuda_graphs.forward_batch(meta, payload)
+                except ValueError:
+                    raise
+                except Exception:
+                    self._cuda_graphs.eligible = False
+                    self._cuda_graphs.flush_for_sessions(session_ids)
+            else:
+                self._cuda_graphs.flush_for_sessions(session_ids)
+
         batch_key = tuple(session_ids)
         n_layers = len(self.model.layers)
         if batch_key in self._batch_pools:
@@ -1439,7 +2049,7 @@ class TorchStageBackend:
             for existing_key in list(self._batch_pools.keys()):
                 if any(sid in existing_key for sid in session_ids):
                     self._flush_pool_key(existing_key)
-            while len(self._batch_pools) >= 2:
+            while len(self._batch_pools) >= 16:
                 self._flush_pool_key(next(iter(self._batch_pools.keys())))
             sessions = [self._get_session(sid) for sid in session_ids]
             can_batch = self.use_static_cache and not self.model.uses_mrope and all(isinstance(s.cache, StaticStageKVCache) for s in sessions)

@@ -233,6 +233,13 @@ def _decode_hidden_mlx(payload: bytes, shape: Tuple[int, ...], wire_dtype: str) 
         return mx.array(mv.cast("H", shape)).view(mx.bfloat16)
     if wire_dtype == "fp16":
         return mx.array(mv.cast("e", shape)).astype(mx.bfloat16)
+    if wire_dtype == "int8":
+        D = shape[-1]
+        n_toks = int(np.prod(shape[:-1]))
+        q_bytes = n_toks * D
+        q = mx.array(mv[:q_bytes].cast("b", (n_toks, D))).astype(mx.float32)
+        sc = mx.array(mv[q_bytes : q_bytes + n_toks * 4].cast("f", (n_toks, 1)))
+        return (q * sc).astype(mx.bfloat16).reshape(shape)
     if wire_dtype == "mxfp8":
         B, L, D = shape
         q_bytes = B * L * D
@@ -252,6 +259,13 @@ def _encode_hidden_mlx(h: mx.array, wire_dtype: str) -> bytes:
         f16 = mx.contiguous(h.astype(mx.float16))
         mx.eval(f16)
         return memoryview(f16).cast("B").tobytes()
+    if wire_dtype == "int8":
+        flat = h.reshape(-1, h.shape[-1]).astype(mx.float32)
+        sc = mx.maximum(mx.max(mx.abs(flat), axis=-1, keepdims=True) / mx.array(127.0, dtype=mx.float32), mx.array(1e-8, dtype=mx.float32))
+        q = mx.contiguous(mx.clip(mx.round(flat / sc), -127.0, 127.0).astype(mx.int8))
+        sc_1d = mx.contiguous(sc.reshape(-1).astype(mx.float32))
+        mx.eval(q, sc_1d)
+        return memoryview(q).cast("B").tobytes() + memoryview(sc_1d).cast("B").tobytes()
     if wire_dtype == "mxfp8":
         q, sc = mx.quantize(h, group_size=32, bits=8, mode="mxfp8")
         q, sc = mx.contiguous(q), mx.contiguous(sc)
@@ -298,7 +312,7 @@ class MLXStageBackend:
         self.model: Optional[UniversalPartialMLXModel] = None
         self.config: Optional[dict[str, Any]] = None
         self.sessions: Dict[str, List[Any]] = {}
-        # 2-slot persistent batch cache pool: supports 2 overlapping micro-batches in flight with ZERO merge/extract!
+        # 16-slot persistent batch cache pool: supports deep pipeline overlap (D=2..16) with ZERO merge/extract thrashing!
         self._batch_pools: Dict[Tuple[str, ...], List[Any]] = {}
         self.start_layer = 0
         self.end_layer = 0
@@ -323,7 +337,7 @@ class MLXStageBackend:
             "tp_size": self.tp_size,
             "quantized_bits": self.quantize_bits,
             "mtp": self.mtp_config,
-            "wire_dtypes": ["bf16", "mxfp8", "fp16"],
+            "wire_dtypes": ["bf16", "int8", "mxfp8", "fp16"],
             "loaded": self.model is not None,
             "start_layer": self.start_layer,
             "end_layer": self.end_layer,
@@ -640,11 +654,11 @@ class MLXStageBackend:
             # HOT PATH: ZERO merge, ZERO extract, ZERO CPU sync! Directly reuse live BatchKVCache on Metal!
             batch_caches = self._batch_pools[batch_key]
         else:
-            # Flush only any pool that shares a session (or evict oldest if >2 active pools).
+            # Flush only any pool that shares a session (or evict oldest if >16 active pools).
             for existing_key in list(self._batch_pools.keys()):
                 if any(sid in existing_key for sid in session_ids):
                     self._flush_pool_key(existing_key)
-            while len(self._batch_pools) >= 2:
+            while len(self._batch_pools) >= 16:
                 oldest_key = next(iter(self._batch_pools.keys()))
                 self._flush_pool_key(oldest_key)
             per_session_caches = [self._get_cache(sid) for sid in session_ids]

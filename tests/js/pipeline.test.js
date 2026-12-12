@@ -294,10 +294,13 @@ test('pipeline-tuner scales speculative k* across LAN/Metro/Regional/Cross-Count
   assert.ok(kWan >= kMetro && kMetro >= kLan, `Expected monotonic k* across RTT: LAN=${kLan}, Metro=${kMetro}, WAN=${kWan}`);
   assert.ok(kWan >= 5, `Expected high k* on 80ms WAN, got ${kWan}`);
 
-  // Wire dtype selects lossless BF16 on fast links for 1-token small hidden, MXFP8 for multi-token or slow/wide models.
+  // Wire dtype selects lossless BF16 on fast links for 1-token small hidden, MXFP8/INT8 for multi-token or slow/wide models.
   assert.equal(selectWireDtype({ mode: 'auto', seqLen: 1, hiddenSize: 1024, linkMbps: 5000 }), 'bf16');
   assert.equal(selectWireDtype({ mode: 'auto', seqLen: 6, hiddenSize: 1024, linkMbps: 5000 }), 'mxfp8');
   assert.equal(selectWireDtype({ mode: 'auto', seqLen: 1, hiddenSize: 8192, linkMbps: 100 }), 'mxfp8');
+  assert.equal(selectWireDtype({ mode: 'auto', seqLen: 6, hiddenSize: 1024, linkMbps: 5000, preferInt8: true }), 'int8');
+  assert.equal(selectWireDtype({ mode: 'auto', seqLen: 1, hiddenSize: 8192, linkMbps: 100, preferInt8: true }), 'int8');
+  assert.equal(selectWireDtype({ mode: 'int8', seqLen: 1, hiddenSize: 1024, linkMbps: 5000 }), 'int8');
 
   // Prefill chunk size adapts to link Mbps.
   assert.ok(selectPrefillChunkSize({ linkMbps: 5000, hiddenSize: 1024 }) > selectPrefillChunkSize({ linkMbps: 50, hiddenSize: 4096 }));

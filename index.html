@@ -1129,8 +1129,9 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 
         <label for="c-pipeline_wire_dtype">Activation wire format</label>
         <select id="c-pipeline_wire_dtype" data-cluster-setting="pipeline_wire_dtype">
-          <option value="auto">Auto (lossless BF16 decode + compact prefill)</option>
+          <option value="auto">Auto (lossless BF16 decode + fast 8-bit prefill/batch)</option>
           <option value="bf16">Lossless BF16 everywhere</option>
+          <option value="int8">Fast GPU INT8 everywhere</option>
           <option value="mxfp8">Compact MXFP8 everywhere</option>
         </select>
 

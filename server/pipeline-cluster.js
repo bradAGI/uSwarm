@@ -407,7 +407,9 @@ class PipelineReplica {
 
   #wireForSeqLen(seqLen) {
     const hidden = this.#stages[0]?.info?.hidden_size || this.#modelInfo.hiddenSize || 1024;
-    return this.#tuner.chooseWireDtype(this.#wireDtype, seqLen, hidden);
+    const allSupportInt8 = this.#stages.length > 0 && this.#stages.every(s => Array.isArray(s.info?.wire_dtypes) && s.info.wire_dtypes.includes('int8'));
+    const hasTorchStage = this.#stages.some(s => s.info?.backend === 'torch');
+    return this.#tuner.chooseWireDtype(this.#wireDtype, seqLen, hidden, { preferInt8: allSupportInt8 && hasTorchStage });
   }
 
   async #forwardAllStages(sessionId, { tokenIds, truncateTo = null, compactTree = null, treeParents = null, treeTokens = null, draftIds = null, decodePrevIds = null, temperature = 0, topP = 1, seed = null, onDecodedDelta = null }) {

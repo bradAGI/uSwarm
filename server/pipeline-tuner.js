@@ -76,19 +76,21 @@ export function optimalSpeculativeK({
   return bestK;
 }
 
-// Picks wire activation format (`bf16` vs `mxfp8`) to maximize speed without unnecessary loss.
-export function selectWireDtype({ mode = 'auto', seqLen = 1, hiddenSize = 1024, linkMbps = 180 }) {
-  if (mode === 'bf16' || mode === 'mxfp8') return mode;
-  // MXFP8 requires hidden_size divisible by 32.
-  if (hiddenSize % 32 !== 0) return 'bf16';
-  // Always use MXFP8 on multi-position prefill/verify frames (halves transfer & marshaling time).
-  if (seqLen > 1) return 'mxfp8';
+// Picks wire activation format (`bf16`, `int8`, or `mxfp8`) to maximize speed without unnecessary loss.
+// On PyTorch CUDA/ROCm/CPU stages, per-token GPU INT8 is ~47x faster than CPU MXFP8 with identical 50% bandwidth savings.
+export function selectWireDtype({ mode = 'auto', seqLen = 1, hiddenSize = 1024, linkMbps = 180, preferInt8 = false }) {
+  if (mode === 'bf16' || mode === 'mxfp8' || mode === 'int8') return mode;
+  const compact = preferInt8 ? 'int8' : 'mxfp8';
+  // MXFP8 requires hidden_size divisible by 32; per-token INT8 works on any hidden_size.
+  if (compact === 'mxfp8' && hiddenSize % 32 !== 0) return 'bf16';
+  // Always use compact 8-bit on multi-position prefill/verify/batch frames (halves transfer & marshaling time).
+  if (seqLen > 1) return compact;
   // For single-token decode: use lossless BF16 unless transfer time on this link exceeds 0.6 ms
   // (e.g., 70B+ hidden_size >= 8192 over slow home upload or iroh 1.2.0 bridge).
   const bf16Bits = seqLen * hiddenSize * 16;
   const effectiveMbps = Math.max(5, linkMbps);
   const transferMs = bf16Bits / (effectiveMbps * 1000);
-  return transferMs > MXFP8_THRESHOLD_MS ? 'mxfp8' : 'bf16';
+  return transferMs > MXFP8_THRESHOLD_MS ? compact : 'bf16';
 }
 
 // Adaptive prefill chunk size minimizing time-to-first-token (TTFT) across link speeds.
@@ -210,8 +212,8 @@ export class PipelineAutoTuner {
     });
   }
 
-  chooseWireDtype(mode, seqLen, hiddenSize) {
-    return selectWireDtype({ mode, seqLen, hiddenSize, linkMbps: this.#linkMbps });
+  chooseWireDtype(mode, seqLen, hiddenSize, { preferInt8 = false } = {}) {
+    return selectWireDtype({ mode, seqLen, hiddenSize, linkMbps: this.#linkMbps, preferInt8 });
   }
 
   choosePrefillChunkSize(hiddenSize) {

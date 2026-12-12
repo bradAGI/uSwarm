@@ -15,6 +15,7 @@ Thunderbolt, and direct-IP WAN links while maintaining full end-to-end encryptio
 from __future__ import annotations
 
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import hmac
 import json
@@ -32,6 +33,7 @@ from typing import Any, Callable, Deque, Optional, Tuple
 from wire import (
     FRAME_HDR,
     OP_ERROR,
+    OP_FORWARD_BATCH,
     OP_OK,
     write_frame,
 )
@@ -227,6 +229,7 @@ class DirectTensorServer:
 
     def _serve_conn(self, raw_conn: socket.socket) -> None:
         tls_conn: Optional[ssl.SSLSocket] = None
+        pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="sidecar-direct-disp")
         try:
             raw_conn.settimeout(5.0)
             tls_conn = self._ctx.wrap_socket(raw_conn, server_side=True)
@@ -238,19 +241,54 @@ class DirectTensorServer:
                 return
             tls_conn.sendall(b"OK")
             tls_conn.settimeout(None)
-            while not self._closed:
+
+            # Ordered concurrent OP_FORWARD_BATCH dispatch: allows middle stages in 3+ GPU chains
+            # to read and start Micro-Batch B while Micro-Batch A is in transit downstream, while
+            # emitting replies in strict FIFO sequence order.
+            out_cond = threading.Condition()
+            ready: dict[int, Tuple[int, dict[str, Any], bytes]] = {}
+            next_write_seq = 0
+            conn_broken = False
+
+            def _run_and_emit(seq_id: int, f_op: int, f_meta: dict[str, Any], f_payload: bytes) -> None:
+                nonlocal next_write_seq, conn_broken
+                try:
+                    res = self._handler(f_op, f_meta, f_payload)
+                except Exception as err:
+                    res = (OP_ERROR, {"error": str(err)}, b"")
+                with out_cond:
+                    ready[seq_id] = res
+                    while next_write_seq in ready:
+                        o_op, o_meta, o_pay = ready.pop(next_write_seq)
+                        next_write_seq += 1
+                        if not conn_broken and tls_conn is not None:
+                            try:
+                                write_direct_frame(tls_conn, o_op, o_meta, o_pay)
+                            except Exception:
+                                conn_broken = True
+                    out_cond.notify_all()
+
+            seq = 0
+            while not self._closed and not conn_broken:
                 frame = read_direct_frame(tls_conn)
                 if frame is None:
                     break
                 op, meta, payload = frame
-                try:
-                    out_op, out_meta, out_payload = self._handler(op, meta, payload)
-                except Exception as err:
-                    out_op, out_meta, out_payload = OP_ERROR, {"error": str(err)}, b""
-                write_direct_frame(tls_conn, out_op, out_meta, out_payload)
+                cur_seq = seq
+                seq += 1
+                if op == OP_FORWARD_BATCH:
+                    pool.submit(_run_and_emit, cur_seq, op, meta, payload)
+                else:
+                    # Wait for earlier pipelined batches on this socket to finish before running
+                    # control or single-session ops so session state stays strictly ordered.
+                    with out_cond:
+                        while next_write_seq < cur_seq and not conn_broken:
+                            out_cond.wait(timeout=0.002)
+                    _run_and_emit(cur_seq, op, meta, payload)
         except Exception:
             pass
         finally:
+            pool.shutdown(wait=False)
             try:
                 (tls_conn or raw_conn).close()
             except Exception:
@@ -280,10 +318,12 @@ def extract_direct_hosts(primary_host: str, hosts: Optional[list[str]] = None) -
 
 
 class DirectTensorClient:
-    """Full-duplex pipelined pinned-TLS client connecting one stage directly to the next stage's Python worker.
+    """Pooled pinned-TLS 1.3 client connecting one stage directly to the next stage's Python worker.
 
-    Allows 2-4 micro-batches to be in flight concurrently over ONE pinned TLS 1.3 socket so Stage 0
-    computes Micro-Batch B while Stage 1 computes Micro-Batch A (hiding WAN ping and doubling GPU utilization!).
+    Opens one warm pinned-TLS socket upfront (reused with zero handshakes for D=1 traffic) and
+    spawns dedicated per-lane sockets on demand (up to `max_lanes`) whenever concurrent micro-batches
+    are in flight. Each socket handles strictly one request/reply at a time — eliminating CPython
+    OpenSSL `SSLSocket` full-duplex reader/writer contention and head-of-line stalls at D=2..8!
     """
 
     def __init__(
@@ -294,16 +334,18 @@ class DirectTensorClient:
         auth_token: str,
         timeout_s: float = 0.6,
         hosts: Optional[list[str]] = None,
+        max_lanes: int = 8,
     ) -> None:
         self.port = int(port)
-        self._send_lock = threading.Lock()
-        self._pending_lock = threading.Lock()
-        self._pending: Deque[Tuple[threading.Event, list[Any]]] = deque()
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-        ctx.check_hostname = False
+        self._cert_sha256 = cert_sha256.lower()
+        self._auth_token = auth_token
+        self._timeout_s = float(timeout_s)
+        self._max_lanes = max(1, int(max_lanes))
+        self._ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        self._ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        self._ctx.check_hostname = False
         # Strict cryptographic verification is performed via exact DER SHA-256 pinning below.
-        ctx.verify_mode = ssl.CERT_NONE
+        self._ctx.verify_mode = ssl.CERT_NONE
 
         candidates = extract_direct_hosts(host, hosts)
         if not candidates:
@@ -314,104 +356,136 @@ class DirectTensorClient:
         t0 = 0.0
         for cand in candidates:
             try:
-                t_conn0 = time.perf_counter()
-                raw = socket.create_connection((cand, self.port), timeout=timeout_s)
-                tcp_rtt_ms = (time.perf_counter() - t_conn0) * 1000.0
-                _tune_socket(raw)
-                raw.settimeout(timeout_s)
-                sock_try = ctx.wrap_socket(raw, server_hostname="sidecar-tensor")
-                peer_der = sock_try.getpeercert(binary_form=True)
-                if not peer_der:
-                    sock_try.close()
-                    raise RuntimeError("Direct peer presented no TLS certificate")
-                got_sha = hashlib.sha256(peer_der).hexdigest()
-                if not hmac.compare_digest(got_sha, cert_sha256.lower()):
-                    sock_try.close()
-                    raise RuntimeError("Direct peer TLS certificate fingerprint mismatch")
-                sock_try.sendall(DIRECT_MAGIC + auth_token.encode("ascii"))
-                ack = _recv_exact(sock_try, 2)
-                if ack != b"OK":
-                    sock_try.close()
-                    raise RuntimeError("Direct peer auth token rejected")
-                sock_try.settimeout(None)
-                tls_sock = sock_try
+                tls_sock, t0 = self._dial_one(cand, self._timeout_s)
                 connected_host = cand
-                t0 = tcp_rtt_ms
                 break
             except Exception as err:
                 last_err = err
         if tls_sock is None:
             raise RuntimeError(f"Direct TLS connect failed across {candidates}: {last_err}")
+
         self.host = connected_host
-        self._sock = tls_sock
         self.rtt_ms = round(t0, 2)
         self._closed = False
         self._close_err: Optional[Exception] = None
-        self._reader = threading.Thread(target=self._reader_loop, name="sidecar-direct-reader", daemon=True)
-        self._reader.start()
+        self._pool_cond = threading.Condition()
+        self._idle: list[ssl.SSLSocket] = [tls_sock]
+        self._all_socks: set[ssl.SSLSocket] = {tls_sock}
+        self._creating = 0
 
-    def _fail_all(self, err: Exception) -> None:
-        self._close_err = err
-        with self._pending_lock:
-            while self._pending:
-                ev, slot = self._pending.popleft()
-                slot.append(("err", err))
-                ev.set()
-
-    def _reader_loop(self) -> None:
+    def _dial_one(self, cand: str, timeout_s: float) -> Tuple[ssl.SSLSocket, float]:
+        t_conn0 = time.perf_counter()
+        raw = socket.create_connection((cand, self.port), timeout=timeout_s)
+        tcp_rtt_ms = (time.perf_counter() - t_conn0) * 1000.0
+        _tune_socket(raw)
+        raw.settimeout(timeout_s)
+        sock_try = self._ctx.wrap_socket(raw, server_hostname="sidecar-tensor")
         try:
-            while not self._closed:
-                frame = read_direct_frame(self._sock)
-                if frame is None:
-                    self._fail_all(EOFError("Direct tensor peer disconnected"))
-                    break
-                rep_op, rep_meta, rep_payload = frame
-                with self._pending_lock:
-                    waiter = self._pending.popleft() if self._pending else None
-                if waiter is not None:
-                    ev, slot = waiter
-                    if rep_op == OP_ERROR:
-                        slot.append(("err", RuntimeError(rep_meta.get("error") or "Direct downstream stage error")))
-                    else:
-                        slot.append(("ok", (rep_meta, rep_payload)))
-                    ev.set()
-        except Exception as err:
-            if not self._closed:
-                self._fail_all(err)
-        finally:
-            self._closed = True
+            peer_der = sock_try.getpeercert(binary_form=True)
+            if not peer_der:
+                raise RuntimeError("Direct peer presented no TLS certificate")
+            got_sha = hashlib.sha256(peer_der).hexdigest()
+            if not hmac.compare_digest(got_sha, self._cert_sha256):
+                raise RuntimeError("Direct peer TLS certificate fingerprint mismatch")
+            sock_try.sendall(DIRECT_MAGIC + self._auth_token.encode("ascii"))
+            ack = _recv_exact(sock_try, 2)
+            if ack != b"OK":
+                raise RuntimeError("Direct peer auth token rejected")
+            sock_try.settimeout(None)
+            return sock_try, tcp_rtt_ms
+        except Exception:
+            try:
+                sock_try.close()
+            except Exception:
+                pass
+            raise
+
+    def _acquire_sock(self) -> ssl.SSLSocket:
+        while True:
+            need_dial = False
+            with self._pool_cond:
+                if self._closed:
+                    raise self._close_err or RuntimeError("Direct tensor link is closed")
+                if self._idle:
+                    # LIFO pop keeps the warmest TCP congestion window active!
+                    return self._idle.pop()
+                if len(self._all_socks) + self._creating < self._max_lanes:
+                    self._creating += 1
+                    need_dial = True
+                else:
+                    self._pool_cond.wait(timeout=0.05)
+                    continue
+            if need_dial:
+                try:
+                    # Give secondary lanes slightly more headroom over high-RTT WAN links.
+                    sock, _ = self._dial_one(self.host, max(self._timeout_s, 3.0))
+                except Exception:
+                    with self._pool_cond:
+                        self._creating -= 1
+                        self._pool_cond.notify()
+                    raise
+                with self._pool_cond:
+                    self._creating -= 1
+                    if self._closed:
+                        try:
+                            sock.close()
+                        except Exception:
+                            pass
+                        self._pool_cond.notify_all()
+                        raise self._close_err or RuntimeError("Direct tensor link is closed")
+                    self._all_socks.add(sock)
+                    return sock
+
+    def _release_sock(self, sock: ssl.SSLSocket, broken: bool = False) -> None:
+        with self._pool_cond:
+            if broken or self._closed:
+                self._all_socks.discard(sock)
+                try:
+                    sock.close()
+                except Exception:
+                    pass
+            else:
+                self._idle.append(sock)
+            self._pool_cond.notify()
 
     def request(self, op: int, meta: dict[str, Any], payload: bytes = b"") -> Tuple[dict[str, Any], bytes]:
-        ev = threading.Event()
-        slot: list[Any] = []
-        with self._send_lock:
-            if self._closed:
-                raise self._close_err or RuntimeError("Direct tensor link is closed")
-            with self._pending_lock:
-                self._pending.append((ev, slot))
-            try:
-                write_direct_frame(self._sock, op, meta, payload)
-            except Exception as err:
-                self.close()
-                raise err
-        ev.wait()
-        if not slot:
-            raise RuntimeError("Direct tensor link closed before reply")
-        kind, val = slot[0]
-        if kind == "err":
-            raise val
-        return val
+        sock = self._acquire_sock()
+        broken = False
+        try:
+            write_direct_frame(sock, op, meta, payload)
+            frame = read_direct_frame(sock)
+            if frame is None:
+                broken = True
+                raise EOFError("Direct tensor peer disconnected")
+            rep_op, rep_meta, rep_payload = frame
+            if rep_op == OP_ERROR:
+                raise RuntimeError(rep_meta.get("error") or "Direct downstream stage error")
+            return rep_meta, rep_payload
+        except RuntimeError:
+            # Application-level OP_ERROR keeps the healthy TLS connection reusable.
+            raise
+        except Exception:
+            broken = True
+            raise
+        finally:
+            self._release_sock(sock, broken=broken)
 
     def close(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        try:
-            self._sock.shutdown(socket.SHUT_RDWR)
-        except Exception:
-            pass
-        try:
-            self._sock.close()
-        except Exception:
-            pass
-        self._fail_all(EOFError("Direct tensor link closed"))
+        with self._pool_cond:
+            if self._closed:
+                return
+            self._closed = True
+            self._close_err = EOFError("Direct tensor link closed")
+            socks = list(self._all_socks)
+            self._all_socks.clear()
+            self._idle.clear()
+            self._pool_cond.notify_all()
+        for s in socks:
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except Exception:
+                pass
+            try:
+                s.close()
+            except Exception:
+                pass
