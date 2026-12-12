@@ -207,6 +207,7 @@ class StaticStageKVCache:
 class _TorchSession:
     cache: Any  # StaticStageKVCache or DynamicCache
     seq_len: int = 0
+    last_spec_missed: bool = False
 
 
 def _index_safetensors(model_dir: Path) -> Dict[str, Path]:
@@ -812,6 +813,274 @@ def _load_hf_config_safe(model_path: Path) -> Any:
     return config
 
 
+try:
+    import triton
+    import triton.language as tl
+
+    _HAS_TRITON = True
+except Exception:
+    triton = None  # type: ignore[assignment]
+    tl = None  # type: ignore[assignment]
+    _HAS_TRITON = False
+
+if _HAS_TRITON:
+
+    @triton.jit
+    def _block_fp8_gemm_kernel(
+        x_ptr,
+        w_ptr,
+        s_ptr,
+        y_ptr,
+        M,
+        N,
+        K,
+        by: tl.constexpr,
+        bx: tl.constexpr,
+        stride_xm,
+        stride_xk,
+        stride_wn,
+        stride_wk,
+        stride_sn,
+        stride_sk,
+        stride_ym,
+        stride_yn,
+        BLOCK_M: tl.constexpr,
+        BLOCK_N: tl.constexpr,
+        BLOCK_K: tl.constexpr,
+    ):
+        pid_m = tl.program_id(0)
+        pid_n = tl.program_id(1)
+        offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)
+        offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
+        offs_k = tl.arange(0, BLOCK_K)
+        acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
+        n_mask = offs_n < N
+        m_mask = offs_m < M
+        sn_idx = offs_n // by
+
+        for k0 in range(0, K, BLOCK_K):
+            k_ids = k0 + offs_k
+            k_mask = k_ids < K
+            x = tl.load(
+                x_ptr + offs_m[:, None] * stride_xm + k_ids[None, :] * stride_xk,
+                mask=m_mask[:, None] & k_mask[None, :],
+                other=0.0,
+            ).to(tl.float32)
+            w = tl.load(
+                w_ptr + offs_n[:, None] * stride_wn + k_ids[None, :] * stride_wk,
+                mask=n_mask[:, None] & k_mask[None, :],
+                other=0.0,
+            ).to(tl.float32)
+            sk_idx = k0 // bx
+            scale = tl.load(s_ptr + sn_idx * stride_sn + sk_idx * stride_sk, mask=n_mask, other=1.0).to(tl.float32)
+            w_scaled = w * scale[:, None]
+            acc += tl.dot(x, tl.trans(w_scaled), allow_tf32=False)
+
+        tl.store(
+            y_ptr + offs_m[:, None] * stride_ym + offs_n[None, :] * stride_yn,
+            acc,
+            mask=m_mask[:, None] & n_mask[None, :],
+        )
+
+    @triton.jit
+    def _block_fp8_moe_gemv_kernel(
+        x_ptr,
+        w_ptr,
+        s_ptr,
+        eid_ptr,
+        y_ptr,
+        N,
+        K,
+        by: tl.constexpr,
+        bx: tl.constexpr,
+        stride_xm,
+        stride_xk,
+        stride_we,
+        stride_wn,
+        stride_wk,
+        stride_se,
+        stride_sn,
+        stride_sk,
+        stride_ym,
+        stride_yn,
+        BLOCK_N: tl.constexpr,
+        BLOCK_K: tl.constexpr,
+    ):
+        pid_m = tl.program_id(0)
+        pid_n = tl.program_id(1)
+        e_id = tl.load(eid_ptr + pid_m).to(tl.int64)
+        offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
+        offs_k = tl.arange(0, BLOCK_K)
+        n_mask = offs_n < N
+        sn_idx = offs_n // by
+        acc = tl.zeros((BLOCK_N,), dtype=tl.float32)
+        w_base = w_ptr + e_id * stride_we
+        s_base = s_ptr + e_id * stride_se
+        x_row = x_ptr + pid_m * stride_xm
+
+        for k0 in range(0, K, BLOCK_K):
+            k_ids = k0 + offs_k
+            k_mask = k_ids < K
+            x = tl.load(x_row + k_ids * stride_xk, mask=k_mask, other=0.0).to(tl.float32)
+            w = tl.load(
+                w_base + offs_n[:, None] * stride_wn + k_ids[None, :] * stride_wk,
+                mask=n_mask[:, None] & k_mask[None, :],
+                other=0.0,
+            ).to(tl.float32)
+            sk_idx = k0 // bx
+            scale = tl.load(s_base + sn_idx * stride_sn + sk_idx * stride_sk, mask=n_mask, other=1.0).to(tl.float32)
+            acc += tl.sum(w * x[None, :], axis=1) * scale
+
+        tl.store(y_ptr + pid_m * stride_ym + offs_n * stride_yn, acc, mask=n_mask)
+
+    @triton.jit
+    def _int4_moe_gemv_kernel(
+        x_ptr,
+        q_ptr,
+        s_ptr,
+        eid_ptr,
+        y_ptr,
+        N,
+        K_HALF,
+        GROUP_HALF: tl.constexpr,
+        stride_xm,
+        stride_xk,
+        stride_qe,
+        stride_qn,
+        stride_qk,
+        stride_se,
+        stride_sn,
+        stride_sg,
+        stride_ym,
+        stride_yn,
+        BLOCK_N: tl.constexpr,
+        BLOCK_KH: tl.constexpr,
+    ):
+        pid_m = tl.program_id(0)
+        pid_n = tl.program_id(1)
+        e_id = tl.load(eid_ptr + pid_m).to(tl.int64)
+        offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
+        offs_kh = tl.arange(0, BLOCK_KH)
+        n_mask = offs_n < N
+        acc = tl.zeros((BLOCK_N,), dtype=tl.float32)
+        q_base = q_ptr + e_id * stride_qe
+        s_base = s_ptr + e_id * stride_se
+        x_row = x_ptr + pid_m * stride_xm
+
+        for kh0 in range(0, K_HALF, BLOCK_KH):
+            kh_ids = kh0 + offs_kh
+            kh_mask = kh_ids < K_HALF
+            qb = tl.load(
+                q_base + offs_n[:, None] * stride_qn + kh_ids[None, :] * stride_qk,
+                mask=n_mask[:, None] & kh_mask[None, :],
+                other=0,
+            ).to(tl.int32)
+            lo = (qb & 0x0F).to(tl.float32) - 8.0
+            hi = ((qb >> 4) & 0x0F).to(tl.float32) - 8.0
+            x_lo = tl.load(x_row + (kh_ids * 2) * stride_xk, mask=kh_mask, other=0.0).to(tl.float32)
+            x_hi = tl.load(x_row + (kh_ids * 2 + 1) * stride_xk, mask=kh_mask, other=0.0).to(tl.float32)
+            sg_idx = kh0 // GROUP_HALF
+            scale = tl.load(s_base + offs_n * stride_sn + sg_idx * stride_sg, mask=n_mask, other=1.0).to(tl.float32)
+            acc += tl.sum(lo * x_lo[None, :] + hi * x_hi[None, :], axis=1) * scale
+
+        tl.store(y_ptr + pid_m * stride_ym + offs_n * stride_yn, acc, mask=n_mask)
+
+
+def _triton_block_fp8_linear(
+    x: torch.Tensor,
+    qweight: torch.Tensor,
+    scale_inv: torch.Tensor,
+    block_size: Tuple[int, int],
+    bias: Optional[torch.Tensor] = None,
+) -> Optional[torch.Tensor]:
+    if not _HAS_TRITON or not x.is_cuda:
+        return None
+    by, bx = block_size
+    if bx % 64 != 0 or by % 64 != 0:
+        return None
+    orig_shape = x.shape
+    x2 = x.reshape(-1, orig_shape[-1]).contiguous()
+    M, K = x2.shape
+    N = qweight.shape[0]
+    y = torch.empty((M, N), device=x.device, dtype=x.dtype)
+    BLOCK_M = 16 if M <= 16 else 32
+    BLOCK_N = 64
+    BLOCK_K = 64
+    grid = (triton.cdiv(M, BLOCK_M), triton.cdiv(N, BLOCK_N))
+    _block_fp8_gemm_kernel[grid](
+        x2, qweight, scale_inv, y,
+        M, N, K, by, bx,
+        x2.stride(0), x2.stride(1),
+        qweight.stride(0), qweight.stride(1),
+        scale_inv.stride(0), scale_inv.stride(1),
+        y.stride(0), y.stride(1),
+        BLOCK_M=BLOCK_M, BLOCK_N=BLOCK_N, BLOCK_K=BLOCK_K,
+    )
+    if bias is not None:
+        y = y + bias.to(y.dtype)
+    return y.reshape(*orig_shape[:-1], N)
+
+
+def _triton_block_fp8_moe_gemv(
+    x_pairs: torch.Tensor,
+    qweight: torch.Tensor,
+    scale_inv: torch.Tensor,
+    expert_ids: torch.Tensor,
+    block_size: Tuple[int, int],
+) -> Optional[torch.Tensor]:
+    if not _HAS_TRITON or not x_pairs.is_cuda:
+        return None
+    by, bx = block_size
+    if bx % 64 != 0:
+        return None
+    M_pairs, K = x_pairs.shape
+    N = qweight.shape[1]
+    y = torch.empty((M_pairs, N), device=x_pairs.device, dtype=x_pairs.dtype)
+    BLOCK_N = 64
+    BLOCK_K = 64
+    grid = (M_pairs, triton.cdiv(N, BLOCK_N))
+    _block_fp8_moe_gemv_kernel[grid](
+        x_pairs, qweight, scale_inv, expert_ids, y,
+        N, K, by, bx,
+        x_pairs.stride(0), x_pairs.stride(1),
+        qweight.stride(0), qweight.stride(1), qweight.stride(2),
+        scale_inv.stride(0), scale_inv.stride(1), scale_inv.stride(2),
+        y.stride(0), y.stride(1),
+        BLOCK_N=BLOCK_N, BLOCK_K=BLOCK_K,
+    )
+    return y
+
+
+def _triton_int4_moe_gemv(
+    x_pairs: torch.Tensor,
+    qpacked: torch.Tensor,
+    scales: torch.Tensor,
+    expert_ids: torch.Tensor,
+    group_size: int,
+) -> Optional[torch.Tensor]:
+    if not _HAS_TRITON or not x_pairs.is_cuda or group_size % 2 != 0:
+        return None
+    group_half = group_size // 2
+    if group_half < 16 or (group_half & (group_half - 1)) != 0:
+        return None
+    M_pairs, _K = x_pairs.shape
+    N, K_HALF = qpacked.shape[1], qpacked.shape[2]
+    y = torch.empty((M_pairs, N), device=x_pairs.device, dtype=x_pairs.dtype)
+    BLOCK_N = 64
+    BLOCK_KH = min(64, group_half)
+    grid = (M_pairs, triton.cdiv(N, BLOCK_N))
+    _int4_moe_gemv_kernel[grid](
+        x_pairs, qpacked, scales, expert_ids, y,
+        N, K_HALF, group_half,
+        x_pairs.stride(0), x_pairs.stride(1),
+        qpacked.stride(0), qpacked.stride(1), qpacked.stride(2),
+        scales.stride(0), scales.stride(1), scales.stride(2),
+        y.stride(0), y.stride(1),
+        BLOCK_N=BLOCK_N, BLOCK_KH=BLOCK_KH,
+    )
+    return y
+
+
 def _dequantize_block_fp8(
     qweight: torch.Tensor,
     scale_inv: torch.Tensor,
@@ -820,8 +1089,13 @@ def _dequantize_block_fp8(
 ) -> torch.Tensor:
     out_f, in_f = qweight.shape
     by, bx = block_size
-    scale = scale_inv.to(torch.float32).repeat_interleave(by, dim=0).repeat_interleave(bx, dim=1)[:out_f, :in_f]
-    return (qweight.to(torch.float32) * scale).to(dtype)
+    if out_f % by == 0 and in_f % bx == 0:
+        # Fast zero-copy 4D view broadcast in compute dtype (4x less HBM bandwidth than float32 repeat_interleave).
+        w = qweight.to(dtype).view(out_f // by, by, in_f // bx, bx)
+        s = scale_inv.to(dtype).view(out_f // by, 1, in_f // bx, 1)
+        return (w * s).reshape(out_f, in_f)
+    scale = scale_inv.to(dtype).repeat_interleave(by, dim=0).repeat_interleave(bx, dim=1)[:out_f, :in_f]
+    return qweight.to(dtype) * scale
 
 
 class _BlockFP8Linear(nn.Module):
@@ -840,8 +1114,16 @@ class _BlockFP8Linear(nn.Module):
         self.register_buffer("qweight", qweight.contiguous())
         self.register_buffer("weight_scale_inv", weight_scale_inv.to(torch.float32).contiguous())
         self.bias = nn.Parameter(bias.detach().clone(), requires_grad=False) if bias is not None else None
+        self._triton_ok = _HAS_TRITON and qweight.is_cuda
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if self._triton_ok:
+            try:
+                out = _triton_block_fp8_linear(x, self.qweight, self.weight_scale_inv, self.block_size, self.bias)
+                if out is not None:
+                    return out
+            except Exception:
+                self._triton_ok = False
         w = _dequantize_block_fp8(self.qweight, self.weight_scale_inv, self.block_size, x.dtype)
         return torch.nn.functional.linear(x, w, self.bias)
 
@@ -910,6 +1192,7 @@ class _BlockFP8FusedExperts(nn.Module):
         self.register_buffer("gate_up_scale_inv", torch.empty((num_experts, math.ceil((2 * intermediate_dim) / by), math.ceil(hidden_dim / bx)), dtype=dtype, device=device))
         self.register_buffer("down_qweight", torch.empty((num_experts, hidden_dim, intermediate_dim), dtype=torch.float8_e4m3fn, device=device))
         self.register_buffer("down_scale_inv", torch.empty((num_experts, math.ceil(hidden_dim / by), math.ceil(intermediate_dim / bx)), dtype=dtype, device=device))
+        self._triton_ok = _HAS_TRITON and device.type == "cuda"
 
     def forward(
         self,
@@ -920,9 +1203,21 @@ class _BlockFP8FusedExperts(nn.Module):
         T, H = hidden_states.shape
         K = top_k_index.shape[1]
         dt = hidden_states.dtype
-        if T <= 16:
-            # Zero-loop, zero-sync vectorized decode / spec-verify / micro-batch path!
+        if T <= 32:
             flat_e = top_k_index.reshape(-1)
+            if self._triton_ok:
+                try:
+                    x_pairs = hidden_states.unsqueeze(1).expand(T, K, H).reshape(T * K, H).contiguous()
+                    gu = _triton_block_fp8_moe_gemv(x_pairs, self.gate_up_qweight, self.gate_up_scale_inv, flat_e, self.block_size)
+                    if gu is not None:
+                        g, u = gu.chunk(2, dim=-1)
+                        act = (self.act_fn(g) * u).contiguous()
+                        dn = _triton_block_fp8_moe_gemv(act, self.down_qweight, self.down_scale_inv, flat_e, self.block_size)
+                        if dn is not None:
+                            return (dn.view(T, K, H) * top_k_weights.to(dt).unsqueeze(-1)).sum(dim=1)
+                except Exception:
+                    self._triton_ok = False
+            # Zero-loop, zero-sync vectorized decode / spec-tree verify / micro-batch path!
             gu_w = _dequant_block_fp8_3d(self.gate_up_qweight.index_select(0, flat_e), self.gate_up_scale_inv.index_select(0, flat_e), self.block_size, dt)
             x_rep = hidden_states.unsqueeze(1).expand(T, K, H).reshape(T * K, H, 1)
             gu = torch.bmm(gu_w, x_rep).squeeze(-1)
@@ -990,6 +1285,7 @@ class _PackedInt4FusedExperts(nn.Module):
         self.register_buffer("gate_up_s", torch.empty((num_experts, 2 * intermediate_dim, hidden_dim // group_size), dtype=dtype, device=device))
         self.register_buffer("down_q", torch.empty((num_experts, hidden_dim, intermediate_dim // 2), dtype=torch.uint8, device=device))
         self.register_buffer("down_s", torch.empty((num_experts, hidden_dim, intermediate_dim // group_size), dtype=dtype, device=device))
+        self._triton_ok = _HAS_TRITON and device.type == "cuda"
 
     def forward(
         self,
@@ -1000,8 +1296,20 @@ class _PackedInt4FusedExperts(nn.Module):
         T, H = hidden_states.shape
         K = top_k_index.shape[1]
         dt = hidden_states.dtype
-        if T <= 16:
+        if T <= 32:
             flat_e = top_k_index.reshape(-1)
+            if self._triton_ok:
+                try:
+                    x_pairs = hidden_states.unsqueeze(1).expand(T, K, H).reshape(T * K, H).contiguous()
+                    gu = _triton_int4_moe_gemv(x_pairs, self.gate_up_q, self.gate_up_s, flat_e, self.group_size)
+                    if gu is not None:
+                        g, u = gu.chunk(2, dim=-1)
+                        act = (self.act_fn(g) * u).contiguous()
+                        dn = _triton_int4_moe_gemv(act, self.down_q, self.down_s, flat_e, self.group_size)
+                        if dn is not None:
+                            return (dn.view(T, K, H) * top_k_weights.to(dt).unsqueeze(-1)).sum(dim=1)
+                except Exception:
+                    self._triton_ok = False
             gu_w = _dequant_int4_3d(self.gate_up_q.index_select(0, flat_e), self.gate_up_s.index_select(0, flat_e), self.group_size, dt)
             x_rep = hidden_states.unsqueeze(1).expand(T, K, H).reshape(T * K, H, 1)
             gu = torch.bmm(gu_w, x_rep).squeeze(-1)
@@ -1713,7 +2021,7 @@ class CUDAGraphAccelerator:
         b = self.backend
         if not self.eligible or b.model is None or self._k_range is None:
             return False
-        if meta.get("tree_parents") is not None or meta.get("compact_tree") is not None:
+        if meta.get("tree_parents") is not None or meta.get("compact_tree") is not None or meta.get("lookahead"):
             return False
         if b.model.is_last and float(meta.get("temperature", 0.0)) > 0.0:
             return False
@@ -1815,9 +2123,8 @@ class CUDAGraphAccelerator:
                     "accepted_count": len(accepted),
                     "tokens": emitted,
                 }
-                next_drafts = b._maybe_run_eagle3(sid, meta, base_pos, seq_len, emitted, up_tap_bytes, up_tap_entries, captured_taps)
-                if next_drafts is not None:
-                    rep_meta["next_draft_ids"] = next_drafts
+                sess.last_spec_missed = len(accepted) < k
+                b._attach_eagle3_draft(rep_meta, sid, meta, base_pos, seq_len, emitted, up_tap_bytes, up_tap_entries, captured_taps)
                 return rep_meta, b""
 
             tok = int(bundle["out_buf"][-1].item())
@@ -1828,9 +2135,8 @@ class CUDAGraphAccelerator:
                 "accepted_count": 0,
                 "cache_len": sess.seq_len,
             }
-            next_drafts = b._maybe_run_eagle3(sid, meta, base_pos, seq_len, [tok], up_tap_bytes, up_tap_entries, captured_taps)
-            if next_drafts is not None:
-                rep_meta["next_draft_ids"] = next_drafts
+            sess.last_spec_missed = False
+            b._attach_eagle3_draft(rep_meta, sid, meta, base_pos, seq_len, [tok], up_tap_bytes, up_tap_entries, captured_taps)
             return rep_meta, b""
 
     def can_handle_batch(self, meta: dict[str, Any]) -> bool:
@@ -2230,11 +2536,15 @@ class TorchStageBackend:
         up_tap_bytes: bytes,
         up_tap_entries: List[dict[str, Any]],
         captured_taps: Dict[int, torch.Tensor],
-    ) -> Optional[List[int]]:
+        accepted_indices: Optional[List[int]] = None,
+    ) -> Optional[dict[str, Any]]:
         if self.eagle3_head is None and self.mtp_head is None:
             return None
+        tree_cfg = meta.get("eagle3_tree")
         eagle_k = int(meta.get("eagle3_k") or 0)
-        if eagle_k <= 0 or not emitted_tokens:
+        if not tree_cfg and eagle_k <= 0:
+            return None
+        if not emitted_tokens:
             return None
         if base_pos == 0 and meta.get("eagle3_prompt_tail") is not None:
             shifted = [int(x) for x in meta["eagle3_prompt_tail"]] + [int(emitted_tokens[0])]
@@ -2242,13 +2552,43 @@ class TorchStageBackend:
             shifted = [int(x) for x in emitted_tokens]
         eos_raw = meta.get("eos_token_ids")
         eos_set = set(int(x) for x in eos_raw) if eos_raw else None
+
+        def _slice_hidden(t: torch.Tensor) -> torch.Tensor:
+            if accepted_indices is not None:
+                idx = [int(i) for i in accepted_indices if 0 <= int(i) < t.shape[1]]
+                if not idx:
+                    return t[:, :0, :]
+                return t.index_select(1, torch.tensor(idx, device=t.device, dtype=torch.long))
+            return t[:, : len(shifted), :]
+
         if self.mtp_head is not None:
             h_last = captured_taps.get(self.end_layer - 1)
             if h_last is None:
                 return None
-            return self.mtp_head.ingest_and_draft(
-                session_id, h_last[:, : len(shifted), :], shifted, k=eagle_k, eos_token_ids=eos_set
+            h_in = _slice_hidden(h_last)
+            if isinstance(tree_cfg, dict):
+                tr = self.mtp_head.ingest_and_draft_tree(
+                    session_id,
+                    h_in,
+                    shifted,
+                    width=int(tree_cfg.get("width", 3)),
+                    depth=int(tree_cfg.get("depth", 5)),
+                    max_nodes=int(tree_cfg.get("max_nodes", 16)),
+                    eos_token_ids=eos_set,
+                )
+                if tr is not None:
+                    return {
+                        "next_tree_tokens": tr["tokens"],
+                        "next_tree_parents": tr["parents"],
+                        "next_draft_ids": tr["top_chain"],
+                        "next_tree_prob": tr["top_prob"],
+                    }
+                return None
+            drafts = self.mtp_head.ingest_and_draft(
+                session_id, h_in, shifted, k=eagle_k, eos_token_ids=eos_set
             )
+            return {"next_draft_ids": drafts} if drafts else None
+
         assert self.eagle3_head is not None
         taps: Dict[int, torch.Tensor] = {}
         for e in up_tap_entries:
@@ -2264,10 +2604,56 @@ class TorchStageBackend:
         need = self.eagle3_head.tap_layers
         if not all(g in taps for g in need):
             return None
-        aux_3h = torch.cat([taps[g] for g in need], dim=-1)  # [1, seq_len, 3*H]
-        return self.eagle3_head.ingest_and_draft(
-            session_id, aux_3h[:, : len(shifted), :], shifted, k=eagle_k, eos_token_ids=eos_set
+        aux_3h = _slice_hidden(torch.cat([taps[g] for g in need], dim=-1))  # [1, L_acc, 3*H]
+        if isinstance(tree_cfg, dict):
+            tr = self.eagle3_head.ingest_and_draft_tree(
+                session_id,
+                aux_3h,
+                shifted,
+                width=int(tree_cfg.get("width", 3)),
+                depth=int(tree_cfg.get("depth", 5)),
+                max_nodes=int(tree_cfg.get("max_nodes", 16)),
+                eos_token_ids=eos_set,
+            )
+            if tr is not None:
+                return {
+                    "next_tree_tokens": tr["tokens"],
+                    "next_tree_parents": tr["parents"],
+                    "next_draft_ids": tr["top_chain"],
+                    "next_tree_prob": tr["top_prob"],
+                }
+            return None
+        drafts = self.eagle3_head.ingest_and_draft(
+            session_id, aux_3h, shifted, k=eagle_k, eos_token_ids=eos_set
         )
+        return {"next_draft_ids": drafts} if drafts else None
+
+    def _attach_eagle3_draft(
+        self,
+        rep_meta: dict[str, Any],
+        session_id: str,
+        meta: dict[str, Any],
+        base_pos: int,
+        seq_len: int,
+        emitted_tokens: List[int],
+        up_tap_bytes: bytes,
+        up_tap_entries: List[dict[str, Any]],
+        captured_taps: Dict[int, torch.Tensor],
+        accepted_indices: Optional[List[int]] = None,
+    ) -> None:
+        draft_meta = self._maybe_run_eagle3(
+            session_id,
+            meta,
+            base_pos,
+            seq_len,
+            emitted_tokens,
+            up_tap_bytes,
+            up_tap_entries,
+            captured_taps,
+            accepted_indices=accepted_indices,
+        )
+        if draft_meta:
+            rep_meta.update(draft_meta)
 
     @torch.inference_mode()
     def _flush_pool_key(self, batch_key: Tuple[str, ...]) -> None:
@@ -2467,6 +2853,22 @@ class TorchStageBackend:
                 self._cuda_graphs.flush_for_sessions([session_id])
         sess = self._get_session(session_id)
 
+        # Fast-skip stale double-buffered WAN lookahead frames without touching KV cache!
+        if meta.get("lookahead"):
+            exp_kv = meta.get("expect_kv_len")
+            if sess.last_spec_missed or (exp_kv is not None and int(exp_kv) != sess.seq_len):
+                return (
+                    {
+                        "session_id": session_id,
+                        "sampled": bool(self.model.is_last),
+                        "skipped_lookahead": True,
+                        "tokens": [],
+                        "accepted_count": 0,
+                        "cache_len": sess.seq_len,
+                    },
+                    b"",
+                )
+
         compact = meta.get("compact_tree")
         if isinstance(compact, dict):
             self.compact_tree(session_id, int(compact["base_len"]), [int(i) for i in compact["keep_indices"]])
@@ -2656,15 +3058,27 @@ class TorchStageBackend:
                 seed=seed,
                 base_position=base_pos,
             )
-            return (
-                {
-                    "session_id": session_id,
-                    "sampled": True,
-                    "cache_len": sess.seq_len,
-                    **result,
-                },
-                b"",
+            max_depth = max(tree_depths(tree_parents)) if tree_parents else 0
+            sess.last_spec_missed = int(result.get("accepted_count", 0)) < max_depth
+            rep_meta = {
+                "session_id": session_id,
+                "sampled": True,
+                "cache_len": sess.seq_len,
+                **result,
+            }
+            self._attach_eagle3_draft(
+                rep_meta,
+                session_id,
+                meta,
+                base_pos,
+                seq_len,
+                result["tokens"],
+                up_tap_bytes,
+                up_tap_entries,
+                captured_taps,
+                accepted_indices=result.get("accepted_indices"),
             )
+            return rep_meta, b""
 
         if draft_ids is not None:
             if temperature <= 0.0:
@@ -2684,6 +3098,7 @@ class TorchStageBackend:
                     emitted = list(accepted)
                     if len(pred_list) > k:
                         emitted.append(int(pred_list[k]))
+                sess.last_spec_missed = len(accepted) < k
                 rep_meta = {
                     "session_id": session_id,
                     "sampled": True,
@@ -2691,9 +3106,7 @@ class TorchStageBackend:
                     "accepted_count": len(accepted),
                     "tokens": emitted,
                 }
-                next_drafts = self._maybe_run_eagle3(session_id, meta, base_pos, seq_len, emitted, up_tap_bytes, up_tap_entries, captured_taps)
-                if next_drafts is not None:
-                    rep_meta["next_draft_ids"] = next_drafts
+                self._attach_eagle3_draft(rep_meta, session_id, meta, base_pos, seq_len, emitted, up_tap_bytes, up_tap_entries, captured_taps)
                 return rep_meta, b""
             logits_np = logits[0].detach().to(device="cpu", dtype=torch.float32).numpy()
             result = verify_speculative_logits(
@@ -2704,15 +3117,14 @@ class TorchStageBackend:
                 seed=seed,
                 base_position=base_pos,
             )
+            sess.last_spec_missed = int(result.get("accepted_count", 0)) < len(draft_ids)
             rep_meta = {
                 "session_id": session_id,
                 "sampled": True,
                 "cache_len": sess.seq_len,
                 **result,
             }
-            next_drafts = self._maybe_run_eagle3(session_id, meta, base_pos, seq_len, result["tokens"], up_tap_bytes, up_tap_entries, captured_taps)
-            if next_drafts is not None:
-                rep_meta["next_draft_ids"] = next_drafts
+            self._attach_eagle3_draft(rep_meta, session_id, meta, base_pos, seq_len, result["tokens"], up_tap_bytes, up_tap_entries, captured_taps)
             return rep_meta, b""
 
         if temperature <= 0.0:
@@ -2727,6 +3139,7 @@ class TorchStageBackend:
                 seed=seed,
                 position=base_pos + seq_len - 1,
             )
+        sess.last_spec_missed = False
         rep_meta = {
             "session_id": session_id,
             "sampled": True,
@@ -2734,9 +3147,7 @@ class TorchStageBackend:
             "accepted_count": 0,
             "cache_len": sess.seq_len,
         }
-        next_drafts = self._maybe_run_eagle3(session_id, meta, base_pos, seq_len, [tok], up_tap_bytes, up_tap_entries, captured_taps)
-        if next_drafts is not None:
-            rep_meta["next_draft_ids"] = next_drafts
+        self._attach_eagle3_draft(rep_meta, session_id, meta, base_pos, seq_len, [tok], up_tap_bytes, up_tap_entries, captured_taps)
         return rep_meta, b""
 
     @torch.inference_mode()

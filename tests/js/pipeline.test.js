@@ -26,8 +26,12 @@ import {
 import {
   PipelineAutoTuner,
   optimalSpeculativeK,
+  optimalSpeculativeTree,
   orderHelpersByRtt,
+  orderHelpersByRingTsp,
   planHybridTopology,
+  ringCycleRttMs,
+  selectMinHopHelpers,
   selectPrefillChunkSize,
   selectWireDtype,
 } from '../../server/pipeline-tuner.js';
@@ -1338,4 +1342,75 @@ test('Warm-Shard Preference & LRU Disk Cap: evicts oldest shards past cap and pr
   const started = await request(head, 'POST', '/api/pipeline/start', { stagesPerReplica: 2 });
   assert.equal(started.status, 200, JSON.stringify(started.body));
   assert.equal(started.body.pipeline.stages[1].peer_id, warmHelper.sidecar.peerId);
+});
+
+test('min-hop greedy packer + pairwise-RTT ring TSP + speculative tree & async WAN lookahead tuning', () => {
+  const GiB = 1024 ** 3;
+  // 1. Local 0-hop bypass: if Head (48 GB) easily holds a 20 GB model, select 0 remote WAN hops!
+  const localPlan = selectMinHopHelpers({
+    headInfo: { vram_mb: 49152, measured_gbps: 400 },
+    helperProfiles: [
+      { peerId: 'p1', rttMs: 35, info: { vram_mb: 24576, measured_gbps: 900 } },
+      { peerId: 'p2', rttMs: 60, info: { vram_mb: 24576, measured_gbps: 900 } },
+    ],
+    modelBytes: 20 * GiB,
+  });
+  assert.equal(localPlan.bypass, 'local-single-node');
+  assert.equal(localPlan.selected.length, 0);
+  assert.equal(localPlan.standby.length, 2);
+
+  // 2. Minimum-hop packing: Head (12 GB) + 26 GB model -> pick 1x 24 GB peer (1 hop!) instead of 3x 8 GB peers!
+  const packPlan = selectMinHopHelpers({
+    headInfo: { vram_mb: 12288, measured_gbps: 400 },
+    helperProfiles: [
+      { peerId: 'small1', rttMs: 10, info: { vram_mb: 8192, measured_gbps: 300 } },
+      { peerId: 'small2', rttMs: 12, info: { vram_mb: 8192, measured_gbps: 300 } },
+      { peerId: 'big1', rttMs: 18, info: { vram_mb: 24576, measured_gbps: 900 } },
+      { peerId: 'small3', rttMs: 15, info: { vram_mb: 8192, measured_gbps: 300 } },
+    ],
+    modelBytes: 26 * GiB,
+  });
+  assert.equal(packPlan.bypass, null);
+  assert.deepEqual(packPlan.selected.map(h => h.peerId), ['big1']);
+  assert.equal(packPlan.standby.length, 3);
+
+  // 3. Pairwise-RTT Ring TSP eliminates cross-region zig-zags!
+  // Head in NYC: eu1 (75ms), usW (70ms), eu2 (78ms).
+  // Naive Head-RTT order: NYC -> usW -> eu1 -> eu2 -> NYC (crosses ocean twice!).
+  // Optimal TSP ring: NYC -> usW -> eu2 -> eu1 -> NYC OR NYC -> eu1 -> eu2 -> usW -> NYC (clusters eu1-eu2 at 8ms!).
+  const helpers = [
+    { peerId: 'usW', rttMs: 70, info: { vram_mb: 24576, measured_gbps: 800 } },
+    { peerId: 'eu1', rttMs: 75, info: { vram_mb: 24576, measured_gbps: 800 } },
+    { peerId: 'usW2', rttMs: 74, info: { vram_mb: 24576, measured_gbps: 800 } },
+    { peerId: 'eu2', rttMs: 76, info: { vram_mb: 24576, measured_gbps: 800 } },
+  ];
+  const pairRtt = {
+    'usW:usW2': 5,
+    'eu1:eu2': 6,
+    'usW:eu1': 140,
+    'usW:eu2': 142,
+    'usW2:eu1': 138,
+    'usW2:eu2': 140,
+  };
+  const naive = orderHelpersByRtt(helpers); // usW (70), usW2 (74), eu1 (75), eu2 (76) — let's make naive zig-zag!
+  const zigzag = [helpers[0], helpers[1], helpers[2], helpers[3]]; // usW -> eu1 -> usW2 -> eu2
+  const tsp = orderHelpersByRingTsp(zigzag, pairRtt);
+  const zigzagCost = ringCycleRttMs(zigzag, pairRtt);
+  const tspCost = ringCycleRttMs(tsp, pairRtt);
+  assert.ok(tspCost < zigzagCost - 100, `Expected TSP (${tspCost}ms) to beat zig-zag (${zigzagCost}ms) by >100ms`);
+  // Adjacent eu1 & eu2 and adjacent usW & usW2 in TSP ring!
+  const ids = tsp.map(h => h.peerId);
+  assert.equal(Math.abs(ids.indexOf('eu1') - ids.indexOf('eu2')), 1);
+  assert.equal(Math.abs(ids.indexOf('usW') - ids.indexOf('usW2')), 1);
+
+  // 4. Speculative tree scales up with WAN RTT, and async lookahead activates only on WAN (>= 15 ms).
+  const lanTree = optimalSpeculativeTree({ ringRttMs: 1.5, acceptRate: 0.72 });
+  const wanTree = optimalSpeculativeTree({ ringRttMs: 60, acceptRate: 0.65 });
+  assert.ok(wanTree.max_nodes > lanTree.max_nodes && wanTree.width >= 3 && wanTree.depth >= 5);
+
+  const lanTuner = new PipelineAutoTuner({ initialRttMs: 2 });
+  assert.equal(lanTuner.shouldAsyncLookahead({ topProb: 0.9, chainLen: 4 }), false);
+  const wanTuner = new PipelineAutoTuner({ initialRttMs: 55 });
+  assert.equal(wanTuner.shouldAsyncLookahead({ topProb: 0.5, chainLen: 4 }), true);
+  assert.equal(wanTuner.shouldAsyncLookahead({ topProb: 0.1, chainLen: 4 }), false);
 });

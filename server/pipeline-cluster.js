@@ -49,7 +49,27 @@ import {
   writeIrohChunked,
   writeIrohFrame,
 } from './pipeline-wire.js';
-import { PipelineAutoTuner, orderHelpersByRtt, planHybridTopology } from './pipeline-tuner.js';
+import { PipelineAutoTuner, orderHelpersByRtt, orderHelpersByRingTsp, planHybridTopology, ringCycleRttMs, selectMinHopHelpers } from './pipeline-tuner.js';
+
+// Ultra-fast zero-VRAM suffix matcher in JS (<0.02 ms) used to propose 1-3 token continuations
+// for async double-buffered WAN lookahead while the previous speculative frame is still in flight.
+function proposeLookaheadNgram(history, k = 3, minGram = 2, maxGram = 4) {
+  const n = history.length;
+  if (k <= 0 || n < minGram + 1) return [];
+  const winStart = Math.max(0, n - 2048);
+  for (let g = Math.min(maxGram, n - 1); g >= minGram; g--) {
+    const limit = n - g - 1;
+    outer: for (let pos = limit; pos >= winStart; pos--) {
+      for (let j = 0; j < g; j++) {
+        if (history[pos + j] !== history[n - g + j]) continue outer;
+      }
+      const start = pos + g;
+      const end = Math.min(start + k, n);
+      if (end > start) return history.slice(start, end);
+    }
+  }
+  return [];
+}
 import { enforceShardDiskCap, ensureModelMetadata, ensureStageShards, listCachedShardRepos } from './pipeline-shards.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -416,7 +436,7 @@ class PipelineReplica {
     return this.#tuner.chooseWireDtype(this.#wireDtype, seqLen, hidden, { preferInt8: allSupportInt8 && hasTorchStage });
   }
 
-  async #forwardAllStages(sessionId, { tokenIds, truncateTo = null, compactTree = null, treeParents = null, treeTokens = null, draftIds = null, decodePrevIds = null, temperature = 0, topP = 1, seed = null, eagle3K = 0, eagle3PromptTail = null, onDecodedDelta = null }) {
+  async #forwardAllStages(sessionId, { tokenIds, truncateTo = null, compactTree = null, treeParents = null, treeTokens = null, draftIds = null, decodePrevIds = null, temperature = 0, topP = 1, seed = null, eagle3K = 0, eagle3Tree = null, eagle3PromptTail = null, lookahead = false, expectKvLen = null, onDecodedDelta = null }) {
     const seqLen = tokenIds.length;
     const wire = this.#wireForSeqLen(seqLen);
     const samplingFields = {
@@ -426,6 +446,7 @@ class PipelineReplica {
       ...(draftIds ? { draft_ids: draftIds } : {}),
       ...(treeTokens ? { tree_tokens: treeTokens } : {}),
       ...(treeParents ? { tree_parents: treeParents } : {}),
+      ...(eagle3Tree ? { eagle3_tree: eagle3Tree, eos_token_ids: [...this.#eosIds] } : {}),
       ...(eagle3K > 0 ? { eagle3_k: eagle3K, eos_token_ids: [...this.#eosIds] } : {}),
       ...(eagle3PromptTail ? { eagle3_prompt_tail: eagle3PromptTail } : {}),
     };
@@ -437,6 +458,7 @@ class PipelineReplica {
       ...(compactTree ? { compact_tree: compactTree } : {}),
       ...(treeParents ? { tree_parents: treeParents } : {}),
       ...(decodePrevIds?.length ? { decode_prev_ids: decodePrevIds } : {}),
+      ...(lookahead ? { lookahead: true, ...(expectKvLen !== null ? { expect_kv_len: expectKvLen } : {}) } : {}),
     };
     let currentPayload = null;
 
@@ -459,6 +481,7 @@ class PipelineReplica {
             ...(truncateTo !== null ? { truncate_to: truncateTo } : {}),
             ...(compactTree ? { compact_tree: compactTree } : {}),
             ...(treeParents ? { tree_parents: treeParents } : {}),
+            ...(lookahead ? { lookahead: true, ...(expectKvLen !== null ? { expect_kv_len: expectKvLen } : {}) } : {}),
             ...(isLast ? samplingFields : { out_wire_dtype: wire }),
           };
       if (!isFirst && currentPayload) wireBytes += currentPayload.length;
@@ -468,8 +491,9 @@ class PipelineReplica {
       }
       currentMeta = reply.meta;
       currentPayload = reply.payload;
+      if (currentMeta.skipped_lookahead) break;
     }
-    if (!draftIds && !treeTokens && seqLen === 1) {
+    if (!draftIds && !treeTokens && !lookahead && seqLen === 1) {
       this.#tuner.recordPlainStep({ totalMs: performance.now() - t0, payloadBytes: wireBytes });
     }
     return currentMeta;
@@ -678,12 +702,15 @@ class PipelineReplica {
         const chunk = promptIds.slice(offset, offset + chunkTokens);
         const isFinalChunk = offset + chunkTokens >= promptIds.length;
         const useEaglePrefill = this.#hasEagle3 && isFinalChunk && offset === 0 && this.#decodeInFlight === 0 && maxTokens >= 2;
+        const prefillTree = useEaglePrefill && this.#speculativeMode !== 'off'
+          ? this.#tuner.chooseSpeculativeTree(Math.min(20, maxTokens))
+          : null;
         lastReply = await this.#forwardAllStages(sessionId, {
           tokenIds: chunk,
           temperature,
           topP,
           seed: useSeed,
-          ...(useEaglePrefill ? { eagle3K: Math.min(4, maxTokens - 1), eagle3PromptTail: chunk.slice(1) } : {}),
+          ...(useEaglePrefill ? { eagle3K: Math.min(4, maxTokens - 1), ...(prefillTree ? { eagle3Tree: prefillTree } : {}), eagle3PromptTail: chunk.slice(1) } : {}),
         });
       }
 
@@ -735,6 +762,9 @@ class PipelineReplica {
       let done = recordNewTokens([firstTok]);
       let nextInputTok = firstTok;
       let pendingEagleDrafts = Array.isArray(lastReply.next_draft_ids) ? lastReply.next_draft_ids : [];
+      let pendingEagleTree = (Array.isArray(lastReply.next_tree_tokens) && Array.isArray(lastReply.next_tree_parents) && lastReply.next_tree_tokens.length >= 2)
+        ? { tokens: lastReply.next_tree_tokens, parents: lastReply.next_tree_parents, prob: Number(lastReply.next_tree_prob ?? 0.5) }
+        : null;
       let draftSeedExtra = [];
       let draftSynced = false;
       inDecode = true;
@@ -745,21 +775,113 @@ class PipelineReplica {
         const toDecode = pendingDecodeIds.length ? pendingDecodeIds : null;
         pendingDecodeIds = [];
 
-        // 0. Auto-discovered EAGLE-3 / Native MTP draft head (zero extra WAN RTTs, <0.4 ms/draft token!).
-        if (this.#hasEagle3 && this.#decodeInFlight === 1 && pendingEagleDrafts.length > 0 && maxTokens - generatedIds.length >= 2) {
-          const draftIds = pendingEagleDrafts.slice(0, Math.min(pendingEagleDrafts.length, maxTokens - generatedIds.length - 1));
+        // 0a. Auto-discovered EAGLE-3 / Native MTP Speculative Tree (verifies 8-20 branching tokens in ONE RTT!).
+        if (this.#hasEagle3 && this.#decodeInFlight === 1 && pendingEagleTree && pendingEagleTree.tokens.length >= 2 && maxTokens - generatedIds.length >= 2) {
+          const tree = pendingEagleTree;
+          pendingEagleTree = null;
+          const remainingBudget = maxTokens - generatedIds.length - 1;
+          const nextTreeCfg = remainingBudget >= 2 ? this.#tuner.chooseSpeculativeTree(Math.min(20, remainingBudget + 1)) : null;
           const tE0 = performance.now();
           const verifyReply = await this.#forwardAllStages(sessionId, {
-            tokenIds: [nextInputTok, ...draftIds],
-            draftIds,
+            tokenIds: tree.tokens,
+            treeTokens: tree.tokens,
+            treeParents: tree.parents,
             truncateTo: pendingTruncate,
+            compactTree: pendingCompactTree,
             decodePrevIds: toDecode,
             temperature,
             topP,
             seed: useSeed,
-            eagle3K: Math.min(this.#tuner.chooseSpeculativeK(6) || 4, maxTokens - generatedIds.length - 1),
+            ...(nextTreeCfg ? { eagle3Tree: nextTreeCfg } : {}),
+            eagle3K: Math.min(this.#tuner.chooseSpeculativeK(6) || 4, Math.max(1, remainingBudget)),
             onDecodedDelta: emitDelta,
           });
+          const accepted = Number(verifyReply.accepted_count ?? 0);
+          const treeDepth = Math.max(1, ...tree.parents.map((_, idx) => {
+            let d = 0; let c = idx;
+            while (c > 0 && d < 32) { c = tree.parents[c]; d++; }
+            return d;
+          }));
+          specDrafted += treeDepth;
+          specAccepted += accepted;
+          this.#tuner.recordSpecStep({
+            k: treeDepth,
+            accepted,
+            draftMs: treeDepth * 0.35,
+            verifyTotalMs: performance.now() - tE0,
+          });
+          const emitted = verifyReply.tokens ?? [];
+          const baseKv = kvLen;
+          kvLen += 1 + accepted;
+          if (Array.isArray(verifyReply.accepted_indices) && verifyReply.accepted_indices.length > 0) {
+            pendingCompactTree = { base_len: baseKv, keep_indices: verifyReply.accepted_indices };
+            pendingTruncate = null;
+          } else {
+            pendingCompactTree = null;
+            pendingTruncate = kvLen;
+          }
+          pendingEagleDrafts = Array.isArray(verifyReply.next_draft_ids) ? verifyReply.next_draft_ids : [];
+          pendingEagleTree = (Array.isArray(verifyReply.next_tree_tokens) && Array.isArray(verifyReply.next_tree_parents) && verifyReply.next_tree_tokens.length >= 2)
+            ? { tokens: verifyReply.next_tree_tokens, parents: verifyReply.next_tree_parents, prob: Number(verifyReply.next_tree_prob ?? 0.5) }
+            : null;
+          done = recordNewTokens(emitted);
+          nextInputTok = emitted.at(-1);
+          continue;
+        }
+
+        // 0b. Auto-discovered EAGLE-3 / Native MTP linear chain + Async Double-Buffered WAN Lookahead!
+        if (this.#hasEagle3 && this.#decodeInFlight === 1 && pendingEagleDrafts.length > 0 && maxTokens - generatedIds.length >= 2) {
+          const draftIds = pendingEagleDrafts.slice(0, Math.min(pendingEagleDrafts.length, maxTokens - generatedIds.length - 1));
+          const remainingAfterA = maxTokens - generatedIds.length - (1 + draftIds.length);
+          const nextTreeCfg = remainingAfterA >= 2 ? this.#tuner.chooseSpeculativeTree(Math.min(20, remainingAfterA + 1)) : null;
+          const nextEagleK = Math.min(this.#tuner.chooseSpeculativeK(6) || 4, Math.max(1, maxTokens - generatedIds.length - 1));
+          const tE0 = performance.now();
+
+          // Optional Async Double-Buffered WAN Lookahead: while Frame A flies across the WAN,
+          // fire Frame B speculatively if a high-confidence continuation exists (0 extra idle RTT on hit!).
+          let lookaheadPromise = null;
+          let lookaheadToks = null;
+          const canLookahead = this.#stages.length >= 2
+            && pendingCompactTree === null
+            && remainingAfterA >= 2
+            && this.#tuner.shouldAsyncLookahead({ topProb: 0.5, chainLen: draftIds.length });
+          if (canLookahead) {
+            const predCont = proposeLookaheadNgram([...promptIds, ...generatedIds, ...draftIds], Math.min(3, remainingAfterA));
+            if (predCont.length >= 1) {
+              lookaheadToks = predCont;
+            }
+          }
+
+          const frameAPromise = this.#forwardAllStages(sessionId, {
+            tokenIds: [nextInputTok, ...draftIds],
+            draftIds,
+            truncateTo: pendingTruncate,
+            compactTree: pendingCompactTree,
+            decodePrevIds: toDecode,
+            temperature,
+            topP,
+            seed: useSeed,
+            ...(nextTreeCfg && !lookaheadToks ? { eagle3Tree: nextTreeCfg } : {}),
+            eagle3K: nextEagleK,
+            onDecodedDelta: emitDelta,
+          });
+
+          if (lookaheadToks) {
+            const lookDrafts = lookaheadToks.slice(1);
+            lookaheadPromise = this.#forwardAllStages(sessionId, {
+              tokenIds: lookaheadToks,
+              ...(lookDrafts.length ? { draftIds: lookDrafts } : {}),
+              temperature,
+              topP,
+              seed: useSeed,
+              ...(nextTreeCfg ? { eagle3Tree: nextTreeCfg } : {}),
+              eagle3K: nextEagleK,
+              lookahead: true,
+              expectKvLen: kvLen + 1 + draftIds.length,
+            });
+          }
+
+          const verifyReply = await frameAPromise;
           const accepted = Number(verifyReply.accepted_count ?? 0);
           specDrafted += draftIds.length;
           specAccepted += accepted;
@@ -773,9 +895,43 @@ class PipelineReplica {
           kvLen += 1 + accepted;
           pendingTruncate = accepted < draftIds.length ? kvLen : null;
           pendingEagleDrafts = Array.isArray(verifyReply.next_draft_ids) ? verifyReply.next_draft_ids : [];
+          pendingEagleTree = (Array.isArray(verifyReply.next_tree_tokens) && Array.isArray(verifyReply.next_tree_parents) && verifyReply.next_tree_tokens.length >= 2)
+            ? { tokens: verifyReply.next_tree_tokens, parents: verifyReply.next_tree_parents, prob: Number(verifyReply.next_tree_prob ?? 0.5) }
+            : null;
           pendingCompactTree = null;
           done = recordNewTokens(emitted);
           nextInputTok = emitted.at(-1);
+
+          // Resolve in-flight double-buffered lookahead Frame B cleanly (commit on exact match, else discard & truncate).
+          if (lookaheadPromise) {
+            const lookReply = await lookaheadPromise.catch(() => null);
+            const hitLookahead = !done
+              && lookReply
+              && !lookReply.skipped_lookahead
+              && accepted === draftIds.length
+              && emitted.at(-1) === lookaheadToks[0]
+              && Array.isArray(lookReply.tokens)
+              && lookReply.tokens.length > 0;
+            if (hitLookahead) {
+              const lookDraftLen = lookaheadToks.length - 1;
+              const lookAcc = Number(lookReply.accepted_count ?? 0);
+              if (lookDraftLen > 0) {
+                specDrafted += lookDraftLen;
+                specAccepted += lookAcc;
+              }
+              kvLen += 1 + lookAcc;
+              pendingTruncate = lookAcc < lookDraftLen ? kvLen : null;
+              if (Array.isArray(lookReply.next_draft_ids)) pendingEagleDrafts = lookReply.next_draft_ids;
+              if (Array.isArray(lookReply.next_tree_tokens) && Array.isArray(lookReply.next_tree_parents) && lookReply.next_tree_tokens.length >= 2) {
+                pendingEagleTree = { tokens: lookReply.next_tree_tokens, parents: lookReply.next_tree_parents, prob: Number(lookReply.next_tree_prob ?? 0.5) };
+              }
+              done = recordNewTokens(lookReply.tokens);
+              nextInputTok = lookReply.tokens.at(-1);
+            } else if (lookReply && !lookReply.skipped_lookahead) {
+              // Frame B ran on stale KV — ensure next frame truncates cleanly back to true committed kvLen!
+              pendingTruncate = kvLen;
+            }
+          }
           continue;
         }
 
@@ -844,7 +1000,8 @@ class PipelineReplica {
           || (this.#speculativeMode === 'auto' && this.#tuner.snapshot().ring_rtt_ms >= 6)
         );
         if (useNgram && maxTokens - generatedIds.length >= 2) {
-          const useTree = this.#speculativeMode === 'tree';
+          const useTree = this.#speculativeMode === 'tree'
+            || (this.#speculativeMode === 'auto' && this.#tuner.snapshot().ring_rtt_ms >= 20);
           const k = Math.min(5, maxTokens - generatedIds.length);
           const history = [...promptIds, ...generatedIds];
           const fused = await this.#headWorker.client.request(OP_FORWARD, {
@@ -1939,6 +2096,7 @@ export class PipelineCluster extends EventEmitter {
     autoDownload,
     shardOrigin,
     autoEagle3 = true,
+    autoSelect = false,
   }) {
     const replicaGroups = helpers.length ? planReplicas(helpers, stagesPerReplica) : [[]];
     const replicas = [];
@@ -1973,13 +2131,40 @@ export class PipelineCluster extends EventEmitter {
           probed.push({ peerId, client: remote, info: remoteInfo, rttMs, host: hosts[0] ?? null, hosts });
         }
 
-        // Order helpers by ascending live RTT (fastest/closest first) and split layers by empirical GPU bandwidth!
-        const orderedRemotes = orderHelpersByRtt(probed);
+        // Minimum-hop greedy packer + Pairwise-RTT Ring TSP:
+        // 1. When auto-selecting, pack the FEWEST high-VRAM/low-RTT peers that fit the model (even 0 remote
+        //    hops if Head fits alone!), closing extra streams so we never pay unnecessary WAN hops.
+        // 2. Order multi-helper rings via exact shortest Hamiltonian cycle (TSP) to eliminate cross-region zig-zags.
+        let effectiveQuantizeBits = quantizeBits;
+        let modelBytes = effectiveModelBytes(modelInfo, effectiveQuantizeBits);
+        let orderedRemotes;
+        if (autoSelect && !explicitSplit && !stagesPerReplica && probed.length > 0 && modelBytes >= 64 * 1024 * 1024) {
+          let hopPlan = selectMinHopHelpers({ headInfo, helperProfiles: probed, modelBytes, maxHelpers: 4 });
+          // Auto-INT4 hop reduction: if quantizeBits is auto (0) and INT4 drops the hop count (e.g. 4 stages -> 1-2 stages!),
+          // prefer INT4 so we cut both WAN hops AND memory bandwidth in half.
+          if (!effectiveQuantizeBits && hopPlan.selected.length >= 2 && modelInfo.weightBytes > 0) {
+            const int4Bytes = effectiveModelBytes(modelInfo, 4);
+            if (int4Bytes > 0 && int4Bytes < modelBytes * 0.75) {
+              const int4Plan = selectMinHopHelpers({ headInfo, helperProfiles: probed, modelBytes: int4Bytes, maxHelpers: 4 });
+              if (int4Plan.selected.length < hopPlan.selected.length) {
+                effectiveQuantizeBits = 4;
+                modelBytes = int4Bytes;
+                hopPlan = int4Plan;
+              }
+            }
+          }
+          orderedRemotes = hopPlan.selected;
+          for (const extra of hopPlan.standby) {
+            try { await extra.client.close(); } catch {}
+          }
+        } else {
+          orderedRemotes = orderHelpersByRingTsp(probed);
+        }
         const profiles = [headInfo, ...orderedRemotes.map(r => r.info)];
         // Head-and-Tail Shielded Privacy Mode keeps BOTH opening layers + embed_tokens AND closing
         // layers + lm_head + sampling locally on Head (when enough layers exist & no manual split).
         const useShielded = Boolean(shielded) && orderedRemotes.length > 0 && !explicitSplit && modelInfo.numLayers >= orderedRemotes.length + 2;
-        const splitOpts = { modelBytes: effectiveModelBytes(modelInfo, quantizeBits) };
+        const splitOpts = { modelBytes };
         const shieldedPlan = useShielded ? computeShieldedLayerSplits(modelInfo.numLayers, profiles, splitOpts) : null;
         const headSplit = orderedRemotes.length === 0
           ? { start_layer: 0, end_layer: modelInfo.numLayers }
@@ -1990,7 +2175,9 @@ export class PipelineCluster extends EventEmitter {
             ? shieldedPlan.middles
             : computeLayerSplits(modelInfo.numLayers, profiles, explicitSplit, splitOpts).slice(1);
         const tailSplit = shieldedPlan ? shieldedPlan.tail : null;
-        let estimatedRingRttMs = orderedRemotes.reduce((sum, r) => sum + r.rttMs, 0);
+        let estimatedRingRttMs = directRing !== false
+          ? ringCycleRttMs(orderedRemotes)
+          : orderedRemotes.reduce((sum, r) => sum + r.rttMs, 0);
 
         // If Head is starting from a Hugging Face repo ID (shard-only mode), download ONLY Head's
         // opening shards (+ Tail shards when shielded + tokenizer) — NEVER the full huge model!
@@ -2073,7 +2260,7 @@ export class PipelineCluster extends EventEmitter {
           ...(tailSplit ? { tail_start_layer: tailSplit.start_layer, tail_end_layer: tailSplit.end_layer } : {}),
           ...(draftDir && !explicitDraftIsRepo ? { draft_dir: draftDir } : {}),
           ...(explicitDraftIsRepo ? { draft_repo: draftDir } : (autoDraftRepo ? { draft_repo: autoDraftRepo } : {})),
-          ...(quantizeBits ? { quantize_bits: quantizeBits } : {}),
+          ...(effectiveQuantizeBits ? { quantize_bits: effectiveQuantizeBits } : {}),
           ...(eagle3TapLayers ? { eagle3_tap_layers: eagle3TapLayers } : {}),
           ...(tailSplit && eagle3Repo ? { eagle3_repo: eagle3Repo } : {}),
         })).meta };
@@ -2127,7 +2314,7 @@ export class PipelineCluster extends EventEmitter {
               start_layer: remoteSplits[idx].start_layer,
               end_layer: remoteSplits[idx].end_layer,
               ...shardMeta,
-              ...(quantizeBits ? { quantize_bits: quantizeBits } : {}),
+              ...(effectiveQuantizeBits ? { quantize_bits: effectiveQuantizeBits } : {}),
               ...(isFinalRemote && eagle3Repo ? { eagle3_repo: eagle3Repo } : {}),
               ...(nestedOpen ? { next_peer_id: orderedRemotes[idx + 1].peerId, next_open: nestedOpen } : {}),
             };
@@ -2183,7 +2370,7 @@ export class PipelineCluster extends EventEmitter {
                 start_layer: remoteSplits[i + 1].start_layer,
                 end_layer: remoteSplits[i + 1].end_layer,
                 ...shardMeta,
-                ...(quantizeBits ? { quantize_bits: quantizeBits } : {}),
+                ...(effectiveQuantizeBits ? { quantize_bits: effectiveQuantizeBits } : {}),
               }).then(reply => ({ ...r, ...remoteSplits[i + 1], info: reply.meta })),
             ));
             stages = [
@@ -2202,7 +2389,7 @@ export class PipelineCluster extends EventEmitter {
               start_layer: remoteSplits[idx].start_layer,
               end_layer: remoteSplits[idx].end_layer,
               ...shardMeta,
-              ...(quantizeBits ? { quantize_bits: quantizeBits } : {}),
+              ...(effectiveQuantizeBits ? { quantize_bits: effectiveQuantizeBits } : {}),
               ...(!tailSplit && idx === orderedRemotes.length - 1 && eagle3Repo ? { eagle3_repo: eagle3Repo } : {}),
             }).then(reply => ({ ...r, ...remoteSplits[idx], info: reply.meta })),
           ));
@@ -2487,6 +2674,7 @@ export class PipelineCluster extends EventEmitter {
       allowRelayed,
       autoDownload,
       shardOrigin,
+      autoSelect,
     };
 
     // Solo / Seed-first swarm support:

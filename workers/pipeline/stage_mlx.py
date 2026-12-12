@@ -542,6 +542,22 @@ class MLXStageBackend:
         session_id = str(meta["session_id"])
         cache = self._get_cache(session_id)
 
+        if meta.get("lookahead"):
+            exp_kv = meta.get("expect_kv_len")
+            cur_len = int(cache[0].offset) if cache else 0
+            if exp_kv is not None and int(exp_kv) != cur_len:
+                return (
+                    {
+                        "session_id": session_id,
+                        "sampled": bool(self.model.is_last),
+                        "skipped_lookahead": True,
+                        "tokens": [],
+                        "accepted_count": 0,
+                        "cache_len": cur_len,
+                    },
+                    b"",
+                )
+
         compact = meta.get("compact_tree")
         if isinstance(compact, dict):
             self.compact_tree(session_id, int(compact["base_len"]), [int(i) for i in compact["keep_indices"]])

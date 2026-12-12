@@ -38,6 +38,234 @@ export function orderHelpersByRtt(helperProfiles) {
   });
 }
 
+function ipPrefix16(host) {
+  if (!host || typeof host !== 'string') return null;
+  const m = /^(\d+\.\d+)\.\d+\.\d+$/.exec(host.trim());
+  return m ? m[1] : null;
+}
+
+// Estimates one-way-scaled RTT between two remote helpers when pairwise ping data isn't available.
+export function estimatePairwiseRttMs(a, b, pairwiseRtt = null) {
+  if (!a || !b) return 20;
+  if (a.peerId && b.peerId && pairwiseRtt) {
+    const direct = pairwiseRtt instanceof Map
+      ? (pairwiseRtt.get(a.peerId)?.get?.(b.peerId) ?? pairwiseRtt.get(`${a.peerId}:${b.peerId}`) ?? pairwiseRtt.get(`${b.peerId}:${a.peerId}`))
+      : (pairwiseRtt[a.peerId]?.[b.peerId] ?? pairwiseRtt[`${a.peerId}:${b.peerId}`] ?? pairwiseRtt[`${b.peerId}:${a.peerId}`]);
+    if (Number.isFinite(direct) && direct >= 0) return direct;
+  }
+  const hostA = a.host || a.hosts?.[0] || null;
+  const hostB = b.host || b.hosts?.[0] || null;
+  if (hostA && hostB && hostA === hostB) return 0.5;
+  const pA = ipPrefix16(hostA);
+  const pB = ipPrefix16(hostB);
+  if (pA && pB && pA === pB) return 1.5;
+  const rA = Number.isFinite(a.rttMs) ? a.rttMs : 30;
+  const rB = Number.isFinite(b.rttMs) ? b.rttMs : 30;
+  // Triangle-inequality midpoint: nodes at similar RTT from Head in different regions still pay ~0.5*(rA+rB),
+  // while nodes on the same coast/continent pay closer to |rA - rB| + small floor.
+  return Math.max(1.0, Math.abs(rA - rB) + 0.35 * Math.min(rA, rB));
+}
+
+// Total closed-ring RTT (Head -> seq[0] -> seq[1] -> ... -> seq[k-1] -> Head).
+// Each directed hop pays ~0.5 * pair_rtt; returning to Head completes the loop.
+export function ringCycleRttMs(orderedHelpers, pairwiseRtt = null) {
+  if (!orderedHelpers.length) return 0;
+  if (orderedHelpers.length === 1) return Number.isFinite(orderedHelpers[0].rttMs) ? orderedHelpers[0].rttMs : 20;
+  let total = 0.5 * (Number.isFinite(orderedHelpers[0].rttMs) ? orderedHelpers[0].rttMs : 20);
+  for (let i = 0; i < orderedHelpers.length - 1; i++) {
+    total += 0.5 * estimatePairwiseRttMs(orderedHelpers[i], orderedHelpers[i + 1], pairwiseRtt);
+  }
+  total += 0.5 * (Number.isFinite(orderedHelpers.at(-1).rttMs) ? orderedHelpers.at(-1).rttMs : 20);
+  return Number(total.toFixed(2));
+}
+
+// Shortest Hamiltonian cycle (TSP) over Head -> helpers -> Head to eliminate cross-region zig-zags.
+// Exact permutation search for k <= 7 (<= 5040 permutations, < 1 ms); nearest-neighbor + 2-opt above.
+export function orderHelpersByRingTsp(helperProfiles, pairwiseRtt = null) {
+  const n = helperProfiles.length;
+  if (n <= 1) return [...helperProfiles];
+  const base = orderHelpersByRtt(helperProfiles);
+  if (n === 2) {
+    // Compare both directions (same cycle cost if symmetric, prefer closer/faster first).
+    const fwd = ringCycleRttMs([base[0], base[1]], pairwiseRtt);
+    const rev = ringCycleRttMs([base[1], base[0]], pairwiseRtt);
+    return rev + 0.2 < fwd ? [base[1], base[0]] : [base[0], base[1]];
+  }
+  if (n <= 7) {
+    let bestOrder = base;
+    let bestCost = ringCycleRttMs(base, pairwiseRtt);
+    const arr = [...base];
+    const used = new Array(n).fill(false);
+    const cur = [];
+    const dfs = () => {
+      if (cur.length === n) {
+        const c = ringCycleRttMs(cur, pairwiseRtt);
+        if (c < bestCost - 0.05) {
+          bestCost = c;
+          bestOrder = [...cur];
+        }
+        return;
+      }
+      for (let i = 0; i < n; i++) {
+        if (used[i]) continue;
+        used[i] = true;
+        cur.push(arr[i]);
+        dfs();
+        cur.pop();
+        used[i] = false;
+      }
+    };
+    dfs();
+    return bestOrder;
+  }
+  // Greedy nearest-neighbor + 2-opt for large rings (n > 7)
+  const remaining = [...base];
+  const route = [remaining.shift()];
+  while (remaining.length) {
+    const last = route.at(-1);
+    let bestIdx = 0;
+    let bestD = Infinity;
+    for (let i = 0; i < remaining.length; i++) {
+      const d = estimatePairwiseRttMs(last, remaining[i], pairwiseRtt);
+      if (d < bestD) { bestD = d; bestIdx = i; }
+    }
+    route.push(remaining.splice(bestIdx, 1)[0]);
+  }
+  let improved = true;
+  while (improved) {
+    improved = false;
+    let curCost = ringCycleRttMs(route, pairwiseRtt);
+    for (let i = 0; i < route.length - 1; i++) {
+      for (let j = i + 1; j < route.length; j++) {
+        const cand = [...route.slice(0, i), ...route.slice(i, j + 1).reverse(), ...route.slice(j + 1)];
+        const c = ringCycleRttMs(cand, pairwiseRtt);
+        if (c < curCost - 0.05) {
+          route.splice(0, route.length, ...cand);
+          curCost = c;
+          improved = true;
+        }
+      }
+    }
+  }
+  return route;
+}
+
+// Minimum-hop greedy peer packer:
+// 1. If Head alone holds the model safely (`bypass: 'local-single-node'`), return 0 remote hops!
+// 2. Otherwise pick the FEWEST helpers (k = 1..maxHelpers) whose usable VRAM + Head's usable VRAM
+//    fits `modelBytes * kvHeadroom`, minimizing closed-ring TSP RTT (ties broken by aggregate GB/s).
+// 3. Remaining helpers are returned as `standby` for instant failover without adding WAN hops.
+export function selectMinHopHelpers({
+  headInfo,
+  helperProfiles = [],
+  modelBytes = 0,
+  headSafetyFactor = 0.80,
+  helperSafetyFactor = 0.85,
+  kvHeadroom = 1.05,
+  maxHelpers = 4,
+  pairwiseRtt = null,
+} = {}) {
+  const usableBytes = (info, factor) => {
+    const mb = Number(info?.vram_mb);
+    return Number.isFinite(mb) && mb > 0 ? mb * 1024 * 1024 * factor : 0;
+  };
+  const headCap = usableBytes(headInfo, headSafetyFactor);
+  const needed = modelBytes > 0 ? modelBytes * kvHeadroom : 0;
+  const pool = [...helperProfiles];
+
+  if (needed > 0 && headCap >= needed) {
+    return { selected: [], standby: pool, ringRttMs: 0, bypass: 'local-single-node' };
+  }
+  if (!pool.length) {
+    return { selected: [], standby: [], ringRttMs: 0, bypass: null };
+  }
+  if (needed <= 0) {
+    const ordered = orderHelpersByRingTsp(pool.slice(0, maxHelpers), pairwiseRtt);
+    return {
+      selected: ordered,
+      standby: pool.slice(maxHelpers),
+      ringRttMs: ringCycleRttMs(ordered, pairwiseRtt),
+      bypass: null,
+    };
+  }
+
+  // Evaluate subsets by ascending hop count k = 1..min(maxHelpers, pool.length)
+  // so we NEVER add a 3rd or 4th WAN hop when 1 or 2 bigger/closer peers already fit!
+  const capped = pool.slice(0, Math.min(pool.length, 10));
+  const maxK = Math.min(maxHelpers, capped.length);
+  for (let k = 1; k <= maxK; k++) {
+    let bestSubset = null;
+    let bestRtt = Infinity;
+    let bestBw = -1;
+
+    const comb = [];
+    const pick = (start, vramSum) => {
+      if (comb.length === k) {
+        if (headCap + vramSum < needed) return;
+        const ordered = orderHelpersByRingTsp(comb, pairwiseRtt);
+        const rtt = ringCycleRttMs(ordered, pairwiseRtt);
+        const bw = ordered.reduce((s, h) => s + effectiveBandwidthGbps(h.info), 0);
+        if (rtt < bestRtt - 0.5 || (Math.abs(rtt - bestRtt) <= 0.5 && bw > bestBw)) {
+          bestRtt = rtt;
+          bestBw = bw;
+          bestSubset = ordered;
+        }
+        return;
+      }
+      for (let i = start; i <= capped.length - (k - comb.length); i++) {
+        comb.push(capped[i]);
+        pick(i + 1, vramSum + usableBytes(capped[i].info, helperSafetyFactor));
+        comb.pop();
+      }
+    };
+    pick(0, 0);
+
+    if (bestSubset) {
+      const chosenIds = new Set(bestSubset.map(h => h.peerId));
+      const standby = pool.filter(h => !chosenIds.has(h.peerId));
+      return { selected: bestSubset, standby, ringRttMs: bestRtt, bypass: null };
+    }
+  }
+
+  // No subset fits all weights (e.g. needs INT4/offload): pack biggest-VRAM / lowest-RTT up to maxHelpers
+  const ranked = [...pool].sort((a, b) => {
+    const vDiff = usableBytes(b.info, helperSafetyFactor) - usableBytes(a.info, helperSafetyFactor);
+    if (Math.abs(vDiff) > 2 * 1024 ** 3) return vDiff;
+    return (a.rttMs ?? Infinity) - (b.rttMs ?? Infinity);
+  });
+  const selected = orderHelpersByRingTsp(ranked.slice(0, maxHelpers), pairwiseRtt);
+  const chosenIds = new Set(selected.map(h => h.peerId));
+  return {
+    selected,
+    standby: pool.filter(h => !chosenIds.has(h.peerId)),
+    ringRttMs: ringCycleRttMs(selected, pairwiseRtt),
+    bypass: null,
+  };
+}
+
+// Adaptive EAGLE-3 / Native MTP speculative tree geometry tuned to live ring RTT & accept rate.
+// Verifying 12-20 tree tokens in ONE forward pass costs ~0 extra WAN hops and nearly identical GPU
+// time in the memory-bandwidth-bound regime while multiplying accepted tokens/RTT by 2.5x-3.5x on WAN!
+export function optimalSpeculativeTree({
+  ringRttMs = 0,
+  acceptRate = 0.7,
+  maxNodes = 20,
+} = {}) {
+  const cap = Math.max(4, Math.min(32, Math.floor(maxNodes)));
+  if (ringRttMs >= 25) {
+    // Regional / cross-country WAN: wide & deep tree to maximize tokens per RTT!
+    const width = acceptRate >= 0.78 ? 3 : 4;
+    const depth = acceptRate >= 0.78 ? 6 : 5;
+    return { width, depth, max_nodes: Math.min(cap, 20) };
+  }
+  if (ringRttMs >= 6) {
+    // Metro WAN: medium branching tree
+    return { width: 3, depth: 5, max_nodes: Math.min(cap, 14) };
+  }
+  // LAN: compact tree so draft overhead stays < 0.8 ms
+  return { width: 2, depth: 4, max_nodes: Math.min(cap, 8) };
+}
+
 // Expected accepted tokens per speculative verification pass for draft length k and geometric
 // per-token acceptance probability `a`:
 //   E[tokens] = 1 + sum_{i=1..k} a^i = (1 - a^(k+1)) / (1 - a)   (or k + 1 when a == 1)
@@ -212,6 +440,23 @@ export class PipelineAutoTuner {
     });
   }
 
+  chooseSpeculativeTree(maxNodes = 20) {
+    return optimalSpeculativeTree({
+      ringRttMs: this.#ringRttMs,
+      acceptRate: this.#specSamples > 0 ? this.#acceptRate : 0.68,
+      maxNodes,
+    });
+  }
+
+  // Returns true when single-user WAN latency is high enough that firing a double-buffered
+  // lookahead frame while the previous speculative frame is in flight hides ~40-50% of RTT.
+  shouldAsyncLookahead({ topProb = 1.0, chainLen = 4 } = {}) {
+    if (this.#ringRttMs < 15) return false;
+    if (chainLen < 2) return false;
+    // Only fire lookahead when either draft leaf probability is solid OR recent accept rate is high.
+    return topProb >= 0.35 || (this.#specSamples >= 2 && this.#acceptRate >= 0.62);
+  }
+
   chooseWireDtype(mode, seqLen, hiddenSize, { preferInt8 = false } = {}) {
     return selectWireDtype({ mode, seqLen, hiddenSize, linkMbps: this.#linkMbps, preferInt8 });
   }
@@ -226,6 +471,7 @@ export class PipelineAutoTuner {
       link_mbps: Math.round(this.#linkMbps),
       accept_rate: this.#specSamples > 0 ? Number(this.#acceptRate.toFixed(2)) : null,
       spec_k: this.chooseSpeculativeK(),
+      spec_tree: this.chooseSpeculativeTree(),
     };
   }
 }

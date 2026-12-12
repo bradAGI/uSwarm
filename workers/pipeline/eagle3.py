@@ -573,6 +573,188 @@ class Eagle3DraftHead(nn.Module):
             cur_pos += 1
         return drafts
 
+    @torch.inference_mode()
+    def ingest_and_draft_tree(
+        self,
+        session_id: str,
+        aux_hidden_3h: torch.Tensor,
+        shifted_token_ids: Sequence[int],
+        width: int = 3,
+        depth: int = 5,
+        max_nodes: int = 16,
+        commit_len: Optional[int] = None,
+        eos_token_ids: Optional[set[int]] = None,
+        min_prob: float = 0.02,
+    ) -> Optional[dict[str, Any]]:
+        """Ingest accepted verifier hidden states and beam-expand a multi-branch speculative token tree.
+
+        Returns `{tokens, parents, top_chain, top_prob}` where `tokens[0]` is `shifted_token_ids[-1]`,
+        `parents[0] == -1`, `0 <= parents[i] < i`, `top_chain` is the highest-probability continuation,
+        and `top_prob` is the cumulative probability of the top leaf (for async WAN lookahead gating).
+        """
+        width = max(1, min(6, int(width)))
+        depth = max(1, min(10, int(depth)))
+        max_nodes = max(2, min(32, int(max_nodes)))
+        if aux_hidden_3h.shape[1] == 0 or not shifted_token_ids:
+            return None
+        sess = self._get_sess(session_id)
+        if commit_len is not None:
+            sess.seq_len = max(0, min(int(commit_len), sess.seq_len))
+
+        L_in = min(int(aux_hidden_3h.shape[1]), len(shifted_token_ids))
+        base = sess.seq_len
+        end = base + L_in
+        if end + depth + 2 >= self.max_seq_len:
+            return None
+
+        h_fused = self.fc(aux_hidden_3h[:, :L_in, :].to(device=self.device, dtype=self.dtype))
+        tok_t = torch.tensor([list(shifted_token_ids[:L_in])], device=self.device, dtype=torch.long)
+        emb = self.embed_tokens(tok_t)
+        pos_ids = self._pos_table[base:end]
+        if L_in == 1:
+            attn_mask = None
+        else:
+            q_p = pos_ids[:, None]
+            k_p = self._pos_table[:end][None, :]
+            attn_mask = torch.where((k_p <= q_p).unsqueeze(0).unsqueeze(0), self._zero_scalar, self._ninf_scalar)
+
+        h_out, logits_0 = self._layer_step(emb, h_fused, pos_ids, sess.k_cache, sess.v_cache, attn_mask, kv_end=end)
+        sess.seq_len = end
+
+        root_tok = int(shifted_token_ids[L_in - 1])
+        tokens: List[int] = [root_tok]
+        parents: List[int] = [-1]
+        node_logp: List[float] = [0.0]
+
+        logp0 = F.log_softmax(logits_0[0, 0].float(), dim=-1)
+        k1 = min(width, logp0.shape[-1], max_nodes - 1)
+        vals1, idxs1 = torch.topk(logp0, k=k1)
+        min_logp = math.log(max(1e-4, float(min_prob)))
+
+        h_root = h_out[:, -1:, :]
+        frontier: List[Tuple[int, int, float, torch.Tensor, Optional[torch.Tensor], Optional[torch.Tensor]]] = []
+        for rank in range(k1):
+            lp = float(vals1[rank].item())
+            if rank > 0 and lp < min_logp:
+                continue
+            tid = self._map_draft_tok(idxs1[rank])
+            nid = len(tokens)
+            tokens.append(tid)
+            parents.append(0)
+            node_logp.append(lp)
+            if not (eos_token_ids and tid in eos_token_ids):
+                frontier.append((nid, tid, lp, h_root, None, None))
+
+        if len(tokens) <= 1:
+            return None
+
+        # Batched beam expansion for depths 2..depth (only `depth - 1` GPU steps, never mutates sess KV!)
+        k_prefix = sess.k_cache[:, :, :end, :]
+        v_prefix = sess.v_cache[:, :, :end, :]
+
+        for d in range(1, depth):
+            if not frontier or len(tokens) >= max_nodes:
+                break
+            B_f = len(frontier)
+            cur_pos = end + d - 1
+            pos_i = self._pos_table[cur_pos : cur_pos + 1]
+            tok_b = torch.tensor([[f[1]] for f in frontier], device=self.device, dtype=torch.long)
+            emb_b = self.embed_tokens(tok_b)
+            hid_b = torch.cat([f[3] for f in frontier], dim=0)
+
+            if d == 1:
+                k_in = k_prefix.expand(B_f, -1, -1, -1)
+                v_in = v_prefix.expand(B_f, -1, -1, -1)
+            else:
+                k_suf = torch.cat([f[4] for f in frontier], dim=0)
+                v_suf = torch.cat([f[5] for f in frontier], dim=0)
+                k_in = torch.cat((k_prefix.expand(B_f, -1, -1, -1), k_suf), dim=2)
+                v_in = torch.cat((v_prefix.expand(B_f, -1, -1, -1), v_suf), dim=2)
+
+            if self.norm_before_residual:
+                hidden_n = self.hidden_norm(hid_b)
+                residual = hidden_n
+            else:
+                residual = hid_b
+                hidden_n = self.hidden_norm(hid_b)
+            attn_in = torch.cat((self.input_layernorm(emb_b), hidden_n), dim=-1)
+            q = self.q_proj(attn_in).view(B_f, 1, self.num_heads, self.head_dim).transpose(1, 2)
+            k_new = self.k_proj(attn_in).view(B_f, 1, self.num_kv_heads, self.head_dim).transpose(1, 2)
+            v_new = self.v_proj(attn_in).view(B_f, 1, self.num_kv_heads, self.head_dim).transpose(1, 2)
+            cos = self._cos_table.index_select(0, pos_i).unsqueeze(0)
+            sin = self._sin_table.index_select(0, pos_i).unsqueeze(0)
+            q, k_new = _apply_rope(q, k_new, cos, sin)
+
+            k_full = torch.cat((k_in, k_new), dim=2)
+            v_full = torch.cat((v_in, v_new), dim=2)
+            if self.num_heads != self.num_kv_heads:
+                rep = self.num_heads // self.num_kv_heads
+                k_att = k_full.repeat_interleave(rep, dim=1)
+                v_att = v_full.repeat_interleave(rep, dim=1)
+            else:
+                k_att, v_att = k_full, v_full
+
+            attn_out = F.scaled_dot_product_attention(q, k_att, v_att, attn_mask=None, is_causal=False)
+            attn_out = attn_out.transpose(1, 2).contiguous().view(B_f, 1, self.num_heads * self.head_dim)
+            h_next = residual + self.o_proj(attn_out)
+            h_post = self.post_attention_layernorm(h_next)
+            h_next = h_next + self.down_proj(F.silu(self.gate_proj(h_post)) * self.up_proj(h_post))
+            logits_b = self.lm_head(self.norm(h_next))[:, 0, :].float()
+            logp_b = F.log_softmax(logits_b, dim=-1)
+
+            per_beam_k = min(width, logp_b.shape[-1])
+            vals_b, idxs_b = torch.topk(logp_b, k=per_beam_k, dim=-1)
+            candidates: List[Tuple[float, int, int, int]] = []
+            for b_i in range(B_f):
+                parent_nid, _, parent_lp, _, _, _ = frontier[b_i]
+                for r in range(per_beam_k):
+                    cum = parent_lp + float(vals_b[b_i, r].item())
+                    tid = self._map_draft_tok(idxs_b[b_i, r])
+                    candidates.append((cum, b_i, parent_nid, tid))
+            candidates.sort(key=lambda c: c[0], reverse=True)
+
+            next_frontier: List[Tuple[int, int, float, torch.Tensor, Optional[torch.Tensor], Optional[torch.Tensor]]] = []
+            for rank, (cum, b_i, parent_nid, tid) in enumerate(candidates):
+                if len(tokens) >= max_nodes or len(next_frontier) >= width:
+                    break
+                if rank > 0 and cum < min_logp:
+                    continue
+                nid = len(tokens)
+                tokens.append(tid)
+                parents.append(parent_nid)
+                node_logp.append(cum)
+                if not (eos_token_ids and tid in eos_token_ids):
+                    prev_k_suf = frontier[b_i][4]
+                    prev_v_suf = frontier[b_i][5]
+                    kn_i = k_new[b_i : b_i + 1]
+                    vn_i = v_new[b_i : b_i + 1]
+                    new_k_suf = kn_i if prev_k_suf is None else torch.cat((prev_k_suf, kn_i), dim=2)
+                    new_v_suf = vn_i if prev_v_suf is None else torch.cat((prev_v_suf, vn_i), dim=2)
+                    next_frontier.append((nid, tid, cum, h_next[b_i : b_i + 1], new_k_suf, new_v_suf))
+            frontier = next_frontier
+
+        depths_arr = [0] * len(tokens)
+        for i in range(1, len(tokens)):
+            depths_arr[i] = depths_arr[parents[i]] + 1
+        max_d = max(depths_arr)
+        best_leaf = max(
+            (i for i in range(1, len(tokens)) if depths_arr[i] == max_d),
+            key=lambda i: node_logp[i],
+        )
+        chain_rev: List[int] = []
+        cur_idx = best_leaf
+        while cur_idx > 0:
+            chain_rev.append(tokens[cur_idx])
+            cur_idx = parents[cur_idx]
+        top_chain = list(reversed(chain_rev))
+        top_prob = float(math.exp(max(-20.0, node_logp[best_leaf])))
+        return {
+            "tokens": tokens,
+            "parents": parents,
+            "top_chain": top_chain,
+            "top_prob": round(top_prob, 4),
+        }
+
     def info(self) -> dict[str, Any]:
         return {
             "kind": "eagle3",
@@ -1039,6 +1221,179 @@ class NativeMTPDraftHead(nn.Module):
                 if hasattr(l, "record_past"):
                     l.record_past = False
         return drafts
+
+    @torch.inference_mode()
+    def ingest_and_draft_tree(
+        self,
+        session_id: str,
+        h_pre_norm: torch.Tensor,
+        shifted_token_ids: Sequence[int],
+        width: int = 3,
+        depth: int = 5,
+        max_nodes: int = 16,
+        eos_token_ids: Optional[set[int]] = None,
+        min_prob: float = 0.02,
+    ) -> Optional[dict[str, Any]]:
+        """Ingest accepted verifier hidden states and build a multi-branch speculative token tree.
+
+        Safe for BOTH standard attention MTP (DeepSeek-V3 / Qwen3.5) and hybrid recurrent MTP
+        (Qwen4 GatedDeltaNet): branches top-`width` candidates at depth 1 and top-2 siblings along
+        the primary rollout, rolling the MTP cache cleanly back to the committed length `end`.
+        """
+        width = max(1, min(6, int(width)))
+        depth = max(1, min(8, int(depth)))
+        max_nodes = max(2, min(24, int(max_nodes)))
+        if h_pre_norm.shape[1] == 0 or not shifted_token_ids:
+            return None
+        sess = self._get_sess(session_id)
+        L_in = min(int(h_pre_norm.shape[1]), len(shifted_token_ids))
+        base = sess["seq_len"]
+        end = base + L_in
+        if end + depth + 1 >= self.max_seq_len:
+            return None
+
+        tok_t = torch.tensor([list(shifted_token_ids[:L_in])], device=self.device, dtype=torch.long)
+        pos_ids = self._pos_table[base:end]
+        h_out, logits_0 = self._run_one(
+            h_pre_norm[:, :L_in, :].to(device=self.device, dtype=self.dtype),
+            tok_t,
+            pos_ids,
+            sess["cache"],
+            end,
+        )
+        sess["seq_len"] = end
+
+        root_tok = int(shifted_token_ids[L_in - 1])
+        tokens: List[int] = [root_tok]
+        parents: List[int] = [-1]
+        node_logp: List[float] = [0.0]
+
+        logp0 = F.log_softmax(logits_0[0, 0].float(), dim=-1)
+        k1 = min(width, logp0.shape[-1], max_nodes - 1)
+        vals1, idxs1 = torch.topk(logp0, k=k1)
+        min_logp = math.log(max(1e-4, float(min_prob)))
+
+        depth1_nodes: List[Tuple[int, int, float]] = []
+        for rank in range(k1):
+            lp = float(vals1[rank].item())
+            if rank > 0 and lp < min_logp:
+                continue
+            tid = int(idxs1[rank].item())
+            nid = len(tokens)
+            tokens.append(tid)
+            parents.append(0)
+            node_logp.append(lp)
+            depth1_nodes.append((nid, tid, lp))
+
+        if not depth1_nodes:
+            return None
+
+        for l in getattr(sess["cache"], "layers", []):
+            fn = getattr(l, "activate_past_recording", None)
+            if callable(fn):
+                try:
+                    fn(recurrent_states_to_keep=depth)
+                except TypeError:
+                    fn()
+
+        primary_nid, primary_tok, primary_lp = depth1_nodes[0]
+        top_chain: List[int] = [primary_tok]
+        top_cum_lp = primary_lp
+        cur_parent = primary_nid
+        cur_tok = primary_tok
+        cur_h = h_out[:, -1:, :]
+        cur_pos = end
+
+        if not (eos_token_ids and cur_tok in eos_token_ids):
+            for _ in range(depth - 1):
+                if len(tokens) >= max_nodes:
+                    break
+                t_i = torch.tensor([[cur_tok]], device=self.device, dtype=torch.long)
+                p_i = self._pos_table[cur_pos : cur_pos + 1]
+                cur_h, logits_i = self._run_one(cur_h, t_i, p_i, sess["cache"], cur_pos + 1)
+                cur_pos += 1
+                logp_i = F.log_softmax(logits_i[0, 0].float(), dim=-1)
+                k_step = min(2 if width >= 2 else 1, logp_i.shape[-1], max_nodes - len(tokens))
+                vals_i, idxs_i = torch.topk(logp_i, k=k_step)
+                parent_lp_before = top_cum_lp
+                best_tid = int(idxs_i[0].item())
+                best_lp = parent_lp_before + float(vals_i[0].item())
+                best_nid = len(tokens)
+                tokens.append(best_tid)
+                parents.append(cur_parent)
+                node_logp.append(best_lp)
+                top_chain.append(best_tid)
+                top_cum_lp = best_lp
+                if k_step >= 2 and len(tokens) < max_nodes:
+                    alt_lp = parent_lp_before + float(vals_i[1].item())
+                    if alt_lp >= min_logp:
+                        tokens.append(int(idxs_i[1].item()))
+                        parents.append(cur_parent)
+                        node_logp.append(alt_lp)
+                cur_parent = best_nid
+                cur_tok = best_tid
+                if eos_token_ids and best_tid in eos_token_ids:
+                    break
+
+        rolled = cur_pos - end
+        if rolled > 0:
+            try:
+                sess["cache"].crop(-rolled)
+            except Exception:
+                try:
+                    sess["cache"].crop(end)
+                except Exception:
+                    pass
+            for l in getattr(sess["cache"], "layers", []):
+                if hasattr(l, "record_past"):
+                    l.record_past = False
+
+        if self.layout != "qwen4_hc_mtp" and len(depth1_nodes) >= 2 and depth >= 2 and len(tokens) < max_nodes:
+            sec_nid, sec_tok, sec_lp = depth1_nodes[1]
+            if not (eos_token_ids and sec_tok in eos_token_ids):
+                cur_parent2 = sec_nid
+                cur_tok2 = sec_tok
+                cur_h2 = h_out[:, -1:, :]
+                cur_pos2 = end
+                cur_lp2 = sec_lp
+                for _ in range(min(2, depth - 1)):
+                    if len(tokens) >= max_nodes:
+                        break
+                    t_i = torch.tensor([[cur_tok2]], device=self.device, dtype=torch.long)
+                    p_i = self._pos_table[cur_pos2 : cur_pos2 + 1]
+                    cur_h2, logits_i = self._run_one(cur_h2, t_i, p_i, sess["cache"], cur_pos2 + 1)
+                    cur_pos2 += 1
+                    logp_i = F.log_softmax(logits_i[0, 0].float(), dim=-1)
+                    v1, i1 = torch.topk(logp_i, k=1)
+                    cand_lp = cur_lp2 + float(v1[0].item())
+                    if cand_lp < min_logp:
+                        break
+                    tid2 = int(i1[0].item())
+                    nid2 = len(tokens)
+                    tokens.append(tid2)
+                    parents.append(cur_parent2)
+                    node_logp.append(cand_lp)
+                    cur_parent2 = nid2
+                    cur_tok2 = tid2
+                    cur_lp2 = cand_lp
+                    if eos_token_ids and tid2 in eos_token_ids:
+                        break
+                rolled2 = cur_pos2 - end
+                if rolled2 > 0:
+                    try:
+                        sess["cache"].crop(-rolled2)
+                    except Exception:
+                        try:
+                            sess["cache"].crop(end)
+                        except Exception:
+                            pass
+
+        return {
+            "tokens": tokens,
+            "parents": parents,
+            "top_chain": top_chain,
+            "top_prob": round(float(math.exp(max(-20.0, top_cum_lp))), 4),
+        }
 
     def info(self) -> dict[str, Any]:
         return {"kind": "native_mtp", "layout": self.layout}
