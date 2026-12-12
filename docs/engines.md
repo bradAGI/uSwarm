@@ -1,30 +1,59 @@
-# Engines and model formats
+# Engines & Model Formats
 
-![Engines found on this device, under Settings, Engines](screenshots/engines-and-cluster.png)
+![Engines found on this device, under Settings → Engines](screenshots/engines-and-cluster.png)
 
-Sidecar finds engines running on this device at their usual addresses and lists them under **Settings → Engines**: tick the ones to use. An engine elsewhere, or on another port, is added by its address there or with `--engine` (repeat it for more than one). Sidecar lists whatever models each engine serves. A model from a newly added engine is private: share it with the box in its row of the **Models** list, or share everything an engine lists with **Share all** under **Engines** there.
+Sidecar speaks to any OpenAI-compatible inference server and automatically inspects local model files for exact fingerprinting, quantization, trained context length, and license metadata.
 
-| Engine | Model formats | Platforms | Start it | Address |
+Under **Settings → Engines**, you can install/manage `llama-server` in one click, enable auto-detected local engines, or add any remote/custom engine by URL (`--engine` on the CLI, repeatable). Newly detected models start **private** until you share them in the **Models** view.
+
+---
+
+## Supported Engines
+
+| Engine | Formats | Platforms | Typical Command | Default URL |
 |---|---|---|---|---|
-| [vLLM](https://docs.vllm.ai) | Safetensors (Hugging Face), AWQ, GPTQ | Linux | `vllm serve <model>` | `http://localhost:8000/v1` |
-| [Ollama](https://ollama.com) | GGUF | macOS, Windows, Linux | `ollama serve` | `http://localhost:11434/v1` |
-| [llama-server](https://github.com/ggml-org/llama.cpp) | GGUF | macOS, Windows, Linux | `llama-server -m model.gguf --port 8080` | `http://localhost:8080/v1` |
-| [LM Studio](https://lmstudio.ai) | GGUF, MLX | macOS, Windows, Linux | Start its local server | `http://localhost:1234/v1` |
-| [MLX](https://github.com/ml-explore/mlx-lm) | MLX | macOS on Apple Silicon | `mlx_lm.server --model <model>` | `http://localhost:8080/v1` |
-| radiance | `.rad` containers | Linux (AMD ROCm) | `radiance --model <file>.rad` | the port it is given |
+| **[llama-server](https://github.com/ggml-org/llama.cpp)** *(1-click managed or system)* | GGUF (single & split) | macOS, Windows, Linux | `llama-server -m model.gguf --port 8080` | `http://localhost:8080/v1` |
+| **[MLX (`mlx_lm.server`)](https://github.com/ml-explore/mlx-lm)** | MLX / HF Safetensors | macOS (Apple Silicon) | `mlx_lm.server --model <repo>` | `http://localhost:8080/v1` |
+| **[vLLM](https://docs.vllm.ai)** | Safetensors, FP8, AWQ, GPTQ | Linux (CUDA / ROCm) | `vllm serve <model> --port 8001` | `http://localhost:8000/v1` |
+| **[LM Studio](https://lmstudio.ai)** | GGUF, MLX | macOS, Windows, Linux | Start local server in app | `http://localhost:1234/v1` |
+| **radiance** | `.rad` containers | Linux (AMD ROCm) | `radiance --model <file>.rad` | Configured port |
+| **Any OpenAI-compatible server** | Engine-defined | Any | Any `/v1` OpenAI server | Custom URL |
 
-Anything else that speaks the OpenAI API works the same way. vLLM listens on port 8000 by default, which is also Sidecar's; give one of them another port (`npm start -- --port 8001`).
+> [!TIP]
+> **Port note:** CLI Sidecar (`npm start`) and `vLLM` both default to port `8000`. Run one on another port (e.g. `npm start -- --port 8001`). The desktop app listens on port `47600`.
+> For `llama-server`, pass `--jinja` for tool calling, `--mmproj` for vision, `--embedding` for embeddings, and `--reasoning-format deepseek` to separate reasoning traces from final answers.
 
-An engine that needs a bearer key, such as one behind an authenticating HTTPS tunnel, takes it in Settings, Engines, beside its address. Each key is sent to its own engine only, stored in `settings.json` (readable by its owner only), never shown in the page again, and forgotten when the engine is taken off the list. A node run from the command line can take keys from the environment instead: `SIDECAR_ENGINE_KEYS="https://engine.example/v1=<key> ..."`, never from an option, since a command line is visible to every user of the machine.
+---
+
+## Authenticated Engines (API Keys)
+
+If an engine requires a bearer token (for example, behind an HTTPS proxy or private server):
+
+- **Desktop / Web UI:** Enter the key next to the URL in **Settings → Engines**. Keys are stored in `settings.json` (owner-readable only), sent exclusively to that engine, never displayed again, and deleted when the engine is removed.
+- **CLI:** Pass keys via environment variable rather than command-line flags (which are visible to other OS users):
+
+```bash
+SIDECAR_ENGINE_KEYS="https://engine.example/v1=sk-your-key" npm start
+```
+
+---
 
 ## Engines in a container
 
-Sidecar reads a model's own file wherever it can (its size, quantization, the context it was trained for, its license and its fingerprint; see [How it works](how-it-works.md#what-counts-as-the-same-model)). llama-server says which file it loaded, and radiance and vLLM list each model with the file it is served from (`root` in `/v1/models`). An engine in a Docker container names those files by paths inside the container, such as `/models/flashnext.rad`, which mean nothing on the machine itself. Under **Settings → Engines**, map the folder the engine names to the same folder on this machine (the one the container mounts), and Sidecar reads the files there:
+Sidecar reads weight headers locally to compute fingerprints, active parameter bytes, quantization, trained context length, and license info (see [How It Works](how-it-works.md#what-counts-as-the-same-model)).
+
+When an engine runs inside Docker (`llama-server`, `vLLM`, `radiance`), its `/v1/models` or `/props` response reports container-internal paths such as `/models/model.rad`. Map container directories to host directories in **Settings → Engines** or `settings.json`:
 
 ```json
-{ "engine_paths": { "http://127.0.0.1:8000/v1": { "/models": "/data/models/rad" } } }
+{
+  "engine_paths": {
+    "http://127.0.0.1:8000/v1": {
+      "/models": "/data/models"
+    }
+  }
+}
 ```
 
-A file is read only when it really lies inside the mapped folder once links are followed; a path that climbs out of it, or a link inside it that leads elsewhere, is not read and is logged. A mapping also lets the node read the files of an engine reached through another address than `localhost`, which it otherwise takes to be on another machine. radiance names a model's file only once the model is loaded and the request carries the engine's key, so give the engine its key here too.
-
-A radiance `.rad` container states its own architecture, the checkpoint `rad-convert` converted it from, its expert counts and its trained context, and how each of its weights is stored. A container whose weights are stored at several widths, such as 4-bit experts and an 8-bit trunk, is labeled `Mixed 4+8-bit` and is in none of OpenRouter's quantization levels. A container states no license: the `README.md` card beside it, in the same folder, is read for one, as a card on Hugging Face would be.
+- Paths are validated after resolving symlinks; anything escaping the mapped directory is refused and logged.
+- Path mappings also enable file inspection for engines reached on non-loopback addresses.
+- **`.rad` containers (`radiance`):** Sidecar reads architecture, `rad-convert` source repository, MoE expert counts, trained context, and per-weight encoding widths directly from the container header (labeling mixed widths such as `Mixed 4+8-bit`), and reads the adjacent `README.md` card for license metadata.

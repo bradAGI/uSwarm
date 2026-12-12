@@ -1,25 +1,37 @@
-# Frequently asked questions
+# Frequently Asked Questions
 
-**Does Sidecar run models?**
-No. It talks to inference servers you run (vLLM, Ollama, llama-server, LM Studio, MLX, or anything else that speaks the OpenAI API) and connects them to peers. See [Engines and model formats](engines.md).
+### Does Sidecar run models itself?
+For single-machine models, Sidecar talks to OpenAI-compatible inference servers you run — including a **1-click managed `llama-server`** inside the app, `mlx_lm.server`, `vLLM`, `LM Studio`, `radiance`, or any other OpenAI-compatible endpoint. See [Engines & Model Formats](engines.md).
 
-**Can my programs use it like the OpenAI or Anthropic API?**
-Yes. A node answers `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/messages` and `/v1/models` on localhost: port 8000 for a terminal node, 47600 for the desktop app. Point an SDK's base URL there and give any key. See the [Local API](api.md).
+For models too large for one device, Sidecar's [Encrypted Pipeline Clusters](pipeline-cluster.md) run lightweight MLX / PyTorch stage workers across multiple machines (Mac + NVIDIA + AMD).
 
-**Does llama.cpp work with it?**
-Yes, `llama-server` is the engine the test suite runs on. Start it with `--jinja` for tools, `--mmproj` for images, `--embedding` for embeddings and `--reasoning-format deepseek` to keep a thinking model's reasoning apart from its answer. Spreading one model across your own machines needs a llama.cpp built with RPC; see [the cluster page](cluster.md).
+### Can my code use Sidecar as a drop-in OpenAI or Anthropic API?
+Yes. Every node exposes `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/messages` (Anthropic), and `/v1/models` on localhost:
+- **Desktop app:** `http://127.0.0.1:47600`
+- **Headless CLI (`npm start`):** `http://127.0.0.1:8000`
 
-**Is it cheaper than a hosted API?**
-It costs no money unless you turn payments on: you earn credit by letting peers use your models and spend it on theirs. A credit is a unit for counting work, 10,000 base units to a credit (the API, `settings.json` and receipts count those), at prices set near what hosted APIs ask for the same models. It is a tab between peers, not money: it has no cash value and is never cashed out. What you pay instead is your machine's time. The network serves the open models people run at home, usually small ones, on home connections, so it does not replace a frontier model, and hosted APIs for small open models are already inexpensive. See [Credit, prices and demand](economy.md).
+No API key is required on localhost; pass any placeholder string to your SDK. See [Local API Reference](api.md).
 
-**Who can read my prompts?**
-A prompt answered on your device stays there. One answered by a peer is read by that peer's machine. Receipts that travel across the network say who served whom, how much and on which model, never the prompt or the reply.
+### Who can see my prompts?
+- **Local models:** Prompts never leave your machine.
+- **Head-and-Tail Shielded pipeline clusters:** Embeddings and final sampling stay on your machine; remote helpers only execute middle transformer layers and never see raw prompts or output tokens.
+- **Whole-model remote peers:** A peer answering a full request on its machine can see that prompt. Signed receipts shared on the network record only who served whom, how much, on which model, and when — never prompt or reply content.
 
-**Why is my model not shared?**
-Every model is private until you share it, or until an engine lists it for the first time while **Share new models automatically** is on and its license is known to allow sharing. A shared model reaches the public network only when its license is known to allow sharing; one whose license is unknown or unclear reaches only your private groups, unless you tick **Offer it on the public network anyway** in its details, which makes you responsible for having that right. A shared model is also left out when its license forbids sharing or when it cannot chat, complete or embed, which the node finds out by asking the model once; its row then says why. **Needs attention** in the sidebar lists such models. See [The Models list](how-it-works.md#the-models-list).
+### How does P2P model downloading work?
+Under **Models → Discover**, you can search both the Sidecar P2P swarm and Hugging Face in one table. When you pull a model, Sidecar fetches verified shards from peers over encrypted QUIC whenever available and falls back automatically to **Hugging Face HTTPS**. Every file is verified against official LFS **SHA-256** checksums under a strict static-file allowlist (never pulling `.py` scripts or pickle checkpoints), and automatically seeds to the swarm once saved.
 
-**Why was my chat refused for lack of credit?**
-Every peer serving the model would have had to extend you more credit than it does for a reply that long. The chat offers to retry with the longest reply your credit holds. You earn credit by answering peers: share a model and leave your node running. See [Credit, prices and demand](economy.md).
+### Is Sidecar free? Do I need crypto?
+Yes, it's free — **no crypto or wallet is needed**. Peers earn credits by serving models and spend credits when using other peers' models (`10,000` base units = `1` credit; credits are not money and have no cash value). Optional Base USDC top-ups and payouts live in the **Wallet** tab and are off by default. See [Credits & Pricing](economy.md) and [Optional USDC Wallet](payments.md).
 
-**Why did a thinking model give no answer?**
-It spent every token of **Max tokens** thinking. The chat says so and offers to retry with twice the tokens or with thinking off. See [the chat](how-it-works.md#the-chat).
+### Why isn't my local model being shared?
+Every local model starts **private** until you tick its **Sharing** box (or turn on **Share new models automatically** for models whose license explicitly permits sharing). A shared model reaches the public swarm only when:
+1. Its license is known to allow public sharing (unknown licenses default to **Private Groups only**, unless you explicitly enable the public override in its General tab; licenses that forbid sharing are never offered).
+2. It passes Sidecar's capability probe (`chat`, `completions`, or `embeddings`).
+
+Check **Models → Needs attention** in the sidebar to see the exact reason for any model.
+
+### Why was a chat refused for lack of credit?
+Every peer serving that model would have had to extend more credit than your remaining line covers for the requested `max_tokens`. The chat offers a 1-click **Retry with N tokens** sized to your available credit. Share a model and leave your node running to earn more credit — or optionally enable auto-pay in **Wallet**.
+
+### Why did a thinking model return no visible answer?
+It used the entire **Max tokens** budget (`2048` by default) inside its reasoning trace. The chat flags this automatically with 1-click buttons to retry with `2×` tokens or with **Thinking** toggled off.

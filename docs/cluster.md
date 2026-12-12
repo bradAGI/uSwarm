@@ -1,18 +1,42 @@
-# Run a big model across your own machines
+# LAN RPC Clusters (`llama.cpp`)
 
-![The cluster settings under Settings, Cluster](screenshots/cluster.png)
+> [!TIP]
+> Looking to pool **Apple MLX + NVIDIA CUDA + AMD ROCm** machines over encrypted TLS 1.3 or the internet with Shielded privacy? Use [Encrypted Cross-Vendor Pipeline Clusters](pipeline-cluster.md) instead.
 
-Sidecar never splits one model across strangers' machines: over the internet it is slow, fragile and less private. Across your own machines on a fast local network it lets you run a model that fits on none of them alone. llama.cpp does the splitting: `rpc-server` on each helper machine lends its memory, and `llama-server --rpc` on the main machine spreads the model's layers across them. Sidecar sets this up and lists the result as an ordinary local engine.
+For **GGUF** models across your own machines on a fast, trusted local network, Sidecar also supports `llama.cpp` RPC clusters: `rpc-server` on each helper lends its memory, and `llama-server --rpc` on the main machine spreads layers across them and registers the result as a standard local engine.
 
-You need llama.cpp built with RPC (`-DGGML_RPC=ON`) on every machine: `rpc-server` (newer builds call it `ggml-rpc-server`) on the helpers and `llama-server` on the main machine. Many packaged builds leave RPC out; `llama-server --rpc 127.0.0.1:1 --version` prints "RPC not supported in this build" if yours does.
+![Cluster settings under Settings → Cluster](screenshots/cluster.png)
 
-In **Settings → Cluster**, on every machine:
+---
 
-1. Tick **My machines share a network I trust** once you have checked that it is true (see below).
-2. Pair the machines: press **Show a code** on one, then on the other choose it under **Pair a machine** and type that code. Each now lists the other under **Your machines**. A code works once and for five minutes.
-3. On each helper, choose the interface your other machines reach it on under **Listen on**, then tick **Lend this machine's memory**.
-4. On the main machine, tick the helpers, enter the full path of the GGUF file under **Model file**, and press **Start**.
+## Prerequisites
 
-The model then appears in **Models** like any other local model, by its exact file, and its details name the machines it runs on. **Stop** ends `llama-server` and tells each helper to stop its `rpc-server`. Closing either node stops what it started.
+Install a `llama.cpp` build compiled with RPC support (`-DGGML_RPC=ON`) on every participating machine (`rpc-server` / `ggml-rpc-server` on helpers, `llama-server` on the main machine).
 
-**Security.** `rpc-server` has no authentication: llama.cpp's own documentation says never to run it on an open network. Sidecar never exposes it. On a helper it listens on loopback only, runs only while a paired main machine has asked for it, and is reached solely through a tunnel that Sidecar puts on the interface you chose. Every connection to that tunnel must first answer a fresh challenge with a key the main machine sent over the signed, encrypted Sidecar link, so a device on your network that is not your main machine cannot use it, and strangers on the Sidecar network cannot start it at all. What the tunnel does not do is encrypt: the model's weights and activations, from which a prompt could be recovered, cross your network in the clear, and a device that can intercept and rewrite your traffic could take over a connection. Without a firewall rule, which needs administrator rights, Sidecar cannot do more. Use a cluster only on a network you trust, such as your home or office LAN, never on public or shared Wi-Fi.
+Check whether your build includes RPC:
+
+```bash
+llama-server --rpc 127.0.0.1:1 --version
+```
+
+If it prints `"RPC not supported in this build"`, rebuild `llama.cpp` with `-DGGML_RPC=ON`.
+
+---
+
+## Setup
+
+In **Settings → Cluster** on each machine:
+
+1. Check **My machines share a network I trust** after reviewing the security boundary below.
+2. **Pair machines:** Click **Show a code** on one node, then select it under **Pair a machine** on the other and enter the one-time code (valid for 5 minutes).
+3. **Helpers:** Pick the LAN interface under **Listen on**, then enable **Lend this machine's memory**.
+4. **Main machine:** Select the helpers, enter the full path to the GGUF file under **Model file**, and click **Start**.
+
+The pooled model appears under **Models** by its exact file fingerprint. Clicking **Stop** or exiting either node shuts down `llama-server` and every helper's `rpc-server`.
+
+---
+
+## Security Boundary
+
+- `rpc-server` itself has no authentication. Sidecar binds it strictly to `127.0.0.1`, launches it only on demand from a paired main machine, and proxies traffic through a challenge-response authenticated tunnel keyed over the signed Sidecar link.
+- **Plaintext transport:** The `rpc-server` tunnel authenticates connections but **does not encrypt** weights or activations on the LAN. Use `llama.cpp` RPC clusters **only on a trusted home or office LAN**, never on public or shared Wi-Fi. For encrypted multi-machine splitting, use [Pipeline Clusters](pipeline-cluster.md).

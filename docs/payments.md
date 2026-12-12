@@ -1,26 +1,47 @@
-# Payments (optional)
+# Optional USDC Wallet (Base / x402)
 
-![The Wallet view with payments off](screenshots/wallet.png)
+Payments are **off by default** and completely optional. Free peer credits earned by serving remain the primary way Sidecar peers trade.
 
-Payments are off. Credit earned by serving stays the way peers trade, and nothing about it changes when payments are on. They add one thing: a node that has no credit left with a provider can buy some from that provider, in USDC on Base, straight from its own wallet to the provider's. While payments are on, 0.01 USDC buys one credit at the provider paid, and there is no exchange rate to set or agree on. A credit is a unit for counting work, 10,000 base units to a credit, as the API, `settings.json` and receipts count it: a payment buys a base unit for each smallest unit of USDC. Credit is not money, has no cash value and is never cashed out. None of this is legal or tax advice; read the [operator's guide](OPERATORS.md) first.
+When enabled, the **Wallet** view lets a node that runs out of credit with a provider automatically top up credit in **USDC on Base** via [x402](https://docs.x402.org) — directly from your node's wallet to the provider's, with zero fees taken by Sidecar.
 
-Payments have their own view, **Wallet**, which says plainly whether they are on. It holds two switches, and they are separate: **accept payments** (sell credit) and **pay automatically** (buy it). Neither can be turned on until you have accepted the disclosure the page shows, and a switch shows on only once the node says it is; the node stores which text you accepted and when, and asks again when the text changes.
+> [!IMPORTANT]
+> Nothing here is legal or tax advice. Read the [Operator's Guide](OPERATORS.md) before enabling payments.
+> **Fixed rate:** `0.01 USDC` = `1 credit` (`10,000` base units; `1` smallest unit of 6-decimal USDC = `1` base unit of credit). Credit is not money, has no cash value, and is never refunded or cashed out.
 
-**How a payment goes.** A request that would pass a peer's credit line is refused, as always. A provider that accepts payments first sends the peer standard [x402](https://docs.x402.org) terms (`exact` scheme, an EIP-3009 transfer authorization): so many base units of credit for as many of USDC, to its address, with a signed binding that shows the address belongs to that peer. A node that pays automatically asks every other provider first, and pays only if nobody answers without payment and the terms are within its limits. It signs, the provider's facilitator submits the transfer, the provider records the credit once the transfer has settled, and the node asks again.
+---
 
-- **How much is asked.** Enough for the request in hand four times over, and at least `payment_min_sale` (0.01 USDC). A quote whose amount is not exactly the credit it names is refused by both sides (`wrong_amount`). What is bought pays first for what the peer was already served, so a peer you extend credit to is served first and pays afterwards, a little at a time; one you extend none buys a little ahead.
-- **The buyer's limits.** A cap per payment (0.10 USDC by default), a cap per 24 hours (1 USDC), one network and one token, the wallet's balance, and the sanctions list. Past any of them nothing is signed. A provider that was paid and still refuses for lack of credit is not paid again until the node restarts.
-- **What bought credit is.** Credit with that one provider, for models whose license allows paid serving. It is recorded apart from credit earned by serving, is never standing and is on no leaderboard, and cannot be moved to another peer. It is not money and has no cash value: nothing cashes it out, refunds it or pays it back. The disclosure says so. A payment buys credit, not a particular answer: the content check applies to paid requests as to any other.
-- **Licenses.** A model is priced in money only when its license is known to allow paid serving. Any other is still served for credit.
-- **Finality.** A transfer cannot be reversed. A payment whose answer was lost is asked about again when the two nodes next connect, and the provider answers from its journal, so it is neither lost nor made twice. A provider notes each payment in its journal before it has it settled; one that stops in between looks the transfer up on the chain when it is back, which needs an RPC server.
-- **Checking the provider.** With an RPC server set, your node checks on the chain that the transaction the provider reports really used your authorization, before it calls the payment final. Without one it records the payment as unconfirmed, and the page says so.
+## 1-Screen Wallet Overview
 
-**The wallet.** Each node has one, created on your machine the first time a switch is on, its key in `wallet.json` in the data directory, readable only by you. It is a hot wallet for small amounts: whoever can read the data directory can spend it, and losing the directory loses the funds. The Wallet view shows its address, its balance, what you have spent and earned, the latest payments, and an export of every payment as CSV. It shows the recovery key only after you confirm.
+The **Wallet** view puts everything on one screen with working Base defaults built in (`https://mainnet.base.org` RPC and `https://x402.org/facilitator`):
 
-**Who settles.** A facilitator is a service that checks a payment, submits it and pays the gas. The project runs none, and none is set by default: you name one by URL, or let your node submit transfers itself through your RPC server, from its own wallet, which then needs ETH for gas. Settling by yourself screens nobody beyond the address list on your machine.
+1. **Balance & Address** — Your node's Base USDC balance, copyable address, **Withdraw USDC** button, recent payments list, and CSV export.
+2. **Two Independent Switches:**
+   - **Earn USDC (`accept_payments`)** — Sell credit to peers that have run out of free credit for models whose license permits paid serving.
+   - **Auto-pay when out of credits (`pay_automatically`)** — Buy credit only after every non-paying provider has been tried, bounded by your **Daily spend cap** (`1.00 USDC / 24h` and `0.10 USDC / payment` by default).
+3. **Advanced Drawer (collapsed)** — Override RPC URL, custom x402 facilitator URL (or self-settle with your own ETH gas), network (`Base Mainnet` / `Base Sepolia`), minimum sale threshold (`0.01 USDC`), sanctions list URL, and recovery key export.
 
-**The address list.** Before paying and before accepting a payment, your node checks the other wallet against the addresses on the US Treasury's [SDN list](https://www.treasury.gov/ofac/downloads/sdn.xml) and your own `sanctions.txt` in the data directory (one address per line, read at start). While payments are on it fetches the Treasury's list from `sanctions_list_url` when it starts and once a day, into `sanctions-ofac.txt`. When a fetch fails, the copy fetched before and the dated one that ships in `server/ofac-snapshot.txt` stay in force, and the page says so.
+The first time you flip either switch on, Sidecar shows an inline confirmation prompt, records which disclosure text you accepted, and generates a local hot wallet in `wallet.json` (owner-readable only inside your data directory).
 
-What the project does not do: it holds nobody's funds or keys, routes no payment, takes no fee, and operates no facilitator. The payment token must have six decimals, so that its smallest unit buys one base unit of credit.
+---
 
-**Payments from before credit took its present size** stay in the journal and in its export, as the record of a payment, and buy no credit now: what they bought was credit of an earlier size, kept in a ledger that was dropped when the unit changed. The node says how many in one line of its log when it starts. The journal no longer has a `credits` column; `amount` is the credit a payment bought.
+## Withdrawing USDC
+
+Click **Withdraw USDC** in the Wallet screen to transfer earned USDC to any Base address (`0x…`). Sidecar validates the destination address, screens it against the sanctions list, checks your USDC balance and Base ETH gas balance, submits the ERC-20 `transfer`, and waits for the on-chain receipt.
+
+> [!WARNING]
+> Your node wallet (`wallet.json`) is a **hot wallet** intended for small working balances. Anyone with read access to your data directory can spend its funds, and deleting the directory without backing up the recovery key loses access to the funds.
+
+---
+
+## How an x402 Payment Works
+
+1. When a request exceeds your credit line at a peer, a provider with **Earn USDC** enabled returns standard **x402** terms (`exact` scheme, EIP-3009 transfer authorization) signed with its peer-to-wallet binding.
+2. If you have **Auto-pay** enabled and no free provider could answer, your node verifies the quote against your per-payment cap, 24-hour cap, balance, network/token, and sanctions list.
+3. Your node signs the authorization; the provider's facilitator (or self-settling provider) submits it on Base and credits your tab once settled (`4×` the request's worst-case cost, minimum `payment_min_sale`).
+4. Your node verifies the settlement transaction on-chain via Base RPC before marking it final. Interrupted responses are reconciled from the provider's journal on reconnect so payments are never double-charged.
+
+### Rules & Safeguards
+- **Licenses:** Only models whose license is verified to allow paid serving are sold for USDC; others remain credit-only.
+- **Bought credit:** Tied to the single provider paid, excluded from peer standing and leaderboards, non-transferable, and subject to the same content checks as free requests.
+- **Sanctions screening:** Both sides screen counterparty addresses against the US Treasury [SDN list](https://www.treasury.gov/ofac/downloads/sdn.xml) (refreshed daily, with a bundled fallback in `server/ofac-snapshot.txt`) plus your optional `sanctions.txt` in the data directory.
+- **Non-custodial:** Sidecar holds no keys, routes no payments, operates no facilitator, and takes no fee.
