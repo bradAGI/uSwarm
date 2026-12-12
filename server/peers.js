@@ -1340,12 +1340,15 @@ export class PeerNetwork extends EventEmitter {
     const forSale = maySell(this.#licenses(local.model));
     // The prompt's cost is known before anything is generated, so it is set aside with the reply's worst case.
     const worstCase = cost(worstCaseTokens(asked), price);
+    // Paired machines and Private Group members share freely with zero credit limits;
+    // Public Swarm peers use BitTorrent-style give-to-get ratio limits.
+    const trustedCoop = this.#settings.get('own_machines').includes(peerId) || this.sharesGroupWith(peerId);
     if (this.#serving.size >= this.#settings.get('max_concurrent')) {
       // Only creditworthy demand at the posted price moves the price.
-      if (this.#accounting.creditLeft(peerId, forSale) >= worstCase) this.#noteDemand(local.model, true);
+      if (trustedCoop || this.#accounting.creditLeft(peerId, forSale) >= worstCase) this.#noteDemand(local.model, true);
       return refuse(BUSY_REFUSAL);
     }
-    const release = this.#accounting.reserve(peerId, worstCase, forSale);
+    const release = trustedCoop ? () => {} : this.#accounting.reserve(peerId, worstCase, forSale);
     if (!release) {
       // The offer and the credit left go out before the refusal, so the peer holds both by the time it is refused.
       if (forSale) {

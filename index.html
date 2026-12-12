@@ -1234,14 +1234,14 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 
   <section class="view" id="view-credits" hidden>
     <div class="kpi-strip" id="credits-kpi-strip">
+      <div class="kpi"><small>Swarm ratio</small><strong id="credits-kpi-ratio">—</strong></div>
       <div class="kpi"><small>Can spend</small><strong id="credits-kpi-spend">—</strong></div>
-      <div class="kpi"><small>Earned</small><strong id="credits-kpi-earned">0</strong></div>
-      <div class="kpi"><small>Spent</small><strong id="credits-kpi-spent">0</strong></div>
-      <div class="kpi"><small>USDC settlement</small><strong id="credits-kpi-usdc">Off (optional)</strong></div>
+      <div class="kpi"><small>Shared</small><strong id="credits-kpi-earned">0</strong></div>
+      <div class="kpi"><small>Used</small><strong id="credits-kpi-spent">0</strong></div>
     </div>
-    <div class="tabs" id="credits-tabs" role="tablist" aria-label="Credits sections">
-      <button type="button" role="tab" data-credits-tab="activity" aria-selected="true">Activity</button>
-      <button type="button" role="tab" data-credits-tab="wallet">USDC Settlement (optional)</button>
+    <div class="tabs" id="credits-tabs" role="tablist" aria-label="Swarm ratio sections">
+      <button type="button" role="tab" data-credits-tab="activity" aria-selected="true">Swarm Activity</button>
+      <button type="button" role="tab" data-credits-tab="wallet" id="credits-wallet-tab" hidden>USDC Settlement (optional)</button>
     </div>
     <div class="panel-box" id="credits-activity-panel">
       <div class="strip">
@@ -1439,6 +1439,8 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
             <label for="s-nostr_relays">Nostr relays, one per line</label><textarea id="s-nostr_relays" rows="3" spellcheck="false"></textarea>
             <label for="s-dht_bootstrap">DHT entry points, one per line</label><textarea id="s-dht_bootstrap" rows="3" spellcheck="false"></textarea>
             <label for="s-iroh_relays">Relay servers, one per line</label><textarea id="s-iroh_relays" rows="4" spellcheck="false"></textarea>
+            <label>Optional USDC settlement</label>
+            <div class="inline"><button type="button" class="btn btn-sm" id="open-optional-usdc">Configure optional USDC payments…</button><span class="hint">Off by default — Sidecar uses free BitTorrent-style swarm ratio.</span></div>
           </div>
         </details>
       </div>
@@ -1981,13 +1983,14 @@ function renderStatusBar() {
   ].filter(Boolean);
   $('live-transfers').hidden = !liveParts.length;
   $('live-transfers').textContent = liveParts.join(' · ');
-  // What this node can spend is the credit each peer last said it extends, added up. A peer
-  // that has said nothing (an older version) is left out rather than guessed at.
+  // BitTorrent-style Public Swarm ratio: give tokens or GPU layers to earn ratio on the Public Swarm.
+  // Private Groups and Paired Devices are always free with no credit caps.
   const told = state.peers.filter(peer => peer.credit_to_spend !== null);
   const spendable = told.reduce((sum, peer) => sum + peer.credit_to_spend, 0);
   const { served, used } = state.totals;
-  const books = `Earned ${formatCredits(served)} · spent ${formatCredits(used)} credits`;
-  $('ratio').textContent = told.length ? `Can spend ${creditsText(spendable)} · ${books.toLowerCase()}` : books;
+  const ratioLabel = used > 0 ? `Ratio ${(served / used).toFixed(2)}×` : (served > 0 ? 'Ratio ∞' : 'Swarm ratio');
+  const books = `earned ${formatCredits(served)} · spent ${formatCredits(used)}`;
+  $('ratio').textContent = told.length ? `${ratioLabel} · can spend ${creditsText(spendable)} · ${books}` : `${ratioLabel} · ${books}`;
   if (told.length) $('ratio').dataset.spendable = spendable;
   else delete $('ratio').dataset.spendable;
   $('ratio').dataset.state = (told.length ? spendable > 0 : served >= used) ? 'ok' : 'low';
@@ -2029,9 +2032,20 @@ $('live-transfers').addEventListener('click', () => {
   discoverPaneControl.expand();
   renderDiscoverDetail();
 });
-$('ratio').addEventListener('click', () => switchView('credits'));
+$('ratio').addEventListener('click', () => {
+  showCreditsTab('activity');
+  switchView('credits');
+});
 $('sharing-state').addEventListener('click', toggleSharingAction);
 $('payments-state').addEventListener('click', () => {
+  const walletTab = $('credits-wallet-tab');
+  if (walletTab) walletTab.hidden = false;
+  showCreditsTab('wallet');
+  switchView('credits');
+});
+$('open-optional-usdc')?.addEventListener('click', () => {
+  const walletTab = $('credits-wallet-tab');
+  if (walletTab) walletTab.hidden = false;
   showCreditsTab('wallet');
   switchView('credits');
 });
@@ -2103,7 +2117,6 @@ const NAV = [
   { view: 'pool', icon: 'pool', label: 'GPU Pool', short: 'GPU Pool', status: poolNavStatus },
   { view: 'peers', icon: 'peers', label: 'Peers', count: () => state.peers.length },
   { divider: true },
-  { view: 'credits', icon: 'credits', label: 'Credits', status: creditsNavStatus },
   { view: 'settings', icon: 'settings', label: 'Settings' },
 ];
 let currentView = 'chat';
@@ -2162,11 +2175,16 @@ function renderCreditsKpi() {
   if (!state) return;
   const told = state.peers.filter(peer => peer.credit_to_spend !== null);
   const spendable = told.reduce((sum, peer) => sum + peer.credit_to_spend, 0);
+  const { served, used } = state.totals;
+  $('credits-kpi-ratio').textContent = used > 0 ? `${(served / used).toFixed(2)}×` : (served > 0 ? '∞' : '1.00×');
   $('credits-kpi-spend').textContent = told.length ? `${formatCredits(spendable)} credits` : '—';
-  $('credits-kpi-earned').textContent = `${formatCredits(state.totals.served)} credits`;
-  $('credits-kpi-spent').textContent = `${formatCredits(state.totals.used)} credits`;
-  const on = state.payments.accepting || state.payments.paying;
-  $('credits-kpi-usdc').textContent = on ? 'On' : 'Off (optional)';
+  $('credits-kpi-earned').textContent = `${formatCredits(served)} credits`;
+  $('credits-kpi-spent').textContent = `${formatCredits(used)} credits`;
+  const walletTab = $('credits-wallet-tab');
+  if (walletTab) {
+    const showWallet = Boolean(state.payments.accepting || state.payments.paying || creditsTab === 'wallet');
+    walletTab.hidden = !showWallet;
+  }
 }
 
 function syncSearchInput() {
@@ -6628,8 +6646,9 @@ function renderCluster() {
   const activeSwarm = settings.pipeline_swarm || 'auto';
   const isGroupSwarm = !['auto', 'public', 'private'].includes(activeSwarm);
   const localStages = stages.filter(s => s.role === 'local' || s.role === 'local-tail');
+  const localShare = localStages[0]?.share_pct ? ` · ${Math.round(localStages[0].share_pct)}% ratio share` : '';
   const localLayers = localStages.length
-    ? localStages.map(s => `Layers ${s.start_layer}–${s.end_layer}`).join(' & ')
+    ? `${localStages.map(s => `Layers ${s.start_layer}–${s.end_layer}`).join(' & ')}${localShare}`
     : 'First & last layers (holds prompts)';
   const localHw = pipeline?.env?.label || 'This device';
   const capGb = Number(settings.pipeline_max_vram_gb || 0);
@@ -6651,7 +6670,7 @@ function renderCluster() {
   for (const machine of cluster.machines) {
     shownPeers.add(machine.peer_id);
     const st = stages.find(s => s.peer_id === machine.peer_id);
-    const layerText = st ? `Layers ${st.start_layer}–${st.end_layer} (${st.backend}/${st.device})` : 'Auto-assigned when started';
+    const layerText = st ? `Layers ${st.start_layer}–${st.end_layer} (${st.backend}/${st.device})${st.share_pct ? ` · ${Math.round(st.share_pct)}% share` : ''}` : 'Auto-assigned when started';
     const roleBadge = st ? '<span class="badge badge-ok">Active</span>' : machine.connected ? '<span class="badge">Auto</span>' : '<span class="muted">—</span>';
     rows.push(`<tr>
       <td class="fit">${roleBadge}</td>
@@ -6668,7 +6687,7 @@ function renderCluster() {
     shownPeers.add(p.peer_id);
     const st = stages.find(s => s.peer_id === p.peer_id);
     const gNames = (p.groups ?? []).map(gid => (state.groups ?? []).find(g => g.group_id === gid)?.name || gid.slice(0, 8)).join(', ');
-    const layerText = st ? `Layers ${st.start_layer}–${st.end_layer} (${st.backend}/${st.device})` : (p.gpu_pool.busy ? 'Helping another pool' : `Auto-selected (${p.gpu_pool.label})`);
+    const layerText = st ? `Layers ${st.start_layer}–${st.end_layer} (${st.backend}/${st.device})${st.share_pct ? ` · ${Math.round(st.share_pct)}% share` : ''}` : (p.gpu_pool.busy ? 'Helping another pool' : `Auto-selected (${p.gpu_pool.label})`);
     const roleBadge = st ? '<span class="badge badge-ok">Active</span>' : !p.gpu_pool.busy ? '<span class="badge">Auto</span>' : '<span class="muted">Busy</span>';
     rows.push(`<tr>
       <td class="fit">${roleBadge}</td>

@@ -1257,3 +1257,25 @@ test('Solo & Seed-First Swarm Start: starts immediately on 1 machine if model fi
   assert.equal(promoted.pipeline.stages[1].peer_id, helper.sidecar.peerId);
   assert.equal(promoted.pipeline.shielded, true);
 });
+
+test('Swarm Ratio: computePayoutShares weights layers × measured GPU speed and sums to exact 10,000 bps', async () => {
+  const { computePayoutShares } = await import('../../server/pipeline-wire.js');
+  // Equal-speed GPUs split strictly by layer count
+  const equal = computePayoutShares([
+    { peer_id: 'head', start_layer: 0, end_layer: 8, measured_gbps: 400 },
+    { peer_id: 'helper', start_layer: 8, end_layer: 24, measured_gbps: 400 },
+    { peer_id: 'head', start_layer: 24, end_layer: 32, measured_gbps: 400 },
+  ]);
+  assert.equal(equal.reduce((s, e) => s + e.share_bps, 0), 10000);
+  assert.equal(equal.find(e => e.peer_id === 'head').share_bps, 5000);
+  assert.equal(equal.find(e => e.peer_id === 'helper').share_bps, 5000);
+
+  // Faster GPU holding equal layers earns a higher swarm ratio share than a slower GPU
+  const weighted = computePayoutShares([
+    { peer_id: 'fast4090', start_layer: 0, end_layer: 16, measured_gbps: 900 },
+    { peer_id: 'slowgpu', start_layer: 16, end_layer: 32, measured_gbps: 100 },
+  ]);
+  assert.equal(weighted.reduce((s, e) => s + e.share_bps, 0), 10000);
+  assert.ok(weighted.find(e => e.peer_id === 'fast4090').share_bps > 6500);
+  assert.ok(weighted.find(e => e.peer_id === 'slowgpu').share_bps < 3500);
+});

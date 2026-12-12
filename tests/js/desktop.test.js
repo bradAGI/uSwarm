@@ -1089,8 +1089,10 @@ test('payments are switched on in the page only through the disclosure, the page
 
   const { page, profile, node } = await launchApp(t, { ...swarm, max_price: TOKEN_MAX_PRICE });
   await acceptNotice(page);
-  await page.locator('#nav [data-view="credits"]').click();
-  await page.locator('#credits-tabs [data-credits-tab="wallet"]').click();
+  await page.locator('#nav [data-view="settings"]').click();
+  await page.locator('#settings-tabs [data-section="sharing"]').click();
+  await page.locator('#settings-network-advanced > summary').click();
+  await page.locator('#open-optional-usdc').click();
   await page.locator('#wallet-advanced > summary').click();
   await page.locator('#p-payment_max_per_payment').fill('0.05');
   await page.locator('#wallet-advanced > summary').click();
@@ -1172,7 +1174,7 @@ test('payments are switched on in the page only through the disclosure, the page
   // The Activity view shows what the ledger and the journal hold, for the period chosen, and
   // its export is the node's rows for that period.
   const signed = await pushedStateWhen(node, ({ activity: { ledger, receipted } }) => ledger.used > 0 && receipted.used === ledger.used);
-  await page.locator('#nav [data-view="credits"]').click();
+  await page.locator('#ratio').click();
   await page.locator('#credits-tabs [data-credits-tab="activity"]').click();
   await page.locator('#activity-periods [data-days="7"]').click();
   // Credit used is shown in credits, and money paid in the token it was paid in, exactly.

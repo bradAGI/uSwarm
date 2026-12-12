@@ -330,29 +330,57 @@ export function computeShieldedLayerSplits(numLayers, stageProfiles, opts = {}) 
   return { head, middles, tail };
 }
 
-// Exact proportional revenue/credit share split across all peers hosting layers of a pipeline.
-// Combines multiple stages owned by the same peer (e.g. Head + Tail in shielded mode) and guarantees
-// `sum(share_bps) === 10000` (100.00%) with zero rounding drift.
+// Exact layer × speed swarm ratio split across all peers hosting layers of a pipeline.
+// Combines multiple stages owned by the same peer (e.g. Head + Tail in shielded mode), weights
+// each stage by `layers * clamp(sqrt(speed_gbps / mean_speed), 0.5, 2.0)` when speeds are known,
+// and guarantees `sum(share_bps) === 10000` (100.00%) with zero rounding drift.
 export function computePayoutShares(stages) {
-  const byPeer = new Map();
-  let totalLayers = 0;
+  const valid = [];
   for (const s of stages) {
     const layers = Math.max(0, Number(s.end_layer) - Number(s.start_layer));
     if (!layers || !s.peer_id) continue;
-    byPeer.set(s.peer_id, (byPeer.get(s.peer_id) ?? 0) + layers);
-    totalLayers += layers;
+    const speed = Number(s.measured_gbps || s.bandwidth_gbps || 0);
+    valid.push({ peer_id: s.peer_id, layers, speed: Number.isFinite(speed) && speed > 0 ? speed : 0 });
   }
-  if (!totalLayers) return [];
-  const entries = [...byPeer.entries()].map(([peer_id, layers]) => {
-    const exact = (layers * 10000) / totalLayers;
-    return { peer_id, layers, bps: Math.floor(exact), frac: exact - Math.floor(exact) };
+  if (!valid.length) return [];
+  const allHaveSpeed = valid.every(v => v.speed > 0);
+  const meanSpeed = allHaveSpeed ? valid.reduce((sum, v) => sum + v.speed, 0) / valid.length : 0;
+
+  const byPeer = new Map();
+  let totalWeight = 0;
+  for (const v of valid) {
+    const speedFactor = allHaveSpeed && meanSpeed > 0
+      ? Math.max(0.5, Math.min(2.0, Math.sqrt(v.speed / meanSpeed)))
+      : 1;
+    const weight = v.layers * speedFactor;
+    const cur = byPeer.get(v.peer_id) ?? { layers: 0, weight: 0, speedSum: 0, speedCount: 0 };
+    cur.layers += v.layers;
+    cur.weight += weight;
+    if (v.speed > 0) {
+      cur.speedSum += v.speed;
+      cur.speedCount += 1;
+    }
+    byPeer.set(v.peer_id, cur);
+    totalWeight += weight;
+  }
+  if (!totalWeight) return [];
+  const entries = [...byPeer.entries()].map(([peer_id, info]) => {
+    const exact = (info.weight * 10000) / totalWeight;
+    return {
+      peer_id,
+      layers: info.layers,
+      speed_gbps: info.speedCount ? Number((info.speedSum / info.speedCount).toFixed(1)) : 0,
+      bps: Math.floor(exact),
+      frac: exact - Math.floor(exact),
+    };
   });
   let rem = 10000 - entries.reduce((sum, e) => sum + e.bps, 0);
   const byRem = [...entries].sort((a, b) => b.frac - a.frac || b.layers - a.layers);
   for (let i = 0; i < rem; i++) byRem[i].bps += 1;
-  return entries.map(({ peer_id, layers, bps }) => ({
+  return entries.map(({ peer_id, layers, speed_gbps, bps }) => ({
     peer_id,
     layers,
+    speed_gbps,
     share_bps: bps,
     share_pct: Number((bps / 100).toFixed(2)),
   }));
