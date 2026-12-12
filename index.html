@@ -136,6 +136,7 @@ table { width: 100%; border-collapse: collapse; background: var(--bg-surface); f
 table button, table a, table input, table select, table label { cursor: pointer; }
 table input[type="text"], table input[type="number"], table input[type="search"] { cursor: text; user-select: text; }
 th { position: sticky; top: 0; z-index: 1; height: 24px; padding: 0 8px; background: var(--bg-raised); border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); color: var(--text-secondary); font-size: 11px; font-weight: 600; text-align: left; white-space: nowrap; }
+th:last-child { border-right: 0; }
 td { height: var(--row); padding: 0 8px; border-bottom: 0; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 0; }
 td.fit, th.fit { width: 1%; max-width: none; }
 /* A listing of this device's copies opens and closes like a folder; its copies are indented under it. */
@@ -305,7 +306,9 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .segmented { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
 .segmented button { height: 26px; padding: 0 10px; border: 0; border-right: 1px solid var(--border); background: var(--bg-surface); color: var(--text-secondary); font-weight: 500; cursor: pointer; }
 .segmented button:last-child { border-right: 0; }
-.segmented button[aria-pressed="true"] { background: var(--accent-glow); color: var(--accent); font-weight: 600; }
+.segmented button[aria-pressed="true"], .segmented button[aria-selected="true"] { background: var(--accent-glow); color: var(--accent); font-weight: 600; }
+#toolbar .segmented { height: 26px; border-color: var(--border-active); }
+#toolbar .segmented button { height: 24px; padding: 0 10px; font-size: 12px; }
 .copyable { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
 .copyable code { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
@@ -333,7 +336,9 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .filter-bar .btn { height: 24px; padding: 0 8px; font-size: 12px; }
 .filter-bar .segmented { height: 24px; }
 .filter-bar .segmented button { height: 22px; padding: 0 8px; font-size: 12px; }
-#view-models > .scroll, #view-peers > .scroll, #view-discover > .scroll { background: var(--bg-surface); }
+#view-models > .scroll, #view-swarms > .scroll, #view-pool > .scroll, #view-peers .scroll, #view-discover > .scroll { background: var(--bg-surface); }
+#swarms-tbody td:first-child, #peers-tbody td:first-child { font-weight: 500; }
+.pane > .scroll > .strip { background: var(--bg-surface); padding: 6px 14px; font-size: 12.5px; }
 .filter-pill { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); color: var(--text-secondary); font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; }
 .filter-pill input[type="checkbox"] { width: 13px; height: 13px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 .filter-pill:hover { border-color: var(--border-active); color: var(--text-primary); }
@@ -824,6 +829,11 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <button class="btn" id="models-get-btn" data-views="models" aria-label="Get models">↓ <span>Get models</span></button>
   <button class="btn btn-primary" id="swarms-tb-create" data-views="swarms" aria-label="New private swarm">＋ <span>New private swarm</span></button>
   <button class="btn" id="swarms-tb-connect" data-views="swarms" aria-label="Connect device or join invite">＋ <span>Connect / Join</span></button>
+  <div class="segmented" id="peers-top-tabs" data-views="peers" role="tablist" aria-label="Peers views">
+    <button type="button" role="tab" data-peers-view="list" aria-selected="true">Connected peers</button>
+    <button type="button" role="tab" data-peers-view="leaderboard">Leaderboard</button>
+  </div>
+  <button class="btn" id="peers-tb-connect" data-views="peers" aria-label="Connect device or join invite">＋ <span>Connect / Join</span></button>
   <button class="btn btn-primary" id="pool-add-btn" data-views="pool" aria-label="Add model to GPU Pool">＋ <span>Add model</span></button>
   <button class="btn" id="pipeline-start" data-views="pool" aria-label="Start selected model swarm">▶ <span>Start</span></button>
   <button class="btn" id="pipeline-stop" data-views="pool" aria-label="Stop running model swarm">■ <span>Stop</span></button>
@@ -834,7 +844,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
     <option value="private">Lend GPU: Friends</option>
     <option value="public">Lend GPU: Public</option>
   </select>
-  <input type="search" id="list-search" data-views="models peers" placeholder="Filter… (/)" aria-label="Filter models or peers" aria-keyshortcuts="/" spellcheck="false" autocomplete="off">
+  <input type="search" id="list-search" data-views="models peers swarms" placeholder="Filter… (/)" aria-label="Filter models, swarms or peers" aria-keyshortcuts="/" spellcheck="false" autocomplete="off">
   <button class="btn btn-primary" id="toolbar-update" hidden></button>
   <button class="btn" id="toggle-sharing" aria-label="Pause or resume sharing" title="Pause or resume serving peers">⏸ <span id="toggle-sharing-label">Pause sharing</span></button>
   <button class="btn" id="theme-toggle" title="Switch between light, dark and the system's theme">◐ <span id="theme-name"></span></button>
@@ -1043,6 +1053,11 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <input type="text" id="g-invite-in" placeholder="Paste sidecar-invite:…" spellcheck="false" autocomplete="off" style="flex:1;max-width:440px">
         <button type="button" class="btn btn-sm btn-primary" id="g-join">Join swarm</button>
       </span>
+      <span class="peer-id-pill" id="g-own-id-wrap" title="Your permanent Peer ID">
+        <span>Peer ID</span>
+        <code id="g-own-id-short"></code>
+        <button type="button" class="btn btn-sm" id="g-copy-id">Copy</button>
+      </span>
       <button type="button" class="btn btn-sm" id="cluster-pair-close">Done</button>
     </div>
     <div class="scroll">
@@ -1059,6 +1074,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         </thead>
         <tbody id="swarms-tbody" tabindex="0" aria-label="Swarms"></tbody>
       </table>
+      <div class="empty" id="swarms-empty" hidden>No swarms match this filter.</div>
     </div>
     <div class="splitter" id="swarms-splitter" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize swarm details pane" title="Drag or use ↑/↓ to resize details pane"></div>
     <div class="pane" id="swarms-pane">
@@ -1067,11 +1083,6 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <button type="button" role="tab" data-swarms-pane="models" id="swarms-pane-models-tab">Shared models</button>
         <span class="spacer"></span>
         <span class="status-msg" id="swarms-status" role="status" style="margin-right:8px"></span>
-        <span class="peer-id-pill" id="g-own-id-wrap" title="Your permanent Peer ID" style="margin-right:6px">
-          <span>Peer ID</span>
-          <code id="g-own-id-short"></code>
-          <button type="button" class="btn btn-sm" id="g-copy-id">Copy</button>
-        </span>
         <button type="button" class="pane-toggle" id="swarms-pane-toggle" title="Hide or show details pane">▾ Hide</button>
       </div>
       <div class="scroll" id="swarms-detail"></div>
@@ -1238,10 +1249,6 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   </section>
 
   <section class="view" id="view-peers" hidden>
-    <div class="tabs" id="peers-top-tabs" role="tablist" aria-label="Peers views">
-      <button type="button" role="tab" data-peers-view="list" aria-selected="true">Connected peers</button>
-      <button type="button" role="tab" data-peers-view="leaderboard">Leaderboard</button>
-    </div>
     <div class="panel-box" id="peers-list-panel">
       <div class="strip strip-alert" id="peers-alert" hidden></div>
       <div class="scroll">
@@ -1250,7 +1257,6 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
           <tbody id="peers-tbody" tabindex="0" aria-label="Peers"></tbody>
         </table>
         <div class="context-menu" id="peer-column-menu" role="group" aria-label="Peer columns to show" hidden></div>
-        <p class="note" id="standing-note">Standing comes from your own ledger and receipts both sides signed; credit left is that standing plus the allowance every peer gets.</p>
         <div class="empty" id="peers-empty" hidden>No peers yet. They appear here as your node finds them.</div>
         <p class="empty" id="moderation-note" hidden></p>
       </div>
@@ -1264,6 +1270,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
           <button type="button" class="pane-toggle" id="peers-pane-toggle" title="Hide or show peer details pane (Ctrl/Cmd+J)">▾ Hide</button>
         </div>
         <div class="scroll" id="peer-pane"></div>
+        <div class="pool-pane-foot" id="standing-note">Standing comes from signed receipts between you and each peer; share models or GPU layers to grow your ratio.</div>
       </div>
     </div>
     <div class="panel-box" id="peers-leaderboard-panel" hidden>
@@ -1800,6 +1807,7 @@ let cachedRows = [];
 // Quick-filter query typed in the toolbar, kept per view (`models` or `peers`).
 let modelsQuery = '';
 let peersQuery = '';
+let swarmsQuery = '';
 
 // One row per exact model, local ones first. Cached per state push so repeated reads stay cheap.
 function allModels() {
@@ -2241,6 +2249,9 @@ function syncSearchInput() {
   } else if (currentView === 'peers') {
     input.value = peersQuery;
     input.placeholder = 'Filter peers or models… (/)';
+  } else if (currentView === 'swarms') {
+    input.value = swarmsQuery;
+    input.placeholder = 'Filter swarms… (/)';
   }
 }
 
@@ -2333,6 +2344,9 @@ $('list-search').addEventListener('input', e => {
   } else if (currentView === 'peers') {
     peersQuery = value;
     renderPeers();
+  } else if (currentView === 'swarms') {
+    swarmsQuery = value;
+    renderGroups();
   }
 });
 
@@ -5575,7 +5589,7 @@ function renderPeers() {
     peer.connection?.relay ?? '',
   ].join(' ').toLowerCase().includes(q)) : state.peers;
   const rows = sortedPeers(filtered);
-  if (!rows.some(peer => peer.peer_id === selectedPeerId)) selectedPeerId = '';
+  if (!rows.some(peer => peer.peer_id === selectedPeerId)) selectedPeerId = rows[0]?.peer_id ?? '';
   renderPeerColumns();
   const columns = shownPeerColumns();
   part('peers-tbody').html = rows.map(peer => `<tr data-peer-id="${esc(peer.peer_id)}">${columns.map(col => col.cell(peer)).join('')}<td class="col-gear"></td></tr>`).join('');
@@ -7690,6 +7704,10 @@ function openSwarmsConnect(mode = 'pair', toggle = false) {
   }
 }
 $('swarms-tb-connect').addEventListener('click', () => openSwarmsConnect(swarmsConnectMode, true));
+$('peers-tb-connect').addEventListener('click', () => {
+  switchView('swarms');
+  openSwarmsConnect('pair', false);
+});
 $('swarms-connect-mode').addEventListener('click', e => {
   const mode = e.target.closest('[data-connect-mode]')?.dataset.connectMode;
   if (mode) openSwarmsConnect(mode, false);
@@ -7917,21 +7935,20 @@ function renderSwarmDetail() {
   if (isDevices) {
     const machines = state.cluster?.machines ?? [];
     const devRows = machines.map(m => `<tr>
-      <td><strong>${esc(machineName(m.peer_id))}</strong></td>
+      <td>${esc(machineName(m.peer_id))}</td>
       <td class="mono muted">${esc(m.peer_id.slice(0, 12))}…</td>
       <td class="fit"><span class="state" data-tone="${m.connected ? 'ok' : ''}">${m.connected ? 'Online' : 'Offline'}</span></td>
       <td class="fit"><button type="button" class="btn btn-sm" data-device-forget="${esc(m.peer_id)}">Forget</button></td>
     </tr>`).join('');
-    part('swarms-detail').html = `<div style="padding:10px 14px;display:flex;flex-direction:column;gap:8px">
-      <div class="inline" style="align-items:center">
+    part('swarms-detail').html = `<div class="strip">
         <strong>My Devices</strong>
         <span class="muted">${plural(machines.length, 'paired device')} · Unlimited private sharing &amp; GPU pooling</span>
         <span class="spacer"></span>
         <button type="button" class="btn btn-sm btn-primary" data-devices-pair-open>＋ Pair a device</button>
       </div>
-      <p class="hint" style="margin:0">Pair your own Mac, Windows PC, or Linux GPU rig once with a 6-digit code. Paired devices always pool GPUs together with zero credit limits.</p>
-      ${devRows ? `<table><thead><tr><th>Device</th><th>Peer ID</th><th class="fit">Status</th><th class="fit">Action</th></tr></thead><tbody>${devRows}</tbody></table>` : '<p class="empty" style="padding:8px 0">No other devices paired yet. Click <strong>＋ Pair a device</strong> above to link another machine.</p>'}
-    </div>`;
+      ${devRows
+        ? `<table><thead><tr><th>Device</th><th>Peer ID</th><th class="fit">Status</th><th class="fit">Action</th></tr></thead><tbody>${devRows}</tbody></table>`
+        : '<div class="empty"><p>No other devices paired yet. Pair your own Mac, Windows PC, or Linux GPU rig once with a 6-digit code to pool GPUs with zero limits.</p></div>'}`;
     return;
   }
 
@@ -7939,28 +7956,28 @@ function renderSwarmDetail() {
     const pubOn = Boolean(state.settings.public_network);
     if (swarmsPaneTab === 'models') {
       const pubModels = allModels().filter(m => m.local && m.shared_publicly);
-      part('swarms-detail').html = `<div style="padding:10px 14px">
-        <p class="hint" style="margin:0 0 8px">Choose which models are shared publicly in <strong>Library</strong> (using the Sharing column).</p>
+      part('swarms-detail').html = `<div class="strip">
+          <span class="muted">Choose which local models are shared publicly in <strong>Library</strong> (Sharing column).</span>
+        </div>
         ${pubModels.length
           ? `<table><thead><tr><th>Model</th><th class="fit">Status</th></tr></thead><tbody>${pubModels.map(m => `<tr><td>${nameHtml(m)}</td><td class="fit"><span class="state" data-tone="ok">Public</span></td></tr>`).join('')}</tbody></table>`
-          : '<p class="empty" style="padding:10px 0">No models are shared publicly yet. Open <strong>Library</strong> and set a model\'s Sharing switch to Public.</p>'}
-      </div>`;
+          : '<div class="empty"><p>No models are shared publicly yet. Open <strong>Library</strong> and set a model\'s Sharing switch to Public.</p></div>'}`;
       return;
     }
     const peerRows = state.peers.map(p => `<tr>
-      <td><strong>${esc(peerName(p))}</strong></td>
+      <td>${esc(peerName(p))}</td>
       <td class="fit"><span class="state" data-tone="${p.connection?.kind === 'direct' ? 'ok' : ''}">${p.connection?.kind === 'direct' ? 'Direct' : 'Relayed'}</span></td>
       <td class="fit num">${p.models?.length ?? 0}</td>
-      <td class="fit num">${p.credit_to_spend != null ? formatCredits(p.credit_to_spend) : '—'}</td>
+      <td class="fit num">${fmtSigned(p.standing)}</td>
     </tr>`).join('');
-    part('swarms-detail').html = `<div style="padding:10px 14px;display:flex;flex-direction:column;gap:8px">
-      <div class="inline" style="align-items:center">
+    part('swarms-detail').html = `<div class="strip">
         <strong>Public Swarm</strong>
         <span class="state" data-tone="${pubOn ? 'ok' : ''}">${pubOn ? `Connected · ${plural(state.peers.length, 'peer')}` : 'Private swarms only'}</span>
+        <span class="muted">Uncheck <strong>On</strong> above for invite-only · set model sharing in Library</span>
       </div>
-      <p class="hint" style="margin:0">Uncheck <strong>Joined</strong> in the table above to make this device invite-only. Set which models are shared publicly in <strong>Library</strong>, or pause all sharing from the toolbar.</p>
-      ${peerRows ? `<table><thead><tr><th>Peer</th><th class="fit">Connection</th><th class="fit num">Models</th><th class="fit num">Credits left</th></tr></thead><tbody>${peerRows}</tbody></table>` : '<p class="empty" style="padding:8px 0">No public peers connected yet.</p>'}
-    </div>`;
+      ${peerRows
+        ? `<table><thead><tr><th>Peer</th><th class="fit">Connection</th><th class="fit num">Models</th><th class="fit num">Standing</th></tr></thead><tbody>${peerRows}</tbody></table>`
+        : '<div class="empty"><p>No public peers connected yet.</p></div>'}`;
     return;
   }
 
@@ -7968,8 +7985,9 @@ function renderSwarmDetail() {
   const shareable = state.engines.flatMap(engine => engine.models).filter(model => model.shareable);
   if (swarmsPaneTab === 'models') {
     const models = shareable.map(model => `<label class="choice"><input type="checkbox" data-group-model="${esc(model.name)}"${group.shared_models.includes(model.name) ? ' checked' : ''}><span class="choice-main"><strong>${esc(shownName(model).full)}</strong></span></label>`).join('');
-    part('swarms-detail').html = `<div style="padding:10px 14px" data-group="${esc(group.group_id)}">
-      ${models ? `<div class="choices">${models}</div><p class="hint">Models checked here are shared with <strong>${esc(group.name)}</strong> members even if kept off the public swarm.</p>` : '<p class="empty" style="padding:8px 0">No shareable local model running yet.</p>'}
+    part('swarms-detail').html = `<div data-group="${esc(group.group_id)}">
+      <div class="strip"><span class="muted">Models checked below are shared with <strong>${esc(group.name)}</strong> members even if kept off the public swarm.</span></div>
+      ${models ? `<div class="choices" style="padding:10px 14px">${models}</div>` : '<div class="empty"><p>No shareable local model running yet.</p></div>'}
     </div>`;
     return;
   }
@@ -7979,13 +7997,11 @@ function renderSwarmDetail() {
     : '';
   const inviteVal = generatedInvites.get(group.group_id) ?? '';
   const inviteDrawer = group.owner && invitingGroup === group.group_id
-    ? `<div class="group-invite-drawer" style="margin:8px 0">
-        <div class="inline">
-          <input type="text" data-group-invite-peer placeholder="Peer ID (32 hex characters)" spellcheck="false" autocomplete="off">
-          <button type="button" class="btn btn-sm btn-primary" data-group-invite-make>Make invite</button>
-        </div>
-        ${inviteVal ? `<div class="inline"><input type="text" data-group-invite-out readonly value="${esc(inviteVal)}"><button type="button" class="btn btn-sm" data-group-invite-copy>Copy invite</button></div>` : ''}
-        <p class="hint" style="margin:0">Single-peer invite — send it privately to that peer.</p>
+    ? `<div class="strip" style="background:var(--bg-raised)">
+        <input type="text" data-group-invite-peer placeholder="Peer ID (32 hex characters)" spellcheck="false" autocomplete="off" style="flex:1;max-width:300px;height:24px;padding:0 8px;border:1px solid var(--border-active);border-radius:var(--radius);background:var(--bg-surface)">
+        <button type="button" class="btn btn-sm btn-primary" data-group-invite-make>Make invite</button>
+        ${inviteVal ? `<input type="text" data-group-invite-out readonly value="${esc(inviteVal)}" style="flex:1;max-width:260px;height:24px;padding:0 8px;border:1px solid var(--border-active);border-radius:var(--radius);background:var(--bg-surface)"><button type="button" class="btn btn-sm" data-group-invite-copy>Copy invite</button>` : ''}
+        <span class="muted" style="font-size:11.5px">Single-peer invite — send privately</span>
       </div>`
     : '';
   const leave = leavingGroup === group.group_id
@@ -8002,8 +8018,8 @@ function renderSwarmDetail() {
       <td class="fit">${remove}</td>
     </tr>`;
   }).join('');
-  part('swarms-detail').html = `<div style="padding:10px 14px" data-group="${esc(group.group_id)}">
-    <div class="inline" style="align-items:center;margin-bottom:8px">
+  part('swarms-detail').html = `<div data-group="${esc(group.group_id)}">
+    <div class="strip">
       <strong>${esc(group.name)}</strong>
       <span class="muted">${group.owner ? 'Owner' : 'Member'} · ${plural(group.members.length, 'member')}</span>
       <span class="spacer"></span>
@@ -8022,36 +8038,48 @@ function renderGroups() {
   const pubSharedCount = state.engines.flatMap(e => e.models).filter(m => m.shared_publicly).length;
   const pairedMachines = state.cluster?.machines ?? [];
   const pairedOnline = pairedMachines.filter(m => m.connected).length;
-  const rows = [
-    `<tr data-swarm-id="public" aria-selected="${selectedSwarmId === 'public'}">
-      <td><strong>Public Swarm</strong></td>
-      <td class="fit">Open network</td>
-      <td class="fit num">${state.peers.length}</td>
-      <td class="fit num">${pubSharedCount + (state.network_models?.length ?? 0)}</td>
-      <td class="fit"><span class="state" data-tone="${pubOn ? 'ok' : ''}">${pubOn ? 'Connected' : 'Paused'}</span></td>
-      <td class="fit"><span class="inline" style="gap:6px"><label class="inline" style="gap:4px;font-size:12px"><input type="checkbox" id="g-public_network" aria-label="Join Public Swarm"${pubOn ? ' checked' : ''}> On</label><button type="button" class="btn btn-sm" data-swarm-pool="public">⚡ Pool →</button></span></td>
-    </tr>`,
-    `<tr data-swarm-id="devices" aria-selected="${selectedSwarmId === 'devices'}">
-      <td><strong>My Devices</strong></td>
-      <td class="fit">6-digit code</td>
-      <td class="fit num">${pairedOnline + 1} / ${pairedMachines.length + 1}</td>
-      <td class="fit num">All</td>
-      <td class="fit"><span class="state" data-tone="ok">${pairedOnline ? `${pairedOnline} online` : 'Ready'}</span></td>
-      <td class="fit"><span class="inline" style="gap:6px"><button type="button" class="btn btn-sm" data-devices-pair-open>Pair</button><button type="button" class="btn btn-sm" data-swarm-pool="private">⚡ Pool →</button></span></td>
-    </tr>`,
+  const q = swarmsQuery.trim().toLowerCase();
+  const entries = [
+    {
+      search: 'public swarm open network',
+      html: `<tr data-swarm-id="public" aria-selected="${selectedSwarmId === 'public'}">
+        <td>Public Swarm</td>
+        <td class="fit">Open network</td>
+        <td class="fit num">${state.peers.length}</td>
+        <td class="fit num">${pubSharedCount + (state.network_models?.length ?? 0)}</td>
+        <td class="fit"><span class="state" data-tone="${pubOn ? 'ok' : ''}">${pubOn ? 'Connected' : 'Paused'}</span></td>
+        <td class="fit"><span class="inline" style="gap:6px"><label class="inline" style="gap:4px;font-size:12px"><input type="checkbox" id="g-public_network" aria-label="Join Public Swarm"${pubOn ? ' checked' : ''}> On</label><button type="button" class="btn btn-sm" data-swarm-pool="public">⚡ Pool →</button></span></td>
+      </tr>`,
+    },
+    {
+      search: 'my devices paired 6-digit code',
+      html: `<tr data-swarm-id="devices" aria-selected="${selectedSwarmId === 'devices'}">
+        <td>My Devices</td>
+        <td class="fit">6-digit code</td>
+        <td class="fit num">${pairedOnline + 1} / ${pairedMachines.length + 1}</td>
+        <td class="fit num">All</td>
+        <td class="fit"><span class="state" data-tone="ok">${pairedOnline ? `${pairedOnline} online` : 'Ready'}</span></td>
+        <td class="fit"><span class="inline" style="gap:6px"><button type="button" class="btn btn-sm" data-devices-pair-open>Pair</button><button type="button" class="btn btn-sm" data-swarm-pool="private">⚡ Pool →</button></span></td>
+      </tr>`,
+    },
     ...state.groups.map(group => {
       const online = group.members.filter(m => m.is_self || m.connected).length;
-      return `<tr data-swarm-id="${esc(group.group_id)}" aria-selected="${selectedSwarmId === group.group_id}">
-        <td><strong>${esc(group.name)}</strong></td>
-        <td class="fit">Private invite</td>
-        <td class="fit num">${online} / ${group.members.length}</td>
-        <td class="fit num">${group.shared_models.length}</td>
-        <td class="fit"><span class="state" data-tone="ok">Connected</span></td>
-        <td class="fit"><span class="inline" style="gap:6px">${group.owner ? `<button type="button" class="btn btn-sm" data-swarm-invite-row="${esc(group.group_id)}">Invite</button>` : ''}<button type="button" class="btn btn-sm" data-swarm-pool="${esc(group.group_id)}">⚡ Pool →</button></span></td>
-      </tr>`;
+      return {
+        search: `${group.name} private invite`.toLowerCase(),
+        html: `<tr data-swarm-id="${esc(group.group_id)}" aria-selected="${selectedSwarmId === group.group_id}">
+          <td>${esc(group.name)}</td>
+          <td class="fit">Private invite</td>
+          <td class="fit num">${online} / ${group.members.length}</td>
+          <td class="fit num">${group.shared_models.length}</td>
+          <td class="fit"><span class="state" data-tone="ok">Connected</span></td>
+          <td class="fit"><span class="inline" style="gap:6px">${group.owner ? `<button type="button" class="btn btn-sm" data-swarm-invite-row="${esc(group.group_id)}">Invite</button>` : ''}<button type="button" class="btn btn-sm" data-swarm-pool="${esc(group.group_id)}">⚡ Pool →</button></span></td>
+        </tr>`,
+      };
     }),
   ];
-  part('swarms-tbody').html = rows.join('');
+  const shown = q ? entries.filter(e => e.search.includes(q)) : entries;
+  part('swarms-tbody').html = shown.map(e => e.html).join('');
+  $('swarms-empty').hidden = shown.length > 0;
   $('g-starter-chips').hidden = state.groups.length > 0;
   renderSwarmDetail();
 }
