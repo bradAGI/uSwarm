@@ -195,9 +195,37 @@ tr[data-self] td { font-weight: 600; }
 .state[data-tone="unverified"]::before { background: var(--amber); }
 .state[data-tone="err"]::before { background: var(--red); }
 .state[data-tone="err"] { color: var(--red); }
-/* A share box and the word that says what the node does with it. */
+/* A share box and inline 3-way segmented control (Off / Swarms / Public, Off / My machines / Public swarm). */
 .share { display: flex; align-items: center; gap: 8px; }
 .share input { flex: none; width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
+.share-seg { display: inline-flex; border: 1px solid var(--border-active); border-radius: 3px; overflow: hidden; background: var(--bg-raised); vertical-align: middle; }
+.share-seg button { height: 21px; padding: 0 7px; border: 0; border-right: 1px solid var(--border); background: transparent; color: var(--text-secondary); font: 500 11px/1 var(--sans); cursor: pointer; white-space: nowrap; }
+.share-seg button:last-child { border-right: 0; }
+.share-seg button:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
+.share-seg button:disabled { opacity: 0.4; cursor: default; }
+.share-seg button[aria-pressed="true"] { background: var(--bg-surface); color: var(--text-primary); font-weight: 600; }
+.share-seg button[aria-pressed="true"][data-tone="ok"] { background: var(--green-soft); color: var(--green); font-weight: 650; }
+.share-seg button[aria-pressed="true"][data-tone="peer"] { background: var(--accent-glow); color: var(--accent); font-weight: 650; }
+.share-seg button[aria-pressed="true"][data-tone="warn"] { background: var(--orange-soft); color: var(--orange); font-weight: 650; }
+tbody tr[aria-selected="true"] .share-seg { border-color: rgba(255,255,255,0.45); background: rgba(255,255,255,0.12); }
+tbody tr[aria-selected="true"] .share-seg button { color: rgba(255,255,255,0.85); border-right-color: rgba(255,255,255,0.3); }
+tbody tr[aria-selected="true"] .share-seg button[aria-pressed="true"] { background: #ffffff; color: var(--select); }
+.kpi-strip { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--border); background: var(--bg-raised); }
+.kpi { padding: 8px 16px; border-right: 1px solid var(--border); min-width: 130px; }
+.kpi small { display: block; font-size: 10.5px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.kpi strong { font: 600 15px/1.35 var(--mono); color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.util-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 7px 12px; background: var(--bg-raised); border-bottom: 1px solid var(--border); }
+.util-bar label { font-size: 12px; font-weight: 600; color: var(--text-secondary); white-space: nowrap; }
+.util-bar select { height: 26px; padding: 0 24px 0 8px; border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-surface); color: var(--text-primary); font: 12px var(--sans); max-width: 300px; }
+.composer-opt-wrap { position: relative; flex: none; }
+.composer-pop { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 30; display: flex; flex-direction: column; gap: 8px; min-width: 220px; padding: 10px 12px; background: var(--bg-surface); border: 1px solid var(--border-active); border-radius: var(--radius); box-shadow: var(--shadow-lift); }
+.composer-pop[hidden] { display: none; }
+.composer-pop label { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; color: var(--text-primary); cursor: pointer; }
+.composer-pop input[type="number"] { width: 82px; height: 24px; padding: 0 6px; border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-base); color: var(--text-primary); font: 12px var(--mono); text-align: right; }
+.composer-pop input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--accent); }
+.nav-alert { margin-left: 4px; padding: 0 5px; border-radius: 3px; background: var(--red); color: #ffffff; font: 700 10px/15px var(--mono); }
+.panel-box { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.panel-box[hidden] { display: none; }
 .verified { color: var(--green); font-weight: 600; }
 .empty { padding: 28px 16px; color: var(--text-muted); }
 .empty strong { color: var(--text-primary); }
@@ -243,8 +271,10 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 /* A model held in its engine's memory answers at once; one that is not reads its weights first. */
 .state[data-tone="warm"]::before { background: var(--amber); }
 .state[data-tone="cold"]::before { background: none; box-shadow: inset 0 0 0 2px var(--text-muted); }
-/* The filters of the Models view, where the sidebar is a row of tabs and has no room for them. */
-.strip.model-filters { display: none; }
+/* Library filter strip at the top of the Library view. */
+.strip.model-filters { display: flex; align-items: center; gap: 8px; background: var(--bg-raised); padding: 5px 10px; }
+.strip.model-filters .segmented button[data-alert="true"] { color: var(--red); }
+.strip.model-filters .segmented button[data-alert="true"][aria-pressed="true"] { background: var(--red-soft); color: var(--red); }
 .segmented { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
 .segmented button { height: 26px; padding: 0 10px; border: 0; border-right: 1px solid var(--border); background: var(--bg-surface); color: var(--text-secondary); font-weight: 500; cursor: pointer; }
 .segmented button:last-child { border-right: 0; }
@@ -762,10 +792,12 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 </aside>
 
 <header id="toolbar">
-  <button class="btn" id="add-engine" data-views="models settings" aria-label="Add engine">＋ <span>Add engine</span></button>
-  <button class="btn" id="refresh-engines" data-views="models settings" aria-label="Check engines" title="Ask the engines again what they serve, and look for new ones">⟳ <span>Check engines</span></button>
-  <span class="toolbar-sep" id="models-toolbar-sep" data-views="models"></span>
   <button class="btn btn-primary" id="chat-selected" data-views="models" aria-label="Chat with model" disabled>▶ <span>Chat with model</span></button>
+  <button class="btn" id="models-get-btn" data-views="models" aria-label="Get models">↓ <span>Get models</span></button>
+  <button class="btn btn-primary" id="swarms-tb-create" data-views="swarms" aria-label="Create swarm">＋ <span>Create swarm</span></button>
+  <button class="btn" id="swarms-tb-join" data-views="swarms" aria-label="Join with invite"><span>Join with invite…</span></button>
+  <button class="btn btn-primary" id="pool-tb-pair" data-views="pool" aria-label="Pair machine">＋ <span>Pair machine</span></button>
+  <button class="btn" id="pool-tb-code" data-views="pool" aria-label="Show pairing code"><span>Show pairing code</span></button>
   <button class="btn labeled" id="chat-clear" data-views="chat" title="Remove every message of this conversation">✕ <span>Clear chat</span></button>
   <span class="spacer"></span>
   <input type="search" id="list-search" data-views="models peers" placeholder="Filter… (/)" aria-label="Filter models or peers" aria-keyshortcuts="/" spellcheck="false" autocomplete="off">
@@ -812,8 +844,13 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <div class="chat-editing" id="chat-editing" hidden><span>Editing your last message. Sending replaces it and the reply.</span><button type="button" class="chat-action" id="chat-edit-cancel">Cancel</button></div>
       <form class="composer" id="composer">
         <textarea id="chat-prompt" aria-label="Message" placeholder="Message the model. Enter sends, Shift+Enter adds a line." rows="1"></textarea>
-        <label><input type="checkbox" id="chat-thinking" checked aria-label="Let a thinking model think before it answers"><span>Thinking</span></label>
-        <label><span>Max tokens</span><input type="number" id="chat-max-tokens" value="2048" min="1" aria-label="Longest reply, in tokens"></label>
+        <div class="composer-opt-wrap">
+          <button type="button" class="btn btn-sm" id="chat-options-btn" aria-haspopup="true" aria-expanded="false" aria-controls="chat-options-pop" title="Thinking and reply length">⚙ Options</button>
+          <div class="composer-pop" id="chat-options-pop" hidden>
+            <label for="chat-thinking"><span>Thinking</span><input type="checkbox" id="chat-thinking" checked aria-label="Let a thinking model think before it answers"></label>
+            <label for="chat-max-tokens"><span>Max tokens</span><input type="number" id="chat-max-tokens" value="2048" min="1" aria-label="Longest reply, in tokens"></label>
+          </div>
+        </div>
         <button class="btn btn-primary" id="chat-send">Send</button>
         <button type="button" class="btn" id="chat-stop" hidden>■ Stop</button>
       </form>
@@ -821,7 +858,11 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   </section>
 
   <section class="view" id="view-models" hidden>
-    <div class="strip model-filters"><div class="segmented" id="model-filters" role="group" aria-label="Which models"></div></div>
+    <div class="strip model-filters">
+      <div class="segmented" id="model-filters" role="group" aria-label="Which models"></div>
+      <span class="spacer"></span>
+      <span class="muted" style="font-size:11.5px">Set per-model sharing below · pause all from the toolbar</span>
+    </div>
     <div class="filter-bar" id="network-filters" hidden>
       <div class="filter-pop">
         <button type="button" class="filter-pill" data-pop="pop-capabilities" aria-expanded="false">Capabilities ▾</button>
@@ -868,11 +909,6 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <div class="context-menu" id="column-menu" role="group" aria-label="Columns to show" hidden></div>
       <div class="context-menu" id="row-menu" role="menu" aria-label="Model actions" hidden></div>
       <div class="empty" id="models-empty" hidden></div>
-      <table id="wanted-table" hidden>
-        <thead id="wanted-head"><tr id="wanted-columns"></tr></thead>
-        <tbody id="wanted-tbody"></tbody>
-      </table>
-      <div class="empty" id="wanted-empty" hidden><p>Nothing is wanted that you do not serve. Models appear here when you or your peers ask for one nobody serves.</p></div>
     </div>
     <div class="splitter" id="models-splitter" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize model details pane" title="Drag or use ↑/↓ to resize details pane"></div>
     <div class="pane" id="models-pane">
@@ -881,8 +917,6 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <button type="button" role="tab" data-tab="pricing">Pricing</button>
         <button type="button" role="tab" data-tab="providers">Providers</button>
         <button type="button" role="tab" data-tab="api">API</button>
-        <button type="button" role="tab" data-tab="transfers" id="model-transfers-tab">Transfers</button>
-        <button type="button" role="tab" data-tab="engines">Engines</button>
         <button type="button" class="pane-toggle" id="models-pane-toggle" title="Hide or show details pane (Ctrl/Cmd+J)">▾ Hide</button>
       </div>
       <div class="scroll" id="model-pane"></div>
@@ -891,29 +925,30 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 
   <section class="view" id="view-discover" hidden>
     <div class="filter-bar">
-      <input type="search" id="discover-search" class="search" placeholder="Search models… (/)" aria-label="Search available models" aria-keyshortcuts="/" spellcheck="false" autocomplete="off">
+      <input type="search" id="discover-search" class="search" placeholder="Search models or paste org/repo… (/)" aria-label="Search available models" aria-keyshortcuts="/" spellcheck="false" autocomplete="off">
       <button type="button" class="btn btn-sm btn-primary" id="discover-go">Search</button>
-      <div class="segmented" id="discover-sources" role="group" aria-label="Model source">
-        <button type="button" data-discover-source="all" aria-pressed="true" title="Show both P2P Swarm / DHT models and Hugging Face models">All</button>
-        <button type="button" data-discover-source="swarm" aria-pressed="false" title="Show only models seeded on the Sidecar P2P swarm (DHT / Nostr / peers)">P2P / DHT</button>
-        <button type="button" data-discover-source="hf" aria-pressed="false" title="Show Hugging Face repositories">HF</button>
-      </div>
-      <div class="segmented" id="discover-formats" role="group" aria-label="Model format">
-        <button type="button" data-discover-format="all" aria-pressed="true">All</button>
-        <button type="button" data-discover-format="gguf" aria-pressed="false">GGUF</button>
-        <button type="button" data-discover-format="mlx" aria-pressed="false">MLX</button>
-        <button type="button" data-discover-format="safetensors" aria-pressed="false">Safetensors</button>
-        <button type="button" data-discover-format="lora" aria-pressed="false">LoRA</button>
-      </div>
-      <label class="field"><span>Rank</span>
-        <select id="discover-sort" class="select-sm" aria-label="Rank results from Hugging Face">
+      <select id="discover-source" class="select-sm" aria-label="Model source">
+        <option value="all">All sources</option>
+        <option value="swarm">Peers only</option>
+        <option value="hf">Hugging Face</option>
+      </select>
+      <select id="discover-format" class="select-sm" aria-label="Model format">
+        <option value="all">All formats</option>
+        <option value="gguf">GGUF</option>
+        <option value="mlx">MLX</option>
+        <option value="safetensors">Safetensors</option>
+        <option value="lora">LoRA</option>
+      </select>
+      <button type="button" class="filter-pill" id="discover-wanted-toggle" aria-pressed="false">Requested by peers <span class="muted" id="discover-wanted-count">0</span></button>
+      <span class="spacer"></span>
+      <span class="muted" id="discover-count" role="status" aria-live="polite"></span>
+      <label class="field"><span>Sort</span>
+        <select id="discover-sort" class="select-sm" aria-label="Sort results">
           <option value="downloads">Downloads</option>
           <option value="likes">Likes</option>
           <option value="lastModified">Updated</option>
         </select>
       </label>
-      <span class="spacer"></span>
-      <span class="muted" id="discover-count" role="status" aria-live="polite"></span>
     </div>
     <div class="strip strip-info" id="discover-alert" hidden></div>
     <div class="scroll">
@@ -922,12 +957,17 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <tbody id="discover-tbody" tabindex="0" aria-label="Available models"></tbody>
       </table>
       <div class="empty" id="discover-empty" hidden></div>
+      <table id="wanted-table" hidden>
+        <thead id="wanted-head"><tr id="wanted-columns"></tr></thead>
+        <tbody id="wanted-tbody"></tbody>
+      </table>
+      <div class="empty" id="wanted-empty" hidden><p>Nothing is requested that you do not serve. Models appear here when you or your peers ask for one nobody serves.</p></div>
     </div>
     <div class="splitter" id="discover-splitter" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize discover details pane" title="Drag or use ↑/↓ to resize details pane"></div>
     <div class="pane" id="discover-pane">
       <div class="tabs" id="discover-tabs" role="tablist" aria-label="Model files and downloads">
-        <button type="button" role="tab" data-dtab="files">Files &amp; Download</button>
-        <button type="button" role="tab" data-dtab="transfers" id="discover-transfers-tab">Transfers</button>
+        <button type="button" role="tab" data-dtab="files">Files</button>
+        <button type="button" role="tab" data-dtab="transfers" id="discover-transfers-tab">Downloads</button>
         <button type="button" class="pane-toggle" id="discover-pane-toggle" title="Hide or show details pane (Ctrl/Cmd+J)">▾ Hide</button>
       </div>
       <div class="scroll" id="discover-detail"></div>
@@ -935,252 +975,333 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   </section>
 
   <section class="view" id="view-swarms" hidden>
-    <div class="tabs" id="swarms-tabs" role="tablist" aria-label="Swarm views">
-      <button type="button" role="tab" data-swarms-tab="public" id="swarms-tab-public">Public<span class="tab-badge" id="swarms-badge-public"></span></button>
-      <button type="button" role="tab" data-swarms-tab="private" id="swarms-tab-private">Private<span class="tab-badge" id="swarms-badge-private"></span></button>
-      <button type="button" role="tab" data-swarms-tab="pool" id="swarms-tab-pool">GPU Pool<span class="tab-badge" id="swarms-badge-pool"></span></button>
+    <div class="strip" id="swarms-create-bar" hidden>
+      <input type="text" id="g-new-name" maxlength="48" placeholder="Swarm name (e.g. Friends or Team)" style="width:240px">
+      <button type="button" class="btn btn-sm btn-primary" id="g-create">Create</button>
+      <span class="starter-chips" id="g-starter-chips">
+        <span class="muted" style="font-size:11.5px">Quick start:</span>
+        <button type="button" class="btn btn-sm" data-starter-swarm="My Devices">My Devices</button>
+        <button type="button" class="btn btn-sm" data-starter-swarm="Friends">Friends</button>
+        <button type="button" class="btn btn-sm" data-starter-swarm="Team">Team</button>
+      </span>
       <span class="spacer"></span>
-      <span class="peer-id-pill" id="g-own-id-wrap" title="Your permanent Peer ID">
-        <span>Peer ID</span>
-        <code id="g-own-id-short"></code>
-        <button type="button" class="btn btn-sm" id="g-copy-id">Copy</button>
+      <button type="button" class="btn btn-sm" id="swarms-create-close">Cancel</button>
+    </div>
+    <div class="strip" id="swarms-join-bar" hidden>
+      <input type="text" id="g-invite-in" placeholder="Paste sidecar-invite:…" spellcheck="false" autocomplete="off" style="flex:1;max-width:440px">
+      <button type="button" class="btn btn-sm btn-primary" id="g-join">Join swarm</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-sm" id="swarms-join-close">Cancel</button>
+    </div>
+    <div class="scroll">
+      <table id="swarms-table">
+        <thead>
+          <tr>
+            <th>Swarm</th>
+            <th class="fit">Type</th>
+            <th class="fit num">Members</th>
+            <th class="fit num">Models shared</th>
+            <th class="fit">Status</th>
+            <th class="fit num">Joined</th>
+          </tr>
+        </thead>
+        <tbody id="swarms-tbody" tabindex="0" aria-label="Swarms"></tbody>
+      </table>
+    </div>
+    <div class="splitter" id="swarms-splitter" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize swarm details pane" title="Drag or use ↑/↓ to resize details pane"></div>
+    <div class="pane" id="swarms-pane">
+      <div class="tabs" id="swarms-pane-tabs" role="tablist" aria-label="Swarm details">
+        <button type="button" role="tab" data-swarms-pane="overview" aria-selected="true">Overview &amp; Members</button>
+        <button type="button" role="tab" data-swarms-pane="models" id="swarms-pane-models-tab">Shared models</button>
+        <span class="spacer"></span>
+        <span class="status-msg" id="swarms-status" role="status" style="margin-right:8px"></span>
+        <span class="peer-id-pill" id="g-own-id-wrap" title="Your permanent Peer ID" style="margin-right:6px">
+          <span>Peer ID</span>
+          <code id="g-own-id-short"></code>
+          <button type="button" class="btn btn-sm" id="g-copy-id">Copy</button>
+        </span>
+        <button type="button" class="pane-toggle" id="swarms-pane-toggle" title="Hide or show details pane">▾ Hide</button>
+      </div>
+      <div class="scroll" id="swarms-detail"></div>
+    </div>
+  </section>
+
+  <section class="view" id="view-pool" hidden>
+    <div class="util-bar">
+      <label for="c-pipeline_model_select">Model to pool</label>
+      <select id="c-pipeline_model_select" aria-label="Detected local or auto-sharded models"></select>
+      <button type="button" class="btn btn-sm" data-pick-target="c-pipeline_model_dir" data-pick-kind="directory" data-pick-title="Choose model snapshot folder">Choose folder…</button>
+      <input type="hidden" id="c-pipeline_model_dir" data-cluster-setting="pipeline_model_dir">
+      <button type="button" class="btn btn-sm btn-primary" id="pipeline-start">▶ Start pool</button>
+      <button type="button" class="btn btn-sm" id="pipeline-stop">Stop</button>
+      <span class="spacer"></span>
+      <label>Lend this GPU</label>
+      <span class="share-seg" id="pool-lend-seg" role="group" aria-label="Lend this GPU">
+        <button type="button" data-pool-lend="off" aria-pressed="true">Off</button>
+        <button type="button" data-pool-lend="private" aria-pressed="false" data-tone="peer">My machines</button>
+        <button type="button" data-pool-lend="public" aria-pressed="false" data-tone="ok">Public swarm</button>
       </span>
     </div>
-    <div id="swarms-form" class="form scroll">
-      <div class="group" data-swarms-panel="public" role="tabpanel">
-        <label>Status</label>
+    <div class="strip" id="cluster-pair-drawer" hidden>
+      <button type="button" class="btn btn-sm" id="cluster-show-code">Show a code</button>
+      <strong class="mono" id="cluster-code"></strong>
+      <span class="toolbar-sep"></span>
+      <select id="cluster-pair-peer" class="select-sm" aria-label="Connected machine"></select>
+      <input type="text" id="cluster-pair-code" placeholder="Code from other machine" spellcheck="false" autocomplete="off" style="width:170px">
+      <button type="button" class="btn btn-sm btn-primary" id="cluster-pair">Pair</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-sm" id="cluster-pair-close">Done</button>
+    </div>
+    <div class="strip strip-info" id="pipeline-env-banner" hidden>
+      <span class="state" id="pipeline-env-live-state"></span>
+      <span id="pipeline-env-live-note"></span>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-sm btn-primary" id="pipeline-env-retry" hidden>Retry setup</button>
+    </div>
+    <div class="scroll">
+      <table id="pool-table">
+        <thead>
+          <tr>
+            <th class="fit">Use</th>
+            <th>Machine</th>
+            <th class="fit">Source</th>
+            <th class="fit">Status</th>
+            <th>Assigned layers</th>
+            <th class="fit">Action</th>
+          </tr>
+        </thead>
+        <tbody id="pool-tbody" tabindex="0" aria-label="GPU Pool machines"></tbody>
+      </table>
+    </div>
+    <div class="splitter" id="pool-splitter" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize GPU Pool details pane" title="Drag or use ↑/↓ to resize details pane"></div>
+    <div class="pane" id="pool-pane">
+      <div class="tabs" id="pool-tabs" role="tablist" aria-label="GPU Pool details">
+        <button type="button" role="tab" data-pool-tab="details" aria-selected="true">Pool details</button>
+        <button type="button" role="tab" data-pool-tab="advanced">Advanced</button>
+        <span class="spacer"></span>
+        <span class="status-msg" id="pool-status" role="status" style="margin-right:8px"></span>
+        <button type="button" class="pane-toggle" id="pool-pane-toggle" title="Hide or show details pane">▾ Hide</button>
+      </div>
+      <div class="scroll" id="pool-detail-panel">
+        <div style="padding:10px 14px;display:flex;flex-direction:column;gap:8px">
+          <div class="disclosure-row" style="margin:0">
+            <span class="state" id="pipeline-engine-state"></span>
+            <span id="pipeline-engine-note" style="flex:1"></span>
+          </div>
+          <div class="privacy-facts" style="margin:0">
+            <div><strong>Private by design:</strong> Your machine runs the first and last layers, so helper GPUs never see your prompts or answers. Each machine downloads only its own layer shards.</div>
+            <div id="pool-lending-summary"></div>
+          </div>
+        </div>
+      </div>
+      <div class="scroll form" id="pool-advanced-panel" hidden>
+        <label for="c-pipeline_model_repo">Custom Hugging Face repo</label>
         <div class="inline">
-          <span class="state" id="swarms-public-state"></span>
-          <span class="hint" id="swarms-public-note" style="margin:0;grid-column:auto"></span>
+          <input type="text" id="c-pipeline_model_repo" placeholder="e.g. Qwen/Qwen3-32B or moonshotai/Kimi-K2.5" spellcheck="false" autocomplete="off">
+          <button type="button" class="btn" id="c-pipeline_model_repo_use">Use repo</button>
+          <button type="button" class="btn" data-clear-target="c-pipeline_model_dir">Clear model</button>
         </div>
-        <label>Public network</label>
+        <div class="folder-pill" id="c-pipeline_model_display" data-empty="true" style="grid-column:2">No model selected</div>
+
+        <label for="c-pipeline_draft_select">Speculative draft model</label>
+        <div class="path-field">
+          <div class="inline">
+            <select id="c-pipeline_draft_select" aria-label="Detected local draft models"></select>
+            <button type="button" class="btn" data-pick-target="c-pipeline_draft_dir" data-pick-kind="directory" data-pick-title="Choose draft model snapshot folder">Choose folder…</button>
+            <button type="button" class="btn" data-clear-target="c-pipeline_draft_dir">Clear</button>
+          </div>
+          <div class="folder-pill" id="c-pipeline_draft_display" data-empty="true">None (optional — faster single-user WAN speed)</div>
+          <input type="hidden" id="c-pipeline_draft_dir" data-cluster-setting="pipeline_draft_dir">
+        </div>
+
+        <label>Privacy &amp; access</label>
         <div class="choices">
-          <label class="choice"><input type="checkbox" id="g-public_network"><span class="choice-main"><strong>Stay in the public swarm</strong><span>Off, your node announces itself only to your private swarms and turns away every peer that is not a member.</span></span></label>
-          <label class="choice"><input type="checkbox" id="g-swarm_sharing"><span class="choice-main"><strong>Share with the swarm</strong><span id="g-swarm_sharing_note">Off, your machine stops serving models, P2P file downloads, and Public Swarm GPU layers (you can still chat locally and use peers).</span></span></label>
-        </div>
-        <label>Your publicly shared models</label>
-        <div class="choices" id="swarms-public-models"></div>
-        <p class="hint" id="swarms-public-models-hint">Toggle which local models you share with the public swarm. Private swarm shares are configured in the Private tab.</p>
-      </div>
-
-      <div class="group" data-swarms-panel="private" role="tabpanel" hidden>
-        <label for="g-new-name">Create a private swarm</label>
-        <div class="inline"><input type="text" id="g-new-name" maxlength="48" placeholder="A name, such as Team or Friends"><button type="button" class="btn btn-primary" id="g-create">Create Swarm</button></div>
-        <div class="starter-chips" id="g-starter-chips">
-          <span class="muted" style="font-size:11.5px">Quick start:</span>
-          <button type="button" class="btn" data-starter-swarm="My Devices">My Devices</button>
-          <button type="button" class="btn" data-starter-swarm="Friends">Friends</button>
-          <button type="button" class="btn" data-starter-swarm="Team">Team</button>
-        </div>
-        <label for="g-invite-in">Join with an invite</label>
-        <div class="inline"><input type="text" id="g-invite-in" placeholder="sidecar-invite:…" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="g-join">Join</button></div>
-        <p class="hint">Invite-only encrypted swarms for friends, teams, or your own devices. Send your Peer ID (top right) to a swarm owner so they can invite you.</p>
-        <div class="groups-list" id="groups-list"></div>
-      </div>
-
-      <div class="group" data-swarms-panel="pool" role="tabpanel" hidden>
-        <p class="hint" style="grid-column:1 / -1;margin-top:0">Pool VRAM across your paired Mac, NVIDIA, or AMD machines to run one large model together over encrypted TLS 1.3 / iroh QUIC. Sidecar auto-installs its built-in GPU Pool worker on first use.</p>
-
-        <label>Paired machines</label>
-        <div class="path-field">
-          <div class="choices" id="cluster-machines"></div>
-          <div class="inline">
-            <button type="button" class="btn" id="cluster-pair-toggle">+ Pair machine</button>
-          </div>
-        </div>
-        <div class="pair-drawer" id="cluster-pair-drawer" hidden>
-          <div class="inline">
-            <button type="button" class="btn" id="cluster-show-code">Show a code</button>
-            <strong class="mono" id="cluster-code"></strong>
-          </div>
-          <div class="inline">
-            <select id="cluster-pair-peer" aria-label="Connected machine"></select>
-            <input type="text" id="cluster-pair-code" placeholder="Code it shows" spellcheck="false" autocomplete="off">
-            <button type="button" class="btn btn-primary" id="cluster-pair">Pair</button>
-          </div>
-          <p class="hint" style="margin:0">Click <strong>Show a code</strong> on the other machine, select it above (verify its Peer ID), then enter the code.</p>
+          <label class="choice"><input type="checkbox" id="c-pipeline_shielded" data-cluster-setting="pipeline_shielded"><span class="choice-main"><strong>Keep prompts and replies on this device</strong><span>Runs input and output layers locally so remote helper GPUs never see raw text.</span></span></label>
+          <label class="choice"><input type="checkbox" id="c-pipeline_symmetric_access" data-cluster-setting="pipeline_symmetric_access"><span class="choice-main"><strong>Give contributing machines access to the pooled model</strong><span>Every helper serving layers automatically sees the pooled model in its own Chat and API.</span></span></label>
         </div>
 
-        <label>Contribute this GPU</label>
-        <div class="choices">
-          <label class="choice"><input type="checkbox" id="c-pipeline_helper" data-cluster-setting="pipeline_helper"><span class="choice-main"><strong>Serve layers for my paired machines</strong><span id="pipeline-helping"></span></span></label>
-          <label class="choice"><input type="checkbox" id="c-pipeline_public_helper" data-cluster-setting="pipeline_public_helper"><span class="choice-main"><strong>Lend this GPU to the Public Swarm</strong><span id="pipeline-public-helping">Let anyone on the public swarm pool layers on this GPU to run giant models together (Shielded Privacy enforced; max 1 public session).</span></span></label>
+        <label for="c-pipeline_backend">GPU backend</label>
+        <select id="c-pipeline_backend" data-cluster-setting="pipeline_backend">
+          <option value="auto">Auto (Apple MLX on Mac, PyTorch CUDA/ROCm elsewhere)</option>
+          <option value="mlx">Apple Silicon (MLX Metal)</option>
+          <option value="torch">PyTorch (NVIDIA CUDA / AMD ROCm / MPS / CPU)</option>
+        </select>
+
+        <label for="c-pipeline_wire_dtype">Activation wire format</label>
+        <select id="c-pipeline_wire_dtype" data-cluster-setting="pipeline_wire_dtype">
+          <option value="auto">Auto (lossless BF16 decode + compact prefill)</option>
+          <option value="bf16">Lossless BF16 everywhere</option>
+          <option value="mxfp8">Compact MXFP8 everywhere</option>
+        </select>
+
+        <label>Worker runtime</label>
+        <div class="inline">
+          <span class="state" id="pipeline-env-state"></span>
+          <button type="button" class="btn" id="pipeline-env-install">Pre-install runtime</button>
+          <button type="button" class="btn" id="pipeline-env-uninstall" hidden>Uninstall</button>
+        </div>
+        <p class="hint" id="pipeline-env-note"></p>
+
+        <label>Custom Python worker</label>
+        <div class="inline">
+          <div class="folder-pill" id="c-pipeline_python_display" data-empty="true">Auto-managed by Sidecar</div>
+          <button type="button" class="btn" data-pick-target="c-pipeline_python" data-pick-kind="file" data-pick-title="Choose Python executable">Choose file…</button>
+          <button type="button" class="btn" data-clear-target="c-pipeline_python">Auto</button>
+          <input type="hidden" id="c-pipeline_python" data-cluster-setting="pipeline_python">
         </div>
 
-        <div class="group" id="pipeline-env-banner" hidden>
-          <label>GPU Pool worker</label>
-          <div class="inline">
-            <span class="state" id="pipeline-env-live-state"></span>
-            <button type="button" class="btn btn-sm btn-primary" id="pipeline-env-retry" hidden>Retry setup</button>
-          </div>
-          <p class="hint" id="pipeline-env-live-note"></p>
-        </div>
-
-        <label for="c-pipeline_model_select">Pooled model (.safetensors)</label>
-        <div class="path-field">
-          <div class="inline">
-            <select id="c-pipeline_model_select" aria-label="Detected local or auto-sharded Hugging Face models"></select>
-            <button type="button" class="btn" data-pick-target="c-pipeline_model_dir" data-pick-kind="directory" data-pick-title="Choose model snapshot folder">Choose folder…</button>
-            <button type="button" class="btn" data-clear-target="c-pipeline_model_dir" title="Clear selected model">Clear</button>
-          </div>
-          <div class="inline">
-            <input type="text" id="c-pipeline_model_repo" placeholder="Or any Hugging Face repo (e.g. Qwen/Qwen3-32B) — downloads only your shards" spellcheck="false" autocomplete="off">
-            <button type="button" class="btn" id="c-pipeline_model_repo_use">Use repo</button>
-          </div>
-          <div class="folder-pill" id="c-pipeline_model_display" data-empty="true">No model selected</div>
-          <input type="hidden" id="c-pipeline_model_dir" data-cluster-setting="pipeline_model_dir">
-        </div>
-
-        <label>Helpers for this pool</label>
-        <div class="path-field">
-          <div class="choices">
-            <label class="choice"><input type="checkbox" id="c-pipeline_use_public_swarm" data-cluster-setting="pipeline_use_public_swarm"><span class="choice-main"><strong>Auto-pool with Public Swarm GPUs</strong><span id="pipeline-public-gpus-note">No pairing required — automatically uses available Public Swarm GPUs (Shielded Privacy enforced).</span></span></label>
-          </div>
-          <div class="choices" id="pipeline-helpers"></div>
-        </div>
-
-        <label>GPU Pool</label>
-        <div class="inline" style="flex-wrap:wrap;align-items:center">
-          <span class="state" id="pipeline-engine-state"></span>
-          <button type="button" class="btn btn-primary" id="pipeline-start">Start pool</button>
-          <button type="button" class="btn" id="pipeline-stop">Stop pool</button>
-          <span class="mode-badges" id="pipeline-mode-badges"></span>
-        </div>
-        <p class="hint" id="pipeline-engine-note"></p>
-
-        <details style="grid-column:1 / -1;margin-top:6px" id="pipeline-advanced-details">
-          <summary style="cursor:pointer;font-size:12px;color:var(--text-muted)">Advanced (draft model, privacy, worker runtime, legacy LAN RPC)</summary>
+        <details style="grid-column:1 / -1;margin-top:4px" id="legacy-rpc-details">
+          <summary style="cursor:pointer;font-size:12px;color:var(--text-muted)">Legacy LAN llama.cpp RPC cluster (GGUF, unencrypted)</summary>
           <div class="form" style="padding:12px 0 0">
-            <label for="c-pipeline_draft_select">Speculative draft model</label>
+            <p class="banner" id="cluster-warning"><span>llama.cpp's <code>rpc-server</code> has no password of its own. Sidecar starts it only for machines you paired, and only an authenticated tunnel reaches it, but the model's data crosses your network unencrypted. Use on a trusted home or office LAN only, never on public Wi-Fi.</span></p>
+            <label>Network</label>
+            <div class="choices"><label class="choice"><input type="checkbox" id="c-cluster_network_trusted" data-cluster-setting="cluster_network_trusted"><span class="choice-main"><strong>My machines share a network I trust</strong><span>Needed to help or to start a legacy LAN RPC cluster.</span></span></label></div>
+            <label>Help my other machines</label>
+            <div class="choices"><label class="choice"><input type="checkbox" id="c-cluster_helper" data-cluster-setting="cluster_helper"><span class="choice-main"><strong>Lend this machine's memory</strong><span id="cluster-helping"></span></span></label></div>
+            <label for="c-cluster_interface">Listen on</label><select id="c-cluster_interface" data-cluster-setting="cluster_interface"></select>
+            <p class="hint">The LAN interface your other machines reach this one on. rpc-server itself listens on loopback alone.</p>
+            <label>Helpers for this machine</label><div class="choices" id="cluster-helpers"></div>
+            <label for="c-cluster_model_select">GGUF model file</label>
             <div class="path-field">
               <div class="inline">
-                <select id="c-pipeline_draft_select" aria-label="Detected local draft models"></select>
-                <button type="button" class="btn" data-pick-target="c-pipeline_draft_dir" data-pick-kind="directory" data-pick-title="Choose draft model snapshot folder">Choose folder…</button>
-                <button type="button" class="btn" data-clear-target="c-pipeline_draft_dir" title="Clear draft model">Clear</button>
+                <select id="c-cluster_model_select" aria-label="Detected local GGUF models"></select>
+                <button type="button" class="btn" data-pick-target="c-cluster_model" data-pick-kind="file" data-pick-ext="gguf" data-pick-title="Choose GGUF model file">Choose .gguf…</button>
+                <button type="button" class="btn" data-clear-target="c-cluster_model">Clear</button>
               </div>
-              <div class="folder-pill" id="c-pipeline_draft_display" data-empty="true">None (optional — 3×–5× faster WAN single-user speed)</div>
-              <input type="hidden" id="c-pipeline_draft_dir" data-cluster-setting="pipeline_draft_dir">
+              <div class="folder-pill" id="c-cluster_model_display" data-empty="true">No GGUF file selected</div>
+              <input type="hidden" id="c-cluster_model" data-cluster-setting="cluster_model">
             </div>
-
-            <label>Privacy &amp; Co-op</label>
-            <div class="choices">
-              <label class="choice"><input type="checkbox" id="c-pipeline_shielded" data-cluster-setting="pipeline_shielded"><span class="choice-main"><strong>Shield prompts &amp; replies on this machine (Head-and-Tail)</strong><span>Keeps input embeddings, final layers, and output sampling local so remote helpers never see raw prompt or output tokens.</span></span></label>
-              <label class="choice"><input type="checkbox" id="c-pipeline_symmetric_access" data-cluster-setting="pipeline_symmetric_access"><span class="choice-main"><strong>Give layer contributors access to the pooled model</strong><span>Every helper serving layers automatically sees the full pooled model in its own Chat and API.</span></span></label>
-            </div>
-
-            <label for="c-pipeline_backend">Stage backend</label>
-            <select id="c-pipeline_backend" data-cluster-setting="pipeline_backend">
-              <option value="auto">Auto (Apple MLX on Mac, PyTorch CUDA/ROCm elsewhere)</option>
-              <option value="mlx">Apple Silicon (MLX Metal)</option>
-              <option value="torch">PyTorch (NVIDIA CUDA / AMD ROCm / MPS / CPU)</option>
-            </select>
-            <label for="c-pipeline_wire_dtype">Activation wire format</label>
-            <select id="c-pipeline_wire_dtype" data-cluster-setting="pipeline_wire_dtype">
-              <option value="auto">Auto (lossless BF16 decode + MXFP8 prefill/speculative)</option>
-              <option value="bf16">Lossless BF16 everywhere</option>
-              <option value="mxfp8">MXFP8 everywhere (48% smaller)</option>
-            </select>
-
-            <label>GPU Pool runtime</label>
-            <div class="inline">
-              <span class="state" id="pipeline-env-state"></span>
-              <button type="button" class="btn" id="pipeline-env-install">Pre-install runtime</button>
-              <button type="button" class="btn" id="pipeline-env-uninstall" hidden>Uninstall</button>
-            </div>
-            <p class="hint" id="pipeline-env-note"></p>
-
-            <label>Custom Python worker</label>
-            <div class="inline">
-              <div class="folder-pill" id="c-pipeline_python_display" data-empty="true">Auto-managed by Sidecar</div>
-              <button type="button" class="btn" data-pick-target="c-pipeline_python" data-pick-kind="file" data-pick-title="Choose Python executable">Choose file…</button>
-              <button type="button" class="btn" data-clear-target="c-pipeline_python" title="Use Sidecar's managed runtime">Auto</button>
-              <input type="hidden" id="c-pipeline_python" data-cluster-setting="pipeline_python">
-            </div>
-
-            <details style="grid-column:1 / -1;margin-top:4px" id="legacy-rpc-details">
-              <summary style="cursor:pointer;font-size:12px;color:var(--text-muted)">Legacy LAN llama.cpp RPC cluster (GGUF, unencrypted)</summary>
-              <div class="form" style="padding:12px 0 0">
-                <p class="banner" id="cluster-warning"><span>llama.cpp's <code>rpc-server</code> has no password of its own. Sidecar starts it only for machines you paired, and only an authenticated tunnel reaches it, but the model's data crosses your network unencrypted. Use on a trusted home or office LAN only, never on public Wi-Fi.</span></p>
-                <label>Network</label>
-                <div class="choices"><label class="choice"><input type="checkbox" id="c-cluster_network_trusted" data-cluster-setting="cluster_network_trusted"><span class="choice-main"><strong>My machines share a network I trust</strong><span>Needed to help or to start a legacy LAN RPC cluster.</span></span></label></div>
-                <label>Help my other machines</label>
-                <div class="choices"><label class="choice"><input type="checkbox" id="c-cluster_helper" data-cluster-setting="cluster_helper"><span class="choice-main"><strong>Lend this machine's memory</strong><span id="cluster-helping"></span></span></label></div>
-                <label for="c-cluster_interface">Listen on</label><select id="c-cluster_interface" data-cluster-setting="cluster_interface"></select>
-                <p class="hint">The LAN interface your other machines reach this one on. rpc-server itself listens on loopback alone.</p>
-                <label>Helpers for this machine</label><div class="choices" id="cluster-helpers"></div>
-                <label for="c-cluster_model_select">GGUF model file</label>
-                <div class="path-field">
-                  <div class="inline">
-                    <select id="c-cluster_model_select" aria-label="Detected local GGUF models"></select>
-                    <button type="button" class="btn" data-pick-target="c-cluster_model" data-pick-kind="file" data-pick-ext="gguf" data-pick-title="Choose GGUF model file">Choose .gguf…</button>
-                    <button type="button" class="btn" data-clear-target="c-cluster_model" title="Clear GGUF file">Clear</button>
-                  </div>
-                  <div class="folder-pill" id="c-cluster_model_display" data-empty="true">No GGUF file selected</div>
-                  <input type="hidden" id="c-cluster_model" data-cluster-setting="cluster_model">
-                </div>
-                <label>Legacy RPC engine</label>
-                <div class="inline"><span class="state" id="cluster-engine-state"></span><button type="button" class="btn" id="cluster-start">Start</button><button type="button" class="btn" id="cluster-stop">Stop</button></div>
-                <p class="hint" id="cluster-engine-note"></p>
-              </div>
-            </details>
+            <label>Legacy RPC engine</label>
+            <div class="inline"><span class="state" id="cluster-engine-state"></span><button type="button" class="btn" id="cluster-start">Start</button><button type="button" class="btn" id="cluster-stop">Stop</button></div>
+            <p class="hint" id="cluster-engine-note"></p>
           </div>
         </details>
       </div>
     </div>
-    <div class="form-actions"><span class="hint">Changes on this screen apply immediately.</span><span class="status-msg" id="swarms-status" role="status"></span></div>
   </section>
 
   <section class="view" id="view-peers" hidden>
-    <div class="strip strip-alert" id="peers-alert" hidden></div>
-    <div class="scroll">
-      <table id="peers-table">
-        <thead id="peers-head" title="Click a column to sort by it; right-click or press ⚙ to choose columns"><tr id="peers-columns"></tr></thead>
-        <tbody id="peers-tbody" tabindex="0" aria-label="Peers"></tbody>
-      </table>
-      <div class="context-menu" id="peer-column-menu" role="group" aria-label="Peer columns to show" hidden></div>
-      <p class="note" id="standing-note">Standing comes from your own ledger and receipts both sides signed; credit left is that standing plus the allowance every peer gets.</p>
-      <div class="empty" id="peers-empty" hidden>No peers yet. They appear here as your node finds them.</div>
-      <p class="empty" id="moderation-note" hidden></p>
+    <div class="tabs" id="peers-top-tabs" role="tablist" aria-label="Peers views">
+      <button type="button" role="tab" data-peers-view="list" aria-selected="true">Connected peers</button>
+      <button type="button" role="tab" data-peers-view="leaderboard">Leaderboard</button>
     </div>
-    <div class="splitter" id="peers-splitter" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize peer details pane" title="Drag or use ↑/↓ to resize peer details pane"></div>
-    <div class="pane" id="peers-pane">
-      <div class="tabs" id="peer-tabs" role="tablist" aria-label="Peer details">
-        <button type="button" role="tab" data-tab="general">General</button>
-        <button type="button" role="tab" data-tab="models" id="peer-models-tab">Models offered</button>
-        <button type="button" role="tab" data-tab="checks">Spot checks</button>
-        <button type="button" role="tab" data-tab="exchanges">Exchanges</button>
-        <button type="button" class="pane-toggle" id="peers-pane-toggle" title="Hide or show peer details pane (Ctrl/Cmd+J)">▾ Hide</button>
+    <div class="panel-box" id="peers-list-panel">
+      <div class="strip strip-alert" id="peers-alert" hidden></div>
+      <div class="scroll">
+        <table id="peers-table">
+          <thead id="peers-head" title="Click a column to sort by it; right-click or press ⚙ to choose columns"><tr id="peers-columns"></tr></thead>
+          <tbody id="peers-tbody" tabindex="0" aria-label="Peers"></tbody>
+        </table>
+        <div class="context-menu" id="peer-column-menu" role="group" aria-label="Peer columns to show" hidden></div>
+        <p class="note" id="standing-note">Standing comes from your own ledger and receipts both sides signed; credit left is that standing plus the allowance every peer gets.</p>
+        <div class="empty" id="peers-empty" hidden>No peers yet. They appear here as your node finds them.</div>
+        <p class="empty" id="moderation-note" hidden></p>
       </div>
-      <div class="scroll" id="peer-pane"></div>
+      <div class="splitter" id="peers-splitter" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize peer details pane" title="Drag or use ↑/↓ to resize peer details pane"></div>
+      <div class="pane" id="peers-pane">
+        <div class="tabs" id="peer-tabs" role="tablist" aria-label="Peer details">
+          <button type="button" role="tab" data-tab="general">General</button>
+          <button type="button" role="tab" data-tab="models" id="peer-models-tab">Models offered</button>
+          <button type="button" role="tab" data-tab="checks">Spot checks</button>
+          <button type="button" role="tab" data-tab="exchanges">Exchanges</button>
+          <button type="button" class="pane-toggle" id="peers-pane-toggle" title="Hide or show peer details pane (Ctrl/Cmd+J)">▾ Hide</button>
+        </div>
+        <div class="scroll" id="peer-pane"></div>
+      </div>
+    </div>
+    <div class="panel-box" id="peers-leaderboard-panel" hidden>
+      <div class="scroll">
+        <table>
+          <thead id="leaderboard-head"><tr id="leaderboard-columns"></tr></thead>
+          <tbody id="leaderboard-tbody"></tbody>
+        </table>
+        <p class="note" id="leaderboard-note"></p>
+      </div>
     </div>
   </section>
 
-  <section class="view" id="view-leaderboard" hidden>
-    <div class="scroll">
-      <table>
-        <thead id="leaderboard-head"><tr id="leaderboard-columns"></tr></thead>
-        <tbody id="leaderboard-tbody"></tbody>
-      </table>
-      <p class="note" id="leaderboard-note"></p>
+  <section class="view" id="view-credits" hidden>
+    <div class="kpi-strip" id="credits-kpi-strip">
+      <div class="kpi"><small>Can spend</small><strong id="credits-kpi-spend">—</strong></div>
+      <div class="kpi"><small>Earned</small><strong id="credits-kpi-earned">0</strong></div>
+      <div class="kpi"><small>Spent</small><strong id="credits-kpi-spent">0</strong></div>
+      <div class="kpi"><small>USDC settlement</small><strong id="credits-kpi-usdc">Off (optional)</strong></div>
     </div>
-  </section>
-
-  <section class="view" id="view-activity" hidden>
-    <div class="strip">
-      <div class="segmented" id="activity-periods" role="group" aria-label="Period"></div>
-      <span class="spacer"></span>
-      <a class="btn" id="activity-export" download>Export CSV</a>
+    <div class="tabs" id="credits-tabs" role="tablist" aria-label="Credits sections">
+      <button type="button" role="tab" data-credits-tab="activity" aria-selected="true">Activity</button>
+      <button type="button" role="tab" data-credits-tab="wallet">USDC Settlement (optional)</button>
     </div>
-    <div class="scroll">
-      <div class="tiles" id="activity-totals"></div>
-      <div class="chart" id="activity-chart"></div>
-      <div class="tabs" id="activity-tabs" role="tablist" aria-label="Group by">
-        <button type="button" role="tab" data-group="model">By model</button>
-        <button type="button" role="tab" data-group="peer">By peer</button>
-        <button type="button" role="tab" data-group="day">By day</button>
+    <div class="panel-box" id="credits-activity-panel">
+      <div class="strip">
+        <div class="segmented" id="activity-periods" role="group" aria-label="Period"></div>
+        <span class="spacer"></span>
+        <a class="btn" id="activity-export" download>Export CSV</a>
       </div>
-      <table id="activity-table"></table>
-      <p class="note" id="activity-note"></p>
+      <div class="scroll">
+        <div class="tiles" id="activity-totals"></div>
+        <div class="chart" id="activity-chart"></div>
+        <div class="tabs" id="activity-tabs" role="tablist" aria-label="Group by">
+          <button type="button" role="tab" data-group="model">By model</button>
+          <button type="button" role="tab" data-group="peer">By peer</button>
+          <button type="button" role="tab" data-group="day">By day</button>
+        </div>
+        <table id="activity-table"></table>
+        <p class="note" id="activity-note"></p>
+      </div>
+    </div>
+    <div class="panel-box" id="credits-wallet-panel" hidden>
+      <form id="wallet-form" class="form scroll" novalidate>
+        <div class="group">
+          <div class="banner" id="payments-banner"></div>
+
+          <h3>Balance &amp; Address</h3>
+          <div id="wallet-panel"></div>
+
+          <h3>USDC Settlement</h3>
+          <label>What your node may do</label>
+          <div class="choices">
+            <label class="choice"><input type="checkbox" id="p-accept_payments"><span class="choice-main"><strong>Accept USDC for credit tabs</strong><span>Sell credit to peers that run out, for models whose license allows paid serving. Uses the default Base facilitator automatically.</span></span></label>
+            <label class="choice"><input type="checkbox" id="p-pay_automatically"><span class="choice-main"><strong>Auto-top-up when out of credits</strong><span>Automatically buy credits from a peer in USDC when you run out, within your daily cap.</span></span></label>
+          </div>
+          <div id="payment-disclosure-inline" hidden></div>
+          <label for="p-payment_max_per_day">Daily spend cap (USDC)</label>
+          <div class="inline"><input type="text" inputmode="decimal" id="p-payment_max_per_day" spellcheck="false" style="max-width:140px"><span class="hint" id="p-daily-cap-hint">Per-payment cap auto-scales unless set in Advanced.</span></div>
+
+          <details class="wallet-advanced" id="wallet-advanced">
+            <summary>Advanced settlement settings</summary>
+            <div class="wallet-advanced-body">
+              <h3>Spending &amp; Receiving Limits</h3>
+              <label for="p-payment_max_per_payment">Most in one payment (USDC)</label><input type="text" inputmode="decimal" id="p-payment_max_per_payment" spellcheck="false">
+              <label for="p-payment_min_sale">Smallest sale to ask for (USDC)</label><input type="text" inputmode="decimal" id="p-payment_min_sale" spellcheck="false">
+              <p class="hint">A payment buys one credit for each 0.01 USDC with the peer paid, and is final.</p>
+
+              <h3>Settlement &amp; Network</h3>
+              <label for="p-payment_network">Network &amp; token</label><select id="p-payment_network"></select>
+              <label>Who settles received payments</label>
+              <div class="choices">
+                <label class="choice"><input type="radio" name="p-settler" value="facilitator"><span class="choice-main"><strong>Facilitator (gas-sponsored)</strong><span>Checks, submits, and pays Base gas for each payment.</span></span></label>
+                <label class="choice"><input type="radio" name="p-settler" value="self"><span class="choice-main"><strong>This node itself</strong><span>Submits directly via your RPC server; requires Base ETH for gas.</span></span></label>
+              </div>
+              <label for="p-payment_facilitator">Facilitator URL</label><input type="url" id="p-payment_facilitator" placeholder="https://x402.org/facilitator" spellcheck="false">
+              <label for="p-payment_rpc_url">Custom RPC server</label>
+              <div class="inline"><input type="url" id="p-payment_rpc_url" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="p-rpc-remove">Reset to default</button></div>
+              <p class="hint" id="p-rpc-note"></p>
+
+              <h3>Sanctions &amp; External Payout</h3>
+              <label for="p-sanctions_list_url">Sanctions list URL</label><input type="url" id="p-sanctions_list_url" placeholder="Empty: bundled snapshot only" spellcheck="false">
+              <p class="hint" id="p-sanctions-note"></p>
+              <label for="p-payment_pay_to">Receive at another address (optional)</label><input type="text" id="p-payment_pay_to" placeholder="Empty: receive into this node's wallet (recommended)" spellcheck="false">
+              <div class="group" id="p-binding" hidden>
+                <label for="p-binding-statement">Text to sign with that wallet</label><textarea id="p-binding-statement" rows="3" readonly></textarea>
+                <label for="p-payment_pay_to_signature">Its signature</label><input type="text" id="p-payment_pay_to_signature" placeholder="0x…" spellcheck="false">
+                <p class="hint">Sign once with that wallet; your node never sees its private key.</p>
+              </div>
+              <div class="inline" style="grid-column: 1 / -1; margin-top: 6px"><button type="submit" form="wallet-form" class="btn btn-primary" id="payments-save">Save advanced settings</button></div>
+            </div>
+          </details>
+        </div>
+      </form>
+      <div class="form-actions"><span class="hint" id="payments-instant-note">Switches and daily cap apply immediately.</span><span class="status-msg" id="payments-status" role="status"></span></div>
     </div>
   </section>
 
@@ -1188,10 +1309,8 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
     <div class="tabs" id="settings-tabs" role="tablist" aria-label="Settings sections">
       <button type="button" role="tab" data-section="general">General</button>
       <button type="button" role="tab" data-section="engines">Engines</button>
-      <button type="button" role="tab" data-section="sharing">Sharing</button>
-      <button type="button" role="tab" data-section="asking">Using peers</button>
-      <button type="button" role="tab" data-section="keys">API keys</button>
-      <button type="button" role="tab" data-section="advanced">Advanced</button>
+      <button type="button" role="tab" data-section="sharing">Network &amp; sharing</button>
+      <button type="button" role="tab" data-section="keys">API</button>
     </div>
     <form id="settings-form" class="form scroll" novalidate>
       <div class="group" data-section="general" role="tabpanel">
@@ -1207,16 +1326,16 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
           <button type="button" class="btn" data-clear-target="s-models_dir" title="Use default folder">Default</button>
           <input type="hidden" id="s-models_dir">
         </div>
-        <p class="hint">Where verified model files downloaded P2P over iroh QUIC are saved. Leave blank to use the default folder.</p>
+        <p class="hint">Where verified downloaded model files are saved. Leave default unless you want them on another drive.</p>
         <label>Model licenses</label>
         <div class="choices">
-          <label class="choice"><input type="checkbox" id="s-license_lookup"><span class="choice-main"><strong>Look up licenses on Hugging Face</strong><span>Sends only a cached model's repository name and revision, never anything about you. For a conversion that names the model it was made from, a second request asks for that model's card, to check that the two licenses agree.</span></span></label>
+          <label class="choice"><input type="checkbox" id="s-license_lookup"><span class="choice-main"><strong>Look up licenses on Hugging Face</strong><span>Sends only a cached model's repository name and revision, never anything about you.</span></span></label>
         </div>
         <div class="group shell-only" hidden>
           <label>Desktop app</label>
           <div class="choices">
             <label class="choice"><input type="checkbox" id="d-start_at_login"><span class="choice-main"><strong>Start at login</strong><span>In the menu bar or tray, without a window.</span></span></label>
-            <label class="choice"><input type="checkbox" id="d-auto_update"><span class="choice-main"><strong>Check and download updates automatically</strong><span>Checks GitHub Releases on launch and periodically, verifies SHA-512, and prepares updates to install on restart.</span></span></label>
+            <label class="choice"><input type="checkbox" id="d-auto_update"><span class="choice-main"><strong>Check and download updates automatically</strong><span>Checks GitHub Releases on launch and periodically, and prepares updates to install on restart.</span></span></label>
           </div>
           <p class="hint" id="app-version"></p>
           <div class="inline" id="update-actions">
@@ -1229,16 +1348,22 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 
       <div class="group" data-section="engines" role="tabpanel" hidden>
         <div class="engine-card-wrap" id="managed-engine-box"></div>
-        <label>Other local engines</label><div class="choices" id="engine-choices"></div>
-        <p class="hint">Optional — only needed if you already run LM Studio, Ollama, mlx_lm, vLLM, or radiance on this computer.</p>
-        <label for="engine-address">Connect by address</label>
-        <div class="inline"><input type="url" id="engine-address" placeholder="http://192.168.1.20:8000/v1" spellcheck="false"><input type="password" id="engine-key" placeholder="API key, if it needs one" aria-label="API key" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="engine-add">Add</button></div>
-        <p class="hint">Connect a remote or custom OpenAI-compatible server. Keys are sent only to their own engine and never shown again.</p>
+        <label>Other local or remote engines</label>
+        <div class="path-field">
+          <div class="choices" id="engine-choices"></div>
+          <div class="inline">
+            <input type="url" id="engine-address" placeholder="http://192.168.1.20:8000/v1" spellcheck="false">
+            <input type="password" id="engine-key" placeholder="API key (optional)" aria-label="API key" spellcheck="false" autocomplete="off">
+            <button type="button" class="btn" id="engine-add">Add</button>
+            <button type="button" class="btn" id="engines-scan-btn">↻ Scan local</button>
+          </div>
+          <p class="hint" style="margin:0">Optional — only needed if you already run LM Studio, Ollama, mlx_lm, vLLM, or a remote OpenAI-compatible server.</p>
+        </div>
 
         <div class="group" id="engine-folders-folded">
-          <label>Engines in Docker</label>
-          <div class="inline"><button type="button" class="btn" id="engine-folders-open">Map a model folder…</button></div>
-          <p class="hint">Only for an engine that runs in a container, such as Docker. Most engines need nothing here.</p>
+          <label>Advanced</label>
+          <div class="inline"><button type="button" class="btn" id="engine-folders-open">Map Docker model folder…</button></div>
+          <p class="hint">Only needed if an external engine runs inside Docker or another container.</p>
         </div>
         <div class="group" id="engine-folders-unfolded" hidden>
           <label>Docker folders</label><div class="choices" id="engine-folders"></div>
@@ -1246,63 +1371,64 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
           <label for="engine-folder-from">Folder inside the container</label><input type="text" id="engine-folder-from" placeholder="/models" spellcheck="false" autocomplete="off">
           <label for="engine-folder-to">Same folder on this machine</label>
           <div class="inline"><input type="text" id="engine-folder-to" placeholder="Click Choose folder…" spellcheck="false" autocomplete="off"><button type="button" class="btn" data-pick-target="engine-folder-to" data-pick-kind="directory" data-pick-title="Choose model folder on this machine">Choose folder…</button><button type="button" class="btn" id="engine-folder-add">Map</button></div>
-          <p class="hint">An engine in a container reports its model files by paths inside the container. Give the folder it uses and the same folder on this machine, and Sidecar reads each model's file there: its size, quantization, the license on the card beside it, and its fingerprint. Nothing outside that folder is read.</p>
+          <p class="hint">Maps a container's model path to the same folder on this machine so Sidecar can verify its weights and license.</p>
         </div>
       </div>
 
       <div class="group" data-section="sharing" role="tabpanel" hidden>
-        <h3>What to share</h3>
-        <label>New models</label>
+        <h3 style="padding-top:0;border-top:0">Sharing &amp; seeding</h3>
+        <label>Defaults</label>
         <div class="choices">
-          <label class="choice"><input type="checkbox" id="s-share_new_models"><span class="choice-main"><strong>Share new models automatically</strong><span>A model an engine lists for the first time is shared when its license is known to allow it, and once it shows it can answer. The models you have now stay as they are.</span></span></label>
-          <label class="choice"><input type="checkbox" id="s-share_model_files"><span class="choice-main"><strong>Let peers download shared model files</strong><span>Connected peers can download verified <code>.gguf</code> (single &amp; split), <code>.rad</code>, <code>.safetensors</code>, MLX snapshots, and LoRA adapters you share directly over iroh QUIC.</span></span></label>
-          <label class="choice"><input type="checkbox" id="s-seed_models_dir"><span class="choice-main"><strong>Seed models in your downloaded models folder</strong><span>Verified models and LoRAs stored in your models folder are seeded to peers over iroh QUIC even when no inference engine has them loaded.</span></span></label>
+          <label class="choice"><input type="checkbox" id="s-share_new_models"><span class="choice-main"><strong>Share new open-license models automatically</strong><span>Offers each new model whose license allows sharing to peers once it can answer.</span></span></label>
+          <label class="choice"><input type="checkbox" id="s-share_model_files"><span class="choice-main"><strong>Let peers download shared model files</strong><span>Connected peers can pull verified weights you share directly from your device.</span></span></label>
+          <label class="choice"><input type="checkbox" id="s-seed_models_dir"><span class="choice-main"><strong>Seed downloaded models folder</strong><span>Seeds verified models in your models folder to peers even when no engine has them loaded.</span></span></label>
         </div>
         <div class="group shell-only" hidden>
-          <h3>When to share</h3>
-          <label>Conditions</label>
+          <label>When to share</label>
           <div class="choices">
             <label class="choice"><input type="checkbox" id="d-share_when_idle"><span class="choice-main"><strong>Only while I am away</strong><span>Once keyboard and mouse have been idle.</span></span></label>
-            <label class="choice"><input type="checkbox" id="d-share_on_ac_only"><span class="choice-main"><strong>Only on AC power</strong><span>Never on the battery.</span></span></label>
+            <label class="choice"><input type="checkbox" id="d-share_on_ac_only"><span class="choice-main"><strong>Only on AC power</strong><span>Never on battery.</span></span></label>
           </div>
           <label for="d-idle_minutes">Minutes away before sharing</label><input type="number" id="d-idle_minutes" min="0" step="1">
-          <p class="hint">Your own chats are never held back, and Pause sharing in the menu bar or tray overrides these.</p>
+          <p class="hint">Your own chats are never held back, and Pause sharing in the toolbar overrides these.</p>
         </div>
-        <h3>How much to serve</h3>
+
+        <h3>Network privacy</h3>
+        <label>Relay-only mode</label>
+        <div class="choices">
+          <label class="choice"><input type="checkbox" id="s-privacy_relay_only"><span class="choice-main"><strong>Hide IP address &amp; nickname (relay-only mode)</strong><span>Routes all peer traffic through relays instead of direct IP connections and hides your nickname.</span></span></label>
+        </div>
+
+        <h3>Serving limits &amp; prices</h3>
         <label for="s-max_tokens">Longest reply, in tokens</label><input type="number" id="s-max_tokens" min="1" step="1">
         <label for="s-max_concurrent">Requests at once</label><input type="number" id="s-max_concurrent" min="1" step="1">
-        <h3>Your prices</h3>
         <label for="s-price_floor">When idle, drop to</label>
         <div class="inline"><input type="number" id="s-price_floor" min="0" step="any" aria-describedby="s-price_floor-unit"><span class="unit" id="s-price_floor-unit">× each model's usual price</span></div>
         <label for="s-price_ceiling">When busy, rise to</label>
         <div class="inline"><input type="number" id="s-price_ceiling" min="0" step="any" aria-describedby="s-price_ceiling-unit"><span class="unit" id="s-price_ceiling-unit">× each model's usual price</span></div>
-        <p class="hint">A model's usual price is the one you set for it under Models, or else the one its size suggests: 2 credits per million tokens written for each gigabyte of the weights it reads for a token, and a quarter of that per million read. Demand moves it between these two.</p>
-        <h3>Content check</h3>
         <label for="s-moderation_model">Safety model for peer requests</label><input type="text" id="s-moderation_model" maxlength="256" placeholder="None, for example llama-guard-3-1b" spellcheck="false">
-        <p class="hint">A model one of your engines serves; while it cannot answer, peer requests are refused.</p>
-      </div>
 
-      <div class="group" data-section="asking" role="tabpanel" hidden>
-        <h3>Network privacy</h3>
-        <label>Relay-only mode</label>
-        <div class="choices">
-          <label class="choice"><input type="checkbox" id="s-privacy_relay_only"><span class="choice-main"><strong>Relay-only privacy mode</strong><span>Hides your IP address and nickname from peers by routing all peer traffic through encrypted iroh relays.</span></span></label>
-        </div>
-        <div class="privacy-facts">
-          <div><strong>What changes:</strong> Direct peer-to-peer IP connections are disabled, BitTorrent DHT IP announcements are turned off, and your nickname is hidden from peers.</div>
-          <div><strong>In transit:</strong> Prompts, replies, and model downloads stay end-to-end encrypted with QUIC TLS 1.3.</div>
-          <div><strong>What still sees your IP:</strong> Your configured iroh relays, Nostr relays, and Hugging Face lookups (unless turned off). The remote GPU provider still processes prompt tokens — use local models or Private Groups for strictly private chats.</div>
-        </div>
-        <h3>Peer limits</h3>
+        <h3>Using peers</h3>
         <label for="s-max_price">Never pay more than</label>
         <div class="inline"><input type="number" id="s-max_price" min="0" step="any" aria-describedby="s-max_price-unit"><span class="unit" id="s-max_price-unit">× what others charge</span></div>
-        <p class="hint">A peer asking more than this times what others ask for the same model, to read or to write, is skipped.</p>
         <label for="s-price_cap_per_million">Never pay more than</label>
         <div class="inline"><input type="text" inputmode="decimal" id="s-price_cap_per_million" spellcheck="false" aria-describedby="s-price_cap_per_million-unit"><span class="unit" id="s-price_cap_per_million-unit">credits per million tokens</span></div>
-        <p class="hint">A ceiling on what reading and writing may each cost, which holds whatever a peer claims about its model.</p>
-        <label for="s-spot_check_every">Check a provider's answer once every</label>
-        <div class="inline"><input type="number" id="s-spot_check_every" min="0" step="1" aria-describedby="s-spot_check_every-unit"><span class="unit" id="s-spot_check_every-unit">requests</span></div>
-        <p class="hint">Now and then a peer is sent a short made-up prompt, and its answer compared with another copy of the same model. A peer that answers like other weights is no longer asked. Each check is billed like any request; 0 turns checks off.</p>
+        <label for="s-spot_check_every">Spot-check providers every</label>
+        <div class="inline"><input type="number" id="s-spot_check_every" min="0" step="1" aria-describedby="s-spot_check_every-unit"><span class="unit" id="s-spot_check_every-unit">requests (0 turns off)</span></div>
+
+        <details style="grid-column:1 / -1;margin-top:8px" id="settings-network-advanced">
+          <summary style="cursor:pointer;font-size:12px;color:var(--text-muted)">Advanced (credit allowances, spot-check rate, discovery relays)</summary>
+          <div class="form" style="padding:12px 0 0">
+            <label for="s-newcomer_credit">Credits for a new peer</label><input type="text" inputmode="decimal" id="s-newcomer_credit" spellcheck="false">
+            <label for="s-receipt_credit_cap">Most credits for work done for others</label><input type="text" inputmode="decimal" id="s-receipt_credit_cap" spellcheck="false">
+            <label for="s-newcomer_credit_budget">Most credits all new peers may owe together</label><input type="text" inputmode="decimal" id="s-newcomer_credit_budget" spellcheck="false">
+            <label>Unsigned receipts</label><p class="muted">A peer that leaves <span id="unsigned-limit"></span> in a row unsigned is not served again until restart.</p>
+            <label for="s-spot_checks_per_minute">Most spot checks a minute</label><input type="number" id="s-spot_checks_per_minute" min="0" max="60" step="1">
+            <label for="s-nostr_relays">Nostr relays, one per line</label><textarea id="s-nostr_relays" rows="3" spellcheck="false"></textarea>
+            <label for="s-dht_bootstrap">DHT entry points, one per line</label><textarea id="s-dht_bootstrap" rows="3" spellcheck="false"></textarea>
+            <label for="s-iroh_relays">Relay servers, one per line</label><textarea id="s-iroh_relays" rows="4" spellcheck="false"></textarea>
+          </div>
+        </details>
       </div>
 
       <div class="group" data-section="keys" role="tabpanel" hidden>
@@ -1311,9 +1437,9 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <div class="inline"><input type="text" id="k-local-openai" readonly><button type="button" class="btn" id="k-copy-openai">Copy</button></div>
         <label for="k-local-anthropic">Anthropic endpoint</label>
         <div class="inline"><input type="text" id="k-local-anthropic" readonly><button type="button" class="btn" id="k-copy-anthropic">Copy</button></div>
-        <p class="hint">Works with OpenAI SDKs, Cursor, Open WebUI, Anthropic SDKs, and Claude Code (<code>ANTHROPIC_BASE_URL</code>) — routes to your local models first, then pooled/swarm peers. Use any non-empty string as the API key.</p>
+        <p class="hint">Works with OpenAI SDKs, Cursor, Open WebUI, Anthropic SDKs, and Claude Code (<code>ANTHROPIC_BASE_URL</code>). Routes to local models first, then peers. Use any non-empty API key.</p>
         <h3>Shared API keys (for other machines)</h3>
-        <p class="banner"><span>A key lets someone else use this node's API from another machine: your engines first, then peers, within the key's limits. Each request is checked as a peer's is, and none ever pays from your wallet. The keyed API does not encrypt, and a key travels in every request, so reach it from beyond this machine only through TLS in front of it, such as a reverse proxy or a tunnel.</span></p>
+        <p class="banner"><span>A key lets another machine use this node's API within its limits. Put TLS (a reverse proxy or tunnel) in front when reaching it beyond this machine.</span></p>
         <label for="k-listen">Listen on</label>
         <div class="inline"><input type="text" id="k-listen" placeholder="127.0.0.1:8090" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="k-listen-save">Apply</button></div>
         <p class="hint" id="k-listening"></p>
@@ -1321,92 +1447,18 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <label for="k-name">Name</label><input type="text" id="k-name" maxlength="64" placeholder="Who it is for">
         <label for="k-requests_per_minute">Most requests a minute</label><input type="number" id="k-requests_per_minute" min="1" step="1" placeholder="No limit">
         <label for="k-tokens_per_day">Most tokens a day (UTC)</label><input type="text" inputmode="numeric" id="k-tokens_per_day" spellcheck="false" placeholder="No limit, or such as 200k">
-        <label for="k-max_price_per_million">Most a peer may ask, in credits per million tokens</label><input type="text" inputmode="decimal" id="k-max_price_per_million" spellcheck="false" placeholder="No limit, or such as 200">
-        <label for="k-models">Models it may use, one per line, as the API names them</label><textarea id="k-models" rows="2" placeholder="Every model" spellcheck="false"></textarea>
+        <label for="k-max_price_per_million">Most a peer may ask, credits / M tokens</label><input type="text" inputmode="decimal" id="k-max_price_per_million" spellcheck="false" placeholder="No limit, or such as 200">
+        <label for="k-models">Allowed models, one per line</label><textarea id="k-models" rows="2" placeholder="Every model" spellcheck="false"></textarea>
         <div class="inline"><button type="button" class="btn" id="k-create">Create key</button></div>
         <div class="group" id="k-made" hidden>
           <label for="k-secret">The new key</label>
           <div class="inline"><input type="text" id="k-secret" readonly><button type="button" class="btn" id="k-copy">Copy</button></div>
-          <p class="hint">Copy it now: it is not shown again. Send it to its holder privately.</p>
+          <p class="hint">Copy it now: it is not shown again.</p>
         </div>
         <div class="groups-list" id="k-list"></div>
       </div>
-
-      <div class="group" data-section="advanced" role="tabpanel" hidden>
-        <h3>Credit</h3>
-        <label for="s-newcomer_credit">Credits for a new peer</label><input type="text" inputmode="decimal" id="s-newcomer_credit" spellcheck="false">
-        <p class="hint">Credit a peer you know nothing about may use before it has served anyone.</p>
-        <label for="s-receipt_credit_cap">Most credits for work done for others</label><input type="text" inputmode="decimal" id="s-receipt_credit_cap" spellcheck="false">
-        <p class="hint">Work your node knows of only from receipts counts up to this much at a time.</p>
-        <label for="s-newcomer_credit_budget">Most credits all new peers may owe together</label><input type="text" inputmode="decimal" id="s-newcomer_credit_budget" spellcheck="false">
-        <p class="hint">New identities share this one allowance, however many there are.</p>
-        <label>Unsigned receipts</label><p class="muted">A peer that leaves <span id="unsigned-limit"></span> in a row unsigned is not served again until your node restarts.</p>
-        <h3>Spot checks</h3>
-        <label for="s-spot_checks_per_minute">Most spot checks a minute</label><input type="number" id="s-spot_checks_per_minute" min="0" max="60" step="1">
-        <h3>Finding peers</h3>
-        <label for="s-nostr_relays">Nostr relays, one per line</label><textarea id="s-nostr_relays" rows="3" spellcheck="false"></textarea>
-        <label for="s-dht_bootstrap">DHT entry points, as host:port, one per line</label><textarea id="s-dht_bootstrap" rows="3" spellcheck="false"></textarea>
-        <p class="hint">An empty list turns that way of finding peers off.</p>
-        <label for="s-iroh_relays">iroh relays, one per line</label><textarea id="s-iroh_relays" rows="4" spellcheck="false"></textarea>
-        <p class="hint">With none, only peers that can reach you directly connect.</p>
-      </div>
     </form>
-    <div class="form-actions"><button type="submit" form="settings-form" class="btn btn-primary" id="settings-save">Save settings</button><span class="hint" id="settings-instant-note" hidden>Changes on this tab apply immediately.</span><span class="status-msg" id="settings-status" role="status"></span></div>
-  </section>
-
-  <section class="view" id="view-wallet" hidden>
-    <form id="wallet-form" class="form scroll" novalidate>
-      <div class="group">
-        <div class="banner" id="payments-banner"></div>
-
-        <h3>Balance &amp; Address</h3>
-        <div id="wallet-panel"></div>
-
-        <h3>USDC Payments</h3>
-        <label>What your node may do</label>
-        <div class="choices">
-          <label class="choice"><input type="checkbox" id="p-accept_payments"><span class="choice-main"><strong>Earn USDC</strong><span>Sell credit to peers that run out, for models whose license allows paid serving. Uses the default Base facilitator automatically.</span></span></label>
-          <label class="choice"><input type="checkbox" id="p-pay_automatically"><span class="choice-main"><strong>Auto-pay when out of credits</strong><span>Automatically top up with a peer when you're out of credits, within your daily spend cap.</span></span></label>
-        </div>
-        <div id="payment-disclosure-inline" hidden></div>
-        <label for="p-payment_max_per_day">Daily spend cap (USDC)</label>
-        <div class="inline"><input type="text" inputmode="decimal" id="p-payment_max_per_day" spellcheck="false" style="max-width:140px"><span class="hint" id="p-daily-cap-hint">Per-payment cap auto-scales unless set in Advanced.</span></div>
-
-        <details class="wallet-advanced" id="wallet-advanced">
-          <summary>Advanced payment settings</summary>
-          <div class="wallet-advanced-body">
-            <h3>Spending &amp; Receiving Limits</h3>
-            <label for="p-payment_max_per_payment">Most in one payment (USDC)</label><input type="text" inputmode="decimal" id="p-payment_max_per_payment" spellcheck="false">
-            <label for="p-payment_min_sale">Smallest sale to ask for (USDC)</label><input type="text" inputmode="decimal" id="p-payment_min_sale" spellcheck="false">
-            <p class="hint">A payment buys one credit for each 0.01 USDC with the peer paid, and is final.</p>
-
-            <h3>Settlement &amp; Network</h3>
-            <label for="p-payment_network">Network &amp; token</label><select id="p-payment_network"></select>
-            <label>Who settles received payments</label>
-            <div class="choices">
-              <label class="choice"><input type="radio" name="p-settler" value="facilitator"><span class="choice-main"><strong>Facilitator (gas-sponsored)</strong><span>Checks, submits, and pays Base gas for each payment.</span></span></label>
-              <label class="choice"><input type="radio" name="p-settler" value="self"><span class="choice-main"><strong>This node itself</strong><span>Submits directly via your RPC server; requires Base ETH for gas.</span></span></label>
-            </div>
-            <label for="p-payment_facilitator">Facilitator URL</label><input type="url" id="p-payment_facilitator" placeholder="https://x402.org/facilitator" spellcheck="false">
-            <label for="p-payment_rpc_url">Custom RPC server</label>
-            <div class="inline"><input type="url" id="p-payment_rpc_url" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="p-rpc-remove">Reset to default</button></div>
-            <p class="hint" id="p-rpc-note"></p>
-
-            <h3>Sanctions &amp; External Payout</h3>
-            <label for="p-sanctions_list_url">Sanctions list URL</label><input type="url" id="p-sanctions_list_url" placeholder="Empty: bundled snapshot only" spellcheck="false">
-            <p class="hint" id="p-sanctions-note"></p>
-            <label for="p-payment_pay_to">Receive at another address (optional)</label><input type="text" id="p-payment_pay_to" placeholder="Empty: receive into this node's wallet (recommended)" spellcheck="false">
-            <div class="group" id="p-binding" hidden>
-              <label for="p-binding-statement">Text to sign with that wallet</label><textarea id="p-binding-statement" rows="3" readonly></textarea>
-              <label for="p-payment_pay_to_signature">Its signature</label><input type="text" id="p-payment_pay_to_signature" placeholder="0x…" spellcheck="false">
-              <p class="hint">Sign once with that wallet; your node never sees its private key.</p>
-            </div>
-            <div class="inline" style="grid-column: 1 / -1; margin-top: 6px"><button type="submit" form="wallet-form" class="btn btn-primary" id="payments-save">Save advanced settings</button></div>
-          </div>
-        </details>
-      </div>
-    </form>
-    <div class="form-actions"><span class="hint" id="payments-instant-note">Switches and daily cap apply immediately.</span><span class="status-msg" id="payments-status" role="status"></span></div>
+    <div class="form-actions"><span class="hint" id="settings-instant-note">All changes apply immediately.</span><span class="status-msg" id="settings-status" role="status"></span></div>
   </section>
 </main>
 
@@ -1792,14 +1844,16 @@ function applyState(next) {
     renderDiscover();
   } else if (currentView === 'swarms') {
     renderGroups();
+  } else if (currentView === 'pool') {
     renderCluster();
   } else if (currentView === 'peers') {
     renderPeers();
     renderModeration();
-  } else if (currentView === 'leaderboard') {
     renderLeaderboard();
-  } else if (currentView === 'activity') {
+  } else if (currentView === 'credits') {
+    renderCreditsKpi();
     renderActivity();
+    renderPayments();
   } else if (currentView === 'settings') {
     renderManagedEngine();
     renderEngineChoices();
@@ -1807,8 +1861,6 @@ function applyState(next) {
     renderDesktopSettings();
     renderApiKeys();
     renderPrivacyUi();
-  } else if (currentView === 'wallet') {
-    renderPayments();
   }
   renderPaymentsStatus();
   if (!$('welcome-screen').hidden && welcomeStep === 3) renderWelcomeEngine();
@@ -1930,16 +1982,19 @@ function renderStatusBar() {
   if (state.moderation.error) {
     $('sharing-state').textContent = 'Sharing halted (moderation)';
     $('sharing-state').dataset.state = 'halted';
-    $('sharing-state').title = `${state.moderation.error}. Click to fix in Sharing settings.`;
+    $('sharing-state').title = `${state.moderation.error}. Click to fix in Network & sharing settings.`;
   } else {
-    $('sharing-state').textContent = SHARING_LABELS[state.sharing.status];
+    const sharedCount = state.engines.flatMap(e => e.models).filter(m => m.shared).length;
+    $('sharing-state').textContent = state.sharing.status === 'active'
+      ? (sharedCount ? `Sharing ${plural(sharedCount, 'model')}` : 'Sharing')
+      : SHARING_LABELS[state.sharing.status];
     $('sharing-state').dataset.state = state.sharing.status;
     $('sharing-state').title = 'Whether peers are being served. Click to pause or resume sharing.';
   }
   const reachable = state.engines.filter(engine => !engine.error).length;
   const managed = state.managed_engine;
   $('engine-count').textContent = managed?.status === 'running'
-    ? `llama-server · ${reachable} active`
+    ? `Engine: Ready`
     : managed?.status === 'installing'
       ? `Installing engine${typeof managed.progress === 'number' ? ` ${managed.progress}%` : '…'}`
       : `Engines ${reachable}/${state.engines.length}`;
@@ -1954,17 +2009,20 @@ function renderStatusBar() {
 $('peer-count').addEventListener('click', () => switchView('peers'));
 $('privacy-state').addEventListener('click', () => {
   switchView('settings');
-  showSettingsSection('asking');
+  showSettingsSection('sharing');
 });
 $('live-transfers').addEventListener('click', () => {
-  modelTab = 'transfers';
-  switchView('models', 'all');
-  modelsPaneControl.expand();
-  renderModelSelection();
+  discoverTab = 'transfers';
+  switchView('discover');
+  discoverPaneControl.expand();
+  renderDiscoverDetail();
 });
-$('ratio').addEventListener('click', () => switchView('activity'));
+$('ratio').addEventListener('click', () => switchView('credits'));
 $('sharing-state').addEventListener('click', toggleSharingAction);
-$('payments-state').addEventListener('click', () => switchView('wallet'));
+$('payments-state').addEventListener('click', () => {
+  showCreditsTab('wallet');
+  switchView('credits');
+});
 $('engine-count').addEventListener('click', () => {
   switchView('settings');
   showSettingsSection('engines');
@@ -1996,65 +2054,114 @@ const NAV_ICONS = {
   local: '<path d="M3 10.5v2h10v-2M8 2.5v7M5.5 6.5L8 9l2.5-2.5"/>',
   network: '<circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5a8 8 0 0 1 0 11M8 2.5a8 8 0 0 0 0 11"/>',
   discover: '<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5l3 3"/>',
-  wanted: '<path d="M8 2.5v8M5 7.5l3 3 3-3M3 13h10"/>',
-  attention: '<path d="M8 2.5l5.5 10.5h-11zM8 6.5v3M8 11.2v.5"/>',
   swarms: '<circle cx="8" cy="3.8" r="1.8"/><circle cx="3.8" cy="11.8" r="1.8"/><circle cx="12.2" cy="11.8" r="1.8"/><path d="M7.1 5.4L4.7 10.2M8.9 5.4l2.4 4.8M5.6 11.8h4.8"/>',
+  pool: '<rect x="2" y="3.5" width="4.5" height="9" rx="1"/><rect x="9.5" y="3.5" width="4.5" height="9" rx="1"/><path d="M6.5 8h3"/>',
   peers: '<circle cx="5.5" cy="5.5" r="2.2"/><circle cx="11" cy="6.5" r="1.8"/><path d="M2 13a3.5 3.5 0 0 1 7 0M9 13a2.7 2.7 0 0 1 5 0"/>',
-  leaderboard: '<path d="M3 13V8h3v5M6.5 13V4h3v9M10 13V6.5h3V13"/>',
-  activity: '<path d="M2 10.5l3-3 2.5 2 3.5-5 3 3"/>',
-  engines: '<rect x="3.5" y="3.5" width="9" height="9" rx="1"/><path d="M6 1.5v2M10 1.5v2M6 12.5v2M10 12.5v2M1.5 6h2M1.5 10h2M12.5 6h2M12.5 10h2"/>',
-  wallet: '<rect x="2" y="4" width="12" height="8.5" rx="1"/><path d="M10 8.2h4"/>',
+  credits: '<circle cx="8" cy="8" r="5.5"/><path d="M8 5v6M6.3 6.7c0-.7.7-1.1 1.7-1.1s1.7.4 1.7 1.1-.7 1-1.7 1.1-1.7.4-1.7 1.1.7 1.1 1.7 1.1 1.7-.4 1.7-1.1"/>',
   settings: '<circle cx="8" cy="8" r="2.2"/><path d="M8 2v2M8 12v2M2 8h2M12 8h2M3.8 3.8l1.4 1.4M10.8 10.8l1.4 1.4M12.2 3.8l-1.4 1.4M5.2 10.8l-1.4 1.4"/>',
 };
 const navIconSvg = key => `<svg class="nav-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${NAV_ICONS[key] ?? ''}</svg>`;
 
+function poolNavStatus() {
+  const p = state?.pipeline;
+  if (p?.status === 'running') return 'Running';
+  if (p?.status === 'starting' || p?.env?.status === 'installing') return 'Starting';
+  if (p?.helping?.length) return 'Helping';
+  const count = (state?.cluster?.machines?.length ?? 0) + (state?.peers?.filter(peer => peer.gpu_pool?.public).length ?? 0);
+  if (count) return `${count + 1} GPUs`;
+  return state?.settings?.pipeline_public_helper ? 'Public' : state?.settings?.pipeline_helper ? 'Ready' : '';
+}
+
+function creditsNavStatus() {
+  if (!state) return '';
+  const told = state.peers.filter(peer => peer.credit_to_spend !== null);
+  if (told.length) return formatCredits(told.reduce((sum, peer) => sum + peer.credit_to_spend, 0));
+  return state.payments.accepting || state.payments.paying ? 'USDC' : '';
+}
+
 const NAV = [
   { view: 'chat', icon: 'chat', label: 'Chat' },
   { heading: 'Models' },
-  { view: 'models', filter: 'all', icon: 'all', label: 'All models', short: 'Models', brief: 'All', count: () => modelRows().length },
-  { view: 'models', filter: 'local', icon: 'local', label: 'Yours', brief: 'Yours', sub: true, count: () => modelRows().filter(MODEL_FILTERS.local).length },
-  { view: 'models', filter: 'network', icon: 'network', label: 'On the network', brief: 'Network', sub: true, count: () => modelRows().filter(MODEL_FILTERS.network).length },
-  { view: 'discover', icon: 'discover', label: 'Discover', short: 'Discover', sub: true },
-  { view: 'models', filter: WANTED, icon: 'wanted', label: 'Wanted', sub: true, count: () => state.wanted.length },
-  { view: 'models', filter: 'attention', icon: 'attention', label: 'Needs attention', brief: 'Attention', sub: true, count: attentionTotal, alert: true },
+  { view: 'models', filter: 'all', icon: 'all', label: 'Library', short: 'Library', brief: 'All', count: () => modelRows().length, badgeAlert: attentionTotal },
+  { view: 'models', filter: 'local', icon: 'local', label: 'On this device', brief: 'On this device', sub: true, count: () => modelRows().filter(MODEL_FILTERS.local).length },
+  { view: 'models', filter: 'network', icon: 'network', label: 'On the network', brief: 'On the network', sub: true, count: () => modelRows().filter(MODEL_FILTERS.network).length },
+  { view: 'discover', icon: 'discover', label: 'Discover', short: 'Discover', status: () => { const n = (state?.downloads ?? []).filter(isActiveDownload).length; return n ? `${n} ↓` : ''; } },
   { heading: 'Network' },
   { view: 'swarms', icon: 'swarms', label: 'Swarms', count: () => (state.settings.public_network ? 1 : 0) + (state.groups?.length ?? 0) },
+  { view: 'pool', icon: 'pool', label: 'GPU Pool', short: 'GPU Pool', status: poolNavStatus },
   { view: 'peers', icon: 'peers', label: 'Peers', count: () => state.peers.length },
-  { view: 'leaderboard', icon: 'leaderboard', label: 'Leaderboard', short: 'Ranking' },
-  { heading: 'Node' },
-  { view: 'activity', icon: 'activity', label: 'Activity' },
-  { shortcut: 'engines', icon: 'engines', label: 'Engines', status: () => `${state.engines.filter(engine => !engine.error).length}/${state.engines.length}` },
   { divider: true },
-  { view: 'wallet', icon: 'wallet', label: 'Wallet', status: () => (state.payments.accepting || state.payments.paying ? 'On' : 'Off') },
+  { view: 'credits', icon: 'credits', label: 'Credits', status: creditsNavStatus },
   { view: 'settings', icon: 'settings', label: 'Settings' },
 ];
 let currentView = 'chat';
 let modelFilter = 'all';
 let settingsSection = 'general';
+let peersTopTab = 'list';
+let creditsTab = 'activity';
 
 function renderNav() {
   part('nav').html = NAV.map((item, index) => {
     if (item.heading) return `<h3>${item.heading}</h3>`;
     if (item.divider) return '<div class="nav-divider" aria-hidden="true"></div>';
-    const current = item.shortcut === 'engines'
-      ? currentView === 'settings' && settingsSection === 'engines'
-      : item.view === currentView && !(item.view === 'settings' && settingsSection === 'engines') && (item.filter ?? modelFilter) === modelFilter;
+    const current = item.view === currentView && (item.filter ?? modelFilter) === modelFilter;
     const n = state && item.count ? item.count() : null;
-    const count = n !== null ? `<span class="count${item.alert && n > 0 ? ' alert' : ''}">${n}</span>`
-      : state && item.status ? `<span class="count status">${item.status()}</span>` : '';
+    const statusText = state && item.status ? item.status() : '';
+    const count = n !== null ? `<span class="count">${n}</span>`
+      : statusText ? `<span class="count status">${esc(statusText)}</span>` : '';
+    const alertN = state && item.badgeAlert ? item.badgeAlert() : 0;
+    const alertBadge = alertN > 0 ? `<span class="nav-alert" title="${plural(alertN, 'item')} need attention">${alertN}</span>` : '';
     const label = item.short ? `<span class="nav-label"><span class="long">${item.label}</span><span class="short">${item.short}</span></span>` : `<span class="nav-label">${item.label}</span>`;
-    const attrs = item.shortcut
-      ? `data-shortcut="${item.shortcut}"`
-      : `data-view="${item.view}"${item.filter ? ` data-filter="${item.filter}"` : ''}`;
-    return `<button data-nav="${index}" ${attrs} class="${item.sub ? 'sub' : ''}" aria-current="${current ? 'page' : 'false'}">${navIconSvg(item.icon)}${label}${count}</button>`;
+    const attrs = `data-view="${item.view}"${item.filter ? ` data-filter="${item.filter}"` : ''}`;
+    return `<button data-nav="${index}" ${attrs} class="${item.sub ? 'sub' : ''}" aria-current="${current ? 'page' : 'false'}">${navIconSvg(item.icon)}${label}${count}${alertBadge}</button>`;
   }).join('');
+}
+
+function showPeersTopTab(tab) {
+  peersTopTab = tab === 'leaderboard' ? 'leaderboard' : 'list';
+  for (const btn of $('peers-top-tabs').querySelectorAll('[data-peers-view]')) {
+    const active = btn.dataset.peersView === peersTopTab;
+    btn.setAttribute('aria-selected', String(active));
+    btn.tabIndex = active ? 0 : -1;
+  }
+  $('peers-list-panel').hidden = peersTopTab !== 'list';
+  $('peers-leaderboard-panel').hidden = peersTopTab !== 'leaderboard';
+  if (state && peersTopTab === 'leaderboard') renderLeaderboard();
+}
+
+function showCreditsTab(tab) {
+  creditsTab = tab === 'wallet' ? 'wallet' : 'activity';
+  for (const btn of $('credits-tabs').querySelectorAll('[data-credits-tab]')) {
+    const active = btn.dataset.creditsTab === creditsTab;
+    btn.setAttribute('aria-selected', String(active));
+    btn.tabIndex = active ? 0 : -1;
+  }
+  $('credits-activity-panel').hidden = creditsTab !== 'activity';
+  $('credits-wallet-panel').hidden = creditsTab !== 'wallet';
+  if (state && creditsTab === 'wallet') {
+    renderPayments();
+    refreshWallet();
+  } else if (state) {
+    renderActivity();
+  }
+}
+
+function renderCreditsKpi() {
+  if (!state) return;
+  const told = state.peers.filter(peer => peer.credit_to_spend !== null);
+  const spendable = told.reduce((sum, peer) => sum + peer.credit_to_spend, 0);
+  $('credits-kpi-spend').textContent = told.length ? `${formatCredits(spendable)} credits` : '—';
+  $('credits-kpi-earned').textContent = `${formatCredits(state.totals.served)} credits`;
+  $('credits-kpi-spent').textContent = `${formatCredits(state.totals.used)} credits`;
+  const on = state.payments.accepting || state.payments.paying;
+  $('credits-kpi-usdc').textContent = on ? 'On' : 'Off (optional)';
 }
 
 function syncSearchInput() {
   const input = $('list-search');
   if (currentView === 'models') {
     input.value = modelFilter === 'network' ? exploreFilters.query : modelsQuery;
-    input.placeholder = modelFilter === 'network' ? 'Search models, publishers, peers… (/)' : 'Filter models… (/)';
+    input.placeholder = modelFilter === 'network' ? 'Search network models… (/)' : 'Filter library… (/)';
   } else if (currentView === 'peers') {
     input.value = peersQuery;
     input.placeholder = 'Filter peers or models… (/)';
@@ -2062,11 +2169,18 @@ function syncSearchInput() {
 }
 
 function switchView(view, filter = modelFilter) {
+  // Backwards-compatible aliases for merged views
+  if (view === 'activity') { view = 'credits'; showCreditsTab('activity'); }
+  else if (view === 'wallet') { view = 'credits'; showCreditsTab('wallet'); }
+  else if (view === 'leaderboard') { view = 'peers'; showPeersTopTab('leaderboard'); }
+  if (view === 'models' && filter === WANTED) {
+    discoverWantedMode = true;
+    view = 'discover';
+  }
   currentView = view;
-  modelFilter = filter;
+  modelFilter = filter === WANTED ? 'all' : filter;
   for (const el of document.querySelectorAll('.view')) el.hidden = el.id !== `view-${view}`;
   for (const el of document.querySelectorAll('#toolbar [data-views]')) el.hidden = !el.dataset.views.split(' ').includes(view);
-  $('models-toolbar-sep').hidden = view !== 'models' || filter === WANTED;
   syncSearchInput();
   renderNav();
   if (!state) return;
@@ -2075,11 +2189,11 @@ function switchView(view, filter = modelFilter) {
     renderSetup();
   }
   if (view === 'swarms') {
-    showSwarmsTab(swarmsTab);
     renderGroups();
+  }
+  if (view === 'pool') {
     renderCluster();
     refreshLocalModels();
-    scanEngines();
   }
   if (view === 'settings') {
     renderManagedEngine();
@@ -2091,16 +2205,16 @@ function switchView(view, filter = modelFilter) {
     renderPrivacyUi();
     scanEngines();
   }
-  if (view === 'wallet') {
-    renderPayments();
-    refreshWallet();
+  if (view === 'credits') {
+    renderCreditsKpi();
+    if (creditsTab === 'wallet') { renderPayments(); refreshWallet(); }
+    else renderActivity();
   }
-  if (view === 'activity') renderActivity();
   if (view === 'peers') {
     renderPeers();
     renderModeration();
+    if (peersTopTab === 'leaderboard') renderLeaderboard();
   }
-  if (view === 'leaderboard') renderLeaderboard();
   if (view === 'models') {
     renderModels();
     if (needsStarter() && !pulling) loadStarter();
@@ -2114,15 +2228,22 @@ function switchView(view, filter = modelFilter) {
 $('nav').addEventListener('click', e => {
   const item = NAV[e.target.closest('[data-nav]')?.dataset.nav];
   if (!item) return;
-  if (item.shortcut === 'engines') {
-    switchView('settings');
-    showSettingsSection('engines');
-    return;
-  }
-  if (item.view === 'settings' && settingsSection === 'engines') {
-    showSettingsSection(lastSettingsSection);
-  }
+  if (item.view === 'discover') discoverWantedMode = false;
   switchView(item.view, item.filter);
+});
+$('peers-top-tabs').addEventListener('click', e => {
+  const tab = e.target.closest('[data-peers-view]');
+  if (tab) showPeersTopTab(tab.dataset.peersView);
+});
+wireTablistKeys($('peers-top-tabs'), tab => showPeersTopTab(tab.dataset.peersView));
+$('credits-tabs').addEventListener('click', e => {
+  const tab = e.target.closest('[data-credits-tab]');
+  if (tab) showCreditsTab(tab.dataset.creditsTab);
+});
+wireTablistKeys($('credits-tabs'), tab => showCreditsTab(tab.dataset.creditsTab));
+$('models-get-btn').addEventListener('click', () => {
+  discoverWantedMode = false;
+  openDiscover();
 });
 
 $('list-search').addEventListener('input', e => {
@@ -3074,20 +3195,41 @@ const MODEL_TABS = {
   },
 };
 
-// The control that offers a local model to peers or takes it back, beside what the node does
-// about it (lib/model-status.js). Where nothing could be shared there is no box, only the reason.
+// The control that offers a local model to peers or takes it back: a single 3-way inline switch
+// (Off | Swarms | Public) as the one source of truth for per-model sharing.
+function shareModeOf(model) {
+  const sharing = shareState(model);
+  if (sharing.box === null) return null;
+  if (model.shared_publicly) return 'public';
+  if (model.share_requested || (state?.groups ?? []).some(g => g.shared_models?.includes(model.name))) return 'swarms';
+  return 'off';
+}
+
 function shareCell(model) {
-  if (!model.local) return '';
+  if (!model.local) return '<span class="muted">—</span>';
   if (model.seeded_only) {
     if (!model.shareable) return '<span class="state" data-tone="kept">Can’t seed</span>';
     if (model.seeding_publicly) return '<span class="state" data-tone="ok">Seeding</span>';
-    if (model.seeding) return '<span class="state" data-tone="kept">Groups only</span>';
+    if (model.seeding) return '<span class="state" data-tone="kept">Swarms only</span>';
     return '<span class="state" data-tone="unverified" title="Select this row to allow public seeding">On disk</span>';
   }
   const sharing = shareState(model);
-  const label = `<span class="state${sharing.box === null ? '' : ' wide'}" data-tone="${sharing.tone}"${sharing.reason ? ` title="${esc(sharing.reason)}"` : ''}>${sharing.text}</span>`;
-  if (sharing.box === null) return label;
-  return `<label class="share"><input type="checkbox" data-share="${esc(model.name)}" aria-label="Share ${esc(model.name)} with peers"${sharing.box ? ' checked' : ''}>${label}</label>`;
+  if (sharing.box === null) {
+    return `<span class="state" data-tone="${sharing.tone}"${sharing.reason ? ` title="${esc(sharing.reason)}"` : ''}>${sharing.text}</span>`;
+  }
+  const mode = shareModeOf(model);
+  const canSwarms = (state?.groups?.length ?? 0) > 0 || sharing.overridable || mode === 'swarms';
+  const swarmsTitle = canSwarms
+    ? 'Share only with your private swarms'
+    : 'Create a private swarm in Swarms to share privately';
+  const pubTitle = sharing.overridable
+    ? 'License not declared — click to explicitly allow sharing on the public swarm'
+    : 'Share on the public swarm and with your private swarms';
+  return `<span class="share-seg" data-share-model="${esc(model.name)}" role="group" aria-label="Sharing for ${esc(model.name)}">
+    <button type="button" data-share-mode="off" aria-pressed="${mode === 'off'}">Off</button>
+    <button type="button" data-share-mode="swarms" aria-pressed="${mode === 'swarms'}" data-tone="peer" title="${esc(swarmsTitle)}"${canSwarms ? '' : ' disabled'}>Swarms</button>
+    <button type="button" data-share-mode="public" aria-pressed="${mode === 'public'}" data-tone="ok" title="${esc(pubTitle)}">Public</button>
+  </span>`;
 }
 
 // The copies of a listing of this device that could be shared, by their one share state.
@@ -3113,14 +3255,15 @@ const shownName = target => (target.listing ? listingName(target.listing === tru
 // Whose word a source is, where only someone's word ties the weights to it.
 const statedBy = target => (target.local ? 'you' : 'its provider\'s owner');
 
+const isFsPath = s => typeof s === 'string' && (s.startsWith('/') || /^[A-Za-z]:[\\/]/.test(s));
+
 // A name as the page shows it: the title, then in gray the publisher in front of it, a source
-// only someone stated marked as such, and the id its engine serves it as where that differs,
-// which is what the API is asked for.
+// only someone stated marked as such, and a clean engine id where that differs (never a raw file path).
 function nameHtml(target) {
   const shown = shownName(target);
   const publisher = shown.publisher ? ` <span class="muted">${esc(shown.publisher)}</span>` : '';
   const stated = shown.stated ? ` <span class="muted" title="Named by the source ${statedBy(target)} stated: nothing read from the weights confirms it">(stated)</span>` : '';
-  const served = shown.served_as ? ` <span class="muted">· served as ${esc(shown.served_as)}</span>` : '';
+  const served = shown.served_as && !isFsPath(shown.served_as) ? ` <span class="muted">· ${esc(shown.served_as)}</span>` : '';
   return `${esc(shown.title)}${publisher}${stated}${served}`;
 }
 
@@ -3207,7 +3350,7 @@ const MODEL_COLUMNS = [
     cell: row => priceCell(row, 'input'),
   },
   {
-    key: 'output', label: 'Output / M', head: 'fit num', title: 'Credits per million tokens written: yours, or what its providers ask', sort: row => priceRangeOf(row).output.min,
+    key: 'output', label: 'Credits / M', head: 'fit num', title: 'Credits per million tokens written: yours, or what its providers ask', sort: row => priceRangeOf(row).output.min,
     cell: row => priceCell(row, 'output'),
   },
   {
@@ -3215,12 +3358,14 @@ const MODEL_COLUMNS = [
     cell: row => `<td class="fit num wide">${row.local ? '' : fmtSpeed(row.best_tokens_per_second ?? null)}</td>`,
   },
   {
-    key: 'loaded', label: 'Loaded', head: 'fit wide', title: 'Whether an engine holds the model in memory now, so it answers without loading it first', sort: row => (row.listing ? '' : loadedOf(row).text),
+    key: 'loaded', label: 'Status', head: 'fit wide', title: 'Whether the model is ready in memory or waiting to load', sort: row => (row.listing ? '' : loadedOf(row).text),
     cell: row => {
       if (row.listing) return '<td class="fit wide"></td>';
+      if (row.local && attention.models.has(row.model_id)) return `<td class="fit wide"><span class="state" data-tone="unverified" title="${esc(attention.models.get(row.model_id))}">Needs check</span></td>`;
       const loaded = loadedOf(row);
+      const label = loaded.tone === 'warm' ? (row.local ? 'Ready' : 'Online') : loaded.text;
       return loaded.tone
-        ? `<td class="fit wide"><span class="state" data-tone="${loaded.tone}" title="${LOADED_NOTES[loaded.tone]}">${esc(loaded.text)}</span></td>`
+        ? `<td class="fit wide"><span class="state" data-tone="${loaded.tone === 'warm' ? 'ok' : loaded.tone}" title="${LOADED_NOTES[loaded.tone]}">${esc(label)}</span></td>`
         : `<td class="fit wide muted" title="${LOADED_NOTES['']}">—</td>`;
     },
   },
@@ -3235,8 +3380,8 @@ const MODEL_COLUMNS = [
 ];
 
 // Which columns this viewer shows and how the list is sorted: kept in this browser only.
-const MODEL_VIEW_KEY = 'sidecar_models_view';
-const DEFAULT_MODEL_COLUMNS = ['name', 'runs', 'quant', 'peers', 'output', 'speed', 'loaded', 'sharing'];
+const MODEL_VIEW_KEY = 'sidecar_models_view_v2';
+const DEFAULT_MODEL_COLUMNS = ['name', 'size', 'runs', 'loaded', 'sharing', 'output'];
 const DESCENDING_FIRST_COLUMNS = new Set(['speed', 'peers']);
 
 // A view saved by another version may name columns this one does not have, or lack ones added
@@ -3453,10 +3598,19 @@ $('row-menu').addEventListener('click', e => {
   }
 });
 
-// The Models view's filters as a strip, for windows where the sidebar has no room for them.
+// Library filter bar above the model table (All, On this device, On the network, and Needs attention when > 0).
 function renderModelFilters() {
-  part('model-filters').html = NAV.filter(item => item.view === 'models').map(item =>
-    `<button type="button" data-filter="${item.filter}" aria-pressed="${item.filter === modelFilter}">${item.brief ?? item.label} <span class="muted">${item.count()}</span></button>`).join('');
+  const filters = [
+    { filter: 'all', label: 'All', count: modelRows().length },
+    { filter: 'local', label: 'On this device', count: modelRows().filter(MODEL_FILTERS.local).length },
+    { filter: 'network', label: 'On the network', count: modelRows().filter(MODEL_FILTERS.network).length },
+  ];
+  const attn = attentionTotal();
+  if (attn > 0 || modelFilter === 'attention') {
+    filters.push({ filter: 'attention', label: '⚠ Needs attention', count: attn, alert: true });
+  }
+  part('model-filters').html = filters.map(item =>
+    `<button type="button" data-filter="${item.filter}" aria-pressed="${item.filter === modelFilter}"${item.alert ? ' data-alert="true"' : ''}>${item.label} <span class="muted">${item.count}</span></button>`).join('');
 }
 
 $('model-filters').addEventListener('click', e => {
@@ -3566,6 +3720,7 @@ let discoverNotice = '';
 let discoverSelected = null; // repo string or swarm_model_id
 let discoverRevision = 'main';
 let discoverTab = 'files';
+let discoverWantedMode = false;
 const discoverFilesCache = new Map(); // "repo@rev" -> { loading, data, error }
 const discoverDhtProbed = new Set(); // avoid redundant background DHT probes per session
 let discoverReqSeq = 0;
@@ -3768,19 +3923,29 @@ function mergeLiveSwarmIntoDiscover() {
 
 function renderDiscover() {
   mergeLiveSwarmIntoDiscover();
-  for (const btn of $('discover-sources').querySelectorAll('[data-discover-source]')) {
-    btn.setAttribute('aria-pressed', String(btn.dataset.discoverSource === discoverSource));
-  }
-  for (const btn of $('discover-formats').querySelectorAll('[data-discover-format]')) {
-    btn.setAttribute('aria-pressed', String(btn.dataset.discoverFormat === discoverFormat));
-  }
+  $('discover-source').value = discoverSource;
+  $('discover-format').value = discoverFormat;
   $('discover-sort').value = discoverSort;
-  $('discover-sort').parentElement.hidden = discoverSource === 'swarm';
+  $('discover-sort').parentElement.hidden = discoverWantedMode || discoverSource === 'swarm';
+  const wantedN = state?.wanted?.length ?? 0;
+  $('discover-wanted-count').textContent = String(wantedN);
+  $('discover-wanted-toggle').setAttribute('aria-pressed', String(discoverWantedMode));
+  $('discover-table').hidden = discoverWantedMode;
+  $('wanted-table').hidden = !discoverWantedMode;
+  if (discoverWantedMode) {
+    $('discover-empty').hidden = true;
+    $('discover-count').textContent = plural(wantedN, 'requested model');
+    renderDiscoverAlert();
+    renderWanted();
+    renderDiscoverDetail();
+    return;
+  }
+  $('wanted-empty').hidden = true;
   const rows = sortedDiscoverItems();
   const swarmCount = rows.filter(item => item.swarm_downloadable).length;
   $('discover-count').textContent = discoverLoading
     ? 'Searching…'
-    : `${plural(rows.length, 'result')}${swarmCount ? ` · ${swarmCount} on P2P` : ''}`;
+    : `${plural(rows.length, 'result')}${swarmCount ? ` · ${swarmCount} from peers` : ''}`;
   renderDiscoverAlert();
   part('discover-columns').html = `${headerCells(DISCOVER_COLUMNS, discoverView, 'data-discover-sort')}<th class="fit col-action">Action</th>`;
 
@@ -3789,10 +3954,10 @@ function renderDiscover() {
     const selected = key === discoverSelected;
     const dl = discoverDownloadFor(item);
     const sourceBadge = item.swarm_downloadable
-      ? `<span class="state" data-tone="ok" title="Seeded on the Sidecar P2P swarm over encrypted iroh QUIC">Swarm · ${item.swarm_peers || 1}</span>`
+      ? `<span class="state" data-tone="ok" title="Seeded by connected peers">${plural(item.swarm_peers || 1, 'peer')}</span>`
       : item.gated
         ? '<span class="muted" title="Requires approval on Hugging Face">Gated</span>'
-        : '<span class="muted" title="Verified HTTPS pull from Hugging Face; auto-seeds to the Sidecar swarm once downloaded">Hugging Face</span>';
+        : '<span class="muted" title="Downloads from Hugging Face and seeds to peers once saved">Hugging Face</span>';
     const formatBadge = `<span class="chip">${esc(FORMAT_LABELS[item.format] ?? item.format ?? 'Other')}</span>`;
     let action;
     if (isActiveDownload(dl)) {
@@ -3826,14 +3991,14 @@ function renderDiscover() {
   if (!rows.length) {
     $('discover-empty').innerHTML = discoverLoading
       ? '<p>Loading available models…</p>'
-      : '<p>No models found. Try another search term, switch format tabs, or paste any Hugging Face <code>org/repo</code> id.</p>';
+      : '<p>No models found. Try another search term, change filters, or paste any Hugging Face <code>org/repo</code> id.</p>';
   }
   renderDiscoverDetail();
 }
 
 function renderDiscoverDetail() {
-  const activeCount = (state?.downloads ?? []).filter(isActiveDownload).length;
-  $('discover-transfers-tab').textContent = activeCount ? `Transfers (${activeCount})` : 'Transfers';
+  const activeCount = (state?.downloads ?? []).filter(isActiveDownload).length + (state?.transfers ?? []).length;
+  $('discover-transfers-tab').textContent = activeCount ? `Downloads (${activeCount})` : 'Downloads';
   for (const tab of $('discover-tabs').querySelectorAll('[data-dtab]')) {
     const active = tab.dataset.dtab === discoverTab;
     tab.setAttribute('aria-selected', String(active));
@@ -3845,13 +4010,13 @@ function renderDiscoverDetail() {
   }
   const item = selectedDiscoverItem();
   if (!item) {
-    part('discover-detail').html = '<p class="empty">Select a model above to inspect its verified files and download.</p>';
+    part('discover-detail').html = '<p class="empty">Select a model above to inspect its files and download.</p>';
     return;
   }
   const dl = discoverDownloadFor(item);
   const swarmNote = item.swarm_downloadable
-    ? `<span class="state" data-tone="ok">Available on Sidecar P2P swarm (${plural(item.swarm_peers || 1, 'seeder')} over encrypted iroh QUIC)</span>`
-    : '<span class="muted">Pulls over verified HTTPS and automatically seeds to the Sidecar P2P swarm once saved.</span>';
+    ? `<span class="state" data-tone="ok">Available from ${plural(item.swarm_peers || 1, 'peer')}</span>`
+    : '<span class="muted">Downloads verified files and seeds to peers once saved.</span>';
   const hfLink = item.repo
     ? `<a class="btn btn-sm" href="https://huggingface.co/${encodeURI(item.repo)}" target="_blank" rel="noopener noreferrer">Hugging Face ↗</a>`
     : '';
@@ -3867,37 +4032,35 @@ function renderDiscoverDetail() {
   let dlStrip = '';
   if (isActiveDownload(dl)) {
     const pct = dl.total_bytes ? Math.min(100, Math.round(100 * dl.downloaded_bytes / dl.total_bytes)) : 0;
-    const via = dl.source === 'huggingface' ? 'HF HTTPS' : plural(dl.peers, 'peer');
+    const via = dl.source === 'huggingface' ? 'Hugging Face' : plural(dl.peers, 'peer');
     const detail = dl.status === 'verifying'
-      ? 'Verifying SHA-256…'
+      ? 'Verifying files…'
       : `${pct}% · ${fmtSize(dl.downloaded_bytes) || '0 B'} / ${fmtSize(dl.total_bytes) || '…'}${dl.bytes_per_second ? ` · ${fmtSize(dl.bytes_per_second)}/s` : ''} · ${via}`;
     dlStrip = `<div class="strip"><span class="bar download-bar"><i style="width:${dl.status === 'verifying' ? 100 : pct}%"></i></span><span class="mono">${esc(detail)}</span><button type="button" class="btn btn-sm" data-download-cancel="${esc(dl.model_id)}">Cancel</button></div>`;
   } else if (dl?.status === 'completed') {
     const mlxCmd = (dl.kind === 'dir' || (dl.kind === 'parts' && dl.format === 'safetensors')) ? `mlx_lm.server --model ${JSON.stringify(dl.path)}` : null;
     const serveBtn = mlxCmd ? `<button type="button" class="btn btn-sm" data-copy="${esc(mlxCmd)}">Copy MLX cmd</button>` : '';
-    dlStrip = `<div class="strip"><span class="state" data-tone="ok">Downloaded &amp; seeding P2P</span><code>${esc(dl.path)}</code><button type="button" class="btn btn-sm" data-copy="${esc(dl.path)}">Copy path</button>${serveBtn}<button type="button" class="btn btn-sm" data-download-dismiss="${esc(dl.model_id)}">Dismiss</button></div>`;
+    dlStrip = `<div class="strip"><span class="state" data-tone="ok">Saved &amp; seeding</span><code>${esc(dl.path)}</code><button type="button" class="btn btn-sm" data-copy="${esc(dl.path)}">Copy path</button>${serveBtn}<button type="button" class="btn btn-sm" data-download-dismiss="${esc(dl.model_id)}">Dismiss</button></div>`;
   }
 
   const cacheKey = item.repo ? `${item.repo.toLowerCase()}@${discoverRevision}` : null;
   const entry = cacheKey ? discoverFilesCache.get(cacheKey) : null;
 
-  // For models already seeded on the Sidecar P2P swarm, show P2P download & swarm facts immediately without forcing an HF lookup.
   if (item.swarm_downloadable && !entry) {
     const sizeText = item.file_bytes ? fmtSize(item.file_bytes) : 'verified';
     const p2pStrip = !isActiveDownload(dl) && dl?.status !== 'completed'
       ? `<div class="strip">
-          <button type="button" class="btn btn-sm btn-primary" data-discover-p2p="${esc(item.swarm_model_id)}" data-discover-repo="${esc(item.repo ?? '')}">↓ Download P2P (${esc(sizeText)})</button>
-          ${item.repo ? `<button type="button" class="btn btn-sm" data-discover-inspect-hf="${esc(item.repo)}">Also inspect Hugging Face files</button>` : ''}
-          <span class="muted">Direct encrypted iroh QUIC transfer verified by SHA-256.</span>
+          <button type="button" class="btn btn-sm btn-primary" data-discover-p2p="${esc(item.swarm_model_id)}" data-discover-repo="${esc(item.repo ?? '')}">↓ Download (${esc(sizeText)}) from ${plural(item.swarm_peers || 1, 'peer')}</button>
+          ${item.repo ? `<button type="button" class="btn btn-sm" data-discover-inspect-hf="${esc(item.repo)}">Inspect Hugging Face files</button>` : ''}
         </div>`
       : '';
     const swarmFacts = facts([
       ['Model', esc(label)],
-      ['Source', `Sidecar P2P swarm (${plural(item.swarm_peers || 1, 'seeder')})`],
+      ['Availability', plural(item.swarm_peers || 1, 'peer')],
       ['Format', esc(FORMAT_LABELS[item.format] ?? item.format ?? '—')],
       ['Size', esc(item.file_bytes ? fmtSize(item.file_bytes) : '—')],
       ['License', esc(item.license ?? 'Not stated')],
-      ['Model ID', `<span class="mono">${esc(item.swarm_model_id)}</span> <button type="button" class="btn btn-sm" data-copy="${esc(item.swarm_model_id)}">Copy</button>`],
+      ['Fingerprint', `<span class="mono">${esc(item.swarm_model_id.slice(0, 16))}…</span> <button type="button" class="btn btn-sm" data-copy="${esc(item.swarm_model_id)}">Copy ID</button>`],
     ]);
     part('discover-detail').html = header + dlStrip + p2pStrip + swarmFacts;
     return;
@@ -3976,19 +4139,21 @@ $('discover-head').addEventListener('click', e => {
   storage.write(DISCOVER_VIEW_KEY, discoverView);
   renderDiscover();
 });
-$('discover-sources').addEventListener('click', e => {
-  const btn = e.target.closest('[data-discover-source]');
-  if (!btn) return;
-  discoverSource = btn.dataset.discoverSource;
+$('discover-source').addEventListener('change', e => {
+  discoverWantedMode = false;
+  discoverSource = e.target.value;
   discoverSelected = null;
   loadDiscover();
 });
-$('discover-formats').addEventListener('click', e => {
-  const btn = e.target.closest('[data-discover-format]');
-  if (!btn) return;
-  discoverFormat = btn.dataset.discoverFormat;
+$('discover-format').addEventListener('change', e => {
+  discoverWantedMode = false;
+  discoverFormat = e.target.value;
   discoverSelected = null;
   loadDiscover();
+});
+$('discover-wanted-toggle').addEventListener('click', () => {
+  discoverWantedMode = !discoverWantedMode;
+  renderDiscover();
 });
 $('discover-sort').addEventListener('change', e => {
   discoverSort = e.target.value;
@@ -4221,22 +4386,10 @@ function networkFilteredRows() {
 
 function renderModels() {
   renderModelFilters();
-  const wanted = modelFilter === WANTED;
   const isNetwork = modelFilter === 'network';
   $('network-filters').hidden = !isNetwork;
-  for (const id of ['models-table', 'models-splitter', 'models-pane']) $(id).hidden = wanted;
-  $('wanted-table').hidden = !wanted;
   renderModelsAlert();
   renderModelsNote();
-  if (wanted) {
-    $('models-empty').hidden = true;
-    selectedKey = '';
-    $('chat-selected').disabled = true;
-    $('chat-selected').hidden = true;
-    $('models-toolbar-sep').hidden = true;
-    return renderWanted();
-  }
-  $('wanted-empty').hidden = true;
   let rows;
   if (isNetwork) {
     renderNetworkFilters();
@@ -4244,9 +4397,8 @@ function renderModels() {
     $('explore-count').textContent = rows.length === catalog.length ? `${catalog.length} on the network` : `${rows.length} of ${catalog.length}`;
   } else {
     const q = modelsQuery.trim().toLowerCase();
-    rows = sortedModels(modelRows().filter(MODEL_FILTERS[modelFilter]).filter(row => matchesModelsQuery(row, q)));
+    rows = sortedModels(modelRows().filter(MODEL_FILTERS[modelFilter] ?? MODEL_FILTERS.all).filter(row => matchesModelsQuery(row, q)));
   }
-  // An open listing shows its copies under it, in the same order as the list.
   const shown = rows.flatMap(row => [{ row }, ...(openListings.has(row.key) ? sortedModels(row.copies).map(copy => ({ row: copy, parent: row.key })) : [])]);
   if (!shown.some(({ row }) => rowKey(row) === selectedKey)) selectedKey = '';
   renderModelColumns();
@@ -4256,18 +4408,15 @@ function renderModels() {
     const entryAttr = row.entryId ? ` data-entry="${esc(row.entryId)}"` : '';
     return `<tr data-key="${esc(rowKey(row))}" ${ids}${entryAttr}${parent ? ` data-parent="${esc(parent)}"` : ''}>${columns.map(column => column.cell(row, Boolean(parent))).join('')}<td class="col-gear"></td></tr>`;
   }).join('');
-  // A box for every copy of a listing of which only some are shared is neither ticked nor clear.
   for (const box of $('models-tbody').querySelectorAll('[data-share-group]')) box.indeterminate = box.hasAttribute('data-mixed');
   $('models-empty').hidden = rows.length > 0;
   $('models-empty').dataset.starter = String(rows.length === 0 && needsStarter());
   part('models-empty').html = rows.length ? '' : noModels();
-  // Hide empty table header, unused detail pane, and disabled Chat button when no models are listed.
   const emptyList = rows.length === 0;
   $('models-table').hidden = emptyList;
   $('models-splitter').hidden = emptyList;
   $('models-pane').hidden = emptyList;
   $('chat-selected').hidden = emptyList;
-  $('models-toolbar-sep').hidden = emptyList;
   renderModelSelection();
 }
 
@@ -4311,8 +4460,7 @@ window.addEventListener('focus', () => {
 function renderModelSelection() {
   for (const row of $('models-tbody').children) row.setAttribute('aria-selected', String(row.dataset.key === selectedKey));
   $('chat-selected').disabled = !canChatRow(selectedRow());
-  const activeCount = (state?.transfers ?? []).length + (state?.downloads ?? []).filter(isActiveDownload).length;
-  $('model-transfers-tab').textContent = activeCount ? `Transfers (${activeCount})` : 'Transfers';
+  if (!['general', 'pricing', 'providers', 'api'].includes(modelTab)) modelTab = 'general';
   for (const tab of $('model-tabs').querySelectorAll('[role="tab"]')) {
     const selected = tab.dataset.tab === modelTab;
     tab.setAttribute('aria-selected', String(selected));
@@ -4328,7 +4476,47 @@ function chatWith(target) {
   switchView('chat');
 }
 
-$('models-tbody').addEventListener('click', e => {
+$('models-tbody').addEventListener('click', async e => {
+  const modeBtn = e.target.closest('[data-share-mode]');
+  if (modeBtn) {
+    e.stopPropagation();
+    const seg = modeBtn.closest('[data-share-model]');
+    const name = seg?.dataset.shareModel;
+    const mode = modeBtn.dataset.shareMode;
+    if (!name || !mode) return;
+    const model = allModels().find(m => m.local && m.name === name);
+    const others = (state.settings.shared_models ?? []).filter(n => n !== name);
+    const otherOverrides = (state.settings.public_override ?? []).filter(n => n !== name);
+    if (mode === 'off') {
+      await saveSharing(modeBtn, { shared_models: others, public_override: otherOverrides });
+      for (const g of state.groups ?? []) {
+        if (g.shared_models?.includes(name)) {
+          await api('PUT', '/api/groups/models', { group_id: g.group_id, shared_models: g.shared_models.filter(n => n !== name) }).then(applyState).catch(() => {});
+        }
+      }
+      return;
+    }
+    if (mode === 'swarms') {
+      const overridable = model && shareState(model).overridable;
+      if (overridable) {
+        await saveSharing(modeBtn, { shared_models: [...others, name], public_override: otherOverrides });
+      } else {
+        await saveSharing(modeBtn, { shared_models: others, public_override: otherOverrides });
+        for (const g of state.groups ?? []) {
+          if (!g.shared_models?.includes(name)) {
+            await api('PUT', '/api/groups/models', { group_id: g.group_id, shared_models: [...(g.shared_models ?? []), name] }).then(applyState).catch(() => {});
+          }
+        }
+      }
+      return;
+    }
+    if (mode === 'public') {
+      const patch = { shared_models: [...others, name] };
+      if (model && shareState(model).overridable) patch.public_override = [...otherOverrides, name];
+      await saveSharing(modeBtn, patch);
+      return;
+    }
+  }
   const expand = e.target.closest('[data-expand]')?.dataset.expand;
   if (expand) {
     if (!openListings.delete(expand)) openListings.add(expand);
@@ -4558,25 +4746,6 @@ $('model-pane').addEventListener('click', e => {
   const engine = state.engines.find(listed => listed.url === button.dataset.shareAll);
   const shareable = engine.models.filter(model => model.shareable).map(model => model.name);
   shareModels(button, [...new Set([...state.settings.shared_models, ...shareable])]);
-});
-$('add-engine').addEventListener('click', () => {
-  switchView('settings');
-  showSettingsSection('engines');
-  $('engine-address').focus();
-});
-$('refresh-engines').addEventListener('click', async e => {
-  const button = e.currentTarget;
-  button.disabled = true;
-  modelsError = '';
-  try {
-    applyState(await api('POST', '/api/refresh', {}));
-    await scanEngines();
-  } catch (err) {
-    modelsError = `Could not refresh engines: ${err.message}`;
-    renderModelsAlert();
-  } finally {
-    button.disabled = false;
-  }
 });
 
 // ============================================================
@@ -5007,8 +5176,7 @@ $('peer-pane').addEventListener('click', e => {
   const poolPeer = e.target.closest('[data-pool-peer]');
   if (poolPeer) {
     pairDrawerOpen = true;
-    showView('swarms');
-    showSwarmsTab('pool');
+    switchView('pool');
     renderCluster();
     const sel = $('cluster-pair-peer');
     if (sel) sel.value = poolPeer.dataset.poolPeer;
@@ -5016,8 +5184,7 @@ $('peer-pane').addEventListener('click', e => {
     return;
   }
   if (e.target.closest('[data-pool-open]')) {
-    showView('swarms');
-    showSwarmsTab('pool');
+    switchView('pool');
   }
 });
 
@@ -5130,7 +5297,7 @@ const ACTIVITY_GROUPS = {
 let activityView = { sort: 'served', descending: true };
 
 function renderActivity() {
-  if (currentView !== 'activity') return;
+  if (currentView !== 'credits') return;
   const { activity, payments } = state;
   const summary = summarize(activity.rows, activityDays, Date.now());
   const { totals } = summary;
@@ -5591,9 +5758,9 @@ function renderModelPicker() {
     + group('On the network', models.filter(model => !model.local), fileMeta)
     || `<p class="picker-empty">${NO_MODEL_NOTICE}</p>`;
 
-  const where = !selected ? 'No engine or peer serves a model' : selected.local ? `On ${selected.listing ? 'your machines' : placeOf(selected)}` : `Through ${selected.listing ? plural(selected.providers, 'peer') : selected.source}`;
+  const where = !selected ? 'No engine or peer serves a model' : selected.local ? `Running on ${selected.listing ? 'your machines' : placeOf(selected)}` : `Through ${selected.listing ? plural(selected.providers, 'peer') : selected.source}`;
   const servedAs = selected && shownName(selected).served_as;
-  $('chat-status').textContent = [where, servedAs && `served as ${servedAs}`, selected?.listing && conversation.min_bits_per_weight !== undefined && bitsText(conversation.min_bits_per_weight)].filter(Boolean).join(' · ');
+  $('chat-status').textContent = [where, servedAs && !isFsPath(servedAs) && servedAs, selected?.listing && conversation.min_bits_per_weight !== undefined && bitsText(conversation.min_bits_per_weight)].filter(Boolean).join(' · ');
   $('chat-status').dataset.tone = selected ? (selected.local ? 'ok' : 'peer') : '';
 
   part('chat-route').html = ['<option value="">Balanced</option>', ...state.route_sorts.map(sort => `<option value="${esc(sort)}">${esc(ROUTE_NAMES[sort] ?? sort)}</option>`)].join('');
@@ -5627,6 +5794,12 @@ function showModelMenu(open) {
 }
 
 $('chat-model').addEventListener('click', () => showModelMenu($('model-menu').hidden));
+$('chat-options-btn').addEventListener('click', e => {
+  e.stopPropagation();
+  const pop = $('chat-options-pop');
+  pop.hidden = !pop.hidden;
+  $('chat-options-btn').setAttribute('aria-expanded', String(!pop.hidden));
+});
 $('model-menu').addEventListener('click', e => {
   const option = e.target.closest('[data-model-id]');
   if (!option) return;
@@ -5636,6 +5809,10 @@ $('model-menu').addEventListener('click', e => {
 // The path is read as the click was made: a row that redrew itself has left the page by now.
 document.addEventListener('click', e => {
   if (!e.target.closest('.picker')) showModelMenu(false);
+  if (!e.target.closest('.composer-opt-wrap')) {
+    $('chat-options-pop').hidden = true;
+    $('chat-options-btn').setAttribute('aria-expanded', 'false');
+  }
   if (!e.target.closest('#column-menu, #models-col-gear')) hideColumnMenu(false);
   if (!e.target.closest('#peer-column-menu, #peers-col-gear')) hidePeerColumnMenu(false);
   if (!e.target.closest('#row-menu')) hideRowMenu(false);
@@ -5649,9 +5826,9 @@ document.addEventListener('keydown', e => {
     field.focus();
     field.select();
   }
-  if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') && (currentView === 'models' || currentView === 'peers' || currentView === 'discover')) {
+  if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') && ['models', 'peers', 'discover', 'swarms', 'pool'].includes(currentView)) {
     e.preventDefault();
-    (currentView === 'models' ? modelsPaneControl : currentView === 'discover' ? discoverPaneControl : peersPaneControl).toggle();
+    ({ models: modelsPaneControl, discover: discoverPaneControl, peers: peersPaneControl, swarms: swarmsPaneControl, pool: poolPaneControl })[currentView].toggle();
   }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'n' && currentView === 'chat') {
     e.preventDefault();
@@ -5971,22 +6148,16 @@ const clearRefusal = form => {
   for (const field of form.querySelectorAll('[aria-invalid]')) field.removeAttribute('aria-invalid');
 };
 
-const INSTANT_ONLY_SECTIONS = new Set(['engines', 'keys']);
-
-let lastSettingsSection = 'general';
-
 function showSettingsSection(section) {
+  if (section === 'asking' || section === 'advanced') section = 'sharing';
+  if (!['general', 'engines', 'sharing', 'keys'].includes(section)) section = 'general';
   settingsSection = section;
-  if (section !== 'engines') lastSettingsSection = section;
   for (const tab of $('settings-tabs').children) {
     const selected = tab.dataset.section === section;
     tab.setAttribute('aria-selected', String(selected));
     tab.tabIndex = selected ? 0 : -1;
   }
   for (const group of $('settings-form').querySelectorAll(':scope > [data-section]')) group.hidden = group.dataset.section !== section;
-  const instantOnly = INSTANT_ONLY_SECTIONS.has(section);
-  $('settings-save').hidden = instantOnly;
-  $('settings-instant-note').hidden = !instantOnly;
   $('settings-form').scrollTop = 0;
   if (state) renderNav();
 }
@@ -6062,7 +6233,7 @@ function renderManagedEngine() {
     <p class="engine-hero-sub">This is the only engine you need to run local GGUF models on this machine.</p>
     ${modelRow}
     <div class="engine-hero-foot">
-      <span>Pooling GPUs across multiple machines (e.g. Mac + RTX 3090)? Sidecar sets up its multi-GPU worker automatically in <strong>Swarms → GPU Pool</strong>.</span>
+      <span>Pooling GPUs across multiple machines (e.g. Mac + RTX 3090)? Sidecar sets up its multi-GPU worker automatically in <strong>GPU Pool</strong>.</span>
       <button type="button" class="btn btn-sm" id="open-gpu-pool-btn">Open GPU Pool →</button>
     </div>
   </div>`;
@@ -6112,8 +6283,7 @@ $('managed-engine-box').addEventListener('click', e => {
   } else if (e.target.closest('#managed-discover-btn')) {
     openDiscover();
   } else if (e.target.closest('#open-gpu-pool-btn')) {
-    showView('swarms');
-    showSwarmsTab('pool');
+    switchView('pool');
   }
 });
 
@@ -6139,22 +6309,38 @@ function renderEngineChoices() {
     if (detected) return detected;
     try { return new URL(url).host; } catch { return 'Engine'; }
   };
-  part('engine-choices').html = rows.map(row => `<label class="choice">
-      <input type="checkbox" data-engine-url="${esc(row.url)}" title="Use this engine"${row.on ? ' checked' : ''}>
-      <span class="choice-main"><strong>${esc(labelFor(row.url))}</strong><span class="mono">${esc(row.url)}</span></span>
-      <span class="state" data-tone="${row.tone}">${esc(row.status)}</span>
-    </label>`).join('') || '<p class="empty">No engine found running on this device. Start one, then press Check engines.</p>';
+  part('engine-choices').html = rows.length ? `<table>
+    <thead><tr><th class="fit">Use</th><th>Engine</th><th>Address</th><th class="fit">Status</th></tr></thead>
+    <tbody>${rows.map(row => `<tr>
+      <td class="fit"><input type="checkbox" data-engine-url="${esc(row.url)}" title="Use this engine"${row.on ? ' checked' : ''}></td>
+      <td><strong>${esc(labelFor(row.url))}</strong></td>
+      <td class="mono">${esc(row.url)}</td>
+      <td class="fit"><span class="state" data-tone="${row.tone}">${esc(row.status)}</span></td>
+    </tr>`).join('')}</tbody></table>`
+    : '<p class="empty" style="padding:10px 12px">No other local engine detected. Start LM Studio, Ollama, mlx_lm, or vLLM and click Scan local.</p>';
 }
 
 async function scanEngines() {
   try {
     detectedEngines = await api('GET', '/api/engines');
     renderEngineChoices();
-    if (currentView === 'swarms') renderSwarmsPublicModels();
   } catch (err) {
     console.warn('[engines] could not scan local engines:', err.message);
   }
 }
+$('engines-scan-btn').addEventListener('click', async e => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    applyState(await api('POST', '/api/refresh', {}));
+    await scanEngines();
+    showSettingsStatus('Scanned local engines', 'ok');
+  } catch (err) {
+    showSettingsStatus(err.message, 'err');
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 // `keys` holds only the keys to set; the node keeps the others, which the page never sees.
 async function useEngines(urls, keys) {
@@ -6243,31 +6429,31 @@ $('engine-folders').addEventListener('click', e => {
 // ============================================================
 const ENGINE_STATES = { stopped: ['', 'Stopped'], starting: ['kept', 'Starting'], running: ['ok', 'Running'], failed: ['err', 'Failed'] };
 const MEBIBYTE = 1024 * 1024;
-// One of the owner's machines by the nickname it goes by, when it is connected.
 const machineName = peerId => peerName({ peer_id: peerId, nickname: state.peers.find(peer => peer.peer_id === peerId)?.nickname ?? '' });
-// Fields whose change is on its way to the node, which a pushed state must not put back.
 const savingCluster = new Set();
-let swarmsTab = 'public';
 let pairDrawerOpen = false;
+let poolTab = 'details';
 let localModelsCache = { snapshots: [], ggufs: [] };
 let loadingLocalModels = false;
 
-function showSwarmsTab(tab) {
-  if (!['public', 'private', 'pool'].includes(tab)) tab = 'public';
-  swarmsTab = tab;
-  for (const btn of $('swarms-tabs').querySelectorAll('[data-swarms-tab]')) {
-    const active = btn.dataset.swarmsTab === tab;
-    btn.setAttribute('aria-selected', String(active));
-  }
-  for (const panel of $('swarms-form').querySelectorAll('[data-swarms-panel]')) {
-    panel.hidden = panel.dataset.swarmsPanel !== tab;
-  }
-}
+const poolPaneControl = wirePaneSplitter('pool-splitter', 'pool-pane', 'pool-pane-toggle', 'sidecar_pool_pane');
+const swarmsPaneControl = wirePaneSplitter('swarms-splitter', 'swarms-pane', 'swarms-pane-toggle', 'sidecar_swarms_pane');
 
-$('swarms-tabs').addEventListener('click', e => {
-  const btn = e.target.closest('[data-swarms-tab]');
-  if (btn) showSwarmsTab(btn.dataset.swarmsTab);
+function showPoolTab(tab) {
+  poolTab = tab === 'advanced' ? 'advanced' : 'details';
+  for (const btn of $('pool-tabs').querySelectorAll('[data-pool-tab]')) {
+    const active = btn.dataset.poolTab === poolTab;
+    btn.setAttribute('aria-selected', String(active));
+    btn.tabIndex = active ? 0 : -1;
+  }
+  $('pool-detail-panel').hidden = poolTab !== 'details';
+  $('pool-advanced-panel').hidden = poolTab !== 'advanced';
+}
+$('pool-tabs').addEventListener('click', e => {
+  const btn = e.target.closest('[data-pool-tab]');
+  if (btn) { showPoolTab(btn.dataset.poolTab); poolPaneControl.expand(); }
 });
+wireTablistKeys($('pool-tabs'), btn => { showPoolTab(btn.dataset.poolTab); poolPaneControl.expand(); });
 
 const SHARD_ONLY_POOL_PRESETS = [
   { repo: 'Qwen/Qwen3-32B', label: 'Qwen/Qwen3-32B · 64L (auto-sharded)' },
@@ -6280,7 +6466,7 @@ const SHARD_ONLY_POOL_PRESETS = [
 
 function shortFolderLabel(value, emptyLabel) {
   if (!value) return emptyLabel;
-  if (/^[\w.-]+\/[\w.-]+$/.test(value)) return `Shard-only HF: ${value} (each GPU downloads only its assigned layers)`;
+  if (/^[\w.-]+\/[\w.-]+$/.test(value)) return `Auto-sharded: ${value}`;
   const snap = (localModelsCache.snapshots ?? []).find(s => s.path === value);
   if (snap) return formatLocalModelOption(snap);
   const gguf = (localModelsCache.ggufs ?? []).find(g => g.path === value);
@@ -6295,37 +6481,6 @@ function setFolderPill(pillId, value, emptyLabel) {
   pill.textContent = shortFolderLabel(value, emptyLabel);
   pill.title = value || emptyLabel;
   pill.dataset.empty = value ? 'false' : 'true';
-}
-
-function renderSwarmsBadges() {
-  if (!state) return;
-  const pubOn = Boolean(state.settings.public_network);
-  const pubBadge = $('swarms-badge-public');
-  pubBadge.textContent = pubOn ? 'On' : 'Off';
-  pubBadge.dataset.tone = pubOn ? 'ok' : '';
-
-  const privBadge = $('swarms-badge-private');
-  privBadge.textContent = String(state.groups?.length ?? 0);
-  privBadge.dataset.tone = (state.groups?.length ?? 0) > 0 ? 'ok' : '';
-
-  const poolBadge = $('swarms-badge-pool');
-  const p = state.pipeline;
-  if (p?.status === 'running') {
-    poolBadge.textContent = 'Running';
-    poolBadge.dataset.tone = 'ok';
-  } else if (p?.status === 'starting' || p?.env?.status === 'installing') {
-    poolBadge.textContent = 'Starting';
-    poolBadge.dataset.tone = 'busy';
-  } else if (p?.helping?.length) {
-    poolBadge.textContent = 'Helping';
-    poolBadge.dataset.tone = 'ok';
-  } else if (state.settings.pipeline_helper || state.settings.pipeline_public_helper || p?.env?.status === 'ready') {
-    poolBadge.textContent = state.settings.pipeline_public_helper ? 'Public' : 'Ready';
-    poolBadge.dataset.tone = state.settings.pipeline_public_helper ? 'ok' : '';
-  } else {
-    poolBadge.textContent = '';
-    poolBadge.dataset.tone = '';
-  }
 }
 
 function formatLocalModelOption(item) {
@@ -6357,40 +6512,26 @@ function renderLocalModelSelects() {
     el.value = currentValue || '';
   };
 
-  // Main pooled model selector: combines local snapshots + huge auto-sharded HF presets!
   const poolSel = $('c-pipeline_model_select');
   if (poolSel) {
     const cur = settings.pipeline_model_dir || '';
-    const opts = ['<option value="">Choose a local model or a huge auto-sharded model…</option>'];
+    const opts = ['<option value="">Choose a model to pool…</option>'];
     const inSnaps = cur && snaps.some(s => s.path === cur);
     const inPresets = cur && SHARD_ONLY_POOL_PRESETS.some(p => p.repo === cur);
     if (cur && !inSnaps && !inPresets) {
-      const short = /^[\w.-]+\/[\w.-]+$/.test(cur) ? `Shard-only HF: ${cur}` : `Custom: ${cur.split(/[\\/]/).filter(Boolean).slice(-2).join('/') || cur}`;
+      const short = /^[\w.-]+\/[\w.-]+$/.test(cur) ? `Auto-sharded: ${cur}` : `Custom: ${cur.split(/[\\/]/).filter(Boolean).slice(-2).join('/') || cur}`;
       opts.push(`<option value="${esc(cur)}">${esc(short)}</option>`);
     }
     if (snaps.length) {
       opts.push(`<optgroup label="On this machine">${snaps.map(item => `<option value="${esc(item.path)}">${esc(formatLocalModelOption(item))}</option>`).join('')}</optgroup>`);
     }
-    opts.push(`<optgroup label="Huge models — download ONLY your GPU's shards">${SHARD_ONLY_POOL_PRESETS.map(p => `<option value="${esc(p.repo)}">${esc(p.label)}</option>`).join('')}</optgroup>`);
+    opts.push(`<optgroup label="Large models — each GPU downloads only its own layers">${SHARD_ONLY_POOL_PRESETS.map(p => `<option value="${esc(p.repo)}">${esc(p.label)}</option>`).join('')}</optgroup>`);
     part('c-pipeline_model_select').html = opts.join('');
     poolSel.value = cur;
   }
-  // Sort draft models smallest-first so 0.5B–3B drafts sit right at the top.
   const draftSnaps = [...snaps].sort((a, b) => (a.size_bytes - b.size_bytes) || a.label.localeCompare(b.label));
-  fillSelect(
-    'c-pipeline_draft_select',
-    draftSnaps,
-    settings.pipeline_draft_dir || '',
-    'None (optional — click Choose folder…)',
-    'None (disabled)',
-  );
-  fillSelect(
-    'c-cluster_model_select',
-    ggufs,
-    settings.cluster_model || '',
-    'No .gguf files detected — click Choose .gguf…',
-    'Choose a local .gguf model…',
-  );
+  fillSelect('c-pipeline_draft_select', draftSnaps, settings.pipeline_draft_dir || '', 'None (optional — click Choose folder…)', 'None (disabled)');
+  fillSelect('c-cluster_model_select', ggufs, settings.cluster_model || '', 'No .gguf files detected — click Choose .gguf…', 'Choose a local .gguf model…');
 }
 
 async function refreshLocalModels() {
@@ -6411,23 +6552,68 @@ async function refreshLocalModels() {
 }
 
 function renderCluster() {
-  const { cluster, settings } = state;
-  part('cluster-machines').html = cluster.machines.map(machine => `<div class="choice">
-      <span class="choice-main"><strong>${esc(machineName(machine.peer_id))}</strong><span class="mono">${esc(machine.peer_id)}</span></span>
-      <span class="state" data-tone="${machine.connected ? 'ok' : ''}">${machine.connected ? 'Connected' : 'Not connected'}</span>
-      <button type="button" class="btn" data-forget="${esc(machine.peer_id)}">Forget</button>
-    </div>`).join('') || '<p class="empty">None yet. Pair one below.</p>';
+  const { cluster, settings, pipeline } = state;
+
+  // Pairing bar
   const strangers = state.peers.filter(peer => !settings.own_machines.includes(peer.peer_id));
   const selectedPeer = $('cluster-pair-peer').value;
   part('cluster-pair-peer').html = strangers.length
-    ? `<option value="">Choose a machine</option>${strangers.map(peer => `<option value="${esc(peer.peer_id)}">${esc(peer.nickname ? `${peer.nickname} (${peer.peer_id.slice(0, 12)})` : peer.peer_id.slice(0, 16))}</option>`).join('')}`
+    ? `<option value="">Choose a connected machine</option>${strangers.map(peer => `<option value="${esc(peer.peer_id)}">${esc(peer.nickname ? `${peer.nickname} (${peer.peer_id.slice(0, 12)})` : peer.peer_id.slice(0, 16))}</option>`).join('')}`
     : '<option value="">No other machine is connected</option>';
   if (selectedPeer && strangers.some(peer => peer.peer_id === selectedPeer)) $('cluster-pair-peer').value = selectedPeer;
-  $('cluster-code').textContent = cluster.pairing ? `${cluster.pairing.code}, until ${new Date(cluster.pairing.expires_at).toLocaleTimeString()}` : '';
+  $('cluster-code').textContent = cluster.pairing ? `${cluster.pairing.code} (expires ${new Date(cluster.pairing.expires_at).toLocaleTimeString()})` : '';
   const showPair = pairDrawerOpen || Boolean(cluster.pairing);
   $('cluster-pair-drawer').hidden = !showPair;
-  $('cluster-pair-toggle').textContent = showPair ? 'Hide pairing' : '+ Pair machine';
 
+  // Unified 3-way Lend this GPU switch
+  const lendMode = settings.pipeline_public_helper ? 'public' : settings.pipeline_helper ? 'private' : 'off';
+  for (const btn of $('pool-lend-seg').querySelectorAll('[data-pool-lend]')) {
+    btn.setAttribute('aria-pressed', String(btn.dataset.poolLend === lendMode));
+  }
+
+  // µTorrent GPU Pool table: local device + paired machines + public swarm auto-pool row
+  const stages = pipeline?.stages ?? [];
+  const localStages = stages.filter(s => s.role === 'local' || s.role === 'local-tail');
+  const localLayers = localStages.length
+    ? localStages.map(s => `Layers ${s.start_layer}–${s.end_layer}`).join(' & ')
+    : 'First & last layers (holds prompts)';
+  const localHw = pipeline?.env?.label || 'This device';
+  const rows = [
+    `<tr data-self>
+      <td class="fit"><input type="checkbox" checked disabled title="This device is always the head"></td>
+      <td><strong>This device</strong> <span class="muted">· ${esc(localHw)}</span></td>
+      <td class="fit">Local</td>
+      <td class="fit"><span class="state" data-tone="ok">${pipeline?.status === 'running' ? 'Active' : 'Ready'}</span></td>
+      <td class="mono">${esc(localLayers)}</td>
+      <td class="fit"><span class="muted">—</span></td>
+    </tr>`,
+    ...cluster.machines.map(machine => {
+      const st = stages.find(s => s.peer_id === machine.peer_id);
+      const layerText = st ? `Layers ${st.start_layer}–${st.end_layer} (${st.backend}/${st.device})` : 'Middle layers when started';
+      const checked = (settings.pipeline_helpers ?? []).includes(machine.peer_id);
+      return `<tr>
+        <td class="fit"><input type="checkbox" data-pipeline-helper="${esc(machine.peer_id)}"${checked ? ' checked' : ''}></td>
+        <td><strong>${esc(machineName(machine.peer_id))}</strong> <span class="mono muted">${esc(machine.peer_id.slice(0, 8))}</span></td>
+        <td class="fit">Paired</td>
+        <td class="fit"><span class="state" data-tone="${machine.connected ? 'ok' : ''}">${machine.connected ? 'Online' : 'Offline'}</span></td>
+        <td class="mono">${esc(layerText)}</td>
+        <td class="fit"><button type="button" class="btn btn-sm" data-forget="${esc(machine.peer_id)}">Forget</button></td>
+      </tr>`;
+    }),
+  ];
+  const publicHelpersOnline = state.peers.filter(p => p.gpu_pool?.public);
+  const freePublic = publicHelpersOnline.filter(p => !p.gpu_pool.busy);
+  rows.push(`<tr>
+    <td class="fit"><input type="checkbox" id="c-pipeline_use_public_swarm" data-cluster-setting="pipeline_use_public_swarm"${settings.pipeline_use_public_swarm ? ' checked' : ''}></td>
+    <td><strong>Auto-pool with Public Swarm GPUs</strong></td>
+    <td class="fit">Public Swarm</td>
+    <td class="fit"><span class="state" data-tone="${freePublic.length ? 'ok' : ''}">${freePublic.length ? `${plural(freePublic.length, 'GPU')} free` : 'None online'}</span></td>
+    <td class="muted">${publicHelpersOnline.length ? esc(publicHelpersOnline.map(p => `${peerName(p)} (${p.gpu_pool.label})`).join(', ')) : 'Uses public contributors automatically (prompts stay local)'}</td>
+    <td class="fit"><span class="muted">—</span></td>
+  </tr>`);
+  part('pool-tbody').html = rows.join('');
+
+  // Legacy LAN RPC controls in Advanced tab
   const choices = [...cluster.interfaces];
   if (settings.cluster_interface && !choices.some(choice => choice.address === settings.cluster_interface)) choices.push({ name: 'gone', address: settings.cluster_interface, internal: false });
   part('c-cluster_interface').html = `<option value="">Choose an interface</option>${choices.map(choice =>
@@ -6436,8 +6622,7 @@ function renderCluster() {
   for (const key of ['cluster_interface', 'cluster_model']) if (!savingCluster.has(key) && document.activeElement !== $(`c-${key}`)) $(`c-${key}`).value = settings[key];
   $('cluster-helping').textContent = cluster.helping
     ? `Lending to ${machineName(cluster.helping.main)}, reached at ${cluster.helping.address}`
-    : settings.cluster_helper ? 'Ready for whichever of your machines asks' : 'Your machines cannot use this one';
-
+    : settings.cluster_helper ? 'Ready for your paired machines' : 'Off';
   part('cluster-helpers').html = cluster.machines.map(machine => `<label class="choice">
       <input type="checkbox" data-cluster-helper="${esc(machine.peer_id)}"${settings.cluster_helpers.includes(machine.peer_id) ? ' checked' : ''}>
       <span class="choice-main"><strong>${esc(machineName(machine.peer_id))}</strong></span>
@@ -6449,36 +6634,24 @@ function renderCluster() {
   $('cluster-start').disabled = engine.status === 'running' || engine.status === 'starting';
   $('cluster-stop').disabled = engine.status === 'stopped' || engine.status === 'failed';
   const lenders = engine.helpers.map(helper => `${machineName(helper.peer_id)} (${fmtSize(helper.memory?.total_mib * MEBIBYTE) || 'memory not known'})`).join(', ');
-  $('cluster-engine-note').textContent = engine.status === 'running' ? `Serving ${engine.model} at ${engine.url}, across this machine and ${lenders}. It is listed with your models.`
-    : engine.error ?? 'Runs the model file with llama-server, spread over this machine and the helpers you chose.';
+  $('cluster-engine-note').textContent = engine.status === 'running' ? `Serving ${engine.model} across this machine and ${lenders}. Listed in Library.`
+    : engine.error ?? 'Runs a GGUF file across paired machines on a trusted LAN.';
 
-  // Encrypted multi-vendor Pipeline Cluster (Apple MLX + NVIDIA CUDA + AMD ROCm)
-  const pipeline = state.pipeline;
   if (pipeline) {
-    for (const key of ['pipeline_helper', 'pipeline_public_helper', 'pipeline_use_public_swarm', 'pipeline_shielded', 'pipeline_symmetric_access']) {
+    for (const key of ['pipeline_shielded', 'pipeline_symmetric_access']) {
       if (!savingCluster.has(key)) $(`c-${key}`).checked = Boolean(settings[key]);
     }
     for (const key of ['pipeline_backend', 'pipeline_python', 'pipeline_model_dir', 'pipeline_draft_dir', 'pipeline_wire_dtype']) {
       if (!savingCluster.has(key) && document.activeElement !== $(`c-${key}`)) $(`c-${key}`).value = settings[key] ?? '';
     }
-    $('pipeline-helping').textContent = pipeline.helping.length
-      ? pipeline.helping.map(h => `Serving layers ${h.start_layer ?? '?'}–${h.end_layer ?? '?'} of ${h.model ?? 'pending'} for ${machineName(h.peer_id)} (${h.backend}/${h.device}${h.shielded ? ', shielded' : ''}${h.coop_url ? ', co-op model available in your Chat' : ''})`).join('; ')
-      : settings.pipeline_helper ? 'Ready for encrypted iroh QUIC pipeline streams from your paired machines' : 'Off';
-    const publicHelpersOnline = state.peers.filter(p => p.gpu_pool?.public);
-    const freePublic = publicHelpersOnline.filter(p => !p.gpu_pool.busy);
-    $('pipeline-public-helping').textContent = settings.pipeline_public_helper
-      ? (settings.public_network
-        ? 'Advertising your GPU on the Public Swarm (Shielded Privacy enforced; max 1 public session)'
-        : 'Turn on Public Swarm in the Public tab to advertise your GPU publicly')
-      : 'Let anyone on the public swarm pool layers on this GPU to run giant models together (Shielded Privacy enforced; max 1 public session).';
-    $('pipeline-public-gpus-note').textContent = publicHelpersOnline.length
-      ? `${plural(freePublic.length, 'Public Swarm GPU')} available now (${publicHelpersOnline.map(p => `${peerName(p)} · ${p.gpu_pool.label}${p.gpu_pool.busy ? ' [busy]' : ''}`).join(', ')})`
-      : 'No Public Swarm GPUs online yet — any peer that ticks "Lend this GPU to the Public Swarm" appears here automatically.';
-    part('pipeline-helpers').html = cluster.machines.map(machine => `<label class="choice">
-        <input type="checkbox" data-pipeline-helper="${esc(machine.peer_id)}"${(settings.pipeline_helpers ?? []).includes(machine.peer_id) ? ' checked' : ''}>
-        <span class="choice-main"><strong>${esc(machineName(machine.peer_id))}</strong></span>
-      </label>`).join('') || (settings.pipeline_use_public_swarm ? '' : '<p class="empty">No paired machines yet — pair one above or tick Auto-pool with Public Swarm GPUs.</p>');
-    $('pipeline-helpers').hidden = !cluster.machines.length && Boolean(settings.pipeline_use_public_swarm);
+    $('pool-lending-summary').innerHTML = pipeline.helping.length
+      ? `<strong>Currently lending:</strong> ${esc(pipeline.helping.map(h => `layers ${h.start_layer ?? '?'}–${h.end_layer ?? '?'} of ${h.model ?? 'model'} for ${machineName(h.peer_id)}`).join('; '))}`
+      : lendMode === 'public'
+        ? '<strong>Lending:</strong> Advertising this GPU to the Public Swarm (max 1 public session; prompts never leave the requester).'
+        : lendMode === 'private'
+          ? '<strong>Lending:</strong> Ready to serve middle layers for your paired machines.'
+          : '<strong>Lending:</strong> Off — turn on "My machines" or "Public swarm" above to contribute this GPU.';
+
     const env = pipeline.env;
     if (env) {
       const envTone = env.status === 'ready' ? 'ok' : env.status === 'installing' ? 'busy' : env.status === 'error' ? 'err' : '';
@@ -6488,7 +6661,7 @@ function renderCluster() {
           ? `Installing${env.progress != null ? ` (${Math.round(env.progress * 100)}%)` : '…'}`
           : env.status === 'error'
             ? 'Install failed'
-            : `Not installed${env.label ? ` · Detected ${env.label}` : ''}`;
+            : `Auto-installs on first use${env.label ? ` · ${env.label}` : ''}`;
       $('pipeline-env-state').dataset.tone = envTone;
       $('pipeline-env-state').textContent = envLabel;
       const installBtn = $('pipeline-env-install');
@@ -6499,56 +6672,45 @@ function renderCluster() {
       uninstallBtn.hidden = env.status !== 'ready' || env.source === 'system';
       uninstallBtn.disabled = pipeline.status === 'running' || pipeline.status === 'starting';
       $('pipeline-env-note').textContent = env.status === 'installing'
-        ? (env.message || 'Setting up isolated GPU worker runtime…')
+        ? (env.message || 'Setting up GPU worker runtime…')
         : env.status === 'ready'
-          ? (env.source === 'system' ? 'Reusing your existing Python GPU environment — no extra venv created.' : 'Managed automatically by Sidecar.')
-          : env.error || 'Auto-installs on first use when you contribute your GPU or start a pool.';
-
-      // Only surface the runtime status row on the main GPU Pool screen while installing or errored.
+          ? (env.source === 'system' ? 'Reusing your existing Python GPU environment.' : 'Managed automatically by Sidecar.')
+          : env.error || 'Installs automatically when you start a pool or lend this GPU.';
       const banner = $('pipeline-env-banner');
       banner.hidden = env.status !== 'installing' && env.status !== 'error';
       if (!banner.hidden) {
         $('pipeline-env-live-state').dataset.tone = envTone;
         $('pipeline-env-live-state').textContent = envLabel;
-        $('pipeline-env-live-note').textContent = env.status === 'installing'
-          ? (env.message || 'Setting up GPU Pool worker automatically…')
-          : (env.error || 'Setup failed');
+        $('pipeline-env-live-note').textContent = env.status === 'installing' ? (env.message || 'Setting up GPU worker…') : (env.error || 'Setup failed');
         $('pipeline-env-retry').hidden = env.status !== 'error';
       }
     }
-    const badges = [];
-    if (settings.pipeline_shielded !== false) badges.push('<span class="mode-badge" title="Prompts and output tokens stay on your machine">Shielded</span>');
-    if (settings.pipeline_symmetric_access !== false) badges.push('<span class="mode-badge" title="Layer helpers automatically get access to the pooled model">Co-op</span>');
-    if (settings.pipeline_draft_dir) badges.push('<span class="mode-badge" title="Speculative draft model enabled">Speculative</span>');
-    $('pipeline-mode-badges').innerHTML = badges.join('');
-
-    setFolderPill('c-pipeline_model_display', settings.pipeline_model_dir || '', 'No model folder selected — pick above or click Choose folder…');
-    setFolderPill('c-pipeline_draft_display', settings.pipeline_draft_dir || '', 'None (optional — 3×–5× faster WAN single-user speed)');
+    setFolderPill('c-pipeline_model_display', settings.pipeline_model_dir || '', 'No model selected');
+    setFolderPill('c-pipeline_draft_display', settings.pipeline_draft_dir || '', 'None (optional — faster single-user WAN speed)');
     setFolderPill('c-pipeline_python_display', settings.pipeline_python || '', 'Auto-managed by Sidecar');
-    setFolderPill('c-cluster_model_display', settings.cluster_model || '', 'No GGUF file selected — pick above or click Choose .gguf…');
+    setFolderPill('c-cluster_model_display', settings.cluster_model || '', 'No GGUF file selected');
     const [pTone, pLabel] = ENGINE_STATES[pipeline.status] ?? ['', pipeline.status];
     $('pipeline-engine-state').dataset.tone = pTone;
     $('pipeline-engine-state').textContent = pLabel;
     $('pipeline-start').disabled = pipeline.status === 'running' || pipeline.status === 'starting';
     $('pipeline-stop').disabled = pipeline.status === 'stopped' || pipeline.status === 'failed';
-    const stageSummary = pipeline.stages.map(s => `${s.role === 'local' ? 'This machine (head)' : s.role === 'local-tail' ? 'This machine (tail)' : machineName(s.peer_id)} [${s.start_layer}..${s.end_layer}, ${s.backend}/${s.device}${s.measured_gbps ? `, ${s.measured_gbps} GB/s` : ''}${s.quantized_bits ? `, ${s.quantized_bits}b` : ''}]`).join(' → ');
-    const metrics = pipeline.metrics ? ` · ${pipeline.metrics.tokens_per_second} tok/s${pipeline.metrics.first_token_ms != null ? ` · ${pipeline.metrics.first_token_ms}ms TTFT` : ''}${pipeline.metrics.speculative_accept_rate != null ? ` · ${Math.round(pipeline.metrics.speculative_accept_rate * 100)}% spec accept` : ''}` : '';
-    const transportNote = `${pipeline.shielded ? ' · Shielded (prompts/replies stay local)' : ''}${pipeline.direct_transport ? ' · Direct TLS 1.3' : ''}${pipeline.ring_chained ? ' · Ring' : ''}${pipeline.failover_count ? ` · ${pipeline.failover_count} failover` : ''}`;
-    const replicaNote = pipeline.replicas > 1 ? ` · ${pipeline.replicas} parallel replicas` : '';
+    const metrics = pipeline.metrics ? ` · ${pipeline.metrics.tokens_per_second} tok/s` : '';
     $('pipeline-engine-note').textContent = pipeline.status === 'running'
-      ? `Serving ${pipeline.model}${pipeline.speculative ? ` (${pipeline.speculative_mode || 'speculative'})` : ''}${transportNote}${replicaNote}${metrics} at ${pipeline.url}: ${stageSummary}. Listed with your models.`
-      : pipeline.error ?? 'Splits a .safetensors snapshot across this machine and the paired helpers you chose over encrypted iroh QUIC.';
+      ? `Running ${pipeline.model}${metrics} across ${plural(stages.length || 1, 'stage')}. Listed in Library and ready for Chat.`
+      : pipeline.error ?? 'Select a model and one or more GPUs above, then click Start pool.';
   }
   renderLocalModelSelects();
-  renderSwarmsBadges();
 }
 
 function showSwarmsStatus(message, tone) {
-  $('swarms-status').textContent = message;
-  $('swarms-status').className = `status-msg ${tone}`;
+  for (const id of ['swarms-status', 'pool-status']) {
+    const el = $(id);
+    if (!el) continue;
+    el.textContent = message;
+    el.className = `status-msg ${tone}`;
+  }
 }
 
-// Each cluster setting takes effect as soon as it is changed.
 async function saveCluster(patch, keys = Object.keys(patch)) {
   for (const key of keys) savingCluster.add(key);
   try {
@@ -6558,13 +6720,11 @@ async function saveCluster(patch, keys = Object.keys(patch)) {
     showSwarmsStatus(Object.values(err.errors ?? {}).join('; ') || err.message, 'err');
   } finally {
     for (const key of keys) savingCluster.delete(key);
-    // What is on screen is drawn again from the node, whether or not it took the change.
-    for (const id of ['cluster-helpers', 'cluster-machines', 'pipeline-helpers']) drawnParts.delete(id);
+    for (const id of ['cluster-helpers', 'pool-tbody']) drawnParts.delete(id);
     renderCluster();
   }
 }
 
-// A request about the cluster, with its outcome in the status line.
 async function clusterAction(path, body, done) {
   try {
     applyState(await api('POST', path, body));
@@ -6574,7 +6734,7 @@ async function clusterAction(path, body, done) {
   }
 }
 
-$('swarms-form').addEventListener('change', e => {
+$('view-pool').addEventListener('change', e => {
   const field = e.target;
   const key = field.dataset.clusterSetting;
   if (key) saveCluster({ [key]: field.type === 'checkbox' ? field.checked : field.value.trim() });
@@ -6582,17 +6742,35 @@ $('swarms-form').addEventListener('change', e => {
     saveCluster({ cluster_helpers: [...$('cluster-helpers').querySelectorAll('input:checked')].map(box => box.dataset.clusterHelper) });
   }
   if (field.dataset.pipelineHelper) {
-    saveCluster({ pipeline_helpers: [...$('pipeline-helpers').querySelectorAll('input:checked')].map(box => box.dataset.pipelineHelper) });
+    saveCluster({ pipeline_helpers: [...$('pool-tbody').querySelectorAll('input[data-pipeline-helper]:checked')].map(box => box.dataset.pipelineHelper) });
   }
 });
-$('cluster-machines').addEventListener('click', e => {
+$('pool-tbody').addEventListener('click', e => {
   const peerId = e.target.closest('[data-forget]')?.dataset.forget;
   if (!peerId) return;
   const without = list => list.filter(id => id !== peerId);
   saveCluster({ own_machines: without(state.settings.own_machines), cluster_helpers: without(state.settings.cluster_helpers), pipeline_helpers: without(state.settings.pipeline_helpers ?? []) });
 });
-$('cluster-pair-toggle').addEventListener('click', () => {
+$('pool-lend-seg').addEventListener('click', e => {
+  const btn = e.target.closest('[data-pool-lend]');
+  if (!btn) return;
+  const mode = btn.dataset.poolLend;
+  if (mode === 'off') saveCluster({ pipeline_helper: false, pipeline_public_helper: false });
+  else if (mode === 'private') saveCluster({ pipeline_helper: true, pipeline_public_helper: false });
+  else if (mode === 'public') saveCluster({ pipeline_helper: true, pipeline_public_helper: true });
+});
+$('pool-tb-pair').addEventListener('click', () => {
   pairDrawerOpen = !pairDrawerOpen;
+  renderCluster();
+  if (pairDrawerOpen) $('cluster-pair-code')?.focus();
+});
+$('pool-tb-code').addEventListener('click', async () => {
+  pairDrawerOpen = true;
+  await clusterAction('/api/cluster/pairing', {});
+  if (state && !state.settings.pipeline_helper) await saveCluster({ pipeline_helper: true });
+});
+$('cluster-pair-close').addEventListener('click', () => {
+  pairDrawerOpen = false;
   renderCluster();
 });
 $('cluster-show-code').addEventListener('click', async () => {
@@ -6616,14 +6794,13 @@ async function pairMachine() {
 $('cluster-pair').addEventListener('click', pairMachine);
 $('cluster-pair-code').addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;
-  // Enter here pairs; it must not save the rest of the form.
   e.preventDefault();
   pairMachine();
 });
 $('cluster-start').addEventListener('click', () => clusterAction('/api/cluster/start', {}, 'Cluster started'));
 $('cluster-stop').addEventListener('click', () => clusterAction('/api/cluster/stop', {}, 'Cluster stopped'));
-$('pipeline-start').addEventListener('click', () => clusterAction('/api/pipeline/start', {}, 'Pipeline cluster started'));
-$('pipeline-stop').addEventListener('click', () => clusterAction('/api/pipeline/stop', {}, 'Pipeline cluster stopped'));
+$('pipeline-start').addEventListener('click', () => clusterAction('/api/pipeline/start', {}, 'GPU Pool started'));
+$('pipeline-stop').addEventListener('click', () => clusterAction('/api/pipeline/stop', {}, 'GPU Pool stopped'));
 $('pipeline-env-install').addEventListener('click', () => clusterAction('/api/pipeline/env/install', {}, 'GPU worker runtime ready'));
 $('pipeline-env-retry').addEventListener('click', () => clusterAction('/api/pipeline/env/install', {}, 'GPU worker runtime ready'));
 $('pipeline-env-uninstall').addEventListener('click', () => clusterAction('/api/pipeline/env/uninstall', {}, 'GPU worker runtime uninstalled'));
@@ -6721,31 +6898,36 @@ function showSettingsStatus(message, tone) {
   $('settings-status').className = `status-msg ${tone}`;
 }
 
-  $('settings-form').addEventListener('input', e => {
-    if (INSTANT_ONLY_SECTIONS.has(settingsSection) || e.target.matches('[data-engine-url]') || e.target.id?.startsWith('s-') && INSTANT_SETTINGS.includes(e.target.id.slice(2))) return;
-    showSettingsStatus('Unsaved changes', '');
-  });
-  $('settings-form').addEventListener('submit', async e => {
-  e.preventDefault();
-  if (INSTANT_ONLY_SECTIONS.has(settingsSection)) return;
+async function saveAllSettings() {
   const patch = Object.fromEntries(Object.entries(SETTING_FIELDS).map(([key, field]) => [key, field.read($(`s-${key}`).value)]));
   try {
     applyState(await api('PUT', '/api/settings', patch));
     fillSettings();
-    // Saved either way; a safety model no engine serves stops all serving, so that is what the owner reads.
     if (state.moderation.error) showSettingsStatus(state.moderation.error, 'err');
-    else showSettingsStatus('Settings saved', 'ok');
+    else showSettingsStatus('Saved', 'ok');
   } catch (err) {
     clearRefusal($('settings-form'));
     const invalid = Object.fromEntries(Object.entries(SETTING_FIELDS).filter(([, field]) => field.invalid).map(([key, field]) => [key, field.invalid]));
     showSettingsStatus(explainRefusal(err, invalid), 'err');
-    // The first refused field may be in another section: that section is opened on it.
     const first = $('settings-form').querySelector('[aria-invalid]');
     if (first) {
       showSettingsSection(first.closest('[data-section]').dataset.section);
+      first.closest('details')?.setAttribute('open', '');
       first.focus();
     }
   }
+}
+
+$('settings-form').addEventListener('change', e => {
+  const id = e.target.id;
+  if (!id?.startsWith('s-')) return;
+  const key = id.slice(2);
+  if (INSTANT_SETTINGS.includes(key) || !Object.hasOwn(SETTING_FIELDS, key)) return;
+  saveAllSettings();
+});
+$('settings-form').addEventListener('submit', e => {
+  e.preventDefault();
+  saveAllSettings();
 });
 
 // Switches that take effect as soon as they are changed: nothing more is looked up once the
@@ -6764,125 +6946,146 @@ for (const key of INSTANT_SETTINGS) {
 }
 
 // ============================================================
-// Private groups
+// Swarms (Public Swarm + Private Swarms in one µTorrent table)
 // ============================================================
-// The group whose Leave was pressed once, waiting for the second press that confirms it.
+let selectedSwarmId = 'public';
+let swarmsPaneTab = 'overview';
 let leavingGroup = '';
-// Group ID whose inline Invite drawer is open, plus generated invite text per group.
 let invitingGroup = '';
 const generatedInvites = new Map();
-// Set while a change of the public network switch is on its way, so a state pushed meanwhile does not undo the tick.
 let savingPublic = false;
 
-function groupCard(group) {
-  const ownerId = group.owner_id;
-  const members = group.members.map(member => {
-    const tone = member.is_self || member.connected ? 'ok' : '';
-    const who = member.is_self ? 'You' : peerName(member);
-    const role = member.peer_id === ownerId ? ' <span class="tag">Owner</span>' : '';
-    const remove = group.owner && !member.is_self ? `<button type="button" class="btn" data-group-remove="${esc(member.peer_id)}">Remove</button>` : '';
-    return `<div class="group-member"><span class="state" data-tone="${tone}" title="${esc(member.peer_id)}">${esc(who)}${role}</span>${remove}</div>`;
-  }).join('');
+function showSwarmsPaneTab(tab) {
+  swarmsPaneTab = tab === 'models' ? 'models' : 'overview';
+  for (const btn of $('swarms-pane-tabs').querySelectorAll('[data-swarms-pane]')) {
+    const active = btn.dataset.swarmsPane === swarmsPaneTab;
+    btn.setAttribute('aria-selected', String(active));
+    btn.tabIndex = active ? 0 : -1;
+  }
+  renderSwarmDetail();
+}
+
+function renderSwarmDetail() {
+  if (!state) return;
+  if (selectedSwarmId !== 'public' && !state.groups.some(g => g.group_id === selectedSwarmId)) {
+    selectedSwarmId = 'public';
+  }
+  const isPublic = selectedSwarmId === 'public';
+  const group = isPublic ? null : state.groups.find(g => g.group_id === selectedSwarmId);
+  const pubSharedCount = state.engines.flatMap(e => e.models).filter(m => m.shared_publicly).length;
+  $('swarms-pane-models-tab').textContent = isPublic
+    ? `Shared models (${pubSharedCount})`
+    : `Shared models (${group?.shared_models?.length ?? 0})`;
+
+  if (isPublic) {
+    const pubOn = Boolean(state.settings.public_network);
+    if (swarmsPaneTab === 'models') {
+      const pubModels = allModels().filter(m => m.local && m.shared_publicly);
+      part('swarms-detail').html = `<div style="padding:10px 14px">
+        <p class="hint" style="margin:0 0 8px">Choose which models are shared publicly in <strong>Library</strong> (using the Sharing column).</p>
+        ${pubModels.length
+          ? `<table><thead><tr><th>Model</th><th class="fit">Status</th></tr></thead><tbody>${pubModels.map(m => `<tr><td>${nameHtml(m)}</td><td class="fit"><span class="state" data-tone="ok">Public</span></td></tr>`).join('')}</tbody></table>`
+          : '<p class="empty" style="padding:10px 0">No models are shared publicly yet. Open <strong>Library</strong> and set a model\'s Sharing switch to Public.</p>'}
+      </div>`;
+      return;
+    }
+    const peerRows = state.peers.map(p => `<tr>
+      <td><strong>${esc(peerName(p))}</strong></td>
+      <td class="fit"><span class="state" data-tone="${p.connection?.kind === 'direct' ? 'ok' : ''}">${p.connection?.kind === 'direct' ? 'Direct' : 'Relayed'}</span></td>
+      <td class="fit num">${p.models?.length ?? 0}</td>
+      <td class="fit num">${p.credit_to_spend != null ? formatCredits(p.credit_to_spend) : '—'}</td>
+    </tr>`).join('');
+    part('swarms-detail').html = `<div style="padding:10px 14px;display:flex;flex-direction:column;gap:8px">
+      <div class="inline" style="align-items:center">
+        <strong>Public Swarm</strong>
+        <span class="state" data-tone="${pubOn ? 'ok' : ''}">${pubOn ? `Connected · ${plural(state.peers.length, 'peer')}` : 'Private swarms only'}</span>
+      </div>
+      <p class="hint" style="margin:0">Uncheck <strong>Joined</strong> in the table above to make this device invite-only. Set which models are shared publicly in <strong>Library</strong>, or pause all sharing from the toolbar.</p>
+      ${peerRows ? `<table><thead><tr><th>Peer</th><th class="fit">Connection</th><th class="fit num">Models</th><th class="fit num">Credits left</th></tr></thead><tbody>${peerRows}</tbody></table>` : '<p class="empty" style="padding:8px 0">No public peers connected yet.</p>'}
+    </div>`;
+    return;
+  }
+
+  // Selected private swarm
   const shareable = state.engines.flatMap(engine => engine.models).filter(model => model.shareable);
-  const models = shareable.map(model => `<label class="choice"><input type="checkbox" data-group-model="${esc(model.name)}"${group.shared_models.includes(model.name) ? ' checked' : ''}><span class="choice-main"><strong>${esc(model.name)}</strong></span></label>`).join('');
+  if (swarmsPaneTab === 'models') {
+    const models = shareable.map(model => `<label class="choice"><input type="checkbox" data-group-model="${esc(model.name)}"${group.shared_models.includes(model.name) ? ' checked' : ''}><span class="choice-main"><strong>${esc(shownName(model).full)}</strong></span></label>`).join('');
+    part('swarms-detail').html = `<div style="padding:10px 14px" data-group="${esc(group.group_id)}">
+      ${models ? `<div class="choices">${models}</div><p class="hint">Models checked here are shared with <strong>${esc(group.name)}</strong> members even if kept off the public swarm.</p>` : '<p class="empty" style="padding:8px 0">No shareable local model running yet.</p>'}
+    </div>`;
+    return;
+  }
+
   const inviteBtn = group.owner
-    ? `<button type="button" class="btn" data-group-invite-toggle="${esc(group.group_id)}">${invitingGroup === group.group_id ? 'Close invite' : '+ Invite peer'}</button>`
+    ? `<button type="button" class="btn btn-sm btn-primary" data-group-invite-toggle="${esc(group.group_id)}">${invitingGroup === group.group_id ? 'Close invite' : '+ Invite peer'}</button>`
     : '';
   const inviteVal = generatedInvites.get(group.group_id) ?? '';
   const inviteDrawer = group.owner && invitingGroup === group.group_id
-    ? `<div class="group-invite-drawer">
+    ? `<div class="group-invite-drawer" style="margin:8px 0">
         <div class="inline">
           <input type="text" data-group-invite-peer placeholder="Peer ID (32 hex characters)" spellcheck="false" autocomplete="off">
-          <button type="button" class="btn btn-primary" data-group-invite-make>Make invite</button>
+          <button type="button" class="btn btn-sm btn-primary" data-group-invite-make>Make invite</button>
         </div>
-        ${inviteVal ? `<div class="inline"><input type="text" data-group-invite-out readonly value="${esc(inviteVal)}"><button type="button" class="btn" data-group-invite-copy>Copy invite</button></div>` : ''}
-        <p class="hint" style="margin:0">Single-peer invite holding this swarm's secret — send it privately.</p>
+        ${inviteVal ? `<div class="inline"><input type="text" data-group-invite-out readonly value="${esc(inviteVal)}"><button type="button" class="btn btn-sm" data-group-invite-copy>Copy invite</button></div>` : ''}
+        <p class="hint" style="margin:0">Single-peer invite — send it privately to that peer.</p>
       </div>`
     : '';
   const leave = leavingGroup === group.group_id
-    ? `<button type="button" class="btn" data-group-leave-confirm>${group.owner ? 'Leave; nobody can change its members again' : 'Leave for good'}</button><button type="button" class="btn" data-group-stay>Stay</button>`
-    : '<button type="button" class="btn" data-group-leave>Leave</button>';
-  return `<section class="group-card" data-group="${esc(group.group_id)}">
-      <div class="group-head"><strong>${esc(group.name)}</strong><span class="muted">${group.owner ? 'Yours' : 'Member'} · ${plural(group.members.length, 'member')}</span><span class="spacer"></span>${inviteBtn}${leave}</div>
-      ${inviteDrawer}
-      ${members}
-      ${models ? `<div class="choices">${models}</div><p class="hint">Models shared with this group's members, whether or not they are shared with the public network.</p>` : '<p class="hint">No model of yours can be shared yet.</p>'}
-    </section>`;
-}
-
-function renderSwarmsPublicModels() {
-  const local = allModels().filter(m => m.local && !m.seeded_only);
-  const seen = new Set();
-  const unique = local.filter(m => {
-    if (seen.has(m.name)) return false;
-    seen.add(m.name);
-    return true;
-  });
-  const configured = new Set(chosenEngines().map(e => e.url));
-  const unconnected = detectedEngines.filter(e => !configured.has(e.url) && e.models?.length > 0);
-  const detectedRows = unconnected.map(eng => `<div class="choice" style="cursor:default">
-    <span class="choice-main"><strong>Found ${esc(eng.name)} (${plural(eng.models.length, 'model')}) running here</strong><span class="mono">${esc(eng.url)}</span></span>
-    <button type="button" class="btn btn-sm btn-primary" data-swarms-connect-engine="${esc(eng.url)}">Connect in 1 click</button>
-  </div>`).join('');
-
-  if (!unique.length) {
-    const avail = state.managed_engine?.available_models ?? [];
-    const quickRow = avail.length
-      ? `<div class="choice" style="cursor:default">
-          <span class="choice-main"><strong>${esc(avail[0].name)} is downloaded and ready</strong><span>Start it on built-in llama-server and share it with peers in one click.</span></span>
-          <button type="button" class="btn btn-sm btn-primary" data-swarms-start-model="${esc(avail[0].path)}">▶ Start &amp; Share</button>
-          <button type="button" class="btn btn-sm" id="swarms-open-discover">↓ More models</button>
-        </div>`
-      : `<div class="choice" style="cursor:default">
-          <span class="choice-main"><strong>No local model running yet</strong><span>Download &amp; auto-start a fast model in one click to share your GPU with the swarm.</span></span>
-          <button type="button" class="btn btn-sm btn-primary" id="swarms-quick-qwen">↓ Download &amp; Run Qwen3-4B</button>
-          <button type="button" class="btn btn-sm" id="swarms-open-discover">Browse Discover</button>
-        </div>`;
-    part('swarms-public-models').html = detectedRows + quickRow;
-    return;
-  }
-  const sharedSet = new Set(state.settings.shared_models ?? []);
-  const modelRows = unique.map(model => {
-    const on = sharedSet.has(model.name);
-    const status = shareState(model);
-    const display = modelName(model);
-    const isFsPath = s => typeof s === 'string' && (s.startsWith('/') || /^[A-Za-z]:[\\/]/.test(s));
-    const fallbackName = model.name.split(/[\\/]/).filter(Boolean).pop() || model.name;
-    const title = display.full && !isFsPath(display.full) ? display.full : fallbackName;
-    const tone = model.shared_publicly ? 'ok' : on ? 'kept' : '';
-    const detail = status.reason || (model.shared_publicly ? 'Visible on the public swarm' : status.text);
-    const overrideBtn = on && !model.shared_publicly && status.overridable
-      ? `<button type="button" class="btn btn-sm" data-swarms-public-override="${esc(model.name)}" title="License wasn't declared in this file — click to explicitly allow sharing on the public swarm">Allow public</button>`
-      : '';
-    return `<label class="choice">
-      <input type="checkbox" data-swarms-public-model="${esc(model.name)}" data-swarms-public-label="${esc(title)}"${on ? ' checked' : ''}${!model.shareable ? ' disabled' : ''}>
-      <span class="choice-main"><strong>${esc(title)}</strong><span>${esc(detail)}</span></span>
-      ${overrideBtn}
-      <span class="state" data-tone="${tone}">${esc(status.text)}</span>
-    </label>`;
+    ? `<button type="button" class="btn btn-sm" data-group-leave-confirm>${group.owner ? 'Confirm leave' : 'Leave for good'}</button> <button type="button" class="btn btn-sm" data-group-stay>Stay</button>`
+    : '<button type="button" class="btn btn-sm" data-group-leave>Leave</button>';
+  const memberRows = group.members.map(member => {
+    const tone = member.is_self || member.connected ? 'ok' : '';
+    const who = member.is_self ? 'You' : peerName(member);
+    const role = member.peer_id === group.owner_id ? ' <span class="tag">Owner</span>' : '';
+    const remove = group.owner && !member.is_self ? `<button type="button" class="btn btn-sm" data-group-remove="${esc(member.peer_id)}">Remove</button>` : '';
+    return `<tr>
+      <td><span class="state" data-tone="${tone}" title="${esc(member.peer_id)}">${esc(who)}${role}</span></td>
+      <td class="mono muted">${esc(member.peer_id.slice(0, 12))}…</td>
+      <td class="fit">${remove}</td>
+    </tr>`;
   }).join('');
-  part('swarms-public-models').html = detectedRows + modelRows;
+  part('swarms-detail').html = `<div style="padding:10px 14px" data-group="${esc(group.group_id)}">
+    <div class="inline" style="align-items:center;margin-bottom:8px">
+      <strong>${esc(group.name)}</strong>
+      <span class="muted">${group.owner ? 'Owner' : 'Member'} · ${plural(group.members.length, 'member')}</span>
+      <span class="spacer"></span>
+      ${inviteBtn}
+      ${leave}
+    </div>
+    ${inviteDrawer}
+    <table><thead><tr><th>Member</th><th>Peer ID</th><th class="fit">Action</th></tr></thead><tbody>${memberRows}</tbody></table>
+  </div>`;
 }
 
 function renderGroups() {
   $('g-own-id-short').textContent = state.peer_id ? `${state.peer_id.slice(0, 8)}…${state.peer_id.slice(-4)}` : '';
   $('g-own-id-wrap').title = state.peer_id ? `Your permanent Peer ID: ${state.peer_id}` : 'Your permanent Peer ID';
   const pubOn = Boolean(state.settings.public_network);
-  if (!savingPublic) $('g-public_network').checked = pubOn;
-  const sharingOn = state.sharing?.status === 'active';
-  $('g-swarm_sharing').checked = sharingOn;
-  $('g-swarm_sharing_note').textContent = sharingOn
-    ? 'Serving shared models, P2P file downloads, and opted-in Public GPU pooling to peers.'
-    : 'Swarm sharing is off — serving nothing to peers (you can still chat locally and use models from the swarm).';
-  $('swarms-public-state').dataset.tone = pubOn ? 'ok' : '';
-  $('swarms-public-state').textContent = pubOn ? 'Connected to Public Swarm' : 'Private swarms only';
-  $('swarms-public-note').textContent = pubOn
-    ? `${plural(state.peers.length, 'peer')} connected · ${plural(state.network_models?.length ?? 0, 'network model')} available`
-    : 'Only peers in your private swarms can discover or reach this node.';
-  renderSwarmsPublicModels();
+  const pubSharedCount = state.engines.flatMap(e => e.models).filter(m => m.shared_publicly).length;
+  const rows = [
+    `<tr data-swarm-id="public" aria-selected="${selectedSwarmId === 'public'}">
+      <td><strong>Public Swarm</strong></td>
+      <td class="fit">Open network</td>
+      <td class="fit num">${state.peers.length}</td>
+      <td class="fit num">${pubSharedCount} of yours · ${state.network_models?.length ?? 0} peers</td>
+      <td class="fit"><span class="state" data-tone="${pubOn ? 'ok' : ''}">${pubOn ? 'Connected' : 'Paused (private only)'}</span></td>
+      <td class="fit num"><input type="checkbox" id="g-public_network" aria-label="Join Public Swarm"${pubOn ? ' checked' : ''}></td>
+    </tr>`,
+    ...state.groups.map(group => {
+      const online = group.members.filter(m => m.is_self || m.connected).length;
+      return `<tr data-swarm-id="${esc(group.group_id)}" aria-selected="${selectedSwarmId === group.group_id}">
+        <td><strong>${esc(group.name)}</strong></td>
+        <td class="fit">Private invite</td>
+        <td class="fit num">${online} / ${group.members.length}</td>
+        <td class="fit num">${plural(group.shared_models.length, 'model')}</td>
+        <td class="fit"><span class="state" data-tone="ok">Connected</span></td>
+        <td class="fit num"><span class="muted">Member</span></td>
+      </tr>`;
+    }),
+  ];
+  part('swarms-tbody').html = rows.join('');
   $('g-starter-chips').hidden = state.groups.length > 0;
-  part('groups-list').html = state.groups.map(groupCard).join('');
-  renderSwarmsBadges();
+  renderSwarmDetail();
 }
 
 async function groupAction(method, path, body, done) {
@@ -6897,119 +7100,81 @@ async function groupAction(method, path, body, done) {
   }
 }
 
-$('g-public_network').addEventListener('change', async ({ target }) => {
+$('swarms-tb-create').addEventListener('click', () => {
+  $('swarms-join-bar').hidden = true;
+  $('swarms-create-bar').hidden = !$('swarms-create-bar').hidden;
+  if (!$('swarms-create-bar').hidden) $('g-new-name').focus();
+});
+$('swarms-create-close').addEventListener('click', () => { $('swarms-create-bar').hidden = true; });
+$('swarms-tb-join').addEventListener('click', () => {
+  $('swarms-create-bar').hidden = true;
+  $('swarms-join-bar').hidden = !$('swarms-join-bar').hidden;
+  if (!$('swarms-join-bar').hidden) $('g-invite-in').focus();
+});
+$('swarms-join-close').addEventListener('click', () => { $('swarms-join-bar').hidden = true; });
+
+$('swarms-tbody').addEventListener('click', e => {
+  if (e.target.id === 'g-public_network') return;
+  const tr = e.target.closest('tr[data-swarm-id]');
+  if (!tr) return;
+  selectedSwarmId = tr.dataset.swarmId;
+  for (const row of $('swarms-tbody').children) row.setAttribute('aria-selected', String(row.dataset.swarmId === selectedSwarmId));
+  swarmsPaneControl.expand();
+  renderSwarmDetail();
+});
+$('swarms-tbody').addEventListener('change', async e => {
+  if (e.target.id !== 'g-public_network') return;
   savingPublic = true;
-  const saved = await groupAction('PUT', '/api/settings', { public_network: target.checked }, target.checked ? 'Back in the public network' : 'Out of the public network: only your groups reach you');
+  const saved = await groupAction('PUT', '/api/settings', { public_network: e.target.checked }, e.target.checked ? 'Joined Public Swarm' : 'Left Public Swarm (private swarms only)');
   savingPublic = false;
-  if (!saved) target.checked = state.settings.public_network;
+  if (!saved) e.target.checked = state.settings.public_network;
 });
-$('g-swarm_sharing').addEventListener('change', async ({ target }) => {
-  const wantActive = target.checked;
-  const isActive = state?.sharing?.status === 'active';
-  if (wantActive === isActive) return;
-  try {
-    applyState(await api('POST', '/api/sharing/toggle', {}));
-    showSwarmsStatus(state.sharing?.status === 'active' ? 'Swarm sharing resumed' : 'Swarm sharing turned off', 'ok');
-  } catch (err) {
-    target.checked = isActive;
-    showSwarmsStatus(err.message, 'err');
-  }
+$('swarms-pane-tabs').addEventListener('click', e => {
+  const btn = e.target.closest('[data-swarms-pane]');
+  if (btn) { showSwarmsPaneTab(btn.dataset.swarmsPane); swarmsPaneControl.expand(); }
 });
-$('swarms-public-models').addEventListener('click', async e => {
-  if (e.target.closest('#swarms-open-discover')) return openDiscover();
-  const connectBtn = e.target.closest('[data-swarms-connect-engine]');
-  if (connectBtn) {
-    connectBtn.disabled = true;
-    await useEngines([...new Set([...chosenEngines().map(eng => eng.url), connectBtn.dataset.swarmsConnectEngine])]);
-    drawnParts.delete('swarms-public-models');
-    renderSwarmsPublicModels();
-    return;
-  }
-  const startBtn = e.target.closest('[data-swarms-start-model]');
-  if (startBtn) {
-    startBtn.disabled = true;
-    startBtn.textContent = 'Starting…';
-    try {
-      applyState(await api('POST', '/api/managed-engine/start', { model_path: startBtn.dataset.swarmsStartModel }));
-      const startedUrl = state.managed_engine?.url;
-      const startedModels = state.engines.find(eng => eng.url === startedUrl)?.models ?? [];
-      if (startedModels.length) {
-        const next = [...new Set([...(state.settings.shared_models ?? []), ...startedModels.map(m => m.name)])];
-        applyState(await api('PUT', '/api/settings', { shared_models: next }));
-      }
-      showSwarmsStatus('Model started and shared on the public swarm', 'ok');
-    } catch (err) {
-      showSwarmsStatus(err.message, 'err');
-    } finally {
-      drawnParts.delete('swarms-public-models');
-      renderSwarmsPublicModels();
-    }
-    return;
-  }
-  const quickBtn = e.target.closest('#swarms-quick-qwen');
-  if (quickBtn) {
-    quickBtn.disabled = true;
-    quickBtn.textContent = 'Starting download…';
-    try {
-      const res = await api('POST', '/api/models/pull-hf', {
-        repo: 'Qwen/Qwen3-4B-GGUF',
-        revision: 'main',
-        file: 'Qwen3-4B-Q4_K_M.gguf',
-        auto_start: true,
-        auto_share: true,
-      });
-      applyState(res.state);
-      showSwarmsStatus('Downloading Qwen3-4B — will auto-start & share when finished', 'ok');
-      openDiscover();
-    } catch (err) {
-      showSwarmsStatus(err.message, 'err');
-      quickBtn.disabled = false;
-      quickBtn.textContent = '↓ Download & Run Qwen3-4B';
-    }
-    return;
-  }
-  const ovBtn = e.target.closest('[data-swarms-public-override]');
-  if (ovBtn) {
-    e.preventDefault();
-    const name = ovBtn.dataset.swarmsPublicOverride;
-    const next = [...new Set([...(state.settings.public_override ?? []), name])];
-    await groupAction('PUT', '/api/settings', { public_override: next }, 'Public sharing enabled for this model');
-    drawnParts.delete('swarms-public-models');
-    renderSwarmsPublicModels();
-  }
-});
-$('swarms-public-models').addEventListener('change', async e => {
-  const box = e.target.closest('[data-swarms-public-model]');
-  if (!box) return;
-  const name = box.dataset.swarmsPublicModel;
-  const label = box.dataset.swarmsPublicLabel || name;
-  const next = new Set(state.settings.shared_models ?? []);
-  if (box.checked) next.add(name);
-  else next.delete(name);
-  await groupAction('PUT', '/api/settings', { shared_models: [...next] }, box.checked ? `Shared ${label}` : `Stopped sharing ${label}`);
-  drawnParts.delete('swarms-public-models');
-  renderSwarmsPublicModels();
-});
+wireTablistKeys($('swarms-pane-tabs'), btn => { showSwarmsPaneTab(btn.dataset.swarmsPane); swarmsPaneControl.expand(); });
+
 $('s-copy-id').addEventListener('click', e => state && copyText(e.currentTarget, state.peer_id));
 $('g-copy-id').addEventListener('click', e => state && copyText(e.currentTarget, state.peer_id));
 $('g-create').addEventListener('click', async () => {
-  if (await groupAction('POST', '/api/groups', { name: $('g-new-name').value }, 'Swarm created — click + Invite peer on its card')) $('g-new-name').value = '';
+  const created = await groupAction('POST', '/api/groups', { name: $('g-new-name').value }, 'Swarm created — click + Invite peer below');
+  if (created) {
+    $('g-new-name').value = '';
+    $('swarms-create-bar').hidden = true;
+    const newest = state.groups.at(-1);
+    if (newest) selectedSwarmId = newest.group_id;
+    renderGroups();
+  }
 });
 $('g-starter-chips').addEventListener('click', async e => {
   const chip = e.target.closest('[data-starter-swarm]');
   if (!chip) return;
-  await groupAction('POST', '/api/groups', { name: chip.dataset.starterSwarm }, `${chip.dataset.starterSwarm} swarm created`);
+  const created = await groupAction('POST', '/api/groups', { name: chip.dataset.starterSwarm }, `${chip.dataset.starterSwarm} swarm created`);
+  if (created) {
+    $('swarms-create-bar').hidden = true;
+    const newest = state.groups.at(-1);
+    if (newest) selectedSwarmId = newest.group_id;
+    renderGroups();
+  }
 });
 $('g-join').addEventListener('click', async () => {
-  if (await groupAction('POST', '/api/groups/join', { invite: $('g-invite-in').value.trim() }, 'Joined. Its members appear in Peers as your node meets them')) $('g-invite-in').value = '';
+  const joined = await groupAction('POST', '/api/groups/join', { invite: $('g-invite-in').value.trim() }, 'Joined swarm');
+  if (joined) {
+    $('g-invite-in').value = '';
+    $('swarms-join-bar').hidden = true;
+    const newest = state.groups.at(-1);
+    if (newest) selectedSwarmId = newest.group_id;
+    renderGroups();
+  }
 });
-$('groups-list').addEventListener('click', async e => {
+$('swarms-detail').addEventListener('click', async e => {
   const card = e.target.closest('[data-group]');
   if (!card) return;
   const groupId = card.dataset.group;
   const remove = e.target.closest('[data-group-remove]');
   if (remove) {
-    await groupAction('POST', '/api/groups/remove', { group_id: groupId, peer_id: remove.dataset.groupRemove }, 'Removed. That peer is served nothing more');
+    await groupAction('POST', '/api/groups/remove', { group_id: groupId, peer_id: remove.dataset.groupRemove }, 'Removed member');
   } else if (e.target.closest('[data-group-invite-toggle]')) {
     invitingGroup = invitingGroup === groupId ? '' : groupId;
   } else if (e.target.closest('[data-group-invite-make]')) {
@@ -7029,18 +7194,18 @@ $('groups-list').addEventListener('click', async e => {
     leavingGroup = '';
     if (invitingGroup === groupId) invitingGroup = '';
     generatedInvites.delete(groupId);
-    await groupAction('POST', '/api/groups/leave', { group_id: groupId }, 'You left the swarm');
+    selectedSwarmId = 'public';
+    await groupAction('POST', '/api/groups/leave', { group_id: groupId }, 'Left swarm');
   } else return;
-  drawnParts.delete('groups-list');
+  drawnParts.delete('swarms-detail');
   renderGroups();
 });
-$('groups-list').addEventListener('change', async e => {
+$('swarms-detail').addEventListener('change', async e => {
   const card = e.target.closest('[data-group]');
   if (!card || !e.target.dataset.groupModel) return;
   const names = [...card.querySelectorAll('[data-group-model]:checked')].map(box => box.dataset.groupModel);
-  await groupAction('PUT', '/api/groups/models', { group_id: card.dataset.group, shared_models: names }, 'Sharing with the group updated');
-  // A refused change leaves the boxes as the node has them.
-  drawnParts.delete('groups-list');
+  await groupAction('PUT', '/api/groups/models', { group_id: card.dataset.group, shared_models: names }, 'Swarm sharing updated');
+  drawnParts.delete('swarms-detail');
   renderGroups();
 });
 
@@ -7605,12 +7770,12 @@ function renderPayments() {
   for (const [key, on] of Object.entries(PAYMENT_SWITCHES)) $(`p-${key}`).checked = payments[on];
   part('payments-banner').html = doing.length
     ? `<span class="state" data-tone="ok">On</span><span>${esc(doing.join(' · '))}.</span>`
-    : '<span class="state">Optional</span><span><strong>Sidecar runs on free peer credits by default</strong> — no wallet or crypto required. Turn on USDC below only if you want to earn cash or auto-top-up.</span>';
+    : '<span class="state">Optional</span><span><strong>Sidecar runs on free peer credits by default</strong> — no wallet or crypto required. Turn on USDC below only if you want to settle credit tabs in USDC or auto-top-up.</span>';
   const { addresses, refreshed_at: refreshedAt, error } = payments.sanctions;
   $('p-sanctions-note').textContent = `${addresses.toLocaleString()} addresses listed here, ${refreshedAt ? `last fetched ${new Date(refreshedAt).toLocaleString()}` : 'not fetched since the node started'}.`
     + (error ? ` The last fetch failed: ${error}` : '');
   const seen = JSON.stringify([payments.wallet, payments.awaiting, totals]);
-  if (seen !== walletSeen && currentView === 'wallet') refreshWallet();
+  if (seen !== walletSeen && currentView === 'credits' && creditsTab === 'wallet') refreshWallet();
   walletSeen = seen;
 }
 

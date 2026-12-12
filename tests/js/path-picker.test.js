@@ -165,11 +165,11 @@ test('UI Choose folder buttons pick and save Swarms model folder and Settings mo
   const skip = page.locator('#welcome-skip-btn');
   if (await skip.isVisible()) await skip.click();
 
-  // Swarms -> GPU Pool -> Choose folder for GPU Pool model snapshot (zero typed path!)
-  await page.locator('#nav button[data-view="swarms"]').click();
-  await page.locator('#swarms-tab-pool').click();
+  // GPU Pool -> Choose folder for GPU Pool model snapshot (zero typed path!)
+  await page.locator('#nav button[data-view="pool"]').click();
   await page.locator('[data-pick-target="c-pipeline_model_dir"]').click();
   await stateWhen(node, s => s.settings.pipeline_model_dir === pickedModel);
+  await page.locator('#pool-tabs [data-pool-tab="advanced"]').click();
   await page.waitForFunction(() => document.getElementById('c-pipeline_model_display').dataset.empty === 'false');
 
   // Settings -> General -> Choose folder for Downloaded models folder (zero typed path!)
