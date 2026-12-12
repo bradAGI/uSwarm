@@ -369,6 +369,7 @@ class Eagle3DraftHead(nn.Module):
             self._cg_sid = None
         self.sessions.pop(session_id, None)
 
+    @torch.inference_mode()
     def truncate(self, session_id: str, new_len: int) -> None:
         s = self.sessions.get(session_id)
         if s is not None:
@@ -587,20 +588,40 @@ class Eagle3DraftHead(nn.Module):
 # Loads directly from the target model's final safetensors shard — ZERO extra download!
 # ---------------------------------------------------------------------------
 
+class _GroupRMSNorm(nn.Module):
+    """Per-stream zero-centered grouped RMSNorm used by Qwen4 hyper-connection MTP (`group_size=hidden_size`)."""
+
+    def __init__(self, total_dim: int, group_size: int, eps: float = 1e-6, zero_centered: bool = True) -> None:
+        super().__init__()
+        self.group_size = group_size
+        self.eps = eps
+        self.zero_centered = zero_centered
+        self.weight = nn.Parameter(torch.zeros(total_dim) if zero_centered else torch.ones(total_dim))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        orig_dtype = x.dtype
+        g = x.unflatten(-1, (-1, self.group_size)).float()
+        var = g.pow(2).mean(dim=-1, keepdim=True)
+        out = (g * torch.rsqrt(var + self.eps)).flatten(-2)
+        w = (1.0 + self.weight.float()) if self.zero_centered else self.weight.float()
+        return (out * w).to(orig_dtype)
+
+
 class NativeMTPDraftHead(nn.Module):
     """Built-in Multi-Token Prediction (MTP) drafter loaded straight from target `.safetensors`.
 
-    Supports both DeepSeek-V3/GLM (`model.layers.<N>.{enorm,hnorm,eh_proj,...}`) and
-    Qwen3.5/Qwen4/MiMo (`mtp.{pre_fc_norm_embedding,pre_fc_norm_hidden,fc,layers.0,...}`) layouts.
+    Supports DeepSeek-V3/GLM (`model.layers.<N>.{enorm,hnorm,eh_proj,...}`),
+    Qwen3.5/MiMo (`mtp.{pre_fc_norm_embedding,pre_fc_norm_hidden,fc,layers.0,...}`), and
+    Qwen4/Qwen3.8-Flash-Next hyper-connection MTP (`mtp.{pre_fc_norm_*,fc_embedding,fc_hidden,hyper_connection_mixer,layers.0,...}`).
     Runs strictly on Stage N-1 using its own pre-norm hidden state — 0 extra downloads & 0 extra wire bytes!
     """
 
     def __init__(
         self,
         mtp_layer: nn.Module,
-        enorm: _RMSNorm,
-        hnorm: _RMSNorm,
-        eh_proj: nn.Linear,
+        enorm: nn.Module,
+        hnorm: nn.Module,
+        eh_proj: Optional[nn.Linear],
         final_norm: nn.Module,
         embed_weight: torch.Tensor,
         lm_head: nn.Module,
@@ -611,12 +632,24 @@ class NativeMTPDraftHead(nn.Module):
         dtype: torch.dtype,
         max_seq_len: int = 4096,
         layout: str = "mtp",
+        e_proj: Optional[nn.Linear] = None,
+        h_proj: Optional[nn.Linear] = None,
+        hc_mixer: Optional[nn.Module] = None,
+        mtp_cache_cfg: Optional[Any] = None,
+        create_compression_mask: Optional[Any] = None,
     ) -> None:
         super().__init__()
         self.mtp_layer = mtp_layer
         self.enorm = enorm
         self.hnorm = hnorm
         self.eh_proj = eh_proj
+        self.e_proj = e_proj
+        self.h_proj = h_proj
+        self.hc_mixer = hc_mixer
+        self.mtp_cache_cfg = mtp_cache_cfg
+        self.create_compression_mask = create_compression_mask
+        self.hc_count = int(getattr(config, "hc_count", 1) or 1)
+        self.hidden_size = int(getattr(config, "hidden_size", 0))
         self.final_norm = final_norm
         self.embed_tokens = nn.Embedding.from_pretrained(embed_weight.detach().to(device=device, dtype=dtype), freeze=True)
         self.lm_head = lm_head
@@ -642,6 +675,7 @@ class NativeMTPDraftHead(nn.Module):
         device: torch.device,
         dtype: torch.dtype,
         max_seq_len: int = 4096,
+        quantize_bits: int = 0,
     ) -> Optional["NativeMTPDraftHead"]:
         """Auto-detect and load built-in MTP weights from `model_dir` without downloading anything."""
         import copy
@@ -675,11 +709,22 @@ class NativeMTPDraftHead(nn.Module):
         if mtp_prefix is None:
             return None
 
-        # Collect only the tiny MTP shard keys (~100-400 MB) + embed_tokens if not already on last stage.
-        needed_keys = [k for k in tensor_map if k.startswith(mtp_prefix)]
+        # Collect only non-expert MTP keys first (experts are streamed directly into fused FP8/INT4 below!).
+        is_qwen4_hc = (mtp_prefix + "fc_embedding.weight") in tensor_map and (mtp_prefix + "fc_hidden.weight") in tensor_map
+        if is_qwen4_hc:
+            layout = "qwen4_hc_mtp"
+        needed_keys = [
+            k for k in tensor_map
+            if k.startswith(mtp_prefix) and not (is_qwen4_hc and ".mlp.experts." in k)
+        ]
         emb_key = None
         if getattr(stage_mod, "embed_tokens", None) is None:
-            for cand_e in ("model.embed_tokens.weight", "language_model.model.embed_tokens.weight", "embed_tokens.weight"):
+            for cand_e in (
+                "model.language_model.embed_tokens.weight",
+                "model.embed_tokens.weight",
+                "language_model.model.embed_tokens.weight",
+                "embed_tokens.weight",
+            ):
                 if cand_e in tensor_map:
                     emb_key = cand_e
                     needed_keys.append(cand_e)
@@ -700,24 +745,46 @@ class NativeMTPDraftHead(nn.Module):
                     return raw[full_k]
             return None
 
-        eh_w = _pick("eh_proj.weight", "fc.weight")
-        enorm_w = _pick("enorm.weight", "pre_fc_norm_embedding.weight")
-        hnorm_w = _pick("hnorm.weight", "pre_fc_norm_hidden.weight")
-        if eh_w is None or enorm_w is None or hnorm_w is None:
-            return None
         if getattr(stage_mod, "lm_head", None) is None or not getattr(stage_mod, "layers", None):
             return None
 
         hidden_size = int(config.hidden_size)
         rms_eps = float(getattr(config, "rms_norm_eps", 1e-6))
-        enorm = _RMSNorm(hidden_size, eps=rms_eps).to(device=device, dtype=dtype)
-        enorm.weight = nn.Parameter(enorm_w.to(device=device, dtype=dtype), requires_grad=False)
-        hnorm = _RMSNorm(hidden_size, eps=rms_eps).to(device=device, dtype=dtype)
-        hnorm.weight = nn.Parameter(hnorm_w.to(device=device, dtype=dtype), requires_grad=False)
-        eh_proj = nn.Linear(eh_w.shape[1], eh_w.shape[0], bias=False, device=device, dtype=dtype)
-        eh_proj.weight = nn.Parameter(eh_w.to(device=device, dtype=dtype), requires_grad=False)
 
-        # Clone the architecture's own final decoder layer structure and load ONLY MTP layer weights!
+        if is_qwen4_hc:
+            e_proj_w = _pick("fc_embedding.weight")
+            h_proj_w = _pick("fc_hidden.weight")
+            enorm_w = _pick("pre_fc_norm_embedding.weight")
+            hnorm_w = _pick("pre_fc_norm_hidden.weight")
+            if e_proj_w is None or h_proj_w is None or enorm_w is None or hnorm_w is None:
+                return None
+            enorm: nn.Module = _GroupRMSNorm(hidden_size, hidden_size, eps=rms_eps, zero_centered=True).to(device=device, dtype=dtype)
+            enorm.weight = nn.Parameter(enorm_w.to(device=device, dtype=dtype), requires_grad=False)
+            hc_count = int(getattr(config, "hc_count", 4) or 4)
+            hnorm: nn.Module = _GroupRMSNorm(hc_count * hidden_size, hidden_size, eps=rms_eps, zero_centered=True).to(device=device, dtype=dtype)
+            hnorm.weight = nn.Parameter(hnorm_w.to(device=device, dtype=dtype), requires_grad=False)
+            e_proj = nn.Linear(e_proj_w.shape[1], e_proj_w.shape[0], bias=False, device=device, dtype=dtype)
+            e_proj.weight = nn.Parameter(e_proj_w.to(device=device, dtype=dtype), requires_grad=False)
+            h_proj = nn.Linear(h_proj_w.shape[1], h_proj_w.shape[0], bias=False, device=device, dtype=dtype)
+            h_proj.weight = nn.Parameter(h_proj_w.to(device=device, dtype=dtype), requires_grad=False)
+            eh_proj = None
+        else:
+            eh_w = _pick("eh_proj.weight", "fc.weight")
+            enorm_w = _pick("enorm.weight", "pre_fc_norm_embedding.weight")
+            hnorm_w = _pick("hnorm.weight", "pre_fc_norm_hidden.weight")
+            if eh_w is None or enorm_w is None or hnorm_w is None:
+                return None
+            enorm = _RMSNorm(hidden_size, eps=rms_eps).to(device=device, dtype=dtype)
+            enorm.weight = nn.Parameter(enorm_w.to(device=device, dtype=dtype), requires_grad=False)
+            hnorm = _RMSNorm(hidden_size, eps=rms_eps).to(device=device, dtype=dtype)
+            hnorm.weight = nn.Parameter(hnorm_w.to(device=device, dtype=dtype), requires_grad=False)
+            eh_proj = nn.Linear(eh_w.shape[1], eh_w.shape[0], bias=False, device=device, dtype=dtype)
+            eh_proj.weight = nn.Parameter(eh_w.to(device=device, dtype=dtype), requires_grad=False)
+            e_proj = None
+            h_proj = None
+
+        # Clone the architecture's own final decoder layer structure (for Qwen4 it is full_attention + QSAIndexer)
+        # and load ONLY MTP layer weights!
         mtp_layer = copy.deepcopy(stage_mod.layers[-1]).to(device=device)
         for sub in mtp_layer.modules():
             if hasattr(sub, "layer_idx"):
@@ -731,11 +798,47 @@ class NativeMTPDraftHead(nn.Module):
         if not layer_sd:
             return None
         mtp_layer.load_state_dict(layer_sd, strict=False, assign=True)
+        if is_qwen4_hc and hasattr(mtp_layer, "mlp") and hasattr(mtp_layer.mlp, "experts"):
+            from stage_torch import _load_fused_fp8_experts_batch
+            qcfg = getattr(config, "quantization_config", None) or {}
+            raw_bs = qcfg.get("weight_block_size") if isinstance(qcfg, dict) else None
+            bs = (int(raw_bs[0]), int(raw_bs[1])) if (isinstance(raw_bs, (list, tuple)) and len(raw_bs) == 2) else (128, 128)
+            exp_ckpt_prefix = f"{layer_sub_prefix}mlp.experts"
+            if f"{exp_ckpt_prefix}.0.gate_proj.weight" in tensor_map:
+                _load_fused_fp8_experts_batch(
+                    mtp_layer,
+                    [("mlp.experts", exp_ckpt_prefix, device, mtp_layer.mlp.experts)],
+                    tensor_map,
+                    dtype=dtype,
+                    default_block_size=bs,
+                    quantize_bits=quantize_bits,
+                )
         mtp_layer.eval()
 
+        hc_mixer: Optional[nn.Module] = None
+        mtp_cache_cfg: Optional[Any] = None
+        comp_mask_fn = None
+        if is_qwen4_hc and getattr(stage_mod, "hyper_connection_mixer", None) is not None:
+            hc_mixer = copy.deepcopy(stage_mod.hyper_connection_mixer).to(device=device)
+            mix_sd: Dict[str, torch.Tensor] = {}
+            for pname, _p in list(hc_mixer.named_parameters()) + list(hc_mixer.named_buffers()):
+                ck = f"{mtp_prefix}hyper_connection_mixer.{pname}"
+                if ck in raw:
+                    mix_sd[pname] = raw[ck].to(device=device, dtype=dtype if raw[ck].is_floating_point() else raw[ck].dtype)
+            hc_mixer.load_state_dict(mix_sd, strict=False, assign=True)
+            hc_mixer.eval()
+            mtp_cache_cfg = copy.deepcopy(config)
+            mtp_cache_cfg.num_hidden_layers = 1
+            mtp_cache_cfg.layer_types = [stage_mod.layer_types[-1]]
+            if hasattr(mtp_cache_cfg, "ple_layer_ids"):
+                mtp_cache_cfg.ple_layer_ids = []
+            comp_mask_fn = getattr(stage_mod, "_create_compression_mask", None)
+
         norm_w = _pick("shared_head.norm.weight", "norm.weight")
-        if norm_w is not None:
-            final_norm: nn.Module = _RMSNorm(hidden_size, eps=rms_eps).to(device=device, dtype=dtype)
+        if is_qwen4_hc:
+            final_norm: nn.Module = nn.Identity()
+        elif norm_w is not None:
+            final_norm = _RMSNorm(hidden_size, eps=rms_eps).to(device=device, dtype=dtype)
             final_norm.weight = nn.Parameter(norm_w.to(device=device, dtype=dtype), requires_grad=False)
         elif getattr(stage_mod, "norm", None) is not None:
             final_norm = stage_mod.norm
@@ -765,26 +868,35 @@ class NativeMTPDraftHead(nn.Module):
             dtype=dtype,
             max_seq_len=max_seq_len,
             layout=layout,
+            e_proj=e_proj,
+            h_proj=h_proj,
+            hc_mixer=hc_mixer,
+            mtp_cache_cfg=mtp_cache_cfg,
+            create_compression_mask=comp_mask_fn,
         )
 
-    def _get_sess(self, session_id: str) -> dict[str, Any]:
+    def _new_cache(self) -> Any:
         from transformers.cache_utils import DynamicCache
 
+        if self.mtp_cache_cfg is not None:
+            return DynamicCache(config=self.mtp_cache_cfg)
+        return DynamicCache()
+
+    def _get_sess(self, session_id: str) -> dict[str, Any]:
         s = self.sessions.get(session_id)
         if s is None:
-            s = {"cache": DynamicCache(), "seq_len": 0}
+            s = {"cache": self._new_cache(), "seq_len": 0}
             self.sessions[session_id] = s
         return s
 
+    @torch.inference_mode()
     def truncate(self, session_id: str, new_len: int) -> None:
-        from transformers.cache_utils import DynamicCache
-
         s = self.sessions.get(session_id)
         if s is None:
             return
         cur = s["seq_len"]
         if new_len <= 0:
-            s["cache"] = DynamicCache()
+            s["cache"] = self._new_cache()
             s["seq_len"] = 0
         elif new_len < cur:
             delta = cur - new_len
@@ -794,14 +906,45 @@ class NativeMTPDraftHead(nn.Module):
                 try:
                     s["cache"].crop(new_len)
                 except Exception:
-                    s["cache"] = DynamicCache()
+                    s["cache"] = self._new_cache()
                     new_len = 0
+            for l in getattr(s["cache"], "layers", []):
+                if hasattr(l, "record_past"):
+                    l.record_past = False
             s["seq_len"] = new_len
 
     def close(self, session_id: str) -> None:
         self.sessions.pop(session_id, None)
 
     def _run_one(self, h_in: torch.Tensor, tok_ids: torch.Tensor, pos_ids: torch.Tensor, cache: Any, end_pos: int) -> Tuple[torch.Tensor, torch.Tensor]:
+        if self.layout == "qwen4_hc_mtp":
+            assert self.e_proj is not None and self.h_proj is not None and self.hc_mixer is not None
+            emb_raw = self.embed_tokens(tok_ids)
+            emb = self.e_proj(self.enorm(emb_raw))
+            hn = self.hnorm(h_in).unflatten(-1, (self.hc_count, self.hidden_size))
+            x = (self.h_proj(hn) + emb.unsqueeze(-2)).flatten(-2)
+            pos3d = pos_ids.view(1, 1, -1).expand(3, 1, -1)
+            pos_emb = self.rotary_emb(emb_raw, pos3d) if self.rotary_emb is not None else None
+            comp_mask = (
+                self.create_compression_mask(
+                    config=self.mtp_cache_cfg, inputs_embeds=emb_raw, attention_mask=None, cache=cache, layer_idx=0
+                )
+                if callable(self.create_compression_mask)
+                else None
+            )
+            out = self.mtp_layer(
+                x,
+                position_embeddings=pos_emb,
+                attention_mask=comp_mask,
+                conv_mask=None,
+                cache=cache,
+            )
+            h_out = out[0] if isinstance(out, tuple) else out
+            mixed = self.hc_mixer(h_out)
+            logits = self.lm_head(mixed[:, -1:, :])
+            return h_out, logits
+
+        assert self.eh_proj is not None
         emb = self.enorm(self.embed_tokens(tok_ids))
         hn = self.hnorm(h_in)
         x = self.eh_proj(torch.cat((emb, hn), dim=-1))
@@ -859,6 +1002,15 @@ class NativeMTPDraftHead(nn.Module):
         if k == 1 or (eos_token_ids and first_tok in eos_token_ids):
             return drafts
 
+        # Enable past recording on DynamicCompressedLayer before speculative rollout so crop(-rolled) is exact!
+        for l in getattr(sess["cache"], "layers", []):
+            fn = getattr(l, "activate_past_recording", None)
+            if callable(fn):
+                try:
+                    fn(recurrent_states_to_keep=k)
+                except TypeError:
+                    fn()
+
         # Autoregressive multi-step rollout using MTP head, then crop cache back to committed `end`!
         cur_h = h_out[:, -1:, :]
         cur_tok = first_tok
@@ -883,6 +1035,9 @@ class NativeMTPDraftHead(nn.Module):
                     sess["cache"].crop(end)
                 except Exception:
                     pass
+            for l in getattr(sess["cache"], "layers", []):
+                if hasattr(l, "record_past"):
+                    l.record_past = False
         return drafts
 
     def info(self) -> dict[str, Any]:

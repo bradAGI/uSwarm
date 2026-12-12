@@ -16,6 +16,7 @@ import { HUB_URL } from './hf-hub.js';
 import { isRepoId } from './hf-snapshot.js';
 import { LOOKING_UP, allowsSharing, maySell, mayShare } from './licenses.js';
 import { TransferError } from './model-transfer.js';
+import { parseRawMagnet } from './pirateface.js';
 import { discoverLocalModels, pickNativePath } from './path-picker.js';
 import { csvField } from './payments.js';
 import { PeerDeclinedContent, PeerError, PeerExcluded, PeerIncapable, PeerShortOfCredit, PeerUnavailable } from './peers.js';
@@ -103,13 +104,14 @@ export class Sidecar extends EventEmitter {
   #transfers;
   #library;
   #managedEngine;
+  #pirateface;
   #hubUrl;
   // The activity rows as last worked out, for the day they were worked out on; dropped when the books change.
   #activity = null;
   #updating = Promise.resolve();
   #autoStartDownloads = new Map();
 
-  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, pipeline = null, groups, loaded, apiKeys, keyListener, transfers = null, library = null, managedEngine = null, hubUrl = HUB_URL, shell }) {
+  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, pipeline = null, groups, loaded, apiKeys, keyListener, transfers = null, library = null, managedEngine = null, pirateface = null, hubUrl = HUB_URL, shell }) {
     super();
     this.#identity = identity;
     this.#settings = settings;
@@ -131,8 +133,10 @@ export class Sidecar extends EventEmitter {
     this.#transfers = transfers;
     this.#library = library;
     this.#managedEngine = managedEngine;
+    this.#pirateface = pirateface;
     this.#hubUrl = hubUrl;
     transfers?.on('changed', () => this.emit('changed'));
+    pirateface?.on('changed', () => this.emit('changed'));
     managedEngine?.on('changed', () => this.emit('changed'));
     managedEngine?.on('engines', this.#managedEngineChanged);
     apiKeys.on('changed', () => this.emit('changed'));
@@ -230,7 +234,8 @@ export class Sidecar extends EventEmitter {
       moderation: { error: this.#moderationError(settings.moderation_model), refusals: this.#moderator.refusals() },
       sharing: this.#sharing.state(),
       transfers: this.#network.activeTransfers(),
-      downloads: this.#transfers?.list() ?? [],
+      downloads: [...(this.#transfers?.list() ?? []), ...(this.#pirateface?.listDownloads() ?? [])],
+      pirateface: this.#pirateface?.indexStatus() ?? null,
       models_dir: this.#transfers?.modelsDir() ?? null,
       seeded_models: seededModels,
       swarm_models: swarmModels,
@@ -824,27 +829,69 @@ export class Sidecar extends EventEmitter {
     return this.state();
   }
 
-  // Lists safe downloadable files in a Hugging Face repository for inspection / quantization selection.
-  listHfFiles(repo, revision = 'main', { signal } = {}) {
-    return listHfRepoFiles(repo, { revision, hubUrl: this.#hubUrl, signal });
+  // Lists safe downloadable files in a Hugging Face repository for inspection / quantization selection,
+  // enriched with live PirateFace BitTorrent availability when listed.
+  async listHfFiles(repo, revision = 'main', { signal } = {}) {
+    const [hf, pf] = await Promise.all([
+      listHfRepoFiles(repo, { revision, hubUrl: this.#hubUrl, signal }),
+      this.#pirateface ? this.#pirateface.lookupRepo(repo, { signal }).catch(() => null) : Promise.resolve(null),
+    ]);
+    return { ...hf, pirateface: pf };
   }
 
-  // Discovers available models across both the live Sidecar P2P swarm (DHT/Nostr/peers) and Hugging Face,
-  // enriching each entry with live P2P seeder availability and local status.
-  // Automatically triggers non-blocking Mainline DHT + Nostr swarm lookups in the background when searching.
+  // Discovers available models across the live Sidecar P2P swarm, the local PirateFace BitTorrent
+  // magnet index (~139k models), and Hugging Face — plus direct raw `magnet:?` link paste support.
   async discoverModels({ query = '', format = 'all', source = 'all', sort = 'downloads', limit = 30, signal = null } = {}) {
     const cleanQuery = typeof query === 'string' ? query.trim() : '';
     const lowerQuery = cleanQuery.toLowerCase();
-    const cleanSource = source === 'swarm' || source === 'hf' ? source : 'all';
+    const cleanSource = source === 'swarm' || source === 'hf' || source === 'pirateface' ? source : 'all';
+
+    // Direct raw magnet:? paste support (just like uTorrent).
+    const rawMagnet = parseRawMagnet(cleanQuery);
+    if (rawMagnet) {
+      return {
+        items: [{
+          repo: null,
+          name: rawMagnet.name,
+          format: 'gguf',
+          downloads: null,
+          likes: null,
+          gated: false,
+          license: null,
+          file_bytes: null,
+          last_modified: null,
+          swarm_peers: 0,
+          swarm_downloadable: false,
+          swarm_model_id: null,
+          local: false,
+          pirateface: {
+            infohash: rawMagnet.infohash,
+            magnet: rawMagnet.magnet,
+            commit: null,
+            build: null,
+            seeders: null,
+            raw_magnet: true,
+          },
+        }],
+        hf_error: null,
+        pirateface: this.#pirateface?.indexStatus() ?? null,
+      };
+    }
 
     // Seamlessly query Mainline DHT & dial matching swarm seeders in the background on every search.
-    if (cleanQuery && cleanSource !== 'hf') {
+    if (cleanQuery && cleanSource !== 'hf' && cleanSource !== 'pirateface') {
       try {
         this.#network.findModel(cleanQuery);
       } catch {
         // Best-effort background lookup.
       }
     }
+
+    const pfAttach = repo => {
+      if (!repo || !this.#pirateface) return null;
+      const entry = this.#pirateface.getEntry(repo);
+      return entry ? { infohash: entry.infohash, magnet: entry.magnet, commit: entry.commit, build: entry.build, seeders: null } : null;
+    };
 
     const localRepos = new Set();
     const localIds = new Set();
@@ -899,7 +946,7 @@ export class Sidecar extends EventEmitter {
 
     let hfItems = [];
     let hfError = null;
-    if (cleanSource !== 'swarm') {
+    if (cleanSource !== 'swarm' && cleanSource !== 'pirateface') {
       try {
         hfItems = await searchHfModels({ query: cleanQuery, format, sort, limit, hubUrl: this.#hubUrl, signal });
       } catch (e) {
@@ -908,7 +955,7 @@ export class Sidecar extends EventEmitter {
     }
 
     // Quietly probe DHT for the top matching HF repositories so P2P seeders appear seamlessly.
-    if (cleanSource !== 'hf' && hfItems.length) {
+    if (cleanSource !== 'hf' && cleanSource !== 'pirateface' && hfItems.length) {
       for (const item of hfItems.slice(0, 5)) {
         try {
           this.#network.findModel(item.repo);
@@ -930,14 +977,14 @@ export class Sidecar extends EventEmitter {
         || (item.swarm_model_id ?? '').toLowerCase().includes(lowerQuery);
     };
 
-    if (cleanSource !== 'hf') {
+    if (cleanSource !== 'hf' && cleanSource !== 'pirateface') {
       for (const extra of swarmExtras) {
         if (matchesFilter(extra)) results.push(extra);
       }
     }
 
     const hfByRepo = new Map(hfItems.map(item => [item.repo.toLowerCase(), item]));
-    if (cleanSource !== 'hf') {
+    if (cleanSource !== 'hf' && cleanSource !== 'pirateface') {
       for (const [key, sw] of swarmByRepo) {
         if (!sw.swarm_downloadable) continue;
         const hf = hfByRepo.get(key);
@@ -955,6 +1002,7 @@ export class Sidecar extends EventEmitter {
           swarm_downloadable: true,
           swarm_model_id: sw.swarm_model_id,
           local: localRepos.has(key) || localIds.has(sw.swarm_model_id),
+          pirateface: pfAttach(hf?.repo ?? sw.repo),
         };
         if (matchesFilter(merged)) {
           seenRepos.add(key);
@@ -966,25 +1014,29 @@ export class Sidecar extends EventEmitter {
     // If the user typed an exact org/repo id not yet in results, surface it directly for inspection.
     if (cleanSource !== 'swarm' && isRepoId(cleanQuery) && !seenRepos.has(lowerQuery) && !hfByRepo.has(lowerQuery)) {
       const sw = swarmByRepo.get(lowerQuery);
-      seenRepos.add(lowerQuery);
-      results.push({
-        repo: cleanQuery,
-        name: cleanQuery,
-        format: sw?.format ?? (lowerQuery.includes('gguf') ? 'gguf' : lowerQuery.startsWith('mlx-community/') ? 'mlx' : 'safetensors'),
-        downloads: null,
-        likes: null,
-        gated: false,
-        license: sw?.license ?? null,
-        file_bytes: sw?.file_bytes ?? null,
-        last_modified: null,
-        swarm_peers: sw?.swarm_peers ?? 0,
-        swarm_downloadable: Boolean(sw?.swarm_downloadable),
-        swarm_model_id: sw?.swarm_model_id ?? null,
-        local: localRepos.has(lowerQuery),
-      });
+      const pf = pfAttach(cleanQuery);
+      if (cleanSource !== 'pirateface' || pf) {
+        seenRepos.add(lowerQuery);
+        results.push({
+          repo: cleanQuery,
+          name: cleanQuery,
+          format: sw?.format ?? (lowerQuery.includes('gguf') ? 'gguf' : lowerQuery.startsWith('mlx-community/') ? 'mlx' : 'safetensors'),
+          downloads: null,
+          likes: null,
+          gated: false,
+          license: sw?.license ?? null,
+          file_bytes: sw?.file_bytes ?? null,
+          last_modified: null,
+          swarm_peers: sw?.swarm_peers ?? 0,
+          swarm_downloadable: Boolean(sw?.swarm_downloadable),
+          swarm_model_id: sw?.swarm_model_id ?? null,
+          local: localRepos.has(lowerQuery),
+          pirateface: pf,
+        });
+      }
     }
 
-    if (cleanSource !== 'swarm') {
+    if (cleanSource !== 'swarm' && cleanSource !== 'pirateface') {
       for (const hf of hfItems) {
         const key = hf.repo.toLowerCase();
         if (seenRepos.has(key)) continue;
@@ -998,11 +1050,32 @@ export class Sidecar extends EventEmitter {
           swarm_downloadable: Boolean(sw?.swarm_downloadable),
           swarm_model_id: sw?.swarm_model_id ?? null,
           local: localRepos.has(key) || (sw?.swarm_model_id ? localIds.has(sw.swarm_model_id) : false),
+          pirateface: pfAttach(hf.repo),
         });
       }
     }
 
-    return { items: results, hf_error: hfError };
+    // Include local PirateFace magnet-index matches when viewing PirateFace source or as offline/extra matches.
+    if (this.#pirateface && (cleanSource === 'pirateface' || (cleanSource === 'all' && results.length < limit))) {
+      const pfLimit = cleanSource === 'pirateface' ? Math.max(limit, 50) : Math.max(0, limit - results.length);
+      if (pfLimit > 0) {
+        for (const item of this.#pirateface.search({ query: cleanQuery, format, limit: pfLimit })) {
+          const key = item.repo.toLowerCase();
+          if (seenRepos.has(key)) continue;
+          seenRepos.add(key);
+          const sw = swarmByRepo.get(key);
+          results.push({
+            ...item,
+            swarm_peers: sw?.swarm_peers ?? 0,
+            swarm_downloadable: Boolean(sw?.swarm_downloadable),
+            swarm_model_id: sw?.swarm_model_id ?? null,
+            local: localRepos.has(key) || (sw?.swarm_model_id ? localIds.has(sw.swarm_model_id) : false),
+          });
+        }
+      }
+    }
+
+    return { items: results, hf_error: hfError, pirateface: this.#pirateface?.indexStatus() ?? null };
   }
 
   // Swarm-first Hugging Face pull: downloads over iroh QUIC P2P if a Sidecar peer already seeds this
@@ -1111,16 +1184,40 @@ export class Sidecar extends EventEmitter {
     return { ...result, state: this.state() };
   }
 
+  async syncPirateFace({ force = true } = {}) {
+    if (!this.#pirateface) throw new TransferError(409, 'PirateFace BitTorrent engine is not enabled');
+    const status = await this.#pirateface.syncIndex({ force });
+    return { pirateface: status, state: this.state() };
+  }
+
+  async downloadPirateFace({ repo = null, magnet = null, filename = null } = {}) {
+    if (!this.#pirateface) throw new TransferError(409, 'PirateFace BitTorrent engine is not enabled');
+    try {
+      const download = await this.#pirateface.download({ repo, magnet, filename });
+      return { source: 'pirateface', download, state: this.state() };
+    } catch (err) {
+      throw new TransferError(400, err?.message || String(err));
+    }
+  }
+
   async cancelDownload(modelId) {
-    if (!this.#transfers) throw new TransferError(409, 'P2P model downloads are not enabled');
     if (typeof modelId !== 'string') throw new TransferError(400, 'model_id must be a string');
+    if (modelId.startsWith('pf:') && this.#pirateface) {
+      this.#pirateface.cancel(modelId);
+      return this.state();
+    }
+    if (!this.#transfers) throw new TransferError(409, 'P2P model downloads are not enabled');
     await this.#transfers.cancel(modelId);
     return this.state();
   }
 
   dismissDownload(modelId) {
-    if (!this.#transfers) throw new TransferError(409, 'P2P model downloads are not enabled');
     if (typeof modelId !== 'string') throw new TransferError(400, 'model_id must be a string');
+    if (modelId.startsWith('pf:') && this.#pirateface) {
+      this.#pirateface.dismiss(modelId);
+      return this.state();
+    }
+    if (!this.#transfers) throw new TransferError(409, 'P2P model downloads are not enabled');
     this.#transfers.dismiss(modelId);
     return this.state();
   }

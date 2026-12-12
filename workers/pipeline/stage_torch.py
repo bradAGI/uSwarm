@@ -297,6 +297,10 @@ class UniversalPartialTorchModule(nn.Module):
         stage_cfg.num_hidden_layers = end_layer - start_layer
         if hasattr(stage_cfg, "layer_types") and stage_cfg.layer_types is not None:
             stage_cfg.layer_types = list(self.layer_types)
+        if getattr(stage_cfg, "ple_layer_ids", None):
+            stage_cfg.ple_layer_ids = [
+                int(pid) - start_layer for pid in stage_cfg.ple_layer_ids if start_layer < int(pid) <= end_layer
+            ]
         self.stage_config = stage_cfg
 
         # Instantiate full architecture on zero-memory meta device, then keep ONLY owned slices!
@@ -329,9 +333,11 @@ class UniversalPartialTorchModule(nn.Module):
         )
         self.norm: Optional[nn.Module] = getattr(inner, "norm", None) if self.is_last else None
         self.lm_head: Optional[nn.Module] = getattr(lm, "lm_head", None) if self.is_last else None
-        # Optional compression mask factory for Qwen4 indexed_attention layers.
+        # Optional compression mask factory for Qwen4 indexed/full QSA attention layers.
         inner_mod = importlib.import_module(type(inner).__module__)
         self._create_compression_mask = getattr(inner_mod, "create_compression_mask", None)
+        if callable(self._create_compression_mask) and any(lt in ("full_attention", "indexed_attention") for lt in self.layer_types):
+            self.has_indexed_attention = True
 
         # Re-materialize tiny non-persistent RoPE modules on `device`.
         self.rotary_emb: Optional[nn.Module] = (
@@ -349,7 +355,7 @@ class UniversalPartialTorchModule(nn.Module):
             else False
         )
         self.distinct_layer_types: Tuple[str, ...] = tuple(dict.fromkeys(self.layer_types))
-        self.needs_ple_ids: bool = bool(getattr(config, "ple_layer_ids", None))
+        self.needs_ple_ids: bool = any(getattr(l, "ple", None) is not None for l in self.layers)
 
         # Precompute per-layer forward signature flags once (zero overhead during decode!).
         self._layer_sig_info = []
@@ -391,7 +397,12 @@ class UniversalPartialTorchModule(nn.Module):
                 if cand in tensor_map:
                     mapping[lk] = cand
             elif lk.startswith("lm_head."):
-                lm_pref = p[:-len("model.")] if p.endswith("model.") else ""
+                if p == "model.":
+                    lm_pref = ""
+                elif p.endswith(".model."):
+                    lm_pref = p[: -len("model.")]
+                else:
+                    lm_pref = ""
                 tied = bool(getattr(self.config, "tie_word_embeddings", False))
                 embed_key = f"{p}embed_tokens.weight"
                 lm_key = f"{lm_pref}{lk}"
@@ -399,10 +410,12 @@ class UniversalPartialTorchModule(nn.Module):
                     mapping[lk] = embed_key
                 elif lm_key in tensor_map:
                     mapping[lk] = lm_key
+                elif lk in tensor_map:
+                    mapping[lk] = lk
                 elif tied and embed_key in tensor_map:
                     mapping[lk] = embed_key
                 else:
-                    raise KeyError(f"Missing checkpoint weight for {lk} (tried {lm_key} and {embed_key})")
+                    raise KeyError(f"Missing checkpoint weight for {lk} (tried {lm_key}, {lk} and {embed_key})")
             elif lk.startswith("layers."):
                 rest = lk[len("layers.") :]
                 dot = rest.find(".")
@@ -443,19 +456,38 @@ class UniversalPartialTorchModule(nn.Module):
                 return self.tail_device
             return devs[0] if devs else device
 
-        # Detect pre-quantized linear layers in official Kimi K2 (block-scaled FP8 `weight_scale_inv`)
-        # and Kimi K2.5 (`compressed-tensors` `weight_packed` + `weight_scale`) so we load them straight
-        # into compact GPU memory without ever expanding to 2 TB BF16!
+        # Detect pre-quantized linear layers, 3D fused FP8 MoE experts (Qwen4/Qwen3.8-Flash-Next),
+        # and sharded FP8 PLE n-gram tables so we load them straight into compact memory without BF16 explosion!
         prequant_specs: List[Tuple[str, str, str, torch.device, int, int]] = []
+        fused_expert_specs: List[Tuple[str, str, torch.device, nn.Module]] = []
+        sharded_fp8_embed_specs: List[Tuple[str, str, torch.device, nn.Module]] = []
         handled_local_keys: set[str] = set()
         for local_idx, layer in enumerate(self.layers):
             global_idx = self.start_layer + local_idx
             ldev = devs[local_idx]
             for sub_name, child in list(layer.named_modules()):
-                if not isinstance(child, nn.Linear) or not sub_name:
+                if not sub_name:
                     continue
                 local_mod_path = f"layers.{local_idx}.{sub_name}"
                 ckpt_mod_path = f"{ckpt_p}layers.{global_idx}.{sub_name}"
+                if isinstance(child, nn.Embedding):
+                    if f"{ckpt_mod_path}.shard_0.weight" in tensor_map or f"{ckpt_mod_path}.weight_scale" in tensor_map:
+                        sharded_fp8_embed_specs.append((local_mod_path, ckpt_mod_path, ldev, child))
+                        handled_local_keys.add(f"{local_mod_path}.weight")
+                    continue
+                if (
+                    hasattr(child, "gate_up_proj")
+                    and hasattr(child, "down_proj")
+                    and hasattr(child, "num_experts")
+                    and f"{ckpt_mod_path}.0.gate_proj.weight" in tensor_map
+                    and f"{ckpt_mod_path}.0.gate_proj.weight_scale_inv" in tensor_map
+                ):
+                    fused_expert_specs.append((local_mod_path, ckpt_mod_path, ldev, child))
+                    handled_local_keys.add(f"{local_mod_path}.gate_up_proj")
+                    handled_local_keys.add(f"{local_mod_path}.down_proj")
+                    continue
+                if not isinstance(child, nn.Linear):
+                    continue
                 if f"{ckpt_mod_path}.weight_packed" in tensor_map and f"{ckpt_mod_path}.weight_scale" in tensor_map:
                     prequant_specs.append(("compressed-int4", local_mod_path, ckpt_mod_path, ldev, child.out_features, child.in_features))
                     handled_local_keys.add(f"{local_mod_path}.weight")
@@ -477,7 +509,7 @@ class UniversalPartialTorchModule(nn.Module):
         loaded_bytes = 0
         # Stream layer weights via CPU when post-load CUDA quantization (4-bit/8-bit) will shrink them,
         # so 16-24 GB consumer GPUs (T4 / RTX 3090 / L4) NEVER OOM holding full 16-bit weights before quantizing!
-        stream_quant_via_cpu = (quantize_bits in (4, 8)) and (not prequant_specs) and (device.type == "cuda")
+        stream_quant_via_cpu = (quantize_bits in (4, 8)) and (not prequant_specs) and (not fused_expert_specs) and (device.type == "cuda")
         for shard_path, pairs in by_shard.items():
             with safe_open(str(shard_path), framework="pt", device="cpu") as f:
                 for local_key, ckpt_key in pairs:
@@ -591,7 +623,61 @@ class UniversalPartialTorchModule(nn.Module):
                         h.__exit__(None, None, None)
                     except Exception:
                         pass
-        # Re-materialize any remaining non-persistent meta buffers (e.g. Gemma2/3 embed_scale).
+        # Load sharded FP8 PLE n-gram embeddings (CPU-offloaded by default so 20-48 GB table uses 0 GB VRAM!).
+        if sharded_fp8_embed_specs:
+            ple_on_gpu = os.environ.get("SIDECAR_PLE_ON_GPU", "0").strip().lower() in ("1", "true", "yes")
+            for local_mod_path, ckpt_mod_path, ldev, _child in sharded_fp8_embed_specs:
+                embed_dev = ldev if ple_on_gpu else torch.device("cpu")
+                prefix_s = f"{ckpt_mod_path}.shard_"
+                shard_keys = [
+                    (int(k[len(prefix_s) : -len(".weight")]), k)
+                    for k in tensor_map
+                    if k.startswith(prefix_s) and k.endswith(".weight")
+                ]
+                shard_keys.sort(key=lambda x: x[0])
+                if shard_keys:
+                    # Group by safetensors file to avoid reopening shards repeatedly
+                    pieces: List[Optional[torch.Tensor]] = [None] * len(shard_keys)
+                    by_file: Dict[Path, List[Tuple[int, str]]] = {}
+                    for pos_i, (_, ck) in enumerate(shard_keys):
+                        by_file.setdefault(tensor_map[ck], []).append((pos_i, ck))
+                    for sp, items in by_file.items():
+                        with safe_open(str(sp), framework="pt", device="cpu") as f:
+                            for pos_i, ck in items:
+                                pieces[pos_i] = f.get_tensor(ck)
+                    weight_fp8 = torch.cat([p for p in pieces if p is not None], dim=0)
+                    del pieces
+                else:
+                    ck_w = f"{ckpt_mod_path}.weight"
+                    with safe_open(str(tensor_map[ck_w]), framework="pt", device="cpu") as f:
+                        weight_fp8 = f.get_tensor(ck_w)
+                scale_key = f"{ckpt_mod_path}.weight_scale"
+                if scale_key in tensor_map:
+                    with safe_open(str(tensor_map[scale_key]), framework="pt", device="cpu") as f:
+                        w_scale = f.get_tensor(scale_key)
+                else:
+                    w_scale = torch.ones((1,), dtype=dtype)
+                emb_mod = _FP8OffloadEmbedding(weight_fp8.to(embed_dev), w_scale.to(embed_dev), compute_dtype=dtype)
+                _set_submodule(self, local_mod_path, emb_mod)
+                if embed_dev.type != "cpu":
+                    loaded_bytes += weight_fp8.numel() * weight_fp8.element_size()
+
+        # Load 3D fused FP8 MoE experts (Qwen4 / Qwen3.8-Flash-Next) in one pass per safetensors shard!
+        if fused_expert_specs:
+            exp_bytes, exp_tag, exp_bits = _load_fused_fp8_experts_batch(
+                self,
+                fused_expert_specs,
+                tensor_map,
+                dtype=dtype,
+                default_block_size=default_block_size,
+                quantize_bits=quantize_bits,
+            )
+            loaded_bytes += exp_bytes
+            if self.prequantized_backend == "none":
+                self.prequantized_backend = exp_tag
+                self.prequantized_bits = exp_bits
+
+        # Re-materialize any remaining non-persistent meta buffers (e.g. Gemma2/3 embed_scale, Qwen4 PLE ngram tables).
         for name, buf in list(self.named_buffers()):
             if buf.is_meta:
                 tdev = _target_dev(name)
@@ -601,6 +687,10 @@ class UniversalPartialTorchModule(nn.Module):
                     parent = getattr(parent, part)
                 if parts[-1] == "embed_scale":
                     val = torch.tensor(math.sqrt(float(self.config.hidden_size)), dtype=dtype, device=tdev)
+                elif parts[-1] == "ngram_heads_vocab_sizes" and hasattr(parent, "head_vocab_sizes"):
+                    val = torch.tensor(parent.head_vocab_sizes, dtype=torch.long, device=tdev)
+                elif parts[-1] == "ngram_heads_offsets" and hasattr(parent, "head_offsets"):
+                    val = torch.tensor(parent.head_offsets, dtype=torch.long, device=tdev)
                 else:
                     val = torch.zeros(buf.shape, dtype=buf.dtype, device=tdev)
                 setattr(parent, parts[-1], val)
@@ -668,14 +758,32 @@ def _crop_dynamic_cache(cache: DynamicCache, cur_len: int, new_len: int) -> Dyna
     if new_len <= 0:
         return DynamicCache()
     delta = cur_len - new_len
-    if delta <= 0:
+    has_recorded = any(getattr(l, "record_past", False) for l in getattr(cache, "layers", []))
+    if delta < 0:
         return cache
-    # transformers 5.x requires a negative delta; transformers 4.x takes positive new_len.
+    if delta == 0 and not has_recorded:
+        return cache
+    # transformers 5.x requires a negative delta (and crop(0) to flush recorded past states on linear/compressed layers);
+    # transformers 4.x takes positive new_len.
     try:
         cache.crop(-delta)
     except ValueError:
-        cache.crop(new_len)
+        if delta > 0:
+            cache.crop(new_len)
+    for l in getattr(cache, "layers", []):
+        if hasattr(l, "record_past"):
+            l.record_past = False
     return cache
+
+
+def _activate_dynamic_cache_past_recording(cache: Any, steps: int) -> None:
+    for l in getattr(cache, "layers", []):
+        fn = getattr(l, "activate_past_recording", None)
+        if callable(fn):
+            try:
+                fn(recurrent_states_to_keep=steps)
+            except TypeError:
+                fn()
 
 
 def _load_hf_config_safe(model_path: Path) -> Any:
@@ -736,6 +844,310 @@ class _BlockFP8Linear(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         w = _dequantize_block_fp8(self.qweight, self.weight_scale_inv, self.block_size, x.dtype)
         return torch.nn.functional.linear(x, w, self.bias)
+
+
+class _FP8OffloadEmbedding(nn.Module):
+    """Compact FP8 E4M3 embedding table with per-tensor scale (CPU-offloaded by default for Qwen4 PLE).
+
+    Exposes `.weight` on its storage device so HF's `Qwen4MoeTextNGramEmbedding.forward` routes
+    integer IDs to CPU, gathers only the few needed rows (~4 KB/token), rescales, and copies to GPU.
+    Uses direct NumPy gather on CPU (~0.016 ms vs ~15-125 ms PyTorch OpenMP `aten::index` contention!).
+    """
+
+    def __init__(self, weight_fp8: torch.Tensor, weight_scale: torch.Tensor, compute_dtype: torch.dtype) -> None:
+        super().__init__()
+        self.compute_dtype = compute_dtype
+        self.register_buffer("weight", weight_fp8.contiguous())
+        self.register_buffer("weight_scale", weight_scale.to(compute_dtype).contiguous())
+        self._weight_u8_np = self.weight.view(torch.uint8).numpy() if self.weight.device.type == "cpu" else None
+
+    def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
+        if self._weight_u8_np is not None and input_ids.device.type == "cpu":
+            raw_u8 = torch.from_numpy(self._weight_u8_np[input_ids.numpy()])
+        else:
+            raw_u8 = self.weight.view(torch.uint8)[input_ids]
+        rows = raw_u8.view(self.weight.dtype).to(self.compute_dtype)
+        return rows * self.weight_scale
+
+
+def _dequant_block_fp8_3d(
+    qweight: torch.Tensor,
+    scale_inv: torch.Tensor,
+    block_size: Tuple[int, int],
+    dtype: torch.dtype,
+) -> torch.Tensor:
+    m, out_f, in_f = qweight.shape
+    by, bx = block_size
+    if out_f % by == 0 and in_f % bx == 0:
+        w = qweight.to(dtype).view(m, out_f // by, by, in_f // bx, bx)
+        s = scale_inv.to(dtype).view(m, out_f // by, 1, in_f // bx, 1)
+        return (w * s).reshape(m, out_f, in_f)
+    s = scale_inv.to(dtype).repeat_interleave(by, dim=1).repeat_interleave(bx, dim=2)[:, :out_f, :in_f]
+    return qweight.to(dtype) * s
+
+
+class _BlockFP8FusedExperts(nn.Module):
+    """Vectorized block-FP8 3D MoE experts for Qwen4 / Qwen3.8-Flash-Next (dequantizes ONLY active experts!)."""
+
+    def __init__(
+        self,
+        num_experts: int,
+        hidden_dim: int,
+        intermediate_dim: int,
+        act_fn: Any,
+        block_size: Tuple[int, int],
+        device: torch.device,
+        dtype: torch.dtype,
+    ) -> None:
+        super().__init__()
+        self.num_experts = num_experts
+        self.hidden_dim = hidden_dim
+        self.intermediate_dim = intermediate_dim
+        self.act_fn = act_fn
+        self.block_size = block_size
+        by, bx = block_size
+        self.register_buffer("gate_up_qweight", torch.empty((num_experts, 2 * intermediate_dim, hidden_dim), dtype=torch.float8_e4m3fn, device=device))
+        self.register_buffer("gate_up_scale_inv", torch.empty((num_experts, math.ceil((2 * intermediate_dim) / by), math.ceil(hidden_dim / bx)), dtype=dtype, device=device))
+        self.register_buffer("down_qweight", torch.empty((num_experts, hidden_dim, intermediate_dim), dtype=torch.float8_e4m3fn, device=device))
+        self.register_buffer("down_scale_inv", torch.empty((num_experts, math.ceil(hidden_dim / by), math.ceil(intermediate_dim / bx)), dtype=dtype, device=device))
+
+    def forward(
+        self,
+        hidden_states: torch.Tensor,
+        top_k_index: torch.Tensor,
+        top_k_weights: torch.Tensor,
+    ) -> torch.Tensor:
+        T, H = hidden_states.shape
+        K = top_k_index.shape[1]
+        dt = hidden_states.dtype
+        if T <= 16:
+            # Zero-loop, zero-sync vectorized decode / spec-verify / micro-batch path!
+            flat_e = top_k_index.reshape(-1)
+            gu_w = _dequant_block_fp8_3d(self.gate_up_qweight.index_select(0, flat_e), self.gate_up_scale_inv.index_select(0, flat_e), self.block_size, dt)
+            x_rep = hidden_states.unsqueeze(1).expand(T, K, H).reshape(T * K, H, 1)
+            gu = torch.bmm(gu_w, x_rep).squeeze(-1)
+            g, u = gu.chunk(2, dim=-1)
+            act = (self.act_fn(g) * u).unsqueeze(-1)
+            dn_w = _dequant_block_fp8_3d(self.down_qweight.index_select(0, flat_e), self.down_scale_inv.index_select(0, flat_e), self.block_size, dt)
+            out = torch.bmm(dn_w, act).squeeze(-1).view(T, K, H)
+            return (out * top_k_weights.to(dt).unsqueeze(-1)).sum(dim=1)
+
+        final_hidden_states = torch.zeros_like(hidden_states)
+        uniq_e = torch.unique(top_k_index)
+        chunk = 64
+        for start in range(0, uniq_e.numel(), chunk):
+            e_sub = uniq_e[start : start + chunk]
+            gu_sub = _dequant_block_fp8_3d(self.gate_up_qweight.index_select(0, e_sub), self.gate_up_scale_inv.index_select(0, e_sub), self.block_size, dt)
+            dn_sub = _dequant_block_fp8_3d(self.down_qweight.index_select(0, e_sub), self.down_scale_inv.index_select(0, e_sub), self.block_size, dt)
+            for j, e_id in enumerate(e_sub.tolist()):
+                tok_idx, k_pos = torch.where(top_k_index == e_id)
+                cur = hidden_states.index_select(0, tok_idx)
+                g, u = torch.nn.functional.linear(cur, gu_sub[j]).chunk(2, dim=-1)
+                h = torch.nn.functional.linear(self.act_fn(g) * u, dn_sub[j])
+                h = h * top_k_weights[tok_idx, k_pos].to(dt).unsqueeze(-1)
+                final_hidden_states.index_add_(0, tok_idx, h)
+        return final_hidden_states
+
+
+def _dequant_int4_3d(qpacked: torch.Tensor, scales: torch.Tensor, group_size: int, dtype: torch.dtype) -> torch.Tensor:
+    m, out_f, half_in = qpacked.shape
+    in_f = half_in * 2
+    lo = (qpacked & 0x0F).to(dtype) - 8.0
+    hi = ((qpacked >> 4) & 0x0F).to(dtype) - 8.0
+    unpacked = torch.stack((lo, hi), dim=-1).view(m, out_f, in_f // group_size, group_size)
+    return (unpacked * scales.to(dtype).unsqueeze(-1)).reshape(m, out_f, in_f)
+
+
+def _pack_int4_2d(w: torch.Tensor, group_size: int, dtype: torch.dtype) -> Tuple[torch.Tensor, torch.Tensor]:
+    out_f, in_f = w.shape
+    wf = w.float().view(out_f, in_f // group_size, group_size)
+    scale = (wf.abs().amax(dim=-1, keepdim=True) / 7.0).clamp(min=1e-8)
+    q = (torch.round(wf / scale).clamp(-8, 7).to(torch.int16) + 8).view(out_f, in_f).to(torch.uint8)
+    packed = (q[:, 0::2] & 0x0F) | ((q[:, 1::2] & 0x0F) << 4)
+    return packed.contiguous(), scale.squeeze(-1).to(dtype).contiguous()
+
+
+class _PackedInt4FusedExperts(nn.Module):
+    """Packed group-64 INT4 3D MoE experts (~50% less VRAM than FP8, unpacks ONLY active experts!)."""
+
+    def __init__(
+        self,
+        num_experts: int,
+        hidden_dim: int,
+        intermediate_dim: int,
+        act_fn: Any,
+        group_size: int,
+        device: torch.device,
+        dtype: torch.dtype,
+    ) -> None:
+        super().__init__()
+        self.num_experts = num_experts
+        self.hidden_dim = hidden_dim
+        self.intermediate_dim = intermediate_dim
+        self.act_fn = act_fn
+        self.group_size = group_size
+        self.register_buffer("gate_up_q", torch.empty((num_experts, 2 * intermediate_dim, hidden_dim // 2), dtype=torch.uint8, device=device))
+        self.register_buffer("gate_up_s", torch.empty((num_experts, 2 * intermediate_dim, hidden_dim // group_size), dtype=dtype, device=device))
+        self.register_buffer("down_q", torch.empty((num_experts, hidden_dim, intermediate_dim // 2), dtype=torch.uint8, device=device))
+        self.register_buffer("down_s", torch.empty((num_experts, hidden_dim, intermediate_dim // group_size), dtype=dtype, device=device))
+
+    def forward(
+        self,
+        hidden_states: torch.Tensor,
+        top_k_index: torch.Tensor,
+        top_k_weights: torch.Tensor,
+    ) -> torch.Tensor:
+        T, H = hidden_states.shape
+        K = top_k_index.shape[1]
+        dt = hidden_states.dtype
+        if T <= 16:
+            flat_e = top_k_index.reshape(-1)
+            gu_w = _dequant_int4_3d(self.gate_up_q.index_select(0, flat_e), self.gate_up_s.index_select(0, flat_e), self.group_size, dt)
+            x_rep = hidden_states.unsqueeze(1).expand(T, K, H).reshape(T * K, H, 1)
+            gu = torch.bmm(gu_w, x_rep).squeeze(-1)
+            g, u = gu.chunk(2, dim=-1)
+            act = (self.act_fn(g) * u).unsqueeze(-1)
+            dn_w = _dequant_int4_3d(self.down_q.index_select(0, flat_e), self.down_s.index_select(0, flat_e), self.group_size, dt)
+            out = torch.bmm(dn_w, act).squeeze(-1).view(T, K, H)
+            return (out * top_k_weights.to(dt).unsqueeze(-1)).sum(dim=1)
+
+        final_hidden_states = torch.zeros_like(hidden_states)
+        uniq_e = torch.unique(top_k_index)
+        chunk = 64
+        for start in range(0, uniq_e.numel(), chunk):
+            e_sub = uniq_e[start : start + chunk]
+            gu_sub = _dequant_int4_3d(self.gate_up_q.index_select(0, e_sub), self.gate_up_s.index_select(0, e_sub), self.group_size, dt)
+            dn_sub = _dequant_int4_3d(self.down_q.index_select(0, e_sub), self.down_s.index_select(0, e_sub), self.group_size, dt)
+            for j, e_id in enumerate(e_sub.tolist()):
+                tok_idx, k_pos = torch.where(top_k_index == e_id)
+                cur = hidden_states.index_select(0, tok_idx)
+                g, u = torch.nn.functional.linear(cur, gu_sub[j]).chunk(2, dim=-1)
+                h = torch.nn.functional.linear(self.act_fn(g) * u, dn_sub[j])
+                h = h * top_k_weights[tok_idx, k_pos].to(dt).unsqueeze(-1)
+                final_hidden_states.index_add_(0, tok_idx, h)
+        return final_hidden_states
+
+
+def _load_fused_fp8_experts_batch(
+    root: nn.Module,
+    specs: List[Tuple[str, str, torch.device, nn.Module]],
+    tensor_map: Dict[str, Path],
+    dtype: torch.dtype,
+    default_block_size: Tuple[int, int] = (128, 128),
+    quantize_bits: int = 0,
+) -> Tuple[int, str, int]:
+    """Stream all 3D fused FP8 MoE experts across shards in ONE open per shard (fast GPU packing for INT4!)."""
+    by, bx = default_block_size
+    modules_by_idx: List[nn.Module] = []
+    use_int4 = False
+    total_bytes = 0
+    # Build target containers first, then populate shard-by-shard so every safetensors file is opened ONCE!
+    # shard -> list of (spec_idx, expert_idx, proj_name, weight_key, scale_key)
+    shard_tasks: Dict[Path, List[Tuple[int, int, str, str, str]]] = {}
+    cross_shard_tasks: List[Tuple[int, int, str, str, str]] = []
+
+    for spec_idx, (local_mod_path, ckpt_mod_path, ldev, child) in enumerate(specs):
+        E = int(child.num_experts)
+        H = int(child.hidden_dim)
+        I = int(child.intermediate_dim)
+        act_fn = child.act_fn
+        can_int4 = (quantize_bits == 4) and (H % 64 == 0) and (I % 64 == 0)
+        if can_int4:
+            qmod: nn.Module = _PackedInt4FusedExperts(E, H, I, act_fn, 64, ldev, dtype)
+            total_bytes += (
+                qmod.gate_up_q.numel() * qmod.gate_up_q.element_size()
+                + qmod.gate_up_s.numel() * qmod.gate_up_s.element_size()
+                + qmod.down_q.numel() * qmod.down_q.element_size()
+                + qmod.down_s.numel() * qmod.down_s.element_size()
+            )
+            use_int4 = True
+        else:
+            qmod = _BlockFP8FusedExperts(E, H, I, act_fn, (by, bx), ldev, dtype)
+            total_bytes += (
+                qmod.gate_up_qweight.numel() * qmod.gate_up_qweight.element_size()
+                + qmod.gate_up_scale_inv.numel() * qmod.gate_up_scale_inv.element_size()
+                + qmod.down_qweight.numel() * qmod.down_qweight.element_size()
+                + qmod.down_scale_inv.numel() * qmod.down_scale_inv.element_size()
+            )
+        _set_submodule(root, local_mod_path, qmod)
+        modules_by_idx.append(qmod)
+
+        for e in range(E):
+            for proj in ("gate_proj", "up_proj", "down_proj"):
+                wk = f"{ckpt_mod_path}.{e}.{proj}.weight"
+                sk = f"{ckpt_mod_path}.{e}.{proj}.weight_scale_inv"
+                w_sp = tensor_map[wk]
+                s_sp = tensor_map[sk]
+                if w_sp == s_sp:
+                    shard_tasks.setdefault(w_sp, []).append((spec_idx, e, proj, wk, sk))
+                else:
+                    cross_shard_tasks.append((spec_idx, e, proj, wk, sk))
+
+    def _store(spec_idx: int, e: int, proj: str, w_fp8: torch.Tensor, s_inv: torch.Tensor) -> None:
+        qmod = modules_by_idx[spec_idx]
+        ldev = specs[spec_idx][2]
+        if isinstance(qmod, _PackedInt4FusedExperts):
+            w_g = w_fp8.to(ldev, non_blocking=True)
+            s_g = s_inv.to(ldev, non_blocking=True)
+            w_deq = _dequant_block_fp8_3d(w_g.unsqueeze(0), s_g.unsqueeze(0), (by, bx), dtype).squeeze(0)
+            qp, sc = _pack_int4_2d(w_deq, 64, dtype)
+            I = qmod.intermediate_dim
+            if proj == "gate_proj":
+                qmod.gate_up_q[e, :I].copy_(qp)
+                qmod.gate_up_s[e, :I].copy_(sc)
+            elif proj == "up_proj":
+                qmod.gate_up_q[e, I:].copy_(qp)
+                qmod.gate_up_s[e, I:].copy_(sc)
+            else:
+                qmod.down_q[e].copy_(qp)
+                qmod.down_s[e].copy_(sc)
+        else:
+            assert isinstance(qmod, _BlockFP8FusedExperts)
+            I = qmod.intermediate_dim
+            s_rows = math.ceil(I / by)
+            if proj == "gate_proj":
+                qmod.gate_up_qweight[e, :I].copy_(w_fp8, non_blocking=True)
+                qmod.gate_up_scale_inv[e, :s_rows].copy_(s_inv.to(dtype), non_blocking=True)
+            elif proj == "up_proj":
+                qmod.gate_up_qweight[e, I:].copy_(w_fp8, non_blocking=True)
+                qmod.gate_up_scale_inv[e, s_rows:].copy_(s_inv.to(dtype), non_blocking=True)
+            else:
+                qmod.down_qweight[e].copy_(w_fp8, non_blocking=True)
+                qmod.down_scale_inv[e].copy_(s_inv.to(dtype), non_blocking=True)
+
+    for sp, items in shard_tasks.items():
+        with safe_open(str(sp), framework="pt", device="cpu") as f:
+            for spec_idx, e, proj, wk, sk in items:
+                _store(spec_idx, e, proj, f.get_tensor(wk), f.get_tensor(sk))
+
+    if cross_shard_tasks:
+        handles: Dict[Path, Any] = {}
+        try:
+            def _open_get(k: str) -> torch.Tensor:
+                p = tensor_map[k]
+                h = handles.get(p)
+                if h is None:
+                    if len(handles) >= 4:
+                        op, oh = next(iter(handles.items()))
+                        oh.__exit__(None, None, None)
+                        del handles[op]
+                    h = safe_open(str(p), framework="pt", device="cpu")
+                    h.__enter__()
+                    handles[p] = h
+                return h.get_tensor(k)
+
+            for spec_idx, e, proj, wk, sk in cross_shard_tasks:
+                _store(spec_idx, e, proj, _open_get(wk), _open_get(sk))
+        finally:
+            for h in handles.values():
+                try:
+                    h.__exit__(None, None, None)
+                except Exception:
+                    pass
+
+    if use_int4:
+        return total_bytes, "checkpoint-fp8-to-int4", 4
+    return total_bytes, "checkpoint-fp8-block", 8
 
 
 class _CompressedInt4Linear(nn.Module):
@@ -1601,6 +2013,7 @@ class TorchStageBackend:
         self.sessions: Dict[str, _TorchSession] = {}
         # 16-slot persistent batched GPU KV pool: zero torch.cat allocations & zero thrashing up to D=16!
         self._batch_pools: Dict[Tuple[str, ...], Tuple[List[torch.Tensor], List[torch.Tensor], List[int]]] = {}
+        self._hybrid_batch_pools: Dict[Tuple[str, ...], Tuple[Any, List[int]]] = {}
         self._zero_scalar: Optional[torch.Tensor] = None
         self._ninf_scalar: Optional[torch.Tensor] = None
         self.start_layer = 0
@@ -1711,6 +2124,7 @@ class TorchStageBackend:
         self._ninf_scalar = torch.full((), torch.finfo(self.dtype).min, dtype=self.dtype, device=self.device)
         self.sessions.clear()
         self._batch_pools.clear()
+        self._hybrid_batch_pools.clear()
         self.start_layer = start_layer
         self.end_layer = end_layer
         self.num_layers = int(config.num_hidden_layers)
@@ -1728,7 +2142,13 @@ class TorchStageBackend:
         if mod.is_last and self.mtp_config is not None and not eagle3_dir:
             try:
                 self.mtp_head = NativeMTPDraftHead.try_load(
-                    model_dir, mod, config, self.tail_device, self.dtype, max_seq_len=self.max_seq_len
+                    model_dir,
+                    mod,
+                    config,
+                    self.tail_device,
+                    self.dtype,
+                    max_seq_len=self.max_seq_len,
+                    quantize_bits=int(quantize_bits),
                 )
             except Exception:
                 self.mtp_head = None
@@ -1869,6 +2289,85 @@ class TorchStageBackend:
         for key in list(self._batch_pools.keys()):
             if session_id in key:
                 self._flush_pool_key(key)
+        for key in list(self._hybrid_batch_pools.keys()):
+            if session_id in key:
+                self._flush_hybrid_pool_key(key)
+
+    @torch.inference_mode()
+    def _flush_hybrid_pool_key(self, batch_key: Tuple[str, ...]) -> None:
+        entry = self._hybrid_batch_pools.pop(batch_key, None)
+        if entry is None:
+            return
+        bcache, positions = entry
+        for b_i, sid in enumerate(batch_key):
+            sess = self.sessions.get(sid)
+            if sess is None or isinstance(sess.cache, StaticStageKVCache):
+                continue
+            for l_idx, bl in enumerate(getattr(bcache, "layers", [])):
+                sl = sess.cache.layers[l_idx]
+                if hasattr(bl, "keys") and bl.keys is not None:
+                    sl.keys = bl.keys[b_i : b_i + 1].contiguous()
+                    sl.values = bl.values[b_i : b_i + 1].contiguous()
+                    sl.is_initialized = bl.is_initialized
+                    if hasattr(bl, "compressed_states"):
+                        sl.compressed_states = {k: v[b_i : b_i + 1].contiguous() for k, v in bl.compressed_states.items()}
+                    if hasattr(bl, "compression_tails"):
+                        sl.compression_tails = {k: v[b_i : b_i + 1].contiguous() for k, v in bl.compression_tails.items()}
+                elif hasattr(bl, "conv_states"):
+                    sl.conv_states = {k: (v[b_i : b_i + 1].contiguous() if isinstance(v, torch.Tensor) else v) for k, v in bl.conv_states.items()}
+                    sl.recurrent_states = {k: (v[b_i : b_i + 1].contiguous() if isinstance(v, torch.Tensor) else v) for k, v in bl.recurrent_states.items()}
+                    sl.is_conv_states_initialized = list(bl.is_conv_states_initialized)
+                    sl.is_recurrent_states_initialized = list(bl.is_recurrent_states_initialized)
+                    sl.has_previous_state = bl.has_previous_state
+                    if hasattr(bl, "cumulative_length_linear") and isinstance(bl.cumulative_length_linear, torch.Tensor):
+                        sl.cumulative_length_linear = bl.cumulative_length_linear.clone()
+            sess.seq_len = positions[b_i]
+
+    def _try_stack_hybrid_cache(self, sessions: List[_TorchSession]) -> Optional[Any]:
+        if not sessions or any(isinstance(s.cache, StaticStageKVCache) for s in sessions):
+            return None
+        if len({s.seq_len for s in sessions}) != 1 or sessions[0].seq_len <= 0:
+            return None
+        assert self.model is not None
+        try:
+            bcache = DynamicCache(config=self.model.stage_config)
+            for l_idx, bl in enumerate(bcache.layers):
+                src_layers = [s.cache.layers[l_idx] for s in sessions]
+                if hasattr(bl, "keys"):
+                    if all(sl.keys is not None for sl in src_layers):
+                        bl.keys = torch.cat([sl.keys for sl in src_layers], dim=0).contiguous()
+                        bl.values = torch.cat([sl.values for sl in src_layers], dim=0).contiguous()
+                        bl.is_initialized = True
+                        if hasattr(bl, "compressed_states"):
+                            bl.compressed_states = {
+                                k: torch.cat([sl.compressed_states[k] for sl in src_layers], dim=0).contiguous()
+                                for k in src_layers[0].compressed_states
+                            }
+                        if hasattr(bl, "compression_tails"):
+                            bl.compression_tails = {
+                                k: torch.cat([sl.compression_tails[k] for sl in src_layers], dim=0).contiguous()
+                                for k in src_layers[0].compression_tails
+                            }
+                elif hasattr(bl, "conv_states"):
+                    bl.is_conv_states_initialized = list(src_layers[0].is_conv_states_initialized)
+                    bl.is_recurrent_states_initialized = list(src_layers[0].is_recurrent_states_initialized)
+                    bl.has_previous_state = src_layers[0].has_previous_state
+                    bl.conv_kernel_size = list(src_layers[0].conv_kernel_size)
+                    bl.conv_states = {
+                        k: (torch.cat([sl.conv_states[k] for sl in src_layers], dim=0).contiguous() if isinstance(v, torch.Tensor) else v)
+                        for k, v in src_layers[0].conv_states.items()
+                    }
+                    bl.recurrent_states = {
+                        k: (torch.cat([sl.recurrent_states[k] for sl in src_layers], dim=0).contiguous() if isinstance(v, torch.Tensor) else v)
+                        for k, v in src_layers[0].recurrent_states.items()
+                    }
+                    if hasattr(bl, "cumulative_length_linear") and isinstance(src_layers[0].cumulative_length_linear, torch.Tensor):
+                        bl.cumulative_length_linear = src_layers[0].cumulative_length_linear.clone()
+                else:
+                    return None
+            return bcache
+        except Exception:
+            return None
 
     def _get_session(self, session_id: str) -> _TorchSession:
         self._flush_session_pools(session_id)
@@ -1896,6 +2395,7 @@ class TorchStageBackend:
             self.sessions[session_id] = sess
         return sess
 
+    @torch.inference_mode()
     def truncate(self, session_id: str, new_len: int) -> dict[str, Any]:
         if self.eagle3_head is not None:
             self.eagle3_head.truncate(session_id, new_len)
@@ -2013,6 +2513,9 @@ class TorchStageBackend:
         position_ids = position_ids_2d[None, ...].expand(3, 1, seq_len) if self.model.uses_mrope else position_ids_2d
         if isinstance(sess.cache, StaticStageKVCache):
             sess.cache.prepare_step(cache_position, end_pos)
+        elif base_pos > 0 and seq_len > 1:
+            # Enable speculative rollback recording on hybrid LinearAttention / DynamicCompressed layers
+            _activate_dynamic_cache_past_recording(sess.cache, seq_len)
 
         # Build causal, tree-attention, sliding-window, linear-attention, and Qwen4 indexed-attention masks.
         sw = getattr(self.config, "sliding_window", None)
@@ -2276,6 +2779,9 @@ class TorchStageBackend:
                 self._cuda_graphs.flush_for_sessions(session_ids)
 
         batch_key = tuple(session_ids)
+        if batch_key in self._hybrid_batch_pools:
+            h_bcache, h_positions = self._hybrid_batch_pools[batch_key]
+            return self._forward_batch_hybrid(meta, payload, session_ids, batch_key, h_bcache, h_positions)
         n_layers = len(self.model.layers)
         if batch_key in self._batch_pools:
             # HOT PATH: ZERO torch.cat allocations, ZERO copies — in-place write into persistent GPU batch KV!
@@ -2290,6 +2796,21 @@ class TorchStageBackend:
             sessions = [self._get_session(sid) for sid in session_ids]
             can_batch = self.use_static_cache and not self.model.uses_mrope and all(isinstance(s.cache, StaticStageKVCache) for s in sessions)
             if not can_batch:
+                # True vectorized batched decode for hybrid DynamicCache models (Qwen4 / Qwen3.8-Flash-Next)!
+                if batch_key in self._hybrid_batch_pools:
+                    h_bcache, h_positions = self._hybrid_batch_pools[batch_key]
+                else:
+                    for existing_key in list(self._hybrid_batch_pools.keys()):
+                        if any(sid in existing_key for sid in session_ids):
+                            self._flush_hybrid_pool_key(existing_key)
+                    while len(self._hybrid_batch_pools) >= 16:
+                        self._flush_hybrid_pool_key(next(iter(self._hybrid_batch_pools.keys())))
+                    h_bcache = self._try_stack_hybrid_cache(sessions)
+                    h_positions = [s.seq_len for s in sessions]
+                    if h_bcache is not None:
+                        self._hybrid_batch_pools[batch_key] = (h_bcache, h_positions)
+                if h_bcache is not None:
+                    return self._forward_batch_hybrid(meta, payload, session_ids, batch_key, h_bcache, h_positions)
                 out_chunks: list[bytes] = []
                 out_tokens: list[int] = []
                 in_dtype = str(meta.get("wire_dtype", "bf16"))
@@ -2426,6 +2947,128 @@ class TorchStageBackend:
             out_dtype = str(meta.get("out_wire_dtype") or meta.get("wire_dtype") or "bf16")
             out_bytes = _encode_hidden_torch(hidden_states, out_dtype)
             return ({"session_ids": session_ids, "batch_size": B, "seq_len": 1, "hidden_size": self.hidden_size, "wire_dtype": out_dtype}, out_bytes)
+
+        assert self.model.lm_head is not None
+        if self.model.hyper_connection_mixer is not None:
+            hidden_states = self.model.hyper_connection_mixer(hidden_states)
+        if self.model.norm is not None:
+            hidden_states = self.model.norm(hidden_states)
+        logits = self.model.lm_head(hidden_states)
+        if self.model.final_logit_softcapping:
+            cap = float(self.model.final_logit_softcapping)
+            logits = torch.tanh(logits / cap) * cap
+
+        temps = [float(t) for t in (meta.get("temperatures") or [0.0] * B)]
+        top_ps = [float(p) for p in (meta.get("top_ps") or [1.0] * B)]
+        seeds = meta.get("seeds") or [None] * B
+        if all(t <= 0.0 for t in temps):
+            tok_list = [int(t) for t in logits[:, -1, :].argmax(dim=-1).tolist()]
+        else:
+            arr = logits[:, -1, :].detach().to(device="cpu", dtype=torch.float32).numpy()
+            tok_list = [
+                sample_token_from_logits(arr[i], temperature=temps[i], top_p=top_ps[i], seed=seeds[i], position=new_positions[i] - 1)
+                for i in range(B)
+            ]
+        return ({"session_ids": session_ids, "sampled": True, "tokens": tok_list}, b"")
+
+    @torch.inference_mode()
+    def _forward_batch_hybrid(
+        self,
+        meta: dict[str, Any],
+        payload: bytes,
+        session_ids: List[str],
+        batch_key: Tuple[str, ...],
+        bcache: Any,
+        base_positions: List[int],
+    ) -> Tuple[dict[str, Any], bytes]:
+        assert self.model is not None and self.config is not None
+        B = len(session_ids)
+        token_ids_list = meta.get("token_ids")
+        ple_input_ids: Optional[torch.Tensor] = (
+            torch.tensor([[int(t)] for t in token_ids_list], dtype=torch.long, device=self.device)
+            if token_ids_list is not None
+            else None
+        )
+        if self.model.is_first:
+            assert self.model.embed_tokens is not None and ple_input_ids is not None
+            base_embeds = self.model.embed_tokens(ple_input_ids)
+            hidden_states = base_embeds.repeat(1, 1, self.model.hc_count) if self.model.hc_count > 1 else base_embeds
+        else:
+            in_dtype = str(meta.get("wire_dtype", "bf16"))
+            hidden_states = _decode_hidden_torch(payload, (B, 1, self.hidden_size), in_dtype, self.device, self.dtype)
+            base_embeds = hidden_states[..., : int(self.config.hidden_size)] if self.model.hc_count > 1 else hidden_states
+
+        pos_t = torch.tensor(base_positions, dtype=torch.long, device=self.device)
+        position_ids_2d = pos_t.unsqueeze(1)  # [B, 1]
+        position_ids = position_ids_2d[None, ...].expand(3, B, 1) if self.model.uses_mrope else position_ids_2d
+        cache_position = pos_t[:1]
+
+        indexed_mask = None
+        if self.model.has_indexed_attention and callable(self.model._create_compression_mask):
+            indexed_mask = self.model._create_compression_mask(
+                config=self.model.stage_config,
+                inputs_embeds=base_embeds,
+                attention_mask=None,
+                cache=bcache,
+            )
+
+        pos_emb_by_type: dict[str, Any] = {}
+        if self.model.rotary_emb is not None:
+            if self.model.rotary_takes_layer_type:
+                for lt in self.model.distinct_layer_types:
+                    pos_emb_by_type[lt] = self.model.rotary_emb(base_embeds, position_ids, layer_type=lt)
+            else:
+                global_emb = self.model.rotary_emb(base_embeds, position_ids)
+                pos_emb_by_type["full_attention"] = global_emb
+                pos_emb_by_type["linear_attention"] = global_emb
+                pos_emb_by_type["indexed_attention"] = global_emb
+
+        layer_devs = getattr(self, "layer_devices", None)
+        for local_idx, layer in enumerate(self.model.layers):
+            ldev = layer_devs[local_idx] if layer_devs else hidden_states.device
+            if hidden_states.device != ldev:
+                hidden_states = hidden_states.to(device=ldev, non_blocking=True)
+            sig = self.model._layer_sig_info[local_idx]
+            ltype = self.model.layer_types[local_idx]
+            attn_m = indexed_mask if sig["has_conv_mask"] else None
+            kwargs: dict[str, Any] = {"attention_mask": _move_to_device(attn_m, ldev)}
+            if sig["has_conv_mask"]:
+                kwargs["conv_mask"] = None
+            if sig["has_ple_ids"] and ple_input_ids is not None:
+                kwargs["ple_input_ids"] = _move_to_device(ple_input_ids, ldev)
+            if sig["has_pos_emb"] and pos_emb_by_type:
+                kwargs["position_embeddings"] = _move_to_device(
+                    pos_emb_by_type.get(ltype) or next(iter(pos_emb_by_type.values())), ldev
+                )
+            if sig["has_pos_ids"]:
+                kwargs["position_ids"] = _move_to_device(position_ids, ldev)
+            if sig["has_use_cache"]:
+                kwargs["use_cache"] = True
+            if sig["has_cache"]:
+                kwargs["cache"] = bcache
+            elif sig["has_past_kv"]:
+                kwargs["past_key_values"] = bcache
+            if sig["has_cache_pos"]:
+                kwargs["cache_position"] = _move_to_device(cache_position, ldev)
+            layer_out = layer(hidden_states, **kwargs)
+            hidden_states = layer_out[0] if isinstance(layer_out, tuple) else layer_out
+
+        new_positions = [p + 1 for p in base_positions]
+        self._hybrid_batch_pools[batch_key] = (bcache, new_positions)
+
+        if not self.model.is_last:
+            out_dtype = str(meta.get("out_wire_dtype") or meta.get("wire_dtype") or "bf16")
+            out_bytes = _encode_hidden_torch(hidden_states, out_dtype)
+            return (
+                {
+                    "session_ids": session_ids,
+                    "batch_size": B,
+                    "seq_len": 1,
+                    "hidden_size": self.hidden_size,
+                    "wire_dtype": out_dtype,
+                },
+                out_bytes,
+            )
 
         assert self.model.lm_head is not None
         if self.model.hyper_connection_mixer is not None:

@@ -17,6 +17,7 @@ import { Ledger } from './ledger.js';
 import { ModelFacts } from './model-facts.js';
 import { ModelLibrary } from './model-library.js';
 import { ModelTransfers } from './model-transfer.js';
+import { PirateFaceManager } from './pirateface.js';
 import { licenseOf, loadLicenseOverrides } from './licenses.js';
 import { LoadedModels } from './loaded-models.js';
 import { ManagedEngine } from './managed-engine.js';
@@ -130,11 +131,20 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
     syncGpuPoolAd();
   });
   const managedEngine = new ManagedEngine({ dataDir, modelsDir: () => transfers.modelsDir() });
+  const pirateface = new PirateFaceManager({
+    dataDir,
+    modelsDir: () => transfers.modelsDir(),
+    onModelReady: () => Promise.allSettled([
+      library.scan().catch(e => console.error('[library] could not rescan after PirateFace download:', e)),
+      managedEngine.refresh().catch(e => console.error('[managed-engine] could not rescan after PirateFace download:', e)),
+    ]),
+  });
+  await pirateface.init();
   const apiKeys = await ApiKeys.open(join(dataDir, 'api-keys.json'));
   // The sidecar is made before its keyed server, which answers through it.
   let sidecar = null;
   const keyListener = new KeyListener(() => createKeyServer(sidecar));
-  sidecar = new Sidecar({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, pipeline, groups, loaded, apiKeys, keyListener, transfers, library, managedEngine, hubUrl, shell });
+  sidecar = new Sidecar({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, pipeline, groups, loaded, apiKeys, keyListener, transfers, library, managedEngine, pirateface, hubUrl, shell });
 
   // A fingerprint that took time to work out changes the model's id, and a license that was looked up
   // changes what may be shared and sold; peers and the page are then told.
@@ -177,7 +187,7 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
     }
     await sidecar.stop();
     // The process may exit as soon as this resolves.
-    await Promise.allSettled([transfers.close(), accounting.close(), memory.close(), apiKeys.close(), cashier.close(), spotChecks.close(), groups.close()]);
+    await Promise.allSettled([pirateface.close(), transfers.close(), accounting.close(), memory.close(), apiKeys.close(), cashier.close(), spotChecks.close(), groups.close()]);
   };
   try {
     facts.on('changed', reidentify);
@@ -185,6 +195,9 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
     library.on('changed', onLibraryChanged);
     await network.start();
     await Promise.all([sidecar.refreshEngines(), library.scan(), managedEngine.refresh()]);
+    if (settings.get('dht_bootstrap').length > 0 || settings.get('nostr_relays').length > 0) {
+      pirateface.syncIndex().catch(() => {});
+    }
     await new Promise((resolve, reject) => server.once('error', reject).listen(port, host, resolve));
     // A keyed listener that cannot have its address leaves the rest of the node running; the page says why.
     try {

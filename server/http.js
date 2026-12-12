@@ -326,6 +326,18 @@ export function createHttpServer(sidecar) {
         autoShare: Boolean(body.auto_share),
       });
     },
+    'POST /api/pirateface/sync': async request => {
+      const body = await readJson(request);
+      return sidecar.syncPirateFace({ force: body.force !== false });
+    },
+    'POST /api/pirateface/download': async request => {
+      const body = await readJson(request);
+      return sidecar.downloadPirateFace({
+        repo: typeof body.repo === 'string' ? body.repo : null,
+        magnet: typeof body.magnet === 'string' ? body.magnet : null,
+        filename: typeof body.filename === 'string' ? body.filename : null,
+      });
+    },
     // Running one model across the owner's own machines. Each body is read, which is what keeps
     // another website from posting here.
     'POST /api/cluster/pairing': async request => {

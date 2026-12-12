@@ -955,11 +955,12 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 
   <section class="view" id="view-discover" hidden>
     <div class="filter-bar">
-      <input type="search" id="discover-search" class="search" placeholder="Search models or paste org/repo… (/)" aria-label="Search available models" aria-keyshortcuts="/" spellcheck="false" autocomplete="off">
+      <input type="search" id="discover-search" class="search" placeholder="Search models, org/repo, or magnet:?… (/)" aria-label="Search available models or paste magnet link" aria-keyshortcuts="/" spellcheck="false" autocomplete="off">
       <button type="button" class="btn btn-sm btn-primary" id="discover-go">Search</button>
       <select id="discover-source" class="select-sm" aria-label="Model source">
         <option value="all">All sources</option>
         <option value="swarm">Peers only</option>
+        <option value="pirateface">PirateFace (BitTorrent)</option>
         <option value="hf">Hugging Face</option>
       </select>
       <select id="discover-format" class="select-sm" aria-label="Model format">
@@ -970,6 +971,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <option value="lora">LoRA</option>
       </select>
       <button type="button" class="filter-pill" id="discover-wanted-toggle" aria-pressed="false">Requested by peers <span class="muted" id="discover-wanted-count">0</span></button>
+      <button type="button" class="filter-pill" id="discover-pf-sync" title="Sync PirateFace weekly BitTorrent magnet index">🧲 Sync magnets</button>
       <span class="spacer"></span>
       <span class="muted" id="discover-count" role="status" aria-live="polite"></span>
       <label class="field"><span>Sort</span>
@@ -3135,7 +3137,9 @@ function transfersPanel(row) {
     const pct = dl.total_bytes ? Math.min(100, Math.round(100 * dl.downloaded_bytes / dl.total_bytes)) : 0;
     const sourceBadge = dl.source === 'huggingface'
       ? '<span class="tag" title="Verified HTTPS pull from Hugging Face (auto-seeds to P2P swarm)">HF HTTPS</span>'
-      : '<span class="tag" data-tone="peer" title="Direct encrypted P2P transfer over iroh QUIC">iroh QUIC</span>';
+      : dl.source === 'pirateface'
+        ? '<span class="tag" data-tone="ok" title="PirateFace BitTorrent swarm + verified web-seed">🧲 BitTorrent</span>'
+        : '<span class="tag" data-tone="peer" title="Direct encrypted P2P transfer over iroh QUIC">iroh QUIC</span>';
     let progress;
     let action;
     if (isActiveDownload(dl)) {
@@ -3806,11 +3810,17 @@ function fmtCompact(n) {
 }
 
 function discoverKeyOf(item) {
-  return item.repo ? item.repo.toLowerCase() : `id:${item.swarm_model_id}`;
+  if (item.repo) return item.repo.toLowerCase();
+  if (item.pirateface?.infohash) return `pf:${item.pirateface.infohash}`;
+  return `id:${item.swarm_model_id}`;
 }
 
 function discoverDownloadFor(item, fileName = null) {
   const dls = state?.downloads ?? [];
+  if (item.pirateface?.infohash) {
+    const byHash = dls.find(d => d.model_id === `pf:${item.pirateface.infohash}`);
+    if (byHash) return byHash;
+  }
   if (fileName && item.repo) {
     const exact = dls.find(d => d.model_id === `hf:${item.repo.toLowerCase()}@${discoverRevision}/${fileName}`
       || d.model_id === `hf:${item.repo.toLowerCase()}@main/${fileName}`);
@@ -3821,7 +3831,10 @@ function discoverDownloadFor(item, fileName = null) {
     if (byId) return byId;
   }
   if (item.repo) {
-    const prefix = `hf:${item.repo.toLowerCase()}@`;
+    const lower = item.repo.toLowerCase();
+    const pfMatch = dls.find(d => d.source === 'pirateface' && d.repo?.toLowerCase() === lower);
+    if (pfMatch) return pfMatch;
+    const prefix = `hf:${lower}@`;
     const active = dls.find(d => d.model_id.startsWith(prefix) && isActiveDownload(d));
     if (active) return active;
     return dls.find(d => d.model_id.startsWith(prefix)) ?? null;
@@ -4008,11 +4021,25 @@ function renderDiscover() {
     return;
   }
   $('wanted-empty').hidden = true;
+  const pfBtn = $('discover-pf-sync');
+  if (pfBtn && state?.pirateface) {
+    const pf = state.pirateface;
+    pfBtn.disabled = pf.status === 'syncing';
+    pfBtn.textContent = pf.status === 'syncing'
+      ? '🧲 Syncing magnets…'
+      : pf.count > 0
+        ? `🧲 ${fmtCompact(pf.count)} magnets`
+        : '🧲 Sync PirateFace';
+    pfBtn.title = pf.count > 0
+      ? `PirateFace BitTorrent index (${pf.count.toLocaleString()} magnets · build ${pf.build || 'cached'}). Click to refresh.`
+      : (pf.error ? `Last sync error: ${pf.error}. Click to retry.` : 'Sync PirateFace weekly BitTorrent magnet index');
+  }
   const rows = sortedDiscoverItems();
   const swarmCount = rows.filter(item => item.swarm_downloadable).length;
+  const pfCount = rows.filter(item => item.pirateface).length;
   $('discover-count').textContent = discoverLoading
     ? 'Searching…'
-    : `${plural(rows.length, 'result')}${swarmCount ? ` · ${swarmCount} from peers` : ''}`;
+    : `${plural(rows.length, 'result')}${swarmCount ? ` · ${swarmCount} from peers` : ''}${pfCount ? ` · ${pfCount} BitTorrent` : ''}`;
   renderDiscoverAlert();
   part('discover-columns').html = `${headerCells(DISCOVER_COLUMNS, discoverView, 'data-discover-sort')}<th class="fit col-action">Action</th>`;
 
@@ -4021,21 +4048,28 @@ function renderDiscover() {
     const selected = key === discoverSelected;
     const dl = discoverDownloadFor(item);
     const sourceBadge = item.swarm_downloadable
-      ? `<span class="state" data-tone="ok" title="Seeded by connected peers">${plural(item.swarm_peers || 1, 'peer')}</span>`
-      : item.gated
-        ? '<span class="muted" title="Requires approval on Hugging Face">Gated</span>'
-        : '<span class="muted" title="Downloads from Hugging Face and seeds to peers once saved">Hugging Face</span>';
+      ? `<span class="state" data-tone="ok" title="Seeded by connected peers">${plural(item.swarm_peers || 1, 'peer')}</span>${item.pirateface ? ' <span class="badge badge-ok" title="Also mirrored on PirateFace BitTorrent">🧲</span>' : ''}`
+      : item.pirateface
+        ? `<span class="state" data-tone="ok" title="PirateFace BitTorrent magnet (${esc(item.pirateface.infohash?.slice(0, 12) || '')})">🧲 BitTorrent</span>`
+        : item.gated
+          ? '<span class="muted" title="Requires approval on Hugging Face">Gated</span>'
+          : '<span class="muted" title="Downloads from Hugging Face and seeds to peers once saved">Hugging Face</span>';
     const formatBadge = `<span class="chip">${esc(FORMAT_LABELS[item.format] ?? item.format ?? 'Other')}</span>`;
     let action;
     if (isActiveDownload(dl)) {
       const pct = dl.total_bytes ? Math.min(100, Math.round(100 * dl.downloaded_bytes / dl.total_bytes)) : 0;
-      action = `<span class="mono">${dl.status === 'verifying' ? 'Verifying…' : `${pct}%`}</span> <button type="button" class="btn btn-sm" data-download-cancel="${esc(dl.model_id)}">Cancel</button>`;
+      const lbl = dl.status === 'verifying' ? 'Verifying…' : dl.phase === 'metadata' ? 'Finding peers…' : `${pct}%`;
+      action = `<span class="mono">${esc(lbl)}</span> <button type="button" class="btn btn-sm" data-download-cancel="${esc(dl.model_id)}">Cancel</button>`;
     } else if (item.local || dl?.status === 'completed') {
       action = '<span class="state" data-tone="ok">Saved</span>';
+    } else if (item.pirateface?.raw_magnet) {
+      action = `<button type="button" class="btn btn-sm btn-primary" data-discover-pf-magnet="${esc(item.pirateface.magnet)}">🧲 Download</button>`;
     } else if (item.swarm_downloadable) {
       action = `<button type="button" class="btn btn-sm btn-primary" data-discover-p2p="${esc(item.swarm_model_id)}" data-discover-repo="${esc(item.repo ?? '')}">↓ Download</button>`;
     } else if (item.gated) {
       action = '<span class="muted">Gated</span>';
+    } else if (discoverSource === 'pirateface' && item.repo && item.pirateface) {
+      action = `<button type="button" class="btn btn-sm btn-primary" data-discover-pf-repo="${esc(item.repo)}">🧲 Torrent</button>`;
     } else if (item.format === 'gguf') {
       action = `<button type="button" class="btn btn-sm" data-discover-inspect="${esc(item.repo)}">Files…</button>`;
     } else if (item.repo) {
@@ -4138,21 +4172,46 @@ function renderDiscoverDetail() {
   }
 
   if (!item.repo) {
+    if (item.pirateface?.raw_magnet) {
+      const magStrip = !isActiveDownload(dl)
+        ? `<div class="strip">
+            <button type="button" class="btn btn-sm btn-primary" data-discover-pf-magnet="${esc(item.pirateface.magnet)}">🧲 Download via BitTorrent</button>
+            <button type="button" class="btn btn-sm" data-copy="${esc(item.pirateface.magnet)}">Copy magnet</button>
+            <span class="muted">Static model files only (.gguf, .safetensors, .rad, configs) · scripts excluded.</span>
+          </div>`
+        : '';
+      part('discover-detail').html = header + dlStrip + magStrip + facts([
+        ['Infohash', `<span class="mono">${esc(item.pirateface.infohash)}</span>`],
+        ['Transport', 'BitTorrent DHT + trackers + verified web-seeds'],
+      ]);
+      return;
+    }
     part('discover-detail').html = header + dlStrip;
     return;
   }
   if (!entry || entry.loading) {
-    part('discover-detail').html = `${header}${dlStrip}<p class="empty">Loading verified files for ${esc(item.repo)}…</p>`;
+    const quickPf = item.pirateface && !isActiveDownload(dl)
+      ? `<div class="strip"><button type="button" class="btn btn-sm btn-primary" data-discover-pf-repo="${esc(item.repo)}">🧲 Download via PirateFace BitTorrent</button><button type="button" class="btn btn-sm" data-copy="${esc(item.pirateface.magnet)}">Copy magnet</button></div>`
+      : '';
+    part('discover-detail').html = `${header}${dlStrip}${quickPf}<p class="empty">Loading verified files for ${esc(item.repo)}…</p>`;
     return;
   }
   if (entry.error) {
-    const fallbackP2p = item.swarm_downloadable && !isActiveDownload(dl)
-      ? `<div class="strip"><button type="button" class="btn btn-sm btn-primary" data-discover-p2p="${esc(item.swarm_model_id)}">↓ Download P2P (${esc(fmtSize(item.file_bytes) || 'verified')})</button><span class="muted">Hugging Face lookup unavailable (${esc(entry.error)}).</span></div>`
-      : `<p class="empty"><span class="state" data-tone="err">${esc(entry.error)}</span> <button type="button" class="btn btn-sm" data-discover-retry="${esc(item.repo)}">Retry</button></p>`;
-    part('discover-detail').html = header + dlStrip + fallbackP2p;
+    const fallbackPf = item.pirateface && !isActiveDownload(dl)
+      ? `<div class="strip"><button type="button" class="btn btn-sm btn-primary" data-discover-pf-repo="${esc(item.repo)}">🧲 Download via PirateFace BitTorrent</button><span class="muted">Works even when Hugging Face is down (${esc(entry.error)}).</span></div>`
+      : item.swarm_downloadable && !isActiveDownload(dl)
+        ? `<div class="strip"><button type="button" class="btn btn-sm btn-primary" data-discover-p2p="${esc(item.swarm_model_id)}">↓ Download P2P (${esc(fmtSize(item.file_bytes) || 'verified')})</button><span class="muted">Hugging Face lookup unavailable (${esc(entry.error)}).</span></div>`
+        : `<p class="empty"><span class="state" data-tone="err">${esc(entry.error)}</span> <button type="button" class="btn btn-sm" data-discover-retry="${esc(item.repo)}">Retry</button></p>`;
+    part('discover-detail').html = header + dlStrip + fallbackPf;
     return;
   }
   const { data } = entry;
+  const pfLive = data.pirateface || item.pirateface || null;
+  const pfSeedLabel = pfLive && typeof pfLive.seeders === 'number' ? ` (${plural(pfLive.seeders, 'seeder')})` : '';
+  const pfActionBtn = pfLive && !isActiveDownload(dl)
+    ? `<button type="button" class="btn btn-sm" data-discover-pf-repo="${esc(item.repo)}" title="Download over BitTorrent from PirateFace seeders + verified web-seed">🧲 BitTorrent${esc(pfSeedLabel)}</button>`
+      + (pfLive.magnet ? ` <button type="button" class="btn btn-sm" data-copy="${esc(pfLive.magnet)}">Copy magnet</button>` : '')
+    : '';
   const totalBytes = data.files.reduce((sum, f) => sum + (f.size || 0), 0);
   const ggufs = data.files.filter(f => f.name.toLowerCase().endsWith('.gguf'));
   const rads = data.files.filter(f => f.name.toLowerCase().endsWith('.rad'));
@@ -4163,10 +4222,11 @@ function renderDiscoverDetail() {
   const bundleAction = !multiPick && !item.gated
     ? `<div class="strip">
         <button type="button" class="btn btn-sm btn-primary" data-discover-pull="${esc(item.repo)}" data-discover-rev="${esc(data.commit ?? discoverRevision)}">↓ ${item.swarm_downloadable ? 'Download P2P' : 'Download bundle &amp; seed P2P'} (${esc(fmtSize(totalBytes) || '—')})</button>
-        <span class="muted">${plural(data.files.length, 'safe static file')} · scripts (.py) and pickle files (.bin/.pt) excluded · verified by SHA-256.</span>
+        ${pfActionBtn}
+        <span class="muted">${plural(data.files.length, 'safe static file')} · verified by SHA-256.</span>
       </div>`
     : multiPick
-      ? `<div class="strip"><span class="muted">Pick a quantization file below to download (${plural(rows.length, 'file')} available; verified by official LFS SHA-256 and auto-seeded P2P).</span></div>`
+      ? `<div class="strip"><span class="muted">Pick a quantization file below to download (${plural(rows.length, 'file')} available; verified by official LFS SHA-256).</span><span class="spacer"></span>${pfActionBtn}</div>`
       : '';
 
   const filesTable = rows.length ? `<table><thead><tr>${headerCells(FILES_COLUMNS, filesView, 'data-files-sort')}<th class="fit wide">SHA-256</th>${multiPick ? '<th class="fit">Action</th>' : ''}</tr></thead><tbody>${rows.map(f => {
@@ -4245,9 +4305,52 @@ $('discover-search').addEventListener('keydown', e => {
   discoverSelected = null;
   loadDiscover();
 });
+async function startPirateFaceDownload({ repo = null, magnet = null, filename = null, button = null } = {}) {
+  if (button) button.disabled = true;
+  discoverError = null;
+  try {
+    const res = await api('POST', '/api/pirateface/download', { repo, magnet, filename });
+    if (res.state) applyState(res.state);
+    discoverTab = 'transfers';
+    discoverPaneControl.expand();
+    discoverNotice = `BitTorrent download started for ${repo || 'magnet link'}.`;
+    renderDiscover();
+  } catch (err) {
+    discoverError = err.message;
+    renderDiscoverAlert();
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+$('discover-pf-sync').addEventListener('click', async () => {
+  const btn = $('discover-pf-sync');
+  btn.disabled = true;
+  btn.textContent = '🧲 Syncing magnets…';
+  discoverError = null;
+  try {
+    const res = await api('POST', '/api/pirateface/sync', { force: true });
+    if (res.state) applyState(res.state);
+    const n = res.pirateface?.count ?? 0;
+    discoverNotice = n > 0
+      ? `Synced ${n.toLocaleString()} PirateFace BitTorrent magnets (build ${res.pirateface.build || 'latest'}).`
+      : (res.pirateface?.error ? `PirateFace sync failed: ${res.pirateface.error}` : 'PirateFace magnet index checked.');
+    renderDiscoverAlert();
+    loadDiscover();
+  } catch (err) {
+    discoverError = err.message;
+    renderDiscoverAlert();
+  } finally {
+    btn.disabled = false;
+  }
+});
 $('discover-tbody').addEventListener('click', e => {
   const cancel = e.target.closest('[data-download-cancel]');
   if (cancel) return modelDownloadAction('/api/models/download/cancel', cancel.dataset.downloadCancel, cancel);
+  const pfMag = e.target.closest('[data-discover-pf-magnet]');
+  if (pfMag) return startPirateFaceDownload({ magnet: pfMag.dataset.discoverPfMagnet, button: pfMag });
+  const pfRepo = e.target.closest('[data-discover-pf-repo]');
+  if (pfRepo) return startPirateFaceDownload({ repo: pfRepo.dataset.discoverPfRepo, button: pfRepo });
   const p2p = e.target.closest('[data-discover-p2p]');
   if (p2p) return startDiscoverPull({ swarmModelId: p2p.dataset.discoverP2p, repo: p2p.dataset.discoverRepo || null, button: p2p });
   const pull = e.target.closest('[data-discover-pull]');
@@ -4318,6 +4421,10 @@ wireTablistKeys($('discover-tabs'), tab => {
   renderDiscoverDetail();
 });
 $('discover-detail').addEventListener('click', async e => {
+  const pfMag = e.target.closest('[data-discover-pf-magnet]');
+  if (pfMag) return startPirateFaceDownload({ magnet: pfMag.dataset.discoverPfMagnet, button: pfMag });
+  const pfRepo = e.target.closest('[data-discover-pf-repo]');
+  if (pfRepo) return startPirateFaceDownload({ repo: pfRepo.dataset.discoverPfRepo, button: pfRepo });
   const poolRepo = e.target.closest('[data-discover-pool]')?.dataset.discoverPool;
   if (poolRepo) {
     addPoolModel(poolRepo, state?.settings?.pipeline_swarm || 'auto');

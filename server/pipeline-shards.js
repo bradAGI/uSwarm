@@ -16,6 +16,9 @@ const TOKENIZER_FILES = [
   'vocab.json',
   'merges.txt',
   'tokenizer.model',
+  'tiktoken.model',
+  'chat_template.jinja',
+  'generation_config.json',
 ];
 
 function isSafeFilename(name) {
@@ -37,19 +40,29 @@ export function shardsForLayerRange(indexData, { startLayer, endLayer, numLayers
   }
   const isFirst = startLayer === 0;
   const isLast = endLayer >= numLayers;
-  const needEmbed = isFirst || (isLast && tieWordEmbeddings);
+  const hasMtp = Object.keys(weightMap).some(k => k.toLowerCase().startsWith('mtp.'));
+  const needEmbed = isFirst || (isLast && (tieWordEmbeddings || hasMtp));
   const allShards = new Set();
   const needed = new Set();
 
   for (const [key, shard] of Object.entries(weightMap)) {
     if (!isSafeFilename(shard)) continue;
     allShards.add(shard);
+    const low = key.toLowerCase();
+    // Skip vision-only tower shards on text-only pipeline splits (e.g. Kimi K2.5 MoonViT, Qwen4 Vision).
+    if (low.startsWith('vision_tower.') || low.startsWith('visual.') || low.startsWith('model.visual.') || low.startsWith('vision_model.')) {
+      continue;
+    }
+    // Native MTP head weights (Qwen3.5/Qwen4/GLM-4.5+) belong exclusively on the last stage.
+    if (low.startsWith('mtp.')) {
+      if (isLast) needed.add(shard);
+      continue;
+    }
     const layerIdx = parseLayerIndex(key);
     if (layerIdx !== null) {
       if (layerIdx >= startLayer && layerIdx < endLayer) needed.add(shard);
       continue;
     }
-    const low = key.toLowerCase();
     if (low.includes('embed_tokens') || low.includes('wte')) {
       if (needEmbed) needed.add(shard);
       continue;
@@ -58,11 +71,7 @@ export function shardsForLayerRange(indexData, { startLayer, endLayer, numLayers
       if (isLast) needed.add(shard);
       continue;
     }
-    // Skip vision-only tower shards on text-only pipeline splits (e.g. Kimi K2.5 MoonViT).
-    if (low.startsWith('vision_tower.') || low.startsWith('visual.') || low.startsWith('vision_model.')) {
-      continue;
-    }
-    // Small global metadata / rotary / MTP tensors: include on first/last stage if present.
+    // Small global metadata / rotary tensors: include on first/last stage if present.
     if (isFirst || isLast) needed.add(shard);
   }
 
