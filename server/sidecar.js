@@ -466,6 +466,7 @@ export class Sidecar extends EventEmitter {
       before.pipeline_public_helper !== after.pipeline_public_helper
       || before.pipeline_helper !== after.pipeline_helper
       || before.pipeline_max_vram_gb !== after.pipeline_max_vram_gb
+      || before.pipeline_max_shard_cache_gb !== after.pipeline_max_shard_cache_gb
     ) this.#network.republish();
     this.#sharing.refresh();
     this.emit('changed');

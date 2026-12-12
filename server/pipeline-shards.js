@@ -3,7 +3,7 @@
 // its assigned layer slice [startLayer, endLayer), cutting disk & download size by 50–75%.
 
 import { createWriteStream } from 'node:fs';
-import { mkdir, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -219,4 +219,119 @@ export async function ensureStageShards({
     downloaded,
     skipped,
   };
+}
+
+async function folderStats(dirPath) {
+  let bytes = 0;
+  let newestMtime = 0;
+  let hasSafetensors = false;
+  const walk = async current => {
+    let entries;
+    try {
+      entries = await readdir(current, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const ent of entries) {
+      const full = join(current, ent.name);
+      if (ent.isDirectory()) {
+        await walk(full);
+      } else if (ent.isFile()) {
+        try {
+          const st = await stat(full);
+          bytes += st.size;
+          if (st.mtimeMs > newestMtime) newestMtime = st.mtimeMs;
+          if (ent.name.endsWith('.safetensors') && st.size > 0) hasSafetensors = true;
+        } catch {}
+      }
+    }
+  };
+  await walk(dirPath);
+  return { bytes, newestMtime, hasSafetensors };
+}
+
+function repoFromSlug(slug) {
+  if (typeof slug !== 'string') return null;
+  const raw = slug.startsWith('models--') ? slug.slice('models--'.length) : slug;
+  const idx = raw.indexOf('--');
+  if (idx <= 0 || idx === raw.length - 2) return null;
+  const repo = `${raw.slice(0, idx)}/${raw.slice(idx + 2).replace(/--/g, '-')}`;
+  return /^[\w.-]+\/[\w.-]+$/.test(repo) ? repo : null;
+}
+
+// Lists up to `limit` Hugging Face repo IDs that ALREADY have `.safetensors` shards cached on disk,
+// ordered most-recently-used first, so peers can advertise warm models for 0-second pool boot.
+export async function listCachedShardRepos(dirs, limit = 16) {
+  const roots = (Array.isArray(dirs) ? dirs : [dirs]).filter(Boolean);
+  const found = new Map(); // lowercase repo -> { repo, mtime }
+  const scanRoot = async (rootDir, prefixOnly) => {
+    let entries;
+    try {
+      entries = await readdir(rootDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const ent of entries) {
+      if (!ent.isDirectory()) continue;
+      if (prefixOnly && !ent.name.startsWith('models--')) continue;
+      const repo = repoFromSlug(ent.name);
+      if (!repo) continue;
+      const info = await folderStats(join(rootDir, ent.name));
+      if (!info.hasSafetensors) continue;
+      const key = repo.toLowerCase();
+      const prev = found.get(key);
+      if (!prev || info.newestMtime > prev.mtime) found.set(key, { repo, mtime: info.newestMtime });
+    }
+  };
+  for (const r of roots) {
+    await scanRoot(join(r, 'pipeline-shards'), false);
+    await scanRoot(r, true);
+  }
+  return [...found.values()]
+    .sort((a, b) => b.mtime - a.mtime)
+    .slice(0, limit)
+    .map(item => item.repo);
+}
+
+// Automatically enforces an LRU disk cap on Sidecar's own auto-downloaded layer shard cache
+// (`<modelsDir>/pipeline-shards/*` and `<modelsDir>/models--*`) without ever touching the user's
+// `~/.cache/huggingface` or standalone `.gguf` files.
+export async function enforceShardDiskCap({ modelsDir, maxBytes, preserveDir = null }) {
+  if (!modelsDir || !Number.isFinite(maxBytes) || maxBytes <= 0) {
+    return { totalBytes: 0, evicted: [] };
+  }
+  const keepResolved = preserveDir ? resolve(preserveDir) : null;
+  const buckets = [];
+  const collect = async (rootDir, prefixOnly) => {
+    let entries;
+    try {
+      entries = await readdir(rootDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const ent of entries) {
+      if (!ent.isDirectory()) continue;
+      if (prefixOnly && !ent.name.startsWith('models--')) continue;
+      const full = resolve(join(rootDir, ent.name));
+      const st = await folderStats(full);
+      const preserved = Boolean(keepResolved && (keepResolved === full || keepResolved.startsWith(full + '/') || keepResolved.startsWith(full + '\\')));
+      buckets.push({ path: full, name: ent.name, bytes: st.bytes, mtime: st.newestMtime, preserved });
+    }
+  };
+  await collect(join(modelsDir, 'pipeline-shards'), false);
+  await collect(modelsDir, true);
+
+  let totalBytes = buckets.reduce((sum, b) => sum + b.bytes, 0);
+  if (totalBytes <= maxBytes) return { totalBytes, evicted: [] };
+
+  // Evict least-recently-used shard folders first, skipping the currently active `preserveDir`.
+  const candidates = buckets.filter(b => !b.preserved).sort((a, b) => a.mtime - b.mtime);
+  const evicted = [];
+  for (const item of candidates) {
+    if (totalBytes <= maxBytes) break;
+    await rm(item.path, { recursive: true, force: true }).catch(() => {});
+    totalBytes = Math.max(0, totalBytes - item.bytes);
+    evicted.push(item.name);
+  }
+  return { totalBytes, evicted };
 }

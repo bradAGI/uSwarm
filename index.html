@@ -1151,6 +1151,12 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
           <label class="choice"><input type="checkbox" id="c-pipeline_symmetric_access" data-cluster-setting="pipeline_symmetric_access"><span class="choice-main"><strong>Give contributing machines access to the pooled model</strong><span>Every helper serving layers automatically sees the pooled model in its own Chat and API.</span></span></label>
         </div>
 
+        <label for="c-pipeline_max_shard_cache_gb">Shard disk cache cap</label>
+        <div class="inline">
+          <input type="number" id="c-pipeline_max_shard_cache_gb" data-cluster-setting="pipeline_max_shard_cache_gb" min="0" max="10000" step="5" style="width:90px">
+          <span class="muted">GB (0 = unlimited · auto-evicts oldest downloaded shards so lending never fills your SSD)</span>
+        </div>
+
         <label for="c-pipeline_backend">GPU backend</label>
         <select id="c-pipeline_backend" data-cluster-setting="pipeline_backend">
           <option value="auto">Auto (Apple MLX on Mac, PyTorch CUDA/ROCm elsewhere)</option>
@@ -6755,12 +6761,14 @@ function renderCluster() {
     const publicHelpersOnline = state.peers.filter(p => !shownPeers.has(p.peer_id) && p.gpu_pool?.public);
     const freePublic = publicHelpersOnline.filter(p => !p.gpu_pool.busy);
     const activePublic = stages.filter(s => s.role === 'remote' && publicHelpersOnline.some(p => p.peer_id === s.peer_id));
+    const selModelLow = String(settings.pipeline_model_dir || '').toLowerCase();
+    const isWarmPeer = p => Boolean(selModelLow && Array.isArray(p.gpu_pool?.cached_models) && p.gpu_pool.cached_models.some(r => selModelLow.includes(String(r).toLowerCase())));
     rows.push(`<tr>
       <td class="fit">${activePublic.length ? '<span class="badge badge-ok">Active</span>' : '<span class="badge">Auto</span>'}</td>
       <td><strong>Public Swarm GPUs</strong> <span class="muted">· prompts stay on this device</span></td>
       <td class="fit">Public Swarm</td>
       <td class="fit"><span class="state" data-tone="${freePublic.length || activePublic.length ? 'ok' : ''}">${activePublic.length ? `${plural(activePublic.length, 'GPU')} active` : freePublic.length ? `${plural(freePublic.length, 'GPU')} free` : 'None online'}</span></td>
-      <td class="muted">${publicHelpersOnline.length ? esc(publicHelpersOnline.map(p => `${peerName(p)} (${p.gpu_pool.label})`).join(', ')) : 'Automatically joins available public GPUs for this model'}</td>
+      <td class="muted">${publicHelpersOnline.length ? publicHelpersOnline.map(p => `${esc(peerName(p))} (${esc(p.gpu_pool.label)})${isWarmPeer(p) ? ' <span class="badge badge-ok">⚡ Warm</span>' : ''}`).join(', ') : 'Automatically joins available public GPUs for this model'}</td>
       <td class="fit"><span class="muted">—</span></td>
     </tr>`);
   }
@@ -6796,6 +6804,10 @@ function renderCluster() {
     }
     for (const key of ['pipeline_backend', 'pipeline_python', 'pipeline_model_dir', 'pipeline_draft_dir', 'pipeline_wire_dtype']) {
       if (!savingCluster.has(key) && document.activeElement !== $(`c-${key}`)) $(`c-${key}`).value = settings[key] ?? '';
+    }
+    const shardCapInput = $('c-pipeline_max_shard_cache_gb');
+    if (shardCapInput && !savingCluster.has('pipeline_max_shard_cache_gb') && document.activeElement !== shardCapInput) {
+      shardCapInput.value = String(settings.pipeline_max_shard_cache_gb ?? 50);
     }
     const memInput = $('c-pipeline_max_vram_gb');
     if (memInput && !savingCluster.has('pipeline_max_vram_gb') && document.activeElement !== memInput) {

@@ -1279,3 +1279,63 @@ test('Swarm Ratio: computePayoutShares weights layers × measured GPU speed and 
   assert.ok(weighted.find(e => e.peer_id === 'fast4090').share_bps > 6500);
   assert.ok(weighted.find(e => e.peer_id === 'slowgpu').share_bps < 3500);
 });
+
+test('Warm-Shard Preference & LRU Disk Cap: evicts oldest shards past cap and prefers peers with warm cached shards', async t => {
+  const { enforceShardDiskCap, listCachedShardRepos } = await import('../../server/pipeline-shards.js');
+  const { mkdir, writeFile, utimes } = await import('node:fs/promises');
+  const tmpModels = await mkdtemp(join(tmpdir(), 'sidecar-lru-'));
+  t.after(() => rm(tmpModels, { recursive: true, force: true }));
+
+  // Create 3 cached shard folders of 100 KB each with distinct timestamps (oldest -> newest)
+  const makeBucket = async (slug, ageSec) => {
+    const dir = join(tmpModels, 'pipeline-shards', slug, 'main');
+    await mkdir(dir, { recursive: true });
+    const f = join(dir, 'model-00001.safetensors');
+    await writeFile(f, Buffer.alloc(100_000, 1));
+    const ts = new Date(Date.now() - ageSec * 1000);
+    await utimes(f, ts, ts);
+    return dir;
+  };
+  await makeBucket('OrgA--OldModel-70B', 300);
+  await makeBucket('OrgB--MidModel-32B', 150);
+  const activeDir = await makeBucket('OrgC--WarmModel-35B', 10);
+
+  const beforeRepos = await listCachedShardRepos([tmpModels]);
+  assert.deepEqual(beforeRepos, ['OrgC/WarmModel-35B', 'OrgB/MidModel-32B', 'OrgA/OldModel-70B']);
+
+  // Enforce a 220 KB cap while preserving activeDir -> evicts ONLY the oldest bucket (OrgA--OldModel-70B)!
+  const res = await enforceShardDiskCap({ modelsDir: tmpModels, maxBytes: 220_000, preserveDir: activeDir });
+  assert.deepEqual(res.evicted, ['OrgA--OldModel-70B']);
+  const afterRepos = await listCachedShardRepos([tmpModels]);
+  assert.deepEqual(afterRepos, ['OrgC/WarmModel-35B', 'OrgB/MidModel-32B']);
+
+  // Warm-first peer selection: among two public helpers, the peer advertising cached_models for the target model is selected first!
+  const relay = await startRelay(t);
+  const coldCache = await mkdtemp(join(tmpdir(), 'sidecar-cold-'));
+  const warmCache = await mkdtemp(join(tmpdir(), 'sidecar-warm-'));
+  t.after(() => Promise.all([rm(coldCache, { recursive: true, force: true }), rm(warmCache, { recursive: true, force: true })]));
+  const warmSnap = await createFakeSnapshot(warmCache, 'TestOrg/Warm-70B', '1111aaaa2222bbbb', 12);
+  await writeFile(join(warmSnap, 'shard-00001.safetensors'), Buffer.alloc(1024, 2));
+
+  const coldHelper = await startNode(t, { ...ALONE, nostr_relays: [relay.url], nickname: 'ColdGPU', pipeline_public_helper: true, pipeline_model_dir: warmSnap }, undefined, {
+    pipelineWorkerCommand: MOCK_WORKER,
+    hfCacheDir: coldCache,
+  });
+  const warmHelper = await startNode(t, { ...ALONE, nostr_relays: [relay.url], nickname: 'WarmGPU', pipeline_public_helper: true }, undefined, {
+    pipelineWorkerCommand: MOCK_WORKER,
+    hfCacheDir: warmCache,
+  });
+  const head = await startNode(t, { ...ALONE, nostr_relays: [relay.url], nickname: 'WarmHead', pipeline_model_dir: warmSnap }, undefined, {
+    pipelineWorkerCommand: MOCK_WORKER,
+    hfCacheDir: warmCache,
+  });
+
+  // Verify Head sees warmHelper advertising 'TestOrg/Warm-70B' in gpu_pool.cached_models!
+  await stateWhen(head, s => s.peers.some(p => p.peer_id === warmHelper.sidecar.peerId && p.gpu_pool?.cached_models?.includes('TestOrg/Warm-70B')));
+  await stateWhen(head, s => s.peers.some(p => p.peer_id === coldHelper.sidecar.peerId && p.gpu_pool?.public === true));
+
+  // Starting with stagesPerReplica=2 (1 helper active, 1 standby) MUST pick WarmGPU first!
+  const started = await request(head, 'POST', '/api/pipeline/start', { stagesPerReplica: 2 });
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  assert.equal(started.body.pipeline.stages[1].peer_id, warmHelper.sidecar.peerId);
+});

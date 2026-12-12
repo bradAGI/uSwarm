@@ -50,7 +50,7 @@ import {
   writeIrohFrame,
 } from './pipeline-wire.js';
 import { PipelineAutoTuner, orderHelpersByRtt, planHybridTopology } from './pipeline-tuner.js';
-import { ensureModelMetadata, ensureStageShards } from './pipeline-shards.js';
+import { enforceShardDiskCap, ensureModelMetadata, ensureStageShards, listCachedShardRepos } from './pipeline-shards.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const RAW_STAGE_SERVER = resolve(HERE, '../workers/pipeline/stage_server.py');
@@ -1286,6 +1286,7 @@ export class PipelineCluster extends EventEmitter {
   #run = null; // { bridge, replicas, modelInfo, helpers, standbyHelpers, startOpts, failoverCount, recoveryPromise }
   #waiting = null; // { modelInfo, swarm, isGroupScope, startOpts, neededGb, localGb }
   #promoting = false;
+  #cachedModels = []; // HF repo IDs already having .safetensors shards warm on disk
   #lastStats = null; // { tokens_per_second, first_token_ms, speculative_accept_rate }
   #helping = new Map(); // peerId -> { worker, start_layer, end_layer, model, backend, device }
   #queue = Promise.resolve();
@@ -1311,6 +1312,24 @@ export class PipelineCluster extends EventEmitter {
     network.handleStream(COOP_MAGIC, (peerId, stream) => this.#handleCoopStream(peerId, stream));
     network.on('gone', peerId => this.#peerGone(peerId));
     network.on('changed', () => this.#maybePromoteWaiting());
+    this.#refreshCachedModels().catch(() => {});
+  }
+
+  #maxShardCacheBytes() {
+    const gb = Number(this.#settings.get('pipeline_max_shard_cache_gb') ?? 50);
+    return Number.isFinite(gb) && gb > 0 ? Math.round(gb * (1024 ** 3)) : 0;
+  }
+
+  async #refreshCachedModels() {
+    const dirs = [this.#modelsDir?.(), this.#hfCacheDir].filter(Boolean);
+    const next = await listCachedShardRepos(dirs, 16);
+    const changed = next.length !== this.#cachedModels.length || next.some((v, i) => v !== this.#cachedModels[i]);
+    this.#cachedModels = next;
+    if (changed) {
+      this.#network.republish?.();
+      this.emit('changed');
+    }
+    return next;
   }
 
   async installEnv() {
@@ -1389,6 +1408,7 @@ export class PipelineCluster extends EventEmitter {
       backend: env?.profile || 'auto',
       vram_mb: this.#advertisedVramMb(),
       busy: this.#helping.size > 0,
+      cached_models: this.#cachedModels,
     };
   }
 
@@ -1407,6 +1427,7 @@ export class PipelineCluster extends EventEmitter {
       backend: env?.profile || 'auto',
       vram_mb: this.#advertisedVramMb(),
       busy: this.#helping.size > 0,
+      cached_models: this.#cachedModels,
     };
   }
 
@@ -1425,6 +1446,8 @@ export class PipelineCluster extends EventEmitter {
         local_gb: Math.max(1, Math.round((this.#advertisedVramMb() || 16384) / 1024)),
       } : null,
       max_vram_gb: Number(this.#settings.get('pipeline_max_vram_gb') || 0),
+      max_shard_cache_gb: Number(this.#settings.get('pipeline_max_shard_cache_gb') ?? 50),
+      cached_models: [...this.#cachedModels],
       system_memory_gb: Math.round(totalmem() / (1024 ** 3)),
       unified_memory: process.platform === 'darwin' && process.arch === 'arm64',
       model: firstReplica?.model ?? w?.modelInfo.modelName ?? null,
@@ -1610,6 +1633,10 @@ export class PipelineCluster extends EventEmitter {
                 const safeSlug = String(frame.meta.repo).replace('/', '--');
                 const rev = String(frame.meta.revision || 'main');
                 const targetDir = join(targetBase, `models--${safeSlug}`, 'snapshots', rev);
+                const maxCacheBytes = this.#maxShardCacheBytes();
+                if (this.#modelsDir() && maxCacheBytes > 0) {
+                  await enforceShardDiskCap({ modelsDir: this.#modelsDir(), maxBytes: maxCacheBytes, preserveDir: targetDir }).catch(() => {});
+                }
                 await ensureStageShards({
                   repo: String(frame.meta.repo),
                   revision: rev,
@@ -1621,6 +1648,10 @@ export class PipelineCluster extends EventEmitter {
                   includeTokenizer: false,
                   origin: frame.meta.shard_origin || undefined,
                 });
+                if (this.#modelsDir() && maxCacheBytes > 0) {
+                  await enforceShardDiskCap({ modelsDir: this.#modelsDir(), maxBytes: maxCacheBytes, preserveDir: targetDir }).catch(() => {});
+                }
+                this.#refreshCachedModels().catch(() => {});
                 modelInfo = await describeModelDir(targetDir);
               } else {
                 throw missingErr;
@@ -1965,6 +1996,10 @@ export class PipelineCluster extends EventEmitter {
         // opening shards (+ Tail shards when shielded + tokenizer) — NEVER the full huge model!
         if (modelInfo.shardOnly && modelInfo.repo) {
           const tie = Boolean(modelInfo.config?.tie_word_embeddings);
+          const maxCacheBytes = this.#maxShardCacheBytes();
+          if (this.#modelsDir() && maxCacheBytes > 0) {
+            await enforceShardDiskCap({ modelsDir: this.#modelsDir(), maxBytes: maxCacheBytes, preserveDir: modelInfo.dir }).catch(() => {});
+          }
           await ensureStageShards({
             repo: modelInfo.repo,
             revision: modelInfo.revision || 'main',
@@ -1989,6 +2024,10 @@ export class PipelineCluster extends EventEmitter {
               ...(shardOrigin ? { origin: shardOrigin } : {}),
             });
           }
+          if (this.#modelsDir() && maxCacheBytes > 0) {
+            await enforceShardDiskCap({ modelsDir: this.#modelsDir(), maxBytes: maxCacheBytes, preserveDir: modelInfo.dir }).catch(() => {});
+          }
+          this.#refreshCachedModels().catch(() => {});
         }
 
         // Auto-discover a verified EAGLE-3 draft head when no manual draft model is configured
@@ -2227,7 +2266,15 @@ export class PipelineCluster extends EventEmitter {
     }
   }
 
-  #collectAutoHelpers(swarmScope) {
+  #peerHasWarmModel(peerId, targetRepo) {
+    if (!targetRepo) return false;
+    const want = String(targetRepo).trim().toLowerCase();
+    const peer = (this.#network.state?.()?.peers ?? []).find(p => p.peer_id === peerId);
+    const list = peer?.gpu_pool?.cached_models;
+    return Array.isArray(list) && list.some(r => String(r).toLowerCase() === want);
+  }
+
+  #collectAutoHelpers(swarmScope, targetRepo = null) {
     const own = this.#settings.get('own_machines');
     const isGroupScope = !['auto', 'public', 'private'].includes(swarmScope);
     const helpers = [];
@@ -2252,19 +2299,25 @@ export class PipelineCluster extends EventEmitter {
         for (const p of (this.#network.publicGpuPoolPeers?.() ?? []).filter(p => !p.gpu_pool?.busy)) addUnique(p.peer_id);
       }
     }
+    if (targetRepo && helpers.length > 1) {
+      // Prefer GPUs that ALREADY have shards for `targetRepo` warm on disk (0-second startup!).
+      const warm = helpers.filter(id => this.#peerHasWarmModel(id, targetRepo));
+      const cold = helpers.filter(id => !warm.includes(id));
+      return [...warm, ...cold];
+    }
     return helpers;
   }
 
   #maybePromoteWaiting() {
     if (!this.#waiting || this.#promoting || this.#run) return;
-    const found = this.#collectAutoHelpers(this.#waiting.swarm);
+    const found = this.#collectAutoHelpers(this.#waiting.swarm, this.#waiting.modelInfo?.repo ?? this.#waiting.modelInfo?.modelName);
     if (!found.length) return;
     this.#promoting = true;
     this.#serially(async () => {
       try {
         const w = this.#waiting;
         if (!w || this.#run) return;
-        let helpers = this.#collectAutoHelpers(w.swarm);
+        let helpers = this.#collectAutoHelpers(w.swarm, w.modelInfo?.repo ?? w.modelInfo?.modelName);
         if (!helpers.length) return;
         const standbyHelpers = [];
         if (!w.startOpts.stagesPerReplica && helpers.length > 4) {
@@ -2347,14 +2400,21 @@ export class PipelineCluster extends EventEmitter {
     const autoSelect = !explicitHelpers && helpers.length === 0;
     const addUnique = id => { if (id && id !== this.#network.peerId && !helpers.includes(id)) helpers.push(id); };
 
+    const modelDir = opts.modelDir ?? opts.model_dir ?? this.#settings.get('pipeline_model_dir');
+    const targetRepoHint = modelDir && /^[\w.-]+\/[\w.-]+$/.test(modelDir)
+      ? modelDir
+      : (() => {
+          const m = /models--([^/\\]+--[^/\\]+)/.exec(String(modelDir || ''));
+          return m ? m[1].replace(/--/, '/') : null;
+        })();
+
     if (autoSelect) {
-      helpers = this.#collectAutoHelpers(swarmScope);
+      helpers = this.#collectAutoHelpers(swarmScope, targetRepoHint);
     } else if (legacyUsePublic && this.#settings.get('public_network')) {
       for (const p of (this.#network.publicGpuPoolPeers?.() ?? []).filter(p => !p.gpu_pool?.busy)) addUnique(p.peer_id);
     }
 
     let standbyHelpers = [...(opts.standbyHelpers ?? opts.standby_helpers ?? [])];
-    const modelDir = opts.modelDir ?? opts.model_dir ?? this.#settings.get('pipeline_model_dir');
     const draftDir = opts.draftDir ?? opts.draft_dir ?? this.#settings.get('pipeline_draft_dir');
     const backend = opts.backend ?? this.#settings.get('pipeline_backend') ?? 'auto';
     const wireDtype = opts.wireDtype ?? opts.wire_dtype ?? this.#settings.get('pipeline_wire_dtype') ?? 'auto';
