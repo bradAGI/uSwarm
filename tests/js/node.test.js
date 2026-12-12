@@ -250,7 +250,7 @@ test('a node without the model is answered by a peer at its posted price, both b
   // With room for one request's worst case but not two, a burst cannot take the consumer past the limit together.
   const usedBefore = consumer.sidecar.state().totals.used;
   const newcomer_credit = usedBefore + 2 * worstCase - 1;
-  await request(provider, 'PUT', '/api/settings', { max_concurrent: BURST, newcomer_credit });
+  await request(provider, 'PUT', '/api/settings', { max_concurrent: BURST, newcomer_credit, idle_seeding: false });
   const crowd = await burst(consumer);
   assert.deepEqual(statuses(crowd), [200, 502]);
   for (const refused of crowd.filter(r => r.status === 502)) assert.ok(refused.body.error.message.includes(CREDIT_REFUSAL));
@@ -716,7 +716,7 @@ const missing = path => assert.rejects(stat(path), { code: 'ENOENT' });
 
 test('a provider tells each peer how much it may spend there, and a request refused for lack of credit says how long a reply that credit holds', { timeout: TIMEOUT_MS }, async t => {
   const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
-  const provider = await startNode(t, { ...pinned(relay), ...sharing(engine), nickname: 'provider' });
+  const provider = await startNode(t, { ...pinned(relay), ...sharing(engine), idle_seeding: false, nickname: 'provider' });
   const consumer = await startNode(t, pinned(relay));
   await offering(consumer, provider);
   const toSpend = state => peerRow(state, idOf(provider))?.credit_to_spend;
@@ -852,7 +852,7 @@ test('credit earned by serving one peer is honored by a peer of that peer, a str
   const a = await startNode(t, { ...swarm, ...shared, nickname: 'a' });
   const b = await startNode(t, { ...swarm, ...kept, nickname: 'b' });
   const cDir = await scratchDir();
-  const c = await startNode(t, { ...swarm, ...kept, nickname: 'c', newcomer_credit: allowance }, cDir);
+  const c = await startNode(t, { ...swarm, ...kept, nickname: 'c', newcomer_credit: allowance, idle_seeding: false }, cDir);
 
   // A serves B, and then B serves C. A and C never deal with each other.
   await offering(b, a);
@@ -980,7 +980,7 @@ test('receipts that colluding peers sign for each other buy them no credit, and 
   const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
   const allowance = 1;
   const honestDir = await scratchDir();
-  const honest = await startNode(t, { ...pinned(relay), ...sharing(engine), newcomer_credit: allowance }, honestDir);
+  const honest = await startNode(t, { ...pinned(relay), ...sharing(engine), newcomer_credit: allowance, idle_seeding: false }, honestDir);
   const [mallory, accomplice] = await Promise.all([joinAsPeer(t, relay.url), joinAsPeer(t, relay.url)]);
   const [link] = await Promise.all([linkTo(mallory, honest), linkTo(accomplice, honest)]);
   const minted = fields => signedReceipt(mallory.identity, accomplice.identity, { timestamp: Date.now(), ...fields });
@@ -1659,4 +1659,33 @@ test('an owner whose copy no peer serves is told when enough peers serve another
     model_id: entry.model_id, name: entry.name, fingerprint: copy, peers: MIN_SUPPORT, basis: 'count', fetch: { repo: 'storytellers/stories-260k', revision },
   });
   assert.deepEqual([own().model_id, own().shared], [MODEL_ID, true]);
+});
+
+test('BitTorrent idle seeding serves public peers past their credit limit while idle and enforces ratio limits under load', { timeout: TIMEOUT_MS }, async t => {
+  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
+  // Provider has default idle_seeding: true and a tiny newcomer_credit (1 base unit, far below any request cost).
+  const provider = await startNode(t, { ...pinned(relay), ...sharing(engine), newcomer_credit: 1, max_concurrent: 2, nickname: 'seeder' });
+  const consumer = await startNode(t, { ...pinned(relay), nickname: 'leecher' });
+  await offering(consumer, provider);
+  assert.equal(provider.sidecar.state().settings.idle_seeding, true);
+
+  // 1) While idle, multiple sequential requests succeed past the credit cap and still record receipts honestly.
+  const first = await askPeers(consumer, MODEL_ID, 12);
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  const second = await askPeers(consumer, MODEL_ID, 12);
+  assert.equal(second.status, 200, JSON.stringify(second.body));
+  await stateWhen(provider, state => state.totals.served >= first.body.sidecar.cost + second.body.sidecar.cost);
+  assert.ok(consumer.sidecar.state().totals.used >= first.body.sidecar.cost + second.body.sidecar.cost);
+
+  // 2) Under concurrent load (2 long requests at once), only the idle slot gets optimistic unchoke;
+  //    the concurrent 2nd request from the 0.00x leecher is turned away for lack of credit/ratio.
+  const burst = await Promise.all([askPeers(consumer, MODEL_ID, LONG_REPLY_TOKENS), askPeers(consumer, MODEL_ID, LONG_REPLY_TOKENS)]);
+  assert.deepEqual(burst.map(r => r.status).sort(), [200, 502]);
+  assert.ok(burst.find(r => r.status === 502).body.error.message.includes(CREDIT_REFUSAL));
+
+  // 3) Turning idle_seeding off restores strict credit-limit enforcement even when idle.
+  await request(provider, 'PUT', '/api/settings', { idle_seeding: false });
+  const strict = await askPeers(consumer, MODEL_ID, 12);
+  assert.equal(strict.status, 502);
+  assert.ok(strict.body.error.message.includes(CREDIT_REFUSAL));
 });

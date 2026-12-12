@@ -679,7 +679,7 @@ test('a chat refused for lack of credit offers a reply that fits, which a peer a
   const swarm = { ...ALONE, nostr_relays: [relay.url] };
   // A provider that gives newcomers little credit, at a pinned price.
   const allowance = 300;
-  const provider = await startNode(t, { ...swarm, ...sharing(engine), price_floor: 1, price_ceiling: 1, spot_check_every: 0, newcomer_credit: allowance, nickname: 'provider' });
+  const provider = await startNode(t, { ...swarm, ...sharing(engine), price_floor: 1, price_ceiling: 1, spot_check_every: 0, newcomer_credit: allowance, idle_seeding: false, nickname: 'provider' });
   const { page, node } = await launchApp(t, { ...swarm, max_price: TOKEN_MAX_PRICE, spot_check_every: 0 });
   await acceptNotice(page);
   const told = await pushedStateWhen(node, state => state.network_models.length > 0 && state.peers[0]?.credit_to_spend === allowance);

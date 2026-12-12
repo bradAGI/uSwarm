@@ -96,6 +96,9 @@ export const DEFAULT_SETTINGS = {
   receipt_credit_cap: DEFAULT_RECEIPT_CREDIT_CAP,
   // Most all peers together may owe us with nothing behind it; past it, newcomers get no credit.
   newcomer_credit_budget: DEFAULT_NEWCOMER_CREDIT_BUDGET,
+  // BitTorrent-style idle seeding: serve public peers freely while idle (0 active requests),
+  // enforcing swarm ratio and credit limits under load or when selling for USDC.
+  idle_seeding: true,
   // Most tokens one peer request may generate.
   max_tokens: 2048,
   // Names of models, as the engines report them, that are offered to peers. A model is private until its owner lists it here.
@@ -311,6 +314,7 @@ const RULES = {
   newcomer_credit: [v => Number.isSafeInteger(v) && v > 0, `Must be a ${WHOLE_CREDIT}, 1 or more`],
   receipt_credit_cap: credits,
   newcomer_credit_budget: credits,
+  idle_seeding: boolean,
   max_tokens: positiveInteger,
   moderation_model: [v => typeof v === 'string' && v.length <= MAX_NAME_LENGTH, `Must be a model name of ${MAX_NAME_LENGTH} characters or less`],
   peer_images: boolean,

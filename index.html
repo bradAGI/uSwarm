@@ -1418,6 +1418,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <label>Defaults</label>
         <div class="choices">
           <label class="choice"><input type="checkbox" id="s-share_new_models"><span class="choice-main"><strong>Share new open-license models automatically</strong><span>Offers each new model whose license allows sharing to peers once it can answer.</span></span></label>
+          <label class="choice"><input type="checkbox" id="s-idle_seeding"><span class="choice-main"><strong>Serve public peers freely while idle (BitTorrent ratio)</strong><span>Allows unlimited requests while your GPU is idle; enforces swarm ratio and credit limits when busy.</span></span></label>
           <label class="choice"><input type="checkbox" id="s-share_model_files"><span class="choice-main"><strong>Let peers download shared model files</strong><span>Connected peers can pull verified weights you share directly from your device.</span></span></label>
           <label class="choice"><input type="checkbox" id="s-seed_models_dir"><span class="choice-main"><strong>Seed downloaded models folder</strong><span>Seeds verified models in your models folder to peers even when no engine has them loaded.</span></span></label>
         </div>
@@ -7437,7 +7438,7 @@ $('settings-form').addEventListener('submit', e => {
 
 // Switches that take effect as soon as they are changed: nothing more is looked up once the
 // owner says no, and models are shared, or not, from the next one an engine lists.
-const INSTANT_SETTINGS = ['license_lookup', 'share_new_models', 'share_model_files', 'seed_models_dir', 'privacy_relay_only'];
+const INSTANT_SETTINGS = ['license_lookup', 'share_new_models', 'idle_seeding', 'share_model_files', 'seed_models_dir', 'privacy_relay_only'];
 for (const key of INSTANT_SETTINGS) {
   $(`s-${key}`).addEventListener('change', async ({ target }) => {
     try {

@@ -1341,14 +1341,18 @@ export class PeerNetwork extends EventEmitter {
     // The prompt's cost is known before anything is generated, so it is set aside with the reply's worst case.
     const worstCase = cost(worstCaseTokens(asked), price);
     // Paired machines and Private Group members share freely with zero credit limits;
-    // Public Swarm peers use BitTorrent-style give-to-get ratio limits.
+    // with BitTorrent-style idle seeding on (default), unpaid public seeders also serve
+    // any peer freely while idle (0 active requests) and enforce ratio/credit limits under load.
     const trustedCoop = this.#settings.get('own_machines').includes(peerId) || this.sharesGroupWith(peerId);
+    const idleUnchoke = !(forSale && this.#cashier.accepting) && this.#settings.get('idle_seeding') && this.#serving.size === 0;
     if (this.#serving.size >= this.#settings.get('max_concurrent')) {
       // Only creditworthy demand at the posted price moves the price.
       if (trustedCoop || this.#accounting.creditLeft(peerId, forSale) >= worstCase) this.#noteDemand(local.model, true);
       return refuse(BUSY_REFUSAL);
     }
-    const release = trustedCoop ? () => {} : this.#accounting.reserve(peerId, worstCase, forSale);
+    const release = trustedCoop
+      ? () => {}
+      : this.#accounting.reserve(peerId, worstCase, forSale) || (idleUnchoke ? () => {} : null);
     if (!release) {
       // The offer and the credit left go out before the refusal, so the peer holds both by the time it is refused.
       if (forSale) {

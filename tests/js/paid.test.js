@@ -34,8 +34,8 @@ const TIMEOUT_MS = 300_000;
 // Nor does it fetch the public sanctions list: a test that wants one fetched serves its own.
 const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [], sanctions_list_url: '' };
 const USDC = 1_000_000;
-// A provider that gives a stranger no credit worth the name: one credit, the least the setting allows.
-const NO_CREDIT = { newcomer_credit: 1 };
+// A provider that gives a stranger no credit worth the name: one credit, strict enforcement even when idle.
+const NO_CREDIT = { newcomer_credit: 1, idle_seeding: false };
 // The owner's statement that the test model may be served for payment; without it the license is unknown.
 const FOR_SALE = { license: 'Terms that allow paid serving', sharing: 'allowed', paid_serving: 'allowed' };
 // How long a buyer waits for the chain to show a transaction; one that was never sent is given up on after this.
