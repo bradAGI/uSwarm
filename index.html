@@ -1099,6 +1099,16 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         </thead>
         <tbody id="pool-tbody" tabindex="0" aria-label="Model swarms"></tbody>
       </table>
+      <div class="empty" id="pool-empty" hidden>
+        <p><strong>No active model swarms yet.</strong></p>
+        <p>Click <strong>＋ Add model</strong> above to pool GPUs for a model too big for one machine, or leave <strong>Lend GPU</strong> on to automatically help peers.</p>
+        <div class="starter-chips" style="margin-top:10px;grid-column:auto">
+          <span class="muted" style="font-size:11.5px">Quick add a big model:</span>
+          <button type="button" class="btn btn-sm" data-quick-pool="Qwen/Qwen3-32B">＋ Qwen/Qwen3-32B (62 GB)</button>
+          <button type="button" class="btn btn-sm" data-quick-pool="Qwen/Qwen4-35B-A3B-FP8">＋ Qwen/Qwen4-35B-A3B-FP8 (56 GB)</button>
+          <button type="button" class="btn btn-sm" data-quick-pool="moonshotai/Kimi-K2.5">＋ moonshotai/Kimi-K2.5 (620 GB)</button>
+        </div>
+      </div>
     </div>
     <div class="splitter" id="pool-splitter" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize GPU Pool details pane" title="Drag or use ↑/↓ to resize details pane"></div>
     <div class="pane" id="pool-pane">
@@ -6538,25 +6548,20 @@ const SHARD_ONLY_POOL_PRESETS = [
   { repo: 'deepseek-ai/DeepSeek-V3', label: 'deepseek-ai/DeepSeek-V3 · 671B (~680 GB)', gb: 680, layers: 61 },
   { repo: 'Qwen/Qwen3-0.6B', label: 'Qwen/Qwen3-0.6B · 28L (~2 GB smoke test)', gb: 2, layers: 28 },
 ];
-const POOL_MODELS_STORAGE_KEY = 'sidecar_pool_models';
-const DEFAULT_POOL_MODELS = [
-  { repo: 'Qwen/Qwen3-32B', swarm: 'auto' },
-  { repo: 'Qwen/Qwen4-35B-A3B-FP8', swarm: 'auto' },
-  { repo: 'moonshotai/Kimi-K2.5', swarm: 'auto' },
-];
+const POOL_MODELS_STORAGE_KEY = 'sidecar_pool_models_v2';
 let selectedPoolRepo = '';
 
 function loadPoolModels() {
   try {
     const raw = JSON.parse(localStorage.getItem(POOL_MODELS_STORAGE_KEY) || 'null');
-    if (Array.isArray(raw) && raw.length) {
+    if (Array.isArray(raw)) {
       return raw.filter(m => m && typeof m.repo === 'string' && m.repo.trim()).map(m => ({
         repo: m.repo.trim(),
         swarm: typeof m.swarm === 'string' && m.swarm ? m.swarm : 'auto',
       }));
     }
   } catch {}
-  return DEFAULT_POOL_MODELS.map(m => ({ ...m }));
+  return [];
 }
 function savePoolModels(list) {
   try { localStorage.setItem(POOL_MODELS_STORAGE_KEY, JSON.stringify(list)); } catch {}
@@ -6576,7 +6581,7 @@ function addPoolModel(repo, swarm = 'auto') {
 }
 function removePoolModel(repo) {
   const list = loadPoolModels().filter(m => m.repo !== repo);
-  savePoolModels(list.length ? list : DEFAULT_POOL_MODELS.slice(0, 1));
+  savePoolModels(list);
   if (selectedPoolRepo === repo) selectedPoolRepo = list[0]?.repo || '';
 }
 function estimateModelGb(repo, pipeline) {
@@ -6763,28 +6768,50 @@ function renderCluster() {
     }
   }
 
-  // Build 1-row-per-model-swarm list (Concept A classic µTorrent list)
-  const poolModels = loadPoolModels();
+  // Build REAL model-swarm rows only: user-added models, active/waiting pipeline,
+  // sessions this device is currently seeding, and live warm swarms advertised by connected peers.
+  const savedModels = loadPoolModels();
   const configuredRepo = (settings.pipeline_model_dir || '').trim();
   const activePipelineRepo = (pipeline?.status && pipeline.status !== 'stopped' && pipeline.status !== 'failed')
     ? (configuredRepo || pipeline.waiting?.model || pipeline.model || '')
     : '';
-  let listChanged = false;
-  if (configuredRepo && !poolModels.some(m => m.repo === configuredRepo)) {
-    poolModels.unshift({ repo: configuredRepo, swarm: settings.pipeline_swarm || 'auto' });
-    listChanged = true;
-  } else if (configuredRepo) {
-    const entry = poolModels.find(m => m.repo === configuredRepo);
-    if (entry && settings.pipeline_swarm && entry.swarm !== settings.pipeline_swarm) {
-      entry.swarm = settings.pipeline_swarm;
-      listChanged = true;
+  const poolMap = new Map();
+  const upsertRow = (repo, swarm, flags = {}) => {
+    const clean = String(repo || '').trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    const prev = poolMap.get(key);
+    if (prev) {
+      if (flags.userAdded) prev.userAdded = true;
+      if (flags.helping) prev.helping = true;
+      if (flags.warmPeers) prev.warmPeers = Math.max(prev.warmPeers || 0, flags.warmPeers);
+      return;
+    }
+    poolMap.set(key, { repo: clean, swarm: swarm || 'auto', userAdded: Boolean(flags.userAdded), helping: Boolean(flags.helping), warmPeers: flags.warmPeers || 0 });
+  };
+  if (activePipelineRepo) upsertRow(activePipelineRepo, settings.pipeline_swarm || 'auto', { userAdded: true });
+  for (const h of (pipeline?.helping ?? [])) {
+    if (h?.model) upsertRow(h.model, 'auto', { helping: true });
+  }
+  for (const m of savedModels) upsertRow(m.repo, m.swarm, { userAdded: true });
+  // Discover real peer-seeded (warm-cached) model swarms from connected GPU pool peers
+  const warmCounts = new Map();
+  for (const p of state.peers) {
+    if (!p.gpu_pool?.public && !p.gpu_pool?.private) continue;
+    for (const r of (p.gpu_pool.cached_models ?? [])) {
+      const clean = String(r || '').trim();
+      if (!clean) continue;
+      warmCounts.set(clean, (warmCounts.get(clean) || 0) + 1);
     }
   }
-  if (listChanged) savePoolModels(poolModels);
-  if (!selectedPoolRepo || !poolModels.some(m => m.repo === selectedPoolRepo)) {
-    selectedPoolRepo = activePipelineRepo || configuredRepo || poolModels[0]?.repo || '';
+  for (const [repo, count] of warmCounts) {
+    upsertRow(repo, 'auto', { warmPeers: count });
   }
-  const selectedEntry = poolModels.find(m => m.repo === selectedPoolRepo) || poolModels[0] || null;
+  const poolModels = [...poolMap.values()];
+  if (!selectedPoolRepo || !poolModels.some(m => m.repo === selectedPoolRepo)) {
+    selectedPoolRepo = activePipelineRepo || poolModels[0]?.repo || '';
+  }
+  const selectedEntry = poolModels.find(m => m.repo === selectedPoolRepo) || null;
   const selectedSwarm = selectedEntry?.swarm || settings.pipeline_swarm || 'auto';
   const swarmSel = $('c-pipeline_swarm');
   if (swarmSel) {
@@ -6859,15 +6886,17 @@ function renderCluster() {
     if (isRunning) { statusTone = 'ok'; statusLabel = 'Running'; }
     else if (isStarting) { statusTone = 'peer'; statusLabel = 'Starting…'; }
     else if (isWaiting) { statusTone = 'unverified'; statusLabel = 'Waiting for GPUs'; }
+    else if (entry.helping) { statusTone = 'ok'; statusLabel = 'Seeding layers'; }
     else if (readyEnough) { statusTone = 'ok'; statusLabel = 'Ready'; }
     else { statusTone = 'kept'; statusLabel = `Needs +${Math.max(1, neededGb - availGb)} GB`; }
 
+    const warmBadge = entry.warmPeers > 0 ? ` <span class="badge badge-ok" title="${esc(plural(entry.warmPeers, 'peer'))} already cached shards for this model">⚡ Warm</span>` : '';
     const speedText = isRunning && pipeline?.metrics?.tokens_per_second
       ? `${pipeline.metrics.tokens_per_second} tok/s`
       : '—';
 
     return `<tr data-pool-repo="${esc(entry.repo)}" aria-selected="${isSelected}">
-      <td><strong>${esc(poolModelDisplayName(entry.repo))}</strong></td>
+      <td><strong>${esc(poolModelDisplayName(entry.repo))}</strong>${warmBadge}</td>
       <td class="fit">${esc(swarmDisplayName(entry.swarm))}</td>
       <td><span class="pool-vram-cell"><span class="pool-bar" data-tone="${barTone}"><i style="width:${Math.max(6, pct)}%"></i></span><span class="pool-bar-text">${esc(vramText)}</span></span></td>
       <td class="fit"><span class="state" data-tone="${statusTone}">${esc(statusLabel)}</span></td>
@@ -6876,6 +6905,7 @@ function renderCluster() {
     </tr>`;
   });
   part('pool-tbody').html = modelRows.join('');
+  $('pool-empty').hidden = poolModels.length > 0;
 
   // Render Bottom Inspector: GPUs & Layers (Concept A µTorrent piece-map bars)
   const isSelActive = Boolean(selectedEntry && activePipelineRepo && (selectedEntry.repo === activePipelineRepo || selectedEntry.repo === configuredRepo));
@@ -6981,10 +7011,10 @@ function renderCluster() {
   }
   part('pool-gpu-list').html = gpuRows.join('');
 
-  // Show Remove button for non-running rows when >1 model in list
+  // Show Remove button for user-added non-active rows
   const removeBtn = $('pool-remove-model');
   if (removeBtn) {
-    removeBtn.hidden = poolModels.length <= 1 || isSelActive;
+    removeBtn.hidden = !selectedEntry || !selectedEntry.userAdded || isSelActive;
   }
 
   // Legacy LAN RPC controls in Tuning tab
@@ -7192,10 +7222,24 @@ $('pool-gpu-list').addEventListener('click', e => {
   const without = list => list.filter(id => id !== peerId);
   saveCluster({ own_machines: without(state.settings.own_machines), cluster_helpers: without(state.settings.cluster_helpers), pipeline_helpers: without(state.settings.pipeline_helpers ?? []) });
 });
-$('pool-remove-model').addEventListener('click', () => {
+$('pool-remove-model').addEventListener('click', async () => {
   if (!selectedPoolRepo) return;
-  removePoolModel(selectedPoolRepo);
-  renderCluster();
+  const removed = selectedPoolRepo;
+  removePoolModel(removed);
+  if (state?.settings?.pipeline_model_dir === removed && (!state.pipeline || state.pipeline.status === 'stopped' || state.pipeline.status === 'failed')) {
+    await saveCluster({ pipeline_model_dir: '' });
+  } else {
+    renderCluster();
+  }
+});
+$('pool-empty').addEventListener('click', async e => {
+  const repo = e.target.closest('[data-quick-pool]')?.dataset.quickPool;
+  if (!repo) return;
+  const swarm = state?.settings?.pipeline_swarm || 'auto';
+  addPoolModel(repo, swarm);
+  const active = state?.pipeline?.status === 'running' || state?.pipeline?.status === 'waiting' || state?.pipeline?.status === 'starting';
+  if (!active) await saveCluster({ pipeline_model_dir: repo, pipeline_swarm: swarm });
+  else renderCluster();
 });
 $('pool-mem-presets').addEventListener('click', e => {
   const btn = e.target.closest('[data-mem-cap]');
@@ -7300,12 +7344,14 @@ $('cluster-pair-code').addEventListener('keydown', e => {
 $('cluster-start').addEventListener('click', () => clusterAction('/api/cluster/start', {}, 'Cluster started'));
 $('cluster-stop').addEventListener('click', () => clusterAction('/api/cluster/stop', {}, 'Cluster stopped'));
 $('pipeline-start').addEventListener('click', async () => {
-  const list = loadPoolModels();
-  const entry = list.find(m => m.repo === selectedPoolRepo) || list[0];
-  if (!entry) return showSwarmsStatus('Add a model first', 'err');
+  const repo = selectedPoolRepo;
+  if (!repo) return showSwarmsStatus('Add a model first', 'err');
+  const saved = loadPoolModels().find(m => m.repo === repo);
+  const swarm = saved?.swarm || state?.settings?.pipeline_swarm || 'auto';
+  addPoolModel(repo, swarm);
   const patch = {};
-  if (state?.settings?.pipeline_model_dir !== entry.repo) patch.pipeline_model_dir = entry.repo;
-  if (state?.settings?.pipeline_swarm !== entry.swarm) patch.pipeline_swarm = entry.swarm;
+  if (state?.settings?.pipeline_model_dir !== repo) patch.pipeline_model_dir = repo;
+  if (state?.settings?.pipeline_swarm !== swarm) patch.pipeline_swarm = swarm;
   if (state?.pipeline?.status === 'running' || state?.pipeline?.status === 'waiting') {
     await clusterAction('/api/pipeline/stop', {});
   }
