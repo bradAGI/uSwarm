@@ -117,12 +117,12 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   await settingsSection(page, 'general');
   await answered(page, page.locator('#s-nickname').fill('ada').then(() => page.locator('#s-nickname').blur()));
   await settingsSection(page, 'sharing');
+  await page.locator('#settings-network-advanced > summary').click();
   await answered(page, page.locator('#s-max_concurrent').fill('2').then(() => page.locator('#s-max_concurrent').blur()));
   await answered(page, page.locator('#s-price_floor').fill('1.5').then(() => page.locator('#s-price_floor').blur()));
   await answered(page, page.locator('#s-price_ceiling').fill('6').then(() => page.locator('#s-price_ceiling').blur()));
   await answered(page, page.locator('#s-moderation_model').fill(engine.model).then(() => page.locator('#s-moderation_model').blur()));
   await answered(page, page.locator('#s-max_price').fill('2.5').then(() => page.locator('#s-max_price').blur()));
-  await page.locator('#settings-network-advanced > summary').click();
   // Credit is typed in credits, thousands separators or k and M allowed, and stored in base units.
   const storedAllowance = (await stateOf(node)).settings.newcomer_credit;
   assert.equal(typedCredits(await page.locator('#s-newcomer_credit').inputValue()), storedAllowance);

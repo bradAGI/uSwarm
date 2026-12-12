@@ -263,8 +263,9 @@ async function openClusterSettings(t, node) {
   await page.locator('#disclaimer-accept-btn').click();
   const skip = page.locator('#welcome-skip-btn');
   if (await skip.isVisible()) await skip.click();
+  await page.locator('#nav [data-view="swarms"]').click();
+  await page.locator('#swarms-tb-pair').click();
   await page.locator('#nav [data-view="pool"]').click();
-  await page.locator('#pool-tb-pair').click();
   await page.locator('#pool-tabs [data-pool-tab="advanced"]').click();
   await page.locator('#legacy-rpc-details > summary').click();
   return page;
@@ -292,13 +293,16 @@ test('the owner pairs two machines, lends one, and starts and stops the cluster 
   const { settings } = await stateOf(helper);
   assert.deepEqual([settings.cluster_helper, settings.cluster_interface, settings.cluster_network_trusted], [true, '127.0.0.1', true]);
 
-  // The code one page shows pairs the machine the other page names.
+  // The code one page shows pairs the machine the other page names (under Swarms → My Devices).
+  await helperPage.locator('#nav [data-view="swarms"]').click();
+  await mainPage.locator('#nav [data-view="swarms"]').click();
   await answered(helperPage, '/api/cluster/pairing', helperPage.locator('#cluster-show-code').click());
   const { code } = (await stateOf(helper)).cluster.pairing;
   await mainPage.locator('#cluster-pair-peer').selectOption(helper.peerId);
   await mainPage.locator('#cluster-pair-code').fill(code.toLowerCase());
   await answered(mainPage, '/api/cluster/pair', mainPage.locator('#cluster-pair-code').press('Enter'));
   assert.deepEqual([(await stateOf(main)).settings.own_machines, (await stateOf(helper)).settings.own_machines], [[helper.peerId], [main.peerId]]);
+  await mainPage.locator('#nav [data-view="pool"]').click();
 
   await answered(mainPage, '/api/settings', mainPage.locator('#c-cluster_network_trusted').check());
   await answered(mainPage, '/api/settings', mainPage.locator(`[data-cluster-helper="${helper.peerId}"]`).check());
