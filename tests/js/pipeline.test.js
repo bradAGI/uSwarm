@@ -851,7 +851,7 @@ test('pipeline-env: detects RTX 3090 on Windows, MLX on Apple Silicon, picks uv 
   assert.equal(win3090.profile, 'cuda');
   assert.match(win3090.label, /RTX 3090/);
   assert.equal(win3090.torchBackend, 'auto');
-  assert.deepEqual(win3090.optionalPackages, ['torchao']);
+  assert.deepEqual(win3090.optionalPackages, ['triton-windows', 'torchao']);
 
   const macMlx = await detectPipelineHardware({ platform: 'darwin', arch: 'arm64' });
   assert.equal(macMlx.profile, 'mlx');

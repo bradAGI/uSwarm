@@ -160,7 +160,7 @@ export async function detectPipelineHardware({ platform = process.platform, arch
         label: `NVIDIA CUDA (${gpuName})`,
         torchBackend: 'auto',
         packages: ['torch', 'transformers', 'safetensors', 'numpy'],
-        optionalPackages: ['torchao'],
+        optionalPackages: platform === 'win32' ? ['triton-windows', 'torchao'] : ['torchao'],
       };
     }
   } catch {}

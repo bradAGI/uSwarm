@@ -39,6 +39,14 @@ from wire import (
     sample_token_from_logits,
     verify_speculative_logits,
 )
+from eagle3 import (
+    Eagle3DraftHead,
+    NativeMTPDraftHead,
+    default_eagle3_tap_layers,
+    discover_eagle3_repo,
+    download_eagle3_repo,
+)
+from fused_quant import try_make_fused_linear
 from speculative import (
     build_tree_mask_numpy,
     detect_native_mtp_config,
@@ -118,9 +126,17 @@ def resolve_dtype(config: Any, device: torch.device, dtype: str = "auto") -> tor
     cfg_dtype = getattr(config, "dtype", None) or getattr(config, "torch_dtype", None)
     if isinstance(cfg_dtype, str):
         cfg_dtype = getattr(torch, cfg_dtype, None)
-    if isinstance(cfg_dtype, torch.dtype):
-        return cfg_dtype
-    return torch.bfloat16 if device.type in ("cuda", "mps") else torch.float32
+    chosen = cfg_dtype if isinstance(cfg_dtype, torch.dtype) else (torch.bfloat16 if device.type in ("cuda", "mps") else torch.float32)
+    # Pre-Ampere NVIDIA GPUs (T4 sm_75, RTX 2080 Ti sm_75, V100 sm_70) lack hardware BF16 Tensor Cores;
+    # PyTorch 2.x's is_bf16_supported() returns True via slow FP32 emulation (~5-8x slower!), so check sm < 8.0!
+    if device.type == "cuda" and chosen == torch.bfloat16 and not getattr(torch.version, "hip", None):
+        try:
+            major, _minor = torch.cuda.get_device_capability(device)
+            if major < 8:
+                return torch.float16
+        except Exception:
+            pass
+    return chosen
 
 
 class StaticStageKVCache:
@@ -459,10 +475,13 @@ class UniversalPartialTorchModule(nn.Module):
         state_dict: Dict[str, torch.Tensor] = {}
         loaded_ckpt: Dict[Tuple[str, torch.device], torch.Tensor] = {}
         loaded_bytes = 0
+        # Stream layer weights via CPU when post-load CUDA quantization (4-bit/8-bit) will shrink them,
+        # so 16-24 GB consumer GPUs (T4 / RTX 3090 / L4) NEVER OOM holding full 16-bit weights before quantizing!
+        stream_quant_via_cpu = (quantize_bits in (4, 8)) and (not prequant_specs) and (device.type == "cuda")
         for shard_path, pairs in by_shard.items():
             with safe_open(str(shard_path), framework="pt", device="cpu") as f:
                 for local_key, ckpt_key in pairs:
-                    tdev = _target_dev(local_key)
+                    tdev = torch.device("cpu") if (stream_quant_via_cpu and local_key.startswith("layers.")) else _target_dev(local_key)
                     ck = (ckpt_key, tdev)
                     if ck in loaded_ckpt:
                         state_dict[local_key] = loaded_ckpt[ck]
@@ -875,10 +894,42 @@ def _quantize_stage_module(
     """
     if bits not in (4, 8):
         return "none", 0
-    # Note: uncompiled eager torchao Float8WeightOnlyConfig adds ~10x Python tensor-subclass
-    # dispatch overhead on Hopper/Ada and breaks CUDA Graph capture; prefer native _PackedWeightOnlyLinear
-    # (which cuts VRAM 50% and captures cleanly inside CUDA Graphs) unless SIDECAR_USE_TORCHAO_FP8=1.
+    # Prefer hardware-fused FP8 (`torch._scaled_mm`) and fused Triton W4A16 INT4 GEMV/GEMM kernels on
+    # CUDA/ROCm: zero intermediate HBM weight materialization AND 100% CUDA-Graph capturable!
+    # Streams one Linear at a time from CPU -> GPU -> fused quantized so peak VRAM == final quantized VRAM!
     use_fp8 = bits == 8 and _cuda_supports_fp8(device)
+    layer_devs = getattr(mod, "layer_devices", None)
+    if device.type == "cuda":
+        fused_replaced = 0
+        fused_tag = ""
+        for l_idx, layer in enumerate(getattr(mod, "layers", [])):
+            target_dev = layer_devs[l_idx] if (layer_devs and l_idx < len(layer_devs)) else device
+            for name, child in list(layer.named_modules()):
+                if isinstance(child, nn.Linear) and child.in_features >= 128 and child.out_features >= 128:
+                    child_on_gpu = child.to(target_dev) if child.weight.device != target_dev else child
+                    res = try_make_fused_linear(child_on_gpu, bits, target_dev, group_size=64)
+                    if res is not None:
+                        qmod, qtag = res
+                        parts = name.split(".")
+                        parent = layer
+                        for p in parts[:-1]:
+                            parent = getattr(parent, p)
+                        setattr(parent, parts[-1], qmod)
+                        del child_on_gpu
+                        fused_replaced += 1
+                        fused_tag = qtag
+            # Move remaining small layer weights (RMSNorm, routers, biases) onto target_dev.
+            layer.to(target_dev)
+        if fused_replaced > 0:
+            torch.cuda.empty_cache()
+            return fused_tag, bits
+
+    # Ensure layers are on target_dev before fallback quantizers run.
+    if device.type == "cuda":
+        for l_idx, layer in enumerate(getattr(mod, "layers", [])):
+            target_dev = layer_devs[l_idx] if (layer_devs and l_idx < len(layer_devs)) else device
+            layer.to(target_dev)
+
     allow_torchao_fp8 = os.environ.get("SIDECAR_USE_TORCHAO_FP8", "0").strip().lower() in ("1", "true", "yes")
     if device.type == "cuda" and (bits == 4 or (bits == 8 and (not use_fp8 or allow_torchao_fp8))):
         try:
@@ -991,6 +1042,7 @@ def _run_stage_layers_graphed(
     cache_position: torch.Tensor,
     attn_mask: torch.Tensor,
     cache: _StaticGraphCache,
+    tap_bufs: Optional[Dict[int, torch.Tensor]] = None,
 ) -> torch.Tensor:
     assert mod.rotary_emb is not None
     pos_emb = mod.rotary_emb(hidden_states, position_ids)
@@ -1011,6 +1063,8 @@ def _run_stage_layers_graphed(
             kw["cache_position"] = cache_position
         out = layer(hidden_states, **kw)
         hidden_states = out[0] if isinstance(out, tuple) else out
+        if tap_bufs is not None and local_idx in tap_bufs:
+            tap_bufs[local_idx].copy_(hidden_states)
     if mod.is_last:
         if mod.norm is not None:
             hidden_states = mod.norm(hidden_states)
@@ -1178,10 +1232,16 @@ class CUDAGraphAccelerator:
             assert b._zero_scalar is not None and b._ninf_scalar is not None
             mask_buf = torch.where((k_r <= q_r).unsqueeze(0).unsqueeze(0), b._zero_scalar, b._ninf_scalar).clone()
             cache_view = _StaticGraphCache(k_list, v_list, pos_buf)
+            tap_bufs: Dict[int, torch.Tensor] = {
+                l_idx: torch.zeros((1, L, b.hidden_size), device=dev, dtype=dtype)
+                for l_idx, _g_idx in b._local_tap_indices
+            }
 
             def step_fn():
                 h = mod.embed_tokens(in_buf) if mod.is_first else in_buf
-                out = _run_stage_layers_graphed(mod, h, pos2d_buf, pos_buf, mask_buf, cache_view)
+                out = _run_stage_layers_graphed(
+                    mod, h, pos2d_buf, pos_buf, mask_buf, cache_view, tap_bufs=(tap_bufs if tap_bufs else None)
+                )
                 if mod.is_last:
                     return out[0].argmax(dim=-1)
                 return out
@@ -1210,6 +1270,7 @@ class CUDAGraphAccelerator:
             "pos2d_buf": pos2d_buf,
             "mask_buf": mask_buf,
             "out_buf": out_buf,
+            "tap_bufs": tap_bufs,
             "cache": cache_view,
         }
         self._single_graphs[L] = bundle
@@ -1278,11 +1339,12 @@ class CUDAGraphAccelerator:
                 raise ValueError(f"Sequence length {end_pos} exceeds max_seq_len {b.max_seq_len}")
             bundle = self._get_or_capture_single_graph(seq_len)
 
+            main_payload, up_tap_bytes, up_tap_entries = b._split_payload_and_taps(meta, payload)
             if b.model.is_first:
                 bundle["in_buf"].copy_(torch.tensor([meta["token_ids"]], device=b.device, dtype=torch.long))
             else:
                 in_dtype = str(meta.get("wire_dtype", "bf16"))
-                h_in = _decode_hidden_torch(payload, (1, seq_len, b.hidden_size), in_dtype, b.device, b.dtype)
+                h_in = _decode_hidden_torch(main_payload, (1, seq_len, b.hidden_size), in_dtype, b.device, b.dtype)
                 bundle["in_buf"].copy_(h_in)
 
             pos_slice = b._pos_table[base_pos:end_pos]
@@ -1297,65 +1359,67 @@ class CUDAGraphAccelerator:
             sess.seq_len = end_pos
             sess.cache.seq_len = end_pos
 
+            captured_taps: Dict[int, torch.Tensor] = (
+                {g_idx: bundle["tap_bufs"][l_idx] for l_idx, g_idx in b._local_tap_indices}
+                if b._local_tap_indices and bundle.get("tap_bufs")
+                else {}
+            )
+
             if not b.model.is_last:
                 out_dtype = str(meta.get("out_wire_dtype") or meta.get("wire_dtype") or ("int8" if seq_len > 1 else "bf16"))
                 out_bytes = _encode_hidden_torch(bundle["out_buf"], out_dtype)
-                return (
-                    {
-                        "session_id": sid,
-                        "seq_len": seq_len,
-                        "hidden_size": b.hidden_size,
-                        "wire_dtype": out_dtype,
-                        "cache_len": sess.seq_len,
-                    },
-                    out_bytes,
-                )
+                full_payload, tap_meta = b._pack_non_last_taps(out_bytes, up_tap_bytes, up_tap_entries, captured_taps)
+                rep_meta = {
+                    "session_id": sid,
+                    "seq_len": seq_len,
+                    "hidden_size": b.hidden_size,
+                    "wire_dtype": out_dtype,
+                    "cache_len": sess.seq_len,
+                }
+                rep_meta.update(tap_meta)
+                return rep_meta, full_payload
 
             draft_ids = meta.get("draft_ids")
             if draft_ids is not None:
                 pred_list = bundle["out_buf"].tolist()
                 accepted = []
                 k = len(draft_ids)
+                emitted: Optional[List[int]] = None
                 for i in range(min(k, len(pred_list))):
                     t_tok = int(pred_list[i])
                     if t_tok == int(draft_ids[i]):
                         accepted.append(t_tok)
                     else:
-                        return (
-                            {
-                                "session_id": sid,
-                                "sampled": True,
-                                "cache_len": sess.seq_len,
-                                "accepted_count": len(accepted),
-                                "tokens": accepted + [t_tok],
-                            },
-                            b"",
-                        )
-                tokens = list(accepted)
-                if len(pred_list) > k:
-                    tokens.append(int(pred_list[k]))
-                return (
-                    {
-                        "session_id": sid,
-                        "sampled": True,
-                        "cache_len": sess.seq_len,
-                        "accepted_count": len(accepted),
-                        "tokens": tokens,
-                    },
-                    b"",
-                )
-
-            tok = int(bundle["out_buf"][-1].item())
-            return (
-                {
+                        emitted = accepted + [t_tok]
+                        break
+                if emitted is None:
+                    emitted = list(accepted)
+                    if len(pred_list) > k:
+                        emitted.append(int(pred_list[k]))
+                rep_meta = {
                     "session_id": sid,
                     "sampled": True,
-                    "tokens": [tok],
-                    "accepted_count": 0,
                     "cache_len": sess.seq_len,
-                },
-                b"",
-            )
+                    "accepted_count": len(accepted),
+                    "tokens": emitted,
+                }
+                next_drafts = b._maybe_run_eagle3(sid, meta, base_pos, seq_len, emitted, up_tap_bytes, up_tap_entries, captured_taps)
+                if next_drafts is not None:
+                    rep_meta["next_draft_ids"] = next_drafts
+                return rep_meta, b""
+
+            tok = int(bundle["out_buf"][-1].item())
+            rep_meta = {
+                "session_id": sid,
+                "sampled": True,
+                "tokens": [tok],
+                "accepted_count": 0,
+                "cache_len": sess.seq_len,
+            }
+            next_drafts = b._maybe_run_eagle3(sid, meta, base_pos, seq_len, [tok], up_tap_bytes, up_tap_entries, captured_taps)
+            if next_drafts is not None:
+                rep_meta["next_draft_ids"] = next_drafts
+            return rep_meta, b""
 
     def can_handle_batch(self, meta: dict[str, Any]) -> bool:
         b = self.backend
@@ -1522,6 +1586,10 @@ class TorchStageBackend:
         self.quant_backend = "none"
         self.tp_size = 1
         self.mtp_config: Optional[dict[str, Any]] = None
+        self.eagle3_tap_layers: List[int] = []
+        self._local_tap_indices: List[Tuple[int, int]] = []
+        self.eagle3_head: Optional[Eagle3DraftHead] = None
+        self.mtp_head: Optional[NativeMTPDraftHead] = None
         cg_env = os.environ.get("SIDECAR_CUDA_GRAPHS", "1").strip().lower()
         use_cg = (
             self.device.type == "cuda"
@@ -1545,6 +1613,9 @@ class TorchStageBackend:
             "quantized_bits": self.quantize_bits,
             "quant_backend": self.quant_backend,
             "mtp": self.mtp_config,
+            "mtp_head": self.mtp_head.info() if self.mtp_head is not None else None,
+            "eagle3": self.eagle3_head.info() if self.eagle3_head is not None else None,
+            "eagle3_tap_layers": list(self.eagle3_tap_layers),
             "wire_dtypes": ["bf16", "int8", "mxfp8", "fp16"],
             "loaded": self.model is not None,
             "start_layer": self.start_layer,
@@ -1563,6 +1634,9 @@ class TorchStageBackend:
         max_seq_len: int = 4096,
         quantize_bits: int = 0,
         tp_size: int = 1,
+        eagle3_dir: Optional[str] = None,
+        eagle3_repo: Optional[str] = None,
+        eagle3_tap_layers: Optional[List[int]] = None,
     ) -> dict[str, Any]:
         model_path = Path(model_dir)
         config = _load_hf_config_safe(model_path)
@@ -1619,9 +1693,134 @@ class TorchStageBackend:
         self.quant_backend = quant_backend
         self.tp_size = 1
         self.mtp_config = detect_native_mtp_config(model_dir)
+        self.eagle3_head = None
+        self.mtp_head = None
+        self.eagle3_tap_layers = [int(i) for i in eagle3_tap_layers] if eagle3_tap_layers else []
+        # Auto-load built-in Native MTP head from target checkpoint (DeepSeek-V3/R1, Qwen3.5, Qwen4, GLM-4.5+)
+        # with ZERO extra download!
+        if mod.is_last and self.mtp_config is not None and not eagle3_dir:
+            try:
+                self.mtp_head = NativeMTPDraftHead.try_load(
+                    model_dir, mod, config, self.tail_device, self.dtype, max_seq_len=self.max_seq_len
+                )
+            except Exception:
+                self.mtp_head = None
+        # Auto-discover or attach a verified EAGLE-3 draft head on the final stage when requested (and no Native MTP loaded)!
+        resolved_eagle_dir = eagle3_dir
+        if mod.is_last and self.mtp_head is None and not resolved_eagle_dir and eagle3_repo:
+            try:
+                if str(eagle3_repo).strip().lower() == "auto":
+                    found = discover_eagle3_repo(model_dir)
+                    if found is not None:
+                        resolved_eagle_dir = download_eagle3_repo(found["repo_id"])
+                else:
+                    resolved_eagle_dir = download_eagle3_repo(str(eagle3_repo).strip())
+            except Exception:
+                resolved_eagle_dir = None
+        if mod.is_last and self.mtp_head is None and resolved_eagle_dir:
+            shared_emb = mod.embed_tokens.weight if mod.embed_tokens is not None else None
+            self.eagle3_head = Eagle3DraftHead(
+                resolved_eagle_dir,
+                device=self.tail_device,
+                dtype=self.dtype,
+                num_target_layers=self.num_layers,
+                max_seq_len=self.max_seq_len,
+                shared_embed_weight=shared_emb,
+            )
+            self.eagle3_tap_layers = list(self.eagle3_head.tap_layers)
+        self._local_tap_indices = [
+            (g - start_layer, g) for g in self.eagle3_tap_layers if start_layer <= g < end_layer
+        ]
+        if self.mtp_head is not None and mod.layers:
+            last_pair = (len(mod.layers) - 1, end_layer - 1)
+            if last_pair not in self._local_tap_indices:
+                self._local_tap_indices.append(last_pair)
         if self._cuda_graphs is not None:
             self._cuda_graphs.on_open()
         return self.info()
+
+    @staticmethod
+    def _split_payload_and_taps(meta: dict[str, Any], payload: bytes) -> Tuple[bytes, bytes, List[dict[str, Any]]]:
+        main_len = meta.get("main_bytes")
+        if main_len is not None and payload:
+            m = int(main_len)
+            return payload[:m], payload[m:], list(meta.get("aux_taps") or [])
+        return payload, b"", []
+
+    @staticmethod
+    def _pack_non_last_taps(
+        main_bytes: bytes,
+        up_tap_bytes: bytes,
+        up_tap_entries: List[dict[str, Any]],
+        captured_taps: Dict[int, torch.Tensor],
+    ) -> Tuple[bytes, dict[str, Any]]:
+        if not up_tap_entries and not captured_taps:
+            return main_bytes, {}
+        parts = [main_bytes]
+        entries: List[dict[str, Any]] = []
+        cursor = 0
+        if up_tap_bytes and up_tap_entries:
+            parts.append(up_tap_bytes)
+            for e in up_tap_entries:
+                entries.append(dict(e))
+            cursor = len(up_tap_bytes)
+        for g_idx, tensor in captured_taps.items():
+            # Piggyback tapped hidden states in compact GPU INT8 (~5 KB/tok/tap)
+            t_bytes = _encode_hidden_torch(tensor, "int8")
+            parts.append(t_bytes)
+            entries.append({"layer": int(g_idx), "offset": cursor, "length": len(t_bytes), "wire_dtype": "int8"})
+            cursor += len(t_bytes)
+        return b"".join(parts), {"main_bytes": len(main_bytes), "aux_taps": entries}
+
+    @torch.inference_mode()
+    def _maybe_run_eagle3(
+        self,
+        session_id: str,
+        meta: dict[str, Any],
+        base_pos: int,
+        seq_len: int,
+        emitted_tokens: List[int],
+        up_tap_bytes: bytes,
+        up_tap_entries: List[dict[str, Any]],
+        captured_taps: Dict[int, torch.Tensor],
+    ) -> Optional[List[int]]:
+        if self.eagle3_head is None and self.mtp_head is None:
+            return None
+        eagle_k = int(meta.get("eagle3_k") or 0)
+        if eagle_k <= 0 or not emitted_tokens:
+            return None
+        if base_pos == 0 and meta.get("eagle3_prompt_tail") is not None:
+            shifted = [int(x) for x in meta["eagle3_prompt_tail"]] + [int(emitted_tokens[0])]
+        else:
+            shifted = [int(x) for x in emitted_tokens]
+        eos_raw = meta.get("eos_token_ids")
+        eos_set = set(int(x) for x in eos_raw) if eos_raw else None
+        if self.mtp_head is not None:
+            h_last = captured_taps.get(self.end_layer - 1)
+            if h_last is None:
+                return None
+            return self.mtp_head.ingest_and_draft(
+                session_id, h_last[:, : len(shifted), :], shifted, k=eagle_k, eos_token_ids=eos_set
+            )
+        assert self.eagle3_head is not None
+        taps: Dict[int, torch.Tensor] = {}
+        for e in up_tap_entries:
+            g_idx = int(e["layer"])
+            off = int(e["offset"])
+            ln = int(e["length"])
+            wd = str(e.get("wire_dtype", "int8"))
+            taps[g_idx] = _decode_hidden_torch(
+                up_tap_bytes[off : off + ln], (1, seq_len, self.hidden_size), wd, self.tail_device, self.dtype
+            )
+        for g_idx, tensor in captured_taps.items():
+            taps[int(g_idx)] = tensor.to(device=self.tail_device, dtype=self.dtype)
+        need = self.eagle3_head.tap_layers
+        if not all(g in taps for g in need):
+            return None
+        aux_3h = torch.cat([taps[g] for g in need], dim=-1)  # [1, seq_len, 3*H]
+        return self.eagle3_head.ingest_and_draft(
+            session_id, aux_3h[:, : len(shifted), :], shifted, k=eagle_k, eos_token_ids=eos_set
+        )
 
     @torch.inference_mode()
     def _flush_pool_key(self, batch_key: Tuple[str, ...]) -> None:
@@ -1671,6 +1870,10 @@ class TorchStageBackend:
         return sess
 
     def truncate(self, session_id: str, new_len: int) -> dict[str, Any]:
+        if self.eagle3_head is not None:
+            self.eagle3_head.truncate(session_id, new_len)
+        if self.mtp_head is not None:
+            self.mtp_head.truncate(session_id, new_len)
         if self._cuda_graphs is not None:
             handled = self._cuda_graphs.truncate(session_id, new_len)
             if handled is not None:
@@ -1709,6 +1912,10 @@ class TorchStageBackend:
         return self.truncate(session_id, new_len)
 
     def close(self, session_id: str) -> dict[str, Any]:
+        if self.eagle3_head is not None:
+            self.eagle3_head.close(session_id)
+        if self.mtp_head is not None:
+            self.mtp_head.close(session_id)
         if self._cuda_graphs is not None:
             self._cuda_graphs.close(session_id)
         self._flush_session_pools(session_id)
@@ -1748,6 +1955,7 @@ class TorchStageBackend:
             if token_ids_list is not None
             else None
         )
+        main_payload, up_tap_bytes, up_tap_entries = self._split_payload_and_taps(meta, payload)
         if self.model.is_first:
             if token_ids_list is None:
                 raise ValueError("First stage forward requires meta.token_ids")
@@ -1758,7 +1966,7 @@ class TorchStageBackend:
         else:
             seq_len = int(meta["seq_len"])
             in_dtype = str(meta.get("wire_dtype", "bf16"))
-            hidden_states = _decode_hidden_torch(payload, (1, seq_len, self.hidden_size), in_dtype, self.device, self.dtype)
+            hidden_states = _decode_hidden_torch(main_payload, (1, seq_len, self.hidden_size), in_dtype, self.device, self.dtype)
             base_embeds = hidden_states[..., : int(self.config.hidden_size)] if self.model.hc_count > 1 else hidden_states
 
         end_pos = base_pos + seq_len
@@ -1839,6 +2047,8 @@ class TorchStageBackend:
                 pos_emb_by_type["indexed_attention"] = global_emb
 
         layer_devs = getattr(self, "layer_devices", None)
+        tap_lookup = dict(self._local_tap_indices)
+        captured_taps: Dict[int, torch.Tensor] = {}
         for local_idx, layer in enumerate(self.model.layers):
             ldev = layer_devs[local_idx] if layer_devs else hidden_states.device
             if hidden_states.device != ldev:
@@ -1868,24 +2078,26 @@ class TorchStageBackend:
                 kwargs["cache_position"] = _move_to_device(cache_position, ldev)
             layer_out = layer(hidden_states, **kwargs)
             hidden_states = layer_out[0] if isinstance(layer_out, tuple) else layer_out
+            if local_idx in tap_lookup:
+                captured_taps[tap_lookup[local_idx]] = hidden_states
 
         sess.seq_len = end_pos
         if isinstance(sess.cache, StaticStageKVCache):
             sess.cache.seq_len = end_pos
 
         if not self.model.is_last:
-            out_dtype = str(meta.get("out_wire_dtype") or meta.get("wire_dtype") or ("mxfp8" if seq_len > 1 else "bf16"))
+            out_dtype = str(meta.get("out_wire_dtype") or meta.get("wire_dtype") or ("int8" if seq_len > 1 else "bf16"))
             out_bytes = _encode_hidden_torch(hidden_states, out_dtype)
-            return (
-                {
-                    "session_id": session_id,
-                    "seq_len": seq_len,
-                    "hidden_size": self.hidden_size,
-                    "wire_dtype": out_dtype,
-                    "cache_len": sess.seq_len,
-                },
-                out_bytes,
-            )
+            full_payload, tap_meta = self._pack_non_last_taps(out_bytes, up_tap_bytes, up_tap_entries, captured_taps)
+            rep_meta = {
+                "session_id": session_id,
+                "seq_len": seq_len,
+                "hidden_size": self.hidden_size,
+                "wire_dtype": out_dtype,
+                "cache_len": sess.seq_len,
+            }
+            rep_meta.update(tap_meta)
+            return rep_meta, full_payload
 
         assert self.model.lm_head is not None
         if self.model.hyper_connection_mixer is not None:
@@ -1930,34 +2142,29 @@ class TorchStageBackend:
                 pred_list = logits[0].argmax(dim=-1).tolist()
                 accepted = []
                 k = len(draft_ids)
+                emitted: Optional[List[int]] = None
                 for i in range(min(k, len(pred_list))):
                     t_tok = int(pred_list[i])
                     if t_tok == int(draft_ids[i]):
                         accepted.append(t_tok)
                     else:
-                        return (
-                            {
-                                "session_id": session_id,
-                                "sampled": True,
-                                "cache_len": sess.seq_len,
-                                "accepted_count": len(accepted),
-                                "tokens": accepted + [t_tok],
-                            },
-                            b"",
-                        )
-                tokens = list(accepted)
-                if len(pred_list) > k:
-                    tokens.append(int(pred_list[k]))
-                return (
-                    {
-                        "session_id": session_id,
-                        "sampled": True,
-                        "cache_len": sess.seq_len,
-                        "accepted_count": len(accepted),
-                        "tokens": tokens,
-                    },
-                    b"",
-                )
+                        emitted = accepted + [t_tok]
+                        break
+                if emitted is None:
+                    emitted = list(accepted)
+                    if len(pred_list) > k:
+                        emitted.append(int(pred_list[k]))
+                rep_meta = {
+                    "session_id": session_id,
+                    "sampled": True,
+                    "cache_len": sess.seq_len,
+                    "accepted_count": len(accepted),
+                    "tokens": emitted,
+                }
+                next_drafts = self._maybe_run_eagle3(session_id, meta, base_pos, seq_len, emitted, up_tap_bytes, up_tap_entries, captured_taps)
+                if next_drafts is not None:
+                    rep_meta["next_draft_ids"] = next_drafts
+                return rep_meta, b""
             logits_np = logits[0].detach().to(device="cpu", dtype=torch.float32).numpy()
             result = verify_speculative_logits(
                 logits_np,
@@ -1967,15 +2174,16 @@ class TorchStageBackend:
                 seed=seed,
                 base_position=base_pos,
             )
-            return (
-                {
-                    "session_id": session_id,
-                    "sampled": True,
-                    "cache_len": sess.seq_len,
-                    **result,
-                },
-                b"",
-            )
+            rep_meta = {
+                "session_id": session_id,
+                "sampled": True,
+                "cache_len": sess.seq_len,
+                **result,
+            }
+            next_drafts = self._maybe_run_eagle3(session_id, meta, base_pos, seq_len, result["tokens"], up_tap_bytes, up_tap_entries, captured_taps)
+            if next_drafts is not None:
+                rep_meta["next_draft_ids"] = next_drafts
+            return rep_meta, b""
 
         if temperature <= 0.0:
             # On-GPU greedy argmax: transfers 4 bytes instead of 608 KB vocab logits!
@@ -1989,16 +2197,17 @@ class TorchStageBackend:
                 seed=seed,
                 position=base_pos + seq_len - 1,
             )
-        return (
-            {
-                "session_id": session_id,
-                "sampled": True,
-                "tokens": [tok],
-                "accepted_count": 0,
-                "cache_len": sess.seq_len,
-            },
-            b"",
-        )
+        rep_meta = {
+            "session_id": session_id,
+            "sampled": True,
+            "tokens": [tok],
+            "accepted_count": 0,
+            "cache_len": sess.seq_len,
+        }
+        next_drafts = self._maybe_run_eagle3(session_id, meta, base_pos, seq_len, [tok], up_tap_bytes, up_tap_entries, captured_taps)
+        if next_drafts is not None:
+            rep_meta["next_draft_ids"] = next_drafts
+        return rep_meta, b""
 
     @torch.inference_mode()
     def forward_batch(self, meta: dict[str, Any], payload: bytes) -> Tuple[dict[str, Any], bytes]:

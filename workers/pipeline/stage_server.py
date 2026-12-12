@@ -244,6 +244,12 @@ class StageServer:
             extra: dict[str, Any] = {}
             if self.backend.backend_name == "torch" and "max_seq_len" in meta:
                 extra["max_seq_len"] = int(meta["max_seq_len"])
+            if "eagle3_tap_layers" in meta and meta["eagle3_tap_layers"] is not None:
+                extra["eagle3_tap_layers"] = meta["eagle3_tap_layers"]
+            if self.backend.backend_name == "torch":
+                for ek in ("eagle3_dir", "eagle3_repo"):
+                    if ek in meta and meta[ek] is not None:
+                        extra[ek] = meta[ek]
             if "quantize_bits" in meta:
                 extra["quantize_bits"] = int(meta["quantize_bits"])
             if "tp_size" in meta:
@@ -336,6 +342,15 @@ class StageServer:
                     raise RuntimeError("Tail backend is not open on this stage")
                 out_meta, out_payload = self.tail_backend.forward(meta, payload)
                 return OP_OK, out_meta, out_payload
+            if helper == "discover_eagle3":
+                from eagle3 import default_eagle3_tap_layers, discover_eagle3_repo
+
+                found = discover_eagle3_repo(str(meta.get("model_dir") or ""), repo_id=meta.get("repo_id"))
+                if found is None:
+                    return OP_OK, {"found": False}, b""
+                n_layers = int(meta.get("num_layers") or self.backend.num_layers or 0)
+                taps = default_eagle3_tap_layers(n_layers, found.get("config")) if n_layers > 0 else []
+                return OP_OK, {"found": True, "repo_id": found["repo_id"], "verifier": found.get("verifier"), "tap_layers": taps}, b""
             if helper == "tokenize":
                 ids = self._tokenize_messages(meta["messages"], thinking=meta.get("thinking"))
                 return OP_OK, {"token_ids": ids, "eos_token_ids": sorted(self.eos_token_ids)}, b""
@@ -566,9 +581,12 @@ class StageServer:
                     "out_wire_dtype": meta.get("out_wire_dtype", out_meta["wire_dtype"]),
                     "chain_direct": True,
                 }
+                if "main_bytes" in out_meta:
+                    next_meta["main_bytes"] = out_meta["main_bytes"]
+                    next_meta["aux_taps"] = out_meta["aux_taps"]
                 if not shielded and self._direct_needs_ple_ids and meta.get("token_ids") is not None:
                     next_meta["token_ids"] = meta["token_ids"]
-                safe_keys = ("truncate_to", "compact_tree", "tree_parents") if shielded else ("truncate_to", "compact_tree", "tree_parents", "tree_tokens", "draft_ids", "temperature", "top_p", "seed")
+                safe_keys = ("truncate_to", "compact_tree", "tree_parents") if shielded else ("truncate_to", "compact_tree", "tree_parents", "tree_tokens", "draft_ids", "temperature", "top_p", "seed", "eagle3_k", "eagle3_prompt_tail", "eos_token_ids")
                 for passthrough in safe_keys:
                     if passthrough in meta and meta[passthrough] is not None:
                         next_meta[passthrough] = meta[passthrough]
@@ -580,7 +598,10 @@ class StageServer:
                         "seq_len": out_meta["seq_len"],
                         "wire_dtype": out_meta["wire_dtype"],
                     }
-                    for passthrough in ("truncate_to", "compact_tree", "tree_parents", "tree_tokens", "draft_ids", "temperature", "top_p", "seed"):
+                    if "main_bytes" in out_meta:
+                        tail_meta["main_bytes"] = out_meta["main_bytes"]
+                        tail_meta["aux_taps"] = out_meta["aux_taps"]
+                    for passthrough in ("truncate_to", "compact_tree", "tree_parents", "tree_tokens", "draft_ids", "temperature", "top_p", "seed", "eagle3_k", "eagle3_prompt_tail", "eos_token_ids"):
                         if passthrough in meta and meta[passthrough] is not None:
                             tail_meta[passthrough] = meta[passthrough]
                     out_meta, out_payload = self.tail_backend.forward(tail_meta, out_payload)

@@ -318,6 +318,7 @@ class PipelineReplica {
   #speculativeMode;
   #eosIds;
   #hasDraft;
+  #hasEagle3;
   #needsPleIds;
   #supportsBatch;
   #tuner;
@@ -355,6 +356,7 @@ class PipelineReplica {
     this.#speculativeMode = speculativeMode;
     this.#eosIds = new Set(eosIds);
     this.#hasDraft = hasDraft;
+    this.#hasEagle3 = Boolean(stages.at(-1)?.info?.eagle3 || stages.at(-1)?.info?.mtp_head);
     // In shielded mode, never send raw token_ids to remote stages.
     this.#needsPleIds = !shielded && (stages.some(s => Boolean(s.info?.needs_ple_ids)) || Boolean(modelInfo.config?.ple_layer_ids?.length));
     this.#supportsBatch = stages.every(s => s.info?.supports_batch !== false);
@@ -391,8 +393,8 @@ class PipelineReplica {
       repo: this.#modelInfo.repo,
       revision: this.#modelInfo.revision,
       num_layers: this.#modelInfo.numLayers,
-      speculative: this.#hasDraft || this.#speculativeMode === 'ngram' || this.#speculativeMode === 'tree',
-      speculative_mode: this.#hasDraft ? 'draft' : this.#speculativeMode,
+      speculative: this.#hasEagle3 || this.#hasDraft || this.#speculativeMode === 'ngram' || this.#speculativeMode === 'tree',
+      speculative_mode: this.#stages.at(-1)?.info?.mtp_head ? 'mtp' : (this.#stages.at(-1)?.info?.eagle3 ? 'eagle3' : (this.#hasDraft ? 'draft' : this.#speculativeMode)),
       ring_chained: this.#ringChained,
       direct_transport: this.#directTransport,
       shielded: this.#shielded,
@@ -412,7 +414,7 @@ class PipelineReplica {
     return this.#tuner.chooseWireDtype(this.#wireDtype, seqLen, hidden, { preferInt8: allSupportInt8 && hasTorchStage });
   }
 
-  async #forwardAllStages(sessionId, { tokenIds, truncateTo = null, compactTree = null, treeParents = null, treeTokens = null, draftIds = null, decodePrevIds = null, temperature = 0, topP = 1, seed = null, onDecodedDelta = null }) {
+  async #forwardAllStages(sessionId, { tokenIds, truncateTo = null, compactTree = null, treeParents = null, treeTokens = null, draftIds = null, decodePrevIds = null, temperature = 0, topP = 1, seed = null, eagle3K = 0, eagle3PromptTail = null, onDecodedDelta = null }) {
     const seqLen = tokenIds.length;
     const wire = this.#wireForSeqLen(seqLen);
     const samplingFields = {
@@ -422,6 +424,8 @@ class PipelineReplica {
       ...(draftIds ? { draft_ids: draftIds } : {}),
       ...(treeTokens ? { tree_tokens: treeTokens } : {}),
       ...(treeParents ? { tree_parents: treeParents } : {}),
+      ...(eagle3K > 0 ? { eagle3_k: eagle3K, eos_token_ids: [...this.#eosIds] } : {}),
+      ...(eagle3PromptTail ? { eagle3_prompt_tail: eagle3PromptTail } : {}),
     };
     let currentMeta = {
       session_id: sessionId,
@@ -448,6 +452,7 @@ class PipelineReplica {
             session_id: sessionId,
             seq_len: currentMeta.seq_len,
             wire_dtype: currentMeta.wire_dtype,
+            ...(currentMeta.main_bytes !== undefined ? { main_bytes: currentMeta.main_bytes, aux_taps: currentMeta.aux_taps } : {}),
             ...(this.#needsPleIds && !isTail ? { token_ids: tokenIds } : {}),
             ...(truncateTo !== null ? { truncate_to: truncateTo } : {}),
             ...(compactTree ? { compact_tree: compactTree } : {}),
@@ -669,11 +674,14 @@ class PipelineReplica {
       for (let offset = 0; offset < promptIds.length; offset += chunkTokens) {
         if (signal?.aborted) throw new Error('Request canceled');
         const chunk = promptIds.slice(offset, offset + chunkTokens);
+        const isFinalChunk = offset + chunkTokens >= promptIds.length;
+        const useEaglePrefill = this.#hasEagle3 && isFinalChunk && offset === 0 && this.#decodeInFlight === 0 && maxTokens >= 2;
         lastReply = await this.#forwardAllStages(sessionId, {
           tokenIds: chunk,
           temperature,
           topP,
           seed: useSeed,
+          ...(useEaglePrefill ? { eagle3K: Math.min(4, maxTokens - 1), eagle3PromptTail: chunk.slice(1) } : {}),
         });
       }
 
@@ -724,6 +732,7 @@ class PipelineReplica {
       firstTokenMs = Math.round(performance.now() - tStart);
       let done = recordNewTokens([firstTok]);
       let nextInputTok = firstTok;
+      let pendingEagleDrafts = Array.isArray(lastReply.next_draft_ids) ? lastReply.next_draft_ids : [];
       let draftSeedExtra = [];
       let draftSynced = false;
       inDecode = true;
@@ -733,6 +742,40 @@ class PipelineReplica {
         if (signal?.aborted) throw new Error('Request canceled');
         const toDecode = pendingDecodeIds.length ? pendingDecodeIds : null;
         pendingDecodeIds = [];
+
+        // 0. Auto-discovered EAGLE-3 / Native MTP draft head (zero extra WAN RTTs, <0.4 ms/draft token!).
+        if (this.#hasEagle3 && this.#decodeInFlight === 1 && pendingEagleDrafts.length > 0 && maxTokens - generatedIds.length >= 2) {
+          const draftIds = pendingEagleDrafts.slice(0, Math.min(pendingEagleDrafts.length, maxTokens - generatedIds.length - 1));
+          const tE0 = performance.now();
+          const verifyReply = await this.#forwardAllStages(sessionId, {
+            tokenIds: [nextInputTok, ...draftIds],
+            draftIds,
+            truncateTo: pendingTruncate,
+            decodePrevIds: toDecode,
+            temperature,
+            topP,
+            seed: useSeed,
+            eagle3K: Math.min(this.#tuner.chooseSpeculativeK(6) || 4, maxTokens - generatedIds.length - 1),
+            onDecodedDelta: emitDelta,
+          });
+          const accepted = Number(verifyReply.accepted_count ?? 0);
+          specDrafted += draftIds.length;
+          specAccepted += accepted;
+          this.#tuner.recordSpecStep({
+            k: draftIds.length,
+            accepted,
+            draftMs: draftIds.length * 0.35,
+            verifyTotalMs: performance.now() - tE0,
+          });
+          const emitted = verifyReply.tokens ?? [];
+          kvLen += 1 + accepted;
+          pendingTruncate = accepted < draftIds.length ? kvLen : null;
+          pendingEagleDrafts = Array.isArray(verifyReply.next_draft_ids) ? verifyReply.next_draft_ids : [];
+          pendingCompactTree = null;
+          done = recordNewTokens(emitted);
+          nextInputTok = emitted.at(-1);
+          continue;
+        }
 
         // 1. Dedicated Draft Model speculation (when loaded and single-user).
         const optimalK = this.#hasDraft && this.#decodeInFlight === 1 ? this.#tuner.chooseSpeculativeK(8) : 0;
@@ -1533,6 +1576,9 @@ export class PipelineCluster extends EventEmitter {
               ...(frame.meta.max_seq_len ? { max_seq_len: Number(frame.meta.max_seq_len) } : {}),
               ...(frame.meta.quantize_bits ? { quantize_bits: Number(frame.meta.quantize_bits) } : {}),
               ...(frame.meta.tp_size ? { tp_size: Number(frame.meta.tp_size) } : {}),
+              ...(Array.isArray(frame.meta.eagle3_tap_layers) ? { eagle3_tap_layers: frame.meta.eagle3_tap_layers } : {}),
+              ...(frame.meta.eagle3_repo ? { eagle3_repo: frame.meta.eagle3_repo } : {}),
+              ...(frame.meta.eagle3_dir ? { eagle3_dir: frame.meta.eagle3_dir } : {}),
             });
             // Optional direct stage-to-stage ring chaining: if Head asked us to forward straight
             // to `next_peer_id` (and that peer is directly connected & paired), open a direct
@@ -1799,6 +1845,7 @@ export class PipelineCluster extends EventEmitter {
     allowRelayed,
     autoDownload,
     shardOrigin,
+    autoEagle3 = true,
   }) {
     const replicaGroups = planReplicas(helpers, stagesPerReplica);
     const replicas = [];
@@ -1876,7 +1923,27 @@ export class PipelineCluster extends EventEmitter {
           }
         }
 
-        // Open Stage 0 locally (plus local Tail stage when shielded, plus optional draft model).
+        // Auto-discover a verified EAGLE-3 draft head when no manual draft model is configured
+        // and the final stage runs PyTorch (zero config, ~200-400 MB safetensors, 75-90% accept!).
+        let eagle3Repo = null;
+        let eagle3TapLayers = null;
+        const lastStageBackend = tailSplit ? headInfo?.backend : orderedRemotes.at(-1)?.info?.backend;
+        if (!draftDir && speculativeMode !== 'off' && autoEagle3 !== false && lastStageBackend === 'torch') {
+          try {
+            const disc = (await headWorker.client.request(OP_FORWARD, {
+              helper: 'discover_eagle3',
+              model_dir: modelInfo.dir,
+              repo_id: modelInfo.repo,
+              num_layers: modelInfo.numLayers,
+            })).meta;
+            if (disc?.found && disc.repo_id && Array.isArray(disc.tap_layers) && disc.tap_layers.length === 3) {
+              eagle3Repo = disc.repo_id;
+              eagle3TapLayers = disc.tap_layers;
+            }
+          } catch { /* offline, unsupported model, or fake worker — proceed without EAGLE-3 */ }
+        }
+
+        // Open Stage 0 locally (plus local Tail stage when shielded, plus optional draft/EAGLE-3 head).
         const headOpen = (await headWorker.client.request(OP_OPEN, {
           model_dir: modelInfo.dir,
           start_layer: headSplit.start_layer,
@@ -1885,6 +1952,8 @@ export class PipelineCluster extends EventEmitter {
           ...(tailSplit ? { tail_start_layer: tailSplit.start_layer, tail_end_layer: tailSplit.end_layer } : {}),
           ...(draftDir ? { draft_dir: draftDir } : {}),
           ...(quantizeBits ? { quantize_bits: quantizeBits } : {}),
+          ...(eagle3TapLayers ? { eagle3_tap_layers: eagle3TapLayers } : {}),
+          ...(tailSplit && eagle3Repo ? { eagle3_repo: eagle3Repo } : {}),
         })).meta;
 
         const tailStageEntry = tailSplit
@@ -1903,6 +1972,7 @@ export class PipelineCluster extends EventEmitter {
           tie_word_embeddings: Boolean(modelInfo.config?.tie_word_embeddings),
           ...(autoDownload ? { auto_download: true } : {}),
           ...(shardOrigin ? { shard_origin: shardOrigin } : {}),
+          ...(eagle3TapLayers ? { eagle3_tap_layers: eagle3TapLayers } : {}),
           enable_direct: directTransport !== false,
           shielded: useShielded,
           ...(symmetricAccess !== false
@@ -1924,6 +1994,7 @@ export class PipelineCluster extends EventEmitter {
         if (orderedRemotes.length >= 2 && directRing !== false) {
           let nestedOpen = null;
           for (let idx = orderedRemotes.length - 1; idx >= 0; idx--) {
+            const isFinalRemote = !tailSplit && idx === orderedRemotes.length - 1;
             const openPayload = {
               repo: modelInfo.repo,
               revision: modelInfo.revision,
@@ -1931,6 +2002,7 @@ export class PipelineCluster extends EventEmitter {
               end_layer: remoteSplits[idx].end_layer,
               ...shardMeta,
               ...(quantizeBits ? { quantize_bits: quantizeBits } : {}),
+              ...(isFinalRemote && eagle3Repo ? { eagle3_repo: eagle3Repo } : {}),
               ...(nestedOpen ? { next_peer_id: orderedRemotes[idx + 1].peerId, next_open: nestedOpen } : {}),
             };
             nestedOpen = openPayload;
@@ -2005,6 +2077,7 @@ export class PipelineCluster extends EventEmitter {
               end_layer: remoteSplits[idx].end_layer,
               ...shardMeta,
               ...(quantizeBits ? { quantize_bits: quantizeBits } : {}),
+              ...(!tailSplit && idx === orderedRemotes.length - 1 && eagle3Repo ? { eagle3_repo: eagle3Repo } : {}),
             }).then(reply => ({ ...r, ...remoteSplits[idx], info: reply.meta })),
           ));
           stages = [

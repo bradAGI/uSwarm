@@ -130,7 +130,14 @@ class UniversalPartialMLXModel(nn.Module):
                 pass
         return [KVCache() for _ in range(self.end_layer - self.start_layer)]
 
-    def __call__(self, x: mx.array, cache: List[Any], custom_mask: Optional[mx.array] = None) -> mx.array:
+    def __call__(
+        self,
+        x: mx.array,
+        cache: List[Any],
+        custom_mask: Optional[mx.array] = None,
+        tap_local_indices: Optional[Dict[int, int]] = None,
+        captured_taps: Optional[Dict[int, mx.array]] = None,
+    ) -> mx.array:
         if self.is_first:
             h = self.embed_tokens(x)
             if self.embed_scale is not None:
@@ -153,6 +160,8 @@ class UniversalPartialMLXModel(nn.Module):
         for idx, (layer, c) in enumerate(zip(self.layers, cache)):
             mask = sliding_mask if (self.layer_types and self.layer_types[idx] == "sliding_attention") else full_mask
             h = layer(h, mask, c)
+            if tap_local_indices is not None and captured_taps is not None and idx in tap_local_indices:
+                captured_taps[tap_local_indices[idx]] = h
 
         if not self.is_last:
             return h
@@ -322,6 +331,8 @@ class MLXStageBackend:
         self.quantize_bits = 0
         self.tp_size = 1
         self.mtp_config: Optional[dict[str, Any]] = None
+        self.eagle3_tap_layers: List[int] = []
+        self._local_tap_indices: Dict[int, int] = {}
         self.measured_gbps = _measure_mlx_bandwidth_gbps()
 
     def info(self) -> dict[str, Any]:
@@ -353,6 +364,7 @@ class MLXStageBackend:
         end_layer: int,
         quantize_bits: int = 0,
         tp_size: int = 1,
+        eagle3_tap_layers: Optional[List[int]] = None,
     ) -> dict[str, Any]:
         model_path = Path(model_dir)
         config = load_config(model_path)
@@ -406,6 +418,10 @@ class MLXStageBackend:
         self.quantize_bits = int(quant_cfg["bits"]) if (isinstance(quant_cfg, dict) and "bits" in quant_cfg) else int(quantize_bits)
         self.tp_size = active_tp
         self.mtp_config = detect_native_mtp_config(model_dir)
+        self.eagle3_tap_layers = [int(i) for i in eagle3_tap_layers] if eagle3_tap_layers else []
+        self._local_tap_indices = {
+            g - start_layer: g for g in self.eagle3_tap_layers if start_layer <= g < end_layer
+        }
         return self.info()
 
     def _flush_pool_key(self, batch_key: Tuple[str, ...]) -> None:
@@ -482,6 +498,13 @@ class MLXStageBackend:
         if truncate_to is not None:
             self.truncate(session_id, int(truncate_to))
 
+        main_len = meta.get("main_bytes")
+        if main_len is not None and payload:
+            m = int(main_len)
+            main_payload, up_tap_bytes, up_tap_entries = payload[:m], payload[m:], list(meta.get("aux_taps") or [])
+        else:
+            main_payload, up_tap_bytes, up_tap_entries = payload, b"", []
+
         base_pos = cache[0].offset
         if self.model.is_first:
             token_ids = meta.get("token_ids")
@@ -492,7 +515,7 @@ class MLXStageBackend:
         else:
             seq_len = int(meta["seq_len"])
             in_dtype = str(meta.get("wire_dtype", "bf16"))
-            x = _decode_hidden_mlx(payload, (1, seq_len, self.hidden_size), in_dtype)
+            x = _decode_hidden_mlx(main_payload, (1, seq_len, self.hidden_size), in_dtype)
 
         tree_parents = meta.get("tree_parents")
         custom_mask = None
@@ -500,21 +523,43 @@ class MLXStageBackend:
             mask_bool = build_tree_mask_numpy(tree_parents, base_pos)
             custom_mask = mx.array(mask_bool)
 
-        out = self.model(x, cache, custom_mask=custom_mask)
+        captured_taps: Dict[int, mx.array] = {}
+        out = self.model(
+            x,
+            cache,
+            custom_mask=custom_mask,
+            tap_local_indices=(self._local_tap_indices if self._local_tap_indices else None),
+            captured_taps=captured_taps,
+        )
 
         if not self.model.is_last:
             out_dtype = str(meta.get("out_wire_dtype") or meta.get("wire_dtype") or ("mxfp8" if seq_len > 1 else "bf16"))
             out_bytes = _encode_hidden_mlx(out, out_dtype)
-            return (
-                {
-                    "session_id": session_id,
-                    "seq_len": seq_len,
-                    "hidden_size": self.hidden_size,
-                    "wire_dtype": out_dtype,
-                    "cache_len": cache[0].offset,
-                },
-                out_bytes,
-            )
+            rep_meta: dict[str, Any] = {
+                "session_id": session_id,
+                "seq_len": seq_len,
+                "hidden_size": self.hidden_size,
+                "wire_dtype": out_dtype,
+                "cache_len": cache[0].offset,
+            }
+            if up_tap_entries or captured_taps:
+                parts = [out_bytes]
+                entries = []
+                cursor = 0
+                if up_tap_bytes and up_tap_entries:
+                    parts.append(up_tap_bytes)
+                    for e in up_tap_entries:
+                        entries.append(dict(e))
+                    cursor = len(up_tap_bytes)
+                for g_idx, arr in captured_taps.items():
+                    tb = _encode_hidden_mlx(arr, "int8")
+                    parts.append(tb)
+                    entries.append({"layer": int(g_idx), "offset": cursor, "length": len(tb), "wire_dtype": "int8"})
+                    cursor += len(tb)
+                out_bytes = b"".join(parts)
+                rep_meta["main_bytes"] = len(parts[0])
+                rep_meta["aux_taps"] = entries
+            return rep_meta, out_bytes
 
         temperature = float(meta.get("temperature", 0.0))
         top_p = float(meta.get("top_p", 1.0))
