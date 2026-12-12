@@ -1224,8 +1224,7 @@ test('an owner makes a private group in the page, invites a peer, shares a model
   const ask = () => request(friend, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID, mode: 'p2p' });
   const { page, node } = await launchApp(t, { ...swarm, engines: [engine.url] });
   await acceptNotice(page);
-  await page.locator('#nav [data-view="settings"]').click();
-  await settingsSection(page, 'groups');
+  await page.locator('#nav [data-view="swarms"]').click();
 
   await answered(page, page.locator('#g-public_network').uncheck());
   await page.locator('#g-new-name').fill('Team');

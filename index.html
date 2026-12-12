@@ -897,6 +897,122 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
     </div>
   </section>
 
+  <section class="view" id="view-swarms" hidden>
+    <div id="swarms-form" class="form scroll">
+      <div class="group">
+        <h3 style="padding-top:0;border-top:0">Public Swarm</h3>
+        <label>Status</label>
+        <div class="inline">
+          <span class="state" id="swarms-public-state"></span>
+          <span class="hint" id="swarms-public-note" style="margin:0;grid-column:auto"></span>
+        </div>
+        <label>Public network</label>
+        <div class="choices">
+          <label class="choice"><input type="checkbox" id="g-public_network"><span class="choice-main"><strong>Stay in the public swarm</strong><span>Off, your node announces itself only to your private swarms and turns away every peer that is not a member.</span></span></label>
+        </div>
+      </div>
+
+      <div class="group">
+        <h3>Private Swarms (Groups)</h3>
+        <p class="hint">Invite-only encrypted swarms for friends, teams, or your own machines — no central server required.</p>
+        <label for="g-new-name">Create a private swarm</label>
+        <div class="inline"><input type="text" id="g-new-name" maxlength="48" placeholder="A name, such as Team or Friends"><button type="button" class="btn btn-primary" id="g-create">Create Swarm</button></div>
+        <label for="g-invite-in">Join with an invite</label>
+        <div class="inline"><input type="text" id="g-invite-in" placeholder="sidecar-invite:…" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="g-join">Join</button></div>
+        <label for="g-own-id">Your peer ID</label>
+        <div class="inline"><input type="text" id="g-own-id" readonly><button type="button" class="btn" id="g-copy-id">Copy</button></div>
+        <p class="hint">Send your peer ID to a swarm owner so they can make an invite for you.</p>
+        <div class="groups-list" id="groups-list"></div>
+        <div class="group" id="g-inviting" hidden>
+          <h3>Invite a peer</h3>
+          <label for="g-invite-group">Private swarm</label><select id="g-invite-group"></select>
+          <label for="g-invite-peer">Their peer ID</label>
+          <div class="inline"><input type="text" id="g-invite-peer" placeholder="32 hexadecimal characters" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="g-invite">Make invite</button></div>
+          <label for="g-invite-out">Invite</label>
+          <div class="inline"><input type="text" id="g-invite-out" readonly><button type="button" class="btn" id="g-copy-invite" disabled>Copy</button></div>
+          <p class="hint">It lets in only that peer and holds the swarm's secret, so send it privately.</p>
+        </div>
+      </div>
+
+      <div class="group">
+        <h3>GPU Pools (Apple MLX · NVIDIA CUDA · AMD ROCm)</h3>
+        <p class="hint">Pool multiple GPUs across your paired machines (on LAN or across different networks) to run one large <code>.safetensors</code> model over encrypted pinned TLS 1.3 / iroh QUIC.</p>
+        <label>Paired machines</label><div class="choices" id="cluster-machines"></div>
+        <label for="cluster-pair-peer">Pair a machine</label>
+        <div class="inline"><select id="cluster-pair-peer" aria-label="Connected machine"></select><input type="text" id="cluster-pair-code" placeholder="Code it shows" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="cluster-pair">Pair</button></div>
+        <p class="hint">Press Show a code on the other machine, select it above (verify its peer ID), then type the code.</p>
+        <label>Pairing code</label>
+        <div class="inline"><button type="button" class="btn" id="cluster-show-code">Show a code</button><strong class="mono" id="cluster-code"></strong></div>
+
+        <label>GPU worker runtime</label>
+        <div class="inline">
+          <span class="state" id="pipeline-env-state"></span>
+          <button type="button" class="btn btn-primary" id="pipeline-env-install">Install GPU runtime</button>
+          <button type="button" class="btn" id="pipeline-env-uninstall" hidden>Uninstall</button>
+        </div>
+        <p class="hint" id="pipeline-env-note"></p>
+
+        <label>Contribute this GPU</label>
+        <div class="choices"><label class="choice"><input type="checkbox" id="c-pipeline_helper" data-cluster-setting="pipeline_helper"><span class="choice-main"><strong>Serve pipeline layers for my paired machines</strong><span id="pipeline-helping"></span></span></label></div>
+
+        <label for="c-pipeline_model_dir">Model snapshot folder (.safetensors)</label>
+        <input type="text" id="c-pipeline_model_dir" data-cluster-setting="pipeline_model_dir" placeholder="/path/to/models--Qwen--Qwen3-32B/snapshots/<rev>" spellcheck="false">
+        <label for="c-pipeline_draft_dir">Speculative draft model folder (optional — 3×–5× WAN speedup)</label>
+        <input type="text" id="c-pipeline_draft_dir" data-cluster-setting="pipeline_draft_dir" placeholder="Optional small draft model snapshot (e.g. Qwen3-0.6B)" spellcheck="false">
+
+        <label>Privacy &amp; Co-op access</label>
+        <div class="choices">
+          <label class="choice"><input type="checkbox" id="c-pipeline_shielded" data-cluster-setting="pipeline_shielded"><span class="choice-main"><strong>Shield prompts &amp; replies on this machine (Head-and-Tail)</strong><span>Keeps input embeddings, final layers, and output sampling local so remote helpers only run middle layers and never see raw prompt or output tokens.</span></span></label>
+          <label class="choice"><input type="checkbox" id="c-pipeline_symmetric_access" data-cluster-setting="pipeline_symmetric_access"><span class="choice-main"><strong>Give layer contributors access to the pooled model</strong><span>Every helper serving layers automatically sees the full pooled model in its own Chat and API.</span></span></label>
+        </div>
+
+        <label>Helpers for this pool</label><div class="choices" id="pipeline-helpers"></div>
+        <label>GPU Pool engine</label>
+        <div class="inline"><span class="state" id="pipeline-engine-state"></span><button type="button" class="btn btn-primary" id="pipeline-start">Start pool</button><button type="button" class="btn" id="pipeline-stop">Stop pool</button></div>
+        <p class="hint" id="pipeline-engine-note"></p>
+
+        <details style="grid-column:1 / -1;margin-top:6px">
+          <summary style="cursor:pointer;font-size:12px;color:var(--text-muted)">Advanced pipeline options</summary>
+          <div class="form" style="padding:12px 0 0">
+            <label for="c-pipeline_backend">Stage backend</label>
+            <select id="c-pipeline_backend" data-cluster-setting="pipeline_backend">
+              <option value="auto">Auto (Apple MLX on Mac, PyTorch CUDA/ROCm elsewhere)</option>
+              <option value="mlx">Apple Silicon (MLX Metal)</option>
+              <option value="torch">PyTorch (NVIDIA CUDA / AMD ROCm / MPS / CPU)</option>
+            </select>
+            <label for="c-pipeline_wire_dtype">Activation wire format</label>
+            <select id="c-pipeline_wire_dtype" data-cluster-setting="pipeline_wire_dtype">
+              <option value="auto">Auto (lossless BF16 decode + MXFP8 prefill/speculative)</option>
+              <option value="bf16">Lossless BF16 everywhere</option>
+              <option value="mxfp8">MXFP8 everywhere (48% smaller)</option>
+            </select>
+            <label for="c-pipeline_python">Custom Python worker path</label>
+            <input type="text" id="c-pipeline_python" data-cluster-setting="pipeline_python" placeholder="Auto-managed by Sidecar (leave blank)" spellcheck="false">
+          </div>
+        </details>
+
+        <details style="grid-column:1 / -1;margin-top:4px" id="legacy-rpc-details">
+          <summary style="cursor:pointer;font-size:12px;color:var(--text-muted)">Advanced: Legacy LAN llama.cpp RPC cluster (GGUF, unencrypted)</summary>
+          <div class="form" style="padding:12px 0 0">
+            <p class="banner" id="cluster-warning"><span>llama.cpp's <code>rpc-server</code> has no password of its own. Sidecar starts it only for machines you paired, and only an authenticated tunnel reaches it, but the model's data crosses your network unencrypted. Use on a trusted home or office LAN only, never on public Wi-Fi.</span></p>
+            <label>Network</label>
+            <div class="choices"><label class="choice"><input type="checkbox" id="c-cluster_network_trusted" data-cluster-setting="cluster_network_trusted"><span class="choice-main"><strong>My machines share a network I trust</strong><span>Needed to help or to start a legacy LAN RPC cluster.</span></span></label></div>
+            <label>Help my other machines</label>
+            <div class="choices"><label class="choice"><input type="checkbox" id="c-cluster_helper" data-cluster-setting="cluster_helper"><span class="choice-main"><strong>Lend this machine's memory</strong><span id="cluster-helping"></span></span></label></div>
+            <label for="c-cluster_interface">Listen on</label><select id="c-cluster_interface" data-cluster-setting="cluster_interface"></select>
+            <p class="hint">The LAN interface your other machines reach this one on. rpc-server itself listens on loopback alone.</p>
+            <label>Helpers for this machine</label><div class="choices" id="cluster-helpers"></div>
+            <label for="c-cluster_model">GGUF model file</label><input type="text" id="c-cluster_model" data-cluster-setting="cluster_model" placeholder="/models/model.gguf" spellcheck="false">
+            <label>Legacy RPC engine</label>
+            <div class="inline"><span class="state" id="cluster-engine-state"></span><button type="button" class="btn" id="cluster-start">Start</button><button type="button" class="btn" id="cluster-stop">Stop</button></div>
+            <p class="hint" id="cluster-engine-note"></p>
+          </div>
+        </details>
+      </div>
+    </div>
+    <div class="form-actions"><span class="hint">Changes on this screen apply immediately.</span><span class="status-msg" id="swarms-status" role="status"></span></div>
+  </section>
+
   <section class="view" id="view-peers" hidden>
     <div class="strip strip-alert" id="peers-alert" hidden></div>
     <div class="scroll">
@@ -957,8 +1073,6 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <button type="button" role="tab" data-section="engines">Engines</button>
       <button type="button" role="tab" data-section="sharing">Sharing</button>
       <button type="button" role="tab" data-section="asking">Using peers</button>
-      <button type="button" role="tab" data-section="groups">Groups</button>
-      <button type="button" role="tab" data-section="cluster">Cluster</button>
       <button type="button" role="tab" data-section="keys">API keys</button>
       <button type="button" role="tab" data-section="advanced">Advanced</button>
     </div>
@@ -1066,96 +1180,6 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <label for="s-spot_check_every">Check a provider's answer once every</label>
         <div class="inline"><input type="number" id="s-spot_check_every" min="0" step="1" aria-describedby="s-spot_check_every-unit"><span class="unit" id="s-spot_check_every-unit">requests</span></div>
         <p class="hint">Now and then a peer is sent a short made-up prompt, and its answer compared with another copy of the same model. A peer that answers like other weights is no longer asked. Each check is billed like any request; 0 turns checks off.</p>
-      </div>
-
-      <div class="group" data-section="groups" role="tabpanel" hidden>
-        <label>Public network</label>
-        <div class="choices">
-          <label class="choice"><input type="checkbox" id="g-public_network"><span class="choice-main"><strong>Stay in the public network</strong><span>Off, your node announces itself only to your groups and turns away every peer that is not a member.</span></span></label>
-        </div>
-        <label for="g-own-id">Your peer ID</label>
-        <div class="inline"><input type="text" id="g-own-id" readonly><button type="button" class="btn" id="g-copy-id">Copy</button></div>
-        <p class="hint">To be invited, send it to the group's owner.</p>
-        <label for="g-invite-in">Join with an invite</label>
-        <div class="inline"><input type="text" id="g-invite-in" placeholder="sidecar-invite:…" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="g-join">Join</button></div>
-        <label for="g-new-name">New group</label>
-        <div class="inline"><input type="text" id="g-new-name" maxlength="48" placeholder="A name, such as Family"><button type="button" class="btn" id="g-create">Create</button></div>
-        <div class="groups-list" id="groups-list"></div>
-        <div class="group" id="g-inviting" hidden>
-          <h3>Invite a peer</h3>
-          <label for="g-invite-group">Group</label><select id="g-invite-group"></select>
-          <label for="g-invite-peer">Their peer ID</label>
-          <div class="inline"><input type="text" id="g-invite-peer" placeholder="32 hexadecimal characters" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="g-invite">Make invite</button></div>
-          <label for="g-invite-out">Invite</label>
-          <div class="inline"><input type="text" id="g-invite-out" readonly><button type="button" class="btn" id="g-copy-invite" disabled>Copy</button></div>
-          <p class="hint">It lets in only that peer. It holds the group's secret, so send it privately.</p>
-        </div>
-      </div>
-
-      <div class="group" data-section="cluster" role="tabpanel" hidden>
-        <h3>Run one model across your own machines</h3>
-        <p class="banner" id="cluster-warning"><span>llama.cpp's <code>rpc-server</code> has no password of its own. Sidecar starts it only for machines you paired, and only an authenticated tunnel reaches it, but the model's data crosses your network unencrypted. Use a cluster on a network you trust, such as your home or office LAN, never on public Wi-Fi.</span></p>
-        <label>Network</label>
-        <div class="choices"><label class="choice"><input type="checkbox" id="c-cluster_network_trusted" data-cluster-setting="cluster_network_trusted"><span class="choice-main"><strong>My machines share a network I trust</strong><span>Needed to help or to start a cluster.</span></span></label></div>
-        <label>Your machines</label><div class="choices" id="cluster-machines"></div>
-        <label for="cluster-pair-peer">Pair a machine</label>
-        <div class="inline"><select id="cluster-pair-peer" aria-label="Connected machine"></select><input type="text" id="cluster-pair-code" placeholder="Code it shows" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="cluster-pair">Pair</button></div>
-        <p class="hint">Press Show a code on the other machine, choose it above (verify its peer ID), then type the code. Both machines prove they hold the code without sending it in plain text.</p>
-        <label>Pairing code</label>
-        <div class="inline"><button type="button" class="btn" id="cluster-show-code">Show a code</button><strong class="mono" id="cluster-code"></strong></div>
-        <label>Help my other machines</label>
-        <div class="choices"><label class="choice"><input type="checkbox" id="c-cluster_helper" data-cluster-setting="cluster_helper"><span class="choice-main"><strong>Lend this machine's memory</strong><span id="cluster-helping"></span></span></label></div>
-        <label for="c-cluster_interface">Listen on</label><select id="c-cluster_interface" data-cluster-setting="cluster_interface"></select>
-        <p class="hint">The network your other machines reach this one on. rpc-server itself listens on this machine alone.</p>
-        <label>Helpers for this machine</label><div class="choices" id="cluster-helpers"></div>
-        <label for="c-cluster_model">Model file</label><input type="text" id="c-cluster_model" data-cluster-setting="cluster_model" placeholder="/models/model.gguf" spellcheck="false">
-        <label>Cluster engine</label>
-        <div class="inline"><span class="state" id="cluster-engine-state"></span><button type="button" class="btn" id="cluster-start">Start</button><button type="button" class="btn" id="cluster-stop">Stop</button></div>
-        <p class="hint" id="cluster-engine-note"></p>
-
-        <h3 style="margin-top:20px">Encrypted Pipeline Cluster (Apple MLX · NVIDIA CUDA · AMD ROCm)</h3>
-        <p class="hint">Splits a <code>.safetensors</code> model by layer across your paired machines over encrypted pinned TLS 1.3 / iroh QUIC. Sidecar automatically sets up the right GPU runtime (Apple MLX, NVIDIA CUDA, or AMD ROCm) with zero terminal commands.</p>
-        <label>GPU worker runtime</label>
-        <div class="inline">
-          <span class="state" id="pipeline-env-state"></span>
-          <button type="button" class="btn primary" id="pipeline-env-install">Install GPU runtime</button>
-          <button type="button" class="btn" id="pipeline-env-uninstall" hidden>Uninstall</button>
-        </div>
-        <p class="hint" id="pipeline-env-note"></p>
-        <label>Pipeline helper</label>
-        <div class="choices"><label class="choice"><input type="checkbox" id="c-pipeline_helper" data-cluster-setting="pipeline_helper"><span class="choice-main"><strong>Serve pipeline layers for my paired machines</strong><span id="pipeline-helping"></span></span></label></div>
-        <label for="c-pipeline_model_dir">Model snapshot folder (.safetensors)</label>
-        <input type="text" id="c-pipeline_model_dir" data-cluster-setting="pipeline_model_dir" placeholder="/path/to/models--Qwen--Qwen3-32B/snapshots/<rev>" spellcheck="false">
-        <label for="c-pipeline_draft_dir">Speculative draft model folder (optional — 3×–5× WAN speedup)</label>
-        <input type="text" id="c-pipeline_draft_dir" data-cluster-setting="pipeline_draft_dir" placeholder="Optional small draft model snapshot (e.g. Qwen3-0.6B)" spellcheck="false">
-        <label>Privacy &amp; Co-op access</label>
-        <div class="choices">
-          <label class="choice"><input type="checkbox" id="c-pipeline_shielded" data-cluster-setting="pipeline_shielded"><span class="choice-main"><strong>Shield prompts &amp; replies on this machine (Head-and-Tail)</strong><span>Keeps input embeddings, final layers, and output sampling local so remote helpers only run middle layers and never see raw prompt or output tokens.</span></span></label>
-          <label class="choice"><input type="checkbox" id="c-pipeline_symmetric_access" data-cluster-setting="pipeline_symmetric_access"><span class="choice-main"><strong>Give layer contributors access to the pooled model</strong><span>Every helper serving layers automatically sees the full pooled model in its own Chat and API.</span></span></label>
-        </div>
-        <label>Pipeline helpers for this machine</label><div class="choices" id="pipeline-helpers"></div>
-        <label>Pipeline engine</label>
-        <div class="inline"><span class="state" id="pipeline-engine-state"></span><button type="button" class="btn" id="pipeline-start">Start pipeline</button><button type="button" class="btn" id="pipeline-stop">Stop pipeline</button></div>
-        <p class="hint" id="pipeline-engine-note"></p>
-        <details style="margin-top:10px">
-          <summary style="cursor:pointer;font-size:12px;color:var(--muted)">Advanced pipeline options</summary>
-          <div style="margin-top:8px">
-            <label for="c-pipeline_backend">Stage backend</label>
-            <select id="c-pipeline_backend" data-cluster-setting="pipeline_backend">
-              <option value="auto">Auto (Apple MLX on Mac, PyTorch CUDA/ROCm elsewhere)</option>
-              <option value="mlx">Apple Silicon (MLX Metal)</option>
-              <option value="torch">PyTorch (NVIDIA CUDA / AMD ROCm / MPS / CPU)</option>
-            </select>
-            <label for="c-pipeline_wire_dtype">Activation wire format</label>
-            <select id="c-pipeline_wire_dtype" data-cluster-setting="pipeline_wire_dtype">
-              <option value="auto">Auto (lossless BF16 decode + MXFP8 prefill/speculative)</option>
-              <option value="bf16">Lossless BF16 everywhere</option>
-              <option value="mxfp8">MXFP8 everywhere (48% smaller)</option>
-            </select>
-            <label for="c-pipeline_python">Custom Python worker path (optional override)</label>
-            <input type="text" id="c-pipeline_python" data-cluster-setting="pipeline_python" placeholder="Auto-managed by Sidecar (leave blank)" spellcheck="false">
-          </div>
-        </details>
       </div>
 
       <div class="group" data-section="keys" role="tabpanel" hidden>
@@ -1635,6 +1659,9 @@ function applyState(next) {
     renderModels();
   } else if (currentView === 'discover') {
     renderDiscover();
+  } else if (currentView === 'swarms') {
+    renderGroups();
+    renderCluster();
   } else if (currentView === 'peers') {
     renderPeers();
     renderModeration();
@@ -1646,9 +1673,7 @@ function applyState(next) {
     renderManagedEngine();
     renderEngineChoices();
     renderEngineFolders();
-    renderCluster();
     renderDesktopSettings();
-    renderGroups();
     renderApiKeys();
     renderPrivacyUi();
   } else if (currentView === 'wallet') {
@@ -1842,6 +1867,7 @@ const NAV_ICONS = {
   discover: '<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5l3 3"/>',
   wanted: '<path d="M8 2.5v8M5 7.5l3 3 3-3M3 13h10"/>',
   attention: '<path d="M8 2.5l5.5 10.5h-11zM8 6.5v3M8 11.2v.5"/>',
+  swarms: '<circle cx="8" cy="3.8" r="1.8"/><circle cx="3.8" cy="11.8" r="1.8"/><circle cx="12.2" cy="11.8" r="1.8"/><path d="M7.1 5.4L4.7 10.2M8.9 5.4l2.4 4.8M5.6 11.8h4.8"/>',
   peers: '<circle cx="5.5" cy="5.5" r="2.2"/><circle cx="11" cy="6.5" r="1.8"/><path d="M2 13a3.5 3.5 0 0 1 7 0M9 13a2.7 2.7 0 0 1 5 0"/>',
   leaderboard: '<path d="M3 13V8h3v5M6.5 13V4h3v9M10 13V6.5h3V13"/>',
   activity: '<path d="M2 10.5l3-3 2.5 2 3.5-5 3 3"/>',
@@ -1861,6 +1887,7 @@ const NAV = [
   { view: 'models', filter: WANTED, icon: 'wanted', label: 'Wanted', sub: true, count: () => state.wanted.length },
   { view: 'models', filter: 'attention', icon: 'attention', label: 'Needs attention', brief: 'Attention', sub: true, count: attentionTotal, alert: true },
   { heading: 'Network' },
+  { view: 'swarms', icon: 'swarms', label: 'Swarms', count: () => (state.settings.public_network ? 1 : 0) + (state.groups?.length ?? 0) },
   { view: 'peers', icon: 'peers', label: 'Peers', count: () => state.peers.length },
   { view: 'leaderboard', icon: 'leaderboard', label: 'Leaderboard', short: 'Ranking' },
   { heading: 'Node' },
@@ -1916,13 +1943,15 @@ function switchView(view, filter = modelFilter) {
     renderModelPicker();
     renderSetup();
   }
+  if (view === 'swarms') {
+    renderGroups();
+    renderCluster();
+  }
   if (view === 'settings') {
     renderManagedEngine();
     renderEngineChoices();
     renderEngineFolders();
-    renderCluster();
     renderDesktopSettings();
-    renderGroups();
     renderApiKeys();
     fillSettings();
     renderPrivacyUi();
@@ -5772,7 +5801,7 @@ const clearRefusal = form => {
   for (const field of form.querySelectorAll('[aria-invalid]')) field.removeAttribute('aria-invalid');
 };
 
-const INSTANT_ONLY_SECTIONS = new Set(['engines', 'groups', 'cluster', 'keys']);
+const INSTANT_ONLY_SECTIONS = new Set(['engines', 'keys']);
 
 let lastSettingsSection = 'general';
 
@@ -6089,14 +6118,19 @@ function renderCluster() {
   }
 }
 
+function showSwarmsStatus(message, tone) {
+  $('swarms-status').textContent = message;
+  $('swarms-status').className = `status-msg ${tone}`;
+}
+
 // Each cluster setting takes effect as soon as it is changed.
 async function saveCluster(patch, keys = Object.keys(patch)) {
   for (const key of keys) savingCluster.add(key);
   try {
     applyState(await api('PUT', '/api/settings', patch));
-    showSettingsStatus('Settings saved', 'ok');
+    showSwarmsStatus('Saved', 'ok');
   } catch (err) {
-    showSettingsStatus(Object.values(err.errors ?? {}).join('; ') || err.message, 'err');
+    showSwarmsStatus(Object.values(err.errors ?? {}).join('; ') || err.message, 'err');
   } finally {
     for (const key of keys) savingCluster.delete(key);
     // What is on screen is drawn again from the node, whether or not it took the change.
@@ -6109,13 +6143,13 @@ async function saveCluster(patch, keys = Object.keys(patch)) {
 async function clusterAction(path, body, done) {
   try {
     applyState(await api('POST', path, body));
-    if (done) showSettingsStatus(done, 'ok');
+    if (done) showSwarmsStatus(done, 'ok');
   } catch (err) {
-    showSettingsStatus(err.message, 'err');
+    showSwarmsStatus(err.message, 'err');
   }
 }
 
-$('settings-form').addEventListener('change', e => {
+$('swarms-form').addEventListener('change', e => {
   const field = e.target;
   const key = field.dataset.clusterSetting;
   if (key) saveCluster({ [key]: field.type === 'checkbox' ? field.checked : field.value.trim() });
@@ -6136,7 +6170,7 @@ $('cluster-show-code').addEventListener('click', () => clusterAction('/api/clust
 async function pairMachine() {
   const peerId = $('cluster-pair-peer').value;
   const code = $('cluster-pair-code').value.trim();
-  if (!peerId || !code) return showSettingsStatus('Choose a connected machine and type the code it shows', 'err');
+  if (!peerId || !code) return showSwarmsStatus('Choose a connected machine and type the code it shows', 'err');
   await clusterAction('/api/cluster/pair', { peer_id: peerId, code }, 'Paired');
   if (state.settings.own_machines.includes(peerId)) $('cluster-pair-code').value = '';
 }
@@ -6241,7 +6275,13 @@ function groupCard(group) {
 
 function renderGroups() {
   $('g-own-id').value = state.peer_id;
-  if (!savingPublic) $('g-public_network').checked = state.settings.public_network;
+  const pubOn = Boolean(state.settings.public_network);
+  if (!savingPublic) $('g-public_network').checked = pubOn;
+  $('swarms-public-state').dataset.tone = pubOn ? 'ok' : '';
+  $('swarms-public-state').textContent = pubOn ? 'Connected to Public Swarm' : 'Private swarms only';
+  $('swarms-public-note').textContent = pubOn
+    ? `${plural(state.peers.length, 'peer')} connected · ${plural(state.network_models?.length ?? 0, 'network model')} available`
+    : 'Only peers in your private swarms below can discover or reach this node.';
   part('groups-list').html = state.groups.map(groupCard).join('');
   const owned = state.groups.filter(group => group.owner);
   $('g-inviting').hidden = !owned.length;
@@ -6252,10 +6292,10 @@ async function groupAction(method, path, body, done) {
   try {
     const result = await api(method, path, body);
     if (result.peer_id) applyState(result);
-    showSettingsStatus(done, 'ok');
+    showSwarmsStatus(done, 'ok');
     return result;
   } catch (err) {
-    showSettingsStatus(err.message, 'err');
+    showSwarmsStatus(err.message, 'err');
     return null;
   }
 }
