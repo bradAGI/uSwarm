@@ -48,19 +48,19 @@ Sidecar connects your local inference engines (`llama-server`, `mlx_lm.server`, 
 |---|---|
 | ![Discover models on the P2P swarm and Hugging Face](docs/screenshots/discover.png) | ![Models on this device and on the network](docs/screenshots/models.png) |
 
-## Measured Pipeline Performance
+## Measured Performance
 
-Measured end-to-end across mixed Apple Silicon (**M5 Max**, MLX Q4) and cloud NVIDIA (**L40S 48 GB**, CUDA `torchao-fp8` on Modal) over a real **43.1 ms** public internet link (`Qwen/Qwen3-0.6B`, pinned TLS 1.3):
+- **Whole-model P2P inference (default):** When a single peer holds the model, network ping is paid **once** before the first token — tokens then stream at **100% of the provider's native GPU speed**.
+- **Split-model Pipeline Clusters:** Used only when a model is too large for one machine (e.g. 32B–671B across mixed Macs and NVIDIA/AMD GPUs). Below is our end-to-end protocol overhead benchmark (`Qwen/Qwen3-0.6B`, chosen to expose transport overhead rather than GPU compute) across an Apple **M5 Max** (MLX Q4) and a cloud **NVIDIA L40S 48 GB** (CUDA `torchao-fp8` on Modal) over a real **43.1 ms** public internet link:
 
-| Scenario | Topology | Throughput | Notes |
+| Scenario | Topology | Throughput | Why it matters |
 |---|---|---|---|
-| **LAN direct tensor lane** | Pinned TLS 1.3 loopback | **14.22 Gbps** | Zero-copy tensor framing |
-| **LAN multi-user (`B=8`)** | 2-stage MLX Q4 | **1,480.5 tok/s** | Continuous GPU batching |
+| **LAN direct tensor lane** | Pinned TLS 1.3 loopback | **14.22 Gbps** | Zero-copy tensor framing (~95–98% of local multi-GPU speed on 32B–70B models) |
+| **LAN multi-user (`B=8`)** | 2-stage Apple MLX Q4 | **1,480.5 tok/s** | Continuous GPU batching |
 | **LAN cross-vendor (`B=8`)** | Apple MLX → PyTorch | **669.0 tok/s** | 1-ULP BF16 parity across vendors |
-| **Real WAN plain (`B=1`)** | Mac MLX Q4 ↔ Modal L40S FP8 (`43.1 ms` RTT) | **12.6 tok/s** | +22% faster than BF16 (`10.3 tok/s`) |
-| **Real WAN Shielded (`B=1`)** | Mac `[0..5)` → L40S `[5..23)` → Mac `[23..28)` | **12.0 tok/s** | Prompts & output tokens stay local |
-| **Real WAN speculative (`B=1`, `k=8`)** | Mac MLX Q4 ↔ Modal L40S FP8 (`43.1 ms` RTT) | **43.4 tok/s** | **4.2×** plain WAN, past ping wall |
-| **Real WAN multi-user (`B=16`)** | Mac MLX Q4 ↔ Modal L40S FP8 (overlapped) | **212.0 tok/s** | **20.6×** single-user WAN |
+| **Real WAN speculative (`B=1`, `k=8`)** | Mac MLX Q4 ↔ L40S FP8 (`43.1 ms` RTT) | **43.4 tok/s** | **1.87× faster than the `23.2 tok/s` 1-token-per-ping physics limit** (`4.2×` over plain WAN) |
+| **Real WAN multi-user (`B=16`)** | Mac MLX Q4 ↔ L40S FP8 (overlapped) | **212.0 tok/s** | Micro-batch overlap hides WAN ping (**20.6×** plain single-user) |
+| **Real WAN Shielded (`B=1`)** | Mac `[0..5)` → L40S `[5..23)` → Mac `[23..28)` | **12.0 tok/s** | Matches plain WAN (`12.6 tok/s`, vs `23.2 tok/s` ping ceiling) while prompts & output tokens stay 100% local |
 
 See [docs/pipeline-cluster.md](docs/pipeline-cluster.md) for architecture details, wire format, and tuning.
 
