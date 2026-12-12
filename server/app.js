@@ -114,14 +114,20 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
   const pipelineEnv = new PipelineEnvManager({ dataDir });
   pipelineEnv.probe().catch(() => {});
   const pipeline = new PipelineCluster({ settings, network, modelsDir: () => transfers.modelsDir(), ...(hfCacheDir !== undefined ? { hfCacheDir } : {}), workerCommand: pipelineWorkerCommand, envManager: pipelineEnv });
+  pipeline.admits = () => sharing.admits();
   network.gpuPoolAdvertisement = () => pipeline.publicPoolInfo();
   let lastGpuPoolAd = JSON.stringify(pipeline.publicPoolInfo());
-  pipeline.on('changed', () => {
+  const syncGpuPoolAd = () => {
     const nextAd = JSON.stringify(pipeline.publicPoolInfo());
     if (nextAd !== lastGpuPoolAd) {
       lastGpuPoolAd = nextAd;
       network.republish();
     }
+  };
+  pipeline.on('changed', syncGpuPoolAd);
+  sharing.on('changed', () => {
+    pipeline.settingsChanged().catch(() => {});
+    syncGpuPoolAd();
   });
   const managedEngine = new ManagedEngine({ dataDir, modelsDir: () => transfers.modelsDir() });
   const apiKeys = await ApiKeys.open(join(dataDir, 'api-keys.json'));

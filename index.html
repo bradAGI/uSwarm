@@ -946,6 +946,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <label>Public network</label>
         <div class="choices">
           <label class="choice"><input type="checkbox" id="g-public_network"><span class="choice-main"><strong>Stay in the public swarm</strong><span>Off, your node announces itself only to your private swarms and turns away every peer that is not a member.</span></span></label>
+          <label class="choice"><input type="checkbox" id="g-swarm_sharing"><span class="choice-main"><strong>Share with the swarm</strong><span id="g-swarm_sharing_note">Off, your machine stops serving models, P2P file downloads, and Public Swarm GPU layers (you can still chat locally and use peers).</span></span></label>
         </div>
         <label>Your publicly shared models</label>
         <div class="choices" id="swarms-public-models"></div>
@@ -6817,6 +6818,11 @@ function renderGroups() {
   $('g-own-id-wrap').title = state.peer_id ? `Your permanent Peer ID: ${state.peer_id}` : 'Your permanent Peer ID';
   const pubOn = Boolean(state.settings.public_network);
   if (!savingPublic) $('g-public_network').checked = pubOn;
+  const sharingOn = state.sharing?.status === 'active';
+  $('g-swarm_sharing').checked = sharingOn;
+  $('g-swarm_sharing_note').textContent = sharingOn
+    ? 'Serving shared models, P2P file downloads, and opted-in Public GPU pooling to peers.'
+    : 'Swarm sharing is off — serving nothing to peers (you can still chat locally and use models from the swarm).';
   $('swarms-public-state').dataset.tone = pubOn ? 'ok' : '';
   $('swarms-public-state').textContent = pubOn ? 'Connected to Public Swarm' : 'Private swarms only';
   $('swarms-public-note').textContent = pubOn
@@ -6845,6 +6851,18 @@ $('g-public_network').addEventListener('change', async ({ target }) => {
   const saved = await groupAction('PUT', '/api/settings', { public_network: target.checked }, target.checked ? 'Back in the public network' : 'Out of the public network: only your groups reach you');
   savingPublic = false;
   if (!saved) target.checked = state.settings.public_network;
+});
+$('g-swarm_sharing').addEventListener('change', async ({ target }) => {
+  const wantActive = target.checked;
+  const isActive = state?.sharing?.status === 'active';
+  if (wantActive === isActive) return;
+  try {
+    applyState(await api('POST', '/api/sharing/toggle', {}));
+    showSwarmsStatus(state.sharing?.status === 'active' ? 'Swarm sharing resumed' : 'Swarm sharing turned off', 'ok');
+  } catch (err) {
+    target.checked = isActive;
+    showSwarmsStatus(err.message, 'err');
+  }
 });
 $('swarms-public-models').addEventListener('click', async e => {
   if (e.target.closest('#swarms-open-discover')) return openDiscover();

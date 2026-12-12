@@ -1232,6 +1232,8 @@ export class PipelineCluster extends EventEmitter {
   #hfCacheDir;
   #workerCommand;
   #envManager;
+  // Gate shared with SharingGate so pausing sharing also pauses Public Swarm GPU lending.
+  admits = () => true;
   #status = STATUS.stopped;
   #error = null;
   #run = null; // { bridge, replicas, modelInfo, helpers, standbyHelpers, startOpts, failoverCount, recoveryPromise }
@@ -1313,7 +1315,7 @@ export class PipelineCluster extends EventEmitter {
   }
 
   publicPoolInfo() {
-    if (!this.#settings.get('pipeline_public_helper') || !this.#settings.get('public_network')) return null;
+    if (!this.#settings.get('pipeline_public_helper') || !this.#settings.get('public_network') || !this.admits()) return null;
     const env = this.#envManager?.state();
     return {
       public: true,
@@ -1440,9 +1442,10 @@ export class PipelineCluster extends EventEmitter {
     const isOwn = this.#settings.get('own_machines').includes(peerId);
     const publicAllowed = !isOwn
       && Boolean(this.#settings.get('pipeline_public_helper'))
-      && Boolean(this.#settings.get('public_network'));
+      && Boolean(this.#settings.get('public_network'))
+      && this.admits();
     if (!isOwn && !publicAllowed) {
-      await reject(NOT_OWN);
+      await reject(!this.admits() && this.#settings.get('pipeline_public_helper') ? 'Sharing is paused on this machine' : NOT_OWN);
       return;
     }
     if (isOwn && !this.#settings.get('pipeline_helper') && !this.#settings.get('pipeline_public_helper')) {
@@ -1689,7 +1692,7 @@ export class PipelineCluster extends EventEmitter {
   async settingsChanged() {
     const own = this.#settings.get('own_machines');
     const helperOn = this.#settings.get('pipeline_helper');
-    const publicHelperOn = Boolean(this.#settings.get('pipeline_public_helper')) && Boolean(this.#settings.get('public_network'));
+    const publicHelperOn = Boolean(this.#settings.get('pipeline_public_helper')) && Boolean(this.#settings.get('public_network')) && this.admits();
     // Seamlessly auto-provision the isolated GPU runtime in the background the moment helper mode is enabled.
     if ((helperOn || publicHelperOn) && !this.#workerCommand && !this.#settings.get('pipeline_python') && this.#envManager && this.#envManager.state().status === 'idle') {
       this.#envManager.install().catch(() => {});
