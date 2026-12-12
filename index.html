@@ -634,6 +634,15 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .welcome-step:not([data-welcome-step="1"]) .welcome-title { margin-top: 10px; }
 .welcome-step:not([data-welcome-step="1"]) .welcome-lede { max-width: 470px; }
 .welcome-card { display: flex; flex-direction: column; width: min(620px, 100%); margin-top: 30px; border: 1px solid var(--border); border-radius: 10px; background: light-dark(rgba(255,255,255,0.75), rgba(255,255,255,0.045)); box-shadow: 0 1px 2px light-dark(rgba(27,37,52,0.05), rgba(0,0,0,0.3)); text-align: left; }
+.welcome-pillars { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; width: min(720px, 100%); margin-top: 26px; text-align: left; }
+.welcome-pillar { display: flex; flex-direction: column; gap: 7px; padding: 15px 16px; border: 1px solid var(--border); border-radius: 10px; background: light-dark(rgba(255,255,255,0.78), rgba(255,255,255,0.045)); box-shadow: 0 1px 2px light-dark(rgba(27,37,52,0.05), rgba(0,0,0,0.3)); }
+.welcome-pillar-icon { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 8px; background: light-dark(rgba(31,98,173,0.10), rgba(61,134,220,0.16)); color: var(--accent); }
+.welcome-pillar-icon.green { background: light-dark(rgba(22,163,74,0.10), rgba(46,204,113,0.15)); color: var(--green); }
+.welcome-pillar-icon.gold { background: light-dark(rgba(217,119,6,0.11), rgba(245,158,11,0.16)); color: light-dark(#b45309, #fbbf24); }
+.welcome-pillar-icon svg { width: 16px; height: 16px; }
+.welcome-pillar strong { font-size: 13.5px; font-weight: 650; color: var(--text-primary); letter-spacing: -0.01em; }
+.welcome-pillar p { font-size: 12.5px; line-height: 1.48; color: var(--text-secondary); }
+@media (max-width: 680px) { .welcome-pillars { grid-template-columns: 1fr; } }
 .welcome-card > * { padding: 13px 16px; }
 .welcome-card > * + * { border-top: 1px solid var(--border); }
 .welcome-card-section { display: flex; flex-direction: column; gap: 6px; }
@@ -1440,8 +1449,46 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <div class="welcome-step" data-welcome-step="2" tabindex="-1" hidden>
   <div class="welcome-bar">
     <button type="button" id="welcome-back-btn">← Back</button>
-    <span class="welcome-dots" role="img" aria-label="Step 2 of 3"><i></i><i class="on"></i><i></i></span>
+    <span class="welcome-dots" role="img" aria-label="Step 2 of 4"><i></i><i class="on"></i><i></i><i></i></span>
     <button type="button" id="welcome-skip-btn">Skip →</button>
+  </div>
+  <div class="welcome-main">
+  <img class="welcome-emblem art-dark" src="splash-how.jpg" alt="" aria-hidden="true">
+  <img class="welcome-emblem art-light" src="splash-how-light.jpg" alt="" aria-hidden="true">
+  <h1 class="welcome-title">How Sidecar works</h1>
+  <p class="welcome-lede">Share what your GPU can run, seed model weights, and earn credits to use bigger models across the swarm.</p>
+  <div class="welcome-pillars" id="welcome-how-pillars">
+    <div class="welcome-pillar">
+      <span class="welcome-pillar-icon gold" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M14.5 9.5c-.5-1-1.4-1.5-2.5-1.5-1.6 0-2.7.9-2.7 2 0 1.2 1 1.7 2.7 2 1.7.3 2.7.8 2.7 2.1 0 1.2-1.1 2-2.7 2-1.2 0-2.2-.5-2.7-1.6"/><path d="M12 6.5v1.5m0 8v1.5"/></svg>
+      </span>
+      <strong>Share &amp; earn credits</strong>
+      <p>Answer prompts or lend GPU layers to earn peer-to-peer credits. Every node starts with a free credit line to try network models right away.</p>
+    </div>
+    <div class="welcome-pillar">
+      <span class="welcome-pillar-icon green" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>
+      </span>
+      <strong>Seed model files</strong>
+      <p>Downloaded weights are verified by SHA-256 and seeded peer-to-peer so everyone pulls models faster directly from the swarm.</p>
+    </div>
+    <div class="welcome-pillar">
+      <span class="welcome-pillar-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.7 10.7l6.6-3.4M8.7 13.3l6.6 3.4"/></svg>
+      </span>
+      <strong>Spend or pool GPUs</strong>
+      <p>Spend credits on larger models hosted by peers, or pool GPUs together for huge models with shielded privacy. Pause sharing anytime in one click.</p>
+    </div>
+  </div>
+  <button type="button" class="welcome-cta" id="welcome-how-next-btn">Continue →</button>
+  </div>
+  <div></div>
+  </div>
+  <div class="welcome-step" data-welcome-step="3" tabindex="-1" hidden>
+  <div class="welcome-bar">
+    <button type="button" id="welcome-back-3">← Back</button>
+    <span class="welcome-dots" role="img" aria-label="Step 3 of 4"><i></i><i></i><i class="on"></i><i></i></span>
+    <button type="button" id="welcome-skip-btn-3">Skip →</button>
   </div>
   <div class="welcome-main">
   <img class="welcome-emblem art-dark" src="splash-step2.jpg" alt="" aria-hidden="true">
@@ -1465,11 +1512,11 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   </div>
   <div></div>
   </div>
-  <div class="welcome-step" data-welcome-step="3" tabindex="-1" hidden>
+  <div class="welcome-step" data-welcome-step="4" tabindex="-1" hidden>
   <div class="welcome-bar">
-    <button type="button" id="welcome-back-3">← Back</button>
-    <span class="welcome-dots" role="img" aria-label="Step 3 of 3"><i></i><i></i><i class="on"></i></span>
-    <button type="button" id="welcome-skip-btn-3">Skip →</button>
+    <button type="button" id="welcome-back-4">← Back</button>
+    <span class="welcome-dots" role="img" aria-label="Step 4 of 4"><i></i><i></i><i></i><i class="on"></i></span>
+    <button type="button" id="welcome-skip-btn-4">Skip →</button>
   </div>
   <div class="welcome-main">
   <img class="welcome-emblem art-dark" src="splash-step3.jpg" alt="" aria-hidden="true">
@@ -1764,8 +1811,8 @@ function applyState(next) {
     renderPayments();
   }
   renderPaymentsStatus();
-  if (!$('welcome-screen').hidden && welcomeStep === 2) renderWelcomeEngine();
-  if (first && !$('welcome-screen').hidden && welcomeStep === 3) fillWelcomeToggles();
+  if (!$('welcome-screen').hidden && welcomeStep === 3) renderWelcomeEngine();
+  if (first && !$('welcome-screen').hidden && welcomeStep === 4) fillWelcomeToggles();
   if (first) {
     renderModelPicker();
     renderManagedEngine();
@@ -7740,7 +7787,7 @@ const FIRST_MODEL = {
 const WELCOME_TOGGLES = [
   { id: 'w-privacy-relay', setting: 'privacy_relay_only', title: 'Relay-only privacy mode', hint: 'Route peer traffic through encrypted iroh relays to hide your IP address and nickname.', shown: () => true },
   { id: 'w-share-new', setting: 'share_new_models', title: 'Share open-license models automatically', hint: 'Offer each new model whose license is known to allow sharing to peers, and earn credit.', shown: () => true },
-  { id: 'w-seed-files', setting: 'share_model_files', title: 'Seed downloaded model files', hint: 'Let connected peers download the verified model files you share.', shown: () => !state.shell },
+  { id: 'w-seed-files', setting: 'share_model_files', title: 'Seed downloaded model files', hint: 'Let connected peers download the verified model files you share.', shown: () => true },
   { id: 'w-start-login', setting: 'start_at_login', title: 'Start Sidecar at login', hint: 'Launch quietly in the menu bar when you log in.', shown: () => Boolean(state.shell?.can_start_at_login) },
   { id: 'w-auto-update', setting: 'auto_update', title: 'Check for updates automatically', hint: 'Download verified GitHub Releases in the background and install on restart.', shown: () => Boolean(state.shell) },
 ];
@@ -7838,8 +7885,8 @@ function fillWelcomeToggles() {
 function showWelcomeStep(step) {
   welcomeStep = step;
   for (const id of ['welcome-error', 'welcome-error-3']) $(id).hidden = true;
-  if (step === 2) renderWelcomeEngine();
-  if (step === 3) fillWelcomeToggles();
+  if (step === 3) renderWelcomeEngine();
+  if (step === 4) fillWelcomeToggles();
   for (const el of document.querySelectorAll('[data-welcome-step]')) {
     el.hidden = el.dataset.welcomeStep !== String(step);
     // The step itself takes the focus, so that Tab starts at its top and no button is ringed unasked.
@@ -7878,10 +7925,13 @@ $('welcome-terms-toggle').addEventListener('click', () => {
   $('welcome-details').hidden = !$('welcome-details').hidden;
 });
 $('welcome-back-btn').addEventListener('click', () => showWelcomeStep(1));
+$('welcome-how-next-btn').addEventListener('click', () => showWelcomeStep(3));
 $('welcome-back-3').addEventListener('click', () => showWelcomeStep(2));
+$('welcome-back-4').addEventListener('click', () => showWelcomeStep(3));
 $('welcome-skip-btn').addEventListener('click', closeWelcomeScreen);
 $('welcome-skip-btn-3').addEventListener('click', closeWelcomeScreen);
-$('welcome-next-btn').addEventListener('click', () => showWelcomeStep(3));
+$('welcome-skip-btn-4').addEventListener('click', closeWelcomeScreen);
+$('welcome-next-btn').addEventListener('click', () => showWelcomeStep(4));
 $('welcome-engine').addEventListener('click', e => {
   if (e.target.closest('#welcome-install-engine-btn')) installWelcomeEngine();
 });
@@ -7894,7 +7944,7 @@ $('welcome-download-btn').addEventListener('click', async e => {
   if (fm.status === 'ready' || fm.status === 'downloading') {
     welcomeStartedDownload = fm.status === 'downloading';
     button.disabled = false;
-    showWelcomeStep(3);
+    showWelcomeStep(4);
     return;
   }
   try {
@@ -7902,7 +7952,7 @@ $('welcome-download-btn').addEventListener('click', async e => {
     const pulled = await api('POST', '/api/models/pull-hf', { repo, revision, file });
     applyState(pulled.state);
     welcomeStartedDownload = true;
-    showWelcomeStep(3);
+    showWelcomeStep(4);
   } catch (err) {
     $('welcome-error').textContent = err.message;
     $('welcome-error').hidden = false;

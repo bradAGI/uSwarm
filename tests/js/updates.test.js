@@ -304,7 +304,7 @@ test('UI prominently surfaces ready updates via top banner, toolbar CTA, and sta
   assert.equal(installed, 1);
 });
 
-test('3-screen onboarding steps through Welcome, Engine & First Model, and Preferences & Privacy', async t => {
+test('4-screen onboarding steps through Welcome, How Sidecar Works, Engine & First Model, and Preferences & Privacy', async t => {
   const shell = {
     version: '3.1.0',
     canStartAtLogin: true,
@@ -325,14 +325,23 @@ test('3-screen onboarding steps through Welcome, Engine & First Model, and Prefe
   await page.locator('#disclaimer-accept-btn').waitFor({ state: 'visible' });
   await page.locator('#disclaimer-accept-btn').click();
 
-  // Step 2: Engine & first model
+  // Step 2: How Sidecar works (seeding, sharing, credits)
+  await page.locator('#welcome-how-pillars').waitFor({ state: 'visible' });
+  const howText = await page.locator('#welcome-how-pillars').textContent();
+  assert.match(howText, /Share & earn credits/);
+  assert.match(howText, /Seed model files/);
+  assert.match(howText, /Spend or pool GPUs/);
+  await page.locator('#welcome-how-next-btn').click();
+
+  // Step 3: Engine & first model
   await page.locator('#welcome-engine').waitFor({ state: 'visible' });
   assert.match(await page.locator('#welcome-engine').textContent(), /llama-server/);
   assert.equal(await page.locator('#welcome-model-name').textContent(), 'Qwen3-4B');
   await page.locator('#welcome-next-btn').click();
 
-  // Step 3: Preferences & privacy (desktop shell exposes login + auto-update toggles)
+  // Step 4: Preferences & privacy (desktop shell exposes login + auto-update + seeding toggles)
   await page.locator('#welcome-toggles').waitFor({ state: 'visible' });
+  await page.locator('label[for="w-seed-files"]').waitFor({ state: 'visible' });
   await page.locator('label[for="w-privacy-relay"]').click();
   await page.locator('label[for="w-share-new"]').click();
   await page.locator('label[for="w-auto-update"]').click();

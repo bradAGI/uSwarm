@@ -25,6 +25,8 @@ const STATIC_FILES = {
   '/icon.svg': ['icon.svg', 'image/svg+xml'],
   '/splash-hero.jpg': ['splash-hero.jpg', 'image/jpeg'],
   '/splash-hero-light.jpg': ['splash-hero-light.jpg', 'image/jpeg'],
+  '/splash-how.jpg': ['splash-how.jpg', 'image/jpeg'],
+  '/splash-how-light.jpg': ['splash-how-light.jpg', 'image/jpeg'],
   '/splash-step2.jpg': ['splash-step2.jpg', 'image/jpeg'],
   '/splash-step2-light.jpg': ['splash-step2-light.jpg', 'image/jpeg'],
   '/splash-step3.jpg': ['splash-step3.jpg', 'image/jpeg'],
