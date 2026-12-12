@@ -236,6 +236,7 @@ export class Sidecar extends EventEmitter {
       transfers: this.#network.activeTransfers(),
       downloads: [...(this.#transfers?.list() ?? []), ...(this.#pirateface?.listDownloads() ?? [])],
       pirateface: this.#pirateface?.indexStatus() ?? null,
+      pirateface_counts: this.#pirateface?.dhtCountsSnapshot() ?? null,
       models_dir: this.#transfers?.modelsDir() ?? null,
       seeded_models: seededModels,
       swarm_models: swarmModels,
@@ -834,8 +835,11 @@ export class Sidecar extends EventEmitter {
   async listHfFiles(repo, revision = 'main', { signal } = {}) {
     const [hf, pf] = await Promise.all([
       listHfRepoFiles(repo, { revision, hubUrl: this.#hubUrl, signal }),
-      this.#pirateface ? this.#pirateface.lookupRepo(repo, { signal }).catch(() => null) : Promise.resolve(null),
+      this.#pirateface ? this.#pirateface.lookupRepo(repo).catch(() => null) : Promise.resolve(null),
     ]);
+    if (pf?.infohash && this.#allowLiveDht()) {
+      this.#pirateface.queueDhtScrape([pf.infohash]);
+    }
     return { ...hf, pirateface: pf };
   }
 
@@ -849,6 +853,10 @@ export class Sidecar extends EventEmitter {
     // Direct raw magnet:? paste support (just like uTorrent).
     const rawMagnet = parseRawMagnet(cleanQuery);
     if (rawMagnet) {
+      const dht = this.#pirateface?.getDhtCount(rawMagnet.infohash) ?? null;
+      if (this.#pirateface && this.#allowLiveDht()) {
+        this.#pirateface.queueDhtScrape([rawMagnet.infohash]);
+      }
       return {
         items: [{
           repo: null,
@@ -869,12 +877,13 @@ export class Sidecar extends EventEmitter {
             magnet: rawMagnet.magnet,
             commit: null,
             build: null,
-            seeders: null,
-            leechers: null,
+            seeders: dht?.seeders ?? null,
+            leechers: dht?.leechers ?? null,
             raw_magnet: true,
           },
-          seeders: null,
-          leechers: null,
+          seeders: dht?.seeders ?? null,
+          leechers: dht?.leechers ?? null,
+          dht_pending: Boolean(this.#pirateface?.isDhtPending(rawMagnet.infohash)),
         }],
         hf_error: null,
         pirateface: this.#pirateface?.indexStatus() ?? null,
@@ -893,15 +902,15 @@ export class Sidecar extends EventEmitter {
     const pfAttach = repo => {
       if (!repo || !this.#pirateface) return null;
       const entry = this.#pirateface.getEntry(repo);
-      const cached = this.#pirateface.getCachedCounts(repo);
-      if (!entry && !cached) return null;
+      if (!entry) return null;
+      const dht = this.#pirateface.getDhtCount(entry.infohash);
       return {
-        infohash: cached?.infohash ?? entry?.infohash ?? null,
-        magnet: cached?.magnet ?? entry?.magnet ?? null,
-        commit: cached?.revision ?? entry?.commit ?? null,
-        build: entry?.build ?? null,
-        seeders: cached?.seeders ?? null,
-        leechers: cached?.leechers ?? null,
+        infohash: entry.infohash,
+        magnet: entry.magnet,
+        commit: entry.commit ?? null,
+        build: entry.build ?? null,
+        seeders: dht?.seeders ?? null,
+        leechers: dht?.leechers ?? null,
       };
     };
 
@@ -1088,45 +1097,29 @@ export class Sidecar extends EventEmitter {
       }
     }
 
-    // Enrich live BitTorrent seeders & leechers counts for all returned repositories
-    // (including freshly added PirateFace torrents not yet in the weekly magnet snapshot).
-    const allowLivePf = Boolean(this.#pirateface)
-      && !this.#settings.get('privacy_relay_only')
-      && ((this.#settings.get('dht_bootstrap')?.length ?? 0) > 0 || (this.#settings.get('nostr_relays')?.length ?? 0) > 0);
-    if (allowLivePf) {
-      const reposToEnrich = results
-        .filter(item => item.repo && !item.gated)
-        .map(item => item.repo);
-      if (reposToEnrich.length > 0) {
-        const liveCounts = await this.#pirateface.enrichCounts(reposToEnrich, {
-          concurrency: 12,
-          timeoutMs: 4_500,
-          maxFetch: reposToEnrich.length,
-          signal,
-        });
-        for (const item of results) {
-          if (!item.repo) continue;
-          const live = liveCounts.get(item.repo.toLowerCase());
-          if (live) {
-            item.pirateface = {
-              ...(item.pirateface ?? {}),
-              infohash: live.infohash ?? item.pirateface?.infohash ?? null,
-              magnet: live.magnet ?? item.pirateface?.magnet ?? null,
-              commit: live.revision ?? item.pirateface?.commit ?? null,
-              seeders: live.seeders,
-              leechers: live.leechers,
-            };
-          }
-        }
-      }
+    // Queue 100% P2P Mainline BitTorrent DHT (BEP-33) scrapes in the background for ALL
+    // returned BitTorrent infohashes — zero HTTP calls to pirateface.co, non-blocking, and
+    // streamed live into the UI via SSE `/api/events` as DHT nodes reply.
+    if (this.#pirateface && this.#allowLiveDht()) {
+      const hashes = results
+        .map(item => item.pirateface?.infohash)
+        .filter(Boolean);
+      if (hashes.length > 0) this.#pirateface.queueDhtScrape(hashes);
     }
 
     for (const item of results) {
+      const hash = item.pirateface?.infohash ?? null;
+      const dht = hash ? this.#pirateface?.getDhtCount(hash) : null;
+      if (dht && item.pirateface) {
+        item.pirateface.seeders = dht.seeders;
+        item.pirateface.leechers = dht.leechers;
+      }
       const btSeeders = typeof item.pirateface?.seeders === 'number' ? item.pirateface.seeders : null;
       const btLeechers = typeof item.pirateface?.leechers === 'number' ? item.pirateface.leechers : null;
       const swarmPeers = item.swarm_downloadable ? (item.swarm_peers || 0) : 0;
       item.seeders = (btSeeders !== null || swarmPeers > 0) ? (btSeeders ?? 0) + swarmPeers : null;
       item.leechers = btLeechers;
+      item.dht_pending = Boolean(hash && this.#pirateface?.isDhtPending(hash));
     }
 
     if (sort === 'seeders' || sort === 'leechers') {
@@ -1140,6 +1133,12 @@ export class Sidecar extends EventEmitter {
     }
 
     return { items: results, hf_error: hfError, pirateface: this.#pirateface?.indexStatus() ?? null };
+  }
+
+  #allowLiveDht() {
+    return Boolean(this.#pirateface)
+      && !this.#settings.get('privacy_relay_only')
+      && ((this.#settings.get('dht_bootstrap')?.length ?? 0) > 0 || (this.#settings.get('nostr_relays')?.length ?? 0) > 0);
   }
 
   // Swarm-first Hugging Face pull: downloads over iroh QUIC P2P if a Sidecar peer already seeds this

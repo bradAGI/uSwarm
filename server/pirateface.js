@@ -1,10 +1,10 @@
-// Native BitTorrent + PirateFace magnet index integration for Sidecar.
+// Native 100% P2P BitTorrent + PirateFace magnet index integration for Sidecar.
 //
-// Syncs PirateFace's public weekly magnet index (`pirateface/magnet-index`) directly over
-// BitTorrent (zero external CLI or Python required), caches all verified magnets locally so
-// discovery keeps working even if pirateface.co is unreachable, and downloads/seeds models
-// via native WebTorrent (BitTorrent DHT + trackers + BEP-19 web-seeds) straight into Sidecar's
-// `models_dir` with strict static-file safety and SHA-256 verification.
+// Syncs the weekly magnet index directly over BitTorrent Mainline DHT (zero external CLI,
+// zero Python, and zero HTTP calls to pirateface.co), discovers live seeders & leechers
+// purely via BitTorrent Mainline DHT BEP-33 (`get_peers` bloom-filter scrape), and
+// downloads/seeds models via native WebTorrent + direct Hugging Face HTTP web-seeds (BEP-19)
+// straight into Sidecar's `models_dir` with strict static-file safety and SHA-256 verification.
 
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -17,18 +17,11 @@ import { HUB_URL } from './hf-hub.js';
 import { isRepoId } from './hf-snapshot.js';
 import { isSafeBundleFileName, isSafeGgufPartName, safeModelDirName, safeModelFileName } from './model-transfer.js';
 
-export const PIRATEFACE_API = 'https://pirateface.co';
 export const INDEX_REPO = 'pirateface/magnet-index';
-export const PIRATEFACE_TRACKERS = [
-  'udp://tracker.pirateface.co:6969/announce',
-  'http://tracker.pirateface.co:6969/announce',
-];
-// Fallback bootstrap magnet if pirateface.co is unreachable before the first sync.
+// Pure BitTorrent Mainline DHT bootstrap magnet for the weekly 139K-model magnet index.
 export const BOOTSTRAP_INDEX_MAGNET =
   'magnet:?xt=urn:btih:32326f2d578e4915df0b2e3efcc9ad57f6999917'
-  + '&xt=urn:btmh:1220d8072590a58042d254583f7474f3053fa58a83de32de73ad793897fb4f94789f'
-  + '&tr=udp%3A%2F%2Ftracker.pirateface.co%3A6969%2Fannounce'
-  + '&tr=http%3A%2F%2Ftracker.pirateface.co%3A6969%2Fannounce';
+  + '&xt=urn:btmh:1220d8072590a58042d254583f7474f3053fa58a83de32de73ad793897fb4f94789f';
 
 const WS_HOSTS = new Set(['pirateface.co']);
 const HEX_40 = /^[0-9a-f]{40}$/i;
@@ -39,9 +32,41 @@ const REMOVED_FILE = /^removed-(\d{4}-\d{2}-\d{2})\.txt$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/i;
 const INDEX_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const INDEX_SYNC_TIMEOUT_MS = 45_000;
-const LOOKUP_TTL_MS = 5 * 60 * 1000;
+const DHT_SCRAPE_TTL_MS = 10 * 60 * 1000;
+const DHT_SCRAPE_TIMEOUT_MS = 4_000;
+const DHT_SCRAPE_CONCURRENCY = 6;
+const DHT_CACHE_MAX = 2_000;
+const DHT_SNAPSHOT_MAX = 250;
+const DHT_EMIT_COALESCE_MS = 300;
 const PROGRESS_EMIT_MS = 250;
 const MAX_AUTO_SEEDS = 8;
+
+function popcount256(buf) {
+  let c = 0;
+  for (let i = 0; i < buf.length; i++) {
+    let v = buf[i];
+    v -= (v >> 1) & 0x55;
+    v = (v & 0x33) + ((v >> 2) & 0x33);
+    c += (v + (v >> 4)) & 0x0f;
+  }
+  return c;
+}
+
+function mergeBloom256(target, src) {
+  if (!src || src.length !== 256) return false;
+  for (let i = 0; i < 256; i++) target[i] |= src[i];
+  return true;
+}
+
+// BEP-33 bloom-filter cardinality estimator (m = 2048 bits, k = 2 hashes).
+export function estimateBloom(buf) {
+  if (!buf || buf.length !== 256) return 0;
+  const m = 256 * 8;
+  const setBits = popcount256(buf);
+  if (setBits === 0) return 0;
+  const zeroBits = Math.max(1, m - setBits);
+  return Math.max(1, Math.round(Math.log(zeroBits / m) / (2 * Math.log(1 - 1 / m))));
+}
 
 function encodePathSegments(relPath) {
   return String(relPath || '')
@@ -167,10 +192,10 @@ export function parseMagnetLine(line, build = '') {
   if (!isRepoId(repo)) return null;
   const commit = parts.length > 4 && HEX_40.test(parts[4]) ? parts[4].toLowerCase() : null;
 
+  // Emit a 100% P2P trackerless magnet (Mainline DHT + direct Hugging Face HTTP web-seed attached at download).
+  // Never calls back to pirateface.co HTTP or tracker endpoints.
   const magnetParts = [`xt=urn:btih:${parsed.infohash}`];
   if (parsed.btmh) magnetParts.push(`xt=urn:btmh:${parsed.btmh}`);
-  magnetParts.push(`ws=${encodeURIComponent(wsUrl.toString())}`);
-  for (const tr of PIRATEFACE_TRACKERS) magnetParts.push(`tr=${encodeURIComponent(tr)}`);
 
   return {
     repo,
@@ -178,7 +203,6 @@ export function parseMagnetLine(line, build = '') {
     infohash: parsed.infohash,
     btmh: parsed.btmh,
     build,
-    ws: wsUrl.toString(),
     magnet: `magnet:?${magnetParts.join('&')}`,
   };
 }
@@ -284,12 +308,13 @@ export class PirateFaceManager extends EventEmitter {
   #modelsDirFn;
   #onModelReady;
   #maySeed;
-  #fetch;
   #createClient;
-  #apiUrl;
+  #createDht;
   #hubUrl;
   #client = null;
   #clientPromise = null;
+  #dht = null;
+  #dhtPromise = null;
   #proxyServer = null;
   #proxyOrigin = null;
   #index = new Map(); // lower(repo) -> Entry
@@ -302,7 +327,11 @@ export class PirateFaceManager extends EventEmitter {
     error: null,
   };
   #syncingPromise = null;
-  #lookupCache = new Map(); // lower(repo) -> { at, data }
+  #dhtCounts = new Map(); // infohash -> { seeders, leechers, rawPeers, bep33, at }
+  #dhtPending = new Set(); // infohashes queued or in-flight
+  #dhtQueue = []; // prioritized infohashes waiting to scrape
+  #dhtActive = 0;
+  #dhtEmitTimer = null;
   #downloads = new Map(); // id -> job
   #seeds = new Map(); // infohash -> { infohash, repo, path, torrent, linkDir, upload_bps, peers }
   #closed = false;
@@ -312,9 +341,8 @@ export class PirateFaceManager extends EventEmitter {
     modelsDir,
     onModelReady = null,
     maySeed = () => false,
-    fetchFn = fetch,
     createClient = null,
-    apiUrl = PIRATEFACE_API,
+    createDht = null,
     hubUrl = HUB_URL,
   }) {
     super();
@@ -322,9 +350,8 @@ export class PirateFaceManager extends EventEmitter {
     this.#modelsDirFn = typeof modelsDir === 'function' ? modelsDir : () => resolve(modelsDir);
     this.#onModelReady = onModelReady;
     this.#maySeed = maySeed;
-    this.#fetch = fetchFn;
     this.#createClient = createClient;
-    this.#apiUrl = apiUrl.replace(/\/$/, '');
+    this.#createDht = createDht;
     this.#hubUrl = String(hubUrl || HUB_URL).replace(/\/$/, '');
   }
 
@@ -476,82 +503,231 @@ export class PirateFaceManager extends EventEmitter {
     }));
   }
 
-  getEntry(repo) {
-    if (!repo) return null;
-    return this.#index.get(String(repo).trim().toLowerCase()) ?? null;
+  async #ensureDht() {
+    if (this.#closed) throw new Error('PirateFace manager is closed');
+    if (this.#dht) return this.#dht;
+    if (!this.#dhtPromise) {
+      this.#dhtPromise = (async () => {
+        let dht;
+        if (this.#createDht) {
+          dht = await this.#createDht();
+        } else {
+          const { default: DHT } = await import('bittorrent-dht');
+          dht = new DHT({ concurrency: 64 });
+          dht.on('error', err => {
+            console.warn('[pirateface] Mainline DHT warning:', err?.message || err);
+          });
+          await new Promise(resolvePromise => {
+            const timer = setTimeout(resolvePromise, 4_000);
+            dht.once('ready', () => {
+              clearTimeout(timer);
+              resolvePromise();
+            });
+            dht.listen(0);
+          });
+        }
+        if (this.#closed) {
+          try { dht.destroy?.(); } catch {}
+          throw new Error('PirateFace manager is closed');
+        }
+        this.#dht = dht;
+        return dht;
+      })().catch(err => {
+        this.#dhtPromise = null;
+        throw err;
+      });
+    }
+    return this.#dhtPromise;
   }
 
-  getCachedCounts(repo) {
-    if (!repo) return null;
-    const cached = this.#lookupCache.get(String(repo).trim().toLowerCase());
-    if (!cached || Date.now() - cached.at >= LOOKUP_TTL_MS || !cached.data) return null;
+  // Pre-warms the Mainline BitTorrent DHT routing table at startup so BEP-33 scrapes return fast.
+  async warmDht() {
+    if (this.#closed) return false;
+    try {
+      await this.#ensureDht();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  #scheduleCountsEmit() {
+    if (this.#dhtEmitTimer || this.#closed) return;
+    this.#dhtEmitTimer = setTimeout(() => {
+      this.#dhtEmitTimer = null;
+      if (!this.#closed) this.emit('changed');
+    }, DHT_EMIT_COALESCE_MS);
+    this.#dhtEmitTimer.unref?.();
+  }
+
+  getDhtCount(infohash) {
+    const hash = normalizeInfohash(infohash);
+    if (!hash) return null;
+    const rec = this.#dhtCounts.get(hash);
+    if (!rec || Date.now() - rec.at >= DHT_SCRAPE_TTL_MS) return null;
+    return rec;
+  }
+
+  isDhtPending(infohash) {
+    const hash = normalizeInfohash(infohash);
+    return Boolean(hash && this.#dhtPending.has(hash));
+  }
+
+  // Compact snapshot for SSE `/api/events` so the UI streams live P2P Seeds & Leechers in real time.
+  dhtCountsSnapshot() {
+    const counts = {};
+    const now = Date.now();
+    const entries = [...this.#dhtCounts.entries()].slice(-DHT_SNAPSHOT_MAX);
+    for (const [hash, rec] of entries) {
+      if (now - rec.at >= DHT_SCRAPE_TTL_MS) continue;
+      counts[hash] = [rec.seeders, rec.leechers];
+    }
     return {
-      seeders: typeof cached.data.seeders === 'number' ? cached.data.seeders : null,
-      leechers: typeof cached.data.leechers === 'number' ? cached.data.leechers : null,
-      infohash: cached.data.infohash ?? null,
-      magnet: cached.data.magnet ?? null,
-      revision: cached.data.revision ?? null,
+      counts,
+      pending: [...this.#dhtPending],
     };
   }
 
-  #hasFreshLookup(key) {
-    const cached = this.#lookupCache.get(key);
-    return Boolean(cached && Date.now() - cached.at < LOOKUP_TTL_MS);
-  }
+  // Pure P2P BEP-33 Mainline BitTorrent DHT scrape (`get_peers` with `scrape: 1`, merging 256-byte
+  // `BFsd` seeder & `BFpe` leecher bloom filters across the closest Kademlia nodes).
+  async scrapeDhtInfohash(infohash, { timeoutMs = DHT_SCRAPE_TIMEOUT_MS } = {}) {
+    const hash = normalizeInfohash(infohash);
+    if (!hash || this.#closed) return null;
+    const cached = this.getDhtCount(hash);
+    if (cached) return cached;
 
-  // Concurrently enriches live BitTorrent seeders & leechers from pirateface.co for a batch of repos.
-  // Cached hits (and cached 404 misses) resolve immediately; uncached repos run with bounded
-  // concurrency under a soft timeout so catalog searches stay responsive.
-  async enrichCounts(repos, { concurrency = 12, timeoutMs = 4_500, maxFetch = 100, signal = null } = {}) {
-    const out = new Map();
-    if (!Array.isArray(repos) || repos.length === 0 || this.#closed) return out;
+    const dht = await this.#ensureDht();
+    if (!dht?._rpc || typeof dht._rpc.closest !== 'function') return null;
 
-    const toFetch = [];
-    const seen = new Set();
-    for (const raw of repos) {
-      const clean = typeof raw === 'string' ? raw.trim() : '';
-      if (!isRepoId(clean)) continue;
-      const key = clean.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      if (this.#hasFreshLookup(key)) {
-        const cached = this.getCachedCounts(clean);
-        if (cached) out.set(key, cached);
-      } else if (toFetch.length < maxFetch) {
-        toFetch.push({ key, repo: clean });
-      }
-    }
-    if (toFetch.length === 0) return out;
+    const target = Buffer.from(hash, 'hex');
+    const bfsd = Buffer.alloc(256);
+    const bfpe = Buffer.alloc(256);
+    let hasBfsd = false;
+    let hasBfpe = false;
+    let replies = 0;
+    const rawPeers = new Set();
 
-    const timeoutSignal = timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : null;
-    const effectiveSignal = signal && timeoutSignal
-      ? AbortSignal.any([signal, timeoutSignal])
-      : (signal || timeoutSignal);
-
-    let cursor = 0;
-    const workerCount = Math.min(Math.max(1, concurrency), toFetch.length);
-    const workers = Array.from({ length: workerCount }, async () => {
-      while (cursor < toFetch.length) {
-        if (effectiveSignal?.aborted || this.#closed) break;
-        const { key, repo } = toFetch[cursor++];
-        try {
-          const info = await this.lookupRepo(repo, { signal: effectiveSignal });
-          if (info && !info.from_cache && typeof info.seeders === 'number') {
-            out.set(key, {
-              seeders: info.seeders,
-              leechers: typeof info.leechers === 'number' ? info.leechers : 0,
-              infohash: info.infohash ?? null,
-              magnet: info.magnet ?? null,
-              revision: info.revision ?? null,
-            });
-          }
-        } catch {
-          // Soft timeout or unreachable — keep whatever we already collected.
-        }
+    const result = await new Promise(resolvePromise => {
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        const seeders = hasBfsd
+          ? estimateBloom(bfsd)
+          : rawPeers.size > 0
+            ? rawPeers.size
+            : replies > 0
+              ? 0
+              : null;
+        const leechers = hasBfpe
+          ? estimateBloom(bfpe)
+          : replies > 0
+            ? 0
+            : null;
+        resolvePromise({
+          seeders,
+          leechers,
+          rawPeers: rawPeers.size,
+          bep33: hasBfsd || hasBfpe,
+          at: Date.now(),
+        });
+      };
+      const timer = setTimeout(finish, timeoutMs);
+      timer.unref?.();
+      try {
+        dht._rpc.closest(
+          target,
+          { q: 'get_peers', a: { id: dht.nodeId, info_hash: target, scrape: 1 } },
+          message => {
+            replies++;
+            const r = message?.r;
+            if (!r) return;
+            if (r.BFsd && mergeBloom256(bfsd, r.BFsd)) hasBfsd = true;
+            if (r.BFpe && mergeBloom256(bfpe, r.BFpe)) hasBfpe = true;
+            if (Array.isArray(r.values)) {
+              for (const v of r.values) {
+                if (v && v.length === 6) {
+                  rawPeers.add(`${v[0]}.${v[1]}.${v[2]}.${v[3]}:${(v[4] << 8) | v[5]}`);
+                }
+              }
+            }
+          },
+          () => {
+            clearTimeout(timer);
+            finish();
+          },
+        );
+      } catch {
+        clearTimeout(timer);
+        finish();
       }
     });
-    await Promise.all(workers);
-    return out;
+
+    if (result.seeders !== null || result.leechers !== null) {
+      this.#dhtCounts.delete(hash);
+      this.#dhtCounts.set(hash, result);
+      while (this.#dhtCounts.size > DHT_CACHE_MAX) {
+        const oldest = this.#dhtCounts.keys().next().value;
+        this.#dhtCounts.delete(oldest);
+      }
+      // Update any active download job matching this infohash too.
+      for (const job of this.#downloads.values()) {
+        if (job.infohash === hash) {
+          job.seeders = result.seeders;
+          job.leechers = result.leechers;
+        }
+      }
+    }
+    return result;
+  }
+
+  // Non-blocking background BEP-33 DHT scrape queue for all visible infohashes.
+  // Replaces queued hashes from previous searches so the current table always has top priority.
+  queueDhtScrape(infohashes, { concurrency = DHT_SCRAPE_CONCURRENCY, timeoutMs = DHT_SCRAPE_TIMEOUT_MS } = {}) {
+    if (this.#closed || !Array.isArray(infohashes) || infohashes.length === 0) return;
+    const nextQueue = [];
+    const seen = new Set();
+    for (const raw of infohashes) {
+      const hash = normalizeInfohash(raw);
+      if (!hash || seen.has(hash)) continue;
+      seen.add(hash);
+      if (this.getDhtCount(hash)) continue;
+      nextQueue.push(hash);
+    }
+    if (nextQueue.length === 0) return;
+
+    // Clear unstarted items from the previous search so the new search runs first.
+    for (const stale of this.#dhtQueue) {
+      if (!seen.has(stale)) this.#dhtPending.delete(stale);
+    }
+    this.#dhtQueue = nextQueue;
+    for (const hash of nextQueue) this.#dhtPending.add(hash);
+    this.#scheduleCountsEmit();
+
+    const pump = () => {
+      while (!this.#closed && this.#dhtActive < concurrency && this.#dhtQueue.length > 0) {
+        const hash = this.#dhtQueue.shift();
+        if (this.getDhtCount(hash)) {
+          this.#dhtPending.delete(hash);
+          continue;
+        }
+        this.#dhtActive++;
+        this.scrapeDhtInfohash(hash, { timeoutMs })
+          .catch(() => null)
+          .finally(() => {
+            this.#dhtActive--;
+            this.#dhtPending.delete(hash);
+            this.#scheduleCountsEmit();
+            pump();
+          });
+      }
+    };
+    pump();
+  }
+
+  getEntry(repo) {
+    if (!repo) return null;
+    return this.#index.get(String(repo).trim().toLowerCase()) ?? null;
   }
 
   search({ query = '', format = 'all', limit = 40 } = {}) {
@@ -562,6 +738,7 @@ export class PirateFaceManager extends EventEmitter {
       const inferred = inferFormatFromRepo(entry.repo);
       if (fmt !== 'all' && inferred !== fmt && !(fmt === 'safetensors' && inferred === 'mlx')) continue;
       if (q && !entry.repo.toLowerCase().includes(q) && !entry.infohash.includes(q)) continue;
+      const dht = this.getDhtCount(entry.infohash);
       results.push({
         repo: entry.repo,
         name: entry.repo,
@@ -580,8 +757,8 @@ export class PirateFaceManager extends EventEmitter {
           magnet: entry.magnet,
           commit: entry.commit,
           build: entry.build,
-          seeders: null,
-          leechers: null,
+          seeders: dht?.seeders ?? null,
+          leechers: dht?.leechers ?? null,
         },
       });
       if (results.length >= limit) break;
@@ -589,51 +766,21 @@ export class PirateFaceManager extends EventEmitter {
     return results;
   }
 
-  async lookupRepo(repo, { signal = null } = {}) {
+  // 100% local + P2P lookup: reads strictly from the BitTorrent-synced magnet index and
+  // in-memory Mainline DHT BEP-33 scrape cache. Never makes HTTP requests to pirateface.co.
+  async lookupRepo(repo) {
     const clean = String(repo || '').trim();
     if (!isRepoId(clean)) return null;
-    const key = clean.toLowerCase();
-    const cached = this.#lookupCache.get(key);
-    if (cached && Date.now() - cached.at < LOOKUP_TTL_MS) return cached.data;
-
-    try {
-      const url = `${this.#apiUrl}/api/torrents?repo=${encodeURIComponent(clean)}`;
-      const res = await this.#fetch(url, { headers: { 'user-agent': 'Sidecar/3.1' }, signal });
-      if (res.ok) {
-        const data = await res.json();
-        if (data && typeof data === 'object' && data.infohash) {
-          const normalized = {
-            repo: data.repoId || clean,
-            revision: data.revision || null,
-            seeders: Number(data.seeders) || 0,
-            leechers: Number(data.leechers) || 0,
-            infohash: normalizeInfohash(data.infohash) || data.infohash,
-            magnet: data.magnet || null,
-            torrentUrl: data.torrent ? `${this.#apiUrl}${data.torrent}` : null,
-            files: Array.isArray(data.files) ? data.files : [],
-            quants: Array.isArray(data.quants) ? data.quants : [],
-            hf: data.hf !== false,
-          };
-          this.#lookupCache.set(key, { at: Date.now(), data: normalized });
-          return normalized;
-        }
-      } else if (res.status === 404) {
-        this.#lookupCache.set(key, { at: Date.now(), data: null });
-      }
-    } catch {
-      // Offline or unreachable — fall back to cached local magnet index below.
-    }
-
-    const local = this.#index.get(key);
+    const local = this.#index.get(clean.toLowerCase());
     if (!local) return null;
+    const dht = this.getDhtCount(local.infohash);
     return {
       repo: local.repo,
       revision: local.commit,
-      seeders: null,
-      leechers: null,
+      seeders: dht?.seeders ?? null,
+      leechers: dht?.leechers ?? null,
       infohash: local.infohash,
       magnet: local.magnet,
-      torrentUrl: null,
       files: [],
       quants: [],
       hf: true,
@@ -641,12 +788,14 @@ export class PirateFaceManager extends EventEmitter {
     };
   }
 
-  // Syncs the weekly PirateFace magnet-index torrent into `<dataDir>/pirateface-index/shards/`.
-  async syncIndex({ force = false } = {}) {
+  // Syncs the weekly magnet-index torrent directly over BitTorrent Mainline DHT into
+  // `<dataDir>/pirateface-index/shards/` with zero HTTP API calls.
+  async syncIndex({ force = false, magnet = null } = {}) {
     if (this.#closed) return this.indexStatus();
     if (this.#syncingPromise) return this.#syncingPromise;
     if (
       !force
+      && !magnet
       && this.#index.size > 0
       && this.#indexMeta.synced_at
       && Date.now() - this.#indexMeta.synced_at < INDEX_SYNC_INTERVAL_MS
@@ -658,44 +807,11 @@ export class PirateFaceManager extends EventEmitter {
       this.#indexMeta = { ...this.#indexMeta, status: 'syncing', error: null };
       this.emit('changed');
 
-      let sourceInput = BOOTSTRAP_INDEX_MAGNET;
-      let targetHash = normalizeInfohash('32326f2d578e4915df0b2e3efcc9ad57f6999917');
-      try {
-        const res = await this.#fetch(`${this.#apiUrl}/api/torrents?repo=${encodeURIComponent(INDEX_REPO)}`, {
-          headers: { 'user-agent': 'Sidecar/3.1' },
-          signal: AbortSignal.timeout(10_000),
-        });
-        if (res.ok) {
-          const info = await res.json();
-          if (info?.infohash) targetHash = normalizeInfohash(info.infohash) || targetHash;
-          if (!force && this.#index.size > 0 && targetHash && this.#indexMeta.infohash === targetHash) {
-            this.#indexMeta = { ...this.#indexMeta, status: 'ready', synced_at: Date.now(), error: null };
-            await mkdir(this.#indexDir(), { recursive: true });
-            await writeFile(this.#stateFile(), JSON.stringify({
-              build: this.#indexMeta.build,
-              infohash: targetHash,
-              synced_at: this.#indexMeta.synced_at,
-            }, null, 2));
-            this.emit('changed');
-            return this.indexStatus();
-          }
-          if (info?.torrent) {
-            const trRes = await this.#fetch(`${this.#apiUrl}${info.torrent}`, {
-              headers: { 'user-agent': 'Sidecar/3.1' },
-              signal: AbortSignal.timeout(10_000),
-            });
-            if (trRes.ok) {
-              sourceInput = Buffer.from(await trRes.arrayBuffer());
-            } else if (info.magnet) {
-              sourceInput = info.magnet;
-            }
-          } else if (info?.magnet) {
-            sourceInput = info.magnet;
-          }
-        }
-      } catch {
-        // Fallback to BOOTSTRAP_INDEX_MAGNET over BitTorrent DHT/trackers if pirateface.co is down.
-      }
+      const sourceInput = typeof magnet === 'string' && magnet.trim().startsWith('magnet:?')
+        ? magnet.trim()
+        : BOOTSTRAP_INDEX_MAGNET;
+      const targetHash = parseRawMagnet(sourceInput)?.infohash
+        || normalizeInfohash('32326f2d578e4915df0b2e3efcc9ad57f6999917');
 
       const tmpDir = join(this.#indexDir(), `tmp-${Date.now()}`);
       await mkdir(tmpDir, { recursive: true });
@@ -813,28 +929,14 @@ export class PirateFaceManager extends EventEmitter {
       resolvedRepo = clean;
       displayName = clean;
       const info = await this.lookupRepo(clean);
-      if (!info || (!info.magnet && !info.torrentUrl)) {
-        throw new Error(`${clean} is not listed on PirateFace`);
+      if (!info || !info.magnet) {
+        throw new Error(`${clean} is not in the local BitTorrent magnet index`);
       }
       if (info.revision && HEX_40.test(info.revision)) resolvedRevision = info.revision.toLowerCase();
       if (typeof info.seeders === 'number') initialSeeders = info.seeders;
       if (typeof info.leechers === 'number') initialLeechers = info.leechers;
       infohash = normalizeInfohash(info.infohash) || parseRawMagnet(info.magnet || '')?.infohash;
-      for (const f of info.files || []) {
-        if (f?.path && f?.sha256 && SHA256_HEX.test(f.sha256)) {
-          expectedSha.set(String(f.path).replace(/\\/g, '/'), f.sha256.toLowerCase());
-        }
-      }
-      if (info.torrentUrl) {
-        try {
-          const trRes = await this.#fetch(info.torrentUrl, {
-            headers: { 'user-agent': 'Sidecar/3.1' },
-            signal: AbortSignal.timeout(15_000),
-          });
-          if (trRes.ok) sourceInput = Buffer.from(await trRes.arrayBuffer());
-        } catch {}
-      }
-      if (!sourceInput) sourceInput = info.magnet;
+      sourceInput = info.magnet;
     } else {
       throw new Error('Provide either a PirateFace repository id or a magnet:? link');
     }
@@ -1203,12 +1305,35 @@ export class PirateFaceManager extends EventEmitter {
 
   async close() {
     this.#closed = true;
+    if (this.#dhtEmitTimer) {
+      clearTimeout(this.#dhtEmitTimer);
+      this.#dhtEmitTimer = null;
+    }
+    this.#dhtQueue = [];
+    this.#dhtPending.clear();
     this.#stopAllSeeds();
     for (const job of this.#downloads.values()) {
       if (job.torrent && this.#client) {
         try { this.#client.remove(job.torrent, { destroyStore: false }); } catch {}
       }
       job.torrent = null;
+    }
+    if (this.#dht) {
+      const dht = this.#dht;
+      this.#dht = null;
+      this.#dhtPromise = null;
+      await new Promise(resolvePromise => {
+        const timer = setTimeout(resolvePromise, 1500);
+        try {
+          dht.destroy(() => {
+            clearTimeout(timer);
+            resolvePromise();
+          });
+        } catch {
+          clearTimeout(timer);
+          resolvePromise();
+        }
+      });
     }
     if (this.#proxyServer) {
       const srv = this.#proxyServer;

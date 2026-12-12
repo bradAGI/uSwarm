@@ -219,6 +219,7 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
     await network.start();
     await Promise.all([sidecar.refreshEngines(), library.scan(), managedEngine.refresh()]);
     if (settings.get('dht_bootstrap').length > 0 || settings.get('nostr_relays').length > 0) {
+      if (!settings.get('privacy_relay_only')) pirateface.warmDht().catch(() => {});
       pirateface.syncIndex().then(() => syncBitTorrentSeeds()).catch(() => {});
     }
     syncBitTorrentSeeds();

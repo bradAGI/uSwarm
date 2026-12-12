@@ -9,6 +9,7 @@ import test from 'node:test';
 import { shardsForLayerRange } from '../../server/pipeline-shards.js';
 import {
   PirateFaceManager,
+  estimateBloom,
   hfWebSeedUrl,
   isSafeTorrentModelFile,
   loadIndexFromDir,
@@ -29,7 +30,8 @@ test('parseMagnetLine accepts trusted pirateface.co magnets and rejects untruste
   assert.equal(parsed.infohash, HASH_A);
   assert.equal(parsed.build, '2026-12-07');
   assert.ok(!parsed.magnet.includes('evil.example'), 'untrusted trackers are stripped');
-  assert.ok(parsed.magnet.includes('tracker.pirateface.co'));
+  assert.ok(!parsed.magnet.includes('pirateface.co'), 'emitted magnet is 100% P2P without phoning pirateface.co');
+  assert.equal(parsed.magnet, `magnet:?xt=urn:btih:${HASH_A}`);
 
   // Untrusted ws host rejected
   assert.equal(parseMagnetLine(`magnet:?xt=urn:btih:${HASH_A}&ws=${encodeURIComponent('https://evil.example/api/ws/Qwen/Qwen3-32B')}`), null);
@@ -133,25 +135,13 @@ test('PirateFaceManager downloads via BitTorrent, verifies SHA-256, excludes uns
     destroy(cb) { cb?.(); },
   });
 
-  const mockFetch = async () => ({
-    ok: true,
-    async json() {
-      return {
-        repoId: 'Org/Tiny-GGUF',
-        revision: COMMIT_A,
-        seeders: 4,
-        leechers: 1,
-        infohash: HASH_A,
-        magnet: `magnet:?xt=urn:btih:${HASH_A}&ws=https://pirateface.co/api/ws/Org/Tiny-GGUF/${COMMIT_A}`,
-        files: [{ path: 'tiny-q4.gguf', sha256: expectedSha }],
-      };
-    },
-  });
+  const shardsDir = join(dir, 'pirateface-index', 'shards');
+  await mkdir(shardsDir, { recursive: true });
+  await writeFile(join(shardsDir, '2026-12-07.txt'), `magnet:?xt=urn:btih:${HASH_A}&ws=https://pirateface.co/api/ws/Org/Tiny-GGUF/${COMMIT_A}\n`);
 
   const pf = new PirateFaceManager({
     dataDir: dir,
     modelsDir,
-    fetchFn: mockFetch,
     createClient: createMockClient,
     onModelReady: info => { readyInfo = info; },
   });
@@ -207,22 +197,14 @@ test('hfWebSeedUrl builds direct HF URLs for single-file torrents and strips roo
   // Verify real localhost 302 redirector strips `<torrent.name>/` and redirects straight to hubUrl!
   const dir = await mkdtemp(join(tmpdir(), 'sidecar-pf-ws-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
+  const shardsDir = join(dir, 'pirateface-index', 'shards');
+  await mkdir(shardsDir, { recursive: true });
+  await writeFile(join(shardsDir, '2026-12-07.txt'), `magnet:?xt=urn:btih:${HASH_B}&ws=https://pirateface.co/api/ws/Qwen/Qwen3-32B/${COMMIT_A}\n`);
   let capturedWs = null;
   const pf = new PirateFaceManager({
     dataDir: dir,
     modelsDir: join(dir, 'models'),
     hubUrl: 'https://huggingface.co',
-    fetchFn: async () => ({
-      ok: true,
-      async json() {
-        return {
-          repoId: 'Qwen/Qwen3-32B',
-          revision: COMMIT_A,
-          infohash: HASH_B,
-          magnet: `magnet:?xt=urn:btih:${HASH_B}&ws=https://pirateface.co/api/ws/Qwen/Qwen3-32B/${COMMIT_A}`,
-        };
-      },
-    }),
     createClient: () => ({
       async get() { return null; },
       add() {
@@ -327,41 +309,69 @@ test('shardsForLayerRange skips Qwen4 model.visual shards and puts mtp + embed_t
   assert.ok(!stage1.shards.includes('shard-vision.safetensors'), 'vision shard skipped on last stage');
 });
 
-test('PirateFaceManager.enrichCounts fetches live seeders/leechers concurrently and reuses cache', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'sidecar-pf-enrich-'));
+test('estimateBloom and PirateFaceManager.queueDhtScrape compute live Seeds & Leechers 100% P2P via BEP-33 DHT', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'sidecar-pf-dht-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
 
-  const counts = {
-    'Qwen/Qwen3-32B': { infohash: HASH_A, repoId: 'Qwen/Qwen3-32B', seeders: 11, leechers: 3, magnet: `magnet:?xt=urn:btih:${HASH_A}` },
-    'Org/Small': { infohash: HASH_B, repoId: 'Org/Small', seeders: 2, leechers: 0, magnet: `magnet:?xt=urn:btih:${HASH_B}` },
+  assert.equal(estimateBloom(Buffer.alloc(256)), 0);
+  // Set 10 bits -> ~5 peers under BEP-33 (2 bits per IP)
+  const sampleBf = Buffer.alloc(256);
+  sampleBf[0] = 0b11111111;
+  sampleBf[1] = 0b00000011;
+  assert.equal(estimateBloom(sampleBf), 5);
+
+  const makeBloom = bits => {
+    const buf = Buffer.alloc(256);
+    for (let i = 0; i < bits; i++) buf[Math.floor(i / 8)] |= (1 << (i % 8));
+    return buf;
   };
-  let fetchCalls = 0;
+
+  let rpcCalls = 0;
+  const mockDht = {
+    nodeId: Buffer.alloc(20, 7),
+    _rpc: {
+      closest(target, query, onMessage, onDone) {
+        rpcCalls++;
+        assert.equal(query.q, 'get_peers');
+        assert.equal(query.a.scrape, 1);
+        const hex = target.toString('hex');
+        setImmediate(() => {
+          if (hex === HASH_A) {
+            onMessage({ r: { BFsd: makeBloom(22), BFpe: makeBloom(6) } }); // ~11 seeds, 3 leechers
+          } else if (hex === HASH_B) {
+            onMessage({ r: { BFsd: makeBloom(4), BFpe: Buffer.alloc(256) } }); // 2 seeds, 0 leechers
+          }
+          onDone();
+        });
+      },
+    },
+    destroy(cb) { cb?.(); },
+  };
+
   const pf = new PirateFaceManager({
     dataDir: dir,
     modelsDir: join(dir, 'models'),
-    fetchFn: async url => {
-      fetchCalls++;
-      const repo = new URL(url).searchParams.get('repo');
-      const data = counts[repo];
-      if (!data) return { ok: false, status: 404, async json() { return {}; } };
-      return { ok: true, status: 200, async json() { return data; } };
-    },
+    createDht: async () => mockDht,
   });
   t.after(() => pf.close());
 
-  const first = await pf.enrichCounts(['Qwen/Qwen3-32B', 'Org/Small', 'Org/Missing', 'Qwen/Qwen3-32B'], { concurrency: 3, timeoutMs: 2_000 });
-  assert.equal(fetchCalls, 3, 'deduplicates repeated repos in one batch');
-  assert.deepEqual(first.get('qwen/qwen3-32b')?.seeders, 11);
-  assert.deepEqual(first.get('qwen/qwen3-32b')?.leechers, 3);
-  assert.deepEqual(first.get('org/small')?.seeders, 2);
-  assert.deepEqual(first.get('org/small')?.leechers, 0);
-  assert.equal(first.has('org/missing'), false);
+  pf.queueDhtScrape([HASH_A, HASH_B, HASH_A], { concurrency: 2, timeoutMs: 2_000 });
+  await new Promise(r => setTimeout(r, 80));
 
-  // Second call reuses cache (including cached 404 misses) with 0 network calls
-  fetchCalls = 0;
-  const second = await pf.enrichCounts(['Qwen/Qwen3-32B', 'Org/Small', 'Org/Missing'], { concurrency: 3, timeoutMs: 2_000 });
-  assert.equal(fetchCalls, 0);
-  assert.equal(second.get('qwen/qwen3-32b')?.seeders, 11);
-  assert.equal(second.get('org/small')?.seeders, 2);
-  assert.equal(second.has('org/missing'), false);
+  assert.equal(rpcCalls, 2, 'deduplicates repeated infohashes in one batch');
+  assert.equal(pf.getDhtCount(HASH_A)?.seeders, 11);
+  assert.equal(pf.getDhtCount(HASH_A)?.leechers, 3);
+  assert.equal(pf.getDhtCount(HASH_B)?.seeders, 2);
+  assert.equal(pf.getDhtCount(HASH_B)?.leechers, 0);
+
+  const snap = pf.dhtCountsSnapshot();
+  assert.deepEqual(snap.counts[HASH_A], [11, 3]);
+  assert.deepEqual(snap.counts[HASH_B], [2, 0]);
+  assert.equal(snap.pending.length, 0);
+
+  // Repeat queue hits cache with 0 DHT RPCs
+  rpcCalls = 0;
+  pf.queueDhtScrape([HASH_A, HASH_B]);
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal(rpcCalls, 0);
 });

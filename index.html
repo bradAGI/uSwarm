@@ -4016,6 +4016,8 @@ function mergeLiveSwarmIntoDiscover() {
     }
   }
   const localIds = new Set([...allModels().filter(m => m.local).map(m => m.model_id)]);
+  const dhtCounts = state.pirateface_counts?.counts ?? {};
+  const dhtPending = new Set(state.pirateface_counts?.pending ?? []);
   for (const item of discoverItems) {
     const sw = (item.repo && swarmByRepo.get(item.repo.toLowerCase())) || (item.swarm_model_id && swarmById.get(item.swarm_model_id));
     if (sw) {
@@ -4025,10 +4027,22 @@ function mergeLiveSwarmIntoDiscover() {
       if (sw.file_bytes) item.file_bytes = sw.file_bytes;
     }
     if (item.swarm_model_id && localIds.has(item.swarm_model_id)) item.local = true;
+    const hash = item.pirateface?.infohash;
+    if (hash) {
+      const live = dhtCounts[hash];
+      if (Array.isArray(live)) {
+        item.pirateface.seeders = live[0];
+        item.pirateface.leechers = live[1];
+      }
+      item.dht_pending = dhtPending.has(hash);
+    } else {
+      item.dht_pending = false;
+    }
     const btSeeders = typeof item.pirateface?.seeders === 'number' ? item.pirateface.seeders : null;
+    const btLeechers = typeof item.pirateface?.leechers === 'number' ? item.pirateface.leechers : null;
     const swarmPeers = item.swarm_downloadable ? (item.swarm_peers || 0) : 0;
     item.seeders = (btSeeders !== null || swarmPeers > 0) ? (btSeeders ?? 0) + swarmPeers : null;
-    if (typeof item.pirateface?.leechers === 'number') item.leechers = item.pirateface.leechers;
+    item.leechers = btLeechers;
   }
 }
 
@@ -4117,24 +4131,26 @@ function renderDiscover() {
       ? item.leechers
       : (typeof item.pirateface?.leechers === 'number' ? item.pirateface.leechers : null);
     const seedTitleParts = [];
-    if (btSeeders !== null) seedTitleParts.push(`${btSeeders.toLocaleString()} BitTorrent ${btSeeders === 1 ? 'seeder' : 'seeders'}`);
+    if (btSeeders !== null) seedTitleParts.push(`${btSeeders.toLocaleString()} BitTorrent DHT ${btSeeders === 1 ? 'seeder' : 'seeders'} (BEP-33)`);
     if (swarmPeers > 0) seedTitleParts.push(`${swarmPeers.toLocaleString()} Sidecar ${swarmPeers === 1 ? 'peer' : 'peers'}`);
     if (item.pirateface && btSeeders === 0) seedTitleParts.push('Hugging Face HTTP web-seed ready');
     const seedsTitle = seedTitleParts.length
       ? seedTitleParts.join(' + ')
-      : item.pirateface
-        ? 'PirateFace BitTorrent magnet (click row to check live seeders)'
-        : 'Not yet seeded on BitTorrent or connected peers';
+      : item.dht_pending
+        ? 'Querying BitTorrent Mainline DHT (BEP-33) for live seeders…'
+        : item.pirateface
+          ? 'BitTorrent magnet (no DHT seeders replied yet)'
+          : 'Not yet seeded on BitTorrent or connected peers';
     const seedsCell = totalSeeds === null
-      ? '<span class="muted">—</span>'
+      ? (item.dht_pending ? '<span class="muted">…</span>' : '<span class="muted">—</span>')
       : totalSeeds > 0
         ? `<span class="verified">${fmtCompact(totalSeeds)}</span>`
         : '<span class="muted">0</span>';
     const leechersTitle = totalLeechers === null
-      ? 'No live BitTorrent leecher count'
-      : `${totalLeechers.toLocaleString()} BitTorrent ${totalLeechers === 1 ? 'leecher' : 'leechers'} currently downloading`;
+      ? (item.dht_pending ? 'Querying BitTorrent Mainline DHT (BEP-33) for live leechers…' : 'No live BitTorrent DHT leecher count')
+      : `${totalLeechers.toLocaleString()} BitTorrent DHT ${totalLeechers === 1 ? 'leecher' : 'leechers'} (BEP-33)`;
     const leechersCell = totalLeechers === null
-      ? '<span class="muted">—</span>'
+      ? (item.dht_pending ? '<span class="muted">…</span>' : '<span class="muted">—</span>')
       : totalLeechers > 0
         ? `<span class="mono">${fmtCompact(totalLeechers)}</span>`
         : '<span class="muted">0</span>';
