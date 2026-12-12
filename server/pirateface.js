@@ -7,6 +7,8 @@
 // straight into Sidecar's `models_dir` with strict static-file safety and SHA-256 verification.
 
 import { createHash } from 'node:crypto';
+import dgram from 'node:dgram';
+import { lookup as dnsLookup } from 'node:dns/promises';
 import { EventEmitter } from 'node:events';
 import { createReadStream } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
@@ -18,10 +20,14 @@ import { isRepoId } from './hf-snapshot.js';
 import { isSafeBundleFileName, isSafeGgufPartName, safeModelDirName, safeModelFileName } from './model-transfer.js';
 
 export const INDEX_REPO = 'pirateface/magnet-index';
-// Pure BitTorrent Mainline DHT bootstrap magnet for the weekly 139K-model magnet index.
+export const UDP_TRACKER_HOST = 'tracker.pirateface.co';
+export const UDP_TRACKER_PORT = 6969;
+export const UDP_TRACKER_URL = `udp://${UDP_TRACKER_HOST}:${UDP_TRACKER_PORT}/announce`;
+// Pure BitTorrent bootstrap magnet for the weekly 139K-model magnet index (UDP tracker + Mainline DHT).
 export const BOOTSTRAP_INDEX_MAGNET =
   'magnet:?xt=urn:btih:32326f2d578e4915df0b2e3efcc9ad57f6999917'
-  + '&xt=urn:btmh:1220d8072590a58042d254583f7474f3053fa58a83de32de73ad793897fb4f94789f';
+  + '&xt=urn:btmh:1220d8072590a58042d254583f7474f3053fa58a83de32de73ad793897fb4f94789f'
+  + `&tr=${encodeURIComponent(UDP_TRACKER_URL)}`;
 
 const WS_HOSTS = new Set(['pirateface.co']);
 const HEX_40 = /^[0-9a-f]{40}$/i;
@@ -37,6 +43,11 @@ const DHT_STORED_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const DHT_SCRAPE_TIMEOUT_MS = 4_500;
 const DHT_SCRAPE_CONCURRENCY = 5;
 const DHT_BG_CONCURRENCY = 3;
+const UDP_SCRAPE_BATCH_SIZE = 74; // BEP-15 spec max (16 + 74*20 = 1496 bytes < 1500 MTU)
+const UDP_SCRAPE_TIMEOUT_MS = 2_500;
+const UDP_CONN_TTL_MS = 50_000;
+const UDP_BACKOFF_MS = 60_000;
+const UDP_BG_PACE_MS = 220; // polite ~4.5 UDP packets/sec (~330 hashes/sec -> all 139K in ~7 min)
 const DHT_CACHE_MAX = 150_000;
 const DHT_SNAPSHOT_MAX = 1_000;
 const DHT_EMIT_COALESCE_MS = 300;
@@ -44,6 +55,160 @@ const DHT_SAVE_DEBOUNCE_MS = 8_000;
 const PROGRESS_EMIT_MS = 250;
 const MAX_AUTO_SEEDS = 8;
 const PRIORITY_REPO_RE = /^(?:unsloth|qwen|deepseek-ai|meta-llama|mistralai|google|openai|openai-community|nvidia|mlx-community|bartowski|lmstudio-community|ggml-org|moonshotai|zai-org|liquidai)\/|gguf|mlx/i;
+
+// Standard BEP-15 BitTorrent UDP tracker batch scraper (up to 74 infohashes per UDP packet).
+// Automatically detects DNS sinkholes (0.0.0.0 / loopback) or blocked UDP and backs off cleanly
+// so PirateFaceManager seamlessly falls back to trackerless BEP-33 Mainline DHT.
+class UdpTrackerScraper {
+  #host;
+  #port;
+  #sock = null;
+  #ip = null;
+  #ipAt = 0;
+  #connId = null;
+  #connAt = 0;
+  #backoffUntil = 0;
+  #connecting = null;
+  #pending = new Map(); // txId -> { resolve, reject, timer }
+  #closed = false;
+
+  constructor(host = UDP_TRACKER_HOST, port = UDP_TRACKER_PORT) {
+    this.#host = host;
+    this.#port = port;
+  }
+
+  available() {
+    return !this.#closed && Date.now() >= this.#backoffUntil;
+  }
+
+  #ensureSocket() {
+    if (this.#sock) return this.#sock;
+    const sock = dgram.createSocket('udp4');
+    sock.on('message', msg => {
+      if (!Buffer.isBuffer(msg) || msg.length < 8) return;
+      const txId = msg.readUInt32BE(4);
+      const entry = this.#pending.get(txId);
+      if (!entry) return;
+      clearTimeout(entry.timer);
+      this.#pending.delete(txId);
+      entry.resolve(msg);
+    });
+    sock.on('error', () => {
+      this.#markFailed();
+    });
+    sock.unref?.();
+    this.#sock = sock;
+    return sock;
+  }
+
+  #markFailed() {
+    this.#connId = null;
+    this.#connAt = 0;
+    this.#backoffUntil = Date.now() + UDP_BACKOFF_MS;
+  }
+
+  #sendRecv(buf, txId, timeoutMs = UDP_SCRAPE_TIMEOUT_MS) {
+    return new Promise((resolvePromise, reject) => {
+      if (this.#closed) return reject(new Error('UDP scraper closed'));
+      const sock = this.#ensureSocket();
+      const timer = setTimeout(() => {
+        this.#pending.delete(txId);
+        reject(new Error('UDP tracker timeout'));
+      }, timeoutMs);
+      timer.unref?.();
+      this.#pending.set(txId, { resolve: resolvePromise, reject, timer });
+      sock.send(buf, this.#port, this.#ip, err => {
+        if (err) {
+          clearTimeout(timer);
+          this.#pending.delete(txId);
+          reject(err);
+        }
+      });
+    });
+  }
+
+  async #resolveIp() {
+    if (this.#ip && Date.now() - this.#ipAt < 10 * 60 * 1000) return this.#ip;
+    const res = await dnsLookup(this.#host, { family: 4 });
+    const ip = res?.address;
+    if (!ip || ip === '0.0.0.0' || ip.startsWith('127.')) {
+      throw new Error(`Tracker DNS sinkholed (${ip || 'none'})`);
+    }
+    this.#ip = ip;
+    this.#ipAt = Date.now();
+    return ip;
+  }
+
+  async #ensureConnected() {
+    if (this.#connId && Date.now() - this.#connAt < UDP_CONN_TTL_MS) return this.#connId;
+    if (!this.#connecting) {
+      this.#connecting = (async () => {
+        await this.#resolveIp();
+        const txId = (Math.random() * 0xffffffff) >>> 0;
+        const req = Buffer.alloc(16);
+        req.writeUInt32BE(0x00000417, 0);
+        req.writeUInt32BE(0x27101980, 4);
+        req.writeUInt32BE(0, 8); // connect
+        req.writeUInt32BE(txId, 12);
+        const res = await this.#sendRecv(req, txId);
+        if (res.length < 16 || res.readUInt32BE(0) !== 0) {
+          throw new Error('Invalid BEP-15 connect reply');
+        }
+        this.#connId = Buffer.from(res.subarray(8, 16));
+        this.#connAt = Date.now();
+        return this.#connId;
+      })().finally(() => {
+        this.#connecting = null;
+      });
+    }
+    return this.#connecting;
+  }
+
+  async scrapeBatch(hashes) {
+    const out = new Map();
+    if (!this.available() || !Array.isArray(hashes) || hashes.length === 0) return out;
+    const batch = hashes.slice(0, UDP_SCRAPE_BATCH_SIZE);
+    try {
+      const connId = await this.#ensureConnected();
+      const txId = (Math.random() * 0xffffffff) >>> 0;
+      const req = Buffer.alloc(16 + batch.length * 20);
+      connId.copy(req, 0);
+      req.writeUInt32BE(2, 8); // BEP-15 scrape
+      req.writeUInt32BE(txId, 12);
+      for (let i = 0; i < batch.length; i++) {
+        Buffer.from(batch[i], 'hex').copy(req, 16 + i * 20);
+      }
+      const res = await this.#sendRecv(req, txId);
+      if (res.length < 8 || res.readUInt32BE(0) !== 2) {
+        throw new Error('Invalid BEP-15 scrape reply');
+      }
+      const count = Math.min(batch.length, Math.floor((res.length - 8) / 12));
+      for (let i = 0; i < count; i++) {
+        const seeders = res.readUInt32BE(8 + i * 12);
+        const completed = res.readUInt32BE(8 + i * 12 + 4);
+        const leechers = res.readUInt32BE(8 + i * 12 + 8);
+        out.set(batch[i], { seeders, leechers, completed });
+      }
+      return out;
+    } catch {
+      this.#markFailed();
+      return out;
+    }
+  }
+
+  close() {
+    this.#closed = true;
+    for (const entry of this.#pending.values()) {
+      clearTimeout(entry.timer);
+      entry.reject(new Error('UDP scraper closed'));
+    }
+    this.#pending.clear();
+    if (this.#sock) {
+      try { this.#sock.close(); } catch {}
+      this.#sock = null;
+    }
+  }
+}
 
 function popcount256(buf) {
   let c = 0;
@@ -196,10 +361,11 @@ export function parseMagnetLine(line, build = '') {
   if (!isRepoId(repo)) return null;
   const commit = parts.length > 4 && HEX_40.test(parts[4]) ? parts[4].toLowerCase() : null;
 
-  // Emit a 100% P2P trackerless magnet (Mainline DHT + direct Hugging Face HTTP web-seed attached at download).
-  // Never calls back to pirateface.co HTTP or tracker endpoints.
+  // Emit a 100% BitTorrent P2P magnet (UDP tracker + Mainline DHT; direct Hugging Face HTTP web-seed attached at download).
+  // Never calls back to pirateface.co HTTP API endpoints.
   const magnetParts = [`xt=urn:btih:${parsed.infohash}`];
   if (parsed.btmh) magnetParts.push(`xt=urn:btmh:${parsed.btmh}`);
+  magnetParts.push(`tr=${encodeURIComponent(UDP_TRACKER_URL)}`);
 
   return {
     repo,
@@ -314,6 +480,7 @@ export class PirateFaceManager extends EventEmitter {
   #maySeed;
   #createClient;
   #createDht;
+  #udpScraper;
   #hubUrl;
   #client = null;
   #clientPromise = null;
@@ -356,6 +523,7 @@ export class PirateFaceManager extends EventEmitter {
     maySeed = () => false,
     createClient = null,
     createDht = null,
+    udpScraper = null,
     hubUrl = HUB_URL,
   }) {
     super();
@@ -365,6 +533,8 @@ export class PirateFaceManager extends EventEmitter {
     this.#maySeed = maySeed;
     this.#createClient = createClient;
     this.#createDht = createDht;
+    // In offline tests injecting createDht, disable real UDP tracker unless explicitly provided.
+    this.#udpScraper = udpScraper ?? (createDht ? { available: () => false, async scrapeBatch() { return new Map(); }, close() {} } : new UdpTrackerScraper());
     this.#hubUrl = String(hubUrl || HUB_URL).replace(/\/$/, '');
   }
 
@@ -630,32 +800,107 @@ export class PirateFaceManager extends EventEmitter {
     if (this.#bgCursor >= this.#bgOrder.length) this.#bgCursor = 0;
   }
 
-  // Starts a gentle, low-priority background P2P Mainline DHT BEP-33 crawler that indexes
-  // popular models first and persists live seed/leecher counts to disk, yielding immediately
-  // whenever the user is viewing/searching a foreground page.
+  #recordCount(hash, { seeders, leechers, rawPeers = 0, bep33 = false }) {
+    if (seeders === null && leechers === null) return;
+    const rec = { seeders, leechers, rawPeers, bep33, at: Date.now() };
+    this.#dhtCounts.delete(hash);
+    this.#dhtCounts.set(hash, rec);
+    while (this.#dhtCounts.size > DHT_CACHE_MAX) {
+      const oldest = this.#dhtCounts.keys().next().value;
+      this.#dhtCounts.delete(oldest);
+    }
+    this.#scheduleCacheSave();
+    for (const job of this.#downloads.values()) {
+      if (job.infohash === hash) {
+        job.seeders = seeders;
+        job.leechers = leechers;
+      }
+    }
+  }
+
+  // Fast BEP-15 UDP batch scrape (74 hashes per packet); returns array of any hashes not answered.
+  async #scrapeViaUdpTracker(hashes) {
+    if (!this.#udpScraper?.available() || hashes.length === 0 || this.#closed) return hashes;
+    const missed = [];
+    for (let i = 0; i < hashes.length; i += UDP_SCRAPE_BATCH_SIZE) {
+      if (this.#closed || !this.#udpScraper.available()) {
+        missed.push(...hashes.slice(i));
+        break;
+      }
+      const batch = hashes.slice(i, i + UDP_SCRAPE_BATCH_SIZE);
+      const map = await this.#udpScraper.scrapeBatch(batch);
+      if (map.size === 0) {
+        missed.push(...hashes.slice(i));
+        break;
+      }
+      for (const hash of batch) {
+        const hit = map.get(hash);
+        if (hit) {
+          this.#recordCount(hash, { seeders: hit.seeders, leechers: hit.leechers, bep33: false });
+          this.#dhtPending.delete(hash);
+        } else {
+          missed.push(hash);
+        }
+      }
+      this.#scheduleCountsEmit();
+    }
+    return missed;
+  }
+
+  // Starts a polite background BitTorrent swarm indexer across all 138,887 magnets:
+  // - Uses BEP-15 UDP batch scrape (74 hashes/packet @ ~4.5 pkts/sec -> full 139K index in ~7 min)
+  // - Automatically falls back to trackerless BEP-33 Mainline DHT if UDP tracker is blocked/offline
+  // - Always yields to foreground user search scrapes and persists counts to disk.
   startBackgroundCrawl() {
     if (this.#closed || this.#bgRunning) return;
     this.#bgRunning = true;
     if (this.#bgOrder.length === 0) this.#rebuildBgOrder();
 
-    const step = () => {
-      if (this.#closed || !this.#bgRunning) return;
-      // Yield whenever foreground user searches have queued work.
-      if (this.#dhtQueue.length > 0 || this.#dhtActive >= DHT_BG_CONCURRENCY || this.#bgOrder.length === 0) {
-        this.#bgTimer = setTimeout(step, 1_500);
-        this.#bgTimer.unref?.();
-        return;
-      }
-      let picked = null;
-      const maxScan = Math.min(this.#bgOrder.length, 2_000);
-      for (let i = 0; i < maxScan; i++) {
+    const pickBatch = maxCount => {
+      const batch = [];
+      const maxScan = Math.min(this.#bgOrder.length, 4_000);
+      for (let i = 0; i < maxScan && batch.length < maxCount; i++) {
         const hash = this.#bgOrder[this.#bgCursor % this.#bgOrder.length];
         this.#bgCursor = (this.#bgCursor + 1) % this.#bgOrder.length;
         if (!this.getDhtCount(hash) && !this.#dhtInFlight.has(hash)) {
-          picked = hash;
-          break;
+          batch.push(hash);
         }
       }
+      return batch;
+    };
+
+    const step = () => {
+      if (this.#closed || !this.#bgRunning) return;
+      if (this.#dhtQueue.length > 0 || this.#bgOrder.length === 0) {
+        this.#bgTimer = setTimeout(step, 1_000);
+        this.#bgTimer.unref?.();
+        return;
+      }
+      // Fast path: BEP-15 UDP tracker batch (74 infohashes in ONE packet!)
+      if (this.#udpScraper?.available()) {
+        const batch = pickBatch(UDP_SCRAPE_BATCH_SIZE);
+        if (batch.length === 0) {
+          this.#bgTimer = setTimeout(step, 15_000);
+          this.#bgTimer.unref?.();
+          return;
+        }
+        this.#scrapeViaUdpTracker(batch)
+          .catch(() => {})
+          .finally(() => {
+            if (!this.#closed && this.#bgRunning) {
+              this.#bgTimer = setTimeout(step, UDP_BG_PACE_MS);
+              this.#bgTimer.unref?.();
+            }
+          });
+        return;
+      }
+      // Fallback path: pure trackerless BEP-33 Mainline DHT
+      if (this.#dhtActive >= DHT_BG_CONCURRENCY) {
+        this.#bgTimer = setTimeout(step, 1_000);
+        this.#bgTimer.unref?.();
+        return;
+      }
+      const [picked] = pickBatch(1);
       if (!picked) {
         this.#bgTimer = setTimeout(step, 10_000);
         this.#bgTimer.unref?.();
@@ -678,11 +923,8 @@ export class PirateFaceManager extends EventEmitter {
       }
     };
 
-    this.warmDht().then(() => {
-      if (!this.#closed && this.#bgRunning) step();
-    }).catch(() => {
-      this.#bgRunning = false;
-    });
+    this.warmDht().catch(() => {});
+    step();
   }
 
   getDhtCount(infohash) {
@@ -803,25 +1045,14 @@ export class PirateFaceManager extends EventEmitter {
     });
 
     if (result.seeders !== null || result.leechers !== null) {
-      this.#dhtCounts.delete(hash);
-      this.#dhtCounts.set(hash, result);
-      while (this.#dhtCounts.size > DHT_CACHE_MAX) {
-        const oldest = this.#dhtCounts.keys().next().value;
-        this.#dhtCounts.delete(oldest);
-      }
-      this.#scheduleCacheSave();
-      // Update any active download job matching this infohash too.
-      for (const job of this.#downloads.values()) {
-        if (job.infohash === hash) {
-          job.seeders = result.seeders;
-          job.leechers = result.leechers;
-        }
-      }
+      this.#recordCount(hash, result);
     }
     return result;
   }
 
-  // Non-blocking background BEP-33 DHT scrape queue for visible infohashes.
+  // Non-blocking background BitTorrent swarm scrape queue for visible infohashes:
+  // tries fast BEP-15 UDP batch scrape first (74 hashes/packet, ~250ms for 100 rows),
+  // and seamlessly falls back to trackerless BEP-33 Mainline DHT for any unanswered hashes.
   // - `replace: true`: new search page — resets watched set & yields stale queued hashes.
   // - `append: true`: "Load more" pagination — adds to watched set & appends to queue tail.
   // - default (`replace: false, append: false`): single-row inspection — jumps to front without wiping.
@@ -838,8 +1069,6 @@ export class PirateFaceManager extends EventEmitter {
     if (replace) {
       this.#dhtWatched = new Set(normalized);
       this.#dhtRetries.clear();
-    } else if (append) {
-      for (const hash of normalized) this.#dhtWatched.add(hash);
     } else {
       for (const hash of normalized) this.#dhtWatched.add(hash);
     }
@@ -847,57 +1076,77 @@ export class PirateFaceManager extends EventEmitter {
     const incoming = normalized.filter(hash => !this.getDhtCount(hash) && !this.#dhtInFlight.has(hash));
     if (incoming.length === 0) return;
 
-    if (replace) {
-      for (const stale of this.#dhtQueue) {
-        if (!seen.has(stale) && !this.#dhtInFlight.has(stale)) this.#dhtPending.delete(stale);
-      }
-      this.#dhtQueue = incoming;
-    } else if (append) {
-      const queued = new Set(this.#dhtQueue);
-      for (const hash of incoming) {
-        if (!queued.has(hash)) this.#dhtQueue.push(hash);
-      }
-    } else {
-      const kept = this.#dhtQueue.filter(hash => !seen.has(hash));
-      this.#dhtQueue = [...incoming, ...kept];
-    }
-    for (const hash of incoming) this.#dhtPending.add(hash);
-    this.#scheduleCountsEmit();
-
-    const pump = () => {
-      while (!this.#closed && this.#dhtActive < concurrency && this.#dhtQueue.length > 0) {
-        const hash = this.#dhtQueue.shift();
-        if (this.getDhtCount(hash) || this.#dhtInFlight.has(hash)) {
-          if (!this.#dhtInFlight.has(hash)) this.#dhtPending.delete(hash);
-          continue;
+    const enqueueDhtFallback = hashes => {
+      const stillNeeded = hashes.filter(hash => !this.getDhtCount(hash) && !this.#dhtInFlight.has(hash));
+      if (stillNeeded.length === 0) return;
+      if (replace) {
+        const neededSet = new Set(stillNeeded);
+        for (const stale of this.#dhtQueue) {
+          if (!neededSet.has(stale) && !this.#dhtInFlight.has(stale)) this.#dhtPending.delete(stale);
         }
-        this.#dhtActive++;
-        this.#dhtInFlight.add(hash);
-        this.scrapeDhtInfohash(hash, { timeoutMs })
-          .then(res => {
-            // Auto-retry once if a transient UDP burst caused 0 DHT replies.
-            if (!this.#closed && res && res.seeders === null && res.leechers === null) {
-              const tries = this.#dhtRetries.get(hash) ?? 0;
-              if (tries < 1 && this.#dhtWatched.has(hash)) {
-                this.#dhtRetries.set(hash, tries + 1);
-                this.#dhtQueue.push(hash);
-                this.#dhtPending.add(hash);
-                return true;
-              }
-            }
-            return false;
-          })
-          .catch(() => false)
-          .then(requeued => {
-            this.#dhtActive--;
-            this.#dhtInFlight.delete(hash);
-            if (!requeued) this.#dhtPending.delete(hash);
-            this.#scheduleCountsEmit();
-            pump();
-          });
+        this.#dhtQueue = stillNeeded;
+      } else if (append) {
+        const queued = new Set(this.#dhtQueue);
+        for (const hash of stillNeeded) {
+          if (!queued.has(hash)) this.#dhtQueue.push(hash);
+        }
+      } else {
+        const neededSet = new Set(stillNeeded);
+        const kept = this.#dhtQueue.filter(hash => !neededSet.has(hash));
+        this.#dhtQueue = [...stillNeeded, ...kept];
       }
+      for (const hash of stillNeeded) this.#dhtPending.add(hash);
+      this.#scheduleCountsEmit();
+
+      const pump = () => {
+        while (!this.#closed && this.#dhtActive < concurrency && this.#dhtQueue.length > 0) {
+          const hash = this.#dhtQueue.shift();
+          if (this.getDhtCount(hash) || this.#dhtInFlight.has(hash)) {
+            if (!this.#dhtInFlight.has(hash)) this.#dhtPending.delete(hash);
+            continue;
+          }
+          this.#dhtActive++;
+          this.#dhtInFlight.add(hash);
+          this.scrapeDhtInfohash(hash, { timeoutMs })
+            .then(res => {
+              if (!this.#closed && res && res.seeders === null && res.leechers === null) {
+                const tries = this.#dhtRetries.get(hash) ?? 0;
+                if (tries < 1 && this.#dhtWatched.has(hash)) {
+                  this.#dhtRetries.set(hash, tries + 1);
+                  this.#dhtQueue.push(hash);
+                  this.#dhtPending.add(hash);
+                  return true;
+                }
+              }
+              return false;
+            })
+            .catch(() => false)
+            .then(requeued => {
+              this.#dhtActive--;
+              this.#dhtInFlight.delete(hash);
+              if (!requeued) this.#dhtPending.delete(hash);
+              this.#scheduleCountsEmit();
+              pump();
+            });
+        }
+      };
+      pump();
     };
-    pump();
+
+    if (this.#udpScraper?.available()) {
+      for (const hash of incoming) this.#dhtPending.add(hash);
+      this.#scheduleCountsEmit();
+      this.#scrapeViaUdpTracker(incoming)
+        .then(missed => {
+          if (!this.#closed && missed.length > 0) enqueueDhtFallback(missed);
+        })
+        .catch(() => {
+          if (!this.#closed) enqueueDhtFallback(incoming);
+        });
+      return;
+    }
+
+    enqueueDhtFallback(incoming);
   }
 
   getEntry(repo) {
@@ -1538,6 +1787,7 @@ export class PirateFaceManager extends EventEmitter {
       this.#dhtSaveTimer = null;
     }
     await this.#flushDhtCache().catch(() => {});
+    this.#udpScraper?.close?.();
     this.#dhtQueue = [];
     this.#dhtPending.clear();
     this.#dhtInFlight.clear();

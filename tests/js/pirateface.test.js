@@ -30,8 +30,9 @@ test('parseMagnetLine accepts trusted pirateface.co magnets and rejects untruste
   assert.equal(parsed.infohash, HASH_A);
   assert.equal(parsed.build, '2026-12-07');
   assert.ok(!parsed.magnet.includes('evil.example'), 'untrusted trackers are stripped');
-  assert.ok(!parsed.magnet.includes('pirateface.co'), 'emitted magnet is 100% P2P without phoning pirateface.co');
-  assert.equal(parsed.magnet, `magnet:?xt=urn:btih:${HASH_A}`);
+  assert.ok(!parsed.magnet.includes('api/ws'), 'emitted magnet never phones home to pirateface.co HTTP API');
+  assert.ok(parsed.magnet.includes(`xt=urn:btih:${HASH_A}`));
+  assert.ok(parsed.magnet.includes('tracker.pirateface.co'));
 
   // Untrusted ws host rejected
   assert.equal(parseMagnetLine(`magnet:?xt=urn:btih:${HASH_A}&ws=${encodeURIComponent('https://evil.example/api/ws/Qwen/Qwen3-32B')}`), null);
@@ -405,4 +406,40 @@ test('estimateBloom and PirateFaceManager.queueDhtScrape compute live Seeds & Le
   assert.deepEqual(bySeeds.items.map(i => i.repo), ['Org/ElevenSeeds', 'Org/TwoSeeds', 'Org/ZeroSeeds']);
   const byLeechers = pf2.searchPage({ sort: 'leechers', direction: 'desc', limit: 10, offset: 0 });
   assert.equal(byLeechers.items[0].repo, 'Org/ElevenSeeds');
+
+  // Verify BEP-15 UDP batch scraper takes the fast path when available and falls back to DHT for missed hashes
+  let udpBatches = 0;
+  let dhtFallbacks = 0;
+  const pf3 = new PirateFaceManager({
+    dataDir: await mkdtemp(join(tmpdir(), 'sidecar-pf-udp-')),
+    modelsDir: join(dir, 'models'),
+    udpScraper: {
+      available: () => true,
+      async scrapeBatch(hashes) {
+        udpBatches++;
+        const m = new Map();
+        if (hashes.includes(HASH_A)) m.set(HASH_A, { seeders: 42, leechers: 9, completed: 100 });
+        return m;
+      },
+      close() {},
+    },
+    createDht: async () => ({
+      nodeId: Buffer.alloc(20, 3),
+      _rpc: {
+        closest(_t, _q, onMsg, onDone) {
+          dhtFallbacks++;
+          setImmediate(() => { onMsg({ r: { BFsd: makeBloom(8), BFpe: Buffer.alloc(256) } }); onDone(); });
+        },
+      },
+      destroy(cb) { cb?.(); },
+    }),
+  });
+  t.after(() => pf3.close());
+  pf3.queueDhtScrape([HASH_A, HASH_B], { replace: true });
+  await new Promise(r => setTimeout(r, 80));
+  assert.equal(udpBatches, 1, 'batch scraped via BEP-15 UDP');
+  assert.equal(dhtFallbacks, 1, 'only missed hash fell back to BEP-33 DHT');
+  assert.equal(pf3.getDhtCount(HASH_A)?.seeders, 42);
+  assert.equal(pf3.getDhtCount(HASH_A)?.leechers, 9);
+  assert.equal(pf3.getDhtCount(HASH_B)?.seeders, 4);
 });
