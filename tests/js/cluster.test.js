@@ -264,6 +264,9 @@ async function openClusterSettings(t, node) {
   const skip = page.locator('#welcome-skip-btn');
   if (await skip.isVisible()) await skip.click();
   await page.locator('#nav [data-view="swarms"]').click();
+  await page.locator('#swarms-tab-pool').click();
+  await page.locator('#cluster-pair-toggle').click();
+  await page.locator('#pipeline-advanced-details > summary').click();
   await page.locator('#legacy-rpc-details > summary').click();
   return page;
 }
@@ -300,8 +303,12 @@ test('the owner pairs two machines, lends one, and starts and stops the cluster 
 
   await answered(mainPage, '/api/settings', mainPage.locator('#c-cluster_network_trusted').check());
   await answered(mainPage, '/api/settings', mainPage.locator(`[data-cluster-helper="${helper.peerId}"]`).check());
-  await mainPage.locator('#c-cluster_model').fill(MODEL);
-  await answered(mainPage, '/api/settings', mainPage.locator('#c-cluster_model').press('Tab'));
+  await mainPage.route('**/api/dialog/pick', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ path: MODEL, canceled: false }),
+  }));
+  await answered(mainPage, '/api/settings', mainPage.locator('[data-pick-target="c-cluster_model"]').click());
   await answered(mainPage, '/api/cluster/start', mainPage.locator('#cluster-start').click());
   const running = (await stateOf(main)).cluster.engine;
   assert.deepEqual([running.status, running.helpers.map(h => h.peer_id)], ['running', [helper.peerId]]);

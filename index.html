@@ -496,7 +496,25 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .inline input[type="number"] { flex: 0 0 96px; }
 .path-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .form label:has(+ .path-field) { align-self: start; padding-top: 6px; }
-.path-field .path-raw { font: 400 11.5px/1.4 var(--mono); color: var(--text-muted); }
+.folder-pill { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; min-height: 30px; padding: 4px 10px; background: var(--bg-base); border: 1px solid var(--border); border-radius: var(--radius); font: 400 12px/1.4 var(--mono); color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-pill[data-empty="true"] { font-family: inherit; color: var(--text-muted); }
+.tab-badge { display: inline-flex; align-items: center; margin-left: 5px; padding: 0 6px; height: 17px; border-radius: 9px; font-size: 11px; font-weight: 500; background: var(--bg-raised); color: var(--text-muted); }
+.tab-badge[data-tone="ok"] { background: color-mix(in srgb, var(--green) 16%, transparent); color: var(--green); }
+.tab-badge[data-tone="busy"] { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+.peer-id-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-muted); margin-right: 4px; }
+.peer-id-pill code { font: 400 11.5px/1 var(--mono); color: var(--text-secondary); }
+.starter-chips { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: -2px; }
+.starter-chips .btn { font-size: 11.5px; padding: 3px 9px; }
+.pair-drawer { grid-column: 2; display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--bg-base); border: 1px solid var(--border); border-radius: var(--radius); }
+.pair-drawer[hidden] { display: none; }
+.mode-badges { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: 4px; }
+.mode-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; background: var(--bg-base); border: 1px solid var(--border); color: var(--text-secondary); }
+.group-invite-drawer { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding: 10px 12px; background: var(--bg-base); border: 1px solid var(--border); border-radius: var(--radius); }
+.engine-hero { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; background: var(--bg-base); }
+.engine-hero-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.engine-hero-head strong { font-size: 14px; }
+.engine-hero-sub { font-size: 12.5px; color: var(--text-secondary); margin: 0; }
+.engine-hero-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 12px; color: var(--text-muted); }
 .inline .unit { flex: none; align-self: center; color: var(--text-secondary); }
 .groups-list { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 10px; }
 .group-card { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); overflow: hidden; }
@@ -907,9 +925,19 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   </section>
 
   <section class="view" id="view-swarms" hidden>
+    <div class="tabs" id="swarms-tabs" role="tablist" aria-label="Swarm views">
+      <button type="button" role="tab" data-swarms-tab="public" id="swarms-tab-public">Public<span class="tab-badge" id="swarms-badge-public"></span></button>
+      <button type="button" role="tab" data-swarms-tab="private" id="swarms-tab-private">Private<span class="tab-badge" id="swarms-badge-private"></span></button>
+      <button type="button" role="tab" data-swarms-tab="pool" id="swarms-tab-pool">GPU Pool<span class="tab-badge" id="swarms-badge-pool"></span></button>
+      <span class="spacer"></span>
+      <span class="peer-id-pill" id="g-own-id-wrap" title="Your permanent Peer ID">
+        <span>Peer ID</span>
+        <code id="g-own-id-short"></code>
+        <button type="button" class="btn btn-sm" id="g-copy-id">Copy</button>
+      </span>
+    </div>
     <div id="swarms-form" class="form scroll">
-      <div class="group">
-        <h3 style="padding-top:0;border-top:0">Public Swarm</h3>
+      <div class="group" data-swarms-panel="public" role="tabpanel">
         <label>Status</label>
         <div class="inline">
           <span class="state" id="swarms-public-state"></span>
@@ -919,84 +947,106 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <div class="choices">
           <label class="choice"><input type="checkbox" id="g-public_network"><span class="choice-main"><strong>Stay in the public swarm</strong><span>Off, your node announces itself only to your private swarms and turns away every peer that is not a member.</span></span></label>
         </div>
+        <label>Your publicly shared models</label>
+        <div class="choices" id="swarms-public-models"></div>
+        <p class="hint" id="swarms-public-models-hint">Toggle which local models you share with the public swarm. Private swarm shares are configured in the Private tab.</p>
       </div>
 
-      <div class="group">
-        <h3>Private Swarms (Groups)</h3>
-        <p class="hint">Invite-only encrypted swarms for friends, teams, or your own machines — no central server required.</p>
+      <div class="group" data-swarms-panel="private" role="tabpanel" hidden>
         <label for="g-new-name">Create a private swarm</label>
         <div class="inline"><input type="text" id="g-new-name" maxlength="48" placeholder="A name, such as Team or Friends"><button type="button" class="btn btn-primary" id="g-create">Create Swarm</button></div>
+        <div class="starter-chips" id="g-starter-chips">
+          <span class="muted" style="font-size:11.5px">Quick start:</span>
+          <button type="button" class="btn" data-starter-swarm="My Devices">My Devices</button>
+          <button type="button" class="btn" data-starter-swarm="Friends">Friends</button>
+          <button type="button" class="btn" data-starter-swarm="Team">Team</button>
+        </div>
         <label for="g-invite-in">Join with an invite</label>
         <div class="inline"><input type="text" id="g-invite-in" placeholder="sidecar-invite:…" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="g-join">Join</button></div>
-        <label for="g-own-id">Your peer ID</label>
-        <div class="inline"><input type="text" id="g-own-id" readonly><button type="button" class="btn" id="g-copy-id">Copy</button></div>
-        <p class="hint">Send your peer ID to a swarm owner so they can make an invite for you.</p>
+        <p class="hint">Invite-only encrypted swarms for friends, teams, or your own devices. Send your Peer ID (top right) to a swarm owner so they can invite you.</p>
         <div class="groups-list" id="groups-list"></div>
-        <div class="group" id="g-inviting" hidden>
-          <h3>Invite a peer</h3>
-          <label for="g-invite-group">Private swarm</label><select id="g-invite-group"></select>
-          <label for="g-invite-peer">Their peer ID</label>
-          <div class="inline"><input type="text" id="g-invite-peer" placeholder="32 hexadecimal characters" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="g-invite">Make invite</button></div>
-          <label for="g-invite-out">Invite</label>
-          <div class="inline"><input type="text" id="g-invite-out" readonly><button type="button" class="btn" id="g-copy-invite" disabled>Copy</button></div>
-          <p class="hint">It lets in only that peer and holds the swarm's secret, so send it privately.</p>
-        </div>
       </div>
 
-      <div class="group">
-        <h3>GPU Pools (Apple MLX · NVIDIA CUDA · AMD ROCm)</h3>
-        <p class="hint">Pool multiple GPUs across your paired machines (on LAN or across different networks) to run one large <code>.safetensors</code> model over encrypted pinned TLS 1.3 / iroh QUIC.</p>
-        <label>Paired machines</label><div class="choices" id="cluster-machines"></div>
-        <label for="cluster-pair-peer">Pair a machine</label>
-        <div class="inline"><select id="cluster-pair-peer" aria-label="Connected machine"></select><input type="text" id="cluster-pair-code" placeholder="Code it shows" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="cluster-pair">Pair</button></div>
-        <p class="hint">Press Show a code on the other machine, select it above (verify its peer ID), then type the code.</p>
-        <label>Pairing code</label>
-        <div class="inline"><button type="button" class="btn" id="cluster-show-code">Show a code</button><strong class="mono" id="cluster-code"></strong></div>
+      <div class="group" data-swarms-panel="pool" role="tabpanel" hidden>
+        <p class="hint" style="grid-column:1 / -1;margin-top:0">Pool VRAM across your paired Mac, NVIDIA, or AMD machines to run one large model together over encrypted TLS 1.3 / iroh QUIC. Sidecar auto-installs its built-in GPU Pool worker on first use.</p>
 
-        <label>GPU worker runtime</label>
-        <div class="inline">
-          <span class="state" id="pipeline-env-state"></span>
-          <button type="button" class="btn btn-primary" id="pipeline-env-install">Install GPU runtime</button>
-          <button type="button" class="btn" id="pipeline-env-uninstall" hidden>Uninstall</button>
+        <label>Paired machines</label>
+        <div class="path-field">
+          <div class="choices" id="cluster-machines"></div>
+          <div class="inline">
+            <button type="button" class="btn" id="cluster-pair-toggle">+ Pair machine</button>
+          </div>
         </div>
-        <p class="hint" id="pipeline-env-note"></p>
+        <div class="pair-drawer" id="cluster-pair-drawer" hidden>
+          <div class="inline">
+            <button type="button" class="btn" id="cluster-show-code">Show a code</button>
+            <strong class="mono" id="cluster-code"></strong>
+          </div>
+          <div class="inline">
+            <select id="cluster-pair-peer" aria-label="Connected machine"></select>
+            <input type="text" id="cluster-pair-code" placeholder="Code it shows" spellcheck="false" autocomplete="off">
+            <button type="button" class="btn btn-primary" id="cluster-pair">Pair</button>
+          </div>
+          <p class="hint" style="margin:0">Click <strong>Show a code</strong> on the other machine, select it above (verify its Peer ID), then enter the code.</p>
+        </div>
 
         <label>Contribute this GPU</label>
-        <div class="choices"><label class="choice"><input type="checkbox" id="c-pipeline_helper" data-cluster-setting="pipeline_helper"><span class="choice-main"><strong>Serve pipeline layers for my paired machines</strong><span id="pipeline-helping"></span></span></label></div>
+        <div class="choices">
+          <label class="choice"><input type="checkbox" id="c-pipeline_helper" data-cluster-setting="pipeline_helper"><span class="choice-main"><strong>Serve layers for my paired machines</strong><span id="pipeline-helping"></span></span></label>
+        </div>
 
-        <label for="c-pipeline_model_select">Model snapshot (.safetensors)</label>
+        <div class="group" id="pipeline-env-banner" hidden>
+          <label>GPU Pool worker</label>
+          <div class="inline">
+            <span class="state" id="pipeline-env-live-state"></span>
+            <button type="button" class="btn btn-sm btn-primary" id="pipeline-env-retry" hidden>Retry setup</button>
+          </div>
+          <p class="hint" id="pipeline-env-live-note"></p>
+        </div>
+
+        <label for="c-pipeline_model_select">Pooled model (.safetensors)</label>
         <div class="path-field">
           <div class="inline">
             <select id="c-pipeline_model_select" aria-label="Detected local .safetensors models"></select>
             <button type="button" class="btn" data-pick-target="c-pipeline_model_dir" data-pick-kind="directory" data-pick-title="Choose model snapshot folder">Choose folder…</button>
             <button type="button" class="btn" data-clear-target="c-pipeline_model_dir" title="Clear selected model">Clear</button>
           </div>
-          <input type="text" id="c-pipeline_model_dir" class="path-raw" data-cluster-setting="pipeline_model_dir" placeholder="Choose a detected model above or click Choose folder…" spellcheck="false">
-        </div>
-        <label for="c-pipeline_draft_select">Speculative draft model (optional)</label>
-        <div class="path-field">
-          <div class="inline">
-            <select id="c-pipeline_draft_select" aria-label="Detected local draft models"></select>
-            <button type="button" class="btn" data-pick-target="c-pipeline_draft_dir" data-pick-kind="directory" data-pick-title="Choose draft model snapshot folder">Choose folder…</button>
-            <button type="button" class="btn" data-clear-target="c-pipeline_draft_dir" title="Clear draft model">Clear</button>
-          </div>
-          <input type="text" id="c-pipeline_draft_dir" class="path-raw" data-cluster-setting="pipeline_draft_dir" placeholder="Optional small draft snapshot (e.g. Qwen3-0.6B) for 3×–5× WAN speed" spellcheck="false">
+          <div class="folder-pill" id="c-pipeline_model_display" data-empty="true">No model folder selected</div>
+          <input type="hidden" id="c-pipeline_model_dir" data-cluster-setting="pipeline_model_dir">
         </div>
 
-        <label>Privacy &amp; Co-op access</label>
-        <div class="choices">
-          <label class="choice"><input type="checkbox" id="c-pipeline_shielded" data-cluster-setting="pipeline_shielded"><span class="choice-main"><strong>Shield prompts &amp; replies on this machine (Head-and-Tail)</strong><span>Keeps input embeddings, final layers, and output sampling local so remote helpers only run middle layers and never see raw prompt or output tokens.</span></span></label>
-          <label class="choice"><input type="checkbox" id="c-pipeline_symmetric_access" data-cluster-setting="pipeline_symmetric_access"><span class="choice-main"><strong>Give layer contributors access to the pooled model</strong><span>Every helper serving layers automatically sees the full pooled model in its own Chat and API.</span></span></label>
-        </div>
+        <label>Helpers for this pool</label>
+        <div class="choices" id="pipeline-helpers"></div>
 
-        <label>Helpers for this pool</label><div class="choices" id="pipeline-helpers"></div>
-        <label>GPU Pool engine</label>
-        <div class="inline"><span class="state" id="pipeline-engine-state"></span><button type="button" class="btn btn-primary" id="pipeline-start">Start pool</button><button type="button" class="btn" id="pipeline-stop">Stop pool</button></div>
+        <label>GPU Pool</label>
+        <div class="inline" style="flex-wrap:wrap;align-items:center">
+          <span class="state" id="pipeline-engine-state"></span>
+          <button type="button" class="btn btn-primary" id="pipeline-start">Start pool</button>
+          <button type="button" class="btn" id="pipeline-stop">Stop pool</button>
+          <span class="mode-badges" id="pipeline-mode-badges"></span>
+        </div>
         <p class="hint" id="pipeline-engine-note"></p>
 
-        <details style="grid-column:1 / -1;margin-top:6px">
-          <summary style="cursor:pointer;font-size:12px;color:var(--text-muted)">Advanced pipeline options</summary>
+        <details style="grid-column:1 / -1;margin-top:6px" id="pipeline-advanced-details">
+          <summary style="cursor:pointer;font-size:12px;color:var(--text-muted)">Advanced (draft model, privacy, worker runtime, legacy LAN RPC)</summary>
           <div class="form" style="padding:12px 0 0">
+            <label for="c-pipeline_draft_select">Speculative draft model</label>
+            <div class="path-field">
+              <div class="inline">
+                <select id="c-pipeline_draft_select" aria-label="Detected local draft models"></select>
+                <button type="button" class="btn" data-pick-target="c-pipeline_draft_dir" data-pick-kind="directory" data-pick-title="Choose draft model snapshot folder">Choose folder…</button>
+                <button type="button" class="btn" data-clear-target="c-pipeline_draft_dir" title="Clear draft model">Clear</button>
+              </div>
+              <div class="folder-pill" id="c-pipeline_draft_display" data-empty="true">None (optional — 3×–5× faster WAN single-user speed)</div>
+              <input type="hidden" id="c-pipeline_draft_dir" data-cluster-setting="pipeline_draft_dir">
+            </div>
+
+            <label>Privacy &amp; Co-op</label>
+            <div class="choices">
+              <label class="choice"><input type="checkbox" id="c-pipeline_shielded" data-cluster-setting="pipeline_shielded"><span class="choice-main"><strong>Shield prompts &amp; replies on this machine (Head-and-Tail)</strong><span>Keeps input embeddings, final layers, and output sampling local so remote helpers never see raw prompt or output tokens.</span></span></label>
+              <label class="choice"><input type="checkbox" id="c-pipeline_symmetric_access" data-cluster-setting="pipeline_symmetric_access"><span class="choice-main"><strong>Give layer contributors access to the pooled model</strong><span>Every helper serving layers automatically sees the full pooled model in its own Chat and API.</span></span></label>
+            </div>
+
             <label for="c-pipeline_backend">Stage backend</label>
             <select id="c-pipeline_backend" data-cluster-setting="pipeline_backend">
               <option value="auto">Auto (Apple MLX on Mac, PyTorch CUDA/ROCm elsewhere)</option>
@@ -1009,38 +1059,49 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
               <option value="bf16">Lossless BF16 everywhere</option>
               <option value="mxfp8">MXFP8 everywhere (48% smaller)</option>
             </select>
-            <label for="c-pipeline_python">Custom Python worker path</label>
-            <div class="inline">
-              <input type="text" id="c-pipeline_python" data-cluster-setting="pipeline_python" placeholder="Auto-managed by Sidecar (leave blank)" spellcheck="false">
-              <button type="button" class="btn" data-pick-target="c-pipeline_python" data-pick-kind="file" data-pick-title="Choose Python executable">Choose file…</button>
-              <button type="button" class="btn" data-clear-target="c-pipeline_python" title="Use Sidecar's managed runtime">Clear</button>
-            </div>
-          </div>
-        </details>
 
-        <details style="grid-column:1 / -1;margin-top:4px" id="legacy-rpc-details">
-          <summary style="cursor:pointer;font-size:12px;color:var(--text-muted)">Advanced: Legacy LAN llama.cpp RPC cluster (GGUF, unencrypted)</summary>
-          <div class="form" style="padding:12px 0 0">
-            <p class="banner" id="cluster-warning"><span>llama.cpp's <code>rpc-server</code> has no password of its own. Sidecar starts it only for machines you paired, and only an authenticated tunnel reaches it, but the model's data crosses your network unencrypted. Use on a trusted home or office LAN only, never on public Wi-Fi.</span></p>
-            <label>Network</label>
-            <div class="choices"><label class="choice"><input type="checkbox" id="c-cluster_network_trusted" data-cluster-setting="cluster_network_trusted"><span class="choice-main"><strong>My machines share a network I trust</strong><span>Needed to help or to start a legacy LAN RPC cluster.</span></span></label></div>
-            <label>Help my other machines</label>
-            <div class="choices"><label class="choice"><input type="checkbox" id="c-cluster_helper" data-cluster-setting="cluster_helper"><span class="choice-main"><strong>Lend this machine's memory</strong><span id="cluster-helping"></span></span></label></div>
-            <label for="c-cluster_interface">Listen on</label><select id="c-cluster_interface" data-cluster-setting="cluster_interface"></select>
-            <p class="hint">The LAN interface your other machines reach this one on. rpc-server itself listens on loopback alone.</p>
-            <label>Helpers for this machine</label><div class="choices" id="cluster-helpers"></div>
-            <label for="c-cluster_model_select">GGUF model file</label>
-            <div class="path-field">
-              <div class="inline">
-                <select id="c-cluster_model_select" aria-label="Detected local GGUF models"></select>
-                <button type="button" class="btn" data-pick-target="c-cluster_model" data-pick-kind="file" data-pick-ext="gguf" data-pick-title="Choose GGUF model file">Choose .gguf…</button>
-                <button type="button" class="btn" data-clear-target="c-cluster_model" title="Clear GGUF file">Clear</button>
-              </div>
-              <input type="text" id="c-cluster_model" class="path-raw" data-cluster-setting="cluster_model" placeholder="Choose a detected GGUF above or click Choose .gguf…" spellcheck="false">
+            <label>GPU Pool runtime</label>
+            <div class="inline">
+              <span class="state" id="pipeline-env-state"></span>
+              <button type="button" class="btn" id="pipeline-env-install">Pre-install runtime</button>
+              <button type="button" class="btn" id="pipeline-env-uninstall" hidden>Uninstall</button>
             </div>
-            <label>Legacy RPC engine</label>
-            <div class="inline"><span class="state" id="cluster-engine-state"></span><button type="button" class="btn" id="cluster-start">Start</button><button type="button" class="btn" id="cluster-stop">Stop</button></div>
-            <p class="hint" id="cluster-engine-note"></p>
+            <p class="hint" id="pipeline-env-note"></p>
+
+            <label>Custom Python worker</label>
+            <div class="inline">
+              <div class="folder-pill" id="c-pipeline_python_display" data-empty="true">Auto-managed by Sidecar</div>
+              <button type="button" class="btn" data-pick-target="c-pipeline_python" data-pick-kind="file" data-pick-title="Choose Python executable">Choose file…</button>
+              <button type="button" class="btn" data-clear-target="c-pipeline_python" title="Use Sidecar's managed runtime">Auto</button>
+              <input type="hidden" id="c-pipeline_python" data-cluster-setting="pipeline_python">
+            </div>
+
+            <details style="grid-column:1 / -1;margin-top:4px" id="legacy-rpc-details">
+              <summary style="cursor:pointer;font-size:12px;color:var(--text-muted)">Legacy LAN llama.cpp RPC cluster (GGUF, unencrypted)</summary>
+              <div class="form" style="padding:12px 0 0">
+                <p class="banner" id="cluster-warning"><span>llama.cpp's <code>rpc-server</code> has no password of its own. Sidecar starts it only for machines you paired, and only an authenticated tunnel reaches it, but the model's data crosses your network unencrypted. Use on a trusted home or office LAN only, never on public Wi-Fi.</span></p>
+                <label>Network</label>
+                <div class="choices"><label class="choice"><input type="checkbox" id="c-cluster_network_trusted" data-cluster-setting="cluster_network_trusted"><span class="choice-main"><strong>My machines share a network I trust</strong><span>Needed to help or to start a legacy LAN RPC cluster.</span></span></label></div>
+                <label>Help my other machines</label>
+                <div class="choices"><label class="choice"><input type="checkbox" id="c-cluster_helper" data-cluster-setting="cluster_helper"><span class="choice-main"><strong>Lend this machine's memory</strong><span id="cluster-helping"></span></span></label></div>
+                <label for="c-cluster_interface">Listen on</label><select id="c-cluster_interface" data-cluster-setting="cluster_interface"></select>
+                <p class="hint">The LAN interface your other machines reach this one on. rpc-server itself listens on loopback alone.</p>
+                <label>Helpers for this machine</label><div class="choices" id="cluster-helpers"></div>
+                <label for="c-cluster_model_select">GGUF model file</label>
+                <div class="path-field">
+                  <div class="inline">
+                    <select id="c-cluster_model_select" aria-label="Detected local GGUF models"></select>
+                    <button type="button" class="btn" data-pick-target="c-cluster_model" data-pick-kind="file" data-pick-ext="gguf" data-pick-title="Choose GGUF model file">Choose .gguf…</button>
+                    <button type="button" class="btn" data-clear-target="c-cluster_model" title="Clear GGUF file">Clear</button>
+                  </div>
+                  <div class="folder-pill" id="c-cluster_model_display" data-empty="true">No GGUF file selected</div>
+                  <input type="hidden" id="c-cluster_model" data-cluster-setting="cluster_model">
+                </div>
+                <label>Legacy RPC engine</label>
+                <div class="inline"><span class="state" id="cluster-engine-state"></span><button type="button" class="btn" id="cluster-start">Start</button><button type="button" class="btn" id="cluster-stop">Stop</button></div>
+                <p class="hint" id="cluster-engine-note"></p>
+              </div>
+            </details>
           </div>
         </details>
       </div>
@@ -1118,11 +1179,12 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <label for="s-peer-id">Peer ID</label>
         <div class="inline"><input type="text" id="s-peer-id" readonly><button type="button" class="btn" id="s-copy-id">Copy</button></div>
         <p class="hint">Permanent for this device — kept across restarts and app updates.</p>
-        <label for="s-models_dir">Downloaded models folder</label>
+        <label>Downloaded models folder</label>
         <div class="inline">
-          <input type="text" id="s-models_dir" spellcheck="false" autocomplete="off">
+          <div class="folder-pill" id="s-models_dir-display" data-empty="true">Default folder</div>
           <button type="button" class="btn" data-pick-target="s-models_dir" data-pick-kind="directory" data-pick-title="Choose downloaded models folder">Choose folder…</button>
           <button type="button" class="btn" data-clear-target="s-models_dir" title="Use default folder">Default</button>
+          <input type="hidden" id="s-models_dir">
         </div>
         <p class="hint">Where verified model files downloaded P2P over iroh QUIC are saved. Leave blank to use the default folder.</p>
         <label>Model licenses</label>
@@ -1146,11 +1208,11 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 
       <div class="group" data-section="engines" role="tabpanel" hidden>
         <div class="engine-card-wrap" id="managed-engine-box"></div>
-        <label>External engines</label><div class="choices" id="engine-choices"></div>
-        <p class="hint">Engines running here at their usual addresses are listed for you.</p>
-        <label for="engine-address">Add one by address</label>
+        <label>Other local engines</label><div class="choices" id="engine-choices"></div>
+        <p class="hint">Optional — only needed if you already run LM Studio, Ollama, mlx_lm, vLLM, or radiance on this computer.</p>
+        <label for="engine-address">Connect by address</label>
         <div class="inline"><input type="url" id="engine-address" placeholder="http://192.168.1.20:8000/v1" spellcheck="false"><input type="password" id="engine-key" placeholder="API key, if it needs one" aria-label="API key" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="engine-add">Add</button></div>
-        <p class="hint">A key is sent to its own engine only and is never shown again. Add an engine's address again with a new key to replace it; taking the engine off the list forgets it.</p>
+        <p class="hint">Connect a remote or custom OpenAI-compatible server. Keys are sent only to their own engine and never shown again.</p>
 
         <div class="group" id="engine-folders-folded">
           <label>Engines in Docker</label>
@@ -1944,6 +2006,7 @@ function switchView(view, filter = modelFilter) {
     renderSetup();
   }
   if (view === 'swarms') {
+    showSwarmsTab(swarmsTab);
     renderGroups();
     renderCluster();
     refreshLocalModels();
@@ -5841,11 +5904,62 @@ function renderManagedEngine() {
   const m = state.managed_engine;
   const models = m.available_models ?? [];
   const prevSelect = $('managed-model-select')?.value ?? '';
-  const pickerStrip = m.installed && models.length
-    ? `<div class="panel-strip"><span class="muted">Active GGUF model:</span><select id="managed-model-select" aria-label="GGUF model to load">${models.map(item =>
-      `<option value="${esc(item.path)}"${(m.model_path || prevSelect) === item.path ? ' selected' : ''}>${esc(item.name)} (${fmtSize(item.size_bytes)})</option>`).join('')}</select>${m.status === 'running' ? '<button type="button" class="btn btn-sm" data-managed-switch>Switch</button>' : ''}<span class="spacer"></span><button type="button" class="btn btn-sm" id="managed-discover-btn">↓ Pull more</button></div>`
-    : `<div class="panel-strip"><strong>Local Engines</strong><span class="muted">One-click managed llama-server or local OpenAI-compatible servers</span><span class="spacer"></span><button type="button" class="btn btn-sm" id="managed-discover-btn">↓ Discover models</button></div>`;
-  box.innerHTML = `${pickerStrip}${engineCatalogHtml({ includeUninstall: true })}`;
+  const uninstallBtn = m.source === 'managed'
+    ? ' <button type="button" class="btn" data-managed-uninstall title="Stop and remove the Sidecar-installed llama-server binary">Uninstall</button>'
+    : '';
+  let statusBadge;
+  let primaryAction;
+  if (m.status === 'installing') {
+    const pct = typeof m.progress === 'number' ? m.progress : 0;
+    statusBadge = `<span class="state" data-tone="busy">${pct >= 99 ? 'Verifying…' : `Downloading ${pct}%`}</span>`;
+    primaryAction = '<button type="button" class="btn" data-managed-cancel>Cancel</button>';
+  } else if (m.status === 'starting') {
+    statusBadge = '<span class="state" data-tone="unverified">Starting…</span>';
+    primaryAction = '<button type="button" class="btn btn-warn" data-managed-stop>Stop</button>';
+  } else if (m.status === 'running') {
+    statusBadge = `<span class="state" data-tone="ok">Running${m.model_name ? ` · ${esc(m.model_name)}` : ''}</span>`;
+    primaryAction = `<button type="button" class="btn btn-warn" data-managed-stop>Stop</button>${uninstallBtn}`;
+  } else if (m.status === 'error') {
+    statusBadge = `<span class="state" data-tone="err">${esc(m.error ?? 'Error')}</span>`;
+    primaryAction = m.installed
+      ? `<button type="button" class="btn btn-primary" data-managed-start="${esc(models[0]?.path ?? '')}"${models.length ? '' : ' disabled'}>Retry</button>${uninstallBtn}`
+      : '<button type="button" class="btn btn-primary" data-managed-install>Retry install</button>';
+  } else if (m.installed) {
+    const src = m.source === 'managed' && m.version ? `Installed · ${m.version}` : `Installed (${m.source_label ?? 'system'})`;
+    statusBadge = `<span class="state" data-tone="ok">${esc(src)}</span>`;
+    primaryAction = `<button type="button" class="btn btn-primary" data-managed-start="${esc(models[0]?.path ?? '')}"${models.length ? '' : ' disabled title="Download a model first"'}>Start</button>${uninstallBtn}`;
+  } else {
+    statusBadge = '<span class="state">Not installed</span>';
+    primaryAction = '<button type="button" class="btn btn-primary" data-managed-install>Install llama-server</button>';
+  }
+
+  const modelRow = m.installed && models.length
+    ? `<div class="inline" style="align-items:center;flex-wrap:wrap">
+        <select id="managed-model-select" aria-label="GGUF model to load" style="max-width:340px">${models.map(item =>
+          `<option value="${esc(item.path)}"${(m.model_path || prevSelect) === item.path ? ' selected' : ''}>${esc(item.name)} (${fmtSize(item.size_bytes)})</option>`).join('')}</select>
+        ${m.status === 'running' ? '<button type="button" class="btn" data-managed-switch>Switch model</button>' : ''}
+        ${primaryAction}
+        <button type="button" class="btn" id="managed-discover-btn">↓ Discover models</button>
+      </div>`
+    : `<div class="inline" style="align-items:center;flex-wrap:wrap">
+        ${primaryAction}
+        <button type="button" class="btn" id="managed-discover-btn">↓ Discover models</button>
+        ${m.installed && !models.length ? '<span class="muted" style="font-size:12px">Download a GGUF model first (e.g. Qwen3-4B) to start chatting.</span>' : ''}
+      </div>`;
+
+  box.innerHTML = `<div class="engine-hero">
+    <div class="engine-hero-head">
+      <strong>Built-in Engine · llama-server</strong>
+      <span class="chip">Recommended</span>
+      ${statusBadge}
+    </div>
+    <p class="engine-hero-sub">This is the only engine you need to run local GGUF models on this machine.</p>
+    ${modelRow}
+    <div class="engine-hero-foot">
+      <span>Pooling GPUs across multiple machines (e.g. Mac + RTX 3090)? Sidecar sets up its multi-GPU worker automatically in <strong>Swarms → GPU Pool</strong>.</span>
+      <button type="button" class="btn btn-sm" id="open-gpu-pool-btn">Open GPU Pool →</button>
+    </div>
+  </div>`;
 }
 
 async function managedEngineAction(path, body, button) {
@@ -5891,6 +6005,9 @@ $('managed-engine-box').addEventListener('click', e => {
     $('engine-address').focus();
   } else if (e.target.closest('#managed-discover-btn')) {
     openDiscover();
+  } else if (e.target.closest('#open-gpu-pool-btn')) {
+    showView('swarms');
+    showSwarmsTab('pool');
   }
 });
 
@@ -6023,8 +6140,76 @@ const MEBIBYTE = 1024 * 1024;
 const machineName = peerId => peerName({ peer_id: peerId, nickname: state.peers.find(peer => peer.peer_id === peerId)?.nickname ?? '' });
 // Fields whose change is on its way to the node, which a pushed state must not put back.
 const savingCluster = new Set();
+let swarmsTab = 'public';
+let pairDrawerOpen = false;
 let localModelsCache = { snapshots: [], ggufs: [] };
 let loadingLocalModels = false;
+
+function showSwarmsTab(tab) {
+  if (!['public', 'private', 'pool'].includes(tab)) tab = 'public';
+  swarmsTab = tab;
+  for (const btn of $('swarms-tabs').querySelectorAll('[data-swarms-tab]')) {
+    const active = btn.dataset.swarmsTab === tab;
+    btn.setAttribute('aria-selected', String(active));
+  }
+  for (const panel of $('swarms-form').querySelectorAll('[data-swarms-panel]')) {
+    panel.hidden = panel.dataset.swarmsPanel !== tab;
+  }
+}
+
+$('swarms-tabs').addEventListener('click', e => {
+  const btn = e.target.closest('[data-swarms-tab]');
+  if (btn) showSwarmsTab(btn.dataset.swarmsTab);
+});
+
+function shortFolderLabel(value, emptyLabel) {
+  if (!value) return emptyLabel;
+  const snap = (localModelsCache.snapshots ?? []).find(s => s.path === value);
+  if (snap) return formatLocalModelOption(snap);
+  const gguf = (localModelsCache.ggufs ?? []).find(g => g.path === value);
+  if (gguf) return formatLocalModelOption(gguf);
+  const parts = value.split(/[\\/]/).filter(Boolean);
+  return parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : value;
+}
+
+function setFolderPill(pillId, value, emptyLabel) {
+  const pill = $(pillId);
+  if (!pill) return;
+  pill.textContent = shortFolderLabel(value, emptyLabel);
+  pill.title = value || emptyLabel;
+  pill.dataset.empty = value ? 'false' : 'true';
+}
+
+function renderSwarmsBadges() {
+  if (!state) return;
+  const pubOn = Boolean(state.settings.public_network);
+  const pubBadge = $('swarms-badge-public');
+  pubBadge.textContent = pubOn ? 'On' : 'Off';
+  pubBadge.dataset.tone = pubOn ? 'ok' : '';
+
+  const privBadge = $('swarms-badge-private');
+  privBadge.textContent = String(state.groups?.length ?? 0);
+  privBadge.dataset.tone = (state.groups?.length ?? 0) > 0 ? 'ok' : '';
+
+  const poolBadge = $('swarms-badge-pool');
+  const p = state.pipeline;
+  if (p?.status === 'running') {
+    poolBadge.textContent = 'Running';
+    poolBadge.dataset.tone = 'ok';
+  } else if (p?.status === 'starting' || p?.env?.status === 'installing') {
+    poolBadge.textContent = 'Starting';
+    poolBadge.dataset.tone = 'busy';
+  } else if (p?.helping?.length) {
+    poolBadge.textContent = 'Helping';
+    poolBadge.dataset.tone = 'ok';
+  } else if (state.settings.pipeline_helper || p?.env?.status === 'ready') {
+    poolBadge.textContent = 'Ready';
+    poolBadge.dataset.tone = '';
+  } else {
+    poolBadge.textContent = '';
+    poolBadge.dataset.tone = '';
+  }
+}
 
 function formatLocalModelOption(item) {
   const parts = [item.label];
@@ -6111,6 +6296,9 @@ function renderCluster() {
     : '<option value="">No other machine is connected</option>';
   if (selectedPeer && strangers.some(peer => peer.peer_id === selectedPeer)) $('cluster-pair-peer').value = selectedPeer;
   $('cluster-code').textContent = cluster.pairing ? `${cluster.pairing.code}, until ${new Date(cluster.pairing.expires_at).toLocaleTimeString()}` : '';
+  const showPair = pairDrawerOpen || Boolean(cluster.pairing);
+  $('cluster-pair-drawer').hidden = !showPair;
+  $('cluster-pair-toggle').textContent = showPair ? 'Hide pairing' : '+ Pair machine';
 
   const choices = [...cluster.interfaces];
   if (settings.cluster_interface && !choices.some(choice => choice.address === settings.cluster_interface)) choices.push({ name: 'gone', address: settings.cluster_interface, internal: false });
@@ -6168,15 +6356,37 @@ function renderCluster() {
       const uninstallBtn = $('pipeline-env-uninstall');
       installBtn.hidden = env.status === 'ready';
       installBtn.disabled = env.status === 'installing';
-      installBtn.textContent = env.status === 'installing' ? 'Installing…' : 'Install GPU runtime';
+      installBtn.textContent = env.status === 'installing' ? 'Installing…' : 'Pre-install runtime';
       uninstallBtn.hidden = env.status !== 'ready';
       uninstallBtn.disabled = pipeline.status === 'running' || pipeline.status === 'starting';
       $('pipeline-env-note').textContent = env.status === 'installing'
         ? (env.message || 'Setting up isolated GPU worker runtime…')
         : env.status === 'ready'
-          ? 'Managed automatically by Sidecar. Also auto-installs if you turn on helper mode or start a pipeline.'
-          : env.error || 'One-time automatic setup (downloads standalone uv + Python 3.12 + matching GPU packages inside Sidecar\'s data folder — no terminal or Python install required).';
+          ? 'Managed automatically by Sidecar.'
+          : env.error || 'Auto-installs on first use when you contribute your GPU or start a pool.';
+
+      // Only surface the runtime status row on the main GPU Pool screen while installing or errored.
+      const banner = $('pipeline-env-banner');
+      banner.hidden = env.status !== 'installing' && env.status !== 'error';
+      if (!banner.hidden) {
+        $('pipeline-env-live-state').dataset.tone = envTone;
+        $('pipeline-env-live-state').textContent = envLabel;
+        $('pipeline-env-live-note').textContent = env.status === 'installing'
+          ? (env.message || 'Setting up GPU Pool worker automatically…')
+          : (env.error || 'Setup failed');
+        $('pipeline-env-retry').hidden = env.status !== 'error';
+      }
     }
+    const badges = [];
+    if (settings.pipeline_shielded !== false) badges.push('<span class="mode-badge" title="Prompts and output tokens stay on your machine">Shielded</span>');
+    if (settings.pipeline_symmetric_access !== false) badges.push('<span class="mode-badge" title="Layer helpers automatically get access to the pooled model">Co-op</span>');
+    if (settings.pipeline_draft_dir) badges.push('<span class="mode-badge" title="Speculative draft model enabled">Speculative</span>');
+    $('pipeline-mode-badges').innerHTML = badges.join('');
+
+    setFolderPill('c-pipeline_model_display', settings.pipeline_model_dir || '', 'No model folder selected — pick above or click Choose folder…');
+    setFolderPill('c-pipeline_draft_display', settings.pipeline_draft_dir || '', 'None (optional — 3×–5× faster WAN single-user speed)');
+    setFolderPill('c-pipeline_python_display', settings.pipeline_python || '', 'Auto-managed by Sidecar');
+    setFolderPill('c-cluster_model_display', settings.cluster_model || '', 'No GGUF file selected — pick above or click Choose .gguf…');
     const [pTone, pLabel] = ENGINE_STATES[pipeline.status] ?? ['', pipeline.status];
     $('pipeline-engine-state').dataset.tone = pTone;
     $('pipeline-engine-state').textContent = pLabel;
@@ -6191,6 +6401,7 @@ function renderCluster() {
       : pipeline.error ?? 'Splits a .safetensors snapshot across this machine and the paired helpers you chose over encrypted iroh QUIC.';
   }
   renderLocalModelSelects();
+  renderSwarmsBadges();
 }
 
 function showSwarmsStatus(message, tone) {
@@ -6241,13 +6452,24 @@ $('cluster-machines').addEventListener('click', e => {
   const without = list => list.filter(id => id !== peerId);
   saveCluster({ own_machines: without(state.settings.own_machines), cluster_helpers: without(state.settings.cluster_helpers), pipeline_helpers: without(state.settings.pipeline_helpers ?? []) });
 });
-$('cluster-show-code').addEventListener('click', () => clusterAction('/api/cluster/pairing', {}));
+$('cluster-pair-toggle').addEventListener('click', () => {
+  pairDrawerOpen = !pairDrawerOpen;
+  renderCluster();
+});
+$('cluster-show-code').addEventListener('click', () => {
+  pairDrawerOpen = true;
+  clusterAction('/api/cluster/pairing', {});
+});
 async function pairMachine() {
   const peerId = $('cluster-pair-peer').value;
   const code = $('cluster-pair-code').value.trim();
   if (!peerId || !code) return showSwarmsStatus('Choose a connected machine and type the code it shows', 'err');
   await clusterAction('/api/cluster/pair', { peer_id: peerId, code }, 'Paired');
-  if (state.settings.own_machines.includes(peerId)) $('cluster-pair-code').value = '';
+  if (state.settings.own_machines.includes(peerId)) {
+    $('cluster-pair-code').value = '';
+    pairDrawerOpen = false;
+    renderCluster();
+  }
 }
 $('cluster-pair').addEventListener('click', pairMachine);
 $('cluster-pair-code').addEventListener('keydown', e => {
@@ -6261,6 +6483,7 @@ $('cluster-stop').addEventListener('click', () => clusterAction('/api/cluster/st
 $('pipeline-start').addEventListener('click', () => clusterAction('/api/pipeline/start', {}, 'Pipeline cluster started'));
 $('pipeline-stop').addEventListener('click', () => clusterAction('/api/pipeline/stop', {}, 'Pipeline cluster stopped'));
 $('pipeline-env-install').addEventListener('click', () => clusterAction('/api/pipeline/env/install', {}, 'GPU worker runtime ready'));
+$('pipeline-env-retry').addEventListener('click', () => clusterAction('/api/pipeline/env/install', {}, 'GPU worker runtime ready'));
 $('pipeline-env-uninstall').addEventListener('click', () => clusterAction('/api/pipeline/env/uninstall', {}, 'GPU worker runtime uninstalled'));
 
 const LOCAL_MODEL_SELECT_MAP = {
@@ -6335,7 +6558,7 @@ document.addEventListener('click', async e => {
 
 function fillSettings() {
   for (const [key, field] of Object.entries(SETTING_FIELDS)) $(`s-${key}`).value = field.show(state.settings[key]);
-  $('s-models_dir').placeholder = state.models_dir ?? '';
+  setFolderPill('s-models_dir-display', state.settings.models_dir || '', state.models_dir ? `Default (${shortFolderLabel(state.models_dir, 'Default')})` : 'Default folder');
   $('s-peer-id').value = state.peer_id;
   for (const key of INSTANT_SETTINGS) $(`s-${key}`).checked = state.settings[key];
   $('unsigned-limit').textContent = state.unsigned_receipt_limit;
@@ -6394,6 +6617,9 @@ for (const key of INSTANT_SETTINGS) {
 // ============================================================
 // The group whose Leave was pressed once, waiting for the second press that confirms it.
 let leavingGroup = '';
+// Group ID whose inline Invite drawer is open, plus generated invite text per group.
+let invitingGroup = '';
+const generatedInvites = new Map();
 // Set while a change of the public network switch is on its way, so a state pushed meanwhile does not undo the tick.
 let savingPublic = false;
 
@@ -6408,29 +6634,74 @@ function groupCard(group) {
   }).join('');
   const shareable = state.engines.flatMap(engine => engine.models).filter(model => model.shareable);
   const models = shareable.map(model => `<label class="choice"><input type="checkbox" data-group-model="${esc(model.name)}"${group.shared_models.includes(model.name) ? ' checked' : ''}><span class="choice-main"><strong>${esc(model.name)}</strong></span></label>`).join('');
+  const inviteBtn = group.owner
+    ? `<button type="button" class="btn" data-group-invite-toggle="${esc(group.group_id)}">${invitingGroup === group.group_id ? 'Close invite' : '+ Invite peer'}</button>`
+    : '';
+  const inviteVal = generatedInvites.get(group.group_id) ?? '';
+  const inviteDrawer = group.owner && invitingGroup === group.group_id
+    ? `<div class="group-invite-drawer">
+        <div class="inline">
+          <input type="text" data-group-invite-peer placeholder="Peer ID (32 hex characters)" spellcheck="false" autocomplete="off">
+          <button type="button" class="btn btn-primary" data-group-invite-make>Make invite</button>
+        </div>
+        ${inviteVal ? `<div class="inline"><input type="text" data-group-invite-out readonly value="${esc(inviteVal)}"><button type="button" class="btn" data-group-invite-copy>Copy invite</button></div>` : ''}
+        <p class="hint" style="margin:0">Single-peer invite holding this swarm's secret — send it privately.</p>
+      </div>`
+    : '';
   const leave = leavingGroup === group.group_id
     ? `<button type="button" class="btn" data-group-leave-confirm>${group.owner ? 'Leave; nobody can change its members again' : 'Leave for good'}</button><button type="button" class="btn" data-group-stay>Stay</button>`
     : '<button type="button" class="btn" data-group-leave>Leave</button>';
   return `<section class="group-card" data-group="${esc(group.group_id)}">
-      <div class="group-head"><strong>${esc(group.name)}</strong><span class="muted">${group.owner ? 'Yours' : 'Member'} · ${plural(group.members.length, 'member')}</span><span class="spacer"></span>${leave}</div>
+      <div class="group-head"><strong>${esc(group.name)}</strong><span class="muted">${group.owner ? 'Yours' : 'Member'} · ${plural(group.members.length, 'member')}</span><span class="spacer"></span>${inviteBtn}${leave}</div>
+      ${inviteDrawer}
       ${members}
       ${models ? `<div class="choices">${models}</div><p class="hint">Models shared with this group's members, whether or not they are shared with the public network.</p>` : '<p class="hint">No model of yours can be shared yet.</p>'}
     </section>`;
 }
 
+function renderSwarmsPublicModels() {
+  const local = state.engines.flatMap(e => e.models);
+  const seen = new Set();
+  const unique = local.filter(m => {
+    if (seen.has(m.name)) return false;
+    seen.add(m.name);
+    return true;
+  });
+  const container = $('swarms-public-models');
+  if (!unique.length) {
+    part('swarms-public-models').html = `<div class="choice" style="cursor:default">
+      <span class="choice-main"><strong>No local models loaded yet</strong><span>Start a local model in Engines or pull one in Discover to share it with the public swarm.</span></span>
+      <button type="button" class="btn btn-sm" id="swarms-open-discover">↓ Discover</button>
+    </div>`;
+    return;
+  }
+  const sharedSet = new Set(state.settings.shared_models ?? []);
+  part('swarms-public-models').html = unique.map(model => {
+    const on = sharedSet.has(model.name);
+    const status = shareState(model);
+    const tone = model.shared_publicly ? 'ok' : on ? 'kept' : '';
+    return `<label class="choice">
+      <input type="checkbox" data-swarms-public-model="${esc(model.name)}"${on ? ' checked' : ''}${!model.shareable ? ' disabled' : ''}>
+      <span class="choice-main"><strong>${esc(modelName(model))}</strong><span>${esc(status.reason || status.label)}</span></span>
+      <span class="state" data-tone="${tone}">${esc(status.label)}</span>
+    </label>`;
+  }).join('');
+}
+
 function renderGroups() {
-  $('g-own-id').value = state.peer_id;
+  $('g-own-id-short').textContent = state.peer_id ? `${state.peer_id.slice(0, 8)}…${state.peer_id.slice(-4)}` : '';
+  $('g-own-id-wrap').title = state.peer_id ? `Your permanent Peer ID: ${state.peer_id}` : 'Your permanent Peer ID';
   const pubOn = Boolean(state.settings.public_network);
   if (!savingPublic) $('g-public_network').checked = pubOn;
   $('swarms-public-state').dataset.tone = pubOn ? 'ok' : '';
   $('swarms-public-state').textContent = pubOn ? 'Connected to Public Swarm' : 'Private swarms only';
   $('swarms-public-note').textContent = pubOn
     ? `${plural(state.peers.length, 'peer')} connected · ${plural(state.network_models?.length ?? 0, 'network model')} available`
-    : 'Only peers in your private swarms below can discover or reach this node.';
+    : 'Only peers in your private swarms can discover or reach this node.';
+  renderSwarmsPublicModels();
+  $('g-starter-chips').hidden = state.groups.length > 0;
   part('groups-list').html = state.groups.map(groupCard).join('');
-  const owned = state.groups.filter(group => group.owner);
-  $('g-inviting').hidden = !owned.length;
-  part('g-invite-group').html = owned.map(group => `<option value="${esc(group.group_id)}">${esc(group.name)}</option>`).join('');
+  renderSwarmsBadges();
 }
 
 async function groupAction(method, path, body, done) {
@@ -6451,32 +6722,62 @@ $('g-public_network').addEventListener('change', async ({ target }) => {
   savingPublic = false;
   if (!saved) target.checked = state.settings.public_network;
 });
+$('swarms-public-models').addEventListener('click', e => {
+  if (e.target.closest('#swarms-open-discover')) openDiscover();
+});
+$('swarms-public-models').addEventListener('change', async e => {
+  const box = e.target.closest('[data-swarms-public-model]');
+  if (!box) return;
+  const name = box.dataset.swarmsPublicModel;
+  const next = new Set(state.settings.shared_models ?? []);
+  if (box.checked) next.add(name);
+  else next.delete(name);
+  await groupAction('PUT', '/api/settings', { shared_models: [...next] }, box.checked ? `Shared ${name}` : `Stopped sharing ${name}`);
+  drawnParts.delete('swarms-public-models');
+  renderSwarmsPublicModels();
+});
 $('s-copy-id').addEventListener('click', e => state && copyText(e.currentTarget, state.peer_id));
-$('g-copy-id').addEventListener('click', e => copyText(e.currentTarget, state.peer_id));
+$('g-copy-id').addEventListener('click', e => state && copyText(e.currentTarget, state.peer_id));
 $('g-create').addEventListener('click', async () => {
-  if (await groupAction('POST', '/api/groups', { name: $('g-new-name').value }, 'Group created. Invite peers below')) $('g-new-name').value = '';
+  if (await groupAction('POST', '/api/groups', { name: $('g-new-name').value }, 'Swarm created — click + Invite peer on its card')) $('g-new-name').value = '';
+});
+$('g-starter-chips').addEventListener('click', async e => {
+  const chip = e.target.closest('[data-starter-swarm]');
+  if (!chip) return;
+  await groupAction('POST', '/api/groups', { name: chip.dataset.starterSwarm }, `${chip.dataset.starterSwarm} swarm created`);
 });
 $('g-join').addEventListener('click', async () => {
   if (await groupAction('POST', '/api/groups/join', { invite: $('g-invite-in').value.trim() }, 'Joined. Its members appear in Peers as your node meets them')) $('g-invite-in').value = '';
 });
-$('g-invite').addEventListener('click', async () => {
-  const made = await groupAction('POST', '/api/groups/invite', { group_id: $('g-invite-group').value, peer_id: $('g-invite-peer').value.trim().toLowerCase() }, 'Invite made. Copy it and send it to that peer privately');
-  $('g-invite-out').value = made?.invite ?? '';
-  $('g-copy-invite').disabled = !made;
-});
-$('g-copy-invite').addEventListener('click', e => copyText(e.currentTarget, $('g-invite-out').value));
 $('groups-list').addEventListener('click', async e => {
   const card = e.target.closest('[data-group]');
   if (!card) return;
   const groupId = card.dataset.group;
   const remove = e.target.closest('[data-group-remove]');
-  if (remove) await groupAction('POST', '/api/groups/remove', { group_id: groupId, peer_id: remove.dataset.groupRemove }, 'Removed. That peer is served nothing more');
-  else if (e.target.closest('[data-group-leave]')) leavingGroup = groupId;
-  else if (e.target.closest('[data-group-stay]')) leavingGroup = '';
-  else if (e.target.closest('[data-group-leave-confirm]')) {
+  if (remove) {
+    await groupAction('POST', '/api/groups/remove', { group_id: groupId, peer_id: remove.dataset.groupRemove }, 'Removed. That peer is served nothing more');
+  } else if (e.target.closest('[data-group-invite-toggle]')) {
+    invitingGroup = invitingGroup === groupId ? '' : groupId;
+  } else if (e.target.closest('[data-group-invite-make]')) {
+    const peerInput = card.querySelector('[data-group-invite-peer]');
+    const peerId = peerInput?.value.trim().toLowerCase() ?? '';
+    const made = await groupAction('POST', '/api/groups/invite', { group_id: groupId, peer_id: peerId }, 'Invite made — copy and send it privately');
+    if (made?.invite) generatedInvites.set(groupId, made.invite);
+  } else if (e.target.closest('[data-group-invite-copy]')) {
+    const out = card.querySelector('[data-group-invite-out]');
+    if (out?.value) copyText(e.target.closest('[data-group-invite-copy]'), out.value);
+    return;
+  } else if (e.target.closest('[data-group-leave]')) {
+    leavingGroup = groupId;
+  } else if (e.target.closest('[data-group-stay]')) {
     leavingGroup = '';
-    await groupAction('POST', '/api/groups/leave', { group_id: groupId }, 'You left the group');
+  } else if (e.target.closest('[data-group-leave-confirm]')) {
+    leavingGroup = '';
+    if (invitingGroup === groupId) invitingGroup = '';
+    generatedInvites.delete(groupId);
+    await groupAction('POST', '/api/groups/leave', { group_id: groupId }, 'You left the swarm');
   } else return;
+  drawnParts.delete('groups-list');
   renderGroups();
 });
 $('groups-list').addEventListener('change', async e => {

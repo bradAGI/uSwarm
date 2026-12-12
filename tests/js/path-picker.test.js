@@ -165,15 +165,16 @@ test('UI Choose folder buttons pick and save Swarms model folder and Settings mo
   const skip = page.locator('#welcome-skip-btn');
   if (await skip.isVisible()) await skip.click();
 
-  // Swarms -> Choose folder for GPU Pool model snapshot
+  // Swarms -> GPU Pool -> Choose folder for GPU Pool model snapshot (zero typed path!)
   await page.locator('#nav button[data-view="swarms"]').click();
+  await page.locator('#swarms-tab-pool').click();
   await page.locator('[data-pick-target="c-pipeline_model_dir"]').click();
   await stateWhen(node, s => s.settings.pipeline_model_dir === pickedModel);
-  await page.waitForFunction(expected => document.getElementById('c-pipeline_model_dir').value === expected, pickedModel);
+  await page.waitForFunction(() => document.getElementById('c-pipeline_model_display').dataset.empty === 'false');
 
-  // Settings -> General -> Choose folder for Downloaded models folder
+  // Settings -> General -> Choose folder for Downloaded models folder (zero typed path!)
   await page.locator('#nav button[data-view="settings"]').click();
   await page.locator('[data-pick-target="s-models_dir"]').click();
   await stateWhen(node, s => s.settings.models_dir === pickedModelsDir);
-  await page.waitForFunction(expected => document.getElementById('s-models_dir').value === expected, pickedModelsDir);
+  await page.waitForFunction(() => document.getElementById('s-models_dir-display').dataset.empty === 'false');
 });

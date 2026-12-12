@@ -1227,15 +1227,18 @@ test('an owner makes a private group in the page, invites a peer, shares a model
   await page.locator('#nav [data-view="swarms"]').click();
 
   await answered(page, page.locator('#g-public_network').uncheck());
+  await page.locator('#swarms-tab-private').click();
   await page.locator('#g-new-name').fill('Team');
   await page.locator('#g-create').click();
   const [group] = (await pushedStateWhen(node, state => state.groups.length === 1)).groups;
   await page.locator(`[data-group="${group.group_id}"] [data-group-model="${engine.model}"]`).check();
   await pushedStateWhen(node, state => state.groups[0].shared_models.includes(engine.model));
-  await page.locator('#g-invite-peer').fill(friend.sidecar.peerId);
-  await page.locator('#g-invite').click();
-  await page.locator('#g-copy-invite:not([disabled])').waitFor();
-  const invite = await page.locator('#g-invite-out').inputValue();
+  await page.locator(`[data-group="${group.group_id}"] [data-group-invite-toggle]`).click();
+  await page.locator(`[data-group="${group.group_id}"] [data-group-invite-peer]`).fill(friend.sidecar.peerId);
+  await page.locator(`[data-group="${group.group_id}"] [data-group-invite-make]`).click();
+  const inviteOut = page.locator(`[data-group="${group.group_id}"] [data-group-invite-out]`);
+  await inviteOut.waitFor();
+  const invite = await inviteOut.inputValue();
   assert.equal((await request(friend, 'POST', '/api/groups/join', { invite })).status, 200);
 
   // The model reaches the member, though it is shared with nobody else.
