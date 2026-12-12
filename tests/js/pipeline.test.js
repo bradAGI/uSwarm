@@ -919,3 +919,33 @@ test('pipeline-shards: selects Kimi K2.5 language_model INT4/FP8 layer shards an
   const head = shardsForLayerRange(index, { startLayer: 0, endLayer: 1, numLayers: 61 });
   assert.deepEqual(head.shards, ['shard-L0.safetensors', 'shard-embed.safetensors']);
 });
+
+test('computeLayerSplits & computeShieldedLayerSplits cap fast low-VRAM GPUs so RTX 3090 never OOMs beside a 128 GB Mac', () => {
+  // 70B Q4 (80 layers, 42 GB): 24 GB RTX 3090 (936 GB/s) has higher bandwidth than 128 GB Mac (546 GB/s),
+  // so without VRAM water-filling it would receive ~50 layers (~26 GB -> OOM). With modelBytes, it is capped <= 85% VRAM!
+  const twoNode = [
+    { vram_mb: 131072, measured_gbps: 546 },
+    { vram_mb: 24576, measured_gbps: 936 },
+  ];
+  const shielded = computeShieldedLayerSplits(80, twoNode, { modelBytes: 42 * 1024 ** 3 });
+  const rtxLayers = shielded.middles[0].end_layer - shielded.middles[0].start_layer;
+  const rtxGb = rtxLayers * (42 / 80);
+  assert.ok(rtxGb <= 24 * 0.85 + 0.01, `Expected RTX 3090 <= 20.4 GB, got ${rtxGb.toFixed(2)} GB (${rtxLayers} layers)`);
+  assert.equal((shielded.head.end_layer - shielded.head.start_layer) + rtxLayers + (shielded.tail.end_layer - shielded.tail.start_layer), 80);
+
+  // Kimi K2.5 1T INT4 (61 layers, 580 GB): 1x 128 GB Mac + 25x 24 GB RTX 3090s.
+  // Every 3090 must stay <= 2 layers (<= 19.0 GB / 24 GB) while the 128 GB Mac takes the remaining 11 layers (104.6 GB / 128 GB).
+  const kimiPool = [
+    { vram_mb: 131072, measured_gbps: 546 },
+    ...Array.from({ length: 25 }, () => ({ vram_mb: 24576, measured_gbps: 936 })),
+  ];
+  const kimiSplits = computeLayerSplits(61, kimiPool, 0, { modelBytes: 580 * 1024 ** 3 });
+  assert.equal(kimiSplits.length, 26);
+  assert.equal(kimiSplits[0].start_layer, 0);
+  assert.equal(kimiSplits.at(-1).end_layer, 61);
+  assert.equal(kimiSplits[0].end_layer - kimiSplits[0].start_layer, 11);
+  for (let i = 1; i < kimiSplits.length; i++) {
+    const count = kimiSplits[i].end_layer - kimiSplits[i].start_layer;
+    assert.ok(count <= 2, `RTX 3090 #${i} got ${count} layers (~${(count * 580 / 61).toFixed(1)} GB > 24 GB)`);
+  }
+});

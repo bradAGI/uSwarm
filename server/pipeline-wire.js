@@ -210,9 +210,9 @@ export class SocketFrameClient {
 }
 
 // Compute contiguous [start_layer, end_layer) assignments across N stages proportional to each
-// stage's effective compute weight (memory bandwidth & VRAM capacity). Faster GPUs receive more
-// layers so slower devices never bottleneck the ring, while guaranteeing every stage gets >=1 layer.
-export function computeLayerSplits(numLayers, stageProfiles, explicitSplitLayer = 0) {
+// stage's effective compute weight (memory bandwidth), while strictly respecting per-GPU VRAM caps
+// whenever `modelBytes` is known so a fast 24 GB GPU (e.g. RTX 3090) never OOMs next to a 128 GB Mac!
+export function computeLayerSplits(numLayers, stageProfiles, explicitSplitLayer = 0, { modelBytes = 0 } = {}) {
   const n = stageProfiles.length;
   if (!Number.isInteger(numLayers) || numLayers < 1) throw new Error('numLayers must be a positive integer');
   if (n < 1) throw new Error('At least one stage is required');
@@ -239,16 +239,49 @@ export function computeLayerSplits(numLayers, stageProfiles, explicitSplitLayer 
     return Math.max(1, base * endFactor);
   });
 
-  const totalWeight = weights.reduce((a, b) => a + b, 0);
-  // Reserve 1 layer per stage first, then distribute the remaining layers proportionally via largest-remainder.
-  const remaining = numLayers - n;
-  const raw = weights.map(w => (w / totalWeight) * remaining);
-  const counts = raw.map(v => 1 + Math.floor(v));
-  let left = numLayers - counts.reduce((a, b) => a + b, 0);
-  const order = raw
-    .map((v, idx) => ({ idx, frac: v - Math.floor(v), weight: weights[idx] }))
-    .sort((a, b) => b.frac - a.frac || b.weight - a.weight);
-  for (let i = 0; i < left; i++) counts[order[i].idx]++;
+  // Optional VRAM-safe per-stage layer caps (keeping 15% headroom for KV cache & activations).
+  const bytesPerLayer = modelBytes > 0 ? modelBytes / numLayers : 0;
+  let caps = stageProfiles.map(() => numLayers);
+  if (bytesPerLayer > 0 && stageProfiles.every(p => Number(p?.vram_mb) > 0)) {
+    const rawCaps = stageProfiles.map(p => Math.max(1, Math.floor((Number(p.vram_mb) * 0.85 * 1024 * 1024) / bytesPerLayer)));
+    if (rawCaps.reduce((a, b) => a + b, 0) >= numLayers) {
+      caps = rawCaps;
+    }
+  }
+
+  // Water-filling: reserve 1 layer per stage first, then allocate remaining layers by bandwidth
+  // without exceeding any GPU's VRAM cap.
+  const counts = new Array(n).fill(1);
+  let left = numLayers - n;
+  while (left > 0) {
+    const eligible = [];
+    for (let i = 0; i < n; i++) {
+      if (counts[i] < caps[i]) eligible.push(i);
+    }
+    if (!eligible.length) break;
+    const wSum = eligible.reduce((s, i) => s + weights[i], 0);
+    let added = 0;
+    const remainders = [];
+    for (const i of eligible) {
+      const share = (weights[i] / wSum) * left;
+      const room = caps[i] - counts[i];
+      const give = Math.min(room, Math.floor(share));
+      counts[i] += give;
+      added += give;
+      if (counts[i] < caps[i]) remainders.push({ idx: i, frac: share - Math.floor(share), weight: weights[i] });
+    }
+    left -= added;
+    if (left > 0 && added === 0) {
+      remainders.sort((a, b) => b.frac - a.frac || b.weight - a.weight);
+      for (const r of remainders) {
+        if (left <= 0) break;
+        if (counts[r.idx] < caps[r.idx]) {
+          counts[r.idx]++;
+          left--;
+        }
+      }
+    }
+  }
 
   const splits = [];
   let cursor = 0;
@@ -263,7 +296,7 @@ export function computeLayerSplits(numLayers, stageProfiles, explicitSplitLayer 
 // layers + lm_head + sampling on the requester's local Head device, while remote helpers only run
 // middle transformer layers (so remote peers NEVER receive plaintext prompts or output tokens!).
 // Returns `{ head: { start_layer, end_layer }, middles: [{ start_layer, end_layer }...], tail: { start_layer, end_layer } }`.
-export function computeShieldedLayerSplits(numLayers, stageProfiles) {
+export function computeShieldedLayerSplits(numLayers, stageProfiles, opts = {}) {
   const n = stageProfiles.length;
   if (!Number.isInteger(numLayers) || numLayers < 3) {
     throw new Error('Shielded Head-and-Tail mode requires at least 3 layers');
@@ -273,8 +306,8 @@ export function computeShieldedLayerSplits(numLayers, stageProfiles) {
     throw new Error(`Cannot shield-split ${numLayers} layers across Head+Tail and ${n - 1} helpers`);
   }
 
-  // First compute total layer budget per machine using empirical bandwidth weights.
-  const baseSplits = computeLayerSplits(numLayers, stageProfiles, 0);
+  // First compute total layer budget per machine using empirical bandwidth + VRAM-safe caps.
+  const baseSplits = computeLayerSplits(numLayers, stageProfiles, 0, opts);
   const counts = baseSplits.map(s => s.end_layer - s.start_layer);
   // Ensure Head has at least 2 layers so it can hold >=1 head layer AND >=1 tail layer.
   if (counts[0] < 2) {

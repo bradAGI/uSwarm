@@ -20,7 +20,7 @@
 import { spawn } from 'node:child_process';
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { access, constants, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { access, constants, mkdtemp, readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { connect as connectSocket } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
@@ -93,8 +93,50 @@ export async function describeModelDir(dirPath) {
     repo = parts[snapIdx - 1].slice('models--'.length).replace(/--/g, '/');
     revision = parts[snapIdx + 1];
   }
+  let totalBytes = 0;
+  try {
+    const idx = JSON.parse(await readFile(join(real, 'model.safetensors.index.json'), 'utf8'));
+    if (Number(idx?.metadata?.total_size) > 0) totalBytes = Number(idx.metadata.total_size);
+  } catch {}
+  if (!totalBytes) {
+    try {
+      const files = await readdir(real);
+      for (const f of files) {
+        if (f.endsWith('.safetensors')) totalBytes += (await stat(join(real, f))).size;
+      }
+    } catch {}
+  }
   const modelName = repo || basename(real);
-  return { dir: real, repo, revision, modelName, numLayers, hiddenSize: Number(config.hidden_size) || 0, config };
+  return { dir: real, repo, revision, modelName, numLayers, hiddenSize: Number(config.hidden_size) || 0, totalBytes, config, rawConfig };
+}
+
+function diskWeightBits(config, rawConfig) {
+  const mlxBits = Number(rawConfig?.quantization?.bits || config?.quantization?.bits);
+  if (mlxBits > 0 && mlxBits <= 8) return mlxBits;
+  const qcfg = rawConfig?.quantization_config || config?.quantization_config;
+  if (qcfg && typeof qcfg === 'object') {
+    const method = String(qcfg.quant_method || '').toLowerCase();
+    if (method === 'fp8') return 8;
+    if (method === 'compressed-tensors') {
+      const g0 = qcfg.config_groups && Object.values(qcfg.config_groups)[0];
+      const bits = Number(g0?.weights?.num_bits);
+      return bits > 0 ? bits : 4;
+    }
+    const bits = Number(qcfg.bits);
+    if (bits > 0 && bits <= 8) return bits;
+  }
+  return 16;
+}
+
+function effectiveModelBytes(modelInfo, quantizeBits) {
+  const total = Number(modelInfo?.totalBytes) || 0;
+  if (!total) return 0;
+  const onDisk = diskWeightBits(modelInfo.config, modelInfo.rawConfig);
+  const target = Number(quantizeBits) || 0;
+  if (target > 0 && target < onDisk) {
+    return Math.round(total * (target / onDisk) * 1.08);
+  }
+  return total;
 }
 
 // Safely resolves a remote helper's local model directory for `{ repo, revision }`.
@@ -1764,11 +1806,12 @@ export class PipelineCluster extends EventEmitter {
         // Head-and-Tail Shielded Privacy Mode keeps BOTH opening layers + embed_tokens AND closing
         // layers + lm_head + sampling locally on Head (when enough layers exist & no manual split).
         const useShielded = Boolean(shielded) && !explicitSplit && modelInfo.numLayers >= orderedRemotes.length + 2;
-        const shieldedPlan = useShielded ? computeShieldedLayerSplits(modelInfo.numLayers, profiles) : null;
-        const headSplit = shieldedPlan ? shieldedPlan.head : computeLayerSplits(modelInfo.numLayers, profiles, explicitSplit)[0];
+        const splitOpts = { modelBytes: effectiveModelBytes(modelInfo, quantizeBits) };
+        const shieldedPlan = useShielded ? computeShieldedLayerSplits(modelInfo.numLayers, profiles, splitOpts) : null;
+        const headSplit = shieldedPlan ? shieldedPlan.head : computeLayerSplits(modelInfo.numLayers, profiles, explicitSplit, splitOpts)[0];
         const remoteSplits = shieldedPlan
           ? shieldedPlan.middles
-          : computeLayerSplits(modelInfo.numLayers, profiles, explicitSplit).slice(1);
+          : computeLayerSplits(modelInfo.numLayers, profiles, explicitSplit, splitOpts).slice(1);
         const tailSplit = shieldedPlan ? shieldedPlan.tail : null;
         let estimatedRingRttMs = orderedRemotes.reduce((sum, r) => sum + r.rttMs, 0);
 
