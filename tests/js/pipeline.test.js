@@ -1026,17 +1026,18 @@ test('Public Swarm GPU Pooling: unpaired peers discover public GPUs, enforce Shi
     pipelineWorkerCommand: MOCK_WORKER,
     hfCacheDir: cacheDir,
   });
-  const head = await startNode(t, { ...ALONE, nostr_relays: [relay.url], nickname: 'PublicHead', pipeline_model_dir: snapshotDir, pipeline_use_public_swarm: true }, undefined, {
+  const head = await startNode(t, { ...ALONE, nostr_relays: [relay.url], nickname: 'PublicHead', pipeline_model_dir: snapshotDir }, undefined, {
     pipelineWorkerCommand: MOCK_WORKER,
     hfCacheDir: cacheDir,
   });
 
-  // Head automatically discovers Helper's public GPU Pool advertisement with zero pairing!
+  // Head automatically discovers Helper's public GPU Pool advertisement with zero pairing and zero checkboxes!
   await stateWhen(head, s => s.peers.some(p => p.peer_id === helper.sidecar.peerId && p.gpu_pool?.public === true && p.gpu_pool?.busy === false));
 
   // Even if Head passes shielded: false, Sidecar enforces Shielded Head-and-Tail Privacy on public swarm helpers!
   const started = await request(head, 'POST', '/api/pipeline/start', { shielded: false });
   assert.equal(started.status, 200, JSON.stringify(started.body));
+  assert.equal(started.body.pipeline.swarm, 'auto');
   assert.equal(started.body.pipeline.shielded, true);
   assert.equal(started.body.pipeline.stages.length, 3);
   assert.equal(started.body.pipeline.stages[1].peer_id, helper.sidecar.peerId);
@@ -1102,7 +1103,6 @@ test('Shard-Only Huge Model: Head & Public Helper NEVER download the full model 
     nostr_relays: [relay.url],
     nickname: 'ShardHead',
     pipeline_model_dir: 'TestOrg/Mega-1T',
-    pipeline_use_public_swarm: true,
   }, undefined, {
     pipelineWorkerCommand: MOCK_WORKER,
   });
@@ -1131,4 +1131,78 @@ test('Shard-Only Huge Model: Head & Public Helper NEVER download the full model 
   assert.equal(res.status, 200);
   const body = await res.json();
   assert.equal(body.choices[0].message.content, 'Sidecar runs fast across GPUs!');
+});
+
+test('Private Group GPU Pooling: helper GPU is visible & auto-pooled only by group members, hidden from strangers', async t => {
+  const relay = await startRelay(t);
+  const cacheDir = await mkdtemp(join(tmpdir(), 'sidecar-grppool-'));
+  t.after(() => rm(cacheDir, { recursive: true, force: true }));
+  const snapshotDir = await createFakeSnapshot(cacheDir, 'TestOrg/Group-70B', 'feedface11223344', 12);
+
+  const helper = await startNode(t, { ...ALONE, nostr_relays: [relay.url], nickname: 'Friend3090', pipeline_helper: true, pipeline_public_helper: false }, undefined, {
+    pipelineWorkerCommand: MOCK_WORKER,
+    hfCacheDir: cacheDir,
+  });
+  const member = await startNode(t, { ...ALONE, nostr_relays: [relay.url], nickname: 'FriendMac', pipeline_model_dir: snapshotDir }, undefined, {
+    pipelineWorkerCommand: MOCK_WORKER,
+    hfCacheDir: cacheDir,
+  });
+  const stranger = await startNode(t, { ...ALONE, nostr_relays: [relay.url], nickname: 'Stranger', pipeline_model_dir: snapshotDir }, undefined, {
+    pipelineWorkerCommand: MOCK_WORKER,
+    hfCacheDir: cacheDir,
+  });
+
+  // Create a Private Group on member and invite helper (stranger is NOT invited).
+  const created = await request(member, 'POST', '/api/groups', { name: 'Lab Friends' });
+  assert.equal(created.status, 200);
+  const groupId = created.body.groups.find(g => g.name === 'Lab Friends')?.group_id;
+  assert.ok(groupId, 'group_id should be created');
+  const inv = await request(member, 'POST', '/api/groups/invite', { group_id: groupId, peer_id: helper.sidecar.peerId });
+  assert.equal(inv.status, 200);
+  const joined = await request(helper, 'POST', '/api/groups/join', { invite: inv.body.invite });
+  assert.equal(joined.status, 200);
+
+  // Member sees helper's private GPU advertisement; stranger sees helper connected but gpu_pool is null!
+  await stateWhen(member, s => s.peers.some(p => p.peer_id === helper.sidecar.peerId && p.gpu_pool?.private === true && p.gpu_pool?.public === false));
+  await stateWhen(stranger, s => s.peers.some(p => p.peer_id === helper.sidecar.peerId && p.gpu_pool === null));
+
+  // Member selects the Private Group swarm and clicks Start with zero manual GPU selection.
+  await request(member, 'PUT', '/api/settings', { pipeline_swarm: groupId });
+  const started = await request(member, 'POST', '/api/pipeline/start', {});
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  assert.equal(started.body.pipeline.swarm, groupId);
+  assert.equal(started.body.pipeline.shielded, true);
+  assert.equal(started.body.pipeline.stages.length, 3);
+  assert.equal(started.body.pipeline.stages[1].peer_id, helper.sidecar.peerId);
+});
+
+test('GPU Memory Cap (pipeline_max_vram_gb): caps worker vram_mb, advertises cap to peers, and rejects invalid values', async t => {
+  const relay = await startRelay(t);
+  const cacheDir = await mkdtemp(join(tmpdir(), 'sidecar-memcap-'));
+  t.after(() => rm(cacheDir, { recursive: true, force: true }));
+  const snapshotDir = await createFakeSnapshot(cacheDir, 'TestOrg/Cap-70B', '1122334455667788', 12);
+
+  // Helper caps its unified/GPU memory to 6 GB; Head caps to 4 GB.
+  const helper = await startNode(t, { ...ALONE, nostr_relays: [relay.url], nickname: 'CappedMac', pipeline_public_helper: true, pipeline_max_vram_gb: 6 }, undefined, {
+    pipelineWorkerCommand: MOCK_WORKER,
+    hfCacheDir: cacheDir,
+  });
+  const head = await startNode(t, { ...ALONE, nostr_relays: [relay.url], nickname: 'CappedHead', pipeline_model_dir: snapshotDir, pipeline_max_vram_gb: 4 }, undefined, {
+    pipelineWorkerCommand: MOCK_WORKER,
+    hfCacheDir: cacheDir,
+  });
+
+  // Invalid negative memory cap is refused cleanly.
+  const bad = await request(head, 'PUT', '/api/settings', { pipeline_max_vram_gb: -4 });
+  assert.equal(bad.status, 400);
+
+  // Helper advertises capped vram_mb <= 6144 MB to Head.
+  await stateWhen(head, s => s.peers.some(p => p.peer_id === helper.sidecar.peerId && p.gpu_pool?.public === true && p.gpu_pool.vram_mb > 0 && p.gpu_pool.vram_mb <= 6144));
+
+  const started = await request(head, 'POST', '/api/pipeline/start', {});
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  assert.equal(started.body.pipeline.max_vram_gb, 4);
+  // Head stage and Helper stage both respect their configured memory caps!
+  assert.ok(started.body.pipeline.stages[0].vram_mb <= 4096, `head vram_mb should be <= 4096, got ${started.body.pipeline.stages[0].vram_mb}`);
+  assert.ok(started.body.pipeline.stages[1].vram_mb <= 6144, `helper vram_mb should be <= 6144, got ${started.body.pipeline.stages[1].vram_mb}`);
 });

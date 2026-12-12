@@ -115,7 +115,7 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
   pipelineEnv.probe().catch(() => {});
   const pipeline = new PipelineCluster({ settings, network, modelsDir: () => transfers.modelsDir(), ...(hfCacheDir !== undefined ? { hfCacheDir } : {}), workerCommand: pipelineWorkerCommand, envManager: pipelineEnv });
   pipeline.admits = () => sharing.admits();
-  network.gpuPoolAdvertisement = () => pipeline.publicPoolInfo();
+  network.gpuPoolAdvertisement = peerId => pipeline.poolInfoForPeer(peerId);
   let lastGpuPoolAd = JSON.stringify(pipeline.publicPoolInfo());
   const syncGpuPoolAd = () => {
     const nextAd = JSON.stringify(pipeline.publicPoolInfo());

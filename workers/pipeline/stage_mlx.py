@@ -18,6 +18,7 @@ from __future__ import annotations
 import glob
 import json
 import math
+import os
 import platform
 import subprocess
 import time
@@ -49,12 +50,51 @@ def _detect_apple_bandwidth_gbps() -> float:
     return 120.0
 
 
-def _detect_apple_memory_mb() -> int:
+def _detect_apple_total_memory_mb() -> int:
     try:
         mem_bytes = int(subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True).strip())
-        return int((mem_bytes * 0.75) // (1024 * 1024))
+        return int(mem_bytes // (1024 * 1024))
     except Exception:
-        return 8192
+        return 0
+
+
+def _detect_apple_memory_mb() -> int:
+    total_mb = _detect_apple_total_memory_mb()
+    if total_mb > 0:
+        return int(total_mb * 0.75)
+    return 8192
+
+
+def _read_vram_cap_mb() -> int:
+    raw = os.environ.get("SIDECAR_MAX_VRAM_MB", "").strip()
+    if not raw:
+        return 0
+    try:
+        val = int(float(raw))
+        return val if val > 0 else 0
+    except ValueError:
+        return 0
+
+
+def _apply_mlx_memory_cap(effective_mb: int) -> None:
+    if effective_mb <= 0:
+        return
+    limit_bytes = int(effective_mb) * 1024 * 1024
+    cache_bytes = max(256 * 1024 * 1024, limit_bytes // 4)
+    try:
+        if hasattr(mx, "set_memory_limit"):
+            mx.set_memory_limit(limit_bytes)
+        elif hasattr(mx, "metal") and hasattr(mx.metal, "set_memory_limit"):
+            mx.metal.set_memory_limit(limit_bytes)
+    except Exception:
+        pass
+    try:
+        if hasattr(mx, "set_cache_limit"):
+            mx.set_cache_limit(cache_bytes)
+        elif hasattr(mx, "metal") and hasattr(mx.metal, "set_cache_limit"):
+            mx.metal.set_cache_limit(cache_bytes)
+    except Exception:
+        pass
 
 
 def _unwrap_mlx_backbone(full_model: nn.Module) -> Tuple[nn.Module, nn.Module, str]:
@@ -334,12 +374,24 @@ class MLXStageBackend:
         self.eagle3_tap_layers: List[int] = []
         self._local_tap_indices: Dict[int, int] = {}
         self.measured_gbps = _measure_mlx_bandwidth_gbps()
+        total_mb = _detect_apple_total_memory_mb()
+        auto_mb = _detect_apple_memory_mb()
+        cap_mb = _read_vram_cap_mb()
+        self.vram_cap_mb = cap_mb
+        if cap_mb > 0:
+            # Never exceed 90% of physical unified memory so macOS stays responsive.
+            hard_max = int(total_mb * 0.90) if total_mb > 0 else cap_mb
+            self.vram_mb = max(512, min(cap_mb, hard_max))
+            _apply_mlx_memory_cap(self.vram_mb)
+        else:
+            self.vram_mb = auto_mb
 
     def info(self) -> dict[str, Any]:
         return {
             "backend": "mlx",
             "device": "apple-metal",
-            "vram_mb": _detect_apple_memory_mb(),
+            "vram_mb": self.vram_mb,
+            "vram_cap_mb": self.vram_cap_mb,
             "bandwidth_gbps": _detect_apple_bandwidth_gbps(),
             "measured_gbps": self.measured_gbps,
             "supports_batch": True,

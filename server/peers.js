@@ -983,6 +983,19 @@ export class PeerNetwork extends EventEmitter {
     return Boolean(session?.gpuPool?.public === true);
   }
 
+  // Connected members of a specific private group currently lending a GPU (privately or publicly).
+  gpuPoolPeersForGroup(groupId) {
+    return [...this.#byPeer().values()]
+      .filter(session => (session.gpuPool?.public === true || session.gpuPool?.private === true) && this.#groups.groupsOf(session.remotePeerId).includes(groupId))
+      .map(session => ({ peer_id: session.remotePeerId, nickname: session.nickname, gpu_pool: session.gpuPool }))
+      .sort((a, b) => Number(a.gpu_pool.busy) - Number(b.gpu_pool.busy));
+  }
+
+  sharesGroupWith(peerId, groupId = null) {
+    const shared = this.#groups.groupsOf(peerId);
+    return groupId ? shared.includes(groupId) : shared.length > 0;
+  }
+
   #sendCatalog(session) {
     const sharingFiles = this.#settings.get('share_model_files');
     const engineModels = this.#offered(session).map(({ model }) => ({
@@ -1009,7 +1022,7 @@ export class PeerNetwork extends EventEmitter {
       capabilities: [],
       downloadable: true,
     }));
-    const gpuPool = this.gpuPoolAdvertisement?.() ?? null;
+    const gpuPool = this.gpuPoolAdvertisement?.(session.remotePeerId) ?? null;
     session.send({
       type: 'catalog',
       models: [...engineModels, ...seededOnly],

@@ -1565,7 +1565,33 @@ class TorchStageBackend:
         if self.device.type == "cuda":
             torch.backends.cuda.matmul.allow_tf32 = True
             torch.set_float32_matmul_precision("high")
-        self.device_label, self.vram_mb, self.bandwidth_gbps = _detect_torch_device_profile(self.device)
+        self.device_label, raw_vram_mb, self.bandwidth_gbps = _detect_torch_device_profile(self.device)
+        cap_raw = os.environ.get("SIDECAR_MAX_VRAM_MB", "").strip()
+        try:
+            cap_mb = int(float(cap_raw)) if cap_raw else 0
+        except ValueError:
+            cap_mb = 0
+        self.vram_cap_mb = cap_mb if cap_mb > 0 else 0
+        if self.vram_cap_mb > 0 and raw_vram_mb > 0:
+            self.vram_mb = max(512, min(raw_vram_mb, self.vram_cap_mb))
+            frac = min(1.0, max(0.05, self.vram_mb / float(raw_vram_mb)))
+            if self.device.type == "cuda":
+                try:
+                    if self.device.index is not None:
+                        torch.cuda.set_per_process_memory_fraction(frac, self.device.index)
+                    else:
+                        for i in range(torch.cuda.device_count()):
+                            torch.cuda.set_per_process_memory_fraction(frac, i)
+                except Exception:
+                    pass
+            elif self.device.type == "mps":
+                try:
+                    if hasattr(torch, "mps") and hasattr(torch.mps, "set_per_process_memory_fraction"):
+                        torch.mps.set_per_process_memory_fraction(frac)
+                except Exception:
+                    pass
+        else:
+            self.vram_mb = raw_vram_mb
         self.measured_gbps = _measure_torch_bandwidth_gbps(self.device, self.bandwidth_gbps)
         self.model: Optional[UniversalPartialTorchModule] = None
         self.config: Optional[Any] = None
@@ -1603,6 +1629,7 @@ class TorchStageBackend:
             "backend": "torch",
             "device": self.device_label,
             "vram_mb": self.vram_mb,
+            "vram_cap_mb": self.vram_cap_mb,
             "bandwidth_gbps": self.bandwidth_gbps,
             "measured_gbps": self.measured_gbps,
             "supports_batch": True,

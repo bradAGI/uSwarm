@@ -462,7 +462,11 @@ export class Sidecar extends EventEmitter {
     if (!before.auto_update && after.auto_update) this.#shell?.checkForUpdates?.();
     await this.#cluster.settingsChanged();
     await this.#pipeline?.settingsChanged();
-    if (before.pipeline_public_helper !== after.pipeline_public_helper) this.#network.republish();
+    if (
+      before.pipeline_public_helper !== after.pipeline_public_helper
+      || before.pipeline_helper !== after.pipeline_helper
+      || before.pipeline_max_vram_gb !== after.pipeline_max_vram_gb
+    ) this.#network.republish();
     this.#sharing.refresh();
     this.emit('changed');
   }

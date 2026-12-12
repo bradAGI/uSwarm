@@ -1028,17 +1028,19 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 
   <section class="view" id="view-pool" hidden>
     <div class="util-bar">
-      <label for="c-pipeline_model_select">Model to pool</label>
+      <label for="c-pipeline_model_select">Model</label>
       <select id="c-pipeline_model_select" aria-label="Detected local or auto-sharded models"></select>
-      <button type="button" class="btn btn-sm" data-pick-target="c-pipeline_model_dir" data-pick-kind="directory" data-pick-title="Choose model snapshot folder">Choose folder…</button>
+      <button type="button" class="btn btn-sm" data-pick-target="c-pipeline_model_dir" data-pick-kind="directory" data-pick-title="Choose model snapshot folder">Folder…</button>
       <input type="hidden" id="c-pipeline_model_dir" data-cluster-setting="pipeline_model_dir">
+      <label for="c-pipeline_swarm">Swarm</label>
+      <select id="c-pipeline_swarm" data-cluster-setting="pipeline_swarm" aria-label="Swarm to join for this model"></select>
       <button type="button" class="btn btn-sm btn-primary" id="pipeline-start">▶ Start pool</button>
       <button type="button" class="btn btn-sm" id="pipeline-stop">Stop</button>
       <span class="spacer"></span>
       <label>Lend this GPU</label>
       <span class="share-seg" id="pool-lend-seg" role="group" aria-label="Lend this GPU">
         <button type="button" data-pool-lend="off" aria-pressed="true">Off</button>
-        <button type="button" data-pool-lend="private" aria-pressed="false" data-tone="peer">My machines</button>
+        <button type="button" data-pool-lend="private" aria-pressed="false" data-tone="peer">My groups</button>
         <button type="button" data-pool-lend="public" aria-pressed="false" data-tone="ok">Public swarm</button>
       </span>
     </div>
@@ -1062,9 +1064,9 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <table id="pool-table">
         <thead>
           <tr>
-            <th class="fit">Use</th>
+            <th class="fit">Role</th>
             <th>Machine</th>
-            <th class="fit">Source</th>
+            <th class="fit">Swarm</th>
             <th class="fit">Status</th>
             <th>Assigned layers</th>
             <th class="fit">Action</th>
@@ -1087,6 +1089,13 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
           <div class="disclosure-row" style="margin:0">
             <span class="state" id="pipeline-engine-state"></span>
             <span id="pipeline-engine-note" style="flex:1"></span>
+          </div>
+          <div class="inline" id="pool-mem-cap-row" style="gap:8px;flex-wrap:wrap;align-items:center">
+            <label for="c-pipeline_max_vram_gb" style="font-weight:600;white-space:nowrap">Memory cap</label>
+            <span class="share-seg" id="pool-mem-presets" role="group" aria-label="GPU memory cap presets"></span>
+            <input type="number" id="c-pipeline_max_vram_gb" data-cluster-setting="pipeline_max_vram_gb" min="0" max="4096" step="1" placeholder="Auto" style="width:76px" aria-label="Memory cap in GB (0 for Auto)">
+            <span class="muted">GB</span>
+            <span class="muted" id="pool-mem-cap-hint"></span>
           </div>
           <div class="privacy-facts" style="margin:0">
             <div><strong>Private by design:</strong> Your machine runs the first and last layers, so helper GPUs never see your prompts or answers. Each machine downloads only its own layer shards.</div>
@@ -6566,52 +6575,100 @@ function renderCluster() {
   const showPair = pairDrawerOpen || Boolean(cluster.pairing);
   $('cluster-pair-drawer').hidden = !showPair;
 
+  // Swarm selector (1 model = 1 swarm — Auto, Public Swarm, My paired devices, or any Private Group)
+  const swarmSel = $('c-pipeline_swarm');
+  if (swarmSel) {
+    const groups = state.groups ?? [];
+    const curSwarm = settings.pipeline_swarm || 'auto';
+    const opts = [
+      '<option value="auto">Auto (My devices + Public)</option>',
+      '<option value="public">Public Swarm (1 swarm / model)</option>',
+      '<option value="private">My paired devices only</option>',
+      ...groups.map(g => `<option value="${esc(g.group_id)}">Private: ${esc(g.name)}</option>`),
+    ];
+    part('c-pipeline_swarm').html = opts.join('');
+    if (!savingCluster.has('pipeline_swarm')) {
+      const valid = ['auto', 'public', 'private', ...groups.map(g => g.group_id)].includes(curSwarm);
+      swarmSel.value = valid ? curSwarm : 'auto';
+    }
+  }
+
   // Unified 3-way Lend this GPU switch
   const lendMode = settings.pipeline_public_helper ? 'public' : settings.pipeline_helper ? 'private' : 'off';
   for (const btn of $('pool-lend-seg').querySelectorAll('[data-pool-lend]')) {
     btn.setAttribute('aria-pressed', String(btn.dataset.poolLend === lendMode));
   }
 
-  // µTorrent GPU Pool table: local device + paired machines + public swarm auto-pool row
+  // µTorrent GPU Pool table: zero manual GPU checkboxes — Sidecar picks the fastest GPUs in the chosen swarm automatically!
   const stages = pipeline?.stages ?? [];
+  const activeSwarm = settings.pipeline_swarm || 'auto';
+  const isGroupSwarm = !['auto', 'public', 'private'].includes(activeSwarm);
   const localStages = stages.filter(s => s.role === 'local' || s.role === 'local-tail');
   const localLayers = localStages.length
     ? localStages.map(s => `Layers ${s.start_layer}–${s.end_layer}`).join(' & ')
     : 'First & last layers (holds prompts)';
   const localHw = pipeline?.env?.label || 'This device';
+  const capGb = Number(settings.pipeline_max_vram_gb || 0);
+  const sysGb = Number(pipeline?.system_memory_gb || 0);
+  const memTag = capGb > 0
+    ? ` · Cap ${capGb} GB`
+    : (pipeline?.unified_memory && sysGb > 0 ? ` · Auto ${Math.floor(sysGb * 0.75)}/${sysGb} GB` : '');
   const rows = [
     `<tr data-self>
-      <td class="fit"><input type="checkbox" checked disabled title="This device is always the head"></td>
-      <td><strong>This device</strong> <span class="muted">· ${esc(localHw)}</span></td>
+      <td class="fit"><span class="badge badge-ok">Head</span></td>
+      <td><strong>This device</strong> <span class="muted">· ${esc(localHw)}${esc(memTag)}</span></td>
       <td class="fit">Local</td>
       <td class="fit"><span class="state" data-tone="ok">${pipeline?.status === 'running' ? 'Active' : 'Ready'}</span></td>
       <td class="mono">${esc(localLayers)}</td>
       <td class="fit"><span class="muted">—</span></td>
     </tr>`,
-    ...cluster.machines.map(machine => {
-      const st = stages.find(s => s.peer_id === machine.peer_id);
-      const layerText = st ? `Layers ${st.start_layer}–${st.end_layer} (${st.backend}/${st.device})` : 'Middle layers when started';
-      const checked = (settings.pipeline_helpers ?? []).includes(machine.peer_id);
-      return `<tr>
-        <td class="fit"><input type="checkbox" data-pipeline-helper="${esc(machine.peer_id)}"${checked ? ' checked' : ''}></td>
-        <td><strong>${esc(machineName(machine.peer_id))}</strong> <span class="mono muted">${esc(machine.peer_id.slice(0, 8))}</span></td>
-        <td class="fit">Paired</td>
-        <td class="fit"><span class="state" data-tone="${machine.connected ? 'ok' : ''}">${machine.connected ? 'Online' : 'Offline'}</span></td>
-        <td class="mono">${esc(layerText)}</td>
-        <td class="fit"><button type="button" class="btn btn-sm" data-forget="${esc(machine.peer_id)}">Forget</button></td>
-      </tr>`;
-    }),
   ];
-  const publicHelpersOnline = state.peers.filter(p => p.gpu_pool?.public);
-  const freePublic = publicHelpersOnline.filter(p => !p.gpu_pool.busy);
-  rows.push(`<tr>
-    <td class="fit"><input type="checkbox" id="c-pipeline_use_public_swarm" data-cluster-setting="pipeline_use_public_swarm"${settings.pipeline_use_public_swarm ? ' checked' : ''}></td>
-    <td><strong>Auto-pool with Public Swarm GPUs</strong></td>
-    <td class="fit">Public Swarm</td>
-    <td class="fit"><span class="state" data-tone="${freePublic.length ? 'ok' : ''}">${freePublic.length ? `${plural(freePublic.length, 'GPU')} free` : 'None online'}</span></td>
-    <td class="muted">${publicHelpersOnline.length ? esc(publicHelpersOnline.map(p => `${peerName(p)} (${p.gpu_pool.label})`).join(', ')) : 'Uses public contributors automatically (prompts stay local)'}</td>
-    <td class="fit"><span class="muted">—</span></td>
-  </tr>`);
+  const shownPeers = new Set();
+  for (const machine of cluster.machines) {
+    shownPeers.add(machine.peer_id);
+    const st = stages.find(s => s.peer_id === machine.peer_id);
+    const layerText = st ? `Layers ${st.start_layer}–${st.end_layer} (${st.backend}/${st.device})` : 'Auto-assigned when started';
+    const roleBadge = st ? '<span class="badge badge-ok">Active</span>' : machine.connected ? '<span class="badge">Auto</span>' : '<span class="muted">—</span>';
+    rows.push(`<tr>
+      <td class="fit">${roleBadge}</td>
+      <td><strong>${esc(machineName(machine.peer_id))}</strong> <span class="mono muted">${esc(machine.peer_id.slice(0, 8))}</span></td>
+      <td class="fit">Paired</td>
+      <td class="fit"><span class="state" data-tone="${machine.connected ? 'ok' : ''}">${machine.connected ? 'Online' : 'Offline'}</span></td>
+      <td class="mono">${esc(layerText)}</td>
+      <td class="fit"><button type="button" class="btn btn-sm" data-forget="${esc(machine.peer_id)}">Forget</button></td>
+    </tr>`);
+  }
+  // Private Group GPU helpers (when a Private Group is selected or peers lend privately to our group)
+  const groupPeersOnline = state.peers.filter(p => !shownPeers.has(p.peer_id) && (p.gpu_pool?.private || p.gpu_pool?.public) && (p.groups?.length > 0) && (!isGroupSwarm || p.groups.includes(activeSwarm)));
+  for (const p of groupPeersOnline) {
+    shownPeers.add(p.peer_id);
+    const st = stages.find(s => s.peer_id === p.peer_id);
+    const gNames = (p.groups ?? []).map(gid => (state.groups ?? []).find(g => g.group_id === gid)?.name || gid.slice(0, 8)).join(', ');
+    const layerText = st ? `Layers ${st.start_layer}–${st.end_layer} (${st.backend}/${st.device})` : (p.gpu_pool.busy ? 'Helping another pool' : `Auto-selected (${p.gpu_pool.label})`);
+    const roleBadge = st ? '<span class="badge badge-ok">Active</span>' : !p.gpu_pool.busy ? '<span class="badge">Auto</span>' : '<span class="muted">Busy</span>';
+    rows.push(`<tr>
+      <td class="fit">${roleBadge}</td>
+      <td><strong>${esc(peerName(p))}</strong> <span class="mono muted">${esc(p.peer_id.slice(0, 8))}</span></td>
+      <td class="fit">${esc(gNames || 'Private group')}</td>
+      <td class="fit"><span class="state" data-tone="${p.gpu_pool.busy ? '' : 'ok'}">${p.gpu_pool.busy ? 'Busy' : 'Ready'}</span></td>
+      <td class="mono">${esc(layerText)}</td>
+      <td class="fit"><span class="muted">—</span></td>
+    </tr>`);
+  }
+  // Public Swarm GPUs (shown when Swarm is Auto or Public)
+  if (activeSwarm === 'auto' || activeSwarm === 'public') {
+    const publicHelpersOnline = state.peers.filter(p => !shownPeers.has(p.peer_id) && p.gpu_pool?.public);
+    const freePublic = publicHelpersOnline.filter(p => !p.gpu_pool.busy);
+    const activePublic = stages.filter(s => s.role === 'remote' && publicHelpersOnline.some(p => p.peer_id === s.peer_id));
+    rows.push(`<tr>
+      <td class="fit">${activePublic.length ? '<span class="badge badge-ok">Active</span>' : '<span class="badge">Auto</span>'}</td>
+      <td><strong>Public Swarm GPUs</strong> <span class="muted">· prompts stay on this device</span></td>
+      <td class="fit">Public Swarm</td>
+      <td class="fit"><span class="state" data-tone="${freePublic.length || activePublic.length ? 'ok' : ''}">${activePublic.length ? `${plural(activePublic.length, 'GPU')} active` : freePublic.length ? `${plural(freePublic.length, 'GPU')} free` : 'None online'}</span></td>
+      <td class="muted">${publicHelpersOnline.length ? esc(publicHelpersOnline.map(p => `${peerName(p)} (${p.gpu_pool.label})`).join(', ')) : 'Automatically joins available public GPUs for this model'}</td>
+      <td class="fit"><span class="muted">—</span></td>
+    </tr>`);
+  }
   part('pool-tbody').html = rows.join('');
 
   // Legacy LAN RPC controls in Advanced tab
@@ -6645,13 +6702,35 @@ function renderCluster() {
     for (const key of ['pipeline_backend', 'pipeline_python', 'pipeline_model_dir', 'pipeline_draft_dir', 'pipeline_wire_dtype']) {
       if (!savingCluster.has(key) && document.activeElement !== $(`c-${key}`)) $(`c-${key}`).value = settings[key] ?? '';
     }
+    const memInput = $('c-pipeline_max_vram_gb');
+    if (memInput && !savingCluster.has('pipeline_max_vram_gb') && document.activeElement !== memInput) {
+      memInput.value = capGb > 0 ? String(capGb) : '';
+    }
+    const presetsEl = $('pool-mem-presets');
+    if (presetsEl) {
+      const autoLabel = pipeline.unified_memory && sysGb > 0 ? `Auto (${Math.floor(sysGb * 0.75)} GB)` : 'Auto';
+      const candidates = pipeline.unified_memory && sysGb > 0
+        ? [...new Set([Math.max(4, Math.floor(sysGb * 0.25)), Math.max(8, Math.floor(sysGb * 0.5)), Math.max(12, Math.floor(sysGb * 0.75))].filter(g => g < sysGb))]
+        : [8, 16, 24];
+      const buttons = [
+        `<button type="button" data-mem-cap="0" aria-pressed="${capGb === 0}">${esc(autoLabel)}</button>`,
+        ...candidates.map(gb => `<button type="button" data-mem-cap="${gb}" aria-pressed="${capGb === gb}">${gb} GB</button>`),
+      ];
+      part('pool-mem-presets').html = buttons.join('');
+    }
+    const memHint = $('pool-mem-cap-hint');
+    if (memHint) {
+      memHint.textContent = pipeline.unified_memory && sysGb > 0
+        ? `${sysGb} GB unified memory — caps RAM used for both running & lending layers`
+        : '0 / blank = Auto (full GPU VRAM). Limits memory used for running & lending layers.';
+    }
     $('pool-lending-summary').innerHTML = pipeline.helping.length
       ? `<strong>Currently lending:</strong> ${esc(pipeline.helping.map(h => `layers ${h.start_layer ?? '?'}–${h.end_layer ?? '?'} of ${h.model ?? 'model'} for ${machineName(h.peer_id)}`).join('; '))}`
       : lendMode === 'public'
         ? '<strong>Lending:</strong> Advertising this GPU to the Public Swarm (max 1 public session; prompts never leave the requester).'
         : lendMode === 'private'
-          ? '<strong>Lending:</strong> Ready to serve middle layers for your paired machines.'
-          : '<strong>Lending:</strong> Off — turn on "My machines" or "Public swarm" above to contribute this GPU.';
+          ? '<strong>Lending:</strong> Ready to serve middle layers for your paired devices and Private Groups.'
+          : '<strong>Lending:</strong> Off — turn on "My groups" or "Public swarm" above to contribute this GPU.';
 
     const env = pipeline.env;
     if (env) {
@@ -6698,7 +6777,7 @@ function renderCluster() {
     const metrics = pipeline.metrics ? ` · ${pipeline.metrics.tokens_per_second} tok/s` : '';
     $('pipeline-engine-note').textContent = pipeline.status === 'running'
       ? `Running ${pipeline.model}${metrics} across ${plural(stages.length || 1, 'stage')}. Listed in Library and ready for Chat.`
-      : pipeline.error ?? 'Select a model and one or more GPUs above, then click Start pool.';
+      : pipeline.error ?? 'Pick a model and swarm above, then click Start pool. Sidecar automatically selects the fastest GPUs and downloads only your assigned layers.';
   }
   renderLocalModelSelects();
 }
@@ -6738,7 +6817,14 @@ async function clusterAction(path, body, done) {
 $('view-pool').addEventListener('change', e => {
   const field = e.target;
   const key = field.dataset.clusterSetting;
-  if (key) saveCluster({ [key]: field.type === 'checkbox' ? field.checked : field.value.trim() });
+  if (key) {
+    const val = field.type === 'checkbox'
+      ? field.checked
+      : field.type === 'number'
+        ? Math.max(0, Number(field.value) || 0)
+        : field.value.trim();
+    saveCluster({ [key]: val });
+  }
   if (field.dataset.clusterHelper) {
     saveCluster({ cluster_helpers: [...$('cluster-helpers').querySelectorAll('input:checked')].map(box => box.dataset.clusterHelper) });
   }
@@ -6751,6 +6837,11 @@ $('pool-tbody').addEventListener('click', e => {
   if (!peerId) return;
   const without = list => list.filter(id => id !== peerId);
   saveCluster({ own_machines: without(state.settings.own_machines), cluster_helpers: without(state.settings.cluster_helpers), pipeline_helpers: without(state.settings.pipeline_helpers ?? []) });
+});
+$('pool-mem-presets').addEventListener('click', e => {
+  const btn = e.target.closest('[data-mem-cap]');
+  if (!btn) return;
+  saveCluster({ pipeline_max_vram_gb: Number(btn.dataset.memCap) || 0 });
 });
 $('pool-lend-seg').addEventListener('click', e => {
   const btn = e.target.closest('[data-pool-lend]');

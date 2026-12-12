@@ -227,6 +227,10 @@ export const DEFAULT_SETTINGS = {
   pipeline_public_helper: false,
   // When starting a GPU Pool, automatically include available Public Swarm GPU helpers alongside paired machines.
   pipeline_use_public_swarm: false,
+  // Which swarm a GPU Pool joins automatically (1 model = 1 swarm): 'auto' | 'public' | 'private' | <private group id>.
+  pipeline_swarm: 'auto',
+  // Hard GPU / unified-memory cap in GB for GPU Pool workers (0 = Auto: 75% of Apple Silicon unified memory, or full GPU VRAM).
+  pipeline_max_vram_gb: 0,
   pipeline_backend: 'auto',
   pipeline_python: '',
   pipeline_model_dir: '',
@@ -356,6 +360,8 @@ const RULES = {
   pipeline_helper: boolean,
   pipeline_public_helper: boolean,
   pipeline_use_public_swarm: boolean,
+  pipeline_swarm: [v => typeof v === 'string' && (/^(auto|public|private)$/.test(v) || /^[0-9a-f]{16,64}$/.test(v)), 'Must be auto, public, private, or a group id'],
+  pipeline_max_vram_gb: [v => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 4096, 'Must be 0 (Auto) or a memory cap in GB up to 4096'],
   pipeline_backend: [v => ['auto', 'mlx', 'torch'].includes(v), 'Must be one of auto, mlx, or torch'],
   pipeline_python: [v => v === '' || (typeof v === 'string' && v.length <= MAX_PATH_LENGTH && !v.includes('\0')), 'Must be a Python executable path, or empty for default python3'],
   pipeline_model_dir: [
