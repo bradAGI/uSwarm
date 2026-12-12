@@ -280,14 +280,30 @@ class StageServer:
                 except Exception:
                     self.tokenizer = None
                 draft_dir = meta.get("draft_dir")
+                draft_repo = meta.get("draft_repo")
+                if not draft_dir and draft_repo:
+                    try:
+                        from draft_discovery import download_auto_draft_repo
+
+                        draft_dir = download_auto_draft_repo(str(draft_repo))
+                    except Exception:
+                        draft_dir = None
                 if draft_dir:
-                    dcfg_raw = json.loads((Path(draft_dir) / "config.json").read_text())
-                    dcfg = dcfg_raw.get("text_config") or dcfg_raw
-                    d_layers = int(dcfg["num_hidden_layers"])
-                    self.draft_backend = _create_backend(self.backend.backend_name)
-                    # MLX 4-bit draft is hardware-accelerated on Metal; Torch CUDA draft runs fastest in BF16 + CUDA Graphs.
-                    d_extra = {"quantize_bits": 4} if self.draft_backend.backend_name == "mlx" else {}
-                    self.draft_backend.open(str(draft_dir), 0, d_layers, **d_extra)
+                    try:
+                        dcfg_raw = json.loads((Path(draft_dir) / "config.json").read_text())
+                        dcfg = dcfg_raw.get("text_config") or dcfg_raw
+                        d_layers = int(dcfg["num_hidden_layers"])
+                        self.draft_backend = _create_backend(self.backend.backend_name)
+                        # MLX 4-bit draft is hardware-accelerated on Metal; Torch CUDA draft runs fastest in BF16 + CUDA Graphs.
+                        d_extra = {"quantize_bits": 4} if self.draft_backend.backend_name == "mlx" else {}
+                        self.draft_backend.open(str(draft_dir), 0, d_layers, **d_extra)
+                        if draft_repo:
+                            info["draft_repo"] = str(draft_repo)
+                    except Exception:
+                        # Auto-downloaded draft is best-effort; explicit local draft folder raises cleanly.
+                        self.draft_backend = None
+                        if not draft_repo:
+                            raise
                 # Head-and-Tail Shielded Privacy Mode: also load the final layers + lm_head locally on Head!
                 if meta.get("tail_start_layer") is not None and meta.get("tail_end_layer") is not None:
                     t_start = int(meta["tail_start_layer"])
@@ -351,6 +367,13 @@ class StageServer:
                 n_layers = int(meta.get("num_layers") or self.backend.num_layers or 0)
                 taps = default_eagle3_tap_layers(n_layers, found.get("config")) if n_layers > 0 else []
                 return OP_OK, {"found": True, "repo_id": found["repo_id"], "verifier": found.get("verifier"), "tap_layers": taps}, b""
+            if helper == "discover_auto_draft":
+                from draft_discovery import discover_auto_draft_repo
+
+                found = discover_auto_draft_repo(str(meta.get("model_dir") or ""), repo_id=meta.get("repo_id"))
+                if found is None:
+                    return OP_OK, {"found": False}, b""
+                return OP_OK, {"found": True, "repo_id": found["repo_id"], "vocab_size": found.get("vocab_size")}, b""
             if helper == "tokenize":
                 ids = self._tokenize_messages(meta["messages"], thinking=meta.get("thinking"))
                 return OP_OK, {"token_ids": ids, "eos_token_ids": sorted(self.eos_token_ids)}, b""

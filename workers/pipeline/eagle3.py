@@ -22,10 +22,25 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-import torch
-import torch.nn.functional as F
-from safetensors import safe_open
-from torch import nn
+try:
+    import torch
+    import torch.nn.functional as F
+    from safetensors import safe_open
+    from torch import nn
+except ImportError:  # Apple Silicon MLX-only venv: discovery helpers still work without PyTorch
+    class _DummyTorch:
+        @staticmethod
+        def inference_mode():
+            return lambda fn: fn
+
+    torch = _DummyTorch()  # type: ignore[assignment]
+    F = None  # type: ignore[assignment]
+    safe_open = None  # type: ignore[assignment]
+
+    class _DummyNN:
+        Module = object
+
+    nn = _DummyNN()  # type: ignore[assignment]
 
 # Curated verified safetensors EAGLE-3 draft heads (exact verifier match, zero pickle/remote code).
 CURATED_EAGLE3_MAP: Dict[str, str] = {

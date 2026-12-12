@@ -368,7 +368,10 @@ const RULES = {
     v => v === '' || (typeof v === 'string' && v.length <= MAX_PATH_LENGTH && !v.includes('\0') && (isAbsolute(v) || /^[\w.-]+\/[\w.-]+$/.test(v))),
     'Must be an absolute model snapshot folder path, a Hugging Face repo id (org/model), or empty for none',
   ],
-  pipeline_draft_dir: [v => v === '' || (typeof v === 'string' && v.length <= MAX_PATH_LENGTH && !v.includes('\0') && isAbsolute(v)), 'Must be an absolute draft model folder path, or empty for none'],
+  pipeline_draft_dir: [
+    v => v === '' || (typeof v === 'string' && v.length <= MAX_PATH_LENGTH && !v.includes('\0') && (isAbsolute(v) || /^[\w.-]+\/[\w.-]+$/.test(v))),
+    'Must be an absolute draft model folder path, a Hugging Face repo id (org/model), or empty for Auto',
+  ],
   pipeline_helpers: [isPeerIdList, `Must be a list of at most ${MAX_OWN_MACHINES} peer ids`],
   pipeline_wire_dtype: [v => ['auto', 'bf16', 'int8', 'mxfp8'].includes(v), 'Must be one of auto, bf16, int8, or mxfp8'],
   pipeline_shielded: boolean,

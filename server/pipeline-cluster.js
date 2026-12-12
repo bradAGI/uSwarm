@@ -1993,8 +1993,12 @@ export class PipelineCluster extends EventEmitter {
 
         // Auto-discover a verified EAGLE-3 draft head when no manual draft model is configured
         // and the final stage runs PyTorch (zero config, ~200-400 MB safetensors, 75-90% accept!).
+        // On Apple Silicon MLX multi-node pools (where Tail is MLX), auto-discover a tiny matching
+        // 4-bit MLX draft model (e.g. Qwen3-0.6B, ~350 MB) for 3-4x single-user WAN speedup!
         let eagle3Repo = null;
         let eagle3TapLayers = null;
+        let autoDraftRepo = null;
+        const explicitDraftIsRepo = Boolean(draftDir && !isAbsolute(draftDir) && /^[\w.-]+\/[\w.-]+$/.test(draftDir));
         const lastStageBackend = tailSplit ? headInfo?.backend : orderedRemotes.at(-1)?.info?.backend;
         if (!draftDir && speculativeMode !== 'off' && autoEagle3 !== false && lastStageBackend === 'torch') {
           try {
@@ -2010,6 +2014,16 @@ export class PipelineCluster extends EventEmitter {
             }
           } catch { /* offline, unsupported model, or fake worker — proceed without EAGLE-3 */ }
         }
+        if (!draftDir && !eagle3Repo && speculativeMode !== 'off' && autoEagle3 !== false && orderedRemotes.length > 0 && headInfo?.backend === 'mlx') {
+          try {
+            const disc = (await headWorker.client.request(OP_FORWARD, {
+              helper: 'discover_auto_draft',
+              model_dir: modelInfo.dir,
+              repo_id: modelInfo.repo,
+            })).meta;
+            if (disc?.found && disc.repo_id) autoDraftRepo = disc.repo_id;
+          } catch { /* offline or unsupported model — fall back to Prompt-Lookup Tree Spec */ }
+        }
 
         // Open Stage 0 locally (plus local Tail stage when shielded, plus optional draft/EAGLE-3 head).
         const headOpen = { ...(await headWorker.client.request(OP_OPEN, {
@@ -2018,7 +2032,8 @@ export class PipelineCluster extends EventEmitter {
           end_layer: headSplit.end_layer,
           enable_direct: false,
           ...(tailSplit ? { tail_start_layer: tailSplit.start_layer, tail_end_layer: tailSplit.end_layer } : {}),
-          ...(draftDir ? { draft_dir: draftDir } : {}),
+          ...(draftDir && !explicitDraftIsRepo ? { draft_dir: draftDir } : {}),
+          ...(explicitDraftIsRepo ? { draft_repo: draftDir } : (autoDraftRepo ? { draft_repo: autoDraftRepo } : {})),
           ...(quantizeBits ? { quantize_bits: quantizeBits } : {}),
           ...(eagle3TapLayers ? { eagle3_tap_layers: eagle3TapLayers } : {}),
           ...(tailSplit && eagle3Repo ? { eagle3_repo: eagle3Repo } : {}),

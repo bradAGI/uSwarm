@@ -1121,7 +1121,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
             <button type="button" class="btn" data-pick-target="c-pipeline_draft_dir" data-pick-kind="directory" data-pick-title="Choose draft model snapshot folder">Choose folder…</button>
             <button type="button" class="btn" data-clear-target="c-pipeline_draft_dir">Clear</button>
           </div>
-          <div class="folder-pill" id="c-pipeline_draft_display" data-empty="true">None (optional — faster single-user WAN speed)</div>
+          <div class="folder-pill" id="c-pipeline_draft_display" data-empty="true">Auto — uses Native MTP, EAGLE-3, or a tiny matching draft model automatically</div>
           <input type="hidden" id="c-pipeline_draft_dir" data-cluster-setting="pipeline_draft_dir">
         </div>
 
@@ -6541,8 +6541,30 @@ function renderLocalModelSelects() {
     part('c-pipeline_model_select').html = opts.join('');
     poolSel.value = cur;
   }
-  const draftSnaps = [...snaps].sort((a, b) => (a.size_bytes - b.size_bytes) || a.label.localeCompare(b.label));
-  fillSelect('c-pipeline_draft_select', draftSnaps, settings.pipeline_draft_dir || '', 'None (optional — click Choose folder…)', 'None (disabled)');
+  const DRAFT_PRESETS = [
+    { repo: 'Qwen/Qwen3-0.6B', label: 'Qwen/Qwen3-0.6B · for Qwen3 models (~350 MB 4-bit)' },
+    { repo: 'Qwen/Qwen2.5-0.5B-Instruct', label: 'Qwen/Qwen2.5-0.5B-Instruct · for Qwen2.5 models' },
+    { repo: 'meta-llama/Llama-3.2-1B-Instruct', label: 'meta-llama/Llama-3.2-1B-Instruct · for Llama 3.1/3.3' },
+    { repo: 'google/gemma-3-1b-it', label: 'google/gemma-3-1b-it · for Gemma 3 models' },
+  ];
+  const draftSel = $('c-pipeline_draft_select');
+  if (draftSel) {
+    const cur = settings.pipeline_draft_dir || '';
+    const draftSnaps = [...snaps].sort((a, b) => (a.size_bytes - b.size_bytes) || a.label.localeCompare(b.label));
+    const opts = ['<option value="">Auto (EAGLE-3 / Native MTP / Auto-Draft)</option>'];
+    const inSnaps = cur && draftSnaps.some(s => s.path === cur);
+    const inPresets = cur && DRAFT_PRESETS.some(p => p.repo === cur);
+    if (cur && !inSnaps && !inPresets) {
+      const short = /^[\w.-]+\/[\w.-]+$/.test(cur) ? `Auto-download: ${cur}` : `Custom: ${cur.split(/[\\/]/).filter(Boolean).slice(-2).join('/') || cur}`;
+      opts.push(`<option value="${esc(cur)}">${esc(short)}</option>`);
+    }
+    if (draftSnaps.length) {
+      opts.push(`<optgroup label="On this machine">${draftSnaps.map(item => `<option value="${esc(item.path)}">${esc(formatLocalModelOption(item))}</option>`).join('')}</optgroup>`);
+    }
+    opts.push(`<optgroup label="Tiny draft models (auto-downloaded on demand)">${DRAFT_PRESETS.map(p => `<option value="${esc(p.repo)}">${esc(p.label)}</option>`).join('')}</optgroup>`);
+    part('c-pipeline_draft_select').html = opts.join('');
+    draftSel.value = cur;
+  }
   fillSelect('c-cluster_model_select', ggufs, settings.cluster_model || '', 'No .gguf files detected — click Choose .gguf…', 'Choose a local .gguf model…');
 }
 
@@ -6768,7 +6790,7 @@ function renderCluster() {
       }
     }
     setFolderPill('c-pipeline_model_display', settings.pipeline_model_dir || '', 'No model selected');
-    setFolderPill('c-pipeline_draft_display', settings.pipeline_draft_dir || '', 'None (optional — faster single-user WAN speed)');
+    setFolderPill('c-pipeline_draft_display', settings.pipeline_draft_dir || '', 'Auto — uses Native MTP, EAGLE-3, or a tiny matching draft model automatically');
     setFolderPill('c-pipeline_python_display', settings.pipeline_python || '', 'Auto-managed by Sidecar');
     setFolderPill('c-cluster_model_display', settings.cluster_model || '', 'No GGUF file selected');
     const [pTone, pLabel] = ENGINE_STATES[pipeline.status] ?? ['', pipeline.status];
@@ -6777,8 +6799,11 @@ function renderCluster() {
     $('pipeline-start').disabled = pipeline.status === 'running' || pipeline.status === 'starting' || pipeline.status === 'waiting';
     $('pipeline-stop').disabled = pipeline.status === 'stopped' || pipeline.status === 'failed';
     const metrics = pipeline.metrics ? ` · ${pipeline.metrics.tokens_per_second} tok/s` : '';
+    const specTag = pipeline.speculative_mode && pipeline.speculative_mode !== 'off' && pipeline.speculative_mode !== 'auto'
+      ? ` · ${pipeline.speculative_mode === 'eagle3' ? 'EAGLE-3' : pipeline.speculative_mode === 'mtp' ? 'Native MTP' : pipeline.speculative_mode === 'draft' ? 'Auto-Draft' : pipeline.speculative_mode}`
+      : '';
     $('pipeline-engine-note').textContent = pipeline.status === 'running'
-      ? `Running ${pipeline.model}${metrics} across ${plural(stages.length || 1, 'stage')}. Listed in Library and ready for Chat.`
+      ? `Running ${pipeline.model}${metrics}${specTag} across ${plural(stages.length || 1, 'stage')}. Listed in Library and ready for Chat.`
       : pipeline.status === 'waiting' && pipeline.waiting
         ? `Swarm open for ${pipeline.waiting.model} (~${pipeline.waiting.needed_gb} GB needed · ${pipeline.waiting.local_gb} GB ready on this device). Will start automatically as soon as helper GPUs join this swarm.`
         : pipeline.error ?? 'Pick a model and swarm above, then click Start pool. Small models start right away on this device; huge models open a swarm and launch automatically as GPUs join.';
