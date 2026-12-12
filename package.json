@@ -30,6 +30,7 @@
     "files": [
       "index.html",
       "icon.svg",
+      "splash-hero.jpg",
       "lib/**",
       "server/**",
       "desktop/**",
