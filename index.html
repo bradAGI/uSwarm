@@ -6437,7 +6437,7 @@ $('engine-folders').addEventListener('click', e => {
 // ============================================================
 // Cluster: one model across the owner's own machines
 // ============================================================
-const ENGINE_STATES = { stopped: ['', 'Stopped'], starting: ['kept', 'Starting'], running: ['ok', 'Running'], failed: ['err', 'Failed'] };
+const ENGINE_STATES = { stopped: ['', 'Stopped'], waiting: ['kept', 'Waiting for GPUs'], starting: ['kept', 'Starting'], running: ['ok', 'Running'], failed: ['err', 'Failed'] };
 const MEBIBYTE = 1024 * 1024;
 const machineName = peerId => peerName({ peer_id: peerId, nickname: state.peers.find(peer => peer.peer_id === peerId)?.nickname ?? '' });
 const savingCluster = new Set();
@@ -6618,8 +6618,8 @@ function renderCluster() {
       <td class="fit"><span class="badge badge-ok">Head</span></td>
       <td><strong>This device</strong> <span class="muted">· ${esc(localHw)}${esc(memTag)}</span></td>
       <td class="fit">Local</td>
-      <td class="fit"><span class="state" data-tone="ok">${pipeline?.status === 'running' ? 'Active' : 'Ready'}</span></td>
-      <td class="mono">${esc(localLayers)}</td>
+      <td class="fit"><span class="state" data-tone="${pipeline?.status === 'waiting' ? 'kept' : 'ok'}">${pipeline?.status === 'running' ? 'Active' : pipeline?.status === 'waiting' ? 'Waiting' : 'Ready'}</span></td>
+      <td class="mono">${esc(pipeline?.status === 'waiting' && pipeline.waiting ? `Swarm open (${pipeline.waiting.local_gb}/${pipeline.waiting.needed_gb} GB) — waiting for helpers` : localLayers)}</td>
       <td class="fit"><span class="muted">—</span></td>
     </tr>`,
   ];
@@ -6772,12 +6772,14 @@ function renderCluster() {
     const [pTone, pLabel] = ENGINE_STATES[pipeline.status] ?? ['', pipeline.status];
     $('pipeline-engine-state').dataset.tone = pTone;
     $('pipeline-engine-state').textContent = pLabel;
-    $('pipeline-start').disabled = pipeline.status === 'running' || pipeline.status === 'starting';
+    $('pipeline-start').disabled = pipeline.status === 'running' || pipeline.status === 'starting' || pipeline.status === 'waiting';
     $('pipeline-stop').disabled = pipeline.status === 'stopped' || pipeline.status === 'failed';
     const metrics = pipeline.metrics ? ` · ${pipeline.metrics.tokens_per_second} tok/s` : '';
     $('pipeline-engine-note').textContent = pipeline.status === 'running'
       ? `Running ${pipeline.model}${metrics} across ${plural(stages.length || 1, 'stage')}. Listed in Library and ready for Chat.`
-      : pipeline.error ?? 'Pick a model and swarm above, then click Start pool. Sidecar automatically selects the fastest GPUs and downloads only your assigned layers.';
+      : pipeline.status === 'waiting' && pipeline.waiting
+        ? `Swarm open for ${pipeline.waiting.model} (~${pipeline.waiting.needed_gb} GB needed · ${pipeline.waiting.local_gb} GB ready on this device). Will start automatically as soon as helper GPUs join this swarm.`
+        : pipeline.error ?? 'Pick a model and swarm above, then click Start pool. Small models start right away on this device; huge models open a swarm and launch automatically as GPUs join.';
   }
   renderLocalModelSelects();
 }

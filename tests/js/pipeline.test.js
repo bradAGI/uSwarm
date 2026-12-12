@@ -1206,3 +1206,54 @@ test('GPU Memory Cap (pipeline_max_vram_gb): caps worker vram_mb, advertises cap
   assert.ok(started.body.pipeline.stages[0].vram_mb <= 4096, `head vram_mb should be <= 4096, got ${started.body.pipeline.stages[0].vram_mb}`);
   assert.ok(started.body.pipeline.stages[1].vram_mb <= 6144, `helper vram_mb should be <= 6144, got ${started.body.pipeline.stages[1].vram_mb}`);
 });
+
+test('Solo & Seed-First Swarm Start: starts immediately on 1 machine if model fits, or opens a waiting swarm that auto-launches when a helper joins', async t => {
+  const relay = await startRelay(t);
+  const cacheDir = await mkdtemp(join(tmpdir(), 'sidecar-solo-'));
+  t.after(() => rm(cacheDir, { recursive: true, force: true }));
+  const smallDir = await createFakeSnapshot(cacheDir, 'TestOrg/Fits-Local', 'aaaa111122223333', 8);
+
+  // 1) Model fits locally with ZERO other GPUs online -> starts immediately as a 1-node swarm!
+  const solo = await startNode(t, { ...ALONE, nostr_relays: [relay.url], nickname: 'SoloMac', pipeline_model_dir: smallDir }, undefined, {
+    pipelineWorkerCommand: MOCK_WORKER,
+    hfCacheDir: cacheDir,
+  });
+  const soloStart = await request(solo, 'POST', '/api/pipeline/start', {});
+  assert.equal(soloStart.status, 200, JSON.stringify(soloStart.body));
+  assert.equal(soloStart.body.pipeline.status, 'running');
+  assert.equal(soloStart.body.pipeline.stages.length, 1);
+  assert.equal(soloStart.body.pipeline.stages[0].start_layer, 0);
+  assert.equal(soloStart.body.pipeline.stages[0].end_layer, 8);
+  const chatRes = await fetch(`${soloStart.body.pipeline.url}/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'TestOrg/Fits-Local', messages: [{ role: 'user', content: 'Solo swarm!' }], max_tokens: 16 }),
+  });
+  assert.equal(chatRes.status, 200);
+  const chatBody = await chatRes.json();
+  assert.equal(chatBody.choices[0].message.content, 'Sidecar runs fast across GPUs!');
+  await request(solo, 'POST', '/api/pipeline/stop', {});
+
+  // 2) Oversized model (e.g. 120 GB > 4 GB cap) with ZERO other GPUs online -> opens a waiting swarm (no 400 error!)
+  //    and AUTOMATICALLY promotes to running the instant a helper GPU joins the swarm!
+  const hugeDir = await createFakeSnapshot(cacheDir, 'TestOrg/Huge-235B', 'bbbb444455556666', 12);
+  const { writeFile } = await import('node:fs/promises');
+  await writeFile(join(hugeDir, 'model.safetensors.index.json'), JSON.stringify({
+    metadata: { total_size: 120 * 1024 * 1024 * 1024 },
+    weight_map: {},
+  }));
+  await request(solo, 'PUT', '/api/settings', { pipeline_model_dir: hugeDir, pipeline_max_vram_gb: 4 });
+  const waitStart = await request(solo, 'POST', '/api/pipeline/start', {});
+  assert.equal(waitStart.status, 200, JSON.stringify(waitStart.body));
+  assert.equal(waitStart.body.pipeline.status, 'waiting');
+  assert.equal(waitStart.body.pipeline.waiting.needed_gb, 120);
+
+  // Now a friend brings their GPU online in the Public Swarm -> SoloMac auto-launches with ZERO extra clicks!
+  const helper = await startNode(t, { ...ALONE, nostr_relays: [relay.url], nickname: 'Late3090', pipeline_public_helper: true }, undefined, {
+    pipelineWorkerCommand: MOCK_WORKER,
+    hfCacheDir: cacheDir,
+  });
+  const promoted = await stateWhen(solo, s => s.pipeline.status === 'running' && s.pipeline.stages.length === 3);
+  assert.equal(promoted.pipeline.stages[1].peer_id, helper.sidecar.peerId);
+  assert.equal(promoted.pipeline.shielded, true);
+});
