@@ -494,6 +494,9 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .choice-main .mono { color: var(--text-muted); overflow-wrap: anywhere; }
 .inline { display: flex; gap: 8px; }
 .inline input[type="number"] { flex: 0 0 96px; }
+.path-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.form label:has(+ .path-field) { align-self: start; padding-top: 6px; }
+.path-field .path-raw { font: 400 11.5px/1.4 var(--mono); color: var(--text-muted); }
 .inline .unit { flex: none; align-self: center; color: var(--text-secondary); }
 .groups-list { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 10px; }
 .group-card { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); overflow: hidden; }
@@ -961,10 +964,24 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <label>Contribute this GPU</label>
         <div class="choices"><label class="choice"><input type="checkbox" id="c-pipeline_helper" data-cluster-setting="pipeline_helper"><span class="choice-main"><strong>Serve pipeline layers for my paired machines</strong><span id="pipeline-helping"></span></span></label></div>
 
-        <label for="c-pipeline_model_dir">Model snapshot folder (.safetensors)</label>
-        <input type="text" id="c-pipeline_model_dir" data-cluster-setting="pipeline_model_dir" placeholder="/path/to/models--Qwen--Qwen3-32B/snapshots/<rev>" spellcheck="false">
-        <label for="c-pipeline_draft_dir">Speculative draft model folder (optional — 3×–5× WAN speedup)</label>
-        <input type="text" id="c-pipeline_draft_dir" data-cluster-setting="pipeline_draft_dir" placeholder="Optional small draft model snapshot (e.g. Qwen3-0.6B)" spellcheck="false">
+        <label for="c-pipeline_model_select">Model snapshot (.safetensors)</label>
+        <div class="path-field">
+          <div class="inline">
+            <select id="c-pipeline_model_select" aria-label="Detected local .safetensors models"></select>
+            <button type="button" class="btn" data-pick-target="c-pipeline_model_dir" data-pick-kind="directory" data-pick-title="Choose model snapshot folder">Choose folder…</button>
+            <button type="button" class="btn" data-clear-target="c-pipeline_model_dir" title="Clear selected model">Clear</button>
+          </div>
+          <input type="text" id="c-pipeline_model_dir" class="path-raw" data-cluster-setting="pipeline_model_dir" placeholder="Choose a detected model above or click Choose folder…" spellcheck="false">
+        </div>
+        <label for="c-pipeline_draft_select">Speculative draft model (optional)</label>
+        <div class="path-field">
+          <div class="inline">
+            <select id="c-pipeline_draft_select" aria-label="Detected local draft models"></select>
+            <button type="button" class="btn" data-pick-target="c-pipeline_draft_dir" data-pick-kind="directory" data-pick-title="Choose draft model snapshot folder">Choose folder…</button>
+            <button type="button" class="btn" data-clear-target="c-pipeline_draft_dir" title="Clear draft model">Clear</button>
+          </div>
+          <input type="text" id="c-pipeline_draft_dir" class="path-raw" data-cluster-setting="pipeline_draft_dir" placeholder="Optional small draft snapshot (e.g. Qwen3-0.6B) for 3×–5× WAN speed" spellcheck="false">
+        </div>
 
         <label>Privacy &amp; Co-op access</label>
         <div class="choices">
@@ -993,7 +1010,11 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
               <option value="mxfp8">MXFP8 everywhere (48% smaller)</option>
             </select>
             <label for="c-pipeline_python">Custom Python worker path</label>
-            <input type="text" id="c-pipeline_python" data-cluster-setting="pipeline_python" placeholder="Auto-managed by Sidecar (leave blank)" spellcheck="false">
+            <div class="inline">
+              <input type="text" id="c-pipeline_python" data-cluster-setting="pipeline_python" placeholder="Auto-managed by Sidecar (leave blank)" spellcheck="false">
+              <button type="button" class="btn" data-pick-target="c-pipeline_python" data-pick-kind="file" data-pick-title="Choose Python executable">Choose file…</button>
+              <button type="button" class="btn" data-clear-target="c-pipeline_python" title="Use Sidecar's managed runtime">Clear</button>
+            </div>
           </div>
         </details>
 
@@ -1008,7 +1029,15 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
             <label for="c-cluster_interface">Listen on</label><select id="c-cluster_interface" data-cluster-setting="cluster_interface"></select>
             <p class="hint">The LAN interface your other machines reach this one on. rpc-server itself listens on loopback alone.</p>
             <label>Helpers for this machine</label><div class="choices" id="cluster-helpers"></div>
-            <label for="c-cluster_model">GGUF model file</label><input type="text" id="c-cluster_model" data-cluster-setting="cluster_model" placeholder="/models/model.gguf" spellcheck="false">
+            <label for="c-cluster_model_select">GGUF model file</label>
+            <div class="path-field">
+              <div class="inline">
+                <select id="c-cluster_model_select" aria-label="Detected local GGUF models"></select>
+                <button type="button" class="btn" data-pick-target="c-cluster_model" data-pick-kind="file" data-pick-ext="gguf" data-pick-title="Choose GGUF model file">Choose .gguf…</button>
+                <button type="button" class="btn" data-clear-target="c-cluster_model" title="Clear GGUF file">Clear</button>
+              </div>
+              <input type="text" id="c-cluster_model" class="path-raw" data-cluster-setting="cluster_model" placeholder="Choose a detected GGUF above or click Choose .gguf…" spellcheck="false">
+            </div>
             <label>Legacy RPC engine</label>
             <div class="inline"><span class="state" id="cluster-engine-state"></span><button type="button" class="btn" id="cluster-start">Start</button><button type="button" class="btn" id="cluster-stop">Stop</button></div>
             <p class="hint" id="cluster-engine-note"></p>
@@ -1089,7 +1118,12 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <label for="s-peer-id">Peer ID</label>
         <div class="inline"><input type="text" id="s-peer-id" readonly><button type="button" class="btn" id="s-copy-id">Copy</button></div>
         <p class="hint">Permanent for this device — kept across restarts and app updates.</p>
-        <label for="s-models_dir">Downloaded models folder</label><input type="text" id="s-models_dir" spellcheck="false" autocomplete="off">
+        <label for="s-models_dir">Downloaded models folder</label>
+        <div class="inline">
+          <input type="text" id="s-models_dir" spellcheck="false" autocomplete="off">
+          <button type="button" class="btn" data-pick-target="s-models_dir" data-pick-kind="directory" data-pick-title="Choose downloaded models folder">Choose folder…</button>
+          <button type="button" class="btn" data-clear-target="s-models_dir" title="Use default folder">Default</button>
+        </div>
         <p class="hint">Where verified model files downloaded P2P over iroh QUIC are saved. Leave blank to use the default folder.</p>
         <label>Model licenses</label>
         <div class="choices">
@@ -1128,7 +1162,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
           <label for="engine-folder-engine">Engine</label><select id="engine-folder-engine"></select>
           <label for="engine-folder-from">Folder inside the container</label><input type="text" id="engine-folder-from" placeholder="/models" spellcheck="false" autocomplete="off">
           <label for="engine-folder-to">Same folder on this machine</label>
-          <div class="inline"><input type="text" id="engine-folder-to" placeholder="/data/models" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="engine-folder-add">Map</button></div>
+          <div class="inline"><input type="text" id="engine-folder-to" placeholder="Click Choose folder…" spellcheck="false" autocomplete="off"><button type="button" class="btn" data-pick-target="engine-folder-to" data-pick-kind="directory" data-pick-title="Choose model folder on this machine">Choose folder…</button><button type="button" class="btn" id="engine-folder-add">Map</button></div>
           <p class="hint">An engine in a container reports its model files by paths inside the container. Give the folder it uses and the same folder on this machine, and Sidecar reads each model's file there: its size, quantization, the license on the card beside it, and its fingerprint. Nothing outside that folder is read.</p>
         </div>
       </div>
@@ -1912,6 +1946,7 @@ function switchView(view, filter = modelFilter) {
   if (view === 'swarms') {
     renderGroups();
     renderCluster();
+    refreshLocalModels();
   }
   if (view === 'settings') {
     renderManagedEngine();
@@ -5988,6 +6023,79 @@ const MEBIBYTE = 1024 * 1024;
 const machineName = peerId => peerName({ peer_id: peerId, nickname: state.peers.find(peer => peer.peer_id === peerId)?.nickname ?? '' });
 // Fields whose change is on its way to the node, which a pushed state must not put back.
 const savingCluster = new Set();
+let localModelsCache = { snapshots: [], ggufs: [] };
+let loadingLocalModels = false;
+
+function formatLocalModelOption(item) {
+  const parts = [item.label];
+  if (item.layers) parts.push(`${item.layers}L`);
+  if (item.size_bytes) parts.push(fmtSize(item.size_bytes));
+  return parts.join(' · ');
+}
+
+function renderLocalModelSelects() {
+  if (!state) return;
+  const settings = state.settings;
+  const snaps = localModelsCache.snapshots ?? [];
+  const ggufs = localModelsCache.ggufs ?? [];
+
+  const fillSelect = (selectId, items, currentValue, emptyLabel, noneLabel) => {
+    const el = $(selectId);
+    if (!el) return;
+    const opts = [`<option value="">${esc(items.length ? noneLabel : emptyLabel)}</option>`];
+    const hasCurrent = currentValue && items.some(item => item.path === currentValue);
+    if (currentValue && !hasCurrent) {
+      const short = currentValue.split(/[\\/]/).filter(Boolean).slice(-2).join('/') || currentValue;
+      opts.push(`<option value="${esc(currentValue)}">Custom: ${esc(short)}</option>`);
+    }
+    for (const item of items) {
+      opts.push(`<option value="${esc(item.path)}">${esc(formatLocalModelOption(item))}</option>`);
+    }
+    part(selectId).html = opts.join('');
+    el.value = currentValue || '';
+  };
+
+  fillSelect(
+    'c-pipeline_model_select',
+    snaps,
+    settings.pipeline_model_dir || '',
+    'No .safetensors snapshots detected — click Choose folder…',
+    'Choose a local .safetensors model…',
+  );
+  // Sort draft models smallest-first so 0.5B–3B drafts sit right at the top.
+  const draftSnaps = [...snaps].sort((a, b) => (a.size_bytes - b.size_bytes) || a.label.localeCompare(b.label));
+  fillSelect(
+    'c-pipeline_draft_select',
+    draftSnaps,
+    settings.pipeline_draft_dir || '',
+    'None (optional — click Choose folder…)',
+    'None (disabled)',
+  );
+  fillSelect(
+    'c-cluster_model_select',
+    ggufs,
+    settings.cluster_model || '',
+    'No .gguf files detected — click Choose .gguf…',
+    'Choose a local .gguf model…',
+  );
+}
+
+async function refreshLocalModels() {
+  if (loadingLocalModels) return;
+  loadingLocalModels = true;
+  try {
+    const found = await api('GET', '/api/local-models');
+    localModelsCache = {
+      snapshots: Array.isArray(found?.snapshots) ? found.snapshots : [],
+      ggufs: Array.isArray(found?.ggufs) ? found.ggufs : [],
+    };
+    renderLocalModelSelects();
+  } catch {
+    // Non-fatal: the Choose folder / file buttons still work directly.
+  } finally {
+    loadingLocalModels = false;
+  }
+}
 
 function renderCluster() {
   const { cluster, settings } = state;
@@ -6082,6 +6190,7 @@ function renderCluster() {
       ? `Serving ${pipeline.model}${pipeline.speculative ? ` (${pipeline.speculative_mode || 'speculative'})` : ''}${transportNote}${replicaNote}${metrics} at ${pipeline.url}: ${stageSummary}. Listed with your models.`
       : pipeline.error ?? 'Splits a .safetensors snapshot across this machine and the paired helpers you chose over encrypted iroh QUIC.';
   }
+  renderLocalModelSelects();
 }
 
 function showSwarmsStatus(message, tone) {
@@ -6153,6 +6262,76 @@ $('pipeline-start').addEventListener('click', () => clusterAction('/api/pipeline
 $('pipeline-stop').addEventListener('click', () => clusterAction('/api/pipeline/stop', {}, 'Pipeline cluster stopped'));
 $('pipeline-env-install').addEventListener('click', () => clusterAction('/api/pipeline/env/install', {}, 'GPU worker runtime ready'));
 $('pipeline-env-uninstall').addEventListener('click', () => clusterAction('/api/pipeline/env/uninstall', {}, 'GPU worker runtime uninstalled'));
+
+const LOCAL_MODEL_SELECT_MAP = {
+  'c-pipeline_model_select': { inputId: 'c-pipeline_model_dir', setting: 'pipeline_model_dir' },
+  'c-pipeline_draft_select': { inputId: 'c-pipeline_draft_dir', setting: 'pipeline_draft_dir' },
+  'c-cluster_model_select': { inputId: 'c-cluster_model', setting: 'cluster_model' },
+};
+for (const [selectId, { inputId, setting }] of Object.entries(LOCAL_MODEL_SELECT_MAP)) {
+  $(selectId).addEventListener('change', e => {
+    const val = e.target.value.trim();
+    $(inputId).value = val;
+    saveCluster({ [setting]: val });
+  });
+}
+
+async function applyPickedPath(target, value) {
+  target.value = value;
+  const clusterKey = target.dataset.clusterSetting;
+  if (clusterKey) {
+    await saveCluster({ [clusterKey]: value });
+    return;
+  }
+  if (target.id === 's-models_dir') {
+    try {
+      applyState(await api('PUT', '/api/settings', { models_dir: value }));
+      fillSettings();
+      showSettingsStatus(value ? 'Models folder updated' : 'Using default models folder', 'ok');
+    } catch (err) {
+      showSettingsStatus(Object.values(err.errors ?? {}).join('; ') || err.message, 'err');
+    }
+    return;
+  }
+  target.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+document.addEventListener('click', async e => {
+  const pickBtn = e.target.closest('[data-pick-target]');
+  if (pickBtn) {
+    const target = $(pickBtn.dataset.pickTarget);
+    if (!target) return;
+    const prevText = pickBtn.textContent;
+    pickBtn.disabled = true;
+    pickBtn.textContent = 'Opening…';
+    try {
+      const extensions = pickBtn.dataset.pickExt ? pickBtn.dataset.pickExt.split(',').map(s => s.trim()).filter(Boolean) : [];
+      const defaultPath = target.value.trim() || (target.id === 's-models_dir' ? (state?.models_dir ?? '') : '');
+      const res = await api('POST', '/api/dialog/pick', {
+        kind: pickBtn.dataset.pickKind || 'directory',
+        title: pickBtn.dataset.pickTitle || '',
+        default_path: defaultPath,
+        extensions,
+      });
+      if (!res?.canceled && res?.path) {
+        await applyPickedPath(target, res.path);
+      }
+    } catch (err) {
+      if (target.dataset.clusterSetting) showSwarmsStatus(err.message, 'err');
+      else showSettingsStatus(err.message, 'err');
+    } finally {
+      pickBtn.disabled = false;
+      pickBtn.textContent = prevText;
+    }
+    return;
+  }
+  const clearBtn = e.target.closest('[data-clear-target]');
+  if (clearBtn) {
+    const target = $(clearBtn.dataset.clearTarget);
+    if (!target) return;
+    await applyPickedPath(target, '');
+  }
+});
 
 function fillSettings() {
   for (const [key, field] of Object.entries(SETTING_FIELDS)) $(`s-${key}`).value = field.show(state.settings[key]);

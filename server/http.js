@@ -350,6 +350,15 @@ export function createHttpServer(sidecar) {
       await readJson(request);
       return sidecar.uninstallPipelineEnv();
     },
+    'POST /api/dialog/pick': async request => {
+      const body = await readJson(request);
+      const kind = body?.kind === 'file' ? 'file' : 'directory';
+      const title = typeof body?.title === 'string' ? body.title : '';
+      const defaultPath = typeof body?.default_path === 'string' ? body.default_path : '';
+      const extensions = Array.isArray(body?.extensions) ? body.extensions : [];
+      return sidecar.pickPath({ kind, title, defaultPath, extensions });
+    },
+    'GET /api/local-models': () => sidecar.localModels(),
     // On-demand managed llama-server engine (download, start on a local GGUF, stop).
     'POST /api/managed-engine/install': async request => {
       await readJson(request);

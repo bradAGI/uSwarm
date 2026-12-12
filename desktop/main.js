@@ -3,7 +3,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { app, BrowserWindow, powerMonitor, shell } from 'electron';
+import { app, BrowserWindow, dialog, powerMonitor, shell } from 'electron';
 
 import { startSidecar } from '../server/app.js';
 import { createMenus } from './menus.js';
@@ -100,6 +100,17 @@ function shellFor(updates, { checkForUpdates, installUpdate }) {
     updates: () => updates.state(),
     checkForUpdates,
     installUpdate,
+    pickPath: async ({ kind, title, defaultPath, extensions }) => {
+      const properties = kind === 'file' ? ['openFile'] : ['openDirectory', 'createDirectory'];
+      const filters = kind === 'file' && extensions?.length
+        ? [{ name: extensions.map(e => `.${e}`).join(', '), extensions }, { name: 'All files', extensions: ['*'] }]
+        : undefined;
+      const opts = { title, properties, ...(defaultPath ? { defaultPath } : {}), ...(filters ? { filters } : {}) };
+      const result = window && !window.isDestroyed()
+        ? await dialog.showOpenDialog(window, opts)
+        : await dialog.showOpenDialog(opts);
+      return { path: result.canceled ? null : (result.filePaths?.[0] ?? null), canceled: Boolean(result.canceled) };
+    },
     ...(CAN_START_AT_LOGIN && {
       setLoginItem: openAtLogin => app.setLoginItemSettings({ openAtLogin, args: [HIDDEN_FLAG] }),
     }),

@@ -16,6 +16,7 @@ import { HUB_URL } from './hf-hub.js';
 import { isRepoId } from './hf-snapshot.js';
 import { LOOKING_UP, allowsSharing, maySell, mayShare } from './licenses.js';
 import { TransferError } from './model-transfer.js';
+import { discoverLocalModels, pickNativePath } from './path-picker.js';
 import { csvField } from './payments.js';
 import { PeerDeclinedContent, PeerError, PeerExcluded, PeerIncapable, PeerShortOfCredit, PeerUnavailable } from './peers.js';
 import { InvalidSettings } from './settings.js';
@@ -375,6 +376,14 @@ export class Sidecar extends EventEmitter {
 
   detectEngines(ownPort) {
     return this.#registry.detect(ownPort);
+  }
+
+  async pickPath({ kind = 'directory', title = '', defaultPath = '', extensions = [] } = {}) {
+    return pickNativePath({ shell: this.#shell, kind, title, defaultPath, extensions });
+  }
+
+  async localModels() {
+    return discoverLocalModels({ modelsDir: this.#transfers?.modelsDir() ?? null });
   }
 
   // Asks the engines again what they serve, and tells peers.
