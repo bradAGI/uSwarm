@@ -129,16 +129,19 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
   ]);
   const completedDownloads = new Set();
   const onTransferChanged = () => {
-    let newlyDone = false;
+    const newlyCompleted = [];
     for (const dl of transfers.list()) {
       if (dl.status === 'completed' && !completedDownloads.has(dl.model_id)) {
         completedDownloads.add(dl.model_id);
-        newlyDone = true;
+        newlyCompleted.push(dl);
       }
     }
-    if (newlyDone) {
+    if (newlyCompleted.length) {
       library.scan().catch(e => console.error('[library] could not rescan after download:', e));
       managedEngine.refresh().catch(e => console.error('[managed-engine] could not rescan after download:', e));
+      for (const dl of newlyCompleted) {
+        sidecar.onDownloadCompleted(dl).catch(e => console.error('[managed-engine] auto-start failed:', e));
+      }
     }
   };
   const onLibraryChanged = () => {

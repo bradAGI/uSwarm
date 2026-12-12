@@ -1285,6 +1285,13 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       </div>
 
       <div class="group" data-section="keys" role="tabpanel" hidden>
+        <h3 style="padding-top:0;border-top:0">Local API (always on)</h3>
+        <label for="k-local-openai">OpenAI endpoint</label>
+        <div class="inline"><input type="text" id="k-local-openai" readonly><button type="button" class="btn" id="k-copy-openai">Copy</button></div>
+        <label for="k-local-anthropic">Anthropic endpoint</label>
+        <div class="inline"><input type="text" id="k-local-anthropic" readonly><button type="button" class="btn" id="k-copy-anthropic">Copy</button></div>
+        <p class="hint">Works with OpenAI SDKs, Cursor, Open WebUI, Anthropic SDKs, and Claude Code (<code>ANTHROPIC_BASE_URL</code>) — routes to your local models first, then pooled/swarm peers. Use any non-empty string as the API key.</p>
+        <h3>Shared API keys (for other machines)</h3>
         <p class="banner"><span>A key lets someone else use this node's API from another machine: your engines first, then peers, within the key's limits. Each request is checked as a peer's is, and none ever pays from your wallet. The keyed API does not encrypt, and a key travels in every request, so reach it from beyond this machine only through TLS in front of it, such as a reverse proxy or a tunnel.</span></p>
         <label for="k-listen">Listen on</label>
         <div class="inline"><input type="text" id="k-listen" placeholder="127.0.0.1:8090" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="k-listen-save">Apply</button></div>
@@ -2010,6 +2017,7 @@ function switchView(view, filter = modelFilter) {
     renderGroups();
     renderCluster();
     refreshLocalModels();
+    scanEngines();
   }
   if (view === 'settings') {
     renderManagedEngine();
@@ -3623,7 +3631,7 @@ async function openDiscover(repo = '', revision = 'main') {
   }
 }
 
-async function startDiscoverPull({ repo, revision = 'main', file = null, swarmModelId = null, button = null }) {
+async function startDiscoverPull({ repo, revision = 'main', file = null, swarmModelId = null, button = null, autoStart = true, autoShare = false }) {
   discoverError = '';
   discoverNotice = '';
   if (button) button.disabled = true;
@@ -3632,11 +3640,12 @@ async function startDiscoverPull({ repo, revision = 'main', file = null, swarmMo
       applyState(await api('POST', '/api/models/download', { model_id: swarmModelId }));
       discoverNotice = `Downloading ${repo ?? swarmModelId.slice(0, 12)} directly from the Sidecar P2P swarm over encrypted iroh QUIC.`;
     } else {
-      const res = await api('POST', '/api/models/pull-hf', { repo, revision, ...(file ? { file } : {}) });
+      const res = await api('POST', '/api/models/pull-hf', { repo, revision, ...(file ? { file } : {}), auto_start: autoStart, auto_share: autoShare });
       applyState(res.state);
+      const isGguf = !file || file.toLowerCase().endsWith('.gguf');
       discoverNotice = res.source === 'p2p'
-        ? `Downloading ${repo} directly from the Sidecar P2P swarm over encrypted iroh QUIC.`
-        : `Pulling ${file ? `${repo}/${file}` : repo} over verified HTTPS. Once complete, your node will automatically seed it P2P.`;
+        ? `Downloading ${repo} directly from the Sidecar P2P swarm over encrypted iroh QUIC${autoStart && isGguf ? ' — will start automatically when done' : ''}.`
+        : `Pulling ${file ? `${repo}/${file}` : repo} over verified HTTPS${autoStart && isGguf ? ' — will auto-start llama-server when done' : ''}.`;
     }
     discoverPaneControl.expand();
     renderDiscover();
@@ -3868,13 +3877,20 @@ function renderDiscoverDetail() {
     const fileDl = multiPick ? discoverDownloadFor(item, f.name) : null;
     let fileAct = '';
     if (multiPick) {
+      const existingLocal = (state?.managed_engine?.available_models ?? []).find(m => m.name === f.name);
       if (isActiveDownload(fileDl)) {
         const pct = fileDl.total_bytes ? Math.min(100, Math.round(100 * fileDl.downloaded_bytes / fileDl.total_bytes)) : 0;
         fileAct = `<td class="fit"><span class="mono">${pct}%</span> <button type="button" class="btn btn-sm" data-download-cancel="${esc(fileDl.model_id)}">Cancel</button></td>`;
-      } else if (fileDl?.status === 'completed') {
-        fileAct = `<td class="fit"><span class="state" data-tone="ok">Saved</span> <button type="button" class="btn btn-sm" data-copy="${esc(fileDl.path)}">Copy path</button></td>`;
+      } else if (fileDl?.status === 'completed' || existingLocal) {
+        const localPath = fileDl?.path || existingLocal?.path;
+        const isGguf = f.name.toLowerCase().endsWith('.gguf');
+        const runningThis = isGguf && state?.managed_engine?.status === 'running' && state?.managed_engine?.model_path === localPath;
+        fileAct = isGguf
+          ? `<td class="fit">${runningThis ? '<span class="state" data-tone="ok">Running</span>' : `<button type="button" class="btn btn-sm btn-primary" data-discover-run="${esc(localPath)}">▶ Run</button>`}</td>`
+          : `<td class="fit"><span class="state" data-tone="ok">Saved</span></td>`;
       } else {
-        fileAct = `<td class="fit"><button type="button" class="btn btn-sm btn-primary" data-discover-pull-file="${esc(f.name)}" data-discover-repo="${esc(item.repo)}" data-discover-rev="${esc(data.commit ?? discoverRevision)}">↓ Download</button></td>`;
+        const btnLabel = f.name.toLowerCase().endsWith('.gguf') ? '↓ Download &amp; Run' : '↓ Download';
+        fileAct = `<td class="fit"><button type="button" class="btn btn-sm btn-primary" data-discover-pull-file="${esc(f.name)}" data-discover-repo="${esc(item.repo)}" data-discover-rev="${esc(data.commit ?? discoverRevision)}">${btnLabel}</button></td>`;
       }
     }
     const shaCell = f.sha256
@@ -4040,6 +4056,14 @@ $('discover-detail').addEventListener('click', async e => {
   }
   const p2p = e.target.closest('[data-discover-p2p]');
   if (p2p) return startDiscoverPull({ swarmModelId: p2p.dataset.discoverP2p, button: p2p });
+  const runLocal = e.target.closest('[data-discover-run]');
+  if (runLocal) {
+    managedEngineAction('/api/managed-engine/start', { model_path: runLocal.dataset.discoverRun }, runLocal).then(() => {
+      discoverNotice = 'Model is running on built-in llama-server — ready in Chat and Models.';
+      renderDiscover();
+    });
+    return;
+  }
   const pullFile = e.target.closest('[data-discover-pull-file]');
   if (pullFile) {
     return startDiscoverPull({
@@ -4789,10 +4813,15 @@ const PEER_TABS = {
     const conn = !peer.connection ? 'No active path'
       : peer.connection.kind === 'direct' ? `Direct (${esc(peer.connection.address)})`
         : `Relayed via ${esc(peer.connection.relay)}`;
+    const isPaired = (state.settings.own_machines ?? []).includes(peer.peer_id);
+    const poolAction = isPaired
+      ? `<span class="state" data-tone="ok">Paired</span> <button type="button" class="chat-action" data-pool-open>Open GPU Pool →</button>`
+      : `<button type="button" class="btn btn-sm btn-primary" data-pool-peer="${esc(peer.peer_id)}">Pool GPUs with this peer</button>`;
     return facts([
       ['Peer', `${esc(peerName(peer))}`],
       ['Peer ID', `<span class="mono">${esc(peer.peer_id)}</span> <button class="chat-action" data-copy="${esc(peer.peer_id)}">Copy</button>`],
       ['Connection', conn],
+      ['GPU Pool', poolAction],
       ['Found by', esc(FOUND_BY[peer.found_by] ?? peer.found_by)],
       ['Groups', esc(groups)],
       ['Served / Used', `${creditsText(peer.served)} served · ${creditsText(peer.used)} used`],
@@ -4912,7 +4941,22 @@ $('peer-pane').addEventListener('click', e => {
   const copy = e.target.closest('[data-copy]');
   if (copy) return copyText(copy, copy.dataset.copy);
   const chat = e.target.closest('[data-peer-chat]');
-  if (chat) chatWith(chat.dataset.peerChat);
+  if (chat) return chatWith(chat.dataset.peerChat);
+  const poolPeer = e.target.closest('[data-pool-peer]');
+  if (poolPeer) {
+    pairDrawerOpen = true;
+    showView('swarms');
+    showSwarmsTab('pool');
+    renderCluster();
+    const sel = $('cluster-pair-peer');
+    if (sel) sel.value = poolPeer.dataset.poolPeer;
+    $('cluster-pair-code')?.focus();
+    return;
+  }
+  if (e.target.closest('[data-pool-open]')) {
+    showView('swarms');
+    showSwarmsTab('pool');
+  }
 });
 
 // How often the content check refused a peer, by what refused it. Counts only: the node keeps no flagged text to show.
@@ -6044,6 +6088,7 @@ async function scanEngines() {
   try {
     detectedEngines = await api('GET', '/api/engines');
     renderEngineChoices();
+    if (currentView === 'swarms') renderSwarmsPublicModels();
   } catch (err) {
     console.warn('[engines] could not scan local engines:', err.message);
   }
@@ -6456,9 +6501,12 @@ $('cluster-pair-toggle').addEventListener('click', () => {
   pairDrawerOpen = !pairDrawerOpen;
   renderCluster();
 });
-$('cluster-show-code').addEventListener('click', () => {
+$('cluster-show-code').addEventListener('click', async () => {
   pairDrawerOpen = true;
-  clusterAction('/api/cluster/pairing', {});
+  await clusterAction('/api/cluster/pairing', {});
+  if (state && !state.settings.pipeline_helper) {
+    await saveCluster({ pipeline_helper: true });
+  }
 });
 async function pairMachine() {
   const peerId = $('cluster-pair-peer').value;
@@ -6667,15 +6715,31 @@ function renderSwarmsPublicModels() {
     seen.add(m.name);
     return true;
   });
+  const configured = new Set(chosenEngines().map(e => e.url));
+  const unconnected = detectedEngines.filter(e => !configured.has(e.url) && e.models?.length > 0);
+  const detectedRows = unconnected.map(eng => `<div class="choice" style="cursor:default">
+    <span class="choice-main"><strong>Found ${esc(eng.name)} (${plural(eng.models.length, 'model')}) running here</strong><span class="mono">${esc(eng.url)}</span></span>
+    <button type="button" class="btn btn-sm btn-primary" data-swarms-connect-engine="${esc(eng.url)}">Connect in 1 click</button>
+  </div>`).join('');
+
   if (!unique.length) {
-    part('swarms-public-models').html = `<div class="choice" style="cursor:default">
-      <span class="choice-main"><strong>No local models loaded yet</strong><span>Start a local model in Engines or pull one in Discover to share it with the public swarm.</span></span>
-      <button type="button" class="btn btn-sm" id="swarms-open-discover">↓ Discover</button>
-    </div>`;
+    const avail = state.managed_engine?.available_models ?? [];
+    const quickRow = avail.length
+      ? `<div class="choice" style="cursor:default">
+          <span class="choice-main"><strong>${esc(avail[0].name)} is downloaded and ready</strong><span>Start it on built-in llama-server and share it with peers in one click.</span></span>
+          <button type="button" class="btn btn-sm btn-primary" data-swarms-start-model="${esc(avail[0].path)}">▶ Start &amp; Share</button>
+          <button type="button" class="btn btn-sm" id="swarms-open-discover">↓ More models</button>
+        </div>`
+      : `<div class="choice" style="cursor:default">
+          <span class="choice-main"><strong>No local model running yet</strong><span>Download &amp; auto-start a fast model in one click to share your GPU with the swarm.</span></span>
+          <button type="button" class="btn btn-sm btn-primary" id="swarms-quick-qwen">↓ Download &amp; Run Qwen3-4B</button>
+          <button type="button" class="btn btn-sm" id="swarms-open-discover">Browse Discover</button>
+        </div>`;
+    part('swarms-public-models').html = detectedRows + quickRow;
     return;
   }
   const sharedSet = new Set(state.settings.shared_models ?? []);
-  part('swarms-public-models').html = unique.map(model => {
+  const modelRows = unique.map(model => {
     const on = sharedSet.has(model.name);
     const status = shareState(model);
     const display = modelName(model);
@@ -6684,12 +6748,17 @@ function renderSwarmsPublicModels() {
     const title = display.full && !isFsPath(display.full) ? display.full : fallbackName;
     const tone = model.shared_publicly ? 'ok' : on ? 'kept' : '';
     const detail = status.reason || (model.shared_publicly ? 'Visible on the public swarm' : status.text);
+    const overrideBtn = on && !model.shared_publicly && status.overridable
+      ? `<button type="button" class="btn btn-sm" data-swarms-public-override="${esc(model.name)}" title="License wasn't declared in this file — click to explicitly allow sharing on the public swarm">Allow public</button>`
+      : '';
     return `<label class="choice">
       <input type="checkbox" data-swarms-public-model="${esc(model.name)}" data-swarms-public-label="${esc(title)}"${on ? ' checked' : ''}${!model.shareable ? ' disabled' : ''}>
       <span class="choice-main"><strong>${esc(title)}</strong><span>${esc(detail)}</span></span>
+      ${overrideBtn}
       <span class="state" data-tone="${tone}">${esc(status.text)}</span>
     </label>`;
   }).join('');
+  part('swarms-public-models').html = detectedRows + modelRows;
 }
 
 function renderGroups() {
@@ -6726,8 +6795,68 @@ $('g-public_network').addEventListener('change', async ({ target }) => {
   savingPublic = false;
   if (!saved) target.checked = state.settings.public_network;
 });
-$('swarms-public-models').addEventListener('click', e => {
-  if (e.target.closest('#swarms-open-discover')) openDiscover();
+$('swarms-public-models').addEventListener('click', async e => {
+  if (e.target.closest('#swarms-open-discover')) return openDiscover();
+  const connectBtn = e.target.closest('[data-swarms-connect-engine]');
+  if (connectBtn) {
+    connectBtn.disabled = true;
+    await useEngines([...new Set([...chosenEngines().map(eng => eng.url), connectBtn.dataset.swarmsConnectEngine])]);
+    drawnParts.delete('swarms-public-models');
+    renderSwarmsPublicModels();
+    return;
+  }
+  const startBtn = e.target.closest('[data-swarms-start-model]');
+  if (startBtn) {
+    startBtn.disabled = true;
+    startBtn.textContent = 'Starting…';
+    try {
+      applyState(await api('POST', '/api/managed-engine/start', { model_path: startBtn.dataset.swarmsStartModel }));
+      const startedUrl = state.managed_engine?.url;
+      const startedModels = state.engines.find(eng => eng.url === startedUrl)?.models ?? [];
+      if (startedModels.length) {
+        const next = [...new Set([...(state.settings.shared_models ?? []), ...startedModels.map(m => m.name)])];
+        applyState(await api('PUT', '/api/settings', { shared_models: next }));
+      }
+      showSwarmsStatus('Model started and shared on the public swarm', 'ok');
+    } catch (err) {
+      showSwarmsStatus(err.message, 'err');
+    } finally {
+      drawnParts.delete('swarms-public-models');
+      renderSwarmsPublicModels();
+    }
+    return;
+  }
+  const quickBtn = e.target.closest('#swarms-quick-qwen');
+  if (quickBtn) {
+    quickBtn.disabled = true;
+    quickBtn.textContent = 'Starting download…';
+    try {
+      const res = await api('POST', '/api/models/pull-hf', {
+        repo: 'Qwen/Qwen3-4B-GGUF',
+        revision: 'main',
+        file: 'Qwen3-4B-Q4_K_M.gguf',
+        auto_start: true,
+        auto_share: true,
+      });
+      applyState(res.state);
+      showSwarmsStatus('Downloading Qwen3-4B — will auto-start & share when finished', 'ok');
+      openDiscover();
+    } catch (err) {
+      showSwarmsStatus(err.message, 'err');
+      quickBtn.disabled = false;
+      quickBtn.textContent = '↓ Download & Run Qwen3-4B';
+    }
+    return;
+  }
+  const ovBtn = e.target.closest('[data-swarms-public-override]');
+  if (ovBtn) {
+    e.preventDefault();
+    const name = ovBtn.dataset.swarmsPublicOverride;
+    const next = [...new Set([...(state.settings.public_override ?? []), name])];
+    await groupAction('PUT', '/api/settings', { public_override: next }, 'Public sharing enabled for this model');
+    drawnParts.delete('swarms-public-models');
+    renderSwarmsPublicModels();
+  }
 });
 $('swarms-public-models').addEventListener('change', async e => {
   const box = e.target.closest('[data-swarms-public-model]');
@@ -6828,6 +6957,9 @@ function keyCard(key) {
 
 function renderApiKeys() {
   const { listener, keys } = state.api_keys;
+  const origin = location.origin.replace('127.0.0.1', 'localhost');
+  $('k-local-openai').value = `${origin}/v1`;
+  $('k-local-anthropic').value = origin;
   // The field follows the setting when it changes, and is otherwise left as the owner is typing it.
   const field = $('k-listen');
   if (field.dataset.shown !== state.settings.api_listen) field.value = field.dataset.shown = state.settings.api_listen;
@@ -6865,6 +6997,8 @@ $('k-create').addEventListener('click', async () => {
   if (made) for (const id of ['k-name', 'k-models', ...Object.keys(KEY_NUMBER_LIMITS).map(limit => `k-${limit}`)]) $(id).value = '';
 });
 $('k-copy').addEventListener('click', e => copyText(e.currentTarget, $('k-secret').value));
+$('k-copy-openai').addEventListener('click', e => copyText(e.currentTarget, $('k-local-openai').value));
+$('k-copy-anthropic').addEventListener('click', e => copyText(e.currentTarget, $('k-local-anthropic').value));
 $('k-list').addEventListener('click', e => {
   const id = e.target.closest('[data-key-revoke]')?.dataset.keyRevoke;
   if (id) keyAction('POST', '/api/keys/revoke', { id }, 'Key revoked: it opens nothing from now on');

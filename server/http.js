@@ -313,7 +313,13 @@ export function createHttpServer(sidecar) {
     },
     'POST /api/models/pull-hf': async request => {
       const body = await readJson(request);
-      return sidecar.pullFromHuggingFace({ repo: body.repo, revision: body.revision, file: body.file });
+      return sidecar.pullFromHuggingFace({
+        repo: body.repo,
+        revision: body.revision,
+        file: body.file,
+        autoStart: Boolean(body.auto_start),
+        autoShare: Boolean(body.auto_share),
+      });
     },
     // Running one model across the owner's own machines. Each body is read, which is what keeps
     // another website from posting here.

@@ -107,6 +107,7 @@ export class Sidecar extends EventEmitter {
   // The activity rows as last worked out, for the day they were worked out on; dropped when the books change.
   #activity = null;
   #updating = Promise.resolve();
+  #autoStartDownloads = new Map();
 
   constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, pipeline = null, groups, loaded, apiKeys, keyListener, transfers = null, library = null, managedEngine = null, hubUrl = HUB_URL, shell }) {
     super();
@@ -1001,7 +1002,7 @@ export class Sidecar extends EventEmitter {
   // Swarm-first Hugging Face pull: downloads over iroh QUIC P2P if a Sidecar peer already seeds this
   // repository/revision, otherwise pulls directly from Hugging Face over HTTPS into `models_dir`
   // (where ModelLibrary immediately hashes and seeds it P2P to the swarm).
-  async pullFromHuggingFace({ repo, revision = 'main', file = null } = {}) {
+  async pullFromHuggingFace({ repo, revision = 'main', file = null, autoStart = false, autoShare = false } = {}) {
     if (!this.#transfers) throw new TransferError(409, 'Model downloads are not enabled');
     if (typeof repo !== 'string' || !isRepoId(repo.trim())) {
       throw new TransferError(400, 'Enter a Hugging Face repository id like org/model-name');
@@ -1025,6 +1026,7 @@ export class Sidecar extends EventEmitter {
           if (dialed > 0 || dhtQueried) await this.#waitForDownloadPeer(swarmMatch.model_id, 4_000);
         }
         if (this.#network.downloadPeers(swarmMatch.model_id).length && swarmMatch.fingerprint?.kind) {
+          if (autoStart) this.#autoStartDownloads.set(swarmMatch.model_id, { share: Boolean(autoShare) });
           this.#transfers.startDownload({
             modelId: swarmMatch.model_id,
             name: swarmMatch.repository ?? swarmMatch.declared_name ?? cleanRepo,
@@ -1039,6 +1041,7 @@ export class Sidecar extends EventEmitter {
     }
 
     const id = `hf:${cleanRepo.toLowerCase()}@${cleanRev}${cleanFile ? `/${cleanFile}` : ''}`;
+    if (autoStart) this.#autoStartDownloads.set(id, { share: Boolean(autoShare) });
     await this.#transfers.startHfDownload({
       id,
       repo: cleanRepo,
@@ -1047,6 +1050,33 @@ export class Sidecar extends EventEmitter {
       hubUrl: this.#hubUrl,
     });
     return { source: 'huggingface', model_id: id, state: this.state() };
+  }
+
+  // Called when a download finishes: if the user asked for "Download & Run" on a GGUF, installs
+  // llama-server if needed, starts the downloaded model, and shares it if its license allows.
+  async onDownloadCompleted(dl) {
+    const opts = this.#autoStartDownloads.get(dl?.model_id);
+    if (!opts) return;
+    this.#autoStartDownloads.delete(dl.model_id);
+    if (!this.#managedEngine || typeof dl?.path !== 'string' || !dl.path.toLowerCase().endsWith('.gguf')) return;
+    try {
+      await this.#managedEngine.refresh();
+      if (!this.#managedEngine.state().installed) {
+        await this.#managedEngine.install();
+      }
+      await this.startManagedEngine(dl.path);
+      if (opts.share) {
+        const runningUrl = this.#managedEngine.state().url;
+        const models = this.#registry.models().filter(m => m.engine === runningUrl);
+        const allow = models.filter(m => allowsSharing(this.#licenses(m))).map(m => m.name);
+        if (allow.length) {
+          const shared = [...new Set([...this.#settings.get('shared_models'), ...allow])];
+          await this.updateSettings({ shared_models: shared });
+        }
+      }
+    } catch (err) {
+      console.error('[managed-engine] auto-start after download failed:', err?.message || err);
+    }
   }
 
   #waitForDownloadPeer(modelId, timeoutMs) {
