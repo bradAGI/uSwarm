@@ -6660,14 +6660,13 @@ function groupCard(group) {
 }
 
 function renderSwarmsPublicModels() {
-  const local = state.engines.flatMap(e => e.models);
+  const local = allModels().filter(m => m.local && !m.seeded_only);
   const seen = new Set();
   const unique = local.filter(m => {
     if (seen.has(m.name)) return false;
     seen.add(m.name);
     return true;
   });
-  const container = $('swarms-public-models');
   if (!unique.length) {
     part('swarms-public-models').html = `<div class="choice" style="cursor:default">
       <span class="choice-main"><strong>No local models loaded yet</strong><span>Start a local model in Engines or pull one in Discover to share it with the public swarm.</span></span>
@@ -6679,11 +6678,16 @@ function renderSwarmsPublicModels() {
   part('swarms-public-models').html = unique.map(model => {
     const on = sharedSet.has(model.name);
     const status = shareState(model);
+    const display = modelName(model);
+    const isFsPath = s => typeof s === 'string' && (s.startsWith('/') || /^[A-Za-z]:[\\/]/.test(s));
+    const fallbackName = model.name.split(/[\\/]/).filter(Boolean).pop() || model.name;
+    const title = display.full && !isFsPath(display.full) ? display.full : fallbackName;
     const tone = model.shared_publicly ? 'ok' : on ? 'kept' : '';
+    const detail = status.reason || (model.shared_publicly ? 'Visible on the public swarm' : status.text);
     return `<label class="choice">
-      <input type="checkbox" data-swarms-public-model="${esc(model.name)}"${on ? ' checked' : ''}${!model.shareable ? ' disabled' : ''}>
-      <span class="choice-main"><strong>${esc(modelName(model))}</strong><span>${esc(status.reason || status.label)}</span></span>
-      <span class="state" data-tone="${tone}">${esc(status.label)}</span>
+      <input type="checkbox" data-swarms-public-model="${esc(model.name)}" data-swarms-public-label="${esc(title)}"${on ? ' checked' : ''}${!model.shareable ? ' disabled' : ''}>
+      <span class="choice-main"><strong>${esc(title)}</strong><span>${esc(detail)}</span></span>
+      <span class="state" data-tone="${tone}">${esc(status.text)}</span>
     </label>`;
   }).join('');
 }
@@ -6729,10 +6733,11 @@ $('swarms-public-models').addEventListener('change', async e => {
   const box = e.target.closest('[data-swarms-public-model]');
   if (!box) return;
   const name = box.dataset.swarmsPublicModel;
+  const label = box.dataset.swarmsPublicLabel || name;
   const next = new Set(state.settings.shared_models ?? []);
   if (box.checked) next.add(name);
   else next.delete(name);
-  await groupAction('PUT', '/api/settings', { shared_models: [...next] }, box.checked ? `Shared ${name}` : `Stopped sharing ${name}`);
+  await groupAction('PUT', '/api/settings', { shared_models: [...next] }, box.checked ? `Shared ${label}` : `Stopped sharing ${label}`);
   drawnParts.delete('swarms-public-models');
   renderSwarmsPublicModels();
 });
