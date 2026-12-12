@@ -845,10 +845,12 @@ export class Sidecar extends EventEmitter {
 
   // Discovers available models across the live Sidecar P2P swarm, the local PirateFace BitTorrent
   // magnet index (~139k models), and Hugging Face — plus direct raw `magnet:?` link paste support.
-  async discoverModels({ query = '', format = 'all', source = 'all', sort = 'downloads', limit = 50, offset = 0, signal = null } = {}) {
+  async discoverModels({ query = '', format = 'all', source = 'all', sort = 'downloads', direction = 'desc', limit = 50, offset = 0, signal = null } = {}) {
     const cleanQuery = typeof query === 'string' ? query.trim() : '';
     const lowerQuery = cleanQuery.toLowerCase();
     const cleanSource = source === 'swarm' || source === 'hf' || source === 'pirateface' ? source : 'all';
+    const cleanDir = direction === 'asc' ? 'asc' : 'desc';
+    const globalSwarmSort = sort === 'seeders' || sort === 'leechers';
     const cleanOffset = Math.max(0, Number(offset) || 0);
     const pageLimit = Math.min(200, Math.max(1, Number(limit) || (cleanSource === 'pirateface' ? 100 : 50)));
 
@@ -905,7 +907,7 @@ export class Sidecar extends EventEmitter {
       if (!repo || !this.#pirateface) return null;
       const entry = this.#pirateface.getEntry(repo);
       if (!entry) return null;
-      const dht = this.#pirateface.getDhtCount(entry.infohash);
+      const dht = this.#pirateface.getStoredDhtCount(entry.infohash);
       return {
         infohash: entry.infohash,
         magnet: entry.magnet,
@@ -969,8 +971,11 @@ export class Sidecar extends EventEmitter {
 
     let hfItems = [];
     let hfError = null;
-    const hfSort = sort === 'seeders' || sort === 'leechers' ? 'downloads' : sort;
-    if (cleanOffset === 0 && cleanSource !== 'swarm') {
+    const hfSort = globalSwarmSort ? 'downloads' : sort;
+    // When sorting globally by Seeds or Leechers across the BitTorrent index, pull the top-seeded
+    // models across ALL 138,887 entries directly instead of letting unseeded HF results crowd page 1.
+    const skipHfPrefix = globalSwarmSort && cleanSource === 'pirateface';
+    if (cleanOffset === 0 && cleanSource !== 'swarm' && !skipHfPrefix) {
       try {
         hfItems = await searchHfModels({
           query: cleanQuery,
@@ -1090,14 +1095,17 @@ export class Sidecar extends EventEmitter {
     }
 
     // Paginate through ALL matching entries in the local 139K BitTorrent magnet index.
+    // When sorting by Seeds or Leechers, searchPage ranks globally across ALL 138,887 entries first!
     let totalMatches = results.length;
     let hasMore = false;
     let nextOffset = cleanOffset;
     if (this.#pirateface && (cleanSource === 'pirateface' || cleanSource === 'all')) {
-      const needed = cleanOffset === 0 ? Math.max(0, pageLimit - results.length) : pageLimit;
+      const needed = cleanOffset === 0 && !globalSwarmSort ? Math.max(0, pageLimit - results.length) : pageLimit;
       const page = this.#pirateface.searchPage({
         query: cleanQuery,
         format,
+        sort: globalSwarmSort ? sort : null,
+        direction: cleanDir,
         limit: Math.max(needed + 40, pageLimit),
         offset: cleanOffset,
       });
@@ -1117,7 +1125,8 @@ export class Sidecar extends EventEmitter {
             swarm_model_id: sw?.swarm_model_id ?? null,
             local: localRepos.has(key) || (sw?.swarm_model_id ? localIds.has(sw.swarm_model_id) : false),
           });
-          if (results.length >= pageLimit) break;
+          if (!globalSwarmSort && results.length >= pageLimit) break;
+          if (globalSwarmSort && consumed >= pageLimit) break;
         }
       }
       nextOffset = cleanOffset + consumed;
@@ -1138,7 +1147,7 @@ export class Sidecar extends EventEmitter {
 
     for (const item of results) {
       const hash = item.pirateface?.infohash ?? null;
-      const dht = hash ? this.#pirateface?.getDhtCount(hash) : null;
+      const dht = hash ? this.#pirateface?.getStoredDhtCount(hash) : null;
       if (dht && item.pirateface) {
         item.pirateface.seeders = dht.seeders;
         item.pirateface.leechers = dht.leechers;
@@ -1151,14 +1160,23 @@ export class Sidecar extends EventEmitter {
       item.dht_pending = Boolean(hash && this.#pirateface?.isDhtPending(hash));
     }
 
-    if (sort === 'seeders' || sort === 'leechers') {
+    if (globalSwarmSort) {
       const field = sort;
+      const secondary = field === 'seeders' ? 'leechers' : 'seeders';
+      const dir = cleanDir === 'asc' ? 1 : -1;
       results.sort((a, b) => {
-        const av = typeof a[field] === 'number' ? a[field] : -1;
-        const bv = typeof b[field] === 'number' ? b[field] : -1;
-        if (bv !== av) return bv - av;
+        const av = typeof a[field] === 'number' ? a[field] : null;
+        const bv = typeof b[field] === 'number' ? b[field] : null;
+        if (av === null && bv === null) return (b.downloads ?? 0) - (a.downloads ?? 0);
+        if (av === null) return 1;
+        if (bv === null) return -1;
+        if (av !== bv) return (av - bv) * dir;
+        const as = typeof a[secondary] === 'number' ? a[secondary] : -1;
+        const bs = typeof b[secondary] === 'number' ? b[secondary] : -1;
+        if (as !== bs) return (as - bs) * dir;
         return (b.downloads ?? 0) - (a.downloads ?? 0);
       });
+      if (cleanOffset === 0 && results.length > pageLimit) results.length = pageLimit;
     }
 
     return {

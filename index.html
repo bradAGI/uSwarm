@@ -978,6 +978,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <select id="discover-sort" class="select-sm" aria-label="Sort results">
           <option value="downloads">Downloads</option>
           <option value="seeders">Seeds</option>
+          <option value="leechers">Leechers</option>
           <option value="likes">Likes</option>
           <option value="lastModified">Updated</option>
         </select>
@@ -3888,11 +3889,18 @@ async function loadDiscover() {
   renderDiscover();
   try {
     const pageLimit = discoverSource === 'pirateface' ? 100 : 50;
+    const serverSort = (discoverView.sort === 'seeders' || discoverView.sort === 'leechers')
+      ? discoverView.sort
+      : discoverSort;
+    const serverDir = (discoverView.sort === 'seeders' || discoverView.sort === 'leechers')
+      ? (discoverView.descending ? 'desc' : 'asc')
+      : 'desc';
     const qs = new URLSearchParams({
       q: discoverQuery,
       format: discoverFormat,
       source: discoverSource,
-      sort: discoverSort,
+      sort: serverSort,
+      dir: serverDir,
       limit: String(pageLimit),
       offset: '0',
     });
@@ -3930,11 +3938,18 @@ async function loadMoreDiscover() {
   renderDiscoverMore();
   try {
     const pageLimit = 100;
+    const serverSort = (discoverView.sort === 'seeders' || discoverView.sort === 'leechers')
+      ? discoverView.sort
+      : discoverSort;
+    const serverDir = (discoverView.sort === 'seeders' || discoverView.sort === 'leechers')
+      ? (discoverView.descending ? 'desc' : 'asc')
+      : 'desc';
     const qs = new URLSearchParams({
       q: discoverQuery,
       format: discoverFormat,
       source: discoverSource,
-      sort: discoverSort,
+      sort: serverSort,
+      dir: serverDir,
       limit: String(pageLimit),
       offset: String(discoverOffset),
     });
@@ -4145,8 +4160,8 @@ function renderDiscover() {
         ? `🧲 ${fmtCompact(pf.count)} magnets`
         : '🧲 Sync PirateFace';
     pfBtn.title = pf.count > 0
-      ? `PirateFace BitTorrent index (${pf.count.toLocaleString()} magnets · build ${pf.build || 'cached'}). Click to refresh.`
-      : (pf.error ? `Last sync error: ${pf.error}. Click to retry.` : 'Sync PirateFace weekly BitTorrent magnet index');
+      ? `BitTorrent magnet index (${pf.count.toLocaleString()} magnets · ${(pf.dht_indexed_count || 0).toLocaleString()} P2P DHT swarms indexed · build ${pf.build || 'cached'}). Click to refresh.`
+      : (pf.error ? `Last sync error: ${pf.error}. Click to retry.` : 'Sync BitTorrent magnet index over Mainline DHT');
   }
   const rows = sortedDiscoverItems();
   const swarmCount = rows.filter(item => item.swarm_downloadable).length;
@@ -4430,6 +4445,12 @@ $('discover-head').addEventListener('click', e => {
   storage.write(DISCOVER_VIEW_KEY, discoverView);
   const scroller = $('discover-scroll');
   if (scroller) scroller.scrollTop = 0;
+  // Sorting by Seeds or Leechers queries the full 139K index globally on the server.
+  if (key === 'seeders' || key === 'leechers') {
+    discoverSort = key;
+    loadDiscover();
+    return;
+  }
   renderDiscover();
 });
 $('discover-source').addEventListener('change', e => {
@@ -4450,7 +4471,9 @@ $('discover-wanted-toggle').addEventListener('click', () => {
 });
 $('discover-sort').addEventListener('change', e => {
   discoverSort = e.target.value;
-  discoverView = { sort: null, descending: false };
+  discoverView = (discoverSort === 'seeders' || discoverSort === 'leechers')
+    ? { sort: discoverSort, descending: true }
+    : { sort: null, descending: false };
   storage.write(DISCOVER_VIEW_KEY, discoverView);
   loadDiscover();
 });

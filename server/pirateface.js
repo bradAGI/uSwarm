@@ -33,13 +33,17 @@ const SHA256_HEX = /^[0-9a-f]{64}$/i;
 const INDEX_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const INDEX_SYNC_TIMEOUT_MS = 45_000;
 const DHT_SCRAPE_TTL_MS = 10 * 60 * 1000;
+const DHT_STORED_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const DHT_SCRAPE_TIMEOUT_MS = 4_500;
 const DHT_SCRAPE_CONCURRENCY = 5;
-const DHT_CACHE_MAX = 4_000;
+const DHT_BG_CONCURRENCY = 3;
+const DHT_CACHE_MAX = 150_000;
 const DHT_SNAPSHOT_MAX = 1_000;
 const DHT_EMIT_COALESCE_MS = 300;
+const DHT_SAVE_DEBOUNCE_MS = 8_000;
 const PROGRESS_EMIT_MS = 250;
 const MAX_AUTO_SEEDS = 8;
+const PRIORITY_REPO_RE = /^(?:unsloth|qwen|deepseek-ai|meta-llama|mistralai|google|openai|openai-community|nvidia|mlx-community|bartowski|lmstudio-community|ggml-org|moonshotai|zai-org|liquidai)\/|gguf|mlx/i;
 
 function popcount256(buf) {
   let c = 0;
@@ -335,6 +339,12 @@ export class PirateFaceManager extends EventEmitter {
   #dhtQueue = []; // prioritized infohashes waiting to scrape
   #dhtActive = 0;
   #dhtEmitTimer = null;
+  #dhtSaveTimer = null;
+  #dhtDirty = false;
+  #bgRunning = false;
+  #bgCursor = 0;
+  #bgOrder = [];
+  #bgTimer = null;
   #downloads = new Map(); // id -> job
   #seeds = new Map(); // infohash -> { infohash, repo, path, torrent, linkDir, upload_bps, peers }
   #closed = false;
@@ -422,6 +432,10 @@ export class PirateFaceManager extends EventEmitter {
     return join(this.#indexDir(), 'state.json');
   }
 
+  #dhtCacheFile() {
+    return join(this.#indexDir(), 'dht-counts.json');
+  }
+
   async #ensureClient() {
     if (this.#closed) throw new Error('PirateFace manager is closed');
     if (this.#client) return this.#client;
@@ -454,6 +468,26 @@ export class PirateFaceManager extends EventEmitter {
     try {
       saved = JSON.parse(await readFile(this.#stateFile(), 'utf8'));
     } catch {}
+    // Restore persisted BEP-33 DHT counts so global Seeds/Leechers sorting works immediately on restart.
+    try {
+      const rawCache = JSON.parse(await readFile(this.#dhtCacheFile(), 'utf8'));
+      if (rawCache && typeof rawCache === 'object') {
+        const now = Date.now();
+        for (const [hash, val] of Object.entries(rawCache)) {
+          if (!HEX_40.test(hash) || !Array.isArray(val) || val.length < 3) continue;
+          const [seeders, leechers, at] = val;
+          if (typeof at !== 'number' || now - at > DHT_STORED_MAX_AGE_MS) continue;
+          this.#dhtCounts.set(hash.toLowerCase(), {
+            seeders: typeof seeders === 'number' ? seeders : null,
+            leechers: typeof leechers === 'number' ? leechers : null,
+            rawPeers: 0,
+            bep33: true,
+            at,
+          });
+        }
+      }
+    } catch {}
+    this.#rebuildBgOrder();
     this.#indexMeta = {
       status: this.#index.size > 0 ? 'ready' : 'idle',
       count: this.#index.size,
@@ -475,6 +509,7 @@ export class PirateFaceManager extends EventEmitter {
     }
     return {
       ...this.#indexMeta,
+      dht_indexed_count: this.#dhtCounts.size,
       seeding_count: this.#seeds.size,
       upload_bps: uploadBps,
       seed_peers: seedPeers,
@@ -563,11 +598,107 @@ export class PirateFaceManager extends EventEmitter {
     this.#dhtEmitTimer.unref?.();
   }
 
+  #scheduleCacheSave() {
+    this.#dhtDirty = true;
+    if (this.#dhtSaveTimer || this.#closed) return;
+    this.#dhtSaveTimer = setTimeout(() => {
+      this.#dhtSaveTimer = null;
+      this.#flushDhtCache().catch(() => {});
+    }, DHT_SAVE_DEBOUNCE_MS);
+    this.#dhtSaveTimer.unref?.();
+  }
+
+  async #flushDhtCache() {
+    if (!this.#dhtDirty) return;
+    this.#dhtDirty = false;
+    const obj = {};
+    for (const [hash, rec] of this.#dhtCounts) {
+      obj[hash] = [rec.seeders, rec.leechers, rec.at];
+    }
+    await mkdir(this.#indexDir(), { recursive: true });
+    await writeFile(this.#dhtCacheFile(), JSON.stringify(obj));
+  }
+
+  #rebuildBgOrder() {
+    const priority = [];
+    const rest = [];
+    for (const entry of this.#index.values()) {
+      if (PRIORITY_REPO_RE.test(entry.repo)) priority.push(entry.infohash);
+      else rest.push(entry.infohash);
+    }
+    this.#bgOrder = [...priority, ...rest];
+    if (this.#bgCursor >= this.#bgOrder.length) this.#bgCursor = 0;
+  }
+
+  // Starts a gentle, low-priority background P2P Mainline DHT BEP-33 crawler that indexes
+  // popular models first and persists live seed/leecher counts to disk, yielding immediately
+  // whenever the user is viewing/searching a foreground page.
+  startBackgroundCrawl() {
+    if (this.#closed || this.#bgRunning) return;
+    this.#bgRunning = true;
+    if (this.#bgOrder.length === 0) this.#rebuildBgOrder();
+
+    const step = () => {
+      if (this.#closed || !this.#bgRunning) return;
+      // Yield whenever foreground user searches have queued work.
+      if (this.#dhtQueue.length > 0 || this.#dhtActive >= DHT_BG_CONCURRENCY || this.#bgOrder.length === 0) {
+        this.#bgTimer = setTimeout(step, 1_500);
+        this.#bgTimer.unref?.();
+        return;
+      }
+      let picked = null;
+      const maxScan = Math.min(this.#bgOrder.length, 2_000);
+      for (let i = 0; i < maxScan; i++) {
+        const hash = this.#bgOrder[this.#bgCursor % this.#bgOrder.length];
+        this.#bgCursor = (this.#bgCursor + 1) % this.#bgOrder.length;
+        if (!this.getDhtCount(hash) && !this.#dhtInFlight.has(hash)) {
+          picked = hash;
+          break;
+        }
+      }
+      if (!picked) {
+        this.#bgTimer = setTimeout(step, 10_000);
+        this.#bgTimer.unref?.();
+        return;
+      }
+      this.#dhtActive++;
+      this.#dhtInFlight.add(picked);
+      this.scrapeDhtInfohash(picked, { timeoutMs: DHT_SCRAPE_TIMEOUT_MS })
+        .catch(() => null)
+        .finally(() => {
+          this.#dhtActive--;
+          this.#dhtInFlight.delete(picked);
+          if (!this.#closed && this.#bgRunning) {
+            this.#bgTimer = setTimeout(step, 150);
+            this.#bgTimer.unref?.();
+          }
+        });
+      if (this.#dhtActive < DHT_BG_CONCURRENCY && this.#dhtQueue.length === 0) {
+        setImmediate(step);
+      }
+    };
+
+    this.warmDht().then(() => {
+      if (!this.#closed && this.#bgRunning) step();
+    }).catch(() => {
+      this.#bgRunning = false;
+    });
+  }
+
   getDhtCount(infohash) {
     const hash = normalizeInfohash(infohash);
     if (!hash) return null;
     const rec = this.#dhtCounts.get(hash);
     if (!rec || Date.now() - rec.at >= DHT_SCRAPE_TTL_MS) return null;
+    return rec;
+  }
+
+  // Returns any non-expired persisted count (up to 7 days old) for global ranking & instant display.
+  getStoredDhtCount(infohash) {
+    const hash = normalizeInfohash(infohash);
+    if (!hash) return null;
+    const rec = this.#dhtCounts.get(hash);
+    if (!rec || Date.now() - rec.at >= DHT_STORED_MAX_AGE_MS) return null;
     return rec;
   }
 
@@ -583,11 +714,11 @@ export class PirateFaceManager extends EventEmitter {
     // Always include every watched hash on the current page first, then most recent cached entries.
     for (const hash of this.#dhtWatched) {
       const rec = this.#dhtCounts.get(hash);
-      if (rec && now - rec.at < DHT_SCRAPE_TTL_MS) counts[hash] = [rec.seeders, rec.leechers];
+      if (rec && now - rec.at < DHT_STORED_MAX_AGE_MS) counts[hash] = [rec.seeders, rec.leechers];
     }
     const entries = [...this.#dhtCounts.entries()].slice(-DHT_SNAPSHOT_MAX);
     for (const [hash, rec] of entries) {
-      if (now - rec.at >= DHT_SCRAPE_TTL_MS || hash in counts) continue;
+      if (now - rec.at >= DHT_STORED_MAX_AGE_MS || hash in counts) continue;
       counts[hash] = [rec.seeders, rec.leechers];
     }
     return {
@@ -678,6 +809,7 @@ export class PirateFaceManager extends EventEmitter {
         const oldest = this.#dhtCounts.keys().next().value;
         this.#dhtCounts.delete(oldest);
       }
+      this.#scheduleCacheSave();
       // Update any active download job matching this infohash too.
       for (const job of this.#downloads.values()) {
         if (job.infohash === hash) {
@@ -773,11 +905,67 @@ export class PirateFaceManager extends EventEmitter {
     return this.#index.get(String(repo).trim().toLowerCase()) ?? null;
   }
 
-  searchPage({ query = '', format = 'all', limit = 100, offset = 0 } = {}) {
+  searchPage({ query = '', format = 'all', sort = null, direction = 'desc', limit = 100, offset = 0 } = {}) {
     const q = String(query || '').trim().toLowerCase();
     const fmt = String(format || 'all').toLowerCase();
     const start = Math.max(0, Number(offset) || 0);
     const maxItems = Math.max(1, Number(limit) || 100);
+    const globalSort = sort === 'seeders' || sort === 'leechers';
+
+    const toItem = (entry, dht) => ({
+      repo: entry.repo,
+      name: entry.repo,
+      format: inferFormatFromRepo(entry.repo),
+      downloads: null,
+      likes: null,
+      gated: false,
+      license: null,
+      file_bytes: null,
+      last_modified: entry.build || null,
+      swarm_peers: 0,
+      swarm_downloadable: false,
+      swarm_model_id: null,
+      pirateface: {
+        infohash: entry.infohash,
+        magnet: entry.magnet,
+        commit: entry.commit,
+        build: entry.build,
+        seeders: dht?.seeders ?? null,
+        leechers: dht?.leechers ?? null,
+      },
+    });
+
+    if (globalSort) {
+      const known = [];
+      const unknown = [];
+      for (const entry of this.#index.values()) {
+        const inferred = inferFormatFromRepo(entry.repo);
+        if (fmt !== 'all' && inferred !== fmt && !(fmt === 'safetensors' && inferred === 'mlx')) continue;
+        if (q && !entry.repo.toLowerCase().includes(q) && !entry.infohash.includes(q)) continue;
+        const dht = this.getStoredDhtCount(entry.infohash);
+        const primary = dht ? dht[sort] : null;
+        if (typeof primary === 'number') {
+          known.push({ entry, dht, primary, secondary: (sort === 'seeders' ? dht.leechers : dht.seeders) ?? 0 });
+        } else {
+          unknown.push(entry);
+        }
+      }
+      const dir = direction === 'asc' ? 1 : -1;
+      known.sort((a, b) => {
+        if (a.primary !== b.primary) return (a.primary - b.primary) * dir;
+        if (a.secondary !== b.secondary) return (a.secondary - b.secondary) * dir;
+        return a.entry.repo.localeCompare(b.entry.repo);
+      });
+      const total = known.length + unknown.length;
+      const items = [];
+      const end = Math.min(total, start + maxItems);
+      for (let i = start; i < end; i++) {
+        if (i < known.length) items.push(toItem(known[i].entry, known[i].dht));
+        else items.push(toItem(unknown[i - known.length], null));
+      }
+      return { items, total };
+    }
+
     const items = [];
     let matched = 0;
     for (const entry of this.#index.values()) {
@@ -785,29 +973,7 @@ export class PirateFaceManager extends EventEmitter {
       if (fmt !== 'all' && inferred !== fmt && !(fmt === 'safetensors' && inferred === 'mlx')) continue;
       if (q && !entry.repo.toLowerCase().includes(q) && !entry.infohash.includes(q)) continue;
       if (matched >= start && items.length < maxItems) {
-        const dht = this.getDhtCount(entry.infohash);
-        items.push({
-          repo: entry.repo,
-          name: entry.repo,
-          format: inferred,
-          downloads: null,
-          likes: null,
-          gated: false,
-          license: null,
-          file_bytes: null,
-          last_modified: entry.build || null,
-          swarm_peers: 0,
-          swarm_downloadable: false,
-          swarm_model_id: null,
-          pirateface: {
-            infohash: entry.infohash,
-            magnet: entry.magnet,
-            commit: entry.commit,
-            build: entry.build,
-            seeders: dht?.seeders ?? null,
-            leechers: dht?.leechers ?? null,
-          },
-        });
+        items.push(toItem(entry, this.getStoredDhtCount(entry.infohash)));
       }
       matched++;
     }
@@ -825,7 +991,7 @@ export class PirateFaceManager extends EventEmitter {
     if (!isRepoId(clean)) return null;
     const local = this.#index.get(clean.toLowerCase());
     if (!local) return null;
-    const dht = this.getDhtCount(local.infohash);
+    const dht = this.getStoredDhtCount(local.infohash);
     return {
       repo: local.repo,
       revision: local.commit,
@@ -917,6 +1083,7 @@ export class PirateFaceManager extends EventEmitter {
 
         const loaded = await loadIndexFromDir(liveShards);
         this.#index = loaded.entries;
+        this.#rebuildBgOrder();
         this.#indexMeta = {
           status: 'ready',
           count: this.#index.size,
@@ -1357,10 +1524,20 @@ export class PirateFaceManager extends EventEmitter {
 
   async close() {
     this.#closed = true;
+    this.#bgRunning = false;
+    if (this.#bgTimer) {
+      clearTimeout(this.#bgTimer);
+      this.#bgTimer = null;
+    }
     if (this.#dhtEmitTimer) {
       clearTimeout(this.#dhtEmitTimer);
       this.#dhtEmitTimer = null;
     }
+    if (this.#dhtSaveTimer) {
+      clearTimeout(this.#dhtSaveTimer);
+      this.#dhtSaveTimer = null;
+    }
+    await this.#flushDhtCache().catch(() => {});
     this.#dhtQueue = [];
     this.#dhtPending.clear();
     this.#dhtInFlight.clear();

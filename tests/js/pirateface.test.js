@@ -386,4 +386,23 @@ test('estimateBloom and PirateFaceManager.queueDhtScrape compute live Seeds & Le
   pf.queueDhtScrape([HASH_C], { replace: false, concurrency: 1, timeoutMs: 2_000 });
   await new Promise(r => setTimeout(r, 80));
   assert.equal(rpcCalls, 3, 'all 3 batch hashes still complete after single-row inspection');
+
+  // Verify DHT counts persist to disk and power global sort across all indexed magnets on restart
+  const shardsDir = join(dir, 'pirateface-index', 'shards');
+  await mkdir(shardsDir, { recursive: true });
+  await writeFile(join(shardsDir, '2026-12-07.txt'), [
+    `magnet:?xt=urn:btih:${HASH_C}&ws=https://pirateface.co/api/ws/Org/ZeroSeeds/${COMMIT_A}`,
+    `magnet:?xt=urn:btih:${HASH_B}&ws=https://pirateface.co/api/ws/Org/TwoSeeds/${COMMIT_A}`,
+    `magnet:?xt=urn:btih:${HASH_A}&ws=https://pirateface.co/api/ws/Org/ElevenSeeds/${COMMIT_A}`,
+  ].join('\n'));
+  await pf.close();
+
+  const pf2 = new PirateFaceManager({ dataDir: dir, modelsDir: join(dir, 'models') });
+  t.after(() => pf2.close());
+  await pf2.init();
+  assert.ok(pf2.indexStatus().dht_indexed_count >= 2, 'persisted DHT counts restored on init');
+  const bySeeds = pf2.searchPage({ sort: 'seeders', direction: 'desc', limit: 10, offset: 0 });
+  assert.deepEqual(bySeeds.items.map(i => i.repo), ['Org/ElevenSeeds', 'Org/TwoSeeds', 'Org/ZeroSeeds']);
+  const byLeechers = pf2.searchPage({ sort: 'leechers', direction: 'desc', limit: 10, offset: 0 });
+  assert.equal(byLeechers.items[0].repo, 'Org/ElevenSeeds');
 });

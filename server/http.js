@@ -311,6 +311,7 @@ export function createHttpServer(sidecar) {
         format: url.searchParams.get('format') ?? 'all',
         source,
         sort: url.searchParams.get('sort') ?? 'downloads',
+        direction: url.searchParams.get('dir') === 'asc' ? 'asc' : 'desc',
         limit: Math.min(200, Math.max(1, parsedLimit)),
         offset,
       });
