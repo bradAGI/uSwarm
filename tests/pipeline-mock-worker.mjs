@@ -3,6 +3,7 @@
 // multi-peer pipeline cluster (binary UDS framing, proportional layer splitting,
 // speculative draft verification, piggybacked truncate_to, and iroh QUIC transport).
 
+import { timingSafeEqual } from 'node:crypto';
 import { readFileSync, unlinkSync, existsSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
@@ -26,6 +27,9 @@ const arg = name => {
 };
 
 const socketPath = arg('--socket');
+const tcpPortArg = arg('--tcp-port');
+const useTcp = tcpPortArg !== null;
+const ipcToken = process.env.SIDECAR_IPC_TOKEN ? Buffer.from(process.env.SIDECAR_IPC_TOKEN, 'hex') : null;
 const backend = arg('--backend') || 'mock';
 const device = arg('--device') || process.env.MOCK_STAGE_DEVICE || 'mock-gpu';
 const bandwidthGbps = Number(process.env.MOCK_STAGE_BANDWIDTH_GBPS || 400);
@@ -226,11 +230,22 @@ function handle(op, meta, payload) {
   return [OP_ERROR, { error: `Unknown op ${op}` }, null];
 }
 
-if (existsSync(socketPath)) unlinkSync(socketPath);
+if (!useTcp && socketPath && existsSync(socketPath)) unlinkSync(socketPath);
 const server = createServer(sock => {
   let buf = Buffer.alloc(0);
+  let authed = !useTcp || !ipcToken;
   sock.on('data', chunk => {
     buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
+    if (!authed) {
+      if (buf.length < ipcToken.length) return;
+      const got = buf.subarray(0, ipcToken.length);
+      if (!timingSafeEqual(got, ipcToken)) {
+        sock.destroy();
+        return;
+      }
+      buf = buf.subarray(ipcToken.length);
+      authed = true;
+    }
     while (buf.length >= FRAME_HEADER_BYTES) {
       const op = buf.readUInt8(0);
       const metaLen = buf.readUInt32BE(2);
@@ -250,13 +265,20 @@ const server = createServer(sock => {
   });
 });
 
-server.listen(socketPath, () => {
-  process.stdout.write(`${JSON.stringify({ ready: true, socket: socketPath, backend, device, vram_mb: vramMb, bandwidth_gbps: bandwidthGbps })}\n`);
-});
+if (useTcp) {
+  server.listen(Number(tcpPortArg), '127.0.0.1', () => {
+    const addr = server.address();
+    process.stdout.write(`${JSON.stringify({ ready: true, tcp_port: addr.port, backend, device, vram_mb: vramMb, bandwidth_gbps: bandwidthGbps })}\n`);
+  });
+} else {
+  server.listen(socketPath, () => {
+    process.stdout.write(`${JSON.stringify({ ready: true, socket: socketPath, backend, device, vram_mb: vramMb, bandwidth_gbps: bandwidthGbps })}\n`);
+  });
+}
 
 const shutdown = () => {
   server.close(() => {
-    try { if (existsSync(socketPath)) unlinkSync(socketPath); } catch {}
+    try { if (!useTcp && socketPath && existsSync(socketPath)) unlinkSync(socketPath); } catch {}
     process.exit(0);
   });
 };

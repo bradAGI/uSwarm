@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import hmac
 import json
 import os
 import signal
@@ -35,6 +36,7 @@ from wire import (  # noqa: E402
     OP_OPEN,
     OP_TRUNCATE,
     read_frame,
+    recv_exact,
     write_frame,
 )
 
@@ -671,14 +673,28 @@ class StageServer:
         raise ValueError(f"Unknown pipeline op: {op}")
 
 
-def serve(sock_path: str, backend_name: str, device: str) -> None:
+def serve(sock_path: Optional[str], backend_name: str, device: str, tcp_port: Optional[int] = None) -> None:
     server = StageServer(backend_name=backend_name, device=device)
-    if os.path.exists(sock_path):
-        os.unlink(sock_path)
-    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    srv.bind(sock_path)
-    os.chmod(sock_path, 0o600)
-    srv.listen(4)
+    ipc_token_hex = os.environ.get("SIDECAR_IPC_TOKEN", "").strip()
+    ipc_token = bytes.fromhex(ipc_token_hex) if ipc_token_hex else None
+
+    use_tcp = tcp_port is not None
+    actual_tcp_port: Optional[int] = None
+    if use_tcp:
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("127.0.0.1", int(tcp_port)))
+        actual_tcp_port = int(srv.getsockname()[1])
+        srv.listen(4)
+    else:
+        assert sock_path, "Either --socket or --tcp-port must be specified"
+        if os.path.exists(sock_path):
+            os.unlink(sock_path)
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(sock_path)
+        if os.name != "nt":
+            os.chmod(sock_path, 0o600)
+        srv.listen(4)
 
     stop = False
     active_conn: list[socket.socket] = []
@@ -704,7 +720,12 @@ def serve(sock_path: str, backend_name: str, device: str) -> None:
     signal.signal(signal.SIGINT, _on_signal)
 
     # Announce readiness on stdout as one JSON line (matches OwnedProgram contract in Sidecar).
-    print(json.dumps({"ready": True, "socket": sock_path, **server.backend.info()}), flush=True)
+    banner: dict[str, Any] = {"ready": True, **server.backend.info()}
+    if use_tcp:
+        banner["tcp_port"] = actual_tcp_port
+    else:
+        banner["socket"] = sock_path
+    print(json.dumps(banner), flush=True)
 
     try:
         while not stop:
@@ -712,6 +733,25 @@ def serve(sock_path: str, backend_name: str, device: str) -> None:
                 conn, _ = srv.accept()
             except OSError:
                 break
+            if use_tcp:
+                try:
+                    conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                except OSError:
+                    pass
+                if ipc_token is not None:
+                    try:
+                        conn.settimeout(5.0)
+                        got = recv_exact(conn, len(ipc_token))
+                        conn.settimeout(None)
+                        if not hmac.compare_digest(got, ipc_token):
+                            conn.close()
+                            continue
+                    except Exception:
+                        try:
+                            conn.close()
+                        except OSError:
+                            pass
+                        continue
             active_conn.append(conn)
             try:
                 with conn:
@@ -776,7 +816,7 @@ def serve(sock_path: str, backend_name: str, device: str) -> None:
             srv.close()
         except OSError:
             pass
-        if os.path.exists(sock_path):
+        if sock_path and not use_tcp and os.path.exists(sock_path):
             try:
                 os.unlink(sock_path)
             except OSError:
@@ -785,11 +825,14 @@ def serve(sock_path: str, backend_name: str, device: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Sidecar Pipeline Stage Worker")
-    parser.add_argument("--socket", required=True, help="Unix domain socket path")
+    parser.add_argument("--socket", default=None, help="Unix domain socket path (POSIX)")
+    parser.add_argument("--tcp-port", type=int, default=None, help="Loopback 127.0.0.1 TCP port (0 = ephemeral, used on Windows)")
     parser.add_argument("--backend", default="auto", choices=["auto", "mlx", "torch"])
     parser.add_argument("--device", default="auto", help="PyTorch device (auto, cuda, mps, cpu)")
     args = parser.parse_args()
-    serve(args.socket, args.backend, args.device)
+    if not args.socket and args.tcp_port is None:
+        parser.error("Either --socket or --tcp-port is required")
+    serve(args.socket, args.backend, args.device, tcp_port=args.tcp_port)
 
 
 if __name__ == "__main__":

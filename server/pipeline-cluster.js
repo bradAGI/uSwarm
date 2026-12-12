@@ -18,7 +18,7 @@
 //     requests are routed least-in-flight so total tok/s scales linearly with added GPUs.
 
 import { spawn } from 'node:child_process';
-import { randomInt, randomUUID } from 'node:crypto';
+import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { access, constants, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -27,6 +27,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { generateEphemeralTlsCert } from '../lib/ephemeral-tls.js';
 import { ClusterError } from './cluster-programs.js';
 import {
   COOP_MAGIC,
@@ -121,13 +122,29 @@ async function resolveHelperModelDir({ repo, revision, configuredDir, modelsDir,
   throw new ClusterError(404, `Matching model snapshot (${repo ?? 'local'}${revision ? `@${revision.slice(0, 8)}` : ''}) not found on this helper`);
 }
 
-// Spawns a stage worker subprocess on a fresh private Unix domain socket and resolves to a connected client.
-async function spawnStageWorker({ command, backend = 'auto', device = 'auto', timeoutMs = WORKER_READY_TIMEOUT_MS }) {
-  const dir = await mkdtemp(join(tmpdir(), 'sidecar-stage-'));
-  const socketPath = join(dir, 'stage.sock');
+// Spawns a stage worker subprocess on a fresh private Unix domain socket (POSIX) or authenticated
+// loopback TCP port (Windows) and resolves to a connected SocketFrameClient.
+export async function spawnStageWorker({
+  command,
+  backend = 'auto',
+  device = 'auto',
+  timeoutMs = WORKER_READY_TIMEOUT_MS,
+  useTcpIpc = process.platform === 'win32',
+}) {
+  const dir = useTcpIpc ? null : await mkdtemp(join(tmpdir(), 'sidecar-stage-'));
+  const socketPath = dir ? join(dir, 'stage.sock') : null;
+  const ipcToken = useTcpIpc ? randomBytes(32) : null;
+  const tlsCreds = generateEphemeralTlsCert('sidecar-tensor');
   const [bin, ...baseArgs] = command;
-  const args = [...baseArgs, '--socket', socketPath, '--backend', backend, '--device', device];
-  const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+  const ipcArgs = useTcpIpc ? ['--tcp-port', '0'] : ['--socket', socketPath];
+  const args = [...baseArgs, ...ipcArgs, '--backend', backend, '--device', device];
+  const env = {
+    ...process.env,
+    SIDECAR_TLS_CERT_PEM: tlsCreds.certPem,
+    SIDECAR_TLS_KEY_PEM: tlsCreds.keyPem,
+    ...(ipcToken ? { SIDECAR_IPC_TOKEN: ipcToken.toString('hex') } : {}),
+  };
+  const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], env });
 
   let stderrTail = '';
   child.stderr.on('data', chunk => {
@@ -169,8 +186,16 @@ async function spawnStageWorker({ command, backend = 'auto', device = 'auto', ti
   });
 
   const socket = await new Promise((resolveSock, rejectSock) => {
-    const s = connectSocket(socketPath);
-    s.once('connect', () => resolveSock(s));
+    const s = useTcpIpc
+      ? connectSocket({ host: '127.0.0.1', port: Number(readyInfo.tcp_port) })
+      : connectSocket(socketPath);
+    s.once('connect', () => {
+      if (useTcpIpc) {
+        s.setNoDelay(true);
+        if (ipcToken) s.write(ipcToken);
+      }
+      resolveSock(s);
+    });
     s.once('error', rejectSock);
   });
   const client = new SocketFrameClient(socket);
@@ -178,17 +203,17 @@ async function spawnStageWorker({ command, backend = 'auto', device = 'auto', ti
   async function cleanup() {
     client.close();
     if (child.exitCode === null && !child.killed) {
-      child.kill('SIGTERM');
+      child.kill(process.platform === 'win32' ? undefined : 'SIGTERM');
       await new Promise(r => {
         const t = setTimeout(() => {
-          if (child.exitCode === null) child.kill('SIGKILL');
+          if (child.exitCode === null) child.kill(process.platform === 'win32' ? undefined : 'SIGKILL');
           r();
         }, 2500);
         t.unref();
         child.once('exit', () => { clearTimeout(t); r(); });
       });
     }
-    await rm(dir, { recursive: true, force: true }).catch(() => {});
+    if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 
   return { child, client, info: readyInfo, stop: cleanup };
@@ -1321,7 +1346,7 @@ export class PipelineCluster extends EventEmitter {
 
   #resolveWorkerCommand() {
     if (this.#workerCommand) return this.#workerCommand;
-    const py = this.#settings.get('pipeline_python') || 'python3';
+    const py = this.#settings.get('pipeline_python') || (process.platform === 'win32' ? 'python' : 'python3');
     return [py, DEFAULT_STAGE_SERVER];
   }
 

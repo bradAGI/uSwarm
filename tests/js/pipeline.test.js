@@ -1,14 +1,20 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { createServer } from 'node:http';
+import { connect as connectSocket } from 'node:net';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
+import { generateEphemeralTlsCert } from '../../lib/ephemeral-tls.js';
 import {
   IROH_CHUNK_BYTES,
   OP_FORWARD,
+  OP_INFO,
+  OP_OK,
   PIPELINE_MAGIC,
   computeLayerSplits,
   computePayoutShares,
@@ -26,8 +32,10 @@ import {
   selectWireDtype,
 } from '../../server/pipeline-tuner.js';
 import { ensureStageShards, shardsForLayerRange } from '../../server/pipeline-shards.js';
-import { DEFAULT_STAGE_SERVER } from '../../server/pipeline-cluster.js';
+import { DEFAULT_STAGE_SERVER, spawnStageWorker } from '../../server/pipeline-cluster.js';
 import { ALONE, request, startNode, startRelay, stateWhen } from './helpers.js';
+
+const execFileAsync = promisify(execFile);
 
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const MOCK_WORKER = [process.execPath, join(ROOT, 'tests/pipeline-mock-worker.mjs')];
@@ -752,4 +760,65 @@ test('LIVE Head-and-Tail Shielded Direct TLS 1.3 (MLX Head -> PyTorch Middle -> 
   assert.ok((rCoop.choices?.[0]?.message?.content || '').length > 5);
   t.diagnostic(`LIVE SHIELDED DIRECT TLS 1.3 (${p.stages.map(s => `${s.role}:${s.backend}[${s.start_layer}..${s.end_layer})`).join(' -> ')}): ${tps.toFixed(1)} tok/s | Head reply: ${JSON.stringify(reply)} | Helper co-op reply: ${JSON.stringify(rCoop.choices[0].message.content)}`);
   assert.equal((await request(head, 'POST', '/api/pipeline/stop', {})).status, 200);
+});
+
+test('windows-compat: loopback TCP IPC authenticates valid worker client and drops bad tokens', async () => {
+  const worker = await spawnStageWorker({ command: MOCK_WORKER, backend: 'mock', useTcpIpc: true });
+  try {
+    assert.ok(Number.isInteger(worker.info.tcp_port) && worker.info.tcp_port > 0);
+    const info = await worker.client.request(OP_INFO, {});
+    assert.equal(info.op, OP_OK);
+    assert.equal(info.meta.backend, 'mock');
+
+    // A rogue local process sending the wrong 32-byte token must be dropped immediately.
+    const closed = await new Promise(resolveClosed => {
+      const rogue = connectSocket({ host: '127.0.0.1', port: worker.info.tcp_port });
+      rogue.once('connect', () => rogue.write(Buffer.alloc(32, 0xaa)));
+      rogue.once('close', () => resolveClosed(true));
+      rogue.once('error', () => resolveClosed(true));
+    });
+    assert.equal(closed, true);
+  } finally {
+    await worker.stop();
+  }
+});
+
+test('windows-compat: zero-dep ephemeral TLS cert runs direct_transport.py TLS 1.3 with no openssl on PATH', async () => {
+  const { certPem, keyPem, certSha256 } = generateEphemeralTlsCert('sidecar-tensor');
+  assert.match(certSha256, /^[0-9a-f]{64}$/);
+
+  const pyBin = process.platform === 'win32' ? 'python' : '/usr/bin/python3';
+  const script = `
+import sys, json
+sys.path.insert(0, ${JSON.stringify(join(ROOT, 'workers/pipeline'))})
+from direct_transport import DirectTensorServer, DirectTensorClient
+from wire import OP_INFO, OP_OK
+
+def handler(op, meta, payload):
+    return OP_OK, {"echo": meta.get("msg"), "bytes": len(payload)}, b"pong"
+
+srv = DirectTensorServer(handler)
+try:
+    cli = DirectTensorClient("127.0.0.1", srv.port, srv.cert_sha256, srv.auth_token, timeout_s=5.0)
+    try:
+        meta, pay = cli.request(OP_INFO, {"msg": "win-rtx3090"}, b"hello")
+        print(json.dumps({"sha256": srv.cert_sha256, "meta": meta, "pay": pay.decode()}))
+    finally:
+        cli.close()
+finally:
+    srv.close()
+`;
+  const { stdout } = await execFileAsync(pyBin, ['-c', script], {
+    env: {
+      PATH: '', // Proves openssl CLI is never invoked!
+      SIDECAR_TLS_CERT_PEM: certPem,
+      SIDECAR_TLS_KEY_PEM: keyPem,
+    },
+    timeout: 15_000,
+  });
+  const out = JSON.parse(stdout.trim());
+  assert.equal(out.sha256, certSha256);
+  assert.equal(out.meta.echo, 'win-rtx3090');
+  assert.equal(out.meta.bytes, 5);
+  assert.equal(out.pay, 'pong');
 });

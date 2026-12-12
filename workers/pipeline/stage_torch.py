@@ -447,6 +447,19 @@ def _crop_dynamic_cache(cache: DynamicCache, cur_len: int, new_len: int) -> Dyna
     return cache
 
 
+def _cuda_supports_fp8(device: torch.device) -> bool:
+    """Return True on NVIDIA Ada/Hopper/Blackwell (sm >= 8.9) or AMD ROCm; False on Ampere (RTX 3090 sm_86, A100 sm_80)."""
+    if device.type != "cuda":
+        return False
+    if getattr(torch.version, "hip", None):
+        return True
+    try:
+        major, minor = torch.cuda.get_device_capability(device)
+        return major > 8 or (major == 8 and minor >= 9)
+    except Exception:
+        return False
+
+
 class _PackedWeightOnlyLinear(nn.Module):
     """Zero-dependency FP8 (E4M3) / INT8 / packed-INT4 weight-only Linear for NVIDIA CUDA, AMD ROCm, MPS & CPU.
 
@@ -465,7 +478,7 @@ class _PackedWeightOnlyLinear(nn.Module):
         self._compute_dtype = w.dtype
         device = w.device
 
-        if bits == 8 and hasattr(torch, "float8_e4m3fn") and device.type == "cuda":
+        if bits == 8 and hasattr(torch, "float8_e4m3fn") and _cuda_supports_fp8(device):
             # Native Hopper/Ada/Blackwell/RDNA4 FP8 E4M3 per-channel weight-only quantization.
             wf = w.float()
             scale = (wf.abs().amax(dim=-1, keepdim=True) / 448.0).clamp(min=1e-8)
@@ -520,16 +533,24 @@ def _quantize_stage_module(
     if bits not in (4, 8):
         return "none", 0
     # Prefer torchao native Marlin / CUTLASS / ROCm kernels on CUDA/ROCm when installed!
+    # On Ampere (RTX 3090 sm_86, A100 sm_80) which lack native FP8 Tensor Cores, use INT8/INT4 instead of FP8.
+    use_fp8 = bits == 8 and _cuda_supports_fp8(device)
     if device.type == "cuda":
         try:
             from torchao.quantization import (  # type: ignore
                 Float8WeightOnlyConfig,
                 Int4WeightOnlyConfig,
+                Int8WeightOnlyConfig,
                 quantize_,
             )
-            cfg = Int4WeightOnlyConfig(group_size=64) if bits == 4 else Float8WeightOnlyConfig()
+            if bits == 4:
+                cfg, label = Int4WeightOnlyConfig(group_size=64), "torchao-int4"
+            elif use_fp8:
+                cfg, label = Float8WeightOnlyConfig(), "torchao-fp8"
+            else:
+                cfg, label = Int8WeightOnlyConfig(), "torchao-int8"
             quantize_(mod.layers, cfg)
-            return f"torchao-{'int4' if bits == 4 else 'fp8'}", bits
+            return label, bits
         except Exception:
             pass
     elif not allow_software:
@@ -549,7 +570,7 @@ def _quantize_stage_module(
                 replaced += 1
     if replaced == 0:
         return "none", 0
-    tag = "native-fp8" if (bits == 8 and device.type == "cuda" and hasattr(torch, "float8_e4m3fn")) else f"native-int{bits}"
+    tag = "native-fp8" if (use_fp8 and hasattr(torch, "float8_e4m3fn")) else f"native-int{bits}"
     return tag, bits
 
 
