@@ -7071,7 +7071,35 @@ function welcomeEngineStatus(m) {
   return ['muted', 'Not installed yet — installs automatically when you download below'];
 }
 
-// The engine row and the button's wording follow the node's state while the second step shows.
+function welcomeFirstModelState() {
+  if (!state) return { status: 'missing', pct: 0 };
+  const targetFile = FIRST_MODEL.file.toLowerCase();
+  const targetRepo = FIRST_MODEL.repo.toLowerCase();
+  const baseRepo = targetRepo.replace(/-gguf$/, '');
+  const matchesText = v => typeof v === 'string' && (v.toLowerCase().includes(targetFile) || v.toLowerCase() === targetRepo || v.toLowerCase() === baseRepo);
+
+  const downloads = state.downloads ?? [];
+  const activeDl = downloads.find(d => isActiveDownload(d) && (matchesText(d.repo) || matchesText(d.file) || matchesText(d.name) || matchesText(d.path)));
+  if (activeDl) {
+    const pct = activeDl.total_bytes ? Math.min(100, Math.round(100 * activeDl.downloaded_bytes / activeDl.total_bytes)) : 0;
+    return { status: 'downloading', pct, verifying: activeDl.status === 'verifying' };
+  }
+  const doneDl = downloads.find(d => d.status === 'completed' && (matchesText(d.repo) || matchesText(d.file) || matchesText(d.name) || matchesText(d.path)));
+  if (doneDl) return { status: 'ready', pct: 100 };
+
+  const inSeeded = (state.seeded_models ?? []).some(m => matchesText(m.path) || matchesText(m.name) || matchesText(m.repository) || matchesText(m.converted_from));
+  if (inSeeded) return { status: 'ready', pct: 100 };
+
+  const inLocal = (state.local_models ?? []).some(m => matchesText(m.name) || matchesText(m.repository) || matchesText(m.converted_from) || matchesText(m.declared_name));
+  if (inLocal) return { status: 'ready', pct: 100 };
+
+  const inManaged = (state.managed_engine?.available_models ?? []).some(m => matchesText(m.path) || matchesText(m.name));
+  if (inManaged) return { status: 'ready', pct: 100 };
+
+  return { status: 'missing', pct: 0 };
+}
+
+// The engine row, model status, and button wording follow the node's state while the second step shows.
 function renderWelcomeEngine() {
   const m = state?.managed_engine;
   const [tone, text] = welcomeEngineStatus(m);
@@ -7083,7 +7111,27 @@ function renderWelcomeEngine() {
     <span class="welcome-card-tags"><span>GGUF</span>${action}</span>
   </div>
   <p class="welcome-status" data-tone="${tone}">${esc(text)}</p>`;
-  $('welcome-download-btn').innerHTML = `↓ ${engineToInstall() ? 'Install engine &amp; download' : 'Download'} ${esc(FIRST_MODEL.name)}<span class="welcome-cta-size">${fmtSize(FIRST_MODEL.bytes)}</span>`;
+
+  const fm = welcomeFirstModelState();
+  const extraTag = fm.status === 'ready'
+    ? '<span class="welcome-ready">✓ Downloaded</span>'
+    : fm.status === 'downloading'
+      ? `<span class="welcome-pill">${fm.verifying ? 'Verifying…' : `Downloading ${fm.pct}%`}</span>`
+      : '';
+  $('welcome-model-tags').innerHTML = FIRST_MODEL.tags.map(tag => `<span>${esc(tag)}</span>`).join('') + extraTag;
+
+  const btn = $('welcome-download-btn');
+  const skipLink = $('welcome-next-btn');
+  if (fm.status === 'ready') {
+    btn.innerHTML = engineToInstall() ? 'Install engine &amp; continue →' : 'Continue →';
+    skipLink.hidden = true;
+  } else if (fm.status === 'downloading') {
+    btn.innerHTML = 'Continue while downloading →';
+    skipLink.hidden = true;
+  } else {
+    btn.innerHTML = `↓ ${engineToInstall() ? 'Install engine &amp; download' : 'Download'} ${esc(FIRST_MODEL.name)}<span class="welcome-cta-size">${fmtSize(FIRST_MODEL.bytes)}</span>`;
+    skipLink.hidden = false;
+  }
 }
 
 function fillWelcomeToggles() {
@@ -7150,6 +7198,13 @@ $('welcome-download-btn').addEventListener('click', async e => {
   button.disabled = true;
   $('welcome-error').hidden = true;
   if (engineToInstall()) installWelcomeEngine();
+  const fm = welcomeFirstModelState();
+  if (fm.status === 'ready' || fm.status === 'downloading') {
+    welcomeStartedDownload = fm.status === 'downloading';
+    button.disabled = false;
+    showWelcomeStep(3);
+    return;
+  }
   try {
     const { repo, revision, file } = FIRST_MODEL;
     const pulled = await api('POST', '/api/models/pull-hf', { repo, revision, file });
