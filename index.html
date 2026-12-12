@@ -970,7 +970,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <option value="safetensors">Safetensors</option>
         <option value="lora">LoRA</option>
       </select>
-      <button type="button" class="filter-pill" id="discover-wanted-toggle" aria-pressed="false">Requested by peers <span class="muted" id="discover-wanted-count">0</span></button>
+      <button type="button" class="filter-pill" id="discover-wanted-toggle" aria-pressed="false" title="Models requested by you or your peers">Requested <span class="muted" id="discover-wanted-count">0</span></button>
       <button type="button" class="filter-pill" id="discover-pf-sync" title="Sync PirateFace weekly BitTorrent magnet index">🧲 Sync magnets</button>
       <span class="spacer"></span>
       <span class="muted" id="discover-count" role="status" aria-live="polite"></span>
@@ -3901,7 +3901,7 @@ async function loadDiscover() {
     discoverItems = res.items ?? [];
     discoverTotal = res.total ?? discoverItems.length;
     discoverHasMore = Boolean(res.has_more);
-    discoverOffset = discoverItems.length;
+    discoverOffset = typeof res.next_offset === 'number' ? res.next_offset : discoverItems.length;
     discoverLoaded = true;
     discoverError = res.hf_error ? `Showing live P2P swarm models only (${res.hf_error})` : '';
     if (discoverSelected && !selectedDiscoverItem()) discoverSelected = null;
@@ -3944,7 +3944,7 @@ async function loadMoreDiscover() {
     const incoming = (res.items ?? []).filter(item => !seen.has(discoverKeyOf(item)));
     discoverItems = [...discoverItems, ...incoming];
     discoverTotal = Math.max(res.total ?? 0, discoverItems.length);
-    discoverOffset += (res.items ?? []).length;
+    discoverOffset = typeof res.next_offset === 'number' ? res.next_offset : (discoverOffset + (res.items ?? []).length);
     discoverHasMore = Boolean(res.has_more) && (res.items ?? []).length > 0;
   } catch (err) {
     if (seq === discoverReqSeq) discoverError = err.message;
@@ -4151,12 +4151,17 @@ function renderDiscover() {
   const rows = sortedDiscoverItems();
   const swarmCount = rows.filter(item => item.swarm_downloadable).length;
   const pfCount = rows.filter(item => item.pirateface).length;
+  const countEl = $('discover-count');
   const countLabel = discoverTotal > rows.length
-    ? `Showing ${rows.length.toLocaleString()} of ${discoverTotal.toLocaleString()}`
+    ? `${rows.length.toLocaleString()} / ${fmtCompact(discoverTotal)}`
     : plural(rows.length, 'result');
-  $('discover-count').textContent = discoverLoading
-    ? 'Searching…'
-    : `${countLabel}${swarmCount ? ` · ${swarmCount} from peers` : ''}${pfCount ? ` · ${pfCount} BitTorrent` : ''}`;
+  const suffix = discoverSource === 'pirateface'
+    ? ''
+    : `${swarmCount ? ` · ${swarmCount} P2P` : ''}${pfCount ? ` · ${pfCount} BT` : ''}`;
+  countEl.textContent = discoverLoading ? 'Searching…' : `${countLabel}${suffix}`;
+  countEl.title = discoverLoading
+    ? ''
+    : `Showing ${rows.length.toLocaleString()} of ${discoverTotal.toLocaleString()} models (${pfCount} BitTorrent${swarmCount ? `, ${swarmCount} from Sidecar peers` : ''})`;
   renderDiscoverAlert();
   part('discover-columns').html = `${headerCells(DISCOVER_COLUMNS, discoverView, 'data-discover-sort')}<th class="fit col-action">Action</th>`;
 
@@ -4423,6 +4428,8 @@ $('discover-head').addEventListener('click', e => {
   if (!key) return;
   discoverView = nextSort(discoverView, key, DISCOVER_DESCENDING_FIRST);
   storage.write(DISCOVER_VIEW_KEY, discoverView);
+  const scroller = $('discover-scroll');
+  if (scroller) scroller.scrollTop = 0;
   renderDiscover();
 });
 $('discover-source').addEventListener('change', e => {

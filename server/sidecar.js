@@ -1092,17 +1092,20 @@ export class Sidecar extends EventEmitter {
     // Paginate through ALL matching entries in the local 139K BitTorrent magnet index.
     let totalMatches = results.length;
     let hasMore = false;
+    let nextOffset = cleanOffset;
     if (this.#pirateface && (cleanSource === 'pirateface' || cleanSource === 'all')) {
       const needed = cleanOffset === 0 ? Math.max(0, pageLimit - results.length) : pageLimit;
       const page = this.#pirateface.searchPage({
         query: cleanQuery,
         format,
-        limit: Math.max(needed + 20, pageLimit),
+        limit: Math.max(needed + 40, pageLimit),
         offset: cleanOffset,
       });
       totalMatches = Math.max(results.length, page.total);
+      let consumed = 0;
       if (needed > 0) {
         for (const item of page.items) {
+          consumed++;
           const key = item.repo.toLowerCase();
           if (seenRepos.has(key)) continue;
           seenRepos.add(key);
@@ -1117,7 +1120,8 @@ export class Sidecar extends EventEmitter {
           if (results.length >= pageLimit) break;
         }
       }
-      hasMore = cleanOffset + results.length < page.total;
+      nextOffset = cleanOffset + consumed;
+      hasMore = nextOffset < page.total;
     }
 
     // Queue 100% P2P Mainline BitTorrent DHT (BEP-33) scrapes in the background for ALL
@@ -1162,6 +1166,7 @@ export class Sidecar extends EventEmitter {
       total: totalMatches,
       has_more: hasMore,
       offset: cleanOffset,
+      next_offset: nextOffset,
       limit: pageLimit,
       hf_error: hfError,
       pirateface: this.#pirateface?.indexStatus() ?? null,
