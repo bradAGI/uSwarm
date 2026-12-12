@@ -326,3 +326,41 @@ test('shardsForLayerRange skips Qwen4 model.visual shards and puts mtp + embed_t
   assert.ok(stage1.shards.includes('shard-embed.safetensors'), 'embed_tokens included on last stage for Native MTP');
   assert.ok(!stage1.shards.includes('shard-vision.safetensors'), 'vision shard skipped on last stage');
 });
+
+test('PirateFaceManager.enrichCounts fetches live seeders/leechers concurrently and reuses cache', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'sidecar-pf-enrich-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  const counts = {
+    'Qwen/Qwen3-32B': { infohash: HASH_A, repoId: 'Qwen/Qwen3-32B', seeders: 11, leechers: 3, magnet: `magnet:?xt=urn:btih:${HASH_A}` },
+    'Org/Small': { infohash: HASH_B, repoId: 'Org/Small', seeders: 2, leechers: 0, magnet: `magnet:?xt=urn:btih:${HASH_B}` },
+  };
+  let fetchCalls = 0;
+  const pf = new PirateFaceManager({
+    dataDir: dir,
+    modelsDir: join(dir, 'models'),
+    fetchFn: async url => {
+      fetchCalls++;
+      const repo = new URL(url).searchParams.get('repo');
+      const data = counts[repo];
+      if (!data) return { ok: false, status: 404, async json() { return {}; } };
+      return { ok: true, status: 200, async json() { return data; } };
+    },
+  });
+  t.after(() => pf.close());
+
+  const first = await pf.enrichCounts(['Qwen/Qwen3-32B', 'Org/Small', 'Org/Missing', 'Qwen/Qwen3-32B'], { concurrency: 3, timeoutMs: 2_000 });
+  assert.equal(fetchCalls, 3, 'deduplicates repeated repos in one batch');
+  assert.deepEqual(first.get('qwen/qwen3-32b')?.seeders, 11);
+  assert.deepEqual(first.get('qwen/qwen3-32b')?.leechers, 3);
+  assert.deepEqual(first.get('org/small')?.seeders, 2);
+  assert.deepEqual(first.get('org/small')?.leechers, 0);
+  assert.equal(first.has('org/missing'), false);
+
+  // Second call reuses cache with 0 network calls for cached repos
+  fetchCalls = 0;
+  const second = await pf.enrichCounts(['Qwen/Qwen3-32B', 'Org/Small'], { concurrency: 3, timeoutMs: 2_000 });
+  assert.equal(fetchCalls, 0);
+  assert.equal(second.get('qwen/qwen3-32b')?.seeders, 11);
+  assert.equal(second.get('org/small')?.seeders, 2);
+});

@@ -466,6 +466,8 @@ export class PirateFaceManager extends EventEmitter {
       bytes_per_second: job.rate_bps,
       upload_bps: job.upload_bps,
       peers: job.peers,
+      seeders: job.seeders ?? null,
+      leechers: job.leechers ?? null,
       files_done: job.files_done,
       files_total: job.files_total,
       path: job.saved_path,
@@ -477,6 +479,74 @@ export class PirateFaceManager extends EventEmitter {
   getEntry(repo) {
     if (!repo) return null;
     return this.#index.get(String(repo).trim().toLowerCase()) ?? null;
+  }
+
+  getCachedCounts(repo) {
+    if (!repo) return null;
+    const cached = this.#lookupCache.get(String(repo).trim().toLowerCase());
+    if (!cached || Date.now() - cached.at >= LOOKUP_TTL_MS || !cached.data) return null;
+    return {
+      seeders: typeof cached.data.seeders === 'number' ? cached.data.seeders : null,
+      leechers: typeof cached.data.leechers === 'number' ? cached.data.leechers : null,
+      infohash: cached.data.infohash ?? null,
+      magnet: cached.data.magnet ?? null,
+      revision: cached.data.revision ?? null,
+    };
+  }
+
+  // Concurrently enriches live BitTorrent seeders & leechers from pirateface.co for a batch of repos.
+  // Cached hits resolve immediately; uncached repos run with bounded concurrency under a soft timeout
+  // so catalog searches stay responsive even if pirateface.co is slow or unreachable.
+  async enrichCounts(repos, { concurrency = 6, timeoutMs = 2_000, maxFetch = 25, signal = null } = {}) {
+    const out = new Map();
+    if (!Array.isArray(repos) || repos.length === 0 || this.#closed) return out;
+
+    const toFetch = [];
+    const seen = new Set();
+    for (const raw of repos) {
+      const clean = typeof raw === 'string' ? raw.trim() : '';
+      if (!isRepoId(clean)) continue;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const cached = this.getCachedCounts(clean);
+      if (cached) {
+        out.set(key, cached);
+      } else if (toFetch.length < maxFetch) {
+        toFetch.push({ key, repo: clean });
+      }
+    }
+    if (toFetch.length === 0) return out;
+
+    const timeoutSignal = timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : null;
+    const effectiveSignal = signal && timeoutSignal
+      ? AbortSignal.any([signal, timeoutSignal])
+      : (signal || timeoutSignal);
+
+    let cursor = 0;
+    const workerCount = Math.min(Math.max(1, concurrency), toFetch.length);
+    const workers = Array.from({ length: workerCount }, async () => {
+      while (cursor < toFetch.length) {
+        if (effectiveSignal?.aborted || this.#closed) break;
+        const { key, repo } = toFetch[cursor++];
+        try {
+          const info = await this.lookupRepo(repo, { signal: effectiveSignal });
+          if (info && !info.from_cache && typeof info.seeders === 'number') {
+            out.set(key, {
+              seeders: info.seeders,
+              leechers: typeof info.leechers === 'number' ? info.leechers : 0,
+              infohash: info.infohash ?? null,
+              magnet: info.magnet ?? null,
+              revision: info.revision ?? null,
+            });
+          }
+        } catch {
+          // Soft timeout or unreachable — keep whatever we already collected.
+        }
+      }
+    });
+    await Promise.all(workers);
+    return out;
   }
 
   search({ query = '', format = 'all', limit = 40 } = {}) {
@@ -506,6 +576,7 @@ export class PirateFaceManager extends EventEmitter {
           commit: entry.commit,
           build: entry.build,
           seeders: null,
+          leechers: null,
         },
       });
       if (results.length >= limit) break;
@@ -719,6 +790,8 @@ export class PirateFaceManager extends EventEmitter {
     let resolvedRepo = null;
     let resolvedRevision = 'main';
     let expectedSha = new Map();
+    let initialSeeders = null;
+    let initialLeechers = null;
 
     if (magnet) {
       const parsed = parseRawMagnet(magnet);
@@ -737,6 +810,8 @@ export class PirateFaceManager extends EventEmitter {
         throw new Error(`${clean} is not listed on PirateFace`);
       }
       if (info.revision && HEX_40.test(info.revision)) resolvedRevision = info.revision.toLowerCase();
+      if (typeof info.seeders === 'number') initialSeeders = info.seeders;
+      if (typeof info.leechers === 'number') initialLeechers = info.leechers;
       infohash = normalizeInfohash(info.infohash) || parseRawMagnet(info.magnet || '')?.infohash;
       for (const f of info.files || []) {
         if (f?.path && f?.sha256 && SHA256_HEX.test(f.sha256)) {
@@ -780,6 +855,8 @@ export class PirateFaceManager extends EventEmitter {
       rate_bps: 0,
       upload_bps: 0,
       peers: 0,
+      seeders: initialSeeders,
+      leechers: initialLeechers,
       files_done: 0,
       files_total: 0,
       saved_path: null,

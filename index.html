@@ -977,6 +977,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <label class="field"><span>Sort</span>
         <select id="discover-sort" class="select-sm" aria-label="Sort results">
           <option value="downloads">Downloads</option>
+          <option value="seeders">Seeds</option>
           <option value="likes">Likes</option>
           <option value="lastModified">Updated</option>
         </select>
@@ -3135,7 +3136,7 @@ function transfersPanel(row) {
       <td class="fit">${esc(new Date(item.started_at).toLocaleTimeString())}</td>
     </tr>`;
   }).join('')}</tbody></table>` : '';
-  const downloadsTable = downloads.length ? `<table><thead><tr><th>Model download</th><th class="fit">Source</th><th class="fit">Progress</th><th class="fit num">Speed</th><th class="fit num">Peers</th><th class="fit">Action</th></tr></thead><tbody>${downloads.map(dl => {
+  const downloadsTable = downloads.length ? `<table><thead><tr><th>Model download</th><th class="fit">Source</th><th class="fit">Progress</th><th class="fit num">Speed</th><th class="fit num">Seeds</th><th class="fit num">Leechers</th><th class="fit">Action</th></tr></thead><tbody>${downloads.map(dl => {
     const pct = dl.total_bytes ? Math.min(100, Math.round(100 * dl.downloaded_bytes / dl.total_bytes)) : 0;
     const sourceBadge = dl.source === 'huggingface'
       ? '<span class="tag" title="Verified HTTPS pull from Hugging Face (auto-seeds to P2P swarm)">HF HTTPS</span>'
@@ -3158,12 +3159,23 @@ function transfersPanel(row) {
       progress = `<span class="state" data-tone="${dl.status === 'failed' ? 'err' : ''}">${dl.status === 'failed' ? esc(dl.error ?? 'Failed') : 'Canceled'}</span>`;
       action = `<button type="button" class="btn btn-sm" data-download-dismiss="${esc(dl.model_id)}">Dismiss</button>`;
     }
+    const seedVal = dl.source === 'huggingface'
+      ? '<span class="muted">HF</span>'
+      : typeof dl.seeders === 'number'
+        ? (dl.seeders > 0 ? `<span class="verified">${fmtCompact(dl.seeders)}</span>` : '<span class="muted">0</span>')
+        : dl.peers > 0
+          ? `<span class="verified">${fmtCompact(dl.peers)}</span>`
+          : '<span class="muted">—</span>';
+    const leechVal = dl.source === 'pirateface' && typeof dl.leechers === 'number'
+      ? (dl.leechers > 0 ? `<span class="mono">${fmtCompact(dl.leechers)}</span>` : '<span class="muted">0</span>')
+      : '<span class="muted">—</span>';
     return `<tr>
       <td title="${esc(dl.model_id)}">${esc(dl.name)}</td>
       <td class="fit">${sourceBadge}</td>
       <td class="fit">${progress}</td>
       <td class="fit num">${dl.bytes_per_second ? `${fmtSize(dl.bytes_per_second)}/s` : '—'}</td>
-      <td class="fit num">${dl.source === 'huggingface' ? 'HF' : (dl.peers || '—')}</td>
+      <td class="fit num">${seedVal}</td>
+      <td class="fit num">${leechVal}</td>
       <td class="fit">${action}</td>
     </tr>`;
   }).join('')}</tbody></table>` : '';
@@ -3900,6 +3912,19 @@ async function inspectDiscoverRepo(repo, revision = 'main', force = false) {
   try {
     const data = await api('GET', `/api/models/hf-files?repo=${encodeURIComponent(repo)}&revision=${encodeURIComponent(revision)}`);
     discoverFilesCache.set(key, { loading: false, data, error: null });
+    if (data?.pirateface) {
+      const row = discoverItems.find(item => item.repo?.toLowerCase() === repo.toLowerCase());
+      if (row) {
+        row.pirateface = { ...(row.pirateface ?? {}), ...data.pirateface };
+        const btSeeders = typeof row.pirateface.seeders === 'number' ? row.pirateface.seeders : null;
+        const btLeechers = typeof row.pirateface.leechers === 'number' ? row.pirateface.leechers : null;
+        const swarmPeers = row.swarm_downloadable ? (row.swarm_peers || 0) : 0;
+        row.seeders = (btSeeders !== null || swarmPeers > 0) ? (btSeeders ?? 0) + swarmPeers : null;
+        row.leechers = btLeechers;
+        renderDiscover();
+        return;
+      }
+    }
   } catch (err) {
     discoverFilesCache.set(key, { loading: false, data: null, error: err.message });
   }
@@ -4000,6 +4025,10 @@ function mergeLiveSwarmIntoDiscover() {
       if (sw.file_bytes) item.file_bytes = sw.file_bytes;
     }
     if (item.swarm_model_id && localIds.has(item.swarm_model_id)) item.local = true;
+    const btSeeders = typeof item.pirateface?.seeders === 'number' ? item.pirateface.seeders : null;
+    const swarmPeers = item.swarm_downloadable ? (item.swarm_peers || 0) : 0;
+    item.seeders = (btSeeders !== null || swarmPeers > 0) ? (btSeeders ?? 0) + swarmPeers : null;
+    if (typeof item.pirateface?.leechers === 'number') item.leechers = item.pirateface.leechers;
   }
 }
 
@@ -4079,10 +4108,42 @@ function renderDiscover() {
     } else {
       action = '—';
     }
+    const btSeeders = typeof item.pirateface?.seeders === 'number' ? item.pirateface.seeders : null;
+    const swarmPeers = item.swarm_downloadable ? (item.swarm_peers || 0) : 0;
+    const totalSeeds = typeof item.seeders === 'number'
+      ? item.seeders
+      : (btSeeders !== null || swarmPeers > 0 ? (btSeeders ?? 0) + swarmPeers : null);
+    const totalLeechers = typeof item.leechers === 'number'
+      ? item.leechers
+      : (typeof item.pirateface?.leechers === 'number' ? item.pirateface.leechers : null);
+    const seedTitleParts = [];
+    if (btSeeders !== null) seedTitleParts.push(`${btSeeders.toLocaleString()} BitTorrent ${btSeeders === 1 ? 'seeder' : 'seeders'}`);
+    if (swarmPeers > 0) seedTitleParts.push(`${swarmPeers.toLocaleString()} Sidecar ${swarmPeers === 1 ? 'peer' : 'peers'}`);
+    if (item.pirateface && btSeeders === 0) seedTitleParts.push('Hugging Face HTTP web-seed ready');
+    const seedsTitle = seedTitleParts.length
+      ? seedTitleParts.join(' + ')
+      : item.pirateface
+        ? 'PirateFace BitTorrent magnet (click row to check live seeders)'
+        : 'Not yet seeded on BitTorrent or connected peers';
+    const seedsCell = totalSeeds === null
+      ? '<span class="muted">—</span>'
+      : totalSeeds > 0
+        ? `<span class="verified">${fmtCompact(totalSeeds)}</span>`
+        : '<span class="muted">0</span>';
+    const leechersTitle = totalLeechers === null
+      ? 'No live BitTorrent leecher count'
+      : `${totalLeechers.toLocaleString()} BitTorrent ${totalLeechers === 1 ? 'leecher' : 'leechers'} currently downloading`;
+    const leechersCell = totalLeechers === null
+      ? '<span class="muted">—</span>'
+      : totalLeechers > 0
+        ? `<span class="mono">${fmtCompact(totalLeechers)}</span>`
+        : '<span class="muted">0</span>';
     return `<tr data-dkey="${esc(key)}" aria-selected="${selected}">
       <td class="name" title="${esc(item.repo ?? item.name)}">${esc(item.repo ?? item.name)}</td>
       <td class="fit">${sourceBadge}</td>
       <td class="fit">${formatBadge}</td>
+      <td class="fit num" title="${esc(seedsTitle)}">${seedsCell}</td>
+      <td class="fit num" title="${esc(leechersTitle)}">${leechersCell}</td>
       <td class="fit wide">${esc(item.license ?? '—')}</td>
       <td class="fit num wide">${fmtCompact(item.downloads)}</td>
       <td class="fit num wide">${fmtCompact(item.likes)}</td>
@@ -4117,9 +4178,12 @@ function renderDiscoverDetail() {
     return;
   }
   const dl = discoverDownloadFor(item);
+  const seedBadge = typeof item.seeders === 'number' || typeof item.leechers === 'number'
+    ? `<span class="state" data-tone="${(item.seeders ?? 0) > 0 ? 'ok' : ''}">${plural(item.seeders ?? 0, 'seed')}${typeof item.leechers === 'number' ? ` · ${plural(item.leechers, 'leecher')}` : ''}</span>`
+    : '';
   const swarmNote = item.swarm_downloadable
-    ? `<span class="state" data-tone="ok">Available from ${plural(item.swarm_peers || 1, 'peer')}</span>`
-    : '<span class="muted">Downloads verified files and seeds to peers once saved.</span>';
+    ? (seedBadge || `<span class="state" data-tone="ok">Available from ${plural(item.swarm_peers || 1, 'peer')}</span>`)
+    : (seedBadge || '<span class="muted">Downloads verified files and seeds to peers once saved.</span>');
   const hfLink = item.repo
     ? `<a class="btn btn-sm" href="https://huggingface.co/${encodeURI(item.repo)}" target="_blank" rel="noopener noreferrer">Hugging Face ↗</a>`
     : '';

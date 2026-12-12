@@ -86,3 +86,18 @@ test('Files, Wanted, and Leaderboard column definitions sort accurately', () => 
   assert.deepEqual(sortedBy(lb, peerCol, false).map(r => r.label), ['Amy', 'Zed']);
   assert.equal(compareValues('file2', 'file10') < 0, true);
 });
+
+test('Discover Seeds and Leechers columns sort descending-first with nulls last', () => {
+  assert.equal(DISCOVER_DESCENDING_FIRST.has('seeders'), true);
+  assert.equal(DISCOVER_DESCENDING_FIRST.has('leechers'), true);
+  const rows = [
+    { repo: 'org/none', seeders: null, leechers: null },
+    { repo: 'org/low', seeders: 2, leechers: 5 },
+    { repo: 'org/high', seeders: 14, leechers: 1 },
+    { repo: 'org/zero', seeders: 0, leechers: 0 },
+  ];
+  const seedCol = DISCOVER_COLUMNS.find(c => c.key === 'seeders');
+  const leechCol = DISCOVER_COLUMNS.find(c => c.key === 'leechers');
+  assert.deepEqual(sortedBy(rows, seedCol, true).map(r => r.repo), ['org/high', 'org/low', 'org/zero', 'org/none']);
+  assert.deepEqual(sortedBy(rows, leechCol, true).map(r => r.repo), ['org/low', 'org/high', 'org/zero', 'org/none']);
+});

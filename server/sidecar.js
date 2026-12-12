@@ -870,8 +870,11 @@ export class Sidecar extends EventEmitter {
             commit: null,
             build: null,
             seeders: null,
+            leechers: null,
             raw_magnet: true,
           },
+          seeders: null,
+          leechers: null,
         }],
         hf_error: null,
         pirateface: this.#pirateface?.indexStatus() ?? null,
@@ -890,7 +893,16 @@ export class Sidecar extends EventEmitter {
     const pfAttach = repo => {
       if (!repo || !this.#pirateface) return null;
       const entry = this.#pirateface.getEntry(repo);
-      return entry ? { infohash: entry.infohash, magnet: entry.magnet, commit: entry.commit, build: entry.build, seeders: null } : null;
+      const cached = this.#pirateface.getCachedCounts(repo);
+      if (!entry && !cached) return null;
+      return {
+        infohash: cached?.infohash ?? entry?.infohash ?? null,
+        magnet: cached?.magnet ?? entry?.magnet ?? null,
+        commit: cached?.revision ?? entry?.commit ?? null,
+        build: entry?.build ?? null,
+        seeders: cached?.seeders ?? null,
+        leechers: cached?.leechers ?? null,
+      };
     };
 
     const localRepos = new Set();
@@ -946,9 +958,10 @@ export class Sidecar extends EventEmitter {
 
     let hfItems = [];
     let hfError = null;
+    const hfSort = sort === 'seeders' || sort === 'leechers' ? 'downloads' : sort;
     if (cleanSource !== 'swarm' && cleanSource !== 'pirateface') {
       try {
-        hfItems = await searchHfModels({ query: cleanQuery, format, sort, limit, hubUrl: this.#hubUrl, signal });
+        hfItems = await searchHfModels({ query: cleanQuery, format, sort: hfSort, limit, hubUrl: this.#hubUrl, signal });
       } catch (e) {
         hfError = e.message;
       }
@@ -1073,6 +1086,56 @@ export class Sidecar extends EventEmitter {
           });
         }
       }
+    }
+
+    // Enrich live BitTorrent seeders & leechers counts for PirateFace-listed results.
+    const allowLivePf = Boolean(this.#pirateface)
+      && !this.#settings.get('privacy_relay_only')
+      && ((this.#settings.get('dht_bootstrap')?.length ?? 0) > 0 || (this.#settings.get('nostr_relays')?.length ?? 0) > 0);
+    if (allowLivePf) {
+      const reposToEnrich = results
+        .filter(item => item.repo && item.pirateface)
+        .map(item => item.repo);
+      if (reposToEnrich.length > 0) {
+        const liveCounts = await this.#pirateface.enrichCounts(reposToEnrich, {
+          concurrency: 6,
+          timeoutMs: 2_000,
+          maxFetch: 25,
+          signal,
+        });
+        for (const item of results) {
+          if (!item.repo) continue;
+          const live = liveCounts.get(item.repo.toLowerCase());
+          if (live) {
+            item.pirateface = {
+              ...(item.pirateface ?? {}),
+              infohash: live.infohash ?? item.pirateface?.infohash ?? null,
+              magnet: live.magnet ?? item.pirateface?.magnet ?? null,
+              commit: live.revision ?? item.pirateface?.commit ?? null,
+              seeders: live.seeders,
+              leechers: live.leechers,
+            };
+          }
+        }
+      }
+    }
+
+    for (const item of results) {
+      const btSeeders = typeof item.pirateface?.seeders === 'number' ? item.pirateface.seeders : null;
+      const btLeechers = typeof item.pirateface?.leechers === 'number' ? item.pirateface.leechers : null;
+      const swarmPeers = item.swarm_downloadable ? (item.swarm_peers || 0) : 0;
+      item.seeders = (btSeeders !== null || swarmPeers > 0) ? (btSeeders ?? 0) + swarmPeers : null;
+      item.leechers = btLeechers;
+    }
+
+    if (sort === 'seeders' || sort === 'leechers') {
+      const field = sort;
+      results.sort((a, b) => {
+        const av = typeof a[field] === 'number' ? a[field] : -1;
+        const bv = typeof b[field] === 'number' ? b[field] : -1;
+        if (bv !== av) return bv - av;
+        return (b.downloads ?? 0) - (a.downloads ?? 0);
+      });
     }
 
     return { items: results, hf_error: hfError, pirateface: this.#pirateface?.indexStatus() ?? null };
