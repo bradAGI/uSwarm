@@ -264,7 +264,7 @@ async function openClusterSettings(t, node) {
   const skip = page.locator('#welcome-skip-btn');
   if (await skip.isVisible()) await skip.click();
   await page.locator('#nav [data-view="swarms"]').click();
-  await page.locator('#swarms-tb-pair').click();
+  await page.locator('#swarms-tb-connect').click();
   await page.locator('#nav [data-view="pool"]').click();
   await page.locator('#pool-tabs [data-pool-tab="advanced"]').click();
   await page.locator('#legacy-rpc-details > summary').click();

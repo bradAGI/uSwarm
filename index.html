@@ -130,7 +130,9 @@ h3 { font: 600 11px var(--sans); letter-spacing: 0.06em; text-transform: upperca
 #toolbar-update[data-state="downloading"] { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: var(--accent-glow); color: var(--accent); font-weight: 600; }
 
 /* --- Tables: classic uTorrent dense transfer list --- */
-table { width: 100%; border-collapse: collapse; background: var(--bg-surface); font-variant-numeric: tabular-nums; }
+table { width: 100%; border-collapse: collapse; background: var(--bg-surface); font-variant-numeric: tabular-nums; cursor: default; user-select: none; }
+table button, table a, table input, table select, table label { cursor: pointer; }
+table input[type="text"], table input[type="number"], table input[type="search"] { cursor: text; user-select: text; }
 th { position: sticky; top: 0; z-index: 1; height: 24px; padding: 0 8px; background: var(--bg-raised); border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); color: var(--text-secondary); font-size: 11px; font-weight: 600; text-align: left; white-space: nowrap; }
 td { height: var(--row); padding: 0 8px; border-bottom: 0; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 0; }
 td.fit, th.fit { width: 1%; max-width: none; }
@@ -805,9 +807,8 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 <header id="toolbar">
   <button class="btn btn-primary" id="chat-selected" data-views="models" aria-label="Chat with model" disabled>▶ <span>Chat with model</span></button>
   <button class="btn" id="models-get-btn" data-views="models" aria-label="Get models">↓ <span>Get models</span></button>
-  <button class="btn btn-primary" id="swarms-tb-create" data-views="swarms" aria-label="Create swarm">＋ <span>Create swarm</span></button>
-  <button class="btn" id="swarms-tb-join" data-views="swarms" aria-label="Join with invite"><span>Join with invite…</span></button>
-  <button class="btn" id="swarms-tb-pair" data-views="swarms" aria-label="Pair my device"><span>＋ Pair device</span></button>
+  <button class="btn btn-primary" id="swarms-tb-create" data-views="swarms" aria-label="New private swarm">＋ <span>New private swarm</span></button>
+  <button class="btn" id="swarms-tb-connect" data-views="swarms" aria-label="Connect device or join invite">＋ <span>Connect / Join</span></button>
   <button class="btn labeled" id="chat-clear" data-views="chat" title="Remove every message of this conversation">✕ <span>Clear chat</span></button>
   <span class="spacer"></span>
   <input type="search" id="list-search" data-views="models peers" placeholder="Filter… (/)" aria-label="Filter models or peers" aria-keyshortcuts="/" spellcheck="false" autocomplete="off">
@@ -997,20 +998,23 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <span class="spacer"></span>
       <button type="button" class="btn btn-sm" id="swarms-create-close">Cancel</button>
     </div>
-    <div class="strip" id="swarms-join-bar" hidden>
-      <input type="text" id="g-invite-in" placeholder="Paste sidecar-invite:…" spellcheck="false" autocomplete="off" style="flex:1;max-width:440px">
-      <button type="button" class="btn btn-sm btn-primary" id="g-join">Join swarm</button>
-      <span class="spacer"></span>
-      <button type="button" class="btn btn-sm" id="swarms-join-close">Cancel</button>
-    </div>
-    <div class="strip" id="cluster-pair-drawer" hidden>
-      <button type="button" class="btn btn-sm" id="cluster-show-code">Show 6-digit code</button>
-      <strong class="mono" id="cluster-code"></strong>
-      <span class="toolbar-sep"></span>
-      <select id="cluster-pair-peer" class="select-sm" aria-label="Connected machine"></select>
-      <input type="text" id="cluster-pair-code" placeholder="6-digit code" spellcheck="false" autocomplete="off" style="width:130px">
-      <button type="button" class="btn btn-sm btn-primary" id="cluster-pair">Pair</button>
-      <span class="spacer"></span>
+    <div class="strip" id="swarms-connect-bar" hidden>
+      <span class="share-seg" id="swarms-connect-mode" role="group" aria-label="Connect method">
+        <button type="button" data-connect-mode="pair" aria-pressed="true">Pair my device</button>
+        <button type="button" data-connect-mode="invite" aria-pressed="false">Paste invite</button>
+      </span>
+      <span class="inline" id="cluster-pair-drawer" style="gap:6px;flex:1">
+        <button type="button" class="btn btn-sm" id="cluster-show-code">Show 6-digit code</button>
+        <strong class="mono" id="cluster-code"></strong>
+        <span class="toolbar-sep"></span>
+        <select id="cluster-pair-peer" class="select-sm" aria-label="Connected machine"></select>
+        <input type="text" id="cluster-pair-code" placeholder="6-digit code" spellcheck="false" autocomplete="off" style="width:120px">
+        <button type="button" class="btn btn-sm btn-primary" id="cluster-pair">Pair</button>
+      </span>
+      <span class="inline" id="swarms-join-bar" style="gap:6px;flex:1" hidden>
+        <input type="text" id="g-invite-in" placeholder="Paste sidecar-invite:…" spellcheck="false" autocomplete="off" style="flex:1;max-width:440px">
+        <button type="button" class="btn btn-sm btn-primary" id="g-join">Join swarm</button>
+      </span>
       <button type="button" class="btn btn-sm" id="cluster-pair-close">Done</button>
     </div>
     <div class="scroll">
@@ -1018,11 +1022,11 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <thead>
           <tr>
             <th>Swarm</th>
-            <th class="fit">Type</th>
-            <th class="fit num">Members</th>
-            <th class="fit num">Models shared</th>
+            <th class="fit">Access</th>
+            <th class="fit num">Online</th>
+            <th class="fit num">Models</th>
             <th class="fit">Status</th>
-            <th class="fit num">Joined</th>
+            <th class="fit">Action</th>
           </tr>
         </thead>
         <tbody id="swarms-tbody" tabindex="0" aria-label="Swarms"></tbody>
@@ -2134,10 +2138,10 @@ const NAV = [
   { view: 'models', filter: 'local', icon: 'local', label: 'On this device', brief: 'On this device', sub: true, count: () => modelRows().filter(MODEL_FILTERS.local).length },
   { view: 'models', filter: 'network', icon: 'network', label: 'On the network', brief: 'On the network', sub: true, count: () => modelRows().filter(MODEL_FILTERS.network).length },
   { view: 'discover', icon: 'discover', label: 'Get Models', short: 'Get Models', status: () => { const n = (state?.downloads ?? []).filter(isActiveDownload).length; return n ? `${n} ↓` : ''; } },
-  { heading: 'Network' },
-  { view: 'swarms', icon: 'swarms', label: 'Swarms', count: () => (state.settings.public_network ? 1 : 0) + (state.groups?.length ?? 0) },
+  { heading: 'Swarms' },
   { view: 'pool', icon: 'pool', label: 'GPU Pool', short: 'GPU Pool', status: poolNavStatus },
-  { view: 'peers', icon: 'peers', label: 'Peers', count: () => state.peers.length },
+  { view: 'swarms', icon: 'swarms', label: 'Friends & Devices', short: 'Friends', sub: true, count: () => (state.settings.public_network ? 1 : 0) + (state.groups?.length ?? 0) },
+  { view: 'peers', icon: 'peers', label: 'Peers', sub: true, count: () => state.peers.length },
   { divider: true },
   { view: 'settings', icon: 'settings', label: 'Settings' },
 ];
@@ -6656,7 +6660,17 @@ function renderCluster() {
   if (selectedPeer && strangers.some(peer => peer.peer_id === selectedPeer)) $('cluster-pair-peer').value = selectedPeer;
   $('cluster-code').textContent = cluster.pairing ? `${cluster.pairing.code} (expires ${new Date(cluster.pairing.expires_at).toLocaleTimeString()})` : '';
   const showPair = pairDrawerOpen || Boolean(cluster.pairing);
-  $('cluster-pair-drawer').hidden = !showPair;
+  const connectBar = $('swarms-connect-bar');
+  if (connectBar && showPair) {
+    connectBar.hidden = false;
+    $('cluster-pair-drawer').hidden = false;
+    $('swarms-join-bar').hidden = true;
+    for (const b of $('swarms-connect-mode').querySelectorAll('[data-connect-mode]')) {
+      b.setAttribute('aria-pressed', String(b.dataset.connectMode === 'pair'));
+    }
+  } else if (connectBar && $('swarms-join-bar').hidden) {
+    connectBar.hidden = true;
+  }
 
   // Swarm selector (1 model = 1 swarm — Auto, Public Swarm, My paired devices, or any Private Group)
   const swarmSel = $('c-pipeline_swarm');
@@ -6992,17 +7006,41 @@ $('pool-lend-seg').addEventListener('click', e => {
   else if (mode === 'private') saveCluster({ pipeline_helper: true, pipeline_public_helper: false });
   else if (mode === 'public') saveCluster({ pipeline_helper: true, pipeline_public_helper: true });
 });
-$('swarms-tb-pair').addEventListener('click', () => {
-  selectedSwarmId = 'devices';
-  pairDrawerOpen = !pairDrawerOpen;
+let swarmsConnectMode = 'pair';
+function openSwarmsConnect(mode = 'pair', toggle = false) {
+  const bar = $('swarms-connect-bar');
   $('swarms-create-bar').hidden = true;
-  $('swarms-join-bar').hidden = true;
-  renderGroups();
-  renderCluster();
-  if (pairDrawerOpen) $('cluster-pair-code')?.focus();
+  if (toggle && !bar.hidden && swarmsConnectMode === mode) {
+    bar.hidden = true;
+    pairDrawerOpen = false;
+    return;
+  }
+  swarmsConnectMode = mode;
+  bar.hidden = false;
+  pairDrawerOpen = mode === 'pair';
+  $('cluster-pair-drawer').hidden = mode !== 'pair';
+  $('swarms-join-bar').hidden = mode !== 'invite';
+  for (const b of $('swarms-connect-mode').querySelectorAll('[data-connect-mode]')) {
+    b.setAttribute('aria-pressed', String(b.dataset.connectMode === mode));
+  }
+  if (mode === 'pair') {
+    selectedSwarmId = 'devices';
+    renderGroups();
+    renderCluster();
+    $('cluster-pair-code')?.focus();
+  } else {
+    $('g-invite-in')?.focus();
+  }
+}
+$('swarms-tb-connect').addEventListener('click', () => openSwarmsConnect(swarmsConnectMode, true));
+$('swarms-connect-mode').addEventListener('click', e => {
+  const mode = e.target.closest('[data-connect-mode]')?.dataset.connectMode;
+  if (mode) openSwarmsConnect(mode, false);
 });
 $('cluster-pair-close').addEventListener('click', () => {
   pairDrawerOpen = false;
+  $('swarms-connect-bar').hidden = true;
+  $('swarms-join-bar').hidden = true;
   renderCluster();
 });
 $('cluster-show-code').addEventListener('click', async () => {
@@ -7342,17 +7380,17 @@ function renderGroups() {
       <td><strong>Public Swarm</strong></td>
       <td class="fit">Open network</td>
       <td class="fit num">${state.peers.length}</td>
-      <td class="fit num">${pubSharedCount} of yours · ${state.network_models?.length ?? 0} peers</td>
-      <td class="fit"><span class="state" data-tone="${pubOn ? 'ok' : ''}">${pubOn ? 'Connected' : 'Paused (private only)'}</span></td>
-      <td class="fit num"><input type="checkbox" id="g-public_network" aria-label="Join Public Swarm"${pubOn ? ' checked' : ''}></td>
+      <td class="fit num">${pubSharedCount + (state.network_models?.length ?? 0)}</td>
+      <td class="fit"><span class="state" data-tone="${pubOn ? 'ok' : ''}">${pubOn ? 'Connected' : 'Paused'}</span></td>
+      <td class="fit"><span class="inline" style="gap:6px"><label class="inline" style="gap:4px;font-size:12px"><input type="checkbox" id="g-public_network" aria-label="Join Public Swarm"${pubOn ? ' checked' : ''}> On</label><button type="button" class="btn btn-sm" data-swarm-pool="public">⚡ Pool →</button></span></td>
     </tr>`,
     `<tr data-swarm-id="devices" aria-selected="${selectedSwarmId === 'devices'}">
       <td><strong>My Devices</strong></td>
       <td class="fit">6-digit code</td>
       <td class="fit num">${pairedOnline + 1} / ${pairedMachines.length + 1}</td>
-      <td class="fit num">All local &amp; pooled</td>
+      <td class="fit num">All</td>
       <td class="fit"><span class="state" data-tone="ok">${pairedOnline ? `${pairedOnline} online` : 'Ready'}</span></td>
-      <td class="fit num"><span class="muted">Owner</span></td>
+      <td class="fit"><span class="inline" style="gap:6px"><button type="button" class="btn btn-sm" data-devices-pair-open>Pair</button><button type="button" class="btn btn-sm" data-swarm-pool="private">⚡ Pool →</button></span></td>
     </tr>`,
     ...state.groups.map(group => {
       const online = group.members.filter(m => m.is_self || m.connected).length;
@@ -7360,9 +7398,9 @@ function renderGroups() {
         <td><strong>${esc(group.name)}</strong></td>
         <td class="fit">Private invite</td>
         <td class="fit num">${online} / ${group.members.length}</td>
-        <td class="fit num">${plural(group.shared_models.length, 'model')}</td>
+        <td class="fit num">${group.shared_models.length}</td>
         <td class="fit"><span class="state" data-tone="ok">Connected</span></td>
-        <td class="fit num"><span class="muted">Member</span></td>
+        <td class="fit"><span class="inline" style="gap:6px">${group.owner ? `<button type="button" class="btn btn-sm" data-swarm-invite-row="${esc(group.group_id)}">Invite</button>` : ''}<button type="button" class="btn btn-sm" data-swarm-pool="${esc(group.group_id)}">⚡ Pool →</button></span></td>
       </tr>`;
     }),
   ];
@@ -7384,20 +7422,33 @@ async function groupAction(method, path, body, done) {
 }
 
 $('swarms-tb-create').addEventListener('click', () => {
-  $('swarms-join-bar').hidden = true;
+  $('swarms-connect-bar').hidden = true;
+  pairDrawerOpen = false;
   $('swarms-create-bar').hidden = !$('swarms-create-bar').hidden;
   if (!$('swarms-create-bar').hidden) $('g-new-name').focus();
 });
 $('swarms-create-close').addEventListener('click', () => { $('swarms-create-bar').hidden = true; });
-$('swarms-tb-join').addEventListener('click', () => {
-  $('swarms-create-bar').hidden = true;
-  $('swarms-join-bar').hidden = !$('swarms-join-bar').hidden;
-  if (!$('swarms-join-bar').hidden) $('g-invite-in').focus();
-});
-$('swarms-join-close').addEventListener('click', () => { $('swarms-join-bar').hidden = true; });
 
-$('swarms-tbody').addEventListener('click', e => {
-  if (e.target.id === 'g-public_network') return;
+$('swarms-tbody').addEventListener('click', async e => {
+  if (e.target.id === 'g-public_network' || e.target.closest('label')?.querySelector('#g-public_network')) return;
+  const poolScope = e.target.closest('[data-swarm-pool]')?.dataset.swarmPool;
+  if (poolScope) {
+    await saveCluster({ pipeline_swarm: poolScope });
+    switchView('pool');
+    return;
+  }
+  if (e.target.closest('[data-devices-pair-open]')) {
+    openSwarmsConnect('pair', false);
+    return;
+  }
+  const inviteRow = e.target.closest('[data-swarm-invite-row]')?.dataset.swarmInviteRow;
+  if (inviteRow) {
+    selectedSwarmId = inviteRow;
+    invitingGroup = inviteRow;
+    swarmsPaneControl.expand();
+    renderGroups();
+    return;
+  }
   const tr = e.target.closest('tr[data-swarm-id]');
   if (!tr) return;
   selectedSwarmId = tr.dataset.swarmId;
@@ -7445,6 +7496,7 @@ $('g-join').addEventListener('click', async () => {
   const joined = await groupAction('POST', '/api/groups/join', { invite: $('g-invite-in').value.trim() }, 'Joined swarm');
   if (joined) {
     $('g-invite-in').value = '';
+    $('swarms-connect-bar').hidden = true;
     $('swarms-join-bar').hidden = true;
     const newest = state.groups.at(-1);
     if (newest) selectedSwarmId = newest.group_id;
