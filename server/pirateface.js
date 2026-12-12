@@ -1746,6 +1746,23 @@ export class PirateFaceManager extends EventEmitter {
     for (const hash of [...this.#seeds.keys()]) this.#stopSeed(hash);
   }
 
+  stopSeedByPath(targetPath) {
+    if (!targetPath) return;
+    const norm = resolve(targetPath);
+    for (const [hash, rec] of [...this.#seeds.entries()]) {
+      const seedPath = rec.path ? resolve(rec.path) : '';
+      if (seedPath === norm || seedPath.startsWith(`${norm}/`) || seedPath.startsWith(`${norm}\\`)) {
+        this.#stopSeed(hash);
+      }
+    }
+    for (const [id, job] of [...this.#downloads.entries()]) {
+      const saved = job.saved_path ? resolve(job.saved_path) : '';
+      if (saved === norm || saved.startsWith(`${norm}/`) || saved.startsWith(`${norm}\\`)) {
+        this.dismiss(id);
+      }
+    }
+  }
+
   // Reconciles active BitTorrent seeds with current sharing/privacy settings & local library models.
   async syncSeeding(localModels = []) {
     if (this.#closed || !this.#maySeed()) {

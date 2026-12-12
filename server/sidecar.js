@@ -1,4 +1,6 @@
 import { EventEmitter } from 'node:events';
+import { readdir, realpath, rm } from 'node:fs/promises';
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 import { ACTIVITY_PERIODS, activityRows, dayOf, periodStart } from '../lib/activity.js';
@@ -182,6 +184,7 @@ export class Sidecar extends EventEmitter {
       .filter(model => !local.has(model.model_id))
       .map(model => {
         const license = this.#licenses(model);
+        const localPath = this.#managedPathOf(model);
         return {
           ...model,
           license,
@@ -189,6 +192,8 @@ export class Sidecar extends EventEmitter {
           public_override: this.#settings.get('public_override').includes(model.name),
           seeding: this.#network.seeds(model),
           seeding_publicly: this.#network.seedsPublicly(model),
+          local_path: localPath,
+          deletable: Boolean(localPath),
         };
       });
     const peers = this.#network.peers();
@@ -270,6 +275,7 @@ export class Sidecar extends EventEmitter {
     const served = onNetwork.find(other => other.model_id === model.model_id);
     const typicalPrice = served?.typical_price ?? null;
     const supportersOf = offers => offers.map(({ peer_id, standing }) => ({ peer_id, standing }));
+    const localPath = this.#managedPathOf(model);
     return {
       ...model,
       loaded: this.#loaded.of(model),
@@ -277,6 +283,8 @@ export class Sidecar extends EventEmitter {
       shared: this.#network.offers(model),
       shared_publicly: this.#network.offersPublicly(model),
       public_override: this.#settings.get('public_override').includes(model.name),
+      local_path: localPath,
+      deletable: Boolean(localPath),
       price,
       // What the price would start from without an owner's price of its own (`settings.model_base_prices`).
       suggested_price: suggestedPrice(model.facts.active_bytes),
@@ -1314,6 +1322,120 @@ export class Sidecar extends EventEmitter {
     }
     const result = this.#network.findModel(query.trim());
     return { ...result, state: this.state() };
+  }
+
+  // Returns the top-level file/folder inside `models_dir` that owns `model`'s weights, or null
+  // for models served from external engines/folders outside Sidecar's managed `models_dir`.
+  #managedPathOf(model) {
+    const modelsDir = this.#library?.modelsDir() ?? this.#transfers?.modelsDir() ?? null;
+    if (!modelsDir || !model) return null;
+    const root = resolve(modelsDir);
+    const candidates = [
+      model.facts?.source?.path,
+      model.facts?.source?.paths?.[0],
+      model.seeded_only && model.name ? join(root, model.name) : null,
+    ].filter(p => typeof p === 'string' && p.trim());
+    for (const raw of candidates) {
+      const abs = resolve(raw);
+      const rel = relative(root, abs);
+      if (!rel || rel.startsWith('..') || isAbsolute(rel)) continue;
+      const top = rel.split(sep)[0];
+      if (!top || top.startsWith('.')) continue;
+      return join(root, top);
+    }
+    return null;
+  }
+
+  // Permanently deletes a downloaded/local model file or folder strictly inside `models_dir`.
+  // Stops the built-in engine if it is serving that file, stops BitTorrent seeding, dismisses
+  // matching download records, removes sibling split-GGUF shards if any, and rescans the library.
+  async deleteLocalModel({ modelId = null, path = null } = {}) {
+    const modelsDir = this.#library?.modelsDir() ?? this.#transfers?.modelsDir() ?? null;
+    if (!modelsDir) throw new TransferError(409, 'Models folder is not configured');
+
+    let candidatePath = typeof path === 'string' && path.trim() ? path.trim() : null;
+    if (!candidatePath && typeof modelId === 'string' && modelId.trim()) {
+      const id = modelId.trim();
+      const found = this.#registry.models().find(m => m.model_id === id)
+        ?? this.#library?.find(id)
+        ?? null;
+      if (found) candidatePath = this.#managedPathOf(found);
+      if (!candidatePath) {
+        const dl = [...(this.#transfers?.list() ?? []), ...(this.#pirateface?.listDownloads() ?? [])]
+          .find(d => d.model_id === id && d.path);
+        if (dl?.path) candidatePath = dl.path;
+      }
+    }
+    if (!candidatePath) {
+      throw new TransferError(400, 'Only models saved inside Sidecar\'s models folder can be deleted here');
+    }
+
+    let realRoot;
+    let realTarget;
+    try {
+      realRoot = await realpath(modelsDir);
+      realTarget = await realpath(candidatePath);
+    } catch {
+      throw new TransferError(404, 'Model files were not found on disk');
+    }
+
+    const rel = relative(realRoot, realTarget);
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
+      throw new TransferError(403, 'Refused to delete files outside Sidecar\'s models folder');
+    }
+    const topSeg = rel.split(sep)[0];
+    if (!topSeg || topSeg.startsWith('.')) {
+      throw new TransferError(403, 'Refused to delete internal folder');
+    }
+    const deleteTarget = join(realRoot, topSeg);
+
+    // Stop built-in llama-server first if it has this model file open.
+    const runningPath = this.#managedEngine?.state()?.model_path;
+    if (runningPath) {
+      try {
+        const realRunning = await realpath(runningPath);
+        if (realRunning === deleteTarget || realRunning.startsWith(`${deleteTarget}${sep}`)) {
+          await this.#managedEngine.stop();
+        }
+      } catch {
+        if (resolve(runningPath) === deleteTarget || resolve(runningPath).startsWith(`${deleteTarget}${sep}`)) {
+          await this.#managedEngine.stop();
+        }
+      }
+    }
+
+    this.#pirateface?.stopSeedByPath?.(deleteTarget);
+
+    for (const dl of this.#transfers?.list() ?? []) {
+      const dlPath = dl.path ? resolve(dl.path) : '';
+      if ((modelId && dl.model_id === modelId) || dlPath === deleteTarget || dlPath.startsWith(`${deleteTarget}${sep}`)) {
+        this.#transfers.dismiss(dl.model_id);
+      }
+    }
+
+    // If deleting a split-GGUF shard sitting directly in models_dir, remove all sibling shards too.
+    const shardMatch = /^(.+)-\d{5}-of-(\d{5})\.gguf$/i.exec(topSeg);
+    if (shardMatch) {
+      const prefix = shardMatch[1];
+      const total = shardMatch[2];
+      try {
+        const siblings = await readdir(realRoot);
+        const re = new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-\\d{5}-of-${total}\\.gguf$`, 'i');
+        for (const name of siblings) {
+          if (re.test(name)) await rm(join(realRoot, name), { force: true });
+        }
+      } catch {}
+    }
+
+    await rm(deleteTarget, { recursive: true, force: true });
+
+    await Promise.allSettled([
+      this.#library?.scan(),
+      this.#managedEngine?.refresh(),
+      this.refreshEngines(),
+    ]);
+    this.emit('changed');
+    return { deleted: basename(deleteTarget), path: deleteTarget, state: this.state() };
   }
 
   async syncPirateFace({ force = true } = {}) {

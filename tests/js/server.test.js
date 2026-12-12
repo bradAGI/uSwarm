@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -532,4 +532,41 @@ test('a malformed HTTP request URL returns 400 without crashing the node', async
   assert.match(answer.split('\r\n')[0], / 400 /);
   // The node is still up and answering normal requests.
   assert.equal((await request(node, 'GET', '/v1/models')).status, 200);
+});
+
+test('POST /api/models/delete removes models strictly inside models_dir and refuses outside paths or symlinks', async t => {
+  const node = await startNode(t, { engines: [], nostr_relays: [], dht_bootstrap: [], iroh_relays: [] });
+  const initialState = (await request(node, 'GET', '/api/state')).body;
+  const modelsDir = initialState.models_dir;
+  await mkdir(modelsDir, { recursive: true });
+
+  // 1) Delete a single GGUF file inside models_dir
+  const ggufPath = join(modelsDir, 'sample-delete-test.gguf');
+  await writeFile(ggufPath, Buffer.from('GGUF_TEST_DELETE'));
+  const delFile = await request(node, 'POST', '/api/models/delete', { path: ggufPath });
+  assert.equal(delFile.status, 200);
+  assert.equal(delFile.body.deleted, 'sample-delete-test.gguf');
+  await assert.rejects(() => stat(ggufPath));
+
+  // 2) Delete a snapshot folder inside models_dir
+  const snapDir = join(modelsDir, 'sample-snapshot');
+  await mkdir(snapDir, { recursive: true });
+  await writeFile(join(snapDir, 'config.json'), '{}');
+  const delDir = await request(node, 'POST', '/api/models/delete', { path: join(snapDir, 'config.json') });
+  assert.equal(delDir.status, 200);
+  assert.equal(delDir.body.deleted, 'sample-snapshot');
+  await assert.rejects(() => stat(snapDir));
+
+  // 3) Refuse deleting a file outside models_dir (direct path or via symlink inside models_dir)
+  const outsideDir = await mkdtemp(join(tmpdir(), 'sidecar-outside-'));
+  const outsideFile = join(outsideDir, 'keep-me.txt');
+  await writeFile(outsideFile, 'precious');
+  const escapeLink = join(modelsDir, 'escape-link.gguf');
+  await symlink(outsideFile, escapeLink);
+
+  const directRefused = await request(node, 'POST', '/api/models/delete', { path: outsideFile });
+  assert.equal(directRefused.status, 403);
+  const linkRefused = await request(node, 'POST', '/api/models/delete', { path: escapeLink });
+  assert.equal(linkRefused.status, 403);
+  assert.equal(await readFile(outsideFile, 'utf8'), 'precious');
 });

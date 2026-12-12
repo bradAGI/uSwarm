@@ -84,6 +84,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 #toolbar .btn:not(.btn-primary):not(.btn-warn):hover:not(:disabled) { border-color: var(--border-active); background: var(--bg-hover); }
 .btn-primary { border-color: var(--select); background: var(--select); color: var(--on-accent); font-weight: 600; }
 .btn-primary:hover { border-color: var(--accent-hover); background: var(--accent-hover); }
+.btn-danger { border-color: color-mix(in srgb, var(--red) 45%, var(--border)); color: var(--red); }
+.btn-danger:hover:not(:disabled) { background: var(--red-soft); border-color: var(--red); }
 .btn-warn { border-color: var(--amber); background: var(--orange-soft); color: var(--orange); font-weight: 600; }
 .btn-warn:hover { border-color: var(--orange); background: var(--orange-soft); }
 .btn-sm { height: 20px; padding: 0 7px; border-radius: 2px; font-size: 11.5px; }
@@ -158,6 +160,7 @@ th .sort:hover { color: var(--text-primary); }
 .context-menu .ctx-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; height: 28px; padding: 0 9px; border: 0; border-radius: 4px; background: none; text-align: left; white-space: nowrap; cursor: pointer; }
 .context-menu .ctx-item:hover { background: var(--bg-raised); }
 .context-menu .ctx-item.primary { color: var(--accent); font-weight: 600; }
+.context-menu .ctx-item.danger { color: var(--red); }
 .context-menu .ctx-item:disabled { opacity: 0.45; cursor: default; }
 .context-menu .ctx-sep { height: 1px; background: var(--border); margin: 4px 2px; }
 .context-menu .ctx-kbd { font: 500 10.5px var(--mono); color: var(--text-muted); }
@@ -2574,7 +2577,7 @@ function starterPanel() {
         <tbody>${availableModels.map(item => `<tr>
           <td><span class="mono">${esc(item.name)}</span></td>
           <td class="num fit">${fmtSize(item.size_bytes)}</td>
-          <td class="col-action"><button type="button" class="btn btn-sm btn-primary" data-managed-start="${esc(item.path)}"${m?.installed ? '' : ' disabled title="Install llama-server first"'}>▶ Run</button></td>
+          <td class="col-action"><button type="button" class="btn btn-sm btn-primary" data-managed-start="${esc(item.path)}"${m?.installed ? '' : ' disabled title="Install llama-server first"'}>▶ Run</button> <button type="button" class="btn btn-sm btn-danger" data-delete-model-path="${esc(item.path)}" data-delete-model-label="${esc(item.name)}" data-delete-model-size="${item.size_bytes || 0}" title="Delete model file from disk">Delete</button></td>
         </tr>`).join('')}</tbody>
       </table>`
     : `<div class="panel-empty">
@@ -3156,7 +3159,8 @@ function transfersPanel(row) {
       const canLoad = typeof dl.path === 'string' && dl.path.toLowerCase().endsWith('.gguf');
       progress = `<span class="bar"><i style="width:100%"></i><span>Seeding 100%</span></span>`;
       const loadBtn = canLoad ? `<button type="button" class="btn btn-sm btn-primary" data-managed-start="${esc(dl.path)}">▶ Load</button> ` : '';
-      action = `${loadBtn}<button type="button" class="btn btn-sm" data-copy="${esc(dl.path)}">Copy path</button> <button type="button" class="btn btn-sm" data-download-dismiss="${esc(dl.model_id)}">Dismiss</button>`;
+      const delBtn = dl.path ? ` <button type="button" class="btn btn-sm btn-danger" data-delete-model-path="${esc(dl.path)}" data-delete-model-id="${esc(dl.model_id)}" data-delete-model-label="${esc(dl.name)}" data-delete-model-size="${dl.total_bytes || 0}" title="Delete model files from disk">Delete</button>` : '';
+      action = `${loadBtn}<button type="button" class="btn btn-sm" data-copy="${esc(dl.path)}">Copy path</button>${delBtn} <button type="button" class="btn btn-sm" data-download-dismiss="${esc(dl.model_id)}">Dismiss</button>`;
     } else {
       progress = `<span class="state" data-tone="${dl.status === 'failed' ? 'err' : ''}">${dl.status === 'failed' ? esc(dl.error ?? 'Failed') : 'Canceled'}</span>`;
       action = `<button type="button" class="btn btn-sm" data-download-dismiss="${esc(dl.model_id)}">Dismiss</button>`;
@@ -3190,6 +3194,9 @@ const MODEL_TABS = {
     if (!model) return NO_SELECTION;
     if (model.listing) return listingFacts(model);
     let sharing = '';
+    const deleteBtn = model.deletable
+      ? `<button type="button" class="btn btn-sm btn-danger" data-delete-model-id="${esc(model.model_id)}" data-delete-model-path="${esc(model.local_path ?? '')}" data-delete-model-label="${esc(modelName(model).full || model.name)}" data-delete-model-size="${model.file_bytes || 0}" title="Permanently delete this model's files from Sidecar's models folder">Delete files${model.file_bytes ? ` (${esc(fmtSize(model.file_bytes))})` : ''}</button>`
+      : '';
     if (model.seeded_only) {
       const seedNote = !model.shareable
         ? `Stored in your models folder. Its license (${esc(model.license.license)}) does not allow sharing.`
@@ -3203,12 +3210,12 @@ const MODEL_TABS = {
       const overrideBox = model.shareable && model.license.sharing === 'unknown'
         ? `<label class="choice"><input type="checkbox" data-public-override="${esc(model.name)}"${model.public_override ? ' checked' : ''}><span class="choice-main"><strong>Seed on the public network anyway</strong><span>Its license doesn’t clearly allow public sharing. Turn this on only if you know you have the right to seed these weights.</span></span></label>`
         : '';
-      sharing = `<div class="strip"><span>${seedNote}</span></div>${overrideBox}`;
+      sharing = `<div class="strip"><span>${seedNote}</span><span class="spacer"></span>${deleteBtn}</div>${overrideBox}`;
     } else if (model.local) {
       // A model its owner shares that cannot be shared leaves nothing to tick in the list: taking the request back is offered here.
       const keep = model.share_requested && shareState(model).box === null
         ? `<button class="btn" data-unshare="${esc(model.name)}">Keep it private</button>` : '';
-      sharing = `<div class="strip"><span>${sharingNote(model)}</span>${keep}</div>${publicOverrideControl(model)}${copyNote(model)}`;
+      sharing = `<div class="strip"><span>${sharingNote(model)}</span>${keep}${deleteBtn ? `<span class="spacer"></span>${deleteBtn}` : ''}</div>${publicOverrideControl(model)}${copyNote(model)}`;
     }
     const dlHtml = !model.local ? downloadControl(model) : '';
     const downloadBanner = dlHtml ? `<div class="strip">${dlHtml}</div>` : '';
@@ -3629,6 +3636,7 @@ function showRowMenu(x, y, row) {
     row.local && !row.listing ? `<button type="button" class="ctx-item" role="menuitem" data-row-act="price"><span>Edit price…</span></button>` : '',
     !row.local ? `<button type="button" class="ctx-item" role="menuitem" data-row-act="providers"><span>Inspect providers</span></button>` : '',
     hubRepo ? `<div class="ctx-sep"></div><a class="ctx-item" role="menuitem" href="${HUGGING_FACE}/${esc(hubRepo)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;color:inherit"><span>Open on Hugging Face ↗</span></a>` : '',
+    row.local && !row.listing && row.deletable ? `<div class="ctx-sep"></div><button type="button" class="ctx-item danger" role="menuitem" data-row-act="delete"><span>Delete model files…${row.file_bytes ? ` (${esc(fmtSize(row.file_bytes))})` : ''}</span></button>` : '',
   ].filter(Boolean);
   menu.innerHTML = items.join('');
   menu.hidden = false;
@@ -3680,7 +3688,57 @@ $('row-menu').addEventListener('click', e => {
   } else if (act === 'toggle-share') {
     const tr = $('models-tbody').querySelector(`tr[data-key="${CSS.escape(rowKey(row))}"]`);
     toggleRowSharing(row, tr?.querySelector('[data-share], [data-share-group]') ?? null);
+  } else if (act === 'delete' && row.deletable) {
+    deleteLocalModelAction({
+      modelId: row.model_id,
+      path: row.local_path ?? null,
+      label: modelName(row).full || row.name,
+      sizeBytes: row.file_bytes || 0,
+    });
   }
+});
+
+async function deleteLocalModelAction({ modelId = null, path = null, label = 'this model', sizeBytes = 0, button = null } = {}) {
+  const sizeNote = sizeBytes ? ` (${fmtSize(sizeBytes)})` : '';
+  const runningPath = state?.managed_engine?.status === 'running' ? state.managed_engine.model_path : null;
+  const stopping = runningPath && path && (runningPath === path || runningPath.startsWith(`${path}/`) || runningPath.startsWith(`${path}\\`));
+  const msg = `${stopping ? 'This model is currently running in the built-in engine. Stopping it and deleting' : 'Permanently delete'} ${label}${sizeNote} from disk?\n\nYou can always download it again later from Get Models.`;
+  if (!confirm(msg)) return;
+  modelsError = '';
+  modelsNotice = '';
+  discoverError = '';
+  if (button) button.disabled = true;
+  try {
+    const res = await api('POST', '/api/models/delete', {
+      ...(modelId ? { model_id: modelId } : {}),
+      ...(path ? { path } : {}),
+    });
+    if (res.state) applyState(res.state);
+    if (modelId && selectedKey && selectedKey.includes(modelId)) selectedKey = '';
+    modelsNotice = `Deleted ${res.deleted || label} from disk.`;
+    renderModelsAlert();
+    renderModels();
+    if (currentView === 'discover') renderDiscover();
+  } catch (err) {
+    modelsError = err.message;
+    discoverError = err.message;
+    renderModelsAlert();
+    if (currentView === 'discover') renderDiscoverAlert();
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+document.addEventListener('click', e => {
+  const btn = e.target.closest('[data-delete-model-id], [data-delete-model-path]');
+  if (!btn) return;
+  deleteLocalModelAction({
+    modelId: btn.dataset.deleteModelId || null,
+    path: btn.dataset.deleteModelPath || null,
+    label: btn.dataset.deleteModelLabel || 'this model',
+    sizeBytes: Number(btn.dataset.deleteModelSize || 0),
+    button: btn,
+  });
 });
 
 // Library filter bar above the model table (All, On this device, On the network, and Needs attention when > 0).
@@ -4416,9 +4474,10 @@ function renderDiscoverDetail() {
         const localPath = fileDl?.path || existingLocal?.path;
         const isGguf = f.name.toLowerCase().endsWith('.gguf');
         const runningThis = isGguf && state?.managed_engine?.status === 'running' && state?.managed_engine?.model_path === localPath;
+        const delFileBtn = localPath ? ` <button type="button" class="btn btn-sm btn-danger" data-delete-model-path="${esc(localPath)}" data-delete-model-label="${esc(f.name)}" data-delete-model-size="${f.size || 0}" title="Delete model file from disk">Delete</button>` : '';
         fileAct = isGguf
-          ? `<td class="fit">${runningThis ? '<span class="state" data-tone="ok">Running</span>' : `<button type="button" class="btn btn-sm btn-primary" data-discover-run="${esc(localPath)}">▶ Run</button>`}</td>`
-          : `<td class="fit"><span class="state" data-tone="ok">Saved</span></td>`;
+          ? `<td class="fit">${runningThis ? '<span class="state" data-tone="ok">Running</span>' : `<button type="button" class="btn btn-sm btn-primary" data-discover-run="${esc(localPath)}">▶ Run</button>`}${delFileBtn}</td>`
+          : `<td class="fit"><span class="state" data-tone="ok">Saved</span>${delFileBtn}</td>`;
       } else {
         const btnLabel = f.name.toLowerCase().endsWith('.gguf') ? '↓ Download &amp; Run' : '↓ Download';
         fileAct = `<td class="fit"><button type="button" class="btn btn-sm btn-primary" data-discover-pull-file="${esc(f.name)}" data-discover-repo="${esc(item.repo)}" data-discover-rev="${esc(data.commit ?? discoverRevision)}">${btnLabel}</button></td>`;
@@ -6595,12 +6654,17 @@ function renderManagedEngine() {
     primaryAction = '<button type="button" class="btn btn-primary" data-managed-install>Install llama-server</button>';
   }
 
+  const selectedModelPath = (m.model_path && models.some(x => x.path === m.model_path))
+    ? m.model_path
+    : (prevSelect && models.some(x => x.path === prevSelect) ? prevSelect : models[0]?.path ?? '');
+  const selectedModelInfo = models.find(x => x.path === selectedModelPath) ?? models[0] ?? null;
   const modelRow = m.installed && models.length
     ? `<div class="inline" style="align-items:center;flex-wrap:wrap">
         <select id="managed-model-select" aria-label="GGUF model to load" style="max-width:340px">${models.map(item =>
-          `<option value="${esc(item.path)}"${(m.model_path || prevSelect) === item.path ? ' selected' : ''}>${esc(item.name)} (${fmtSize(item.size_bytes)})</option>`).join('')}</select>
+          `<option value="${esc(item.path)}"${selectedModelPath === item.path ? ' selected' : ''}>${esc(item.name)} (${fmtSize(item.size_bytes)})</option>`).join('')}</select>
         ${m.status === 'running' ? '<button type="button" class="btn" data-managed-switch>Switch model</button>' : ''}
         ${primaryAction}
+        ${selectedModelInfo ? `<button type="button" class="btn btn-danger" id="managed-delete-model-btn" title="Permanently delete the selected model file from disk">Delete model</button>` : ''}
         <button type="button" class="btn" id="managed-discover-btn">↓ Discover models</button>
       </div>`
     : `<div class="inline" style="align-items:center;flex-wrap:wrap">
@@ -6665,6 +6729,18 @@ $('managed-engine-box').addEventListener('click', e => {
     api('POST', '/api/refresh', {}).then(applyState).catch(() => {});
   } else if (e.target.closest('[data-engine-add-open]')) {
     $('engine-address').focus();
+  } else if (e.target.closest('#managed-delete-model-btn')) {
+    const sel = $('managed-model-select');
+    const chosenPath = sel?.value || '';
+    const info = (state?.managed_engine?.available_models ?? []).find(x => x.path === chosenPath);
+    if (chosenPath) {
+      deleteLocalModelAction({
+        path: chosenPath,
+        label: info?.name || chosenPath.split(/[\\/]/).pop() || 'this model',
+        sizeBytes: info?.size_bytes || 0,
+        button: e.target.closest('#managed-delete-model-btn'),
+      });
+    }
   } else if (e.target.closest('#managed-discover-btn')) {
     openDiscover();
   } else if (e.target.closest('#open-gpu-pool-btn')) {

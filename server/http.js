@@ -299,6 +299,13 @@ export function createHttpServer(sidecar) {
     },
     'POST /api/models/download/cancel': async request => sidecar.cancelDownload((await readJson(request)).model_id),
     'POST /api/models/download/dismiss': async request => sidecar.dismissDownload((await readJson(request)).model_id),
+    'POST /api/models/delete': async request => {
+      const body = await readJson(request);
+      return sidecar.deleteLocalModel({
+        modelId: typeof body.model_id === 'string' ? body.model_id : null,
+        path: typeof body.path === 'string' ? body.path : null,
+      });
+    },
     'POST /api/models/find': async request => sidecar.findModel((await readJson(request)).query),
     'GET /api/models/discover': request => {
       const url = parseUrl(request);
