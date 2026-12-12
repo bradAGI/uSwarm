@@ -494,10 +494,15 @@ export class PirateFaceManager extends EventEmitter {
     };
   }
 
+  #hasFreshLookup(key) {
+    const cached = this.#lookupCache.get(key);
+    return Boolean(cached && Date.now() - cached.at < LOOKUP_TTL_MS);
+  }
+
   // Concurrently enriches live BitTorrent seeders & leechers from pirateface.co for a batch of repos.
-  // Cached hits resolve immediately; uncached repos run with bounded concurrency under a soft timeout
-  // so catalog searches stay responsive even if pirateface.co is slow or unreachable.
-  async enrichCounts(repos, { concurrency = 6, timeoutMs = 2_000, maxFetch = 25, signal = null } = {}) {
+  // Cached hits (and cached 404 misses) resolve immediately; uncached repos run with bounded
+  // concurrency under a soft timeout so catalog searches stay responsive.
+  async enrichCounts(repos, { concurrency = 12, timeoutMs = 4_500, maxFetch = 100, signal = null } = {}) {
     const out = new Map();
     if (!Array.isArray(repos) || repos.length === 0 || this.#closed) return out;
 
@@ -509,9 +514,9 @@ export class PirateFaceManager extends EventEmitter {
       const key = clean.toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
-      const cached = this.getCachedCounts(clean);
-      if (cached) {
-        out.set(key, cached);
+      if (this.#hasFreshLookup(key)) {
+        const cached = this.getCachedCounts(clean);
+        if (cached) out.set(key, cached);
       } else if (toFetch.length < maxFetch) {
         toFetch.push({ key, repo: clean });
       }
@@ -612,6 +617,8 @@ export class PirateFaceManager extends EventEmitter {
           this.#lookupCache.set(key, { at: Date.now(), data: normalized });
           return normalized;
         }
+      } else if (res.status === 404) {
+        this.#lookupCache.set(key, { at: Date.now(), data: null });
       }
     } catch {
       // Offline or unreachable — fall back to cached local magnet index below.

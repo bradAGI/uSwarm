@@ -357,10 +357,11 @@ test('PirateFaceManager.enrichCounts fetches live seeders/leechers concurrently 
   assert.deepEqual(first.get('org/small')?.leechers, 0);
   assert.equal(first.has('org/missing'), false);
 
-  // Second call reuses cache with 0 network calls for cached repos
+  // Second call reuses cache (including cached 404 misses) with 0 network calls
   fetchCalls = 0;
-  const second = await pf.enrichCounts(['Qwen/Qwen3-32B', 'Org/Small'], { concurrency: 3, timeoutMs: 2_000 });
+  const second = await pf.enrichCounts(['Qwen/Qwen3-32B', 'Org/Small', 'Org/Missing'], { concurrency: 3, timeoutMs: 2_000 });
   assert.equal(fetchCalls, 0);
   assert.equal(second.get('qwen/qwen3-32b')?.seeders, 11);
   assert.equal(second.get('org/small')?.seeders, 2);
+  assert.equal(second.has('org/missing'), false);
 });

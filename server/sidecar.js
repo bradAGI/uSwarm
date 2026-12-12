@@ -1088,19 +1088,20 @@ export class Sidecar extends EventEmitter {
       }
     }
 
-    // Enrich live BitTorrent seeders & leechers counts for PirateFace-listed results.
+    // Enrich live BitTorrent seeders & leechers counts for all returned repositories
+    // (including freshly added PirateFace torrents not yet in the weekly magnet snapshot).
     const allowLivePf = Boolean(this.#pirateface)
       && !this.#settings.get('privacy_relay_only')
       && ((this.#settings.get('dht_bootstrap')?.length ?? 0) > 0 || (this.#settings.get('nostr_relays')?.length ?? 0) > 0);
     if (allowLivePf) {
       const reposToEnrich = results
-        .filter(item => item.repo && item.pirateface)
+        .filter(item => item.repo && !item.gated)
         .map(item => item.repo);
       if (reposToEnrich.length > 0) {
         const liveCounts = await this.#pirateface.enrichCounts(reposToEnrich, {
-          concurrency: 6,
-          timeoutMs: 2_000,
-          maxFetch: 25,
+          concurrency: 12,
+          timeoutMs: 4_500,
+          maxFetch: reposToEnrich.length,
           signal,
         });
         for (const item of results) {
