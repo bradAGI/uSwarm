@@ -1330,9 +1330,15 @@ export class Sidecar extends EventEmitter {
     const modelsDir = this.#library?.modelsDir() ?? this.#transfers?.modelsDir() ?? null;
     if (!modelsDir || !model) return null;
     const root = resolve(modelsDir);
+    const managed = this.#managedEngine?.state();
+    const libEntry = model.model_id ? this.#library?.find(model.model_id) : null;
     const candidates = [
-      model.facts?.source?.path,
-      model.facts?.source?.paths?.[0],
+      typeof model.facts?.source === 'object' ? model.facts.source?.path : null,
+      typeof model.facts?.source === 'object' ? model.facts.source?.paths?.[0] : null,
+      model.facts?.path,
+      typeof model.name === 'string' && isAbsolute(model.name) ? model.name : null,
+      managed?.url && model.engine === managed.url ? managed.model_path : null,
+      libEntry?.name ? join(root, libEntry.name) : null,
       model.seeded_only && model.name ? join(root, model.name) : null,
     ].filter(p => typeof p === 'string' && p.trim());
     for (const raw of candidates) {

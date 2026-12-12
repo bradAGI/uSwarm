@@ -259,7 +259,7 @@ tbody tr[aria-selected="true"] .state[data-tone="kept"]::before { box-shadow: in
 .empty p + p { margin-top: 6px; }
 .note { padding: 8px 12px; font-size: 12px; color: var(--text-secondary); }
 /* Full-width uTorrent 2-panel onboarding when no local model is running yet. */
-#models-empty { max-width: none; padding: 0; }
+#models-empty { max-width: none; padding: 24px 16px; }
 #models-empty[data-starter="true"] { display: flex; flex-direction: column; padding: 0; }
 .setup-workspace { display: flex; flex-direction: column; width: 100%; }
 .setup-panel { display: flex; flex-direction: column; border-bottom: 1px solid var(--border); background: var(--bg-surface); }
@@ -329,11 +329,12 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .key span { color: var(--text-muted); }
 
 /* --- Unified Network Filter Bar & Inspector Code --- */
-.filter-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; padding: 6px 10px; background: var(--bg-surface); border-bottom: 1px solid var(--border); }
-.filter-bar .btn { height: 26px; }
-.filter-bar .segmented button { padding: 0 8px; font-size: 12px; }
+.filter-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-height: 36px; padding: 5px 10px; background: var(--bg-raised); border-bottom: 1px solid var(--border); }
+.filter-bar .btn { height: 24px; padding: 0 8px; font-size: 12px; }
+.filter-bar .segmented { height: 24px; }
+.filter-bar .segmented button { height: 22px; padding: 0 8px; font-size: 12px; }
 #view-models > .scroll, #view-peers > .scroll, #view-discover > .scroll { background: var(--bg-surface); }
-.filter-pill { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-surface); color: var(--text-secondary); font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; }
+.filter-pill { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); color: var(--text-secondary); font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; }
 .filter-pill input[type="checkbox"] { width: 13px; height: 13px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 .filter-pill:hover { border-color: var(--border-active); color: var(--text-primary); }
 .filter-pill[aria-pressed="true"], .filter-pill[data-active="true"] { border-color: var(--accent); background: var(--accent-glow); color: var(--accent); font-weight: 600; }
@@ -4789,11 +4790,12 @@ function renderModelsNote() {
 
 // What the list says when no model is in it, by the filter chosen.
 function noModels() {
-  if (modelFilter === 'network' && catalog.length) return '<p>No model on the network meets these filters.</p>';
-  if (modelsQuery.trim()) return '<p>No models match this filter.</p>';
+  if (modelFilter === 'network' && catalog.length) return '<p><strong>No network models match these filters.</strong></p><p>Try resetting a filter above to see all available models from peers.</p>';
+  if (modelsQuery.trim()) return '<p><strong>No models match this search.</strong></p><p>Clear the search box or pull a new model from <button type="button" class="btn btn-sm" id="starter-pull-hf">↓ Get Models</button>.</p>';
   if (needsStarter()) return starterPanel();
-  if (modelFilter === 'attention') return '<p>Nothing needs your attention.</p>';
-  return '<p>No peer serves a model yet. Models appear here as your node finds peers.</p>';
+  if (modelFilter === 'attention') return '<p><strong>Nothing needs your attention.</strong></p>';
+  if (modelFilter === 'network') return '<p><strong>No peers are serving models on the network yet.</strong></p><p>Models shared by connected peers appear here automatically — or pull models directly from <button type="button" class="btn btn-sm" id="starter-pull-hf">↓ Get Models</button>.</p>';
+  return '<p><strong>No models on this device yet.</strong></p><p>Download a verified model from <button type="button" class="btn btn-sm" id="starter-pull-hf">↓ Get Models</button> or connect a local engine in Settings.</p>';
 }
 
 function matchesModelsQuery(row, q) {
@@ -4847,14 +4849,16 @@ function renderModels() {
     return `<tr data-key="${esc(rowKey(row))}" ${ids}${entryAttr}${parent ? ` data-parent="${esc(parent)}"` : ''}>${columns.map(column => column.cell(row, Boolean(parent))).join('')}<td class="col-gear"></td></tr>`;
   }).join('');
   for (const box of $('models-tbody').querySelectorAll('[data-share-group]')) box.indeterminate = box.hasAttribute('data-mixed');
+  const isStarter = rows.length === 0 && needsStarter();
   $('models-empty').hidden = rows.length > 0;
-  $('models-empty').dataset.starter = String(rows.length === 0 && needsStarter());
+  $('models-empty').dataset.starter = String(isStarter);
   part('models-empty').html = rows.length ? '' : noModels();
-  const emptyList = rows.length === 0;
-  $('models-table').hidden = emptyList;
-  $('models-splitter').hidden = emptyList;
-  $('models-pane').hidden = emptyList;
-  $('chat-selected').hidden = emptyList;
+  // Keep the unified uTorrent table header, toolbar, and bottom inspector consistent across
+  // Library / On this device / On the network even when empty — only hide them for full-width first-run setup.
+  $('models-table').hidden = isStarter;
+  $('models-splitter').hidden = isStarter;
+  $('models-pane').hidden = isStarter;
+  $('chat-selected').hidden = isStarter;
   renderModelSelection();
 }
 
