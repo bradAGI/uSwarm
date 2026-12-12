@@ -9,6 +9,7 @@ import test from 'node:test';
 import { shardsForLayerRange } from '../../server/pipeline-shards.js';
 import {
   PirateFaceManager,
+  hfWebSeedUrl,
   isSafeTorrentModelFile,
   loadIndexFromDir,
   parseMagnetLine,
@@ -87,7 +88,8 @@ test('PirateFaceManager downloads via BitTorrent, verifies SHA-256, excludes uns
   const expectedSha = createHash('sha256').update(payload).digest('hex');
 
   let deselectedUnsafe = false;
-  let readyPath = null;
+  let readyInfo = null;
+  const addedWebSeeds = [];
 
   // Minimal mock WebTorrent client that writes a real file + a disallowed .py file and emits metadata + done.
   const createMockClient = () => ({
@@ -100,6 +102,7 @@ test('PirateFaceManager downloads via BitTorrent, verifies SHA-256, excludes uns
       torrent.downloadSpeed = 12_000_000;
       torrent.uploadSpeed = 0;
       torrent.numPeers = 3;
+      torrent.addWebSeed = url => { addedWebSeeds.push(url); };
       const safeFile = {
         name: 'tiny-q4.gguf',
         path: 'tiny-q4.gguf',
@@ -150,7 +153,7 @@ test('PirateFaceManager downloads via BitTorrent, verifies SHA-256, excludes uns
     modelsDir,
     fetchFn: mockFetch,
     createClient: createMockClient,
-    onModelReady: p => { readyPath = p; },
+    onModelReady: info => { readyInfo = info; },
   });
   t.after(() => pf.close());
   await pf.init();
@@ -171,9 +174,129 @@ test('PirateFaceManager downloads via BitTorrent, verifies SHA-256, excludes uns
   const dl = pf.listDownloads()[0];
   assert.equal(dl.status, 'completed', dl.error);
   assert.equal(deselectedUnsafe, true, 'unsafe .py file must be deselected');
+  assert.equal(addedWebSeeds.length, 1, 'Hugging Face HTTP web-seed attached');
+  assert.ok(addedWebSeeds[0].includes(`Org/Tiny-GGUF/resolve/${COMMIT_A}/`), addedWebSeeds[0]);
   assert.equal(dl.path, join(modelsDir, `tiny-q4-${HASH_A.slice(0, 8)}.gguf`));
-  assert.equal(readyPath, dl.path);
+  assert.equal(readyInfo?.path, dl.path);
   assert.deepEqual(await readFile(dl.path), payload);
+});
+
+test('hfWebSeedUrl builds direct HF URLs for single-file torrents and strips root folder for multi-file torrents via localhost 302 redirector', async t => {
+  const single = hfWebSeedUrl({
+    hubUrl: 'https://huggingface.co',
+    repo: 'Qwen/Qwen3-32B',
+    revision: COMMIT_A,
+    files: [{ name: 'model.gguf', path: 'model.gguf' }],
+    torrentName: 'model.gguf',
+  });
+  assert.equal(single, `https://huggingface.co/Qwen/Qwen3-32B/resolve/${COMMIT_A}/model.gguf`);
+
+  const multi = hfWebSeedUrl({
+    hubUrl: 'https://huggingface.co',
+    repo: 'Qwen/Qwen3-32B',
+    revision: COMMIT_A,
+    files: [
+      { name: 'config.json', path: 'Qwen3-32B/config.json' },
+      { name: 'model-00001.safetensors', path: 'Qwen3-32B/model-00001.safetensors' },
+    ],
+    torrentName: 'Qwen3-32B',
+    proxyOrigin: 'http://127.0.0.1:43210',
+  });
+  assert.equal(multi, `http://127.0.0.1:43210/hf/Qwen/Qwen3-32B/${COMMIT_A}/strip/Qwen3-32B/`);
+
+  // Verify real localhost 302 redirector strips `<torrent.name>/` and redirects straight to hubUrl!
+  const dir = await mkdtemp(join(tmpdir(), 'sidecar-pf-ws-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let capturedWs = null;
+  const pf = new PirateFaceManager({
+    dataDir: dir,
+    modelsDir: join(dir, 'models'),
+    hubUrl: 'https://huggingface.co',
+    fetchFn: async () => ({
+      ok: true,
+      async json() {
+        return {
+          repoId: 'Qwen/Qwen3-32B',
+          revision: COMMIT_A,
+          infohash: HASH_B,
+          magnet: `magnet:?xt=urn:btih:${HASH_B}&ws=https://pirateface.co/api/ws/Qwen/Qwen3-32B/${COMMIT_A}`,
+        };
+      },
+    }),
+    createClient: () => ({
+      async get() { return null; },
+      add() {
+        const torrent = new EventEmitter();
+        torrent.infoHash = HASH_B;
+        torrent.name = 'Qwen3-32B';
+        torrent.files = [
+          { name: 'config.json', path: 'Qwen3-32B/config.json', length: 10, downloaded: 0, done: false, deselect() {} },
+          { name: 'model.safetensors', path: 'Qwen3-32B/model.safetensors', length: 10, downloaded: 0, done: false, deselect() {} },
+        ];
+        torrent.addWebSeed = url => { capturedWs = url; };
+        setImmediate(() => torrent.emit('metadata'));
+        return torrent;
+      },
+      remove() {},
+      destroy(cb) { cb?.(); },
+    }),
+  });
+  t.after(() => pf.close());
+  await pf.init();
+  await pf.download({ repo: 'Qwen/Qwen3-32B' });
+  await new Promise(r => setTimeout(r, 30));
+  assert.ok(capturedWs && capturedWs.startsWith('http://127.0.0.1:'), `expected localhost proxy web-seed, got ${capturedWs}`);
+
+  // Simulate exact WebTorrent multi-file GET request: `<wsUrl><requestedFile.path>`
+  const res = await fetch(`${capturedWs}Qwen3-32B/config.json`, { redirect: 'manual' });
+  assert.equal(res.status, 302);
+  assert.equal(res.headers.get('location'), `https://huggingface.co/Qwen/Qwen3-32B/resolve/${COMMIT_A}/config.json`);
+});
+
+test('PirateFaceManager.syncSeeding auto-seeds matching local models verify-only and stops immediately when maySeed turns false', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'sidecar-pf-seed-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const shardsDir = join(dir, 'pirateface-index', 'shards');
+  await mkdir(shardsDir, { recursive: true });
+  await writeFile(join(shardsDir, '2026-12-07.txt'), `magnet:?xt=urn:btih:${HASH_A}&ws=https://pirateface.co/api/ws/Qwen/Qwen3-32B/${COMMIT_A}\n`);
+  const localDir = join(dir, 'models', 'qwen3-local');
+  await mkdir(localDir, { recursive: true });
+  await writeFile(join(localDir, 'config.json'), '{}');
+
+  let allowSeed = true;
+  let deselectedCount = 0;
+  let removedCount = 0;
+  const pf = new PirateFaceManager({
+    dataDir: dir,
+    modelsDir: join(dir, 'models'),
+    maySeed: () => allowSeed,
+    createClient: () => ({
+      async get() { return null; },
+      add() {
+        const torrent = new EventEmitter();
+        torrent.infoHash = HASH_A;
+        torrent.name = 'Qwen3-32B';
+        torrent.files = [{ name: 'config.json', path: 'Qwen3-32B/config.json', deselect() { deselectedCount++; } }];
+        setImmediate(() => torrent.emit('metadata'));
+        return torrent;
+      },
+      remove() { removedCount++; },
+      destroy(cb) { cb?.(); },
+    }),
+  });
+  t.after(() => pf.close());
+  await pf.init();
+
+  await pf.syncSeeding([{ repo: 'Qwen/Qwen3-32B', path: localDir, shareable: true }]);
+  await new Promise(r => setTimeout(r, 40));
+  assert.equal(pf.indexStatus().seeding_count, 1);
+  assert.equal(deselectedCount, 1, 'auto-seeding deselects files so it never downloads missing pieces');
+
+  // Flipping maySeed to false (e.g. Relay-only privacy mode or Pause sharing) stops all BitTorrent seeds!
+  allowSeed = false;
+  await pf.syncSeeding([{ repo: 'Qwen/Qwen3-32B', path: localDir, shareable: true }]);
+  assert.equal(pf.indexStatus().seeding_count, 0);
+  assert.equal(removedCount, 1);
 });
 
 test('shardsForLayerRange skips Qwen4 model.visual shards and puts mtp + embed_tokens on last stage', () => {

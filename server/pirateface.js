@@ -9,9 +9,11 @@
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { createReadStream } from 'node:fs';
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { basename, join, resolve } from 'node:path';
 
+import { HUB_URL } from './hf-hub.js';
 import { isRepoId } from './hf-snapshot.js';
 import { isSafeBundleFileName, isSafeGgufPartName, safeModelDirName, safeModelFileName } from './model-transfer.js';
 
@@ -39,6 +41,42 @@ const INDEX_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const INDEX_SYNC_TIMEOUT_MS = 45_000;
 const LOOKUP_TTL_MS = 5 * 60 * 1000;
 const PROGRESS_EMIT_MS = 250;
+const MAX_AUTO_SEEDS = 8;
+
+function encodePathSegments(relPath) {
+  return String(relPath || '')
+    .replace(/\\/g, '/')
+    .split('/')
+    .filter(Boolean)
+    .map(seg => encodeURIComponent(seg))
+    .join('/');
+}
+
+// Computes the direct Hugging Face HTTP web-seed URL (BEP-19) for a BitTorrent torrent.
+// - Single-file torrents: points straight to `<hubUrl>/<repo>/resolve/<rev>/<file>` (no proxy).
+// - Multi-file torrents with a leading `<torrent.name>/` folder: routes through our localhost 302
+//   redirector that strips `<torrent.name>/` and redirects HTTP Range requests straight to HF CDN.
+export function hfWebSeedUrl({ hubUrl = HUB_URL, repo, revision = 'main', files = [], torrentName = '', proxyOrigin = null }) {
+  if (!repo || !isRepoId(repo)) return null;
+  const base = String(hubUrl || HUB_URL).replace(/\/$/, '');
+  const rev = revision && HEX_40.test(revision) ? revision.toLowerCase() : 'main';
+  if (files.length === 1) {
+    const rel = String(files[0].path || files[0].name || '').replace(/\\/g, '/');
+    const stripped = torrentName && rel.startsWith(`${torrentName}/`) ? rel.slice(torrentName.length + 1) : rel;
+    return `${base}/${repo}/resolve/${encodeURIComponent(rev)}/${encodePathSegments(stripped)}`;
+  }
+  const hasRootPrefix = Boolean(
+    torrentName
+    && files.length > 0
+    && files.every(f => String(f.path || '').replace(/\\/g, '/').startsWith(`${torrentName}/`))
+  );
+  if (!hasRootPrefix) {
+    return `${base}/${repo}/resolve/${encodeURIComponent(rev)}/`;
+  }
+  if (!proxyOrigin) return null;
+  const [owner, name] = repo.split('/');
+  return `${proxyOrigin}/hf/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/${encodeURIComponent(rev)}/strip/${encodeURIComponent(torrentName)}/`;
+}
 
 function base32ToHex(b32) {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -245,11 +283,15 @@ export class PirateFaceManager extends EventEmitter {
   #dataDir;
   #modelsDirFn;
   #onModelReady;
+  #maySeed;
   #fetch;
   #createClient;
   #apiUrl;
+  #hubUrl;
   #client = null;
   #clientPromise = null;
+  #proxyServer = null;
+  #proxyOrigin = null;
   #index = new Map(); // lower(repo) -> Entry
   #indexMeta = {
     status: 'idle', // idle | syncing | ready | error
@@ -262,23 +304,80 @@ export class PirateFaceManager extends EventEmitter {
   #syncingPromise = null;
   #lookupCache = new Map(); // lower(repo) -> { at, data }
   #downloads = new Map(); // id -> job
+  #seeds = new Map(); // infohash -> { infohash, repo, path, torrent, linkDir, upload_bps, peers }
   #closed = false;
 
   constructor({
     dataDir,
     modelsDir,
     onModelReady = null,
+    maySeed = () => false,
     fetchFn = fetch,
     createClient = null,
     apiUrl = PIRATEFACE_API,
+    hubUrl = HUB_URL,
   }) {
     super();
     this.#dataDir = resolve(dataDir);
     this.#modelsDirFn = typeof modelsDir === 'function' ? modelsDir : () => resolve(modelsDir);
     this.#onModelReady = onModelReady;
+    this.#maySeed = maySeed;
     this.#fetch = fetchFn;
     this.#createClient = createClient;
     this.#apiUrl = apiUrl.replace(/\/$/, '');
+    this.#hubUrl = String(hubUrl || HUB_URL).replace(/\/$/, '');
+  }
+
+  #seedsRootDir() {
+    return join(this.#dataDir, 'pirateface-seeds');
+  }
+
+  async #ensureWebSeedProxy() {
+    if (this.#proxyOrigin) return this.#proxyOrigin;
+    const hub = this.#hubUrl;
+    const server = createServer((req, res) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.writeHead(405).end();
+        return;
+      }
+      // Route: /hf/<owner>/<name>/<rev>/strip/<prefix>/<filePath...>
+      const rawPath = (req.url || '').split('?')[0];
+      const parts = rawPath.split('/').filter(Boolean);
+      if (parts.length < 7 || parts[0] !== 'hf' || parts[4] !== 'strip') {
+        res.writeHead(404).end();
+        return;
+      }
+      const owner = decodeURIComponent(parts[1]);
+      const name = decodeURIComponent(parts[2]);
+      const rev = decodeURIComponent(parts[3]);
+      const stripPrefix = decodeURIComponent(parts[5]);
+      const repo = `${owner}/${name}`;
+      if (!isRepoId(repo) || (rev !== 'main' && !HEX_40.test(rev))) {
+        res.writeHead(400).end();
+        return;
+      }
+      let fileParts = parts.slice(6).map(p => decodeURIComponent(p));
+      if (fileParts[0] === stripPrefix) fileParts = fileParts.slice(1);
+      if (!fileParts.length || fileParts.some(p => p === '.' || p === '..' || p.includes('\\'))) {
+        res.writeHead(400).end();
+        return;
+      }
+      const location = `${hub}/${repo}/resolve/${encodeURIComponent(rev)}/${fileParts.map(encodeURIComponent).join('/')}`;
+      res.writeHead(302, { Location: location, 'Cache-Control': 'no-store' });
+      res.end();
+    });
+    await new Promise((resolvePromise, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', () => {
+        server.off('error', reject);
+        resolvePromise();
+      });
+    });
+    server.unref?.();
+    this.#proxyServer = server;
+    const { port } = server.address();
+    this.#proxyOrigin = `http://127.0.0.1:${port}`;
+    return this.#proxyOrigin;
   }
 
   #indexDir() {
@@ -338,7 +437,18 @@ export class PirateFaceManager extends EventEmitter {
   }
 
   indexStatus() {
-    return { ...this.#indexMeta };
+    let uploadBps = 0;
+    let seedPeers = 0;
+    for (const s of this.#seeds.values()) {
+      uploadBps += s.upload_bps || 0;
+      seedPeers += s.peers || 0;
+    }
+    return {
+      ...this.#indexMeta,
+      seeding_count: this.#seeds.size,
+      upload_bps: uploadBps,
+      seed_peers: seedPeers,
+    };
   }
 
   listDownloads() {
@@ -607,6 +717,7 @@ export class PirateFaceManager extends EventEmitter {
     let infohash = null;
     let displayName = null;
     let resolvedRepo = null;
+    let resolvedRevision = 'main';
     let expectedSha = new Map();
 
     if (magnet) {
@@ -625,6 +736,7 @@ export class PirateFaceManager extends EventEmitter {
       if (!info || (!info.magnet && !info.torrentUrl)) {
         throw new Error(`${clean} is not listed on PirateFace`);
       }
+      if (info.revision && HEX_40.test(info.revision)) resolvedRevision = info.revision.toLowerCase();
       infohash = normalizeInfohash(info.infohash) || parseRawMagnet(info.magnet || '')?.infohash;
       for (const f of info.files || []) {
         if (f?.path && f?.sha256 && SHA256_HEX.test(f.sha256)) {
@@ -689,6 +801,7 @@ export class PirateFaceManager extends EventEmitter {
     };
 
     const client = await this.#ensureClient();
+    const proxyOrigin = resolvedRepo ? await this.#ensureWebSeedProxy().catch(() => null) : null;
     const torrent = client.add(sourceInput, {
       path: stageDir,
       destroyStoreOnDestroy: false,
@@ -700,6 +813,25 @@ export class PirateFaceManager extends EventEmitter {
       job.infohash = torrent.infoHash || job.infohash;
       if (!job.magnet && torrent.magnetURI) job.magnet = torrent.magnetURI;
       if (!resolvedRepo && torrent.name && job.name.startsWith('magnet-')) job.name = torrent.name;
+
+      // Attach Hugging Face directly as a BEP-19 HTTP web-seed so downloads pull from BOTH
+      // BitTorrent peers AND Hugging Face CDN simultaneously (even if pirateface.co is down!).
+      if (resolvedRepo && typeof torrent.addWebSeed === 'function') {
+        const hfWs = hfWebSeedUrl({
+          hubUrl: this.#hubUrl,
+          repo: resolvedRepo,
+          revision: resolvedRevision,
+          files: torrent.files || [],
+          torrentName: torrent.name || '',
+          proxyOrigin,
+        });
+        if (hfWs) {
+          try {
+            torrent.addWebSeed(hfWs);
+            job.hf_webseed = hfWs;
+          } catch {}
+        }
+      }
 
       // Apply strict static-file safety allowlist (+ optional specific filename filter).
       const safeFiles = [];
@@ -794,8 +926,11 @@ export class PirateFaceManager extends EventEmitter {
         job.saved_path = savedPath;
         job.peers = 0;
         emitThrottled(true);
+        if (this.#maySeed() && resolvedRepo) {
+          this.seedLocalModel({ repo: resolvedRepo, path: savedPath, torrentSource: sourceInput }).catch(() => {});
+        }
         if (this.#onModelReady) {
-          Promise.resolve(this.#onModelReady(savedPath)).catch(err => {
+          Promise.resolve(this.#onModelReady({ model_id: job.id, path: savedPath, repo: resolvedRepo })).catch(err => {
             console.warn('[pirateface] post-download library scan failed:', err?.message || err);
           });
         }
@@ -850,13 +985,152 @@ export class PirateFaceManager extends EventEmitter {
     return true;
   }
 
+  // Zero-copy BitTorrent seeding: links a verified local model folder/file into a seed directory
+  // matching the PirateFace torrent layout and attaches it in verify-only mode (all pieces deselected
+  // so it ONLY uploads verified pieces and never downloads extra data).
+  async seedLocalModel({ repo, path: localPath, torrentSource = null } = {}) {
+    if (this.#closed || !this.#maySeed() || !repo || !localPath) return false;
+    if (this.#seeds.size >= MAX_AUTO_SEEDS) return false;
+    const entry = this.getEntry(repo);
+    const info = entry ? { infohash: entry.infohash, magnet: entry.magnet, torrentUrl: null } : await this.lookupRepo(repo);
+    const infohash = normalizeInfohash(info?.infohash);
+    if (!infohash || this.#seeds.has(infohash)) return false;
+
+    let source = torrentSource || info?.magnet;
+    if (!source) return false;
+
+    let st;
+    try {
+      st = await stat(localPath);
+    } catch {
+      return false;
+    }
+
+    const linkDir = join(this.#seedsRootDir(), infohash);
+    await mkdir(linkDir, { recursive: true });
+
+    const client = await this.#ensureClient();
+    const existing = await client.get(infohash);
+    if (existing) return true;
+
+    const seedRec = {
+      infohash,
+      repo,
+      path: localPath,
+      linkDir,
+      torrent: null,
+      upload_bps: 0,
+      peers: 0,
+    };
+    this.#seeds.set(infohash, seedRec);
+
+    try {
+      const torrent = client.add(source, {
+        path: linkDir,
+        destroyStoreOnDestroy: false,
+      });
+      seedRec.torrent = torrent;
+
+      torrent.on('metadata', async () => {
+        if (!this.#seeds.has(infohash) || this.#closed || !this.#maySeed()) {
+          this.#stopSeed(infohash);
+          return;
+        }
+        // Deselect every file immediately so auto-seeding NEVER downloads missing files.
+        for (const f of torrent.files || []) f.deselect();
+        try {
+          if (st.isDirectory() && torrent.name) {
+            const targetLink = join(linkDir, basename(torrent.name));
+            await rm(targetLink, { recursive: true, force: true }).catch(() => {});
+            await symlink(localPath, targetLink, 'dir');
+          } else if (st.isFile() && torrent.files?.length === 1) {
+            const targetLink = join(linkDir, basename(torrent.files[0].name));
+            await rm(targetLink, { force: true }).catch(() => {});
+            await symlink(localPath, targetLink, 'file');
+          }
+        } catch {
+          // Non-fatal: e.g. symlink unsupported without Developer Mode on Windows.
+        }
+        this.emit('changed');
+      });
+
+      let lastSeedEmit = 0;
+      torrent.on('upload', () => {
+        seedRec.upload_bps = Math.round(torrent.uploadSpeed || 0);
+        seedRec.peers = torrent.numPeers || 0;
+        const now = Date.now();
+        if (now - lastSeedEmit >= 1000) {
+          lastSeedEmit = now;
+          this.emit('changed');
+        }
+      });
+      torrent.on('error', () => {
+        this.#stopSeed(infohash);
+      });
+      this.emit('changed');
+      return true;
+    } catch {
+      this.#stopSeed(infohash);
+      return false;
+    }
+  }
+
+  #stopSeed(infohash) {
+    const rec = this.#seeds.get(infohash);
+    if (!rec) return;
+    this.#seeds.delete(infohash);
+    if (rec.torrent && this.#client) {
+      try {
+        this.#client.remove(rec.torrent, { destroyStore: false });
+      } catch {}
+    }
+    rm(rec.linkDir, { recursive: true, force: true }).catch(() => {});
+    this.emit('changed');
+  }
+
+  #stopAllSeeds() {
+    for (const hash of [...this.#seeds.keys()]) this.#stopSeed(hash);
+  }
+
+  // Reconciles active BitTorrent seeds with current sharing/privacy settings & local library models.
+  async syncSeeding(localModels = []) {
+    if (this.#closed || !this.#maySeed()) {
+      this.#stopAllSeeds();
+      return;
+    }
+    const want = new Map();
+    for (const m of localModels) {
+      if (!m?.repo || !m?.path || m.shareable === false) continue;
+      const entry = this.getEntry(m.repo);
+      if (!entry) continue;
+      if (!want.has(entry.infohash) && want.size < MAX_AUTO_SEEDS) {
+        want.set(entry.infohash, { repo: entry.repo, path: m.path });
+      }
+    }
+    for (const hash of [...this.#seeds.keys()]) {
+      if (!want.has(hash)) this.#stopSeed(hash);
+    }
+    for (const [hash, target] of want) {
+      if (!this.#seeds.has(hash)) {
+        this.seedLocalModel(target).catch(() => {});
+      }
+    }
+  }
+
   async close() {
     this.#closed = true;
+    this.#stopAllSeeds();
     for (const job of this.#downloads.values()) {
       if (job.torrent && this.#client) {
         try { this.#client.remove(job.torrent, { destroyStore: false }); } catch {}
       }
       job.torrent = null;
+    }
+    if (this.#proxyServer) {
+      const srv = this.#proxyServer;
+      this.#proxyServer = null;
+      this.#proxyOrigin = null;
+      await new Promise(resolvePromise => srv.close(() => resolvePromise()));
     }
     if (this.#client) {
       const client = this.#client;

@@ -2037,8 +2037,10 @@ function renderStatusBar() {
     $('sharing-state').title = `${state.moderation.error}. Click to fix in Network & sharing settings.`;
   } else {
     const sharedCount = state.engines.flatMap(e => e.models).filter(m => m.shared).length;
+    const btSeeds = state.pirateface?.seeding_count ?? 0;
+    const btTag = btSeeds > 0 ? ` · 🧲 ${btSeeds}` : '';
     $('sharing-state').textContent = state.sharing.status === 'active'
-      ? (sharedCount ? `Seeding ${sharedCount}` : 'Seeding')
+      ? `${sharedCount ? `Seeding ${sharedCount}` : 'Seeding'}${btTag}`
       : SHARING_LABELS[state.sharing.status];
     $('sharing-state').dataset.state = state.sharing.status;
     $('sharing-state').title = 'Whether peers are being served. Click to pause or resume sharing.';
@@ -3138,7 +3140,7 @@ function transfersPanel(row) {
     const sourceBadge = dl.source === 'huggingface'
       ? '<span class="tag" title="Verified HTTPS pull from Hugging Face (auto-seeds to P2P swarm)">HF HTTPS</span>'
       : dl.source === 'pirateface'
-        ? '<span class="tag" data-tone="ok" title="PirateFace BitTorrent swarm + verified web-seed">🧲 BitTorrent</span>'
+        ? '<span class="tag" data-tone="ok" title="BitTorrent swarm + direct Hugging Face HTTP web-seed (BEP-19)">🧲 BT + HF</span>'
         : '<span class="tag" data-tone="peer" title="Direct encrypted P2P transfer over iroh QUIC">iroh QUIC</span>';
     let progress;
     let action;

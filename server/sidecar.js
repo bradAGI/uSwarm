@@ -1119,6 +1119,19 @@ export class Sidecar extends EventEmitter {
       }
     }
 
+    // Hybrid Public Default: when not in Relay-only privacy mode and the model is in PirateFace's
+    // BitTorrent magnet index, pull via BitTorrent + direct Hugging Face HTTP web-seed (BEP-19)
+    // so downloads swarm from BOTH BitTorrent peers and Hugging Face CDN, then auto-seed back!
+    if (this.#pirateface && !this.#settings.get('privacy_relay_only') && cleanRev === 'main' && this.#pirateface.getEntry(cleanRepo)) {
+      try {
+        const dl = await this.#pirateface.download({ repo: cleanRepo, filename: cleanFile });
+        if (autoStart && dl?.model_id) this.#autoStartDownloads.set(dl.model_id, { share: Boolean(autoShare) });
+        return { source: 'pirateface', model_id: dl.model_id, state: this.state() };
+      } catch {
+        // Fall through to direct Hugging Face HTTPS if magnet lookup fails.
+      }
+    }
+
     const id = `hf:${cleanRepo.toLowerCase()}@${cleanRev}${cleanFile ? `/${cleanFile}` : ''}`;
     if (autoStart) this.#autoStartDownloads.set(id, { share: Boolean(autoShare) });
     await this.#transfers.startHfDownload({

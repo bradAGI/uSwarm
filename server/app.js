@@ -129,15 +129,28 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
   sharing.on('changed', () => {
     pipeline.settingsChanged().catch(() => {});
     syncGpuPoolAd();
+    syncBitTorrentSeeds();
   });
   const managedEngine = new ManagedEngine({ dataDir, modelsDir: () => transfers.modelsDir() });
   const pirateface = new PirateFaceManager({
     dataDir,
     modelsDir: () => transfers.modelsDir(),
-    onModelReady: () => Promise.allSettled([
-      library.scan().catch(e => console.error('[library] could not rescan after PirateFace download:', e)),
-      managedEngine.refresh().catch(e => console.error('[managed-engine] could not rescan after PirateFace download:', e)),
-    ]),
+    hubUrl,
+    maySeed: () => Boolean(
+      settings.get('share_model_files')
+      && !settings.get('privacy_relay_only')
+      && sharing.admits()
+      && (settings.get('dht_bootstrap').length > 0 || settings.get('nostr_relays').length > 0),
+    ),
+    onModelReady: async dl => {
+      await Promise.allSettled([
+        library.scan().catch(e => console.error('[library] could not rescan after PirateFace download:', e)),
+        managedEngine.refresh().catch(e => console.error('[managed-engine] could not rescan after PirateFace download:', e)),
+      ]);
+      if (dl?.model_id && dl?.path && sidecar) {
+        await sidecar.onDownloadCompleted(dl).catch(e => console.error('[managed-engine] auto-start after BitTorrent failed:', e));
+      }
+    },
   });
   await pirateface.init();
   const apiKeys = await ApiKeys.open(join(dataDir, 'api-keys.json'));
@@ -169,9 +182,19 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
       }
     }
   };
+  const syncBitTorrentSeeds = () => {
+    const baseDir = library.modelsDir();
+    const localModels = library.models().map(m => ({
+      repo: m.facts?.repository || m.facts?.converted_from || null,
+      path: m.facts?.source?.path || (m.name ? join(baseDir, m.name) : null),
+      shareable: m.facts?.license?.sharing !== 'forbidden',
+    }));
+    pirateface.syncSeeding(localModels).catch(() => {});
+  };
   const onLibraryChanged = () => {
     managedEngine.refresh().catch(() => {});
     network.republish();
+    syncBitTorrentSeeds();
     sidecar.emit('changed');
   };
   const server = createHttpServer(sidecar);
@@ -196,8 +219,9 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
     await network.start();
     await Promise.all([sidecar.refreshEngines(), library.scan(), managedEngine.refresh()]);
     if (settings.get('dht_bootstrap').length > 0 || settings.get('nostr_relays').length > 0) {
-      pirateface.syncIndex().catch(() => {});
+      pirateface.syncIndex().then(() => syncBitTorrentSeeds()).catch(() => {});
     }
+    syncBitTorrentSeeds();
     await new Promise((resolve, reject) => server.once('error', reject).listen(port, host, resolve));
     // A keyed listener that cannot have its address leaves the rest of the node running; the page says why.
     try {
