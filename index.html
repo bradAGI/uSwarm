@@ -1037,11 +1037,13 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <button type="button" class="btn btn-sm btn-primary" id="pipeline-start">▶ Start pool</button>
       <button type="button" class="btn btn-sm" id="pipeline-stop">Stop</button>
       <span class="spacer"></span>
-      <label>Lend this GPU</label>
-      <span class="share-seg" id="pool-lend-seg" role="group" aria-label="Lend this GPU">
-        <button type="button" data-pool-lend="off" aria-pressed="true">Off</button>
-        <button type="button" data-pool-lend="private" aria-pressed="false" data-tone="peer">My groups</button>
-        <button type="button" data-pool-lend="public" aria-pressed="false" data-tone="ok">Public swarm</button>
+      <span class="inline" style="gap:6px;white-space:nowrap">
+        <label>Lend this GPU</label>
+        <span class="share-seg" id="pool-lend-seg" role="group" aria-label="Lend this GPU">
+          <button type="button" data-pool-lend="off" aria-pressed="true">Off</button>
+          <button type="button" data-pool-lend="private" aria-pressed="false" data-tone="peer">My groups</button>
+          <button type="button" data-pool-lend="public" aria-pressed="false" data-tone="ok">Public swarm</button>
+        </span>
       </span>
     </div>
     <div class="strip" id="cluster-pair-drawer" hidden>

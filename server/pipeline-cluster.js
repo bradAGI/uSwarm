@@ -1418,7 +1418,12 @@ export class PipelineCluster extends EventEmitter {
       error: this.#error,
       url: this.url,
       swarm: this.#run?.swarm ?? w?.swarm ?? (this.#settings.get('pipeline_swarm') || 'auto'),
-      waiting: w ? { model: w.modelInfo.modelName, swarm: w.swarm, needed_gb: w.neededGb, local_gb: w.localGb } : null,
+      waiting: w ? {
+        model: w.modelInfo.modelName,
+        swarm: w.swarm,
+        needed_gb: w.neededGb,
+        local_gb: Math.max(1, Math.round((this.#advertisedVramMb() || 16384) / 1024)),
+      } : null,
       max_vram_gb: Number(this.#settings.get('pipeline_max_vram_gb') || 0),
       system_memory_gb: Math.round(totalmem() / (1024 ** 3)),
       unified_memory: process.platform === 'darwin' && process.arch === 'arm64',
