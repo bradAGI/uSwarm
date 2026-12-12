@@ -2016,17 +2016,19 @@ function renderStatusBar() {
   ].filter(Boolean);
   $('live-transfers').hidden = !liveParts.length;
   $('live-transfers').textContent = liveParts.join(' · ');
-  // Compact uTorrent-style Swarm Ratio status bar pill.
+  // Clean uTorrent-style Swarm Ratio status bar pill (full breakdown in hover tooltip & Activity).
   const told = state.peers.filter(peer => peer.credit_to_spend !== null);
   const spendable = told.reduce((sum, peer) => sum + peer.credit_to_spend, 0);
   const { served, used } = state.totals;
-  const ratioTag = used > 0 ? `Ratio ${(served / used).toFixed(2)}×` : (served > 0 ? 'Ratio ∞' : 'Swarm ratio');
-  $('ratio').textContent = told.length
-    ? `${ratioTag} · can spend ${creditsText(spendable)} · spent ${formatCredits(used)}`
-    : `${ratioTag} · spent ${formatCredits(used)}`;
+  const ratioTag = used > 0 ? `Ratio ${(served / used).toFixed(2)}×` : (served > 0 ? 'Ratio ∞' : 'Ratio 1.00×');
+  $('ratio').textContent = ratioTag;
+  $('ratio').dataset.spent = formatCredits(used);
   if (told.length) $('ratio').dataset.spendable = spendable;
   else delete $('ratio').dataset.spendable;
-  $('ratio').dataset.state = (told.length ? spendable > 0 : served >= used) ? 'ok' : 'low';
+  $('ratio').title = `Swarm ratio — earned ${formatCredits(served)} · spent ${formatCredits(used)}`
+    + (told.length ? ` · priority credit ${creditsText(spendable)}` : '')
+    + '. Free while peers are idle; ratio prioritizes your requests under load. Click to open Activity.';
+  $('ratio').dataset.state = (used === 0 || served >= used) ? 'ok' : 'low';
   if (state.moderation.error) {
     $('sharing-state').textContent = 'Sharing halted';
     $('sharing-state').dataset.state = 'halted';

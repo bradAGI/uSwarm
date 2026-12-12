@@ -750,7 +750,7 @@ test('a price its owner types in credits on a provider\'s page is what a peer\'s
   assert.ok(!Object.hasOwn(reply.answered_by, 'cost_usd'));
   // The reply line and the status bar give that figure in credits, and no amount on the page is in dollars.
   await page.locator('#chat-messages .chat-note[data-tone="peer"]', { hasText: `${formatCredits(cost)} credit` }).waitFor();
-  await page.waitForFunction(spent => document.querySelector('#ratio').textContent.includes(`spent ${spent}`), formatCredits(cost));
+  await page.waitForFunction(spent => document.querySelector('#ratio').dataset.spent === spent, formatCredits(cost));
   assert.ok(!(await page.locator('body').innerText()).includes('$'));
 });
 
