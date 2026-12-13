@@ -380,7 +380,7 @@ const RULES = {
     'Must be an absolute draft model folder path, a Hugging Face repo id (org/model), or empty for Auto',
   ],
   pipeline_helpers: [isPeerIdList, `Must be a list of at most ${MAX_OWN_MACHINES} peer ids`],
-  pipeline_wire_dtype: [v => ['auto', 'bf16', 'int8', 'mxfp8'].includes(v), 'Must be one of auto, bf16, int8, or mxfp8'],
+  pipeline_wire_dtype: [v => ['auto', 'bf16', 'int8', 'int4', 'mxfp8'].includes(v), 'Must be one of auto, bf16, int8, int4, or mxfp8'],
   pipeline_shielded: boolean,
   pipeline_symmetric_access: boolean,
 };

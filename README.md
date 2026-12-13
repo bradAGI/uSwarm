@@ -71,8 +71,8 @@ Streaming, reasoning traces, tool calling, vision inputs, embeddings, and Anthro
 | Capability | How it works |
 |---|---|
 | **Pure BitTorrent Model Seeding** | Browse and pull **138,000+ verified model magnets** (GGUF, MLX, Safetensors, LoRA) with live P2P **Seeds / Leechers** scraped directly via **BEP-15 UDP tracker** and **BEP-33 Mainline DHT** (zero centralized API calls), plus direct **Hugging Face BEP-19 HTTP web-seeds** and SHA-256 verification. Downloaded models auto-seed from `models_dir`. |
-| **Cross-Vendor GPU Layer Swarms** | Split giant `.safetensors` models (**Qwen4 / Qwen3**, **DeepSeek-V3/R1**, **Kimi-K2.5**, **Llama 3/4**, **Gemma 2/3**) across mixed **Apple MLX**, **NVIDIA CUDA (RTX 3090/4090/5090, L4, L40S, H100)**, and **AMD ROCm** GPUs over pinned **TLS 1.3** (`14.2 Gbps`) with encrypted **iroh QUIC** fallback. Each machine downloads **only its own layer shards** and respects your unified-memory / VRAM cap. |
-| **WAN Speed Stack** | Combines **Minimum-Hop Greedy Packing** + **Auto-INT4** hop reduction, **Pairwise-RTT Shortest-Ring TSP**, **EAGLE-3 & Native MTP Speculative Trees** (verifying 8–20 branching tokens per RTT with KV compaction), **Fused Triton Block-FP8 & INT4 MoE kernels**, **Async Double-Buffered WAN Lookahead**, and continuous micro-batch overlap. |
+| **Cross-Vendor GPU Layer Swarms** | Split giant `.safetensors` models (**Qwen4 / Qwen3 / Qwen3.5**, **DeepSeek-V3/R1**, **Kimi-K2.5**, **Llama 3/4**, **Gemma 2/3**, **Mixtral**, **Mamba / Jamba**) across mixed **Apple MLX**, **NVIDIA CUDA (RTX 3090/4090/5090, T4, L4, L40S, H100)**, and **AMD ROCm** GPUs over pinned **TLS 1.3** (`14.2 Gbps`) with encrypted **iroh QUIC** fallback. Each machine downloads **only its own layer shards**, isolates each GPU in its own process (zero Python GIL contention), and respects your unified-memory / VRAM cap. |
+| **Universal Speed Stack** | Works generically across dense, MoE, and hybrid linear-attention models: **Pure-Triton `causal_conv1d`** (zero C++ build for Qwen4 / Qwen3.5 / Mamba / Jamba), **Fused Triton W4A16 INT4 & FP8** dense + MoE kernels (incl. `compressed-tensors` Kimi K2.5 / vLLM INT4), **Full-Stage & Per-FFN/MoE CUDA Graphs**, **Pinned Non-Blocking H2D/D2H** transfers, **Per-Group (`G=32`) `int4` / `int8` / `mxfp8` Wire Compression**, **Minimum-Hop Auto-INT4** + **Ring TSP**, **Always-On MTP / EAGLE-3 / Draft Async WAN Lookahead**, and **Apple MLX `mx.compile()` + Quantized KV Cache**. |
 | **Shielded Privacy & Co-op Access** | In **Head-and-Tail Shielded** mode (always enforced on public swarms), your machine runs the opening embedding layers and final sampling layers locally — remote helpers only execute middle layers and **never see raw prompts or answers**. Contributors automatically get symmetric local API access to the pooled model. |
 | **Zero-Coordinator P2P & Swarm Ratio** | Peers discover each other via **BitTorrent Mainline DHT**, **Nostr relays**, **authenticated peer exchange**, and remembered peers, with invite-only **Private Swarms** and 6-digit **My Devices** pairing. Usage is governed by a free, classic BitTorrent-style **Swarm Ratio** backed by signed receipts (no wallet or crypto required; optional Base USDC settlement is hidden under Settings). |
 
@@ -86,13 +86,13 @@ Streaming, reasoning traces, tool calling, vision inputs, embeddings, and Anthro
 
 ### `Qwen/Qwen4-35B-A3B` (40L Hybrid MoE) — LAN vs. Real Cross-Country WAN
 
-Measured on real **us-east ↔ us-west** cross-country internet links running µSwarm's `stage_torch.py` worker (40/40 MoE layers on fused Triton kernels, Native MTP, and Async Double-Buffered WAN Lookahead):
+Measured on real **us-east ↔ us-west** cross-country internet links running µSwarm's `stage_torch.py` worker (`40/40` fused Triton INT4 MoE layers, `40/40` per-FFN/MoE CUDA Graphs, pure-Triton `causal_conv1d`, per-GPU process isolation, Native MTP, and Always-On MTP Async WAN Lookahead):
 
 | Hardware & Precision | Hops / Cost | Plain (`B=1`) LAN / WAN | Native MTP Code (`B=1`) LAN / WAN | Batched (`B=32`) LAN / WAN | Notes |
 |---|---|---|---|---|---|
-| **`2× NVIDIA L4` (24 GB, Auto-INT4)** | 1 hop · `$1.60/hr` | `5.94` / **`3.78 tok/s`** | `13.32` / **`8.92 tok/s`** *(+Lookahead)* | `85.8` / **`111.3 tok/s`** | `87.3 ms` WAN · **67% of LAN** (`B=1`) · `12.7–15.1 GB` VRAM/GPU · **3×–6.8×** tok/s/$ vs. `4× L4 FP8` |
+| **`2× NVIDIA L4` (24 GB, Auto-INT4)** | 1 hop · `$1.60/hr` | **`6.90`** / **`4.40 tok/s`** | **`16.56`** / **`10.07 tok/s`** *(+MTP Lookahead)* | **`201.6`** / **`124.6 tok/s`** | `82.4 ms` WAN · **`7.0 tok/step`** (`8/8` lookahead hits, `parity=True`) · `12.7–15.1 GB` VRAM/GPU · **3.4×–3.7× `tok/s/$`** vs. `4× L4 FP8` & `2× L40S` |
 | **`2× NVIDIA L40S` (48 GB, FP8)** | 1 hop · `$3.90/hr` | `8.26` / **`5.42 tok/s`** | `21.77` / **`16.05 tok/s`** | — / **`83.3 tok/s`** | `58.6 ms` WAN · **73.7% of LAN** (`B=1` Code) · `19–21 GB` VRAM/GPU |
-| **`4× NVIDIA L4` (24 GB, FP8)** | 3 hops · `$3.20/hr` | `7.56` / **`2.39 tok/s`** | `12.23` / **`5.95 tok/s`** | `25.4` / — | `149.3 ms` 3-hop WAN · Auto-INT4 on `2× L4` beats this by **+50%–338%** at half the GPU count |
+| **`4× NVIDIA L4` (24 GB, FP8)** | 3 hops · `$3.20/hr` | `7.56` / **`2.39 tok/s`** | `12.23` / **`5.95 tok/s`** | `25.4` / — | `149.3 ms` 3-hop WAN · Auto-INT4 `2× L4` beats this by **+69% WAN Code / 7.9× LAN `B=32`** at half the GPUs |
 
 ### Diverse & Cross-Vendor Hardware Swarms (Real WAN Runs)
 

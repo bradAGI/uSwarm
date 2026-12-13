@@ -253,7 +253,7 @@ class StageServer:
                     if shielded
                     else (
                         "truncate_to", "compact_tree", "tree_parents", "tree_tokens", "draft_ids",
-                        "temperature", "top_p", "seed", "eagle3_k", "eagle3_tree",
+                        "temperature", "top_p", "seed", "eagle3_k", "eagle3_lookahead_k", "eagle3_tree",
                         "eagle3_prompt_tail", "eos_token_ids", "lookahead", "expect_kv_len",
                     )
                 )
@@ -274,7 +274,7 @@ class StageServer:
                             tail_meta["aux_taps"] = out_meta["aux_taps"]
                         for passthrough in (
                             "truncate_to", "compact_tree", "tree_parents", "tree_tokens", "draft_ids",
-                            "temperature", "top_p", "seed", "eagle3_k", "eagle3_tree",
+                            "temperature", "top_p", "seed", "eagle3_k", "eagle3_lookahead_k", "eagle3_tree",
                             "eagle3_prompt_tail", "eos_token_ids", "lookahead", "expect_kv_len",
                         ):
                             if passthrough in meta and meta[passthrough] is not None:

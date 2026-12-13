@@ -200,11 +200,29 @@ export async function spawnStageWorker({
   const tlsCreds = generateEphemeralTlsCert('sidecar-tensor');
   const [bin, ...baseArgs] = command;
   const ipcArgs = useTcpIpc ? ['--tcp-port', '0'] : ['--socket', socketPath];
-  const args = [...baseArgs, ...ipcArgs, '--backend', backend, '--device', device];
+  // Per-GPU OS process isolation: when targeting a specific `cuda:N`, pin CUDA_VISIBLE_DEVICES to that GPU
+  // and run `--device cuda:0` inside its own Python process so multi-GPU hosts never suffer GIL contention.
+  let effectiveDevice = device;
+  let cudaVisibleOverride = null;
+  const cudaIdxMatch = /^cuda:(\d+)$/.exec(String(device || ''));
+  if (cudaIdxMatch) {
+    const reqIdx = Number(cudaIdxMatch[1]);
+    const existing = process.env.CUDA_VISIBLE_DEVICES ? process.env.CUDA_VISIBLE_DEVICES.split(',').map(s => s.trim()).filter(Boolean) : null;
+    cudaVisibleOverride = existing && reqIdx < existing.length ? existing[reqIdx] : String(reqIdx);
+    effectiveDevice = 'cuda:0';
+  }
+  const args = [...baseArgs, ...ipcArgs, '--backend', backend, '--device', effectiveDevice];
   const env = {
     ...process.env,
     SIDECAR_TLS_CERT_PEM: tlsCreds.certPem,
     SIDECAR_TLS_KEY_PEM: tlsCreds.keyPem,
+    ...(cudaVisibleOverride !== null
+      ? {
+          CUDA_VISIBLE_DEVICES: cudaVisibleOverride,
+          HIP_VISIBLE_DEVICES: cudaVisibleOverride,
+          ROCR_VISIBLE_DEVICES: cudaVisibleOverride,
+        }
+      : {}),
     ...(ipcToken ? { SIDECAR_IPC_TOKEN: ipcToken.toString('hex') } : {}),
     ...(maxVramMb > 0 ? { SIDECAR_MAX_VRAM_MB: String(Math.round(maxVramMb)) } : {}),
   };
@@ -432,11 +450,15 @@ class PipelineReplica {
   #wireForSeqLen(seqLen) {
     const hidden = this.#stages[0]?.info?.hidden_size || this.#modelInfo.hiddenSize || 1024;
     const allSupportInt8 = this.#stages.length > 0 && this.#stages.every(s => Array.isArray(s.info?.wire_dtypes) && s.info.wire_dtypes.includes('int8'));
+    const allSupportInt4 = this.#stages.length > 0 && this.#stages.every(s => Array.isArray(s.info?.wire_dtypes) && s.info.wire_dtypes.includes('int4'));
     const hasTorchStage = this.#stages.some(s => s.info?.backend === 'torch');
-    return this.#tuner.chooseWireDtype(this.#wireDtype, seqLen, hidden, { preferInt8: allSupportInt8 && hasTorchStage });
+    return this.#tuner.chooseWireDtype(this.#wireDtype, seqLen, hidden, {
+      preferInt8: allSupportInt8 && hasTorchStage,
+      allowInt4: allSupportInt4,
+    });
   }
 
-  async #forwardAllStages(sessionId, { tokenIds, truncateTo = null, compactTree = null, treeParents = null, treeTokens = null, draftIds = null, decodePrevIds = null, temperature = 0, topP = 1, seed = null, eagle3K = 0, eagle3Tree = null, eagle3PromptTail = null, lookahead = false, expectKvLen = null, onDecodedDelta = null }) {
+  async #forwardAllStages(sessionId, { tokenIds, truncateTo = null, compactTree = null, treeParents = null, treeTokens = null, draftIds = null, decodePrevIds = null, temperature = 0, topP = 1, seed = null, eagle3K = 0, eagle3LookaheadK = 0, eagle3Tree = null, eagle3PromptTail = null, lookahead = false, expectKvLen = null, onDecodedDelta = null }) {
     const seqLen = tokenIds.length;
     const wire = this.#wireForSeqLen(seqLen);
     const samplingFields = {
@@ -448,6 +470,7 @@ class PipelineReplica {
       ...(treeParents ? { tree_parents: treeParents } : {}),
       ...(eagle3Tree ? { eagle3_tree: eagle3Tree, eos_token_ids: [...this.#eosIds] } : {}),
       ...(eagle3K > 0 ? { eagle3_k: eagle3K, eos_token_ids: [...this.#eosIds] } : {}),
+      ...(eagle3LookaheadK > 0 ? { eagle3_lookahead_k: eagle3LookaheadK } : {}),
       ...(eagle3PromptTail ? { eagle3_prompt_tail: eagle3PromptTail } : {}),
     };
     let currentMeta = {
@@ -702,7 +725,8 @@ class PipelineReplica {
         const chunk = promptIds.slice(offset, offset + chunkTokens);
         const isFinalChunk = offset + chunkTokens >= promptIds.length;
         const useEaglePrefill = this.#hasEagle3 && isFinalChunk && offset === 0 && this.#decodeInFlight === 0 && maxTokens >= 2;
-        const prefillTree = useEaglePrefill && this.#speculativeMode !== 'off'
+        const prefillLookaheadK = (useEaglePrefill && this.#stages.length >= 2 && this.#tuner.shouldAsyncLookahead({ topProb: 0.5, chainLen: 4, hasDraftLookahead: true })) ? 3 : 0;
+        const prefillTree = useEaglePrefill && this.#speculativeMode !== 'off' && prefillLookaheadK === 0
           ? this.#tuner.chooseSpeculativeTree(Math.min(20, maxTokens))
           : null;
         lastReply = await this.#forwardAllStages(sessionId, {
@@ -710,7 +734,7 @@ class PipelineReplica {
           temperature,
           topP,
           seed: useSeed,
-          ...(useEaglePrefill ? { eagle3K: Math.min(4, maxTokens - 1), ...(prefillTree ? { eagle3Tree: prefillTree } : {}), eagle3PromptTail: chunk.slice(1) } : {}),
+          ...(useEaglePrefill ? { eagle3K: Math.min(4, maxTokens - 1), ...(prefillLookaheadK > 0 ? { eagle3LookaheadK: prefillLookaheadK } : {}), ...(prefillTree ? { eagle3Tree: prefillTree } : {}), eagle3PromptTail: chunk.slice(1) } : {}),
         });
       }
 
@@ -762,6 +786,7 @@ class PipelineReplica {
       let done = recordNewTokens([firstTok]);
       let nextInputTok = firstTok;
       let pendingEagleDrafts = Array.isArray(lastReply.next_draft_ids) ? lastReply.next_draft_ids : [];
+      let pendingEagleLookahead = Array.isArray(lastReply.next_lookahead_ids) ? lastReply.next_lookahead_ids : [];
       let pendingEagleTree = (Array.isArray(lastReply.next_tree_tokens) && Array.isArray(lastReply.next_tree_parents) && lastReply.next_tree_tokens.length >= 2)
         ? { tokens: lastReply.next_tree_tokens, parents: lastReply.next_tree_parents, prob: Number(lastReply.next_tree_prob ?? 0.5) }
         : null;
@@ -837,20 +862,27 @@ class PipelineReplica {
           const nextEagleK = Math.min(this.#tuner.chooseSpeculativeK(6) || 4, Math.max(1, maxTokens - generatedIds.length - 1));
           const tE0 = performance.now();
 
-          // Optional Async Double-Buffered WAN Lookahead: while Frame A flies across the WAN,
-          // fire Frame B speculatively if a high-confidence continuation exists (0 extra idle RTT on hit!).
+          // Always-On Async Double-Buffered WAN Lookahead: prefer MTP/EAGLE-3 draft continuation
+          // (fires on every WAN step!), falling back to n-gram match when no draft lookahead is queued.
           let lookaheadPromise = null;
           let lookaheadToks = null;
+          const draftLook = pendingEagleLookahead.slice(0, Math.min(3, remainingAfterA));
+          const hasDraftLook = draftLook.length >= 1;
           const canLookahead = this.#stages.length >= 2
             && pendingCompactTree === null
             && remainingAfterA >= 2
-            && this.#tuner.shouldAsyncLookahead({ topProb: 0.5, chainLen: draftIds.length });
+            && this.#tuner.shouldAsyncLookahead({ topProb: 0.5, chainLen: draftIds.length, hasDraftLookahead: hasDraftLook });
           if (canLookahead) {
-            const predCont = proposeLookaheadNgram([...promptIds, ...generatedIds, ...draftIds], Math.min(3, remainingAfterA));
-            if (predCont.length >= 1) {
-              lookaheadToks = predCont;
+            if (hasDraftLook) {
+              lookaheadToks = draftLook;
+            } else {
+              const predCont = proposeLookaheadNgram([...promptIds, ...generatedIds, ...draftIds], Math.min(3, remainingAfterA));
+              if (predCont.length >= 1) {
+                lookaheadToks = predCont;
+              }
             }
           }
+          const wantLookaheadK = (this.#stages.length >= 2 && this.#tuner.shouldAsyncLookahead({ topProb: 0.5, chainLen: nextEagleK, hasDraftLookahead: true })) ? 3 : 0;
 
           const frameAPromise = this.#forwardAllStages(sessionId, {
             tokenIds: [nextInputTok, ...draftIds],
@@ -861,8 +893,9 @@ class PipelineReplica {
             temperature,
             topP,
             seed: useSeed,
-            ...(nextTreeCfg && !lookaheadToks ? { eagle3Tree: nextTreeCfg } : {}),
+            ...(nextTreeCfg && !lookaheadToks && !wantLookaheadK ? { eagle3Tree: nextTreeCfg } : {}),
             eagle3K: nextEagleK,
+            eagle3LookaheadK: wantLookaheadK,
             onDecodedDelta: emitDelta,
           });
 
@@ -874,8 +907,9 @@ class PipelineReplica {
               temperature,
               topP,
               seed: useSeed,
-              ...(nextTreeCfg ? { eagle3Tree: nextTreeCfg } : {}),
+              ...(nextTreeCfg && !wantLookaheadK ? { eagle3Tree: nextTreeCfg } : {}),
               eagle3K: nextEagleK,
+              eagle3LookaheadK: wantLookaheadK,
               lookahead: true,
               expectKvLen: kvLen + 1 + draftIds.length,
             });
@@ -895,6 +929,7 @@ class PipelineReplica {
           kvLen += 1 + accepted;
           pendingTruncate = accepted < draftIds.length ? kvLen : null;
           pendingEagleDrafts = Array.isArray(verifyReply.next_draft_ids) ? verifyReply.next_draft_ids : [];
+          pendingEagleLookahead = Array.isArray(verifyReply.next_lookahead_ids) ? verifyReply.next_lookahead_ids : [];
           pendingEagleTree = (Array.isArray(verifyReply.next_tree_tokens) && Array.isArray(verifyReply.next_tree_parents) && verifyReply.next_tree_tokens.length >= 2)
             ? { tokens: verifyReply.next_tree_tokens, parents: verifyReply.next_tree_parents, prob: Number(verifyReply.next_tree_prob ?? 0.5) }
             : null;
@@ -922,6 +957,7 @@ class PipelineReplica {
               kvLen += 1 + lookAcc;
               pendingTruncate = lookAcc < lookDraftLen ? kvLen : null;
               if (Array.isArray(lookReply.next_draft_ids)) pendingEagleDrafts = lookReply.next_draft_ids;
+              if (Array.isArray(lookReply.next_lookahead_ids)) pendingEagleLookahead = lookReply.next_lookahead_ids;
               if (Array.isArray(lookReply.next_tree_tokens) && Array.isArray(lookReply.next_tree_parents) && lookReply.next_tree_tokens.length >= 2) {
                 pendingEagleTree = { tokens: lookReply.next_tree_tokens, parents: lookReply.next_tree_parents, prob: Number(lookReply.next_tree_prob ?? 0.5) };
               }
@@ -961,7 +997,20 @@ class PipelineReplica {
           const draftIds = fused.meta.draft_ids ?? [];
           if (draftIds.length) {
             const tVerify0 = performance.now();
-            const verifyReply = await this.#forwardFromStage1(sessionId, fused.meta, fused.payload, {
+            const remainingAfterA = maxTokens - generatedIds.length - (1 + draftIds.length);
+            // Generic Async Double-Buffered WAN Lookahead for ANY model paired with a Draft Model!
+            let lookaheadPromise = null;
+            let lookaheadToks = null;
+            if (
+              this.#stages.length >= 2
+              && pendingCompactTree === null
+              && remainingAfterA >= 2
+              && this.#tuner.shouldAsyncLookahead({ topProb: 0.5, chainLen: draftIds.length })
+            ) {
+              const predCont = proposeLookaheadNgram([...promptIds, ...generatedIds, ...draftIds], Math.min(3, remainingAfterA));
+              if (predCont.length >= 1) lookaheadToks = predCont;
+            }
+            const verifyPromise = this.#forwardFromStage1(sessionId, fused.meta, fused.payload, {
               tokenIds: [nextInputTok, ...draftIds],
               truncateTo: pendingTruncate,
               draftIds,
@@ -969,6 +1018,19 @@ class PipelineReplica {
               topP,
               seed: useSeed,
             });
+            if (lookaheadToks) {
+              const lookDrafts = lookaheadToks.slice(1);
+              lookaheadPromise = this.#forwardAllStages(sessionId, {
+                tokenIds: lookaheadToks,
+                ...(lookDrafts.length ? { draftIds: lookDrafts } : {}),
+                temperature,
+                topP,
+                seed: useSeed,
+                lookahead: true,
+                expectKvLen: kvLen + 1 + draftIds.length,
+              });
+            }
+            const verifyReply = await verifyPromise;
             const verifyMs = performance.now() - tVerify0;
             const accepted = Number(verifyReply.accepted_count ?? 0);
             specDrafted += draftIds.length;
@@ -989,6 +1051,32 @@ class PipelineReplica {
             pendingCompactTree = null;
             done = recordNewTokens(emitted);
             nextInputTok = emitted.at(-1);
+
+            if (lookaheadPromise) {
+              const lookReply = await lookaheadPromise.catch(() => null);
+              const hitLookahead = !done
+                && lookReply
+                && !lookReply.skipped_lookahead
+                && accepted === draftIds.length
+                && emitted.at(-1) === lookaheadToks[0]
+                && Array.isArray(lookReply.tokens)
+                && lookReply.tokens.length > 0;
+              if (hitLookahead) {
+                const lookDraftLen = lookaheadToks.length - 1;
+                const lookAcc = Number(lookReply.accepted_count ?? 0);
+                if (lookDraftLen > 0) {
+                  specDrafted += lookDraftLen;
+                  specAccepted += lookAcc;
+                }
+                kvLen += 1 + lookAcc;
+                pendingTruncate = lookAcc < lookDraftLen ? kvLen : null;
+                draftSeedExtra = [...draftSeedExtra, ...lookaheadToks.slice(0, 1 + lookAcc)];
+                done = recordNewTokens(lookReply.tokens);
+                nextInputTok = lookReply.tokens.at(-1);
+              } else if (lookReply && !lookReply.skipped_lookahead) {
+                pendingTruncate = kvLen;
+              }
+            }
             continue;
           }
         }

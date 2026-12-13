@@ -30,6 +30,10 @@ import mlx.nn as nn
 import numpy as np
 from mlx_lm.models.base import create_attention_mask
 from mlx_lm.models.cache import BatchKVCache, KVCache, make_prompt_cache
+try:
+    from mlx_lm.models.cache import QuantizedKVCache  # type: ignore
+except ImportError:
+    QuantizedKVCache = None  # type: ignore
 from mlx_lm.utils import _get_classes, load_config
 
 from wire import sample_token_from_logits, verify_speculative_logits
@@ -160,15 +164,26 @@ class UniversalPartialMLXModel(nn.Module):
         self.layer_types = [all_types[i] for i in range(start_layer, end_layer)] if all_types else None
         self.sliding_window = text_cfg.get("sliding_window")
 
-    def make_stage_cache(self) -> List[Any]:
+    def make_stage_cache(self, kv_bits: int = 0) -> List[Any]:
+        caches: List[Any]
         if callable(self._make_cache_fn):
             try:
                 full_cache = self._make_cache_fn()
                 if isinstance(full_cache, list) and len(full_cache) == self.num_layers:
-                    return full_cache[self.start_layer : self.end_layer]
+                    caches = list(full_cache[self.start_layer : self.end_layer])
+                else:
+                    caches = [KVCache() for _ in range(self.end_layer - self.start_layer)]
             except Exception:
-                pass
-        return [KVCache() for _ in range(self.end_layer - self.start_layer)]
+                caches = [KVCache() for _ in range(self.end_layer - self.start_layer)]
+        else:
+            caches = [KVCache() for _ in range(self.end_layer - self.start_layer)]
+        if kv_bits in (4, 8) and QuantizedKVCache is not None:
+            # Upgrade standard KVCache layers cleanly while preserving any RotatingKVCache / hybrid recurrent caches!
+            caches = [
+                QuantizedKVCache(group_size=64, bits=int(kv_bits)) if type(c) is KVCache else c
+                for c in caches
+            ]
+        return caches
 
     def __call__(
         self,
@@ -289,6 +304,19 @@ def _decode_hidden_mlx(payload: bytes, shape: Tuple[int, ...], wire_dtype: str) 
         q = mx.array(mv[:q_bytes].cast("b", (n_toks, D))).astype(mx.float32)
         sc = mx.array(mv[q_bytes : q_bytes + n_toks * 4].cast("f", (n_toks, 1)))
         return (q * sc).astype(mx.bfloat16).reshape(shape)
+    if wire_dtype == "int4":
+        D = shape[-1]
+        if D % 32 != 0:
+            raise ValueError(f"int4 wire_dtype requires hidden_size divisible by 32 (got {D})")
+        n_toks = int(np.prod(shape[:-1]))
+        q_bytes = n_toks * (D // 2)
+        s_bytes = n_toks * (D // 32) * 2
+        packed = mx.array(mv[:q_bytes].cast("B", (n_toks, D // 2)))
+        sc = mx.array(mv[q_bytes : q_bytes + s_bytes].cast("e", (n_toks, D // 32, 1))).astype(mx.float32)
+        lo = (packed & mx.array(0x0F, dtype=mx.uint8)).astype(mx.float32) - 8.0
+        hi = ((packed >> 4) & mx.array(0x0F, dtype=mx.uint8)).astype(mx.float32) - 8.0
+        unpacked = mx.stack([lo, hi], axis=-1).reshape(n_toks, D // 32, 32)
+        return (unpacked * sc).astype(mx.bfloat16).reshape(shape)
     if wire_dtype == "mxfp8":
         B, L, D = shape
         q_bytes = B * L * D
@@ -315,6 +343,19 @@ def _encode_hidden_mlx(h: mx.array, wire_dtype: str) -> bytes:
         sc_1d = mx.contiguous(sc.reshape(-1).astype(mx.float32))
         mx.eval(q, sc_1d)
         return memoryview(q).cast("B").tobytes() + memoryview(sc_1d).cast("B").tobytes()
+    if wire_dtype == "int4":
+        D = int(h.shape[-1])
+        if D % 32 != 0:
+            raise ValueError(f"int4 wire_dtype requires hidden_size divisible by 32 (got {D})")
+        flat = h.reshape(-1, D).astype(mx.float32)
+        n_toks = int(flat.shape[0])
+        g = flat.reshape(n_toks, D // 32, 32)
+        sc_f16 = mx.maximum(mx.max(mx.abs(g), axis=-1, keepdims=True) / mx.array(7.0, dtype=mx.float32), mx.array(1e-4, dtype=mx.float32)).astype(mx.float16)
+        q = (mx.clip(mx.round(g / sc_f16.astype(mx.float32)), -8.0, 7.0).astype(mx.int32) + 8).reshape(n_toks, D).astype(mx.uint8)
+        packed = mx.contiguous((q[:, 0::2] & mx.array(0x0F, dtype=mx.uint8)) | ((q[:, 1::2] & mx.array(0x0F, dtype=mx.uint8)) << 4))
+        sc_flat = mx.contiguous(sc_f16.reshape(-1))
+        mx.eval(packed, sc_flat)
+        return memoryview(packed).cast("B").tobytes() + memoryview(sc_flat).cast("B").tobytes()
     if wire_dtype == "mxfp8":
         q, sc = mx.quantize(h, group_size=32, bits=8, mode="mxfp8")
         q, sc = mx.contiguous(q), mx.contiguous(sc)
@@ -369,6 +410,13 @@ class MLXStageBackend:
         self.hidden_size = 0
         self.vocab_size = 0
         self.quantize_bits = 0
+        raw_kv_bits = os.environ.get("SIDECAR_MLX_KV_BITS", "0").strip()
+        self.kv_bits = int(raw_kv_bits) if raw_kv_bits in ("4", "8") else 0
+        self._mlx_compile_enabled = (
+            os.environ.get("SIDECAR_MLX_COMPILE", "1").strip().lower() not in ("0", "false", "no", "off")
+            and callable(getattr(mx, "compile", None))
+        )
+        self._compiled_decode: Optional[Any] = None
         self.tp_size = 1
         self.mtp_config: Optional[dict[str, Any]] = None
         self.eagle3_tap_layers: List[int] = []
@@ -399,8 +447,10 @@ class MLXStageBackend:
             "supports_tp": hasattr(mx, "distributed"),
             "tp_size": self.tp_size,
             "quantized_bits": self.quantize_bits,
+            "kv_bits": self.kv_bits,
+            "mlx_compile": bool(self._compiled_decode is not None),
             "mtp": self.mtp_config,
-            "wire_dtypes": ["bf16", "int8", "mxfp8", "fp16"],
+            "wire_dtypes": ["bf16", "int8", "int4", "mxfp8", "fp16"],
             "loaded": self.model is not None,
             "start_layer": self.start_layer,
             "end_layer": self.end_layer,
@@ -462,6 +512,14 @@ class MLXStageBackend:
         self.config = config
         self.sessions.clear()
         self._batch_pools.clear()
+        self._compiled_decode = None
+        if self._mlx_compile_enabled:
+            try:
+                def _decode_step(inp, cache_list):
+                    return stage(inp, cache_list)
+                self._compiled_decode = mx.compile(_decode_step)
+            except Exception:
+                self._compiled_decode = None
         self.start_layer = start_layer
         self.end_layer = end_layer
         self.num_layers = stage.num_layers
@@ -495,7 +553,7 @@ class MLXStageBackend:
         cache = self.sessions.get(session_id)
         if cache is None:
             assert self.model is not None
-            cache = self.model.make_stage_cache()
+            cache = self.model.make_stage_cache(kv_bits=self.kv_bits)
             self.sessions[session_id] = cache
         return cache
 
@@ -592,13 +650,35 @@ class MLXStageBackend:
             custom_mask = mx.array(mask_bool)
 
         captured_taps: Dict[int, mx.array] = {}
-        out = self.model(
-            x,
-            cache,
-            custom_mask=custom_mask,
-            tap_local_indices=(self._local_tap_indices if self._local_tap_indices else None),
-            captured_taps=captured_taps,
+        _compile_cache_types = (KVCache, QuantizedKVCache) if QuantizedKVCache is not None else (KVCache,)
+        can_use_compiled = (
+            self._compiled_decode is not None
+            and seq_len == 1
+            and custom_mask is None
+            and not self._local_tap_indices
+            and base_pos > 0
+            and all(isinstance(c, _compile_cache_types) for c in cache)
         )
+        if can_use_compiled:
+            try:
+                out = self._compiled_decode(x, cache)
+            except Exception:
+                self._compiled_decode = None
+                out = self.model(
+                    x,
+                    cache,
+                    custom_mask=custom_mask,
+                    tap_local_indices=(self._local_tap_indices if self._local_tap_indices else None),
+                    captured_taps=captured_taps,
+                )
+        else:
+            out = self.model(
+                x,
+                cache,
+                custom_mask=custom_mask,
+                tap_local_indices=(self._local_tap_indices if self._local_tap_indices else None),
+                captured_taps=captured_taps,
+            )
 
         if not self.model.is_last:
             out_dtype = str(meta.get("out_wire_dtype") or meta.get("wire_dtype") or ("mxfp8" if seq_len > 1 else "bf16"))

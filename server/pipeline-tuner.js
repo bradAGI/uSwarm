@@ -304,19 +304,27 @@ export function optimalSpeculativeK({
   return bestK;
 }
 
-// Picks wire activation format (`bf16`, `int8`, or `mxfp8`) to maximize speed without unnecessary loss.
+// Picks wire activation format (`bf16`, `int8`, `int4`, or `mxfp8`) to maximize speed without unnecessary loss.
 // On PyTorch CUDA/ROCm/CPU stages, per-token GPU INT8 is ~47x faster than CPU MXFP8 with identical 50% bandwidth savings.
-export function selectWireDtype({ mode = 'auto', seqLen = 1, hiddenSize = 1024, linkMbps = 180, preferInt8 = false }) {
-  if (mode === 'bf16' || mode === 'mxfp8' || mode === 'int8') return mode;
+// Per-group (G=32) INT4 cuts wire payload by 3.56x vs BF16 for slow home uploads or explicit low-bandwidth mode.
+export function selectWireDtype({ mode = 'auto', seqLen = 1, hiddenSize = 1024, linkMbps = 180, preferInt8 = false, allowInt4 = false }) {
+  if (mode === 'bf16' || mode === 'mxfp8' || mode === 'int8' || mode === 'int4') {
+    if (mode === 'int4' && hiddenSize % 32 !== 0) return preferInt8 ? 'int8' : 'bf16';
+    return mode;
+  }
   const compact = preferInt8 ? 'int8' : 'mxfp8';
   // MXFP8 requires hidden_size divisible by 32; per-token INT8 works on any hidden_size.
   if (compact === 'mxfp8' && hiddenSize % 32 !== 0) return 'bf16';
+  const effectiveMbps = Math.max(5, linkMbps);
+  // On slow residential uploads (< 40 Mbps) with multi-token bursts, drop to per-group INT4 (3.56x smaller than BF16).
+  if (allowInt4 && hiddenSize % 32 === 0 && seqLen >= 4 && effectiveMbps <= 40) {
+    return 'int4';
+  }
   // Always use compact 8-bit on multi-position prefill/verify/batch frames (halves transfer & marshaling time).
   if (seqLen > 1) return compact;
   // For single-token decode: use lossless BF16 unless transfer time on this link exceeds 0.6 ms
   // (e.g., 70B+ hidden_size >= 8192 over slow home upload or iroh 1.2.0 bridge).
   const bf16Bits = seqLen * hiddenSize * 16;
-  const effectiveMbps = Math.max(5, linkMbps);
   const transferMs = bf16Bits / (effectiveMbps * 1000);
   return transferMs > MXFP8_THRESHOLD_MS ? compact : 'bf16';
 }
@@ -450,15 +458,19 @@ export class PipelineAutoTuner {
 
   // Returns true when single-user WAN latency is high enough that firing a double-buffered
   // lookahead frame while the previous speculative frame is in flight hides ~40-50% of RTT.
-  shouldAsyncLookahead({ topProb = 1.0, chainLen = 4 } = {}) {
+  shouldAsyncLookahead({ topProb = 1.0, chainLen = 4, hasDraftLookahead = false } = {}) {
     if (this.#ringRttMs < 15) return false;
     if (chainLen < 2) return false;
-    // Only fire lookahead when either draft leaf probability is solid OR recent accept rate is high.
+    if (hasDraftLookahead) {
+      // With MTP/EAGLE-3 draft continuation tokens, fire proactively unless accept rate collapsed.
+      return this.#specSamples < 2 || this.#acceptRate >= 0.45;
+    }
+    // N-gram fallback: fire when either draft leaf probability is solid OR recent accept rate is high.
     return topProb >= 0.35 || (this.#specSamples >= 2 && this.#acceptRate >= 0.62);
   }
 
-  chooseWireDtype(mode, seqLen, hiddenSize, { preferInt8 = false } = {}) {
-    return selectWireDtype({ mode, seqLen, hiddenSize, linkMbps: this.#linkMbps, preferInt8 });
+  chooseWireDtype(mode, seqLen, hiddenSize, { preferInt8 = false, allowInt4 = false } = {}) {
+    return selectWireDtype({ mode, seqLen, hiddenSize, linkMbps: this.#linkMbps, preferInt8, allowInt4 });
   }
 
   choosePrefillChunkSize(hiddenSize) {

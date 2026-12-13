@@ -23,6 +23,7 @@ import inspect
 import json
 import math
 import os
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -48,7 +49,16 @@ from eagle3 import (
     discover_eagle3_repo,
     download_eagle3_repo,
 )
-from fused_quant import try_make_fused_linear
+from fused_quant import (
+    _TritonInt4Linear,
+    causal_conv1d_triton_stats,
+    install_triton_causal_conv1d,
+    patch_transformers_causal_conv1d,
+    try_make_fused_linear,
+)
+
+# Register pure-Triton causal_conv1d before any HF hybrid linear-attention module is imported.
+install_triton_causal_conv1d()
 from speculative import (
     build_tree_mask_numpy,
     detect_native_mtp_config,
@@ -568,6 +578,20 @@ class UniversalPartialTorchModule(nn.Module):
                         qmod: nn.Module = _CompressedInt4Linear(
                             w_packed, w_scale, out_f, in_f, weight_zero_point=w_zp, bias=bias_t
                         )
+                        # Promote symmetric compressed-tensors INT4 (e.g. Kimi K2.5 / vLLM INT4) to fused Triton W4A16 on CUDA!
+                        if ldev.type == "cuda" and w_zp is None and (in_f % qmod.group_size == 0) and (qmod.group_size % 8 == 0):
+                            try:
+                                from fused_quant import _TritonInt4Linear, _probe_triton_int4
+                                if _probe_triton_int4(ldev):
+                                    w_deq = qmod.dequantize_weight(dtype)
+                                    tmp_l = nn.Linear(in_f, out_f, bias=bias_t is not None, device=ldev, dtype=dtype)
+                                    tmp_l.weight = nn.Parameter(w_deq, requires_grad=False)
+                                    if bias_t is not None:
+                                        tmp_l.bias = nn.Parameter(bias_t, requires_grad=False)
+                                    qmod = _TritonInt4Linear(tmp_l, group_size=qmod.group_size)
+                                    del w_deq, tmp_l
+                            except Exception:
+                                pass
                         loaded_bytes += w_packed.numel() * w_packed.element_size() + w_scale.numel() * w_scale.element_size()
                         if w_zp is not None:
                             loaded_bytes += w_zp.numel() * w_zp.element_size()
@@ -584,13 +608,17 @@ class UniversalPartialTorchModule(nn.Module):
                             if math.ceil(w_fp8.shape[1] / bx) != w_sinv.shape[1]:
                                 bx = math.ceil(w_fp8.shape[1] / w_sinv.shape[1])
                         if quantize_bits == 4 and (in_f % 64 == 0 and in_f % 2 == 0):
-                            # Repack ONE FP8 tensor at a time into 4-bit (~50% less VRAM than FP8 for RTX 3090 pools!).
+                            # Repack ONE FP8 tensor at a time into fused Triton W4A16 INT4 (~50% less VRAM than FP8!).
                             w_deq = _dequantize_block_fp8(w_fp8, w_sinv, (by, bx), dtype)
                             tmp_lin = nn.Linear(in_f, out_f, bias=bias_t is not None, device="cpu", dtype=dtype)
                             tmp_lin.weight = nn.Parameter(w_deq, requires_grad=False)
                             if bias_t is not None:
                                 tmp_lin.bias = nn.Parameter(bias_t.cpu(), requires_grad=False)
-                            qmod = _PackedWeightOnlyLinear(tmp_lin, bits=4, group_size=64).to(ldev)
+                            fused_res = try_make_fused_linear(tmp_lin.to(ldev), 4, ldev, group_size=64) if ldev.type == "cuda" else None
+                            if fused_res is not None:
+                                qmod = fused_res[0]
+                            else:
+                                qmod = _PackedWeightOnlyLinear(tmp_lin, bits=4, group_size=64).to(ldev)
                             loaded_bytes += qmod.qweight.numel() * qmod.qweight.element_size() + qmod.scales.numel() * qmod.scales.element_size()
                             seen_kinds.add("checkpoint-fp8-to-int4")
                         elif ldev.type == "mps":
@@ -717,21 +745,73 @@ class UniversalPartialTorchModule(nn.Module):
         return loaded_bytes
 
 
+_PINNED_TLS = threading.local()
+_PINNED_MAX_BYTES = 16 * 1024 * 1024
+
+
+def _get_pinned_u8(slot: str, nbytes: int) -> Optional[torch.Tensor]:
+    if nbytes <= 0 or nbytes > _PINNED_MAX_BYTES or not torch.cuda.is_available():
+        return None
+    buf = getattr(_PINNED_TLS, slot, None)
+    if buf is None or buf.numel() < nbytes:
+        alloc = max(nbytes, 65536)
+        buf = torch.empty(alloc, dtype=torch.uint8, pin_memory=True)
+        setattr(_PINNED_TLS, slot, buf)
+    return buf[:nbytes]
+
+
+def _bytes_to_device_u8(payload: bytes, device: torch.device) -> torch.Tensor:
+    n = len(payload)
+    if device.type == "cuda":
+        pin = _get_pinned_u8("h2d", n)
+        if pin is not None:
+            pin.numpy()[:] = np.frombuffer(payload, dtype=np.uint8)
+            return pin.to(device=device, non_blocking=True)
+    return torch.frombuffer(bytearray(payload), dtype=torch.uint8).to(device=device)
+
+
+def _device_u8_to_bytes(gpu_u8: torch.Tensor) -> bytes:
+    flat = gpu_u8.detach().contiguous().view(torch.uint8).reshape(-1)
+    if flat.is_cuda:
+        n = int(flat.numel())
+        pin = _get_pinned_u8("d2h", n)
+        if pin is not None:
+            with torch.cuda.device(flat.device):
+                pin.copy_(flat, non_blocking=True)
+                torch.cuda.current_stream(flat.device).synchronize()
+            return memoryview(pin.numpy()).tobytes()
+    return flat.cpu().numpy().tobytes()
+
+
 def _decode_hidden_torch(payload: bytes, shape: Tuple[int, ...], wire_dtype: str, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
     if wire_dtype == "bf16":
-        u16 = torch.frombuffer(bytearray(payload), dtype=torch.uint16).reshape(shape)
-        return u16.view(torch.bfloat16).to(device=device, dtype=dtype)
+        raw = _bytes_to_device_u8(payload, device)
+        return raw.view(torch.bfloat16).reshape(shape).to(dtype=dtype)
     if wire_dtype == "fp16":
-        t = torch.frombuffer(bytearray(payload), dtype=torch.float16).reshape(shape)
-        return t.to(device=device, dtype=dtype)
+        raw = _bytes_to_device_u8(payload, device)
+        return raw.view(torch.float16).reshape(shape).to(dtype=dtype)
     if wire_dtype == "int8":
         D = shape[-1]
         n_toks = int(np.prod(shape[:-1]))
         q_bytes = n_toks * D
-        mv = memoryview(payload)
-        q = torch.frombuffer(bytearray(mv[:q_bytes]), dtype=torch.int8).reshape(n_toks, D).to(device=device, dtype=dtype)
-        s = torch.frombuffer(bytearray(mv[q_bytes : q_bytes + n_toks * 4]), dtype=torch.float32).reshape(n_toks, 1).to(device=device, dtype=dtype)
+        raw = _bytes_to_device_u8(payload[: q_bytes + n_toks * 4], device)
+        q = raw[:q_bytes].view(torch.int8).reshape(n_toks, D).to(dtype=dtype)
+        s = raw[q_bytes : q_bytes + n_toks * 4].view(torch.float32).reshape(n_toks, 1).to(dtype=dtype)
         return (q * s).reshape(shape)
+    if wire_dtype == "int4":
+        D = shape[-1]
+        if D % 32 != 0:
+            raise ValueError(f"int4 wire_dtype requires hidden_size divisible by 32 (got {D})")
+        n_toks = int(np.prod(shape[:-1]))
+        q_bytes = n_toks * (D // 2)
+        s_bytes = n_toks * (D // 32) * 2
+        raw = _bytes_to_device_u8(payload[: q_bytes + s_bytes], device)
+        packed = raw[:q_bytes].view(n_toks, D // 2)
+        scales = raw[q_bytes : q_bytes + s_bytes].view(torch.float16).view(n_toks, D // 32, 1).to(dtype=dtype)
+        lo = (packed & 0x0F).to(dtype) - 8.0
+        hi = ((packed >> 4) & 0x0F).to(dtype) - 8.0
+        unpacked = torch.stack((lo, hi), dim=-1).view(n_toks, D // 32, 32)
+        return (unpacked * scales).reshape(shape)
     if wire_dtype == "mxfp8":
         f32 = decode_mxfp8_numpy(payload, shape)
         return torch.from_numpy(f32).to(device=device, dtype=dtype)
@@ -740,18 +820,28 @@ def _decode_hidden_torch(payload: bytes, shape: Tuple[int, ...], wire_dtype: str
 
 def _encode_hidden_torch(h: torch.Tensor, wire_dtype: str) -> bytes:
     if wire_dtype == "bf16":
-        u16 = h.detach().to(device="cpu", dtype=torch.bfloat16).contiguous().view(torch.uint16)
-        return u16.numpy().tobytes()
+        return _device_u8_to_bytes(h.detach().to(torch.bfloat16).contiguous().view(torch.uint8))
     if wire_dtype == "fp16":
-        return h.detach().to(device="cpu", dtype=torch.float16).contiguous().numpy().tobytes()
+        return _device_u8_to_bytes(h.detach().to(torch.float16).contiguous().view(torch.uint8))
     if wire_dtype == "int8":
         flat = h.detach().reshape(-1, h.shape[-1])
         scale = (flat.abs().amax(dim=-1, keepdim=True).float() / 127.0).clamp(min=1e-8)
-        q = torch.round(flat.float() / scale).clamp(-127, 127).to(torch.int8)
-        return (
-            q.contiguous().cpu().numpy().tobytes()
-            + scale.squeeze(-1).contiguous().cpu().numpy().tobytes()
-        )
+        q = torch.round(flat.float() / scale).clamp(-127, 127).to(torch.int8).contiguous()
+        sc = scale.squeeze(-1).contiguous()
+        packed = torch.cat([q.view(torch.uint8).reshape(-1), sc.view(torch.uint8).reshape(-1)])
+        return _device_u8_to_bytes(packed)
+    if wire_dtype == "int4":
+        D = h.shape[-1]
+        if D % 32 != 0:
+            raise ValueError(f"int4 wire_dtype requires hidden_size divisible by 32 (got {D})")
+        flat = h.detach().reshape(-1, D).float()
+        n_toks = flat.shape[0]
+        g = flat.view(n_toks, D // 32, 32)
+        scale_f16 = (g.abs().amax(dim=-1, keepdim=True) / 7.0).clamp(min=1e-4).to(torch.float16)
+        q = (torch.round(g / scale_f16.float()).clamp(-8, 7).to(torch.int16) + 8).view(n_toks, D).to(torch.uint8)
+        packed = ((q[:, 0::2] & 0x0F) | ((q[:, 1::2] & 0x0F) << 4)).contiguous()
+        sc_u8 = scale_f16.squeeze(-1).contiguous().view(torch.uint8).reshape(-1)
+        return _device_u8_to_bytes(torch.cat([packed.reshape(-1), sc_u8]))
     if wire_dtype == "mxfp8":
         f32 = h.detach().to(device="cpu", dtype=torch.float32).contiguous().numpy()
         return encode_mxfp8_numpy(f32)
@@ -1554,17 +1644,20 @@ class _CompressedInt4Linear(nn.Module):
             return unpacked.to(dtype)
         return zp.to(dtype)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def dequantize_weight(self, dtype: torch.dtype) -> torch.Tensor:
         nibbles = ((self.weight_packed.unsqueeze(-1) >> self._shifts) & 0x0F).reshape(self.out_features, self.in_features)
-        grouped = nibbles.to(x.dtype).view(self.out_features, -1, self.group_size)
+        grouped = nibbles.to(dtype).view(self.out_features, -1, self.group_size)
         if self.weight_zero_point is not None:
-            signed = grouped - self._unpack_zp(x.dtype).unsqueeze(-1)
+            signed = grouped - self._unpack_zp(dtype).unsqueeze(-1)
         else:
             signed = grouped - 8.0
-        scale = self.weight_scale.to(x.dtype)
+        scale = self.weight_scale.to(dtype)
         if scale.ndim == 2:
             scale = scale.unsqueeze(-1)
-        w = (signed * scale).reshape(self.out_features, self.in_features)
+        return (signed * scale).reshape(self.out_features, self.in_features)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        w = self.dequantize_weight(x.dtype)
         return torch.nn.functional.linear(x, w, self.bias)
 
 
@@ -1655,6 +1748,189 @@ class _PackedWeightOnlyLinear(nn.Module):
         return torch.nn.functional.linear(x, w, self.bias)
 
 
+_SKIP_DENSE_INT4_LEAVES = frozenset({
+    "gate",
+    "router",
+    "shared_expert_gate",
+    "in_proj_a",
+    "in_proj_b",
+    "in_proj_ba",
+    "a_proj",
+    "b_proj",
+    "dt_proj",
+})
+
+
+def _quantize_remaining_dense_linear(mod: nn.Module, bits: int, device: torch.device) -> Tuple[int, int]:
+    """Quantize remaining large dense nn.Linear projections (Q/K/V/O, attention/SSM in/out, shared expert)
+    on prequantized MoE/FP8/INT4 models into fused Triton INT4 (bits=4) or hardware FP8 (bits=8),
+    preserving small routing/decay gates in BF16 across ALL architectures.
+    Returns (replaced_count, bytes_saved).
+    """
+    if device.type != "cuda" or bits not in (4, 8):
+        return 0, 0
+    layer_devs = getattr(mod, "layer_devices", None)
+    replaced = 0
+    bytes_saved = 0
+    for l_idx, layer in enumerate(getattr(mod, "layers", [])):
+        target_dev = layer_devs[l_idx] if (layer_devs and l_idx < len(layer_devs)) else device
+        for name, child in list(layer.named_modules()):
+            if not isinstance(child, nn.Linear):
+                continue
+            leaf = name.rsplit(".", 1)[-1]
+            if leaf in _SKIP_DENSE_INT4_LEAVES:
+                continue
+            if child.in_features < 512 or child.out_features < 512:
+                continue
+            if bits == 4 and (child.in_features % 64 != 0):
+                continue
+            if bits == 8 and (child.in_features % 16 != 0 or child.out_features % 16 != 0):
+                continue
+            old_bytes = child.weight.numel() * child.weight.element_size()
+            child_on_gpu = child.to(target_dev) if child.weight.device != target_dev else child
+            res = try_make_fused_linear(child_on_gpu, bits, target_dev, group_size=64)
+            if res is None:
+                continue
+            qmod, _qtag = res
+            qw = getattr(qmod, "qweight", None)
+            sc = getattr(qmod, "scales", getattr(qmod, "w_scale", None))
+            new_bytes = (
+                (qw.numel() * qw.element_size() if isinstance(qw, torch.Tensor) else 0)
+                + (sc.numel() * sc.element_size() if isinstance(sc, torch.Tensor) else 0)
+            )
+            _set_submodule(layer, name, qmod)
+            replaced += 1
+            if new_bytes > 0:
+                bytes_saved += max(0, old_bytes - new_bytes)
+    if replaced > 0:
+        torch.cuda.empty_cache()
+    return replaced, bytes_saved
+
+
+class _CUDAGraphBlockWrapper(nn.Module):
+    """Per-MLP static CUDA Graph wrapper for hybrid/MoE models (Qwen4, Qwen3.5, DeepSeek-V3, Kimi K2.5).
+
+    Collapses ~15-20 eager CUDA launches per MoE block (router + topk + Triton INT4 MoE gate_up/down +
+    shared expert) into 1 static CUDA Graph replay for decode/verify/batch shapes (tokens <= 32),
+    without touching DynamicCache or CPU-offloaded PLE embeddings.
+    """
+
+    def __init__(self, mod: nn.Module, device: torch.device, max_tokens: int = 32, max_shapes: int = 8) -> None:
+        super().__init__()
+        self.mod = mod
+        if device.type == "cuda" and device.index is None:
+            device = torch.device("cuda", torch.cuda.current_device())
+        self._dev = device
+        self._max_tokens = max_tokens
+        self._max_shapes = max_shapes
+        self._graphs: Dict[Tuple[Tuple[int, ...], torch.dtype], Dict[str, Any]] = {}
+        self._warmups: Dict[Tuple[Tuple[int, ...], torch.dtype], int] = {}
+        self._disabled_shapes: set[Tuple[Tuple[int, ...], torch.dtype]] = set()
+        self.capture_count = 0
+        self.replay_count = 0
+
+    def forward(self, x: torch.Tensor, *args: Any, **kwargs: Any) -> Any:
+        if args or kwargs or not isinstance(x, torch.Tensor) or not x.is_cuda or x.device != self._dev:
+            return self.mod(x, *args, **kwargs)
+        n_toks = int(x.numel() // x.shape[-1]) if x.ndim >= 2 and x.shape[-1] > 0 else 0
+        if n_toks < 1 or n_toks > self._max_tokens:
+            return self.mod(x)
+        key = (tuple(x.shape), x.dtype)
+        if key in self._disabled_shapes:
+            return self.mod(x)
+
+        entry = self._graphs.get(key)
+        if entry is not None:
+            with torch.cuda.device(self._dev):
+                entry["in"].copy_(x)
+                entry["graph"].replay()
+                self.replay_count += 1
+                out = entry["out"]
+                if entry["is_tuple"]:
+                    return tuple(t.clone() for t in out)
+                return out.clone()
+
+        if len(self._graphs) >= self._max_shapes:
+            return self.mod(x)
+
+        # Warmup 2 calls eagerly first so Triton JIT & allocator pools settle before graph capture!
+        w = self._warmups.get(key, 0)
+        if w < 2:
+            self._warmups[key] = w + 1
+            return self.mod(x)
+
+        try:
+            with torch.cuda.device(self._dev):
+                in_buf = x.detach().clone()
+                stream = torch.cuda.Stream(device=self._dev)
+                stream.wait_stream(torch.cuda.current_stream(self._dev))
+                with torch.cuda.stream(stream):
+                    probe = self.mod(in_buf)
+                torch.cuda.current_stream(self._dev).wait_stream(stream)
+
+                is_tuple = isinstance(probe, tuple)
+                if is_tuple:
+                    if not probe or not all(isinstance(t, torch.Tensor) for t in probe):
+                        self._disabled_shapes.add(key)
+                        return probe
+                elif not isinstance(probe, torch.Tensor):
+                    self._disabled_shapes.add(key)
+                    return probe
+
+                g = torch.cuda.CUDAGraph()
+                with torch.cuda.graph(g, stream=stream):
+                    out_buf = self.mod(in_buf)
+                torch.cuda.current_stream(self._dev).wait_stream(stream)
+
+                # Replay immediately on the actual input `x` so this call returns exact output!
+                in_buf.copy_(x)
+                g.replay()
+                self._graphs[key] = {
+                    "graph": g,
+                    "in": in_buf,
+                    "out": out_buf,
+                    "is_tuple": is_tuple,
+                }
+                self.capture_count += 1
+                self.replay_count += 1
+                if is_tuple:
+                    return tuple(t.clone() for t in out_buf)
+                return out_buf.clone()
+        except Exception:
+            self._disabled_shapes.add(key)
+            return self.mod(x)
+
+
+_GRAPHABLE_FFN_ATTRS = ("mlp", "block_sparse_moe", "feed_forward", "ffn")
+
+
+def _attach_hybrid_mlp_cuda_graphs(mod: nn.Module, default_device: torch.device) -> int:
+    """Wrap each layer's FFN/MoE block (`mlp`, `block_sparse_moe`, `feed_forward`, `ffn`) with
+    `_CUDAGraphBlockWrapper` for any CUDA model that skips full-stage CUDA Graphs (Qwen4, Qwen3.5,
+    DeepSeek-V3, Kimi K2.5, Mixtral, Gemma 2/3 sliding-window, Jamba, Llama 4 MoE, etc.).
+    """
+    if default_device.type != "cuda":
+        return 0
+    if os.environ.get("SIDECAR_HYBRID_MLP_GRAPHS", "1").strip().lower() in ("0", "false", "no", "off"):
+        return 0
+    if getattr(torch.version, "hip", None):
+        return 0
+    layer_devs = getattr(mod, "layer_devices", None)
+    attached = 0
+    for l_idx, layer in enumerate(getattr(mod, "layers", [])):
+        ldev = layer_devs[l_idx] if (layer_devs and l_idx < len(layer_devs)) else default_device
+        if ldev.type != "cuda":
+            continue
+        for attr in _GRAPHABLE_FFN_ATTRS:
+            block = getattr(layer, attr, None)
+            if block is None or isinstance(block, _CUDAGraphBlockWrapper):
+                continue
+            setattr(layer, attr, _CUDAGraphBlockWrapper(block, ldev))
+            attached += 1
+            break
+    return attached
+
+
 def _quantize_stage_module(
     mod: nn.Module,
     bits: int,
@@ -1682,6 +1958,8 @@ def _quantize_stage_module(
             target_dev = layer_devs[l_idx] if (layer_devs and l_idx < len(layer_devs)) else device
             for name, child in list(layer.named_modules()):
                 if isinstance(child, nn.Linear) and child.in_features >= 128 and child.out_features >= 128:
+                    if name.rsplit(".", 1)[-1] in _SKIP_DENSE_INT4_LEAVES:
+                        continue
                     child_on_gpu = child.to(target_dev) if child.weight.device != target_dev else child
                     res = try_make_fused_linear(child_on_gpu, bits, target_dev, group_size=64)
                     if res is not None:
@@ -2385,6 +2663,8 @@ class TorchStageBackend:
         self.loaded_bytes = 0
         self.quantize_bits = 0
         self.quant_backend = "none"
+        self.triton_int4_linears = 0
+        self.hybrid_mlp_graphs = 0
         self.tp_size = 1
         self.mtp_config: Optional[dict[str, Any]] = None
         self.eagle3_tap_layers: List[int] = []
@@ -2411,6 +2691,9 @@ class TorchStageBackend:
             "supports_tree_spec": True,
             "supports_tp": self.device.type == "cuda" and torch.cuda.device_count() > 1,
             "cuda_graphs": bool(self._cuda_graphs is not None and self._cuda_graphs.eligible),
+            "hybrid_mlp_graphs": self.hybrid_mlp_graphs,
+            "triton_int4_linears": self.triton_int4_linears,
+            "causal_conv1d_triton": causal_conv1d_triton_stats(),
             "tp_size": self.tp_size,
             "quantized_bits": self.quantize_bits,
             "quant_backend": self.quant_backend,
@@ -2418,7 +2701,7 @@ class TorchStageBackend:
             "mtp_head": self.mtp_head.info() if self.mtp_head is not None else None,
             "eagle3": self.eagle3_head.info() if self.eagle3_head is not None else None,
             "eagle3_tap_layers": list(self.eagle3_tap_layers),
-            "wire_dtypes": ["bf16", "int8", "mxfp8", "fp16"],
+            "wire_dtypes": ["bf16", "int8", "int4", "mxfp8", "fp16"],
             "loaded": self.model is not None,
             "start_layer": self.start_layer,
             "end_layer": self.end_layer,
@@ -2449,6 +2732,7 @@ class TorchStageBackend:
 
         layer_devices = _resolve_stage_layer_devices(self.device, end_layer - start_layer)
         mod = UniversalPartialTorchModule(config, start_layer, end_layer, layer_devices[0])
+        patch_transformers_causal_conv1d()
         loaded_bytes = mod.load_partial_weights(
             model_path,
             layer_devices[0],
@@ -2464,6 +2748,19 @@ class TorchStageBackend:
                 loaded_bytes = int(loaded_bytes * 0.28)
             elif applied_bits == 8:
                 loaded_bytes = int(loaded_bytes * 0.52)
+        elif (
+            quant_backend in ("checkpoint-fp8-to-int4", "checkpoint-compressed-int4", "checkpoint-fp8-block")
+            and quantize_bits in (4, 8)
+            and self.device.type == "cuda"
+            and os.environ.get("SIDECAR_QUANTIZE_MOE_DENSE", "0").strip().lower() in ("1", "true", "yes")
+        ):
+            # Optional opt-in quantization of remaining dense projections on prequantized MoE checkpoints
+            # (disabled by default: MoE checkpoints intentionally keep tiny attention/SSM linears in BF16
+            # for cuBLAS speed and high MTP/EAGLE-3 speculative acceptance).
+            n_dense, saved_b = _quantize_remaining_dense_linear(mod, int(quantize_bits), self.device)
+            if saved_b > 0:
+                loaded_bytes = max(0, loaded_bytes - saved_b)
+        self.triton_int4_linears = sum(1 for m in mod.modules() if isinstance(m, _TritonInt4Linear))
         mod.eval()
         self.layer_devices: List[torch.device] = mod.layer_devices
         self.tail_device: torch.device = mod.tail_device
@@ -2544,8 +2841,11 @@ class TorchStageBackend:
             last_pair = (len(mod.layers) - 1, end_layer - 1)
             if last_pair not in self._local_tap_indices:
                 self._local_tap_indices.append(last_pair)
+        self.hybrid_mlp_graphs = 0
         if self._cuda_graphs is not None:
             self._cuda_graphs.on_open()
+        if (self._cuda_graphs is None or not self._cuda_graphs.eligible) and self.device.type == "cuda":
+            self.hybrid_mlp_graphs = _attach_hybrid_mlp_cuda_graphs(mod, self.device)
         return self.info()
 
     @staticmethod
@@ -2598,6 +2898,7 @@ class TorchStageBackend:
             return None
         tree_cfg = meta.get("eagle3_tree")
         eagle_k = int(meta.get("eagle3_k") or 0)
+        lookahead_k = max(0, min(4, int(meta.get("eagle3_lookahead_k") or 0)))
         if not tree_cfg and eagle_k <= 0:
             return None
         if not emitted_tokens:
@@ -2640,10 +2941,16 @@ class TorchStageBackend:
                         "next_tree_prob": tr["top_prob"],
                     }
                 return None
+            total_k = eagle_k + lookahead_k
             drafts = self.mtp_head.ingest_and_draft(
-                session_id, h_in, shifted, k=eagle_k, eos_token_ids=eos_set
+                session_id, h_in, shifted, k=total_k, eos_token_ids=eos_set
             )
-            return {"next_draft_ids": drafts} if drafts else None
+            if not drafts:
+                return None
+            out_d: dict[str, Any] = {"next_draft_ids": drafts[:eagle_k]}
+            if lookahead_k > 0 and len(drafts) > eagle_k:
+                out_d["next_lookahead_ids"] = drafts[eagle_k:]
+            return out_d
 
         assert self.eagle3_head is not None
         taps: Dict[int, torch.Tensor] = {}
@@ -2679,10 +2986,16 @@ class TorchStageBackend:
                     "next_tree_prob": tr["top_prob"],
                 }
             return None
+        total_k = eagle_k + lookahead_k
         drafts = self.eagle3_head.ingest_and_draft(
-            session_id, aux_3h, shifted, k=eagle_k, eos_token_ids=eos_set
+            session_id, aux_3h, shifted, k=total_k, eos_token_ids=eos_set
         )
-        return {"next_draft_ids": drafts} if drafts else None
+        if not drafts:
+            return None
+        out_e: dict[str, Any] = {"next_draft_ids": drafts[:eagle_k]}
+        if lookahead_k > 0 and len(drafts) > eagle_k:
+            out_e["next_lookahead_ids"] = drafts[eagle_k:]
+        return out_e
 
     def _attach_eagle3_draft(
         self,
