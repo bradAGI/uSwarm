@@ -155,12 +155,12 @@ export async function detectPipelineHardware({ platform = process.platform, arch
     const { stdout } = await exec('nvidia-smi', ['--query-gpu=name', '--format=csv,noheader'], { timeout: 2500 });
     const gpuName = stdout.trim().split(/\r?\n/)[0]?.trim();
     if (gpuName) {
-      let mlxCudaPkg = 'mlx-cuda-12';
+      let mlxCudaPkg = 'mlx[cuda12]';
       if (platform === 'linux') {
         try {
           const { stdout: smiFull } = await exec('nvidia-smi', [], { timeout: 2000 });
           const m = /CUDA Version:\s*(\d+)/i.exec(String(smiFull || ''));
-          if (m && Number(m[1]) >= 13) mlxCudaPkg = 'mlx-cuda-13';
+          if (m && Number(m[1]) >= 13) mlxCudaPkg = 'mlx[cuda13]';
         } catch {}
       }
       return {
@@ -523,7 +523,8 @@ export class PipelineEnvManager extends EventEmitter {
       // Best-effort optional packages (e.g. torchao for Ampere/Ada/Hopper quant, mlx-cuda for Linux NVIDIA MLX).
       const installedOptional = [];
       for (const pkg of hw.optionalPackages) {
-        const desc = pkg.startsWith('mlx-') ? `${pkg} accelerated MLX-CUDA kernels` : `${pkg} quantization kernels`;
+        const isMlxCuda = pkg.startsWith('mlx[cuda') || pkg.startsWith('mlx-');
+        const desc = isMlxCuda ? `${pkg} accelerated MLX-CUDA kernels` : `${pkg} quantization kernels`;
         this.#setProgress('installing_quant', `Installing ${desc} (optional)…`, 0.88);
         try {
           await this.#runner(uv, ['pip', 'install', '--python', py, pkg], { timeoutMs: 5 * 60_000 });
@@ -531,7 +532,8 @@ export class PipelineEnvManager extends EventEmitter {
         } catch {}
       }
       const hasMlxCuda =
-        installedOptional.some(p => p.startsWith('mlx-cuda')) && installedOptional.includes('mlx-lm');
+        installedOptional.some(p => p.startsWith('mlx[cuda') || p.startsWith('mlx-cuda')) &&
+        installedOptional.includes('mlx-lm');
 
       this.#setProgress('verifying', `Verifying ${hw.label} worker runtime…`, 0.95);
       const verifyCode = hw.profile === 'mlx'

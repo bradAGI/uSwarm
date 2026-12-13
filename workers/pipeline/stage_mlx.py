@@ -31,6 +31,22 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+if sys.platform == "linux":
+    # Prevent stale system /usr/local/cuda (<12.8) headers from breaking mlx-cuda-12/13 NVRTC JIT
+    # when pip-installed nvidia-cuda-runtime / cuda-toolkit headers are present in the venv.
+    _c_home = os.environ.get("CUDA_HOME") or os.environ.get("CUDA_PATH") or ""
+    if _c_home:
+        _ver_json = Path(_c_home) / "version.json"
+        try:
+            if _ver_json.exists():
+                _v = str(json.loads(_ver_json.read_text()).get("cuda", {}).get("version", ""))
+                _parts = [int(x) for x in _v.split(".")[:2] if x.isdigit()]
+                if len(_parts) == 2 and tuple(_parts) < (12, 8):
+                    os.environ.pop("CUDA_HOME", None)
+                    os.environ.pop("CUDA_PATH", None)
+        except Exception:
+            pass
+
 import mlx.core as mx
 import mlx.nn as nn
 import numpy as np
@@ -242,7 +258,12 @@ class UniversalPartialMLXModel(nn.Module):
         self.num_layers = len(inner.layers)
         self.is_first = start_layer == 0
         self.is_last = end_layer == self.num_layers
-        self.tie_word_embeddings = bool(text_cfg.get("tie_word_embeddings", getattr(lm, "tie_word_embeddings", False)))
+        self.tie_word_embeddings = bool(
+            text_cfg.get(
+                "tie_word_embeddings",
+                config.get("tie_word_embeddings", getattr(lm, "tie_word_embeddings", False)),
+            )
+        )
         self.hidden_size = int(text_cfg["hidden_size"])
         self.vocab_size = int(text_cfg["vocab_size"])
 
@@ -264,7 +285,7 @@ class UniversalPartialMLXModel(nn.Module):
                 self.lm_head = lm.lm_head
         # Keep model-level cache factory if provided (e.g. Gemma 3 sliding window caches).
         self._make_cache_fn = getattr(lm, "make_cache", None) or getattr(full_model, "make_cache", None)
-        self._sanitize_fn = getattr(lm, "sanitize", None) or getattr(full_model, "sanitize", None)
+        self._sanitize_fn = getattr(full_model, "sanitize", None) or getattr(lm, "sanitize", None)
 
         # Track per-layer sliding window & hybrid linear-attention (Qwen3.5/3.6/Qwen4/Mamba) masks.
         all_types = text_cfg.get("layer_types")
@@ -371,30 +392,46 @@ def _select_needed_weights(
     need_embed = stage.is_first or (stage.is_last and stage.tie_word_embeddings)
     need_lm_head = stage.is_last and hasattr(stage, "lm_head")
 
-    def remap_key(k: str) -> Optional[str]:
-        if k.startswith(f"{p}embed_tokens."):
-            return k[len(p) :] if need_embed else None
-        if k.startswith(f"{p}norm."):
-            return k[len(p) :] if stage.is_last else None
-        if k.startswith(f"{lm_pref}lm_head."):
-            return k[len(lm_pref) :] if need_lm_head else None
-        layers_pref = f"{p}layers."
-        if k.startswith(layers_pref):
-            rest = k[len(layers_pref) :]
-            dot = rest.find(".")
-            if dot > 0:
-                idx = int(rest[:dot])
-                if stage.start_layer <= idx < stage.end_layer:
-                    return f"layers.{idx - stage.start_layer}.{rest[dot + 1 :]}"
-        return None
+    def make_remapper(prefix: str, head_prefix: str):
+        def _remap(k: str) -> Optional[str]:
+            if k.startswith(f"{prefix}embed_tokens."):
+                return k[len(prefix) :] if need_embed else None
+            if k.startswith(f"{prefix}norm."):
+                return k[len(prefix) :] if stage.is_last else None
+            if k.startswith(f"{head_prefix}lm_head."):
+                return k[len(head_prefix) :] if need_lm_head else None
+            layers_pref = f"{prefix}layers."
+            if k.startswith(layers_pref):
+                rest = k[len(layers_pref) :]
+                dot = rest.find(".")
+                if dot > 0 and rest[:dot].isdigit():
+                    idx = int(rest[:dot])
+                    if stage.start_layer <= idx < stage.end_layer:
+                        return f"layers.{idx - stage.start_layer}.{rest[dot + 1 :]}"
+            return None
+        return _remap
+
+    remap_post = make_remapper(p, lm_pref)
+
+    def detect_raw_prefix(all_keys: Any) -> Tuple[str, str]:
+        for cand in (p, "model.language_model.", "language_model.model.", "model.", ""):
+            needle = f"{cand}layers.{stage.start_layer}."
+            if any(k.startswith(needle) for k in all_keys):
+                if cand == "model.language_model.":
+                    return cand, ""
+                hp = cand[: -len("model.")] if cand.endswith("model.") else ""
+                return cand, hp
+        return p, lm_pref
 
     index_file = model_path / "model.safetensors.index.json"
     raw_selected: Dict[str, mx.array] = {}
     if index_file.exists():
         weight_map: Dict[str, str] = json.loads(index_file.read_text())["weight_map"]
+        raw_p, raw_hp = detect_raw_prefix(weight_map.keys())
+        remap_pre = make_remapper(raw_p, raw_hp)
         shard_to_keys: Dict[str, List[str]] = {}
         for orig_k, shard in weight_map.items():
-            if remap_key(orig_k) is not None:
+            if remap_pre(orig_k) is not None:
                 shard_to_keys.setdefault(shard, []).append(orig_k)
         for shard, keys in shard_to_keys.items():
             loaded = mx.load(str(model_path / shard))
@@ -403,11 +440,14 @@ def _select_needed_weights(
     else:
         for wf in sorted(glob.glob(str(model_path / "*.safetensors"))):
             loaded = mx.load(wf)
+            raw_p, raw_hp = detect_raw_prefix(loaded.keys())
+            remap_pre = make_remapper(raw_p, raw_hp)
             for orig_k, arr in loaded.items():
-                if remap_key(orig_k) is not None:
+                if remap_pre(orig_k) is not None:
                     raw_selected[orig_k] = arr
 
-    # Let architecture-specific sanitize() run (e.g. stacking MoE experts for Mixtral / DeepSeek-V3 / Qwen3-MoE).
+    # Let architecture-specific sanitize() run (e.g. stacking MoE experts, VLM key prefix rewrite,
+    # conv1d axis transpose, and Qwen3.5 zero-centered RMSNorm +1.0 offset).
     if callable(stage._sanitize_fn):
         try:
             raw_selected = stage._sanitize_fn(raw_selected)
@@ -416,7 +456,7 @@ def _select_needed_weights(
 
     weights: Dict[str, mx.array] = {}
     for orig_k, arr in raw_selected.items():
-        remapped = remap_key(orig_k)
+        remapped = remap_post(orig_k)
         if remapped is not None:
             weights[remapped] = arr
     return weights
@@ -787,14 +827,16 @@ class NativeMTPDraftHeadMLX:
         # Clone a fresh full-attention decoder layer from the backbone for the 1-layer MTP block!
         _lm, inner, _pref = _unwrap_mlx_backbone(full_model)
         proto_layer = None
-        for l in reversed(list(inner.layers)):
+        proto_idx = 0
+        for idx, l in reversed(list(enumerate(inner.layers))):
             if not getattr(l, "is_linear", False):
                 proto_layer = l
+                proto_idx = idx
                 break
         if proto_layer is None:
             return None
 
-        # Instantiate a fresh decoder layer via the same class/args and load mtp.layers.0.* weights.
+        # Instantiate a fresh full-attention decoder layer via the same class/args and load mtp.layers.0.* weights.
         text_cfg = config.get("text_config") or config
         H = int(text_cfg["hidden_size"])
         eps = float(text_cfg.get("rms_norm_eps", 1e-6))
@@ -803,11 +845,51 @@ class NativeMTPDraftHeadMLX:
         hid_norm = nn.RMSNorm(H, eps=eps)
         final_norm = nn.RMSNorm(H, eps=eps)
         layer_cls = type(proto_layer)
+        mtp_layer = None
         try:
             _, args_cls = _get_classes(config)
-            mtp_layer = layer_cls(args_cls.from_dict(config))
+            model_args = args_cls.from_dict(config)
+            layer_args = getattr(model_args, "text_config", model_args)
+            sig = inspect.signature(layer_cls.__init__)
+            params = sig.parameters
+            if isinstance(layer_args, dict):
+                first_param = next((p for n, p in params.items() if n != "self"), None)
+                ann = first_param.annotation if first_param is not None else None
+                if ann is not None and hasattr(ann, "from_dict"):
+                    layer_args = ann.from_dict(layer_args)
+                else:
+                    mod = importlib.import_module(layer_cls.__module__)
+                    t_cls = getattr(mod, "TextModelArgs", None)
+                    if t_cls is not None and hasattr(t_cls, "from_dict"):
+                        layer_args = t_cls.from_dict(layer_args)
+            if "layer_idx" in params:
+                mtp_layer = layer_cls(layer_args, layer_idx=proto_idx)
+            else:
+                mtp_layer = layer_cls(layer_args)
         except Exception:
             return None
+
+        # Unsanitized HF Qwen3.5 / Qwen4 checkpoints store RMSNorm weights zero-centered (eff = 1 + w).
+        mtype = str(text_cfg.get("model_type") or config.get("model_type") or "").lower()
+        is_mlx_quantized = isinstance(config.get("quantization"), dict) and "bits" in config["quantization"]
+        is_zero_centered_norm = (
+            any(mtype.startswith(p) for p in ("qwen3_5", "qwen4"))
+            and not is_mlx_quantized
+        )
+        if is_zero_centered_norm:
+            norm_suffixes = (
+                "pre_fc_norm_embedding.weight",
+                "pre_fc_norm_hidden.weight",
+                "norm.weight",
+                ".input_layernorm.weight",
+                ".post_attention_layernorm.weight",
+                ".q_norm.weight",
+                ".k_norm.weight",
+            )
+            for k in list(mtp_weights.keys()):
+                v = mtp_weights[k]
+                if v.ndim == 1 and (k in norm_suffixes or any(k.endswith(s) for s in norm_suffixes)):
+                    mtp_weights[k] = v + 1.0
 
         # Quantize MTP submodules matching `.scales` keys if the checkpoint quantized MTP weights too.
         quant_cfg = config.get("quantization") or config.get("quantization_config")

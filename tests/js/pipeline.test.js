@@ -1450,7 +1450,7 @@ test('Multi-stage KV prefix caching: matches longest reusable prefix for standar
   assert.equal(findBestPrefixMatch(map, tiny, { minLen: 8, exactOnly: false }), null);
 });
 
-test('pipeline-env: Linux NVIDIA auto-selects mlx-cuda-12 / mlx-cuda-13 + mlx-lm and records has_mlx_cuda', async () => {
+test('pipeline-env: Linux NVIDIA auto-selects mlx[cuda12] / mlx[cuda13] + mlx-lm and records has_mlx_cuda', async () => {
   const linuxCuda12 = await detectPipelineHardware({
     platform: 'linux',
     arch: 'x64',
@@ -1461,7 +1461,7 @@ test('pipeline-env: Linux NVIDIA auto-selects mlx-cuda-12 / mlx-cuda-13 + mlx-lm
     },
   });
   assert.equal(linuxCuda12.profile, 'cuda');
-  assert.ok(linuxCuda12.optionalPackages.includes('mlx-cuda-12'));
+  assert.ok(linuxCuda12.optionalPackages.includes('mlx[cuda12]'));
   assert.ok(linuxCuda12.optionalPackages.includes('mlx-lm'));
 
   const linuxCuda13 = await detectPipelineHardware({
@@ -1473,7 +1473,7 @@ test('pipeline-env: Linux NVIDIA auto-selects mlx-cuda-12 / mlx-cuda-13 + mlx-lm
       throw new Error('not found');
     },
   });
-  assert.ok(linuxCuda13.optionalPackages.includes('mlx-cuda-13'));
+  assert.ok(linuxCuda13.optionalPackages.includes('mlx[cuda13]'));
   assert.ok(linuxCuda13.optionalPackages.includes('mlx-lm'));
 
   const dir = await mkdtemp(join(tmpdir(), 'sidecar-mlxcuda-'));

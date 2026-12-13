@@ -172,11 +172,11 @@ class StaticStageKVCache:
         devs = layer_devices if (layer_devices and len(layer_devices) == num_layers) else [device] * num_layers
         self.layer_devices = devs
         self.k_cache = [
-            torch.zeros((1, num_kv_heads, max_seq_len, head_dim), device=devs[i], dtype=dtype)
+            torch.empty((1, num_kv_heads, max_seq_len, head_dim), device=devs[i], dtype=dtype)
             for i in range(num_layers)
         ]
         self.v_cache = [
-            torch.zeros((1, num_kv_heads, max_seq_len, head_dim), device=devs[i], dtype=dtype)
+            torch.empty((1, num_kv_heads, max_seq_len, head_dim), device=devs[i], dtype=dtype)
             for i in range(num_layers)
         ]
 
@@ -3478,7 +3478,7 @@ class TorchStageBackend:
                     },
                     b"",
                 )
-        if self._cuda_graphs is not None and not meta.get("save_prefix_id"):
+        if self._cuda_graphs is not None and not meta.get("save_prefix_id") and not prefix_restore:
             if self._cuda_graphs.can_handle_forward(meta):
                 try:
                     return self._cuda_graphs.forward(meta, payload)
@@ -3627,38 +3627,119 @@ class TorchStageBackend:
         layer_devs = getattr(self, "layer_devices", None)
         tap_lookup = dict(self._local_tap_indices)
         captured_taps: Dict[int, torch.Tensor] = {}
-        for local_idx, layer in enumerate(self.model.layers):
-            ldev = layer_devs[local_idx] if layer_devs else hidden_states.device
-            if hidden_states.device != ldev:
-                hidden_states = hidden_states.to(device=ldev, non_blocking=True)
-            sig = self.model._layer_sig_info[local_idx]
-            ltype = self.model.layer_types[local_idx]
-            # Qwen4 layers expect `attention_mask=indexed_mask` + `conv_mask=None` even on linear_attention layers.
-            attn_m = indexed_mask if sig["has_conv_mask"] else causal_mask_mapping.get(ltype, causal_mask)
-            kwargs: dict[str, Any] = {"attention_mask": _move_to_device(attn_m, ldev)}
-            if sig["has_conv_mask"]:
-                kwargs["conv_mask"] = None
-            if sig["has_ple_ids"] and ple_input_ids is not None:
-                kwargs["ple_input_ids"] = _move_to_device(ple_input_ids, ldev)
-            if sig["has_pos_emb"] and pos_emb_by_type:
-                kwargs["position_embeddings"] = _move_to_device(
-                    pos_emb_by_type.get(ltype) or next(iter(pos_emb_by_type.values())), ldev
-                )
-            if sig["has_pos_ids"]:
-                kwargs["position_ids"] = _move_to_device(position_ids, ldev)
-            if sig["has_use_cache"]:
-                kwargs["use_cache"] = True
-            if sig["has_cache"]:
-                kwargs["cache"] = sess.cache
-            elif sig["has_past_kv"]:
-                kwargs["past_key_values"] = sess.cache
-            if sig["has_cache_pos"]:
-                kwargs["cache_position"] = _move_to_device(cache_position, ldev)
-            with (torch.cuda.device(ldev) if ldev.type == "cuda" else contextlib.nullcontext()):
-                layer_out = layer(hidden_states, **kwargs)
-            hidden_states = layer_out[0] if isinstance(layer_out, tuple) else layer_out
-            if local_idx in tap_lookup:
-                captured_taps[tap_lookup[local_idx]] = hidden_states
+        # HuggingFace GatedDeltaNet / hybrid SSM layers only consume cached recurrent_state when seq_len == 1;
+        # after restoring a hybrid prefix, step multi-token suffixes 1 token at a time for bit-exact SSM parity.
+        step_hybrid_suffix = (
+            isinstance(prefix_restore, dict)
+            and not isinstance(sess.cache, StaticStageKVCache)
+            and self.model.has_linear_attention
+            and seq_len > 1
+            and tree_parents is None
+        )
+        if step_hybrid_suffix:
+            out_steps: List[torch.Tensor] = []
+            tap_steps: Dict[int, List[torch.Tensor]] = {g: [] for g in tap_lookup.values()}
+            for t_idx in range(seq_len):
+                h_t = hidden_states[:, t_idx : t_idx + 1, :]
+                cp_t = cache_position[t_idx : t_idx + 1]
+                pos_t = position_ids[..., t_idx : t_idx + 1]
+                ple_t = ple_input_ids[:, t_idx : t_idx + 1] if ple_input_ids is not None else None
+                end_t = base_pos + t_idx + 1
+                slide_t = None
+                if sw and end_t > sw:
+                    k_pos_t = self._pos_table[:end_t][None, :] if end_t <= self._pos_table.shape[0] else torch.arange(0, end_t, device=self.device)[None, :]
+                    slide_t = torch.where((k_pos_t > (end_t - 1 - sw)).unsqueeze(0).unsqueeze(0), zero, ninf)
+                idx_t = None
+                if self.model.has_indexed_attention and callable(self.model._create_compression_mask):
+                    be_t = base_embeds[:, t_idx : t_idx + 1, :]
+                    idx_t = self.model._create_compression_mask(
+                        config=self.model.stage_config,
+                        inputs_embeds=be_t,
+                        attention_mask=None,
+                        cache=sess.cache,
+                    )
+                mask_map_t = {
+                    "full_attention": None,
+                    "sliding_attention": slide_t,
+                    "linear_attention": None,
+                    "indexed_attention": idx_t,
+                }
+                pe_t: dict[str, Any] = {}
+                if self.model.rotary_emb is not None:
+                    for lt, pe_full in pos_emb_by_type.items():
+                        if isinstance(pe_full, tuple) and len(pe_full) == 2:
+                            pe_t[lt] = (pe_full[0][:, t_idx : t_idx + 1, ...], pe_full[1][:, t_idx : t_idx + 1, ...])
+                        else:
+                            pe_t[lt] = pe_full
+                for local_idx, layer in enumerate(self.model.layers):
+                    ldev = layer_devs[local_idx] if layer_devs else h_t.device
+                    if h_t.device != ldev:
+                        h_t = h_t.to(device=ldev, non_blocking=True)
+                    sig = self.model._layer_sig_info[local_idx]
+                    ltype = self.model.layer_types[local_idx]
+                    attn_m = idx_t if sig["has_conv_mask"] else mask_map_t.get(ltype, None)
+                    kwargs_t: dict[str, Any] = {"attention_mask": _move_to_device(attn_m, ldev)}
+                    if sig["has_conv_mask"]:
+                        kwargs_t["conv_mask"] = None
+                    if sig["has_ple_ids"] and ple_t is not None:
+                        kwargs_t["ple_input_ids"] = _move_to_device(ple_t, ldev)
+                    if sig["has_pos_emb"] and pe_t:
+                        kwargs_t["position_embeddings"] = _move_to_device(
+                            pe_t.get(ltype) or next(iter(pe_t.values())), ldev
+                        )
+                    if sig["has_pos_ids"]:
+                        kwargs_t["position_ids"] = _move_to_device(pos_t, ldev)
+                    if sig["has_use_cache"]:
+                        kwargs_t["use_cache"] = True
+                    if sig["has_cache"]:
+                        kwargs_t["cache"] = sess.cache
+                    elif sig["has_past_kv"]:
+                        kwargs_t["past_key_values"] = sess.cache
+                    if sig["has_cache_pos"]:
+                        kwargs_t["cache_position"] = _move_to_device(cp_t, ldev)
+                    with (torch.cuda.device(ldev) if ldev.type == "cuda" else contextlib.nullcontext()):
+                        lo = layer(h_t, **kwargs_t)
+                    h_t = lo[0] if isinstance(lo, tuple) else lo
+                    if local_idx in tap_lookup:
+                        tap_steps[tap_lookup[local_idx]].append(h_t)
+                out_steps.append(h_t)
+            hidden_states = torch.cat(out_steps, dim=1)
+            for g_idx, chunks in tap_steps.items():
+                if chunks:
+                    captured_taps[g_idx] = torch.cat(chunks, dim=1)
+        else:
+            for local_idx, layer in enumerate(self.model.layers):
+                ldev = layer_devs[local_idx] if layer_devs else hidden_states.device
+                if hidden_states.device != ldev:
+                    hidden_states = hidden_states.to(device=ldev, non_blocking=True)
+                sig = self.model._layer_sig_info[local_idx]
+                ltype = self.model.layer_types[local_idx]
+                # Qwen4 layers expect `attention_mask=indexed_mask` + `conv_mask=None` even on linear_attention layers.
+                attn_m = indexed_mask if sig["has_conv_mask"] else causal_mask_mapping.get(ltype, causal_mask)
+                kwargs: dict[str, Any] = {"attention_mask": _move_to_device(attn_m, ldev)}
+                if sig["has_conv_mask"]:
+                    kwargs["conv_mask"] = None
+                if sig["has_ple_ids"] and ple_input_ids is not None:
+                    kwargs["ple_input_ids"] = _move_to_device(ple_input_ids, ldev)
+                if sig["has_pos_emb"] and pos_emb_by_type:
+                    kwargs["position_embeddings"] = _move_to_device(
+                        pos_emb_by_type.get(ltype) or next(iter(pos_emb_by_type.values())), ldev
+                    )
+                if sig["has_pos_ids"]:
+                    kwargs["position_ids"] = _move_to_device(position_ids, ldev)
+                if sig["has_use_cache"]:
+                    kwargs["use_cache"] = True
+                if sig["has_cache"]:
+                    kwargs["cache"] = sess.cache
+                elif sig["has_past_kv"]:
+                    kwargs["past_key_values"] = sess.cache
+                if sig["has_cache_pos"]:
+                    kwargs["cache_position"] = _move_to_device(cache_position, ldev)
+                with (torch.cuda.device(ldev) if ldev.type == "cuda" else contextlib.nullcontext()):
+                    layer_out = layer(hidden_states, **kwargs)
+                hidden_states = layer_out[0] if isinstance(layer_out, tuple) else layer_out
+                if local_idx in tap_lookup:
+                    captured_taps[tap_lookup[local_idx]] = hidden_states
 
         sess.seq_len = end_pos
         if isinstance(sess.cache, StaticStageKVCache):

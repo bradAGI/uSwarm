@@ -92,5 +92,5 @@ Sidecar never bundles PyTorch or MLX inside the Electron installer. Under **Sett
 
 - Downloads standalone `uv` (verified via GitHub Releases SHA-256) if not already installed — **no pre-installed Python or terminal commands required**
 - **Apple Silicon:** installs `mlx-lm safetensors numpy` (~407 MB)
-- **Windows / Linux (NVIDIA & AMD):** installs `torch --torch-backend=auto transformers safetensors numpy` plus optional `torchao` (Ampere `sm_86` GPUs like the RTX 3090 automatically use native INT8/INT4 kernels; Ada/Hopper GPUs use FP8/INT4) and — on Linux NVIDIA GPUs — automatically installs **`mlx-cuda-12` / `mlx-cuda-13` + `mlx-lm`** for native `mlx-cuda` acceleration alongside PyTorch
+- **Windows / Linux (NVIDIA & AMD):** installs `torch --torch-backend=auto transformers safetensors numpy` plus optional `torchao` (Ampere `sm_86` GPUs like the RTX 3090 automatically use native INT8/INT4 kernels; Ada/Hopper GPUs use FP8/INT4) and — on Linux NVIDIA GPUs — automatically installs **`mlx[cuda12]` / `mlx[cuda13]` + `mlx-lm`** for native `mlx-cuda` acceleration alongside PyTorch
 - Can be uninstalled cleanly in one click from **Settings → Cluster**
