@@ -384,9 +384,81 @@ class UniversalPartialMLXModel(nn.Module):
         return logits
 
 
+def _fp8_e4m3_to_bf16_mlx(arr: mx.array) -> mx.array:
+    """Convert raw safetensors F8_E4M3 (`uint8`) array to `bfloat16` on Metal/CUDA."""
+    if hasattr(mx, "from_fp8"):
+        return mx.from_fp8(arr, dtype=mx.bfloat16)
+    lut_vals = np.zeros(256, dtype=np.float32)
+    for b in range(256):
+        sign = -1.0 if (b & 0x80) else 1.0
+        exp = (b >> 3) & 0x0F
+        man = b & 0x07
+        if exp == 15 and man == 7:
+            lut_vals[b] = 0.0
+        elif exp == 0:
+            lut_vals[b] = sign * (man / 8.0) * (2.0 ** -6)
+        else:
+            lut_vals[b] = sign * (1.0 + man / 8.0) * (2.0 ** (exp - 7))
+    lut = mx.array(lut_vals, dtype=mx.bfloat16)
+    return lut[arr.astype(mx.int32)]
+
+
+def _dequantize_fp8_weights_mlx(weights: Dict[str, mx.array], config: Optional[dict[str, Any]] = None) -> Dict[str, mx.array]:
+    """Dequantize Hugging Face FP8 (`F8_E4M3` + `*_scale_inv`) tensors into BF16 on GPU.
+
+    Supports 2D linear `[O, I]`, 3D MoE expert `[E, O, I]`, block-128 (`weight_block_size`),
+    per-channel, and per-tensor scales generically across Qwen4-FP8, Qwen3.5-FP8, DeepSeek-V3, and Kimi.
+    """
+    scale_keys = [k for k in weights if k.endswith("_scale_inv")]
+    if not scale_keys:
+        return weights
+    qcfg = (config or {}).get("quantization_config") or {}
+    default_bs = qcfg.get("weight_block_size") or [128, 128]
+    def_by, def_bx = int(default_bs[0]), int(default_bs[1])
+    out = dict(weights)
+    for sk in scale_keys:
+        wk = sk[: -len("_scale_inv")]
+        if wk not in out:
+            out.pop(sk, None)
+            continue
+        w_raw = out[wk]
+        sc = out.pop(sk)
+        if w_raw.dtype != mx.uint8:
+            continue
+        w_bf = _fp8_e4m3_to_bf16_mlx(w_raw)
+        sc_bf = sc.astype(mx.bfloat16)
+        if w_bf.ndim == 2 and sc_bf.ndim == 2:
+            o_dim, i_dim = int(w_bf.shape[0]), int(w_bf.shape[1])
+            so, si = int(sc_bf.shape[0]), int(sc_bf.shape[1])
+            by = max(1, (o_dim + so - 1) // so) if so > 1 else def_by
+            bx = max(1, (i_dim + si - 1) // si) if si > 1 else def_bx
+            if so == 1 and si == 1:
+                w_bf = w_bf * sc_bf
+            elif o_dim == so * by and i_dim == si * bx:
+                w_bf = (w_bf.reshape(so, by, si, bx) * sc_bf.reshape(so, 1, si, 1)).reshape(o_dim, i_dim)
+            else:
+                sc_exp = mx.repeat(mx.repeat(sc_bf, by, axis=0), bx, axis=1)[:o_dim, :i_dim]
+                w_bf = w_bf * sc_exp
+        elif w_bf.ndim == 3 and sc_bf.ndim == 3:
+            e_dim, o_dim, i_dim = int(w_bf.shape[0]), int(w_bf.shape[1]), int(w_bf.shape[2])
+            so, si = int(sc_bf.shape[1]), int(sc_bf.shape[2])
+            by = max(1, (o_dim + so - 1) // so) if so > 1 else def_by
+            bx = max(1, (i_dim + si - 1) // si) if si > 1 else def_bx
+            if o_dim == so * by and i_dim == si * bx:
+                w_bf = (w_bf.reshape(e_dim, so, by, si, bx) * sc_bf.reshape(e_dim, so, 1, si, 1)).reshape(e_dim, o_dim, i_dim)
+            else:
+                sc_exp = mx.repeat(mx.repeat(sc_bf, by, axis=1), bx, axis=2)[:, :o_dim, :i_dim]
+                w_bf = w_bf * sc_exp
+        else:
+            w_bf = w_bf * sc_bf
+        out[wk] = w_bf
+    return out
+
+
 def _select_needed_weights(
     model_path: Path,
     stage: UniversalPartialMLXModel,
+    config: Optional[dict[str, Any]] = None,
 ) -> Dict[str, mx.array]:
     p = stage.ckpt_prefix
     lm_pref = p[: -len("model.")] if p.endswith("model.") else ""
@@ -446,6 +518,10 @@ def _select_needed_weights(
             for orig_k, arr in loaded.items():
                 if remap_pre(orig_k) is not None:
                     raw_selected[orig_k] = arr
+
+    # Dequantize HF FP8 (`F8_E4M3` + `*_scale_inv`) checkpoints before sanitize/quantize
+    # so MLX (Metal & mlx-cuda) can load Qwen4-FP8, Qwen3.5-FP8, DeepSeek-V3-FP8 directly into 4-bit!
+    raw_selected = _dequantize_fp8_weights_mlx(raw_selected, config)
 
     # Let architecture-specific sanitize() run (e.g. stacking MoE experts, VLM key prefix rewrite,
     # conv1d axis transpose, and Qwen3.5 zero-centered RMSNorm +1.0 offset).
@@ -834,6 +910,7 @@ class NativeMTPDraftHeadMLX:
                     for k, arr in loaded.items():
                         if k.startswith(matched_prefix):
                             mtp_weights[k[len(matched_prefix) :]] = arr
+        mtp_weights = _dequantize_fp8_weights_mlx(mtp_weights, config)
         fc_prefix = "fc." if "fc.weight" in mtp_weights else ("eh_proj." if "eh_proj.weight" in mtp_weights else None)
         if not mtp_weights or fc_prefix is None:
             return None
@@ -1258,7 +1335,7 @@ class MLXStageBackend:
             raise ValueError(f"Invalid layer range [{start_layer}, {end_layer}) for {stage.num_layers} layers")
 
         quant_cfg = config.get("quantization") or config.get("quantization_config")
-        weights = _select_needed_weights(model_path, stage)
+        weights = _select_needed_weights(model_path, stage, config=config)
         if isinstance(quant_cfg, dict) and "bits" in quant_cfg and "group_size" in quant_cfg:
             # Exact mlx-lm class_predicate: only quantize modules that actually have `.scales` in the checkpoint
             # (keeps unquantized MoE routers, shared_expert_gate, conv1d, and per-layer mixed-bit overrides intact!).
@@ -1284,8 +1361,21 @@ class MLXStageBackend:
             stage.load_weights(list(weights.items()), strict=False)
         else:
             stage.load_weights(list(weights.items()), strict=False)
+            weights.clear()
             if quantize_bits in (4, 8):
-                nn.quantize(stage, group_size=64, bits=quantize_bits)
+                # Stream per-layer quantization + cache clear so 35B-70B FP8/BF16 models fit in 24GB GPUs!
+                if hasattr(stage, "embed_tokens"):
+                    nn.quantize(stage.embed_tokens, group_size=64, bits=quantize_bits)
+                    mx.eval(stage.embed_tokens.parameters())
+                    _mlx_clear_cache()
+                for layer in stage.layers:
+                    nn.quantize(layer, group_size=64, bits=quantize_bits)
+                    mx.eval(layer.parameters())
+                    _mlx_clear_cache()
+                if hasattr(stage, "lm_head"):
+                    nn.quantize(stage.lm_head, group_size=64, bits=quantize_bits)
+                    mx.eval(stage.lm_head.parameters())
+                    _mlx_clear_cache()
 
         # Optional local Thunderbolt / JACCL / Ring Tensor-Parallel super-stage sharding.
         active_tp, tp_backend, tp_group = _apply_mlx_tensor_parallel(stage, full_model, int(tp_size))
@@ -1784,6 +1874,17 @@ class MLXStageBackend:
             self._attach_mtp_draft(rep_meta, session_id, meta, base_pos, result["tokens"], captured_taps)
             return rep_meta, b""
 
+        top_prob_val: Optional[float] = None
+        alt_tok_val: Optional[int] = None
+        if meta.get("return_top_prob"):
+            lg_f = out[0, -1, :].astype(mx.float32)
+            lse = mx.logsumexp(lg_f, axis=-1)
+            top_idx = mx.argpartition(-lg_f, kth=1)[:2]
+            top_v = lg_f[top_idx]
+            mx.eval(top_idx, top_v, lse)
+            order = [0, 1] if float(top_v[0].item()) >= float(top_v[1].item()) else [1, 0]
+            top_prob_val = float(math.exp(float(top_v[order[0]].item()) - float(lse.item())))
+            alt_tok_val = int(top_idx[order[1]].item())
         if temperature <= 0.0:
             # On-GPU greedy argmax: transfers 4 bytes instead of 608 KB vocab logits!
             tok = int(mx.argmax(out[0, -1, :]).item())
@@ -1798,13 +1899,17 @@ class MLXStageBackend:
                 position=base_pos + seq_len - 1,
             )
         self._last_spec_missed[session_id] = False
-        rep_meta = {
+        rep_meta: dict[str, Any] = {
             "session_id": session_id,
             "sampled": True,
             "tokens": [tok],
             "accepted_count": 0,
             "cache_len": cur_cache_len,
         }
+        if top_prob_val is not None:
+            rep_meta["top_prob"] = top_prob_val
+        if alt_tok_val is not None:
+            rep_meta["alt_token"] = alt_tok_val
         self._attach_mtp_draft(rep_meta, session_id, meta, base_pos, [tok], captured_taps)
         return rep_meta, b""
 

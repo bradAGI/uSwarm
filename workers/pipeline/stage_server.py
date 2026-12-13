@@ -396,6 +396,20 @@ class StageServer:
                     self.tokenizer = None
                 draft_dir = meta.get("draft_dir")
                 draft_repo = meta.get("draft_repo")
+                if not draft_dir and not draft_repo and (meta.get("auto_draft") or os.environ.get("SIDECAR_AUTO_DRAFT", "0").strip() == "1"):
+                    try:
+                        from draft_discovery import discover_auto_draft_repo
+
+                        found_d = discover_auto_draft_repo(
+                            model_dir,
+                            repo_id=meta.get("repo_id"),
+                            prefer_mlx=(self.backend.backend_name == "mlx"),
+                        )
+                        if isinstance(found_d, dict):
+                            draft_dir = found_d.get("local_dir")
+                            draft_repo = found_d.get("repo_id")
+                    except Exception:
+                        pass
                 if not draft_dir and draft_repo:
                     try:
                         from draft_discovery import download_auto_draft_repo
@@ -622,8 +636,13 @@ class StageServer:
                 if meta.get("decode_prev_ids"):
                     decoded_delta = self._decode_delta(sid, meta["decode_prev_ids"])
                 draft_ids = []
+                draft_top_prob = 1.0
+                draft_alt_tok: Optional[int] = None
                 if self.draft_backend is not None:
                     k = int(meta.get("k", 5))
+                    adaptive = bool(meta.get("draft_adaptive", os.environ.get("SIDECAR_ADAPTIVE_DRAFT", "1").strip().lower() not in ("0", "false", "no", "off")))
+                    min_prob = float(meta.get("draft_min_prob", 0.25)) if adaptive else 0.0
+                    max_k = min(10, int(meta.get("draft_max_k", k + 4))) if adaptive else k
                     truncate_to = meta.get("truncate_to")
                     if truncate_to is not None:
                         try:
@@ -635,7 +654,7 @@ class StageServer:
                     temperature = float(meta.get("temperature", 0.0))
                     top_p = float(meta.get("top_p", 1.0))
                     seed = meta.get("seed")
-                    for _ in range(k):
+                    for step_i in range(max_k):
                         d_meta, _ = self.draft_backend.forward(
                             {
                                 "session_id": sid,
@@ -643,12 +662,23 @@ class StageServer:
                                 "temperature": temperature,
                                 "top_p": top_p,
                                 "seed": seed,
+                                "return_top_prob": adaptive,
                             },
                             b"",
                         )
                         nxt = int(d_meta["tokens"][0])
                         draft_ids.append(nxt)
+                        tp = d_meta.get("top_prob")
+                        if tp is not None:
+                            draft_top_prob = min(draft_top_prob, float(tp))
+                        if d_meta.get("alt_token") is not None:
+                            draft_alt_tok = int(d_meta["alt_token"])
                         if nxt in self.eos_token_ids:
+                            break
+                        # Confidence-gated adaptive stop: stop early on low confidence, extend up to max_k on high confidence!
+                        if adaptive and tp is not None and float(tp) < min_prob:
+                            break
+                        if adaptive and step_i + 1 >= k and (tp is None or float(tp) < max(0.65, min_prob)):
                             break
                         cur = [nxt]
                 next_tok = int(meta["next_token"])
@@ -698,6 +728,9 @@ class StageServer:
                     out_meta["direct_chained"] = True
 
                 out_meta["draft_ids"] = draft_ids
+                out_meta["draft_top_prob"] = round(float(draft_top_prob), 4)
+                if draft_alt_tok is not None:
+                    out_meta["draft_alt_token"] = draft_alt_tok
                 if decoded_delta:
                     out_meta["decoded_delta"] = decoded_delta
                 return OP_OK, out_meta, out_payload

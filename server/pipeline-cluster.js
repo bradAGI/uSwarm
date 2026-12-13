@@ -49,7 +49,7 @@ import {
   writeIrohChunked,
   writeIrohFrame,
 } from './pipeline-wire.js';
-import { PipelineAutoTuner, orderHelpersByRtt, orderHelpersByRingTsp, planHybridTopology, ringCycleRttMs, selectMinHopHelpers } from './pipeline-tuner.js';
+import { PipelineAutoTuner, orderHelpersByRtt, orderHelpersByRingTsp, planHybridTopology, recommendedMicrobatchDepth, ringCycleRttMs, selectMinHopHelpers } from './pipeline-tuner.js';
 
 // Ultra-fast zero-VRAM suffix matcher in JS (<0.02 ms) used to propose 1-3 token continuations
 // for async double-buffered WAN lookahead while the previous speculative frame is still in flight.
@@ -668,13 +668,10 @@ class PipelineReplica {
   #pipelineBatchPlan() {
     const active = Math.max(1, this.#decodeInFlight);
     const stageCount = this.#stages.length;
-    const rtt = this.#tuner.snapshot().ring_rtt_ms ?? 0;
-    // On fast LAN (<6 ms RTT), ONE large batch reads model weights ONCE for all B users (up to 1,480+ tok/s!).
-    // On WAN (>=6 ms RTT), overlap 2-3 micro-batches in flight simultaneously to hide internet ping!
-    if (stageCount < 2 || active < 4 || rtt < 6) {
+    const maxInFlight = this.#tuner.chooseMicrobatchDepth(active, stageCount);
+    if (maxInFlight <= 1) {
       return { maxInFlight: 1, microSize: Math.min(active, MAX_DECODE_BATCH) };
     }
-    const maxInFlight = active >= 6 ? Math.min(3, stageCount) : 2;
     const microSize = Math.min(MAX_DECODE_BATCH, Math.max(2, Math.ceil(active / maxInFlight)));
     return { maxInFlight, microSize };
   }
@@ -686,16 +683,17 @@ class PipelineReplica {
     if (this.#batchQueue.length >= microSize) {
       clearTimeout(this.#batchTimer);
       this.#batchTimer = null;
-      this.#flushDecodeBatch(microSize);
-      // If enough sessions are already queued for the second overlapping micro-batch, launch it immediately!
-      if (this.#batchQueue.length >= microSize && this.#batchRunning < maxInFlight) {
+      // Continuous iteration-level dispatch: fill all D WAN micro-batch lanes immediately!
+      while (this.#batchQueue.length >= microSize && this.#batchRunning < maxInFlight) {
         this.#flushDecodeBatch(microSize);
       }
     } else if (!this.#batchTimer) {
       this.#batchTimer = setTimeout(() => {
         this.#batchTimer = null;
         const plan = this.#pipelineBatchPlan();
-        if (this.#batchRunning < plan.maxInFlight) this.#flushDecodeBatch(plan.microSize);
+        while (this.#batchQueue.length > 0 && this.#batchRunning < plan.maxInFlight) {
+          this.#flushDecodeBatch(plan.microSize);
+        }
       }, BATCH_COALESCE_MS);
       this.#batchTimer.unref?.();
     }
@@ -1240,14 +1238,17 @@ class PipelineReplica {
           if (draftIds.length) {
             const tVerify0 = performance.now();
             const remainingAfterA = maxTokens - generatedIds.length - (1 + draftIds.length);
-            // Generic Async Double-Buffered WAN Lookahead for ANY model paired with a Draft Model!
+            // Generic Async Double-Buffered WAN Lookahead (with 2-branch Prose Tree-Lookahead when uncertain!)
+            const draftTopProb = Number(fused.meta.draft_top_prob ?? 0.5);
+            const draftAltTok = Number.isInteger(fused.meta.draft_alt_token) ? fused.meta.draft_alt_token : null;
             let lookaheadPromise = null;
             let lookaheadToks = null;
+            let lookaheadIsTree = false;
             if (
               this.#stages.length >= 2
               && pendingCompactTree === null
               && remainingAfterA >= 2
-              && this.#tuner.shouldAsyncLookahead({ topProb: 0.5, chainLen: draftIds.length })
+              && this.#tuner.shouldAsyncLookahead({ topProb: draftTopProb, chainLen: draftIds.length })
             ) {
               const predCont = proposeLookaheadNgram([...promptIds, ...generatedIds, ...draftIds], Math.min(3, remainingAfterA));
               if (predCont.length >= 1) lookaheadToks = predCont;
@@ -1262,15 +1263,32 @@ class PipelineReplica {
             });
             if (lookaheadToks) {
               const lookDrafts = lookaheadToks.slice(1);
-              lookaheadPromise = this.#forwardAllStages(sessionId, {
-                tokenIds: lookaheadToks,
-                ...(lookDrafts.length ? { draftIds: lookDrafts } : {}),
-                temperature,
-                topP,
-                seed: useSeed,
-                lookahead: true,
-                expectKvLen: kvLen + 1 + draftIds.length,
-              });
+              // When draft confidence is moderate (prose) and we have a runner-up candidate, verify BOTH branches in one tree pass!
+              if (draftAltTok !== null && draftTopProb < 0.75 && lookDrafts.length >= 1 && draftAltTok !== lookDrafts[0]) {
+                lookaheadIsTree = true;
+                const treeTokens = [lookaheadToks[0], ...lookDrafts, draftAltTok];
+                const treeParents = [-1, ...lookDrafts.map((_, idx) => idx), 0];
+                lookaheadPromise = this.#forwardAllStages(sessionId, {
+                  tokenIds: treeTokens,
+                  treeTokens,
+                  treeParents,
+                  temperature,
+                  topP,
+                  seed: useSeed,
+                  lookahead: true,
+                  expectKvLen: kvLen + 1 + draftIds.length,
+                });
+              } else {
+                lookaheadPromise = this.#forwardAllStages(sessionId, {
+                  tokenIds: lookaheadToks,
+                  ...(lookDrafts.length ? { draftIds: lookDrafts } : {}),
+                  temperature,
+                  topP,
+                  seed: useSeed,
+                  lookahead: true,
+                  expectKvLen: kvLen + 1 + draftIds.length,
+                });
+              }
             }
             const verifyReply = await verifyPromise;
             const verifyMs = performance.now() - tVerify0;
@@ -1310,8 +1328,14 @@ class PipelineReplica {
                   specDrafted += lookDraftLen;
                   specAccepted += lookAcc;
                 }
-                kvLen += 1 + lookAcc;
-                pendingTruncate = lookAcc < lookDraftLen ? kvLen : null;
+                if (lookaheadIsTree && Array.isArray(lookReply.accepted_indices) && lookReply.accepted_indices.length) {
+                  pendingCompactTree = { base_len: kvLen, keep_indices: lookReply.accepted_indices };
+                  kvLen += lookReply.accepted_indices.length;
+                  pendingTruncate = null;
+                } else {
+                  kvLen += 1 + lookAcc;
+                  pendingTruncate = lookAcc < lookDraftLen ? kvLen : null;
+                }
                 draftSeedExtra = [...draftSeedExtra, ...lookaheadToks.slice(0, 1 + lookAcc)];
                 done = recordNewTokens(lookReply.tokens);
                 nextInputTok = lookReply.tokens.at(-1);

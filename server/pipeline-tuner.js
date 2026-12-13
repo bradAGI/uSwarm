@@ -381,6 +381,22 @@ export function planHybridTopology(nodes) {
 }
 
 // Online runtime tuner tracked per PipelineReplica using exponential moving averages (EMA).
+// Optimal overlapping micro-batch pipeline depth D to saturate WAN links:
+// D = clamp(ceil(ringRttMs / stageMs) + 1, 2, 6), bounded by activeUsers / 2 so each lane has >= 2 users.
+export function recommendedMicrobatchDepth({
+  ringRttMs = 0,
+  stageMs = 25,
+  activeUsers = 1,
+  stageCount = 1,
+  maxDepth = 6,
+} = {}) {
+  if (stageCount < 2 || activeUsers < 4 || ringRttMs < 6) return 1;
+  const effStage = Math.max(8, Number(stageMs) || 25);
+  const target = Math.ceil(ringRttMs / effStage) + 1;
+  const byUsers = Math.max(2, Math.floor(activeUsers / 2));
+  return Math.max(2, Math.min(maxDepth, byUsers, Math.max(stageCount, target)));
+}
+
 export class PipelineAutoTuner {
   #ringRttMs;
   #linkMbps;
@@ -477,6 +493,16 @@ export class PipelineAutoTuner {
     return selectPrefillChunkSize({ linkMbps: this.#linkMbps, hiddenSize });
   }
 
+  chooseMicrobatchDepth(activeUsers, stageCount = 2) {
+    const perStageMs = this.#verifyBaseMs / Math.max(1, stageCount);
+    return recommendedMicrobatchDepth({
+      ringRttMs: this.#ringRttMs,
+      stageMs: perStageMs,
+      activeUsers,
+      stageCount,
+    });
+  }
+
   snapshot() {
     return {
       ring_rtt_ms: Number(this.#ringRttMs.toFixed(1)),
@@ -484,6 +510,7 @@ export class PipelineAutoTuner {
       accept_rate: this.#specSamples > 0 ? Number(this.#acceptRate.toFixed(2)) : null,
       spec_k: this.chooseSpeculativeK(),
       spec_tree: this.chooseSpeculativeTree(),
+      microbatch_depth_b16: this.chooseMicrobatchDepth(16, 2),
     };
   }
 }

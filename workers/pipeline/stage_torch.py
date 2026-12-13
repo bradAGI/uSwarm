@@ -1170,8 +1170,9 @@ if _HAS_TRITON:
         eid_ptr,
         y_ptr,
         N,
-        K_HALF,
-        GROUP_HALF: tl.constexpr,
+        K_WORDS,
+        GROUP_WORDS: tl.constexpr,
+        SPLIT_K: tl.constexpr,
         stride_xm,
         stride_xk,
         stride_qe,
@@ -1180,39 +1181,46 @@ if _HAS_TRITON:
         stride_se,
         stride_sn,
         stride_sg,
+        stride_ys,
         stride_ym,
         stride_yn,
         BLOCK_N: tl.constexpr,
-        BLOCK_KH: tl.constexpr,
     ):
+        """Vectorized int32 (8x INT4 nibbles/word) + Split-K Triton MoE GEMV."""
         pid_m = tl.program_id(0)
         pid_n = tl.program_id(1)
+        pid_sk = tl.program_id(2)
         e_id = tl.load(eid_ptr + pid_m).to(tl.int64)
         offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
-        offs_kh = tl.arange(0, BLOCK_KH)
+        offs_kw = tl.arange(0, GROUP_WORDS)
         n_mask = offs_n < N
         acc = tl.zeros((BLOCK_N,), dtype=tl.float32)
         q_base = q_ptr + e_id * stride_qe
         s_base = s_ptr + e_id * stride_se
         x_row = x_ptr + pid_m * stride_xm
 
-        for kh0 in range(0, K_HALF, BLOCK_KH):
-            kh_ids = kh0 + offs_kh
-            kh_mask = kh_ids < K_HALF
-            qb = tl.load(
-                q_base + offs_n[:, None] * stride_qn + kh_ids[None, :] * stride_qk,
-                mask=n_mask[:, None] & kh_mask[None, :],
-                other=0,
-            ).to(tl.int32)
-            lo = (qb & 0x0F).to(tl.float32) - 8.0
-            hi = ((qb >> 4) & 0x0F).to(tl.float32) - 8.0
-            x_lo = tl.load(x_row + (kh_ids * 2) * stride_xk, mask=kh_mask, other=0.0).to(tl.float32)
-            x_hi = tl.load(x_row + (kh_ids * 2 + 1) * stride_xk, mask=kh_mask, other=0.0).to(tl.float32)
-            sg_idx = kh0 // GROUP_HALF
-            scale = tl.load(s_base + offs_n * stride_sn + sg_idx * stride_sg, mask=n_mask, other=1.0).to(tl.float32)
-            acc += tl.sum(lo * x_lo[None, :] + hi * x_hi[None, :], axis=1) * scale
+        groups_total = K_WORDS // GROUP_WORDS
+        groups_per_split = tl.cdiv(groups_total, SPLIT_K)
+        g_start = pid_sk * groups_per_split
+        g_end = tl.minimum(g_start + groups_per_split, groups_total)
 
-        tl.store(y_ptr + pid_m * stride_ym + offs_n * stride_yn, acc, mask=n_mask)
+        for g in range(g_start, g_end):
+            kw_ids = g * GROUP_WORDS + offs_kw
+            qw = tl.load(
+                q_base + offs_n[:, None] * stride_qn + kw_ids[None, :] * stride_qk,
+                mask=n_mask[:, None],
+                other=0,
+            )
+            scale = tl.load(s_base + offs_n * stride_sn + g * stride_sg, mask=n_mask, other=1.0).to(tl.float32)
+            g_acc = tl.zeros((BLOCK_N,), dtype=tl.float32)
+            k_base = kw_ids * 8
+            for sub in tl.static_range(0, 8):
+                nib = ((qw >> (sub * 4)) & 0x0F).to(tl.float32) - 8.0
+                x_sub = tl.load(x_row + (k_base + sub) * stride_xk).to(tl.float32)
+                g_acc += tl.sum(nib * x_sub[None, :], axis=1)
+            acc += g_acc * scale
+
+        tl.store(y_ptr + pid_sk * stride_ys + pid_m * stride_ym + offs_n * stride_yn, acc, mask=n_mask)
 
     @triton.jit
     def _int4_moe_gate_up_silu_kernel(
@@ -1222,9 +1230,10 @@ if _HAS_TRITON:
         eid_ptr,
         y_ptr,
         I_DIM,
-        K_HALF,
+        K_WORDS,
         TOP_K,
-        GROUP_HALF: tl.constexpr,
+        GROUP_WORDS: tl.constexpr,
+        SPLIT_K: tl.constexpr,
         stride_xm,
         stride_xk,
         stride_qe,
@@ -1233,23 +1242,25 @@ if _HAS_TRITON:
         stride_se,
         stride_sn,
         stride_sg,
+        stride_ys,
         stride_ym,
         stride_yn,
         BLOCK_N: tl.constexpr,
-        BLOCK_KH: tl.constexpr,
     ):
-        """Fused single-launch INT4 MoE gate+up GEMV + SiLU(gate)*up across all active experts.
+        """Fused single-launch vectorized int32 INT4 MoE gate+up GEMV + SiLU(gate)*up with optional Split-K.
 
-        Reads x once per K-tile directly via `pid_m // TOP_K` (zero x_pairs copy), computes gate & up
-        simultaneously in registers, applies SiLU(gate)*up, and writes only `[T*K, I_DIM]`.
+        Reads x once per group directly via `pid_m // TOP_K` (zero x_pairs copy), loads 8 INT4 weights
+        per int32 word, computes gate & up simultaneously in registers, and fuses SiLU(gate)*up when SPLIT_K==1
+        (or writes [SPLIT_K, M_pairs, 2*I_DIM] partials when SPLIT_K>1 for a 1-op reduction).
         """
         pid_m = tl.program_id(0)
         pid_n = tl.program_id(1)
+        pid_sk = tl.program_id(2)
         tok_id = pid_m // TOP_K
         e_id = tl.load(eid_ptr + pid_m).to(tl.int64)
         offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
         offs_u = offs_n + I_DIM
-        offs_kh = tl.arange(0, BLOCK_KH)
+        offs_kw = tl.arange(0, GROUP_WORDS)
         n_mask = offs_n < I_DIM
         acc_g = tl.zeros((BLOCK_N,), dtype=tl.float32)
         acc_u = tl.zeros((BLOCK_N,), dtype=tl.float32)
@@ -1257,35 +1268,43 @@ if _HAS_TRITON:
         s_base = s_ptr + e_id * stride_se
         x_row = x_ptr + tok_id * stride_xm
 
-        for kh0 in range(0, K_HALF, BLOCK_KH):
-            kh_ids = kh0 + offs_kh
-            kh_mask = kh_ids < K_HALF
-            x_lo = tl.load(x_row + (kh_ids * 2) * stride_xk, mask=kh_mask, other=0.0).to(tl.float32)
-            x_hi = tl.load(x_row + (kh_ids * 2 + 1) * stride_xk, mask=kh_mask, other=0.0).to(tl.float32)
-            sg_idx = kh0 // GROUP_HALF
+        groups_total = K_WORDS // GROUP_WORDS
+        groups_per_split = tl.cdiv(groups_total, SPLIT_K)
+        g_start = pid_sk * groups_per_split
+        g_end = tl.minimum(g_start + groups_per_split, groups_total)
 
+        for g in range(g_start, g_end):
+            kw_ids = g * GROUP_WORDS + offs_kw
             qg = tl.load(
-                q_base + offs_n[:, None] * stride_qn + kh_ids[None, :] * stride_qk,
-                mask=n_mask[:, None] & kh_mask[None, :],
+                q_base + offs_n[:, None] * stride_qn + kw_ids[None, :] * stride_qk,
+                mask=n_mask[:, None],
                 other=0,
-            ).to(tl.int32)
-            g_lo = (qg & 0x0F).to(tl.float32) - 8.0
-            g_hi = ((qg >> 4) & 0x0F).to(tl.float32) - 8.0
-            sg = tl.load(s_base + offs_n * stride_sn + sg_idx * stride_sg, mask=n_mask, other=1.0).to(tl.float32)
-            acc_g += tl.sum(g_lo * x_lo[None, :] + g_hi * x_hi[None, :], axis=1) * sg
-
+            )
             qu = tl.load(
-                q_base + offs_u[:, None] * stride_qn + kh_ids[None, :] * stride_qk,
-                mask=n_mask[:, None] & kh_mask[None, :],
+                q_base + offs_u[:, None] * stride_qn + kw_ids[None, :] * stride_qk,
+                mask=n_mask[:, None],
                 other=0,
-            ).to(tl.int32)
-            u_lo = (qu & 0x0F).to(tl.float32) - 8.0
-            u_hi = ((qu >> 4) & 0x0F).to(tl.float32) - 8.0
-            su = tl.load(s_base + offs_u * stride_sn + sg_idx * stride_sg, mask=n_mask, other=1.0).to(tl.float32)
-            acc_u += tl.sum(u_lo * x_lo[None, :] + u_hi * x_hi[None, :], axis=1) * su
+            )
+            sg = tl.load(s_base + offs_n * stride_sn + g * stride_sg, mask=n_mask, other=1.0).to(tl.float32)
+            su = tl.load(s_base + offs_u * stride_sn + g * stride_sg, mask=n_mask, other=1.0).to(tl.float32)
+            g_acc = tl.zeros((BLOCK_N,), dtype=tl.float32)
+            u_acc = tl.zeros((BLOCK_N,), dtype=tl.float32)
+            k_base = kw_ids * 8
+            for sub in tl.static_range(0, 8):
+                x_sub = tl.load(x_row + (k_base + sub) * stride_xk).to(tl.float32)
+                gn = ((qg >> (sub * 4)) & 0x0F).to(tl.float32) - 8.0
+                un = ((qu >> (sub * 4)) & 0x0F).to(tl.float32) - 8.0
+                g_acc += tl.sum(gn * x_sub[None, :], axis=1)
+                u_acc += tl.sum(un * x_sub[None, :], axis=1)
+            acc_g += g_acc * sg
+            acc_u += u_acc * su
 
-        act = (acc_g * tl.sigmoid(acc_g)) * acc_u
-        tl.store(y_ptr + pid_m * stride_ym + offs_n * stride_yn, act, mask=n_mask)
+        if SPLIT_K == 1:
+            act = (acc_g * tl.sigmoid(acc_g)) * acc_u
+            tl.store(y_ptr + pid_m * stride_ym + offs_n * stride_yn, act, mask=n_mask)
+        else:
+            tl.store(y_ptr + pid_sk * stride_ys + pid_m * stride_ym + offs_n * stride_yn, acc_g, mask=n_mask)
+            tl.store(y_ptr + pid_sk * stride_ys + pid_m * stride_ym + offs_u * stride_yn, acc_u, mask=n_mask)
 
 
 def _triton_block_fp8_linear(
@@ -1362,28 +1381,32 @@ def _triton_int4_moe_gemv(
     expert_ids: torch.Tensor,
     group_size: int,
 ) -> Optional[torch.Tensor]:
-    if not _HAS_TRITON or not x_pairs.is_cuda or group_size % 2 != 0:
+    if not _HAS_TRITON or not x_pairs.is_cuda or group_size % 8 != 0 or qpacked.shape[2] % 4 != 0:
         return None
-    group_half = group_size // 2
-    if group_half < 16 or (group_half & (group_half - 1)) != 0:
+    group_words = group_size // 8
+    if group_words < 4 or (group_words & (group_words - 1)) != 0:
         return None
+    q32 = qpacked.view(torch.int32)
     M_pairs, _K = x_pairs.shape
-    N, K_HALF = qpacked.shape[1], qpacked.shape[2]
-    y = torch.empty((M_pairs, N), device=x_pairs.device, dtype=x_pairs.dtype)
-    BLOCK_N = 64
-    BLOCK_KH = min(64, group_half)
-    grid = (M_pairs, triton.cdiv(N, BLOCK_N))
+    N, K_WORDS = q32.shape[1], q32.shape[2]
+    if K_WORDS % group_words != 0:
+        return None
+    BLOCK_N = 32 if M_pairs <= 16 else 64
+    n_tiles = triton.cdiv(N, BLOCK_N)
+    split_k = 1
+    y = torch.empty((1, M_pairs, N), device=x_pairs.device, dtype=x_pairs.dtype)
+    grid = (M_pairs, n_tiles, 1)
     with torch.cuda.device(x_pairs.device):
         _int4_moe_gemv_kernel[grid](
-            x_pairs, qpacked, scales, expert_ids, y,
-            N, K_HALF, group_half,
+            x_pairs, q32, scales, expert_ids, y,
+            N, K_WORDS, group_words, split_k,
             x_pairs.stride(0), x_pairs.stride(1),
-            qpacked.stride(0), qpacked.stride(1), qpacked.stride(2),
+            q32.stride(0), q32.stride(1), q32.stride(2),
             scales.stride(0), scales.stride(1), scales.stride(2),
-            y.stride(0), y.stride(1),
-            BLOCK_N=BLOCK_N, BLOCK_KH=BLOCK_KH,
+            y.stride(0), y.stride(1), y.stride(2),
+            BLOCK_N=BLOCK_N,
         )
-    return y
+    return y[0]
 
 
 def _triton_int4_moe_gate_up_silu(
@@ -1394,29 +1417,33 @@ def _triton_int4_moe_gate_up_silu(
     top_k: int,
     group_size: int,
 ) -> Optional[torch.Tensor]:
-    if not _HAS_TRITON or not x.is_cuda or group_size % 2 != 0:
+    if not _HAS_TRITON or not x.is_cuda or group_size % 8 != 0 or qpacked.shape[2] % 4 != 0:
         return None
-    group_half = group_size // 2
-    if group_half < 16 or (group_half & (group_half - 1)) != 0:
+    group_words = group_size // 8
+    if group_words < 4 or (group_words & (group_words - 1)) != 0:
         return None
+    q32 = qpacked.view(torch.int32)
     M_pairs = int(expert_ids.shape[0])
-    I_DIM = qpacked.shape[1] // 2
-    K_HALF = qpacked.shape[2]
-    y = torch.empty((M_pairs, I_DIM), device=x.device, dtype=x.dtype)
-    BLOCK_N = 64
-    BLOCK_KH = min(64, group_half)
-    grid = (M_pairs, triton.cdiv(I_DIM, BLOCK_N))
+    I_DIM = q32.shape[1] // 2
+    K_WORDS = q32.shape[2]
+    if K_WORDS % group_words != 0:
+        return None
+    BLOCK_N = 32 if M_pairs <= 16 else 64
+    n_tiles = triton.cdiv(I_DIM, BLOCK_N)
+    split_k = 1
+    y = torch.empty((1, M_pairs, I_DIM), device=x.device, dtype=x.dtype)
+    grid = (M_pairs, n_tiles, 1)
     with torch.cuda.device(x.device):
         _int4_moe_gate_up_silu_kernel[grid](
-            x, qpacked, scales, expert_ids, y,
-            I_DIM, K_HALF, int(top_k), group_half,
+            x, q32, scales, expert_ids, y,
+            I_DIM, K_WORDS, int(top_k), group_words, split_k,
             x.stride(0), x.stride(1),
-            qpacked.stride(0), qpacked.stride(1), qpacked.stride(2),
+            q32.stride(0), q32.stride(1), q32.stride(2),
             scales.stride(0), scales.stride(1), scales.stride(2),
-            y.stride(0), y.stride(1),
-            BLOCK_N=BLOCK_N, BLOCK_KH=BLOCK_KH,
+            y.stride(0), y.stride(1), y.stride(2),
+            BLOCK_N=BLOCK_N,
         )
-    return y
+    return y[0]
 
 
 def _dequantize_block_fp8(
@@ -3721,7 +3748,7 @@ class TorchStageBackend:
                     },
                     b"",
                 )
-        if self._cuda_graphs is not None and not meta.get("save_prefix_id") and not prefix_restore:
+        if self._cuda_graphs is not None and not meta.get("save_prefix_id") and not prefix_restore and not meta.get("return_top_prob"):
             if self._cuda_graphs.can_handle_forward(meta):
                 try:
                     return self._cuda_graphs.forward(meta, payload)
@@ -4112,6 +4139,15 @@ class TorchStageBackend:
             self._attach_eagle3_draft(rep_meta, session_id, meta, base_pos, seq_len, result["tokens"], up_tap_bytes, up_tap_entries, captured_taps)
             return rep_meta, b""
 
+        top_prob_val: Optional[float] = None
+        alt_tok_val: Optional[int] = None
+        if meta.get("return_top_prob"):
+            lg_f = logits[0, -1, :].float()
+            top2_v, top2_i = torch.topk(lg_f, k=min(2, int(lg_f.shape[-1])))
+            lse = torch.logsumexp(lg_f, dim=-1)
+            top_prob_val = float(torch.exp(top2_v[0] - lse).item())
+            if int(top2_i.shape[0]) >= 2:
+                alt_tok_val = int(top2_i[1].item())
         if temperature <= 0.0:
             # On-GPU greedy argmax: transfers 4 bytes instead of 608 KB vocab logits!
             tok = int(logits[0, -1, :].argmax().item())
@@ -4125,13 +4161,17 @@ class TorchStageBackend:
                 position=base_pos + seq_len - 1,
             )
         sess.last_spec_missed = False
-        rep_meta = {
+        rep_meta: dict[str, Any] = {
             "session_id": session_id,
             "sampled": True,
             "tokens": [tok],
             "accepted_count": 0,
             "cache_len": sess.seq_len,
         }
+        if top_prob_val is not None:
+            rep_meta["top_prob"] = top_prob_val
+        if alt_tok_val is not None:
+            rep_meta["alt_token"] = alt_tok_val
         self._attach_eagle3_draft(rep_meta, session_id, meta, base_pos, seq_len, [tok], up_tap_bytes, up_tap_entries, captured_taps)
         return rep_meta, b""
 

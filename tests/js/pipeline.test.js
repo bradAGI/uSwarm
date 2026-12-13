@@ -1546,3 +1546,15 @@ test('1-click local TP launcher: builds torch.distributed.run (NCCL) and mlx.dis
   assert.ok(ring.command.includes('4'));
   assert.equal(ring.env.SIDECAR_MLX_TP_BACKEND, 'ring');
 });
+
+test('recommendedMicrobatchDepth auto-scales WAN pipeline depth D=ceil(RTT/stageMs)+1 up to 6', async () => {
+  const { recommendedMicrobatchDepth } = await import('../../server/pipeline-tuner.js');
+  // Fast LAN or small batch -> D=1 (single lock-step batch)
+  assert.equal(recommendedMicrobatchDepth({ ringRttMs: 0.3, stageMs: 25, activeUsers: 16, stageCount: 2 }), 1);
+  assert.equal(recommendedMicrobatchDepth({ ringRttMs: 80, stageMs: 25, activeUsers: 2, stageCount: 2 }), 1);
+  // 80ms cross-country WAN with 25ms stage -> ceil(80/25)+1 = 5 lanes for B=32 (saturates WAN!)
+  assert.equal(recommendedMicrobatchDepth({ ringRttMs: 80, stageMs: 25, activeUsers: 32, stageCount: 2 }), 5);
+  // Bounded by activeUsers/2 and maxDepth=6
+  assert.equal(recommendedMicrobatchDepth({ ringRttMs: 80, stageMs: 25, activeUsers: 6, stageCount: 2 }), 3);
+  assert.equal(recommendedMicrobatchDepth({ ringRttMs: 200, stageMs: 15, activeUsers: 64, stageCount: 2 }), 6);
+});

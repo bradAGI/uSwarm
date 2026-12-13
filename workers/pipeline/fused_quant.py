@@ -669,9 +669,6 @@ def triton_causal_conv1d_fn(
         not _HAS_TRITON
         or not x.is_cuda
         or seq_idx is not None
-        or initial_states is not None
-        or return_final_states
-        or final_states_out is not None
         or width < 1
         or width > 8
     ):
@@ -681,21 +678,45 @@ def triton_causal_conv1d_fn(
             activation=activation,
         )
 
-    B, D, L = int(x.shape[0]), int(x.shape[1]), int(x.shape[2])
-    out = torch.empty((B, D, L), device=x.device, dtype=x.dtype)
+    init_len = 0
+    if initial_states is not None:
+        st = initial_states.to(device=x.device, dtype=x.dtype)
+        init_len = int(st.shape[-1])
+        x_run = torch.cat([st, x], dim=-1)
+    else:
+        x_run = x
+
+    if final_states_out is not None:
+        st_len = int(final_states_out.shape[-1])
+        if x_run.shape[-1] >= st_len:
+            final_states_out.copy_(x_run[:, :, -st_len:])
+        else:
+            final_states_out.zero_()
+            final_states_out[:, :, -x_run.shape[-1] :].copy_(x_run)
+
+    final_states = None
+    if return_final_states and width > 1:
+        st_need = width - 1
+        if x_run.shape[-1] >= st_need:
+            final_states = x_run[:, :, -st_need:].clone()
+        else:
+            final_states = torch.nn.functional.pad(x_run, (st_need - x_run.shape[-1], 0))
+
+    B, D, L_run = int(x_run.shape[0]), int(x_run.shape[1]), int(x_run.shape[2])
+    out_run = torch.empty((B, D, L_run), device=x.device, dtype=x.dtype)
     has_bias = bias is not None
     b_arg = bias if bias is not None else w
     silu = activation in ("silu", "swish")
     BLOCK_D = 64
-    BLOCK_L = 64 if L >= 64 else 32
-    grid = (B, triton.cdiv(D, BLOCK_D), triton.cdiv(L, BLOCK_L))
+    BLOCK_L = 64 if L_run >= 64 else 32
+    grid = (B, triton.cdiv(D, BLOCK_D), triton.cdiv(L_run, BLOCK_L))
     with torch.cuda.device(x.device):
         _causal_conv1d_fn_kernel[grid](
-            x, w, b_arg, out,
-            B, D, L,
-            x.stride(0), x.stride(1), x.stride(2),
+            x_run, w, b_arg, out_run,
+            B, D, L_run,
+            x_run.stride(0), x_run.stride(1), x_run.stride(2),
             w.stride(0), w.stride(1),
-            out.stride(0), out.stride(1), out.stride(2),
+            out_run.stride(0), out_run.stride(1), out_run.stride(2),
             WIDTH=width,
             HAS_BIAS=has_bias,
             SILU=silu,
@@ -704,6 +725,9 @@ def triton_causal_conv1d_fn(
             num_warps=4,
         )
     _TRITON_CONV1D_CALLS += 1
+    out = out_run[:, :, init_len:] if init_len > 0 else out_run
+    if return_final_states:
+        return out, final_states
     return out
 
 
@@ -751,29 +775,34 @@ def install_triton_causal_conv1d() -> bool:
 
 
 def patch_transformers_causal_conv1d() -> int:
-    """Patch any already-imported transformers modeling modules whose causal_conv1d hooks resolved to None."""
+    """Patch any already-imported transformers modeling modules whose causal_conv1d hooks resolved to None or fallback."""
     if not _TRITON_CONV1D_INSTALLED:
         return 0
     import sys
     patched = 0
+    shim_active = bool(getattr(sys.modules.get("causal_conv1d"), "_uswarm_triton_shim", False))
     for mname, mobj in list(sys.modules.items()):
         if mobj is None or not mname.startswith("transformers"):
             continue
         mod_touched = False
-        if hasattr(mobj, "causal_conv1d_update") and getattr(mobj, "causal_conv1d_update", None) is None:
-            try:
-                setattr(mobj, "causal_conv1d_update", triton_causal_conv1d_update)
-                patched += 1
-                mod_touched = True
-            except Exception:
-                pass
-        if hasattr(mobj, "causal_conv1d_fn") and getattr(mobj, "causal_conv1d_fn", None) is None:
-            try:
-                setattr(mobj, "causal_conv1d_fn", triton_causal_conv1d_fn)
-                patched += 1
-                mod_touched = True
-            except Exception:
-                pass
+        if hasattr(mobj, "causal_conv1d_update"):
+            cur_upd = getattr(mobj, "causal_conv1d_update", None)
+            if cur_upd is None or (shim_active and cur_upd is not triton_causal_conv1d_update):
+                try:
+                    setattr(mobj, "causal_conv1d_update", triton_causal_conv1d_update)
+                    patched += 1
+                    mod_touched = True
+                except Exception:
+                    pass
+        if hasattr(mobj, "causal_conv1d_fn"):
+            cur_fn = getattr(mobj, "causal_conv1d_fn", None)
+            if cur_fn is None or (shim_active and cur_fn is not triton_causal_conv1d_fn):
+                try:
+                    setattr(mobj, "causal_conv1d_fn", triton_causal_conv1d_fn)
+                    patched += 1
+                    mod_touched = True
+                except Exception:
+                    pass
         if mod_touched and hasattr(mobj, "is_fast_path_available"):
             try:
                 if (
