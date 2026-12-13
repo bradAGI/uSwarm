@@ -81,11 +81,12 @@ Streaming, reasoning traces, tool calling, vision inputs, embeddings, and Anthro
 ## Performance
 
 - **Single-peer / local hosting (0 hops):** Network ping is paid **once** before the first token — tokens stream at **100% of native GPU speed**.
-- **Split-model WAN GPU Swarms:** Tested across real cross-country **us-east ↔ us-west (~58–71 ms RTT)** and **regional (~30 ms RTT)** internet links:
+- **Split-model WAN GPU Swarms:** Tested across real cross-country **us-east ↔ us-west (~58–87 ms RTT)** and **regional (~30 ms RTT)** internet links:
 
-| Workload | Topology | Measured WAN Speed | Context |
+| Workload | Topology | Measured Speed | Context |
 |---|---|---|---|
 | **LAN tensor lane** | Pinned TLS 1.3 loopback | **14.22 Gbps** | Zero-copy framing (~95–98% of local multi-GPU speed) |
+| **Budget MoE WAN (`87.3 ms` RTT, Auto-INT4)** | `2× L4` (`Qwen4-35B-A3B`, `$1.60/hr`) | **8.92 tok/s** (`B=1` MTP+Lookahead Code) · **111.3 tok/s** (`B=32`) | **67% of LAN** (`13.32` LAN Code) · **3.0×–6.8×** tok/s/$ vs. `4× L4 FP8` · beats `2× L40S` batched (`83.3` @ `$3.90/hr`) |
 | **Batched Multi-User (`B=256`, 30 ms WAN)** | `2× H100` (`Qwen3-32B`) | **3,569 tok/s** | **~100% of LAN** (`3,548 tok/s` local) — ping hidden by micro-batching |
 | **Batched Multi-User (`B=512`, 60 ms WAN)** | `4× H100` (`Qwen3-32B`) | **3,944 tok/s** | **64.4% of LAN** across cross-country coast-to-coast WAN |
 | **Single-User Speculative (Code, 62.5 ms WAN)** | `2× H100` (`Qwen3-32B`) | **50.1 tok/s** | **143% of single-GPU plain LAN** (`35.0 tok/s`) over coast-to-coast WAN |

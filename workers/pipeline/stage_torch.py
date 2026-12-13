@@ -15,6 +15,8 @@ inside ONE unified cross-vendor pool alongside Apple MLX:
 
 from __future__ import annotations
 
+import collections
+import contextlib
 import copy
 import importlib
 import inspect
@@ -208,6 +210,7 @@ class _TorchSession:
     cache: Any  # StaticStageKVCache or DynamicCache
     seq_len: int = 0
     last_spec_missed: bool = False
+    pre_lookahead: Optional[Tuple[int, Any]] = None
 
 
 def _index_safetensors(model_dir: Path) -> Dict[str, Path]:
@@ -755,6 +758,56 @@ def _encode_hidden_torch(h: torch.Tensor, wire_dtype: str) -> bytes:
     raise ValueError(f"Unsupported wire_dtype: {wire_dtype}")
 
 
+def _clone_cache_obj(obj: Any, memo: dict[int, Any]) -> Any:
+    if obj is None or isinstance(obj, (bool, int, float, str, bytes, torch.dtype, torch.device)):
+        return obj
+    if isinstance(obj, torch.Tensor):
+        return obj.clone()
+    oid = id(obj)
+    if oid in memo:
+        return memo[oid]
+    if isinstance(obj, list):
+        out_l: list[Any] = []
+        memo[oid] = out_l
+        out_l.extend(_clone_cache_obj(v, memo) for v in obj)
+        return out_l
+    if isinstance(obj, collections.deque):
+        out_q: Any = collections.deque(maxlen=obj.maxlen)
+        memo[oid] = out_q
+        out_q.extend(_clone_cache_obj(v, memo) for v in obj)
+        return out_q
+    if isinstance(obj, tuple):
+        return tuple(_clone_cache_obj(v, memo) for v in obj)
+    if isinstance(obj, collections.defaultdict):
+        out_dd: Any = collections.defaultdict(obj.default_factory)
+        memo[oid] = out_dd
+        for k, v in obj.items():
+            out_dd[k] = _clone_cache_obj(v, memo)
+        return out_dd
+    if isinstance(obj, dict):
+        out_d: dict[Any, Any] = {}
+        memo[oid] = out_d
+        for k, v in obj.items():
+            out_d[k] = _clone_cache_obj(v, memo)
+        return out_d
+    if isinstance(obj, nn.Module) or type(obj).__name__.endswith("Config"):
+        return obj
+    if hasattr(obj, "__dict__"):
+        dup = copy.copy(obj)
+        memo[oid] = dup
+        for k, v in obj.__dict__.items():
+            if k == "config" or k.endswith("_config"):
+                setattr(dup, k, v)
+            else:
+                setattr(dup, k, _clone_cache_obj(v, memo))
+        return dup
+    return obj
+
+
+def _clone_dynamic_cache(cache: Any) -> Any:
+    return _clone_cache_obj(cache, {})
+
+
 def _crop_dynamic_cache(cache: DynamicCache, cur_len: int, new_len: int) -> DynamicCache:
     if new_len <= 0:
         return DynamicCache()
@@ -1007,15 +1060,16 @@ def _triton_block_fp8_linear(
     BLOCK_N = 64
     BLOCK_K = 64
     grid = (triton.cdiv(M, BLOCK_M), triton.cdiv(N, BLOCK_N))
-    _block_fp8_gemm_kernel[grid](
-        x2, qweight, scale_inv, y,
-        M, N, K, by, bx,
-        x2.stride(0), x2.stride(1),
-        qweight.stride(0), qweight.stride(1),
-        scale_inv.stride(0), scale_inv.stride(1),
-        y.stride(0), y.stride(1),
-        BLOCK_M=BLOCK_M, BLOCK_N=BLOCK_N, BLOCK_K=BLOCK_K,
-    )
+    with torch.cuda.device(x.device):
+        _block_fp8_gemm_kernel[grid](
+            x2, qweight, scale_inv, y,
+            M, N, K, by, bx,
+            x2.stride(0), x2.stride(1),
+            qweight.stride(0), qweight.stride(1),
+            scale_inv.stride(0), scale_inv.stride(1),
+            y.stride(0), y.stride(1),
+            BLOCK_M=BLOCK_M, BLOCK_N=BLOCK_N, BLOCK_K=BLOCK_K,
+        )
     if bias is not None:
         y = y + bias.to(y.dtype)
     return y.reshape(*orig_shape[:-1], N)
@@ -1039,15 +1093,16 @@ def _triton_block_fp8_moe_gemv(
     BLOCK_N = 64
     BLOCK_K = 64
     grid = (M_pairs, triton.cdiv(N, BLOCK_N))
-    _block_fp8_moe_gemv_kernel[grid](
-        x_pairs, qweight, scale_inv, expert_ids, y,
-        N, K, by, bx,
-        x_pairs.stride(0), x_pairs.stride(1),
-        qweight.stride(0), qweight.stride(1), qweight.stride(2),
-        scale_inv.stride(0), scale_inv.stride(1), scale_inv.stride(2),
-        y.stride(0), y.stride(1),
-        BLOCK_N=BLOCK_N, BLOCK_K=BLOCK_K,
-    )
+    with torch.cuda.device(x_pairs.device):
+        _block_fp8_moe_gemv_kernel[grid](
+            x_pairs, qweight, scale_inv, expert_ids, y,
+            N, K, by, bx,
+            x_pairs.stride(0), x_pairs.stride(1),
+            qweight.stride(0), qweight.stride(1), qweight.stride(2),
+            scale_inv.stride(0), scale_inv.stride(1), scale_inv.stride(2),
+            y.stride(0), y.stride(1),
+            BLOCK_N=BLOCK_N, BLOCK_K=BLOCK_K,
+        )
     return y
 
 
@@ -1069,15 +1124,16 @@ def _triton_int4_moe_gemv(
     BLOCK_N = 64
     BLOCK_KH = min(64, group_half)
     grid = (M_pairs, triton.cdiv(N, BLOCK_N))
-    _int4_moe_gemv_kernel[grid](
-        x_pairs, qpacked, scales, expert_ids, y,
-        N, K_HALF, group_half,
-        x_pairs.stride(0), x_pairs.stride(1),
-        qpacked.stride(0), qpacked.stride(1), qpacked.stride(2),
-        scales.stride(0), scales.stride(1), scales.stride(2),
-        y.stride(0), y.stride(1),
-        BLOCK_N=BLOCK_N, BLOCK_KH=BLOCK_KH,
-    )
+    with torch.cuda.device(x_pairs.device):
+        _int4_moe_gemv_kernel[grid](
+            x_pairs, qpacked, scales, expert_ids, y,
+            N, K_HALF, group_half,
+            x_pairs.stride(0), x_pairs.stride(1),
+            qpacked.stride(0), qpacked.stride(1), qpacked.stride(2),
+            scales.stride(0), scales.stride(1), scales.stride(2),
+            y.stride(0), y.stride(1),
+            BLOCK_N=BLOCK_N, BLOCK_KH=BLOCK_KH,
+        )
     return y
 
 
@@ -2796,8 +2852,15 @@ class TorchStageBackend:
         if not sess:
             return {"session_id": session_id, "seq_len": 0}
         if isinstance(sess.cache, StaticStageKVCache):
+            sess.pre_lookahead = None
             sess.cache.truncate(new_len)
         else:
+            if sess.pre_lookahead is not None:
+                snap_len, snap_cache = sess.pre_lookahead
+                sess.pre_lookahead = None
+                if new_len <= snap_len:
+                    sess.cache = snap_cache
+                    sess.seq_len = snap_len
             sess.cache = _crop_dynamic_cache(sess.cache, sess.seq_len, new_len)
         sess.seq_len = new_len
         return {"session_id": session_id, "seq_len": sess.seq_len}
@@ -2876,6 +2939,14 @@ class TorchStageBackend:
         truncate_to = meta.get("truncate_to")
         if truncate_to is not None:
             self.truncate(session_id, int(truncate_to))
+
+        if meta.get("lookahead") and not isinstance(sess.cache, StaticStageKVCache):
+            # Snapshot hybrid DynamicCache before speculative lookahead so rollback across Frame A+B
+            # restores Frame A's intact recurrent_states_history without IndexError.
+            sess.pre_lookahead = (sess.seq_len, _clone_dynamic_cache(sess.cache))
+            sess.cache = _crop_dynamic_cache(sess.cache, sess.seq_len, sess.seq_len)
+        elif not meta.get("lookahead"):
+            sess.pre_lookahead = None
 
         base_pos = sess.seq_len
         token_ids_list = meta.get("token_ids")
@@ -3008,7 +3079,8 @@ class TorchStageBackend:
                 kwargs["past_key_values"] = sess.cache
             if sig["has_cache_pos"]:
                 kwargs["cache_position"] = _move_to_device(cache_position, ldev)
-            layer_out = layer(hidden_states, **kwargs)
+            with (torch.cuda.device(ldev) if ldev.type == "cuda" else contextlib.nullcontext()):
+                layer_out = layer(hidden_states, **kwargs)
             hidden_states = layer_out[0] if isinstance(layer_out, tuple) else layer_out
             if local_idx in tap_lookup:
                 captured_taps[tap_lookup[local_idx]] = hidden_states
@@ -3348,7 +3420,8 @@ class TorchStageBackend:
                 kwargs["cache"] = bcache
             elif sig["has_past_kv"]:
                 kwargs["past_key_values"] = bcache
-            layer_out = layer(hidden_states, **kwargs)
+            with (torch.cuda.device(ldev) if ldev.type == "cuda" else contextlib.nullcontext()):
+                layer_out = layer(hidden_states, **kwargs)
             hidden_states = layer_out[0] if isinstance(layer_out, tuple) else layer_out
 
         new_positions = [p + 1 for p in base_positions]
@@ -3461,7 +3534,8 @@ class TorchStageBackend:
                 kwargs["past_key_values"] = bcache
             if sig["has_cache_pos"]:
                 kwargs["cache_position"] = _move_to_device(cache_position, ldev)
-            layer_out = layer(hidden_states, **kwargs)
+            with (torch.cuda.device(ldev) if ldev.type == "cuda" else contextlib.nullcontext()):
+                layer_out = layer(hidden_states, **kwargs)
             hidden_states = layer_out[0] if isinstance(layer_out, tuple) else layer_out
 
         new_positions = [p + 1 for p in base_positions]

@@ -983,6 +983,10 @@ export class PeerNetwork extends EventEmitter {
     return Boolean(session?.gpuPool?.public === true);
   }
 
+  gpuPoolInfoOf(peerId) {
+    return this.#byPeer().get(peerId)?.gpuPool ?? null;
+  }
+
   // Connected members of a specific private group currently lending a GPU (privately or publicly).
   gpuPoolPeersForGroup(groupId) {
     return [...this.#byPeer().values()]

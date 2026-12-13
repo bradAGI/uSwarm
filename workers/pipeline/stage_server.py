@@ -221,6 +221,72 @@ class StageServer:
                 out_meta["decoded_deltas"] = decoded_deltas
             return OP_OK, out_meta, out_payload
 
+        # Fast-path pipelined overlap for plain / MTP / EAGLE-3 / Async-Lookahead OP_FORWARD over Direct TLS 1.3:
+        # Runs local Stage GPU compute on our dedicated 1-thread GPU executor, then RELEASES the GPU thread
+        # during downstream Direct TLS 1.3 transit so double-buffered WAN lookahead Frame B runs immediately
+        # on Stage 0 while Frame A is flying across the WAN!
+        if op == OP_FORWARD and not meta.get("helper"):
+            def _stage0_fwd():
+                dec_delta = ""
+                if meta.get("decode_prev_ids"):
+                    dec_delta = self._decode_delta(str(meta["session_id"]), meta["decode_prev_ids"])
+                om, opay = self.backend.forward(meta, payload)
+                return om, opay, dec_delta, self.direct_next, self.backend.model.is_last, (self.tail_backend is not None), self._direct_needs_ple_ids
+
+            out_meta, out_payload, decoded_delta, direct_next, is_last, shielded, needs_ple = self._run_on_gpu(_stage0_fwd)
+
+            if not out_meta.get("skipped_lookahead") and direct_next is not None and not is_last and meta.get("chain_direct", True):
+                next_meta: dict[str, Any] = {
+                    "session_id": str(meta["session_id"]),
+                    "seq_len": out_meta["seq_len"],
+                    "wire_dtype": out_meta["wire_dtype"],
+                    "out_wire_dtype": meta.get("out_wire_dtype", out_meta["wire_dtype"]),
+                    "chain_direct": True,
+                }
+                if "main_bytes" in out_meta:
+                    next_meta["main_bytes"] = out_meta["main_bytes"]
+                    next_meta["aux_taps"] = out_meta["aux_taps"]
+                if not shielded and needs_ple and meta.get("token_ids") is not None:
+                    next_meta["token_ids"] = meta["token_ids"]
+                safe_keys = (
+                    ("truncate_to", "compact_tree", "tree_parents", "lookahead", "expect_kv_len")
+                    if shielded
+                    else (
+                        "truncate_to", "compact_tree", "tree_parents", "tree_tokens", "draft_ids",
+                        "temperature", "top_p", "seed", "eagle3_k", "eagle3_tree",
+                        "eagle3_prompt_tail", "eos_token_ids", "lookahead", "expect_kv_len",
+                    )
+                )
+                for passthrough in safe_keys:
+                    if passthrough in meta and meta[passthrough] is not None:
+                        next_meta[passthrough] = meta[passthrough]
+                out_meta, out_payload = direct_next.request(OP_FORWARD, next_meta, out_payload)
+                if shielded and not out_meta.get("skipped_lookahead"):
+                    def _tail_fwd():
+                        assert self.tail_backend is not None
+                        tail_meta: dict[str, Any] = {
+                            "session_id": str(meta["session_id"]),
+                            "seq_len": out_meta["seq_len"],
+                            "wire_dtype": out_meta["wire_dtype"],
+                        }
+                        if "main_bytes" in out_meta:
+                            tail_meta["main_bytes"] = out_meta["main_bytes"]
+                            tail_meta["aux_taps"] = out_meta["aux_taps"]
+                        for passthrough in (
+                            "truncate_to", "compact_tree", "tree_parents", "tree_tokens", "draft_ids",
+                            "temperature", "top_p", "seed", "eagle3_k", "eagle3_tree",
+                            "eagle3_prompt_tail", "eos_token_ids", "lookahead", "expect_kv_len",
+                        ):
+                            if passthrough in meta and meta[passthrough] is not None:
+                                tail_meta[passthrough] = meta[passthrough]
+                        return self.tail_backend.forward(tail_meta, out_payload)
+                    out_meta, out_payload = self._run_on_gpu(_tail_fwd)
+                out_meta["direct_chained"] = True
+
+            if decoded_delta:
+                out_meta["decoded_delta"] = decoded_delta
+            return OP_OK, out_meta, out_payload
+
         return self._run_on_gpu(lambda: self._handle_locked(op, meta, payload))
 
     def _handle_locked(self, op: int, meta: dict[str, Any], payload: bytes):

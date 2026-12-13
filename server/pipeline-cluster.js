@@ -2456,8 +2456,9 @@ export class PipelineCluster extends EventEmitter {
   #peerHasWarmModel(peerId, targetRepo) {
     if (!targetRepo) return false;
     const want = String(targetRepo).trim().toLowerCase();
-    const peer = (this.#network.state?.()?.peers ?? []).find(p => p.peer_id === peerId);
-    const list = peer?.gpu_pool?.cached_models;
+    const info = this.#network.gpuPoolInfoOf?.(peerId)
+      ?? (this.#network.publicGpuPoolPeers?.() ?? []).find(p => p.peer_id === peerId)?.gpu_pool;
+    const list = info?.cached_models;
     return Array.isArray(list) && list.some(r => String(r).toLowerCase() === want);
   }
 
