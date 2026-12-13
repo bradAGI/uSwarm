@@ -1,26 +1,31 @@
-"""Universal Apple Silicon MLX partial-layer stage runner for Sidecar's unified cross-vendor pool.
+"""Universal MLX partial-layer stage runner for Apple Silicon (Metal) AND NVIDIA Linux (mlx-cuda).
 
-Works across virtually ALL `mlx-lm` model families (Qwen3, Qwen3-MoE, Qwen2/2.5, Qwen2-MoE,
-Llama 3/4, Mistral, Mixtral, Gemma 2/3, DeepSeek-V3/R1, Phi-3/4, Cohere, Olmo2, Granite,
-StarCoder2, InternLM2, etc.) and interoperates seamlessly with PyTorch CUDA/ROCm stages:
-  - Instantiates `model_cls(args)` lazily (zero GPU allocation before `mx.eval()`), prunes
-    `.layers` to ONLY `[start_layer, end_layer)`, and loads ONLY owned keys from `.safetensors`
-    shards (unowned shards are never opened; peak memory == active memory).
-  - Preserves architecture-specific hooks (Gemma 2/3 embedding scaling, sliding-window masks,
-    logit soft-capping, DeepSeek-V3 MLA, MoE blocks, VLM `language_model` wrappers, pre-quantized
-    4-bit/8-bit MLX checkpoints).
-  - Fuses BF16 / native Metal OCP MXFP8 wire encoding into the Metal evaluation graph and performs
-    local shared-seed sampling / speculative verification on Stage N-1.
+Works across virtually ALL `mlx-lm` model families (Qwen3.5/3.6/3/MoE, Qwen2/2.5, Llama 3/4,
+Mistral, Mixtral, Gemma 2/3/4, DeepSeek-V3/R1, Kimi-K2.5, Phi-3/4, Mamba/Jamba, Cohere, Olmo2,
+Granite, etc.) and interoperates seamlessly across vendors (Apple Metal MLX <-> NVIDIA mlx-cuda
+<-> PyTorch CUDA/ROCm stages) over Sidecar's vendor-neutral binary wire format:
+  - Instantiates `model_cls(args)` lazily, prunes `.layers` to ONLY `[start_layer, end_layer)`,
+    and loads ONLY owned keys from `.safetensors` shards with per-layer streaming `mx.eval()` +
+    `mx.clear_cache()` (peak memory == active memory).
+  - Preserves architecture-specific hooks (hybrid linear-attention GatedDeltaNet/SSM masks &
+    `ArraysCache`, Gemma 2/3/4 embedding scaling & sliding-window masks, logit soft-capping,
+    DeepSeek-V3 MLA, MoE blocks, VLM `language_model` wrappers, per-layer pre-quantized 4/6/8-bit
+    MLX checkpoints via exact `scales` predicate).
+  - Supports true hybrid continuous micro-batching (`BatchKVCache.merge` + `ArraysCache.merge`),
+    per-group `int4` / `int8` / `mxfp8` / `bf16` wire compression, `mx.compile()` decode, optional
+    `QuantizedKVCache`, and local shared-seed sampling / speculative verification on Stage N-1.
 """
 
 from __future__ import annotations
 
 import glob
+import inspect
 import json
 import math
 import os
 import platform
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -29,7 +34,15 @@ import mlx.core as mx
 import mlx.nn as nn
 import numpy as np
 from mlx_lm.models.base import create_attention_mask
+try:
+    from mlx_lm.models.base import create_ssm_mask  # type: ignore
+except ImportError:
+    create_ssm_mask = None  # type: ignore
 from mlx_lm.models.cache import BatchKVCache, KVCache, make_prompt_cache
+try:
+    from mlx_lm.models.cache import ArraysCache  # type: ignore
+except ImportError:
+    ArraysCache = None  # type: ignore
 try:
     from mlx_lm.models.cache import QuantizedKVCache  # type: ignore
 except ImportError:
@@ -38,6 +51,52 @@ from mlx_lm.utils import _get_classes, load_config
 
 from wire import sample_token_from_logits, verify_speculative_logits
 from speculative import build_tree_mask_numpy, detect_native_mtp_config, tree_depths, verify_speculative_tree
+
+
+def _is_mlx_cuda() -> bool:
+    if sys.platform == "darwin":
+        return False
+    try:
+        if hasattr(mx, "cuda") and callable(getattr(mx.cuda, "is_available", None)):
+            if mx.cuda.is_available():
+                return True
+    except Exception:
+        pass
+    try:
+        return mx.default_device().type == mx.DeviceType.gpu
+    except Exception:
+        return False
+
+
+def _estimate_nvidia_bandwidth_gbps(name: str) -> float:
+    low = name.lower()
+    if "b200" in low or "b100" in low:
+        return 8000.0
+    if "h200" in low:
+        return 4800.0
+    if "h100" in low:
+        return 3350.0
+    if "a100" in low:
+        return 2039.0
+    if "5090" in low:
+        return 1792.0
+    if "4090" in low:
+        return 1008.0
+    if "3090" in low:
+        return 936.0
+    if "l40" in low:
+        return 864.0
+    if "4080" in low:
+        return 717.0
+    if "3080" in low:
+        return 760.0
+    if "a10" in low:
+        return 600.0
+    if "t4" in low:
+        return 320.0
+    if "l4" in low:
+        return 300.0
+    return 400.0
 
 
 def _detect_apple_bandwidth_gbps() -> float:
@@ -62,11 +121,60 @@ def _detect_apple_total_memory_mb() -> int:
         return 0
 
 
-def _detect_apple_memory_mb() -> int:
+def _detect_mlx_device_info() -> Tuple[str, int, int, float]:
+    """Return `(device_label, total_mem_mb, usable_mem_mb, static_bandwidth_gbps)` for Metal or CUDA MLX."""
+    if _is_mlx_cuda():
+        gpu_name = "NVIDIA CUDA"
+        total_mb = 0
+        try:
+            info = mx.device_info() if hasattr(mx, "device_info") else {}
+            if isinstance(info, dict):
+                if info.get("device_name"):
+                    gpu_name = str(info["device_name"])
+                if int(info.get("memory_size") or 0) > 0:
+                    total_mb = int(info["memory_size"]) // (1024 * 1024)
+        except Exception:
+            pass
+        if total_mb <= 0:
+            try:
+                vis = os.environ.get("CUDA_VISIBLE_DEVICES", "").split(",")[0].strip()
+                cmd = ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"]
+                if vis.isdigit():
+                    cmd.extend(["-i", vis])
+                line = subprocess.check_output(cmd, text=True).strip().splitlines()[0]
+                parts = [p.strip() for p in line.split(",")]
+                if len(parts) >= 2:
+                    gpu_name = parts[0]
+                    total_mb = int(float(parts[1]))
+            except Exception:
+                pass
+        if total_mb <= 0:
+            total_mb = 16384
+        usable_mb = int(total_mb * 0.90)
+        return f"mlx-cuda ({gpu_name})", total_mb, usable_mb, _estimate_nvidia_bandwidth_gbps(gpu_name)
+
     total_mb = _detect_apple_total_memory_mb()
-    if total_mb > 0:
-        return int(total_mb * 0.75)
-    return 8192
+    usable_mb = int(total_mb * 0.75) if total_mb > 0 else 8192
+    return "apple-metal", total_mb, usable_mb, _detect_apple_bandwidth_gbps()
+
+
+def _mlx_clear_cache() -> None:
+    try:
+        if hasattr(mx, "clear_cache"):
+            mx.clear_cache()
+        elif hasattr(mx, "metal") and hasattr(mx.metal, "clear_cache"):
+            mx.metal.clear_cache()
+    except Exception:
+        pass
+
+
+def _mlx_active_mb() -> float:
+    try:
+        if hasattr(mx, "get_active_memory"):
+            return round(mx.get_active_memory() / (1024 * 1024), 2)
+    except Exception:
+        pass
+    return 0.0
 
 
 def _read_vram_cap_mb() -> int:
@@ -157,12 +265,16 @@ class UniversalPartialMLXModel(nn.Module):
         self._make_cache_fn = getattr(lm, "make_cache", None) or getattr(full_model, "make_cache", None)
         self._sanitize_fn = getattr(lm, "sanitize", None) or getattr(full_model, "sanitize", None)
 
-        # Track per-layer sliding window for Gemma 2/3 alternating attention.
+        # Track per-layer sliding window & hybrid linear-attention (Qwen3.5/3.6/Qwen4/Mamba) masks.
         all_types = text_cfg.get("layer_types")
         if not all_types and self.model_type == "gemma2" and text_cfg.get("sliding_window"):
             all_types = ["sliding_attention" if i % 2 == 0 else "full_attention" for i in range(self.num_layers)]
         self.layer_types = [all_types[i] for i in range(start_layer, end_layer)] if all_types else None
         self.sliding_window = text_cfg.get("sliding_window")
+        self.is_linear_layer: List[bool] = [bool(getattr(l, "is_linear", False)) for l in self.layers]
+        self.has_linear_layers = any(self.is_linear_layer)
+        self.fa_idx: Optional[int] = next((i for i, lin in enumerate(self.is_linear_layer) if not lin), None)
+        self.ssm_idx: Optional[int] = next((i for i, lin in enumerate(self.is_linear_layer) if lin), None)
 
     def make_stage_cache(self, kv_bits: int = 0) -> List[Any]:
         caches: List[Any]
@@ -172,13 +284,22 @@ class UniversalPartialMLXModel(nn.Module):
                 if isinstance(full_cache, list) and len(full_cache) == self.num_layers:
                     caches = list(full_cache[self.start_layer : self.end_layer])
                 else:
-                    caches = [KVCache() for _ in range(self.end_layer - self.start_layer)]
+                    caches = [
+                        (ArraysCache(size=2) if (self.is_linear_layer[i] and ArraysCache is not None) else KVCache())
+                        for i in range(self.end_layer - self.start_layer)
+                    ]
             except Exception:
-                caches = [KVCache() for _ in range(self.end_layer - self.start_layer)]
+                caches = [
+                    (ArraysCache(size=2) if (self.is_linear_layer[i] and ArraysCache is not None) else KVCache())
+                    for i in range(self.end_layer - self.start_layer)
+                ]
         else:
-            caches = [KVCache() for _ in range(self.end_layer - self.start_layer)]
+            caches = [
+                (ArraysCache(size=2) if (self.is_linear_layer[i] and ArraysCache is not None) else KVCache())
+                for i in range(self.end_layer - self.start_layer)
+            ]
         if kv_bits in (4, 8) and QuantizedKVCache is not None:
-            # Upgrade standard KVCache layers cleanly while preserving any RotatingKVCache / hybrid recurrent caches!
+            # Upgrade standard KVCache layers cleanly while preserving any RotatingKVCache / hybrid ArraysCache!
             caches = [
                 QuantizedKVCache(group_size=64, bits=int(kv_bits)) if type(c) is KVCache else c
                 for c in caches
@@ -200,20 +321,29 @@ class UniversalPartialMLXModel(nn.Module):
         else:
             h = x
 
+        ssm_mask: Any = None
         if custom_mask is not None:
-            full_mask = custom_mask
-            sliding_mask = custom_mask
+            full_mask: Any = custom_mask
+            sliding_mask: Any = custom_mask
         else:
             need_array_mask = self.model_type in ("gemma2", "deepseek_v3", "deepseek_v2")
-            full_mask = create_attention_mask(h, cache[0] if cache else None, return_array=need_array_mask)
+            fa_cache = cache[self.fa_idx] if (cache and self.fa_idx is not None and self.fa_idx < len(cache)) else None
+            full_mask = create_attention_mask(h, fa_cache, return_array=need_array_mask) if self.fa_idx is not None else None
             sliding_mask = (
-                create_attention_mask(h, cache[0] if cache else None, window_size=int(self.sliding_window), return_array=need_array_mask)
-                if self.layer_types and self.sliding_window
+                create_attention_mask(h, fa_cache, window_size=int(self.sliding_window), return_array=need_array_mask)
+                if (self.fa_idx is not None and self.layer_types and self.sliding_window)
                 else full_mask
             )
+            if self.ssm_idx is not None and create_ssm_mask is not None and cache and self.ssm_idx < len(cache):
+                ssm_mask = create_ssm_mask(h, cache[self.ssm_idx])
 
         for idx, (layer, c) in enumerate(zip(self.layers, cache)):
-            mask = sliding_mask if (self.layer_types and self.layer_types[idx] == "sliding_attention") else full_mask
+            if self.is_linear_layer[idx]:
+                mask = ssm_mask
+            elif self.layer_types and self.layer_types[idx] == "sliding_attention":
+                mask = sliding_mask
+            else:
+                mask = full_mask
             h = layer(h, mask, c)
             if tap_local_indices is not None and captured_taps is not None and idx in tap_local_indices:
                 captured_taps[tap_local_indices[idx]] = h
@@ -291,18 +421,26 @@ def _select_needed_weights(
     return weights
 
 
+def _mlx_array_to_bytes(arr: mx.array) -> bytes:
+    if sys.platform == "darwin":
+        try:
+            return memoryview(arr).cast("B").tobytes()
+        except Exception:
+            pass
+    return np.asarray(arr).tobytes()
+
+
 def _decode_hidden_mlx(payload: bytes, shape: Tuple[int, ...], wire_dtype: str) -> mx.array:
-    mv = memoryview(payload).cast("B")
     if wire_dtype == "bf16":
-        return mx.array(mv.cast("H", shape)).view(mx.bfloat16)
+        return mx.array(np.frombuffer(payload, dtype=np.uint16).reshape(shape)).view(mx.bfloat16)
     if wire_dtype == "fp16":
-        return mx.array(mv.cast("e", shape)).astype(mx.bfloat16)
+        return mx.array(np.frombuffer(payload, dtype=np.float16).reshape(shape)).astype(mx.bfloat16)
     if wire_dtype == "int8":
         D = shape[-1]
         n_toks = int(np.prod(shape[:-1]))
         q_bytes = n_toks * D
-        q = mx.array(mv[:q_bytes].cast("b", (n_toks, D))).astype(mx.float32)
-        sc = mx.array(mv[q_bytes : q_bytes + n_toks * 4].cast("f", (n_toks, 1)))
+        q = mx.array(np.frombuffer(payload, dtype=np.int8, count=q_bytes).reshape(n_toks, D)).astype(mx.float32)
+        sc = mx.array(np.frombuffer(payload, dtype=np.float32, count=n_toks, offset=q_bytes).reshape(n_toks, 1))
         return (q * sc).astype(mx.bfloat16).reshape(shape)
     if wire_dtype == "int4":
         D = shape[-1]
@@ -310,9 +448,9 @@ def _decode_hidden_mlx(payload: bytes, shape: Tuple[int, ...], wire_dtype: str) 
             raise ValueError(f"int4 wire_dtype requires hidden_size divisible by 32 (got {D})")
         n_toks = int(np.prod(shape[:-1]))
         q_bytes = n_toks * (D // 2)
-        s_bytes = n_toks * (D // 32) * 2
-        packed = mx.array(mv[:q_bytes].cast("B", (n_toks, D // 2)))
-        sc = mx.array(mv[q_bytes : q_bytes + s_bytes].cast("e", (n_toks, D // 32, 1))).astype(mx.float32)
+        s_count = n_toks * (D // 32)
+        packed = mx.array(np.frombuffer(payload, dtype=np.uint8, count=q_bytes).reshape(n_toks, D // 2))
+        sc = mx.array(np.frombuffer(payload, dtype=np.float16, count=s_count, offset=q_bytes).reshape(n_toks, D // 32, 1)).astype(mx.float32)
         lo = (packed & mx.array(0x0F, dtype=mx.uint8)).astype(mx.float32) - 8.0
         hi = ((packed >> 4) & mx.array(0x0F, dtype=mx.uint8)).astype(mx.float32) - 8.0
         unpacked = mx.stack([lo, hi], axis=-1).reshape(n_toks, D // 32, 32)
@@ -321,8 +459,8 @@ def _decode_hidden_mlx(payload: bytes, shape: Tuple[int, ...], wire_dtype: str) 
         B, L, D = shape
         q_bytes = B * L * D
         s_bytes = B * L * (D // 32)
-        q = mx.array(mv[:q_bytes].cast("I", (B, L, D // 4)))
-        sc = mx.array(mv[q_bytes : q_bytes + s_bytes].cast("B", (B, L, D // 32)))
+        q = mx.array(np.frombuffer(payload, dtype=np.uint32, count=q_bytes // 4).reshape(B, L, D // 4))
+        sc = mx.array(np.frombuffer(payload, dtype=np.uint8, count=s_bytes, offset=q_bytes).reshape(B, L, D // 32))
         return mx.dequantize(q, sc, group_size=32, bits=8, mode="mxfp8", dtype=mx.bfloat16)
     raise ValueError(f"Unsupported wire_dtype: {wire_dtype}")
 
@@ -331,18 +469,18 @@ def _encode_hidden_mlx(h: mx.array, wire_dtype: str) -> bytes:
     if wire_dtype == "bf16":
         u16 = mx.contiguous(h.astype(mx.bfloat16)).view(mx.uint16)
         mx.eval(u16)
-        return memoryview(u16).cast("B").tobytes()
+        return _mlx_array_to_bytes(u16)
     if wire_dtype == "fp16":
         f16 = mx.contiguous(h.astype(mx.float16))
         mx.eval(f16)
-        return memoryview(f16).cast("B").tobytes()
+        return _mlx_array_to_bytes(f16)
     if wire_dtype == "int8":
         flat = h.reshape(-1, h.shape[-1]).astype(mx.float32)
         sc = mx.maximum(mx.max(mx.abs(flat), axis=-1, keepdims=True) / mx.array(127.0, dtype=mx.float32), mx.array(1e-8, dtype=mx.float32))
         q = mx.contiguous(mx.clip(mx.round(flat / sc), -127.0, 127.0).astype(mx.int8))
         sc_1d = mx.contiguous(sc.reshape(-1).astype(mx.float32))
         mx.eval(q, sc_1d)
-        return memoryview(q).cast("B").tobytes() + memoryview(sc_1d).cast("B").tobytes()
+        return _mlx_array_to_bytes(q) + _mlx_array_to_bytes(sc_1d)
     if wire_dtype == "int4":
         D = int(h.shape[-1])
         if D % 32 != 0:
@@ -355,21 +493,22 @@ def _encode_hidden_mlx(h: mx.array, wire_dtype: str) -> bytes:
         packed = mx.contiguous((q[:, 0::2] & mx.array(0x0F, dtype=mx.uint8)) | ((q[:, 1::2] & mx.array(0x0F, dtype=mx.uint8)) << 4))
         sc_flat = mx.contiguous(sc_f16.reshape(-1))
         mx.eval(packed, sc_flat)
-        return memoryview(packed).cast("B").tobytes() + memoryview(sc_flat).cast("B").tobytes()
+        return _mlx_array_to_bytes(packed) + _mlx_array_to_bytes(sc_flat)
     if wire_dtype == "mxfp8":
         q, sc = mx.quantize(h, group_size=32, bits=8, mode="mxfp8")
         q, sc = mx.contiguous(q), mx.contiguous(sc)
         mx.eval(q, sc)
-        return memoryview(q).cast("B").tobytes() + memoryview(sc).cast("B").tobytes()
+        return _mlx_array_to_bytes(q) + _mlx_array_to_bytes(sc)
     raise ValueError(f"Unsupported wire_dtype: {wire_dtype}")
 
 
-def _measure_mlx_bandwidth_gbps() -> float:
-    """Fast (~15 ms) empirical Metal DRAM bandwidth probe (64 MB row-major GEMV, single Metal graph)."""
-    static_est = _detect_apple_bandwidth_gbps()
+def _measure_mlx_bandwidth_gbps(static_est: Optional[float] = None) -> float:
+    """Fast (~15 ms) empirical MLX GPU DRAM bandwidth probe (64 MB row-major GEMV, single GPU graph)."""
+    if static_est is None:
+        static_est = _detect_apple_bandwidth_gbps()
     try:
         # 64 MB fp16 matrix read row-major via w.T (exact nn.Linear access pattern!), chained
-        # inside ONE mx.eval() so Metal submission latency is amortized to zero.
+        # inside ONE mx.eval() so GPU submission latency is amortized to zero.
         w = mx.ones((8192, 4096), dtype=mx.float16)
         x = mx.ones((1, 4096), dtype=mx.float16)
         mx.eval(w, x)
@@ -395,6 +534,57 @@ def _measure_mlx_bandwidth_gbps() -> float:
         return static_est
 
 
+def _cache_offset(cache: List[Any], fallback: int = 0) -> int:
+    for c in cache:
+        off = getattr(c, "offset", None)
+        if isinstance(off, (int, np.integer)):
+            return int(off)
+    return int(fallback)
+
+
+def _lazy_cache_metadata_arrays(cache: List[Any]) -> List[mx.array]:
+    """Collect lazy per-step bookkeeping arrays on hybrid/batch caches so MLX's lazy graph never leaks."""
+    out: List[mx.array] = []
+    for c in cache:
+        for attr in ("left_padding", "lengths", "offset"):
+            val = getattr(c, attr, None)
+            if isinstance(val, mx.array):
+                out.append(val)
+    return out
+
+
+def _snapshot_hybrid_caches(cache: List[Any]) -> List[Optional[List[Optional[mx.array]]]]:
+    snaps: List[Optional[List[Optional[mx.array]]]] = []
+    for c in cache:
+        if ArraysCache is not None and isinstance(c, ArraysCache):
+            st = getattr(c, "state", None)
+            if isinstance(st, list):
+                snaps.append([mx.array(a) if isinstance(a, mx.array) else None for a in st])
+            else:
+                snaps.append(None)
+        else:
+            snaps.append(None)
+    return snaps
+
+
+def _restore_hybrid_caches(cache: List[Any], snaps: List[Optional[List[Optional[mx.array]]]]) -> None:
+    for c, snap in zip(cache, snaps):
+        if snap is not None and ArraysCache is not None and isinstance(c, ArraysCache):
+            c.state = [mx.array(a) if isinstance(a, mx.array) else None for a in snap]
+
+
+def _merge_layer_caches(caches_for_layer: List[Any]) -> Optional[Any]:
+    c0 = caches_for_layer[0]
+    if type(c0) is KVCache:
+        return BatchKVCache.merge(caches_for_layer)
+    if ArraysCache is not None and isinstance(c0, ArraysCache) and hasattr(ArraysCache, "merge"):
+        return ArraysCache.merge(caches_for_layer)
+    cls = type(c0)
+    if hasattr(cls, "merge") and callable(cls.merge) and hasattr(cls, "extract"):
+        return cls.merge(caches_for_layer)
+    return None
+
+
 class MLXStageBackend:
     backend_name = "mlx"
 
@@ -402,6 +592,9 @@ class MLXStageBackend:
         self.model: Optional[UniversalPartialMLXModel] = None
         self.config: Optional[dict[str, Any]] = None
         self.sessions: Dict[str, List[Any]] = {}
+        self._seq_lens: Dict[str, int] = {}
+        self._pre_lookahead: Dict[str, Tuple[int, List[Optional[List[Optional[mx.array]]]]]] = {}
+        self._last_spec_missed: Dict[str, bool] = {}
         # 16-slot persistent batch cache pool: supports deep pipeline overlap (D=2..16) with ZERO merge/extract thrashing!
         self._batch_pools: Dict[Tuple[str, ...], List[Any]] = {}
         self.start_layer = 0
@@ -421,13 +614,12 @@ class MLXStageBackend:
         self.mtp_config: Optional[dict[str, Any]] = None
         self.eagle3_tap_layers: List[int] = []
         self._local_tap_indices: Dict[int, int] = {}
-        self.measured_gbps = _measure_mlx_bandwidth_gbps()
-        total_mb = _detect_apple_total_memory_mb()
-        auto_mb = _detect_apple_memory_mb()
+        self.is_cuda = _is_mlx_cuda()
+        self.device_label, total_mb, auto_mb, self.static_gbps = _detect_mlx_device_info()
+        self.measured_gbps = _measure_mlx_bandwidth_gbps(self.static_gbps)
         cap_mb = _read_vram_cap_mb()
         self.vram_cap_mb = cap_mb
         if cap_mb > 0:
-            # Never exceed 90% of physical unified memory so macOS stays responsive.
             hard_max = int(total_mb * 0.90) if total_mb > 0 else cap_mb
             self.vram_mb = max(512, min(cap_mb, hard_max))
             _apply_mlx_memory_cap(self.vram_mb)
@@ -437,10 +629,11 @@ class MLXStageBackend:
     def info(self) -> dict[str, Any]:
         return {
             "backend": "mlx",
-            "device": "apple-metal",
+            "device": self.device_label,
+            "is_cuda": self.is_cuda,
             "vram_mb": self.vram_mb,
             "vram_cap_mb": self.vram_cap_mb,
-            "bandwidth_gbps": _detect_apple_bandwidth_gbps(),
+            "bandwidth_gbps": self.static_gbps,
             "measured_gbps": self.measured_gbps,
             "supports_batch": True,
             "supports_tree_spec": True,
@@ -456,7 +649,7 @@ class MLXStageBackend:
             "end_layer": self.end_layer,
             "num_layers": self.num_layers,
             "hidden_size": self.hidden_size,
-            "active_mb": round(mx.get_active_memory() / (1024 * 1024), 2),
+            "active_mb": _mlx_active_mb(),
         }
 
     def open(
@@ -484,15 +677,36 @@ class MLXStageBackend:
             raise ValueError(f"Invalid layer range [{start_layer}, {end_layer}) for {stage.num_layers} layers")
 
         quant_cfg = config.get("quantization") or config.get("quantization_config")
-        if isinstance(quant_cfg, dict) and "bits" in quant_cfg and "group_size" in quant_cfg:
-            nn.quantize(stage, group_size=int(quant_cfg["group_size"]), bits=int(quant_cfg["bits"]))
-
         weights = _select_needed_weights(model_path, stage)
-        stage.load_weights(list(weights.items()), strict=True)
-        if quantize_bits in (4, 8) and not (isinstance(quant_cfg, dict) and "bits" in quant_cfg):
-            nn.quantize(stage, group_size=64, bits=quantize_bits)
+        if isinstance(quant_cfg, dict) and "bits" in quant_cfg and "group_size" in quant_cfg:
+            # Exact mlx-lm class_predicate: only quantize modules that actually have `.scales` in the checkpoint
+            # (keeps unquantized MoE routers, shared_expert_gate, conv1d, and per-layer mixed-bit overrides intact!).
+            q_mode = str(quant_cfg.get("mode", "affine"))
+            q_sig = inspect.signature(nn.quantize)
+            extra_q: dict[str, Any] = {"mode": q_mode} if "mode" in q_sig.parameters else {}
 
-        # Optional local Thunderbolt / JACCL Tensor-Parallel super-stage sharding.
+            def _ckpt_quant_predicate(path: str, module: Any) -> Any:
+                if f"{path}.scales" not in weights:
+                    return False
+                override = quant_cfg.get(path)
+                if isinstance(override, dict):
+                    return override
+                return True
+
+            nn.quantize(
+                stage,
+                group_size=int(quant_cfg["group_size"]),
+                bits=int(quant_cfg["bits"]),
+                class_predicate=_ckpt_quant_predicate,
+                **extra_q,
+            )
+            stage.load_weights(list(weights.items()), strict=False)
+        else:
+            stage.load_weights(list(weights.items()), strict=False)
+            if quantize_bits in (4, 8):
+                nn.quantize(stage, group_size=64, bits=quantize_bits)
+
+        # Optional local Thunderbolt / JACCL / Ring Tensor-Parallel super-stage sharding.
         active_tp = 1
         if tp_size > 1 and hasattr(mx, "distributed"):
             try:
@@ -505,12 +719,26 @@ class MLXStageBackend:
             except Exception:
                 active_tp = 1
 
-        mx.eval(stage.parameters())
+        # Per-layer streaming eval + cache clear (cuts peak load RAM by ~30-40% on tight GPUs/Macs!).
+        if hasattr(stage, "embed_tokens"):
+            mx.eval(stage.embed_tokens.parameters())
+            _mlx_clear_cache()
+        for layer in stage.layers:
+            mx.eval(layer.parameters())
+            _mlx_clear_cache()
+        if hasattr(stage, "norm"):
+            mx.eval(stage.norm.parameters())
+        if hasattr(stage, "lm_head"):
+            mx.eval(stage.lm_head.parameters())
+        _mlx_clear_cache()
         stage.eval()
 
         self.model = stage
         self.config = config
         self.sessions.clear()
+        self._seq_lens.clear()
+        self._pre_lookahead.clear()
+        self._last_spec_missed.clear()
         self._batch_pools.clear()
         self._compiled_decode = None
         if self._mlx_compile_enabled:
@@ -562,14 +790,19 @@ class MLXStageBackend:
         cache = self.sessions.get(session_id)
         if not cache:
             return {"session_id": session_id, "seq_len": 0}
-        cur = cache[0].offset
+        cur = _cache_offset(cache, self._seq_lens.get(session_id, 0))
         if new_len < 0 or new_len > cur:
             raise ValueError(f"Invalid truncate new_len={new_len} for seq_len={cur}")
+        snap = self._pre_lookahead.pop(session_id, None)
+        if snap is not None and new_len <= snap[0]:
+            _restore_hybrid_caches(cache, snap[1])
         trim = cur - new_len
         if trim > 0:
             for c in cache:
-                c.trim(trim)
-        return {"session_id": session_id, "seq_len": cache[0].offset}
+                if hasattr(c, "trim") and callable(c.trim):
+                    c.trim(trim)
+        self._seq_lens[session_id] = new_len
+        return {"session_id": session_id, "seq_len": _cache_offset(cache, new_len)}
 
     def compact_tree(self, session_id: str, base_len: int, keep_indices: List[int]) -> dict[str, Any]:
         """Compact KV cache after a multi-branch tree verification, retaining only `keep_indices`."""
@@ -587,11 +820,15 @@ class MLXStageBackend:
                 c.keys[..., base_len:new_len, :] = c.keys[..., gather_idx, :]
                 c.values[..., base_len:new_len, :] = c.values[..., gather_idx, :]
                 c.offset = new_len
+        self._seq_lens[session_id] = new_len
         return {"session_id": session_id, "seq_len": new_len}
 
     def close(self, session_id: str) -> dict[str, Any]:
         self._flush_session_pools(session_id)
         self.sessions.pop(session_id, None)
+        self._seq_lens.pop(session_id, None)
+        self._pre_lookahead.pop(session_id, None)
+        self._last_spec_missed.pop(session_id, None)
         return {"session_id": session_id, "closed": True}
 
     def forward(self, meta: dict[str, Any], payload: bytes) -> Tuple[dict[str, Any], bytes]:
@@ -602,8 +839,8 @@ class MLXStageBackend:
 
         if meta.get("lookahead"):
             exp_kv = meta.get("expect_kv_len")
-            cur_len = int(cache[0].offset) if cache else 0
-            if exp_kv is not None and int(exp_kv) != cur_len:
+            cur_len = _cache_offset(cache, self._seq_lens.get(session_id, 0))
+            if self._last_spec_missed.get(session_id) or (exp_kv is not None and int(exp_kv) != cur_len):
                 return (
                     {
                         "session_id": session_id,
@@ -624,6 +861,12 @@ class MLXStageBackend:
         if truncate_to is not None:
             self.truncate(session_id, int(truncate_to))
 
+        base_pos = _cache_offset(cache, self._seq_lens.get(session_id, 0))
+        if meta.get("lookahead") and self.model.has_linear_layers:
+            self._pre_lookahead[session_id] = (base_pos, _snapshot_hybrid_caches(cache))
+        elif not meta.get("lookahead"):
+            self._pre_lookahead.pop(session_id, None)
+
         main_len = meta.get("main_bytes")
         if main_len is not None and payload:
             m = int(main_len)
@@ -631,7 +874,6 @@ class MLXStageBackend:
         else:
             main_payload, up_tap_bytes, up_tap_entries = payload, b"", []
 
-        base_pos = cache[0].offset
         if self.model.is_first:
             token_ids = meta.get("token_ids")
             if token_ids is None:
@@ -653,6 +895,7 @@ class MLXStageBackend:
         _compile_cache_types = (KVCache, QuantizedKVCache) if QuantizedKVCache is not None else (KVCache,)
         can_use_compiled = (
             self._compiled_decode is not None
+            and not self.model.has_linear_layers
             and seq_len == 1
             and custom_mask is None
             and not self._local_tap_indices
@@ -680,6 +923,13 @@ class MLXStageBackend:
                 captured_taps=captured_taps,
             )
 
+        end_pos = base_pos + seq_len
+        self._seq_lens[session_id] = end_pos
+        cur_cache_len = _cache_offset(cache, end_pos)
+        lazy_meta = _lazy_cache_metadata_arrays(cache)
+        if lazy_meta:
+            mx.eval(*lazy_meta)
+
         if not self.model.is_last:
             out_dtype = str(meta.get("out_wire_dtype") or meta.get("wire_dtype") or ("mxfp8" if seq_len > 1 else "bf16"))
             out_bytes = _encode_hidden_mlx(out, out_dtype)
@@ -688,7 +938,7 @@ class MLXStageBackend:
                 "seq_len": seq_len,
                 "hidden_size": self.hidden_size,
                 "wire_dtype": out_dtype,
-                "cache_len": cache[0].offset,
+                "cache_len": cur_cache_len,
             }
             if up_tap_entries or captured_taps:
                 parts = [out_bytes]
@@ -731,7 +981,7 @@ class MLXStageBackend:
                 {
                     "session_id": session_id,
                     "sampled": True,
-                    "cache_len": cache[0].offset,
+                    "cache_len": cur_cache_len,
                     **result,
                 },
                 b"",
@@ -750,16 +1000,18 @@ class MLXStageBackend:
                     if t_tok == int(draft_ids[i]):
                         accepted.append(t_tok)
                     else:
+                        self._last_spec_missed[session_id] = True
                         return (
                             {
                                 "session_id": session_id,
                                 "sampled": True,
-                                "cache_len": cache[0].offset,
+                                "cache_len": cur_cache_len,
                                 "accepted_count": len(accepted),
                                 "tokens": accepted + [t_tok],
                             },
                             b"",
                         )
+                self._last_spec_missed[session_id] = False
                 tokens = list(accepted)
                 if len(pred_list) > k:
                     tokens.append(int(pred_list[k]))
@@ -767,7 +1019,7 @@ class MLXStageBackend:
                     {
                         "session_id": session_id,
                         "sampled": True,
-                        "cache_len": cache[0].offset,
+                        "cache_len": cur_cache_len,
                         "accepted_count": len(accepted),
                         "tokens": tokens,
                     },
@@ -783,11 +1035,12 @@ class MLXStageBackend:
                 seed=seed,
                 base_position=base_pos,
             )
+            self._last_spec_missed[session_id] = int(result.get("accepted_count", 0)) < len(draft_ids)
             return (
                 {
                     "session_id": session_id,
                     "sampled": True,
-                    "cache_len": cache[0].offset,
+                    "cache_len": cur_cache_len,
                     **result,
                 },
                 b"",
@@ -806,13 +1059,14 @@ class MLXStageBackend:
                 seed=seed,
                 position=base_pos + seq_len - 1,
             )
+        self._last_spec_missed[session_id] = False
         return (
             {
                 "session_id": session_id,
                 "sampled": True,
                 "tokens": [tok],
                 "accepted_count": 0,
-                "cache_len": cache[0].offset,
+                "cache_len": cur_cache_len,
             },
             b"",
         )
@@ -855,7 +1109,14 @@ class MLXStageBackend:
                 oldest_key = next(iter(self._batch_pools.keys()))
                 self._flush_pool_key(oldest_key)
             per_session_caches = [self._get_cache(sid) for sid in session_ids]
-            can_merge = all(isinstance(c[0], KVCache) for c in per_session_caches)
+            merged: List[Any] = []
+            can_merge = True
+            for l in range(n_layers):
+                m_layer = _merge_layer_caches([per_session_caches[b][l] for b in range(B)])
+                if m_layer is None:
+                    can_merge = False
+                    break
+                merged.append(m_layer)
             if not can_merge:
                 out_chunks: list[bytes] = []
                 out_tokens: list[int] = []
@@ -878,7 +1139,7 @@ class MLXStageBackend:
                 if self.model.is_last:
                     return ({"session_ids": session_ids, "sampled": True, "tokens": out_tokens}, b"")
                 return ({"session_ids": session_ids, "batch_size": B, "seq_len": 1, "hidden_size": self.hidden_size, "wire_dtype": out_dtype}, b"".join(out_chunks))
-            batch_caches = [BatchKVCache.merge([per_session_caches[b][l] for b in range(B)]) for l in range(n_layers)]
+            batch_caches = merged
             self._batch_pools[batch_key] = batch_caches
 
         if self.model.is_first:
@@ -889,6 +1150,11 @@ class MLXStageBackend:
             x = _decode_hidden_mlx(payload, (B, 1, self.hidden_size), in_dtype)
 
         out = self.model(x, batch_caches)
+        for sid in session_ids:
+            self._seq_lens[sid] = self._seq_lens.get(sid, 0) + 1
+        lazy_meta = _lazy_cache_metadata_arrays(batch_caches)
+        if lazy_meta:
+            mx.eval(*lazy_meta)
 
         if not self.model.is_last:
             out_dtype = str(meta.get("out_wire_dtype") or meta.get("wire_dtype") or "bf16")

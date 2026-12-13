@@ -71,8 +71,8 @@ Streaming, reasoning traces, tool calling, vision inputs, embeddings, and Anthro
 | Capability | How it works |
 |---|---|
 | **Pure BitTorrent Model Seeding** | Browse and pull **138,000+ verified model magnets** (GGUF, MLX, Safetensors, LoRA) with live P2P **Seeds / Leechers** scraped directly via **BEP-15 UDP tracker** and **BEP-33 Mainline DHT** (zero centralized API calls), plus direct **Hugging Face BEP-19 HTTP web-seeds** and SHA-256 verification. Downloaded models auto-seed from `models_dir`. |
-| **Cross-Vendor GPU Layer Swarms** | Split giant `.safetensors` models (**Qwen4 / Qwen3 / Qwen3.5**, **DeepSeek-V3/R1**, **Kimi-K2.5**, **Llama 3/4**, **Gemma 2/3**, **Mixtral**, **Mamba / Jamba**) across mixed **Apple MLX**, **NVIDIA CUDA (RTX 3090/4090/5090, T4, L4, L40S, H100)**, and **AMD ROCm** GPUs over pinned **TLS 1.3** (`14.2 Gbps`) with encrypted **iroh QUIC** fallback. Each machine downloads **only its own layer shards**, isolates each GPU in its own process (zero Python GIL contention), and respects your unified-memory / VRAM cap. |
-| **Universal Speed Stack** | Works generically across dense, MoE, and hybrid linear-attention models: **Pure-Triton `causal_conv1d`** (zero C++ build for Qwen4 / Qwen3.5 / Mamba / Jamba), **Fused Triton W4A16 INT4 & FP8** dense + MoE kernels (incl. `compressed-tensors` Kimi K2.5 / vLLM INT4), **Full-Stage & Per-FFN/MoE CUDA Graphs**, **Pinned Non-Blocking H2D/D2H** transfers, **Per-Group (`G=32`) `int4` / `int8` / `mxfp8` Wire Compression**, **Minimum-Hop Auto-INT4** + **Ring TSP**, **Always-On MTP / EAGLE-3 / Draft Async WAN Lookahead**, and **Apple MLX `mx.compile()` + Quantized KV Cache**. |
+| **Cross-Vendor GPU Layer Swarms** | Split giant `.safetensors` models (**Qwen4 / Qwen3 / Qwen3.5**, **DeepSeek-V3/R1**, **Kimi-K2.5**, **Llama 3/4**, **Gemma 2/3**, **Mixtral**, **Mamba / Jamba**) across mixed **Apple MLX**, **NVIDIA CUDA (`stage_torch` & native `mlx-cuda`)**, and **AMD ROCm** GPUs over pinned **TLS 1.3** (`14.2 Gbps`) with encrypted **iroh QUIC** fallback. Each machine downloads **only its own layer shards**, isolates each GPU in its own process (zero Python GIL contention), lets **Apple Macs and Linux NVIDIA GPUs pool the exact same `mlx-community/*-4bit` model**, and respects your unified-memory / VRAM cap. |
+| **Universal Speed Stack** | Works generically across dense, MoE, and hybrid linear-attention models: **Native `mlx-cuda` on NVIDIA Linux** (`stage_mlx.py` auto-routing + hybrid `ArraysCache`/`BatchKVCache` pooling), **Pure-Triton `causal_conv1d`** (zero C++ build for Qwen4 / Qwen3.5 / Mamba / Jamba), **Fused Triton W4A16 INT4 & FP8** dense + MoE kernels (incl. `compressed-tensors` Kimi K2.5 / vLLM INT4), **Full-Stage & Per-FFN/MoE CUDA Graphs**, **Pinned Non-Blocking H2D/D2H** transfers, **Per-Group (`G=32`) `int4` / `int8` / `mxfp8` Wire Compression**, **Minimum-Hop Auto-INT4** + **Ring TSP**, **Always-On MTP / EAGLE-3 / Draft Async WAN Lookahead**, and **Apple MLX `mx.compile()` + Quantized KV Cache**. |
 | **Shielded Privacy & Co-op Access** | In **Head-and-Tail Shielded** mode (always enforced on public swarms), your machine runs the opening embedding layers and final sampling layers locally — remote helpers only execute middle layers and **never see raw prompts or answers**. Contributors automatically get symmetric local API access to the pooled model. |
 | **Zero-Coordinator P2P & Swarm Ratio** | Peers discover each other via **BitTorrent Mainline DHT**, **Nostr relays**, **authenticated peer exchange**, and remembered peers, with invite-only **Private Swarms** and 6-digit **My Devices** pairing. Usage is governed by a free, classic BitTorrent-style **Swarm Ratio** backed by signed receipts (no wallet or crypto required; optional Base USDC settlement is hidden under Settings). |
 
@@ -93,6 +93,31 @@ Measured on real **us-east ↔ us-west** cross-country internet links running µ
 | **`2× NVIDIA L4` (24 GB, Auto-INT4)** | 1 hop · `$1.60/hr` | **`6.90`** / **`4.40 tok/s`** | **`16.56`** / **`10.07 tok/s`** *(+MTP Lookahead)* | **`201.6`** / **`124.6 tok/s`** | `82.4 ms` WAN · **`7.0 tok/step`** (`8/8` lookahead hits, `parity=True`) · `12.7–15.1 GB` VRAM/GPU · **3.4×–3.7× `tok/s/$`** vs. `4× L4 FP8` & `2× L40S` |
 | **`2× NVIDIA L40S` (48 GB, FP8)** | 1 hop · `$3.90/hr` | `8.26` / **`5.42 tok/s`** | `21.77` / **`16.05 tok/s`** | — / **`83.3 tok/s`** | `58.6 ms` WAN · **73.7% of LAN** (`B=1` Code) · `19–21 GB` VRAM/GPU |
 | **`4× NVIDIA L4` (24 GB, FP8)** | 3 hops · `$3.20/hr` | `7.56` / **`2.39 tok/s`** | `12.23` / **`5.95 tok/s`** | `25.4` / — | `149.3 ms` 3-hop WAN · Auto-INT4 `2× L4` beats this by **+69% WAN Code / 7.9× LAN `B=32`** at half the GPUs |
+
+### Head-to-Head: µSwarm vs. EXO (`2× NVIDIA L4`, `Qwen3.5-35B-A3B` 4-bit)
+
+Measured apples-to-apples on the exact same **`2× NVIDIA L4` (`$1.60/hr`, 2 isolated OS processes)** and **40-layer `Qwen3.5-35B-A3B` 4-bit** weights across **LAN (`0.10–0.26 ms`)** and **Real Cross-Country WAN (`us-east ↔ us-west`, `73–82 ms` RTT)**:
+
+| Workload (`Qwen3.5-35B-A3B` 4-bit) | **EXO v0.3.70** *(Pipeline / Tensor)* | **µSwarm** *(MLX-CUDA / Torch)* | **µSwarm vs. Best EXO** |
+|---|---:|---:|---:|
+| **LAN Plain `B=1` Prose / Code** | `28.02` / `28.20` *(Tensor: `4.80`/`5.00`)* | **`29.61`** / **`29.75 tok/s`** *(MLX-CUDA; `int4` wire: `29.84`)* | **1.06×** *(faster TTFT, bit-exact greedy parity)* |
+| **LAN Batched `B=8` / `B=16` / `B=32`** | `52.9` / `77.6` / `89.9 tok/s` | **`142.5`** / **`166.2`** *(MLX-CUDA)* / **`311.5 tok/s`** *(Torch)* | **2.1×–3.46× faster** · `3.7 GB` less VRAM at `B=32` |
+| **Real WAN Plain `B=1` Prose / Code** | `8.34` / `8.05` *(Tensor: `0.09`)* | **`9.62`** / **`9.45 tok/s`** *(MLX-CUDA, `446ms` vs `868ms` TTFT)* | **1.15×–1.17×** *(~2× faster TTFT; **105×** vs Tensor)* |
+| **Real WAN Code `B=1` (+Native MTP `k=4`)** | `8.05 tok/s` *(no MTP)* | **`11.35 tok/s`** *(Torch, `parity=True`)* | **1.41× faster** *(**126×** vs EXO Tensor)* |
+| **Real WAN Batched `B=8` / `B=16` / `B=32`** | `18.1` / `26.8` / `41.8 tok/s` | **`63.9`** / **`99.4`** *(MLX-CUDA)* / **`161.6 tok/s`** *(Torch)* | **3.5×–3.87× faster** *(MLX-CUDA `D=4`: `140.9 tok/s` = 76% of LAN)* |
+
+> [!NOTE]
+> EXO's `v0.3.70` daemon disables `--bootstrap-peers` natively (LAN/mDNS only without an external VPN); for a fair WAN comparison above, EXO's `exo.worker.engines.mlx` (`mlx.distributed` ring) ran directly over the same `us-east ↔ us-west` TCP tunnel.
+
+### How µSwarm Compares
+
+| Capability | **µSwarm** | **EXO** | **Petals** | **llama.cpp RPC** |
+|---|---|---|---|---|
+| **Primary Focus** | **Internet P2P + LAN** cross-vendor swarms & BitTorrent seeding | **Local LAN / Thunderbolt** clusters of your own devices | Public internet P2P (PyTorch CUDA) | Simple **LAN** GGUF offloading |
+| **Cross-Vendor Mixing** | **Apple MLX + NVIDIA (`stage_torch` & `mlx-cuda`) + AMD ROCm** in one swarm | Primarily homogeneous **Apple MLX** *(Mac & Linux nodes don't join each other)* | PyTorch CUDA only | GGUF (CUDA / Metal / Vulkan / CPU) |
+| **WAN Speed Stack** | Auto-INT4 min-hop, Native MTP / EAGLE-3, Always-On WAN Lookahead, `int4`/`int8`/`mxfp8` wire, overlapped micro-batching | Built for LAN / TB5 RDMA *(proven `<50 µs` multi-Mac TB5 TP)* | Basic pipeline parallel + 8-bit | None (plaintext LAN RPC) |
+| **Prompt Privacy** | **Head-and-Tail Shielded** + encrypted TLS 1.3 / iroh QUIC | Trusted own-device LAN only | Client-side embeddings & `lm_head` | Plaintext TCP |
+| **Model Distribution** | **Built-in BitTorrent** (`138K+` magnets, HF web-seeds, SHA-256) + shard-only pulls | Hugging Face downloads | Hugging Face / server blocks | Manual GGUF downloads |
 
 ### Diverse & Cross-Vendor Hardware Swarms (Real WAN Runs)
 

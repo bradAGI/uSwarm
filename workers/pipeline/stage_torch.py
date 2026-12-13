@@ -607,8 +607,10 @@ class UniversalPartialTorchModule(nn.Module):
                                 by = math.ceil(w_fp8.shape[0] / w_sinv.shape[0])
                             if math.ceil(w_fp8.shape[1] / bx) != w_sinv.shape[1]:
                                 bx = math.ceil(w_fp8.shape[1] / w_sinv.shape[1])
-                        if quantize_bits == 4 and (in_f % 64 == 0 and in_f % 2 == 0):
+                        if quantize_bits == 4 and (in_f % 64 == 0 and in_f % 2 == 0) and (not fused_expert_specs):
                             # Repack ONE FP8 tensor at a time into fused Triton W4A16 INT4 (~50% less VRAM than FP8!).
+                            # (For MoE FP8 checkpoints with fused_expert_specs, the 256 experts already shrink 50% to INT4;
+                            # keep tiny dense attention/SSM FP8 projections in _BlockFP8Linear for full speed & MTP precision.)
                             w_deq = _dequantize_block_fp8(w_fp8, w_sinv, (by, bx), dtype)
                             tmp_lin = nn.Linear(in_f, out_f, bias=bias_t is not None, device="cpu", dtype=dtype)
                             tmp_lin.weight = nn.Parameter(w_deq, requires_grad=False)

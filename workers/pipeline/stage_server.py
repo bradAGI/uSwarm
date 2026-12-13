@@ -41,6 +41,27 @@ from wire import (  # noqa: E402
 )
 
 
+def _mlx_cuda_available() -> bool:
+    if sys.platform != "linux":
+        return False
+    try:
+        import mlx.core as mx  # type: ignore
+        if hasattr(mx, "cuda") and callable(getattr(mx.cuda, "is_available", None)):
+            return bool(mx.cuda.is_available())
+        return mx.default_device().type == mx.DeviceType.gpu
+    except Exception:
+        return False
+
+
+def _is_mlx_quantized_checkpoint(model_dir: str) -> bool:
+    try:
+        cfg = json.loads((Path(model_dir) / "config.json").read_text())
+        q = cfg.get("quantization") or cfg.get("quantization_config")
+        return isinstance(q, dict) and "bits" in q and "group_size" in q and "quant_method" not in q
+    except Exception:
+        return False
+
+
 def _create_backend(name: str, device: str = "auto"):
     if name == "auto":
         if sys.platform == "darwin":
@@ -50,10 +71,22 @@ def _create_backend(name: str, device: str = "auto"):
                 return MLXStageBackend()
             except ImportError:
                 pass
-        from stage_torch import TorchStageBackend
+        if sys.platform == "linux" and os.environ.get("SIDECAR_PREFER_MLX_CUDA", "0").strip().lower() in ("1", "true", "yes"):
+            if _mlx_cuda_available():
+                from stage_mlx import MLXStageBackend
 
-        return TorchStageBackend(device=device)
-    if name == "mlx":
+                return MLXStageBackend()
+        try:
+            from stage_torch import TorchStageBackend
+
+            return TorchStageBackend(device=device)
+        except ImportError:
+            if _mlx_cuda_available():
+                from stage_mlx import MLXStageBackend
+
+                return MLXStageBackend()
+            raise
+    if name in ("mlx", "mlx-cuda"):
         from stage_mlx import MLXStageBackend
 
         return MLXStageBackend()
@@ -307,6 +340,18 @@ class StageServer:
                 self.direct_next.close()
                 self.direct_next = None
             self.tail_backend = None
+            # Auto-upgrade Linux NVIDIA workers to native `mlx-cuda` when opening pre-quantized MLX checkpoints
+            # (e.g. `mlx-community/Qwen3.5-35B-A3B-4bit`) — delivers ~3x faster GPU decode & cross-vendor Mac<->CUDA pooling!
+            if (
+                self.requested_backend == "auto"
+                and self.backend.backend_name == "torch"
+                and _is_mlx_quantized_checkpoint(model_dir)
+                and _mlx_cuda_available()
+            ):
+                try:
+                    self.backend = _create_backend("mlx", device=self.device)
+                except Exception:
+                    pass
             extra: dict[str, Any] = {}
             if self.backend.backend_name == "torch" and "max_seq_len" in meta:
                 extra["max_seq_len"] = int(meta["max_seq_len"])

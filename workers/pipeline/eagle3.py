@@ -842,6 +842,12 @@ class NativeMTPDraftHead(nn.Module):
         self.dtype = dtype
         self.max_seq_len = max_seq_len
         self.layout = layout
+        mtype = str(getattr(config, "model_type", "") or "").lower()
+        self.uses_mrope = bool(
+            (isinstance(getattr(config, "rope_parameters", None), dict) and "mrope_section" in config.rope_parameters)
+            or (isinstance(getattr(config, "rope_scaling", None), dict) and "mrope_section" in config.rope_scaling)
+            or any(mtype.startswith(p) for p in ("qwen4", "qwen3_5", "qwen3_vl", "qwen2_vl", "qwen2_5_vl"))
+        )
         self.register_buffer("_pos_table", torch.arange(0, max_seq_len, device=device, dtype=torch.long), persistent=False)
         self.register_buffer("_zero_scalar", torch.zeros((), device=device, dtype=dtype), persistent=False)
         self.register_buffer("_ninf_scalar", torch.full((), torch.finfo(dtype).min, device=device, dtype=dtype), persistent=False)
@@ -897,7 +903,7 @@ class NativeMTPDraftHead(nn.Module):
             layout = "qwen4_hc_mtp"
         needed_keys = [
             k for k in tensor_map
-            if k.startswith(mtp_prefix) and not (is_qwen4_hc and ".mlp.experts." in k)
+            if k.startswith(mtp_prefix) and not (".mlp.experts." in k and (k.endswith(".weight") or k.endswith(".weight_scale_inv")))
         ]
         emb_key = None
         if getattr(stage_mod, "embed_tokens", None) is None:
@@ -956,9 +962,19 @@ class NativeMTPDraftHead(nn.Module):
             hnorm_w = _pick("hnorm.weight", "pre_fc_norm_hidden.weight")
             if eh_w is None or enorm_w is None or hnorm_w is None:
                 return None
-            enorm = _RMSNorm(hidden_size, eps=rms_eps).to(device=device, dtype=dtype)
+            mtype_l = str(getattr(config, "model_type", "") or "").lower()
+            use_zc_norm = mtype_l.startswith(("qwen3_5", "qwen4"))
+            enorm = (
+                _GroupRMSNorm(hidden_size, hidden_size, eps=rms_eps, zero_centered=True)
+                if use_zc_norm
+                else _RMSNorm(hidden_size, eps=rms_eps)
+            ).to(device=device, dtype=dtype)
             enorm.weight = nn.Parameter(enorm_w.to(device=device, dtype=dtype), requires_grad=False)
-            hnorm = _RMSNorm(hidden_size, eps=rms_eps).to(device=device, dtype=dtype)
+            hnorm = (
+                _GroupRMSNorm(hidden_size, hidden_size, eps=rms_eps, zero_centered=True)
+                if use_zc_norm
+                else _RMSNorm(hidden_size, eps=rms_eps)
+            ).to(device=device, dtype=dtype)
             hnorm.weight = nn.Parameter(hnorm_w.to(device=device, dtype=dtype), requires_grad=False)
             eh_proj = nn.Linear(eh_w.shape[1], eh_w.shape[0], bias=False, device=device, dtype=dtype)
             eh_proj.weight = nn.Parameter(eh_w.to(device=device, dtype=dtype), requires_grad=False)
@@ -972,6 +988,24 @@ class NativeMTPDraftHead(nn.Module):
             if hasattr(sub, "layer_idx"):
                 sub.layer_idx = 0
         layer_sub_prefix = (mtp_prefix + "layers.0.") if any(k.startswith(mtp_prefix + "layers.0.") for k in raw) else mtp_prefix
+        qcfg = getattr(config, "quantization_config", None) or {}
+        raw_bs = qcfg.get("weight_block_size") if isinstance(qcfg, dict) else None
+        bs = (int(raw_bs[0]), int(raw_bs[1])) if (isinstance(raw_bs, (list, tuple)) and len(raw_bs) == 2) else (128, 128)
+        # Reload any block-FP8 linear submodules inside mtp_layer (e.g. Qwen3.5-FP8 self_attn & shared_expert).
+        from stage_torch import _BlockFP8Linear, _load_fused_fp8_experts_batch, _set_submodule
+        for sub_name, _child in list(mtp_layer.named_modules()):
+            if not sub_name or ".experts" in sub_name:
+                continue
+            w_k = f"{layer_sub_prefix}{sub_name}.weight"
+            s_k = f"{layer_sub_prefix}{sub_name}.weight_scale_inv"
+            if w_k in raw and s_k in raw:
+                b_k = f"{layer_sub_prefix}{sub_name}.bias"
+                bias_t = raw[b_k].to(device=device, dtype=dtype) if b_k in raw else None
+                _set_submodule(
+                    mtp_layer,
+                    sub_name,
+                    _BlockFP8Linear(raw[w_k].to(device=device), raw[s_k].to(device=device), bias=bias_t, block_size=bs),
+                )
         layer_sd: Dict[str, torch.Tensor] = {}
         for pname, _p in list(mtp_layer.named_parameters()) + list(mtp_layer.named_buffers()):
             ck = layer_sub_prefix + pname
@@ -980,13 +1014,9 @@ class NativeMTPDraftHead(nn.Module):
         if not layer_sd:
             return None
         mtp_layer.load_state_dict(layer_sd, strict=False, assign=True)
-        if is_qwen4_hc and hasattr(mtp_layer, "mlp") and hasattr(mtp_layer.mlp, "experts"):
-            from stage_torch import _load_fused_fp8_experts_batch
-            qcfg = getattr(config, "quantization_config", None) or {}
-            raw_bs = qcfg.get("weight_block_size") if isinstance(qcfg, dict) else None
-            bs = (int(raw_bs[0]), int(raw_bs[1])) if (isinstance(raw_bs, (list, tuple)) and len(raw_bs) == 2) else (128, 128)
+        if hasattr(mtp_layer, "mlp") and hasattr(mtp_layer.mlp, "experts"):
             exp_ckpt_prefix = f"{layer_sub_prefix}mlp.experts"
-            if f"{exp_ckpt_prefix}.0.gate_proj.weight" in tensor_map:
+            if f"{exp_ckpt_prefix}.0.gate_proj.weight" in tensor_map and f"{exp_ckpt_prefix}.0.gate_proj.weight_scale_inv" in tensor_map:
                 _load_fused_fp8_experts_batch(
                     mtp_layer,
                     [("mlp.experts", exp_ckpt_prefix, device, mtp_layer.mlp.experts)],
@@ -1020,7 +1050,12 @@ class NativeMTPDraftHead(nn.Module):
         if is_qwen4_hc:
             final_norm: nn.Module = nn.Identity()
         elif norm_w is not None:
-            final_norm = _RMSNorm(hidden_size, eps=rms_eps).to(device=device, dtype=dtype)
+            mtype_l = str(getattr(config, "model_type", "") or "").lower()
+            final_norm = (
+                _GroupRMSNorm(hidden_size, hidden_size, eps=rms_eps, zero_centered=True)
+                if mtype_l.startswith(("qwen3_5", "qwen4"))
+                else _RMSNorm(hidden_size, eps=rms_eps)
+            ).to(device=device, dtype=dtype)
             final_norm.weight = nn.Parameter(norm_w.to(device=device, dtype=dtype), requires_grad=False)
         elif getattr(stage_mod, "norm", None) is not None:
             final_norm = stage_mod.norm
@@ -1138,11 +1173,12 @@ class NativeMTPDraftHead(nn.Module):
             k_p = self._pos_table[:end_pos][None, :]
             attn_mask = torch.where((k_p <= q_p).unsqueeze(0).unsqueeze(0), self._zero_scalar, self._ninf_scalar)
         pos2d = pos_ids.unsqueeze(0)
+        pos_rot = pos2d[None, ...].expand(3, 1, L) if self.uses_mrope else pos2d
         kw: dict[str, Any] = {"attention_mask": attn_mask}
         if self.layer_sig.get("has_pos_emb") and self.rotary_emb is not None:
-            kw["position_embeddings"] = self.rotary_emb(x, pos2d)
+            kw["position_embeddings"] = self.rotary_emb(x, pos_rot)
         if self.layer_sig.get("has_pos_ids"):
-            kw["position_ids"] = pos2d
+            kw["position_ids"] = pos_rot
         if self.layer_sig.get("has_use_cache"):
             kw["use_cache"] = True
         if self.layer_sig.get("has_cache"):
