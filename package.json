@@ -1,7 +1,7 @@
 {
   "name": "sidecar",
   "version": "3.1.0",
-  "description": "µTorrent for open-weight AI — BitTorrent model seeding and private cross-vendor GPU layer-splitting swarms",
+  "description": "Open-source peer-to-peer client for open-weight AI — BitTorrent model distribution and private cross-vendor GPU pooling",
   "author": "µSwarm Contributors",
   "license": "MIT",
   "engines": {

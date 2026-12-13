@@ -325,12 +325,12 @@ test('4-screen onboarding steps through Welcome, How Sidecar Works, Engine & Fir
   await page.locator('#disclaimer-accept-btn').waitFor({ state: 'visible' });
   await page.locator('#disclaimer-accept-btn').click();
 
-  // Step 2: How Sidecar works (seeding, sharing, credits)
+  // Step 2: How µSwarm works (swarm ratio, verified open-weight seeding, shielded GPU pooling)
   await page.locator('#welcome-how-pillars').waitFor({ state: 'visible' });
   const howText = await page.locator('#welcome-how-pillars').textContent();
-  assert.match(howText, /Share & earn credits/);
-  assert.match(howText, /Seed model files/);
-  assert.match(howText, /Spend or pool GPUs/);
+  assert.match(howText, /Free swarm ratio/);
+  assert.match(howText, /Verified open-weight seeding/);
+  assert.match(howText, /Shielded GPU pooling/);
   await page.locator('#welcome-how-next-btn').click();
 
   // Step 3: Engine & first model

@@ -5,7 +5,7 @@
 <h1 align="center">µSwarm</h1>
 
 <p align="center">
-  <strong>µTorrent for open-weight AI — BitTorrent model seeding &amp; private cross-vendor GPU layer-splitting swarms.</strong>
+  <strong>Open-source peer-to-peer client for open-weight AI — BitTorrent model distribution &amp; private cross-vendor GPU pooling.</strong>
 </p>
 
 <p align="center">
@@ -20,7 +20,7 @@
 > [!NOTE]
 > **µSwarm** *(formerly Sidecar)* is under active development. Wire protocols, settings, and APIs may evolve between releases.
 
-**µSwarm** is a classic, lightweight desktop P2P client for open-weight AI. Download and seed **138,000+ open-weight models over pure BitTorrent** (with direct Hugging Face BEP-19 web-seeds), connect the local inference engines you already run (`llama-server`, `mlx_lm.server`, `vLLM`, `LM Studio`, `radiance`), and pool mixed **Apple Silicon (MLX) + NVIDIA CUDA + AMD ROCm** GPUs into private or public inference swarms — all behind drop-in **OpenAI & Anthropic** APIs on localhost.
+**µSwarm** is a lightweight, open-source desktop P2P utility for running and distributing **open-weight AI models**. Pull and seed **138,000+ open-weight models over standard BitTorrent** (with direct Hugging Face BEP-19 web-seeds and SHA-256 verification), connect the local inference engines you already run (`llama-server`, `mlx_lm.server`, `vLLM`, `LM Studio`, `radiance`), and pool your own or community **Apple Silicon (MLX) + NVIDIA CUDA + AMD ROCm** GPUs into private or public inference swarms — all behind drop-in **OpenAI & Anthropic** APIs on localhost.
 
 ---
 
@@ -111,6 +111,15 @@ See [docs/README.md](docs/README.md) for the complete documentation map.
 
 - **Contributing:** See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/development.md](docs/development.md) (`npm test` runs the full suite).
 - **Security:** Report vulnerabilities privately via [SECURITY.md](SECURITY.md).
+
+## Open-Weight Scope & Compliance
+
+µSwarm is neutral, open-source developer software licensed under the [MIT License](LICENSE):
+
+- **No central service, no hosted weights, no fees:** µSwarm trains zero models, ships zero model weights, operates no central inference servers or hosted trackers, and takes no transaction fees.
+- **Private & license-checked by default:** Local models are never shared until you opt in. Public sharing checks model card licenses by default (`Apache-2.0`, `MIT`, etc.) and blocks sharing for licenses that forbid redistribution or hosted serving.
+- **Inference-only & local privacy:** µSwarm performs inference only (no distributed training), enforces **Head-and-Tail Shielded** local prompt privacy on public GPU pools, and includes built-in pre-inference moderation hooks (`blocked-terms.txt` / safety models) and 1-click pause or private-only mode.
+- **Operator responsibility:** Each node operator independently chooses which engines and open-weight models to download, seed, or serve, and is solely responsible for complying with model licenses, intellectual-property rights, export regulations, and applicable local/federal laws.
 
 ## License & Disclaimer
 

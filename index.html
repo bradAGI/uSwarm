@@ -964,7 +964,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <select id="discover-source" class="select-sm" aria-label="Model source">
         <option value="all">All sources</option>
         <option value="swarm">Peers only</option>
-        <option value="pirateface">PirateFace (BitTorrent)</option>
+        <option value="pirateface">BitTorrent Index</option>
         <option value="hf">Hugging Face</option>
       </select>
       <select id="discover-format" class="select-sm" aria-label="Model format">
@@ -975,7 +975,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <option value="lora">LoRA</option>
       </select>
       <button type="button" class="filter-pill" id="discover-wanted-toggle" aria-pressed="false" title="Models requested by you or your peers">Requested <span class="muted" id="discover-wanted-count">0</span></button>
-      <button type="button" class="filter-pill" id="discover-pf-sync" title="Sync PirateFace weekly BitTorrent magnet index">🧲 Sync magnets</button>
+      <button type="button" class="filter-pill" id="discover-pf-sync" title="Sync the weekly open-weight BitTorrent magnet index">🧲 Sync magnets</button>
       <span class="spacer"></span>
       <span class="muted" id="discover-count" role="status" aria-live="polite"></span>
       <label class="field"><span>Sort</span>
@@ -1543,8 +1543,9 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   </div>
   <div class="welcome-foot">
   <div class="welcome-details" id="welcome-details" hidden>
-    <p><strong>Peers see what you send.</strong> A prompt answered by a remote peer is read by that peer's machine, and peers learn your IP address unless Relay-only privacy mode is enabled.</p>
-    <p><strong>Model licenses are yours to follow.</strong> Serve a model to peers only if its license allows it.</p>
+    <p><strong>Neutral local software.</strong> µSwarm is open-source peer-to-peer software. It trains no models, hosts no weights, and runs no central servers.</p>
+    <p><strong>Model licenses &amp; laws are yours to follow.</strong> Only download, seed, or serve open-weight models whose licenses and applicable laws permit it. Models stay private on this device until you choose to share them.</p>
+    <p><strong>Privacy &amp; network visibility.</strong> A prompt answered by a single remote peer is seen by that peer; use local execution or Shielded GPU Pool mode to keep prompts on your device. Peers see your IP address unless Relay-only privacy mode is enabled.</p>
     <p><strong>No warranty.</strong> µSwarm is provided as is, and model answers may be wrong.</p>
   </div>
   <p class="welcome-terms">By continuing you agree to the <button type="button" class="link-btn" id="welcome-terms-toggle">Terms &amp; Privacy Notice</button>.</p>
@@ -1561,28 +1562,28 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <img class="welcome-emblem art-dark" src="splash-how.jpg" alt="" aria-hidden="true">
   <img class="welcome-emblem art-light" src="splash-how-light.jpg" alt="" aria-hidden="true">
   <h1 class="welcome-title">How µSwarm works</h1>
-  <p class="welcome-lede">Share what your GPU can run, seed model weights, and earn credits to use bigger models across the swarm.</p>
+  <p class="welcome-lede">Run open-weight models locally, seed verified files over BitTorrent, and pool GPUs privately across your devices or the swarm.</p>
   <div class="welcome-pillars" id="welcome-how-pillars">
     <div class="welcome-pillar">
       <span class="welcome-pillar-icon gold" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M14.5 9.5c-.5-1-1.4-1.5-2.5-1.5-1.6 0-2.7.9-2.7 2 0 1.2 1 1.7 2.7 2 1.7.3 2.7.8 2.7 2.1 0 1.2-1.1 2-2.7 2-1.2 0-2.2-.5-2.7-1.6"/><path d="M12 6.5v1.5m0 8v1.5"/></svg>
       </span>
-      <strong>Share &amp; earn credits</strong>
-      <p>Answer prompts or lend GPU layers to earn peer-to-peer credits. Every node starts with a free credit line to try network models right away.</p>
+      <strong>Free swarm ratio</strong>
+      <p>Share permissively licensed models or lend idle GPU layers to build your swarm ratio. No central billing or wallet required.</p>
     </div>
     <div class="welcome-pillar">
       <span class="welcome-pillar-icon green" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>
       </span>
-      <strong>Seed model files</strong>
-      <p>Downloaded weights are verified by SHA-256 and seeded peer-to-peer so everyone pulls models faster directly from the swarm.</p>
+      <strong>Verified open-weight seeding</strong>
+      <p>Downloaded open-weight files are verified by SHA-256 (never running remote code) and seeded over standard BitTorrent.</p>
     </div>
     <div class="welcome-pillar">
       <span class="welcome-pillar-icon" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.7 10.7l6.6-3.4M8.7 13.3l6.6 3.4"/></svg>
       </span>
-      <strong>Spend or pool GPUs</strong>
-      <p>Spend credits on larger models hosted by peers, or pool GPUs together for huge models with shielded privacy. Pause sharing anytime in one click.</p>
+      <strong>Shielded GPU pooling</strong>
+      <p>Split large open-weight models across Macs, Linux, and Windows GPUs while keeping prompts and outputs on your own device.</p>
     </div>
   </div>
   <button type="button" class="welcome-cta" id="welcome-how-next-btn">Continue →</button>
@@ -4221,7 +4222,7 @@ function renderDiscover() {
       ? '🧲 Syncing magnets…'
       : pf.count > 0
         ? `🧲 ${fmtCompact(pf.count)} magnets`
-        : '🧲 Sync PirateFace';
+        : '🧲 Sync magnets';
     pfBtn.title = pf.count > 0
       ? `BitTorrent magnet index (${pf.count.toLocaleString()} magnets · ${(pf.dht_indexed_count || 0).toLocaleString()} P2P DHT swarms indexed · build ${pf.build || 'cached'}). Click to refresh.`
       : (pf.error ? `Last sync error: ${pf.error}. Click to retry.` : 'Sync BitTorrent magnet index over Mainline DHT');
@@ -4248,9 +4249,9 @@ function renderDiscover() {
     const selected = key === discoverSelected;
     const dl = discoverDownloadFor(item);
     const sourceBadge = item.swarm_downloadable
-      ? `<span class="state" data-tone="ok" title="Seeded by connected peers">${plural(item.swarm_peers || 1, 'peer')}</span>${item.pirateface ? ' <span class="badge badge-ok" title="Also mirrored on PirateFace BitTorrent">🧲</span>' : ''}`
+      ? `<span class="state" data-tone="ok" title="Seeded by connected peers">${plural(item.swarm_peers || 1, 'peer')}</span>${item.pirateface ? ' <span class="badge badge-ok" title="Also available via BitTorrent magnet">🧲</span>' : ''}`
       : item.pirateface
-        ? `<span class="state" data-tone="ok" title="PirateFace BitTorrent magnet (${esc(item.pirateface.infohash?.slice(0, 12) || '')})">🧲 BitTorrent</span>`
+        ? `<span class="state" data-tone="ok" title="BitTorrent magnet (${esc(item.pirateface.infohash?.slice(0, 12) || '')})">🧲 BitTorrent</span>`
         : item.gated
           ? '<span class="muted" title="Requires approval on Hugging Face">Gated</span>'
           : '<span class="muted" title="Downloads from Hugging Face and seeds to peers once saved">Hugging Face</span>';
@@ -4429,14 +4430,14 @@ function renderDiscoverDetail() {
   }
   if (!entry || entry.loading) {
     const quickPf = item.pirateface && !isActiveDownload(dl)
-      ? `<div class="strip"><button type="button" class="btn btn-sm btn-primary" data-discover-pf-repo="${esc(item.repo)}">🧲 Download via PirateFace BitTorrent</button><button type="button" class="btn btn-sm" data-copy="${esc(item.pirateface.magnet)}">Copy magnet</button></div>`
+      ? `<div class="strip"><button type="button" class="btn btn-sm btn-primary" data-discover-pf-repo="${esc(item.repo)}">🧲 Download via BitTorrent</button><button type="button" class="btn btn-sm" data-copy="${esc(item.pirateface.magnet)}">Copy magnet</button></div>`
       : '';
     part('discover-detail').html = `${header}${dlStrip}${quickPf}<p class="empty">Loading verified files for ${esc(item.repo)}…</p>`;
     return;
   }
   if (entry.error) {
     const fallbackPf = item.pirateface && !isActiveDownload(dl)
-      ? `<div class="strip"><button type="button" class="btn btn-sm btn-primary" data-discover-pf-repo="${esc(item.repo)}">🧲 Download via PirateFace BitTorrent</button><span class="muted">Works even when Hugging Face is down (${esc(entry.error)}).</span></div>`
+      ? `<div class="strip"><button type="button" class="btn btn-sm btn-primary" data-discover-pf-repo="${esc(item.repo)}">🧲 Download via BitTorrent</button><span class="muted">Works even when Hugging Face is down (${esc(entry.error)}).</span></div>`
       : item.swarm_downloadable && !isActiveDownload(dl)
         ? `<div class="strip"><button type="button" class="btn btn-sm btn-primary" data-discover-p2p="${esc(item.swarm_model_id)}">↓ Download P2P (${esc(fmtSize(item.file_bytes) || 'verified')})</button><span class="muted">Hugging Face lookup unavailable (${esc(entry.error)}).</span></div>`
         : `<p class="empty"><span class="state" data-tone="err">${esc(entry.error)}</span> <button type="button" class="btn btn-sm" data-discover-retry="${esc(item.repo)}">Retry</button></p>`;
@@ -4447,7 +4448,7 @@ function renderDiscoverDetail() {
   const pfLive = data.pirateface || item.pirateface || null;
   const pfSeedLabel = pfLive && typeof pfLive.seeders === 'number' ? ` (${plural(pfLive.seeders, 'seeder')})` : '';
   const pfActionBtn = pfLive && !isActiveDownload(dl)
-    ? `<button type="button" class="btn btn-sm" data-discover-pf-repo="${esc(item.repo)}" title="Download over BitTorrent from PirateFace seeders + verified web-seed">🧲 BitTorrent${esc(pfSeedLabel)}</button>`
+    ? `<button type="button" class="btn btn-sm" data-discover-pf-repo="${esc(item.repo)}" title="Download over BitTorrent from P2P seeders + verified web-seed">🧲 BitTorrent${esc(pfSeedLabel)}</button>`
       + (pfLive.magnet ? ` <button type="button" class="btn btn-sm" data-copy="${esc(pfLive.magnet)}">Copy magnet</button>` : '')
     : '';
   const totalBytes = data.files.reduce((sum, f) => sum + (f.size || 0), 0);
@@ -4591,8 +4592,8 @@ $('discover-pf-sync').addEventListener('click', async () => {
     if (res.state) applyState(res.state);
     const n = res.pirateface?.count ?? 0;
     discoverNotice = n > 0
-      ? `Synced ${n.toLocaleString()} PirateFace BitTorrent magnets (build ${res.pirateface.build || 'latest'}).`
-      : (res.pirateface?.error ? `PirateFace sync failed: ${res.pirateface.error}` : 'PirateFace magnet index checked.');
+      ? `Synced ${n.toLocaleString()} BitTorrent magnets (build ${res.pirateface.build || 'latest'}).`
+      : (res.pirateface?.error ? `BitTorrent index sync failed: ${res.pirateface.error}` : 'BitTorrent magnet index checked.');
     renderDiscoverAlert();
     loadDiscover();
   } catch (err) {
