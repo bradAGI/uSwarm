@@ -142,6 +142,14 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
       && sharing.admits()
       && (settings.get('dht_bootstrap').length > 0 || settings.get('nostr_relays').length > 0),
     ),
+    isModelUnseeded: ({ repo, name } = {}) => {
+      const list = settings.get('unseeded_models') ?? [];
+      if (!list.length) return false;
+      const lower = new Set(list.map(v => String(v).toLowerCase()));
+      return Boolean((name && (list.includes(name) || lower.has(String(name).toLowerCase())))
+        || (repo && (list.includes(repo) || lower.has(String(repo).toLowerCase()))));
+    },
+    getTorrentLimits: () => settings.get('torrent_limits') ?? {},
     onModelReady: async dl => {
       await Promise.allSettled([
         library.scan().catch(e => console.error('[library] could not rescan after PirateFace download:', e)),
@@ -182,15 +190,7 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
       }
     }
   };
-  const syncBitTorrentSeeds = () => {
-    const baseDir = library.modelsDir();
-    const localModels = library.models().map(m => ({
-      repo: m.facts?.repository || m.facts?.converted_from || null,
-      path: m.facts?.source?.path || (m.name ? join(baseDir, m.name) : null),
-      shareable: m.facts?.license?.sharing !== 'forbidden',
-    }));
-    pirateface.syncSeeding(localModels).catch(() => {});
-  };
+  const syncBitTorrentSeeds = () => sidecar.syncBitTorrentSeeds();
   const onLibraryChanged = () => {
     managedEngine.refresh().catch(() => {});
     network.republish();

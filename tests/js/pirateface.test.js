@@ -443,3 +443,143 @@ test('estimateBloom and PirateFaceManager.queueDhtScrape compute live Seeds & Le
   assert.equal(pf3.getDhtCount(HASH_A)?.leechers, 9);
   assert.equal(pf3.getDhtCount(HASH_B)?.seeders, 4);
 });
+
+test('per-model torrent seeding toggle starts and stops individual seeds cleanly', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'sidecar-pf-toggle-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const shardsDir = join(dir, 'pirateface-index', 'shards');
+  await mkdir(shardsDir, { recursive: true });
+  const HASH_1 = '1'.repeat(40);
+  const HASH_2 = '2'.repeat(40);
+  await writeFile(join(shardsDir, '2026-12-13.txt'), [
+    `magnet:?xt=urn:btih:${HASH_1}&ws=https://pirateface.co/api/ws/Org/ModelOne/${COMMIT_A}`,
+    `magnet:?xt=urn:btih:${HASH_2}&ws=https://pirateface.co/api/ws/Org/ModelTwo/${COMMIT_A}`,
+  ].join('\n'));
+  const path1 = join(dir, 'models', 'ModelOne');
+  const path2 = join(dir, 'models', 'ModelTwo');
+  await mkdir(path1, { recursive: true });
+  await mkdir(path2, { recursive: true });
+
+  const { EventEmitter } = await import('node:events');
+  const activeTorrents = new Map();
+  const fakeClient = {
+    async get(hash) { return activeTorrents.get(hash) ?? null; },
+    add(src) {
+      const hash = src.includes(HASH_1) ? HASH_1 : HASH_2;
+      const tor = new EventEmitter();
+      tor.infoHash = hash;
+      tor.files = [];
+      tor.numPeers = 2;
+      tor.uploadSpeed = 1024;
+      activeTorrents.set(hash, tor);
+      return tor;
+    },
+    remove(tor) { activeTorrents.delete(tor.infoHash); },
+    destroy(cb) { activeTorrents.clear(); cb?.(); },
+  };
+
+  let unseeded = new Set();
+  const pf = new PirateFaceManager({
+    dataDir: dir,
+    modelsDir: join(dir, 'models'),
+    maySeed: () => true,
+    isModelUnseeded: ({ repo, name }) => unseeded.has(repo) || unseeded.has(name),
+    createClient: async () => fakeClient,
+  });
+  t.after(() => pf.close());
+  await pf.init();
+
+  const models = [
+    { name: 'ModelOne', repo: 'Org/ModelOne', path: path1, shareable: true, unseeded: false },
+    { name: 'ModelTwo', repo: 'Org/ModelTwo', path: path2, shareable: true, unseeded: false },
+  ];
+  await pf.syncSeeding(models);
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal(pf.seedStatusFor('Org/ModelOne', path1)?.active, true, 'ModelOne seeding initially');
+  assert.equal(pf.seedStatusFor('Org/ModelTwo', path2)?.active, true, 'ModelTwo seeding initially');
+
+  // Disable only ModelOne individually -> ModelOne stops, ModelTwo keeps seeding!
+  unseeded.add('Org/ModelOne');
+  await pf.syncSeeding([
+    { ...models[0], unseeded: true },
+    models[1],
+  ]);
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal(pf.seedStatusFor('Org/ModelOne', path1), null, 'ModelOne stopped seeding');
+  assert.equal(pf.seedStatusFor('Org/ModelTwo', path2)?.active, true, 'ModelTwo still seeding');
+  assert.equal(await pf.seedLocalModel({ repo: 'Org/ModelOne', path: path1 }), false, 'direct seedLocalModel respects unseeded');
+
+  // Re-enable ModelOne -> resumes seeding cleanly!
+  unseeded.delete('Org/ModelOne');
+  await pf.syncSeeding(models);
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal(pf.seedStatusFor('Org/ModelOne', path1)?.active, true, 'ModelOne resumed seeding');
+  assert.equal(pf.seedStatusFor('Org/ModelTwo', path2)?.active, true, 'ModelTwo still seeding');
+});
+
+test('per-torrent upload and download speed limits attach and update live via ThrottleGroup', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'sidecar-pf-limits-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const shardsDir = join(dir, 'pirateface-index', 'shards');
+  await mkdir(shardsDir, { recursive: true });
+  const HASH_1 = 'a'.repeat(40);
+  await writeFile(join(shardsDir, '2026-12-13.txt'), `magnet:?xt=urn:btih:${HASH_1}&ws=https://pirateface.co/api/ws/Org/CapModel/${COMMIT_A}\n`);
+  const path1 = join(dir, 'models', 'CapModel');
+  await mkdir(path1, { recursive: true });
+
+  const { EventEmitter } = await import('node:events');
+  let addedTorrent = null;
+  let fakePeer = null;
+  let repiped = 0;
+  const fakeClient = {
+    async get() { return null; },
+    add() {
+      const tor = new EventEmitter();
+      tor.infoHash = HASH_1;
+      tor.files = [];
+      tor._peers = new Map();
+      tor._registerPeer = peer => { tor._peers.set(peer.id, peer); };
+      addedTorrent = tor;
+      return tor;
+    },
+    remove() {},
+    destroy(cb) { cb?.(); },
+  };
+
+  let limits = { 'Org/CapModel': { download_bps: 2_000_000, upload_bps: 500_000 } };
+  const pf = new PirateFaceManager({
+    dataDir: dir,
+    modelsDir: join(dir, 'models'),
+    maySeed: () => true,
+    getTorrentLimits: () => limits,
+    createClient: async () => fakeClient,
+  });
+  t.after(() => pf.close());
+  await pf.init();
+
+  await pf.seedLocalModel({ repo: 'Org/CapModel', name: 'CapModel', path: path1 });
+  assert.ok(addedTorrent, 'torrent added');
+  fakePeer = {
+    id: 'p1',
+    connected: true,
+    wire: {},
+    conn: {},
+    throttleGroups: null,
+    clearPipes() {},
+    setThrottlePipes() { repiped++; },
+  };
+  addedTorrent._registerPeer(fakePeer);
+  assert.ok(fakePeer.throttleGroups?.down && fakePeer.throttleGroups?.up, 'peer bound to per-torrent ThrottleGroups');
+  assert.equal(repiped, 1, 'already-connected peer repiped onto per-torrent throttle');
+  assert.equal(fakePeer.throttleGroups.down.getEnabled(), true);
+  assert.equal(fakePeer.throttleGroups.down.getRate(), 2_000_000);
+  assert.equal(fakePeer.throttleGroups.up.getEnabled(), true);
+  assert.equal(fakePeer.throttleGroups.up.getRate(), 500_000);
+
+  // Live update: raise upload cap to 1.5 MB/s and remove download cap -> updates in place without reconnecting!
+  limits = { 'Org/CapModel': { upload_bps: 1_500_000 } };
+  pf.syncTorrentLimits();
+  assert.equal(fakePeer.throttleGroups.down.getEnabled(), false, 'download cap disabled live');
+  assert.equal(fakePeer.throttleGroups.up.getEnabled(), true, 'upload cap stays enabled');
+  assert.equal(fakePeer.throttleGroups.up.getRate(), 1_500_000, 'upload rate updated live');
+});

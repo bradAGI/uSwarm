@@ -1640,7 +1640,7 @@ class _PackedInt4FusedExperts(nn.Module):
             if self._triton_ok:
                 try:
                     act = None
-                    if self._is_silu:
+                    if self._is_silu and T * K <= 48:
                         act = _triton_int4_moe_gate_up_silu(
                             hidden_states.contiguous(), self.gate_up_q, self.gate_up_s, flat_e, K, self.group_size
                         )

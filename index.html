@@ -2980,6 +2980,121 @@ function publicOverrideControl(model) {
   return `<label class="choice"><input type="checkbox" data-public-override="${esc(model.name)}"${model.public_override ? ' checked' : ''}><span class="choice-main"><strong>Offer it on the public network anyway</strong><span>Its license doesn’t clearly allow sharing it with strangers. Turn this on only if you know you have the right to: you are responsible for it, not µSwarm.</span></span></label>`;
 }
 
+// Per-model BitTorrent & P2P file seeding toggle (`unseeded_models` opt-out list).
+function torrentSeedingControl(model) {
+  if (!model?.local || !model.shareable) return '';
+  if (!model.seeded_only && !model.can_seed_files) return '';
+  const enabled = !model.seeding_disabled;
+  const globalOff = !state.settings.share_model_files || (model.seeded_only && !state.settings.seed_models_dir);
+  let detail;
+  if (!enabled) {
+    detail = 'Torrent & P2P file seeding is paused for this model. Other models keep seeding.';
+  } else if (globalOff) {
+    detail = 'Enabled for this model, but file seeding is off globally in Settings → Sharing.';
+  } else if (model.bt_seed?.active) {
+    const speed = model.bt_seed.upload_bps ? ` · ${fmtSize(model.bt_seed.upload_bps)}/s` : '';
+    detail = `Actively seeding via BitTorrent (${plural(model.bt_seed.peers, 'peer')}${speed}) and P2P.`;
+  } else if (model.seeding_publicly) {
+    detail = 'Seeding verified weights to peers over BitTorrent and iroh QUIC.';
+  } else if (model.seeding) {
+    detail = 'Seeding verified weights to your private swarms.';
+  } else {
+    detail = 'Enabled for this model. Seeds verified weights over BitTorrent & P2P when permitted by license.';
+  }
+  return `<label class="choice"><input type="checkbox" data-toggle-seed="${esc(model.name)}"${enabled ? ' checked' : ''}><span class="choice-main"><strong>Seed model files (BitTorrent &amp; P2P)</strong><span>${esc(detail)}</span></span></label>`;
+}
+
+async function setModelSeeding(control, model, enable) {
+  if (!model) return;
+  const keys = new Set([model.name, model.repository, model.converted_from].filter(Boolean).map(v => String(v).toLowerCase()));
+  const others = (state.settings.unseeded_models ?? []).filter(v => !keys.has(String(v).toLowerCase()));
+  const next = enable ? others : [...others, model.name];
+  await saveSharing(control, { unseeded_models: next });
+}
+
+const MB_BYTES = 1024 * 1024;
+function mbpsInputVal(bps) {
+  if (!bps || bps <= 0) return '';
+  const mb = bps / MB_BYTES;
+  return mb >= 10 ? String(Math.round(mb * 10) / 10) : String(Math.round(mb * 100) / 100);
+}
+function parseMbpsToBps(raw) {
+  const s = String(raw ?? '').trim();
+  if (!s) return null;
+  const n = Number(s);
+  if (!Number.isFinite(n) || n < 0) return Number.NaN;
+  if (n === 0) return null;
+  return Math.max(1, Math.round(n * MB_BYTES));
+}
+function fmtCapTag(dlBps, ulBps) {
+  const parts = [];
+  if (dlBps) parts.push(`↓${mbpsInputVal(dlBps)} MB/s`);
+  if (ulBps) parts.push(`↑${mbpsInputVal(ulBps)} MB/s`);
+  return parts.join(' · ');
+}
+function torrentLimitControl(model) {
+  if (!model?.local || !model.shareable) return '';
+  if (!model.seeded_only && !model.can_seed_files) return '';
+  const lim = model.torrent_limit ?? { download_bps: null, upload_bps: null };
+  const hasCap = Boolean(lim.download_bps || lim.upload_bps);
+  return `<div class="strip" style="flex-wrap:wrap;gap:8px">
+    <span class="muted">Torrent speed caps (MB/s):</span>
+    <label class="field"><span>↓ Max DL</span><input id="torrent-dl-limit" type="number" step="0.1" min="0" style="width:88px" placeholder="Unlimited" value="${esc(mbpsInputVal(lim.download_bps))}"></label>
+    <label class="field"><span>↑ Max UL</span><input id="torrent-ul-limit" type="number" step="0.1" min="0" style="width:88px" placeholder="Unlimited" value="${esc(mbpsInputVal(lim.upload_bps))}"></label>
+    <button type="button" class="btn btn-sm" data-set-torrent-limit="${esc(model.name)}">Save caps</button>
+    ${hasCap ? `<button type="button" class="btn btn-sm" data-clear-torrent-limit="${esc(model.name)}">Unlimited</button>` : ''}
+  </div>`;
+}
+async function saveTorrentLimit(control, target, { download_bps = null, upload_bps = null } = {}) {
+  const model = typeof target === 'string'
+    ? (allModels().find(m => m.local && (m.name === target || m.repository === target || m.converted_from === target)) ?? { name: target })
+    : target;
+  if (!model?.name) return;
+  const aliasSet = new Set([model.name, model.repository, model.converted_from].filter(Boolean).map(v => String(v).toLowerCase()));
+  const next = {};
+  for (const [k, v] of Object.entries(state.settings.torrent_limits ?? {})) {
+    if (!aliasSet.has(String(k).toLowerCase())) next[k] = v;
+  }
+  const entry = {};
+  if (download_bps && download_bps > 0) entry.download_bps = Math.round(download_bps);
+  if (upload_bps && upload_bps > 0) entry.upload_bps = Math.round(upload_bps);
+  if (Object.keys(entry).length) next[model.name] = entry;
+  await saveSharing(control, { torrent_limits: next });
+}
+function promptTorrentLimits(_control, key, curDlBps = null, curUlBps = null) {
+  openModal(`
+    <h2>Torrent speed limits</h2>
+    <p class="muted" style="margin:0 0 12px">Set per-torrent bandwidth caps for <code>${esc(key)}</code>. Leave a field blank or <code>0</code> for unlimited speed.</p>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px">
+      <label class="field"><span>↓ Max download (MB/s)</span><input id="m-tor-dl" type="number" step="0.1" min="0" placeholder="Unlimited" value="${esc(mbpsInputVal(curDlBps))}"></label>
+      <label class="field"><span>↑ Max upload (MB/s)</span><input id="m-tor-ul" type="number" step="0.1" min="0" placeholder="Unlimited" value="${esc(mbpsInputVal(curUlBps))}"></label>
+    </div>
+    <p id="m-tor-err" class="state" data-tone="err" hidden style="margin:0 0 10px"></p>
+    <div class="modal-actions" style="display:flex;gap:8px;justify-content:flex-end">
+      <button type="button" class="btn" id="m-tor-cancel">Cancel</button>
+      <button type="button" class="btn" id="m-tor-clear">Unlimited</button>
+      <button type="button" class="btn btn-primary" id="m-tor-save">Save caps</button>
+    </div>
+  `, true);
+  $('m-tor-dl')?.focus();
+  $('m-tor-cancel')?.addEventListener('click', () => closeModal());
+  $('m-tor-clear')?.addEventListener('click', async () => {
+    await saveTorrentLimit($('m-tor-clear'), key, { download_bps: null, upload_bps: null });
+    closeModal();
+  });
+  $('m-tor-save')?.addEventListener('click', async () => {
+    const dlBps = parseMbpsToBps($('m-tor-dl')?.value);
+    const ulBps = parseMbpsToBps($('m-tor-ul')?.value);
+    if (Number.isNaN(dlBps) || Number.isNaN(ulBps)) {
+      const err = $('m-tor-err');
+      if (err) { err.textContent = 'Enter a non-negative number in MB/s (or leave blank for Unlimited).'; err.hidden = false; }
+      return;
+    }
+    await saveTorrentLimit($('m-tor-save'), key, { download_bps: dlBps, upload_bps: ulBps });
+    closeModal();
+  });
+}
+
 // Tells the owner of a copy few peers hold that many hold another one of the same name. Nothing is fetched for them.
 function copyNote({ better_supported: copy }) {
   if (!copy) return '';
@@ -3192,17 +3307,27 @@ function transfersPanel(row) {
         : '<span class="tag" data-tone="peer" title="Direct encrypted P2P transfer over iroh QUIC">iroh QUIC</span>';
     let progress;
     let action;
+    const dlKey = dl.repo || dl.name || '';
+    const capText = dl.source === 'pirateface' ? fmtCapTag(dl.download_limit_bps, dl.upload_limit_bps) : '';
+    const limitBtn = dl.source === 'pirateface' && dlKey
+      ? `<button type="button" class="btn btn-sm" data-dl-speed-limit="${esc(dlKey)}" data-dl-cur-dl="${dl.download_limit_bps || ''}" data-dl-cur-ul="${dl.upload_limit_bps || ''}" title="Set per-torrent download &amp; upload speed limits">${capText ? esc(capText) : 'Speed cap'}</button> `
+      : '';
     if (isActiveDownload(dl)) {
       const label = dl.status === 'verifying' ? 'Verifying…' : `${pct}%`;
       const tone = dl.status === 'verifying' ? ' data-tone="warn"' : '';
       progress = `<span class="bar"${tone}><i style="width:${dl.status === 'verifying' ? 100 : pct}%"></i><span>${esc(label)}</span></span>`;
-      action = `<button type="button" class="btn btn-sm" data-download-cancel="${esc(dl.model_id)}">Cancel</button>`;
+      action = `${limitBtn}<button type="button" class="btn btn-sm" data-download-cancel="${esc(dl.model_id)}">Cancel</button>`;
     } else if (dl.status === 'completed') {
       const canLoad = typeof dl.path === 'string' && dl.path.toLowerCase().endsWith('.gguf');
-      progress = `<span class="bar"><i style="width:100%"></i><span>Seeding 100%</span></span>`;
+      const unseededList = (state?.settings?.unseeded_models ?? []).map(v => String(v).toLowerCase());
+      const dlPaused = Boolean(dlKey && unseededList.includes(dlKey.toLowerCase())) || Boolean(dl.name && unseededList.includes(dl.name.toLowerCase()));
+      const globalOff = !state?.settings?.share_model_files;
+      const seedLabel = dlPaused ? 'Paused 100%' : globalOff ? 'Saved 100%' : 'Seeding 100%';
+      progress = `<span class="bar"${dlPaused ? ' data-tone="warn"' : ''}><i style="width:100%"></i><span>${seedLabel}</span></span>`;
       const loadBtn = canLoad ? `<button type="button" class="btn btn-sm btn-primary" data-managed-start="${esc(dl.path)}">▶ Load</button> ` : '';
+      const seedToggleBtn = dlKey ? `<button type="button" class="btn btn-sm" data-dl-toggle-seed="${esc(dlKey)}" data-dl-seed-enable="${dlPaused ? '1' : '0'}" title="${dlPaused ? 'Resume BitTorrent & P2P seeding for this model' : 'Pause BitTorrent & P2P seeding for this model'}">${dlPaused ? 'Resume seed' : 'Pause seed'}</button> ` : '';
       const delBtn = dl.path ? ` <button type="button" class="btn btn-sm btn-danger" data-delete-model-path="${esc(dl.path)}" data-delete-model-id="${esc(dl.model_id)}" data-delete-model-label="${esc(dl.name)}" data-delete-model-size="${dl.total_bytes || 0}" title="Delete model files from disk">Delete</button>` : '';
-      action = `${loadBtn}<button type="button" class="btn btn-sm" data-copy="${esc(dl.path)}">Copy path</button>${delBtn} <button type="button" class="btn btn-sm" data-download-dismiss="${esc(dl.model_id)}">Dismiss</button>`;
+      action = `${loadBtn}${seedToggleBtn}${limitBtn}<button type="button" class="btn btn-sm" data-copy="${esc(dl.path)}">Copy path</button>${delBtn} <button type="button" class="btn btn-sm" data-download-dismiss="${esc(dl.model_id)}">Dismiss</button>`;
     } else {
       progress = `<span class="state" data-tone="${dl.status === 'failed' ? 'err' : ''}">${dl.status === 'failed' ? esc(dl.error ?? 'Failed') : 'Canceled'}</span>`;
       action = `<button type="button" class="btn btn-sm" data-download-dismiss="${esc(dl.model_id)}">Dismiss</button>`;
@@ -3242,22 +3367,26 @@ const MODEL_TABS = {
     if (model.seeded_only) {
       const seedNote = !model.shareable
         ? `Stored in your models folder. Its license (${esc(model.license.license)}) does not allow sharing.`
-        : !state.settings.share_model_files || !state.settings.seed_models_dir
-          ? 'Stored in your models folder. Enable file seeding in Settings → Sharing to seed it to peers over iroh QUIC.'
-          : model.seeding_publicly
-            ? 'Seeding directly from your models folder over iroh QUIC (no inference engine needed).'
-            : model.seeding
-              ? 'Seeding from your models folder to your private groups only.'
-              : 'Stored in your models folder, not seeded publicly yet because its license does not clearly allow public sharing.';
+        : model.seeding_disabled
+          ? 'Stored in your models folder. Torrent & P2P seeding is paused for this model.'
+          : !state.settings.share_model_files || !state.settings.seed_models_dir
+            ? 'Stored in your models folder. Enable file seeding in Settings → Sharing to seed it to peers.'
+            : model.bt_seed?.active
+              ? `Seeding via BitTorrent (${plural(model.bt_seed.peers, 'peer')}${model.bt_seed.upload_bps ? ` · ${fmtSize(model.bt_seed.upload_bps)}/s` : ''}) and iroh QUIC.`
+              : model.seeding_publicly
+                ? 'Seeding directly from your models folder over BitTorrent & iroh QUIC (no inference engine needed).'
+                : model.seeding
+                  ? 'Seeding from your models folder to your private groups only.'
+                  : 'Stored in your models folder, not seeded publicly yet because its license does not clearly allow public sharing.';
       const overrideBox = model.shareable && model.license.sharing === 'unknown'
         ? `<label class="choice"><input type="checkbox" data-public-override="${esc(model.name)}"${model.public_override ? ' checked' : ''}><span class="choice-main"><strong>Seed on the public network anyway</strong><span>Its license doesn’t clearly allow public sharing. Turn this on only if you know you have the right to seed these weights.</span></span></label>`
         : '';
-      sharing = `<div class="strip"><span>${seedNote}</span><span class="spacer"></span>${deleteBtn}</div>${overrideBox}`;
+      sharing = `<div class="strip"><span>${seedNote}</span><span class="spacer"></span>${deleteBtn}</div>${torrentSeedingControl(model)}${torrentLimitControl(model)}${overrideBox}`;
     } else if (model.local) {
       // A model its owner shares that cannot be shared leaves nothing to tick in the list: taking the request back is offered here.
       const keep = model.share_requested && shareState(model).box === null
         ? `<button class="btn" data-unshare="${esc(model.name)}">Keep it private</button>` : '';
-      sharing = `<div class="strip"><span>${sharingNote(model)}</span>${keep}${deleteBtn ? `<span class="spacer"></span>${deleteBtn}` : ''}</div>${publicOverrideControl(model)}${copyNote(model)}`;
+      sharing = `<div class="strip"><span>${sharingNote(model)}</span>${keep}${deleteBtn ? `<span class="spacer"></span>${deleteBtn}` : ''}</div>${torrentSeedingControl(model)}${torrentLimitControl(model)}${publicOverrideControl(model)}${copyNote(model)}`;
     }
     const dlHtml = !model.local ? downloadControl(model) : '';
     const downloadBanner = dlHtml ? `<div class="strip">${dlHtml}</div>` : '';
@@ -3343,9 +3472,18 @@ function shareCell(model) {
   if (!model.local) return '<span class="muted">—</span>';
   if (model.seeded_only) {
     if (!model.shareable) return '<span class="state" data-tone="kept">Can’t seed</span>';
-    if (model.seeding_publicly) return '<span class="state" data-tone="ok">Seeding</span>';
-    if (model.seeding) return '<span class="state" data-tone="kept">Swarms only</span>';
-    return '<span class="state" data-tone="unverified" title="Select this row to allow public seeding">On disk</span>';
+    const seedOn = !model.seeding_disabled;
+    const globalOff = !state.settings.share_model_files || !state.settings.seed_models_dir;
+    const onTitle = globalOff
+      ? 'Global file seeding is off in Settings → Sharing'
+      : model.bt_seed?.active
+        ? `Seeding via BitTorrent (${plural(model.bt_seed.peers, 'peer')}${model.bt_seed.upload_bps ? ` · ${fmtSize(model.bt_seed.upload_bps)}/s` : ''}) & P2P`
+        : 'Seed this model over BitTorrent & P2P';
+    const onLabel = seedOn && (model.bt_seed?.active || model.seeding_publicly) ? 'Seeding' : 'Seed';
+    return `<span class="share-seg" data-seed-model="${esc(model.name)}" role="group" aria-label="Torrent seeding for ${esc(model.name)}">
+      <button type="button" data-seed-mode="off" aria-pressed="${!seedOn}" title="Stop seeding this model">Off</button>
+      <button type="button" data-seed-mode="on" aria-pressed="${seedOn}" data-tone="${seedOn && !globalOff ? 'ok' : ''}" title="${esc(onTitle)}">${onLabel}</button>
+    </span>`;
   }
   const sharing = shareState(model);
   if (sharing.box === null) {
@@ -3667,13 +3805,17 @@ function showRowMenu(x, y, row) {
   const chatable = canChatRow(row);
   const canShare = row.local && (row.listing ? shareableCopies(row).length > 0 : shareState(row).box !== null);
   const isShared = row.local && (row.listing ? shareableCopies(row).every(c => c.share_requested) : Boolean(row.share_requested));
+  const canSeedToggle = row.local && !row.listing && row.shareable && (row.seeded_only || row.can_seed_files);
+  const isSeedEnabled = canSeedToggle && !row.seeding_disabled;
   const hubRepo = row.listing?.base ?? (row.converted_from || row.repository || (row.fingerprint?.kind === REVISION_KIND ? row.fingerprint.value.split('@')[0] : null));
   const canDownload = !row.local && !row.listing && row.downloadable && !isActiveDownload(downloadOf(row.model_id));
   const items = [
     chatable ? `<button type="button" class="ctx-item primary" role="menuitem" data-row-act="chat"><span>▶ Chat with model</span><span class="ctx-kbd">↵</span></button>` : '',
     canDownload ? `<button type="button" class="ctx-item" role="menuitem" data-row-act="download"><span>↓ Download P2P${row.file_bytes ? ` (${esc(fmtSize(row.file_bytes))})` : ''}</span></button>` : '',
     canShare ? `<button type="button" class="ctx-item" role="menuitem" data-row-act="toggle-share"><span>${isShared ? 'Make private' : 'Share with peers'}</span><span class="ctx-kbd">Space</span></button>` : '',
-    (chatable || canShare || canDownload) ? '<div class="ctx-sep"></div>' : '',
+    canSeedToggle ? `<button type="button" class="ctx-item" role="menuitem" data-row-act="toggle-seed"><span>${isSeedEnabled ? 'Pause torrent seeding' : 'Enable torrent seeding'}</span></button>` : '',
+    canSeedToggle ? `<button type="button" class="ctx-item" role="menuitem" data-row-act="torrent-limits"><span>Set torrent speed limits…</span></button>` : '',
+    (chatable || canShare || canSeedToggle || canDownload) ? '<div class="ctx-sep"></div>' : '',
     `<button type="button" class="ctx-item" role="menuitem" data-row-act="copy-id" data-val="${esc(target)}"><span>Copy API model ID</span></button>`,
     !row.listing && row.verified ? `<button type="button" class="ctx-item" role="menuitem" data-row-act="copy-fp" data-val="${esc(fullFingerprint(row.fingerprint))}"><span>Copy fingerprint</span></button>` : '',
     `<button type="button" class="ctx-item" role="menuitem" data-row-act="api"><span>Show API snippet</span></button>`,
@@ -3732,6 +3874,13 @@ $('row-menu').addEventListener('click', e => {
   } else if (act === 'toggle-share') {
     const tr = $('models-tbody').querySelector(`tr[data-key="${CSS.escape(rowKey(row))}"]`);
     toggleRowSharing(row, tr?.querySelector('[data-share], [data-share-group]') ?? null);
+  } else if (act === 'toggle-seed' && row.local && !row.listing) {
+    setModelSeeding(null, row, Boolean(row.seeding_disabled));
+  } else if (act === 'torrent-limits' && row.local && !row.listing) {
+    modelTab = 'general';
+    modelsPaneControl.expand();
+    renderModelSelection();
+    $('torrent-dl-limit')?.focus();
   } else if (act === 'delete' && row.deletable) {
     deleteLocalModelAction({
       modelId: row.model_id,
@@ -4742,6 +4891,22 @@ $('discover-detail').addEventListener('click', async e => {
   if (startManaged) return managedEngineAction('/api/managed-engine/start', { model_path: startManaged.dataset.managedStart }, startManaged);
   const cancel = e.target.closest('[data-download-cancel]');
   if (cancel) return modelDownloadAction('/api/models/download/cancel', cancel.dataset.downloadCancel, cancel);
+  const dlLimit = e.target.closest('[data-dl-speed-limit]');
+  if (dlLimit) {
+    return promptTorrentLimits(
+      dlLimit,
+      dlLimit.dataset.dlSpeedLimit,
+      Number(dlLimit.dataset.dlCurDl) || null,
+      Number(dlLimit.dataset.dlCurUl) || null,
+    );
+  }
+  const dlSeed = e.target.closest('[data-dl-toggle-seed]');
+  if (dlSeed) {
+    const key = dlSeed.dataset.dlToggleSeed;
+    const enable = dlSeed.dataset.dlSeedEnable === '1';
+    const match = allModels().find(m => m.local && (m.name === key || m.repository === key || m.converted_from === key));
+    return setModelSeeding(dlSeed, match ?? { name: key }, enable);
+  }
   const dismiss = e.target.closest('[data-download-dismiss]');
   if (dismiss) return modelDownloadAction('/api/models/download/dismiss', dismiss.dataset.downloadDismiss, dismiss);
   const inspectHf = e.target.closest('[data-discover-inspect-hf]');
@@ -4967,6 +5132,17 @@ function chatWith(target) {
 }
 
 $('models-tbody').addEventListener('click', async e => {
+  const seedBtn = e.target.closest('[data-seed-mode]');
+  if (seedBtn) {
+    e.stopPropagation();
+    const seg = seedBtn.closest('[data-seed-model]');
+    const name = seg?.dataset.seedModel;
+    const mode = seedBtn.dataset.seedMode;
+    if (!name || !mode) return;
+    const model = allModels().find(m => m.local && m.name === name);
+    if (model) await setModelSeeding(seedBtn, model, mode === 'on');
+    return;
+  }
   const modeBtn = e.target.closest('[data-share-mode]');
   if (modeBtn) {
     e.stopPropagation();
@@ -5161,6 +5337,13 @@ function typedPrice(fields) {
 }
 
 $('model-pane').addEventListener('change', e => {
+  const seedBox = e.target.closest('[data-toggle-seed]');
+  if (seedBox) {
+    const name = seedBox.dataset.toggleSeed;
+    const model = allModels().find(m => m.local && m.name === name);
+    if (model) return setModelSeeding(seedBox, model, seedBox.checked);
+    return;
+  }
   const override = e.target.closest('[data-public-override]');
   if (override) {
     const name = override.dataset.publicOverride;
@@ -5202,8 +5385,39 @@ $('model-pane').addEventListener('click', e => {
   if (startHf) return modelDownloadAction('/api/models/download', startHf.dataset.downloadHf, startHf, { allow_hf_fallback: true });
   const cancelDl = e.target.closest('[data-download-cancel]');
   if (cancelDl) return modelDownloadAction('/api/models/download/cancel', cancelDl.dataset.downloadCancel, cancelDl);
+  const dlLimit = e.target.closest('[data-dl-speed-limit]');
+  if (dlLimit) {
+    return promptTorrentLimits(
+      dlLimit,
+      dlLimit.dataset.dlSpeedLimit,
+      Number(dlLimit.dataset.dlCurDl) || null,
+      Number(dlLimit.dataset.dlCurUl) || null,
+    );
+  }
+  const dlSeed = e.target.closest('[data-dl-toggle-seed]');
+  if (dlSeed) {
+    const key = dlSeed.dataset.dlToggleSeed;
+    const enable = dlSeed.dataset.dlSeedEnable === '1';
+    const match = allModels().find(m => m.local && (m.name === key || m.repository === key || m.converted_from === key));
+    return setModelSeeding(dlSeed, match ?? { name: key }, enable);
+  }
   const dismissDl = e.target.closest('[data-download-dismiss]');
   if (dismissDl) return modelDownloadAction('/api/models/download/dismiss', dismissDl.dataset.downloadDismiss, dismissDl);
+  const setLimit = e.target.closest('[data-set-torrent-limit]');
+  if (setLimit) {
+    const dlBps = parseMbpsToBps($('torrent-dl-limit')?.value);
+    const ulBps = parseMbpsToBps($('torrent-ul-limit')?.value);
+    if (Number.isNaN(dlBps) || Number.isNaN(ulBps)) {
+      modelsError = 'Torrent speed caps must be non-negative numbers in MB/s (or blank for Unlimited).';
+      renderModels();
+      return;
+    }
+    return saveTorrentLimit(setLimit, setLimit.dataset.setTorrentLimit, { download_bps: dlBps, upload_bps: ulBps });
+  }
+  const clearLimit = e.target.closest('[data-clear-torrent-limit]');
+  if (clearLimit) {
+    return saveTorrentLimit(clearLimit, clearLimit.dataset.clearTorrentLimit, { download_bps: null, upload_bps: null });
+  }
   const price = e.target.closest('[data-set-price]');
   if (price) {
     const fields = PRICE_PARTS.map(([part]) => $(`model-price-${part}`));

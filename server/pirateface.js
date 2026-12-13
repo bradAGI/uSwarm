@@ -478,6 +478,10 @@ export class PirateFaceManager extends EventEmitter {
   #modelsDirFn;
   #onModelReady;
   #maySeed;
+  #isModelUnseeded;
+  #getTorrentLimits;
+  #ThrottleGroupCtor = null;
+  #torrentThrottles = new Map(); // torrent -> { down, up, keys }
   #createClient;
   #createDht;
   #udpScraper;
@@ -521,6 +525,8 @@ export class PirateFaceManager extends EventEmitter {
     modelsDir,
     onModelReady = null,
     maySeed = () => false,
+    isModelUnseeded = () => false,
+    getTorrentLimits = () => ({}),
     createClient = null,
     createDht = null,
     udpScraper = null,
@@ -531,6 +537,8 @@ export class PirateFaceManager extends EventEmitter {
     this.#modelsDirFn = typeof modelsDir === 'function' ? modelsDir : () => resolve(modelsDir);
     this.#onModelReady = onModelReady;
     this.#maySeed = maySeed;
+    this.#isModelUnseeded = isModelUnseeded;
+    this.#getTorrentLimits = getTorrentLimits;
     this.#createClient = createClient;
     this.#createDht = createDht;
     // In offline tests injecting createDht, disable real UDP tracker unless explicitly provided.
@@ -686,29 +694,132 @@ export class PirateFaceManager extends EventEmitter {
     };
   }
 
+  #limitForKeys(keys = []) {
+    const map = this.#getTorrentLimits?.() || {};
+    const entries = Object.entries(map);
+    if (!entries.length) return { upload_bps: null, download_bps: null };
+    const cleanKeys = keys.filter(Boolean).map(k => String(k).toLowerCase());
+    if (!cleanKeys.length) return { upload_bps: null, download_bps: null };
+    for (const [k, v] of entries) {
+      if (cleanKeys.includes(String(k).toLowerCase()) && v && typeof v === 'object') {
+        return {
+          upload_bps: Number.isSafeInteger(v.upload_bps) && v.upload_bps > 0 ? v.upload_bps : null,
+          download_bps: Number.isSafeInteger(v.download_bps) && v.download_bps > 0 ? v.download_bps : null,
+        };
+      }
+    }
+    return { upload_bps: null, download_bps: null };
+  }
+
+  async #loadThrottleGroupCtor() {
+    if (this.#ThrottleGroupCtor !== null) return this.#ThrottleGroupCtor;
+    try {
+      const mod = await import('speed-limiter');
+      this.#ThrottleGroupCtor = mod.ThrottleGroup || false;
+    } catch {
+      this.#ThrottleGroupCtor = false;
+    }
+    return this.#ThrottleGroupCtor;
+  }
+
+  async #attachPerTorrentThrottle(torrent, keys = []) {
+    if (!torrent || this.#torrentThrottles.has(torrent)) return;
+    const ThrottleGroup = await this.#loadThrottleGroupCtor();
+    if (!ThrottleGroup) return;
+    const limit = this.#limitForKeys(keys);
+    const down = new ThrottleGroup({ rate: limit.download_bps || 0, enabled: Boolean(limit.download_bps) });
+    const up = new ThrottleGroup({ rate: limit.upload_bps || 0, enabled: Boolean(limit.upload_bps) });
+    const groups = { down, up, keys: [...keys.filter(Boolean)] };
+    this.#torrentThrottles.set(torrent, groups);
+
+    const bindPeer = peer => {
+      if (!peer || peer.destroyed || peer.throttleGroups === groups) return;
+      peer.throttleGroups = groups;
+      if (peer.connected && peer.wire && peer.conn && typeof peer.clearPipes === 'function' && typeof peer.setThrottlePipes === 'function') {
+        try {
+          peer.clearPipes();
+          peer.setThrottlePipes();
+        } catch {}
+      }
+    };
+    if (typeof torrent._registerPeer === 'function' && !torrent._uswarmThrottleWrapped) {
+      const origRegister = torrent._registerPeer.bind(torrent);
+      torrent._registerPeer = newPeer => {
+        bindPeer(newPeer);
+        return origRegister(newPeer);
+      };
+      torrent._uswarmThrottleWrapped = true;
+    }
+    if (torrent._peers && typeof torrent._peers.values === 'function') {
+      for (const peer of torrent._peers.values()) bindPeer(peer);
+    }
+  }
+
+  #applyTorrentThrottle(torrent, keys = null) {
+    const groups = torrent ? this.#torrentThrottles.get(torrent) : null;
+    if (!groups) return;
+    if (keys) groups.keys = [...new Set([...groups.keys, ...keys.filter(Boolean)])];
+    const limit = this.#limitForKeys(groups.keys);
+    if (limit.download_bps) {
+      groups.down.setRate(limit.download_bps);
+      groups.down.setEnabled(true);
+    } else {
+      groups.down.setEnabled(false);
+    }
+    if (limit.upload_bps) {
+      groups.up.setRate(limit.upload_bps);
+      groups.up.setEnabled(true);
+    } else {
+      groups.up.setEnabled(false);
+    }
+  }
+
+  #destroyTorrentThrottle(torrent) {
+    const groups = torrent ? this.#torrentThrottles.get(torrent) : null;
+    if (!groups) return;
+    this.#torrentThrottles.delete(torrent);
+    try { groups.down.destroy(); } catch {}
+    try { groups.up.destroy(); } catch {}
+  }
+
+  syncTorrentLimits() {
+    for (const job of this.#downloads.values()) {
+      if (job.torrent) this.#applyTorrentThrottle(job.torrent, [job.repo, job.name, job.infohash]);
+    }
+    for (const rec of this.#seeds.values()) {
+      if (rec.torrent) this.#applyTorrentThrottle(rec.torrent, [rec.repo, rec.name, rec.infohash]);
+    }
+    this.emit('changed');
+  }
+
   listDownloads() {
-    return [...this.#downloads.values()].map(job => ({
-      model_id: job.id,
-      name: job.name,
-      repo: job.repo,
-      infohash: job.infohash,
-      magnet: job.magnet,
-      source: 'pirateface',
-      status: job.status === 'done' ? 'completed' : job.status === 'metadata' ? 'downloading' : job.status,
-      phase: job.status,
-      total_bytes: job.total_bytes,
-      downloaded_bytes: job.received_bytes,
-      bytes_per_second: job.rate_bps,
-      upload_bps: job.upload_bps,
-      peers: job.peers,
-      seeders: job.seeders ?? null,
-      leechers: job.leechers ?? null,
-      files_done: job.files_done,
-      files_total: job.files_total,
-      path: job.saved_path,
-      error: job.error,
-      started_at: job.started_at,
-    }));
+    return [...this.#downloads.values()].map(job => {
+      const limit = this.#limitForKeys([job.repo, job.name, job.infohash]);
+      return {
+        model_id: job.id,
+        name: job.name,
+        repo: job.repo,
+        infohash: job.infohash,
+        magnet: job.magnet,
+        source: 'pirateface',
+        status: job.status === 'done' ? 'completed' : job.status === 'metadata' ? 'downloading' : job.status,
+        phase: job.status,
+        total_bytes: job.total_bytes,
+        downloaded_bytes: job.received_bytes,
+        bytes_per_second: job.rate_bps,
+        upload_bps: job.upload_bps,
+        upload_limit_bps: limit.upload_bps,
+        download_limit_bps: limit.download_bps,
+        peers: job.peers,
+        seeders: job.seeders ?? null,
+        leechers: job.leechers ?? null,
+        files_done: job.files_done,
+        files_total: job.files_total,
+        path: job.saved_path,
+        error: job.error,
+        started_at: job.started_at,
+      };
+    });
   }
 
   async #ensureDht() {
@@ -1461,6 +1572,7 @@ export class PirateFaceManager extends EventEmitter {
       destroyStoreOnDestroy: false,
     });
     job.torrent = torrent;
+    await this.#attachPerTorrentThrottle(torrent, [resolvedRepo, job.name, infohash]);
 
     torrent.on('metadata', () => {
       if (job.status === 'canceled') return;
@@ -1616,6 +1728,7 @@ export class PirateFaceManager extends EventEmitter {
     job.rate_bps = 0;
     job.upload_bps = 0;
     if (job.torrent && this.#client) {
+      this.#destroyTorrentThrottle(job.torrent);
       try {
         this.#client.remove(job.torrent, { destroyStore: true });
       } catch {}
@@ -1642,8 +1755,9 @@ export class PirateFaceManager extends EventEmitter {
   // Zero-copy BitTorrent seeding: links a verified local model folder/file into a seed directory
   // matching the PirateFace torrent layout and attaches it in verify-only mode (all pieces deselected
   // so it ONLY uploads verified pieces and never downloads extra data).
-  async seedLocalModel({ repo, path: localPath, torrentSource = null } = {}) {
+  async seedLocalModel({ repo, name = null, path: localPath, torrentSource = null } = {}) {
     if (this.#closed || !this.#maySeed() || !repo || !localPath) return false;
+    if (this.#isModelUnseeded({ repo, name, path: localPath })) return false;
     if (this.#seeds.size >= MAX_AUTO_SEEDS) return false;
     const entry = this.getEntry(repo);
     const info = entry ? { infohash: entry.infohash, magnet: entry.magnet, torrentUrl: null } : await this.lookupRepo(repo);
@@ -1670,6 +1784,7 @@ export class PirateFaceManager extends EventEmitter {
     const seedRec = {
       infohash,
       repo,
+      name,
       path: localPath,
       linkDir,
       torrent: null,
@@ -1684,6 +1799,7 @@ export class PirateFaceManager extends EventEmitter {
         destroyStoreOnDestroy: false,
       });
       seedRec.torrent = torrent;
+      await this.#attachPerTorrentThrottle(torrent, [repo, name, infohash]);
 
       torrent.on('metadata', async () => {
         if (!this.#seeds.has(infohash) || this.#closed || !this.#maySeed()) {
@@ -1734,6 +1850,7 @@ export class PirateFaceManager extends EventEmitter {
     if (!rec) return;
     this.#seeds.delete(infohash);
     if (rec.torrent && this.#client) {
+      this.#destroyTorrentThrottle(rec.torrent);
       try {
         this.#client.remove(rec.torrent, { destroyStore: false });
       } catch {}
@@ -1763,19 +1880,41 @@ export class PirateFaceManager extends EventEmitter {
     }
   }
 
+  seedStatusFor(repo, localPath = null) {
+    const repoLower = repo ? String(repo).toLowerCase() : '';
+    const normPath = localPath ? resolve(localPath) : '';
+    for (const rec of this.#seeds.values()) {
+      const repoHit = repoLower && rec.repo && rec.repo.toLowerCase() === repoLower;
+      const pathHit = normPath && rec.path && resolve(rec.path) === normPath;
+      if (repoHit || pathHit) {
+        return {
+          active: true,
+          infohash: rec.infohash,
+          upload_bps: rec.upload_bps || 0,
+          peers: rec.peers || 0,
+        };
+      }
+    }
+    return null;
+  }
+
   // Reconciles active BitTorrent seeds with current sharing/privacy settings & local library models.
   async syncSeeding(localModels = []) {
     if (this.#closed || !this.#maySeed()) {
-      this.#stopAllSeeds();
+      for (const torrent of [...this.#torrentThrottles.keys()]) {
+      this.#destroyTorrentThrottle(torrent);
+    }
+    this.#stopAllSeeds();
       return;
     }
     const want = new Map();
     for (const m of localModels) {
-      if (!m?.repo || !m?.path || m.shareable === false) continue;
+      if (!m?.repo || !m?.path || m.shareable === false || m.unseeded === true) continue;
+      if (this.#isModelUnseeded({ repo: m.repo, path: m.path, name: m.name })) continue;
       const entry = this.getEntry(m.repo);
       if (!entry) continue;
       if (!want.has(entry.infohash) && want.size < MAX_AUTO_SEEDS) {
-        want.set(entry.infohash, { repo: entry.repo, path: m.path });
+        want.set(entry.infohash, { repo: entry.repo, name: m.name || null, path: m.path });
       }
     }
     for (const hash of [...this.#seeds.keys()]) {
@@ -1810,6 +1949,9 @@ export class PirateFaceManager extends EventEmitter {
     this.#dhtInFlight.clear();
     this.#dhtWatched.clear();
     this.#dhtRetries.clear();
+    for (const torrent of [...this.#torrentThrottles.keys()]) {
+      this.#destroyTorrentThrottle(torrent);
+    }
     this.#stopAllSeeds();
     for (const job of this.#downloads.values()) {
       if (job.torrent && this.#client) {

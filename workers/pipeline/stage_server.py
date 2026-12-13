@@ -287,7 +287,8 @@ class StageServer:
                     else (
                         "truncate_to", "compact_tree", "tree_parents", "tree_tokens", "draft_ids",
                         "temperature", "top_p", "seed", "eagle3_k", "eagle3_lookahead_k", "eagle3_tree",
-                        "eagle3_prompt_tail", "eos_token_ids", "lookahead", "expect_kv_len",
+                        "eagle3_prompt_tail", "eagle3_adaptive", "eagle3_min_prob", "eagle3_max_k",
+                        "eos_token_ids", "lookahead", "expect_kv_len",
                         "prefix_restore", "save_prefix_id", "prefill_only",
                     )
                 )
@@ -309,7 +310,8 @@ class StageServer:
                         for passthrough in (
                             "truncate_to", "compact_tree", "tree_parents", "tree_tokens", "draft_ids",
                             "temperature", "top_p", "seed", "eagle3_k", "eagle3_lookahead_k", "eagle3_tree",
-                            "eagle3_prompt_tail", "eos_token_ids", "lookahead", "expect_kv_len",
+                            "eagle3_prompt_tail", "eagle3_adaptive", "eagle3_min_prob", "eagle3_max_k",
+                            "eos_token_ids", "lookahead", "expect_kv_len",
                             "prefix_restore", "save_prefix_id", "prefill_only",
                         ):
                             if passthrough in meta and meta[passthrough] is not None:

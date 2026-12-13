@@ -185,6 +185,7 @@ export class Sidecar extends EventEmitter {
       .map(model => {
         const license = this.#licenses(model);
         const localPath = this.#managedPathOf(model);
+        const repo = model.facts?.repository || model.facts?.converted_from || null;
         return {
           ...model,
           license,
@@ -192,6 +193,10 @@ export class Sidecar extends EventEmitter {
           public_override: this.#settings.get('public_override').includes(model.name),
           seeding: this.#network.seeds(model),
           seeding_publicly: this.#network.seedsPublicly(model),
+          seeding_disabled: this.#isModelUnseeded(model),
+          torrent_limit: this.#torrentLimitOf(model),
+          bt_seed: this.#pirateface?.seedStatusFor(repo, localPath || model.facts?.source?.path) ?? null,
+          can_seed_files: Boolean(mayShare(license)),
           local_path: localPath,
           deletable: Boolean(localPath),
         };
@@ -276,6 +281,9 @@ export class Sidecar extends EventEmitter {
     const typicalPrice = served?.typical_price ?? null;
     const supportersOf = offers => offers.map(({ peer_id, standing }) => ({ peer_id, standing }));
     const localPath = this.#managedPathOf(model);
+    const repo = model.facts?.repository || model.facts?.converted_from || null;
+    const sourcePath = localPath || model.facts?.source?.path || null;
+    const btSeed = this.#pirateface?.seedStatusFor(repo, sourcePath) ?? null;
     return {
       ...model,
       loaded: this.#loaded.of(model),
@@ -283,6 +291,10 @@ export class Sidecar extends EventEmitter {
       shared: this.#network.offers(model),
       shared_publicly: this.#network.offersPublicly(model),
       public_override: this.#settings.get('public_override').includes(model.name),
+      seeding_disabled: this.#isModelUnseeded(model),
+      torrent_limit: this.#torrentLimitOf(model),
+      bt_seed: btSeed,
+      can_seed_files: Boolean(mayShare(license) && (sourcePath || btSeed || (repo && this.#pirateface?.getEntry?.(repo)))),
       local_path: localPath,
       deletable: Boolean(localPath),
       price,
@@ -481,9 +493,70 @@ export class Sidecar extends EventEmitter {
       || before.pipeline_helper !== after.pipeline_helper
       || before.pipeline_max_vram_gb !== after.pipeline_max_vram_gb
       || before.pipeline_max_shard_cache_gb !== after.pipeline_max_shard_cache_gb
+      || !isDeepStrictEqual(before.unseeded_models, after.unseeded_models)
+      || before.share_model_files !== after.share_model_files
+      || before.seed_models_dir !== after.seed_models_dir
+      || !isDeepStrictEqual(before.public_override, after.public_override)
     ) this.#network.republish();
+    if (
+      !isDeepStrictEqual(before.unseeded_models, after.unseeded_models)
+      || before.share_model_files !== after.share_model_files
+      || before.seed_models_dir !== after.seed_models_dir
+      || before.privacy_relay_only !== after.privacy_relay_only
+      || before.public_network !== after.public_network
+    ) this.syncBitTorrentSeeds();
+    if (!isDeepStrictEqual(before.torrent_limits, after.torrent_limits)) {
+      this.#pirateface?.syncTorrentLimits();
+    }
     this.#sharing.refresh();
     this.emit('changed');
+  }
+
+  #torrentLimitOf(model) {
+    const map = this.#settings.get('torrent_limits') ?? {};
+    const keys = [model?.name, model?.facts?.repository, model?.facts?.converted_from].filter(Boolean).map(v => String(v).toLowerCase());
+    for (const [k, v] of Object.entries(map)) {
+      if (keys.includes(String(k).toLowerCase()) && v && typeof v === 'object') {
+        return {
+          upload_bps: v.upload_bps ?? null,
+          download_bps: v.download_bps ?? null,
+        };
+      }
+    }
+    return { upload_bps: null, download_bps: null };
+  }
+
+  #isModelUnseeded(model) {
+    const list = this.#settings.get('unseeded_models') ?? [];
+    if (!list.length || !model) return false;
+    const keys = [model.name, model.facts?.repository, model.facts?.converted_from].filter(Boolean);
+    const lower = new Set(list.map(v => String(v).toLowerCase()));
+    return keys.some(k => list.includes(k) || lower.has(String(k).toLowerCase()));
+  }
+
+  syncBitTorrentSeeds() {
+    if (!this.#pirateface) return;
+    const baseDir = this.#library?.modelsDir?.() ?? null;
+    const seen = new Set();
+    const localModels = [];
+    const add = m => {
+      const repo = m.facts?.repository || m.facts?.converted_from || null;
+      const path = m.facts?.source?.path || (baseDir && m.name ? join(baseDir, m.name) : null);
+      if (!repo || !path) return;
+      const key = `${repo.toLowerCase()}::${path}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      localModels.push({
+        name: m.name,
+        repo,
+        path,
+        shareable: mayShare(this.#licenses(m)),
+        unseeded: this.#isModelUnseeded(m),
+      });
+    };
+    for (const m of this.#library?.models() ?? []) add(m);
+    for (const m of this.#registry.models()) add(m);
+    this.#pirateface.syncSeeding(localModels).catch(() => {});
   }
 
   // Moves the keyed API to `address` before the setting is saved, so an address that cannot be

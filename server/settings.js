@@ -103,6 +103,10 @@ export const DEFAULT_SETTINGS = {
   max_tokens: 2048,
   // Names of models, as the engines report them, that are offered to peers. A model is private until its owner lists it here.
   shared_models: [],
+  // Names or repositories of local models whose BitTorrent & P2P file seeding the owner turned off individually.
+  unseeded_models: [],
+  // Per-torrent bandwidth caps in bytes/sec, keyed by model name or repo: { upload_bps?, download_bps? }.
+  torrent_limits: {},
   // Names of shared models offered on the public network although their license does not clearly
   // allow that: the owner's own decision, taken model by model. A model whose license neither
   // allows nor forbids sharing otherwise reaches only the owner's groups. Nothing sets it for them.
@@ -284,6 +288,9 @@ const PRICE_PARTS = ['input', 'output'];
 // A price of the owner's: one or both parts, each a positive whole number of base units of credit per million tokens, and nothing else.
 const isOwnerPrice = v => isMap(v) && Object.keys(v).length > 0
   && Object.entries(v).every(([part, credits]) => PRICE_PARTS.includes(part) && isWholeAmount(credits) && credits <= MAX_AMOUNT);
+const TORRENT_LIMIT_PARTS = ['upload_bps', 'download_bps'];
+const isTorrentLimit = v => isMap(v) && Object.keys(v).length > 0
+  && Object.entries(v).every(([part, bps]) => TORRENT_LIMIT_PARTS.includes(part) && isWholeAmount(bps));
 const positiveInteger = [v => Number.isInteger(v) && v > 0, 'Must be a positive integer'];
 const positiveNumber = [v => Number.isFinite(v) && v > 0, 'Must be a positive number'];
 const boolean = [v => typeof v === 'boolean', 'Must be true or false'];
@@ -328,6 +335,8 @@ const RULES = {
   spot_check_every: [v => Number.isSafeInteger(v) && v >= 0, 'Must be a whole number of requests, or 0 for no spot checks'],
   spot_checks_per_minute: [v => Number.isInteger(v) && v >= 0 && v <= MAX_SPOT_CHECKS_PER_MINUTE, `Must be a whole number from 0 to ${MAX_SPOT_CHECKS_PER_MINUTE}`],
   shared_models: [isModelList, `Must be a list of at most ${MAX_SHARED_MODELS} model names`],
+  unseeded_models: [isModelList, `Must be a list of at most ${MAX_SHARED_MODELS} model names`],
+  torrent_limits: [isPerModel(isTorrentLimit), `Must map at most ${MAX_SHARED_MODELS} model names each to { upload_bps, download_bps } in whole bytes per second, 1 or more`],
   share_new_models: boolean,
   public_override: [isModelList, `Must be a list of at most ${MAX_SHARED_MODELS} model names`],
   model_sizes: [isPerModel(isWholeAmount), `Must map at most ${MAX_SHARED_MODELS} model names each to a size in whole bytes, 1 or more`],

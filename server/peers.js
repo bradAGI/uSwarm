@@ -795,9 +795,18 @@ export class PeerNetwork extends EventEmitter {
     return [...byId.values()];
   }
 
+  #isUnseeded(model) {
+    const list = this.#settings.get('unseeded_models') ?? [];
+    if (!list.length || !model) return false;
+    const keys = [model.name, model.facts?.repository, model.facts?.converted_from].filter(Boolean);
+    const lower = new Set(list.map(v => String(v).toLowerCase()));
+    return keys.some(k => list.includes(k) || lower.has(String(k).toLowerCase()));
+  }
+
   // Whether a disk-only model in `models_dir` is seeded publicly (license allows, or owner override).
   seedsPublicly(model) {
     if (!this.#settings.get('share_model_files') || !this.#settings.get('seed_models_dir')) return false;
+    if (this.#isUnseeded(model)) return false;
     if (!this.#settings.get('public_network')) return false;
     const license = this.#licenses(model);
     if (!mayShare(license)) return false;
@@ -807,6 +816,7 @@ export class PeerNetwork extends EventEmitter {
   // Whether a disk-only model in `models_dir` is seeded to at least one peer (publicly or via groups).
   seeds(model) {
     if (!this.#settings.get('share_model_files') || !this.#settings.get('seed_models_dir')) return false;
+    if (this.#isUnseeded(model)) return false;
     const license = this.#licenses(model);
     if (!mayShare(license)) return false;
     return this.seedsPublicly(model) || this.#groups.list().some(group => group.shared_models.includes(model.name));
@@ -819,7 +829,7 @@ export class PeerNetwork extends EventEmitter {
     const inGroups = new Set(this.#groups.groupsOf(session.remotePeerId).flatMap(groupId => this.#groups.sharedWith(groupId)));
     const out = [];
     for (const model of this.#library.models()) {
-      if (servedIds.has(model.model_id) || !model.verified) continue;
+      if (servedIds.has(model.model_id) || !model.verified || this.#isUnseeded(model)) continue;
       if (!this.#transferSourceOf(model)) continue;
       const toThisPeer = this.seedsPublicly(model) || inGroups.has(model.name);
       if (toThisPeer && mayShare(this.#licenses(model))) out.push(model);
@@ -851,7 +861,7 @@ export class PeerNetwork extends EventEmitter {
       });
     };
     for (const { model } of this.#registry.entries()) {
-      if (this.offersPublicly(model)) add(model);
+      if (this.offersPublicly(model) && !this.#isUnseeded(model)) add(model);
     }
     if (this.#library && this.#settings.get('seed_models_dir')) {
       for (const model of this.#library.models()) {
@@ -965,7 +975,7 @@ export class PeerNetwork extends EventEmitter {
     await this.#transfers.serveStream(stream, modelId => {
       if (!this.#settings.get('share_model_files') || !this.admits()) return null;
       const local = this.#findOffered(modelId, session)?.model ?? this.#seededModels(session).find(m => m.model_id === modelId) ?? null;
-      if (!local) return null;
+      if (!local || this.#isUnseeded(local)) return null;
       return this.#transferSourceOf(local);
     }, firstHeader);
   }
@@ -1012,7 +1022,7 @@ export class PeerNetwork extends EventEmitter {
       loaded: this.#loaded.of(model),
       ollama_tag: model.facts.source === OLLAMA_SOURCE ? model.name : null,
       capabilities: this.capabilitiesOffered(model),
-      downloadable: Boolean(sharingFiles && this.#transferSourceOf(model)),
+      downloadable: Boolean(sharingFiles && !this.#isUnseeded(model) && this.#transferSourceOf(model)),
     }));
     const seededOnly = this.#seededModels(session).map(model => ({
       model_id: model.model_id,
