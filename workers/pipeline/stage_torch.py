@@ -152,7 +152,7 @@ def resolve_dtype(config: Any, device: torch.device, dtype: str = "auto") -> tor
 
 
 class StaticStageKVCache:
-    """Preallocated per-session KV cache with O(1) truncate() and zero decode reallocation."""
+    """Preallocated per-session KV cache with O(1) truncate(), optional 8-bit FP8/INT8 storage, and slab pooling."""
 
     def __init__(
         self,
@@ -163,22 +163,52 @@ class StaticStageKVCache:
         device: torch.device,
         dtype: torch.dtype,
         layer_devices: Optional[List[torch.device]] = None,
+        kv_bits: int = 0,
     ) -> None:
         self.max_seq_len = max_seq_len
         self.seq_len = 0
+        self.compute_dtype = dtype
+        self.kv_bits = 8 if int(kv_bits) == 8 else 0
         self._write_pos: Optional[torch.Tensor] = None
         self._write_pos_by_dev: Dict[torch.device, torch.Tensor] = {}
         self._end_pos = 0
         devs = layer_devices if (layer_devices and len(layer_devices) == num_layers) else [device] * num_layers
         self.layer_devices = devs
-        self.k_cache = [
-            torch.empty((1, num_kv_heads, max_seq_len, head_dim), device=devs[i], dtype=dtype)
-            for i in range(num_layers)
-        ]
-        self.v_cache = [
-            torch.empty((1, num_kv_heads, max_seq_len, head_dim), device=devs[i], dtype=dtype)
-            for i in range(num_layers)
-        ]
+        if self.kv_bits == 8:
+            use_fp8 = hasattr(torch, "float8_e4m3fn") and all(_cuda_supports_fp8(d) for d in set(devs))
+            self.kv_mode = "fp8" if use_fp8 else "int8"
+            self.kv_dtype = torch.float8_e4m3fn if use_fp8 else torch.int8
+            self._kv_max_q = 448.0 if use_fp8 else 127.0
+            self.k_cache = [
+                torch.empty((1, num_kv_heads, max_seq_len, head_dim), device=devs[i], dtype=self.kv_dtype)
+                for i in range(num_layers)
+            ]
+            self.v_cache = [
+                torch.empty((1, num_kv_heads, max_seq_len, head_dim), device=devs[i], dtype=self.kv_dtype)
+                for i in range(num_layers)
+            ]
+            self.k_scale: Optional[List[torch.Tensor]] = [
+                torch.empty((1, num_kv_heads, max_seq_len, 1), device=devs[i], dtype=torch.float16)
+                for i in range(num_layers)
+            ]
+            self.v_scale: Optional[List[torch.Tensor]] = [
+                torch.empty((1, num_kv_heads, max_seq_len, 1), device=devs[i], dtype=torch.float16)
+                for i in range(num_layers)
+            ]
+        else:
+            self.kv_mode = "bf16" if dtype == torch.bfloat16 else "fp16"
+            self.kv_dtype = dtype
+            self._kv_max_q = 0.0
+            self.k_cache = [
+                torch.empty((1, num_kv_heads, max_seq_len, head_dim), device=devs[i], dtype=dtype)
+                for i in range(num_layers)
+            ]
+            self.v_cache = [
+                torch.empty((1, num_kv_heads, max_seq_len, head_dim), device=devs[i], dtype=dtype)
+                for i in range(num_layers)
+            ]
+            self.k_scale = None
+            self.v_scale = None
 
     def get_seq_length(self, layer_idx: int = 0) -> int:
         return self.seq_len
@@ -202,12 +232,49 @@ class StaticStageKVCache:
         if wp is None:
             wp = self._write_pos.to(device=dev, non_blocking=True)
             self._write_pos_by_dev[dev] = wp
+        if self.kv_bits == 8 and self.k_scale is not None and self.v_scale is not None:
+            max_q = self._kv_max_q
+            ks = (key_states.abs().amax(dim=-1, keepdim=True).float() / max_q).clamp(min=1e-6)
+            vs = (value_states.abs().amax(dim=-1, keepdim=True).float() / max_q).clamp(min=1e-6)
+            if self.kv_mode == "fp8":
+                kq = (key_states.float() / ks).clamp(-max_q, max_q).to(self.kv_dtype)
+                vq = (value_states.float() / vs).clamp(-max_q, max_q).to(self.kv_dtype)
+            else:
+                kq = torch.round(key_states.float() / ks).clamp(-max_q, max_q).to(self.kv_dtype)
+                vq = torch.round(value_states.float() / vs).clamp(-max_q, max_q).to(self.kv_dtype)
+            self.k_cache[layer_idx].view(torch.uint8).index_copy_(2, wp, kq.view(torch.uint8))
+            self.v_cache[layer_idx].view(torch.uint8).index_copy_(2, wp, vq.view(torch.uint8))
+            self.k_scale[layer_idx].index_copy_(2, wp, ks.to(torch.float16))
+            self.v_scale[layer_idx].index_copy_(2, wp, vs.to(torch.float16))
+            dt = key_states.dtype
+            k_out = self.k_cache[layer_idx][:, :, : self._end_pos, :].to(dt) * self.k_scale[layer_idx][:, :, : self._end_pos, :].to(dt)
+            v_out = self.v_cache[layer_idx][:, :, : self._end_pos, :].to(dt) * self.v_scale[layer_idx][:, :, : self._end_pos, :].to(dt)
+            return k_out, v_out
         self.k_cache[layer_idx].index_copy_(2, wp, key_states)
         self.v_cache[layer_idx].index_copy_(2, wp, value_states)
         return (
             self.k_cache[layer_idx][:, :, : self._end_pos, :],
             self.v_cache[layer_idx][:, :, : self._end_pos, :],
         )
+
+    def snapshot_prefix(self, n: int) -> Tuple[Any, ...]:
+        k_s = [k[:, :, :n, :].clone() for k in self.k_cache]
+        v_s = [v[:, :, :n, :].clone() for v in self.v_cache]
+        if self.kv_bits == 8 and self.k_scale is not None and self.v_scale is not None:
+            ks_s = [s[:, :, :n, :].clone() for s in self.k_scale]
+            vs_s = [s[:, :, :n, :].clone() for s in self.v_scale]
+            return (k_s, v_s, ks_s, vs_s)
+        return (k_s, v_s, None, None)
+
+    def restore_prefix_snap(self, snap: Tuple[Any, ...], target_len: int) -> None:
+        snap_k, snap_v, snap_ks, snap_vs = snap
+        for l_idx in range(len(self.k_cache)):
+            self.k_cache[l_idx][:, :, :target_len, :].copy_(snap_k[l_idx][:, :, :target_len, :])
+            self.v_cache[l_idx][:, :, :target_len, :].copy_(snap_v[l_idx][:, :, :target_len, :])
+            if snap_ks is not None and snap_vs is not None and self.k_scale is not None and self.v_scale is not None:
+                self.k_scale[l_idx][:, :, :target_len, :].copy_(snap_ks[l_idx][:, :, :target_len, :])
+                self.v_scale[l_idx][:, :, :target_len, :].copy_(snap_vs[l_idx][:, :, :target_len, :])
+        self.seq_len = target_len
 
     def truncate(self, new_len: int) -> None:
         if new_len < 0 or new_len > self.seq_len:
@@ -815,6 +882,14 @@ def _decode_hidden_torch(payload: bytes, shape: Tuple[int, ...], wire_dtype: str
         unpacked = torch.stack((lo, hi), dim=-1).view(n_toks, D // 32, 32)
         return (unpacked * scales).reshape(shape)
     if wire_dtype == "mxfp8":
+        if device.type == "cuda" and hasattr(torch, "float8_e4m3fn") and shape[-1] % 32 == 0:
+            numel = int(np.prod(shape))
+            n_groups = numel // 32
+            raw = _bytes_to_device_u8(payload[: numel + n_groups], device)
+            codes = raw[:numel].view(torch.float8_e4m3fn).view(-1, 32).to(torch.float32)
+            scales_u8 = raw[numel : numel + n_groups].to(torch.int32)
+            scale_f32 = torch.ldexp(torch.ones_like(scales_u8, dtype=torch.float32), scales_u8 - 127).unsqueeze(-1)
+            return (codes * scale_f32).to(dtype=dtype).reshape(shape)
         f32 = decode_mxfp8_numpy(payload, shape)
         return torch.from_numpy(f32).to(device=device, dtype=dtype)
     raise ValueError(f"Unsupported wire_dtype: {wire_dtype}")
@@ -845,6 +920,15 @@ def _encode_hidden_torch(h: torch.Tensor, wire_dtype: str) -> bytes:
         sc_u8 = scale_f16.squeeze(-1).contiguous().view(torch.uint8).reshape(-1)
         return _device_u8_to_bytes(torch.cat([packed.reshape(-1), sc_u8]))
     if wire_dtype == "mxfp8":
+        D = h.shape[-1]
+        if h.is_cuda and hasattr(torch, "float8_e4m3fn") and D % 32 == 0:
+            g = h.detach().reshape(-1, D // 32, 32).float()
+            max_abs = g.abs().amax(dim=-1).clamp(min=2.0 ** -126)
+            e_unbiased = (torch.floor(torch.log2(max_abs)) - 8.0).clamp(-127.0, 127.0).to(torch.int32)
+            scales_u8 = (e_unbiased + 127).to(torch.uint8)
+            scale_f32 = torch.ldexp(torch.ones_like(max_abs, dtype=torch.float32), e_unbiased).unsqueeze(-1)
+            codes_u8 = (g / scale_f32).clamp(-448.0, 448.0).to(torch.float8_e4m3fn).view(torch.uint8)
+            return _device_u8_to_bytes(torch.cat([codes_u8.reshape(-1), scales_u8.reshape(-1)]))
         f32 = h.detach().to(device="cpu", dtype=torch.float32).contiguous().numpy()
         return encode_mxfp8_numpy(f32)
     raise ValueError(f"Unsupported wire_dtype: {wire_dtype}")
@@ -1130,6 +1214,79 @@ if _HAS_TRITON:
 
         tl.store(y_ptr + pid_m * stride_ym + offs_n * stride_yn, acc, mask=n_mask)
 
+    @triton.jit
+    def _int4_moe_gate_up_silu_kernel(
+        x_ptr,
+        q_ptr,
+        s_ptr,
+        eid_ptr,
+        y_ptr,
+        I_DIM,
+        K_HALF,
+        TOP_K,
+        GROUP_HALF: tl.constexpr,
+        stride_xm,
+        stride_xk,
+        stride_qe,
+        stride_qn,
+        stride_qk,
+        stride_se,
+        stride_sn,
+        stride_sg,
+        stride_ym,
+        stride_yn,
+        BLOCK_N: tl.constexpr,
+        BLOCK_KH: tl.constexpr,
+    ):
+        """Fused single-launch INT4 MoE gate+up GEMV + SiLU(gate)*up across all active experts.
+
+        Reads x once per K-tile directly via `pid_m // TOP_K` (zero x_pairs copy), computes gate & up
+        simultaneously in registers, applies SiLU(gate)*up, and writes only `[T*K, I_DIM]`.
+        """
+        pid_m = tl.program_id(0)
+        pid_n = tl.program_id(1)
+        tok_id = pid_m // TOP_K
+        e_id = tl.load(eid_ptr + pid_m).to(tl.int64)
+        offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
+        offs_u = offs_n + I_DIM
+        offs_kh = tl.arange(0, BLOCK_KH)
+        n_mask = offs_n < I_DIM
+        acc_g = tl.zeros((BLOCK_N,), dtype=tl.float32)
+        acc_u = tl.zeros((BLOCK_N,), dtype=tl.float32)
+        q_base = q_ptr + e_id * stride_qe
+        s_base = s_ptr + e_id * stride_se
+        x_row = x_ptr + tok_id * stride_xm
+
+        for kh0 in range(0, K_HALF, BLOCK_KH):
+            kh_ids = kh0 + offs_kh
+            kh_mask = kh_ids < K_HALF
+            x_lo = tl.load(x_row + (kh_ids * 2) * stride_xk, mask=kh_mask, other=0.0).to(tl.float32)
+            x_hi = tl.load(x_row + (kh_ids * 2 + 1) * stride_xk, mask=kh_mask, other=0.0).to(tl.float32)
+            sg_idx = kh0 // GROUP_HALF
+
+            qg = tl.load(
+                q_base + offs_n[:, None] * stride_qn + kh_ids[None, :] * stride_qk,
+                mask=n_mask[:, None] & kh_mask[None, :],
+                other=0,
+            ).to(tl.int32)
+            g_lo = (qg & 0x0F).to(tl.float32) - 8.0
+            g_hi = ((qg >> 4) & 0x0F).to(tl.float32) - 8.0
+            sg = tl.load(s_base + offs_n * stride_sn + sg_idx * stride_sg, mask=n_mask, other=1.0).to(tl.float32)
+            acc_g += tl.sum(g_lo * x_lo[None, :] + g_hi * x_hi[None, :], axis=1) * sg
+
+            qu = tl.load(
+                q_base + offs_u[:, None] * stride_qn + kh_ids[None, :] * stride_qk,
+                mask=n_mask[:, None] & kh_mask[None, :],
+                other=0,
+            ).to(tl.int32)
+            u_lo = (qu & 0x0F).to(tl.float32) - 8.0
+            u_hi = ((qu >> 4) & 0x0F).to(tl.float32) - 8.0
+            su = tl.load(s_base + offs_u * stride_sn + sg_idx * stride_sg, mask=n_mask, other=1.0).to(tl.float32)
+            acc_u += tl.sum(u_lo * x_lo[None, :] + u_hi * x_hi[None, :], axis=1) * su
+
+        act = (acc_g * tl.sigmoid(acc_g)) * acc_u
+        tl.store(y_ptr + pid_m * stride_ym + offs_n * stride_yn, act, mask=n_mask)
+
 
 def _triton_block_fp8_linear(
     x: torch.Tensor,
@@ -1221,6 +1378,39 @@ def _triton_int4_moe_gemv(
             x_pairs, qpacked, scales, expert_ids, y,
             N, K_HALF, group_half,
             x_pairs.stride(0), x_pairs.stride(1),
+            qpacked.stride(0), qpacked.stride(1), qpacked.stride(2),
+            scales.stride(0), scales.stride(1), scales.stride(2),
+            y.stride(0), y.stride(1),
+            BLOCK_N=BLOCK_N, BLOCK_KH=BLOCK_KH,
+        )
+    return y
+
+
+def _triton_int4_moe_gate_up_silu(
+    x: torch.Tensor,
+    qpacked: torch.Tensor,
+    scales: torch.Tensor,
+    expert_ids: torch.Tensor,
+    top_k: int,
+    group_size: int,
+) -> Optional[torch.Tensor]:
+    if not _HAS_TRITON or not x.is_cuda or group_size % 2 != 0:
+        return None
+    group_half = group_size // 2
+    if group_half < 16 or (group_half & (group_half - 1)) != 0:
+        return None
+    M_pairs = int(expert_ids.shape[0])
+    I_DIM = qpacked.shape[1] // 2
+    K_HALF = qpacked.shape[2]
+    y = torch.empty((M_pairs, I_DIM), device=x.device, dtype=x.dtype)
+    BLOCK_N = 64
+    BLOCK_KH = min(64, group_half)
+    grid = (M_pairs, triton.cdiv(I_DIM, BLOCK_N))
+    with torch.cuda.device(x.device):
+        _int4_moe_gate_up_silu_kernel[grid](
+            x, qpacked, scales, expert_ids, y,
+            I_DIM, K_HALF, int(top_k), group_half,
+            x.stride(0), x.stride(1),
             qpacked.stride(0), qpacked.stride(1), qpacked.stride(2),
             scales.stride(0), scales.stride(1), scales.stride(2),
             y.stride(0), y.stride(1),
@@ -1434,6 +1624,7 @@ class _PackedInt4FusedExperts(nn.Module):
         self.register_buffer("down_q", torch.empty((num_experts, hidden_dim, intermediate_dim // 2), dtype=torch.uint8, device=device))
         self.register_buffer("down_s", torch.empty((num_experts, hidden_dim, intermediate_dim // group_size), dtype=dtype, device=device))
         self._triton_ok = _HAS_TRITON and device.type == "cuda"
+        self._is_silu = isinstance(act_fn, nn.SiLU) or "silu" in type(act_fn).__name__.lower() or getattr(act_fn, "__name__", "").lower() == "silu"
 
     def forward(
         self,
@@ -1448,11 +1639,18 @@ class _PackedInt4FusedExperts(nn.Module):
             flat_e = top_k_index.reshape(-1)
             if self._triton_ok:
                 try:
-                    x_pairs = hidden_states.unsqueeze(1).expand(T, K, H).reshape(T * K, H).contiguous()
-                    gu = _triton_int4_moe_gemv(x_pairs, self.gate_up_q, self.gate_up_s, flat_e, self.group_size)
-                    if gu is not None:
-                        g, u = gu.chunk(2, dim=-1)
-                        act = (self.act_fn(g) * u).contiguous()
+                    act = None
+                    if self._is_silu:
+                        act = _triton_int4_moe_gate_up_silu(
+                            hidden_states.contiguous(), self.gate_up_q, self.gate_up_s, flat_e, K, self.group_size
+                        )
+                    if act is None:
+                        x_pairs = hidden_states.unsqueeze(1).expand(T, K, H).reshape(T * K, H).contiguous()
+                        gu = _triton_int4_moe_gemv(x_pairs, self.gate_up_q, self.gate_up_s, flat_e, self.group_size)
+                        if gu is not None:
+                            g, u = gu.chunk(2, dim=-1)
+                            act = (self.act_fn(g) * u).contiguous()
+                    if act is not None:
                         dn = _triton_int4_moe_gemv(act, self.down_q, self.down_s, flat_e, self.group_size)
                         if dn is not None:
                             return (dn.view(T, K, H) * top_k_weights.to(dt).unsqueeze(-1)).sum(dim=1)
@@ -1772,7 +1970,7 @@ def _apply_torch_tensor_parallel(
 
         sharded_layers = 0
         for layer in layers:
-            attn = getattr(layer, "self_attn", None)
+            attn = getattr(layer, "self_attn", None) or getattr(layer, "attn", None) or getattr(layer, "attention", None)
             if attn is not None:
                 q_p = getattr(attn, "q_proj", None)
                 k_p = getattr(attn, "k_proj", None)
@@ -1799,22 +1997,24 @@ def _apply_torch_tensor_parallel(
                         attn.num_key_value_heads = attn.num_key_value_heads // eff_tp
                     sharded_layers += 1
 
-            mlp = getattr(layer, "mlp", None)
+            mlp = getattr(layer, "mlp", None) or getattr(layer, "feed_forward", None) or getattr(layer, "ffn", None)
             if mlp is not None:
-                g_p = getattr(mlp, "gate_proj", None)
-                u_p = getattr(mlp, "up_proj", None)
-                d_p = getattr(mlp, "down_proj", None)
-                if (
-                    isinstance(g_p, nn.Linear)
-                    and isinstance(u_p, nn.Linear)
-                    and isinstance(d_p, nn.Linear)
-                    and g_p.out_features % eff_tp == 0
-                    and u_p.out_features % eff_tp == 0
-                    and d_p.in_features % eff_tp == 0
-                ):
-                    mlp.gate_proj = _TensorParallelColumnLinear(g_p, local_rank, eff_tp)
-                    mlp.up_proj = _TensorParallelColumnLinear(u_p, local_rank, eff_tp)
-                    mlp.down_proj = _TensorParallelRowLinear(d_p, local_rank, eff_tp, group=tp_group)
+                for g_name, u_name, d_name in (("gate_proj", "up_proj", "down_proj"), ("w1", "w3", "w2")):
+                    g_p = getattr(mlp, g_name, None)
+                    u_p = getattr(mlp, u_name, None)
+                    d_p = getattr(mlp, d_name, None)
+                    if (
+                        isinstance(g_p, nn.Linear)
+                        and isinstance(u_p, nn.Linear)
+                        and isinstance(d_p, nn.Linear)
+                        and g_p.out_features % eff_tp == 0
+                        and u_p.out_features % eff_tp == 0
+                        and d_p.in_features % eff_tp == 0
+                    ):
+                        setattr(mlp, g_name, _TensorParallelColumnLinear(g_p, local_rank, eff_tp))
+                        setattr(mlp, u_name, _TensorParallelColumnLinear(u_p, local_rank, eff_tp))
+                        setattr(mlp, d_name, _TensorParallelRowLinear(d_p, local_rank, eff_tp, group=tp_group))
+                        break
 
         if sharded_layers == 0:
             return 1, "none"
@@ -2323,6 +2523,7 @@ class CUDAGraphAccelerator:
         self.eligible = (
             single_dev
             and b.tp_size == 1
+            and b.kv_bits == 0
             and b.use_static_cache
             and not b.model.uses_mrope
             and b.model.rotary_emb is not None
@@ -2813,6 +3014,11 @@ class TorchStageBackend:
             else max(0, int(os.environ.get("SIDECAR_PREFIX_CACHE_ENTRIES", "16")))
         )
         self._prefix_cache: collections.OrderedDict[str, Tuple[int, str, Any]] = collections.OrderedDict()
+        self._kv_slab_pool: List[StaticStageKVCache] = []
+        self._kv_slab_pool_cap = 8
+        kv_env = os.environ.get("SIDECAR_TORCH_KV_BITS", "0").strip().lower()
+        self.kv_bits = 8 if kv_env in ("8", "fp8", "int8") else 0
+        self.kv_mode = ("fp8" if (self.kv_bits == 8 and hasattr(torch, "float8_e4m3fn") and _cuda_supports_fp8(self.device)) else ("int8" if self.kv_bits == 8 else "bf16"))
         # 16-slot persistent batched GPU KV pool: zero torch.cat allocations & zero thrashing up to D=16!
         self._batch_pools: Dict[Tuple[str, ...], Tuple[List[torch.Tensor], List[torch.Tensor], List[int]]] = {}
         self._hybrid_batch_pools: Dict[Tuple[str, ...], Tuple[Any, List[int]]] = {}
@@ -2864,6 +3070,9 @@ class TorchStageBackend:
             "tp_backend": self.tp_backend,
             "quantized_bits": self.quantize_bits,
             "quant_backend": self.quant_backend,
+            "kv_bits": self.kv_bits,
+            "kv_mode": self.kv_mode,
+            "kv_slab_pool": len(self._kv_slab_pool),
             "mtp": self.mtp_config,
             "mtp_head": self.mtp_head.info() if self.mtp_head is not None else None,
             "eagle3": self.eagle3_head.info() if self.eagle3_head is not None else None,
@@ -2955,6 +3164,7 @@ class TorchStageBackend:
         self._ninf_scalar = torch.full((), torch.finfo(self.dtype).min, dtype=self.dtype, device=self.device)
         self.sessions.clear()
         self._prefix_cache.clear()
+        self._kv_slab_pool.clear()
         self._batch_pools.clear()
         self._hybrid_batch_pools.clear()
         self.start_layer = start_layer
@@ -3116,14 +3326,25 @@ class TorchStageBackend:
                     }
                 return None
             total_k = eagle_k + lookahead_k
+            adaptive = bool(meta.get("eagle3_adaptive", os.environ.get("SIDECAR_ADAPTIVE_DRAFT", "1").strip().lower() not in ("0", "false", "no", "off")))
+            min_p = float(meta.get("eagle3_min_prob", 0.25)) if adaptive else 0.0
+            max_k_ext = (min(10, int(meta.get("eagle3_max_k", eagle_k + 4))) + lookahead_k) if adaptive else total_k
             drafts = self.mtp_head.ingest_and_draft(
-                session_id, h_in, shifted, k=total_k, eos_token_ids=eos_set
+                session_id,
+                h_in,
+                shifted,
+                k=total_k,
+                eos_token_ids=eos_set,
+                min_prob=min_p,
+                max_k=max_k_ext,
             )
             if not drafts:
                 return None
-            out_d: dict[str, Any] = {"next_draft_ids": drafts[:eagle_k]}
             if lookahead_k > 0 and len(drafts) > eagle_k:
-                out_d["next_lookahead_ids"] = drafts[eagle_k:]
+                split_at = max(eagle_k, len(drafts) - lookahead_k)
+                out_d: dict[str, Any] = {"next_draft_ids": drafts[:split_at], "next_lookahead_ids": drafts[split_at:]}
+            else:
+                out_d = {"next_draft_ids": drafts}
             return out_d
 
         assert self.eagle3_head is not None
@@ -3161,14 +3382,25 @@ class TorchStageBackend:
                 }
             return None
         total_k = eagle_k + lookahead_k
+        adaptive = bool(meta.get("eagle3_adaptive", os.environ.get("SIDECAR_ADAPTIVE_DRAFT", "1").strip().lower() not in ("0", "false", "no", "off")))
+        min_p = float(meta.get("eagle3_min_prob", 0.25)) if adaptive else 0.0
+        max_k_ext = (min(10, int(meta.get("eagle3_max_k", eagle_k + 4))) + lookahead_k) if adaptive else total_k
         drafts = self.eagle3_head.ingest_and_draft(
-            session_id, aux_3h, shifted, k=total_k, eos_token_ids=eos_set
+            session_id,
+            aux_3h,
+            shifted,
+            k=total_k,
+            eos_token_ids=eos_set,
+            min_prob=min_p,
+            max_k=max_k_ext,
         )
         if not drafts:
             return None
-        out_e: dict[str, Any] = {"next_draft_ids": drafts[:eagle_k]}
         if lookahead_k > 0 and len(drafts) > eagle_k:
-            out_e["next_lookahead_ids"] = drafts[eagle_k:]
+            split_at = max(eagle_k, len(drafts) - lookahead_k)
+            out_e: dict[str, Any] = {"next_draft_ids": drafts[:split_at], "next_lookahead_ids": drafts[split_at:]}
+        else:
+            out_e = {"next_draft_ids": drafts}
         return out_e
 
     def _attach_eagle3_draft(
@@ -3304,19 +3536,24 @@ class TorchStageBackend:
         if sess is None:
             assert self.config is not None and self.model is not None
             if self.use_static_cache:
-                head_dim = getattr(self.config, "head_dim", None) or (self.config.hidden_size // self.config.num_attention_heads)
-                num_kv_heads = getattr(self.config, "num_key_value_heads", self.config.num_attention_heads)
-                if self.tp_size > 1 and num_kv_heads % self.tp_size == 0:
-                    num_kv_heads = num_kv_heads // self.tp_size
-                cache: Any = StaticStageKVCache(
-                    num_layers=self.end_layer - self.start_layer,
-                    num_kv_heads=num_kv_heads,
-                    max_seq_len=self.max_seq_len,
-                    head_dim=head_dim,
-                    device=self.device,
-                    dtype=self.dtype,
-                    layer_devices=getattr(self, "layer_devices", None),
-                )
+                if self._kv_slab_pool:
+                    cache = self._kv_slab_pool.pop()
+                    cache.seq_len = 0
+                else:
+                    head_dim = getattr(self.config, "head_dim", None) or (self.config.hidden_size // self.config.num_attention_heads)
+                    num_kv_heads = getattr(self.config, "num_key_value_heads", self.config.num_attention_heads)
+                    if self.tp_size > 1 and num_kv_heads % self.tp_size == 0:
+                        num_kv_heads = num_kv_heads // self.tp_size
+                    cache = StaticStageKVCache(
+                        num_layers=self.end_layer - self.start_layer,
+                        num_kv_heads=num_kv_heads,
+                        max_seq_len=self.max_seq_len,
+                        head_dim=head_dim,
+                        device=self.device,
+                        dtype=self.dtype,
+                        layer_devices=getattr(self, "layer_devices", None),
+                        kv_bits=self.kv_bits,
+                    )
             else:
                 try:
                     cache = DynamicCache(config=self.model.stage_config)
@@ -3369,8 +3606,15 @@ class TorchStageBackend:
             src = torch.tensor([base_len + i for i in keep_indices], device=self.device, dtype=torch.long)
             for l_idx in range(len(sess.cache.k_cache)):
                 l_src = _move_to_device(src, sess.cache.k_cache[l_idx].device)
-                sess.cache.k_cache[l_idx][:, :, base_len:new_len, :] = sess.cache.k_cache[l_idx].index_select(2, l_src)
-                sess.cache.v_cache[l_idx][:, :, base_len:new_len, :] = sess.cache.v_cache[l_idx].index_select(2, l_src)
+                if sess.cache.kv_bits == 8:
+                    sess.cache.k_cache[l_idx].view(torch.uint8)[:, :, base_len:new_len, :] = sess.cache.k_cache[l_idx].view(torch.uint8).index_select(2, l_src)
+                    sess.cache.v_cache[l_idx].view(torch.uint8)[:, :, base_len:new_len, :] = sess.cache.v_cache[l_idx].view(torch.uint8).index_select(2, l_src)
+                else:
+                    sess.cache.k_cache[l_idx][:, :, base_len:new_len, :] = sess.cache.k_cache[l_idx].index_select(2, l_src)
+                    sess.cache.v_cache[l_idx][:, :, base_len:new_len, :] = sess.cache.v_cache[l_idx].index_select(2, l_src)
+                if sess.cache.k_scale is not None and sess.cache.v_scale is not None:
+                    sess.cache.k_scale[l_idx][:, :, base_len:new_len, :] = sess.cache.k_scale[l_idx].index_select(2, l_src)
+                    sess.cache.v_scale[l_idx][:, :, base_len:new_len, :] = sess.cache.v_scale[l_idx].index_select(2, l_src)
             sess.cache.seq_len = new_len
             sess.seq_len = new_len
             return {"session_id": session_id, "seq_len": new_len}
@@ -3387,11 +3631,7 @@ class TorchStageBackend:
         if sess is None or sess.seq_len <= 0:
             return False
         if isinstance(sess.cache, StaticStageKVCache):
-            n = int(sess.seq_len)
-            snap = (
-                [k[:, :, :n, :].clone() for k in sess.cache.k_cache],
-                [v[:, :, :n, :].clone() for v in sess.cache.v_cache],
-            )
+            snap = sess.cache.snapshot_prefix(int(sess.seq_len))
             kind = "static"
         else:
             snap = _clone_dynamic_cache(sess.cache)
@@ -3423,11 +3663,7 @@ class TorchStageBackend:
         if kind == "static" and isinstance(sess.cache, StaticStageKVCache):
             if target_len > sess.cache.max_seq_len:
                 return False
-            snap_k, snap_v = snap
-            for l_idx in range(len(sess.cache.k_cache)):
-                sess.cache.k_cache[l_idx][:, :, :target_len, :].copy_(snap_k[l_idx][:, :, :target_len, :])
-                sess.cache.v_cache[l_idx][:, :, :target_len, :].copy_(snap_v[l_idx][:, :, :target_len, :])
-            sess.cache.seq_len = target_len
+            sess.cache.restore_prefix_snap(snap, target_len)
             sess.seq_len = target_len
             sess.pre_lookahead = None
             return True
@@ -3451,7 +3687,14 @@ class TorchStageBackend:
         if self._cuda_graphs is not None:
             self._cuda_graphs.close(session_id)
         self._flush_session_pools(session_id)
-        self.sessions.pop(session_id, None)
+        closed_sess = self.sessions.pop(session_id, None)
+        if (
+            closed_sess is not None
+            and isinstance(closed_sess.cache, StaticStageKVCache)
+            and len(self._kv_slab_pool) < self._kv_slab_pool_cap
+        ):
+            closed_sess.cache.seq_len = 0
+            self._kv_slab_pool.append(closed_sess.cache)
         return {"session_id": session_id, "closed": True}
 
     @torch.inference_mode()
@@ -3761,6 +4004,18 @@ class TorchStageBackend:
             rep_meta.update(tap_meta)
             return rep_meta, full_payload
 
+        if meta.get("prefill_only"):
+            return (
+                {
+                    "session_id": session_id,
+                    "sampled": False,
+                    "prefill_only": True,
+                    "tokens": [],
+                    "cache_len": sess.seq_len,
+                },
+                b"",
+            )
+
         assert self.model.lm_head is not None
         if self.model.hyper_connection_mixer is not None:
             hidden_states = self.model.hyper_connection_mixer(hidden_states)
@@ -3935,7 +4190,13 @@ class TorchStageBackend:
             while len(self._batch_pools) >= 16:
                 self._flush_pool_key(next(iter(self._batch_pools.keys())))
             sessions = [self._get_session(sid) for sid in session_ids]
-            can_batch = self.use_static_cache and not self.model.uses_mrope and all(isinstance(s.cache, StaticStageKVCache) for s in sessions)
+            can_batch = (
+                self.use_static_cache
+                and self.kv_bits == 0
+                and self.tp_size == 1
+                and not self.model.uses_mrope
+                and all(isinstance(s.cache, StaticStageKVCache) for s in sessions)
+            )
             if not can_batch:
                 # True vectorized batched decode for hybrid DynamicCache models (Qwen4 / Qwen3.8-Flash-Next)!
                 if batch_key in self._hybrid_batch_pools:

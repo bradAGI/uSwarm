@@ -217,12 +217,52 @@ async function resolveHelperModelDir({ repo, revision, configuredDir, modelsDir,
   throw new ClusterError(404, `Matching model snapshot (${repo ?? 'local'}${revision ? `@${revision.slice(0, 8)}` : ''}) not found on this helper`);
 }
 
+// Builds a 1-click distributed Tensor Parallel launcher command (`torchrun` for local multi-GPU
+// CUDA NCCL, or `mlx.launch` for local Thunderbolt 5 JACCL RDMA / Ring) when `tpSize > 1`.
+export function buildLocalTpWorkerCommand({
+  command,
+  backend = 'auto',
+  tpSize = 1,
+  tpHostfile = null,
+  tpIbvDevices = null,
+}) {
+  const n = Math.max(1, Math.min(8, Math.floor(Number(tpSize) || 1)));
+  if (n <= 1 || !Array.isArray(command) || !command.length) {
+    return { command, env: {} };
+  }
+  const [pyBin, ...rest] = command;
+  if (backend === 'mlx') {
+    const isJaccl = Boolean(tpIbvDevices);
+    const mlxBackend = isJaccl ? 'jaccl' : 'ring';
+    const launchArgs = ['-m', 'mlx.distributed_run', '--backend', mlxBackend];
+    if (tpHostfile) launchArgs.push('--hostfile', String(tpHostfile));
+    else launchArgs.push('-n', String(n));
+    launchArgs.push('--', pyBin, ...rest);
+    return {
+      command: [pyBin, ...launchArgs],
+      env: {
+        SIDECAR_MLX_TP_BACKEND: mlxBackend,
+        ...(isJaccl ? { MLX_IBV_DEVICES: String(tpIbvDevices), MLX_METAL_FAST_SYNCH: '1' } : {}),
+        ...(tpHostfile ? { MLX_HOSTFILE: String(tpHostfile) } : {}),
+      },
+    };
+  }
+  // PyTorch local multi-GPU NCCL via `python -m torch.distributed.run` (works across venvs without PATH).
+  return {
+    command: [pyBin, '-m', 'torch.distributed.run', '--standalone', `--nproc_per_node=${n}`, ...rest],
+    env: {},
+  };
+}
+
 // Spawns a stage worker subprocess on a fresh private Unix domain socket (POSIX) or authenticated
 // loopback TCP port (Windows) and resolves to a connected SocketFrameClient.
 export async function spawnStageWorker({
   command,
   backend = 'auto',
   device = 'auto',
+  tpSize = 1,
+  tpHostfile = null,
+  tpIbvDevices = null,
   maxVramMb = 0,
   timeoutMs = WORKER_READY_TIMEOUT_MS,
   useTcpIpc = process.platform === 'win32',
@@ -231,13 +271,14 @@ export async function spawnStageWorker({
   const socketPath = dir ? join(dir, 'stage.sock') : null;
   const ipcToken = useTcpIpc ? randomBytes(32) : null;
   const tlsCreds = generateEphemeralTlsCert('sidecar-tensor');
-  const [bin, ...baseArgs] = command;
+  const launched = buildLocalTpWorkerCommand({ command, backend, tpSize, tpHostfile, tpIbvDevices });
+  const [bin, ...baseArgs] = launched.command;
   const ipcArgs = useTcpIpc ? ['--tcp-port', '0'] : ['--socket', socketPath];
-  // Per-GPU OS process isolation: when targeting a specific `cuda:N`, pin CUDA_VISIBLE_DEVICES to that GPU
-  // and run `--device cuda:0` inside its own Python process so multi-GPU hosts never suffer GIL contention.
+  // Per-GPU OS process isolation: when targeting a specific `cuda:N` (with tpSize=1), pin CUDA_VISIBLE_DEVICES
+  // to that GPU and run `--device cuda:0` inside its own Python process so multi-GPU hosts never suffer GIL contention.
   let effectiveDevice = device;
   let cudaVisibleOverride = null;
-  const cudaIdxMatch = /^cuda:(\d+)$/.exec(String(device || ''));
+  const cudaIdxMatch = Number(tpSize) <= 1 ? /^cuda:(\d+)$/.exec(String(device || '')) : null;
   if (cudaIdxMatch) {
     const reqIdx = Number(cudaIdxMatch[1]);
     const existing = process.env.CUDA_VISIBLE_DEVICES ? process.env.CUDA_VISIBLE_DEVICES.split(',').map(s => s.trim()).filter(Boolean) : null;
@@ -247,6 +288,7 @@ export async function spawnStageWorker({
   const args = [...baseArgs, ...ipcArgs, '--backend', backend, '--device', effectiveDevice];
   const env = {
     ...process.env,
+    ...launched.env,
     SIDECAR_TLS_CERT_PEM: tlsCreds.certPem,
     SIDECAR_TLS_KEY_PEM: tlsCreds.keyPem,
     ...(cudaVisibleOverride !== null
@@ -504,21 +546,23 @@ class PipelineReplica {
     });
   }
 
-  async #forwardAllStages(sessionId, { tokenIds, truncateTo = null, compactTree = null, treeParents = null, treeTokens = null, draftIds = null, decodePrevIds = null, temperature = 0, topP = 1, seed = null, eagle3K = 0, eagle3LookaheadK = 0, eagle3Tree = null, eagle3PromptTail = null, lookahead = false, expectKvLen = null, prefixRestore = null, savePrefixId = null, onDecodedDelta = null }) {
+  async #forwardAllStages(sessionId, { tokenIds, truncateTo = null, compactTree = null, treeParents = null, treeTokens = null, draftIds = null, decodePrevIds = null, temperature = 0, topP = 1, seed = null, eagle3K = 0, eagle3LookaheadK = 0, eagle3Tree = null, eagle3PromptTail = null, lookahead = false, expectKvLen = null, prefixRestore = null, savePrefixId = null, prefillOnly = false, onDecodedDelta = null }) {
     const seqLen = tokenIds.length;
     const wire = this.#wireForSeqLen(seqLen);
-    const samplingFields = {
-      ...(temperature > 0 ? { temperature } : {}),
-      ...(topP < 1 ? { top_p: topP } : {}),
-      ...(temperature > 0 && seed !== null ? { seed } : {}),
-      ...(draftIds ? { draft_ids: draftIds } : {}),
-      ...(treeTokens ? { tree_tokens: treeTokens } : {}),
-      ...(treeParents ? { tree_parents: treeParents } : {}),
-      ...(eagle3Tree ? { eagle3_tree: eagle3Tree, eos_token_ids: [...this.#eosIds] } : {}),
-      ...(eagle3K > 0 ? { eagle3_k: eagle3K, eos_token_ids: [...this.#eosIds] } : {}),
-      ...(eagle3LookaheadK > 0 ? { eagle3_lookahead_k: eagle3LookaheadK } : {}),
-      ...(eagle3PromptTail ? { eagle3_prompt_tail: eagle3PromptTail } : {}),
-    };
+    const samplingFields = prefillOnly
+      ? { prefill_only: true }
+      : {
+          ...(temperature > 0 ? { temperature } : {}),
+          ...(topP < 1 ? { top_p: topP } : {}),
+          ...(temperature > 0 && seed !== null ? { seed } : {}),
+          ...(draftIds ? { draft_ids: draftIds } : {}),
+          ...(treeTokens ? { tree_tokens: treeTokens } : {}),
+          ...(treeParents ? { tree_parents: treeParents } : {}),
+          ...(eagle3Tree ? { eagle3_tree: eagle3Tree, eos_token_ids: [...this.#eosIds] } : {}),
+          ...(eagle3K > 0 ? { eagle3_k: eagle3K, eos_token_ids: [...this.#eosIds] } : {}),
+          ...(eagle3LookaheadK > 0 ? { eagle3_lookahead_k: eagle3LookaheadK } : {}),
+          ...(eagle3PromptTail ? { eagle3_prompt_tail: eagle3PromptTail } : {}),
+        };
     let currentMeta = {
       session_id: sessionId,
       token_ids: tokenIds,
@@ -530,6 +574,7 @@ class PipelineReplica {
       ...(lookahead ? { lookahead: true, ...(expectKvLen !== null ? { expect_kv_len: expectKvLen } : {}) } : {}),
       ...(prefixRestore ? { prefix_restore: prefixRestore } : {}),
       ...(savePrefixId ? { save_prefix_id: savePrefixId } : {}),
+      ...(prefillOnly ? { prefill_only: true } : {}),
     };
     let currentPayload = null;
 
@@ -803,25 +848,123 @@ class PipelineReplica {
         : null;
       let lastReply = null;
       const runPrefill = async (fromOffset, restoreSpec) => {
+        const chunks = [];
         for (let offset = fromOffset; offset < promptIds.length; offset += chunkTokens) {
-          if (signal?.aborted) throw new Error('Request canceled');
-          const chunk = promptIds.slice(offset, offset + chunkTokens);
-          const isFirstChunk = offset === fromOffset;
-          const isFinalChunk = offset + chunkTokens >= promptIds.length;
-          const useEaglePrefill = this.#hasEagle3 && isFinalChunk && offset === 0 && this.#decodeInFlight === 0 && maxTokens >= 2;
+          chunks.push({
+            offset,
+            tokens: promptIds.slice(offset, offset + chunkTokens),
+            isFirst: offset === fromOffset,
+            isFinal: offset + chunkTokens >= promptIds.length,
+          });
+        }
+        const buildOpts = c => {
+          const useEaglePrefill = this.#hasEagle3 && c.isFinal && c.offset === 0 && this.#decodeInFlight === 0 && maxTokens >= 2;
           const prefillLookaheadK = (useEaglePrefill && this.#stages.length >= 2 && this.#tuner.shouldAsyncLookahead({ topProb: 0.5, chainLen: 4, hasDraftLookahead: true })) ? 3 : 0;
           const prefillTree = useEaglePrefill && this.#speculativeMode !== 'off' && prefillLookaheadK === 0
             ? this.#tuner.chooseSpeculativeTree(Math.min(20, maxTokens))
             : null;
-          lastReply = await this.#forwardAllStages(sessionId, {
-            tokenIds: chunk,
+          return {
+            tokenIds: c.tokens,
             temperature,
             topP,
             seed: useSeed,
-            ...(isFirstChunk && restoreSpec ? { prefixRestore: restoreSpec } : {}),
-            ...(isFinalChunk && promptPrefixId ? { savePrefixId: promptPrefixId } : {}),
-            ...(useEaglePrefill ? { eagle3K: Math.min(4, maxTokens - 1), ...(prefillLookaheadK > 0 ? { eagle3LookaheadK: prefillLookaheadK } : {}), ...(prefillTree ? { eagle3Tree: prefillTree } : {}), eagle3PromptTail: chunk.slice(1) } : {}),
-          });
+            prefillOnly: !c.isFinal,
+            ...(c.isFirst && restoreSpec ? { prefixRestore: restoreSpec } : {}),
+            ...(c.isFinal && promptPrefixId ? { savePrefixId: promptPrefixId } : {}),
+            ...(useEaglePrefill ? { eagle3K: Math.min(4, maxTokens - 1), ...(prefillLookaheadK > 0 ? { eagle3LookaheadK: prefillLookaheadK } : {}), ...(prefillTree ? { eagle3Tree: prefillTree } : {}), eagle3PromptTail: c.tokens.slice(1) } : {}),
+          };
+        };
+
+        // If restoring a cached prefix, verify chunk 0 first so a prefix_miss aborts before queuing later chunks.
+        let startIdx = 0;
+        if (restoreSpec && chunks.length > 0) {
+          if (signal?.aborted) throw new Error('Request canceled');
+          lastReply = await this.#forwardAllStages(sessionId, buildOpts(chunks[0]));
+          if (lastReply?.prefix_miss) return false;
+          startIdx = 1;
+        }
+        const rem = chunks.slice(startIdx);
+        if (!rem.length) return true;
+
+        // Pipelined chunked prefill across 2+ stages: overlap Stage 0 chunk i+1 with Stage 1..N chunk i
+        // while strictly preserving FIFO chunk ordering on every stage!
+        if (this.#stages.length >= 2 && rem.length >= 2) {
+          if (this.#execStages.length === 1) {
+            // Direct TLS 1.3: stage_server.py's 1-thread GPU executor enforces strict Stage 0 FIFO and
+            // releases Stage 0 during downstream TLS transit so up to 2 chunks overlap end-to-end!
+            const inFlight = [];
+            for (const c of rem) {
+              if (signal?.aborted) throw new Error('Request canceled');
+              const p = this.#forwardAllStages(sessionId, buildOpts(c));
+              inFlight.push(p);
+              if (inFlight.length >= 2) {
+                lastReply = await inFlight.shift();
+              }
+            }
+            while (inFlight.length) {
+              lastReply = await inFlight.shift();
+            }
+            return true;
+          }
+          // Multi-hop iroh QUIC: per-stage FIFO promise chains overlap Stage 0 chunk i+1 with Stage 1 chunk i!
+          const stageChains = this.#execStages.map(() => Promise.resolve());
+          const chunkPromises = [];
+          for (const c of rem) {
+            if (signal?.aborted) throw new Error('Request canceled');
+            const opts = buildOpts(c);
+            const wire = this.#wireForSeqLen(opts.tokenIds.length);
+            const samplingFields = opts.prefillOnly
+              ? { prefill_only: true }
+              : {
+                  ...(temperature > 0 ? { temperature } : {}),
+                  ...(topP < 1 ? { top_p: topP } : {}),
+                  ...(temperature > 0 && useSeed !== null ? { seed: useSeed } : {}),
+                  ...(opts.eagle3Tree ? { eagle3_tree: opts.eagle3Tree, eos_token_ids: [...this.#eosIds] } : {}),
+                  ...(opts.eagle3K > 0 ? { eagle3_k: opts.eagle3K, eos_token_ids: [...this.#eosIds] } : {}),
+                  ...(opts.eagle3LookaheadK > 0 ? { eagle3_lookahead_k: opts.eagle3LookaheadK } : {}),
+                  ...(opts.eagle3PromptTail ? { eagle3_prompt_tail: opts.eagle3PromptTail } : {}),
+                };
+            let prev = Promise.resolve({ meta: null, payload: null });
+            for (let sIdx = 0; sIdx < this.#execStages.length; sIdx++) {
+              const stage = this.#execStages[sIdx];
+              const isFirst = sIdx === 0;
+              const isLast = sIdx === this.#execStages.length - 1;
+              const isTail = stage.role === 'local-tail';
+              const prevStage = prev;
+              const myTurn = Promise.all([stageChains[sIdx], prevStage]).then(async ([, up]) => {
+                const reqMeta = isFirst
+                  ? {
+                      session_id: sessionId,
+                      token_ids: opts.tokenIds,
+                      out_wire_dtype: wire,
+                      ...(opts.savePrefixId ? { save_prefix_id: opts.savePrefixId } : {}),
+                      ...(opts.prefillOnly ? { prefill_only: true } : {}),
+                    }
+                  : {
+                      ...(isTail ? { helper: 'tail_forward' } : {}),
+                      session_id: sessionId,
+                      seq_len: up.meta.seq_len,
+                      wire_dtype: up.meta.wire_dtype,
+                      ...(up.meta.main_bytes !== undefined ? { main_bytes: up.meta.main_bytes, aux_taps: up.meta.aux_taps } : {}),
+                      ...(this.#needsPleIds && !isTail ? { token_ids: opts.tokenIds } : {}),
+                      ...(opts.savePrefixId ? { save_prefix_id: opts.savePrefixId } : {}),
+                      ...(isLast ? samplingFields : { out_wire_dtype: wire, ...(opts.prefillOnly ? { prefill_only: true } : {}) }),
+                    };
+                return stage.client.request(OP_FORWARD, reqMeta, isFirst ? null : up.payload);
+              });
+              stageChains[sIdx] = myTurn.then(() => {}, () => {});
+              prev = myTurn;
+            }
+            chunkPromises.push(prev.then(r => r.meta));
+          }
+          const metas = await Promise.all(chunkPromises);
+          lastReply = metas.at(-1);
+          return true;
+        }
+
+        for (const c of rem) {
+          if (signal?.aborted) throw new Error('Request canceled');
+          lastReply = await this.#forwardAllStages(sessionId, buildOpts(c));
           if (lastReply?.prefix_miss) return false;
         }
         return true;

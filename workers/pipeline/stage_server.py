@@ -282,13 +282,13 @@ class StageServer:
                 if not shielded and needs_ple and meta.get("token_ids") is not None:
                     next_meta["token_ids"] = meta["token_ids"]
                 safe_keys = (
-                    ("truncate_to", "compact_tree", "tree_parents", "lookahead", "expect_kv_len", "prefix_restore", "save_prefix_id")
+                    ("truncate_to", "compact_tree", "tree_parents", "lookahead", "expect_kv_len", "prefix_restore", "save_prefix_id", "prefill_only")
                     if shielded
                     else (
                         "truncate_to", "compact_tree", "tree_parents", "tree_tokens", "draft_ids",
                         "temperature", "top_p", "seed", "eagle3_k", "eagle3_lookahead_k", "eagle3_tree",
                         "eagle3_prompt_tail", "eos_token_ids", "lookahead", "expect_kv_len",
-                        "prefix_restore", "save_prefix_id",
+                        "prefix_restore", "save_prefix_id", "prefill_only",
                     )
                 )
                 for passthrough in safe_keys:
@@ -310,7 +310,7 @@ class StageServer:
                             "truncate_to", "compact_tree", "tree_parents", "tree_tokens", "draft_ids",
                             "temperature", "top_p", "seed", "eagle3_k", "eagle3_lookahead_k", "eagle3_tree",
                             "eagle3_prompt_tail", "eos_token_ids", "lookahead", "expect_kv_len",
-                            "prefix_restore", "save_prefix_id",
+                            "prefix_restore", "save_prefix_id", "prefill_only",
                         ):
                             if passthrough in meta and meta[passthrough] is not None:
                                 tail_meta[passthrough] = meta[passthrough]

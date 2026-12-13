@@ -36,7 +36,7 @@ import {
   selectWireDtype,
 } from '../../server/pipeline-tuner.js';
 import { ensureStageShards, shardsForLayerRange } from '../../server/pipeline-shards.js';
-import { DEFAULT_STAGE_SERVER, findBestPrefixMatch, spawnStageWorker } from '../../server/pipeline-cluster.js';
+import { DEFAULT_STAGE_SERVER, buildLocalTpWorkerCommand, findBestPrefixMatch, spawnStageWorker } from '../../server/pipeline-cluster.js';
 import { PipelineEnvManager, detectExistingPython, detectPipelineHardware, pickUvAsset, venvPythonPath } from '../../server/pipeline-env.js';
 import { discoverRunningEngineCandidates } from '../../server/detect.js';
 import { ALONE, request, startNode, startRelay, stateWhen } from './helpers.js';
@@ -1513,4 +1513,36 @@ test('pipeline-env: Linux NVIDIA auto-selects mlx[cuda12] / mlx[cuda13] + mlx-lm
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('1-click local TP launcher: builds torch.distributed.run (NCCL) and mlx.distributed_run (JACCL / Ring)', () => {
+  const base = ['/venv/bin/python3', '/app/stage_server.py'];
+  assert.deepEqual(buildLocalTpWorkerCommand({ command: base, backend: 'torch', tpSize: 1 }).command, base);
+
+  const nccl = buildLocalTpWorkerCommand({ command: base, backend: 'torch', tpSize: 2 });
+  assert.deepEqual(nccl.command, [
+    '/venv/bin/python3',
+    '-m',
+    'torch.distributed.run',
+    '--standalone',
+    '--nproc_per_node=2',
+    '/app/stage_server.py',
+  ]);
+
+  const jaccl = buildLocalTpWorkerCommand({
+    command: base,
+    backend: 'mlx',
+    tpSize: 2,
+    tpHostfile: '/tmp/hosts.json',
+    tpIbvDevices: '/tmp/ibv.json',
+  });
+  assert.ok(jaccl.command.includes('mlx.distributed_run'));
+  assert.ok(jaccl.command.includes('jaccl'));
+  assert.equal(jaccl.env.MLX_METAL_FAST_SYNCH, '1');
+  assert.equal(jaccl.env.MLX_IBV_DEVICES, '/tmp/ibv.json');
+
+  const ring = buildLocalTpWorkerCommand({ command: base, backend: 'mlx', tpSize: 4 });
+  assert.ok(ring.command.includes('ring'));
+  assert.ok(ring.command.includes('4'));
+  assert.equal(ring.env.SIDECAR_MLX_TP_BACKEND, 'ring');
 });

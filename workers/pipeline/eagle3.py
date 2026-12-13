@@ -489,6 +489,8 @@ class Eagle3DraftHead(nn.Module):
         k: int = 8,
         commit_len: Optional[int] = None,
         eos_token_ids: Optional[set[int]] = None,
+        min_prob: float = 0.0,
+        max_k: int = 0,
     ) -> List[int]:
         """Ingest accepted verifier hidden states `[1, L_acc, 3*H]` paired with shifted target tokens
         `shifted_token_ids` (length `L_acc`), commit them to the EAGLE-3 KV cache, and autoregressively
@@ -506,8 +508,11 @@ class Eagle3DraftHead(nn.Module):
         L_in = min(int(aux_hidden_3h.shape[1]), len(shifted_token_ids))
         base = sess.seq_len
         end = base + L_in
-        if end + k >= self.max_seq_len:
-            return []
+        eff_max_k = max(k, int(max_k)) if max_k and max_k > k else k
+        if end + eff_max_k >= self.max_seq_len:
+            eff_max_k = max(k, self.max_seq_len - end - 1)
+            if end + k >= self.max_seq_len:
+                return []
 
         h_fused = self.fc(aux_hidden_3h[:, :L_in, :].to(device=self.device, dtype=self.dtype))
         tok_t = torch.tensor([list(shifted_token_ids[:L_in])], device=self.device, dtype=torch.long)
@@ -524,19 +529,24 @@ class Eagle3DraftHead(nn.Module):
         h_out, logits = self._layer_step(emb, h_fused, pos_ids, sess.k_cache, sess.v_cache, attn_mask, kv_end=end)
         sess.seq_len = end
 
-        first_draft = self._map_draft_tok(logits[0, 0].argmax())
+        if min_prob > 0.0 or eff_max_k > k:
+            first_idx, last_prob = _top1_prob_torch(logits[0, 0])
+            first_draft = self._map_draft_tok(torch.tensor(first_idx, device=self.device))
+        else:
+            first_draft = self._map_draft_tok(logits[0, 0].argmax())
+            last_prob = 1.0
         drafts = [first_draft]
-        if k == 1 or (eos_token_ids and first_draft in eos_token_ids):
+        if k == 1 or (eos_token_ids and first_draft in eos_token_ids) or (min_prob > 0.0 and last_prob < min_prob):
             return drafts
 
-        # Autoregressive rollout of remaining k-1 draft tokens (pure 1-layer Eagle3, ~0.25 ms/tok!)
+        # Autoregressive rollout of remaining draft tokens (pure 1-layer Eagle3, ~0.25 ms/tok!)
         # Note: we do NOT advance `sess.seq_len` for speculative draft rollout positions — they will
         # be overwritten by true verifier hidden states on the next `ingest_and_draft` call!
         cur_h = h_out[:, -1:, :]
         cur_tok = first_draft
         cur_pos = end
 
-        if self._use_cg:
+        if self._use_cg and min_prob <= 0.0 and eff_max_k == k:
             try:
                 cg = self._ensure_cg()
                 cg["k_buf"][:, :, :end, :].copy_(sess.k_cache[:, :, :end, :])
@@ -559,15 +569,23 @@ class Eagle3DraftHead(nn.Module):
             except Exception:
                 self._use_cg = False
 
-        # Eager fallback (CPU / MPS / ROCm / if CG disabled)
-        for _ in range(k - 1):
+        # Eager / adaptive confidence-gated rollout
+        for step_i in range(1, eff_max_k):
+            if step_i >= k and last_prob < 0.78:
+                break
             t_in = torch.tensor([[cur_tok]], device=self.device, dtype=torch.long)
             emb_i = self.embed_tokens(t_in)
             pos_i = self._pos_table[cur_pos : cur_pos + 1]
             cur_h, logits_i = self._layer_step(emb_i, cur_h, pos_i, sess.k_cache, sess.v_cache, None, kv_end=cur_pos + 1)
-            nxt_tok = self._map_draft_tok(logits_i[0, 0].argmax())
+            if min_prob > 0.0 or eff_max_k > k:
+                nxt_idx, last_prob = _top1_prob_torch(logits_i[0, 0])
+                nxt_tok = self._map_draft_tok(torch.tensor(nxt_idx, device=self.device))
+            else:
+                nxt_tok = self._map_draft_tok(logits_i[0, 0].argmax())
             drafts.append(nxt_tok)
             if eos_token_ids and nxt_tok in eos_token_ids:
+                break
+            if min_prob > 0.0 and last_prob < min_prob:
                 break
             cur_tok = nxt_tok
             cur_pos += 1
@@ -769,6 +787,15 @@ class Eagle3DraftHead(nn.Module):
 # Built-in Native MTP Draft Head (DeepSeek-V3/R1, Qwen3.5, Qwen4, GLM-4.5+)
 # Loads directly from the target model's final safetensors shard — ZERO extra download!
 # ---------------------------------------------------------------------------
+
+def _top1_prob_torch(logits_1d: torch.Tensor) -> Tuple[int, float]:
+    """Return `(argmax_idx, top1_softmax_prob)` in fp32 without materializing extra copies."""
+    f = logits_1d.float()
+    max_v, idx = torch.max(f, dim=-1)
+    lse = torch.logsumexp(f, dim=-1)
+    prob = float(torch.exp(max_v - lse).item())
+    return int(idx.item()), prob
+
 
 class _GroupRMSNorm(nn.Module):
     """Per-stream zero-centered grouped RMSNorm used by Qwen4 hyper-connection MTP (`group_size=hidden_size`)."""
@@ -1200,6 +1227,8 @@ class NativeMTPDraftHead(nn.Module):
         shifted_token_ids: Sequence[int],
         k: int = 4,
         eos_token_ids: Optional[set[int]] = None,
+        min_prob: float = 0.0,
+        max_k: int = 0,
     ) -> List[int]:
         if k <= 0 or h_pre_norm.shape[1] == 0 or not shifted_token_ids:
             return []
@@ -1207,17 +1236,24 @@ class NativeMTPDraftHead(nn.Module):
         L_in = min(int(h_pre_norm.shape[1]), len(shifted_token_ids))
         base = sess["seq_len"]
         end = base + L_in
-        if end + k >= self.max_seq_len:
-            return []
+        eff_max_k = max(k, int(max_k)) if max_k and max_k > k else k
+        if end + eff_max_k >= self.max_seq_len:
+            eff_max_k = max(k, self.max_seq_len - end - 1)
+            if end + k >= self.max_seq_len:
+                return []
 
         tok_t = torch.tensor([list(shifted_token_ids[:L_in])], device=self.device, dtype=torch.long)
         pos_ids = self._pos_table[base:end]
         h_out, logits = self._run_one(h_pre_norm[:, :L_in, :].to(device=self.device, dtype=self.dtype), tok_t, pos_ids, sess["cache"], end)
         sess["seq_len"] = end
 
-        first_tok = int(logits[0, 0].argmax().item())
+        if min_prob > 0.0 or eff_max_k > k:
+            first_tok, last_prob = _top1_prob_torch(logits[0, 0])
+        else:
+            first_tok = int(logits[0, 0].argmax().item())
+            last_prob = 1.0
         drafts = [first_tok]
-        if k == 1 or (eos_token_ids and first_tok in eos_token_ids):
+        if k == 1 or (eos_token_ids and first_tok in eos_token_ids) or (min_prob > 0.0 and last_prob < min_prob):
             return drafts
 
         # Enable past recording on DynamicCompressedLayer before speculative rollout so crop(-rolled) is exact!
@@ -1225,23 +1261,30 @@ class NativeMTPDraftHead(nn.Module):
             fn = getattr(l, "activate_past_recording", None)
             if callable(fn):
                 try:
-                    fn(recurrent_states_to_keep=k)
+                    fn(recurrent_states_to_keep=eff_max_k)
                 except TypeError:
                     fn()
 
-        # Autoregressive multi-step rollout using MTP head, then crop cache back to committed `end`!
+        # Autoregressive multi-step rollout with optional confidence early-stop & high-confidence extension!
         cur_h = h_out[:, -1:, :]
         cur_tok = first_tok
         cur_pos = end
-        for _ in range(k - 1):
+        for step_i in range(1, eff_max_k):
+            if step_i >= k and last_prob < 0.78:
+                break
             t_i = torch.tensor([[cur_tok]], device=self.device, dtype=torch.long)
             p_i = self._pos_table[cur_pos : cur_pos + 1]
             cur_h, logits_i = self._run_one(cur_h, t_i, p_i, sess["cache"], cur_pos + 1)
-            nxt = int(logits_i[0, 0].argmax().item())
+            if min_prob > 0.0 or eff_max_k > k:
+                nxt, last_prob = _top1_prob_torch(logits_i[0, 0])
+            else:
+                nxt = int(logits_i[0, 0].argmax().item())
             drafts.append(nxt)
             cur_tok = nxt
             cur_pos += 1
             if eos_token_ids and nxt in eos_token_ids:
+                break
+            if min_prob > 0.0 and last_prob < min_prob:
                 break
         # Roll back speculative rollout entries in MTP cache so next verified step stays aligned with `end`.
         rolled = cur_pos - end

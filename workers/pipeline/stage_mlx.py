@@ -335,6 +335,7 @@ class UniversalPartialMLXModel(nn.Module):
         custom_mask: Optional[mx.array] = None,
         tap_local_indices: Optional[Dict[int, int]] = None,
         captured_taps: Optional[Dict[int, mx.array]] = None,
+        skip_lm_head: bool = False,
     ) -> mx.array:
         if self.is_first:
             h = self.embed_tokens(x)
@@ -370,7 +371,7 @@ class UniversalPartialMLXModel(nn.Module):
             if tap_local_indices is not None and captured_taps is not None and idx in tap_local_indices:
                 captured_taps[tap_local_indices[idx]] = h
 
-        if not self.is_last:
+        if not self.is_last or skip_lm_head:
             return h
         h = self.norm(h)
         if hasattr(self, "lm_head"):
@@ -802,26 +803,39 @@ class NativeMTPDraftHeadMLX:
             return None
         model_path = Path(model_dir)
         index_file = model_path / "model.safetensors.index.json"
+        mtp_prefixes = ("mtp.", f"model.layers.{stage.num_layers}.", f"language_model.model.layers.{stage.num_layers}.")
         mtp_weights: Dict[str, mx.array] = {}
+        matched_prefix: Optional[str] = None
         if index_file.exists():
             wmap: Dict[str, str] = json.loads(index_file.read_text())["weight_map"]
+            for cand in mtp_prefixes:
+                if any(k.startswith(cand) for k in wmap):
+                    matched_prefix = cand
+                    break
+            if matched_prefix is None:
+                return None
             shards: Dict[str, List[str]] = {}
             for k, sh in wmap.items():
-                if k.startswith("mtp."):
+                if k.startswith(matched_prefix):
                     shards.setdefault(sh, []).append(k)
-            if not shards:
-                return None
             for sh, keys in shards.items():
                 loaded = mx.load(str(model_path / sh))
                 for k in keys:
-                    mtp_weights[k[len("mtp.") :]] = loaded[k]
+                    mtp_weights[k[len(matched_prefix) :]] = loaded[k]
         else:
             for wf in sorted(glob.glob(str(model_path / "*.safetensors"))):
                 loaded = mx.load(wf)
-                for k, arr in loaded.items():
-                    if k.startswith("mtp."):
-                        mtp_weights[k[len("mtp.") :]] = arr
-        if not mtp_weights or "fc.weight" not in mtp_weights:
+                if matched_prefix is None:
+                    for cand in mtp_prefixes:
+                        if any(k.startswith(cand) for k in loaded):
+                            matched_prefix = cand
+                            break
+                if matched_prefix is not None:
+                    for k, arr in loaded.items():
+                        if k.startswith(matched_prefix):
+                            mtp_weights[k[len(matched_prefix) :]] = arr
+        fc_prefix = "fc." if "fc.weight" in mtp_weights else ("eh_proj." if "eh_proj.weight" in mtp_weights else None)
+        if not mtp_weights or fc_prefix is None:
             return None
 
         # Clone a fresh full-attention decoder layer from the backbone for the 1-layer MTP block!
@@ -840,7 +854,7 @@ class NativeMTPDraftHeadMLX:
         text_cfg = config.get("text_config") or config
         H = int(text_cfg["hidden_size"])
         eps = float(text_cfg.get("rms_norm_eps", 1e-6))
-        fc = nn.Linear(2 * H, H, bias=("fc.bias" in mtp_weights))
+        fc = nn.Linear(2 * H, H, bias=(f"{fc_prefix}bias" in mtp_weights))
         emb_norm = nn.RMSNorm(H, eps=eps)
         hid_norm = nn.RMSNorm(H, eps=eps)
         final_norm = nn.RMSNorm(H, eps=eps)
@@ -897,9 +911,14 @@ class NativeMTPDraftHeadMLX:
             q_mode = str(quant_cfg.get("mode", "affine"))
             q_sig = inspect.signature(nn.quantize)
             extra_q: dict[str, Any] = {"mode": q_mode} if "mode" in q_sig.parameters else {}
-            if "fc.scales" in mtp_weights:
+            if f"{fc_prefix}scales" in mtp_weights:
                 nn.quantize(fc, group_size=int(quant_cfg["group_size"]), bits=int(quant_cfg["bits"]), **extra_q)
-            layer_w_keys = {k[len("layers.0.") :] for k in mtp_weights if k.startswith("layers.0.")}
+            has_layers0 = any(k.startswith("layers.0.") for k in mtp_weights)
+            layer_w_keys = (
+                {k[len("layers.0.") :] for k in mtp_weights if k.startswith("layers.0.")}
+                if has_layers0
+                else set(mtp_weights.keys())
+            )
             nn.quantize(
                 mtp_layer,
                 group_size=int(quant_cfg["group_size"]),
@@ -908,11 +927,18 @@ class NativeMTPDraftHeadMLX:
                 **extra_q,
             )
 
-        fc_w = [(k[len("fc.") :], v) for k, v in mtp_weights.items() if k.startswith("fc.")]
-        emb_w = [(k[len("pre_fc_norm_embedding.") :], v) for k, v in mtp_weights.items() if k.startswith("pre_fc_norm_embedding.")]
-        hid_w = [(k[len("pre_fc_norm_hidden.") :], v) for k, v in mtp_weights.items() if k.startswith("pre_fc_norm_hidden.")]
-        norm_w = [(k[len("norm.") :], v) for k, v in mtp_weights.items() if k.startswith("norm.")]
-        lay_w = [(k[len("layers.0.") :], v) for k, v in mtp_weights.items() if k.startswith("layers.0.")]
+        fc_w = [(k[len(fc_prefix) :], v) for k, v in mtp_weights.items() if k.startswith(fc_prefix)]
+        emb_pref = "pre_fc_norm_embedding." if any(k.startswith("pre_fc_norm_embedding.") for k in mtp_weights) else "enorm."
+        hid_pref = "pre_fc_norm_hidden." if any(k.startswith("pre_fc_norm_hidden.") for k in mtp_weights) else "hnorm."
+        norm_pref = "norm." if any(k.startswith("norm.") for k in mtp_weights) else "shared_head.norm."
+        emb_w = [(k[len(emb_pref) :], v) for k, v in mtp_weights.items() if k.startswith(emb_pref)]
+        hid_w = [(k[len(hid_pref) :], v) for k, v in mtp_weights.items() if k.startswith(hid_pref)]
+        norm_w = [(k[len(norm_pref) :], v) for k, v in mtp_weights.items() if k.startswith(norm_pref)]
+        if any(k.startswith("layers.0.") for k in mtp_weights):
+            lay_w = [(k[len("layers.0.") :], v) for k, v in mtp_weights.items() if k.startswith("layers.0.")]
+        else:
+            skip_p = (fc_prefix, emb_pref, hid_pref, norm_pref, "embed_tokens.", "shared_head.")
+            lay_w = [(k, v) for k, v in mtp_weights.items() if not k.startswith(skip_p)]
         if not lay_w:
             return None
         fc.load_weights(fc_w, strict=False)
@@ -955,6 +981,15 @@ class NativeMTPDraftHeadMLX:
             logits = self.stage.embed_tokens.as_linear(h_n)
         return h_out, logits
 
+    @staticmethod
+    def _top1_prob(logits_1d: mx.array) -> Tuple[int, float]:
+        f = logits_1d.astype(mx.float32)
+        idx = int(mx.argmax(f).item())
+        max_v = f[idx]
+        lse = mx.logsumexp(f)
+        prob = float(mx.exp(max_v - lse).item())
+        return idx, prob
+
     def ingest_and_draft(
         self,
         session_id: str,
@@ -962,6 +997,8 @@ class NativeMTPDraftHeadMLX:
         shifted_token_ids: List[int],
         k: int = 4,
         eos_token_ids: Optional[set[int]] = None,
+        min_prob: float = 0.0,
+        max_k: int = 0,
     ) -> List[int]:
         if k <= 0 or h_pre_norm.shape[1] == 0 or not shifted_token_ids:
             return []
@@ -969,27 +1006,150 @@ class NativeMTPDraftHeadMLX:
         if cache is None:
             cache = KVCache()
             self.sessions[session_id] = cache
+        eff_max_k = max(k, int(max_k)) if max_k and max_k > k else k
         L_in = min(int(h_pre_norm.shape[1]), len(shifted_token_ids))
         tok_arr = mx.array([shifted_token_ids[:L_in]], dtype=mx.int32)
         h_out, logits = self._step(h_pre_norm[:, :L_in, :], tok_arr, cache)
-        first_tok = int(mx.argmax(logits[0, 0]).item())
+        if min_prob > 0.0 or eff_max_k > k:
+            first_tok, last_prob = self._top1_prob(logits[0, 0])
+        else:
+            first_tok = int(mx.argmax(logits[0, 0]).item())
+            last_prob = 1.0
         drafts = [first_tok]
-        if k == 1 or (eos_token_ids and first_tok in eos_token_ids):
+        if k == 1 or (eos_token_ids and first_tok in eos_token_ids) or (min_prob > 0.0 and last_prob < min_prob):
             return drafts
         base_off = int(cache.offset)
         cur_h = h_out[:, -1:, :]
         cur_tok = first_tok
-        for _ in range(k - 1):
+        for step_i in range(1, eff_max_k):
+            if step_i >= k and last_prob < 0.78:
+                break
             cur_h, logits_i = self._step(cur_h, mx.array([[cur_tok]], dtype=mx.int32), cache)
-            nxt = int(mx.argmax(logits_i[0, 0]).item())
+            if min_prob > 0.0 or eff_max_k > k:
+                nxt, last_prob = self._top1_prob(logits_i[0, 0])
+            else:
+                nxt = int(mx.argmax(logits_i[0, 0]).item())
             drafts.append(nxt)
             cur_tok = nxt
             if eos_token_ids and nxt in eos_token_ids:
+                break
+            if min_prob > 0.0 and last_prob < min_prob:
                 break
         rolled = int(cache.offset) - base_off
         if rolled > 0:
             cache.trim(rolled)
         return drafts
+
+    def ingest_and_draft_tree(
+        self,
+        session_id: str,
+        h_pre_norm: mx.array,
+        shifted_token_ids: List[int],
+        width: int = 3,
+        depth: int = 5,
+        max_nodes: int = 16,
+        eos_token_ids: Optional[set[int]] = None,
+        min_prob: float = 0.02,
+    ) -> Optional[dict[str, Any]]:
+        """Multi-branch speculative token tree builder for MLX Native MTP (mirrors eagle3.py)."""
+        width = max(1, min(6, int(width)))
+        depth = max(1, min(8, int(depth)))
+        max_nodes = max(2, min(24, int(max_nodes)))
+        if h_pre_norm.shape[1] == 0 or not shifted_token_ids:
+            return None
+        cache = self.sessions.get(session_id)
+        if cache is None:
+            cache = KVCache()
+            self.sessions[session_id] = cache
+        L_in = min(int(h_pre_norm.shape[1]), len(shifted_token_ids))
+        tok_arr = mx.array([shifted_token_ids[:L_in]], dtype=mx.int32)
+        h_out, logits_0 = self._step(h_pre_norm[:, :L_in, :], tok_arr, cache)
+        base_off = int(cache.offset)
+
+        root_tok = int(shifted_token_ids[L_in - 1])
+        tokens: List[int] = [root_tok]
+        parents: List[int] = [-1]
+        node_logp: List[float] = [0.0]
+
+        f0 = logits_0[0, 0].astype(mx.float32)
+        logp0 = f0 - mx.logsumexp(f0)
+        k1 = min(width, int(logp0.shape[-1]), max_nodes - 1)
+        top_idx = mx.argpartition(-logp0, kth=k1 - 1)[:k1]
+        top_vals = logp0[top_idx]
+        pairs = sorted(
+            [(float(top_vals[i].item()), int(top_idx[i].item())) for i in range(k1)],
+            key=lambda x: x[0],
+            reverse=True,
+        )
+        min_logp = math.log(max(min_prob, 1e-6))
+        for r, (lp, tid) in enumerate(pairs):
+            if r > 0 and lp < min_logp:
+                continue
+            tokens.append(tid)
+            parents.append(0)
+            node_logp.append(lp)
+
+        if len(tokens) == 1:
+            return None
+
+        cur_parent = 1
+        cur_tok = tokens[1]
+        cur_lp = node_logp[1]
+        cur_h = h_out[:, -1:, :]
+        for _d in range(1, depth):
+            if len(tokens) >= max_nodes or (eos_token_ids and cur_tok in eos_token_ids):
+                break
+            cur_h, logits_i = self._step(cur_h, mx.array([[cur_tok]], dtype=mx.int32), cache)
+            fi = logits_i[0, 0].astype(mx.float32)
+            lpi = fi - mx.logsumexp(fi)
+            branch_k = min(2 if width >= 2 else 1, int(lpi.shape[-1]), max_nodes - len(tokens))
+            if branch_k <= 0:
+                break
+            b_idx = mx.argpartition(-lpi, kth=branch_k - 1)[:branch_k]
+            b_vals = lpi[b_idx]
+            bpairs = sorted(
+                [(float(b_vals[i].item()), int(b_idx[i].item())) for i in range(branch_k)],
+                key=lambda x: x[0],
+                reverse=True,
+            )
+            best_child: Optional[Tuple[int, int, float]] = None
+            for r, (lp, tid) in enumerate(bpairs):
+                cum = cur_lp + lp
+                if r > 0 and cum < min_logp:
+                    continue
+                nid = len(tokens)
+                tokens.append(tid)
+                parents.append(cur_parent)
+                node_logp.append(cum)
+                if best_child is None:
+                    best_child = (nid, tid, cum)
+            if best_child is None:
+                break
+            cur_parent, cur_tok, cur_lp = best_child
+
+        rolled = int(cache.offset) - base_off
+        if rolled > 0:
+            cache.trim(rolled)
+
+        depths_arr = [0] * len(tokens)
+        for i in range(1, len(tokens)):
+            depths_arr[i] = depths_arr[parents[i]] + 1
+        max_d = max(depths_arr)
+        best_leaf = max(
+            (i for i in range(1, len(tokens)) if depths_arr[i] == max_d),
+            key=lambda i: node_logp[i],
+        )
+        chain_rev: List[int] = []
+        c_idx = best_leaf
+        while c_idx > 0:
+            chain_rev.append(tokens[c_idx])
+            c_idx = parents[c_idx]
+        return {
+            "tokens": tokens,
+            "parents": parents,
+            "top_chain": list(reversed(chain_rev)),
+            "top_prob": round(float(math.exp(max(-20.0, node_logp[best_leaf]))), 4),
+        }
 
 
 class MLXStageBackend:
@@ -1263,9 +1423,10 @@ class MLXStageBackend:
     ) -> None:
         if self.mtp_head is None or not emitted_tokens:
             return
+        tree_cfg = meta.get("eagle3_tree")
         eagle_k = int(meta.get("eagle3_k") or 0)
         lookahead_k = max(0, min(4, int(meta.get("eagle3_lookahead_k") or 0)))
-        if eagle_k <= 0:
+        if not tree_cfg and eagle_k <= 0:
             return
         h_last = captured_taps.get(self.end_layer - 1)
         if h_last is None:
@@ -1276,13 +1437,42 @@ class MLXStageBackend:
             shifted = [int(x) for x in emitted_tokens]
         eos_raw = meta.get("eos_token_ids")
         eos_set = set(int(x) for x in eos_raw) if eos_raw else None
+        if isinstance(tree_cfg, dict):
+            tr = self.mtp_head.ingest_and_draft_tree(
+                session_id,
+                h_last[:, : len(shifted), :],
+                shifted,
+                width=int(tree_cfg.get("width", 3)),
+                depth=int(tree_cfg.get("depth", 5)),
+                max_nodes=int(tree_cfg.get("max_nodes", 16)),
+                eos_token_ids=eos_set,
+            )
+            if tr is not None:
+                rep_meta["next_tree_tokens"] = tr["tokens"]
+                rep_meta["next_tree_parents"] = tr["parents"]
+                rep_meta["next_draft_ids"] = tr["top_chain"]
+                rep_meta["next_tree_prob"] = tr["top_prob"]
+            return
+        total_k = eagle_k + lookahead_k
+        adaptive = bool(meta.get("eagle3_adaptive", os.environ.get("SIDECAR_ADAPTIVE_DRAFT", "1").strip().lower() not in ("0", "false", "no", "off")))
+        min_p = float(meta.get("eagle3_min_prob", 0.25)) if adaptive else 0.0
+        max_k_ext = (min(10, int(meta.get("eagle3_max_k", eagle_k + 4))) + lookahead_k) if adaptive else total_k
         drafts = self.mtp_head.ingest_and_draft(
-            session_id, h_last[:, : len(shifted), :], shifted, k=eagle_k + lookahead_k, eos_token_ids=eos_set
+            session_id,
+            h_last[:, : len(shifted), :],
+            shifted,
+            k=total_k,
+            eos_token_ids=eos_set,
+            min_prob=min_p,
+            max_k=max_k_ext,
         )
         if drafts:
-            rep_meta["next_draft_ids"] = drafts[:eagle_k]
             if lookahead_k > 0 and len(drafts) > eagle_k:
-                rep_meta["next_lookahead_ids"] = drafts[eagle_k:]
+                split_at = max(eagle_k, len(drafts) - lookahead_k)
+                rep_meta["next_draft_ids"] = drafts[:split_at]
+                rep_meta["next_lookahead_ids"] = drafts[split_at:]
+            else:
+                rep_meta["next_draft_ids"] = drafts
 
     def truncate(self, session_id: str, new_len: int) -> dict[str, Any]:
         if self.mtp_head is not None:
@@ -1429,7 +1619,8 @@ class MLXStageBackend:
             and base_pos > 0
             and all(isinstance(c, _compile_cache_types) for c in cache)
         )
-        if can_use_compiled:
+        prefill_only = bool(meta.get("prefill_only"))
+        if can_use_compiled and not prefill_only:
             try:
                 out = self._compiled_decode(x, cache)
             except Exception:
@@ -1440,6 +1631,7 @@ class MLXStageBackend:
                     custom_mask=custom_mask,
                     tap_local_indices=(self._local_tap_indices if self._local_tap_indices else None),
                     captured_taps=captured_taps,
+                    skip_lm_head=prefill_only,
                 )
         else:
             out = self.model(
@@ -1448,6 +1640,7 @@ class MLXStageBackend:
                 custom_mask=custom_mask,
                 tap_local_indices=(self._local_tap_indices if self._local_tap_indices else None),
                 captured_taps=captured_taps,
+                skip_lm_head=prefill_only,
             )
 
         # Keep distributed TP all-reduce ops synchronized with the last cache tensor (EXO tensor.py pattern).
@@ -1493,6 +1686,19 @@ class MLXStageBackend:
                 rep_meta["main_bytes"] = len(parts[0])
                 rep_meta["aux_taps"] = entries
             return rep_meta, out_bytes
+
+        if prefill_only:
+            mx.eval(out)
+            return (
+                {
+                    "session_id": session_id,
+                    "sampled": False,
+                    "prefill_only": True,
+                    "tokens": [],
+                    "cache_len": cur_cache_len,
+                },
+                b"",
+            )
 
         temperature = float(meta.get("temperature", 0.0))
         top_p = float(meta.get("top_p", 1.0))
