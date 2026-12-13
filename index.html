@@ -653,6 +653,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .welcome-art { display: block; width: min(620px, 94%); height: auto; aspect-ratio: 1120 / 540; object-fit: cover; border-radius: 0; margin-bottom: 4px; user-select: none; pointer-events: none;
   -webkit-mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 58%, transparent 98%);
   mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 58%, transparent 98%); }
+.welcome-art.art-dark, .welcome-emblem.art-dark { mix-blend-mode: lighten; -webkit-mask-image: none; mask-image: none; }
 .welcome-art.art-light, .welcome-emblem.art-light { display: none; mix-blend-mode: multiply; }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) .welcome-art.art-dark,
