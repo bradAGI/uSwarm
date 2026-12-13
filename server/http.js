@@ -309,7 +309,8 @@ export function createHttpServer(sidecar) {
     'POST /api/models/find': async request => sidecar.findModel((await readJson(request)).query),
     'GET /api/models/discover': request => {
       const url = parseUrl(request);
-      const source = url.searchParams.get('source') ?? 'all';
+      const rawSource = url.searchParams.get('source') ?? 'all';
+      const source = rawSource === 'bt_index' ? 'pirateface' : rawSource;
       const defaultLimit = source === 'pirateface' ? 100 : 50;
       const parsedLimit = Number.parseInt(url.searchParams.get('limit') ?? String(defaultLimit), 10) || defaultLimit;
       const offset = Math.max(0, Number.parseInt(url.searchParams.get('offset') ?? '0', 10) || 0);
@@ -337,6 +338,18 @@ export function createHttpServer(sidecar) {
         file: body.file,
         autoStart: Boolean(body.auto_start),
         autoShare: Boolean(body.auto_share),
+      });
+    },
+    'POST /api/bt-index/sync': async request => {
+      const body = await readJson(request);
+      return sidecar.syncPirateFace({ force: body.force !== false });
+    },
+    'POST /api/bt-index/download': async request => {
+      const body = await readJson(request);
+      return sidecar.downloadPirateFace({
+        repo: typeof body.repo === 'string' ? body.repo : null,
+        magnet: typeof body.magnet === 'string' ? body.magnet : null,
+        filename: typeof body.filename === 'string' ? body.filename : null,
       });
     },
     'POST /api/pirateface/sync': async request => {

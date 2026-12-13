@@ -2,7 +2,7 @@
 
 ![Engines found on this device, under Settings → Engines](screenshots/engines-and-cluster.png)
 
-Sidecar speaks to any OpenAI-compatible inference server and automatically inspects local model files for exact fingerprinting, quantization, trained context length, and license metadata.
+µSwarm speaks to any OpenAI-compatible inference server and automatically inspects local model files for exact fingerprinting, quantization, trained context length, and license metadata.
 
 Under **Settings → Engines**, you can install/manage `llama-server` in one click, enable auto-detected local engines, or add any remote/custom engine by URL (`--engine` on the CLI, repeatable). Newly detected models start **private** until you share them in the **Models** view.
 
@@ -20,7 +20,7 @@ Under **Settings → Engines**, you can install/manage `llama-server` in one cli
 | **Any OpenAI-compatible server** | Engine-defined | Any | Any `/v1` OpenAI server | Custom URL |
 
 > [!TIP]
-> **Port note:** CLI Sidecar (`npm start`) and `vLLM` both default to port `8000`. Run one on another port (e.g. `npm start -- --port 8001`). The desktop app listens on port `47600`.
+> **Port note:** CLI µSwarm (`npm start`) and `vLLM` both default to port `8000`. Run one on another port (e.g. `npm start -- --port 8001`). The desktop app listens on port `47600`.
 > For `llama-server`, pass `--jinja` for tool calling, `--mmproj` for vision, `--embedding` for embeddings, and `--reasoning-format deepseek` to separate reasoning traces from final answers.
 
 ---
@@ -40,7 +40,7 @@ SIDECAR_ENGINE_KEYS="https://engine.example/v1=sk-your-key" npm start
 
 ## Engines in a container
 
-Sidecar reads weight headers locally to compute fingerprints, active parameter bytes, quantization, trained context length, and license info (see [How It Works](how-it-works.md#what-counts-as-the-same-model)).
+µSwarm reads weight headers locally to compute fingerprints, active parameter bytes, quantization, trained context length, and license info (see [How It Works](how-it-works.md#what-counts-as-the-same-model)).
 
 When an engine runs inside Docker (`llama-server`, `vLLM`, `radiance`), its `/v1/models` or `/props` response reports container-internal paths such as `/models/model.rad`. Map container directories to host directories in **Settings → Engines** or `settings.json`:
 
@@ -56,4 +56,4 @@ When an engine runs inside Docker (`llama-server`, `vLLM`, `radiance`), its `/v1
 
 - Paths are validated after resolving symlinks; anything escaping the mapped directory is refused and logged.
 - Path mappings also enable file inspection for engines reached on non-loopback addresses.
-- **`.rad` containers (`radiance`):** Sidecar reads architecture, `rad-convert` source repository, MoE expert counts, trained context, and per-weight encoding widths directly from the container header (labeling mixed widths such as `Mixed 4+8-bit`), and reads the adjacent `README.md` card for license metadata.
+- **`.rad` containers (`radiance`):** µSwarm reads architecture, `rad-convert` source repository, MoE expert counts, trained context, and per-weight encoding widths directly from the container header (labeling mixed widths such as `Mixed 4+8-bit`), and reads the adjacent `README.md` card for license metadata.

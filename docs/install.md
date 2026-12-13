@@ -1,13 +1,13 @@
 # Getting Started
 
-Sidecar runs on **macOS (Apple Silicon)**, **Linux (x64 / arm64)**, and **Windows (x64 / arm64)**.
+µSwarm runs on **macOS (Apple Silicon)**, **Linux (x64 / arm64)**, and **Windows (x64 / arm64)**.
 
 > [!NOTE]
 > Intel Macs are not supported because the underlying transport ([iroh](https://www.iroh.computer)) ships no `x86_64` macOS binary. Running from source requires **Node.js 22+**.
 
 ---
 
-## 1. Install Sidecar
+## 1. Install µSwarm
 
 ### Desktop App (Recommended)
 
@@ -17,9 +17,9 @@ Because releases are currently unsigned (ad-hoc signed on macOS), the first laun
 
 | Platform | First-launch step |
 |---|---|
-| **macOS** | Run `xattr -cr /Applications/Sidecar.app` (or open **System Settings → Privacy & Security → Open Anyway**) |
+| **macOS** | Run `xattr -cr /Applications/µSwarm.app` (or open **System Settings → Privacy & Security → Open Anyway**) |
 | **Windows** | In SmartScreen, choose **More info → Run anyway** |
-| **Linux** | Make the AppImage executable (`chmod +x Sidecar-*.AppImage`) and run it |
+| **Linux** | Make the AppImage executable (`chmod +x µSwarm-*.AppImage`) and run it |
 
 ### From Source
 
@@ -50,14 +50,14 @@ For unattended headless servers (`systemd` / `launchd`), see [Server Deployment]
 
 ## 2. Connect an Engine & Pull Your First Model
 
-On first launch, Sidecar walks you through setting up an engine, pulling a model, and choosing sharing preferences:
+On first launch, µSwarm walks you through setting up an engine, pulling a model, and choosing sharing preferences:
 
 1. **Engine setup (**Settings → Engines**):**
    - **1-click managed `llama-server`:** Install, start, stop, or uninstall `llama-server` directly inside the app — zero manual builds.
-   - **Existing local engines:** Sidecar automatically detects running local servers (`llama-server`, `mlx_lm.server`, `vLLM`, `LM Studio`, `radiance`) or lets you add any OpenAI-compatible URL + optional API key. See [Engines & Model Formats](engines.md).
+   - **Existing local engines:** µSwarm automatically detects running local servers (`llama-server`, `mlx_lm.server`, `vLLM`, `LM Studio`, `radiance`) or lets you add any OpenAI-compatible URL + optional API key. See [Engines & Model Formats](engines.md).
 2. **Pull a model (**Models → Discover**):**
-   - Search both the **Sidecar P2P swarm** and **Hugging Face** in one unified table, filterable by source (`All`, `P2P / DHT`, `HF`) and format (`GGUF`, `MLX`, `Safetensors`, `LoRA`).
-   - Downloads pull from Sidecar peers over encrypted QUIC whenever available, falling back automatically to **Hugging Face HTTPS** with LFS **SHA-256** verification and a strict static-file allowlist (never downloading `.py` scripts or pickle checkpoints).
+   - Search both the **µSwarm P2P swarm** and **Hugging Face** in one unified table, filterable by source (`All`, `P2P / DHT`, `HF`) and format (`GGUF`, `MLX`, `Safetensors`, `LoRA`).
+   - Downloads pull from µSwarm peers over encrypted QUIC whenever available, falling back automatically to **Hugging Face HTTPS** with LFS **SHA-256** verification and a strict static-file allowlist (never downloading `.py` scripts or pickle checkpoints).
    - Every downloaded model is saved to `models_dir` and automatically seeds to the swarm.
 3. **Choose what to share:**
    - Every local model starts **private**. Tick the **Sharing** box on any row in **Models** to offer it to peers (models whose license forbids sharing are never offered).
@@ -68,12 +68,12 @@ On first launch, Sidecar walks you through setting up an engine, pulling a model
 
 Closing the desktop window keeps your node running in the menu bar (macOS) or system tray (Windows / Linux) so you continue serving peers and earning credits.
 
-- **Tray / menu controls:** Connected peer count, **Open Sidecar**, **Pause sharing** / **Share now**, **Check for updates**, and **Quit** (also available under the **Node** app menu on Linux desktops without a tray).
+- **Tray / menu controls:** Connected peer count, **Open µSwarm**, **Pause sharing** / **Share now**, **Check for updates**, and **Quit** (also available under the **Node** app menu on Linux desktops without a tray).
 - **Sharing schedules (**Settings → Sharing**):**
   - **Only while I am away:** Serves peers only after keyboard/mouse idle time (or immediately when locked).
   - **Only on AC power:** Pauses peer serving while running on battery.
 - **Startup (**Settings → General**):**
-  - **Start at login:** Opens Sidecar silently in the menu bar/tray on macOS and Windows.
+  - **Start at login:** Opens µSwarm silently in the menu bar/tray on macOS and Windows.
   - **Check for updates at launch:** Enabled by default.
 
 When sharing is paused or held back by a schedule, in-flight requests finish cleanly, new peer requests are told the node is busy so they fail over immediately, and your own local chats are never interrupted.

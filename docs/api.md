@@ -102,7 +102,7 @@ The state (`GET /api/state`) carries `api_keys`: `listener` (`url` where the key
 
 ## P2P model downloads, swarm lookup and Hugging Face pull
 
-A node can transfer verified model files directly between peers over secondary encrypted iroh QUIC streams (`.gguf`, split `.gguf`, `.rad`, `.safetensors`, MLX/vLLM snapshots, and LoRA adapter folders), seed models straight from `models_dir` with no inference engine running (`seed_models_dir`, `share_model_files`), discover seeders across the swarm via Mainline DHT and Nostr, and pull directly from Hugging Face over HTTPS when no peer seeds a repository yet (verifying official LFS SHA-256 digests and auto-seeding into the Sidecar swarm once complete). All bundle transfers enforce a strict static-file allowlist (never `.py`, `.sh`, `.bin`, `.pt`, or `.pkl`).
+A node can transfer verified model files directly between peers over secondary encrypted iroh QUIC streams (`.gguf`, split `.gguf`, `.rad`, `.safetensors`, MLX/vLLM snapshots, and LoRA adapter folders), seed models straight from `models_dir` with no inference engine running (`seed_models_dir`, `share_model_files`), discover seeders across the swarm via Mainline DHT and Nostr, and pull directly from Hugging Face over HTTPS when no peer seeds a repository yet (verifying official LFS SHA-256 digests and auto-seeding into the µSwarm swarm once complete). All bundle transfers enforce a strict static-file allowlist (never `.py`, `.sh`, `.bin`, `.pt`, or `.pkl`).
 
 | Route | Purpose |
 |---|---|
@@ -110,9 +110,9 @@ A node can transfer verified model files directly between peers over secondary e
 | `POST /api/models/download/cancel` | `{ "model_id": "..." }`. Cancels an active download and cleans up partial files. |
 | `POST /api/models/download/dismiss` | `{ "model_id": "..." }`. Removes a completed, canceled, or failed download from `state.downloads`. |
 | `POST /api/models/find` | `{ "query": "<model_id or org/repo>" }`. Queries the Mainline DHT and dials known Nostr swarm seeders for matching models. |
-| `GET /api/models/discover?q=&source=all&format=all&sort=downloads` | Browses & searches available models across both the live Sidecar P2P swarm and Hugging Face (`source`: `all`, `swarm`, `hf`; `format`: `all`, `gguf`, `mlx`, `safetensors`, `lora`; `sort`: `downloads`, `likes`, `lastModified`), automatically probing Mainline DHT / Nostr seeders in the background and returning live P2P seeder availability beside each model. |
+| `GET /api/models/discover?q=&source=all&format=all&sort=downloads` | Browses & searches available models across both the live µSwarm P2P swarm and Hugging Face (`source`: `all`, `swarm`, `hf`; `format`: `all`, `gguf`, `mlx`, `safetensors`, `lora`; `sort`: `downloads`, `likes`, `lastModified`), automatically probing Mainline DHT / Nostr seeders in the background and returning live P2P seeder availability beside each model. |
 | `GET /api/models/hf-files?repo=<org/name>&revision=main` | Lists safe downloadable static files, sizes, and official LFS SHA-256 digests in a Hugging Face repository. |
-| `POST /api/models/pull-hf` | `{ "repo": "<org/name>", "revision": "main", "file": "<optional filename>" }`. Swarm-first pull: downloads over iroh QUIC if a Sidecar peer already seeds the repository, otherwise pulls verified files over HTTPS from Hugging Face into `models_dir` and automatically seeds them to the P2P swarm. Multi-quant GGUF repositories require `file` (otherwise returns 409). |
+| `POST /api/models/pull-hf` | `{ "repo": "<org/name>", "revision": "main", "file": "<optional filename>" }`. Swarm-first pull: downloads over iroh QUIC if a µSwarm peer already seeds the repository, otherwise pulls verified files over HTTPS from Hugging Face into `models_dir` and automatically seeds them to the P2P swarm. Multi-quant GGUF repositories require `file` (otherwise returns 409). |
 
 The state (`GET /api/state`, `/api/events`) also includes `downloads` (active and recent P2P and Hugging Face transfers, each with `source`: `"p2p"` or `"huggingface"`), `models_dir`, `seeded_models` (models scanned directly from `models_dir` without an inference engine), and `swarm_models` (seeders discovered across the Nostr/DHT swarm before connecting).
 
@@ -131,7 +131,7 @@ In the packaged desktop app, `state.shell.updates` reports `{ status, version }`
 |---|---|
 | `POST /api/managed-engine/install` | Detects an existing `llama-server` or downloads & SHA-256-verifies the official `ggml-org/llama.cpp` release binary for this OS/architecture into `dataDir/engines/llama-cpp/` (refuses if no published SHA-256 digest is present). |
 | `POST /api/managed-engine/cancel` | Cancels an in-progress `llama-server` download and cleans up partial files. |
-| `POST /api/managed-engine/uninstall` | Stops and removes a Sidecar-managed `llama-server` copy (refuses with `409` for system/Homebrew binaries). |
-| `POST /api/managed-engine/start` | `{ "model_path": "<optional .gguf inside models_dir>" }`. Starts managed `llama-server` on loopback (`127.0.0.1`), waits for `/health`, and attaches it automatically to Sidecar's engines. |
+| `POST /api/managed-engine/uninstall` | Stops and removes a µSwarm-managed `llama-server` copy (refuses with `409` for system/Homebrew binaries). |
+| `POST /api/managed-engine/start` | `{ "model_path": "<optional .gguf inside models_dir>" }`. Starts managed `llama-server` on loopback (`127.0.0.1`), waits for `/health`, and attaches it automatically to µSwarm's engines. |
 | `POST /api/managed-engine/stop` | Stops the managed `llama-server` cleanly. |
 | `settings.privacy_relay_only` | When `true`, strips direct IP addresses from peer announcements and outbound dials (routing traffic through configured iroh relays), disables Mainline DHT IP announcements, and hides your nickname from peers. Requires at least one `iroh_relays` URL. |

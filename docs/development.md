@@ -29,7 +29,7 @@ npm run test:starter   # Starter flow inside containers
 - **Inference engine:** `llama-server` and `llama-gguf-split` on `PATH` (from `llama.cpp`).
 - **Zero external network:** Tests spin up a local Nostr relay, local DHT, and in-process Hardhat EVM chain (`tests/fixtures/UsdcLikeToken.sol`) with zero public servers or funds needed.
 - **Apple Silicon:** Also exercises MLX stages via `uvx` (downloads a 135M fixture model on first run).
-- **Built desktop smoke test:** Build with `npm run dist -- --dir` and pass `SIDECAR_BUILT_APP=dist/mac-arm64/Sidecar.app/Contents/MacOS/Sidecar npm test`.
+- **Built desktop smoke test:** Build with `npm run dist -- --dir` and pass `SIDECAR_BUILT_APP=dist/mac-arm64/µSwarm.app/Contents/MacOS/µSwarm npm test`.
 
 ### Real-Model Tests
 

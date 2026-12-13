@@ -117,7 +117,7 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   await settingsSection(page, 'general');
   await answered(page, page.locator('#s-nickname').fill('ada').then(() => page.locator('#s-nickname').blur()));
   await settingsSection(page, 'sharing');
-  await page.locator('#settings-network-advanced > summary').click();
+  await page.locator('#settings-optional-usdc > summary').click();
   await answered(page, page.locator('#s-max_concurrent').fill('2').then(() => page.locator('#s-max_concurrent').blur()));
   await answered(page, page.locator('#s-price_floor').fill('1.5').then(() => page.locator('#s-price_floor').blur()));
   await answered(page, page.locator('#s-price_ceiling').fill('6').then(() => page.locator('#s-price_ceiling').blur()));
@@ -612,6 +612,10 @@ test('a first run walks from no engine to choosing what to share, and the models
   await step('engine', 'now').waitFor();
   assert.equal(await page.locator('.sample-prompt').count(), 0);
   await step('engine', 'now').locator('button').click();
+  if (!await page.locator('#engine-address').isVisible()) {
+    await page.locator('#nav [data-view="settings"]').click();
+    await page.locator('#settings-tabs [data-section="engines"]').click();
+  }
   for (const engine of [silent, open]) {
     await page.locator('#engine-address').fill(engine.url);
     await answered(page, page.locator('#engine-add').click());
@@ -1091,7 +1095,7 @@ test('payments are switched on in the page only through the disclosure, the page
   await acceptNotice(page);
   await page.locator('#nav [data-view="settings"]').click();
   await page.locator('#settings-tabs [data-section="sharing"]').click();
-  await page.locator('#settings-network-advanced > summary').click();
+  await page.locator('#settings-optional-usdc > summary').click();
   await page.locator('#open-optional-usdc').click();
   await page.locator('#wallet-advanced > summary').click();
   await page.locator('#p-payment_max_per_payment').fill('0.05');

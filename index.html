@@ -68,7 +68,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .steep { color: var(--orange); font-weight: 600; }
 .spacer { flex: 1; }
 
-/* --- Toolbar (classic uTorrent flat chrome) --- */
+/* --- Toolbar (classic dense desktop chrome) --- */
 /* The sidebar runs from the top edge to the status bar; the toolbar belongs to the content column beside it. */
 #sidebar { grid-row: 1 / 3; display: flex; flex-direction: column; min-height: 0; background: var(--bg-base); border-right: 1px solid var(--border); }
 #sidebar .brand { flex: none; height: 37px; padding: 0 10px; }
@@ -90,13 +90,15 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .toolbar-sep { width: 1px; height: 18px; background: var(--border); margin: 0 2px; flex: none; }
 .search { height: 24px; padding: 0 8px; border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-surface); color: var(--text-primary); }
 .search:focus { border-color: var(--accent); outline: none; }
-.select-sm { height: 24px; padding: 0 6px; border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-surface); color: var(--text-primary); font-size: 12px; }
+.select-sm { height: 24px; padding: 0 6px; border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-surface); color: var(--text-primary); font-size: 12px; cursor: pointer; }
+select { cursor: pointer; }
+.bt-ico { display: inline-block; width: 13px; height: 13px; vertical-align: -2px; color: var(--accent); flex: none; }
 .select-sm:focus { border-color: var(--accent); outline: none; }
 #list-search { flex: 1 1 140px; max-width: 220px; min-width: 110px; height: 26px; padding: 0 8px; border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-surface); }
 #list-search:focus { border-color: var(--accent); outline: none; }
 #discover-search { flex: 1 1 140px; min-width: 110px; max-width: 210px; }
 
-/* --- Sidebar (uTorrent category tree) --- */
+/* --- Sidebar (dense category tree) --- */
 #nav { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: 0; padding: 0 0 6px; overflow-y: auto; }
 #nav button { display: flex; align-items: center; gap: 7px; height: 24px; padding: 0 10px; border: 0; border-radius: 0; background: none; font-size: 12.5px; font-weight: 500; text-align: left; white-space: nowrap; cursor: pointer; }
 #nav button:hover { background: var(--bg-hover); }
@@ -110,7 +112,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 #nav .count { margin-left: auto; font: 500 11px var(--mono); color: var(--text-muted); }
 #nav .count.alert { padding: 0 5px; border-radius: 2px; background: var(--red-soft); color: var(--red); font-weight: 600; }
 #nav .short { display: none; }
-#nav h3 { padding: 10px 10px 3px; font-size: 10.5px; }
+#nav h3 { padding: 10px 10px 3px; font-size: 11px; }
 #nav .nav-divider { height: 1px; background: var(--border); margin: 6px 0; }
 h3 { font: 600 11px var(--sans); letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
 
@@ -129,7 +131,7 @@ h3 { font: 600 11px var(--sans); letter-spacing: 0.06em; text-transform: upperca
 #update-banner a.btn { text-decoration: none; }
 #toolbar-update[data-state="downloading"] { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: var(--accent-glow); color: var(--accent); font-weight: 600; }
 
-/* --- Tables: classic uTorrent dense transfer list --- */
+/* --- Tables: classic dense desktop list --- */
 table { width: 100%; border-collapse: collapse; background: var(--bg-surface); font-variant-numeric: tabular-nums; cursor: default; user-select: none; }
 table button, table a, table input, table select, table label { cursor: pointer; }
 table input[type="text"], table input[type="number"], table input[type="search"] { cursor: text; user-select: text; }
@@ -162,7 +164,7 @@ th .sort:hover { color: var(--text-primary); }
 .context-menu .ctx-item.danger { color: var(--red); }
 .context-menu .ctx-item:disabled { opacity: 0.45; cursor: default; }
 .context-menu .ctx-sep { height: 1px; background: var(--border); margin: 4px 2px; }
-.context-menu .ctx-kbd { font: 500 10.5px var(--mono); color: var(--text-muted); }
+.context-menu .ctx-kbd { font: 500 11px var(--mono); color: var(--text-muted); }
 th.col-gear { width: 28px; max-width: none; padding: 0; text-align: center; border-right: 0; }
 th.col-gear button { width: 28px; height: 26px; border: 0; background: none; color: var(--text-muted); cursor: pointer; font-size: 13px; }
 th.col-gear button:hover { color: var(--text-primary); background: var(--bg-hover); }
@@ -216,8 +218,10 @@ tbody tr[aria-selected="true"] .share-seg button { color: rgba(255,255,255,0.85)
 tbody tr[aria-selected="true"] .share-seg button[aria-pressed="true"] { background: #ffffff; color: var(--select); }
 .kpi-strip { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--border); background: var(--bg-raised); }
 .kpi { padding: 8px 16px; border-right: 1px solid var(--border); min-width: 130px; }
-.kpi small { display: block; font-size: 10.5px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.kpi small { display: block; font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .kpi strong { font: 600 15px/1.35 var(--mono); color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.pool-lend-wrap { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); }
+.pool-lend-wrap > span { white-space: nowrap; }
 .pool-lend-pill { height: 26px; padding: 0 22px 0 9px; border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-surface); color: var(--text-primary); font: 600 12px var(--sans); cursor: pointer; }
 .pool-lend-pill[data-mode="public"] { background: var(--green-soft); border-color: color-mix(in srgb, var(--green) 45%, var(--border)); color: var(--green); }
 .pool-lend-pill[data-mode="private"] { background: var(--accent-glow); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); color: var(--accent); }
@@ -257,7 +261,7 @@ tbody tr[aria-selected="true"] .state[data-tone="kept"]::before { box-shadow: in
 .empty strong { color: var(--text-primary); }
 .empty p + p { margin-top: 6px; }
 .note { padding: 8px 12px; font-size: 12px; color: var(--text-secondary); }
-/* Full-width uTorrent 2-panel onboarding when no local model is running yet. */
+/* Full-width 2-panel onboarding when no local model is running yet. */
 #models-empty { max-width: none; padding: 24px 16px; }
 #models-empty[data-starter="true"] { display: flex; flex-direction: column; padding: 0; }
 .setup-workspace { display: flex; flex-direction: column; width: 100%; }
@@ -266,7 +270,7 @@ tbody tr[aria-selected="true"] .state[data-tone="kept"]::before { box-shadow: in
 .panel-strip strong { font: 600 11px var(--sans); letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-primary); }
 .panel-strip .muted { font-size: 12px; }
 .form .panel-strip select, .panel-strip select { width: auto; height: 22px; padding: 0 22px 0 6px; border: 1px solid var(--border-active); border-radius: 2px; background: var(--bg-surface); color: var(--text-primary); font-size: 11.5px; line-height: 20px; max-width: 280px; }
-.panel-num { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 2px; background: var(--select); color: #ffffff; font: 700 10.5px/1 var(--mono); flex: none; }
+.panel-num { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 2px; background: var(--select); color: #ffffff; font: 700 11px/1 var(--mono); flex: none; }
 .panel-num[data-done="true"] { background: var(--green); }
 .panel-empty { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 12px; color: var(--text-secondary); font-size: 12.5px; }
 .panel-empty-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -281,11 +285,11 @@ tbody tr[aria-selected="true"] .state[data-tone="kept"]::before { box-shadow: in
 .starter-action { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 a.btn { text-decoration: none; }
 code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font: 400 12px var(--mono); }
-/* Classic uTorrent inline progress/ratio bar with crisp 1px border & centered tabular label. */
+/* Inline progress/ratio bar with crisp 1px border & centered tabular label. */
 .bar { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 100%; min-width: 84px; height: 16px; border: 1px solid var(--border-active); border-radius: 2px; background: var(--bar-track); overflow: hidden; vertical-align: middle; }
 .bar i { position: absolute; inset: 0 auto 0 0; background: var(--bar-fill); }
 .bar[data-tone="warn"] i { background: var(--bar-warn); }
-.bar span { position: relative; z-index: 1; padding: 0 4px; font: 600 10.5px/1 var(--mono); color: var(--text-primary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bar span { position: relative; z-index: 1; padding: 0 4px; font: 600 11px/1 var(--mono); color: var(--text-primary); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .managed-card { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); }
 .managed-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .managed-head-title { display: flex; align-items: center; gap: 8px; }
@@ -469,7 +473,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .setup-step > div { flex: 1; min-width: 0; }
 .setup-step strong { display: block; font-weight: 600; }
 .step-mark { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--border-active); color: var(--text-muted); font: 600 12px var(--mono); }
-.setup-step[data-state="now"] .step-mark { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.setup-step[data-state="now"] .step-mark { border-color: var(--select); background: var(--select); color: #ffffff; }
 .setup-step[data-state="done"] .step-mark { border-color: var(--green); background: var(--green); color: var(--bg-surface); }
 .chat-welcome h2 { font: 700 26px/1.1 var(--display); letter-spacing: -0.03em; }
 .chat-welcome p { color: var(--text-secondary); font-size: 14px; }
@@ -590,7 +594,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .tag { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--border-active); border-radius: 999px; font-size: 11px; line-height: 16px; color: var(--text-secondary); }
 .tag[data-tone="err"] { border-color: var(--red); color: var(--red); }
 .tag[data-tone="ok"] { border-color: var(--green); color: var(--green); }
-.tag[data-tone="live"] { border-color: var(--green); background: var(--green-soft); color: var(--green); font-family: var(--mono); font-size: 10.5px; }
+.tag[data-tone="live"] { border-color: var(--green); background: var(--green-soft); color: var(--green); font-family: var(--mono); font-size: 11px; }
 .download-bar { display: inline-block; width: 130px; vertical-align: middle; }
 .download-list { display: flex; flex-direction: column; gap: 6px; }
 .download-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
@@ -607,7 +611,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .status-msg.ok { color: var(--green); }
 .status-msg.err { color: var(--red); }
 
-/* --- Status bar (uTorrent 22px chrome) --- */
+/* --- Status bar (22px desktop chrome) --- */
 #statusbar { grid-column: 1 / -1; display: flex; align-items: center; height: 22px; background: var(--bg-base); border-top: 1px solid var(--border); font: 500 11px var(--mono); color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 #statusbar::-webkit-scrollbar { display: none; }
 #statusbar > span, #statusbar > button { display: flex; align-items: center; gap: 5px; height: 100%; padding: 0 9px; border: 0; border-right: 1px solid var(--border); background: none; font: inherit; color: inherit; white-space: nowrap; }
@@ -676,7 +680,10 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .welcome-terms .link-btn { margin: 0; padding: 0; color: var(--text-secondary); text-decoration: underline; text-underline-offset: 2px; }
 .welcome-terms .link-btn:hover { color: var(--accent); }
 .welcome-version { font: 500 11px var(--mono); color: var(--text-muted); opacity: 0.8; }
-.welcome-details { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px 22px; width: min(720px, 100%); padding: 14px 18px; border: 1px solid var(--border); border-radius: 10px; background: light-dark(rgba(255,255,255,0.7), rgba(255,255,255,0.04)); color: var(--text-secondary); font-size: 12px; line-height: 1.5; text-align: left; }
+.welcome-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 18px; width: min(740px, 100%); max-height: 220px; overflow-y: auto; padding: 12px 16px; border: 1px solid var(--border); border-radius: 10px; background: light-dark(rgba(255,255,255,0.85), rgba(255,255,255,0.045)); color: var(--text-secondary); font-size: 11.5px; line-height: 1.45; text-align: left; }
+#welcome-screen.terms-open .welcome-art { width: min(340px, 68%); }
+#welcome-screen.terms-open .welcome-title { font-size: 36px; }
+#welcome-screen.terms-open .welcome-cta { margin-top: 14px; }
 .welcome-details[hidden] { display: none; }
 .welcome-details strong { display: block; margin-bottom: 2px; color: var(--text-primary); }
 .welcome-step { animation: w-step 0.22s ease-out; }
@@ -816,25 +823,28 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 </aside>
 
 <header id="toolbar">
-  <button class="btn btn-primary" id="chat-selected" data-views="models" aria-label="Chat with model" disabled>▶ <span>Chat with model</span></button>
-  <button class="btn" id="models-get-btn" data-views="models" aria-label="Get models">↓ <span>Get models</span></button>
-  <button class="btn btn-primary" id="swarms-tb-create" data-views="swarms" aria-label="New private swarm">＋ <span>New private swarm</span></button>
-  <button class="btn" id="swarms-tb-connect" data-views="swarms" aria-label="Connect device or join invite">＋ <span>Connect / Join</span></button>
+  <button class="btn btn-primary" id="chat-selected" data-views="models" aria-label="Chat with model" title="Chat with selected model" disabled>▶ <span>Chat with model</span></button>
+  <button class="btn" id="models-get-btn" data-views="models" aria-label="Get Models" title="Get Models">↓ <span>Get Models</span></button>
+  <button class="btn btn-primary" id="swarms-tb-create" data-views="swarms" aria-label="New private swarm" title="Create a new private swarm">＋ <span>New private swarm</span></button>
+  <button class="btn" id="swarms-tb-connect" data-views="swarms" aria-label="Connect device or join invite" title="Pair a device or join an invite">＋ <span>Connect / Join</span></button>
   <div class="segmented" id="peers-top-tabs" data-views="peers" role="tablist" aria-label="Peers views">
     <button type="button" role="tab" data-peers-view="list" aria-selected="true">Connected peers</button>
     <button type="button" role="tab" data-peers-view="leaderboard">Leaderboard</button>
   </div>
-  <button class="btn" id="peers-tb-connect" data-views="peers" aria-label="Connect device or join invite">＋ <span>Connect / Join</span></button>
-  <button class="btn btn-primary" id="pool-add-btn" data-views="pool" aria-label="Add model to GPU Pool">＋ <span>Add model</span></button>
-  <button class="btn" id="pipeline-start" data-views="pool" aria-label="Start selected model swarm">▶ <span>Start</span></button>
-  <button class="btn" id="pipeline-stop" data-views="pool" aria-label="Stop running model swarm">■ <span>Stop</span></button>
+  <button class="btn" id="peers-tb-connect" data-views="peers" aria-label="Connect device or join invite" title="Pair a device or join an invite">＋ <span>Connect / Join</span></button>
+  <button class="btn btn-primary" id="pool-add-btn" data-views="pool" aria-label="Add model to GPU Pool" title="Add a model to GPU Pool">＋ <span>Add model</span></button>
+  <button class="btn" id="pipeline-start" data-views="pool" aria-label="Start selected model" title="Start selected model">▶ <span>Start</span></button>
+  <button class="btn" id="pipeline-stop" data-views="pool" aria-label="Stop running model" title="Stop running model">■ <span>Stop</span></button>
   <button class="btn labeled" id="chat-clear" data-views="chat" title="Remove every message of this conversation">✕ <span>Clear chat</span></button>
   <span class="spacer"></span>
-  <select class="pool-lend-pill" id="pool-lend-select" data-views="pool" data-mode="off" aria-label="Lend this GPU to peers">
-    <option value="off">Lend GPU: Off</option>
-    <option value="private">Lend GPU: Friends</option>
-    <option value="public">Lend GPU: Public</option>
-  </select>
+  <label class="pool-lend-wrap" data-views="pool">
+    <span>Lend GPU</span>
+    <select class="pool-lend-pill" id="pool-lend-select" data-mode="off" aria-label="Lend this GPU to peers">
+      <option value="off">Off</option>
+      <option value="private">Friends</option>
+      <option value="public">Public</option>
+    </select>
+  </label>
   <input type="search" id="list-search" data-views="models peers swarms" placeholder="Filter… (/)" aria-label="Filter models, swarms or peers" aria-keyshortcuts="/" spellcheck="false" autocomplete="off">
   <button class="btn btn-primary" id="toolbar-update" hidden></button>
   <button class="btn" id="toggle-sharing" aria-label="Pause or resume sharing" title="Pause or resume serving peers">⏸ <span id="toggle-sharing-label">Pause sharing</span></button>
@@ -908,9 +918,9 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <div class="filter-pop-menu" id="pop-quant" hidden><div id="explore-quantizations"></div></div>
       </div>
       <div class="filter-pop">
-        <button type="button" class="filter-pill" data-pop="pop-price" aria-expanded="false">Price ▾</button>
+        <button type="button" class="filter-pill" data-pop="pop-price" aria-expanded="false">Ratio cost ▾</button>
         <div class="filter-pop-menu" id="pop-price" hidden>
-          <span class="hint">Output price, credits per M tokens</span>
+          <span class="hint">Max ratio cost per M tokens (used under load)</span>
           <input type="range" id="explore-price" min="0" step="1" aria-describedby="explore-price-value">
           <div class="explore-range"><span>0</span><output id="explore-price-value" for="explore-price"></output></div>
         </div>
@@ -949,7 +959,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
     <div class="pane" id="models-pane">
       <div class="tabs" id="model-tabs" role="tablist" aria-label="Model details">
         <button type="button" role="tab" data-tab="general">General</button>
-        <button type="button" role="tab" data-tab="pricing">Pricing</button>
+        <button type="button" role="tab" data-tab="pricing">Ratio cost</button>
         <button type="button" role="tab" data-tab="providers">Providers</button>
         <button type="button" role="tab" data-tab="api">API</button>
         <button type="button" class="pane-toggle" id="models-pane-toggle" title="Hide or show details pane (Ctrl/Cmd+J)">▾ Hide</button>
@@ -965,7 +975,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <select id="discover-source" class="select-sm" aria-label="Model source">
         <option value="all">All sources</option>
         <option value="swarm">Peers only</option>
-        <option value="pirateface">BitTorrent Index</option>
+        <option value="bt_index">BitTorrent Index</option>
         <option value="hf">Hugging Face</option>
       </select>
       <select id="discover-format" class="select-sm" aria-label="Model format">
@@ -975,8 +985,8 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <option value="safetensors">Safetensors</option>
         <option value="lora">LoRA</option>
       </select>
-      <button type="button" class="filter-pill" id="discover-wanted-toggle" aria-pressed="false" title="Models requested by you or your peers">Requested <span class="muted" id="discover-wanted-count">0</span></button>
-      <button type="button" class="filter-pill" id="discover-pf-sync" title="Sync the weekly open-weight BitTorrent magnet index">🧲 Sync magnets</button>
+      <button type="button" class="filter-pill" id="discover-wanted-toggle" aria-pressed="false" title="Models requested by you or your peers" hidden>Requested by peers <span class="muted" id="discover-wanted-count">0</span></button>
+      <button type="button" class="filter-pill" id="discover-pf-sync" title="Sync the open-weight BitTorrent magnet index"><svg class="bt-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3v5a4 4 0 0 0 8 0V3M2.5 5.5h3M10.5 5.5h3"/></svg> <span>Sync magnets</span></button>
       <span class="spacer"></span>
       <span class="muted" id="discover-count" role="status" aria-live="polite"></span>
       <label class="field"><span>Sort</span>
@@ -1041,7 +1051,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <button type="button" class="btn btn-sm btn-primary" id="cluster-pair">Pair</button>
       </span>
       <span class="inline" id="swarms-join-bar" style="gap:6px;flex:1" hidden>
-        <input type="text" id="g-invite-in" placeholder="Paste sidecar-invite:…" spellcheck="false" autocomplete="off" style="flex:1;max-width:440px">
+        <input type="text" id="g-invite-in" placeholder="Paste an invite code" spellcheck="false" autocomplete="off" style="flex:1;max-width:440px">
         <button type="button" class="btn btn-sm btn-primary" id="g-join">Join swarm</button>
       </span>
       <span class="peer-id-pill" id="g-own-id-wrap" title="Your permanent Peer ID">
@@ -1057,6 +1067,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
           <tr>
             <th>Swarm</th>
             <th class="fit">Access</th>
+            <th class="fit">Joined</th>
             <th class="fit num">Online</th>
             <th class="fit num">Models</th>
             <th class="fit">Status</th>
@@ -1100,7 +1111,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <table id="pool-table">
         <thead>
           <tr>
-            <th>Model Swarm</th>
+            <th>Model</th>
             <th class="fit">Network</th>
             <th style="width:230px">VRAM Ready</th>
             <th class="fit">Status</th>
@@ -1278,7 +1289,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <section class="view" id="view-credits" hidden>
     <div class="kpi-strip" id="credits-kpi-strip">
       <div class="kpi"><small>Swarm ratio</small><strong id="credits-kpi-ratio">—</strong></div>
-      <div class="kpi"><small>Can spend</small><strong id="credits-kpi-spend">—</strong></div>
+      <div class="kpi"><small>Priority balance</small><strong id="credits-kpi-spend">—</strong></div>
       <div class="kpi"><small>Shared</small><strong id="credits-kpi-earned">0</strong></div>
       <div class="kpi"><small>Used</small><strong id="credits-kpi-spent">0</strong></div>
     </div>
@@ -1456,32 +1467,39 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         </div>
 
         <details style="grid-column:1 / -1;margin-top:8px" id="settings-network-advanced">
-          <summary style="cursor:pointer;font-size:12px;color:var(--text-muted)">Advanced network &amp; economics (limits, pricing, relays, optional USDC)</summary>
+          <summary style="cursor:pointer;font-size:12px;color:var(--text-muted)">Advanced network &amp; ratio settings (limits, ratio rules, discovery servers)</summary>
           <div class="form" style="padding:12px 0 0">
+            <h3 style="padding-top:0;border-top:0">Limits</h3>
             <label for="s-max_tokens">Longest reply, in tokens</label><input type="number" id="s-max_tokens" min="1" step="1">
             <label for="s-max_concurrent">Requests at once</label><input type="number" id="s-max_concurrent" min="1" step="1">
-            <label for="s-price_floor">When idle, drop to</label>
-            <div class="inline"><input type="number" id="s-price_floor" min="0" step="any" aria-describedby="s-price_floor-unit"><span class="unit" id="s-price_floor-unit">× each model's usual price</span></div>
-            <label for="s-price_ceiling">When busy, rise to</label>
-            <div class="inline"><input type="number" id="s-price_ceiling" min="0" step="any" aria-describedby="s-price_ceiling-unit"><span class="unit" id="s-price_ceiling-unit">× each model's usual price</span></div>
             <label for="s-moderation_model">Safety model for peer requests</label><input type="text" id="s-moderation_model" maxlength="256" placeholder="None, for example llama-guard-3-1b" spellcheck="false">
-            <label for="s-max_price">Never pay more than</label>
-            <div class="inline"><input type="number" id="s-max_price" min="0" step="any" aria-describedby="s-max_price-unit"><span class="unit" id="s-max_price-unit">× what others charge</span></div>
-            <label for="s-price_cap_per_million">Never pay more than</label>
-            <div class="inline"><input type="text" inputmode="decimal" id="s-price_cap_per_million" spellcheck="false" aria-describedby="s-price_cap_per_million-unit"><span class="unit" id="s-price_cap_per_million-unit">credits per million tokens</span></div>
             <label for="s-spot_check_every">Spot-check providers every</label>
             <div class="inline"><input type="number" id="s-spot_check_every" min="0" step="1" aria-describedby="s-spot_check_every-unit"><span class="unit" id="s-spot_check_every-unit">requests (0 turns off)</span></div>
-            <label for="s-newcomer_credit">Credits for a new peer</label><input type="text" inputmode="decimal" id="s-newcomer_credit" spellcheck="false">
-            <label for="s-receipt_credit_cap">Most credits for work done for others</label><input type="text" inputmode="decimal" id="s-receipt_credit_cap" spellcheck="false">
-            <label for="s-newcomer_credit_budget">Most credits all new peers may owe together</label><input type="text" inputmode="decimal" id="s-newcomer_credit_budget" spellcheck="false">
-            <label>Unsigned receipts</label><p class="muted">A peer that leaves <span id="unsigned-limit"></span> in a row unsigned is not served again until restart.</p>
             <label for="s-spot_checks_per_minute">Most spot checks a minute</label><input type="number" id="s-spot_checks_per_minute" min="0" max="60" step="1">
+            <label>Unsigned receipts</label><p class="muted">A peer that leaves <span id="unsigned-limit"></span> in a row unsigned is not served again until restart.</p>
+
+            <h3>Ratio rules</h3>
+            <label for="s-price_floor">When idle, drop to</label>
+            <div class="inline"><input type="number" id="s-price_floor" min="0" step="any" aria-describedby="s-price_floor-unit"><span class="unit" id="s-price_floor-unit">× baseline ratio weight</span></div>
+            <label for="s-price_ceiling">When busy, rise to</label>
+            <div class="inline"><input type="number" id="s-price_ceiling" min="0" step="any" aria-describedby="s-price_ceiling-unit"><span class="unit" id="s-price_ceiling-unit">× baseline ratio weight</span></div>
+            <label for="s-max_price">Highest ratio cost vs. others</label>
+            <div class="inline"><input type="number" id="s-max_price" min="0" step="any" aria-describedby="s-max_price-unit"><span class="unit" id="s-max_price-unit">× typical peer weight</span></div>
+            <label for="s-price_cap_per_million">Highest ratio cost per million tokens</label>
+            <div class="inline"><input type="text" inputmode="decimal" id="s-price_cap_per_million" spellcheck="false" aria-describedby="s-price_cap_per_million-unit"><span class="unit" id="s-price_cap_per_million-unit">units / M tokens</span></div>
+            <label for="s-newcomer_credit">Starter allowance for a new peer</label><input type="text" inputmode="decimal" id="s-newcomer_credit" spellcheck="false">
+            <label for="s-receipt_credit_cap">Max ratio credit from work for others</label><input type="text" inputmode="decimal" id="s-receipt_credit_cap" spellcheck="false">
+            <label for="s-newcomer_credit_budget">Max starter allowance across new peers</label><input type="text" inputmode="decimal" id="s-newcomer_credit_budget" spellcheck="false">
+
+            <h3>Discovery servers</h3>
             <label for="s-nostr_relays">Nostr relays, one per line</label><textarea id="s-nostr_relays" rows="3" spellcheck="false"></textarea>
             <label for="s-dht_bootstrap">DHT entry points, one per line</label><textarea id="s-dht_bootstrap" rows="3" spellcheck="false"></textarea>
             <label for="s-iroh_relays">Relay servers, one per line</label><textarea id="s-iroh_relays" rows="4" spellcheck="false"></textarea>
-            <label>Optional USDC settlement</label>
-            <div class="inline"><button type="button" class="btn btn-sm" id="open-optional-usdc">Configure optional USDC payments…</button><span class="hint">Off by default — µSwarm uses free BitTorrent-style swarm ratio.</span></div>
           </div>
+        </details>
+        <details style="grid-column:1 / -1;margin-top:4px" id="settings-optional-usdc">
+          <summary style="cursor:pointer;font-size:12px;color:var(--text-muted)">Optional USDC settlement (off by default)</summary>
+          <div class="inline" style="padding:10px 0 4px"><button type="button" class="btn btn-sm" id="open-optional-usdc">Configure optional USDC settlement…</button><span class="hint">µSwarm uses free BitTorrent-style swarm ratio; USDC is strictly optional.</span></div>
         </details>
       </div>
 
@@ -1501,7 +1519,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <label for="k-name">Name</label><input type="text" id="k-name" maxlength="64" placeholder="Who it is for">
         <label for="k-requests_per_minute">Most requests a minute</label><input type="number" id="k-requests_per_minute" min="1" step="1" placeholder="No limit">
         <label for="k-tokens_per_day">Most tokens a day (UTC)</label><input type="text" inputmode="numeric" id="k-tokens_per_day" spellcheck="false" placeholder="No limit, or such as 200k">
-        <label for="k-max_price_per_million">Most a peer may ask, credits / M tokens</label><input type="text" inputmode="decimal" id="k-max_price_per_million" spellcheck="false" placeholder="No limit, or such as 200">
+        <label for="k-max_price_per_million">Max ratio cost per M tokens</label><input type="text" inputmode="decimal" id="k-max_price_per_million" spellcheck="false" placeholder="No limit, or such as 200">
         <label for="k-models">Allowed models, one per line</label><textarea id="k-models" rows="2" placeholder="Every model" spellcheck="false"></textarea>
         <div class="inline"><button type="button" class="btn" id="k-create">Create key</button></div>
         <div class="group" id="k-made" hidden>
@@ -1520,9 +1538,9 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <button type="button" id="peer-count" data-state="idle" title="Open Peers">Connecting</button>
   <button type="button" id="live-transfers" title="Active peer transfers" hidden></button>
   <button type="button" id="privacy-state" title="Relay-only privacy mode is active — hides your IP and nickname from peers. Click to open Privacy settings." hidden><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.5l5.5 2.2v4.5c0 3.2-2.3 5.4-5.5 6.3-3.2-.9-5.5-3.1-5.5-6.3V3.7z"/></svg>Relay only</button>
-  <button type="button" id="ratio" title="What the peers you are connected to last said you may spend with them, added up; then the credits you earned serving peers and spent on their answers. Click to open Activity."></button>
-  <button type="button" id="sharing-state" title="Whether peers are being served. Click to pause or resume sharing."></button>
-  <button type="button" id="payments-state" title="What your node does with money. Click to open Wallet." hidden></button>
+  <button type="button" id="ratio" title="Your swarm ratio from work shared vs. used with peers. Click to open Activity."></button>
+  <button type="button" id="sharing-state" title="Sharing and seeding status. Click to open Network &amp; sharing settings."></button>
+  <button type="button" id="payments-state" title="Optional USDC settlement status. Click to open Activity." hidden></button>
   <button type="button" id="engine-count" title="Connected inference engines. Click to open Engines settings."></button>
   <span class="spacer"></span>
   <button type="button" id="update-status" hidden></button>
@@ -1544,9 +1562,9 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   </div>
   <div class="welcome-foot">
   <div class="welcome-details" id="welcome-details" hidden>
-    <p><strong>Neutral local software.</strong> µSwarm is open-source peer-to-peer software. It trains no models, hosts no weights, and runs no central servers.</p>
+    <p><strong>Neutral local software.</strong> The µSwarm project trains no models, hosts no weights, and runs no central servers; your device seeds only what you choose to share.</p>
     <p><strong>Model licenses &amp; laws are yours to follow.</strong> Only download, seed, or serve open-weight models whose licenses and applicable laws permit it. Models stay private on this device until you choose to share them.</p>
-    <p><strong>Privacy &amp; network visibility.</strong> A prompt answered by a single remote peer is seen by that peer; use local execution or Shielded GPU Pool mode to keep prompts on your device. Peers see your IP address unless Relay-only privacy mode is enabled.</p>
+    <p><strong>Privacy &amp; network visibility.</strong> A prompt answered by a single remote peer is seen by that peer; use local execution or Shielded GPU Pool mode (which runs input and output layers locally) to keep prompts on your device. Peers see your IP address unless Relay-only privacy mode is enabled.</p>
     <p><strong>No warranty.</strong> µSwarm is provided as is, and model answers may be wrong.</p>
   </div>
   <p class="welcome-terms">By continuing you agree to the <button type="button" class="link-btn" id="welcome-terms-toggle">Terms &amp; Privacy Notice</button>.</p>
@@ -1567,7 +1585,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
   <div class="welcome-pillars" id="welcome-how-pillars">
     <div class="welcome-pillar">
       <span class="welcome-pillar-icon gold" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M14.5 9.5c-.5-1-1.4-1.5-2.5-1.5-1.6 0-2.7.9-2.7 2 0 1.2 1 1.7 2.7 2 1.7.3 2.7.8 2.7 2.1 0 1.2-1.1 2-2.7 2-1.2 0-2.2-.5-2.7-1.6"/><path d="M12 6.5v1.5m0 8v1.5"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17V5m0 0L3 9m4-4l4 4M17 7v12m0 0l4-4m-4 4l-4-4"/></svg>
       </span>
       <strong>Free swarm ratio</strong>
       <p>Share permissively licensed models or lend idle GPU layers to build your swarm ratio. No central billing or wallet required.</p>
@@ -1610,7 +1628,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
           <svg viewBox="0 0 16 16" role="img" aria-label="Published by the model's own maker"><circle cx="8" cy="8" r="8" fill="var(--w-tank)"/><path d="M4.6 8.3L7 10.6L11.4 5.8" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
         <span class="welcome-card-tags" id="welcome-model-tags"></span>
       </div>
-      <p>Fast 4B reasoning and tool-calling model. Pulls over P2P when peers seed it, or verified HTTPS.</p>
+      <p>Fast 4B reasoning and tool-calling model. Downloads from the swarm when peers seed it, or from Hugging Face.</p>
     </div>
   </div>
   <button type="button" class="welcome-cta" id="welcome-download-btn"></button>
@@ -2025,7 +2043,7 @@ function renderStatusBar() {
   ].filter(Boolean);
   $('live-transfers').hidden = !liveParts.length;
   $('live-transfers').textContent = liveParts.join(' · ');
-  // Clean uTorrent-style Swarm Ratio status bar pill (full breakdown in hover tooltip & Activity).
+  // Swarm Ratio status bar pill (full breakdown in hover tooltip & Activity).
   const told = state.peers.filter(peer => peer.credit_to_spend !== null);
   const spendable = told.reduce((sum, peer) => sum + peer.credit_to_spend, 0);
   const { served, used } = state.totals;
@@ -2034,8 +2052,8 @@ function renderStatusBar() {
   $('ratio').dataset.spent = formatCredits(used);
   if (told.length) $('ratio').dataset.spendable = spendable;
   else delete $('ratio').dataset.spendable;
-  $('ratio').title = `Swarm ratio — earned ${formatCredits(served)} · spent ${formatCredits(used)}`
-    + (told.length ? ` · priority credit ${creditsText(spendable)}` : '')
+  $('ratio').title = `Swarm ratio — shared ${formatCredits(served)} · used ${formatCredits(used)}`
+    + (told.length ? ` · priority balance ${formatCredits(spendable)}` : '')
     + '. Free while peers are idle; ratio prioritizes your requests under load. Click to open Activity.';
   $('ratio').dataset.state = (used === 0 || served >= used) ? 'ok' : 'low';
   if (state.moderation.error) {
@@ -2045,20 +2063,25 @@ function renderStatusBar() {
   } else {
     const sharedCount = state.engines.flatMap(e => e.models).filter(m => m.shared).length;
     const btSeeds = state.pirateface?.seeding_count ?? 0;
-    const btTag = btSeeds > 0 ? ` · 🧲 ${btSeeds}` : '';
+    const btTag = btSeeds > 0 ? ` · ${btSeeds} seeded` : '';
     $('sharing-state').textContent = state.sharing.status === 'active'
-      ? `${sharedCount ? `Seeding ${sharedCount}` : 'Seeding'}${btTag}`
+      ? (sharedCount || btSeeds ? `${sharedCount ? `Seeding ${sharedCount}` : 'Seeding'}${btTag}` : 'Nothing shared yet')
       : SHARING_LABELS[state.sharing.status];
     $('sharing-state').dataset.state = state.sharing.status;
-    $('sharing-state').title = 'Whether peers are being served. Click to pause or resume sharing.';
+    $('sharing-state').title = 'Sharing and seeding status. Click to open Network & sharing settings (use Pause sharing in the toolbar to pause).';
   }
   const reachable = state.engines.filter(engine => !engine.error).length;
   const managed = state.managed_engine;
   $('engine-count').textContent = managed?.status === 'running'
-    ? `Engine: Ready`
+    ? 'Engine: Ready'
     : managed?.status === 'installing'
       ? `Installing engine${typeof managed.progress === 'number' ? ` ${managed.progress}%` : '…'}`
-      : `Engines ${reachable}/${state.engines.length}`;
+      : managed?.installed && reachable === 0
+        ? 'Engine: Ready'
+        : `Engines ${reachable}/${state.engines.length}`;
+  $('engine-count').title = managed?.installed && reachable === 0
+    ? 'llama-server is installed and ready — download or start a model to serve it. Click to open Engines settings.'
+    : 'Connected inference engines. Click to open Engines settings.';
   $('privacy-state').hidden = !state.settings.privacy_relay_only;
   const selfLabel = state.settings.nickname
     ? peerName({ nickname: state.settings.nickname, peer_id: state.peer_id })
@@ -2066,7 +2089,7 @@ function renderStatusBar() {
   if (!$('self-id').dataset.copying) $('self-id').textContent = `${selfLabel} ⧉`;
 }
 
-// Clickable uTorrent status bar actions.
+// Clickable status bar actions.
 $('peer-count').addEventListener('click', () => switchView('peers'));
 $('privacy-state').addEventListener('click', () => {
   switchView('settings');
@@ -2082,7 +2105,10 @@ $('ratio').addEventListener('click', () => {
   showCreditsTab('activity');
   switchView('credits');
 });
-$('sharing-state').addEventListener('click', toggleSharingAction);
+$('sharing-state').addEventListener('click', () => {
+  switchView('settings');
+  showSettingsSection('sharing');
+});
 $('payments-state').addEventListener('click', () => {
   const walletTab = $('credits-wallet-tab');
   if (walletTab) walletTab.hidden = false;
@@ -2129,7 +2155,7 @@ const NAV_ICONS = {
   swarms: '<circle cx="8" cy="3.8" r="1.8"/><circle cx="3.8" cy="11.8" r="1.8"/><circle cx="12.2" cy="11.8" r="1.8"/><path d="M7.1 5.4L4.7 10.2M8.9 5.4l2.4 4.8M5.6 11.8h4.8"/>',
   pool: '<rect x="2" y="3.5" width="4.5" height="9" rx="1"/><rect x="9.5" y="3.5" width="4.5" height="9" rx="1"/><path d="M6.5 8h3"/>',
   peers: '<circle cx="5.5" cy="5.5" r="2.2"/><circle cx="11" cy="6.5" r="1.8"/><path d="M2 13a3.5 3.5 0 0 1 7 0M9 13a2.7 2.7 0 0 1 5 0"/>',
-  credits: '<circle cx="8" cy="8" r="5.5"/><path d="M8 5v6M6.3 6.7c0-.7.7-1.1 1.7-1.1s1.7.4 1.7 1.1-.7 1-1.7 1.1-1.7.4-1.7 1.1.7 1.1 1.7 1.1 1.7-.4 1.7-1.1"/>',
+  credits: '<path d="M2 9.5h2.5l2-5 3 7 2-3.5H14"/>',
   settings: '<circle cx="8" cy="8" r="2.2"/><path d="M8 2v2M8 12v2M2 8h2M12 8h2M3.8 3.8l1.4 1.4M10.8 10.8l1.4 1.4M12.2 3.8l-1.4 1.4M5.2 10.8l-1.4 1.4"/>',
 };
 const navIconSvg = key => `<svg class="nav-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${NAV_ICONS[key] ?? ''}</svg>`;
@@ -2159,11 +2185,12 @@ const NAV = [
   { view: 'models', filter: 'network', icon: 'network', label: 'On the network', brief: 'On the network', sub: true, count: () => modelRows().filter(MODEL_FILTERS.network).length },
   { view: 'discover', icon: 'discover', label: 'Get Models', short: 'Get Models', status: () => { const n = (state?.downloads ?? []).filter(isActiveDownload).length; return n ? `${n} ↓` : ''; } },
   { heading: 'Swarms' },
-  { view: 'pool', icon: 'pool', label: 'GPU Pool', short: 'GPU Pool', status: poolNavStatus },
-  { view: 'swarms', icon: 'swarms', label: 'Friends & Devices', short: 'Friends', sub: true, count: () => (state.settings.public_network ? 1 : 0) + (state.groups?.length ?? 0) },
-  { view: 'peers', icon: 'peers', label: 'Peers', sub: true, count: () => state.peers.length },
+  { view: 'pool', icon: 'pool', label: 'GPU Pool', short: 'Pool', status: poolNavStatus },
+  { view: 'swarms', icon: 'swarms', label: 'Friends & Devices', short: 'Swarms', count: () => (state.settings.public_network ? 1 : 0) + (state.groups?.length ?? 0) },
+  { view: 'peers', icon: 'peers', label: 'Peers', short: 'Peers', count: () => state.peers.length },
+  { view: 'credits', icon: 'credits', label: 'Activity', short: 'Activity' },
   { divider: true },
-  { view: 'settings', icon: 'settings', label: 'Settings' },
+  { view: 'settings', icon: 'settings', label: 'Settings', short: 'Settings' },
 ];
 let currentView = 'chat';
 let modelFilter = 'all';
@@ -2223,9 +2250,9 @@ function renderCreditsKpi() {
   const spendable = told.reduce((sum, peer) => sum + peer.credit_to_spend, 0);
   const { served, used } = state.totals;
   $('credits-kpi-ratio').textContent = used > 0 ? `${(served / used).toFixed(2)}×` : (served > 0 ? '∞' : '1.00×');
-  $('credits-kpi-spend').textContent = told.length ? `${formatCredits(spendable)} credits` : '—';
-  $('credits-kpi-earned').textContent = `${formatCredits(served)} credits`;
-  $('credits-kpi-spent').textContent = `${formatCredits(used)} credits`;
+  $('credits-kpi-spend').textContent = told.length ? formatCredits(spendable) : '—';
+  $('credits-kpi-earned').textContent = formatCredits(served);
+  $('credits-kpi-spent').textContent = formatCredits(used);
   const walletTab = $('credits-wallet-tab');
   if (walletTab) {
     const showWallet = Boolean(state.payments.accepting || state.payments.paying || creditsTab === 'wallet');
@@ -2457,7 +2484,7 @@ function starterModels({ models, pull }) {
   }).join('')}</tbody></table>`;
 }
 
-// Unified uTorrent-style engine table shared by Empty Models (Panel 1) and Settings → Engines.
+// Unified engine table used by Settings → Engines.
 function engineCatalogHtml({ includeUninstall = false } = {}) {
   const m = state?.managed_engine;
   const engines = state?.engines ?? [];
@@ -2578,6 +2605,21 @@ function starterPanel() {
   const availableModels = m?.available_models ?? [];
   const error = starterError ? `<p class="status-msg err" style="padding:6px 12px">${esc(starterError)}</p>` : '';
 
+  if (m?.installed && !availableModels.length && !enginesRunning) {
+    return `<div class="setup-workspace">
+      ${error}
+      <div class="setup-panel">
+        <div class="panel-empty">
+          <span><strong>Built-in engine ready</strong> — llama-server is installed on this device. Download a GGUF model to start chatting and seeding.</span>
+          <div class="panel-empty-actions">
+            <button type="button" class="btn btn-primary" id="starter-pull-hf">↓ Get Models</button>
+            <button type="button" class="btn" id="starter-manage-engines">Manage engines…</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+  }
+
   const modelRows = availableModels.length
     ? `<table class="engine-table">
         <thead><tr><th>Model file</th><th class="num fit">Size</th><th class="col-action">Action</th></tr></thead>
@@ -2588,10 +2630,10 @@ function starterPanel() {
         </tr>`).join('')}</tbody>
       </table>`
     : `<div class="panel-empty">
-        <span>No model file yet. Pull a verified GGUF, MLX, or LoRA model from the µSwarm swarm or Hugging Face.</span>
+        <span>No model file yet. Download a verified GGUF, MLX, or LoRA model from the swarm or Hugging Face.</span>
         <div class="panel-empty-actions">
-          <button type="button" class="btn btn-primary" id="starter-pull-hf">↓ Discover models</button>
-          <button type="button" class="btn" id="starter-check">Check engines</button>
+          <button type="button" class="btn btn-primary" id="starter-pull-hf">↓ Get Models</button>
+          <button type="button" class="btn" id="starter-manage-engines">Manage engines…</button>
         </div>
       </div>`;
 
@@ -2599,21 +2641,12 @@ function starterPanel() {
     ${error}
     <div class="setup-panel">
       <div class="panel-strip">
-        <span class="panel-num" data-done="${enginesRunning}">${enginesRunning ? '✓' : '1'}</span>
-        <strong>Engine</strong>
-        <span class="muted">µSwarm runs no models itself — install or connect an engine</span>
+        <span class="panel-num" data-done="${enginesRunning || Boolean(m?.installed)}">${enginesRunning || m?.installed ? '✓' : '1'}</span>
+        <strong>Models on this device</strong>
+        <span class="muted">${m?.installed ? 'llama-server installed' : 'Install or connect an engine in Settings → Engines'}</span>
         <span class="spacer"></span>
-        ${availableModels.length ? '<button type="button" class="btn btn-sm" id="starter-check">Check engines</button>' : ''}
-      </div>
-      ${engineCatalogHtml()}
-    </div>
-    <div class="setup-panel">
-      <div class="panel-strip">
-        <span class="panel-num" data-done="false">2</span>
-        <strong>Model</strong>
-        <span class="muted">What the engine runs &amp; shares</span>
-        <span class="spacer"></span>
-        ${availableModels.length ? '<button type="button" class="btn btn-sm btn-primary" id="starter-pull-hf">↓ Discover models</button>' : ''}
+        <button type="button" class="btn btn-sm" id="starter-manage-engines">Manage engines…</button>
+        ${availableModels.length ? '<button type="button" class="btn btn-sm btn-primary" id="starter-pull-hf">↓ Get Models</button>' : ''}
       </div>
       ${modelRows}
     </div>
@@ -3153,7 +3186,7 @@ function transfersPanel(row) {
     const sourceBadge = dl.source === 'huggingface'
       ? '<span class="tag" title="Verified HTTPS pull from Hugging Face (auto-seeds to P2P swarm)">HF HTTPS</span>'
       : dl.source === 'pirateface'
-        ? '<span class="tag" data-tone="ok" title="BitTorrent swarm + direct Hugging Face HTTP web-seed (BEP-19)">🧲 BT + HF</span>'
+        ? `<span class="tag" data-tone="ok" title="BitTorrent swarm + direct Hugging Face HTTP web-seed (BEP-19)">${MAGNET_ICO} BT + HF</span>`
         : '<span class="tag" data-tone="peer" title="Direct encrypted P2P transfer over iroh QUIC">iroh QUIC</span>';
     let progress;
     let action;
@@ -3445,11 +3478,11 @@ const MODEL_COLUMNS = [
     cell: (row, child) => `<td class="fit num wide">${child ? '' : copiesOf(row).length}</td>`,
   },
   {
-    key: 'input', label: 'Input / M', head: 'fit num wide', title: 'Credits per million tokens read: yours, or what its providers ask', sort: row => priceRangeOf(row).input.min,
+    key: 'input', label: 'Input / M', head: 'fit num wide', title: 'Ratio weight per million tokens read (used under load)', sort: row => priceRangeOf(row).input.min,
     cell: row => priceCell(row, 'input'),
   },
   {
-    key: 'output', label: 'Credits / M', head: 'fit num', title: 'Credits per million tokens written: yours, or what its providers ask', sort: row => priceRangeOf(row).output.min,
+    key: 'output', label: 'Ratio / M', head: 'fit num', title: 'Ratio weight per million tokens written (used under load)', sort: row => priceRangeOf(row).output.min,
     cell: row => priceCell(row, 'output'),
   },
   {
@@ -3615,7 +3648,8 @@ function toggleRowSharing(row, control = null) {
   return true;
 }
 
-// uTorrent-style right-click context menu on model rows.
+const MAGNET_ICO = '<svg class="bt-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3v5a4 4 0 0 0 8 0V3M2.5 5.5h3M10.5 5.5h3"/></svg>';
+// Right-click context menu on model rows.
 function hideRowMenu(restoreFocus = false) {
   if ($('row-menu').hidden) return;
   $('row-menu').hidden = true;
@@ -3953,7 +3987,7 @@ async function loadDiscover() {
   discoverError = '';
   renderDiscover();
   try {
-    const pageLimit = discoverSource === 'pirateface' ? 100 : 50;
+    const pageLimit = (discoverSource === 'bt_index' || discoverSource === 'pirateface') ? 100 : 50;
     const serverSort = (discoverView.sort === 'seeders' || discoverView.sort === 'leechers')
       ? discoverView.sort
       : discoverSort;
@@ -4202,6 +4236,7 @@ function renderDiscover() {
   $('discover-sort').parentElement.hidden = discoverWantedMode || discoverSource === 'swarm';
   const wantedN = state?.wanted?.length ?? 0;
   $('discover-wanted-count').textContent = String(wantedN);
+  $('discover-wanted-toggle').hidden = wantedN === 0 && !discoverWantedMode;
   $('discover-wanted-toggle').setAttribute('aria-pressed', String(discoverWantedMode));
   $('discover-table').hidden = discoverWantedMode;
   $('wanted-table').hidden = !discoverWantedMode;
@@ -4219,25 +4254,25 @@ function renderDiscover() {
   if (pfBtn && state?.pirateface) {
     const pf = state.pirateface;
     pfBtn.disabled = pf.status === 'syncing';
-    pfBtn.textContent = pf.status === 'syncing'
-      ? '🧲 Syncing magnets…'
+    const pfText = pf.status === 'syncing'
+      ? 'Syncing magnets…'
       : pf.count > 0
-        ? `🧲 ${fmtCompact(pf.count)} magnets`
-        : '🧲 Sync magnets';
+        ? `${fmtCompact(pf.count)} magnets`
+        : 'Sync magnets';
+    pfBtn.innerHTML = `${MAGNET_ICO} <span>${esc(pfText)}</span>`;
     pfBtn.title = pf.count > 0
       ? `BitTorrent magnet index (${pf.count.toLocaleString()} magnets · ${(pf.dht_indexed_count || 0).toLocaleString()} P2P DHT swarms indexed · build ${pf.build || 'cached'}). Click to refresh.`
       : (pf.error ? `Last sync error: ${pf.error}. Click to retry.` : 'Sync BitTorrent magnet index over Mainline DHT');
   }
   const rows = sortedDiscoverItems();
   const swarmCount = rows.filter(item => item.swarm_downloadable).length;
+  const seededCount = rows.filter(item => (item.seeders ?? 0) > 0 || item.swarm_downloadable).length;
   const pfCount = rows.filter(item => item.pirateface).length;
   const countEl = $('discover-count');
   const countLabel = discoverTotal > rows.length
-    ? `${rows.length.toLocaleString()} / ${fmtCompact(discoverTotal)}`
+    ? `Showing ${rows.length.toLocaleString()} of ${fmtCompact(discoverTotal)}`
     : plural(rows.length, 'result');
-  const suffix = discoverSource === 'pirateface'
-    ? ''
-    : `${swarmCount ? ` · ${swarmCount} P2P` : ''}${pfCount ? ` · ${pfCount} BT` : ''}`;
+  const suffix = seededCount ? ` · ${seededCount} with seeders` : '';
   countEl.textContent = discoverLoading ? 'Searching…' : `${countLabel}${suffix}`;
   countEl.title = discoverLoading
     ? ''
@@ -4250,9 +4285,9 @@ function renderDiscover() {
     const selected = key === discoverSelected;
     const dl = discoverDownloadFor(item);
     const sourceBadge = item.swarm_downloadable
-      ? `<span class="state" data-tone="ok" title="Seeded by connected peers">${plural(item.swarm_peers || 1, 'peer')}</span>${item.pirateface ? ' <span class="badge badge-ok" title="Also available via BitTorrent magnet">🧲</span>' : ''}`
+      ? `<span class="state" data-tone="ok" title="Seeded by connected peers">${plural(item.swarm_peers || 1, 'peer')}</span>${item.pirateface ? ` <span class="badge badge-ok" title="Also available via BitTorrent magnet">${MAGNET_ICO}</span>` : ''}`
       : item.pirateface
-        ? `<span class="state" data-tone="ok" title="BitTorrent magnet (${esc(item.pirateface.infohash?.slice(0, 12) || '')})">🧲 BitTorrent</span>`
+        ? `<span class="state" data-tone="ok" title="BitTorrent magnet (${esc(item.pirateface.infohash?.slice(0, 12) || '')})">${MAGNET_ICO} BitTorrent</span>`
         : item.gated
           ? '<span class="muted" title="Requires approval on Hugging Face">Gated</span>'
           : '<span class="muted" title="Downloads from Hugging Face and seeds to peers once saved">Hugging Face</span>';
@@ -4265,17 +4300,17 @@ function renderDiscover() {
     } else if (item.local || dl?.status === 'completed') {
       action = '<span class="state" data-tone="ok">Saved</span>';
     } else if (item.pirateface?.raw_magnet) {
-      action = `<button type="button" class="btn btn-sm btn-primary" data-discover-pf-magnet="${esc(item.pirateface.magnet)}">🧲 Download</button>`;
+      action = `<button type="button" class="btn btn-sm btn-primary" data-discover-pf-magnet="${esc(item.pirateface.magnet)}">${MAGNET_ICO} Download</button>`;
     } else if (item.swarm_downloadable) {
       action = `<button type="button" class="btn btn-sm btn-primary" data-discover-p2p="${esc(item.swarm_model_id)}" data-discover-repo="${esc(item.repo ?? '')}">↓ Download</button>`;
     } else if (item.gated) {
       action = '<span class="muted">Gated</span>';
-    } else if (discoverSource === 'pirateface' && item.repo && item.pirateface) {
-      action = `<button type="button" class="btn btn-sm btn-primary" data-discover-pf-repo="${esc(item.repo)}">🧲 Torrent</button>`;
+    } else if ((discoverSource === 'bt_index' || discoverSource === 'pirateface') && item.repo && item.pirateface) {
+      action = `<button type="button" class="btn btn-sm btn-primary" data-discover-pf-repo="${esc(item.repo)}">${MAGNET_ICO} Download</button>`;
     } else if (item.format === 'gguf') {
       action = `<button type="button" class="btn btn-sm" data-discover-inspect="${esc(item.repo)}">Files…</button>`;
     } else if (item.repo) {
-      action = `<button type="button" class="btn btn-sm btn-primary" data-discover-pull="${esc(item.repo)}">↓ Pull</button>`;
+      action = `<button type="button" class="btn btn-sm btn-primary" data-discover-pull="${esc(item.repo)}">↓ Download</button>`;
     } else {
       action = '—';
     }
@@ -4415,7 +4450,7 @@ function renderDiscoverDetail() {
     if (item.pirateface?.raw_magnet) {
       const magStrip = !isActiveDownload(dl)
         ? `<div class="strip">
-            <button type="button" class="btn btn-sm btn-primary" data-discover-pf-magnet="${esc(item.pirateface.magnet)}">🧲 Download via BitTorrent</button>
+            <button type="button" class="btn btn-sm btn-primary" data-discover-pf-magnet="${esc(item.pirateface.magnet)}">${MAGNET_ICO} Download via BitTorrent</button>
             <button type="button" class="btn btn-sm" data-copy="${esc(item.pirateface.magnet)}">Copy magnet</button>
             <span class="muted">Static model files only (.gguf, .safetensors, .rad, configs) · scripts excluded.</span>
           </div>`
@@ -4431,14 +4466,14 @@ function renderDiscoverDetail() {
   }
   if (!entry || entry.loading) {
     const quickPf = item.pirateface && !isActiveDownload(dl)
-      ? `<div class="strip"><button type="button" class="btn btn-sm btn-primary" data-discover-pf-repo="${esc(item.repo)}">🧲 Download via BitTorrent</button><button type="button" class="btn btn-sm" data-copy="${esc(item.pirateface.magnet)}">Copy magnet</button></div>`
+      ? `<div class="strip"><button type="button" class="btn btn-sm btn-primary" data-discover-pf-repo="${esc(item.repo)}">${MAGNET_ICO} Download via BitTorrent</button><button type="button" class="btn btn-sm" data-copy="${esc(item.pirateface.magnet)}">Copy magnet</button></div>`
       : '';
     part('discover-detail').html = `${header}${dlStrip}${quickPf}<p class="empty">Loading verified files for ${esc(item.repo)}…</p>`;
     return;
   }
   if (entry.error) {
     const fallbackPf = item.pirateface && !isActiveDownload(dl)
-      ? `<div class="strip"><button type="button" class="btn btn-sm btn-primary" data-discover-pf-repo="${esc(item.repo)}">🧲 Download via BitTorrent</button><span class="muted">Works even when Hugging Face is down (${esc(entry.error)}).</span></div>`
+      ? `<div class="strip"><button type="button" class="btn btn-sm btn-primary" data-discover-pf-repo="${esc(item.repo)}">${MAGNET_ICO} Download via BitTorrent</button><span class="muted">Works even when Hugging Face is down (${esc(entry.error)}).</span></div>`
       : item.swarm_downloadable && !isActiveDownload(dl)
         ? `<div class="strip"><button type="button" class="btn btn-sm btn-primary" data-discover-p2p="${esc(item.swarm_model_id)}">↓ Download P2P (${esc(fmtSize(item.file_bytes) || 'verified')})</button><span class="muted">Hugging Face lookup unavailable (${esc(entry.error)}).</span></div>`
         : `<p class="empty"><span class="state" data-tone="err">${esc(entry.error)}</span> <button type="button" class="btn btn-sm" data-discover-retry="${esc(item.repo)}">Retry</button></p>`;
@@ -4449,7 +4484,7 @@ function renderDiscoverDetail() {
   const pfLive = data.pirateface || item.pirateface || null;
   const pfSeedLabel = pfLive && typeof pfLive.seeders === 'number' ? ` (${plural(pfLive.seeders, 'seeder')})` : '';
   const pfActionBtn = pfLive && !isActiveDownload(dl)
-    ? `<button type="button" class="btn btn-sm" data-discover-pf-repo="${esc(item.repo)}" title="Download over BitTorrent from P2P seeders + verified web-seed">🧲 BitTorrent${esc(pfSeedLabel)}</button>`
+    ? `<button type="button" class="btn btn-sm" data-discover-pf-repo="${esc(item.repo)}" title="Download over BitTorrent from P2P seeders + verified web-seed">${MAGNET_ICO} BitTorrent${esc(pfSeedLabel)}</button>`
       + (pfLive.magnet ? ` <button type="button" class="btn btn-sm" data-copy="${esc(pfLive.magnet)}">Copy magnet</button>` : '')
     : '';
   const totalBytes = data.files.reduce((sum, f) => sum + (f.size || 0), 0);
@@ -4461,7 +4496,7 @@ function renderDiscoverDetail() {
 
   const bundleAction = !multiPick && !item.gated
     ? `<div class="strip">
-        <button type="button" class="btn btn-sm btn-primary" data-discover-pull="${esc(item.repo)}" data-discover-rev="${esc(data.commit ?? discoverRevision)}">↓ ${item.swarm_downloadable ? 'Download P2P' : 'Download bundle &amp; seed P2P'} (${esc(fmtSize(totalBytes) || '—')})</button>
+        <button type="button" class="btn btn-sm btn-primary" data-discover-pull="${esc(item.repo)}" data-discover-rev="${esc(data.commit ?? discoverRevision)}">↓ Download (${esc(fmtSize(totalBytes) || '—')})</button>
         ${pfActionBtn}
         <span class="muted">${plural(data.files.length, 'safe static file')} · verified by SHA-256.</span>
       </div>`
@@ -4560,7 +4595,7 @@ async function startPirateFaceDownload({ repo = null, magnet = null, filename = 
   if (button) button.disabled = true;
   discoverError = null;
   try {
-    const res = await api('POST', '/api/pirateface/download', { repo, magnet, filename });
+    const res = await api('POST', '/api/bt-index/download', { repo, magnet, filename });
     if (res.state) applyState(res.state);
     discoverTab = 'transfers';
     discoverPaneControl.expand();
@@ -4586,10 +4621,10 @@ $('discover-scroll').addEventListener('scroll', e => {
 $('discover-pf-sync').addEventListener('click', async () => {
   const btn = $('discover-pf-sync');
   btn.disabled = true;
-  btn.textContent = '🧲 Syncing magnets…';
+  btn.innerHTML = `${MAGNET_ICO} <span>Syncing magnets…</span>`;
   discoverError = null;
   try {
-    const res = await api('POST', '/api/pirateface/sync', { force: true });
+    const res = await api('POST', '/api/bt-index/sync', { force: true });
     if (res.state) applyState(res.state);
     const n = res.pirateface?.count ?? 0;
     discoverNotice = n > 0
@@ -4859,7 +4894,7 @@ function renderModels() {
   $('models-empty').hidden = rows.length > 0;
   $('models-empty').dataset.starter = String(isStarter);
   part('models-empty').html = rows.length ? '' : noModels();
-  // Keep the unified uTorrent table header, toolbar, and bottom inspector consistent across
+  // Keep the unified table header, toolbar, and bottom inspector consistent across
   // Library / On this device / On the network even when empty — only hide them for full-width first-run setup.
   $('models-table').hidden = isStarter;
   $('models-splitter').hidden = isStarter;
@@ -4880,6 +4915,10 @@ $('models-empty').addEventListener('click', e => {
   if (pull) starterAction(() => pullStarterModel(pull.dataset.starterPull));
   else if (e.target.closest('[data-starter-cancel]')) starterAction(() => api('POST', '/api/starter/cancel', {}));
   else if (e.target.closest('#starter-pull-hf')) openDiscover();
+  else if (e.target.closest('#starter-manage-engines')) {
+    switchView('settings');
+    showSettingsSection('engines');
+  }
   else if (e.target.closest('[data-managed-install]')) managedEngineAction('/api/managed-engine/install', {}, e.target.closest('[data-managed-install]'));
   else if (e.target.closest('[data-managed-cancel]')) managedEngineAction('/api/managed-engine/cancel', {}, e.target.closest('[data-managed-cancel]'));
   else if (e.target.closest('[data-managed-uninstall]')) managedEngineAction('/api/managed-engine/uninstall', {}, e.target.closest('[data-managed-uninstall]'));
@@ -5205,7 +5244,7 @@ let exploreSort = EXPLORE_SORTS[0];
 
 const EXPLORE_SORT_NAMES = {
   popular: ['Popular', 'Most answers on the receipts your node holds, its own and those it learned from peers'],
-  cheapest: ['Cheapest', 'Lowest price to write a million tokens, then to read them'],
+  cheapest: ['Lowest cost', 'Lowest ratio weight per million tokens written, then read'],
   fastest: ['Fastest', 'Most tokens per second any provider wrote for you, then the quickest first token'],
 };
 const CAPABILITY_NAMES = { chat: 'Chat', completions: 'Completions', embeddings: 'Embeddings', tools: 'Tools', images: 'Images' };
@@ -5253,7 +5292,7 @@ function renderNetworkFilters() {
   };
   setPopLabel('pop-capabilities', 'Capabilities', exploreFilters.capabilities.length ? exploreFilters.capabilities.length : '');
   setPopLabel('pop-quant', 'Quant', exploreFilters.quantizations.length ? exploreFilters.quantizations.map(levelName).join(', ') : '');
-  setPopLabel('pop-price', 'Price', exploreFilters.maxOutputPrice !== null ? `≤ ${compactCredits(exploreFilters.maxOutputPrice)}` : '');
+  setPopLabel('pop-price', 'Ratio cost', exploreFilters.maxOutputPrice !== null ? `≤ ${compactCredits(exploreFilters.maxOutputPrice)}` : '');
   setPopLabel('pop-size', 'Size', exploreFilters.sizes.length ? exploreFilters.sizes.length : '');
   const licActive = exploreFilters.sharing || exploreFilters.paidServing || !exploreFilters.unknownLicense;
   setPopLabel('pop-license', 'License', licActive ? 'Filtered' : '');
@@ -5687,7 +5726,7 @@ function renderLeaderboard() {
     </tr>`).join('');
   $('leaderboard-note').textContent = state.leaderboard.length <= 1
     ? 'No peer has served you yet. Peers appear here once a request of yours is answered.'
-    : `Ranked by the service that reached you, as your node sees it from its ledger and the ${plural(state.receipts_held, 'signed receipt')} it holds. Other nodes rank differently, and your own row counts everything you served.`;
+    : `Ranked in ratio units by service that reached you (includes peers seen earlier, even if currently offline), from your ledger and ${plural(state.receipts_held, 'signed receipt')}.`;
 }
 
 $('leaderboard-head').addEventListener('click', e => {
@@ -5713,8 +5752,11 @@ const hasMoney = sums => sums.received_usd !== '0' || sums.paid_usd !== '0';
 // was asked for, else by the start of its id. HTML: names go through esc.
 function modelLabel(modelId) {
   const known = allModels().find(model => model.model_id === modelId);
-  if (known) return `<span title="${esc(`${nameText(known)}. Model ID ${modelId}`)}">${esc(modelName(known).full)}</span>`;
-  return `<span title="${esc(modelId)}">${esc(state.wanted.find(model => model.model_id === modelId)?.name ?? `${modelId.slice(0, 12)}…`)}</span>`;
+  const shortId = modelId ? modelId.slice(0, 8) : '';
+  if (known) return `<span title="${esc(`${nameText(known)}. Model ID ${modelId}`)}">${esc(modelName(known).full)}</span> <span class="mono muted" style="font-size:11px">${esc(shortId)}</span>`;
+  const wanted = state.wanted.find(model => model.model_id === modelId);
+  if (wanted?.name) return `<span title="${esc(modelId)}">${esc(wanted.name)}</span> <span class="mono muted" style="font-size:11px">${esc(shortId)}</span>`;
+  return `<span class="mono muted" title="Historical model ID: ${esc(modelId)}">${esc(modelId.slice(0, 12))}…</span>`;
 }
 const peerLabel = peerId => peerName(state.peers.find(peer => peer.peer_id === peerId) ?? { peer_id: peerId });
 
@@ -5731,9 +5773,9 @@ function activityChart(days) {
     return value ? `<rect class="${kind}" x="${i + BAR_GAP / 2}" y="${up ? half - height : half}" width="${1 - BAR_GAP}" height="${height}"><title>${day}: ${creditsText(value)} ${kind}</title></rect>` : '';
   };
   const bars = days.map((day, i) => bar(i, day.served, true, 'served', day.day) + bar(i, day.used, false, 'used', day.day)).join('');
-  return `<svg viewBox="0 0 ${days.length} ${CHART_HEIGHT}" preserveAspectRatio="none" role="img" aria-label="Credits served and used per day">
+  return `<svg viewBox="0 0 ${days.length} ${CHART_HEIGHT}" preserveAspectRatio="none" role="img" aria-label="Swarm ratio shared and used per day">
       <line class="axis" x1="0" x2="${days.length}" y1="${half}" y2="${half}"/>${bars}</svg>
-    <div class="chart-legend"><span class="key served">Served</span><span class="key used">Used</span><span class="spacer"></span><span>${days[0].day} to ${days.at(-1).day} (UTC) · busiest day ${creditsText(busiest)}</span></div>`;
+    <div class="chart-legend"><span class="key served">Shared</span><span class="key used">Used</span><span class="spacer"></span><span>${days[0].day} to ${days.at(-1).day} (UTC) · busiest day ${formatCredits(busiest)}</span></div>`;
 }
 
 const ACTIVITY_GROUPS = {
@@ -5754,9 +5796,9 @@ function renderActivity() {
   part('activity-periods').html = ACTIVITY_PERIODS.map(days => `<button type="button" data-days="${days}" aria-pressed="${days === activityDays}">${days} days</button>`).join('');
   $('activity-export').href = `/api/activity/export?days=${activityDays}`;
   const tiles = [
-    ['served', formatCredits(totals.served), 'Credits for what you served peers'],
-    ['used', formatCredits(totals.used), 'Credits for what peers served you'],
-    ...(money ? [['received_usd', usd(totals.received_usd), 'USDC received in payments'], ['paid_usd', usd(totals.paid_usd), 'USDC paid in payments']] : []),
+    ['served', formatCredits(totals.served), 'Shared with peers'],
+    ['used', formatCredits(totals.used), 'Used from peers'],
+    ...(money ? [['received_usd', usd(totals.received_usd), 'USDC received'], ['paid_usd', usd(totals.paid_usd), 'USDC paid']] : []),
   ];
   part('activity-totals').html = tiles.map(([key, value, label]) => `<div class="tile" data-total="${key}"><strong>${value}</strong><span>${label}</span></div>`).join('');
   const hasAnyActivity = summary.by_day.some(day => day.served || day.used || hasMoney(day));
@@ -5787,10 +5829,10 @@ function renderActivity() {
   const { ledger, receipted } = activity;
   const unreceipted = { served: ledger.served - receipted.served, used: ledger.used - receipted.used };
   $('activity-note').textContent = [
-    rows.length ? '' : `Nothing served, used, paid or received in the last ${activityDays} days.`,
-    'Credit is counted from the receipts both sides signed, payments once settled.',
+    rows.length ? '' : `Nothing shared or used in the last ${activityDays} days.`,
+    money ? 'Swarm ratio is counted from signed receipts; optional USDC settlements appear once confirmed.' : 'Swarm ratio is counted from the receipts both sides signed.',
     unreceipted.served || unreceipted.used
-      ? `Your ledger also holds ${creditsText(unreceipted.served)} served and ${creditsText(unreceipted.used)} used that are on no receipt held here: a peer left it unsigned, or it is older than the receipts kept.`
+      ? `Your ledger also holds ${formatCredits(unreceipted.served)} shared and ${formatCredits(unreceipted.used)} used that are on no receipt held here: a peer left it unsigned, or it is older than the receipts kept.`
       : '',
   ].filter(Boolean).join(' ');
 }
@@ -6066,16 +6108,24 @@ const SHARE_CHOSEN_KEY = 'sidecar_share_chosen';
 // says now: each `done`, the first that is not `now`, and the rest `todo`.
 function setupSteps() {
   const engines = state.engines.filter(engine => !engine.error);
+  const managedInstalled = Boolean(state.managed_engine?.installed);
   const models = localModels();
   const shared = models.filter(model => model.share_requested || model.shared);
   const steps = [
     {
-      key: 'engine', title: 'Connect an engine', done: engines.length > 0, action: ['setup-engine', 'Set up engine'],
-      text: engines.length ? `${plural(engines.length, 'engine')} connected, with ${plural(models.length, 'model')}.` : 'None found on this device. Start llama-server, mlx_lm.server, vLLM, radiance, LM Studio, or any OpenAI-compatible engine.',
+      key: 'engine',
+      title: engines.length ? 'Connect an engine' : managedInstalled ? 'Download a model' : 'Connect an engine',
+      done: engines.length > 0,
+      action: managedInstalled ? ['setup-discover', 'Get Models'] : ['setup-engine', 'Set up engine'],
+      text: engines.length
+        ? `${plural(engines.length, 'engine')} connected, with ${plural(models.length, 'model')}.`
+        : managedInstalled
+          ? 'llama-server is installed on this device, with no model running yet. Download a model to start chatting.'
+          : 'None found on this device. Start llama-server, mlx_lm.server, vLLM, radiance, LM Studio, or any OpenAI-compatible engine.',
     },
     {
       key: 'share', title: 'Choose what to share', done: shared.length > 0 || storage.read(SHARE_CHOSEN_KEY, false), action: models.length ? ['setup-share', 'Choose'] : null,
-      text: shared.length ? `${plural(shared.length, 'model')} shared. Answering peers is how you earn credit.` : 'Every model is private until you share it. Answering peers is how you earn credit.',
+      text: shared.length ? `${plural(shared.length, 'model')} shared. Serving peers is how you build your swarm ratio.` : 'Every model is private until you share it. Serving peers is how you build your swarm ratio.',
     },
     {
       key: 'peers', title: 'Meet peers', done: state.peers.length > 0, action: null,
@@ -6089,7 +6139,7 @@ function setupSteps() {
 function setupPanel(steps) {
   const offered = state.network_models.length;
   const intro = offered
-    ? `You can already chat with the ${plural(offered, 'model')} peers share. To earn credit, share a model of your own.`
+    ? `You can already chat with the ${plural(offered, 'model')} peers share. Share a model of your own to build your swarm ratio.`
     : 'µSwarm answers with models on this device or on your peers\' machines, guided by your BitTorrent-style swarm ratio.';
   return `<div class="setup" id="setup">
       <div class="setup-head"><h2>Set up your node</h2><p class="hint">${intro}</p></div>
@@ -6212,7 +6262,9 @@ function renderModelPicker() {
     + group('On the network', models.filter(model => !model.local), fileMeta)
     || `<p class="picker-empty">${NO_MODEL_NOTICE}</p>`;
 
-  const where = !selected ? 'No engine or peer serves a model' : selected.local ? `${privacyBadge(selected)} · ${selected.listing ? 'your machines' : placeOf(selected)}` : `🌐 Through ${selected.listing ? plural(selected.providers, 'peer') : selected.source}`;
+  const where = !selected
+    ? (state.managed_engine?.installed ? 'llama-server installed · no model running yet' : 'No engine or peer serves a model')
+    : selected.local ? `${privacyBadge(selected)} · ${selected.listing ? 'your machines' : placeOf(selected)}` : `🌐 Through ${selected.listing ? plural(selected.providers, 'peer') : selected.source}`;
   const servedAs = selected && shownName(selected).served_as;
   $('chat-status').textContent = [where, servedAs && !isFsPath(servedAs) && servedAs, selected?.listing && conversation.min_bits_per_weight !== undefined && bitsText(conversation.min_bits_per_weight)].filter(Boolean).join(' · ');
   $('chat-status').dataset.tone = selected ? (selected.local ? 'ok' : 'peer') : '';
@@ -6507,7 +6559,9 @@ $('chat-messages').addEventListener('click', e => {
   const codeCopy = e.target.closest('.md-copy');
   const action = e.target.closest('[data-act]');
   const setup = e.target.closest('[data-setup]')?.dataset.setup;
-  if (setup === 'setup-engine') {
+  if (setup === 'setup-discover') {
+    switchView('discover');
+  } else if (setup === 'setup-engine') {
     switchView('settings');
     showSettingsSection('engines');
   }
@@ -6658,7 +6712,7 @@ function renderManagedEngine() {
   } else if (m.installed) {
     const src = m.source === 'managed' && m.version ? `Installed · ${m.version}` : `Installed (${m.source_label ?? 'system'})`;
     statusBadge = `<span class="state" data-tone="ok">${esc(src)}</span>`;
-    primaryAction = `<button type="button" class="btn btn-primary" data-managed-start="${esc(models[0]?.path ?? '')}"${models.length ? '' : ' disabled title="Download a model first"'}>Start</button>${uninstallBtn}`;
+    primaryAction = `<button type="button" class="btn btn-primary" data-managed-start="${esc(models[0]?.path ?? '')}"${models.length ? '' : ' disabled title="Download a GGUF model first"'}>Start</button>${uninstallBtn}`;
   } else {
     statusBadge = '<span class="state">Not installed</span>';
     primaryAction = '<button type="button" class="btn btn-primary" data-managed-install>Install llama-server</button>';
@@ -6675,11 +6729,11 @@ function renderManagedEngine() {
         ${m.status === 'running' ? '<button type="button" class="btn" data-managed-switch>Switch model</button>' : ''}
         ${primaryAction}
         ${selectedModelInfo ? `<button type="button" class="btn btn-danger" id="managed-delete-model-btn" title="Permanently delete the selected model file from disk">Delete model</button>` : ''}
-        <button type="button" class="btn" id="managed-discover-btn">↓ Discover models</button>
+        <button type="button" class="btn" id="managed-discover-btn">↓ Get Models</button>
       </div>`
     : `<div class="inline" style="align-items:center;flex-wrap:wrap">
         ${primaryAction}
-        <button type="button" class="btn" id="managed-discover-btn">↓ Discover models</button>
+        <button type="button" class="btn" id="managed-discover-btn">↓ Get Models</button>
         ${m.installed && !models.length ? '<span class="muted" style="font-size:12px">Download a GGUF model first (e.g. Qwen3-4B) to start chatting.</span>' : ''}
       </div>`;
 
@@ -7249,7 +7303,7 @@ function renderCluster() {
     return list;
   };
 
-  // Render main µTorrent Model Swarms table (1 row = 1 model swarm)
+  // Render main GPU Pool Models table (1 row = 1 model)
   const modelRows = poolModels.map(entry => {
     const isSelected = entry.repo === selectedPoolRepo;
     const isRowActive = Boolean(activePipelineRepo && (entry.repo === activePipelineRepo || entry.repo === configuredRepo));
@@ -7296,7 +7350,7 @@ function renderCluster() {
   part('pool-tbody').html = modelRows.join('');
   $('pool-empty').hidden = poolModels.length > 0;
 
-  // Render Bottom Inspector: GPUs & Layers (Concept A µTorrent piece-map bars)
+  // Render Bottom Inspector: GPUs & Layers (piece-map bars)
   const isSelActive = Boolean(selectedEntry && activePipelineRepo && (selectedEntry.repo === activePipelineRepo || selectedEntry.repo === configuredRepo));
   const selRunning = isSelActive && pipeline?.status === 'running';
   const selWaiting = isSelActive && pipeline?.status === 'waiting';
@@ -7398,12 +7452,18 @@ function renderCluster() {
       <span class="pool-gpu-meta"><span class="muted">None online</span></span>
     </div>`);
   }
-  part('pool-gpu-list').html = gpuRows.join('');
+  if (!selectedEntry) {
+    part('pool-gpu-list').html = '<div class="empty" style="padding:16px"><p>Add a model above to see its GPUs and layer split.</p></div>';
+  } else {
+    part('pool-gpu-list').html = gpuRows.join('');
+  }
+  const poolFoot = $('pipeline-engine-state')?.parentElement;
+  if (poolFoot) poolFoot.hidden = !selectedEntry;
 
-  // Show Remove button for user-added non-active rows
+  // Show Remove button for any selected model that is not actively running/starting/waiting
   const removeBtn = $('pool-remove-model');
   if (removeBtn) {
-    removeBtn.hidden = !selectedEntry || !selectedEntry.userAdded || isSelActive;
+    removeBtn.hidden = !selectedEntry || selRunning || selWaiting || (isSelActive && pipeline?.status === 'starting');
   }
 
   // Legacy LAN RPC controls in Tuning tab
@@ -7831,7 +7891,7 @@ document.addEventListener('click', async e => {
 
 function fillSettings() {
   for (const [key, field] of Object.entries(SETTING_FIELDS)) $(`s-${key}`).value = field.show(state.settings[key]);
-  setFolderPill('s-models_dir-display', state.settings.models_dir || '', state.models_dir ? `Default (${shortFolderLabel(state.models_dir, 'Default')})` : 'Default folder');
+  setFolderPill('s-models_dir-display', state.settings.models_dir || '', 'Default (app data/models)');
   $('s-peer-id').value = state.peer_id;
   for (const key of INSTANT_SETTINGS) $(`s-${key}`).checked = state.settings[key];
   $('unsigned-limit').textContent = state.unsigned_receipt_limit;
@@ -7891,7 +7951,7 @@ for (const key of INSTANT_SETTINGS) {
 }
 
 // ============================================================
-// Swarms (Public Swarm + Private Swarms in one µTorrent table)
+// Swarms (Public Swarm + Private Swarms in one table)
 // ============================================================
 let selectedSwarmId = 'public';
 let swarmsPaneTab = 'overview';
@@ -7936,6 +7996,7 @@ function renderSwarmDetail() {
         <strong>My Devices</strong>
         <span class="muted">${plural(machines.length, 'paired device')} · Unlimited private sharing &amp; GPU pooling</span>
         <span class="spacer"></span>
+        <button type="button" class="btn btn-sm" data-swarm-pool="private">⚡ Pool GPUs →</button>
         <button type="button" class="btn btn-sm btn-primary" data-devices-pair-open>＋ Pair a device</button>
       </div>
       ${devRows
@@ -7965,7 +8026,9 @@ function renderSwarmDetail() {
     part('swarms-detail').html = `<div class="strip">
         <strong>Public Swarm</strong>
         <span class="state" data-tone="${pubOn ? 'ok' : ''}">${pubOn ? `Connected · ${plural(state.peers.length, 'peer')}` : 'Private swarms only'}</span>
-        <span class="muted">Uncheck <strong>On</strong> above for invite-only · set model sharing in Library</span>
+        <span class="muted">Toggle <strong>Joined</strong> above for invite-only · set model sharing in Library</span>
+        <span class="spacer"></span>
+        <button type="button" class="btn btn-sm" data-swarm-pool="public">⚡ Pool GPUs →</button>
       </div>
       ${peerRows
         ? `<table><thead><tr><th>Peer</th><th class="fit">Connection</th><th class="fit num">Models</th><th class="fit num">Standing</th></tr></thead><tbody>${peerRows}</tbody></table>`
@@ -8015,6 +8078,7 @@ function renderSwarmDetail() {
       <strong>${esc(group.name)}</strong>
       <span class="muted">${group.owner ? 'Owner' : 'Member'} · ${plural(group.members.length, 'member')}</span>
       <span class="spacer"></span>
+      <button type="button" class="btn btn-sm" data-swarm-pool="${esc(group.group_id)}">⚡ Pool GPUs →</button>
       ${inviteBtn}
       ${leave}
     </div>
@@ -8037,10 +8101,11 @@ function renderGroups() {
       html: `<tr data-swarm-id="public" aria-selected="${selectedSwarmId === 'public'}">
         <td>Public Swarm</td>
         <td class="fit">Open network</td>
+        <td class="fit"><label class="inline" style="gap:4px;font-size:12px"><input type="checkbox" id="g-public_network" aria-label="Join Public Swarm"${pubOn ? ' checked' : ''}> ${pubOn ? 'On' : 'Off'}</label></td>
         <td class="fit num">${state.peers.length}</td>
         <td class="fit num">${pubSharedCount + (state.network_models?.length ?? 0)}</td>
         <td class="fit"><span class="state" data-tone="${pubOn ? 'ok' : ''}">${pubOn ? 'Connected' : 'Paused'}</span></td>
-        <td class="fit"><span class="inline" style="gap:6px"><label class="inline" style="gap:4px;font-size:12px"><input type="checkbox" id="g-public_network" aria-label="Join Public Swarm"${pubOn ? ' checked' : ''}> On</label><button type="button" class="btn btn-sm" data-swarm-pool="public">⚡ Pool →</button></span></td>
+        <td class="fit"><span class="muted">—</span></td>
       </tr>`,
     },
     {
@@ -8048,10 +8113,11 @@ function renderGroups() {
       html: `<tr data-swarm-id="devices" aria-selected="${selectedSwarmId === 'devices'}">
         <td>My Devices</td>
         <td class="fit">6-digit code</td>
+        <td class="fit"><span class="muted">—</span></td>
         <td class="fit num">${pairedOnline + 1} / ${pairedMachines.length + 1}</td>
         <td class="fit num">All</td>
         <td class="fit"><span class="state" data-tone="ok">${pairedOnline ? `${pairedOnline} online` : 'Ready'}</span></td>
-        <td class="fit"><span class="inline" style="gap:6px"><button type="button" class="btn btn-sm" data-devices-pair-open>Pair</button><button type="button" class="btn btn-sm" data-swarm-pool="private">⚡ Pool →</button></span></td>
+        <td class="fit"><button type="button" class="btn btn-sm" data-devices-pair-open>Pair</button></td>
       </tr>`,
     },
     ...state.groups.map(group => {
@@ -8061,10 +8127,11 @@ function renderGroups() {
         html: `<tr data-swarm-id="${esc(group.group_id)}" aria-selected="${selectedSwarmId === group.group_id}">
           <td>${esc(group.name)}</td>
           <td class="fit">Private invite</td>
+          <td class="fit"><span class="muted">—</span></td>
           <td class="fit num">${online} / ${group.members.length}</td>
           <td class="fit num">${group.shared_models.length}</td>
           <td class="fit"><span class="state" data-tone="ok">Connected</span></td>
-          <td class="fit"><span class="inline" style="gap:6px">${group.owner ? `<button type="button" class="btn btn-sm" data-swarm-invite-row="${esc(group.group_id)}">Invite</button>` : ''}<button type="button" class="btn btn-sm" data-swarm-pool="${esc(group.group_id)}">⚡ Pool →</button></span></td>
+          <td class="fit">${group.owner ? `<button type="button" class="btn btn-sm" data-swarm-invite-row="${esc(group.group_id)}">Invite</button>` : '<span class="muted">—</span>'}</td>
         </tr>`,
       };
     }),
@@ -8171,6 +8238,12 @@ $('g-join').addEventListener('click', async () => {
   }
 });
 $('swarms-detail').addEventListener('click', async e => {
+  const poolScope = e.target.closest('[data-swarm-pool]')?.dataset.swarmPool;
+  if (poolScope) {
+    await saveCluster({ pipeline_swarm: poolScope });
+    switchView('pool');
+    return;
+  }
   if (e.target.closest('[data-devices-pair-open]')) {
     pairDrawerOpen = true;
     renderCluster();
@@ -8936,7 +9009,7 @@ const THEMES = { system: 'System', light: 'Light', dark: 'Dark' };
 function applyTheme(theme) {
   if (theme === 'system') delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = theme;
-  $('theme-name').textContent = THEMES[theme];
+  $('theme-name').textContent = `Theme: ${THEMES[theme]}`;
   $('theme-toggle').dataset.theme = theme;
 }
 
@@ -8965,8 +9038,8 @@ const FIRST_MODEL = {
 };
 // The settings the third step offers, each shown only where it applies.
 const WELCOME_TOGGLES = [
-  { id: 'w-privacy-relay', setting: 'privacy_relay_only', title: 'Relay-only privacy mode', hint: 'Route peer traffic through encrypted iroh relays to hide your IP address and nickname.', shown: () => true },
-  { id: 'w-share-new', setting: 'share_new_models', title: 'Share open-license models automatically', hint: 'Offer each new model whose license is known to allow sharing to peers, and earn credit.', shown: () => true },
+  { id: 'w-privacy-relay', setting: 'privacy_relay_only', title: 'Relay-only privacy mode', hint: 'Route peer traffic through relays to hide your IP address and nickname.', shown: () => true },
+  { id: 'w-share-new', setting: 'share_new_models', title: 'Share open-license models automatically', hint: 'Offer each new open-license model to peers and build your swarm ratio.', shown: () => true },
   { id: 'w-seed-files', setting: 'share_model_files', title: 'Seed downloaded model files', hint: 'Let connected peers download the verified model files you share.', shown: () => true },
   { id: 'w-start-login', setting: 'start_at_login', title: 'Start µSwarm at login', hint: 'Launch quietly in the menu bar when you log in.', shown: () => Boolean(state.shell?.can_start_at_login) },
   { id: 'w-auto-update', setting: 'auto_update', title: 'Check for updates automatically', hint: 'Download verified GitHub Releases in the background and install on restart.', shown: () => Boolean(state.shell) },
@@ -9102,7 +9175,9 @@ $('disclaimer-accept-btn').addEventListener('click', () => {
   showWelcomeStep(2);
 });
 $('welcome-terms-toggle').addEventListener('click', () => {
-  $('welcome-details').hidden = !$('welcome-details').hidden;
+  const details = $('welcome-details');
+  details.hidden = !details.hidden;
+  $('welcome-screen').classList.toggle('terms-open', !details.hidden);
 });
 $('welcome-back-btn').addEventListener('click', () => showWelcomeStep(1));
 $('welcome-how-next-btn').addEventListener('click', () => showWelcomeStep(3));

@@ -101,9 +101,9 @@ export async function describeModelDir(dirPath) {
   const configPath = join(real, 'config.json');
   const rawConfig = JSON.parse(await readFile(configPath, 'utf8'));
   const config = rawConfig.text_config && typeof rawConfig.text_config === 'object' ? rawConfig.text_config : rawConfig;
-  const numLayers = Number(config.num_hidden_layers);
+  const numLayers = Number(config.num_hidden_layers ?? config.n_layer ?? config.num_layers);
   if (!Number.isInteger(numLayers) || numLayers < 1) {
-    throw new ClusterError(400, `Model config at ${dirPath} is missing a valid num_hidden_layers`);
+    throw new ClusterError(400, `Model config at ${dirPath} is missing a valid layer count (num_hidden_layers / n_layer)`);
   }
   let repo = null;
   let revision = null;
