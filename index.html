@@ -1121,6 +1121,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         </thead>
         <tbody id="pool-tbody" tabindex="0" aria-label="Model swarms"></tbody>
       </table>
+      <div class="context-menu" id="pool-row-menu" role="menu" aria-label="GPU Pool model actions" hidden></div>
       <div class="empty" id="pool-empty" hidden>
         <p><strong>No active model swarms yet.</strong></p>
         <p>Click <strong>＋ Add model</strong> above to pool GPUs for a model too big for one machine, or leave <strong>Lend GPU</strong> on to automatically help peers.</p>
@@ -3569,6 +3570,7 @@ function closeAllMenus() {
   hideColumnMenu(false);
   hidePeerColumnMenu(false);
   hideRowMenu(false);
+  hidePoolRowMenu(false);
   closeFilterPopovers();
 }
 
@@ -7655,7 +7657,90 @@ $('pool-tbody').addEventListener('dblclick', e => {
   renderCluster();
   if (!$('pipeline-start').disabled) $('pipeline-start').click();
 });
-$('pool-tbody').addEventListener('keydown', e => {
+function hidePoolRowMenu(restoreFocus = false) {
+  const menu = $('pool-row-menu');
+  if (!menu || menu.hidden) return;
+  menu.hidden = true;
+  if (restoreFocus) $('pool-tbody').focus();
+}
+
+function showPoolRowMenu(x, y, repo) {
+  if (!repo) return;
+  closeAllMenus();
+  const menu = $('pool-row-menu');
+  const pipeline = state?.pipeline;
+  const activeRepo = pipeline?.model || state?.settings?.pipeline_model_dir || '';
+  const isActive = repo === activeRepo && (pipeline?.status === 'running' || pipeline?.status === 'starting' || pipeline?.status === 'waiting');
+  const items = [
+    isActive
+      ? '<button type="button" class="ctx-item" role="menuitem" data-pool-act="stop"><span>■ Stop</span></button>'
+      : '<button type="button" class="ctx-item primary" role="menuitem" data-pool-act="start"><span>▶ Start</span></button>',
+    '<button type="button" class="ctx-item" role="menuitem" data-pool-act="copy"><span>Copy model ID</span></button>',
+    '<div class="ctx-sep" role="separator"></div>',
+    `<button type="button" class="ctx-item danger" role="menuitem" data-pool-act="remove"${isActive ? ' disabled title="Stop this model before removing"' : ''}><span>Remove from GPU Pool</span><span class="ctx-kbd">⌫</span></button>`,
+  ];
+  menu.innerHTML = items.join('');
+  menu.dataset.repo = repo;
+  menu.hidden = false;
+  menu.style.left = `${Math.min(x, innerWidth - menu.offsetWidth - 8)}px`;
+  menu.style.top = `${Math.min(y, innerHeight - menu.offsetHeight - 8)}px`;
+  menu.querySelector('button:not(:disabled)')?.focus();
+}
+
+async function removeSelectedPoolModel(repo) {
+  if (!repo) return;
+  removePoolModel(repo);
+  if (state?.settings?.pipeline_model_dir === repo && (!state.pipeline || state.pipeline.status === 'stopped' || state.pipeline.status === 'failed')) {
+    await saveCluster({ pipeline_model_dir: '' });
+  } else {
+    renderCluster();
+  }
+}
+
+$('pool-tbody').addEventListener('contextmenu', e => {
+  const tr = e.target.closest('tr[data-pool-repo]');
+  if (!tr) return;
+  e.preventDefault();
+  selectedPoolRepo = tr.dataset.poolRepo;
+  renderCluster();
+  showPoolRowMenu(e.clientX, e.clientY, selectedPoolRepo);
+});
+
+$('pool-row-menu').addEventListener('click', async e => {
+  const btn = e.target.closest('[data-pool-act]');
+  const repo = $('pool-row-menu').dataset.repo;
+  hidePoolRowMenu(false);
+  if (!btn || !repo) return;
+  const act = btn.dataset.poolAct;
+  if (act === 'start') {
+    selectedPoolRepo = repo;
+    renderCluster();
+    if (!$('pipeline-start').disabled) $('pipeline-start').click();
+  } else if (act === 'stop') {
+    if (!$('pipeline-stop').disabled) $('pipeline-stop').click();
+  } else if (act === 'copy') {
+    navigator.clipboard?.writeText(repo).catch(() => {});
+    showSwarmsStatus('Copied model ID', 'ok');
+  } else if (act === 'remove') {
+    await removeSelectedPoolModel(repo);
+  }
+});
+
+$('pool-row-menu').addEventListener('keydown', e => {
+  if (e.key === 'Escape') { e.preventDefault(); hidePoolRowMenu(true); }
+});
+
+$('pool-tbody').addEventListener('keydown', async e => {
+  if (e.key === 'Delete' || e.key === 'Backspace') {
+    if (!selectedPoolRepo) return;
+    const p = state?.pipeline;
+    const activeRepo = p?.model || state?.settings?.pipeline_model_dir || '';
+    const isActive = selectedPoolRepo === activeRepo && (p?.status === 'running' || p?.status === 'starting' || p?.status === 'waiting');
+    if (isActive) return;
+    e.preventDefault();
+    await removeSelectedPoolModel(selectedPoolRepo);
+    return;
+  }
   if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
   const rows = [...$('pool-tbody').querySelectorAll('tr[data-pool-repo]')];
   if (!rows.length) return;
@@ -7672,14 +7757,7 @@ $('pool-gpu-list').addEventListener('click', e => {
   saveCluster({ own_machines: without(state.settings.own_machines), cluster_helpers: without(state.settings.cluster_helpers), pipeline_helpers: without(state.settings.pipeline_helpers ?? []) });
 });
 $('pool-remove-model').addEventListener('click', async () => {
-  if (!selectedPoolRepo) return;
-  const removed = selectedPoolRepo;
-  removePoolModel(removed);
-  if (state?.settings?.pipeline_model_dir === removed && (!state.pipeline || state.pipeline.status === 'stopped' || state.pipeline.status === 'failed')) {
-    await saveCluster({ pipeline_model_dir: '' });
-  } else {
-    renderCluster();
-  }
+  await removeSelectedPoolModel(selectedPoolRepo);
 });
 $('pool-empty').addEventListener('click', async e => {
   const repo = e.target.closest('[data-quick-pool]')?.dataset.quickPool;
