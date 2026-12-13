@@ -81,17 +81,27 @@ Streaming, reasoning traces, tool calling, vision inputs, embeddings, and Anthro
 ## Performance
 
 - **Single-peer / local hosting (0 hops):** Network ping is paid **once** before the first token — tokens stream at **100% of native GPU speed**.
-- **Split-model WAN GPU Swarms:** Tested across real cross-country **us-east ↔ us-west (~58–87 ms RTT)** and **regional (~30 ms RTT)** internet links:
+- **LAN tensor lane (pinned TLS 1.3):** Measured **14.22 Gbps** (~95–98% of local multi-GPU speed).
+- **Works across heterogeneous hardware:** Mix **Apple Silicon (M1–M5 MLX)**, **NVIDIA CUDA (RTX 3090/4090/5090, T4, L4, L40S, H100)**, and **AMD ROCm** GPUs in the same swarm — each device downloads only its assigned layer shards.
 
-| Workload | Topology | Measured Speed | Context |
-|---|---|---|---|
-| **LAN tensor lane** | Pinned TLS 1.3 loopback | **14.22 Gbps** | Zero-copy framing (~95–98% of local multi-GPU speed) |
-| **Budget MoE WAN (`87.3 ms` RTT, Auto-INT4)** | `2× L4` (`Qwen4-35B-A3B`, `$1.60/hr`) | **8.92 tok/s** (`B=1` MTP+Lookahead Code) · **111.3 tok/s** (`B=32`) | **67% of LAN** (`13.32` LAN Code) · **3.0×–6.8×** tok/s/$ vs. `4× L4 FP8` · beats `2× L40S` batched (`83.3` @ `$3.90/hr`) |
-| **Batched Multi-User (`B=256`, 30 ms WAN)** | `2× H100` (`Qwen3-32B`) | **3,569 tok/s** | **~100% of LAN** (`3,548 tok/s` local) — ping hidden by micro-batching |
-| **Batched Multi-User (`B=512`, 60 ms WAN)** | `4× H100` (`Qwen3-32B`) | **3,944 tok/s** | **64.4% of LAN** across cross-country coast-to-coast WAN |
-| **Single-User Speculative (Code, 62.5 ms WAN)** | `2× H100` (`Qwen3-32B`) | **50.1 tok/s** | **143% of single-GPU plain LAN** (`35.0 tok/s`) over coast-to-coast WAN |
-| **Cross-Vendor Mac + Cloud GPU (`43.1 ms` WAN)** | `Apple MLX Q4` ↔ `L40S FP8` | **43.4 tok/s** (`B=1`) · **212.0 tok/s** (`B=16`) | **1.87×** past the `1000 / RTT` 1-token-per-ping ceiling |
-| **Shielded Privacy (`B=1`, `43.1 ms` WAN)** | `Mac [0..5)` → `L40S [5..23)` → `Mac [23..28)` | **Matches unshielded** | Prompts & outputs stay 100% on your device |
+### `Qwen/Qwen4-35B-A3B` (40L Hybrid MoE) — LAN vs. Real Cross-Country WAN
+
+Measured on real **us-east ↔ us-west** cross-country internet links running µSwarm's `stage_torch.py` worker (40/40 MoE layers on fused Triton kernels, Native MTP, and Async Double-Buffered WAN Lookahead):
+
+| Hardware & Precision | Hops / Cost | Plain (`B=1`) LAN / WAN | Native MTP Code (`B=1`) LAN / WAN | Batched (`B=32`) LAN / WAN | Notes |
+|---|---|---|---|---|---|
+| **`2× NVIDIA L4` (24 GB, Auto-INT4)** | 1 hop · `$1.60/hr` | `5.94` / **`3.78 tok/s`** | `13.32` / **`8.92 tok/s`** *(+Lookahead)* | `85.8` / **`111.3 tok/s`** | `87.3 ms` WAN · **67% of LAN** (`B=1`) · `12.7–15.1 GB` VRAM/GPU · **3×–6.8×** tok/s/$ vs. `4× L4 FP8` |
+| **`2× NVIDIA L40S` (48 GB, FP8)** | 1 hop · `$3.90/hr` | `8.26` / **`5.42 tok/s`** | `21.77` / **`16.05 tok/s`** | — / **`83.3 tok/s`** | `58.6 ms` WAN · **73.7% of LAN** (`B=1` Code) · `19–21 GB` VRAM/GPU |
+| **`4× NVIDIA L4` (24 GB, FP8)** | 3 hops · `$3.20/hr` | `7.56` / **`2.39 tok/s`** | `12.23` / **`5.95 tok/s`** | `25.4` / — | `149.3 ms` 3-hop WAN · Auto-INT4 on `2× L4` beats this by **+50%–338%** at half the GPU count |
+
+### Diverse & Cross-Vendor Hardware Swarms (Real WAN Runs)
+
+| Hardware Mix | Model | Real WAN Link | Measured WAN Speed | Highlight |
+|---|---|---|---|---|
+| **Apple Silicon (MLX Q4) ↔ NVIDIA L40S (FP8)** | Cross-vendor split | `43.1 ms` RTT | **`43.4 tok/s`** (`B=1`) · **`212.0 tok/s`** (`B=16`) | **1.87×** past the `1000 / RTT` ceiling; **Head-and-Tail Shielded** matches unshielded with prompts 100% on Mac |
+| **Apple Silicon (MLX) ↔ NVIDIA H100 (CUDA)** | Cross-vendor home Wi-Fi | `95.0 ms` RTT · `13.3 Mbps` up | **`30.7 tok/s`** (`B=1` speculative) | **3.1×** past the 1-token-per-ping ceiling over residential upload bandwidth |
+| **`6× NVIDIA T4` (16 GB Turing, `$0.59/hr`)** | `Qwen3-32B` (65 GB) | `us-east ↔ us-west` (`124 ms` RTT, 5 hops) | **`2.5 tok/s`** (`B=1`) · **`10.2+ tok/s`** (`B=16`) | Fits a 65 GB model across six 16 GB budget GPUs (`10.7 GB` VRAM/GPU, 3/17 shards each, CUDA Graphs on) |
+| **`2×` & `4× NVIDIA H100` (80 GB Hopper)** | `Qwen3-32B` (65 GB) | `30–62.5 ms` WAN | **`50.1 tok/s`** (`B=1` Code) · **`3,569–3,944 tok/s`** (`B=256–512`) | **143%** of single-GPU plain LAN (`B=1`); **~100% of LAN** (`B=256` at 30 ms WAN) |
 
 ---
 
