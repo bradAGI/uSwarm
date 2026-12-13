@@ -36,7 +36,7 @@ import {
   selectWireDtype,
 } from '../../server/pipeline-tuner.js';
 import { ensureStageShards, shardsForLayerRange } from '../../server/pipeline-shards.js';
-import { DEFAULT_STAGE_SERVER, spawnStageWorker } from '../../server/pipeline-cluster.js';
+import { DEFAULT_STAGE_SERVER, findBestPrefixMatch, spawnStageWorker } from '../../server/pipeline-cluster.js';
 import { PipelineEnvManager, detectExistingPython, detectPipelineHardware, pickUvAsset, venvPythonPath } from '../../server/pipeline-env.js';
 import { discoverRunningEngineCandidates } from '../../server/detect.js';
 import { ALONE, request, startNode, startRelay, stateWhen } from './helpers.js';
@@ -1413,4 +1413,104 @@ test('min-hop greedy packer + pairwise-RTT ring TSP + speculative tree & async W
   const wanTuner = new PipelineAutoTuner({ initialRttMs: 55 });
   assert.equal(wanTuner.shouldAsyncLookahead({ topProb: 0.5, chainLen: 4 }), true);
   assert.equal(wanTuner.shouldAsyncLookahead({ topProb: 0.1, chainLen: 4 }), false);
+});
+
+test('Multi-stage KV prefix caching: matches longest reusable prefix for standard and hybrid exact-only stages', () => {
+  const map = new Map([
+    ['p_short', { tokenIds: [1, 2, 3, 4, 5, 6, 7, 8] }],
+    ['p_turn1', { tokenIds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18] }],
+    ['p_other', { tokenIds: [1, 2, 3, 4, 99, 100, 101, 102, 103, 104, 105, 106] }],
+  ]);
+
+  // Turn 2 extends p_turn1 with new user message tokens -> reuses full 18-token KV prefix!
+  const turn2 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21];
+  assert.deepEqual(findBestPrefixMatch(map, turn2, { minLen: 8, exactOnly: false }), {
+    prefixId: 'p_turn1',
+    len: 18,
+  });
+
+  // Partial branch off p_turn1 (shares first 12 tokens) -> allowed on standard KV stages, skipped on hybrid exact-only stages!
+  const branched = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 77, 78, 79];
+  assert.deepEqual(findBestPrefixMatch(map, branched, { minLen: 8, exactOnly: false }), {
+    prefixId: 'p_turn1',
+    len: 12,
+  });
+  // Exact-only hybrid stage falls back to exact boundary p_short (8 tokens), never slicing mid-SSM!
+  assert.deepEqual(findBestPrefixMatch(map, branched, { minLen: 8, exactOnly: true }), {
+    prefixId: 'p_short',
+    len: 8,
+  });
+
+  // Never matches equal-or-longer prefix (must leave >=1 token to prefill & sample from!)
+  const identical = [1, 2, 3, 4, 5, 6, 7, 8];
+  assert.equal(findBestPrefixMatch(map, identical, { minLen: 8, exactOnly: false }), null);
+
+  // Below minLen threshold returns null
+  const tiny = [1, 2, 3, 4, 5, 6, 7, 99];
+  assert.equal(findBestPrefixMatch(map, tiny, { minLen: 8, exactOnly: false }), null);
+});
+
+test('pipeline-env: Linux NVIDIA auto-selects mlx-cuda-12 / mlx-cuda-13 + mlx-lm and records has_mlx_cuda', async () => {
+  const linuxCuda12 = await detectPipelineHardware({
+    platform: 'linux',
+    arch: 'x64',
+    exec: async (bin, args) => {
+      if (bin === 'nvidia-smi' && args.length > 0) return { stdout: 'NVIDIA L4\n' };
+      if (bin === 'nvidia-smi') return { stdout: '| NVIDIA-SMI 550.90   Driver Version: 550.90   CUDA Version: 12.4 |\n' };
+      throw new Error('not found');
+    },
+  });
+  assert.equal(linuxCuda12.profile, 'cuda');
+  assert.ok(linuxCuda12.optionalPackages.includes('mlx-cuda-12'));
+  assert.ok(linuxCuda12.optionalPackages.includes('mlx-lm'));
+
+  const linuxCuda13 = await detectPipelineHardware({
+    platform: 'linux',
+    arch: 'x64',
+    exec: async (bin, args) => {
+      if (bin === 'nvidia-smi' && args.length > 0) return { stdout: 'NVIDIA RTX 5090\n' };
+      if (bin === 'nvidia-smi') return { stdout: '| NVIDIA-SMI 580.10   Driver Version: 580.10   CUDA Version: 13.0 |\n' };
+      throw new Error('not found');
+    },
+  });
+  assert.ok(linuxCuda13.optionalPackages.includes('mlx-cuda-13'));
+  assert.ok(linuxCuda13.optionalPackages.includes('mlx-lm'));
+
+  const dir = await mkdtemp(join(tmpdir(), 'sidecar-mlxcuda-'));
+  try {
+    const envMgr = new PipelineEnvManager({
+      dataDir: dir,
+      platform: 'linux',
+      arch: 'x64',
+      exec: async (bin, args) => {
+        if (bin === 'nvidia-smi' && args.length > 0) return { stdout: 'NVIDIA L4\n' };
+        if (bin === 'nvidia-smi') return { stdout: '| CUDA Version: 12.8 |\n' };
+        if (bin === 'uv') return { stdout: 'uv 0.7.0\n' };
+        throw new Error('not found');
+      },
+      runner: async (bin, args) => {
+        if (args[0] === 'venv') {
+          const py = venvPythonPath(join(dir, 'pipeline-venv'), 'linux');
+          await mkdir(join(dir, 'pipeline-venv', 'bin'), { recursive: true });
+          await writeFile(py, '');
+        }
+        return { output: 'ok' };
+      },
+    });
+    const installed = await envMgr.install();
+    assert.equal(installed.status, 'ready');
+    assert.equal(installed.has_mlx_cuda, true);
+
+    const reloaded = new PipelineEnvManager({
+      dataDir: dir,
+      platform: 'linux',
+      arch: 'x64',
+      exec: async () => ({ stdout: 'NVIDIA L4\n' }),
+    });
+    const probed = await reloaded.probe();
+    assert.equal(probed.status, 'ready');
+    assert.equal(probed.has_mlx_cuda, true);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

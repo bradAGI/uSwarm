@@ -82,7 +82,40 @@ const MAX_HTTP_BODY_BYTES = 10 * 1024 * 1024;
 const DEFAULT_SPECULATIVE_K = 5;
 const MAX_DECODE_BATCH = 16;
 const BATCH_COALESCE_MS = 2;
+const PREFIX_CACHE_MAX_ENTRIES = 12;
+const PREFIX_CACHE_MIN_TOKENS = 16;
 const NOT_OWN = 'This machine helps only machines its owner paired with it';
+
+// Finds the longest cached KV prefix matching `promptIds` (strictly shorter than `promptIds.length`
+// so at least 1 new suffix token runs to sample the first token). When `exactOnly` is true (hybrid
+// linear-attention stages without O(1) recurrent trim), matches only at exact saved snapshot boundaries.
+export function findBestPrefixMatch(prefixMap, promptIds, { minLen = PREFIX_CACHE_MIN_TOKENS, exactOnly = false } = {}) {
+  if (!prefixMap || !prefixMap.size || !Array.isArray(promptIds) || promptIds.length <= minLen) return null;
+  let best = null;
+  for (const [prefixId, entry] of prefixMap.entries()) {
+    const cached = entry?.tokenIds;
+    if (!Array.isArray(cached) || cached.length < minLen) continue;
+    if (exactOnly || entry.exactOnly) {
+      if (cached.length >= promptIds.length) continue;
+      let eq = true;
+      for (let i = 0; i < cached.length; i++) {
+        if (cached[i] !== promptIds[i]) { eq = false; break; }
+      }
+      if (eq && (!best || cached.length > best.len)) {
+        best = { prefixId, len: cached.length };
+      }
+      continue;
+    }
+    const maxCheck = Math.min(cached.length, promptIds.length - 1);
+    if (maxCheck < minLen || (best && maxCheck <= best.len)) continue;
+    let m = 0;
+    while (m < maxCheck && cached[m] === promptIds[m]) m++;
+    if (m >= minLen && (!best || m > best.len)) {
+      best = { prefixId, len: m };
+    }
+  }
+  return best;
+}
 
 function extractHost(address) {
   if (!address || typeof address !== 'string') return null;
@@ -361,6 +394,11 @@ class PipelineReplica {
   #hasEagle3;
   #needsPleIds;
   #supportsBatch;
+  #supportsPrefixCache;
+  #prefixExactOnly;
+  #prefixCache = new Map();
+  #prefixHits = 0;
+  #prefixSavedTokens = 0;
   #tuner;
   #inFlight = 0;
   #decodeInFlight = 0;
@@ -400,6 +438,8 @@ class PipelineReplica {
     // In shielded mode, never send raw token_ids to remote stages.
     this.#needsPleIds = !shielded && (stages.some(s => Boolean(s.info?.needs_ple_ids)) || Boolean(modelInfo.config?.ple_layer_ids?.length));
     this.#supportsBatch = stages.every(s => s.info?.supports_batch !== false);
+    this.#supportsPrefixCache = stages.length > 0 && stages.every(s => s.info?.supports_prefix_cache === true);
+    this.#prefixExactOnly = stages.some(s => s.info?.prefix_cache_exact_only === true);
     this.#tuner = new PipelineAutoTuner({ initialRttMs, initialLinkMbps });
     this.#onStats = onStats;
   }
@@ -442,6 +482,12 @@ class PipelineReplica {
       ring_rtt_ms: snap.ring_rtt_ms,
       wire_dtype: this.#wireDtype,
       batched: this.#supportsBatch,
+      prefix_cache: {
+        enabled: this.#supportsPrefixCache,
+        entries: this.#prefixCache.size,
+        hits: this.#prefixHits,
+        saved_tokens: this.#prefixSavedTokens,
+      },
       tuner: snap,
       stages: stageDesc,
     };
@@ -458,7 +504,7 @@ class PipelineReplica {
     });
   }
 
-  async #forwardAllStages(sessionId, { tokenIds, truncateTo = null, compactTree = null, treeParents = null, treeTokens = null, draftIds = null, decodePrevIds = null, temperature = 0, topP = 1, seed = null, eagle3K = 0, eagle3LookaheadK = 0, eagle3Tree = null, eagle3PromptTail = null, lookahead = false, expectKvLen = null, onDecodedDelta = null }) {
+  async #forwardAllStages(sessionId, { tokenIds, truncateTo = null, compactTree = null, treeParents = null, treeTokens = null, draftIds = null, decodePrevIds = null, temperature = 0, topP = 1, seed = null, eagle3K = 0, eagle3LookaheadK = 0, eagle3Tree = null, eagle3PromptTail = null, lookahead = false, expectKvLen = null, prefixRestore = null, savePrefixId = null, onDecodedDelta = null }) {
     const seqLen = tokenIds.length;
     const wire = this.#wireForSeqLen(seqLen);
     const samplingFields = {
@@ -482,6 +528,8 @@ class PipelineReplica {
       ...(treeParents ? { tree_parents: treeParents } : {}),
       ...(decodePrevIds?.length ? { decode_prev_ids: decodePrevIds } : {}),
       ...(lookahead ? { lookahead: true, ...(expectKvLen !== null ? { expect_kv_len: expectKvLen } : {}) } : {}),
+      ...(prefixRestore ? { prefix_restore: prefixRestore } : {}),
+      ...(savePrefixId ? { save_prefix_id: savePrefixId } : {}),
     };
     let currentPayload = null;
 
@@ -505,6 +553,8 @@ class PipelineReplica {
             ...(compactTree ? { compact_tree: compactTree } : {}),
             ...(treeParents ? { tree_parents: treeParents } : {}),
             ...(lookahead ? { lookahead: true, ...(expectKvLen !== null ? { expect_kv_len: expectKvLen } : {}) } : {}),
+            ...(prefixRestore ? { prefix_restore: prefixRestore } : {}),
+            ...(savePrefixId ? { save_prefix_id: savePrefixId } : {}),
             ...(isLast ? samplingFields : { out_wire_dtype: wire }),
           };
       if (!isFirst && currentPayload) wireBytes += currentPayload.length;
@@ -514,7 +564,7 @@ class PipelineReplica {
       }
       currentMeta = reply.meta;
       currentPayload = reply.payload;
-      if (currentMeta.skipped_lookahead) break;
+      if (currentMeta.skipped_lookahead || currentMeta.prefix_miss) break;
     }
     if (!draftIds && !treeTokens && !lookahead && seqLen === 1) {
       this.#tuner.recordPlainStep({ totalMs: performance.now() - t0, payloadBytes: wireBytes });
@@ -686,8 +736,22 @@ class PipelineReplica {
     }
   }
 
-  async #closeSession(sessionId) {
-    await Promise.allSettled(this.#execStages.map(s => s.client.request(OP_CLOSE, { session_id: sessionId })));
+  #recordPrefixEntry(prefixId, tokenIds) {
+    if (!this.#supportsPrefixCache || !prefixId || !Array.isArray(tokenIds) || tokenIds.length < PREFIX_CACHE_MIN_TOKENS) return;
+    this.#prefixCache.delete(prefixId);
+    this.#prefixCache.set(prefixId, { tokenIds: [...tokenIds], exactOnly: this.#prefixExactOnly });
+    while (this.#prefixCache.size > PREFIX_CACHE_MAX_ENTRIES) {
+      const oldest = this.#prefixCache.keys().next().value;
+      if (oldest !== undefined) this.#prefixCache.delete(oldest);
+      else break;
+    }
+  }
+
+  async #closeSession(sessionId, { savePrefixId = null } = {}) {
+    await Promise.allSettled(this.#execStages.map(s => s.client.request(OP_CLOSE, {
+      session_id: sessionId,
+      ...(savePrefixId ? { save_prefix_id: savePrefixId } : {}),
+    })));
   }
 
   // Runs one chat completion end-to-end across all stages, automatically coalescing concurrent
@@ -702,6 +766,7 @@ class PipelineReplica {
     let specDrafted = 0;
     let specAccepted = 0;
     let inDecode = false;
+    let closeSavePrefixId = null;
     try {
       if (signal?.aborted) throw new Error('Request canceled');
       const tokRes = await this.#headWorker.client.request(OP_FORWARD, {
@@ -716,27 +781,61 @@ class PipelineReplica {
       }
       if (!promptIds.length) throw new Error('Empty prompt after tokenization');
 
-      // Adaptive prefill chunk size based on measured link Mbps + model width (minimizes TTFT).
+      // Adaptive prefill chunk size + Multi-Stage KV Prefix Caching (skips repeated system/chat prefix!).
       const hidden = this.#stages[0]?.info?.hidden_size || this.#modelInfo.hiddenSize || 1024;
       const chunkTokens = this.#tuner.choosePrefillChunkSize(hidden);
-      let lastReply = null;
-      for (let offset = 0; offset < promptIds.length; offset += chunkTokens) {
-        if (signal?.aborted) throw new Error('Request canceled');
-        const chunk = promptIds.slice(offset, offset + chunkTokens);
-        const isFinalChunk = offset + chunkTokens >= promptIds.length;
-        const useEaglePrefill = this.#hasEagle3 && isFinalChunk && offset === 0 && this.#decodeInFlight === 0 && maxTokens >= 2;
-        const prefillLookaheadK = (useEaglePrefill && this.#stages.length >= 2 && this.#tuner.shouldAsyncLookahead({ topProb: 0.5, chainLen: 4, hasDraftLookahead: true })) ? 3 : 0;
-        const prefillTree = useEaglePrefill && this.#speculativeMode !== 'off' && prefillLookaheadK === 0
-          ? this.#tuner.chooseSpeculativeTree(Math.min(20, maxTokens))
-          : null;
-        lastReply = await this.#forwardAllStages(sessionId, {
-          tokenIds: chunk,
-          temperature,
-          topP,
-          seed: useSeed,
-          ...(useEaglePrefill ? { eagle3K: Math.min(4, maxTokens - 1), ...(prefillLookaheadK > 0 ? { eagle3LookaheadK: prefillLookaheadK } : {}), ...(prefillTree ? { eagle3Tree: prefillTree } : {}), eagle3PromptTail: chunk.slice(1) } : {}),
-        });
+      let startOffset = 0;
+      let prefixRestore = null;
+      if (this.#supportsPrefixCache) {
+        const hit = findBestPrefixMatch(this.#prefixCache, promptIds, { exactOnly: this.#prefixExactOnly });
+        if (hit) {
+          startOffset = hit.len;
+          prefixRestore = { prefix_id: hit.prefixId, prefix_len: hit.len };
+          const cur = this.#prefixCache.get(hit.prefixId);
+          if (cur) {
+            this.#prefixCache.delete(hit.prefixId);
+            this.#prefixCache.set(hit.prefixId, cur);
+          }
+        }
       }
+      const promptPrefixId = (this.#supportsPrefixCache && promptIds.length >= PREFIX_CACHE_MIN_TOKENS)
+        ? `pf-${randomUUID().slice(0, 12)}`
+        : null;
+      let lastReply = null;
+      const runPrefill = async (fromOffset, restoreSpec) => {
+        for (let offset = fromOffset; offset < promptIds.length; offset += chunkTokens) {
+          if (signal?.aborted) throw new Error('Request canceled');
+          const chunk = promptIds.slice(offset, offset + chunkTokens);
+          const isFirstChunk = offset === fromOffset;
+          const isFinalChunk = offset + chunkTokens >= promptIds.length;
+          const useEaglePrefill = this.#hasEagle3 && isFinalChunk && offset === 0 && this.#decodeInFlight === 0 && maxTokens >= 2;
+          const prefillLookaheadK = (useEaglePrefill && this.#stages.length >= 2 && this.#tuner.shouldAsyncLookahead({ topProb: 0.5, chainLen: 4, hasDraftLookahead: true })) ? 3 : 0;
+          const prefillTree = useEaglePrefill && this.#speculativeMode !== 'off' && prefillLookaheadK === 0
+            ? this.#tuner.chooseSpeculativeTree(Math.min(20, maxTokens))
+            : null;
+          lastReply = await this.#forwardAllStages(sessionId, {
+            tokenIds: chunk,
+            temperature,
+            topP,
+            seed: useSeed,
+            ...(isFirstChunk && restoreSpec ? { prefixRestore: restoreSpec } : {}),
+            ...(isFinalChunk && promptPrefixId ? { savePrefixId: promptPrefixId } : {}),
+            ...(useEaglePrefill ? { eagle3K: Math.min(4, maxTokens - 1), ...(prefillLookaheadK > 0 ? { eagle3LookaheadK: prefillLookaheadK } : {}), ...(prefillTree ? { eagle3Tree: prefillTree } : {}), eagle3PromptTail: chunk.slice(1) } : {}),
+          });
+          if (lastReply?.prefix_miss) return false;
+        }
+        return true;
+      };
+      const prefillOk = await runPrefill(startOffset, prefixRestore);
+      if (!prefillOk && prefixRestore) {
+        this.#prefixCache.delete(prefixRestore.prefix_id);
+        await this.#closeSession(sessionId);
+        await runPrefill(0, null);
+      } else if (prefixRestore) {
+        this.#prefixHits++;
+        this.#prefixSavedTokens += startOffset;
+      }
+      if (promptPrefixId) this.#recordPrefixEntry(promptPrefixId, promptIds);
 
       const generatedIds = replayPrefixIds?.length ? [...replayPrefixIds] : [];
       let emittedText = '';
@@ -1190,6 +1289,21 @@ class PipelineReplica {
         tuner: this.#tuner.snapshot(),
       });
 
+      // Cache completed conversation KV prefix on OP_CLOSE (exact kvLen tokens fed into stages!) for instant next-turn TTFT.
+      if (
+        this.#supportsPrefixCache
+        && !signal?.aborted
+        && pendingTruncate === null
+        && pendingCompactTree === null
+        && generatedIds.length >= 2
+      ) {
+        const committedTokens = [...promptIds, ...generatedIds.slice(0, -1)];
+        if (committedTokens.length === kvLen && committedTokens.length >= PREFIX_CACHE_MIN_TOKENS) {
+          closeSavePrefixId = `pf-${randomUUID().slice(0, 12)}`;
+          this.#recordPrefixEntry(closeSavePrefixId, committedTokens);
+        }
+      }
+
       return {
         text: fullText,
         finishReason,
@@ -1201,7 +1315,7 @@ class PipelineReplica {
       };
     } finally {
       if (inDecode) this.#decodeInFlight--;
-      await this.#closeSession(sessionId);
+      await this.#closeSession(sessionId, { savePrefixId: closeSavePrefixId });
       this.#inFlight--;
     }
   }

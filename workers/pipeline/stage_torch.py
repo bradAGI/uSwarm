@@ -1671,6 +1671,159 @@ def _set_submodule(root: nn.Module, dotted_name: str, new_mod: nn.Module) -> Non
     setattr(parent, parts[-1], new_mod)
 
 
+class _TensorParallelColumnLinear(nn.Module):
+    """Column-parallel Linear (`out_features // tp_size` per rank) for local NCCL Tensor Parallelism."""
+
+    def __init__(self, linear: nn.Linear, rank: int, world_size: int) -> None:
+        super().__init__()
+        out_f, in_f = linear.weight.shape
+        if out_f % world_size != 0:
+            raise ValueError(f"out_features={out_f} not divisible by tp_size={world_size}")
+        shard = out_f // world_size
+        start = rank * shard
+        end = start + shard
+        self.in_features = in_f
+        self.out_features = shard
+        self.weight = nn.Parameter(linear.weight.detach()[start:end].contiguous(), requires_grad=False)
+        if linear.bias is not None:
+            self.bias = nn.Parameter(linear.bias.detach()[start:end].contiguous(), requires_grad=False)
+        else:
+            self.bias = None
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return torch.nn.functional.linear(x, self.weight, self.bias)
+
+
+class _TensorParallelRowLinear(nn.Module):
+    """Row-parallel Linear (`in_features // tp_size` per rank) with NCCL all-reduce."""
+
+    def __init__(self, linear: nn.Linear, rank: int, world_size: int, group: Any = None) -> None:
+        super().__init__()
+        out_f, in_f = linear.weight.shape
+        if in_f % world_size != 0:
+            raise ValueError(f"in_features={in_f} not divisible by tp_size={world_size}")
+        shard = in_f // world_size
+        start = rank * shard
+        end = start + shard
+        self.in_features = shard
+        self.out_features = out_f
+        self._group = group
+        self.weight = nn.Parameter(linear.weight.detach()[:, start:end].contiguous(), requires_grad=False)
+        if linear.bias is not None:
+            self.bias = nn.Parameter(linear.bias.detach().clone(), requires_grad=False)
+        else:
+            self.bias = None
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        out = torch.nn.functional.linear(x, self.weight, None)
+        if torch.distributed.is_available() and torch.distributed.is_initialized():
+            torch.distributed.all_reduce(out, op=torch.distributed.ReduceOp.SUM, group=self._group)
+        if self.bias is not None:
+            out = out + self.bias
+        return out
+
+
+def _apply_torch_tensor_parallel(
+    mod: nn.Module,
+    config: Any,
+    tp_size: int,
+    device: torch.device,
+) -> Tuple[int, str]:
+    """Shard standard GQA/MHA attention & dense MLP projections across local GPUs via PyTorch NCCL.
+
+    Activates only when `tp_size > 1` on CUDA inside a distributed launch (`torchrun` / `WORLD_SIZE >= tp_size`
+    or already-initialized `torch.distributed`). Otherwise safely returns `(1, "none")`.
+    """
+    if tp_size <= 1 or device.type != "cuda":
+        return 1, "none"
+    dist = getattr(torch, "distributed", None)
+    if dist is None or not dist.is_available():
+        return 1, "none"
+    try:
+        if not dist.is_initialized():
+            world_env = int(os.environ.get("WORLD_SIZE", "1"))
+            if world_env < tp_size:
+                return 1, "none"
+            backend = "nccl" if dist.is_nccl_available() else "gloo"
+            dist.init_process_group(backend=backend)
+        world_size = int(dist.get_world_size())
+        if world_size <= 1:
+            return 1, "none"
+        eff_tp = min(int(tp_size), world_size)
+        rank = int(dist.get_rank())
+        if eff_tp != world_size:
+            # Partition ranks into local TP groups of size `eff_tp`
+            group_idx = rank // eff_tp
+            ranks = list(range(group_idx * eff_tp, (group_idx + 1) * eff_tp))
+            tp_group = dist.new_group(ranks=ranks)
+            local_rank = rank % eff_tp
+        else:
+            tp_group = None
+            local_rank = rank
+
+        num_heads = int(getattr(config, "num_attention_heads", 0) or 0)
+        num_kv_heads = int(getattr(config, "num_key_value_heads", num_heads) or num_heads)
+        if num_heads <= 0 or num_heads % eff_tp != 0 or num_kv_heads % eff_tp != 0:
+            return 1, "none"
+
+        layers = getattr(mod, "layers", None)
+        if not layers:
+            return 1, "none"
+
+        sharded_layers = 0
+        for layer in layers:
+            attn = getattr(layer, "self_attn", None)
+            if attn is not None:
+                q_p = getattr(attn, "q_proj", None)
+                k_p = getattr(attn, "k_proj", None)
+                v_p = getattr(attn, "v_proj", None)
+                o_p = getattr(attn, "o_proj", None)
+                if (
+                    isinstance(q_p, nn.Linear)
+                    and isinstance(k_p, nn.Linear)
+                    and isinstance(v_p, nn.Linear)
+                    and isinstance(o_p, nn.Linear)
+                    and q_p.out_features % eff_tp == 0
+                    and k_p.out_features % eff_tp == 0
+                    and v_p.out_features % eff_tp == 0
+                    and o_p.in_features % eff_tp == 0
+                ):
+                    attn.q_proj = _TensorParallelColumnLinear(q_p, local_rank, eff_tp)
+                    attn.k_proj = _TensorParallelColumnLinear(k_p, local_rank, eff_tp)
+                    attn.v_proj = _TensorParallelColumnLinear(v_p, local_rank, eff_tp)
+                    attn.o_proj = _TensorParallelRowLinear(o_p, local_rank, eff_tp, group=tp_group)
+                    for attr_name in ("num_heads", "num_attention_heads"):
+                        if hasattr(attn, attr_name) and isinstance(getattr(attn, attr_name), int):
+                            setattr(attn, attr_name, getattr(attn, attr_name) // eff_tp)
+                    if hasattr(attn, "num_key_value_heads") and isinstance(attn.num_key_value_heads, int):
+                        attn.num_key_value_heads = attn.num_key_value_heads // eff_tp
+                    sharded_layers += 1
+
+            mlp = getattr(layer, "mlp", None)
+            if mlp is not None:
+                g_p = getattr(mlp, "gate_proj", None)
+                u_p = getattr(mlp, "up_proj", None)
+                d_p = getattr(mlp, "down_proj", None)
+                if (
+                    isinstance(g_p, nn.Linear)
+                    and isinstance(u_p, nn.Linear)
+                    and isinstance(d_p, nn.Linear)
+                    and g_p.out_features % eff_tp == 0
+                    and u_p.out_features % eff_tp == 0
+                    and d_p.in_features % eff_tp == 0
+                ):
+                    mlp.gate_proj = _TensorParallelColumnLinear(g_p, local_rank, eff_tp)
+                    mlp.up_proj = _TensorParallelColumnLinear(u_p, local_rank, eff_tp)
+                    mlp.down_proj = _TensorParallelRowLinear(d_p, local_rank, eff_tp, group=tp_group)
+
+        if sharded_layers == 0:
+            return 1, "none"
+        backend_name = str(dist.get_backend(tp_group) if tp_group is not None else dist.get_backend())
+        return eff_tp, backend_name
+    except Exception:
+        return 1, "none"
+
+
 def _resolve_ckpt_prefix(tensor_map: Dict[str, Path], start_layer: int, default_prefix: str) -> str:
     for cand_p in (default_prefix, "model.language_model.", "language_model.model.", "model.", ""):
         if f"{cand_p}layers.{start_layer}.input_layernorm.weight" in tensor_map or any(
@@ -2169,6 +2322,7 @@ class CUDAGraphAccelerator:
         # Only enable when every op inside the stage is static-shape CUDA Graph safe.
         self.eligible = (
             single_dev
+            and b.tp_size == 1
             and b.use_static_cache
             and not b.model.uses_mrope
             and b.model.rotary_emb is not None
@@ -2653,6 +2807,12 @@ class TorchStageBackend:
         self.max_seq_len = 4096
         self.use_static_cache = True
         self.sessions: Dict[str, _TorchSession] = {}
+        self._prefix_cache_cap = (
+            0
+            if os.environ.get("SIDECAR_PREFIX_CACHE", "1").strip().lower() in ("0", "false", "no", "off")
+            else max(0, int(os.environ.get("SIDECAR_PREFIX_CACHE_ENTRIES", "16")))
+        )
+        self._prefix_cache: collections.OrderedDict[str, Tuple[int, str, Any]] = collections.OrderedDict()
         # 16-slot persistent batched GPU KV pool: zero torch.cat allocations & zero thrashing up to D=16!
         self._batch_pools: Dict[Tuple[str, ...], Tuple[List[torch.Tensor], List[torch.Tensor], List[int]]] = {}
         self._hybrid_batch_pools: Dict[Tuple[str, ...], Tuple[Any, List[int]]] = {}
@@ -2668,6 +2828,7 @@ class TorchStageBackend:
         self.triton_int4_linears = 0
         self.hybrid_mlp_graphs = 0
         self.tp_size = 1
+        self.tp_backend = "none"
         self.mtp_config: Optional[dict[str, Any]] = None
         self.eagle3_tap_layers: List[int] = []
         self._local_tap_indices: List[Tuple[int, int]] = []
@@ -2691,12 +2852,16 @@ class TorchStageBackend:
             "measured_gbps": self.measured_gbps,
             "supports_batch": True,
             "supports_tree_spec": True,
+            "supports_prefix_cache": self._prefix_cache_cap > 0,
+            "prefix_cache_entries": len(self._prefix_cache),
+            "prefix_cache_exact_only": not self.use_static_cache,
             "supports_tp": self.device.type == "cuda" and torch.cuda.device_count() > 1,
             "cuda_graphs": bool(self._cuda_graphs is not None and self._cuda_graphs.eligible),
             "hybrid_mlp_graphs": self.hybrid_mlp_graphs,
             "triton_int4_linears": self.triton_int4_linears,
             "causal_conv1d_triton": causal_conv1d_triton_stats(),
             "tp_size": self.tp_size,
+            "tp_backend": self.tp_backend,
             "quantized_bits": self.quantize_bits,
             "quant_backend": self.quant_backend,
             "mtp": self.mtp_config,
@@ -2744,6 +2909,11 @@ class TorchStageBackend:
         )
         quant_backend = mod.prequantized_backend
         applied_bits = mod.prequantized_bits
+        applied_tp_size, applied_tp_backend = (1, "none")
+        if int(tp_size) > 1 and quant_backend == "none":
+            applied_tp_size, applied_tp_backend = _apply_torch_tensor_parallel(mod, config, int(tp_size), self.device)
+            if applied_tp_size > 1:
+                loaded_bytes = max(1, loaded_bytes // applied_tp_size)
         if quant_backend == "none" and quantize_bits in (4, 8):
             quant_backend, applied_bits = _quantize_stage_module(mod, int(quantize_bits), self.device)
             if applied_bits == 4:
@@ -2784,6 +2954,7 @@ class TorchStageBackend:
         self._zero_scalar = torch.zeros((), dtype=self.dtype, device=self.device)
         self._ninf_scalar = torch.full((), torch.finfo(self.dtype).min, dtype=self.dtype, device=self.device)
         self.sessions.clear()
+        self._prefix_cache.clear()
         self._batch_pools.clear()
         self._hybrid_batch_pools.clear()
         self.start_layer = start_layer
@@ -2793,7 +2964,8 @@ class TorchStageBackend:
         self.loaded_bytes = loaded_bytes
         self.quantize_bits = applied_bits
         self.quant_backend = quant_backend
-        self.tp_size = 1
+        self.tp_size = applied_tp_size
+        self.tp_backend = applied_tp_backend
         self.mtp_config = detect_native_mtp_config(model_dir)
         self.eagle3_head = None
         self.mtp_head = None
@@ -2846,7 +3018,7 @@ class TorchStageBackend:
         self.hybrid_mlp_graphs = 0
         if self._cuda_graphs is not None:
             self._cuda_graphs.on_open()
-        if (self._cuda_graphs is None or not self._cuda_graphs.eligible) and self.device.type == "cuda":
+        if (self._cuda_graphs is None or not self._cuda_graphs.eligible) and self.device.type == "cuda" and self.tp_size == 1:
             self.hybrid_mlp_graphs = _attach_hybrid_mlp_cuda_graphs(mod, self.device)
         return self.info()
 
@@ -3134,6 +3306,8 @@ class TorchStageBackend:
             if self.use_static_cache:
                 head_dim = getattr(self.config, "head_dim", None) or (self.config.hidden_size // self.config.num_attention_heads)
                 num_kv_heads = getattr(self.config, "num_key_value_heads", self.config.num_attention_heads)
+                if self.tp_size > 1 and num_kv_heads % self.tp_size == 0:
+                    num_kv_heads = num_kv_heads // self.tp_size
                 cache: Any = StaticStageKVCache(
                     num_layers=self.end_layer - self.start_layer,
                     num_kv_heads=num_kv_heads,
@@ -3202,7 +3376,74 @@ class TorchStageBackend:
             return {"session_id": session_id, "seq_len": new_len}
         return self.truncate(session_id, new_len)
 
-    def close(self, session_id: str) -> dict[str, Any]:
+    @torch.inference_mode()
+    def save_prefix(self, session_id: str, prefix_id: str) -> bool:
+        if self._prefix_cache_cap <= 0 or not prefix_id:
+            return False
+        if self._cuda_graphs is not None:
+            self._cuda_graphs.flush_for_sessions([session_id])
+        self._flush_session_pools(session_id)
+        sess = self.sessions.get(session_id)
+        if sess is None or sess.seq_len <= 0:
+            return False
+        if isinstance(sess.cache, StaticStageKVCache):
+            n = int(sess.seq_len)
+            snap = (
+                [k[:, :, :n, :].clone() for k in sess.cache.k_cache],
+                [v[:, :, :n, :].clone() for v in sess.cache.v_cache],
+            )
+            kind = "static"
+        else:
+            snap = _clone_dynamic_cache(sess.cache)
+            kind = "dynamic"
+        self._prefix_cache[prefix_id] = (int(sess.seq_len), kind, snap)
+        self._prefix_cache.move_to_end(prefix_id)
+        while len(self._prefix_cache) > self._prefix_cache_cap:
+            self._prefix_cache.popitem(last=False)
+        return True
+
+    @torch.inference_mode()
+    def restore_prefix(self, session_id: str, prefix_id: str, prefix_len: Optional[int] = None) -> bool:
+        if self._prefix_cache_cap <= 0 or not prefix_id:
+            return False
+        entry = self._prefix_cache.get(prefix_id)
+        if entry is None:
+            return False
+        saved_len, kind, snap = entry
+        target_len = saved_len if prefix_len is None else int(prefix_len)
+        if target_len <= 0 or target_len > saved_len:
+            return False
+        if kind == "dynamic" and target_len != saved_len:
+            return False
+        self._prefix_cache.move_to_end(prefix_id)
+        if self._cuda_graphs is not None:
+            self._cuda_graphs.flush_for_sessions([session_id])
+        self._flush_session_pools(session_id)
+        sess = self._get_session(session_id)
+        if kind == "static" and isinstance(sess.cache, StaticStageKVCache):
+            if target_len > sess.cache.max_seq_len:
+                return False
+            snap_k, snap_v = snap
+            for l_idx in range(len(sess.cache.k_cache)):
+                sess.cache.k_cache[l_idx][:, :, :target_len, :].copy_(snap_k[l_idx][:, :, :target_len, :])
+                sess.cache.v_cache[l_idx][:, :, :target_len, :].copy_(snap_v[l_idx][:, :, :target_len, :])
+            sess.cache.seq_len = target_len
+            sess.seq_len = target_len
+            sess.pre_lookahead = None
+            return True
+        if kind == "dynamic" and not isinstance(sess.cache, StaticStageKVCache):
+            sess.cache = _clone_dynamic_cache(snap)
+            sess.seq_len = target_len
+            sess.pre_lookahead = None
+            return True
+        return False
+
+    def close(self, session_id: str, save_prefix_id: Optional[str] = None) -> dict[str, Any]:
+        if save_prefix_id:
+            try:
+                self.save_prefix(session_id, str(save_prefix_id))
+            except Exception:
+                pass
         if self.eagle3_head is not None:
             self.eagle3_head.close(session_id)
         if self.mtp_head is not None:
@@ -3218,7 +3459,26 @@ class TorchStageBackend:
         if self.model is None or self.config is None:
             raise RuntimeError("Stage model is not open")
         session_id = str(meta["session_id"])
-        if self._cuda_graphs is not None:
+        prefix_restore = meta.get("prefix_restore")
+        if isinstance(prefix_restore, dict):
+            ok = self.restore_prefix(
+                session_id,
+                str(prefix_restore.get("prefix_id") or ""),
+                prefix_restore.get("prefix_len"),
+            )
+            if not ok:
+                return (
+                    {
+                        "session_id": session_id,
+                        "prefix_miss": True,
+                        "sampled": bool(self.model.is_last),
+                        "tokens": [],
+                        "accepted_count": 0,
+                        "cache_len": 0,
+                    },
+                    b"",
+                )
+        if self._cuda_graphs is not None and not meta.get("save_prefix_id"):
             if self._cuda_graphs.can_handle_forward(meta):
                 try:
                     return self._cuda_graphs.forward(meta, payload)
@@ -3403,6 +3663,8 @@ class TorchStageBackend:
         sess.seq_len = end_pos
         if isinstance(sess.cache, StaticStageKVCache):
             sess.cache.seq_len = end_pos
+        if meta.get("save_prefix_id"):
+            self.save_prefix(session_id, str(meta["save_prefix_id"]))
 
         if not self.model.is_last:
             out_dtype = str(meta.get("out_wire_dtype") or meta.get("wire_dtype") or ("int8" if seq_len > 1 else "bf16"))

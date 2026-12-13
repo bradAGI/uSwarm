@@ -268,7 +268,7 @@ class StageServer:
 
             out_meta, out_payload, decoded_delta, direct_next, is_last, shielded, needs_ple = self._run_on_gpu(_stage0_fwd)
 
-            if not out_meta.get("skipped_lookahead") and direct_next is not None and not is_last and meta.get("chain_direct", True):
+            if not out_meta.get("skipped_lookahead") and not out_meta.get("prefix_miss") and direct_next is not None and not is_last and meta.get("chain_direct", True):
                 next_meta: dict[str, Any] = {
                     "session_id": str(meta["session_id"]),
                     "seq_len": out_meta["seq_len"],
@@ -282,19 +282,20 @@ class StageServer:
                 if not shielded and needs_ple and meta.get("token_ids") is not None:
                     next_meta["token_ids"] = meta["token_ids"]
                 safe_keys = (
-                    ("truncate_to", "compact_tree", "tree_parents", "lookahead", "expect_kv_len")
+                    ("truncate_to", "compact_tree", "tree_parents", "lookahead", "expect_kv_len", "prefix_restore", "save_prefix_id")
                     if shielded
                     else (
                         "truncate_to", "compact_tree", "tree_parents", "tree_tokens", "draft_ids",
                         "temperature", "top_p", "seed", "eagle3_k", "eagle3_lookahead_k", "eagle3_tree",
                         "eagle3_prompt_tail", "eos_token_ids", "lookahead", "expect_kv_len",
+                        "prefix_restore", "save_prefix_id",
                     )
                 )
                 for passthrough in safe_keys:
                     if passthrough in meta and meta[passthrough] is not None:
                         next_meta[passthrough] = meta[passthrough]
                 out_meta, out_payload = direct_next.request(OP_FORWARD, next_meta, out_payload)
-                if shielded and not out_meta.get("skipped_lookahead"):
+                if shielded and not out_meta.get("skipped_lookahead") and not out_meta.get("prefix_miss"):
                     def _tail_fwd():
                         assert self.tail_backend is not None
                         tail_meta: dict[str, Any] = {
@@ -309,6 +310,7 @@ class StageServer:
                             "truncate_to", "compact_tree", "tree_parents", "tree_tokens", "draft_ids",
                             "temperature", "top_p", "seed", "eagle3_k", "eagle3_lookahead_k", "eagle3_tree",
                             "eagle3_prompt_tail", "eos_token_ids", "lookahead", "expect_kv_len",
+                            "prefix_restore", "save_prefix_id",
                         ):
                             if passthrough in meta and meta[passthrough] is not None:
                                 tail_meta[passthrough] = meta[passthrough]
@@ -813,10 +815,17 @@ class StageServer:
 
         if op == OP_CLOSE:
             sid = str(meta["session_id"])
+            save_pid = meta.get("save_prefix_id")
             self._detok_state.pop(sid, None)
-            res = self.backend.close(sid)
+            try:
+                res = self.backend.close(sid, save_prefix_id=save_pid) if save_pid else self.backend.close(sid)
+            except TypeError:
+                res = self.backend.close(sid)
             if self.tail_backend is not None:
-                self.tail_backend.close(sid)
+                try:
+                    self.tail_backend.close(sid, save_prefix_id=save_pid) if save_pid else self.tail_backend.close(sid)
+                except TypeError:
+                    self.tail_backend.close(sid)
             if self.draft_backend is not None:
                 self.draft_backend.close(sid)
             if self.direct_next is not None and meta.get("chain_direct", True):

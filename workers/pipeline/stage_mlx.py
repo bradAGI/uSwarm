@@ -18,6 +18,7 @@ Granite, etc.) and interoperates seamlessly across vendors (Apple Metal MLX <-> 
 
 from __future__ import annotations
 
+import collections
 import glob
 import inspect
 import json
@@ -553,13 +554,25 @@ def _lazy_cache_metadata_arrays(cache: List[Any]) -> List[mx.array]:
     return out
 
 
+def _arrays_cache_list(c: Any) -> Optional[List[Any]]:
+    arrs = getattr(c, "cache", None)
+    if isinstance(arrs, list):
+        return arrs
+    st = getattr(c, "state", None)
+    if isinstance(st, list):
+        return st
+    if isinstance(st, tuple) and st and isinstance(st[0], list):
+        return st[0]
+    return None
+
+
 def _snapshot_hybrid_caches(cache: List[Any]) -> List[Optional[List[Optional[mx.array]]]]:
     snaps: List[Optional[List[Optional[mx.array]]]] = []
     for c in cache:
         if ArraysCache is not None and isinstance(c, ArraysCache):
-            st = getattr(c, "state", None)
-            if isinstance(st, list):
-                snaps.append([mx.array(a) if isinstance(a, mx.array) else None for a in st])
+            arrs = _arrays_cache_list(c)
+            if arrs is not None:
+                snaps.append([mx.array(a) if isinstance(a, mx.array) else None for a in arrs])
             else:
                 snaps.append(None)
         else:
@@ -570,7 +583,11 @@ def _snapshot_hybrid_caches(cache: List[Any]) -> List[Optional[List[Optional[mx.
 def _restore_hybrid_caches(cache: List[Any], snaps: List[Optional[List[Optional[mx.array]]]]) -> None:
     for c, snap in zip(cache, snaps):
         if snap is not None and ArraysCache is not None and isinstance(c, ArraysCache):
-            c.state = [mx.array(a) if isinstance(a, mx.array) else None for a in snap]
+            cloned = [mx.array(a) if isinstance(a, mx.array) else None for a in snap]
+            if isinstance(getattr(c, "cache", None), list):
+                c.cache = cloned
+            else:
+                c.state = cloned
 
 
 def _merge_layer_caches(caches_for_layer: List[Any]) -> Optional[Any]:
@@ -585,6 +602,314 @@ def _merge_layer_caches(caches_for_layer: List[Any]) -> Optional[Any]:
     return None
 
 
+def _clone_mlx_cache_layer(c: Any, trim_to: Optional[int] = None) -> Optional[Any]:
+    """Deep-copy one MLX cache layer (KVCache, QuantizedKVCache, RotatingKVCache, or ArraysCache)."""
+    if type(c) is KVCache:
+        dst = KVCache()
+        n = int(c.offset) if trim_to is None else min(int(c.offset), int(trim_to))
+        if c.keys is not None and c.values is not None and n > 0:
+            dst.keys = mx.array(c.keys[..., :n, :])
+            dst.values = mx.array(c.values[..., :n, :])
+        dst.offset = n
+        return dst
+    if QuantizedKVCache is not None and isinstance(c, QuantizedKVCache):
+        dst = QuantizedKVCache(group_size=getattr(c, "group_size", 64), bits=getattr(c, "bits", 8))
+        n = int(c.offset) if trim_to is None else min(int(c.offset), int(trim_to))
+        if c.keys is not None and c.values is not None and n > 0:
+            dst.keys = tuple(mx.array(x[..., :n, :]) for x in c.keys)
+            dst.values = tuple(mx.array(x[..., :n, :]) for x in c.values)
+        dst.offset = n
+        return dst
+    if ArraysCache is not None and isinstance(c, ArraysCache):
+        arrs = _arrays_cache_list(c) or []
+        dst = ArraysCache(size=max(1, len(arrs)))
+        cloned = [mx.array(a) if isinstance(a, mx.array) else None for a in arrs]
+        if isinstance(getattr(dst, "cache", None), list):
+            dst.cache = cloned
+        else:
+            dst.state = cloned
+        lp = getattr(c, "left_padding", None)
+        if isinstance(lp, mx.array):
+            dst.left_padding = mx.array(lp)
+        lengths = getattr(c, "lengths", None)
+        if isinstance(lengths, mx.array):
+            dst.lengths = mx.array(lengths)
+        return dst
+    return None
+
+
+def _clone_mlx_cache(cache: List[Any], trim_to: Optional[int] = None) -> Optional[List[Any]]:
+    out: List[Any] = []
+    for c in cache:
+        cloned = _clone_mlx_cache_layer(c, trim_to=trim_to)
+        if cloned is None:
+            return None
+        out.append(cloned)
+    return out
+
+
+def _apply_mlx_tensor_parallel(
+    stage: UniversalPartialMLXModel,
+    full_model: nn.Module,
+    tp_size: int,
+) -> Tuple[int, str, Optional[Any]]:
+    """Apply MLX Tensor Parallelism (`jaccl` TB5 RDMA or `ring` TCP/CUDA) across `stage.layers`.
+
+    Uses model-native `layer.shard(group)` when available, falling back to generic `shard_linear`
+    (`all-to-sharded` on Q/K/V/gate/up projections, `sharded-to-all` on O/down projections).
+    """
+    if tp_size <= 1 or not hasattr(mx, "distributed"):
+        return 1, "none", None
+    backend_pref = os.environ.get("SIDECAR_MLX_TP_BACKEND", "auto").strip().lower()
+    if backend_pref == "auto":
+        if os.environ.get("MLX_IBV_DEVICES"):
+            backend_pref = "jaccl"
+        elif os.environ.get("MLX_HOSTFILE"):
+            backend_pref = "ring"
+        else:
+            backend_pref = "any"
+    if backend_pref == "jaccl" and os.environ.get("SIDECAR_MLX_FAST_SYNCH", "1").strip().lower() not in ("0", "false", "no", "off"):
+        os.environ.setdefault("MLX_METAL_FAST_SYNCH", "1")
+    try:
+        if backend_pref in ("jaccl", "ring"):
+            group = mx.distributed.init(backend=backend_pref, strict=True)
+        else:
+            group = mx.distributed.init()
+        if group.size() <= 1:
+            return 1, "none", None
+    except Exception:
+        return 1, "none", None
+
+    sharded_any = False
+    if hasattr(full_model, "shard"):
+        for layer in stage.layers:
+            if hasattr(layer, "shard"):
+                try:
+                    layer.shard(group)
+                    sharded_any = True
+                except Exception:
+                    pass
+    if not sharded_any:
+        try:
+            from mlx.nn.layers.distributed import shard_linear  # type: ignore
+
+            col_names = ("q_proj", "k_proj", "v_proj", "gate_proj", "up_proj")
+            row_names = ("o_proj", "down_proj")
+            for layer in stage.layers:
+                for sub_attr in ("self_attn", "mlp"):
+                    sub = getattr(layer, sub_attr, None)
+                    if sub is None:
+                        continue
+                    for cname in col_names:
+                        lin = getattr(sub, cname, None)
+                        if isinstance(lin, (nn.Linear, nn.QuantizedLinear)):
+                            setattr(sub, cname, shard_linear(lin, "all-to-sharded", group=group))
+                            sharded_any = True
+                    for rname in row_names:
+                        lin = getattr(sub, rname, None)
+                        if isinstance(lin, (nn.Linear, nn.QuantizedLinear)):
+                            setattr(sub, rname, shard_linear(lin, "sharded-to-all", group=group))
+                            sharded_any = True
+                    # Adjust local head counts for sharded attention
+                    if sub_attr == "self_attn":
+                        for h_attr in ("n_heads", "n_kv_heads", "num_heads", "num_key_value_heads"):
+                            hv = getattr(sub, h_attr, None)
+                            if isinstance(hv, int) and hv >= group.size() and hv % group.size() == 0:
+                                setattr(sub, h_attr, hv // group.size())
+        except Exception:
+            pass
+    if not sharded_any:
+        return 1, "none", None
+    return int(group.size()), backend_pref, group
+
+
+class NativeMTPDraftHeadMLX:
+    """Zero-download Native Multi-Token Prediction (MTP) draft head for MLX (Apple Metal & mlx-cuda).
+
+    Loads built-in `mtp.*` weights (`fc`, `pre_fc_norm_embedding`, `pre_fc_norm_hidden`, `layers.0`,
+    `norm`) directly from the target checkpoint and reuses `stage.embed_tokens` + `stage.lm_head`
+    so Stage N-1 drafts `k + lookahead_k` speculative tokens in ~1-2 ms with zero extra vocab memory.
+    """
+
+    def __init__(
+        self,
+        stage: UniversalPartialMLXModel,
+        mtp_layer: nn.Module,
+        fc: nn.Module,
+        emb_norm: nn.Module,
+        hid_norm: nn.Module,
+        final_norm: nn.Module,
+        layout: str,
+    ) -> None:
+        self.stage = stage
+        self.mtp_layer = mtp_layer
+        self.fc = fc
+        self.emb_norm = emb_norm
+        self.hid_norm = hid_norm
+        self.final_norm = final_norm
+        self.layout = layout
+        self.sessions: Dict[str, Any] = {}
+
+    @classmethod
+    def try_load(
+        cls,
+        model_dir: str,
+        stage: UniversalPartialMLXModel,
+        full_model: nn.Module,
+        config: dict[str, Any],
+    ) -> Optional["NativeMTPDraftHeadMLX"]:
+        if not stage.is_last or not hasattr(stage, "embed_tokens"):
+            return None
+        model_path = Path(model_dir)
+        index_file = model_path / "model.safetensors.index.json"
+        mtp_weights: Dict[str, mx.array] = {}
+        if index_file.exists():
+            wmap: Dict[str, str] = json.loads(index_file.read_text())["weight_map"]
+            shards: Dict[str, List[str]] = {}
+            for k, sh in wmap.items():
+                if k.startswith("mtp."):
+                    shards.setdefault(sh, []).append(k)
+            if not shards:
+                return None
+            for sh, keys in shards.items():
+                loaded = mx.load(str(model_path / sh))
+                for k in keys:
+                    mtp_weights[k[len("mtp.") :]] = loaded[k]
+        else:
+            for wf in sorted(glob.glob(str(model_path / "*.safetensors"))):
+                loaded = mx.load(wf)
+                for k, arr in loaded.items():
+                    if k.startswith("mtp."):
+                        mtp_weights[k[len("mtp.") :]] = arr
+        if not mtp_weights or "fc.weight" not in mtp_weights:
+            return None
+
+        # Clone a fresh full-attention decoder layer from the backbone for the 1-layer MTP block!
+        _lm, inner, _pref = _unwrap_mlx_backbone(full_model)
+        proto_layer = None
+        for l in reversed(list(inner.layers)):
+            if not getattr(l, "is_linear", False):
+                proto_layer = l
+                break
+        if proto_layer is None:
+            return None
+
+        # Instantiate a fresh decoder layer via the same class/args and load mtp.layers.0.* weights.
+        text_cfg = config.get("text_config") or config
+        H = int(text_cfg["hidden_size"])
+        eps = float(text_cfg.get("rms_norm_eps", 1e-6))
+        fc = nn.Linear(2 * H, H, bias=("fc.bias" in mtp_weights))
+        emb_norm = nn.RMSNorm(H, eps=eps)
+        hid_norm = nn.RMSNorm(H, eps=eps)
+        final_norm = nn.RMSNorm(H, eps=eps)
+        layer_cls = type(proto_layer)
+        try:
+            _, args_cls = _get_classes(config)
+            mtp_layer = layer_cls(args_cls.from_dict(config))
+        except Exception:
+            return None
+
+        # Quantize MTP submodules matching `.scales` keys if the checkpoint quantized MTP weights too.
+        quant_cfg = config.get("quantization") or config.get("quantization_config")
+        if isinstance(quant_cfg, dict) and "bits" in quant_cfg and "group_size" in quant_cfg:
+            q_mode = str(quant_cfg.get("mode", "affine"))
+            q_sig = inspect.signature(nn.quantize)
+            extra_q: dict[str, Any] = {"mode": q_mode} if "mode" in q_sig.parameters else {}
+            if "fc.scales" in mtp_weights:
+                nn.quantize(fc, group_size=int(quant_cfg["group_size"]), bits=int(quant_cfg["bits"]), **extra_q)
+            layer_w_keys = {k[len("layers.0.") :] for k in mtp_weights if k.startswith("layers.0.")}
+            nn.quantize(
+                mtp_layer,
+                group_size=int(quant_cfg["group_size"]),
+                bits=int(quant_cfg["bits"]),
+                class_predicate=lambda p, _m: f"{p}.scales" in layer_w_keys,
+                **extra_q,
+            )
+
+        fc_w = [(k[len("fc.") :], v) for k, v in mtp_weights.items() if k.startswith("fc.")]
+        emb_w = [(k[len("pre_fc_norm_embedding.") :], v) for k, v in mtp_weights.items() if k.startswith("pre_fc_norm_embedding.")]
+        hid_w = [(k[len("pre_fc_norm_hidden.") :], v) for k, v in mtp_weights.items() if k.startswith("pre_fc_norm_hidden.")]
+        norm_w = [(k[len("norm.") :], v) for k, v in mtp_weights.items() if k.startswith("norm.")]
+        lay_w = [(k[len("layers.0.") :], v) for k, v in mtp_weights.items() if k.startswith("layers.0.")]
+        if not lay_w:
+            return None
+        fc.load_weights(fc_w, strict=False)
+        if emb_w:
+            emb_norm.load_weights(emb_w, strict=False)
+        if hid_w:
+            hid_norm.load_weights(hid_w, strict=False)
+        if norm_w:
+            final_norm.load_weights(norm_w, strict=False)
+        mtp_layer.load_weights(lay_w, strict=False)
+        mx.eval(fc.parameters(), emb_norm.parameters(), hid_norm.parameters(), final_norm.parameters(), mtp_layer.parameters())
+        _mlx_clear_cache()
+        return cls(stage, mtp_layer, fc, emb_norm, hid_norm, final_norm, layout="mlx_native_mtp")
+
+    def info(self) -> dict[str, Any]:
+        return {"kind": "native_mtp", "layout": self.layout}
+
+    def close(self, session_id: str) -> None:
+        self.sessions.pop(session_id, None)
+
+    def truncate(self, session_id: str, new_len: int) -> None:
+        c = self.sessions.get(session_id)
+        if c is None:
+            return
+        cur = int(c.offset)
+        if new_len < cur:
+            c.trim(cur - new_len)
+
+    def _step(self, h_prev: mx.array, tok_ids: mx.array, cache: KVCache) -> Tuple[mx.array, mx.array]:
+        emb = self.stage.embed_tokens(tok_ids)
+        if self.stage.embed_scale is not None:
+            emb = emb * mx.array(self.stage.embed_scale, dtype=emb.dtype)
+        fused = self.fc(mx.concatenate([self.emb_norm(emb), self.hid_norm(h_prev)], axis=-1))
+        mask = create_attention_mask(fused, cache)
+        h_out = self.mtp_layer(fused, mask, cache)
+        h_n = self.final_norm(h_out[:, -1:, :])
+        if hasattr(self.stage, "lm_head"):
+            logits = self.stage.lm_head(h_n)
+        else:
+            logits = self.stage.embed_tokens.as_linear(h_n)
+        return h_out, logits
+
+    def ingest_and_draft(
+        self,
+        session_id: str,
+        h_pre_norm: mx.array,
+        shifted_token_ids: List[int],
+        k: int = 4,
+        eos_token_ids: Optional[set[int]] = None,
+    ) -> List[int]:
+        if k <= 0 or h_pre_norm.shape[1] == 0 or not shifted_token_ids:
+            return []
+        cache = self.sessions.get(session_id)
+        if cache is None:
+            cache = KVCache()
+            self.sessions[session_id] = cache
+        L_in = min(int(h_pre_norm.shape[1]), len(shifted_token_ids))
+        tok_arr = mx.array([shifted_token_ids[:L_in]], dtype=mx.int32)
+        h_out, logits = self._step(h_pre_norm[:, :L_in, :], tok_arr, cache)
+        first_tok = int(mx.argmax(logits[0, 0]).item())
+        drafts = [first_tok]
+        if k == 1 or (eos_token_ids and first_tok in eos_token_ids):
+            return drafts
+        base_off = int(cache.offset)
+        cur_h = h_out[:, -1:, :]
+        cur_tok = first_tok
+        for _ in range(k - 1):
+            cur_h, logits_i = self._step(cur_h, mx.array([[cur_tok]], dtype=mx.int32), cache)
+            nxt = int(mx.argmax(logits_i[0, 0]).item())
+            drafts.append(nxt)
+            cur_tok = nxt
+            if eos_token_ids and nxt in eos_token_ids:
+                break
+        rolled = int(cache.offset) - base_off
+        if rolled > 0:
+            cache.trim(rolled)
+        return drafts
+
+
 class MLXStageBackend:
     backend_name = "mlx"
 
@@ -595,6 +920,12 @@ class MLXStageBackend:
         self._seq_lens: Dict[str, int] = {}
         self._pre_lookahead: Dict[str, Tuple[int, List[Optional[List[Optional[mx.array]]]]]] = {}
         self._last_spec_missed: Dict[str, bool] = {}
+        self._prefix_cache_cap = (
+            0
+            if os.environ.get("SIDECAR_PREFIX_CACHE", "1").strip().lower() in ("0", "false", "no", "off")
+            else max(0, int(os.environ.get("SIDECAR_PREFIX_CACHE_ENTRIES", "16")))
+        )
+        self._prefix_cache: collections.OrderedDict[str, Tuple[int, bool, List[Any]]] = collections.OrderedDict()
         # 16-slot persistent batch cache pool: supports deep pipeline overlap (D=2..16) with ZERO merge/extract thrashing!
         self._batch_pools: Dict[Tuple[str, ...], List[Any]] = {}
         self.start_layer = 0
@@ -611,7 +942,10 @@ class MLXStageBackend:
         )
         self._compiled_decode: Optional[Any] = None
         self.tp_size = 1
+        self.tp_backend = "none"
+        self._tp_group: Optional[Any] = None
         self.mtp_config: Optional[dict[str, Any]] = None
+        self.mtp_head: Optional[NativeMTPDraftHeadMLX] = None
         self.eagle3_tap_layers: List[int] = []
         self._local_tap_indices: Dict[int, int] = {}
         self.is_cuda = _is_mlx_cuda()
@@ -637,12 +971,17 @@ class MLXStageBackend:
             "measured_gbps": self.measured_gbps,
             "supports_batch": True,
             "supports_tree_spec": True,
+            "supports_prefix_cache": self._prefix_cache_cap > 0,
+            "prefix_cache_entries": len(self._prefix_cache),
+            "prefix_cache_exact_only": bool(self.model is not None and self.model.has_linear_layers),
             "supports_tp": hasattr(mx, "distributed"),
             "tp_size": self.tp_size,
+            "tp_backend": self.tp_backend,
             "quantized_bits": self.quantize_bits,
             "kv_bits": self.kv_bits,
             "mlx_compile": bool(self._compiled_decode is not None),
             "mtp": self.mtp_config,
+            "mtp_head": self.mtp_head.info() if self.mtp_head is not None else None,
             "wire_dtypes": ["bf16", "int8", "int4", "mxfp8", "fp16"],
             "loaded": self.model is not None,
             "start_layer": self.start_layer,
@@ -707,17 +1046,7 @@ class MLXStageBackend:
                 nn.quantize(stage, group_size=64, bits=quantize_bits)
 
         # Optional local Thunderbolt / JACCL / Ring Tensor-Parallel super-stage sharding.
-        active_tp = 1
-        if tp_size > 1 and hasattr(mx, "distributed"):
-            try:
-                group = mx.distributed.init()
-                if group.size() > 1 and hasattr(full_model, "shard"):
-                    for layer in stage.layers:
-                        if hasattr(layer, "shard"):
-                            layer.shard(group)
-                    active_tp = group.size()
-            except Exception:
-                active_tp = 1
+        active_tp, tp_backend, tp_group = _apply_mlx_tensor_parallel(stage, full_model, int(tp_size))
 
         # Per-layer streaming eval + cache clear (cuts peak load RAM by ~30-40% on tight GPUs/Macs!).
         if hasattr(stage, "embed_tokens"):
@@ -739,6 +1068,7 @@ class MLXStageBackend:
         self._seq_lens.clear()
         self._pre_lookahead.clear()
         self._last_spec_missed.clear()
+        self._prefix_cache.clear()
         self._batch_pools.clear()
         self._compiled_decode = None
         if self._mlx_compile_enabled:
@@ -755,11 +1085,21 @@ class MLXStageBackend:
         self.vocab_size = stage.vocab_size
         self.quantize_bits = int(quant_cfg["bits"]) if (isinstance(quant_cfg, dict) and "bits" in quant_cfg) else int(quantize_bits)
         self.tp_size = active_tp
+        self.tp_backend = tp_backend
+        self._tp_group = tp_group
         self.mtp_config = detect_native_mtp_config(model_dir)
+        self.mtp_head = None
+        if stage.is_last and self.mtp_config is not None:
+            try:
+                self.mtp_head = NativeMTPDraftHeadMLX.try_load(model_dir, stage, full_model, config)
+            except Exception:
+                self.mtp_head = None
         self.eagle3_tap_layers = [int(i) for i in eagle3_tap_layers] if eagle3_tap_layers else []
         self._local_tap_indices = {
             g - start_layer: g for g in self.eagle3_tap_layers if start_layer <= g < end_layer
         }
+        if self.mtp_head is not None and stage.layers:
+            self._local_tap_indices[len(stage.layers) - 1] = end_layer - 1
         return self.info()
 
     def _flush_pool_key(self, batch_key: Tuple[str, ...]) -> None:
@@ -785,7 +1125,86 @@ class MLXStageBackend:
             self.sessions[session_id] = cache
         return cache
 
+    def save_prefix(self, session_id: str, prefix_id: str) -> bool:
+        if self._prefix_cache_cap <= 0 or not prefix_id:
+            return False
+        self._flush_session_pools(session_id)
+        cache = self.sessions.get(session_id)
+        if not cache:
+            return False
+        seq_len = _cache_offset(cache, self._seq_lens.get(session_id, 0))
+        if seq_len <= 0:
+            return False
+        cloned = _clone_mlx_cache(cache)
+        if cloned is None:
+            return False
+        exact_only = bool(
+            (self.model is not None and self.model.has_linear_layers)
+            or any(ArraysCache is not None and isinstance(c, ArraysCache) for c in cache)
+        )
+        self._prefix_cache[prefix_id] = (seq_len, exact_only, cloned)
+        self._prefix_cache.move_to_end(prefix_id)
+        while len(self._prefix_cache) > self._prefix_cache_cap:
+            self._prefix_cache.popitem(last=False)
+        return True
+
+    def restore_prefix(self, session_id: str, prefix_id: str, prefix_len: Optional[int] = None) -> bool:
+        if self._prefix_cache_cap <= 0 or not prefix_id:
+            return False
+        entry = self._prefix_cache.get(prefix_id)
+        if entry is None:
+            return False
+        saved_len, exact_only, snap = entry
+        target_len = saved_len if prefix_len is None else int(prefix_len)
+        if target_len <= 0 or target_len > saved_len:
+            return False
+        if exact_only and target_len != saved_len:
+            return False
+        self._prefix_cache.move_to_end(prefix_id)
+        self._flush_session_pools(session_id)
+        restored = _clone_mlx_cache(snap, trim_to=target_len)
+        if restored is None:
+            return False
+        self.sessions[session_id] = restored
+        self._seq_lens[session_id] = target_len
+        self._pre_lookahead.pop(session_id, None)
+        return True
+
+    def _attach_mtp_draft(
+        self,
+        rep_meta: dict[str, Any],
+        session_id: str,
+        meta: dict[str, Any],
+        base_pos: int,
+        emitted_tokens: List[int],
+        captured_taps: Dict[int, mx.array],
+    ) -> None:
+        if self.mtp_head is None or not emitted_tokens:
+            return
+        eagle_k = int(meta.get("eagle3_k") or 0)
+        lookahead_k = max(0, min(4, int(meta.get("eagle3_lookahead_k") or 0)))
+        if eagle_k <= 0:
+            return
+        h_last = captured_taps.get(self.end_layer - 1)
+        if h_last is None:
+            return
+        if base_pos == 0 and meta.get("eagle3_prompt_tail") is not None:
+            shifted = [int(x) for x in meta["eagle3_prompt_tail"]] + [int(emitted_tokens[0])]
+        else:
+            shifted = [int(x) for x in emitted_tokens]
+        eos_raw = meta.get("eos_token_ids")
+        eos_set = set(int(x) for x in eos_raw) if eos_raw else None
+        drafts = self.mtp_head.ingest_and_draft(
+            session_id, h_last[:, : len(shifted), :], shifted, k=eagle_k + lookahead_k, eos_token_ids=eos_set
+        )
+        if drafts:
+            rep_meta["next_draft_ids"] = drafts[:eagle_k]
+            if lookahead_k > 0 and len(drafts) > eagle_k:
+                rep_meta["next_lookahead_ids"] = drafts[eagle_k:]
+
     def truncate(self, session_id: str, new_len: int) -> dict[str, Any]:
+        if self.mtp_head is not None:
+            self.mtp_head.truncate(session_id, new_len)
         self._flush_session_pools(session_id)
         cache = self.sessions.get(session_id)
         if not cache:
@@ -823,7 +1242,14 @@ class MLXStageBackend:
         self._seq_lens[session_id] = new_len
         return {"session_id": session_id, "seq_len": new_len}
 
-    def close(self, session_id: str) -> dict[str, Any]:
+    def close(self, session_id: str, save_prefix_id: Optional[str] = None) -> dict[str, Any]:
+        if save_prefix_id:
+            try:
+                self.save_prefix(session_id, str(save_prefix_id))
+            except Exception:
+                pass
+        if self.mtp_head is not None:
+            self.mtp_head.close(session_id)
         self._flush_session_pools(session_id)
         self.sessions.pop(session_id, None)
         self._seq_lens.pop(session_id, None)
@@ -835,6 +1261,25 @@ class MLXStageBackend:
         if self.model is None:
             raise RuntimeError("Stage model is not open")
         session_id = str(meta["session_id"])
+        prefix_restore = meta.get("prefix_restore")
+        if isinstance(prefix_restore, dict):
+            ok = self.restore_prefix(
+                session_id,
+                str(prefix_restore.get("prefix_id") or ""),
+                prefix_restore.get("prefix_len"),
+            )
+            if not ok:
+                return (
+                    {
+                        "session_id": session_id,
+                        "prefix_miss": True,
+                        "sampled": bool(self.model.is_last),
+                        "tokens": [],
+                        "accepted_count": 0,
+                        "cache_len": 0,
+                    },
+                    b"",
+                )
         cache = self._get_cache(session_id)
 
         if meta.get("lookahead"):
@@ -923,12 +1368,20 @@ class MLXStageBackend:
                 captured_taps=captured_taps,
             )
 
+        # Keep distributed TP all-reduce ops synchronized with the last cache tensor (EXO tensor.py pattern).
+        if self.tp_size > 1 and cache:
+            last_c = cache[-1]
+            if hasattr(last_c, "keys") and last_c.keys is not None and hasattr(mx, "depends"):
+                last_c.keys = mx.depends(last_c.keys, out)
+
         end_pos = base_pos + seq_len
         self._seq_lens[session_id] = end_pos
         cur_cache_len = _cache_offset(cache, end_pos)
         lazy_meta = _lazy_cache_metadata_arrays(cache)
         if lazy_meta:
             mx.eval(*lazy_meta)
+        if meta.get("save_prefix_id"):
+            self.save_prefix(session_id, str(meta["save_prefix_id"]))
 
         if not self.model.is_last:
             out_dtype = str(meta.get("out_wire_dtype") or meta.get("wire_dtype") or ("mxfp8" if seq_len > 1 else "bf16"))
@@ -1001,30 +1454,28 @@ class MLXStageBackend:
                         accepted.append(t_tok)
                     else:
                         self._last_spec_missed[session_id] = True
-                        return (
-                            {
-                                "session_id": session_id,
-                                "sampled": True,
-                                "cache_len": cur_cache_len,
-                                "accepted_count": len(accepted),
-                                "tokens": accepted + [t_tok],
-                            },
-                            b"",
-                        )
+                        rep_meta = {
+                            "session_id": session_id,
+                            "sampled": True,
+                            "cache_len": cur_cache_len,
+                            "accepted_count": len(accepted),
+                            "tokens": accepted + [t_tok],
+                        }
+                        self._attach_mtp_draft(rep_meta, session_id, meta, base_pos, rep_meta["tokens"], captured_taps)
+                        return rep_meta, b""
                 self._last_spec_missed[session_id] = False
                 tokens = list(accepted)
                 if len(pred_list) > k:
                     tokens.append(int(pred_list[k]))
-                return (
-                    {
-                        "session_id": session_id,
-                        "sampled": True,
-                        "cache_len": cur_cache_len,
-                        "accepted_count": len(accepted),
-                        "tokens": tokens,
-                    },
-                    b"",
-                )
+                rep_meta = {
+                    "session_id": session_id,
+                    "sampled": True,
+                    "cache_len": cur_cache_len,
+                    "accepted_count": len(accepted),
+                    "tokens": tokens,
+                }
+                self._attach_mtp_draft(rep_meta, session_id, meta, base_pos, tokens, captured_taps)
+                return rep_meta, b""
             logits_f32 = out[0].astype(mx.float32)
             mx.eval(logits_f32)
             result = verify_speculative_logits(
@@ -1036,15 +1487,14 @@ class MLXStageBackend:
                 base_position=base_pos,
             )
             self._last_spec_missed[session_id] = int(result.get("accepted_count", 0)) < len(draft_ids)
-            return (
-                {
-                    "session_id": session_id,
-                    "sampled": True,
-                    "cache_len": cur_cache_len,
-                    **result,
-                },
-                b"",
-            )
+            rep_meta = {
+                "session_id": session_id,
+                "sampled": True,
+                "cache_len": cur_cache_len,
+                **result,
+            }
+            self._attach_mtp_draft(rep_meta, session_id, meta, base_pos, result["tokens"], captured_taps)
+            return rep_meta, b""
 
         if temperature <= 0.0:
             # On-GPU greedy argmax: transfers 4 bytes instead of 608 KB vocab logits!
@@ -1060,16 +1510,15 @@ class MLXStageBackend:
                 position=base_pos + seq_len - 1,
             )
         self._last_spec_missed[session_id] = False
-        return (
-            {
-                "session_id": session_id,
-                "sampled": True,
-                "tokens": [tok],
-                "accepted_count": 0,
-                "cache_len": cur_cache_len,
-            },
-            b"",
-        )
+        rep_meta = {
+            "session_id": session_id,
+            "sampled": True,
+            "tokens": [tok],
+            "accepted_count": 0,
+            "cache_len": cur_cache_len,
+        }
+        self._attach_mtp_draft(rep_meta, session_id, meta, base_pos, [tok], captured_taps)
+        return rep_meta, b""
 
     def forward_batch(self, meta: dict[str, Any], payload: bytes) -> Tuple[dict[str, Any], bytes]:
         """True continuous GPU micro-batching: runs B concurrent decode sessions in ONE Metal pass,

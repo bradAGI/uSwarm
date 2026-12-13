@@ -155,6 +155,14 @@ export async function detectPipelineHardware({ platform = process.platform, arch
     const { stdout } = await exec('nvidia-smi', ['--query-gpu=name', '--format=csv,noheader'], { timeout: 2500 });
     const gpuName = stdout.trim().split(/\r?\n/)[0]?.trim();
     if (gpuName) {
+      let mlxCudaPkg = 'mlx-cuda-12';
+      if (platform === 'linux') {
+        try {
+          const { stdout: smiFull } = await exec('nvidia-smi', [], { timeout: 2000 });
+          const m = /CUDA Version:\s*(\d+)/i.exec(String(smiFull || ''));
+          if (m && Number(m[1]) >= 13) mlxCudaPkg = 'mlx-cuda-13';
+        } catch {}
+      }
       return {
         profile: 'cuda',
         label: `NVIDIA CUDA (${gpuName})`,
@@ -162,7 +170,7 @@ export async function detectPipelineHardware({ platform = process.platform, arch
         packages: ['torch', 'transformers', 'safetensors', 'numpy', 'tiktoken'],
         optionalPackages: platform === 'win32'
           ? ['triton-windows', 'torchao', 'flash-linear-attention']
-          : ['torchao', 'flash-linear-attention', 'causal-conv1d'],
+          : ['torchao', 'flash-linear-attention', 'causal-conv1d', mlxCudaPkg, 'mlx-lm'],
       };
     }
   } catch {}
@@ -255,6 +263,7 @@ export class PipelineEnvManager extends EventEmitter {
   #hardware = null;
   #installedProfile = null;
   #installedLabel = null;
+  #hasMlxCuda = false;
   #source = null; // 'managed' | 'system'
   #systemPythonPath = null;
   #installing = null;
@@ -303,6 +312,7 @@ export class PipelineEnvManager extends EventEmitter {
       progress: this.#progress,
       profile: this.#installedProfile ?? this.#hardware?.profile ?? null,
       label: this.#installedLabel ?? this.#hardware?.label ?? null,
+      has_mlx_cuda: this.#hasMlxCuda,
       python_path: this.#status === 'ready' ? this.pythonPath : null,
       error: this.#error,
     };
@@ -334,6 +344,7 @@ export class PipelineEnvManager extends EventEmitter {
         this.#systemPythonPath = null;
         this.#installedProfile = marker.profile;
         this.#installedLabel = marker.label || this.#hardware.label;
+        this.#hasMlxCuda = Boolean(marker.has_mlx_cuda);
         this.#phase = null;
         this.#message = null;
         this.#progress = null;
@@ -367,6 +378,7 @@ export class PipelineEnvManager extends EventEmitter {
       this.#systemPythonPath = null;
       this.#installedProfile = null;
       this.#installedLabel = null;
+      this.#hasMlxCuda = false;
     }
     this.emit('changed');
     return this.state();
@@ -508,13 +520,18 @@ export class PipelineEnvManager extends EventEmitter {
         },
       });
 
-      // Best-effort optional packages (e.g. torchao for accelerated Ampere INT8/INT4 & Ada/Hopper FP8).
+      // Best-effort optional packages (e.g. torchao for Ampere/Ada/Hopper quant, mlx-cuda for Linux NVIDIA MLX).
+      const installedOptional = [];
       for (const pkg of hw.optionalPackages) {
-        this.#setProgress('installing_quant', `Installing ${pkg} quantization kernels (optional)…`, 0.88);
+        const desc = pkg.startsWith('mlx-') ? `${pkg} accelerated MLX-CUDA kernels` : `${pkg} quantization kernels`;
+        this.#setProgress('installing_quant', `Installing ${desc} (optional)…`, 0.88);
         try {
           await this.#runner(uv, ['pip', 'install', '--python', py, pkg], { timeoutMs: 5 * 60_000 });
+          installedOptional.push(pkg);
         } catch {}
       }
+      const hasMlxCuda =
+        installedOptional.some(p => p.startsWith('mlx-cuda')) && installedOptional.includes('mlx-lm');
 
       this.#setProgress('verifying', `Verifying ${hw.label} worker runtime…`, 0.95);
       const verifyCode = hw.profile === 'mlx'
@@ -524,7 +541,11 @@ export class PipelineEnvManager extends EventEmitter {
 
       await writeFile(
         join(this.venvDir, READY_MARKER),
-        JSON.stringify({ profile: hw.profile, label: hw.label, installed_at: Date.now() }, null, 2),
+        JSON.stringify(
+          { profile: hw.profile, label: hw.label, has_mlx_cuda: hasMlxCuda, installed_at: Date.now() },
+          null,
+          2,
+        ),
         { mode: 0o600 },
       );
 
@@ -533,6 +554,7 @@ export class PipelineEnvManager extends EventEmitter {
       this.#systemPythonPath = null;
       this.#installedProfile = hw.profile;
       this.#installedLabel = hw.label;
+      this.#hasMlxCuda = hasMlxCuda;
       this.#phase = null;
       this.#message = null;
       this.#progress = null;
@@ -560,6 +582,7 @@ export class PipelineEnvManager extends EventEmitter {
     this.#systemPythonPath = null;
     this.#installedProfile = null;
     this.#installedLabel = null;
+    this.#hasMlxCuda = false;
     this.#phase = null;
     this.#message = null;
     this.#progress = null;
