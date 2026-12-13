@@ -8427,8 +8427,8 @@ function renderDesktopSettings() {
     $('update-banner-title').textContent = `µSwarm ${verTag} is ready to install`;
     $('update-banner-install').disabled = false;
     $('update-banner-notes').href = verTag
-      ? `https://github.com/bradAGI/sidecar/releases/tag/${encodeURIComponent(verTag)}`
-      : 'https://github.com/bradAGI/sidecar/releases/latest';
+      ? `https://github.com/bradAGI/uswarm/releases/tag/${encodeURIComponent(verTag)}`
+      : 'https://github.com/bradAGI/uswarm/releases/latest';
     banner.hidden = dismissedUpdateBanner === (version ?? '__dismissed__');
   } else {
     pill.hidden = true;

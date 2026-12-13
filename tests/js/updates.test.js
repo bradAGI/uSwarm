@@ -48,10 +48,10 @@ test('compareVersions compares semver, v-prefixes, and prereleases', () => {
 
 test('isAllowedReleaseUrl enforces HTTPS and trusted GitHub hosts', () => {
   const base = 'https://github.com';
-  assert.equal(isAllowedReleaseUrl('https://github.com/bradAGI/sidecar/releases/latest/download/latest-mac.yml', base), true);
+  assert.equal(isAllowedReleaseUrl('https://github.com/bradAGI/uswarm/releases/latest/download/latest-mac.yml', base), true);
   assert.equal(isAllowedReleaseUrl('https://objects.githubusercontent.com/github-production-release-asset-2e65be/asset.zip', base), true);
   assert.equal(isAllowedReleaseUrl('https://release-assets.githubusercontent.com/sidecar.zip', base), true);
-  assert.equal(isAllowedReleaseUrl('http://github.com/bradAGI/sidecar/releases/latest/download/latest-mac.yml', base), false);
+  assert.equal(isAllowedReleaseUrl('http://github.com/bradAGI/uswarm/releases/latest/download/latest-mac.yml', base), false);
   assert.equal(isAllowedReleaseUrl('https://evil.example/Sidecar.zip', base), false);
   assert.equal(isAllowedReleaseUrl('file:///etc/passwd', base), false);
   assert.equal(isAllowedReleaseUrl('http://127.0.0.1:4567/latest-mac.yml', 'http://127.0.0.1:4567', false), false);
@@ -284,7 +284,7 @@ test('UI prominently surfaces ready updates via top banner, toolbar CTA, and sta
   if (await skip.isVisible()) await skip.click();
 
   assert.equal(await page.locator('#update-banner-title').textContent(), 'µSwarm v3.2.0 is ready to install');
-  assert.equal(await page.locator('#update-banner-notes').getAttribute('href'), 'https://github.com/bradAGI/sidecar/releases/tag/v3.2.0');
+  assert.equal(await page.locator('#update-banner-notes').getAttribute('href'), 'https://github.com/bradAGI/uswarm/releases/tag/v3.2.0');
   assert.equal(await page.locator('#toolbar-update').isVisible(), true);
   assert.equal(await page.locator('#toolbar-update').textContent(), '↻ Update to v3.2.0');
   assert.equal(await page.locator('#update-status').isVisible(), true);

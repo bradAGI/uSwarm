@@ -14,7 +14,7 @@
   <a href="docs/pipeline-cluster.md">GPU Swarms</a> ·
   <a href="docs/api.md">API Reference</a> ·
   <a href="skills/uswarm/SKILL.md">Agent Skill</a> ·
-  <a href="https://github.com/bradAGI/sidecar/releases">Releases</a>
+  <a href="https://github.com/bradAGI/uswarm/releases">Releases</a>
 </p>
 
 > [!NOTE]
@@ -28,10 +28,10 @@
 
 ### 1. Install
 
-Download **µSwarm** for **macOS (Apple Silicon)**, **Windows (x64)**, or **Linux (AppImage)** from [GitHub Releases](https://github.com/bradAGI/sidecar/releases), or run from source (**Node.js 22+**):
+Download **µSwarm** for **macOS (Apple Silicon)**, **Windows (x64)**, or **Linux (AppImage)** from [GitHub Releases](https://github.com/bradAGI/uswarm/releases), or run from source (**Node.js 22+**):
 
 ```bash
-git clone https://github.com/bradAGI/sidecar.git uswarm
+git clone https://github.com/bradAGI/uswarm.git
 cd uswarm
 npm install
 

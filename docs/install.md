@@ -11,7 +11,7 @@ Sidecar runs on **macOS (Apple Silicon)**, **Linux (x64 / arm64)**, and **Window
 
 ### Desktop App (Recommended)
 
-Download the prebuilt installer for your platform from [GitHub Releases](https://github.com/bradAGI/sidecar/releases).
+Download the prebuilt installer for your platform from [GitHub Releases](https://github.com/bradAGI/uswarm/releases).
 
 Because releases are currently unsigned (ad-hoc signed on macOS), the first launch requires one confirmation:
 
@@ -24,7 +24,7 @@ Because releases are currently unsigned (ad-hoc signed on macOS), the first laun
 ### From Source
 
 ```bash
-git clone https://github.com/bradAGI/sidecar.git
+git clone https://github.com/bradAGI/uswarm.git
 cd sidecar
 npm install
 ```
@@ -96,7 +96,7 @@ Outputs platform installers to `dist/` (`.dmg`/`.zip` on macOS, NSIS `.exe` on W
 
 ### Updates
 
-Installed desktop apps check [GitHub Releases](https://github.com/bradAGI/sidecar/releases) on launch and via **Check for updates** (`electron-updater`):
+Installed desktop apps check [GitHub Releases](https://github.com/bradAGI/uswarm/releases) on launch and via **Check for updates** (`electron-updater`):
 
 - **Windows x64 & Linux AppImage:** Downloads updates in the background and installs on quit or **Restart to update**.
 - **macOS & Windows arm64:** Notifies you when a newer version is published; install the new release manually (macOS requires a Developer ID certificate for silent in-place replacement).

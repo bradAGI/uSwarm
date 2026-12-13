@@ -16,7 +16,7 @@ set -eu
 
 # The release installed when neither --version nor --ref is given.
 DEFAULT_VERSION="v3.1.0"
-DEFAULT_REPO="https://github.com/bradAGI/sidecar.git"
+DEFAULT_REPO="https://github.com/bradAGI/uswarm.git"
 MIN_NODE_MAJOR=22
 # What a node needs at run time; tests, docs and the desktop shell stay behind.
 APP_FILES="package.json package-lock.json index.html icon.svg splash-hero.jpg splash-hero-light.jpg splash-how.jpg splash-how-light.jpg splash-step2.jpg splash-step2-light.jpg splash-step3.jpg splash-step3-light.jpg lib server workers"
@@ -297,7 +297,7 @@ write_systemd_system_unit() {
   cat > "$service_file" <<EOF
 [Unit]
 Description=Sidecar node
-Documentation=https://github.com/bradAGI/sidecar
+Documentation=https://github.com/bradAGI/uswarm
 After=network-online.target
 Wants=network-online.target
 
@@ -333,7 +333,7 @@ write_systemd_user_unit() {
   cat > "$service_file" <<EOF
 [Unit]
 Description=Sidecar node
-Documentation=https://github.com/bradAGI/sidecar
+Documentation=https://github.com/bradAGI/uswarm
 
 [Service]
 ExecStart="$launcher"

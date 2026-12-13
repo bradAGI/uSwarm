@@ -1,6 +1,6 @@
 # Security policy
 
-Report a vulnerability privately through [GitHub's private reporting](https://github.com/bradAGI/sidecar/security/advisories/new), not in a public issue. Say what an attacker can do, against which version, and how to reproduce it. You will get an answer within a week.
+Report a vulnerability privately through [GitHub's private reporting](https://github.com/bradAGI/uswarm/security/advisories/new), not in a public issue. Say what an attacker can do, against which version, and how to reproduce it. You will get an answer within a week.
 
 Only the newest release is fixed.
 

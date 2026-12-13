@@ -10,7 +10,7 @@
   "private": true,
   "repository": {
     "type": "git",
-    "url": "https://github.com/bradAGI/sidecar.git"
+    "url": "https://github.com/bradAGI/uswarm.git"
   },
   "type": "module",
   "main": "desktop/main.js",
