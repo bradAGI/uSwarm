@@ -5,10 +5,72 @@ import test from 'node:test';
 
 import { _electron as electron } from 'playwright-core';
 
-import { ThinkingStreamParser } from '../../server/pipeline-cluster.js';
+import { parseMessage } from '../../lib/protocol.js';
+import { ThinkingStreamParser, aggregateStartProgress } from '../../server/pipeline-cluster.js';
 import { ALONE, MODEL, ROOT, request, startKeyedEngine, startNode } from './helpers.js';
 
 const PKG_VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
+
+test('pipeline_progress wire normalization and parallel-bottleneck ETA aggregation', () => {
+  const ok = parseMessage(JSON.stringify({
+    type: 'pipeline_progress',
+    attempt_id: 'attempt-123',
+    phase: 'downloading',
+    start_layer: 16,
+    end_layer: 34,
+    done_files: 12,
+    total_files: 40,
+    bytes_done: 20_000_000_000,
+    bytes_total: 60_000_000_000,
+    bps: 100_000_000,
+  }));
+  assert.deepEqual(ok, {
+    type: 'pipeline_progress',
+    attempt_id: 'attempt-123',
+    phase: 'downloading',
+    start_layer: 16,
+    end_layer: 34,
+    done_files: 12,
+    total_files: 40,
+    bytes_done: 20_000_000_000,
+    bytes_total: 60_000_000_000,
+    bps: 100_000_000,
+  });
+  assert.equal(parseMessage(JSON.stringify({ type: 'pipeline_progress', attempt_id: 'x', phase: 'bogus' })), null);
+
+  // Two helpers downloading in parallel: GPU A needs 200s, GPU B needs 400s -> bottleneck ETA must be 400s.
+  const agg = aggregateStartProgress({
+    peerA: { phase: 'downloading', label: 'Layers 0–24', done_files: 10, total_files: 20, bytes_done: 20e9, bytes_total: 40e9, bps: 100e6 },
+    peerB: { phase: 'downloading', label: 'Layers 24–48', done_files: 5, total_files: 20, bytes_done: 10e9, bytes_total: 50e9, bps: 100e6 },
+  });
+  assert.equal(agg.phase, 'downloading');
+  assert.equal(agg.progress.bytes_done, 30e9);
+  assert.equal(agg.progress.bytes_total, 90e9);
+  assert.equal(agg.progress.bps, 200e6);
+  assert.equal(agg.progress.eta_s, 400);
+  assert.equal(agg.progress.done_files, 15);
+  assert.equal(agg.progress.total_files, 40);
+
+  // Once GPU A finishes downloading and starts loading while GPU B is still downloading,
+  // aggregate bytes_done preserves GPU A's completed bytes and bps/eta track GPU B.
+  const mid = aggregateStartProgress({
+    peerA: { phase: 'loading', label: 'Layers 0–24', done_files: 20, total_files: 20, bytes_done: 40e9, bytes_total: 40e9, bps: 0 },
+    peerB: { phase: 'downloading', label: 'Layers 24–48', done_files: 15, total_files: 20, bytes_done: 35e9, bytes_total: 50e9, bps: 100e6 },
+  });
+  assert.equal(mid.phase, 'downloading');
+  assert.equal(mid.progress.bytes_done, 75e9);
+  assert.equal(mid.progress.bytes_total, 90e9);
+  assert.equal(mid.progress.bps, 100e6);
+  assert.equal(mid.progress.eta_s, 150);
+
+  // When every GPU finishes downloading and enters GPU weight loading -> phase transitions to loading.
+  const done = aggregateStartProgress({
+    peerA: { phase: 'loading', label: 'Layers 0–24', done_files: 20, total_files: 20, bytes_done: 40e9, bytes_total: 40e9, bps: 0 },
+    peerB: { phase: 'loading', label: 'Layers 24–48', done_files: 20, total_files: 20, bytes_done: 50e9, bytes_total: 50e9, bps: 0 },
+  });
+  assert.equal(done.phase, 'loading');
+  assert.equal(done.progress, null);
+});
 
 test('ThinkingStreamParser separates reasoning_content from answer content across split chunks', () => {
   // Case 1: Prompt already opened <think> (Qwen3 / Qwen4 / DeepSeek-R1 default thinking mode)
@@ -199,6 +261,18 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
   const keyListText = await page.locator('#k-list').textContent();
   assert.match(keyListText ?? '', /ratio units at peers/);
   assert.doesNotMatch(keyListText ?? '', /credits at peers/);
+
+  // GPU Pool table includes a dedicated "Time left" column and shows "—" when idle.
+  await page.locator('#nav button[data-view="pool"]').click();
+  await page.locator('#pool-table').waitFor({ state: 'visible' });
+  const poolHeaders = await page.locator('#pool-table thead th').allTextContents();
+  assert.ok(poolHeaders.includes('Time left'), `expected Time left column in GPU Pool table, got ${JSON.stringify(poolHeaders)}`);
+  await page.locator('#pool-add-btn').click();
+  await page.locator('#pool-inline-repo').fill('Qwen/Qwen3.8-Flash-Next-FP8');
+  await page.locator('#pool-add-confirm').click();
+  await page.locator('#pool-tbody tr[data-pool-repo="Qwen/Qwen3.8-Flash-Next-FP8"]').waitFor({ state: 'visible' });
+  const idleEta = await page.locator('#pool-tbody tr[data-pool-repo="Qwen/Qwen3.8-Flash-Next-FP8"] td[data-col="eta"]').textContent();
+  assert.equal(idleEta?.trim(), '—');
 
   assert.deepEqual(pageErrors, [], `unexpected pageerrors: ${pageErrors.join('; ')}`);
 });

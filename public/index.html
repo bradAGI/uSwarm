@@ -676,6 +676,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .prose strong { color: var(--text-primary); }
 #loading-overlay { position: fixed; inset: 0; z-index: 200; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; background: var(--bg-base); text-align: center; }
 #loading-overlay .brand { width: auto; font-size: 24px; }
+#startup-error { max-width: min(520px, 90vw); overflow-wrap: anywhere; }
 #welcome-screen { position: fixed; inset: 0; z-index: 150; display: flex; padding: 28px 24px 22px; color: var(--text-primary); text-align: center; overflow-y: auto;
   --w-ink: light-dark(#1b2534, #eef2f6); --w-metal: light-dark(#647184, #93a1b2); --w-tank: light-dark(#1f62ad, #3d86dc); --w-node: light-dark(#1b2534, #ffffff);
   --w-line: light-dark(rgba(31,98,173,0.30), rgba(150,195,255,0.28)); --w-ring: light-dark(rgba(31,98,173,0.14), rgba(150,195,255,0.12));
@@ -1152,6 +1153,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
             <th class="fit">Status</th>
             <th class="fit num">GPUs</th>
             <th class="fit num">Speed</th>
+            <th class="fit num">Time left</th>
           </tr>
         </thead>
         <tbody id="pool-tbody" tabindex="0" aria-label="Model swarms"></tbody>

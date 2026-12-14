@@ -2224,6 +2224,71 @@ function startCoopOpenAiBridge({ modelName, modelDir = '', headPeerId, network }
 
 // Coordinates both the Helper side (answering "SP01" iroh QUIC streams from paired peers) and the
 // Head side (orchestrating 2..N stages + exposing a local OpenAI engine URL to Sidecar).
+// Combines per-node shard download progress (local Head + remote Helpers) into a single
+// pool-wide progress object with accurate parallel-bottleneck ETA (`eta_s`).
+export function aggregateStartProgress(byNode) {
+  const entries = Object.values(byNode || {}).filter(Boolean);
+  if (!entries.length) return { phase: null, progress: null, headProgress: null };
+  const activeDownloads = entries.filter(e => e.phase === 'downloading' && (e.total_files > 0 || e.bytes_total > 0));
+  const headEntry = byNode?.local ?? null;
+  const headProgress = headEntry && headEntry.phase === 'downloading' && (headEntry.total_files > 0 || headEntry.bytes_total > 0)
+    ? {
+        done_files: Number(headEntry.done_files) || 0,
+        total_files: Number(headEntry.total_files) || 0,
+        bytes_done: Number(headEntry.bytes_done) || 0,
+        bytes_total: Number(headEntry.bytes_total) || 0,
+        bps: Number(headEntry.bps) || 0,
+        label: headEntry.label || 'Head shards',
+      }
+    : null;
+  if (!activeDownloads.length) {
+    return { phase: 'loading', progress: null, headProgress: null };
+  }
+  const tracked = entries.filter(e => (e.total_files > 0 || e.bytes_total > 0));
+  let done_files = 0;
+  let total_files = 0;
+  let bytes_done = 0;
+  let bytes_total = 0;
+  let bps = 0;
+  let maxEtaSec = 0;
+  for (const e of tracked) {
+    done_files += Number(e.done_files) || 0;
+    total_files += Number(e.total_files) || 0;
+    bytes_done += Number(e.bytes_done) || 0;
+    bytes_total += Number(e.bytes_total) || 0;
+    if (e.phase === 'downloading') {
+      const eb = Number(e.bps) || 0;
+      bps += eb;
+      const rem = Math.max(0, (Number(e.bytes_total) || 0) - (Number(e.bytes_done) || 0));
+      if (eb > 0 && rem > 0) {
+        maxEtaSec = Math.max(maxEtaSec, Math.ceil(rem / eb));
+      }
+    }
+  }
+  const eta_s = maxEtaSec > 0
+    ? maxEtaSec
+    : (bps > 0 && bytes_total > bytes_done ? Math.ceil((bytes_total - bytes_done) / bps) : 0);
+  const label = activeDownloads.length === 1 && activeDownloads[0].label
+    ? activeDownloads[0].label
+    : headProgress
+      ? `Head + ${activeDownloads.length - 1} GPU${activeDownloads.length - 1 === 1 ? '' : 's'}`
+      : `${activeDownloads.length} GPU${activeDownloads.length === 1 ? '' : 's'}`;
+  return {
+    phase: 'downloading',
+    progress: {
+      done_files,
+      total_files,
+      bytes_done,
+      bytes_total,
+      bps,
+      eta_s,
+      label,
+      active_gpus: activeDownloads.length,
+    },
+    headProgress,
+  };
+}
+
 export class PipelineCluster extends EventEmitter {
   #settings;
   #network;
@@ -2269,9 +2334,69 @@ export class PipelineCluster extends EventEmitter {
 
     network.handleStream(PIPELINE_MAGIC, (peerId, stream) => this.handleStream(peerId, stream));
     network.handleStream(COOP_MAGIC, (peerId, stream) => this.#handleCoopStream(peerId, stream));
+    network.handle?.('pipeline_progress', (peerId, msg) => this.#onHelperProgress(peerId, msg));
     network.on('gone', peerId => this.#peerGone(peerId));
     network.on('changed', () => this.#maybePromoteWaiting());
     this.#refreshCachedModels().catch(() => {});
+  }
+
+  #recomputeStartProgress(attemptId) {
+    if (!this.#starting || this.#starting.attemptId !== attemptId) return;
+    const agg = aggregateStartProgress(this.#starting.progressByNode);
+    if (!agg.phase) return;
+    this.#starting = {
+      ...this.#starting,
+      phase: agg.phase,
+      progress: agg.progress,
+      head_progress: agg.headProgress,
+    };
+  }
+
+  #onHelperProgress(peerId, msg) {
+    if (!this.#starting || this.#starting.attemptId !== msg?.attempt_id) return;
+    const byNode = { ...(this.#starting.progressByNode || {}) };
+    const prev = byNode[peerId] || {};
+    const label = msg.end_layer > msg.start_layer ? `Layers ${msg.start_layer}–${msg.end_layer}` : 'shards';
+    byNode[peerId] = {
+      phase: msg.phase,
+      label,
+      done_files: msg.phase === 'downloading' ? msg.done_files : (msg.total_files || prev.total_files || 0),
+      total_files: msg.total_files || prev.total_files || 0,
+      bytes_done: msg.phase === 'downloading' ? msg.bytes_done : (msg.bytes_total || prev.bytes_total || prev.bytes_done || 0),
+      bytes_total: msg.bytes_total || prev.bytes_total || 0,
+      bps: msg.phase === 'downloading' ? msg.bps : 0,
+    };
+    const hs = { ...(this.#starting.helperStates || {}) };
+    let planned = this.#starting.planned_stages;
+    if (msg.phase === 'downloading') {
+      const pct = msg.bytes_total > 0
+        ? Math.min(99, Math.max(1, Math.round((msg.bytes_done / msg.bytes_total) * 100)))
+        : (msg.total_files > 0 ? Math.min(99, Math.round((msg.done_files / msg.total_files) * 100)) : 0);
+      const gbPart = msg.bytes_total >= 1e9
+        ? ` · ${(msg.bytes_done / 1e9).toFixed(1)}/${(msg.bytes_total / 1e9).toFixed(1)} GB`
+        : '';
+      const mbpsPart = msg.bps >= 1e6 ? ` · ${Math.round(msg.bps / 1e6)} MB/s` : '';
+      hs[peerId] = `Downloading ${pct}%${gbPart}${mbpsPart}`;
+    } else if (msg.phase === 'loading') {
+      hs[peerId] = msg.end_layer > msg.start_layer
+        ? `Loading layers ${msg.start_layer}–${msg.end_layer}…`
+        : 'Loading onto GPU…';
+    } else if (msg.phase === 'ready') {
+      hs[peerId] = msg.end_layer > msg.start_layer
+        ? `Ready · Layers ${msg.start_layer}–${msg.end_layer}`
+        : 'Ready';
+      if (Array.isArray(planned)) {
+        planned = planned.map(s => ((s.role === 'remote' || s.role === 'remote-head') && s.peer_id === peerId) ? { ...s, status: 'ready' } : s);
+      }
+    }
+    this.#starting = {
+      ...this.#starting,
+      progressByNode: byNode,
+      helperStates: hs,
+      planned_stages: planned,
+    };
+    this.#recomputeStartProgress(msg.attempt_id);
+    this.emit('changed');
   }
 
   #maxShardCacheBytes() {
@@ -2416,10 +2541,16 @@ export class PipelineCluster extends EventEmitter {
         local_gb: Math.max(1, Math.round((this.#advertisedVramMb() || 16384) / 1024)),
       } : null,
       starting: this.#starting ? {
-        ...this.#starting,
+        model: this.#starting.model,
+        repo: this.#starting.repo,
+        helpers: this.#starting.helpers,
+        phase: this.#starting.phase,
+        attemptId: this.#starting.attemptId,
+        num_layers: this.#starting.num_layers,
         helperStates: this.#starting.helperStates ? { ...this.#starting.helperStates } : {},
         planned_stages: Array.isArray(this.#starting.planned_stages) ? this.#starting.planned_stages.map(s => ({ ...s })) : [],
         progress: this.#starting.progress ? { ...this.#starting.progress } : null,
+        head_progress: this.#starting.head_progress ? { ...this.#starting.head_progress } : null,
       } : null,
       events: this.#events.slice(-25),
       max_vram_gb: Number(this.#settings.get('pipeline_max_vram_gb') || 0),
@@ -2672,9 +2803,9 @@ export class PipelineCluster extends EventEmitter {
                 const nextStream = await openWithTimeout(this.#network.openStreamTo(nextPeer), 2500, 'ring openStreamTo timeout');
                 candidate = new RemoteStageClient(nextStream);
                 await candidate.init({ timeoutMs: 2500 });
-                // Zero-spawn fast ping before OP_OPEN so blackholed cloud NAT fails in 2s instead of 180s!
+                // Zero-spawn fast ping before OP_OPEN so blackholed cloud NAT fails in 2s instead of stalling!
                 await candidate.request(OP_INFO, { ping: true }, null, { timeoutMs: 2500 });
-                const nextReply = await candidate.request(OP_OPEN, frame.meta.next_open, null, { timeoutMs: 180_000 });
+                const nextReply = await candidate.request(OP_OPEN, frame.meta.next_open, null, { timeoutMs: 900_000 });
                 return { candidate, nextPeer, nextConn, nextReply };
               } catch (ringErr) {
                 console.warn(`[pipeline-helper] Ring chain -> ${nextPeer.slice(0, 8)} fallback: ${ringErr?.message || ringErr}`);
@@ -2682,6 +2813,28 @@ export class PipelineCluster extends EventEmitter {
                 return null;
               }
             })();
+
+            const reportPeer = typeof frame.meta.report_to_peer_id === 'string' && frame.meta.report_to_peer_id
+              ? frame.meta.report_to_peer_id
+              : peerId;
+            const reportAttemptId = typeof frame.meta.attempt_id === 'string' ? frame.meta.attempt_id : '';
+            let lastHelperProg = null;
+            const sendHelperProgress = (phase, prog = null) => {
+              if (!reportAttemptId || !this.#network.sendTo) return;
+              const p = prog || lastHelperProg || {};
+              this.#network.sendTo(reportPeer, {
+                type: 'pipeline_progress',
+                attempt_id: reportAttemptId,
+                phase,
+                start_layer: startLayer,
+                end_layer: endLayer,
+                done_files: Number(p.done_files) || 0,
+                total_files: Number(p.total_files) || 0,
+                bytes_done: Number(p.bytes_done) || 0,
+                bytes_total: Number(p.bytes_total) || 0,
+                bps: phase === 'downloading' ? (Number(p.bps) || 0) : 0,
+              });
+            };
 
             const ownOpenPromise = (async () => {
               let resolvedInfo = null;
@@ -2719,6 +2872,7 @@ export class PipelineCluster extends EventEmitter {
                 if (this.#modelsDir() && maxCacheBytes > 0) {
                   await enforceShardDiskCap({ modelsDir: this.#modelsDir(), maxBytes: maxCacheBytes, preserveDir: destDir }).catch(() => {});
                 }
+                let lastProgSentAt = 0;
                 await ensureStageShards({
                   repo: cleanRepo,
                   revision: cleanRev,
@@ -2729,6 +2883,14 @@ export class PipelineCluster extends EventEmitter {
                   tieWordEmbeddings: Boolean(frame.meta.tie_word_embeddings),
                   includeTokenizer: startLayer === 0,
                   origin: safeOrigin,
+                  concurrency: 6,
+                  onProgress: p => {
+                    lastHelperProg = p;
+                    const now = Date.now();
+                    if (p.done_files < p.total_files && now - lastProgSentAt < 750) return;
+                    lastProgSentAt = now;
+                    sendHelperProgress('downloading', p);
+                  },
                 });
                 if (this.#modelsDir() && maxCacheBytes > 0) {
                   await enforceShardDiskCap({ modelsDir: this.#modelsDir(), maxBytes: maxCacheBytes, preserveDir: destDir }).catch(() => {});
@@ -2736,6 +2898,7 @@ export class PipelineCluster extends EventEmitter {
                 this.#refreshCachedModels().catch(() => {});
                 resolvedInfo = await describeModelDir(destDir);
               }
+              sendHelperProgress('loading', lastHelperProg);
               if (worker.client.closed) {
                 console.warn('[pipeline-helper] Stage worker closed before OP_OPEN — respawning cleanly…');
                 await worker.stop().catch(() => {});
@@ -2756,6 +2919,7 @@ export class PipelineCluster extends EventEmitter {
                 ...(Array.isArray(frame.meta.eagle3_tap_layers) ? { eagle3_tap_layers: frame.meta.eagle3_tap_layers } : {}),
                 ...(safeEagleRepo ? { eagle3_repo: safeEagleRepo } : {}),
               });
+              sendHelperProgress('ready', lastHelperProg);
               return { modelInfo: resolvedInfo, reply: openReply };
             })();
 
@@ -3074,7 +3238,7 @@ export class PipelineCluster extends EventEmitter {
     this.#startAbort?.signal?.addEventListener('abort', onParentAbort, { once: true });
     if (this.#startAbort?.signal?.aborted) attemptAbort.abort(this.#startAbort.signal.reason);
     if (this.#starting) {
-      this.#starting = { ...this.#starting, attemptId, helperStates: {} };
+      this.#starting = { ...this.#starting, attemptId, helperStates: {}, progressByNode: {}, head_progress: null };
     }
     const setHelperPhase = (peerId, phaseText) => {
       if (!this.#starting || this.#starting.attemptId !== attemptId) return;
@@ -3330,11 +3494,9 @@ export class PipelineCluster extends EventEmitter {
               const now = Date.now();
               if (p.done_files < p.total_files && now - lastProgEmit < 250) return;
               lastProgEmit = now;
-              this.#starting = {
-                ...this.#starting,
-                phase: 'downloading',
-                progress: { ...p, label },
-              };
+              const byNode = { ...(this.#starting.progressByNode || {}), local: { ...p, phase: 'downloading', label } };
+              this.#starting = { ...this.#starting, progressByNode: byNode };
+              this.#recomputeStartProgress(attemptId);
               this.emit('changed');
             };
             await ensureStageShards({
@@ -3348,6 +3510,7 @@ export class PipelineCluster extends EventEmitter {
               tieWordEmbeddings: tie,
               includeTokenizer: true,
               signal: attemptAbort.signal,
+              concurrency: 4,
               ...(shardOrigin ? { origin: shardOrigin } : {}),
               onProgress: p => onHeadProgress(tailSplit ? 'Head + Tail shards' : 'Head shards', p),
             });
@@ -3358,7 +3521,14 @@ export class PipelineCluster extends EventEmitter {
           }
           if (attemptAbort.signal.aborted) throw new Error('Start aborted');
           if (this.#starting && this.#starting.attemptId === attemptId) {
-            this.#starting = { ...this.#starting, phase: 'loading', progress: null };
+            const prevLocal = this.#starting.progressByNode?.local;
+            const byNode = {
+              ...(this.#starting.progressByNode || {}),
+              ...(prevLocal ? { local: { ...prevLocal, phase: 'loading', bytes_done: prevLocal.bytes_total || prevLocal.bytes_done, done_files: prevLocal.total_files || prevLocal.done_files, bps: 0 } } : {}),
+            };
+            this.#starting = { ...this.#starting, progressByNode: byNode };
+            this.#recomputeStartProgress(attemptId);
+            if (!this.#starting.progress) this.#starting = { ...this.#starting, phase: 'loading' };
             this.emit('changed');
           }
           setPlannedStageStatus(s => s.role === 'local' || s.role === 'local-tail', 'loading');
@@ -3392,6 +3562,10 @@ export class PipelineCluster extends EventEmitter {
 
         // Try direct stage-to-stage ring chaining when >=2 remote helpers are in this replica
         // (Head -> Helper 1 -> Helper 2 -> ...), cutting WAN hops in half! Falls back to star routing seamlessly.
+        const progressMeta = {
+          attempt_id: attemptId,
+          ...(this.#network.peerId ? { report_to_peer_id: this.#network.peerId } : {}),
+        };
         const remoteOpenPromise = (async () => {
           if (orderedRemotes.length >= 2 && directRing !== false) {
             // Release Head's probe streams to downstream helpers [1..N-1] BEFORE ring-chaining so
@@ -3431,6 +3605,7 @@ export class PipelineCluster extends EventEmitter {
                   start_layer: remoteSplits[idx].start_layer,
                   end_layer: remoteSplits[idx].end_layer,
                   ...shardMeta,
+                  ...progressMeta,
                   ...(effectiveQuantizeBits ? { quantize_bits: effectiveQuantizeBits } : {}),
                   ...(!tailSplit && idx === allStar.length - 1 && eagle3Repo ? { eagle3_repo: eagle3Repo } : {}),
                 }).then(reply => {
@@ -3450,6 +3625,7 @@ export class PipelineCluster extends EventEmitter {
                 start_layer: remoteSplits[idx].start_layer,
                 end_layer: remoteSplits[idx].end_layer,
                 ...shardMeta,
+                ...progressMeta,
                 ...(effectiveQuantizeBits ? { quantize_bits: effectiveQuantizeBits } : {}),
                 ...(isFinalRemote && eagle3Repo ? { eagle3_repo: eagle3Repo } : {}),
                 ...(nestedOpen ? { next_peer_id: orderedRemotes[idx + 1].peerId, next_open: nestedOpen } : {}),
@@ -3478,6 +3654,7 @@ export class PipelineCluster extends EventEmitter {
                 start_layer: remoteSplits[i + 1].start_layer,
                 end_layer: remoteSplits[i + 1].end_layer,
                 ...shardMeta,
+                ...progressMeta,
                 ...(effectiveQuantizeBits ? { quantize_bits: effectiveQuantizeBits } : {}),
               });
               setPlannedStageStatus(s => s.role === 'remote' && s.peer_id === r.peerId, 'ready');
@@ -3493,6 +3670,7 @@ export class PipelineCluster extends EventEmitter {
               start_layer: remoteSplits[idx].start_layer,
               end_layer: remoteSplits[idx].end_layer,
               ...shardMeta,
+              ...progressMeta,
               ...(effectiveQuantizeBits ? { quantize_bits: effectiveQuantizeBits } : {}),
               ...(!tailSplit && idx === orderedRemotes.length - 1 && eagle3Repo ? { eagle3_repo: eagle3Repo } : {}),
             }).then(reply => {
