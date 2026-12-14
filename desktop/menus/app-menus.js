@@ -4,8 +4,8 @@ import path from 'node:path';
 
 import { Menu, Tray } from 'electron';
 
-import { SHARING } from '../server/network/sharing-gate.ts';
-import { UPDATES } from './updates.js';
+import { SHARING } from '../../server/network/sharing-gate.ts';
+import { UPDATES } from '../updates/app-updates.js';
 
 // The name people know the app by. `app.name` is the package name, which also names the profile folder.
 const APP_TITLE = 'µSwarm';
@@ -39,7 +39,7 @@ const peersLabel = count => `${count} ${count === 1 ? 'peer' : 'peers'} connecte
 // Shows the tray icon and keeps both menus in step with the node. `commands` are what the
 // items do: openWindow, toggleSharing, checkForUpdates, restartToUpdate and quit.
 // Returns the tray, which the caller must keep: an icon whose object is collected disappears.
-export function createMenus(sidecar, appRoot, commands) {
+export function createAppMenus(node, appRoot, commands) {
   // macOS tints a template image to suit the menu bar; the file name is what marks it as one.
   const tray = new Tray(path.join(appRoot, process.platform === 'darwin' ? 'build/trayTemplate.png' : 'build/tray.png'));
   // Where the icon has no menu on the primary click, that click opens the window.
@@ -47,7 +47,7 @@ export function createMenus(sidecar, appRoot, commands) {
 
   let drawn = null;
   const draw = () => {
-    const { peers, sharing, shell } = sidecar.state();
+    const { peers, sharing, shell } = node.state();
     // The node reports every change; the menus are rebuilt only when what they show changes,
     // since replacing a menu closes it under the owner's pointer.
     const facts = JSON.stringify([peers.length, sharing, shell.updates]);
@@ -73,7 +73,7 @@ export function createMenus(sidecar, appRoot, commands) {
       { role: 'windowMenu' },
     ]));
   };
-  sidecar.on('changed', draw);
+  node.on('changed', draw);
   draw();
   return tray;
 }

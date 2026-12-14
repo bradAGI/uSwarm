@@ -27,7 +27,7 @@ export const UPDATES = {
 const PERIODIC_CHECK_MS = 4 * 60 * 60 * 1000;
 const IN_BACKGROUND = process.env.SIDECAR_IN_BACKGROUND === '1';
 
-export class Updates extends EventEmitter {
+export class AppUpdates extends EventEmitter {
   #status = app.isPackaged ? UPDATES.IDLE : UPDATES.DISABLED;
   #version = null;
   #progress = null;

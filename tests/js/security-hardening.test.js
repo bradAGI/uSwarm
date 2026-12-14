@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { verifyReleaseManifestSignature } from '../../desktop/mac-updater.js';
+import { verifyReleaseManifestSignature } from '../../desktop/updates/mac-updater.js';
 import { createHttpServer } from '../../server/http/http-server.js';
 import {
   bucketPromptWithDecoys,
