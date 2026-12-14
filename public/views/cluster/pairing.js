@@ -1,0 +1,106 @@
+// Connecting machines: pairing codes, and starting and stopping the cluster and the pipeline.
+import { addPoolModel } from '../../store/actions/pool-models.js';
+import { loadPoolModels } from '../../store/pool-models.js';
+import { getState, update } from '../../store/store.js';
+import { $ } from '../components/dom.js';
+import { switchView } from '../sidebar.js';
+import { renderGroups } from '../swarms.js';
+import { clusterAction, saveCluster, showSwarmsStatus } from './pool-controls.js';
+import { renderCluster } from './render-cluster.js';
+
+let swarmsConnectMode = 'pair';
+
+export function openSwarmsConnect(mode = 'pair', toggle = false) {
+  const bar = $('swarms-connect-bar');
+  $('swarms-create-bar').hidden = true;
+  if (toggle && !bar.hidden && swarmsConnectMode === mode) {
+    bar.hidden = true;
+    update({ pairDrawerOpen: false });
+    update({ pairDismissedCode: getState().node?.cluster?.pairing?.code ?? null });
+    return;
+  }
+  swarmsConnectMode = mode;
+  bar.hidden = false;
+  update({ pairDrawerOpen: mode === 'pair' });
+  if (mode === 'pair') update({ pairDismissedCode: null });
+  else update({ pairDismissedCode: getState().node?.cluster?.pairing?.code ?? null });
+  $('cluster-pair-drawer').hidden = mode !== 'pair';
+  $('swarms-join-bar').hidden = mode !== 'invite';
+  for (const b of $('swarms-connect-mode').querySelectorAll('[data-connect-mode]')) {
+    b.setAttribute('aria-pressed', String(b.dataset.connectMode === mode));
+  }
+  if (mode === 'pair') {
+    update({ selectedSwarmId: 'devices' });
+    renderGroups();
+    renderCluster();
+    $('cluster-pair-code')?.focus();
+  } else {
+    $('g-invite-in')?.focus();
+  }
+}
+async function pairMachine() {
+  const peerId = $('cluster-pair-peer').value;
+  const code = $('cluster-pair-code').value.trim();
+  if (!peerId || !code) return showSwarmsStatus('Choose a connected machine and type the code it shows', 'err');
+  await clusterAction('/api/cluster/pair', { peer_id: peerId, code }, 'Paired');
+  if (getState().node.settings.own_machines.includes(peerId)) {
+    $('cluster-pair-code').value = '';
+    update({ pairDrawerOpen: false });
+    renderCluster();
+  }
+}
+
+// Wires this view's controls; app.js calls it once, in page order.
+export function mountPairing() {
+  $('swarms-tb-connect').addEventListener('click', () => openSwarmsConnect(swarmsConnectMode, true));
+  $('peers-tb-connect').addEventListener('click', () => {
+    switchView('swarms');
+    openSwarmsConnect('pair', false);
+  });
+  $('swarms-connect-mode').addEventListener('click', e => {
+    const mode = e.target.closest('[data-connect-mode]')?.dataset.connectMode;
+    if (mode) openSwarmsConnect(mode, false);
+  });
+  $('cluster-pair-close').addEventListener('click', () => {
+    update({ pairDrawerOpen: false });
+    update({ pairDismissedCode: getState().node?.cluster?.pairing?.code ?? null });
+    $('swarms-connect-bar').hidden = true;
+    $('swarms-join-bar').hidden = true;
+    renderCluster();
+  });
+  $('cluster-show-code').addEventListener('click', async () => {
+    update({ pairDrawerOpen: true });
+    update({ pairDismissedCode: null });
+    await clusterAction('/api/cluster/pairing', {});
+    if (getState().node && !getState().node.settings.pipeline_helper) {
+      await saveCluster({ pipeline_helper: true });
+    }
+  });
+  $('cluster-pair').addEventListener('click', pairMachine);
+  $('cluster-pair-code').addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    pairMachine();
+  });
+  $('cluster-start').addEventListener('click', () => clusterAction('/api/cluster/start', {}, 'Cluster started'));
+  $('cluster-stop').addEventListener('click', () => clusterAction('/api/cluster/stop', {}, 'Cluster stopped'));
+  $('pipeline-start').addEventListener('click', async () => {
+    const repo = getState().selectedPoolRepo;
+    if (!repo) return showSwarmsStatus('Add a model first', 'err');
+    const saved = loadPoolModels().find(m => m.repo === repo);
+    const swarm = saved?.swarm || getState().node?.settings?.pipeline_swarm || 'auto';
+    addPoolModel(repo, swarm);
+    const patch = {};
+    if (getState().node?.settings?.pipeline_model_dir !== repo) patch.pipeline_model_dir = repo;
+    if (getState().node?.settings?.pipeline_swarm !== swarm) patch.pipeline_swarm = swarm;
+    if (getState().node?.pipeline?.status === 'running' || getState().node?.pipeline?.status === 'waiting') {
+      await clusterAction('/api/pipeline/stop', {});
+    }
+    if (Object.keys(patch).length) await saveCluster(patch);
+    await clusterAction('/api/pipeline/start', {}, 'GPU Pool started');
+  });
+  $('pipeline-stop').addEventListener('click', () => clusterAction('/api/pipeline/stop', {}, 'GPU Pool stopped'));
+  $('pipeline-env-install').addEventListener('click', () => clusterAction('/api/pipeline/env/install', {}, 'GPU worker runtime ready'));
+  $('pipeline-env-retry').addEventListener('click', () => clusterAction('/api/pipeline/env/install', {}, 'GPU worker runtime ready'));
+  $('pipeline-env-uninstall').addEventListener('click', () => clusterAction('/api/pipeline/env/uninstall', {}, 'GPU worker runtime uninstalled'));
+}

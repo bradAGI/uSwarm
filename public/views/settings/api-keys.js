@@ -1,0 +1,96 @@
+// Settings → API keys.
+import { formatCredits, typedCount, typedCredits } from '../../lib/economy/money.ts';
+import { esc } from '../../lib/ui/html.ts';
+import { plural } from '../../shared/format.js';
+import { reloadNodeState, sendRequest } from '../../store/actions/node.js';
+import { getState } from '../../store/store.js';
+import { copyText } from '../components/clipboard.js';
+import { $, part } from '../components/dom.js';
+import { AS_SOME_CREDITS, lines } from './setting-readers.js';
+import { showSettingsStatus } from './settings-form.js';
+
+// How each limit typed as a number is read, and what its owner is told when it cannot be; an empty field is no limit.
+const AS_COUNT = { read: typedCount, invalid: 'Enter a whole number, such as 2,000 or 200k' };
+const KEY_NUMBER_LIMITS = {
+  requests_per_minute: AS_COUNT,
+  tokens_per_day: AS_COUNT,
+  max_price_per_million: { read: typedCredits, invalid: AS_SOME_CREDITS.invalid },
+};
+const usageText = used => `${plural(used.requests, 'request')}, ${plural(used.prompt_tokens + used.completion_tokens, 'token')}, ${formatCredits(used.credits)} ratio units at peers`;
+
+function keyLimitsText({ requests_per_minute: perMinute, tokens_per_day: perDay, max_price_per_million: price, models }) {
+  const limits = [
+    perMinute && `${perMinute} a minute`,
+    perDay && `${perDay.toLocaleString()} tokens a day`,
+    price && `peers at ${formatCredits(price)} ratio cost per million at most`,
+    models && `only ${models.join(', ')}`,
+  ].filter(Boolean);
+  return limits.length ? limits.join(' · ') : 'No limits';
+}
+
+function keyCard(key) {
+  const action = key.revoked ? '<span class="muted">Revoked</span>' : `<button type="button" class="btn" data-key-revoke="${esc(key.id)}">Revoke</button>`;
+  return `<section class="group-card" data-key="${esc(key.id)}">
+      <div class="group-head"><strong>${esc(key.name)}</strong><span class="muted mono">${esc(key.prefix)}</span><span class="spacer"></span>${action}</div>
+      <p class="hint">${esc(keyLimitsText(key.limits))}</p>
+      <p class="hint">Today: ${esc(usageText(key.today))}. Last 30 days: ${esc(usageText(key.last_30_days))}.</p>
+    </section>`;
+}
+
+export function renderApiKeys() {
+  const { listener, keys } = getState().node.api_keys;
+  const origin = location.origin.replace('127.0.0.1', 'localhost');
+  $('k-local-openai').value = `${origin}/v1`;
+  $('k-local-anthropic').value = origin;
+  // The field follows the setting when it changes, and is otherwise left as the owner is typing it.
+  const field = $('k-listen');
+  if (field.dataset.shown !== getState().node.settings.api_listen) field.value = field.dataset.shown = getState().node.settings.api_listen;
+  $('k-listening').textContent = listener.url ? `Answering at ${listener.url}/v1 for anyone with a key.`
+    : listener.error ? `Not listening: ${listener.error}` : 'Off. Write host:port, such as 127.0.0.1:8090 for this machine alone behind a proxy or tunnel; 0.0.0.0 means every network interface.';
+  part('k-list').html = keys.length ? keys.map(keyCard).join('') : '<p class="hint">No keys yet.</p>';
+}
+
+async function keyAction(method, path, body, done) {
+  try {
+    const result = await sendRequest(method, path, body);
+    showSettingsStatus(done, 'ok');
+    return result;
+  } catch (err) {
+    showSettingsStatus(err.message, 'err');
+    return null;
+  }
+}
+
+// Wires this view's controls; app.js calls it once, in page order.
+export function mountApiKeys() {
+  $('k-listen-save').addEventListener('click', () => keyAction('PUT', '/api/settings', { api_listen: $('k-listen').value.trim() }, 'Listening address saved'));
+  $('k-create').addEventListener('click', async () => {
+    const typed = {};
+    for (const [limit, { read, invalid }] of Object.entries(KEY_NUMBER_LIMITS)) {
+      const text = $(`k-${limit}`).value.trim();
+      if (!text) continue;
+      typed[limit] = read(text);
+      // Unreadable or zero: a limit of none would be a key that can do nothing.
+      if (!typed[limit]) return showSettingsStatus(`${document.querySelector(`label[for="k-${limit}"]`).textContent}: ${invalid}`, 'err');
+    }
+    const models = lines($('k-models').value);
+    const made = await keyAction('POST', '/api/keys', { name: $('k-name').value, limits: { ...typed, ...(models.length && { models }) } }, 'Key created. Copy it now');
+    $('k-made').hidden = !made;
+    $('k-secret').value = made?.key ?? '';
+    if (made) {
+      for (const id of ['k-name', 'k-models', ...Object.keys(KEY_NUMBER_LIMITS).map(limit => `k-${limit}`)]) $(id).value = '';
+      try { await reloadNodeState(); } catch {}
+    }
+  });
+  $('k-copy').addEventListener('click', e => copyText(e.currentTarget, $('k-secret').value));
+  $('k-copy-openai').addEventListener('click', e => copyText(e.currentTarget, $('k-local-openai').value));
+  $('k-copy-anthropic').addEventListener('click', e => copyText(e.currentTarget, $('k-local-anthropic').value));
+  $('k-list').addEventListener('click', e => {
+    const id = e.target.closest('[data-key-revoke]')?.dataset.keyRevoke;
+    if (id) keyAction('POST', '/api/keys/revoke', { id }, 'Key revoked: it opens nothing from now on');
+  });
+  // Enter in these fields must not save the rest of the settings form.
+  $('settings-form').querySelector('[data-section="keys"]').addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault();
+  });
+}
