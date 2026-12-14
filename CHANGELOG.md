@@ -41,6 +41,15 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ### Fixed
 - The desktop app's legacy-data-folder fallback no longer overrides a profile given with `--user-data-dir`.
 
+### Security
+- **BitTorrent downloads were never checked by SHA-256.** The list of expected digests was created empty and never filled, so any torrent the magnet index pointed at was accepted, despite what the docs said.
+- **A download that names a repository is now checked file by file** against Hugging Face's own digests, at the commit the index pins for that torrent:
+  - files kept in LFS by their SHA-256;
+  - configs and tokenizers by their git blob id.
+- **What is refused:** a file that differs, or that the repository does not hold, stops the download before anything reaches `models_dir`.
+- **When the hub can't be asked,** the repository is not downloaded at all.
+- **A pasted magnet that names no repository** can only be checked by BitTorrent's piece hashes. Downloads now report this as `verified: null`, against `"huggingface"` for verified ones.
+
 ## [3.2.0] - 2026-12-14
 
 ### Added

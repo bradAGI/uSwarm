@@ -3,6 +3,7 @@
 // written, the names files and folders are saved under, and the SHA-256 of a file on disk.
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
 
 import { TransferError } from './transfer-error.js';
 
@@ -77,4 +78,14 @@ export async function sha256File(path, signal = null) {
     stream.on('error', e => { cleanup(); reject(e); });
     stream.on('end', () => { cleanup(); resolve(hash.digest('hex')); });
   });
+}
+
+// The git blob id of a file on disk, as git and the Hugging Face hub name a file's content: the
+// SHA-1 of "blob <size>\0" followed by the content. How a file the hub does not keep in LFS
+// (a config, a tokenizer) is checked against what the hub says it holds.
+export async function gitBlobSha1File(path) {
+  const { size } = await stat(path);
+  const hash = createHash('sha1').update(`blob ${size}\0`);
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest('hex');
 }

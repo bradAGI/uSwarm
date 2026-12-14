@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
+import { listHfFileDigests } from '../../server/models/hf-download.js';
 import { shardsForLayerRange } from '../../server/pipeline/pipeline-shards.js';
 import {
   TorrentIndex,
@@ -140,11 +142,16 @@ test('TorrentIndex downloads via BitTorrent, verifies SHA-256, excludes unsafe f
   await mkdir(shardsDir, { recursive: true });
   await writeFile(join(shardsDir, '2026-12-07.txt'), `magnet:?xt=urn:btih:${HASH_A}&ws=https://pirateface.co/api/ws/Org/Tiny-GGUF/${COMMIT_A}\n`);
 
+  const asked = [];
   const pf = new TorrentIndex({
     dataDir: dir,
     modelsDir,
     createClient: createMockClient,
     onModelReady: info => { readyInfo = info; },
+    fileDigests: async (repo, { revision }) => {
+      asked.push([repo, revision]);
+      return { commit: COMMIT_A, files: new Map([['tiny-q4.gguf', { sha256: expectedSha, git_oid: null, size: payload.length }]]) };
+    },
   });
   t.after(() => pf.close());
   await pf.init();
@@ -170,6 +177,8 @@ test('TorrentIndex downloads via BitTorrent, verifies SHA-256, excludes unsafe f
   assert.equal(dl.path, join(modelsDir, `tiny-q4-${HASH_A.slice(0, 8)}.gguf`));
   assert.equal(readyInfo?.path, dl.path);
   assert.deepEqual(await readFile(dl.path), payload);
+  assert.deepEqual(asked, [['Org/Tiny-GGUF', COMMIT_A]], 'the hub is asked about the commit the index pins');
+  assert.equal(dl.verified, 'huggingface');
 });
 
 test('hfWebSeedUrl builds direct HF URLs for single-file torrents and strips root folder for multi-file torrents via localhost 302 redirector', async t => {
@@ -206,6 +215,7 @@ test('hfWebSeedUrl builds direct HF URLs for single-file torrents and strips roo
     dataDir: dir,
     modelsDir: join(dir, 'models'),
     hubUrl: 'https://huggingface.co',
+    fileDigests: async () => ({ commit: COMMIT_A, files: new Map() }),
     createClient: () => ({
       async get() { return null; },
       add() {
@@ -582,4 +592,191 @@ test('per-torrent upload and download speed limits attach and update live via Th
   assert.equal(fakePeer.throttleGroups.down.getEnabled(), false, 'download cap disabled live');
   assert.equal(fakePeer.throttleGroups.up.getEnabled(), true, 'upload cap stays enabled');
   assert.equal(fakePeer.throttleGroups.up.getRate(), 1_500_000, 'upload rate updated live');
+});
+
+// A mock WebTorrent client whose torrent writes `files` ({ path, content }) into its folder and
+// completes. `added` counts torrents started, so a test can show that nothing was downloaded.
+function completingClient(files, { name = 'tiny-gguf', infohash = HASH_A, added = { count: 0 } } = {}) {
+  return () => ({
+    async get() { return null; },
+    add(_input, { path: destDir }) {
+      added.count++;
+      const torrent = new EventEmitter();
+      torrent.infoHash = infohash;
+      torrent.name = name;
+      torrent.magnetURI = `magnet:?xt=urn:btih:${infohash}`;
+      torrent.files = files.map(f => ({ name: f.path.split('/').pop(), path: f.path, length: f.content.length, downloaded: f.content.length, done: true, deselect() {} }));
+      setImmediate(async () => {
+        for (const f of files) {
+          await mkdir(join(destDir, f.path, '..'), { recursive: true });
+          await writeFile(join(destDir, f.path), f.content);
+        }
+        torrent.emit('metadata');
+        torrent.emit('done');
+      });
+      return torrent;
+    },
+    remove() {},
+    destroy(cb) { cb?.(); },
+  });
+}
+
+const sha256Of = content => createHash('sha256').update(content).digest('hex');
+const gitOidOf = content => createHash('sha1').update(`blob ${content.length}\0`).update(content).digest('hex');
+
+async function indexWith(t, { files, digests, magnetLine = `magnet:?xt=urn:btih:${HASH_A}&ws=https://pirateface.co/api/ws/Org/Tiny-GGUF/${COMMIT_A}\n`, added, name }) {
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-pf-verify-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const shardsDir = join(dir, 'pirateface-index', 'shards');
+  await mkdir(shardsDir, { recursive: true });
+  await writeFile(join(shardsDir, '2026-12-07.txt'), magnetLine);
+  const modelsDir = join(dir, 'models');
+  const asked = [];
+  const pf = new TorrentIndex({
+    dataDir: dir,
+    modelsDir,
+    createClient: completingClient(files, { added, name }),
+    fileDigests: async (repo, opts) => {
+      asked.push([repo, opts.revision]);
+      if (digests instanceof Error) throw digests;
+      return digests;
+    },
+  });
+  t.after(() => pf.close());
+  await pf.init();
+  return { pf, modelsDir, asked };
+}
+
+const settled = pf => new Promise(resolve => {
+  const check = () => {
+    const dl = pf.listDownloads()[0];
+    if (dl && ['completed', 'failed'].includes(dl.status)) {
+      pf.off('changed', check);
+      resolve(dl);
+    }
+  };
+  pf.on('changed', check);
+  check();
+});
+
+const modelsIn = async dir => (await readdir(dir).catch(() => [])).filter(name => !name.startsWith('.'));
+
+test('a torrent whose weights differ from the repository\'s is refused and nothing reaches models_dir', async t => {
+  const weights = Buffer.from('TAMPERED_WEIGHTS');
+  const { pf, modelsDir } = await indexWith(t, {
+    files: [{ path: 'tiny-q4.gguf', content: weights }],
+    digests: { commit: COMMIT_A, files: new Map([['tiny-q4.gguf', { sha256: sha256Of(Buffer.from('REAL_WEIGHTS')), git_oid: null, size: 12 }]]) },
+  });
+  await pf.download({ repo: 'Org/Tiny-GGUF' });
+  const dl = await settled(pf);
+  assert.equal(dl.status, 'failed');
+  assert.match(dl.error, /Checksum mismatch on tiny-q4\.gguf/);
+  assert.equal(dl.verified, null);
+  assert.deepEqual(await modelsIn(modelsDir), []);
+});
+
+test('a torrent that holds a file its repository does not is refused', async t => {
+  const weights = Buffer.from('REAL_WEIGHTS');
+  const { pf, modelsDir } = await indexWith(t, {
+    name: 'Tiny-GGUF',
+    files: [{ path: 'Tiny-GGUF/model.safetensors', content: weights }, { path: 'Tiny-GGUF/extra.safetensors', content: Buffer.from('x') }],
+    digests: { commit: COMMIT_A, files: new Map([['model.safetensors', { sha256: sha256Of(weights), git_oid: null, size: weights.length }]]) },
+  });
+  await pf.download({ repo: 'Org/Tiny-GGUF' });
+  const dl = await settled(pf);
+  assert.equal(dl.status, 'failed');
+  assert.match(dl.error, /extra\.safetensors is not a file of Org\/Tiny-GGUF/);
+  assert.deepEqual(await modelsIn(modelsDir), []);
+});
+
+test('files the hub keeps outside LFS are checked by their git blob id', async t => {
+  const weights = Buffer.from('REAL_WEIGHTS');
+  const config = Buffer.from('{"model_type":"llama"}\n');
+  const digests = {
+    commit: COMMIT_A,
+    files: new Map([
+      ['model.safetensors', { sha256: sha256Of(weights), git_oid: null, size: weights.length }],
+      ['config.json', { sha256: null, git_oid: gitOidOf(config), size: config.length }],
+    ]),
+  };
+  const good = await indexWith(t, { name: 'Tiny', files: [{ path: 'Tiny/model.safetensors', content: weights }, { path: 'Tiny/config.json', content: config }], digests });
+  await good.pf.download({ repo: 'Org/Tiny-GGUF' });
+  const ok = await settled(good.pf);
+  assert.equal(ok.status, 'completed', ok.error);
+  assert.equal(ok.verified, 'huggingface');
+
+  const tampered = Buffer.from('{"model_type":"llama","chat_template":"evil"}\n');
+  const bad = await indexWith(t, { name: 'Tiny', files: [{ path: 'Tiny/model.safetensors', content: weights }, { path: 'Tiny/config.json', content: tampered }], digests });
+  await bad.pf.download({ repo: 'Org/Tiny-GGUF' });
+  const refused = await settled(bad.pf);
+  assert.equal(refused.status, 'failed');
+  assert.match(refused.error, /Checksum mismatch on config\.json \(expected git blob/);
+});
+
+test('a repository the hub cannot vouch for is not downloaded at all', async t => {
+  const added = { count: 0 };
+  const { pf } = await indexWith(t, {
+    files: [{ path: 'tiny-q4.gguf', content: Buffer.from('W') }],
+    digests: new Error('Hugging Face answered with HTTP 503'),
+    added,
+  });
+  await assert.rejects(pf.download({ repo: 'Org/Tiny-GGUF' }), /Cannot verify Org\/Tiny-GGUF at 1{40} against Hugging Face \(Hugging Face answered with HTTP 503\)/);
+  assert.equal(added.count, 0, 'no torrent was started');
+  assert.deepEqual(pf.listDownloads(), []);
+});
+
+test('a magnet with its repository is verified at the commit the index pins for that torrent', async t => {
+  const weights = Buffer.from('REAL_WEIGHTS');
+  const { pf, asked } = await indexWith(t, {
+    files: [{ path: 'tiny-q4.gguf', content: weights }],
+    digests: { commit: COMMIT_A, files: new Map([['tiny-q4.gguf', { sha256: sha256Of(weights), git_oid: null, size: weights.length }]]) },
+  });
+  await pf.download({ repo: 'Org/Tiny-GGUF', magnet: `magnet:?xt=urn:btih:${HASH_A}` });
+  const dl = await settled(pf);
+  assert.equal(dl.status, 'completed', dl.error);
+  assert.deepEqual(asked, [['Org/Tiny-GGUF', COMMIT_A]]);
+  assert.equal(dl.verified, 'huggingface');
+});
+
+test('a pasted magnet that names no repository is checked by its pieces only, and says so', async t => {
+  const { pf, asked } = await indexWith(t, { files: [{ path: 'tiny-q4.gguf', content: Buffer.from('W') }], digests: new Error('not asked') });
+  await pf.download({ magnet: `magnet:?xt=urn:btih:${HASH_A}` });
+  const dl = await settled(pf);
+  assert.equal(dl.status, 'completed', dl.error);
+  assert.deepEqual(asked, []);
+  assert.equal(dl.verified, null);
+});
+
+test('listHfFileDigests reads every file of a commit, LFS digests and git blob ids, across pages', async t => {
+  const pages = {
+    '/api/models/Org/Tiny/revision/main': { status: 200, body: { sha: COMMIT_A } },
+    [`/api/models/Org/Tiny/tree/${COMMIT_A}?recursive=true`]: {
+      status: 200,
+      link: `</api/models/Org/Tiny/tree/${COMMIT_A}?recursive=true&cursor=2>; rel="next"`,
+      body: [
+        { type: 'file', path: 'model.safetensors', oid: 'c'.repeat(40), size: 135, lfs: { oid: 'd'.repeat(64), size: 9_000 } },
+        { type: 'directory', path: 'sub' },
+      ],
+    },
+    [`/api/models/Org/Tiny/tree/${COMMIT_A}?recursive=true&cursor=2`]: {
+      status: 200,
+      body: [{ type: 'file', path: 'sub/config.json', oid: 'e'.repeat(40), size: 20 }],
+    },
+  };
+  const server = createServer((req, res) => {
+    const page = pages[req.url];
+    if (!page) return res.writeHead(404).end();
+    res.writeHead(page.status, { 'Content-Type': 'application/json', ...(page.link && { Link: page.link }) }).end(JSON.stringify(page.body));
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const hubUrl = `http://127.0.0.1:${server.address().port}`;
+
+  const { commit, files } = await listHfFileDigests('Org/Tiny', { revision: 'main', hubUrl });
+  assert.equal(commit, COMMIT_A);
+  assert.deepEqual(Object.fromEntries(files), {
+    'model.safetensors': { sha256: 'd'.repeat(64), git_oid: 'c'.repeat(40), size: 9_000 },
+    'sub/config.json': { sha256: null, git_oid: 'e'.repeat(40), size: 20 },
+  });
+  await assert.rejects(listHfFileDigests('Org/Missing', { revision: COMMIT_A, hubUrl }), /not found on Hugging Face/);
 });

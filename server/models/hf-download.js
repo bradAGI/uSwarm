@@ -187,6 +187,84 @@ export async function searchHfModels({ query = '', format = 'all', sort = 'downl
   return items;
 }
 
+// The exact commit a revision names: itself when it is one, otherwise what the hub says the branch
+// or tag points at now, or null when the hub does not say.
+async function resolveHfCommit(base, repo, rev, fetchOptions) {
+  if (COMMIT_HEX.test(rev)) return rev;
+  const metaRes = await fetchWithSafeRedirects(`${base}/api/models/${repo}/revision/${encodeURIComponent(rev)}`, fetchOptions);
+  if (metaRes.status === 404) {
+    await metaRes.body?.cancel();
+    throw new TransferError(404, `Repository ${repo} not found on Hugging Face`);
+  }
+  if (metaRes.status === 401 || metaRes.status === 403) {
+    await metaRes.body?.cancel();
+    throw new TransferError(403, `Repository ${repo} is gated or private on Hugging Face`);
+  }
+  if (metaRes.ok) {
+    const meta = await readBoundedJson(metaRes, MAX_TREE_BYTES);
+    if (typeof meta?.sha === 'string' && COMMIT_HEX.test(meta.sha)) return meta.sha;
+    return null;
+  }
+  await metaRes.body?.cancel();
+  return null;
+}
+
+// Most pages of a recursive tree listing followed, and most files kept: far more than any model
+// repository holds, and a bound on what a hub can make the node read.
+const MAX_TREE_PAGES = 20;
+const MAX_DIGEST_FILES = 10_000;
+const GIT_OID_HEX = /^[0-9a-f]{40}$/;
+
+// The next page of a hub listing, from its `Link: <url>; rel="next"` header, or null.
+const nextPageOf = response => response.headers.get('link')?.match(/<([^>]+)>\s*;\s*rel="next"/)?.[1] ?? null;
+
+// What Hugging Face says each file of `repo` at `revision` holds, for checking files that arrived
+// another way (BitTorrent). Every file of the repository, nested ones included, by its path in the
+// repository: `sha256` for a file kept in LFS (the official digest of its content), `git_oid` for
+// any file (the git blob id, the SHA-1 of "blob <size>\0" and the content), and `size`. The
+// revision is resolved to its commit first, so the answer describes one fixed set of files.
+// Throws TransferError when the hub cannot answer; nothing is guessed.
+export async function listHfFileDigests(repo, { revision = 'main', hubUrl = HUB_URL, signal = null } = {}) {
+  if (!isRepoId(repo)) throw new TransferError(400, 'Invalid Hugging Face repository id (expected org/name)');
+  const rev = validateRevision(revision);
+  const base = hubUrl.replace(/\/+$/, '');
+  const fetchOptions = { baseOrigin: new URL(base).origin, allowLoopback: isPrivateHost(new URL(base).hostname), signal, timeoutMs: TREE_TIMEOUT_MS };
+  const commit = await resolveHfCommit(base, repo, rev, fetchOptions);
+  if (!commit) throw new TransferError(502, `Hugging Face did not say which commit ${repo} at ${rev} is`);
+
+  const files = new Map();
+  let url = `${base}/api/models/${repo}/tree/${commit}?recursive=true`;
+  for (let page = 0; url; page++) {
+    if (page >= MAX_TREE_PAGES) throw new TransferError(502, `The file list of ${repo} is longer than ${MAX_TREE_PAGES} pages`);
+    const res = await fetchWithSafeRedirects(url, fetchOptions);
+    if (res.status === 404) {
+      await res.body?.cancel();
+      throw new TransferError(404, `Repository ${repo} at ${rev} not found on Hugging Face`);
+    }
+    if (res.status === 401 || res.status === 403) {
+      await res.body?.cancel();
+      throw new TransferError(403, `Repository ${repo} is gated or private on Hugging Face`);
+    }
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw new TransferError(502, `Hugging Face answered with HTTP ${res.status}`);
+    }
+    const next = nextPageOf(res);
+    const entries = await readBoundedJson(res, MAX_TREE_BYTES);
+    if (!Array.isArray(entries)) throw new TransferError(502, 'Unexpected tree format from Hugging Face');
+    for (const entry of entries) {
+      if (!entry || entry.type !== 'file' || typeof entry.path !== 'string') continue;
+      const sha256 = typeof entry.lfs?.oid === 'string' && SHA256_HEX.test(entry.lfs.oid) ? entry.lfs.oid : null;
+      const gitOid = typeof entry.oid === 'string' && GIT_OID_HEX.test(entry.oid) ? entry.oid : null;
+      const size = Number.isSafeInteger(entry.lfs?.size) ? entry.lfs.size : (Number.isSafeInteger(entry.size) ? entry.size : null);
+      files.set(entry.path, { sha256, git_oid: gitOid, size });
+      if (files.size > MAX_DIGEST_FILES) throw new TransferError(502, `${repo} lists more than ${MAX_DIGEST_FILES} files`);
+    }
+    url = next ? new URL(next, base).href : null;
+  }
+  return { commit, files };
+}
+
 // Lists safe top-level model/config/tokenizer files in a Hugging Face repository at `revision`.
 export async function listHfRepoFiles(repo, { revision = 'main', hubUrl = HUB_URL, signal = null } = {}) {
   if (!isRepoId(repo)) throw new TransferError(400, 'Invalid Hugging Face repository id (expected org/name)');
@@ -196,26 +274,7 @@ export async function listHfRepoFiles(repo, { revision = 'main', hubUrl = HUB_UR
   const allowLoopback = isPrivateHost(new URL(base).hostname);
 
   // Resolve exact commit SHA when revision is 'main', plus tree listing with official LFS SHA-256 OIDs.
-  let commit = COMMIT_HEX.test(rev) ? rev : null;
-  if (!commit) {
-    const metaRes = await fetchWithSafeRedirects(`${base}/api/models/${repo}/revision/${encodeURIComponent(rev)}`, {
-      baseOrigin, allowLoopback, signal, timeoutMs: TREE_TIMEOUT_MS,
-    });
-    if (metaRes.status === 404) {
-      await metaRes.body?.cancel();
-      throw new TransferError(404, `Repository ${repo} not found on Hugging Face`);
-    }
-    if (metaRes.status === 401 || metaRes.status === 403) {
-      await metaRes.body?.cancel();
-      throw new TransferError(403, `Repository ${repo} is gated or private on Hugging Face`);
-    }
-    if (metaRes.ok) {
-      const meta = await readBoundedJson(metaRes, MAX_TREE_BYTES);
-      if (typeof meta?.sha === 'string' && COMMIT_HEX.test(meta.sha)) commit = meta.sha;
-    } else {
-      await metaRes.body?.cancel();
-    }
-  }
+  const commit = await resolveHfCommit(base, repo, rev, { baseOrigin, allowLoopback, signal, timeoutMs: TREE_TIMEOUT_MS });
 
   const treeRes = await fetchWithSafeRedirects(`${base}/api/models/${repo}/tree/${encodeURIComponent(commit ?? rev)}`, {
     baseOrigin, allowLoopback, signal, timeoutMs: TREE_TIMEOUT_MS,

@@ -5,7 +5,8 @@ import { mkdir, rename, rm } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 
 import { isRepoId } from '../../models/hf-snapshot.js';
-import { isSafeTorrentModelFile, safeModelDirName, safeModelFileName, sha256File } from '../file-safety.js';
+import { isSafeTorrentModelFile, safeModelDirName, safeModelFileName } from '../file-safety.js';
+import { hubDigestsFor, verifyAgainstHub } from './hub-verification.js';
 import { HEX_40, normalizeInfohash, parseRawMagnet } from './magnet-links.js';
 import { hfWebSeedUrl } from './web-seed.js';
 
@@ -24,11 +25,14 @@ export class TorrentDownloads {
   #isPrivacyRelayOnly;
   #isClosed;
   #emitChanged;
+  #fileDigests;
   #downloads = new Map(); // id -> job
 
   // `lookupRepo(repo)` finds a repository in the magnet index; `seed(target)` starts seeding a
   // finished download; `onModelReady({ model_id, path, repo })` is told of every model saved.
-  constructor({ modelsDir, client, throttles, webSeed, hubUrl, lookupRepo, maySeed, seed, onModelReady, isPrivacyRelayOnly, isClosed, emitChanged }) {
+  // `fileDigests(repo, { revision, hubUrl })` is what the hub says the repository holds
+  // (`listHfFileDigests`), which every download naming a repository is checked against.
+  constructor({ modelsDir, client, throttles, webSeed, hubUrl, lookupRepo, maySeed, seed, onModelReady, isPrivacyRelayOnly, isClosed, emitChanged, fileDigests }) {
     this.#modelsDirFn = modelsDir;
     this.#client = client;
     this.#throttles = throttles;
@@ -41,6 +45,7 @@ export class TorrentDownloads {
     this.#isPrivacyRelayOnly = isPrivacyRelayOnly;
     this.#isClosed = isClosed;
     this.#emitChanged = emitChanged;
+    this.#fileDigests = fileDigests;
   }
 
   list() {
@@ -67,6 +72,9 @@ export class TorrentDownloads {
         files_done: job.files_done,
         files_total: job.files_total,
         path: job.saved_path,
+        // 'huggingface' once every file matched the hub's digests; null when only BitTorrent's
+        // piece hashes checked it (a magnet that names no repository).
+        verified: job.verified ?? null,
         error: job.error,
         started_at: job.started_at,
       };
@@ -90,7 +98,9 @@ export class TorrentDownloads {
   }
 
   // Downloads a PirateFace model (by `repo`) OR any raw `magnet:?` URI via native BitTorrent
-  // directly into `models_dir`, verifies SHA-256 checksums, and seeds it automatically.
+  // directly into `models_dir`, and seeds it automatically. A download that names a repository is
+  // checked file by file against Hugging Face's digests at the commit the index pins
+  // (hub-verification.js); a pasted magnet alone is only checked by BitTorrent's piece hashes.
   async download({ repo = null, magnet = null, filename = null } = {}) {
     if (this.#isClosed()) throw new Error('PirateFace manager is closed');
     if (this.#isPrivacyRelayOnly()) {
@@ -101,7 +111,6 @@ export class TorrentDownloads {
     let displayName = null;
     let resolvedRepo = null;
     let resolvedRevision = 'main';
-    let expectedSha = new Map();
     let initialSeeders = null;
     let initialLeechers = null;
 
@@ -111,7 +120,13 @@ export class TorrentDownloads {
       sourceInput = parsed.magnet;
       infohash = parsed.infohash;
       displayName = repo || parsed.name;
-      if (repo && isRepoId(repo)) resolvedRepo = repo;
+      if (repo && isRepoId(repo)) {
+        resolvedRepo = repo;
+        // The commit to verify against is the one the index pins for this very torrent.
+        const info = await this.#lookupRepo(repo);
+        const indexed = info && (normalizeInfohash(info.infohash) || parseRawMagnet(info.magnet || '')?.infohash);
+        if (indexed === infohash && info.revision && HEX_40.test(info.revision)) resolvedRevision = info.revision.toLowerCase();
+      }
     } else if (repo) {
       const clean = String(repo).trim();
       if (!isRepoId(clean)) throw new Error(`Invalid repository id: ${clean}`);
@@ -135,6 +150,11 @@ export class TorrentDownloads {
     if (existingJob && ['metadata', 'downloading', 'verifying', 'seeding'].includes(existingJob.status)) {
       return this.list().find(d => d.model_id === jobId);
     }
+
+    // Asked before anything is downloaded: a repository the hub cannot vouch for is not fetched.
+    const digests = resolvedRepo
+      ? await hubDigestsFor(resolvedRepo, resolvedRevision, { hubUrl: this.#hubUrl, fileDigests: this.#fileDigests })
+      : null;
 
     const modelsDir = this.#modelsDirFn();
     await mkdir(modelsDir, { recursive: true });
@@ -279,17 +299,15 @@ export class TorrentDownloads {
           return full;
         };
 
-        // Verify SHA-256 for any file listed with a digest from PirateFace.
-        for (const f of files) {
-          const full = safeStageFile(f.path);
-          const norm = String(f.path || '').replace(/\\/g, '/');
-          const expected = expectedSha.get(norm) || expectedSha.get(basename(norm));
-          if (expected) {
-            const actual = await sha256File(full);
-            if (actual !== expected) {
-              throw new Error(`Checksum mismatch on ${basename(norm)} (expected ${expected.slice(0, 12)}…, got ${actual.slice(0, 12)}…)`);
-            }
-          }
+        // Every file against the hub's digests, when the download names a repository.
+        if (digests) {
+          await verifyAgainstHub(files, {
+            digests,
+            repo: resolvedRepo,
+            torrentName: torrent.name,
+            stagedPathOf: f => safeStageFile(f.path),
+          });
+          job.verified = 'huggingface';
         }
 
         // Move verified model into `models_dir` so Sidecar's ModelLibrary & engines pick it up immediately.

@@ -62,6 +62,8 @@ export class TorrentIndex extends EventEmitter {
     createDht = null,
     udpScraper = null,
     hubUrl = HUB_URL,
+    // What the hub says a repository holds (listHfFileDigests by default); tests give their own.
+    fileDigests = undefined,
   }) {
     super();
     const root = resolve(dataDir);
@@ -106,6 +108,7 @@ export class TorrentIndex extends EventEmitter {
       isPrivacyRelayOnly,
       isClosed,
       emitChanged,
+      fileDigests,
     });
     this.#seeds = new TorrentSeeds({
       seedsRoot: join(root, 'pirateface-seeds'),
