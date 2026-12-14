@@ -19,7 +19,7 @@ DEFAULT_VERSION="v3.1.0"
 DEFAULT_REPO="https://github.com/bradAGI/uswarm.git"
 MIN_NODE_MAJOR=22
 # What a node needs at run time; tests, docs and the desktop shell stay behind.
-APP_FILES="package.json package-lock.json index.html icon.svg splash-hero.jpg splash-hero-light.jpg splash-how.jpg splash-how-light.jpg splash-step2.jpg splash-step2-light.jpg splash-step3.jpg splash-step3-light.jpg lib server workers"
+APP_FILES="package.json package-lock.json public lib server workers"
 SERVICE_USER="sidecar"
 SYSTEMD_UNIT="sidecar.service"
 LAUNCHD_LABEL="app.sidecar.node"

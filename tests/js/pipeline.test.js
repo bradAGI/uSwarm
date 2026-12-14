@@ -860,6 +860,7 @@ test('pipeline-env: detects RTX 3090 on Windows, MLX on Apple Silicon, picks uv 
   const macMlx = await detectPipelineHardware({ platform: 'darwin', arch: 'arm64' });
   assert.equal(macMlx.profile, 'mlx');
   assert.ok(macMlx.packages.includes('mlx-lm'));
+  assert.ok(macMlx.packages.includes('torch'));
 
   // 3. Full zero-CLI install -> probe -> uninstall lifecycle on mocked Windows RTX 3090
   const dir = await mkdtemp(join(tmpdir(), 'sidecar-penv-'));
@@ -1557,4 +1558,166 @@ test('recommendedMicrobatchDepth auto-scales WAN pipeline depth D=ceil(RTT/stage
   // Bounded by activeUsers/2 and maxDepth=6
   assert.equal(recommendedMicrobatchDepth({ ringRttMs: 80, stageMs: 25, activeUsers: 6, stageCount: 2 }), 3);
   assert.equal(recommendedMicrobatchDepth({ ringRttMs: 200, stageMs: 15, activeUsers: 64, stageCount: 2 }), 6);
+});
+
+test('resumable shard downloads preserve .part on abort and resume via HTTP 206 Range without re-downloading prior bytes', async () => {
+  const { ensureStageShards } = await import('../../server/pipeline-shards.js');
+  const { readFile } = await import('node:fs/promises');
+  const dir = await mkdtemp(join(tmpdir(), 'sidecar-resume-shard-'));
+  try {
+    const fullShard = Buffer.alloc(16 * 1024);
+    for (let i = 0; i < fullShard.length; i++) fullShard[i] = i & 0xff;
+    const cfgBuf = Buffer.from(JSON.stringify({ num_hidden_layers: 4, hidden_size: 32 }));
+    const idxBuf = Buffer.from(JSON.stringify({
+      weight_map: {
+        'model.embed_tokens.weight': 'model-00001-of-00002.safetensors',
+        'model.layers.0.weight': 'model-00001-of-00002.safetensors',
+        'model.layers.1.weight': 'model-00002-of-00002.safetensors',
+      },
+    }));
+    // Pre-populate a 6 KB `.part` file as if app was closed mid-download
+    const partialBytes = 6 * 1024;
+    await writeFile(join(dir, 'model-00001-of-00002.safetensors.part'), fullShard.subarray(0, partialBytes));
+
+    const rangeHeadersSeen = [];
+    const fetchFn = async (url, init = {}) => {
+      const path = String(url);
+      const method = (init.method || 'GET').toUpperCase();
+      if (path.endsWith('/config.json')) {
+        return new Response(cfgBuf, { status: 200, headers: { 'content-length': String(cfgBuf.length) } });
+      }
+      if (path.endsWith('/model.safetensors.index.json')) {
+        return new Response(idxBuf, { status: 200, headers: { 'content-length': String(idxBuf.length) } });
+      }
+      if (path.endsWith('/model-00001-of-00002.safetensors')) {
+        if (method === 'HEAD') {
+          return new Response(null, { status: 200, headers: { 'content-length': String(fullShard.length) } });
+        }
+        const range = init.headers?.range || init.headers?.Range || '';
+        rangeHeadersSeen.push(range);
+        const m = /^bytes=(\d+)-$/.exec(range);
+        if (m) {
+          const start = Number(m[1]);
+          const slice = fullShard.subarray(start);
+          return new Response(slice, {
+            status: 206,
+            headers: {
+              'content-length': String(slice.length),
+              'content-range': `bytes ${start}-${fullShard.length - 1}/${fullShard.length}`,
+            },
+          });
+        }
+        return new Response(fullShard, { status: 200, headers: { 'content-length': String(fullShard.length) } });
+      }
+      return new Response('not found', { status: 404 });
+    };
+
+    const progressEvents = [];
+    const res = await ensureStageShards({
+      repo: 'TestOrg/ResumeModel',
+      revision: 'main',
+      targetDir: dir,
+      startLayer: 0,
+      endLayer: 1,
+      numLayers: 4,
+      fetchFn,
+      onProgress: p => progressEvents.push(p),
+    });
+    assert.deepEqual(rangeHeadersSeen, [`bytes=${partialBytes}-`]);
+    assert.ok(res.downloaded.includes('model-00001-of-00002.safetensors'));
+    const finalBuf = await readFile(join(dir, 'model-00001-of-00002.safetensors'));
+    assert.equal(Buffer.compare(finalBuf, fullShard), 0);
+    // First progress event immediately reflects resumed bytes from disk!
+    assert.equal(progressEvents[0].bytes_done, partialBytes);
+    assert.equal(progressEvents[0].bytes_total, fullShard.length);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('SocketFrameClient custom closeMessage reports real worker exit reason & lean shielded split caps local layers', async () => {
+  const { SocketFrameClient, computeShieldedLayerSplits } = await import('../../server/pipeline-wire.js');
+  const { EventEmitter } = await import('node:events');
+  const fakeSock = Object.assign(new EventEmitter(), {
+    write() {},
+    destroy() {},
+    end() {},
+  });
+  const client = new SocketFrameClient(fakeSock, {
+    closeMessage: () => 'Stage worker stopped (signal SIGKILL (out of memory or terminated)): CUDA OOM',
+  });
+  const pending = client.request(OP_FORWARD, {});
+  fakeSock.emit('close');
+  await assert.rejects(pending, /SIGKILL.*CUDA OOM/);
+
+  const lean = computeShieldedLayerSplits(40, [
+    { vram_mb: 12000, bandwidth_gbps: 400 },
+    { vram_mb: 22000, bandwidth_gbps: 300 },
+    { vram_mb: 22000, bandwidth_gbps: 300 },
+  ], { minHeadLayers: 1, minTailLayers: 1, maxLocalLayers: 2 });
+  assert.deepEqual(lean.head, { start_layer: 0, end_layer: 1 });
+  assert.deepEqual(lean.tail, { start_layer: 39, end_layer: 40 });
+  assert.equal(lean.middles.reduce((s, m) => s + (m.end_layer - m.start_layer), 0), 38);
+});
+
+test('All-Cloud mode (pipeline_all_cloud): runs 0 layers locally, delegates stage 0 + tokenizer to cloud helper, and streams chat cleanly', async t => {
+  const relay = await startRelay(t);
+  const cacheDir = await mkdtemp(join(tmpdir(), 'sidecar-allcloud-'));
+  t.after(() => rm(cacheDir, { recursive: true, force: true }));
+  const snapshotDir = await createFakeSnapshot(cacheDir, 'TestOrg/Cloud-70B', 'feedface87654321', 30);
+
+  const cloud1 = await startNode(t, { ...ALONE, nostr_relays: [relay.url], nickname: 'Cloud1', pipeline_helper: true }, undefined, {
+    pipelineWorkerCommand: MOCK_WORKER,
+    hfCacheDir: cacheDir,
+  });
+  const cloud2 = await startNode(t, { ...ALONE, nostr_relays: [relay.url], nickname: 'Cloud2', pipeline_helper: true }, undefined, {
+    pipelineWorkerCommand: MOCK_WORKER,
+    hfCacheDir: cacheDir,
+  });
+  // Coordinator intentionally has NO pipelineWorkerCommand (would fail if it tried to spawn a local worker!).
+  const local = await startNode(t, {
+    ...ALONE,
+    nostr_relays: [relay.url],
+    nickname: 'LocalLaptop',
+    pipeline_model_dir: snapshotDir,
+    pipeline_all_cloud: true,
+    pipeline_shielded: false,
+  }, undefined, {
+    pipelineWorkerCommand: ['__should_never_spawn_local_worker__'],
+    hfCacheDir: cacheDir,
+  });
+
+  const c1Id = cloud1.sidecar.peerId;
+  const c2Id = cloud2.sidecar.peerId;
+  await stateWhen(local, s => s.peers.some(p => p.peer_id === c1Id) && s.peers.some(p => p.peer_id === c2Id));
+  await stateWhen(cloud1, s => s.peers.some(p => p.peer_id === c2Id));
+
+  for (const h of [cloud1, cloud2]) {
+    await request(h, 'POST', '/api/cluster/pairing', {});
+    const code = h.sidecar.state().cluster.pairing.code;
+    assert.equal((await request(local, 'POST', '/api/cluster/pair', { peer_id: h.sidecar.peerId, code })).status, 200);
+  }
+  await request(cloud2, 'POST', '/api/cluster/pairing', {});
+  assert.equal((await request(cloud1, 'POST', '/api/cluster/pair', { peer_id: c2Id, code: cloud2.sidecar.state().cluster.pairing.code })).status, 200);
+  await request(local, 'PUT', '/api/settings', { pipeline_helpers: [c1Id, c2Id] });
+
+  const started = await request(local, 'POST', '/api/pipeline/start', {});
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  assert.equal(started.body.pipeline.all_cloud, true);
+  assert.equal(started.body.pipeline.shielded, false);
+  assert.equal(started.body.pipeline.ring_chained, true);
+  assert.equal(started.body.pipeline.stages.length, 2, 'Zero local stages expected in All-Cloud mode');
+  assert.equal(started.body.pipeline.stages[0].role, 'remote-head');
+  assert.equal(started.body.pipeline.stages[0].start_layer, 0);
+  assert.equal(started.body.pipeline.stages[1].role, 'remote');
+  assert.equal(started.body.pipeline.stages[1].end_layer, 30);
+
+  const resp = await fetch(`${started.body.pipeline.url}/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'TestOrg/Cloud-70B', messages: [{ role: 'user', content: 'hi cloud' }], max_tokens: 16 }),
+  }).then(r => r.json());
+  assert.equal(resp.choices[0].message.content, 'Sidecar runs fast across GPUs!');
+  assert.ok(resp.usage.completion_tokens > 0);
+  assert.equal((await request(local, 'POST', '/api/pipeline/stop', {})).status, 200);
 });

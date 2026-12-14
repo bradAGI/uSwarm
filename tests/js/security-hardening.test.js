@@ -1,0 +1,249 @@
+import assert from 'node:assert/strict';
+import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+
+import { verifyReleaseManifestSignature } from '../../desktop/mac-updater.js';
+import { createHttpServer } from '../../server/http.js';
+import {
+  bucketPromptWithDecoys,
+  privacyShieldProfile,
+  sanitizedWorkerEnv,
+  validateRemoteShardOrigin,
+  validateRemoteShardPath,
+} from '../../server/pipeline-cluster.js';
+import { computeShieldedLayerSplits } from '../../server/pipeline-wire.js';
+import { PirateFaceManager } from '../../server/pirateface.js';
+import { createSecretBox, ENC_PREFIX } from '../../server/secret-box.js';
+import { SettingsStore } from '../../server/settings.js';
+
+test('helper shard origin blocks SSRF and allows only huggingface.co in production', () => {
+  assert.equal(validateRemoteShardOrigin(null), undefined);
+  assert.equal(validateRemoteShardOrigin('https://huggingface.co'), 'https://huggingface.co');
+  assert.equal(validateRemoteShardOrigin('https://huggingface.co/'), 'https://huggingface.co');
+  assert.throws(() => validateRemoteShardOrigin('http://169.254.169.254/latest/meta-data'), /Untrusted shard_origin refused/);
+  assert.throws(() => validateRemoteShardOrigin('http://192.168.1.1:8080'), /Untrusted shard_origin refused/);
+  assert.throws(() => validateRemoteShardOrigin('https://evil.example.com'), /Untrusted shard_origin refused/);
+  assert.throws(() => validateRemoteShardOrigin('http://127.0.0.1:9999'), /Untrusted shard_origin refused/);
+  assert.equal(
+    validateRemoteShardOrigin('http://127.0.0.1:9999', { allowLocalTestOrigin: true }),
+    'http://127.0.0.1:9999',
+  );
+});
+
+test('helper shard path blocks directory traversal in repo and revision', () => {
+  const base = '/tmp/uswarm-shards';
+  const ok = validateRemoteShardPath(base, 'Qwen/Qwen3-0.6B', 'main');
+  assert.equal(ok.cleanRepo, 'Qwen/Qwen3-0.6B');
+  assert.equal(ok.cleanRev, 'main');
+  assert.ok(ok.targetDir.startsWith('/tmp/uswarm-shards/'));
+  assert.throws(() => validateRemoteShardPath(base, '../etc/passwd', 'main'), /Invalid repository id/);
+  assert.throws(() => validateRemoteShardPath(base, 'Qwen/Qwen3-0.6B', '../../.ssh'), /Invalid|revision/i);
+  assert.throws(() => validateRemoteShardPath(base, 'Qwen/Qwen3-0.6B', 'a/b'), /Invalid|revision/i);
+  assert.throws(() => validateRemoteShardPath(base, 'Qwen/..', 'main'), /Invalid repository id/);
+});
+
+test('worker subprocess env strips ambient secrets while preserving GPU/HF runtime vars', () => {
+  const env = sanitizedWorkerEnv({ SIDECAR_TEST_FLAG: '1' }, {
+    PATH: '/usr/bin:/bin',
+    HOME: '/Users/alice',
+    CUDA_VISIBLE_DEVICES: '0',
+    HF_HOME: '/Users/alice/.cache/huggingface',
+    GITHUB_TOKEN: 'ghp_super_secret',
+    AWS_SECRET_ACCESS_KEY: 'aws_secret',
+    OPENAI_API_KEY: 'sk-secret',
+    ANTHROPIC_API_KEY: 'sk-ant-secret',
+    SSH_AUTH_SOCK: '/tmp/ssh-agent.sock',
+    DATABASE_URL: 'postgres://secret',
+  });
+  assert.equal(env.PATH, '/usr/bin:/bin');
+  assert.equal(env.HOME, '/Users/alice');
+  assert.equal(env.CUDA_VISIBLE_DEVICES, '0');
+  assert.equal(env.HF_HOME, '/Users/alice/.cache/huggingface');
+  assert.equal(env.SIDECAR_TEST_FLAG, '1');
+  assert.equal(env.GITHUB_TOKEN, undefined);
+  assert.equal(env.AWS_SECRET_ACCESS_KEY, undefined);
+  assert.equal(env.OPENAI_API_KEY, undefined);
+  assert.equal(env.ANTHROPIC_API_KEY, undefined);
+  assert.equal(env.SSH_AUTH_SOCK, undefined);
+  assert.equal(env.DATABASE_URL, undefined);
+});
+
+test('PirateFace blocks downloads and DHT scrapes when privacy_relay_only is active', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-pf-privacy-'));
+  let dhtCreated = 0;
+  try {
+    const pf = new PirateFaceManager({
+      dataDir: dir,
+      modelsDir: () => join(dir, 'models'),
+      isPrivacyRelayOnly: () => true,
+      createDht: () => { dhtCreated++; return { on() {}, destroy(cb) { cb?.(); } }; },
+    });
+    pf.queueDhtScrape(['0123456789abcdef0123456789abcdef01234567']);
+    await new Promise(r => setTimeout(r, 30));
+    assert.equal(dhtCreated, 0, 'DHT must never be initialized in privacy_relay_only mode');
+    await assert.rejects(
+      () => pf.download({ infohash: '0123456789abcdef0123456789abcdef01234567' }),
+      /relay-only|privacy/i,
+    );
+    await pf.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Shielded Privacy+ tiers enforce deeper Head & Tail local layers and 32-token decoy bucketing', () => {
+  const enhanced = privacyShieldProfile('enhanced');
+  const maximum = privacyShieldProfile('maximum');
+  assert.equal(enhanced.minHeadLayers, 4);
+  assert.equal(enhanced.minTailLayers, 2);
+  assert.equal(enhanced.noiseStd, 0.015);
+  assert.equal(enhanced.forceRelayOnly, false);
+
+  assert.equal(maximum.minHeadLayers, 6);
+  assert.equal(maximum.minTailLayers, 3);
+  assert.equal(maximum.noiseStd, 0.035);
+  assert.equal(maximum.forceRelayOnly, true);
+
+  const profiles = [{ vram_mb: 16384 }, { vram_mb: 24576 }];
+  const planEnh = computeShieldedLayerSplits(32, profiles, {
+    minHeadLayers: enhanced.minHeadLayers,
+    minTailLayers: enhanced.minTailLayers,
+  });
+  assert.ok(planEnh.head.end_layer - planEnh.head.start_layer >= 4);
+  assert.ok(planEnh.tail.end_layer - planEnh.tail.start_layer >= 2);
+  assert.equal(planEnh.middles[0].start_layer, planEnh.head.end_layer);
+  assert.equal(planEnh.middles[0].end_layer, planEnh.tail.start_layer);
+
+  const planMax = computeShieldedLayerSplits(32, profiles, {
+    minHeadLayers: maximum.minHeadLayers,
+    minTailLayers: maximum.minTailLayers,
+  });
+  assert.ok(planMax.head.end_layer - planMax.head.start_layer >= 6);
+  assert.ok(planMax.tail.end_layer - planMax.tail.start_layer >= 3);
+
+  const prompt = [10, 20, 30, 40, 50];
+  const eos = new Set([2, 151645]);
+  const b = bucketPromptWithDecoys(prompt, 32, { eosIds: eos, vocabSize: 1000 });
+  assert.equal(b.tokens.length, 32);
+  assert.equal(b.padCount, 27);
+  assert.equal(b.samplePos, 4);
+  assert.deepEqual(b.tokens.slice(0, 5), prompt);
+  assert.ok(b.tokens.slice(5).every(t => t >= 1 && t < 1000 && !eos.has(t)));
+
+  // Already a multiple of 32 -> 0 padding.
+  const exact = bucketPromptWithDecoys(Array.from({ length: 32 }, (_, i) => i + 1), 32);
+  assert.equal(exact.padCount, 0);
+  assert.equal(exact.tokens.length, 32);
+  assert.equal(exact.samplePos, 31);
+});
+
+test('OS Keychain secret-box seals engine_keys on disk and unseals transparently in memory', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'uswarm-secret-box-'));
+  try {
+    // Mock Electron safeStorage provider (simple reversible XOR transform for deterministic test).
+    const mockSafeStorage = {
+      isEncryptionAvailable: () => true,
+      encryptString: text => Buffer.from(text, 'utf8').map(b => b ^ 0x5a),
+      decryptString: buf => Buffer.from(buf.map(b => b ^ 0x5a)).toString('utf8'),
+    };
+    const box = createSecretBox(mockSafeStorage);
+    const settingsPath = join(dir, 'settings.json');
+    const store = await SettingsStore.open(settingsPath, { secretBox: box });
+    await store.update({
+      engines: ['http://127.0.0.1:11434'],
+      engine_keys: { 'http://127.0.0.1:11434': 'sk-my-local-engine-secret' },
+    });
+    // In memory, value is plaintext.
+    assert.equal(store.get('engine_keys')['http://127.0.0.1:11434'], 'sk-my-local-engine-secret');
+    // On disk, value is encrypted with enc:v1: prefix and does NOT contain plaintext!
+    const rawOnDisk = await readFile(settingsPath, 'utf8');
+    assert.ok(!rawOnDisk.includes('sk-my-local-engine-secret'));
+    const parsed = JSON.parse(rawOnDisk);
+    assert.ok(parsed.engine_keys['http://127.0.0.1:11434'].startsWith(ENC_PREFIX));
+
+    // Re-opening decrypts transparently.
+    const reopened = await SettingsStore.open(settingsPath, { secretBox: box });
+    assert.equal(reopened.get('engine_keys')['http://127.0.0.1:11434'], 'sk-my-local-engine-secret');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Ed25519 release manifest signature verification accepts authentic feed and rejects tampering', () => {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const pubPem = publicKey.export({ type: 'spki', format: 'pem' }).toString('utf8');
+  const manifest = 'version: 3.2.0\nfiles:\n  - url: uSwarm-3.2.0-arm64-mac.zip\n    sha512: ' + 'A'.repeat(86) + '==\n';
+  const sigBase64 = cryptoSign(null, Buffer.from(manifest, 'utf8'), privateKey).toString('base64');
+
+  assert.equal(verifyReleaseManifestSignature(manifest, sigBase64, pubPem), true);
+  assert.equal(verifyReleaseManifestSignature(manifest + '\n# tampered', sigBase64, pubPem), false);
+  assert.equal(verifyReleaseManifestSignature(manifest, 'invalid-base64', pubPem), false);
+  assert.equal(verifyReleaseManifestSignature(manifest, sigBase64, 'not-a-pem'), false);
+});
+
+test('HTTP server serves strict CSP without unsafe-inline scripts and serves /boot.js and /app.js', async () => {
+  const fakeSidecar = { on() {}, off() {}, state: () => ({}) };
+  const server = createHttpServer(fakeSidecar);
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  try {
+    const { port } = server.address();
+    const res = await fetch(`http://127.0.0.1:${port}/`);
+    assert.equal(res.status, 200);
+    const csp = res.headers.get('content-security-policy') || '';
+    assert.match(csp, /script-src 'self'/);
+    assert.ok(!csp.includes("script-src 'self' 'unsafe-inline'"), `CSP still allows unsafe-inline scripts: ${csp}`);
+    assert.match(csp, /object-src 'none'/);
+    const html = await res.text();
+    assert.ok(html.includes('<script src="/boot.js"></script>'));
+    assert.ok(html.includes('<script type="module" src="/app.js"></script>'));
+    assert.ok(!/<script(?:\s+type="module")?>/i.test(html), 'index.html should have no inline <script> blocks');
+
+    const bootRes = await fetch(`http://127.0.0.1:${port}/boot.js`);
+    assert.equal(bootRes.status, 200);
+    const appRes = await fetch(`http://127.0.0.1:${port}/app.js`);
+    assert.equal(appRes.status, 200);
+  } finally {
+    await new Promise(r => server.close(r));
+  }
+});
+
+test('POST/DELETE /api/external-link validates magnet: and uswarm: URIs cleanly', async () => {
+  let stored = null;
+  const fakeSidecar = {
+    on() {},
+    off() {},
+    state: () => ({ pending_link: stored }),
+    receiveExternalLink(url) {
+      if (!url.startsWith('magnet:') && !url.startsWith('uswarm://')) throw new Error('Unsupported link');
+      stored = { id: 'link-1', kind: url.startsWith('magnet:') ? 'magnet' : 'model', uri: url };
+      return stored;
+    },
+    clearExternalLink(id) {
+      if (!id || stored?.id === id) stored = null;
+      return { pending_link: stored };
+    },
+  };
+  const server = createHttpServer(fakeSidecar);
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  try {
+    const { port } = server.address();
+    const res = await fetch(`http://127.0.0.1:${port}/api/external-link`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ url: 'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Qwen3-8B-GGUF' }),
+    });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.kind, 'magnet');
+    assert.equal(stored.id, 'link-1');
+
+    const del = await fetch(`http://127.0.0.1:${port}/api/external-link?id=link-1`, { method: 'DELETE' });
+    assert.equal(del.status, 200);
+    assert.equal(stored, null);
+  } finally {
+    await new Promise(r => server.close(r));
+  }
+});

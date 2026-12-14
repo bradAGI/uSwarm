@@ -5,7 +5,7 @@ RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
   && mkdir -p /data \
   && chown -R node:node /data \
   && chmod 700 /data
-COPY index.html icon.svg ./
+COPY public ./public
 COPY lib lib
 COPY server server
 USER node

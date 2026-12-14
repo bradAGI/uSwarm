@@ -1176,6 +1176,8 @@ class NativeMTPDraftHead(nn.Module):
                 if callable(self.create_compression_mask)
                 else None
             )
+            if comp_mask is not None:
+                comp_mask._uswarm_unpadded_causal = True  # type: ignore[attr-defined]
             out = self.mtp_layer(
                 x,
                 position_embeddings=pos_emb,

@@ -3,9 +3,32 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { app, BrowserWindow, dialog, powerMonitor, shell } from 'electron';
+// When launched detached on macOS (Spotlight, Dock, or `open` after a terminal PTY closes),
+// writing to stdout/stderr can raise EIO/EPIPE/EBADF. Ignore broken-pipe console errors so
+// background log lines never pop an "Uncaught Exception" dialog in Electron's main process.
+const isBrokenStdio = err => ['EIO', 'EPIPE', 'EBADF'].includes(err?.code);
+for (const stream of [process.stdout, process.stderr]) {
+  stream?.on?.('error', err => {
+    if (!isBrokenStdio(err)) throw err;
+  });
+}
+for (const method of ['log', 'info', 'warn', 'error', 'debug']) {
+  const orig = console[method]?.bind(console);
+  if (!orig) continue;
+  console[method] = (...args) => {
+    try { orig(...args); } catch (err) { if (!isBrokenStdio(err)) throw err; }
+  };
+}
+
+import { app, BrowserWindow, dialog, powerMonitor, powerSaveBlocker, safeStorage, shell } from 'electron';
+
+// Prevent macOS App Nap / Chromium background throttling from suspending iroh QUIC sockets
+// and causing ~25s stalls between chat turns when the window is behind another app.
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
 
 import { startSidecar } from '../server/app.js';
+import { createSecretBox } from '../server/secret-box.js';
 import { createMenus } from './menus.js';
 import { Updates } from './updates.js';
 
@@ -37,6 +60,23 @@ let window = null;
 let tray = null;
 // Set once the app is on its way out, when closing the window stops meaning "hide it".
 let quitting = false;
+
+// Capture OS-level magnet: and uswarm: links (cold macOS open-url, Windows/Linux argv, or second-instance)
+// and hand them to the local node as soon as it is ready.
+const isSupportedProtocolUrl = v => typeof v === 'string' && /^(?:magnet:|uswarm:)/i.test(v.trim());
+const extractProtocolUrl = argv => (Array.isArray(argv) ? argv.find(isSupportedProtocolUrl) ?? null : null);
+let queuedExternalUrl = extractProtocolUrl(process.argv);
+let onExternalUrl = null;
+function dispatchExternalUrl(rawUrl) {
+  if (!isSupportedProtocolUrl(rawUrl)) return;
+  const clean = rawUrl.trim();
+  if (onExternalUrl) onExternalUrl(clean);
+  else queuedExternalUrl = clean;
+}
+app.on('open-url', (event, url) => {
+  event.preventDefault();
+  dispatchExternalUrl(url);
+});
 
 function showWindow(appUrl) {
   if (window) {
@@ -98,6 +138,7 @@ function shellFor(updates, { checkForUpdates, installUpdate }) {
     idleSeconds: () => (locked ? Infinity : powerMonitor.getSystemIdleTime()),
     onBattery: () => powerMonitor.isOnBatteryPower(),
     updates: () => updates.state(),
+    secretBox: createSecretBox(safeStorage),
     checkForUpdates,
     installUpdate,
     pickPath: async ({ kind, title, defaultPath, extensions }) => {
@@ -119,6 +160,7 @@ function shellFor(updates, { checkForUpdates, installUpdate }) {
 
 async function run() {
   await app.whenReady();
+  const appNapBlockerId = powerSaveBlocker.start('prevent-app-suspension');
   let openMainWindow = () => {};
   const updates = new Updates({ onNotifyClick: () => openMainWindow() });
   let triggerInstall = () => {};
@@ -140,6 +182,7 @@ async function run() {
   let nodeClosed = false;
   const shutDown = leave => {
     quitting = true;
+    if (powerSaveBlocker.isStarted(appNapBlockerId)) powerSaveBlocker.stop(appNapBlockerId);
     updates.stopSchedule();
     closing ??= node.close()
       .catch(e => console.error('[desktop] node close failed:', e))
@@ -157,6 +200,24 @@ async function run() {
 
   const openWindow = () => showWindow(node.url);
   openMainWindow = openWindow;
+  if (app.isPackaged) {
+    for (const scheme of ['magnet', 'uswarm']) {
+      try { app.setAsDefaultProtocolClient(scheme); } catch {}
+    }
+  }
+  onExternalUrl = url => {
+    try {
+      sidecar.receiveExternalLink(url);
+    } catch (err) {
+      console.warn('[desktop] ignored external link:', err.message);
+    }
+    openWindow();
+  };
+  if (queuedExternalUrl) {
+    const first = queuedExternalUrl;
+    queuedExternalUrl = null;
+    onExternalUrl(first);
+  }
   tray = createMenus(sidecar, APP_ROOT, {
     openWindow,
     toggleSharing: () => sidecar.toggleSharing(),
@@ -168,7 +229,11 @@ async function run() {
   if (process.platform === 'darwin' && IN_BACKGROUND) app.setActivationPolicy('accessory');
   else if (process.platform === 'darwin' && !app.isPackaged) app.dock.setIcon(ICON);
   app.on('activate', openWindow);
-  app.on('second-instance', openWindow);
+  app.on('second-instance', (_event, argv) => {
+    const url = extractProtocolUrl(argv);
+    if (url) dispatchExternalUrl(url);
+    else openWindow();
+  });
   if (!startsHidden()) openWindow();
   updates.startSchedule(() => sidecar.state().settings.auto_update);
   if (sidecar.state().settings.auto_update) updates.check();

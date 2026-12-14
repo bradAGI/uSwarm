@@ -58,7 +58,7 @@ const MODERATION_TIMEOUT_MS = 30_000;
 export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings: initial = {}, ollamaUrl = OLLAMA_URL, hubUrl = HUB_URL, hubCache, replyInactivityMs, countersignTimeoutMs, loadedCheckMs, paymentConfirmationMs, sanctionsRefreshMs, pipelineWorkerCommand = null, hfCacheDir, shell = null }) {
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
   const identity = await loadOrCreateIdentity(join(dataDir, 'identity.json'));
-  const settings = await SettingsStore.open(join(dataDir, 'settings.json'));
+  const settings = await SettingsStore.open(join(dataDir, 'settings.json'), { secretBox: shell?.secretBox ?? null });
   const cashier = await Cashier.open({ identity, settings, dataDir, confirmationTimeoutMs: paymentConfirmationMs, sanctionsRefreshMs });
   if (Object.keys(initial).length) {
     // Settings given at the start pass the same gate as those from the page: no payments without the accepted disclosure.
@@ -140,7 +140,7 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
       settings.get('share_model_files')
       && !settings.get('privacy_relay_only')
       && sharing.admits()
-      && (settings.get('dht_bootstrap').length > 0 || settings.get('nostr_relays').length > 0),
+      && settings.get('dht_bootstrap').length > 0,
     ),
     isModelUnseeded: ({ repo, name } = {}) => {
       const list = settings.get('unseeded_models') ?? [];
@@ -149,6 +149,7 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
       return Boolean((name && (list.includes(name) || lower.has(String(name).toLowerCase())))
         || (repo && (list.includes(repo) || lower.has(String(repo).toLowerCase()))));
     },
+    isPrivacyRelayOnly: () => Boolean(settings.get('privacy_relay_only')),
     getTorrentLimits: () => settings.get('torrent_limits') ?? {},
     onModelReady: async dl => {
       await Promise.allSettled([
@@ -218,7 +219,7 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
     library.on('changed', onLibraryChanged);
     await network.start();
     await Promise.all([sidecar.refreshEngines(), library.scan(), managedEngine.refresh()]);
-    if (settings.get('dht_bootstrap').length > 0 || settings.get('nostr_relays').length > 0) {
+    if (settings.get('dht_bootstrap').length > 0) {
       if (!settings.get('privacy_relay_only')) pirateface.startBackgroundCrawl();
       pirateface.syncIndex().then(() => {
         syncBitTorrentSeeds();

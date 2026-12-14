@@ -41,11 +41,24 @@ from wire import (
 DIRECT_MAGIC = b"SD01"
 SOCKET_BUF_BYTES = 4 * 1024 * 1024
 MAX_DIRECT_FRAME = 128 * 1024 * 1024
+DIRECT_MAX_CONNS = 16
+DIRECT_AUTH_TIMEOUT_S = 5.0
+DIRECT_IDLE_TIMEOUT_S = 1800.0
 
 
 def _tune_socket(sock: socket.socket) -> None:
     try:
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except OSError:
+        pass
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        if hasattr(socket, "TCP_KEEPIDLE"):
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 30)
+        if hasattr(socket, "TCP_KEEPINTVL"):
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 10)
+        if hasattr(socket, "TCP_KEEPCNT"):
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 6)
     except OSError:
         pass
     for opt in (socket.SO_SNDBUF, socket.SO_RCVBUF):
@@ -207,6 +220,7 @@ class DirectTensorServer:
         self._sock.listen(16)
         self.port = int(self._sock.getsockname()[1])
         self._closed = False
+        self._conn_sem = threading.BoundedSemaphore(DIRECT_MAX_CONNS)
         self._thread = threading.Thread(target=self._accept_loop, name="sidecar-direct-accept", daemon=True)
         self._thread.start()
 
@@ -223,24 +237,32 @@ class DirectTensorServer:
                 raw_conn, _ = self._sock.accept()
             except OSError:
                 break
+            if not self._conn_sem.acquire(blocking=False):
+                # Hard cap against unauthenticated connection flood / FD exhaustion
+                try:
+                    raw_conn.close()
+                except Exception:
+                    pass
+                continue
             _tune_socket(raw_conn)
             t = threading.Thread(target=self._serve_conn, args=(raw_conn,), daemon=True)
             t.start()
 
     def _serve_conn(self, raw_conn: socket.socket) -> None:
         tls_conn: Optional[ssl.SSLSocket] = None
-        pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="sidecar-direct-disp")
+        pool: Optional[ThreadPoolExecutor] = None
         try:
-            raw_conn.settimeout(5.0)
+            raw_conn.settimeout(DIRECT_AUTH_TIMEOUT_S)
             tls_conn = self._ctx.wrap_socket(raw_conn, server_side=True)
-            # Verify 4-byte magic + 64-byte hex auth token.
+            # Verify 4-byte magic + 64-byte hex auth token BEFORE allocating worker threads.
             hello = _recv_exact(tls_conn, 4 + 64)
             if not hello or hello[:4] != DIRECT_MAGIC:
                 return
             if not hmac.compare_digest(hello[4:].decode("ascii", "ignore"), self.auth_token):
                 return
             tls_conn.sendall(b"OK")
-            tls_conn.settimeout(None)
+            tls_conn.settimeout(DIRECT_IDLE_TIMEOUT_S)
+            pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="sidecar-direct-disp")
 
             # Ordered concurrent OP_FORWARD_BATCH dispatch: allows middle stages in 3+ GPU chains
             # to read and start Micro-Batch B while Micro-Batch A is in transit downstream, while
@@ -288,11 +310,13 @@ class DirectTensorServer:
         except Exception:
             pass
         finally:
-            pool.shutdown(wait=False)
+            if pool is not None:
+                pool.shutdown(wait=False)
             try:
                 (tls_conn or raw_conn).close()
             except Exception:
                 pass
+            self._conn_sem.release()
 
     def close(self) -> None:
         self._closed = True
@@ -400,7 +424,7 @@ class DirectTensorClient:
                 pass
             raise
 
-    def _acquire_sock(self) -> ssl.SSLSocket:
+    def _acquire_sock(self) -> Tuple[ssl.SSLSocket, bool]:
         while True:
             need_dial = False
             with self._pool_cond:
@@ -408,7 +432,7 @@ class DirectTensorClient:
                     raise self._close_err or RuntimeError("Direct tensor link is closed")
                 if self._idle:
                     # LIFO pop keeps the warmest TCP congestion window active!
-                    return self._idle.pop()
+                    return self._idle.pop(), True
                 if len(self._all_socks) + self._creating < self._max_lanes:
                     self._creating += 1
                     need_dial = True
@@ -434,7 +458,7 @@ class DirectTensorClient:
                         self._pool_cond.notify_all()
                         raise self._close_err or RuntimeError("Direct tensor link is closed")
                     self._all_socks.add(sock)
-                    return sock
+                    return sock, False
 
     def _release_sock(self, sock: ssl.SSLSocket, broken: bool = False) -> None:
         with self._pool_cond:
@@ -449,26 +473,35 @@ class DirectTensorClient:
             self._pool_cond.notify()
 
     def request(self, op: int, meta: dict[str, Any], payload: bytes = b"") -> Tuple[dict[str, Any], bytes]:
-        sock = self._acquire_sock()
-        broken = False
-        try:
-            write_direct_frame(sock, op, meta, payload)
-            frame = read_direct_frame(sock)
-            if frame is None:
+        for attempt in range(2):
+            sock, reused = self._acquire_sock()
+            broken = False
+            try:
+                write_direct_frame(sock, op, meta, payload)
+                frame = read_direct_frame(sock)
+                if frame is None:
+                    broken = True
+                    if reused and attempt == 0 and not self._closed:
+                        continue
+                    raise EOFError("Direct tensor peer disconnected")
+                rep_op, rep_meta, rep_payload = frame
+                if rep_op == OP_ERROR:
+                    raise RuntimeError(rep_meta.get("error") or "Direct downstream stage error")
+                return rep_meta, rep_payload
+            except RuntimeError:
+                # Application-level OP_ERROR keeps the healthy TLS connection reusable.
+                raise
+            except (EOFError, BrokenPipeError, ConnectionResetError, ssl.SSLEOFError):
                 broken = True
-                raise EOFError("Direct tensor peer disconnected")
-            rep_op, rep_meta, rep_payload = frame
-            if rep_op == OP_ERROR:
-                raise RuntimeError(rep_meta.get("error") or "Direct downstream stage error")
-            return rep_meta, rep_payload
-        except RuntimeError:
-            # Application-level OP_ERROR keeps the healthy TLS connection reusable.
-            raise
-        except Exception:
-            broken = True
-            raise
-        finally:
-            self._release_sock(sock, broken=broken)
+                if reused and attempt == 0 and not self._closed:
+                    continue
+                raise
+            except Exception:
+                broken = True
+                raise
+            finally:
+                self._release_sock(sock, broken=broken)
+        raise EOFError("Direct tensor peer disconnected")
 
     def close(self) -> None:
         with self._pool_cond:

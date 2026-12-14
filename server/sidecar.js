@@ -112,6 +112,7 @@ export class Sidecar extends EventEmitter {
   #activity = null;
   #updating = Promise.resolve();
   #autoStartDownloads = new Map();
+  #pendingLink = null;
 
   constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, pipeline = null, groups, loaded, apiKeys, keyListener, transfers = null, library = null, managedEngine = null, pirateface = null, hubUrl = HUB_URL, shell }) {
     super();
@@ -247,6 +248,7 @@ export class Sidecar extends EventEmitter {
       downloads: [...(this.#transfers?.list() ?? []), ...(this.#pirateface?.listDownloads() ?? [])],
       pirateface: this.#pirateface?.indexStatus() ?? null,
       pirateface_counts: this.#pirateface?.dhtCountsSnapshot() ?? null,
+      pending_link: this.#pendingLink,
       models_dir: this.#transfers?.modelsDir() ?? null,
       seeded_models: seededModels,
       swarm_models: swarmModels,
@@ -504,7 +506,12 @@ export class Sidecar extends EventEmitter {
       || before.seed_models_dir !== after.seed_models_dir
       || before.privacy_relay_only !== after.privacy_relay_only
       || before.public_network !== after.public_network
+      || !sameList(before.dht_bootstrap, after.dht_bootstrap)
     ) this.syncBitTorrentSeeds();
+    if (before.privacy_relay_only !== after.privacy_relay_only || !sameList(before.dht_bootstrap, after.dht_bootstrap)) {
+      if (after.privacy_relay_only || after.dht_bootstrap.length === 0) this.#pirateface?.stopBackgroundCrawl();
+      else this.#pirateface?.startBackgroundCrawl();
+    }
     if (!isDeepStrictEqual(before.torrent_limits, after.torrent_limits)) {
       this.#pirateface?.syncTorrentLimits();
     }
@@ -924,6 +931,58 @@ export class Sidecar extends EventEmitter {
     return { ...hf, pirateface: pf };
   }
 
+  receiveExternalLink(rawUrl) {
+    const clean = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+    if (!clean || clean.length > 8192) throw new TransferError(400, 'Invalid link');
+    const magnet = parseRawMagnet(clean);
+    if (magnet) {
+      if (this.#pirateface && this.#allowLiveDht()) {
+        this.#pirateface.queueDhtScrape([magnet.infohash]);
+      }
+      this.#pendingLink = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        kind: 'magnet',
+        uri: magnet.magnet,
+        infohash: magnet.infohash,
+        name: magnet.name,
+        received_at: Date.now(),
+      };
+      this.emit('changed');
+      return this.#pendingLink;
+    }
+    if (/^uswarm:\/\//i.test(clean)) {
+      let parsed;
+      try {
+        parsed = new URL(clean);
+      } catch {
+        throw new TransferError(400, 'Invalid uswarm:// link');
+      }
+      const rawRepo = `${parsed.hostname}${parsed.pathname}`.replace(/^model\//i, '').replace(/^\/+|\/+$/g, '');
+      if (isRepoId(rawRepo)) {
+        this.#pendingLink = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          kind: 'model',
+          uri: clean,
+          repo: rawRepo,
+          name: rawRepo,
+          received_at: Date.now(),
+        };
+        this.emit('changed');
+        return this.#pendingLink;
+      }
+    }
+    throw new TransferError(400, 'Unsupported link — expected a magnet:? or uswarm://model/<org>/<repo> URI');
+  }
+
+  clearExternalLink(id = null) {
+    if (!this.#pendingLink) return this.state();
+    if (!id || this.#pendingLink.id === id) {
+      this.#pendingLink = null;
+      this.emit('changed');
+    }
+    return this.state();
+  }
+
   // Discovers available models across the live Sidecar P2P swarm, the local PirateFace BitTorrent
   // magnet index (~139k models), and Hugging Face — plus direct raw `magnet:?` link paste support.
   async discoverModels({ query = '', format = 'all', source = 'all', sort = 'downloads', direction = 'desc', limit = 50, offset = 0, signal = null } = {}) {
@@ -1275,7 +1334,7 @@ export class Sidecar extends EventEmitter {
   #allowLiveDht() {
     return Boolean(this.#pirateface)
       && !this.#settings.get('privacy_relay_only')
-      && ((this.#settings.get('dht_bootstrap')?.length ?? 0) > 0 || (this.#settings.get('nostr_relays')?.length ?? 0) > 0);
+      && (this.#settings.get('dht_bootstrap')?.length ?? 0) > 0;
   }
 
   // Swarm-first Hugging Face pull: downloads over iroh QUIC P2P if a Sidecar peer already seeds this

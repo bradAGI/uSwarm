@@ -127,11 +127,14 @@ export class SocketFrameClient {
   #closedError = null;
   #queue = Promise.resolve();
 
-  constructor(socket) {
+  constructor(socket, { closeMessage = null } = {}) {
     this.#socket = socket;
     socket.on('data', chunk => this.#onData(chunk));
     socket.on('error', err => this.#fail(err));
-    socket.on('close', () => this.#fail(new Error('Stage worker socket closed')));
+    socket.on('close', () => {
+      const msg = typeof closeMessage === 'function' ? closeMessage() : null;
+      this.#fail(new Error(msg || 'Stage worker socket closed'));
+    });
   }
 
   get closed() {
@@ -219,11 +222,20 @@ export function computeLayerSplits(numLayers, stageProfiles, explicitSplitLayer 
   if (n === 1) return [{ start_layer: 0, end_layer: numLayers }];
   if (n > numLayers) throw new Error(`Cannot split ${numLayers} layers across ${n} stages`);
 
-  // Optional manual split for a 2-stage pipeline (e.g. from settings).
-  if (n === 2 && Number.isInteger(explicitSplitLayer) && explicitSplitLayer >= 1 && explicitSplitLayer < numLayers) {
+  // Optional manual split for Stage 0 (works for 2-stage and multi-helper swarms alike).
+  if (Number.isInteger(explicitSplitLayer) && explicitSplitLayer >= 1 && explicitSplitLayer <= numLayers - (n - 1)) {
+    if (n === 2) {
+      return [
+        { start_layer: 0, end_layer: explicitSplitLayer },
+        { start_layer: explicitSplitLayer, end_layer: numLayers },
+      ];
+    }
+    const remLayers = numLayers - explicitSplitLayer;
+    const remBytes = modelBytes > 0 ? Math.round(modelBytes * (remLayers / numLayers)) : 0;
+    const rest = computeLayerSplits(remLayers, stageProfiles.slice(1), 0, { modelBytes: remBytes });
     return [
       { start_layer: 0, end_layer: explicitSplitLayer },
-      { start_layer: explicitSplitLayer, end_layer: numLayers },
+      ...rest.map(r => ({ start_layer: r.start_layer + explicitSplitLayer, end_layer: r.end_layer + explicitSplitLayer })),
     ];
   }
 
@@ -309,14 +321,56 @@ export function computeShieldedLayerSplits(numLayers, stageProfiles, opts = {}) 
   // First compute total layer budget per machine using empirical bandwidth + VRAM-safe caps.
   const baseSplits = computeLayerSplits(numLayers, stageProfiles, 0, opts);
   const counts = baseSplits.map(s => s.end_layer - s.start_layer);
-  // Ensure Head has at least 2 layers so it can hold >=1 head layer AND >=1 tail layer.
-  if (counts[0] < 2) {
-    const donor = counts.slice(1).reduce((best, c, idx) => (c > counts[best] ? idx + 1 : best), 1);
-    if (counts[donor] <= 1) throw new Error('Not enough layers to allocate shielded Head + Tail');
+  // Ensure Head has at least `minHead + minTail` layers (default 1+1; deeper 4+2 / 6+3 in Enhanced/Maximum shield)
+  // whenever total layers and donors permit, keeping shallow easily-inverted embeddings strictly local.
+  const minHeadReq = Math.max(1, Number(opts.minHeadLayers) || 1);
+  const minTailReq = Math.max(1, Number(opts.minTailLayers) || 1);
+  const maxHeadPossible = Math.max(2, numLayers - (n - 1));
+  const targetLocalMin = Math.min(maxHeadPossible, minHeadReq + minTailReq);
+  while (counts[0] < targetLocalMin) {
+    let donor = -1;
+    let bestSpare = 1;
+    for (let i = 1; i < n; i++) {
+      if (counts[i] > bestSpare) {
+        bestSpare = counts[i];
+        donor = i;
+      }
+    }
+    if (donor < 0) break;
     counts[donor] -= 1;
     counts[0] += 1;
   }
-  const headCount = Math.floor(counts[0] / 2);
+  // When Head is downloading shards remotely over a residential WAN (`maxLocalLayers`), keep Head+Tail
+  // lean at the privacy shield floor whenever remote helpers have VRAM headroom to absorb the rest.
+  const maxLocalReq = Number(opts.maxLocalLayers) || 0;
+  if (maxLocalReq > 0 && counts[0] > Math.max(targetLocalMin, maxLocalReq)) {
+    const modelBytes = Number(opts.modelBytes) || 0;
+    const bytesPerLayer = modelBytes > 0 ? modelBytes / numLayers : 0;
+    const remoteCaps = stageProfiles.map((p, i) => {
+      if (i === 0) return counts[0];
+      const vramMb = Number(p?.vram_mb) || 0;
+      if (bytesPerLayer > 0 && vramMb > 0) {
+        return Math.max(1, Math.floor((vramMb * 1024 * 1024 * 0.85) / bytesPerLayer));
+      }
+      return numLayers;
+    });
+    const targetMax = Math.max(targetLocalMin, maxLocalReq);
+    while (counts[0] > targetMax) {
+      let receiver = -1;
+      let mostHeadroom = 0;
+      for (let i = 1; i < n; i++) {
+        const headroom = remoteCaps[i] - counts[i];
+        if (headroom > mostHeadroom) {
+          mostHeadroom = headroom;
+          receiver = i;
+        }
+      }
+      if (receiver < 0) break;
+      counts[0] -= 1;
+      counts[receiver] += 1;
+    }
+  }
+  const headCount = Math.min(counts[0] - 1, Math.max(minHeadReq, Math.floor(counts[0] / 2)));
   const tailCount = counts[0] - headCount;
 
   const head = { start_layer: 0, end_layer: headCount };

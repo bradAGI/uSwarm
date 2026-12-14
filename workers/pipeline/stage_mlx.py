@@ -1749,6 +1749,12 @@ class MLXStageBackend:
             self.save_prefix(session_id, str(meta["save_prefix_id"]))
 
         if not self.model.is_last:
+            noise_std = float(meta.get("privacy_noise_std") or 0.0)
+            if self.model.is_first and noise_std > 0.0:
+                noise_std = min(noise_std, 0.1)
+                h_f = out.astype(mx.float32)
+                rms = mx.sqrt(mx.mean(h_f * h_f, axis=-1, keepdims=True) + mx.array(1e-6, dtype=mx.float32))
+                out = (h_f + mx.random.normal(h_f.shape, dtype=mx.float32) * (mx.array(noise_std, dtype=mx.float32) * rms)).astype(out.dtype)
             out_dtype = str(meta.get("out_wire_dtype") or meta.get("wire_dtype") or ("mxfp8" if seq_len > 1 else "bf16"))
             out_bytes = _encode_hidden_mlx(out, out_dtype)
             rep_meta: dict[str, Any] = {
@@ -1874,10 +1880,13 @@ class MLXStageBackend:
             self._attach_mtp_draft(rep_meta, session_id, meta, base_pos, result["tokens"], captured_taps)
             return rep_meta, b""
 
+        s_pos = int(meta.get("sample_pos", -1))
+        if s_pos >= seq_len or s_pos < -seq_len:
+            s_pos = -1
         top_prob_val: Optional[float] = None
         alt_tok_val: Optional[int] = None
         if meta.get("return_top_prob"):
-            lg_f = out[0, -1, :].astype(mx.float32)
+            lg_f = out[0, s_pos, :].astype(mx.float32)
             lse = mx.logsumexp(lg_f, axis=-1)
             top_idx = mx.argpartition(-lg_f, kth=1)[:2]
             top_v = lg_f[top_idx]
@@ -1887,16 +1896,16 @@ class MLXStageBackend:
             alt_tok_val = int(top_idx[order[1]].item())
         if temperature <= 0.0:
             # On-GPU greedy argmax: transfers 4 bytes instead of 608 KB vocab logits!
-            tok = int(mx.argmax(out[0, -1, :]).item())
+            tok = int(mx.argmax(out[0, s_pos, :]).item())
         else:
-            last_logits = out[0, -1, :].astype(mx.float32)
+            last_logits = out[0, s_pos, :].astype(mx.float32)
             mx.eval(last_logits)
             tok = sample_token_from_logits(
                 np.asarray(last_logits),
                 temperature=temperature,
                 top_p=top_p,
                 seed=seed,
-                position=base_pos + seq_len - 1,
+                position=base_pos + (s_pos if s_pos >= 0 else seq_len + s_pos),
             )
         self._last_spec_missed[session_id] = False
         rep_meta: dict[str, Any] = {

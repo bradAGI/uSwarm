@@ -23,12 +23,14 @@ import { EventEmitter } from 'node:events';
 import { access, constants, mkdtemp, readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { connect as connectSocket } from 'node:net';
-import { homedir, tmpdir, totalmem } from 'node:os';
+import { homedir, networkInterfaces, tmpdir, totalmem } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { generateEphemeralTlsCert } from '../lib/ephemeral-tls.js';
 import { ClusterError } from './cluster-programs.js';
+import { validateRevision } from './hf-download.js';
+import { isRepoId } from './hf-snapshot.js';
 import {
   COOP_MAGIC,
   OP_CLOSE,
@@ -70,7 +72,7 @@ function proposeLookaheadNgram(history, k = 3, minGram = 2, maxGram = 4) {
   }
   return [];
 }
-import { enforceShardDiskCap, ensureModelMetadata, ensureStageShards, listCachedShardRepos } from './pipeline-shards.js';
+import { enforceShardDiskCap, ensureModelMetadata, ensureStageShards, hasAllStageShards, listCachedShardRepos } from './pipeline-shards.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const RAW_STAGE_SERVER = resolve(HERE, '../workers/pipeline/stage_server.py');
@@ -85,6 +87,55 @@ const BATCH_COALESCE_MS = 2;
 const PREFIX_CACHE_MAX_ENTRIES = 12;
 const PREFIX_CACHE_MIN_TOKENS = 16;
 const NOT_OWN = 'This machine helps only machines its owner paired with it';
+
+// Shielded Privacy+ tiers for distributed Head-and-Tail inference:
+// - standard: Head >=1 + Tail >=1 local layers, zero noise, no padding.
+// - enhanced: Deeper local Head (>=4) & Tail (>=2) layers, 32-token causal decoy bucketing
+//   (100% bit-exact output), and subtle RMS-scaled Stage-0 activation noise (sigma = 0.015).
+// - maximum: Deepest local Head (>=6) & Tail (>=3) layers, 32-token causal decoy bucketing,
+//   stronger Stage-0 activation noise (sigma = 0.035), and relay-only transport (no direct TCP port).
+export function privacyShieldProfile(mode = 'standard') {
+  if (mode === 'maximum') {
+    return { mode: 'maximum', minHeadLayers: 6, minTailLayers: 3, bucketSize: 32, noiseStd: 0.035, forceRelayOnly: true };
+  }
+  if (mode === 'enhanced') {
+    return { mode: 'enhanced', minHeadLayers: 4, minTailLayers: 2, bucketSize: 32, noiseStd: 0.015, forceRelayOnly: false };
+  }
+  return { mode: 'standard', minHeadLayers: 1, minTailLayers: 1, bucketSize: 0, noiseStd: 0, forceRelayOnly: false };
+}
+
+// Pads a prompt with random trailing decoy tokens up to the next `bucketSize` multiple so
+// middle-layer remote helpers cannot fingerprint exact prompt length. Because transformer
+// self-attention is strictly causal, sampling at `samplePos = promptIds.length - 1` produces
+// bit-exact output, and `truncate_to = promptIds.length` discards the decoys on decode step 1.
+export function bucketPromptWithDecoys(promptIds, bucketSize = 32, { eosIds = null, vocabSize = 0 } = {}) {
+  if (!Array.isArray(promptIds) || promptIds.length === 0 || !bucketSize || bucketSize <= 1) {
+    return { tokens: promptIds ?? [], padCount: 0, samplePos: Math.max(0, (promptIds?.length ?? 1) - 1) };
+  }
+  const targetLen = Math.ceil(promptIds.length / bucketSize) * bucketSize;
+  const padCount = targetLen - promptIds.length;
+  if (padCount <= 0) {
+    return { tokens: promptIds, padCount: 0, samplePos: promptIds.length - 1 };
+  }
+  const eos = eosIds instanceof Set ? eosIds : new Set(eosIds ?? []);
+  const maxVocab = Number.isInteger(vocabSize) && vocabSize > 16 ? Math.min(vocabSize, 32000) : 0;
+  const decoys = [];
+  for (let i = 0; i < padCount; i++) {
+    let tok = promptIds[randomInt(0, promptIds.length)];
+    if (maxVocab > 16) {
+      for (let tries = 0; tries < 8; tries++) {
+        const cand = randomInt(1, maxVocab);
+        if (!eos.has(cand)) { tok = cand; break; }
+      }
+    }
+    decoys.push(tok);
+  }
+  return {
+    tokens: [...promptIds, ...decoys],
+    padCount,
+    samplePos: promptIds.length - 1,
+  };
+}
 
 // Finds the longest cached KV prefix matching `promptIds` (strictly shorter than `promptIds.length`
 // so at least 1 new suffix token runs to sample the first token). When `exactOnly` is true (hybrid
@@ -125,6 +176,31 @@ function extractHost(address) {
   }
   const colon = address.lastIndexOf(':');
   return colon > 0 ? address.slice(0, colon) : address;
+}
+
+// Local interface IPs a peer on the same LAN, VPC, or datacenter can dial directly over our
+// cert-pinned, token-authenticated TLS 1.3 tensor lane (bypassing WAN NAT hairpin blocks).
+function localDirectHosts() {
+  const lanV4 = [];
+  const loopV4 = [];
+  const otherV6 = [];
+  const ifaces = networkInterfaces();
+  for (const entries of Object.values(ifaces)) {
+    if (!Array.isArray(entries)) continue;
+    for (const e of entries) {
+      const addr = e?.address;
+      if (!addr) continue;
+      if (e.family === 'IPv4' || e.family === 4) {
+        if (addr.startsWith('169.254.')) continue;
+        if (e.internal || addr.startsWith('127.')) loopV4.push(addr);
+        else lanV4.push(addr);
+      } else if (e.family === 'IPv6' || e.family === 6) {
+        if (addr.toLowerCase().startsWith('fe80:')) continue;
+        if (!e.internal && addr !== '::1') otherV6.push(addr);
+      }
+    }
+  }
+  return [...new Set([...lanV4, ...loopV4, ...otherV6])].slice(0, 8);
 }
 
 // Extracts `{ repo, revision }` if `dirPath` is inside a standard Hugging Face cache snapshot
@@ -199,10 +275,22 @@ async function resolveHelperModelDir({ repo, revision, configuredDir, modelsDir,
   if (configuredDir) candidates.push(configuredDir);
   if (repo && revision && /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(repo) && /^[A-Za-z0-9._-]+$/.test(revision)) {
     const safeRepoDir = `models--${repo.replace('/', '--')}`;
-    if (hfCacheDir) candidates.push(join(hfCacheDir, safeRepoDir, 'snapshots', revision));
+    const flatRepo = repo.replace('/', '--');
+    const resolveRef = async base => {
+      try {
+        const ref = (await readFile(join(base, safeRepoDir, 'refs', revision), 'utf8')).trim();
+        if (/^[A-Za-z0-9._-]+$/.test(ref)) candidates.push(join(base, safeRepoDir, 'snapshots', ref));
+      } catch {}
+    };
+    if (hfCacheDir) {
+      candidates.push(join(hfCacheDir, safeRepoDir, 'snapshots', revision));
+      await resolveRef(hfCacheDir);
+    }
     if (modelsDir) {
+      candidates.push(join(modelsDir, 'pipeline-shards', flatRepo, revision));
       candidates.push(join(modelsDir, safeRepoDir, 'snapshots', revision));
-      candidates.push(join(modelsDir, repo.replace('/', '--')));
+      await resolveRef(modelsDir);
+      candidates.push(join(modelsDir, flatRepo));
       candidates.push(join(modelsDir, basename(repo)));
     }
   }
@@ -210,7 +298,7 @@ async function resolveHelperModelDir({ repo, revision, configuredDir, modelsDir,
     try {
       const info = await describeModelDir(cand);
       if (repo && info.repo && info.repo !== repo) continue;
-      if (revision && info.revision && info.revision !== revision) continue;
+      if (revision && revision !== 'main' && info.revision && info.revision !== revision) continue;
       return info;
     } catch {}
   }
@@ -254,6 +342,66 @@ export function buildLocalTpWorkerCommand({
   };
 }
 
+// Strict environment allowlist for spawned Python stage workers: prevents leaking user secrets
+// (GITHUB_TOKEN, AWS_*, OPENAI_API_KEY, SSH_AUTH_SOCK, etc.) into inference subprocesses.
+const WORKER_ENV_EXACT = new Set([
+  'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'TEMP', 'TMP', 'LANG',
+  'SYSTEMROOT', 'COMSPEC', 'WINDIR', 'LOCALAPPDATA', 'APPDATA', 'USERPROFILE', 'PROGRAMDATA',
+  'HF_HOME', 'HF_HUB_CACHE', 'HUGGINGFACE_HUB_CACHE', 'HF_HUB_OFFLINE', 'HF_XET_HIGH_PERFORMANCE',
+  'HF_HUB_ENABLE_HF_TRANSFER', 'TOKENIZERS_PARALLELISM', 'LD_LIBRARY_PATH', 'DYLD_LIBRARY_PATH',
+  'DYLD_FALLBACK_LIBRARY_PATH', 'CUDA_HOME', 'CUDA_PATH', 'CUDA_VISIBLE_DEVICES',
+  'HIP_VISIBLE_DEVICES', 'ROCR_VISIBLE_DEVICES', 'HSA_OVERRIDE_GFX_VERSION',
+  'NCCL_DEBUG', 'NCCL_SOCKET_IFNAME', 'NCCL_IB_DISABLE', 'PYTORCH_CUDA_ALLOC_CONF',
+  'PYTORCH_ENABLE_MPS_FALLBACK', 'TRITON_CACHE_DIR', 'PYTHONUNBUFFERED', 'PYTHONUTF8',
+  'SSL_CERT_FILE', 'REQUESTS_CA_BUNDLE', 'VIRTUAL_ENV', 'CONDA_PREFIX',
+]);
+const WORKER_ENV_PREFIXES = ['LC_', 'SIDECAR_', 'MLX_', 'CUDA_', 'TORCH_', 'PYTORCH_', 'ROCM_', 'HIP_', 'TRITON_'];
+
+export function sanitizedWorkerEnv(extra = {}, baseEnv = process.env) {
+  const out = {};
+  for (const [k, v] of Object.entries(baseEnv || {})) {
+    if (v === undefined) continue;
+    const upper = k.toUpperCase();
+    if (WORKER_ENV_EXACT.has(upper) || WORKER_ENV_PREFIXES.some(p => upper.startsWith(p))) {
+      out[k] = v;
+    }
+  }
+  if (!out.PYTORCH_CUDA_ALLOC_CONF && !extra.PYTORCH_CUDA_ALLOC_CONF) {
+    out.PYTORCH_CUDA_ALLOC_CONF = 'expandable_segments:True';
+  }
+  return { ...out, ...extra };
+}
+
+export function validateRemoteShardOrigin(origin, { allowLocalTestOrigin = false } = {}) {
+  if (!origin) return undefined;
+  let parsed;
+  try {
+    parsed = new URL(String(origin));
+  } catch {
+    throw new ClusterError(400, 'Invalid shard_origin URL');
+  }
+  if (parsed.protocol === 'https:' && parsed.hostname === 'huggingface.co' && !parsed.port) {
+    return 'https://huggingface.co';
+  }
+  if (allowLocalTestOrigin && parsed.protocol === 'http:' && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost')) {
+    return parsed.origin;
+  }
+  throw new ClusterError(403, `Untrusted shard_origin refused: ${parsed.origin}`);
+}
+
+export function validateRemoteShardPath(targetBase, repo, revision) {
+  const cleanRepo = String(repo || '').trim();
+  if (!isRepoId(cleanRepo)) throw new ClusterError(400, 'Invalid repository id in remote pipeline request');
+  const cleanRev = validateRevision(revision || 'main');
+  const safeSlug = cleanRepo.replace('/', '--');
+  const resolvedBase = resolve(targetBase);
+  const targetDir = resolve(resolvedBase, `models--${safeSlug}`, 'snapshots', cleanRev);
+  if (!targetDir.startsWith(`${resolvedBase}/`) && !targetDir.startsWith(`${resolvedBase}\\`)) {
+    throw new ClusterError(403, 'Path traversal refused in remote pipeline request');
+  }
+  return { cleanRepo, cleanRev, targetDir };
+}
+
 // Spawns a stage worker subprocess on a fresh private Unix domain socket (POSIX) or authenticated
 // loopback TCP port (Windows) and resolves to a connected SocketFrameClient.
 export async function spawnStageWorker({
@@ -286,8 +434,7 @@ export async function spawnStageWorker({
     effectiveDevice = 'cuda:0';
   }
   const args = [...baseArgs, ...ipcArgs, '--backend', backend, '--device', effectiveDevice];
-  const env = {
-    ...process.env,
+  const env = sanitizedWorkerEnv({
     ...launched.env,
     SIDECAR_TLS_CERT_PEM: tlsCreds.certPem,
     SIDECAR_TLS_KEY_PEM: tlsCreds.keyPem,
@@ -300,7 +447,7 @@ export async function spawnStageWorker({
       : {}),
     ...(ipcToken ? { SIDECAR_IPC_TOKEN: ipcToken.toString('hex') } : {}),
     ...(maxVramMb > 0 ? { SIDECAR_MAX_VRAM_MB: String(Math.round(maxVramMb)) } : {}),
-  };
+  });
   const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], env });
 
   let stderrTail = '';
@@ -355,7 +502,18 @@ export async function spawnStageWorker({
     });
     s.once('error', rejectSock);
   });
-  const client = new SocketFrameClient(socket);
+  const client = new SocketFrameClient(socket, {
+    closeMessage: () => {
+      const lines = stderrTail.trim().split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      const lastErr = lines.at(-1) || '';
+      const why = child.signalCode
+        ? `signal ${child.signalCode}${child.signalCode === 'SIGKILL' ? ' (out of memory or terminated)' : ''}`
+        : child.exitCode !== null
+          ? `exit code ${child.exitCode}`
+          : 'socket closed unexpectedly';
+      return lastErr ? `Stage worker stopped (${why}): ${lastErr.slice(-220)}` : `Stage worker stopped (${why})`;
+    },
+  });
 
   async function cleanup() {
     client.close();
@@ -382,6 +540,8 @@ class RemoteStageClient {
   #stream;
   #queue = Promise.resolve();
   #closed = false;
+  #closeError = null;
+  #onClosed = [];
 
   constructor(stream) {
     this.#stream = stream;
@@ -391,27 +551,60 @@ class RemoteStageClient {
     return this.#closed;
   }
 
-  async init() {
-    await writeIrohChunked(this.#stream.send, PIPELINE_MAGIC);
+  #raceClosed(promise, timeoutMs = 0) {
+    if (this.#closed) return Promise.reject(this.#closeError || new Error('Remote stage stream is closed'));
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let timer = null;
+      const done = (fn, val) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        const idx = this.#onClosed.indexOf(onClose);
+        if (idx >= 0) this.#onClosed.splice(idx, 1);
+        fn(val);
+      };
+      const onClose = err => done(reject, err || new Error('Remote stage stream is closed'));
+      this.#onClosed.push(onClose);
+      if (timeoutMs > 0) {
+        timer = setTimeout(() => done(reject, new Error(`Remote stage timed out after ${Math.round(timeoutMs / 1000)}s`)), timeoutMs);
+        timer.unref?.();
+      }
+      Promise.resolve(promise).then(v => done(resolve, v), e => done(reject, e));
+    });
   }
 
-  request(op, meta = {}, payload = null) {
+  async init({ timeoutMs = 0 } = {}) {
+    await this.#raceClosed(writeIrohChunked(this.#stream.send, PIPELINE_MAGIC), timeoutMs);
+  }
+
+  request(op, meta = {}, payload = null, { timeoutMs = 0 } = {}) {
     const run = this.#queue.then(async () => {
-      if (this.#closed) throw new Error('Remote stage stream is closed');
-      await writeIrohFrame(this.#stream.send, op, meta, payload);
-      const reply = await readIrohFrame(this.#stream.recv);
-      if (reply.op === OP_ERROR) {
-        throw new Error(reply.meta?.error || 'Remote pipeline stage error');
+      if (this.#closed) throw (this.#closeError || new Error('Remote stage stream is closed'));
+      try {
+        await this.#raceClosed(writeIrohFrame(this.#stream.send, op, meta, payload), timeoutMs);
+        const reply = await this.#raceClosed(readIrohFrame(this.#stream.recv), timeoutMs);
+        if (reply.op === OP_ERROR) {
+          throw new Error(reply.meta?.error || 'Remote pipeline stage error');
+        }
+        return reply;
+      } catch (err) {
+        if (timeoutMs > 0 && /timed out/i.test(err?.message || '')) {
+          this.close(err.message);
+        }
+        throw err;
       }
-      return reply;
     });
     this.#queue = run.then(() => {}, () => {});
     return run;
   }
 
-  close() {
+  close(reason = 'Remote stage stream is closed') {
     if (this.#closed) return;
     this.#closed = true;
+    this.#closeError = new Error(reason);
+    for (const fn of this.#onClosed.splice(0)) fn(this.#closeError);
+    this.#stream.send.reset?.(0n)?.catch?.(() => {});
     this.#stream.send.finish().catch(() => {});
     this.#stream.recv.stop(0n).catch(() => {});
   }
@@ -428,7 +621,10 @@ class PipelineReplica {
   #ringChained;
   #directTransport;
   #shielded;
+  #allCloud;
+  #privacyShield;
   #modelInfo;
+  #isMoe;
   #wireDtype;
   #speculativeMode;
   #eosIds;
@@ -447,6 +643,7 @@ class PipelineReplica {
   #batchQueue = [];
   #batchTimer = null;
   #batchRunning = 0;
+  #keepaliveTimer = null;
   #onStats;
 
   constructor({
@@ -456,6 +653,8 @@ class PipelineReplica {
     ringChained = false,
     directTransport = false,
     shielded = false,
+    allCloud = false,
+    privacyShield = 'standard',
     modelInfo,
     wireDtype = 'auto',
     speculativeMode = 'auto',
@@ -471,7 +670,10 @@ class PipelineReplica {
     this.#ringChained = ringChained;
     this.#directTransport = directTransport;
     this.#shielded = shielded;
+    this.#allCloud = Boolean(allCloud);
+    this.#privacyShield = privacyShieldProfile(privacyShield).mode;
     this.#modelInfo = modelInfo;
+    this.#isMoe = Number(modelInfo?.config?.num_experts ?? modelInfo?.config?.n_routed_experts ?? modelInfo?.config?.num_local_experts ?? 0) >= 16;
     this.#wireDtype = wireDtype;
     this.#speculativeMode = speculativeMode;
     this.#eosIds = new Set(eosIds);
@@ -484,10 +686,25 @@ class PipelineReplica {
     this.#prefixExactOnly = stages.some(s => s.info?.prefix_cache_exact_only === true);
     this.#tuner = new PipelineAutoTuner({ initialRttMs, initialLinkMbps });
     this.#onStats = onStats;
+    // Keep remote QUIC streams + NAT pinholes warm between chat turns (zero-IPC Node ping prevents idle NAT stalls!).
+    const remoteExec = this.#execStages.filter(s => (s.role === 'remote' || s.role === 'remote-head') && s.client);
+    if (remoteExec.length) {
+      this.#keepaliveTimer = setInterval(() => {
+        if (this.#inFlight > 0) return;
+        for (const s of remoteExec) {
+          if (!s.client.closed) s.client.request(OP_INFO, { ping: true }, null, { timeoutMs: 8000 }).catch(() => {});
+        }
+      }, 5_000);
+      this.#keepaliveTimer.unref?.();
+    }
   }
 
   get inFlight() {
     return this.#inFlight;
+  }
+
+  get #headClient() {
+    return this.#headWorker?.client ?? this.#stages[0]?.client;
   }
 
   describe() {
@@ -520,6 +737,8 @@ class PipelineReplica {
       ring_chained: this.#ringChained,
       direct_transport: this.#directTransport,
       shielded: this.#shielded,
+      all_cloud: this.#allCloud,
+      privacy_shield: this.#privacyShield,
       payout_shares: payoutShares,
       ring_rtt_ms: snap.ring_rtt_ms,
       wire_dtype: this.#wireDtype,
@@ -546,12 +765,19 @@ class PipelineReplica {
     });
   }
 
-  async #forwardAllStages(sessionId, { tokenIds, truncateTo = null, compactTree = null, treeParents = null, treeTokens = null, draftIds = null, decodePrevIds = null, temperature = 0, topP = 1, seed = null, eagle3K = 0, eagle3LookaheadK = 0, eagle3Tree = null, eagle3PromptTail = null, lookahead = false, expectKvLen = null, prefixRestore = null, savePrefixId = null, prefillOnly = false, onDecodedDelta = null }) {
+  #stage0NoiseStd() {
+    if (!this.#shielded || this.#stages.length < 2) return 0;
+    return privacyShieldProfile(this.#privacyShield).noiseStd;
+  }
+
+  async #forwardAllStages(sessionId, { tokenIds, samplePos = null, truncateTo = null, compactTree = null, treeParents = null, treeTokens = null, draftIds = null, decodePrevIds = null, temperature = 0, topP = 1, seed = null, eagle3K = 0, eagle3LookaheadK = 0, eagle3Tree = null, eagle3PromptTail = null, lookahead = false, expectKvLen = null, prefixRestore = null, savePrefixId = null, prefillOnly = false, onDecodedDelta = null }) {
     const seqLen = tokenIds.length;
     const wire = this.#wireForSeqLen(seqLen);
+    const noiseStd = this.#stage0NoiseStd();
     const samplingFields = prefillOnly
       ? { prefill_only: true }
       : {
+          ...(samplePos !== null ? { sample_pos: samplePos } : {}),
           ...(temperature > 0 ? { temperature } : {}),
           ...(topP < 1 ? { top_p: topP } : {}),
           ...(temperature > 0 && seed !== null ? { seed } : {}),
@@ -567,9 +793,11 @@ class PipelineReplica {
       session_id: sessionId,
       token_ids: tokenIds,
       out_wire_dtype: wire,
+      ...(noiseStd > 0 ? { privacy_noise_std: noiseStd } : {}),
       ...(truncateTo !== null ? { truncate_to: truncateTo } : {}),
       ...(compactTree ? { compact_tree: compactTree } : {}),
       ...(treeParents ? { tree_parents: treeParents } : {}),
+      ...(draftIds || treeTokens || lookahead ? { spec_verify: true } : {}),
       ...(decodePrevIds?.length ? { decode_prev_ids: decodePrevIds } : {}),
       ...(lookahead ? { lookahead: true, ...(expectKvLen !== null ? { expect_kv_len: expectKvLen } : {}) } : {}),
       ...(prefixRestore ? { prefix_restore: prefixRestore } : {}),
@@ -597,13 +825,21 @@ class PipelineReplica {
             ...(truncateTo !== null ? { truncate_to: truncateTo } : {}),
             ...(compactTree ? { compact_tree: compactTree } : {}),
             ...(treeParents ? { tree_parents: treeParents } : {}),
+            ...(draftIds || treeTokens || lookahead ? { spec_verify: true } : {}),
             ...(lookahead ? { lookahead: true, ...(expectKvLen !== null ? { expect_kv_len: expectKvLen } : {}) } : {}),
             ...(prefixRestore ? { prefix_restore: prefixRestore } : {}),
             ...(savePrefixId ? { save_prefix_id: savePrefixId } : {}),
-            ...(isLast ? samplingFields : { out_wire_dtype: wire }),
+            ...(isLast ? { ...samplingFields, ...(this.#ringChained ? { out_wire_dtype: wire } : {}) } : { out_wire_dtype: wire }),
           };
       if (!isFirst && currentPayload) wireBytes += currentPayload.length;
+      const tStage0 = performance.now();
       const reply = await stage.client.request(OP_FORWARD, reqMeta, isFirst ? null : currentPayload);
+      const dtStage = Math.round(performance.now() - tStage0);
+      if (dtStage > 600) {
+        console.warn(
+          `[pipeline] slow stage=${i} (${stage.role} ${stage.peerId?.slice(0, 8) || 'local'}) seq=${seqLen} wire=${wire} inB=${isFirst ? 0 : (currentPayload?.length || 0)} outB=${reply.payload?.length || 0} ms=${dtStage}`,
+        );
+      }
       if (isFirst && reply.meta.decoded_delta && onDecodedDelta) {
         onDecodedDelta(reply.meta.decoded_delta);
       }
@@ -644,7 +880,7 @@ class PipelineReplica {
         ...(truncateTo !== null ? { truncate_to: truncateTo } : {}),
         ...(compactTree ? { compact_tree: compactTree } : {}),
         ...(treeParents ? { tree_parents: treeParents } : {}),
-        ...(isLast ? samplingFields : { out_wire_dtype: wire }),
+        ...(isLast ? { ...samplingFields, ...(this.#ringChained ? { out_wire_dtype: wire } : {}) } : { out_wire_dtype: wire }),
       };
       const reply = await stage.client.request(OP_FORWARD, reqMeta, currentPayload);
       currentMeta = reply.meta;
@@ -728,10 +964,12 @@ class PipelineReplica {
         if (it.decodePrevIds?.length) decodePrevMap[it.sessionId] = it.decodePrevIds;
       }
       const wire = this.#wireForSeqLen(items.length);
+      const noiseStd = this.#stage0NoiseStd();
       let currentMeta = {
         session_ids: sessionIds,
         token_ids: tokenIds,
         out_wire_dtype: wire,
+        ...(noiseStd > 0 ? { privacy_noise_std: noiseStd } : {}),
         ...(Object.keys(decodePrevMap).length ? { decode_prev_map: decodePrevMap } : {}),
       };
       let currentPayload = null;
@@ -812,7 +1050,7 @@ class PipelineReplica {
     let closeSavePrefixId = null;
     try {
       if (signal?.aborted) throw new Error('Request canceled');
-      const tokRes = await this.#headWorker.client.request(OP_FORWARD, {
+      const tokRes = await this.#headClient.request(OP_FORWARD, {
         helper: 'tokenize',
         messages,
         ...(thinking === false ? { thinking: false } : {}),
@@ -831,7 +1069,11 @@ class PipelineReplica {
       let prefixRestore = null;
       if (this.#supportsPrefixCache) {
         const hit = findBestPrefixMatch(this.#prefixCache, promptIds, { exactOnly: this.#prefixExactOnly });
-        if (hit) {
+        const suffixLen = hit ? promptIds.length - hit.len : 0;
+        // Hybrid SSM / GatedDeltaNet layers must step multi-token suffixes 1 token at a time after
+        // prefix restore (~25x slower/tok than parallel prefill), so only restore when it actually wins.
+        const worthwhile = hit && (!this.#prefixExactOnly || suffixLen <= 4 || hit.len >= suffixLen * 25);
+        if (worthwhile) {
           startOffset = hit.len;
           prefixRestore = { prefix_id: hit.prefixId, prefix_len: hit.len };
           const cur = this.#prefixCache.get(hit.prefixId);
@@ -841,28 +1083,53 @@ class PipelineReplica {
           }
         }
       }
-      const promptPrefixId = (this.#supportsPrefixCache && promptIds.length >= PREFIX_CACHE_MIN_TOKENS)
+      const shieldProf = privacyShieldProfile(this.#privacyShield);
+      const bucketSize = (this.#shielded && this.#stages.length >= 2) ? shieldProf.bucketSize : 0;
+      let prefillPadCount = 0;
+      const promptPrefixId = (this.#supportsPrefixCache && !bucketSize && promptIds.length >= PREFIX_CACHE_MIN_TOKENS)
         ? `pf-${randomUUID().slice(0, 12)}`
         : null;
       let lastReply = null;
       const runPrefill = async (fromOffset, restoreSpec) => {
+        prefillPadCount = 0;
         const chunks = [];
         for (let offset = fromOffset; offset < promptIds.length; offset += chunkTokens) {
           chunks.push({
             offset,
             tokens: promptIds.slice(offset, offset + chunkTokens),
+            samplePos: null,
             isFirst: offset === fromOffset,
             isFinal: offset + chunkTokens >= promptIds.length,
           });
         }
+        // Causal prompt-length bucketing: pad the final prefill chunk to a 32-token boundary with
+        // random trailing decoys, sample strictly at the real final token (`samplePos`), and
+        // truncate decoy KV entries before decode step 1 — 100% bit-exact output!
+        if (bucketSize > 1 && chunks.length > 0) {
+          const lastChunk = chunks[chunks.length - 1];
+          const realLen = lastChunk.tokens.length;
+          const totalLen = promptIds.length;
+          const remPad = (bucketSize - (totalLen % bucketSize)) % bucketSize;
+          if (remPad > 0) {
+            const bucketed = bucketPromptWithDecoys(
+              lastChunk.tokens,
+              realLen + remPad,
+              { eosIds: this.#eosIds, vocabSize: Number(this.#modelInfo?.config?.vocab_size || 0) },
+            );
+            lastChunk.tokens = bucketed.tokens;
+            lastChunk.samplePos = realLen - 1;
+            prefillPadCount = bucketed.padCount;
+          }
+        }
         const buildOpts = c => {
-          const useEaglePrefill = this.#hasEagle3 && c.isFinal && c.offset === 0 && this.#decodeInFlight === 0 && maxTokens >= 2;
-          const prefillLookaheadK = (useEaglePrefill && this.#stages.length >= 2 && this.#tuner.shouldAsyncLookahead({ topProb: 0.5, chainLen: 4, hasDraftLookahead: true })) ? 3 : 0;
-          const prefillTree = useEaglePrefill && this.#speculativeMode !== 'off' && prefillLookaheadK === 0
+          const useEaglePrefill = this.#hasEagle3 && c.isFinal && c.samplePos === null && c.tokens.length >= 2 && this.#decodeInFlight === 0 && maxTokens >= 2;
+          const prefillLookaheadK = (useEaglePrefill && this.#directTransport && this.#stages.length >= 2 && this.#tuner.shouldAsyncLookahead({ topProb: 0.5, chainLen: 4, hasDraftLookahead: true })) ? 3 : 0;
+          const prefillTree = useEaglePrefill && !this.#isMoe && this.#speculativeMode !== 'off' && prefillLookaheadK === 0
             ? this.#tuner.chooseSpeculativeTree(Math.min(20, maxTokens))
             : null;
           return {
             tokenIds: c.tokens,
+            ...(c.samplePos !== null ? { samplePos: c.samplePos } : {}),
             temperature,
             topP,
             seed: useSeed,
@@ -911,9 +1178,11 @@ class PipelineReplica {
             if (signal?.aborted) throw new Error('Request canceled');
             const opts = buildOpts(c);
             const wire = this.#wireForSeqLen(opts.tokenIds.length);
+            const noiseStd = this.#stage0NoiseStd();
             const samplingFields = opts.prefillOnly
               ? { prefill_only: true }
               : {
+                  ...(opts.samplePos !== undefined && opts.samplePos !== null ? { sample_pos: opts.samplePos } : {}),
                   ...(temperature > 0 ? { temperature } : {}),
                   ...(topP < 1 ? { top_p: topP } : {}),
                   ...(temperature > 0 && useSeed !== null ? { seed: useSeed } : {}),
@@ -935,6 +1204,7 @@ class PipelineReplica {
                       session_id: sessionId,
                       token_ids: opts.tokenIds,
                       out_wire_dtype: wire,
+                      ...(noiseStd > 0 ? { privacy_noise_std: noiseStd } : {}),
                       ...(opts.savePrefixId ? { save_prefix_id: opts.savePrefixId } : {}),
                       ...(opts.prefillOnly ? { prefill_only: true } : {}),
                     }
@@ -946,7 +1216,7 @@ class PipelineReplica {
                       ...(up.meta.main_bytes !== undefined ? { main_bytes: up.meta.main_bytes, aux_taps: up.meta.aux_taps } : {}),
                       ...(this.#needsPleIds && !isTail ? { token_ids: opts.tokenIds } : {}),
                       ...(opts.savePrefixId ? { save_prefix_id: opts.savePrefixId } : {}),
-                      ...(isLast ? samplingFields : { out_wire_dtype: wire, ...(opts.prefillOnly ? { prefill_only: true } : {}) }),
+                      ...(isLast ? { ...samplingFields, ...(this.#ringChained ? { out_wire_dtype: wire } : {}) } : { out_wire_dtype: wire, ...(opts.prefillOnly ? { prefill_only: true } : {}) }),
                     };
                 return stage.client.request(OP_FORWARD, reqMeta, isFirst ? null : up.payload);
               });
@@ -981,12 +1251,12 @@ class PipelineReplica {
       const generatedIds = replayPrefixIds?.length ? [...replayPrefixIds] : [];
       let emittedText = '';
       if (replayPrefixIds?.length) {
-        const preDec = await this.#headWorker.client.request(OP_FORWARD, { helper: 'decode', token_ids: replayPrefixIds });
+        const preDec = await this.#headClient.request(OP_FORWARD, { helper: 'decode', token_ids: replayPrefixIds });
         emittedText = preDec.meta.text ?? '';
       }
       let pendingDecodeIds = [];
       let finishReason = 'length';
-      let pendingTruncate = null;
+      let pendingTruncate = prefillPadCount > 0 ? promptIds.length : null;
       let pendingCompactTree = null;
       let kvLen = promptIds.length;
 
@@ -1022,7 +1292,8 @@ class PipelineReplica {
 
       let firstTok = lastReply.tokens?.[0];
       if (firstTok === undefined) throw new Error('Final stage returned no token');
-      firstTokenMs = Math.round(performance.now() - tStart);
+      const tFirstToken = performance.now();
+      firstTokenMs = Math.round(tFirstToken - tStart);
       let done = recordNewTokens([firstTok]);
       let nextInputTok = firstTok;
       let pendingEagleDrafts = Array.isArray(lastReply.next_draft_ids) ? lastReply.next_draft_ids : [];
@@ -1045,7 +1316,7 @@ class PipelineReplica {
           const tree = pendingEagleTree;
           pendingEagleTree = null;
           const remainingBudget = maxTokens - generatedIds.length - 1;
-          const nextTreeCfg = remainingBudget >= 2 ? this.#tuner.chooseSpeculativeTree(Math.min(20, remainingBudget + 1)) : null;
+          const nextTreeCfg = !this.#isMoe && remainingBudget >= 2 ? this.#tuner.chooseSpeculativeTree(Math.min(20, remainingBudget + 1)) : null;
           const tE0 = performance.now();
           const verifyReply = await this.#forwardAllStages(sessionId, {
             tokenIds: tree.tokens,
@@ -1098,8 +1369,10 @@ class PipelineReplica {
         if (this.#hasEagle3 && this.#decodeInFlight === 1 && pendingEagleDrafts.length > 0 && maxTokens - generatedIds.length >= 2) {
           const draftIds = pendingEagleDrafts.slice(0, Math.min(pendingEagleDrafts.length, maxTokens - generatedIds.length - 1));
           const remainingAfterA = maxTokens - generatedIds.length - (1 + draftIds.length);
-          const nextTreeCfg = remainingAfterA >= 2 ? this.#tuner.chooseSpeculativeTree(Math.min(20, remainingAfterA + 1)) : null;
-          const nextEagleK = Math.min(this.#tuner.chooseSpeculativeK(6) || 4, Math.max(1, maxTokens - generatedIds.length - 1));
+          const nextTreeCfg = !this.#isMoe && remainingAfterA >= 2 ? this.#tuner.chooseSpeculativeTree(Math.min(20, remainingAfterA + 1)) : null;
+          const acceptSnap = this.#tuner.snapshot().accept_rate ?? 0.5;
+          const moeK = acceptSnap < 0.45 ? 2 : (acceptSnap < 0.70 ? 3 : 4);
+          const nextEagleK = Math.min(this.#isMoe ? moeK : (this.#tuner.chooseSpeculativeK(6) || 4), Math.max(1, maxTokens - generatedIds.length - 1));
           const tE0 = performance.now();
 
           // Always-On Async Double-Buffered WAN Lookahead: prefer MTP/EAGLE-3 draft continuation
@@ -1108,7 +1381,8 @@ class PipelineReplica {
           let lookaheadToks = null;
           const draftLook = pendingEagleLookahead.slice(0, Math.min(3, remainingAfterA));
           const hasDraftLook = draftLook.length >= 1;
-          const canLookahead = this.#stages.length >= 2
+          const canLookahead = this.#directTransport
+            && this.#stages.length >= 2
             && pendingCompactTree === null
             && remainingAfterA >= 2
             && this.#tuner.shouldAsyncLookahead({ topProb: 0.5, chainLen: draftIds.length, hasDraftLookahead: hasDraftLook });
@@ -1122,7 +1396,7 @@ class PipelineReplica {
               }
             }
           }
-          const wantLookaheadK = (this.#stages.length >= 2 && this.#tuner.shouldAsyncLookahead({ topProb: 0.5, chainLen: nextEagleK, hasDraftLookahead: true })) ? 3 : 0;
+          const wantLookaheadK = (this.#directTransport && this.#stages.length >= 2 && this.#tuner.shouldAsyncLookahead({ topProb: 0.5, chainLen: nextEagleK, hasDraftLookahead: true })) ? 3 : 0;
 
           const frameAPromise = this.#forwardAllStages(sessionId, {
             tokenIds: [nextInputTok, ...draftIds],
@@ -1218,13 +1492,15 @@ class PipelineReplica {
           const draftSeedTokens = draftSynced ? [...draftSeedExtra, nextInputTok] : [...promptIds, nextInputTok];
           draftSeedExtra = [];
           const tDraft0 = performance.now();
-          const fused = await this.#headWorker.client.request(OP_FORWARD, {
+          const noiseStd = this.#stage0NoiseStd();
+          const fused = await this.#headClient.request(OP_FORWARD, {
             helper: 'draft_and_forward',
             session_id: sessionId,
             next_token: nextInputTok,
             draft_seed_tokens: draftSeedTokens,
             k,
             out_wire_dtype: this.#wireForSeqLen(1 + k),
+            ...(noiseStd > 0 ? { privacy_noise_std: noiseStd } : {}),
             ...(temperature > 0 ? { temperature } : {}),
             ...(topP < 1 ? { top_p: topP } : {}),
             ...(temperature > 0 ? { seed: useSeed } : {}),
@@ -1347,8 +1623,9 @@ class PipelineReplica {
           }
         }
 
-        // 2. Zero-VRAM Prompt-Lookup (N-gram) / Multi-Branch Tree Speculation (works on EVERY model!).
-        const useNgram = !this.#hasDraft && this.#decodeInFlight === 1 && (
+        // 2. Zero-VRAM Prompt-Lookup (N-gram) / Multi-Branch Tree Speculation (only when model has
+        //    no dedicated draft model and no Native MTP / EAGLE-3 head).
+        const useNgram = !this.#hasDraft && !this.#hasEagle3 && !(this.#allCloud && this.#ringChained && !this.#directTransport) && this.#decodeInFlight === 1 && (
           this.#speculativeMode === 'ngram'
           || this.#speculativeMode === 'tree'
           || (this.#speculativeMode === 'auto' && this.#tuner.snapshot().ring_rtt_ms >= 6)
@@ -1358,7 +1635,8 @@ class PipelineReplica {
             || (this.#speculativeMode === 'auto' && this.#tuner.snapshot().ring_rtt_ms >= 20);
           const k = Math.min(5, maxTokens - generatedIds.length);
           const history = [...promptIds, ...generatedIds];
-          const fused = await this.#headWorker.client.request(OP_FORWARD, {
+          const noiseStd = this.#stage0NoiseStd();
+          const fused = await this.#headClient.request(OP_FORWARD, {
             helper: 'ngram_and_forward',
             session_id: sessionId,
             next_token: nextInputTok,
@@ -1366,6 +1644,7 @@ class PipelineReplica {
             k,
             use_tree: useTree,
             out_wire_dtype: this.#wireForSeqLen(1 + k),
+            ...(noiseStd > 0 ? { privacy_noise_std: noiseStd } : {}),
             ...(temperature > 0 ? { temperature } : {}),
             ...(topP < 1 ? { top_p: topP } : {}),
             ...(temperature > 0 ? { seed: useSeed } : {}),
@@ -1418,6 +1697,8 @@ class PipelineReplica {
             onDecodedDelta: emitDelta,
           });
         } else {
+          const rearmEagle = this.#hasEagle3 && this.#decodeInFlight === 1 && this.#speculativeMode !== 'off' && maxTokens - generatedIds.length >= 2;
+          const rearmK = rearmEagle ? Math.min(this.#tuner.chooseSpeculativeK(6) || 4, maxTokens - generatedIds.length - 1) : 0;
           const stepReply = await this.#forwardAllStages(sessionId, {
             tokenIds: [nextInputTok],
             truncateTo: pendingTruncate,
@@ -1426,9 +1707,17 @@ class PipelineReplica {
             temperature,
             topP,
             seed: useSeed,
+            ...(rearmK > 0 ? { eagle3K: rearmK } : {}),
             onDecodedDelta: emitDelta,
           });
           nextTok = stepReply.tokens?.[0];
+          if (rearmK > 0) {
+            if (Array.isArray(stepReply.next_draft_ids)) pendingEagleDrafts = stepReply.next_draft_ids;
+            if (Array.isArray(stepReply.next_lookahead_ids)) pendingEagleLookahead = stepReply.next_lookahead_ids;
+            if (Array.isArray(stepReply.next_tree_tokens) && Array.isArray(stepReply.next_tree_parents) && stepReply.next_tree_tokens.length >= 2) {
+              pendingEagleTree = { tokens: stepReply.next_tree_tokens, parents: stepReply.next_tree_parents, prob: Number(stepReply.next_tree_prob ?? 0.5) };
+            }
+          }
         }
         kvLen += 1;
         pendingTruncate = null;
@@ -1438,7 +1727,7 @@ class PipelineReplica {
         nextInputTok = nextTok;
       }
 
-      const finalDec = await this.#headWorker.client.request(OP_FORWARD, {
+      const finalDec = await this.#headClient.request(OP_FORWARD, {
         helper: 'decode',
         token_ids: generatedIds,
       });
@@ -1447,8 +1736,8 @@ class PipelineReplica {
         onToken(fullText.slice(emittedText.length));
       }
 
-      const elapsedSec = Math.max(0.001, (performance.now() - tStart) / 1000);
-      const tokPerSec = Number((generatedIds.length / elapsedSec).toFixed(1));
+      const decodeSec = Math.max(0.05, (performance.now() - (generatedIds.length > 1 ? tFirstToken : tStart)) / 1000);
+      const tokPerSec = Number((generatedIds.length / decodeSec).toFixed(1));
       this.#onStats?.({
         tokens_per_second: tokPerSec,
         first_token_ms: firstTokenMs,
@@ -1490,10 +1779,12 @@ class PipelineReplica {
   async stop() {
     clearTimeout(this.#batchTimer);
     this.#batchTimer = null;
+    clearInterval(this.#keepaliveTimer);
+    this.#keepaliveTimer = null;
     for (const s of this.#stages) {
-      if (s.role === 'remote' && s.client) s.client.close();
+      if ((s.role === 'remote' || s.role === 'remote-head') && s.client) s.client.close();
     }
-    await this.#headWorker.stop();
+    if (this.#headWorker) await this.#headWorker.stop();
   }
 }
 
@@ -1560,7 +1851,7 @@ function startOpenAiBridge({ modelInfo, getReplicas, awaitRecovery }) {
         const temperature = typeof body.temperature === 'number' ? body.temperature : 0;
         const topP = typeof body.top_p === 'number' ? body.top_p : 1;
         const seed = Number.isInteger(body.seed) ? body.seed : null;
-        const thinking = body.chat_template_kwargs?.enable_thinking === false || body.reasoning_effort === 'none' ? false : null;
+        const thinking = body.chat_template_kwargs?.enable_thinking === false || body.reasoning_effort === 'none' || body.thinking === false ? false : null;
         const stream = Boolean(body.stream);
 
         const controller = new AbortController();
@@ -1572,11 +1863,14 @@ function startOpenAiBridge({ modelInfo, getReplicas, awaitRecovery }) {
         const created = Math.floor(Date.now() / 1000);
 
         if (stream) {
-          res.writeHead(200, {
-            'content-type': 'text/event-stream',
-            'cache-control': 'no-cache',
-            connection: 'keep-alive',
-          });
+          const ensureSseHeaders = () => {
+            if (res.headersSent) return;
+            res.writeHead(200, {
+              'content-type': 'text/event-stream',
+              'cache-control': 'no-cache',
+              connection: 'keep-alive',
+            });
+          };
           const result = await generateWithFailover({
             messages,
             maxTokens,
@@ -1587,6 +1881,7 @@ function startOpenAiBridge({ modelInfo, getReplicas, awaitRecovery }) {
             signal: controller.signal,
             onToken: delta => {
               if (res.writableEnded || controller.signal.aborted) return;
+              ensureSseHeaders();
               res.write(`data: ${JSON.stringify({
                 id: completionId,
                 object: 'chat.completion.chunk',
@@ -1597,6 +1892,7 @@ function startOpenAiBridge({ modelInfo, getReplicas, awaitRecovery }) {
             },
           });
           if (!res.writableEnded) {
+            ensureSseHeaders();
             res.write(`data: ${JSON.stringify({
               id: completionId,
               object: 'chat.completion.chunk',
@@ -1811,7 +2107,11 @@ export class PipelineCluster extends EventEmitter {
   #error = null;
   #run = null; // { bridge, replicas, modelInfo, helpers, standbyHelpers, startOpts, failoverCount, recoveryPromise }
   #waiting = null; // { modelInfo, swarm, isGroupScope, startOpts, neededGb, localGb }
+  #starting = null; // { model, repo, helpers, phase, progress }
+  #startAbort = null; // AbortController for canceling in-flight shard downloads on stop()
+  #events = []; // [{ ts, text, tone }] — live status timeline for GPU Pool UI
   #promoting = false;
+  #promoteBlockedUntil = 0;
   #cachedModels = []; // HF repo IDs already having .safetensors shards warm on disk
   #lastStats = null; // { tokens_per_second, first_token_ms, speculative_accept_rate }
   #helping = new Map(); // peerId -> { worker, start_layer, end_layer, model, backend, device }
@@ -1832,7 +2132,10 @@ export class PipelineCluster extends EventEmitter {
     this.#hfCacheDir = hfCacheDir;
     this.#workerCommand = workerCommand;
     this.#envManager = envManager;
-    this.#envManager?.on('changed', () => this.emit('changed'));
+    this.#envManager?.on('changed', () => {
+      this.#network.republish?.();
+      this.emit('changed');
+    });
 
     network.handleStream(PIPELINE_MAGIC, (peerId, stream) => this.handleStream(peerId, stream));
     network.handleStream(COOP_MAGIC, (peerId, stream) => this.#handleCoopStream(peerId, stream));
@@ -1909,6 +2212,15 @@ export class PipelineCluster extends EventEmitter {
     return null;
   }
 
+  #pushEvent(text, tone = 'info', emit = true) {
+    if (!text) return;
+    const last = this.#events.at(-1);
+    if (last && last.text === text && last.tone === tone && Date.now() - last.ts < 1500) return;
+    this.#events.push({ ts: Date.now(), text: String(text), tone });
+    if (this.#events.length > 25) this.#events.splice(0, this.#events.length - 25);
+    if (emit) this.emit('changed');
+  }
+
   #maxVramMb() {
     const gb = Number(this.#settings.get('pipeline_max_vram_gb') || 0);
     return Number.isFinite(gb) && gb > 0 ? Math.round(gb * 1024) : 0;
@@ -1921,7 +2233,9 @@ export class PipelineCluster extends EventEmitter {
       if (cap > 0) return Math.min(cap, Math.floor(totalMb * 0.90));
       return Math.floor(totalMb * 0.75);
     }
-    return cap;
+    const detected = Number(this.#envManager?.state()?.vram_mb || 0);
+    if (cap > 0) return detected > 0 ? Math.min(cap, detected) : cap;
+    return detected;
   }
 
   publicPoolInfo() {
@@ -1971,20 +2285,28 @@ export class PipelineCluster extends EventEmitter {
         needed_gb: w.neededGb,
         local_gb: Math.max(1, Math.round((this.#advertisedVramMb() || 16384) / 1024)),
       } : null,
+      starting: this.#starting ? {
+        ...this.#starting,
+        helperStates: this.#starting.helperStates ? { ...this.#starting.helperStates } : {},
+        planned_stages: Array.isArray(this.#starting.planned_stages) ? this.#starting.planned_stages.map(s => ({ ...s })) : [],
+        progress: this.#starting.progress ? { ...this.#starting.progress } : null,
+      } : null,
+      events: this.#events.slice(-25),
       max_vram_gb: Number(this.#settings.get('pipeline_max_vram_gb') || 0),
       max_shard_cache_gb: Number(this.#settings.get('pipeline_max_shard_cache_gb') ?? 50),
       cached_models: [...this.#cachedModels],
       system_memory_gb: Math.round(totalmem() / (1024 ** 3)),
       unified_memory: process.platform === 'darwin' && process.arch === 'arm64',
-      model: firstReplica?.model ?? w?.modelInfo.modelName ?? null,
-      model_name: firstReplica?.model ?? w?.modelInfo.modelName ?? null,
-      repo: firstReplica?.repo ?? w?.modelInfo.repo ?? null,
+      model: firstReplica?.model ?? w?.modelInfo.modelName ?? this.#starting?.model ?? null,
+      model_name: firstReplica?.model ?? w?.modelInfo.modelName ?? this.#starting?.model ?? null,
+      repo: firstReplica?.repo ?? w?.modelInfo.repo ?? this.#starting?.repo ?? null,
       revision: firstReplica?.revision ?? w?.modelInfo.revision ?? null,
       speculative: Boolean(firstReplica?.speculative),
       speculative_mode: firstReplica?.speculative_mode ?? 'off',
       ring_chained: Boolean(firstReplica?.ring_chained),
       direct_transport: Boolean(firstReplica?.direct_transport),
       shielded: Boolean(firstReplica?.shielded),
+      all_cloud: Boolean(firstReplica?.all_cloud),
       symmetric_access: Boolean(this.#run?.symmetricAccess),
       payout_shares: firstReplica?.payout_shares ?? [],
       ring_rtt_ms: firstReplica?.ring_rtt_ms ?? null,
@@ -2112,17 +2434,22 @@ export class PipelineCluster extends EventEmitter {
     try {
       const backend = this.#settings.get('pipeline_backend') || 'auto';
       const maxVramMb = this.#maxVramMb();
-      const command = await this.#resolveWorkerCommand({ autoInstall: true });
-      worker = await spawnStageWorker({ command, backend, maxVramMb });
-      this.#helping.set(peerId, {
-        worker,
-        model: null,
-        start_layer: null,
-        end_layer: null,
-        backend: worker.info.backend ?? backend,
-        device: worker.info.device ?? 'unknown',
-      });
-      this.emit('changed');
+      let command = null;
+      const ensureWorker = async () => {
+        if (worker) return worker;
+        command ??= await this.#resolveWorkerCommand({ autoInstall: true });
+        worker = await spawnStageWorker({ command, backend, maxVramMb });
+        this.#helping.set(peerId, {
+          worker,
+          model: null,
+          start_layer: null,
+          end_layer: null,
+          backend: worker.info.backend ?? backend,
+          device: worker.info.device ?? 'unknown',
+        });
+        this.emit('changed');
+        return worker;
+      };
 
       for (;;) {
         let frame;
@@ -2132,112 +2459,204 @@ export class PipelineCluster extends EventEmitter {
           break;
         }
         try {
+          if (frame.op === OP_INFO && frame.meta?.ping) {
+            await writeIrohFrame(stream.send, OP_OK, { pong: true });
+            continue;
+          }
+          await ensureWorker();
           if (frame.op === OP_INFO) {
             const reply = await worker.client.request(OP_INFO, {});
             const meta = { ...reply.meta };
             if (maxVramMb > 0 && Number(meta.vram_mb) > 0) meta.vram_mb = Math.min(Number(meta.vram_mb), maxVramMb);
+            if (frame.meta?.probe_next_peer_id) {
+              const nextPeer = String(frame.meta.probe_next_peer_id);
+              const nextConn = this.#network.connectionOf(nextPeer);
+              const nextAllowed = this.#settings.get('own_machines').includes(nextPeer)
+                || Boolean(this.#network.sharesGroupWith?.(nextPeer))
+                || Boolean(this.#network.isPublicGpuPoolPeer?.(nextPeer));
+              let nextReachable = false;
+              let nextRttMs = null;
+              if (nextAllowed && nextConn && nextConn.kind === 'direct') {
+                let probeClient = null;
+                try {
+                  const s = await Promise.race([
+                    this.#network.openStreamTo(nextPeer),
+                    new Promise((_, rej) => { const t = setTimeout(() => rej(new Error('ring probe open timeout')), 2500); t.unref?.(); }),
+                  ]);
+                  probeClient = new RemoteStageClient(s);
+                  await probeClient.init({ timeoutMs: 2500 });
+                  // Zero-spawn 64 KB burst ping: verifies multi-packet MTU / NAT stability in ~1 ms on LAN/same-DC
+                  // without spawning a throwaway Python worker, and catches symmetric cloud NAT blackholes in 2s!
+                  const burst = Buffer.alloc(64 * 1024);
+                  const tBurst0 = performance.now();
+                  await probeClient.request(OP_INFO, { ping: true }, burst, { timeoutMs: 2000 });
+                  nextRttMs = Number((performance.now() - tBurst0).toFixed(1));
+                  nextReachable = nextRttMs <= 300;
+                  if (!nextReachable) {
+                    console.warn(`[pipeline-helper] Ring probe -> ${nextPeer.slice(0, 8)} too slow for 64KB burst (${nextRttMs} ms) — using Star QUIC`);
+                  }
+                } catch (probeErr) {
+                  console.warn(`[pipeline-helper] Ring probe -> ${nextPeer.slice(0, 8)} unreachable: ${probeErr?.message || probeErr}`);
+                } finally {
+                  probeClient?.close();
+                }
+              }
+              meta.next_reachable = nextReachable;
+              meta.next_rtt_ms = nextRttMs;
+            }
             await writeIrohFrame(stream.send, OP_OK, meta);
             continue;
           }
           if (frame.op === OP_OPEN) {
             const startLayer = Number(frame.meta.start_layer);
             const endLayer = Number(frame.meta.end_layer);
-            let modelInfo;
-            try {
-              modelInfo = await resolveHelperModelDir({
-                repo: frame.meta.repo ?? null,
-                revision: frame.meta.revision ?? null,
-                configuredDir: this.#settings.get('pipeline_model_dir') || '',
-                modelsDir: this.#modelsDir(),
-                hfCacheDir: this.#hfCacheDir,
-              });
-            } catch (missingErr) {
-              // Automatic Per-Layer .safetensors Shard Download: if the helper does not have the
-              // full checkpoint yet, pull ONLY config.json + the shards for [startLayer, endLayer)!
-              if (frame.meta.auto_download && frame.meta.repo && Number(frame.meta.num_layers) > 0) {
-                const targetBase = this.#modelsDir() || this.#hfCacheDir;
-                const safeSlug = String(frame.meta.repo).replace('/', '--');
-                const rev = String(frame.meta.revision || 'main');
-                const targetDir = join(targetBase, `models--${safeSlug}`, 'snapshots', rev);
-                const maxCacheBytes = this.#maxShardCacheBytes();
-                if (this.#modelsDir() && maxCacheBytes > 0) {
-                  await enforceShardDiskCap({ modelsDir: this.#modelsDir(), maxBytes: maxCacheBytes, preserveDir: targetDir }).catch(() => {});
-                }
-                await ensureStageShards({
-                  repo: String(frame.meta.repo),
-                  revision: rev,
-                  targetDir,
-                  startLayer,
-                  endLayer,
-                  numLayers: Number(frame.meta.num_layers),
-                  tieWordEmbeddings: Boolean(frame.meta.tie_word_embeddings),
-                  includeTokenizer: false,
-                  origin: frame.meta.shard_origin || undefined,
-                });
-                if (this.#modelsDir() && maxCacheBytes > 0) {
-                  await enforceShardDiskCap({ modelsDir: this.#modelsDir(), maxBytes: maxCacheBytes, preserveDir: targetDir }).catch(() => {});
-                }
-                this.#refreshCachedModels().catch(() => {});
-                modelInfo = await describeModelDir(targetDir);
-              } else {
-                throw missingErr;
-              }
-            }
-            const reply = await worker.client.request(OP_OPEN, {
-              model_dir: modelInfo.dir,
-              start_layer: startLayer,
-              end_layer: endLayer,
-              enable_direct: frame.meta.enable_direct !== false,
-              ...(frame.meta.max_seq_len ? { max_seq_len: Number(frame.meta.max_seq_len) } : {}),
-              ...(frame.meta.quantize_bits ? { quantize_bits: Number(frame.meta.quantize_bits) } : {}),
-              ...(frame.meta.tp_size ? { tp_size: Number(frame.meta.tp_size) } : {}),
-              ...(Array.isArray(frame.meta.eagle3_tap_layers) ? { eagle3_tap_layers: frame.meta.eagle3_tap_layers } : {}),
-              ...(frame.meta.eagle3_repo ? { eagle3_repo: frame.meta.eagle3_repo } : {}),
-              ...(frame.meta.eagle3_dir ? { eagle3_dir: frame.meta.eagle3_dir } : {}),
-            });
-            // Optional direct stage-to-stage ring chaining: if Head asked us to forward straight
-            // to `next_peer_id` (and that peer is directly connected & paired), open a direct
-            // iroh QUIC stream to it AND upgrade the tensor plane to pinned TLS 1.3 if reachable!
-            let chained = false;
-            let chainDirect = false;
-            let chainInfos = [];
-            if (frame.meta.next_peer_id && frame.meta.next_open) {
+            const tOpen0 = Date.now();
+            console.warn(`[pipeline-helper] OP_OPEN ${frame.meta.repo || 'local'} [${startLayer}..${endLayer}) next=${frame.meta.next_peer_id ? String(frame.meta.next_peer_id).slice(0, 8) : 'none'}`);
+            // Optional direct stage-to-stage ring chaining: kick off `next_open` IN PARALLEL with our
+            // own shard download & GPU weight load so all N helpers in a ring boot simultaneously (Nx faster)!
+            const nextChainPromise = (async () => {
+              if (!frame.meta.next_peer_id || !frame.meta.next_open) return null;
               const nextPeer = String(frame.meta.next_peer_id);
               const nextConn = this.#network.connectionOf(nextPeer);
               const nextAllowed = this.#settings.get('own_machines').includes(nextPeer)
                 || Boolean(this.#network.sharesGroupWith?.(nextPeer))
                 || Boolean(this.#network.isPublicGpuPoolPeer?.(nextPeer));
-              if (nextAllowed && nextConn && nextConn.kind === 'direct') {
+              if (!nextAllowed || !nextConn || nextConn.kind !== 'direct') {
+                console.warn(`[pipeline-helper] Ring skip -> ${nextPeer.slice(0, 8)} allowed=${nextAllowed} conn=${nextConn?.kind || 'none'}`);
+                return null;
+              }
+              let candidate = null;
+              try {
+                const openWithTimeout = (p, ms, label) => Promise.race([
+                  p,
+                  new Promise((_, rej) => { const t = setTimeout(() => rej(new Error(label)), ms); t.unref?.(); }),
+                ]);
+                const nextStream = await openWithTimeout(this.#network.openStreamTo(nextPeer), 2500, 'ring openStreamTo timeout');
+                candidate = new RemoteStageClient(nextStream);
+                await candidate.init({ timeoutMs: 2500 });
+                // Zero-spawn fast ping before OP_OPEN so blackholed cloud NAT fails in 2s instead of 180s!
+                await candidate.request(OP_INFO, { ping: true }, null, { timeoutMs: 2500 });
+                const nextReply = await candidate.request(OP_OPEN, frame.meta.next_open, null, { timeoutMs: 180_000 });
+                return { candidate, nextPeer, nextConn, nextReply };
+              } catch (ringErr) {
+                console.warn(`[pipeline-helper] Ring chain -> ${nextPeer.slice(0, 8)} fallback: ${ringErr?.message || ringErr}`);
+                candidate?.close();
+                return null;
+              }
+            })();
+
+            const ownOpenPromise = (async () => {
+              let resolvedInfo = null;
+              try {
+                resolvedInfo = await resolveHelperModelDir({
+                  repo: frame.meta.repo ?? null,
+                  revision: frame.meta.revision ?? null,
+                  configuredDir: this.#settings.get('pipeline_model_dir') || '',
+                  modelsDir: this.#modelsDir(),
+                  hfCacheDir: this.#hfCacheDir,
+                });
+              } catch (missingErr) {
+                if (!frame.meta.auto_download || !frame.meta.repo || !(Number(frame.meta.num_layers) > 0)) {
+                  throw missingErr;
+                }
+              }
+              // Automatic Per-Layer .safetensors Shard Download (also tops up any partial cached
+              // snapshot when a helper is later assigned a different layer slice!).
+              const needsDownload = !resolvedInfo
+                || !(await hasAllStageShards({
+                  dir: resolvedInfo.dir,
+                  startLayer,
+                  endLayer,
+                  numLayers: Number(frame.meta.num_layers),
+                  tieWordEmbeddings: Boolean(frame.meta.tie_word_embeddings),
+                }));
+              if (needsDownload && frame.meta.auto_download && frame.meta.repo && Number(frame.meta.num_layers) > 0) {
+                const targetBase = this.#modelsDir() || this.#hfCacheDir;
+                const { cleanRepo, cleanRev, targetDir } = validateRemoteShardPath(targetBase, frame.meta.repo, frame.meta.revision || 'main');
+                const destDir = resolvedInfo?.dir ?? targetDir;
+                const safeOrigin = validateRemoteShardOrigin(frame.meta.shard_origin, {
+                  allowLocalTestOrigin: Boolean(this.#workerCommand),
+                });
+                const maxCacheBytes = this.#maxShardCacheBytes();
+                if (this.#modelsDir() && maxCacheBytes > 0) {
+                  await enforceShardDiskCap({ modelsDir: this.#modelsDir(), maxBytes: maxCacheBytes, preserveDir: destDir }).catch(() => {});
+                }
+                await ensureStageShards({
+                  repo: cleanRepo,
+                  revision: cleanRev,
+                  targetDir: destDir,
+                  startLayer,
+                  endLayer,
+                  numLayers: Number(frame.meta.num_layers),
+                  tieWordEmbeddings: Boolean(frame.meta.tie_word_embeddings),
+                  includeTokenizer: startLayer === 0,
+                  origin: safeOrigin,
+                });
+                if (this.#modelsDir() && maxCacheBytes > 0) {
+                  await enforceShardDiskCap({ modelsDir: this.#modelsDir(), maxBytes: maxCacheBytes, preserveDir: destDir }).catch(() => {});
+                }
+                this.#refreshCachedModels().catch(() => {});
+                resolvedInfo = await describeModelDir(destDir);
+              }
+              if (worker.client.closed) {
+                console.warn('[pipeline-helper] Stage worker closed before OP_OPEN — respawning cleanly…');
+                await worker.stop().catch(() => {});
+                worker = await spawnStageWorker({ command, backend, maxVramMb });
+                const cur = this.#helping.get(peerId);
+                if (cur) this.#helping.set(peerId, { ...cur, worker });
+              }
+              const relayOnly = Boolean(this.#settings.get('privacy_relay_only'));
+              const safeEagleRepo = frame.meta.eagle3_repo && isRepoId(String(frame.meta.eagle3_repo)) ? String(frame.meta.eagle3_repo) : null;
+              const openReply = await worker.client.request(OP_OPEN, {
+                model_dir: resolvedInfo.dir,
+                start_layer: startLayer,
+                end_layer: endLayer,
+                enable_direct: !relayOnly && frame.meta.enable_direct !== false,
+                ...(frame.meta.max_seq_len ? { max_seq_len: Number(frame.meta.max_seq_len) } : {}),
+                ...(frame.meta.quantize_bits ? { quantize_bits: Number(frame.meta.quantize_bits) } : {}),
+                ...(frame.meta.tp_size ? { tp_size: Number(frame.meta.tp_size) } : {}),
+                ...(Array.isArray(frame.meta.eagle3_tap_layers) ? { eagle3_tap_layers: frame.meta.eagle3_tap_layers } : {}),
+                ...(safeEagleRepo ? { eagle3_repo: safeEagleRepo } : {}),
+              });
+              return { modelInfo: resolvedInfo, reply: openReply };
+            })();
+
+            const [{ modelInfo, reply }, nextOutcome] = await Promise.all([ownOpenPromise, nextChainPromise]);
+            console.warn(`[pipeline-helper] OP_OPEN ready ${modelInfo.modelName} [${startLayer}..${endLayer}) in ${((Date.now() - tOpen0) / 1000).toFixed(1)}s chained=${Boolean(nextOutcome)}`);
+            let chained = false;
+            let chainDirect = false;
+            let chainInfos = [];
+            if (nextOutcome) {
+              const { candidate, nextPeer, nextConn, nextReply } = nextOutcome;
+              nextRemote = candidate;
+              chained = true;
+              chainInfos = [nextReply.meta, ...(nextReply.meta.chain_infos ?? [])];
+              // Attempt zero-copy pinned TLS 1.3 tensor lane from our Python worker -> next peer's Python worker!
+              const nextHost = extractHost(nextConn.address);
+              const nextHosts = [...new Set([
+                ...(Array.isArray(nextReply.meta.direct_hosts) ? nextReply.meta.direct_hosts : []),
+                nextHost,
+                ...(this.#network.directAddressesOf?.(nextPeer) ?? []).map(extractHost),
+              ].filter(Boolean))];
+              if (
+                frame.meta.enable_direct !== false
+                && nextHosts.length
+                && nextReply.meta.direct_port
+                && nextReply.meta.direct_cert_sha256
+                && nextReply.meta.direct_auth_token
+                && (nextReply.meta.chain_direct !== false)
+              ) {
                 try {
-                  const nextStream = await this.#network.openStreamTo(nextPeer);
-                  const candidate = new RemoteStageClient(nextStream);
-                  await candidate.init();
-                  const nextReply = await candidate.request(OP_OPEN, frame.meta.next_open);
-                  nextRemote = candidate;
-                  chained = true;
-                  chainInfos = [nextReply.meta, ...(nextReply.meta.chain_infos ?? [])];
-                  // Attempt zero-copy pinned TLS 1.3 tensor lane from our Python worker -> next peer's Python worker!
-                  const nextHost = extractHost(nextConn.address);
-                  const nextHosts = [...new Set([nextHost, ...(this.#network.directAddressesOf?.(nextPeer) ?? []).map(extractHost)].filter(Boolean))];
-                  if (
-                    frame.meta.enable_direct !== false
-                    && nextHosts.length
-                    && nextReply.meta.direct_port
-                    && nextReply.meta.direct_cert_sha256
-                    && nextReply.meta.direct_auth_token
-                    && (nextReply.meta.chain_direct !== false)
-                  ) {
-                    const dc = await worker.client.request(OP_FORWARD, {
-                      helper: 'connect_direct',
-                      host: nextHosts[0],
-                      hosts: nextHosts,
-                      port: nextReply.meta.direct_port,
-                      cert_sha256: nextReply.meta.direct_cert_sha256,
-                      auth_token: nextReply.meta.direct_auth_token,
-                      needs_ple_ids: Boolean(nextReply.meta.needs_ple_ids),
-                    });
-                    chainDirect = Boolean(dc.meta.direct_connected);
-                  }
+                  const dc = await worker.client.request(OP_FORWARD, {
+                    helper: 'connect_direct',
+                    host: nextHosts[0],
+                    hosts: nextHosts,
+                    port: nextReply.meta.direct_port,
+                    cert_sha256: nextReply.meta.direct_cert_sha256,
+                    auth_token: nextReply.meta.direct_auth_token,
+                    needs_ple_ids: Boolean(nextReply.meta.needs_ple_ids),
+                  });
+                  chainDirect = Boolean(dc.meta.direct_connected);
                 } catch {}
               }
             }
@@ -2271,6 +2690,9 @@ export class PipelineCluster extends EventEmitter {
             this.emit('changed');
             const openMeta = { ...reply.meta };
             if (maxVramMb > 0 && Number(openMeta.vram_mb) > 0) openMeta.vram_mb = Math.min(Number(openMeta.vram_mb), maxVramMb);
+            if (!this.#settings.get('privacy_relay_only') && openMeta.direct_port) {
+              openMeta.direct_hosts = localDirectHosts();
+            }
             await writeIrohFrame(stream.send, OP_OK, {
               ...openMeta,
               chained,
@@ -2279,8 +2701,18 @@ export class PipelineCluster extends EventEmitter {
             continue;
           }
           if (frame.op === OP_FORWARD || frame.op === OP_FORWARD_BATCH) {
-            const localReply = await worker.client.request(frame.op, frame.meta, frame.payload);
-            if (nextRemote) {
+            const tFwd0 = Date.now();
+            const fwdTag = frame.meta?.helper || (frame.meta?.token_ids ? `tok=${frame.meta.token_ids.length}` : `seq=${frame.meta?.seq_len}`);
+            const slowLocal = setTimeout(() => console.warn(`[pipeline-helper] STUCK >15s in local worker: ${fwdTag} meta=${JSON.stringify(frame.meta).slice(0, 240)}`), 15_000);
+            slowLocal.unref?.();
+            let localReply;
+            try {
+              localReply = await worker.client.request(frame.op, frame.meta, frame.payload);
+            } finally {
+              clearTimeout(slowLocal);
+            }
+            const tLocal = Date.now() - tFwd0;
+            if (nextRemote && !frame.meta?.helper && !localReply.meta?.direct_chained && !localReply.meta?.skipped_lookahead && !localReply.meta?.prefix_miss) {
               // Forward activations directly to next stage over our direct iroh QUIC ring link!
               const nextMeta = frame.op === OP_FORWARD_BATCH
                 ? {
@@ -2294,21 +2726,47 @@ export class PipelineCluster extends EventEmitter {
                     ...(frame.meta.seeds ? { seeds: frame.meta.seeds } : {}),
                     ...(frame.meta.out_wire_dtype ? { out_wire_dtype: frame.meta.out_wire_dtype } : {}),
                   }
-                : {
-                    session_id: frame.meta.session_id,
-                    seq_len: localReply.meta.seq_len,
-                    wire_dtype: localReply.meta.wire_dtype,
-                    ...(frame.meta.token_ids ? { token_ids: frame.meta.token_ids } : {}),
-                    ...(frame.meta.truncate_to !== undefined ? { truncate_to: frame.meta.truncate_to } : {}),
-                    ...(frame.meta.draft_ids ? { draft_ids: frame.meta.draft_ids } : {}),
-                    ...(frame.meta.temperature !== undefined ? { temperature: frame.meta.temperature } : {}),
-                    ...(frame.meta.top_p !== undefined ? { top_p: frame.meta.top_p } : {}),
-                    ...(frame.meta.seed !== undefined ? { seed: frame.meta.seed } : {}),
-                    ...(frame.meta.out_wire_dtype ? { out_wire_dtype: frame.meta.out_wire_dtype } : {}),
-                  };
-              const downstream = await nextRemote.request(frame.op, nextMeta, localReply.payload);
-              await writeIrohFrame(stream.send, OP_OK, downstream.meta, downstream.payload);
+                : (() => {
+                    const m = {
+                      session_id: frame.meta.session_id,
+                      seq_len: localReply.meta.seq_len,
+                      wire_dtype: localReply.meta.wire_dtype,
+                    };
+                    if (localReply.meta.main_bytes !== undefined) {
+                      m.main_bytes = localReply.meta.main_bytes;
+                      m.aux_taps = localReply.meta.aux_taps;
+                    }
+                    for (const k of [
+                      'token_ids', 'truncate_to', 'compact_tree', 'tree_parents', 'tree_tokens',
+                      'draft_ids', 'spec_verify', 'temperature', 'top_p', 'seed', 'sample_pos', 'prefill_only',
+                      'eagle3_k', 'eagle3_lookahead_k', 'eagle3_tree', 'eagle3_prompt_tail',
+                      'eagle3_adaptive', 'eagle3_min_prob', 'eagle3_max_k', 'eos_token_ids',
+                      'lookahead', 'expect_kv_len', 'prefix_restore', 'save_prefix_id',
+                      'out_wire_dtype',
+                    ]) {
+                      if (frame.meta[k] !== undefined && frame.meta[k] !== null) m[k] = frame.meta[k];
+                    }
+                    return m;
+                  })();
+              const tNext0 = Date.now();
+              let downstream;
+              try {
+                downstream = await nextRemote.request(frame.op, nextMeta, localReply.payload, { timeoutMs: 45_000 });
+              } catch (ringFwdErr) {
+                console.warn(`[pipeline-helper] downstream ring hop failed: ${ringFwdErr?.message || ringFwdErr}`);
+                await writeIrohFrame(stream.send, OP_ERROR, { error: ringFwdErr?.message || 'Downstream ring stage failed' }).catch(() => {});
+                break;
+              }
+              const tNext = Date.now() - tNext0;
+              if (tLocal + tNext > 2000) console.warn(`[pipeline-helper] slow fwd ${fwdTag} local=${tLocal}ms next=${tNext}ms`);
+              const mergedMeta = {
+                ...downstream.meta,
+                ...(localReply.meta?.decoded_delta ? { decoded_delta: localReply.meta.decoded_delta } : {}),
+                ...(localReply.meta?.decoded_deltas ? { decoded_deltas: localReply.meta.decoded_deltas } : {}),
+              };
+              await writeIrohFrame(stream.send, OP_OK, mergedMeta, downstream.payload);
             } else {
+              if (tLocal > 2000) console.warn(`[pipeline-helper] slow local ${fwdTag} local=${tLocal}ms`);
               await writeIrohFrame(stream.send, OP_OK, localReply.meta, localReply.payload);
             }
             continue;
@@ -2316,19 +2774,21 @@ export class PipelineCluster extends EventEmitter {
           if (frame.op === OP_TRUNCATE || frame.op === OP_CLOSE) {
             const [localReply] = await Promise.all([
               worker.client.request(frame.op, frame.meta, frame.payload),
-              nextRemote ? nextRemote.request(frame.op, frame.meta).catch(() => {}) : Promise.resolve(),
+              nextRemote ? nextRemote.request(frame.op, frame.meta, null, { timeoutMs: 15_000 }).catch(() => {}) : Promise.resolve(),
             ]);
             await writeIrohFrame(stream.send, OP_OK, localReply.meta, localReply.payload);
             continue;
           }
           await writeIrohFrame(stream.send, OP_ERROR, { error: `Unknown pipeline op ${frame.op}` });
         } catch (err) {
+          console.warn(`[pipeline-helper] op=${frame.op} error: ${err?.message || err}`);
           await writeIrohFrame(stream.send, OP_ERROR, { error: err.message });
         }
       }
     } catch (err) {
       await reject(err.message);
     } finally {
+      console.warn(`[pipeline-helper] stream closed for ${peerId.slice(0, 8)}`);
       if (nextRemote) nextRemote.close();
       const entry = this.#helping.get(peerId);
       if (entry?.worker === worker) {
@@ -2353,6 +2813,7 @@ export class PipelineCluster extends EventEmitter {
   }
 
   stop() {
+    this.#startAbort?.abort(new Error('Stopped by user'));
     return this.#serially(() => this.#stopNow(null));
   }
 
@@ -2380,7 +2841,7 @@ export class PipelineCluster extends EventEmitter {
       const helpers = this.#settings.get('pipeline_helpers');
       const allowPublic = Boolean(this.#run.usedPublicSwarm) && Boolean(this.#settings.get('public_network'));
       const disallowed = this.#run.helpers.some(peerId => {
-        if (own.includes(peerId)) return !helpers.includes(peerId);
+        if (own.includes(peerId)) return helpers.length > 0 && !helpers.includes(peerId);
         return !allowPublic;
       });
       if (disallowed) await this.stop();
@@ -2460,6 +2921,8 @@ export class PipelineCluster extends EventEmitter {
     directRing,
     directTransport,
     shielded,
+    allCloud = false,
+    privacyShield = 'standard',
     symmetricAccess,
     allowRelayed,
     autoDownload,
@@ -2467,21 +2930,47 @@ export class PipelineCluster extends EventEmitter {
     autoEagle3 = true,
     autoSelect = false,
   }) {
+    const attemptId = randomUUID();
+    const attemptAbort = new AbortController();
+    const onParentAbort = () => attemptAbort.abort(this.#startAbort?.signal?.reason ?? new Error('Aborted'));
+    this.#startAbort?.signal?.addEventListener('abort', onParentAbort, { once: true });
+    if (this.#startAbort?.signal?.aborted) attemptAbort.abort(this.#startAbort.signal.reason);
+    if (this.#starting) {
+      this.#starting = { ...this.#starting, attemptId, helperStates: {} };
+    }
+    const setHelperPhase = (peerId, phaseText) => {
+      if (!this.#starting || this.#starting.attemptId !== attemptId) return;
+      this.#starting = {
+        ...this.#starting,
+        helperStates: { ...(this.#starting.helperStates || {}), [peerId]: phaseText },
+      };
+      this.emit('changed');
+    };
     const replicaGroups = helpers.length ? planReplicas(helpers, stagesPerReplica) : [[]];
     const replicas = [];
     const openedWorkers = [];
     const openedRemotes = [];
+    attemptAbort.signal.addEventListener('abort', () => {
+      for (const r of openedRemotes) { try { r.close('Start aborted'); } catch {} }
+      for (const w of openedWorkers) { w.stop().catch(() => {}); }
+    }, { once: true });
     try {
-      const workerCmd = await this.#resolveWorkerCommand({ autoInstall: true });
+      const workerCmd = (allCloud && !shielded && helpers.length > 0) ? null : await this.#resolveWorkerCommand({ autoInstall: true });
       const headMaxVramMb = this.#maxVramMb();
       for (const groupHelpers of replicaGroups) {
-        const headWorker = await spawnStageWorker({ command: workerCmd, backend, maxVramMb: headMaxVramMb });
-        openedWorkers.push(headWorker);
-        const headInfo = { ...(await headWorker.client.request(OP_INFO, {})).meta };
-        if (headMaxVramMb > 0 && Number(headInfo.vram_mb) > 0) headInfo.vram_mb = Math.min(Number(headInfo.vram_mb), headMaxVramMb);
+        const useAllCloud = Boolean(allCloud) && !shielded && groupHelpers.length > 0;
+        let headWorker = null;
+        let headInfo = null;
+        if (!useAllCloud) {
+          headWorker = await spawnStageWorker({ command: workerCmd, backend, maxVramMb: headMaxVramMb });
+          openedWorkers.push(headWorker);
+          headInfo = { ...(await headWorker.client.request(OP_INFO, {})).meta };
+          if (headMaxVramMb > 0 && Number(headInfo.vram_mb) > 0) headInfo.vram_mb = Math.min(Number(headInfo.vram_mb), headMaxVramMb);
+        }
         const probed = [];
 
         for (const peerId of groupHelpers) {
+          setHelperPhase(peerId, 'Probing GPU…');
           const conn = this.#network.connectionOf(peerId);
           if (!conn) throw new ClusterError(409, `Machine ${peerId.slice(0, 8)} is not connected`);
           if (conn.kind === 'relayed' && allowRelayed === false) {
@@ -2498,6 +2987,10 @@ export class PipelineCluster extends EventEmitter {
           const rttMs = Number((performance.now() - tPing).toFixed(2));
           const hosts = [...new Set([extractHost(conn.address), ...(this.#network.directAddressesOf?.(peerId) ?? []).map(extractHost)].filter(Boolean))];
           probed.push({ peerId, client: remote, info: remoteInfo, rttMs, host: hosts[0] ?? null, hosts });
+          const devName = remoteInfo.device_name || remoteInfo.device || remoteInfo.backend || 'GPU';
+          const vramGb = remoteInfo.vram_mb ? `${Math.round(Number(remoteInfo.vram_mb) / 1024)} GB` : '';
+          setHelperPhase(peerId, `Connected (${rttMs} ms RTT)`);
+          this.#pushEvent(`Probed ${peerId.slice(0, 8)} · ${devName}${vramGb ? ` (${vramGb})` : ''} · ${rttMs} ms RTT`);
         }
 
         // Minimum-hop greedy packer + Pairwise-RTT Ring TSP:
@@ -2506,15 +2999,26 @@ export class PipelineCluster extends EventEmitter {
         // 2. Order multi-helper rings via exact shortest Hamiltonian cycle (TSP) to eliminate cross-region zig-zags.
         let effectiveQuantizeBits = quantizeBits;
         let modelBytes = effectiveModelBytes(modelInfo, effectiveQuantizeBits);
+        // Auto-INT4 when FP8/BF16 weights are tight for remote helper VRAM (cuts VRAM, download size, & bandwidth 2x!).
+        if (!effectiveQuantizeBits && modelInfo.totalBytes > 0 && probed.length > 0) {
+          const int4Bytes = effectiveModelBytes(modelInfo, 4);
+          const remoteVramBytes = probed.reduce((s, r) => s + Math.max(0, Number(r.info?.vram_mb) || 0) * 1024 * 1024, 0);
+          const allQuantCapable = [...(headInfo ? [headInfo] : []), ...probed.map(r => r.info)].every(p => p?.backend === 'torch' || p?.backend === 'mlx');
+          if (allQuantCapable && int4Bytes > 0 && int4Bytes < modelBytes * 0.75 && remoteVramBytes > 0 && remoteVramBytes * 0.82 < modelBytes) {
+            effectiveQuantizeBits = 4;
+            modelBytes = int4Bytes;
+          }
+        }
         let orderedRemotes;
         if (autoSelect && !explicitSplit && !stagesPerReplica && probed.length > 0 && modelBytes >= 64 * 1024 * 1024) {
-          let hopPlan = selectMinHopHelpers({ headInfo, helperProfiles: probed, modelBytes, maxHelpers: 4 });
+          const packHeadInfo = headInfo || { vram_mb: 0, bandwidth_gbps: 0 };
+          let hopPlan = selectMinHopHelpers({ headInfo: packHeadInfo, helperProfiles: probed, modelBytes, maxHelpers: 4 });
           // Auto-INT4 hop reduction: if quantizeBits is auto (0) and INT4 drops the hop count (e.g. 4 stages -> 1-2 stages!),
           // prefer INT4 so we cut both WAN hops AND memory bandwidth in half.
-          if (!effectiveQuantizeBits && hopPlan.selected.length >= 2 && modelInfo.weightBytes > 0) {
+          if (!effectiveQuantizeBits && hopPlan.selected.length >= 2 && modelInfo.totalBytes > 0) {
             const int4Bytes = effectiveModelBytes(modelInfo, 4);
             if (int4Bytes > 0 && int4Bytes < modelBytes * 0.75) {
-              const int4Plan = selectMinHopHelpers({ headInfo, helperProfiles: probed, modelBytes: int4Bytes, maxHelpers: 4 });
+              const int4Plan = selectMinHopHelpers({ headInfo: packHeadInfo, helperProfiles: probed, modelBytes: int4Bytes, maxHelpers: 4 });
               if (int4Plan.selected.length < hopPlan.selected.length) {
                 effectiveQuantizeBits = 4;
                 modelBytes = int4Bytes;
@@ -2529,73 +3033,108 @@ export class PipelineCluster extends EventEmitter {
         } else {
           orderedRemotes = orderHelpersByRingTsp(probed);
         }
-        const profiles = [headInfo, ...orderedRemotes.map(r => r.info)];
+        const profiles = useAllCloud ? orderedRemotes.map(r => r.info) : [headInfo, ...orderedRemotes.map(r => r.info)];
+        const shieldProf = privacyShieldProfile(privacyShield);
         // Head-and-Tail Shielded Privacy Mode keeps BOTH opening layers + embed_tokens AND closing
         // layers + lm_head + sampling locally on Head (when enough layers exist & no manual split).
-        const useShielded = Boolean(shielded) && orderedRemotes.length > 0 && !explicitSplit && modelInfo.numLayers >= orderedRemotes.length + 2;
-        const splitOpts = { modelBytes };
+        // If the model has early Per-Layer Embedding (PLE) layers (e.g. Qwen4 `ple_layer_ids: [2]`),
+        // keep those layers on Head too so raw `token_ids` NEVER leave this device!
+        const useShielded = !useAllCloud && Boolean(shielded) && orderedRemotes.length > 0 && !explicitSplit && modelInfo.numLayers >= orderedRemotes.length + 2;
+        const rawPleIds = Array.isArray(modelInfo.config?.ple_layer_ids) ? modelInfo.config.ple_layer_ids.map(Number).filter(Number.isInteger) : [];
+        const earlyPleMax = rawPleIds.filter(pid => pid > 0 && pid <= Math.floor(modelInfo.numLayers / 2)).reduce((m, pid) => Math.max(m, pid), 0);
+        const effMinHeadLayers = Math.max(shieldProf.minHeadLayers, earlyPleMax);
+        const splitOpts = {
+          modelBytes,
+          ...(useShielded ? {
+            minHeadLayers: effMinHeadLayers,
+            minTailLayers: shieldProf.minTailLayers,
+            ...(modelInfo.shardOnly ? { maxLocalLayers: effMinHeadLayers + shieldProf.minTailLayers } : {}),
+          } : {}),
+        };
         const shieldedPlan = useShielded ? computeShieldedLayerSplits(modelInfo.numLayers, profiles, splitOpts) : null;
-        const headSplit = orderedRemotes.length === 0
-          ? { start_layer: 0, end_layer: modelInfo.numLayers }
-          : shieldedPlan ? shieldedPlan.head : computeLayerSplits(modelInfo.numLayers, profiles, explicitSplit, splitOpts)[0];
+        let effectiveExplicitSplit = explicitSplit;
+        if (!useAllCloud && !useShielded && !effectiveExplicitSplit && modelInfo.shardOnly && orderedRemotes.length > 0 && modelInfo.numLayers > orderedRemotes.length + 1) {
+          const remoteVramBytes = orderedRemotes.reduce((s, r) => s + Math.max(0, Number(r.info?.vram_mb) || 0) * 1024 * 1024, 0);
+          const remoteShareBytes = modelBytes > 0 ? modelBytes * ((modelInfo.numLayers - 1) / modelInfo.numLayers) : 0;
+          if (remoteVramBytes === 0 || remoteVramBytes * 0.85 >= remoteShareBytes) {
+            effectiveExplicitSplit = 1;
+          }
+        }
+        const unshieldedSplits = (!shieldedPlan && orderedRemotes.length > 0)
+          ? computeLayerSplits(modelInfo.numLayers, profiles, effectiveExplicitSplit, splitOpts)
+          : null;
+        const headSplit = useAllCloud
+          ? null
+          : orderedRemotes.length === 0
+            ? { start_layer: 0, end_layer: modelInfo.numLayers }
+            : shieldedPlan ? shieldedPlan.head : unshieldedSplits[0];
         const remoteSplits = orderedRemotes.length === 0
           ? []
-          : shieldedPlan
-            ? shieldedPlan.middles
-            : computeLayerSplits(modelInfo.numLayers, profiles, explicitSplit, splitOpts).slice(1);
+          : useAllCloud
+            ? unshieldedSplits
+            : shieldedPlan ? shieldedPlan.middles : unshieldedSplits.slice(1);
         const tailSplit = shieldedPlan ? shieldedPlan.tail : null;
         let estimatedRingRttMs = directRing !== false
           ? ringCycleRttMs(orderedRemotes)
           : orderedRemotes.reduce((sum, r) => sum + r.rttMs, 0);
 
-        // If Head is starting from a Hugging Face repo ID (shard-only mode), download ONLY Head's
-        // opening shards (+ Tail shards when shielded + tokenizer) — NEVER the full huge model!
-        if (modelInfo.shardOnly && modelInfo.repo) {
-          const tie = Boolean(modelInfo.config?.tie_word_embeddings);
-          const maxCacheBytes = this.#maxShardCacheBytes();
-          if (this.#modelsDir() && maxCacheBytes > 0) {
-            await enforceShardDiskCap({ modelsDir: this.#modelsDir(), maxBytes: maxCacheBytes, preserveDir: modelInfo.dir }).catch(() => {});
-          }
-          await ensureStageShards({
-            repo: modelInfo.repo,
-            revision: modelInfo.revision || 'main',
-            targetDir: modelInfo.dir,
-            startLayer: headSplit.start_layer,
-            endLayer: headSplit.end_layer,
-            numLayers: modelInfo.numLayers,
-            tieWordEmbeddings: tie,
-            includeTokenizer: true,
-            ...(shardOrigin ? { origin: shardOrigin } : {}),
+        const setPlannedStageStatus = (predicate, nextStatus) => {
+          if (!this.#starting || this.#starting.attemptId !== attemptId || !Array.isArray(this.#starting.planned_stages)) return;
+          let changed = false;
+          const updated = this.#starting.planned_stages.map(s => {
+            if (predicate(s) && s.status !== nextStatus) {
+              changed = true;
+              return { ...s, status: nextStatus };
+            }
+            return s;
           });
-          if (tailSplit) {
-            await ensureStageShards({
-              repo: modelInfo.repo,
-              revision: modelInfo.revision || 'main',
-              targetDir: modelInfo.dir,
-              startLayer: tailSplit.start_layer,
-              endLayer: tailSplit.end_layer,
-              numLayers: modelInfo.numLayers,
-              tieWordEmbeddings: tie,
-              includeTokenizer: false,
-              ...(shardOrigin ? { origin: shardOrigin } : {}),
-            });
+          if (changed) {
+            this.#starting = { ...this.#starting, planned_stages: updated };
+            this.emit('changed');
           }
-          if (this.#modelsDir() && maxCacheBytes > 0) {
-            await enforceShardDiskCap({ modelsDir: this.#modelsDir(), maxBytes: maxCacheBytes, preserveDir: modelInfo.dir }).catch(() => {});
+        };
+        if (this.#starting && this.#starting.attemptId === attemptId) {
+          const hs = { ...(this.#starting.helperStates || {}) };
+          for (let idx = 0; idx < orderedRemotes.length; idx++) {
+            hs[orderedRemotes[idx].peerId] = `Loading layers ${remoteSplits[idx].start_layer}–${remoteSplits[idx].end_layer}…`;
           }
-          this.#refreshCachedModels().catch(() => {});
+          const headInitialStatus = useAllCloud ? 'loading' : (modelInfo.shardOnly && modelInfo.repo ? 'downloading' : 'loading');
+          const plannedStages = [
+            ...(!useAllCloud && headSplit ? [{ role: 'local', peer_id: this.#network.peerId, start_layer: headSplit.start_layer, end_layer: headSplit.end_layer, status: headInitialStatus }] : []),
+            ...orderedRemotes.map((r, idx) => ({
+              role: useAllCloud && idx === 0 ? 'remote-head' : 'remote',
+              peer_id: r.peerId,
+              start_layer: remoteSplits[idx].start_layer,
+              end_layer: remoteSplits[idx].end_layer,
+              status: 'loading',
+            })),
+            ...(tailSplit ? [{ role: 'local-tail', peer_id: this.#network.peerId, start_layer: tailSplit.start_layer, end_layer: tailSplit.end_layer, status: headInitialStatus }] : []),
+          ];
+          this.#starting = {
+            ...this.#starting,
+            num_layers: modelInfo.numLayers,
+            helpers: orderedRemotes.map(r => r.peerId),
+            helperStates: hs,
+            planned_stages: plannedStages,
+            phase: headInitialStatus,
+          };
+          this.emit('changed');
         }
+        const splitDesc = [
+          ...(!useAllCloud && headSplit ? [`Head [${headSplit.start_layer}..${headSplit.end_layer})`] : []),
+          ...remoteSplits.map((s, idx) => `${useAllCloud && idx === 0 ? 'Cloud Head ' : ''}${orderedRemotes[idx].peerId.slice(0, 8)} [${s.start_layer}..${s.end_layer})`),
+          ...(tailSplit ? [`Tail [${tailSplit.start_layer}..${tailSplit.end_layer})`] : []),
+        ].join(' → ');
+        this.#pushEvent(`Layer split (${modelInfo.numLayers}L${useAllCloud ? ', all-cloud' : useShielded ? ', shielded' : ''}${effectiveQuantizeBits ? `, INT${effectiveQuantizeBits}` : ''}): ${splitDesc}`);
 
-        // Auto-discover a verified EAGLE-3 draft head when no manual draft model is configured
-        // and the final stage runs PyTorch (zero config, ~200-400 MB safetensors, 75-90% accept!).
-        // On Apple Silicon MLX multi-node pools (where Tail is MLX), auto-discover a tiny matching
-        // 4-bit MLX draft model (e.g. Qwen3-0.6B, ~350 MB) for 3-4x single-user WAN speedup!
+        // Auto-discover a verified EAGLE-3 draft head or tiny matching MLX draft model from config.json
+        // BEFORE launching shard downloads so Head and all Remote Helpers download & open IN PARALLEL!
         let eagle3Repo = null;
         let eagle3TapLayers = null;
         let autoDraftRepo = null;
         const explicitDraftIsRepo = Boolean(draftDir && !isAbsolute(draftDir) && /^[\w.-]+\/[\w.-]+$/.test(draftDir));
         const lastStageBackend = tailSplit ? headInfo?.backend : orderedRemotes.at(-1)?.info?.backend;
-        if (!draftDir && speculativeMode !== 'off' && autoEagle3 !== false && lastStageBackend === 'torch') {
+        if (headWorker && !draftDir && speculativeMode !== 'off' && autoEagle3 !== false && lastStageBackend === 'torch') {
           try {
             const disc = (await headWorker.client.request(OP_FORWARD, {
               helper: 'discover_eagle3',
@@ -2609,7 +3148,7 @@ export class PipelineCluster extends EventEmitter {
             }
           } catch { /* offline, unsupported model, or fake worker — proceed without EAGLE-3 */ }
         }
-        if (!draftDir && !eagle3Repo && speculativeMode !== 'off' && autoEagle3 !== false && orderedRemotes.length > 0 && headInfo?.backend === 'mlx') {
+        if (headWorker && !draftDir && !eagle3Repo && speculativeMode !== 'off' && autoEagle3 !== false && orderedRemotes.length > 0 && headInfo?.backend === 'mlx') {
           try {
             const disc = (await headWorker.client.request(OP_FORWARD, {
               helper: 'discover_auto_draft',
@@ -2619,34 +3158,6 @@ export class PipelineCluster extends EventEmitter {
             if (disc?.found && disc.repo_id) autoDraftRepo = disc.repo_id;
           } catch { /* offline or unsupported model — fall back to Prompt-Lookup Tree Spec */ }
         }
-
-        // Open Stage 0 locally (plus local Tail stage when shielded, plus optional draft/EAGLE-3 head).
-        const headOpen = { ...(await headWorker.client.request(OP_OPEN, {
-          model_dir: modelInfo.dir,
-          start_layer: headSplit.start_layer,
-          end_layer: headSplit.end_layer,
-          enable_direct: false,
-          ...(tailSplit ? { tail_start_layer: tailSplit.start_layer, tail_end_layer: tailSplit.end_layer } : {}),
-          ...(draftDir && !explicitDraftIsRepo ? { draft_dir: draftDir } : {}),
-          ...(explicitDraftIsRepo ? { draft_repo: draftDir } : (autoDraftRepo ? { draft_repo: autoDraftRepo } : {})),
-          ...(effectiveQuantizeBits ? { quantize_bits: effectiveQuantizeBits } : {}),
-          ...(eagle3TapLayers ? { eagle3_tap_layers: eagle3TapLayers } : {}),
-          ...(tailSplit && eagle3Repo ? { eagle3_repo: eagle3Repo } : {}),
-        })).meta };
-        if (headMaxVramMb > 0 && Number(headOpen.vram_mb) > 0) headOpen.vram_mb = Math.min(Number(headOpen.vram_mb), headMaxVramMb);
-        if (headMaxVramMb > 0 && headOpen.tail_info && Number(headOpen.tail_info.vram_mb) > 0) {
-          headOpen.tail_info = { ...headOpen.tail_info, vram_mb: Math.min(Number(headOpen.tail_info.vram_mb), headMaxVramMb) };
-        }
-
-        const tailStageEntry = tailSplit
-          ? {
-              role: 'local-tail',
-              peerId: this.#network.peerId,
-              client: headWorker.client,
-              ...tailSplit,
-              info: headOpen.tail_info ?? headOpen,
-            }
-          : null;
 
         // Shared metadata for automatic per-layer shard downloads, shielded privacy flag, & symmetric co-op access!
         const shardMeta = {
@@ -2666,91 +3177,177 @@ export class PipelineCluster extends EventEmitter {
             : {}),
         };
 
+        // Run Head's 4x-parallel selective shard download + Stage 0/Tail load IN PARALLEL with
+        // Remote Helpers' selective shard download + stage load so neither side waits idle!
+        const headPrepPromise = useAllCloud ? Promise.resolve(null) : (async () => {
+          if (modelInfo.shardOnly && modelInfo.repo) {
+            const tie = Boolean(modelInfo.config?.tie_word_embeddings);
+            const maxCacheBytes = this.#maxShardCacheBytes();
+            if (this.#modelsDir() && maxCacheBytes > 0) {
+              await enforceShardDiskCap({ modelsDir: this.#modelsDir(), maxBytes: maxCacheBytes, preserveDir: modelInfo.dir }).catch(() => {});
+            }
+            let lastProgEmit = 0;
+            const onHeadProgress = (label, p) => {
+              if (!this.#starting || this.#starting.attemptId !== attemptId || attemptAbort.signal.aborted) return;
+              const now = Date.now();
+              if (p.done_files < p.total_files && now - lastProgEmit < 250) return;
+              lastProgEmit = now;
+              this.#starting = {
+                ...this.#starting,
+                phase: 'downloading',
+                progress: { ...p, label },
+              };
+              this.emit('changed');
+            };
+            await ensureStageShards({
+              repo: modelInfo.repo,
+              revision: modelInfo.revision || 'main',
+              targetDir: modelInfo.dir,
+              startLayer: headSplit.start_layer,
+              endLayer: headSplit.end_layer,
+              extraRanges: tailSplit ? [tailSplit] : [],
+              numLayers: modelInfo.numLayers,
+              tieWordEmbeddings: tie,
+              includeTokenizer: true,
+              signal: attemptAbort.signal,
+              ...(shardOrigin ? { origin: shardOrigin } : {}),
+              onProgress: p => onHeadProgress(tailSplit ? 'Head + Tail shards' : 'Head shards', p),
+            });
+            if (this.#modelsDir() && maxCacheBytes > 0) {
+              await enforceShardDiskCap({ modelsDir: this.#modelsDir(), maxBytes: maxCacheBytes, preserveDir: modelInfo.dir }).catch(() => {});
+            }
+            this.#refreshCachedModels().catch(() => {});
+          }
+          if (attemptAbort.signal.aborted) throw new Error('Start aborted');
+          if (this.#starting && this.#starting.attemptId === attemptId) {
+            this.#starting = { ...this.#starting, phase: 'loading', progress: null };
+            this.emit('changed');
+          }
+          setPlannedStageStatus(s => s.role === 'local' || s.role === 'local-tail', 'loading');
+          if (headWorker.client.closed) {
+            this.#pushEvent('Local GPU worker restarted after download — reloading…');
+            await headWorker.stop().catch(() => {});
+            headWorker = await spawnStageWorker({ command: workerCmd, backend, maxVramMb: headMaxVramMb });
+            openedWorkers.push(headWorker);
+          }
+          this.#pushEvent(`Loading Head layers [${headSplit.start_layer}..${headSplit.end_layer})${tailSplit ? ` + Tail [${tailSplit.start_layer}..${tailSplit.end_layer})` : ''} onto local GPU…`);
+          const openMeta = { ...(await headWorker.client.request(OP_OPEN, {
+            model_dir: modelInfo.dir,
+            start_layer: headSplit.start_layer,
+            end_layer: headSplit.end_layer,
+            enable_direct: false,
+            ...(tailSplit ? { tail_start_layer: tailSplit.start_layer, tail_end_layer: tailSplit.end_layer } : {}),
+            ...(draftDir && !explicitDraftIsRepo ? { draft_dir: draftDir } : {}),
+            ...(explicitDraftIsRepo ? { draft_repo: draftDir } : (autoDraftRepo ? { draft_repo: autoDraftRepo } : {})),
+            ...(effectiveQuantizeBits ? { quantize_bits: effectiveQuantizeBits } : {}),
+            ...(eagle3TapLayers ? { eagle3_tap_layers: eagle3TapLayers } : {}),
+            ...(tailSplit && eagle3Repo ? { eagle3_repo: eagle3Repo } : {}),
+          })).meta };
+          if (headMaxVramMb > 0 && Number(openMeta.vram_mb) > 0) openMeta.vram_mb = Math.min(Number(openMeta.vram_mb), headMaxVramMb);
+          if (headMaxVramMb > 0 && openMeta.tail_info && Number(openMeta.tail_info.vram_mb) > 0) {
+            openMeta.tail_info = { ...openMeta.tail_info, vram_mb: Math.min(Number(openMeta.tail_info.vram_mb), headMaxVramMb) };
+          }
+          setPlannedStageStatus(s => s.role === 'local' || s.role === 'local-tail', 'ready');
+          this.#pushEvent(`Head layers [${headSplit.start_layer}..${headSplit.end_layer})${tailSplit ? ` + Tail [${tailSplit.start_layer}..${tailSplit.end_layer})` : ''} ready on local GPU`, 'ok');
+          return openMeta;
+        })();
+
         // Try direct stage-to-stage ring chaining when >=2 remote helpers are in this replica
         // (Head -> Helper 1 -> Helper 2 -> ...), cutting WAN hops in half! Falls back to star routing seamlessly.
-        let ringChained = false;
-        let usedDirectTransport = false;
-        let stages = [];
-        let execStages = [];
-
-        if (orderedRemotes.length >= 2 && directRing !== false) {
-          let nestedOpen = null;
-          for (let idx = orderedRemotes.length - 1; idx >= 0; idx--) {
-            const isFinalRemote = !tailSplit && idx === orderedRemotes.length - 1;
-            const openPayload = {
-              repo: modelInfo.repo,
-              revision: modelInfo.revision,
-              start_layer: remoteSplits[idx].start_layer,
-              end_layer: remoteSplits[idx].end_layer,
-              ...shardMeta,
-              ...(effectiveQuantizeBits ? { quantize_bits: effectiveQuantizeBits } : {}),
-              ...(isFinalRemote && eagle3Repo ? { eagle3_repo: eagle3Repo } : {}),
-              ...(nestedOpen ? { next_peer_id: orderedRemotes[idx + 1].peerId, next_open: nestedOpen } : {}),
-            };
-            nestedOpen = openPayload;
-          }
-          const firstReply = await orderedRemotes[0].client.request(OP_OPEN, nestedOpen);
-          if (firstReply.meta.chained && (firstReply.meta.chain_infos?.length ?? 0) === orderedRemotes.length - 1) {
-            ringChained = true;
-            for (let idx = 1; idx < orderedRemotes.length; idx++) orderedRemotes[idx].client.close();
-            const allRemoteInfos = [firstReply.meta, ...firstReply.meta.chain_infos];
-            stages = [
-              { role: 'local', peerId: this.#network.peerId, client: headWorker.client, ...headSplit, info: headOpen },
-              ...orderedRemotes.map((r, idx) => ({
-                role: 'remote',
-                peerId: r.peerId,
-                client: idx === 0 ? r.client : null,
+        const remoteOpenPromise = (async () => {
+          if (orderedRemotes.length >= 2 && directRing !== false) {
+            // Release Head's probe streams to downstream helpers [1..N-1] BEFORE ring-chaining so
+            // public/unpaired helpers drop their busy probe slot and accept Helper i-1's direct stream!
+            await Promise.allSettled(orderedRemotes.slice(1).map(r => r.client.close()));
+            await new Promise(r => setTimeout(r, 150));
+            // Fast 2.5s Ring preflight ping on Helper 0 -> Helper 1 so symmetric cloud NATs skip
+            // straight to parallel Star QUIC instead of stalling Helper 1 behind Helper 0's model load.
+            let ringPreflightOk = true;
+            try {
+              const ping = await orderedRemotes[0].client.request(OP_INFO, {
+                probe_next_peer_id: orderedRemotes[1].peerId,
+              }, null, { timeoutMs: 10_000 });
+              if (ping.meta?.next_reachable === false) {
+                ringPreflightOk = false;
+                this.#pushEvent(`Direct helper-to-helper NAT blocked — using parallel Star QUIC across ${orderedRemotes.length} GPUs`, 'info');
+              } else if (typeof ping.meta?.next_rtt_ms === 'number') {
+                this.#pushEvent(`Direct GPU-to-GPU ring verified (${ping.meta.next_rtt_ms} ms RTT)`, 'ok');
+              }
+            } catch {
+              ringPreflightOk = false;
+            }
+            if (!ringPreflightOk) {
+              // Re-open parallel direct Star QUIC streams to downstream helpers [1..N-1] immediately!
+              const reopened = await Promise.all(orderedRemotes.slice(1).map(async r => {
+                const stream = await this.#network.openStreamTo(r.peerId);
+                const client = new RemoteStageClient(stream);
+                await client.init();
+                openedRemotes.push(client);
+                return { ...r, client };
+              }));
+              const allStar = [orderedRemotes[0], ...reopened];
+              const remoteOpens = await Promise.all(allStar.map((r, idx) =>
+                r.client.request(OP_OPEN, {
+                  repo: modelInfo.repo,
+                  revision: modelInfo.revision,
+                  start_layer: remoteSplits[idx].start_layer,
+                  end_layer: remoteSplits[idx].end_layer,
+                  ...shardMeta,
+                  ...(effectiveQuantizeBits ? { quantize_bits: effectiveQuantizeBits } : {}),
+                  ...(!tailSplit && idx === allStar.length - 1 && eagle3Repo ? { eagle3_repo: eagle3Repo } : {}),
+                }).then(reply => {
+                  setPlannedStageStatus(s => (s.role === 'remote' || s.role === 'remote-head') && s.peer_id === r.peerId, 'ready');
+                  setHelperPhase(r.peerId, `Ready · Layers ${remoteSplits[idx].start_layer}–${remoteSplits[idx].end_layer}`);
+                  return { ...r, ...remoteSplits[idx], info: reply.meta };
+                }),
+              ));
+              return { mode: 'star', remoteOpens };
+            }
+            let nestedOpen = null;
+            for (let idx = orderedRemotes.length - 1; idx >= 0; idx--) {
+              const isFinalRemote = !tailSplit && idx === orderedRemotes.length - 1;
+              const openPayload = {
+                repo: modelInfo.repo,
+                revision: modelInfo.revision,
                 start_layer: remoteSplits[idx].start_layer,
                 end_layer: remoteSplits[idx].end_layer,
-                info: allRemoteInfos[idx],
-              })),
-              ...(tailStageEntry ? [tailStageEntry] : []),
-            ];
-            execStages = tailStageEntry ? [stages[0], stages[1], tailStageEntry] : [stages[0], stages[1]];
-            // Upgrade Head -> Stage 1 to zero-copy pinned TLS 1.3 if Stage 1 -> Stage 2..N-1 also connected directly!
-            if (
-              directTransport !== false
-              && firstReply.meta.chain_direct
-              && orderedRemotes[0].hosts?.length
-              && firstReply.meta.direct_port
-              && firstReply.meta.direct_cert_sha256
-              && firstReply.meta.direct_auth_token
-            ) {
-              const dc = await headWorker.client.request(OP_FORWARD, {
-                helper: 'connect_direct',
-                host: orderedRemotes[0].hosts[0],
-                hosts: orderedRemotes[0].hosts,
-                port: firstReply.meta.direct_port,
-                cert_sha256: firstReply.meta.direct_cert_sha256,
-                auth_token: firstReply.meta.direct_auth_token,
-                needs_ple_ids: !useShielded && stages.slice(1).some(s => Boolean(s.info?.needs_ple_ids)),
-              });
-              if (dc.meta.direct_connected) {
-                usedDirectTransport = true;
-                execStages = [stages[0]];
-                estimatedRingRttMs = Math.min(estimatedRingRttMs, Number(dc.meta.direct_rtt_ms || 0.4) * orderedRemotes.length);
-              }
+                ...shardMeta,
+                ...(effectiveQuantizeBits ? { quantize_bits: effectiveQuantizeBits } : {}),
+                ...(isFinalRemote && eagle3Repo ? { eagle3_repo: eagle3Repo } : {}),
+                ...(nestedOpen ? { next_peer_id: orderedRemotes[idx + 1].peerId, next_open: nestedOpen } : {}),
+              };
+              nestedOpen = openPayload;
             }
-          } else {
-            const restOpens = await Promise.all(orderedRemotes.slice(1).map((r, i) =>
-              r.client.request(OP_OPEN, {
+            const firstReply = await orderedRemotes[0].client.request(OP_OPEN, nestedOpen);
+            if (firstReply.meta.chained && (firstReply.meta.chain_infos?.length ?? 0) === orderedRemotes.length - 1) {
+              for (let idx = 0; idx < orderedRemotes.length; idx++) {
+                setPlannedStageStatus(s => (s.role === 'remote' || s.role === 'remote-head') && s.peer_id === orderedRemotes[idx].peerId, 'ready');
+                setHelperPhase(orderedRemotes[idx].peerId, `Ready · Layers ${remoteSplits[idx].start_layer}–${remoteSplits[idx].end_layer}`);
+              }
+              return { mode: 'ring', firstReply };
+            }
+            setPlannedStageStatus(s => (s.role === 'remote' || s.role === 'remote-head') && s.peer_id === orderedRemotes[0].peerId, 'ready');
+            setHelperPhase(orderedRemotes[0].peerId, `Ready · Layers ${remoteSplits[0].start_layer}–${remoteSplits[0].end_layer}`);
+            // Ring fallback: re-open direct streams from Head to downstream helpers [1..N-1].
+            const restOpens = await Promise.all(orderedRemotes.slice(1).map(async (r, i) => {
+              const stream = await this.#network.openStreamTo(r.peerId);
+              const client = new RemoteStageClient(stream);
+              await client.init();
+              openedRemotes.push(client);
+              const reply = await client.request(OP_OPEN, {
                 repo: modelInfo.repo,
                 revision: modelInfo.revision,
                 start_layer: remoteSplits[i + 1].start_layer,
                 end_layer: remoteSplits[i + 1].end_layer,
                 ...shardMeta,
                 ...(effectiveQuantizeBits ? { quantize_bits: effectiveQuantizeBits } : {}),
-              }).then(reply => ({ ...r, ...remoteSplits[i + 1], info: reply.meta })),
-            ));
-            stages = [
-              { role: 'local', peerId: this.#network.peerId, client: headWorker.client, ...headSplit, info: headOpen },
-              { role: 'remote', peerId: orderedRemotes[0].peerId, client: orderedRemotes[0].client, ...remoteSplits[0], info: firstReply.meta },
-              ...restOpens.map(r => ({ role: 'remote', peerId: r.peerId, client: r.client, start_layer: r.start_layer, end_layer: r.end_layer, info: r.info })),
-              ...(tailStageEntry ? [tailStageEntry] : []),
-            ];
-            execStages = stages;
+              });
+              setPlannedStageStatus(s => s.role === 'remote' && s.peer_id === r.peerId, 'ready');
+              setHelperPhase(r.peerId, `Ready · Layers ${remoteSplits[i + 1].start_layer}–${remoteSplits[i + 1].end_layer}`);
+              return { ...r, client, ...remoteSplits[i + 1], info: reply.meta };
+            }));
+            return { mode: 'ring-fallback', firstReply, restOpens };
           }
-        } else {
           const remoteOpens = await Promise.all(orderedRemotes.map((r, idx) =>
             r.client.request(OP_OPEN, {
               repo: modelInfo.repo,
@@ -2760,17 +3357,157 @@ export class PipelineCluster extends EventEmitter {
               ...shardMeta,
               ...(effectiveQuantizeBits ? { quantize_bits: effectiveQuantizeBits } : {}),
               ...(!tailSplit && idx === orderedRemotes.length - 1 && eagle3Repo ? { eagle3_repo: eagle3Repo } : {}),
-            }).then(reply => ({ ...r, ...remoteSplits[idx], info: reply.meta })),
+            }).then(reply => {
+              setPlannedStageStatus(s => (s.role === 'remote' || s.role === 'remote-head') && s.peer_id === r.peerId, 'ready');
+              setHelperPhase(r.peerId, `Ready · Layers ${remoteSplits[idx].start_layer}–${remoteSplits[idx].end_layer}`);
+              return { ...r, ...remoteSplits[idx], info: reply.meta };
+            }),
           ));
+          return { mode: 'star', remoteOpens };
+        })();
+
+        const [headOpen, remoteOutcome] = await Promise.all([
+          headPrepPromise.catch(err => { attemptAbort.abort(err); throw err; }),
+          remoteOpenPromise.then(res => {
+            for (let idx = 0; idx < orderedRemotes.length; idx++) {
+              setHelperPhase(orderedRemotes[idx].peerId, `Ready · Layers ${remoteSplits[idx].start_layer}–${remoteSplits[idx].end_layer}`);
+            }
+            return res;
+          }).catch(err => { attemptAbort.abort(err); throw err; }),
+        ]);
+
+        const tailStageEntry = tailSplit
+          ? {
+              role: 'local-tail',
+              peerId: this.#network.peerId,
+              client: headWorker.client,
+              ...tailSplit,
+              info: headOpen.tail_info ?? headOpen,
+            }
+          : null;
+
+        let ringChained = false;
+        let usedDirectTransport = false;
+        let stages = [];
+        let execStages = [];
+
+        if (remoteOutcome.mode === 'ring') {
+          const { firstReply } = remoteOutcome;
+          ringChained = true;
+          this.#pushEvent(`Ring-chained ${orderedRemotes.length} helpers over direct QUIC (~${Math.round(estimatedRingRttMs)} ms cycle RTT)`, 'ok');
+          const allRemoteInfos = [firstReply.meta, ...firstReply.meta.chain_infos];
           stages = [
-            { role: 'local', peerId: this.#network.peerId, client: headWorker.client, ...headSplit, info: headOpen },
-            ...remoteOpens.map(r => ({ role: 'remote', peerId: r.peerId, client: r.client, start_layer: r.start_layer, end_layer: r.end_layer, info: r.info })),
+            ...(!useAllCloud && headSplit ? [{ role: 'local', peerId: this.#network.peerId, client: headWorker.client, ...headSplit, info: headOpen }] : []),
+            ...orderedRemotes.map((r, idx) => ({
+              role: useAllCloud && idx === 0 ? 'remote-head' : 'remote',
+              peerId: r.peerId,
+              client: idx === 0 ? r.client : null,
+              start_layer: remoteSplits[idx].start_layer,
+              end_layer: remoteSplits[idx].end_layer,
+              info: allRemoteInfos[idx],
+            })),
+            ...(tailStageEntry ? [tailStageEntry] : []),
+          ];
+          execStages = useAllCloud ? [stages[0]] : (tailStageEntry ? [stages[0], stages[1], tailStageEntry] : [stages[0], stages[1]]);
+          // Upgrade Head -> Stage 1 to zero-copy pinned TLS 1.3 if Stage 1 -> Stage 2..N-1 also connected directly!
+          if (
+            !useAllCloud
+            && directTransport !== false
+            && firstReply.meta.chain_direct
+            && orderedRemotes[0].hosts?.length
+            && firstReply.meta.direct_port
+            && firstReply.meta.direct_cert_sha256
+            && firstReply.meta.direct_auth_token
+          ) {
+            const dc = await headWorker.client.request(OP_FORWARD, {
+              helper: 'connect_direct',
+              host: orderedRemotes[0].hosts[0],
+              hosts: orderedRemotes[0].hosts,
+              port: firstReply.meta.direct_port,
+              cert_sha256: firstReply.meta.direct_cert_sha256,
+              auth_token: firstReply.meta.direct_auth_token,
+              needs_ple_ids: !useShielded && stages.slice(1).some(s => Boolean(s.info?.needs_ple_ids)),
+            });
+            if (dc.meta.direct_connected) {
+              usedDirectTransport = true;
+              execStages = [stages[0]];
+              estimatedRingRttMs = Math.min(estimatedRingRttMs, Number(dc.meta.direct_rtt_ms || 0.4) * orderedRemotes.length);
+            }
+          }
+        } else if (remoteOutcome.mode === 'ring-fallback') {
+          const { firstReply, restOpens } = remoteOutcome;
+          stages = [
+            ...(!useAllCloud && headSplit ? [{ role: 'local', peerId: this.#network.peerId, client: headWorker.client, ...headSplit, info: headOpen }] : []),
+            { role: useAllCloud ? 'remote-head' : 'remote', peerId: orderedRemotes[0].peerId, client: orderedRemotes[0].client, ...remoteSplits[0], info: firstReply.meta },
+            ...restOpens.map(r => ({ role: 'remote', peerId: r.peerId, client: r.client, start_layer: r.start_layer, end_layer: r.end_layer, info: r.info })),
             ...(tailStageEntry ? [tailStageEntry] : []),
           ];
           execStages = stages;
+        } else {
+          const { remoteOpens } = remoteOutcome;
+          stages = [
+            ...(!useAllCloud && headSplit ? [{ role: 'local', peerId: this.#network.peerId, client: headWorker.client, ...headSplit, info: headOpen }] : []),
+            ...remoteOpens.map((r, idx) => ({ role: useAllCloud && idx === 0 ? 'remote-head' : 'remote', peerId: r.peerId, client: r.client, start_layer: r.start_layer, end_layer: r.end_layer, info: r.info })),
+            ...(tailStageEntry ? [tailStageEntry] : []),
+          ];
+          execStages = stages;
+          // Same-LAN / same-datacenter zero-copy pinned TLS 1.3 upgrade across remote helpers:
+          // even when cloud/home NAT blocks UDP hairpinning between helpers, direct TLS 1.3 TCP
+          // over their local LAN/VPC/loopback IPs streams activations GPU-to-GPU at <1 ms & 10-40 Gbps!
+          if (remoteOpens.length >= 2 && directTransport !== false) {
+            const connectedIdx = [];
+            let allDirect = true;
+            let totalDirectRtt = 0;
+            for (let i = remoteOpens.length - 2; i >= 0; i--) {
+              const cur = remoteOpens[i];
+              const nxt = remoteOpens[i + 1];
+              const candHosts = [...new Set([
+                ...(Array.isArray(nxt.info?.direct_hosts) ? nxt.info.direct_hosts : []),
+                ...(Array.isArray(nxt.hosts) ? nxt.hosts : []),
+              ].filter(Boolean))];
+              if (!candHosts.length || !nxt.info?.direct_port || !nxt.info?.direct_cert_sha256 || !nxt.info?.direct_auth_token) {
+                allDirect = false;
+                break;
+              }
+              try {
+                const dc = await cur.client.request(OP_FORWARD, {
+                  helper: 'connect_direct',
+                  host: candHosts[0],
+                  hosts: candHosts,
+                  port: nxt.info.direct_port,
+                  cert_sha256: nxt.info.direct_cert_sha256,
+                  auth_token: nxt.info.direct_auth_token,
+                  needs_ple_ids: !useShielded && remoteOpens.slice(i + 1).some(s => Boolean(s.info?.needs_ple_ids)),
+                }, null, { timeoutMs: 3000 });
+                if (dc.meta?.direct_connected) {
+                  connectedIdx.push(i);
+                  totalDirectRtt += Number(dc.meta.direct_rtt_ms || 0.4);
+                } else {
+                  allDirect = false;
+                  break;
+                }
+              } catch {
+                allDirect = false;
+                break;
+              }
+            }
+            if (allDirect && connectedIdx.length === remoteOpens.length - 1) {
+              ringChained = true;
+              usedDirectTransport = true;
+              execStages = useAllCloud ? [stages[0]] : (tailStageEntry ? [stages[0], stages[1], tailStageEntry] : [stages[0], stages[1]]);
+              const firstHopRtt = Number(remoteOpens[0].rttMs || 25);
+              estimatedRingRttMs = Number((firstHopRtt + totalDirectRtt).toFixed(1));
+              this.#pushEvent(`Direct GPU-to-GPU TLS 1.3 lane active (${totalDirectRtt.toFixed(1)} ms) — zero WAN activation relay`, 'ok');
+            } else if (connectedIdx.length) {
+              await Promise.allSettled(connectedIdx.map(i =>
+                remoteOpens[i].client.request(OP_FORWARD, { helper: 'disconnect_direct' }, null, { timeoutMs: 2000 }),
+              ));
+            }
+          }
           // 2-machine zero-copy pinned TLS 1.3 tensor lane: Head Python worker -> Helper Python worker (-> Local Tail if shielded)!
           if (
-            orderedRemotes.length === 1
+            !useAllCloud
+            && orderedRemotes.length === 1
             && directTransport !== false
             && orderedRemotes[0].hosts?.length
             && remoteOpens[0].info.direct_port
@@ -2794,18 +3531,22 @@ export class PipelineCluster extends EventEmitter {
           }
         }
 
+        const replicaHeadWorker = useAllCloud ? { client: orderedRemotes[0].client, stop: async () => {} } : headWorker;
+        const headMetaInfo = useAllCloud ? (stages[0]?.info ?? {}) : (headOpen ?? {});
         replicas.push(new PipelineReplica({
-          headWorker,
+          headWorker: replicaHeadWorker,
           stages,
           execStages,
           ringChained,
           directTransport: usedDirectTransport,
           shielded: useShielded,
+          allCloud: useAllCloud,
+          privacyShield: shieldProf.mode,
           modelInfo,
           wireDtype,
           speculativeMode,
-          eosIds: headOpen.eos_token_ids ?? [],
-          hasDraft: Boolean(headOpen.has_draft),
+          eosIds: headMetaInfo.eos_token_ids ?? [],
+          hasDraft: Boolean(headMetaInfo.has_draft),
           initialRttMs: estimatedRingRttMs,
           initialLinkMbps: usedDirectTransport ? 5000 : 180,
           onStats: stats => {
@@ -2816,9 +3557,12 @@ export class PipelineCluster extends EventEmitter {
       }
       return { replicas, activeHelpers: replicaGroups.flat() };
     } catch (err) {
+      attemptAbort.abort(err);
       for (const r of openedRemotes) r.close();
       await Promise.allSettled(openedWorkers.map(w => w.stop()));
-      throw err;
+      throw err instanceof ClusterError ? err : new ClusterError(502, err?.message || String(err));
+    } finally {
+      this.#startAbort?.signal?.removeEventListener('abort', onParentAbort);
     }
   }
 
@@ -2867,6 +3611,7 @@ export class PipelineCluster extends EventEmitter {
 
   #maybePromoteWaiting() {
     if (!this.#waiting || this.#promoting || this.#run) return;
+    if (Date.now() < this.#promoteBlockedUntil) return;
     const found = this.#collectAutoHelpers(this.#waiting.swarm, this.#waiting.modelInfo?.repo ?? this.#waiting.modelInfo?.modelName);
     if (!found.length) return;
     this.#promoting = true;
@@ -2883,8 +3628,10 @@ export class PipelineCluster extends EventEmitter {
         }
         const own = this.#settings.get('own_machines');
         const hasPublicHelper = helpers.some(peerId => !own.includes(peerId));
-        const shielded = hasPublicHelper ? true : w.startOpts.shielded;
+        const allCloud = Boolean(w.startOpts.allCloud);
+        const shielded = allCloud ? false : (hasPublicHelper ? true : w.startOpts.shielded);
         this.#waiting = null;
+        this.#starting = { model: w.modelInfo.modelName, repo: w.modelInfo.repo ?? null, helpers: [...helpers], phase: 'probing', progress: null };
         this.#status = STATUS.starting;
         this.#error = null;
         this.emit('changed');
@@ -2898,7 +3645,9 @@ export class PipelineCluster extends EventEmitter {
             startOpts: { ...w.startOpts, shielded },
           });
         } catch (err) {
-          // Helper dropped mid-handshake: keep the swarm open in waiting state for the next peer.
+          // Helper dropped mid-handshake: keep the swarm open in waiting state with short backoff.
+          this.#promoteBlockedUntil = Date.now() + 2500;
+          this.#starting = null;
           this.#waiting = w;
           this.#status = STATUS.waiting;
           this.#error = null;
@@ -2936,8 +3685,13 @@ export class PipelineCluster extends EventEmitter {
     runObj.bridge = bridge;
     this.#run = runObj;
     this.#waiting = null;
+    this.#starting = null;
     this.#status = STATUS.running;
     this.#error = null;
+    const readyDesc = replicas[0]?.describe();
+    const specLabel = readyDesc?.speculative_mode && readyDesc.speculative_mode !== 'off' ? ` · ${readyDesc.speculative_mode.toUpperCase()}` : '';
+    const ringLabel = readyDesc?.direct_transport ? ' · Direct TLS 1.3' : readyDesc?.ring_chained ? ' · Ring QUIC' : '';
+    this.#pushEvent(`Ready · ${modelInfo.modelName} live across ${readyDesc?.stages?.length ?? 1} stages${ringLabel}${specLabel}`, 'ok', false);
     this.emit('engines');
     this.emit('changed');
     return this.state();
@@ -2980,7 +3734,12 @@ export class PipelineCluster extends EventEmitter {
     const stagesPerReplica = Number(opts.stagesPerReplica ?? opts.stages_per_replica ?? 0);
     const quantizeBits = Number(opts.quantizeBits ?? opts.quantize_bits ?? 0);
     const directRing = opts.directRing ?? opts.direct_ring ?? true;
-    const directTransport = opts.directTransport ?? opts.direct_transport ?? true;
+    const rawDirectTransport = opts.directTransport ?? opts.direct_transport ?? true;
+    const privacyShield = privacyShieldProfile(
+      opts.privacyShield ?? opts.privacy_shield ?? this.#settings.get('pipeline_privacy_shield') ?? 'standard',
+    ).mode;
+    const shieldProf = privacyShieldProfile(privacyShield);
+    const directTransport = Boolean(rawDirectTransport) && !this.#settings.get('privacy_relay_only') && !shieldProf.forceRelayOnly;
     // When auto-selecting from a large swarm, keep the top 4 helpers active and hold surplus GPUs as hot-standby failover.
     if (autoSelect && !stagesPerReplica && helpers.length > 4) {
       for (const extra of helpers.slice(4)) {
@@ -2989,8 +3748,10 @@ export class PipelineCluster extends EventEmitter {
       helpers = helpers.slice(0, 4);
     }
     const hasPublicHelper = helpers.some(peerId => !own.includes(peerId));
-    // Always enforce Head-and-Tail Shielded Privacy whenever a non-paired (Public or Group) GPU is used!
-    const shielded = hasPublicHelper ? true : (opts.shielded ?? this.#settings.get('pipeline_shielded') ?? true);
+    // All-Cloud mode (0 local layers): runs 100% of layers on remote GPUs (Public Swarm, Group, or paired cloud).
+    const allCloud = Boolean(opts.allCloud ?? opts.all_cloud ?? this.#settings.get('pipeline_all_cloud'));
+    // Shielded privacy stays on by default for Public/Group GPUs unless the user explicitly selected All Cloud.
+    const shielded = allCloud ? false : (hasPublicHelper ? true : (opts.shielded ?? this.#settings.get('pipeline_shielded') ?? true));
     const symmetricAccess = opts.symmetricAccess ?? opts.symmetric_access ?? this.#settings.get('pipeline_symmetric_access') ?? true;
     const allowRelayed = opts.allowRelayed ?? opts.allow_relayed ?? true;
     const autoDownload = Boolean(opts.autoDownload ?? opts.auto_download ?? true);
@@ -3040,6 +3801,8 @@ export class PipelineCluster extends EventEmitter {
       directRing,
       directTransport,
       shielded,
+      allCloud,
+      privacyShield,
       symmetricAccess,
       allowRelayed,
       autoDownload,
@@ -3056,7 +3819,7 @@ export class PipelineCluster extends EventEmitter {
       const localMb = this.#advertisedVramMb() || 16384;
       const localBudgetBytes = Math.round(localMb * 1024 * 1024 * 0.90);
       const neededBytes = effectiveModelBytes(modelInfo, quantizeBits);
-      const fitsLocally = !opts.wait_for_helpers && (neededBytes === 0 || neededBytes <= localBudgetBytes);
+      const fitsLocally = !allCloud && !opts.wait_for_helpers && (neededBytes === 0 || neededBytes <= localBudgetBytes);
       if (!fitsLocally) {
         this.#waiting = {
           modelInfo,
@@ -3068,23 +3831,33 @@ export class PipelineCluster extends EventEmitter {
         };
         this.#status = STATUS.waiting;
         this.#error = null;
+        this.#pushEvent(`Swarm open for ${modelInfo.modelName} (~${this.#waiting.neededGb} GB needed, ${this.#waiting.localGb} GB local) — waiting for helper GPUs`, 'warn', false);
         this.emit('changed');
         return this.state();
       }
     }
 
+    this.#starting = { model: modelInfo.modelName, repo: modelInfo.repo ?? null, helpers: [...helpers], phase: 'probing', progress: null };
+    this.#startAbort = new AbortController();
     this.#status = STATUS.starting;
     this.#error = null;
     this.#lastStats = null;
+    this.#pushEvent(`Starting ${modelInfo.modelName} (${helpers.length ? `${helpers.length} helper${helpers.length === 1 ? '' : 's'}` : 'local GPU'})…`, 'info', false);
     this.emit('changed');
 
     try {
       return await this.#launchRun({ modelInfo, swarmScope, helpers, standbyHelpers, hasPublicHelper, startOpts });
     } catch (err) {
-      this.#status = STATUS.failed;
-      this.#error = err.message;
+      const aborted = this.#startAbort?.signal?.aborted;
+      this.#starting = null;
+      this.#status = aborted ? STATUS.stopped : STATUS.failed;
+      this.#error = aborted ? null : err.message;
+      this.#pushEvent(aborted ? 'Start canceled.' : `Failed: ${err.message}`, aborted ? 'info' : 'err', false);
       this.emit('changed');
-      throw err;
+      if (!aborted) throw err;
+      return this.state();
+    } finally {
+      this.#startAbort = null;
     }
   }
 
@@ -3092,13 +3865,17 @@ export class PipelineCluster extends EventEmitter {
     const run = this.#run;
     this.#run = null;
     this.#waiting = null;
+    this.#starting = null;
     if (run) {
       await run.bridge.close().catch(() => {});
       await Promise.allSettled(run.replicas.map(r => r.stop()));
     }
     const wasRunning = this.#status === STATUS.running;
+    const prevStatus = this.#status;
     this.#status = reason ? STATUS.failed : STATUS.stopped;
     this.#error = reason;
+    if (reason) this.#pushEvent(`Stopped: ${reason}`, 'err', false);
+    else if (prevStatus !== STATUS.stopped) this.#pushEvent('GPU Pool stopped.', 'info', false);
     if (wasRunning || run) this.emit('engines');
     this.emit('changed');
   }

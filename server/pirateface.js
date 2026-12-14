@@ -479,6 +479,7 @@ export class PirateFaceManager extends EventEmitter {
   #onModelReady;
   #maySeed;
   #isModelUnseeded;
+  #isPrivacyRelayOnly;
   #getTorrentLimits;
   #ThrottleGroupCtor = null;
   #torrentThrottles = new Map(); // torrent -> { down, up, keys }
@@ -526,6 +527,7 @@ export class PirateFaceManager extends EventEmitter {
     onModelReady = null,
     maySeed = () => false,
     isModelUnseeded = () => false,
+    isPrivacyRelayOnly = () => false,
     getTorrentLimits = () => ({}),
     createClient = null,
     createDht = null,
@@ -538,6 +540,7 @@ export class PirateFaceManager extends EventEmitter {
     this.#onModelReady = onModelReady;
     this.#maySeed = maySeed;
     this.#isModelUnseeded = isModelUnseeded;
+    this.#isPrivacyRelayOnly = isPrivacyRelayOnly;
     this.#getTorrentLimits = getTorrentLimits;
     this.#createClient = createClient;
     this.#createDht = createDht;
@@ -962,8 +965,18 @@ export class PirateFaceManager extends EventEmitter {
   // - Uses BEP-15 UDP batch scrape (74 hashes/packet @ ~4.5 pkts/sec -> full 139K index in ~7 min)
   // - Automatically falls back to trackerless BEP-33 Mainline DHT if UDP tracker is blocked/offline
   // - Always yields to foreground user search scrapes and persists counts to disk.
+  stopBackgroundCrawl() {
+    this.#bgRunning = false;
+    if (this.#bgTimer) {
+      clearTimeout(this.#bgTimer);
+      this.#bgTimer = null;
+    }
+    this.#dhtQueue = [];
+    this.#dhtPending.clear();
+  }
+
   startBackgroundCrawl() {
-    if (this.#closed || this.#bgRunning) return;
+    if (this.#closed || this.#bgRunning || this.#isPrivacyRelayOnly()) return;
     this.#bgRunning = true;
     if (this.#bgOrder.length === 0) this.#rebuildBgOrder();
 
@@ -1168,7 +1181,7 @@ export class PirateFaceManager extends EventEmitter {
   // - `append: true`: "Load more" pagination — adds to watched set & appends to queue tail.
   // - default (`replace: false, append: false`): single-row inspection — jumps to front without wiping.
   queueDhtScrape(infohashes, { replace = false, append = false, concurrency = DHT_SCRAPE_CONCURRENCY, timeoutMs = DHT_SCRAPE_TIMEOUT_MS } = {}) {
-    if (this.#closed || !Array.isArray(infohashes) || infohashes.length === 0) return;
+    if (this.#closed || this.#isPrivacyRelayOnly() || !Array.isArray(infohashes) || infohashes.length === 0) return;
     const normalized = [];
     const seen = new Set();
     for (const raw of infohashes) {
@@ -1486,6 +1499,9 @@ export class PirateFaceManager extends EventEmitter {
   // directly into `models_dir`, verifies SHA-256 checksums, and seeds it automatically.
   async download({ repo = null, magnet = null, filename = null } = {}) {
     if (this.#closed) throw new Error('PirateFace manager is closed');
+    if (this.#isPrivacyRelayOnly()) {
+      throw new Error('BitTorrent downloads are disabled in Relay-Only privacy mode (BitTorrent exposes your IP to swarm peers). Disable Relay-Only mode in Settings → Privacy to download via BitTorrent.');
+    }
     let sourceInput = null;
     let infohash = null;
     let displayName = null;
@@ -1650,9 +1666,28 @@ export class PirateFaceManager extends EventEmitter {
         job.files_done = files.length;
         emitThrottled(true);
 
+        // Strict path containment: verify every staged torrent file stays strictly inside `stageDir`
+        // (prevents zip-slip / `../` / symlink-escape payloads from escaping `models_dir`).
+        const resolvedStage = resolve(stageDir);
+        const resolvedModels = resolve(modelsDir);
+        const safeStageFile = relPath => {
+          const full = resolve(resolvedStage, String(relPath || ''));
+          if (!full.startsWith(`${resolvedStage}/`) && !full.startsWith(`${resolvedStage}\\`)) {
+            throw new Error(`Unsafe torrent file path rejected: ${relPath}`);
+          }
+          return full;
+        };
+        const safeDestPath = dest => {
+          const full = resolve(dest);
+          if (!full.startsWith(`${resolvedModels}/`) && !full.startsWith(`${resolvedModels}\\`)) {
+            throw new Error(`Unsafe destination path rejected: ${dest}`);
+          }
+          return full;
+        };
+
         // Verify SHA-256 for any file listed with a digest from PirateFace.
         for (const f of files) {
-          const full = join(stageDir, f.path);
+          const full = safeStageFile(f.path);
           const norm = String(f.path || '').replace(/\\/g, '/');
           const expected = expectedSha.get(norm) || expectedSha.get(basename(norm));
           if (expected) {
@@ -1668,19 +1703,19 @@ export class PirateFaceManager extends EventEmitter {
         if (files.length === 1 && /\.(?:gguf|rad)$/i.test(files[0].name)) {
           const fmt = /\.rad$/i.test(files[0].name) ? 'rad' : 'gguf';
           const targetName = safeModelFileName(files[0].name, job.infohash || '00000000', fmt);
-          savedPath = join(modelsDir, targetName);
-          await rename(join(stageDir, files[0].path), savedPath);
+          savedPath = safeDestPath(join(modelsDir, targetName));
+          await rename(safeStageFile(files[0].path), savedPath);
           await rm(stageDir, { recursive: true, force: true }).catch(() => {});
           try { client.remove(torrent, { destroyStore: false }); } catch {}
           job.torrent = null;
           job.status = 'done';
         } else {
           const folderName = safeModelDirName(resolvedRepo || torrent.name || infohash, job.infohash || 'snapshot');
-          const targetDir = join(modelsDir, folderName);
+          const targetDir = safeDestPath(join(modelsDir, folderName));
           await mkdir(targetDir, { recursive: true });
           for (const f of files) {
             const base = basename(f.path);
-            await rename(join(stageDir, f.path), join(targetDir, base));
+            await rename(safeStageFile(f.path), safeDestPath(join(targetDir, base)));
           }
           savedPath = targetDir;
           await rm(stageDir, { recursive: true, force: true }).catch(() => {});

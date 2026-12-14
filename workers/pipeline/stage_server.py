@@ -131,6 +131,17 @@ class StageServer:
         from transformers import AutoTokenizer
 
         tok = AutoTokenizer.from_pretrained(model_dir, local_files_only=True)
+        if not getattr(tok, "chat_template", None):
+            for rel in ("chat_template.jinja", "tokenizer-compat/chat_template.jinja"):
+                tpl_path = Path(model_dir) / rel
+                if tpl_path.is_file():
+                    try:
+                        tpl = tpl_path.read_text(encoding="utf-8")
+                        if tpl.strip():
+                            tok.chat_template = tpl
+                            break
+                    except Exception:
+                        pass
         self.tokenizer = tok
         eos = set()
         if tok.eos_token_id is not None:
@@ -150,7 +161,8 @@ class StageServer:
 
     def _tokenize_messages(self, messages: list[dict[str, Any]], thinking: Optional[bool] = None) -> list[int]:
         if self.tokenizer is None:
-            raise RuntimeError("Tokenizer is not loaded on this stage")
+            detail = getattr(self, "_tokenizer_error", None)
+            raise RuntimeError(f"Tokenizer failed to load: {detail}" if detail else "Tokenizer is not loaded on this stage")
         if hasattr(self.tokenizer, "apply_chat_template") and getattr(self.tokenizer, "chat_template", None):
             kwargs: dict[str, Any] = {"tokenize": True, "add_generation_prompt": True}
             if thinking is False:
@@ -282,11 +294,11 @@ class StageServer:
                 if not shielded and needs_ple and meta.get("token_ids") is not None:
                     next_meta["token_ids"] = meta["token_ids"]
                 safe_keys = (
-                    ("truncate_to", "compact_tree", "tree_parents", "lookahead", "expect_kv_len", "prefix_restore", "save_prefix_id", "prefill_only")
+                    ("truncate_to", "compact_tree", "tree_parents", "spec_verify", "lookahead", "expect_kv_len", "prefix_restore", "save_prefix_id", "prefill_only")
                     if shielded
                     else (
-                        "truncate_to", "compact_tree", "tree_parents", "tree_tokens", "draft_ids",
-                        "temperature", "top_p", "seed", "eagle3_k", "eagle3_lookahead_k", "eagle3_tree",
+                        "truncate_to", "compact_tree", "tree_parents", "tree_tokens", "draft_ids", "spec_verify",
+                        "temperature", "top_p", "seed", "sample_pos", "eagle3_k", "eagle3_lookahead_k", "eagle3_tree",
                         "eagle3_prompt_tail", "eagle3_adaptive", "eagle3_min_prob", "eagle3_max_k",
                         "eos_token_ids", "lookahead", "expect_kv_len",
                         "prefix_restore", "save_prefix_id", "prefill_only",
@@ -309,7 +321,7 @@ class StageServer:
                             tail_meta["aux_taps"] = out_meta["aux_taps"]
                         for passthrough in (
                             "truncate_to", "compact_tree", "tree_parents", "tree_tokens", "draft_ids",
-                            "temperature", "top_p", "seed", "eagle3_k", "eagle3_lookahead_k", "eagle3_tree",
+                            "temperature", "top_p", "seed", "sample_pos", "eagle3_k", "eagle3_lookahead_k", "eagle3_tree",
                             "eagle3_prompt_tail", "eagle3_adaptive", "eagle3_min_prob", "eagle3_max_k",
                             "eos_token_ids", "lookahead", "expect_kv_len",
                             "prefix_restore", "save_prefix_id", "prefill_only",
@@ -392,8 +404,11 @@ class StageServer:
             if start_layer == 0:
                 try:
                     self._load_tokenizer(model_dir)
-                except Exception:
+                    self._tokenizer_error = None
+                except Exception as tok_err:
                     self.tokenizer = None
+                    self._tokenizer_error = str(tok_err)
+                    print(f"[stage_server] tokenizer load failed for {model_dir}: {tok_err}", file=sys.stderr, flush=True)
                 draft_dir = meta.get("draft_dir")
                 draft_repo = meta.get("draft_repo")
                 if not draft_dir and not draft_repo and (meta.get("auto_draft") or os.environ.get("SIDECAR_AUTO_DRAFT", "0").strip() == "1"):
@@ -570,6 +585,8 @@ class StageServer:
                     fwd_meta["truncate_to"] = meta["truncate_to"]
                 if meta.get("compact_tree") is not None:
                     fwd_meta["compact_tree"] = meta["compact_tree"]
+                if meta.get("privacy_noise_std") is not None:
+                    fwd_meta["privacy_noise_std"] = meta["privacy_noise_std"]
                 if use_tree and tree_parents and len(tree_parents) > 1:
                     fwd_meta["tree_parents"] = tree_parents
                 out_meta, out_payload = self.backend.forward(fwd_meta, b"")
@@ -690,6 +707,8 @@ class StageServer:
                 }
                 if meta.get("truncate_to") is not None:
                     fwd_meta["truncate_to"] = meta["truncate_to"]
+                if meta.get("privacy_noise_std") is not None:
+                    fwd_meta["privacy_noise_std"] = meta["privacy_noise_std"]
                 out_meta, out_payload = self.backend.forward(fwd_meta, b"")
 
                 if self.direct_next is not None and not self.backend.model.is_last and meta.get("chain_direct", True):
@@ -970,7 +989,9 @@ def serve(sock_path: Optional[str], backend_name: str, device: str, tcp_port: Op
                             res = server.handle(f_op, f_meta, f_payload)
                         except Exception as exc:
                             traceback.print_exc(file=sys.stderr)
-                            res = (OP_ERROR, {"error": str(exc)}, b"")
+                            last_tb = traceback.extract_tb(exc.__traceback__)[-1] if exc.__traceback__ else None
+                            loc = f" [{os.path.basename(last_tb.filename)}:{last_tb.lineno} in {last_tb.name}]" if last_tb else ""
+                            res = (OP_ERROR, {"error": f"{exc}{loc}"}, b"")
                         with out_cond:
                             ready_replies[seq_id] = res
                             while next_write_seq in ready_replies:

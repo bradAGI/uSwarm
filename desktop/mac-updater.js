@@ -5,7 +5,7 @@
 // the exact same GitHub Releases feed flow (`latest-mac.yml` + `.zip`) with strict HTTPS host
 // allowlisting and cryptographic SHA-512 verification against `latest-mac.yml`, then swaps the
 // `.app` bundle atomically after the current process exits and relaunches it.
-import { createHash } from 'node:crypto';
+import { createHash, createPublicKey, verify as cryptoVerify } from 'node:crypto';
 import { execFile as execFileCb, spawn } from 'node:child_process';
 import { constants as fsConstants, createWriteStream } from 'node:fs';
 import { access, mkdir, readdir, rename, rm, stat, unlink } from 'node:fs/promises';
@@ -24,6 +24,25 @@ const FEED_TIMEOUT_MS = 15_000;
 const DOWNLOAD_TIMEOUT_MS = 60_000;
 const SAFE_ZIP_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.zip$/i;
 const BASE64_SHA512 = /^[A-Za-z0-9+/]{86}==$/;
+
+// Verifies an offline Ed25519 signature over `latest-mac.yml` bytes so even a compromised
+// GitHub account or release mirror cannot push tampered unsigned binaries when a pinned
+// signing public key is configured (`publicKeyPem` or `USWARM_RELEASE_PUBLIC_KEY_PEM`).
+export function verifyReleaseManifestSignature(manifestText, signatureBase64, publicKeyPem) {
+  if (typeof manifestText !== 'string' || typeof signatureBase64 !== 'string' || typeof publicKeyPem !== 'string') {
+    return false;
+  }
+  const cleanSig = signatureBase64.trim();
+  if (!cleanSig) return false;
+  try {
+    const pubKey = createPublicKey(publicKeyPem);
+    const sigBuf = Buffer.from(cleanSig, 'base64');
+    if (sigBuf.length !== 64) return false;
+    return cryptoVerify(null, Buffer.from(manifestText, 'utf8'), pubKey, sigBuf);
+  } catch {
+    return false;
+  }
+}
 
 function isLoopbackHost(host) {
   const bare = host.replace(/^\[|\]$/g, '').toLowerCase();
@@ -122,7 +141,7 @@ async function fetchSafe(url, { baseOrigin, allowLoopback, signal, timeoutMs }) 
     const timeout = AbortSignal.timeout(timeoutMs);
     const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
     const res = await fetch(current, {
-      headers: { 'User-Agent': 'uSwarm-Updater/3.1' },
+      headers: { 'User-Agent': 'Sidecar-Updater/3.1' },
       redirect: 'manual',
       signal: combined,
     });
@@ -163,6 +182,7 @@ export async function checkAndDownloadMacUpdate({
   arch = process.arch,
   feedBase = GITHUB_RELEASE_BASE,
   cacheDir,
+  publicKeyPem = process.env.USWARM_RELEASE_PUBLIC_KEY_PEM || null,
   onChecking,
   onDownloading,
   onProgress,
@@ -183,7 +203,19 @@ export async function checkAndDownloadMacUpdate({
     await feedRes.body?.cancel();
     throw new Error(`Update feed answered with HTTP ${feedRes.status}`);
   }
-  const feed = parseMacFeed(await readBoundedText(feedRes, MAX_FEED_BYTES), arch);
+  const feedText = await readBoundedText(feedRes, MAX_FEED_BYTES);
+  if (publicKeyPem) {
+    const sigRes = await fetchSafe(`${base}/latest-mac.yml.sig`, { baseOrigin, allowLoopback, signal, timeoutMs: FEED_TIMEOUT_MS });
+    if (!sigRes.ok) {
+      await sigRes.body?.cancel();
+      throw new Error(`Missing release manifest signature (HTTP ${sigRes.status})`);
+    }
+    const sigText = await readBoundedText(sigRes, 4096);
+    if (!verifyReleaseManifestSignature(feedText, sigText, publicKeyPem)) {
+      throw new Error('Release manifest Ed25519 signature verification failed');
+    }
+  }
+  const feed = parseMacFeed(feedText, arch);
   if (compareVersions(feed.version, currentVersion) <= 0) {
     return { available: false, version: currentVersion };
   }

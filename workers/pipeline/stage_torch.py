@@ -52,13 +52,18 @@ from eagle3 import (
 from fused_quant import (
     _TritonInt4Linear,
     causal_conv1d_triton_stats,
+    gated_delta_rule_triton_stats,
     install_triton_causal_conv1d,
+    install_triton_gated_delta_rule,
+    patch_stage_fast_paths,
     patch_transformers_causal_conv1d,
+    patch_transformers_gated_delta_rule,
     try_make_fused_linear,
 )
 
-# Register pure-Triton causal_conv1d before any HF hybrid linear-attention module is imported.
+# Register pure-Triton causal_conv1d + GatedDeltaNet before any HF hybrid linear-attention module is imported.
 install_triton_causal_conv1d()
+install_triton_gated_delta_rule()
 from speculative import (
     build_tree_mask_numpy,
     detect_native_mtp_config,
@@ -258,22 +263,24 @@ class StaticStageKVCache:
         )
 
     def snapshot_prefix(self, n: int) -> Tuple[Any, ...]:
-        k_s = [k[:, :, :n, :].clone() for k in self.k_cache]
-        v_s = [v[:, :, :n, :].clone() for v in self.v_cache]
+        # Store prefix snapshots in CPU RAM so multi-turn prefix caching uses 0 MB of GPU VRAM!
+        k_s = [k[:, :, :n, :].detach().to(device="cpu").clone() for k in self.k_cache]
+        v_s = [v[:, :, :n, :].detach().to(device="cpu").clone() for v in self.v_cache]
         if self.kv_bits == 8 and self.k_scale is not None and self.v_scale is not None:
-            ks_s = [s[:, :, :n, :].clone() for s in self.k_scale]
-            vs_s = [s[:, :, :n, :].clone() for s in self.v_scale]
+            ks_s = [s[:, :, :n, :].detach().to(device="cpu").clone() for s in self.k_scale]
+            vs_s = [s[:, :, :n, :].detach().to(device="cpu").clone() for s in self.v_scale]
             return (k_s, v_s, ks_s, vs_s)
         return (k_s, v_s, None, None)
 
     def restore_prefix_snap(self, snap: Tuple[Any, ...], target_len: int) -> None:
         snap_k, snap_v, snap_ks, snap_vs = snap
         for l_idx in range(len(self.k_cache)):
-            self.k_cache[l_idx][:, :, :target_len, :].copy_(snap_k[l_idx][:, :, :target_len, :])
-            self.v_cache[l_idx][:, :, :target_len, :].copy_(snap_v[l_idx][:, :, :target_len, :])
+            ldev = self.k_cache[l_idx].device
+            self.k_cache[l_idx][:, :, :target_len, :].copy_(snap_k[l_idx][:, :, :target_len, :].to(device=ldev, non_blocking=True))
+            self.v_cache[l_idx][:, :, :target_len, :].copy_(snap_v[l_idx][:, :, :target_len, :].to(device=ldev, non_blocking=True))
             if snap_ks is not None and snap_vs is not None and self.k_scale is not None and self.v_scale is not None:
-                self.k_scale[l_idx][:, :, :target_len, :].copy_(snap_ks[l_idx][:, :, :target_len, :])
-                self.v_scale[l_idx][:, :, :target_len, :].copy_(snap_vs[l_idx][:, :, :target_len, :])
+                self.k_scale[l_idx][:, :, :target_len, :].copy_(snap_ks[l_idx][:, :, :target_len, :].to(device=ldev, non_blocking=True))
+                self.v_scale[l_idx][:, :, :target_len, :].copy_(snap_vs[l_idx][:, :, :target_len, :].to(device=ldev, non_blocking=True))
         self.seq_len = target_len
 
     def truncate(self, new_len: int) -> None:
@@ -737,17 +744,35 @@ class UniversalPartialTorchModule(nn.Module):
                 ]
                 shard_keys.sort(key=lambda x: x[0])
                 if shard_keys:
-                    # Group by safetensors file to avoid reopening shards repeatedly
-                    pieces: List[Optional[torch.Tensor]] = [None] * len(shard_keys)
+                    # Two-pass in-place fill avoids the 2x peak RAM spike of torch.cat on 45 GB PLE tables!
                     by_file: Dict[Path, List[Tuple[int, str]]] = {}
                     for pos_i, (_, ck) in enumerate(shard_keys):
                         by_file.setdefault(tensor_map[ck], []).append((pos_i, ck))
+                    shard_shapes: List[Tuple[int, int]] = [(0, 0)] * len(shard_keys)
+                    shard_dtype = None
                     for sp, items in by_file.items():
                         with safe_open(str(sp), framework="pt", device="cpu") as f:
                             for pos_i, ck in items:
-                                pieces[pos_i] = f.get_tensor(ck)
-                    weight_fp8 = torch.cat([p for p in pieces if p is not None], dim=0)
-                    del pieces
+                                sl = f.get_slice(ck)
+                                sh = sl.get_shape()
+                                shard_shapes[pos_i] = (int(sh[0]), int(sh[1]))
+                                if shard_dtype is None:
+                                    shard_dtype = f.get_tensor(ck)[:1].dtype
+                    total_rows = sum(r for r, _ in shard_shapes)
+                    cols = shard_shapes[0][1]
+                    row_offsets: List[int] = []
+                    off = 0
+                    for r, _ in shard_shapes:
+                        row_offsets.append(off)
+                        off += r
+                    weight_fp8 = torch.empty((total_rows, cols), dtype=shard_dtype or torch.float8_e4m3fn, device=embed_dev)
+                    for sp, items in by_file.items():
+                        with safe_open(str(sp), framework="pt", device="cpu") as f:
+                            for pos_i, ck in items:
+                                t = f.get_tensor(ck)
+                                r0 = row_offsets[pos_i]
+                                weight_fp8[r0 : r0 + t.shape[0]].copy_(t, non_blocking=False)
+                                del t
                 else:
                     ck_w = f"{ckpt_mod_path}.weight"
                     with safe_open(str(tensor_map[ck_w]), framework="pt", device="cpu") as f:
@@ -934,37 +959,39 @@ def _encode_hidden_torch(h: torch.Tensor, wire_dtype: str) -> bytes:
     raise ValueError(f"Unsupported wire_dtype: {wire_dtype}")
 
 
-def _clone_cache_obj(obj: Any, memo: dict[int, Any]) -> Any:
+def _clone_cache_obj(obj: Any, memo: dict[int, Any], target_device: Optional[torch.device] = None) -> Any:
     if obj is None or isinstance(obj, (bool, int, float, str, bytes, torch.dtype, torch.device)):
         return obj
     if isinstance(obj, torch.Tensor):
-        return obj.clone()
+        if target_device is not None and obj.device != target_device:
+            return obj.detach().to(device=target_device).clone()
+        return obj.detach().clone()
     oid = id(obj)
     if oid in memo:
         return memo[oid]
     if isinstance(obj, list):
         out_l: list[Any] = []
         memo[oid] = out_l
-        out_l.extend(_clone_cache_obj(v, memo) for v in obj)
+        out_l.extend(_clone_cache_obj(v, memo, target_device) for v in obj)
         return out_l
     if isinstance(obj, collections.deque):
         out_q: Any = collections.deque(maxlen=obj.maxlen)
         memo[oid] = out_q
-        out_q.extend(_clone_cache_obj(v, memo) for v in obj)
+        out_q.extend(_clone_cache_obj(v, memo, target_device) for v in obj)
         return out_q
     if isinstance(obj, tuple):
-        return tuple(_clone_cache_obj(v, memo) for v in obj)
+        return tuple(_clone_cache_obj(v, memo, target_device) for v in obj)
     if isinstance(obj, collections.defaultdict):
         out_dd: Any = collections.defaultdict(obj.default_factory)
         memo[oid] = out_dd
         for k, v in obj.items():
-            out_dd[k] = _clone_cache_obj(v, memo)
+            out_dd[k] = _clone_cache_obj(v, memo, target_device)
         return out_dd
     if isinstance(obj, dict):
         out_d: dict[Any, Any] = {}
         memo[oid] = out_d
         for k, v in obj.items():
-            out_d[k] = _clone_cache_obj(v, memo)
+            out_d[k] = _clone_cache_obj(v, memo, target_device)
         return out_d
     if isinstance(obj, nn.Module) or type(obj).__name__.endswith("Config"):
         return obj
@@ -975,13 +1002,13 @@ def _clone_cache_obj(obj: Any, memo: dict[int, Any]) -> Any:
             if k == "config" or k.endswith("_config"):
                 setattr(dup, k, v)
             else:
-                setattr(dup, k, _clone_cache_obj(v, memo))
+                setattr(dup, k, _clone_cache_obj(v, memo, target_device))
         return dup
     return obj
 
 
-def _clone_dynamic_cache(cache: Any) -> Any:
-    return _clone_cache_obj(cache, {})
+def _clone_dynamic_cache(cache: Any, target_device: Optional[torch.device] = None) -> Any:
+    return _clone_cache_obj(cache, {}, target_device=target_device)
 
 
 def _crop_dynamic_cache(cache: DynamicCache, cur_len: int, new_len: int) -> DynamicCache:
@@ -1003,6 +1030,12 @@ def _crop_dynamic_cache(cache: DynamicCache, cur_len: int, new_len: int) -> Dyna
     for l in getattr(cache, "layers", []):
         if hasattr(l, "record_past"):
             l.record_past = False
+        # Release oversized multi-step state buffer views after speculative rollback on linear layers.
+        rstates = getattr(l, "recurrent_states", None)
+        if isinstance(rstates, list):
+            for idx_r, st in enumerate(rstates):
+                if isinstance(st, torch.Tensor) and st.untyped_storage().nbytes() > st.numel() * st.element_size():
+                    rstates[idx_r] = st.clone()
     return cache
 
 
@@ -1212,13 +1245,13 @@ if _HAS_TRITON:
                 other=0,
             )
             scale = tl.load(s_base + offs_n * stride_sn + g * stride_sg, mask=n_mask, other=1.0).to(tl.float32)
-            g_acc = tl.zeros((BLOCK_N,), dtype=tl.float32)
+            g_vec = tl.zeros((BLOCK_N, GROUP_WORDS), dtype=tl.float32)
             k_base = kw_ids * 8
             for sub in tl.static_range(0, 8):
                 nib = ((qw >> (sub * 4)) & 0x0F).to(tl.float32) - 8.0
                 x_sub = tl.load(x_row + (k_base + sub) * stride_xk).to(tl.float32)
-                g_acc += tl.sum(nib * x_sub[None, :], axis=1)
-            acc += g_acc * scale
+                g_vec += nib * x_sub[None, :]
+            acc += tl.sum(g_vec, axis=1) * scale
 
         tl.store(y_ptr + pid_sk * stride_ys + pid_m * stride_ym + offs_n * stride_yn, acc, mask=n_mask)
 
@@ -1287,17 +1320,17 @@ if _HAS_TRITON:
             )
             sg = tl.load(s_base + offs_n * stride_sn + g * stride_sg, mask=n_mask, other=1.0).to(tl.float32)
             su = tl.load(s_base + offs_u * stride_sn + g * stride_sg, mask=n_mask, other=1.0).to(tl.float32)
-            g_acc = tl.zeros((BLOCK_N,), dtype=tl.float32)
-            u_acc = tl.zeros((BLOCK_N,), dtype=tl.float32)
+            g_vec = tl.zeros((BLOCK_N, GROUP_WORDS), dtype=tl.float32)
+            u_vec = tl.zeros((BLOCK_N, GROUP_WORDS), dtype=tl.float32)
             k_base = kw_ids * 8
             for sub in tl.static_range(0, 8):
                 x_sub = tl.load(x_row + (k_base + sub) * stride_xk).to(tl.float32)
                 gn = ((qg >> (sub * 4)) & 0x0F).to(tl.float32) - 8.0
                 un = ((qu >> (sub * 4)) & 0x0F).to(tl.float32) - 8.0
-                g_acc += tl.sum(gn * x_sub[None, :], axis=1)
-                u_acc += tl.sum(un * x_sub[None, :], axis=1)
-            acc_g += g_acc * sg
-            acc_u += u_acc * su
+                g_vec += gn * x_sub[None, :]
+                u_vec += un * x_sub[None, :]
+            acc_g += tl.sum(g_vec, axis=1) * sg
+            acc_u += tl.sum(u_vec, axis=1) * su
 
         if SPLIT_K == 1:
             act = (acc_g * tl.sigmoid(acc_g)) * acc_u
@@ -1391,7 +1424,7 @@ def _triton_int4_moe_gemv(
     N, K_WORDS = q32.shape[1], q32.shape[2]
     if K_WORDS % group_words != 0:
         return None
-    BLOCK_N = 32 if M_pairs <= 16 else 64
+    BLOCK_N = 32 if M_pairs <= 64 else 64
     n_tiles = triton.cdiv(N, BLOCK_N)
     split_k = 1
     y = torch.empty((1, M_pairs, N), device=x_pairs.device, dtype=x_pairs.dtype)
@@ -1405,6 +1438,7 @@ def _triton_int4_moe_gemv(
             scales.stride(0), scales.stride(1), scales.stride(2),
             y.stride(0), y.stride(1), y.stride(2),
             BLOCK_N=BLOCK_N,
+            num_warps=2 if BLOCK_N == 32 else 4,
         )
     return y[0]
 
@@ -1428,7 +1462,7 @@ def _triton_int4_moe_gate_up_silu(
     K_WORDS = q32.shape[2]
     if K_WORDS % group_words != 0:
         return None
-    BLOCK_N = 32 if M_pairs <= 16 else 64
+    BLOCK_N = 32 if M_pairs <= 64 else 64
     n_tiles = triton.cdiv(I_DIM, BLOCK_N)
     split_k = 1
     y = torch.empty((1, M_pairs, I_DIM), device=x.device, dtype=x.dtype)
@@ -1442,6 +1476,7 @@ def _triton_int4_moe_gate_up_silu(
             scales.stride(0), scales.stride(1), scales.stride(2),
             y.stride(0), y.stride(1), y.stride(2),
             BLOCK_N=BLOCK_N,
+            num_warps=2 if BLOCK_N == 32 else 4,
         )
     return y[0]
 
@@ -1568,7 +1603,7 @@ class _BlockFP8FusedExperts(nn.Module):
         T, H = hidden_states.shape
         K = top_k_index.shape[1]
         dt = hidden_states.dtype
-        if T <= 32:
+        if T <= 256:
             flat_e = top_k_index.reshape(-1)
             if self._triton_ok:
                 try:
@@ -1582,15 +1617,16 @@ class _BlockFP8FusedExperts(nn.Module):
                             return (dn.view(T, K, H) * top_k_weights.to(dt).unsqueeze(-1)).sum(dim=1)
                 except Exception:
                     self._triton_ok = False
-            # Zero-loop, zero-sync vectorized decode / spec-tree verify / micro-batch path!
-            gu_w = _dequant_block_fp8_3d(self.gate_up_qweight.index_select(0, flat_e), self.gate_up_scale_inv.index_select(0, flat_e), self.block_size, dt)
-            x_rep = hidden_states.unsqueeze(1).expand(T, K, H).reshape(T * K, H, 1)
-            gu = torch.bmm(gu_w, x_rep).squeeze(-1)
-            g, u = gu.chunk(2, dim=-1)
-            act = (self.act_fn(g) * u).unsqueeze(-1)
-            dn_w = _dequant_block_fp8_3d(self.down_qweight.index_select(0, flat_e), self.down_scale_inv.index_select(0, flat_e), self.block_size, dt)
-            out = torch.bmm(dn_w, act).squeeze(-1).view(T, K, H)
-            return (out * top_k_weights.to(dt).unsqueeze(-1)).sum(dim=1)
+            if T <= 32:
+                # Zero-loop, zero-sync vectorized decode / spec-tree verify / micro-batch path!
+                gu_w = _dequant_block_fp8_3d(self.gate_up_qweight.index_select(0, flat_e), self.gate_up_scale_inv.index_select(0, flat_e), self.block_size, dt)
+                x_rep = hidden_states.unsqueeze(1).expand(T, K, H).reshape(T * K, H, 1)
+                gu = torch.bmm(gu_w, x_rep).squeeze(-1)
+                g, u = gu.chunk(2, dim=-1)
+                act = (self.act_fn(g) * u).unsqueeze(-1)
+                dn_w = _dequant_block_fp8_3d(self.down_qweight.index_select(0, flat_e), self.down_scale_inv.index_select(0, flat_e), self.block_size, dt)
+                out = torch.bmm(dn_w, act).squeeze(-1).view(T, K, H)
+                return (out * top_k_weights.to(dt).unsqueeze(-1)).sum(dim=1)
 
         final_hidden_states = torch.zeros_like(hidden_states)
         uniq_e = torch.unique(top_k_index)
@@ -1662,12 +1698,12 @@ class _PackedInt4FusedExperts(nn.Module):
         T, H = hidden_states.shape
         K = top_k_index.shape[1]
         dt = hidden_states.dtype
-        if T <= 32:
+        if T <= 256:
             flat_e = top_k_index.reshape(-1)
             if self._triton_ok:
                 try:
                     act = None
-                    if self._is_silu and T * K <= 48:
+                    if self._is_silu and T * K <= 2048:
                         act = _triton_int4_moe_gate_up_silu(
                             hidden_states.contiguous(), self.gate_up_q, self.gate_up_s, flat_e, K, self.group_size
                         )
@@ -1683,14 +1719,15 @@ class _PackedInt4FusedExperts(nn.Module):
                             return (dn.view(T, K, H) * top_k_weights.to(dt).unsqueeze(-1)).sum(dim=1)
                 except Exception:
                     self._triton_ok = False
-            gu_w = _dequant_int4_3d(self.gate_up_q.index_select(0, flat_e), self.gate_up_s.index_select(0, flat_e), self.group_size, dt)
-            x_rep = hidden_states.unsqueeze(1).expand(T, K, H).reshape(T * K, H, 1)
-            gu = torch.bmm(gu_w, x_rep).squeeze(-1)
-            g, u = gu.chunk(2, dim=-1)
-            act = (self.act_fn(g) * u).unsqueeze(-1)
-            dn_w = _dequant_int4_3d(self.down_q.index_select(0, flat_e), self.down_s.index_select(0, flat_e), self.group_size, dt)
-            out = torch.bmm(dn_w, act).squeeze(-1).view(T, K, H)
-            return (out * top_k_weights.to(dt).unsqueeze(-1)).sum(dim=1)
+            if T <= 32:
+                gu_w = _dequant_int4_3d(self.gate_up_q.index_select(0, flat_e), self.gate_up_s.index_select(0, flat_e), self.group_size, dt)
+                x_rep = hidden_states.unsqueeze(1).expand(T, K, H).reshape(T * K, H, 1)
+                gu = torch.bmm(gu_w, x_rep).squeeze(-1)
+                g, u = gu.chunk(2, dim=-1)
+                act = (self.act_fn(g) * u).unsqueeze(-1)
+                dn_w = _dequant_int4_3d(self.down_q.index_select(0, flat_e), self.down_s.index_select(0, flat_e), self.group_size, dt)
+                out = torch.bmm(dn_w, act).squeeze(-1).view(T, K, H)
+                return (out * top_k_weights.to(dt).unsqueeze(-1)).sum(dim=1)
 
         final_hidden_states = torch.zeros_like(hidden_states)
         uniq_e = torch.unique(top_k_index)
@@ -3093,6 +3130,8 @@ class TorchStageBackend:
             "hybrid_mlp_graphs": self.hybrid_mlp_graphs,
             "triton_int4_linears": self.triton_int4_linears,
             "causal_conv1d_triton": causal_conv1d_triton_stats(),
+            "gated_delta_rule_triton": gated_delta_rule_triton_stats(),
+            "fast_paths": getattr(self, "fast_paths", {}),
             "tp_size": self.tp_size,
             "tp_backend": self.tp_backend,
             "quantized_bits": self.quantize_bits,
@@ -3136,6 +3175,7 @@ class TorchStageBackend:
         layer_devices = _resolve_stage_layer_devices(self.device, end_layer - start_layer)
         mod = UniversalPartialTorchModule(config, start_layer, end_layer, layer_devices[0])
         patch_transformers_causal_conv1d()
+        patch_transformers_gated_delta_rule()
         loaded_bytes = mod.load_partial_weights(
             model_path,
             layer_devices[0],
@@ -3252,11 +3292,21 @@ class TorchStageBackend:
             last_pair = (len(mod.layers) - 1, end_layer - 1)
             if last_pair not in self._local_tap_indices:
                 self._local_tap_indices.append(last_pair)
+        self.fast_paths: dict[str, int] = patch_stage_fast_paths(mod)
+        if self.mtp_head is not None:
+            mtp_fp = patch_stage_fast_paths(self.mtp_head)
+            for k_fp, v_fp in mtp_fp.items():
+                self.fast_paths[f"mtp_{k_fp}"] = v_fp
         self.hybrid_mlp_graphs = 0
         if self._cuda_graphs is not None:
             self._cuda_graphs.on_open()
         if (self._cuda_graphs is None or not self._cuda_graphs.eligible) and self.device.type == "cuda" and self.tp_size == 1:
             self.hybrid_mlp_graphs = _attach_hybrid_mlp_cuda_graphs(mod, self.device)
+            if self.mtp_head is not None and hasattr(self.mtp_head, "mtp_layer"):
+                mtp_mlp = getattr(self.mtp_head.mtp_layer, "mlp", None)
+                if mtp_mlp is not None and not isinstance(mtp_mlp, _CUDAGraphBlockWrapper) and self.tail_device.type == "cuda":
+                    self.mtp_head.mtp_layer.mlp = _CUDAGraphBlockWrapper(mtp_mlp, self.tail_device)
+                    self.hybrid_mlp_graphs += 1
         return self.info()
 
     @staticmethod
@@ -3661,7 +3711,8 @@ class TorchStageBackend:
             snap = sess.cache.snapshot_prefix(int(sess.seq_len))
             kind = "static"
         else:
-            snap = _clone_dynamic_cache(sess.cache)
+            # Offload dynamic prefix snapshots to CPU RAM so multi-turn caching NEVER causes GPU OOM!
+            snap = _clone_dynamic_cache(sess.cache, target_device=torch.device("cpu"))
             kind = "dynamic"
         self._prefix_cache[prefix_id] = (int(sess.seq_len), kind, snap)
         self._prefix_cache.move_to_end(prefix_id)
@@ -3695,7 +3746,7 @@ class TorchStageBackend:
             sess.pre_lookahead = None
             return True
         if kind == "dynamic" and not isinstance(sess.cache, StaticStageKVCache):
-            sess.cache = _clone_dynamic_cache(snap)
+            sess.cache = _clone_dynamic_cache(snap, target_device=self.device)
             sess.seq_len = target_len
             sess.pre_lookahead = None
             return True
@@ -3722,6 +3773,13 @@ class TorchStageBackend:
         ):
             closed_sess.cache.seq_len = 0
             self._kv_slab_pool.append(closed_sess.cache)
+        else:
+            del closed_sess
+            if self.device.type == "cuda":
+                try:
+                    torch.cuda.empty_cache()
+                except Exception:
+                    pass
         return {"session_id": session_id, "closed": True}
 
     @torch.inference_mode()
@@ -3748,7 +3806,7 @@ class TorchStageBackend:
                     },
                     b"",
                 )
-        if self._cuda_graphs is not None and not meta.get("save_prefix_id") and not prefix_restore and not meta.get("return_top_prob"):
+        if self._cuda_graphs is not None and not meta.get("save_prefix_id") and not prefix_restore and not meta.get("return_top_prob") and meta.get("sample_pos") is None and not float(meta.get("privacy_noise_std") or 0.0):
             if self._cuda_graphs.can_handle_forward(meta):
                 try:
                     return self._cuda_graphs.forward(meta, payload)
@@ -3792,6 +3850,10 @@ class TorchStageBackend:
             sess.cache = _crop_dynamic_cache(sess.cache, sess.seq_len, sess.seq_len)
         elif not meta.get("lookahead"):
             sess.pre_lookahead = None
+            if not isinstance(sess.cache, StaticStageKVCache) and any(
+                getattr(l, "record_past", False) for l in getattr(sess.cache, "layers", [])
+            ):
+                sess.cache = _crop_dynamic_cache(sess.cache, sess.seq_len, sess.seq_len)
 
         base_pos = sess.seq_len
         token_ids_list = meta.get("token_ids")
@@ -3829,10 +3891,11 @@ class TorchStageBackend:
         else:
             position_ids_2d = cache_position.unsqueeze(0)
         position_ids = position_ids_2d[None, ...].expand(3, 1, seq_len) if self.model.uses_mrope else position_ids_2d
+        needs_rollback = bool(meta.get("spec_verify") or meta.get("draft_ids") or meta.get("tree_tokens") or meta.get("lookahead"))
         if isinstance(sess.cache, StaticStageKVCache):
             sess.cache.prepare_step(cache_position, end_pos)
-        elif base_pos > 0 and seq_len > 1:
-            # Enable speculative rollback recording on hybrid LinearAttention / DynamicCompressed layers
+        elif base_pos > 0 and seq_len > 1 and needs_rollback:
+            # Enable speculative rollback recording ONLY on speculative verify / lookahead steps (never multi-turn prefill!).
             _activate_dynamic_cache_past_recording(sess.cache, seq_len)
 
         # Build causal, tree-attention, sliding-window, linear-attention, and Qwen4 indexed-attention masks.
@@ -3869,6 +3932,8 @@ class TorchStageBackend:
                 attention_mask=None,
                 cache=sess.cache,
             )
+            if indexed_mask is not None:
+                indexed_mask._uswarm_unpadded_causal = True  # type: ignore[attr-defined]
         causal_mask_mapping = {
             "full_attention": causal_mask,
             "sliding_attention": sliding_mask,
@@ -3928,6 +3993,8 @@ class TorchStageBackend:
                         attention_mask=None,
                         cache=sess.cache,
                     )
+                    if idx_t is not None:
+                        idx_t._uswarm_unpadded_causal = True  # type: ignore[attr-defined]
                 mask_map_t = {
                     "full_attention": None,
                     "sliding_attention": slide_t,
@@ -3989,8 +4056,13 @@ class TorchStageBackend:
                 kwargs: dict[str, Any] = {"attention_mask": _move_to_device(attn_m, ldev)}
                 if sig["has_conv_mask"]:
                     kwargs["conv_mask"] = None
-                if sig["has_ple_ids"] and ple_input_ids is not None:
-                    kwargs["ple_input_ids"] = _move_to_device(ple_input_ids, ldev)
+                if sig["has_ple_ids"]:
+                    if ple_input_ids is not None:
+                        kwargs["ple_input_ids"] = _move_to_device(ple_input_ids, ldev)
+                    elif getattr(layer, "ple", None) is not None:
+                        raise RuntimeError(
+                            f"Layer {self.model.start_layer + local_idx} requires Per-Layer Embedding token IDs (ple_input_ids) — keep PLE layers on Head in Shielded Privacy mode"
+                        )
                 if sig["has_pos_emb"] and pos_emb_by_type:
                     kwargs["position_embeddings"] = _move_to_device(
                         pos_emb_by_type.get(ltype) or next(iter(pos_emb_by_type.values())), ldev
@@ -4015,9 +4087,18 @@ class TorchStageBackend:
         if isinstance(sess.cache, StaticStageKVCache):
             sess.cache.seq_len = end_pos
         if meta.get("save_prefix_id"):
-            self.save_prefix(session_id, str(meta["save_prefix_id"]))
+            try:
+                self.save_prefix(session_id, str(meta["save_prefix_id"]))
+            except Exception:
+                pass
 
         if not self.model.is_last:
+            noise_std = float(meta.get("privacy_noise_std") or 0.0)
+            if self.model.is_first and noise_std > 0.0:
+                noise_std = min(noise_std, 0.1)
+                h_f = hidden_states.float()
+                rms = torch.sqrt(h_f.pow(2).mean(dim=-1, keepdim=True) + 1e-6)
+                hidden_states = (h_f + torch.randn_like(h_f) * (noise_std * rms)).to(dtype=hidden_states.dtype)
             out_dtype = str(meta.get("out_wire_dtype") or meta.get("wire_dtype") or ("int8" if seq_len > 1 else "bf16"))
             out_bytes = _encode_hidden_torch(hidden_states, out_dtype)
             full_payload, tap_meta = self._pack_non_last_taps(out_bytes, up_tap_bytes, up_tap_entries, captured_taps)
@@ -4139,10 +4220,13 @@ class TorchStageBackend:
             self._attach_eagle3_draft(rep_meta, session_id, meta, base_pos, seq_len, result["tokens"], up_tap_bytes, up_tap_entries, captured_taps)
             return rep_meta, b""
 
+        s_pos = int(meta.get("sample_pos", -1))
+        if s_pos >= seq_len or s_pos < -seq_len:
+            s_pos = -1
         top_prob_val: Optional[float] = None
         alt_tok_val: Optional[int] = None
         if meta.get("return_top_prob"):
-            lg_f = logits[0, -1, :].float()
+            lg_f = logits[0, s_pos, :].float()
             top2_v, top2_i = torch.topk(lg_f, k=min(2, int(lg_f.shape[-1])))
             lse = torch.logsumexp(lg_f, dim=-1)
             top_prob_val = float(torch.exp(top2_v[0] - lse).item())
@@ -4150,15 +4234,15 @@ class TorchStageBackend:
                 alt_tok_val = int(top2_i[1].item())
         if temperature <= 0.0:
             # On-GPU greedy argmax: transfers 4 bytes instead of 608 KB vocab logits!
-            tok = int(logits[0, -1, :].argmax().item())
+            tok = int(logits[0, s_pos, :].argmax().item())
         else:
-            last_logits = logits[0, -1, :].detach().to(device="cpu", dtype=torch.float32).numpy()
+            last_logits = logits[0, s_pos, :].detach().to(device="cpu", dtype=torch.float32).numpy()
             tok = sample_token_from_logits(
                 last_logits,
                 temperature=temperature,
                 top_p=top_p,
                 seed=seed,
-                position=base_pos + seq_len - 1,
+                position=base_pos + (s_pos if s_pos >= 0 else seq_len + s_pos),
             )
         sess.last_spec_missed = False
         rep_meta: dict[str, Any] = {
@@ -4454,6 +4538,8 @@ class TorchStageBackend:
                 attention_mask=None,
                 cache=bcache,
             )
+            if indexed_mask is not None:
+                indexed_mask._uswarm_unpadded_causal = True  # type: ignore[attr-defined]
 
         pos_emb_by_type: dict[str, Any] = {}
         if self.model.rotary_emb is not None:

@@ -28,16 +28,7 @@
     "productName": "uSwarm",
     "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
     "files": [
-      "index.html",
-      "icon.svg",
-      "splash-hero.jpg",
-      "splash-hero-light.jpg",
-      "splash-how.jpg",
-      "splash-how-light.jpg",
-      "splash-step2.jpg",
-      "splash-step2-light.jpg",
-      "splash-step3.jpg",
-      "splash-step3-light.jpg",
+      "public/**",
       "lib/**",
       "server/**",
       "desktop/**",
@@ -51,6 +42,20 @@
     "directories": {
       "output": "dist"
     },
+    "protocols": [
+      {
+        "name": "BitTorrent Magnet Link",
+        "schemes": [
+          "magnet"
+        ]
+      },
+      {
+        "name": "uSwarm Link",
+        "schemes": [
+          "uswarm"
+        ]
+      }
+    ],
     "mac": {
       "target": [
         "dmg",

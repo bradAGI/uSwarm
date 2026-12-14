@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="uswarm.jpg" alt="µSwarm — BitTorrent for Open-Weight AI · P2P GPU Swarms" width="100%" />
+  <img src="docs/assets/uswarm.jpg" alt="µSwarm — BitTorrent for Open-Weight AI · P2P GPU Swarms" width="100%" />
 </p>
 
 <h1 align="center">µSwarm</h1>

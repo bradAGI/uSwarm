@@ -20,17 +20,19 @@ const APP_ROOT = new URL('..', import.meta.url);
 
 // The page gets these files and nothing else on disk.
 const STATIC_FILES = {
-  '/': ['index.html', 'text/html; charset=utf-8'],
+  '/': ['public/index.html', 'text/html; charset=utf-8'],
+  '/boot.js': ['public/boot.js', 'text/javascript; charset=utf-8'],
+  '/app.js': ['public/app.js', 'text/javascript; charset=utf-8'],
   '/lib/activity.js': ['lib/activity.js', 'text/javascript; charset=utf-8'],
-  '/icon.svg': ['icon.svg', 'image/svg+xml'],
-  '/splash-hero.jpg': ['splash-hero.jpg', 'image/jpeg'],
-  '/splash-hero-light.jpg': ['splash-hero-light.jpg', 'image/jpeg'],
-  '/splash-how.jpg': ['splash-how.jpg', 'image/jpeg'],
-  '/splash-how-light.jpg': ['splash-how-light.jpg', 'image/jpeg'],
-  '/splash-step2.jpg': ['splash-step2.jpg', 'image/jpeg'],
-  '/splash-step2-light.jpg': ['splash-step2-light.jpg', 'image/jpeg'],
-  '/splash-step3.jpg': ['splash-step3.jpg', 'image/jpeg'],
-  '/splash-step3-light.jpg': ['splash-step3-light.jpg', 'image/jpeg'],
+  '/icon.svg': ['public/icon.svg', 'image/svg+xml'],
+  '/splash-hero.jpg': ['public/splash-hero.jpg', 'image/jpeg'],
+  '/splash-hero-light.jpg': ['public/splash-hero-light.jpg', 'image/jpeg'],
+  '/splash-how.jpg': ['public/splash-how.jpg', 'image/jpeg'],
+  '/splash-how-light.jpg': ['public/splash-how-light.jpg', 'image/jpeg'],
+  '/splash-step2.jpg': ['public/splash-step2.jpg', 'image/jpeg'],
+  '/splash-step2-light.jpg': ['public/splash-step2-light.jpg', 'image/jpeg'],
+  '/splash-step3.jpg': ['public/splash-step3.jpg', 'image/jpeg'],
+  '/splash-step3-light.jpg': ['public/splash-step3-light.jpg', 'image/jpeg'],
   '/lib/conversations.js': ['lib/conversations.js', 'text/javascript; charset=utf-8'],
   '/lib/explore.js': ['lib/explore.js', 'text/javascript; charset=utf-8'],
   '/lib/html.js': ['lib/html.js', 'text/javascript; charset=utf-8'],
@@ -364,6 +366,15 @@ export function createHttpServer(sidecar) {
         filename: typeof body.filename === 'string' ? body.filename : null,
       });
     },
+    'POST /api/external-link': async request => {
+      const body = await readJson(request);
+      if (typeof body.url !== 'string') throw new HttpError(400, 'url must be a string');
+      return sidecar.receiveExternalLink(body.url);
+    },
+    'DELETE /api/external-link': async request => {
+      const id = new URL(request.url, 'http://localhost').searchParams.get('id');
+      return sidecar.clearExternalLink(id || null);
+    },
     // Running one model across the owner's own machines. Each body is read, which is what keeps
     // another website from posting here.
     'POST /api/cluster/pairing': async request => {
@@ -520,7 +531,7 @@ export function createHttpServer(sidecar) {
         'X-Frame-Options': 'DENY',
         ...SECURITY_HEADERS,
         ...(pathname === '/' && {
-          'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+          'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
         }),
       };
       return response.writeHead(200, headers)

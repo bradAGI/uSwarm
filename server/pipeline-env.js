@@ -144,16 +144,22 @@ export async function detectPipelineHardware({ platform = process.platform, arch
   if (platform === 'darwin' && arch === 'arm64') {
     return {
       profile: 'mlx',
-      label: 'Apple Silicon (MLX)',
+      label: 'Apple Silicon (MLX + PyTorch MPS)',
       torchBackend: null,
-      packages: ['mlx-lm', 'safetensors', 'numpy'],
+      // Include PyTorch (Apple MPS) alongside MLX so architectures not yet in mlx-lm
+      // (e.g. Qwen4 Hyper-Connections) seamlessly auto-fallback to MPS GPU on Mac.
+      packages: ['mlx-lm', 'torch', 'transformers', 'safetensors', 'numpy', 'tiktoken', 'sentencepiece', 'protobuf'],
       optionalPackages: [],
     };
   }
   // Probe NVIDIA GPU (Windows & Linux, e.g. RTX 3090 / 4090 / 5090 / L40S).
   try {
-    const { stdout } = await exec('nvidia-smi', ['--query-gpu=name', '--format=csv,noheader'], { timeout: 2500 });
-    const gpuName = stdout.trim().split(/\r?\n/)[0]?.trim();
+    const { stdout } = await exec('nvidia-smi', ['--query-gpu=name,memory.total', '--format=csv,noheader,nounits'], { timeout: 2500 });
+    const firstLine = stdout.trim().split(/\r?\n/)[0]?.trim() || '';
+    const [rawName, rawMem] = firstLine.split(',').map(s => s.trim());
+    const gpuName = rawName || '';
+    const parsedVramMb = Number.parseInt(rawMem || '', 10);
+    const vramMb = Number.isFinite(parsedVramMb) && parsedVramMb > 0 ? parsedVramMb : 0;
     if (gpuName) {
       let mlxCudaPkg = 'mlx[cuda12]';
       if (platform === 'linux') {
@@ -166,8 +172,9 @@ export async function detectPipelineHardware({ platform = process.platform, arch
       return {
         profile: 'cuda',
         label: `NVIDIA CUDA (${gpuName})`,
+        vram_mb: vramMb,
         torchBackend: 'auto',
-        packages: ['torch', 'transformers', 'safetensors', 'numpy', 'tiktoken'],
+        packages: ['torch', 'transformers', 'safetensors', 'numpy', 'tiktoken', 'sentencepiece', 'protobuf'],
         optionalPackages: platform === 'win32'
           ? ['triton-windows', 'torchao', 'flash-linear-attention']
           : ['torchao', 'flash-linear-attention', 'causal-conv1d', mlxCudaPkg, 'mlx-lm'],
@@ -184,7 +191,7 @@ export async function detectPipelineHardware({ platform = process.platform, arch
           profile: 'rocm',
           label: 'AMD ROCm',
           torchBackend: 'auto',
-          packages: ['torch', 'transformers', 'safetensors', 'numpy'],
+          packages: ['torch', 'transformers', 'safetensors', 'numpy', 'tiktoken', 'sentencepiece', 'protobuf'],
           optionalPackages: [],
         };
       }
@@ -312,6 +319,7 @@ export class PipelineEnvManager extends EventEmitter {
       progress: this.#progress,
       profile: this.#installedProfile ?? this.#hardware?.profile ?? null,
       label: this.#installedLabel ?? this.#hardware?.label ?? null,
+      vram_mb: Number(this.#hardware?.vram_mb || 0),
       has_mlx_cuda: this.#hasMlxCuda,
       python_path: this.#status === 'ready' ? this.pythonPath : null,
       error: this.#error,

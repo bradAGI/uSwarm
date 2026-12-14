@@ -316,8 +316,9 @@ export function selectWireDtype({ mode = 'auto', seqLen = 1, hiddenSize = 1024, 
   // MXFP8 requires hidden_size divisible by 32; per-token INT8 works on any hidden_size.
   if (compact === 'mxfp8' && hiddenSize % 32 !== 0) return 'bf16';
   const effectiveMbps = Math.max(5, linkMbps);
-  // On slow residential uploads (< 40 Mbps) with multi-token bursts, drop to per-group INT4 (3.56x smaller than BF16).
-  if (allowInt4 && hiddenSize % 32 === 0 && seqLen >= 4 && effectiveMbps <= 40) {
+  // On slow residential uploads (< 40 Mbps) with multi-token bursts, OR wide mHC activations (>= 4096)
+  // during multi-token prefill (seqLen >= 8), drop to per-group INT4 (2x smaller than INT8, 3.56x vs BF16).
+  if (allowInt4 && hiddenSize % 32 === 0 && ((seqLen >= 4 && effectiveMbps <= 40) || (seqLen >= 8 && hiddenSize >= 4096))) {
     return 'int4';
   }
   // Always use compact 8-bit on multi-position prefill/verify/batch frames (halves transfer & marshaling time).

@@ -1,5 +1,7 @@
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { isIP } from 'node:net';
+
+import { sealMap, unsealMap } from './secret-box.js';
 import { isAbsolute } from 'node:path';
 
 import { DEFAULT_NEWCOMER_CREDIT, DEFAULT_NEWCOMER_CREDIT_BUDGET, DEFAULT_RECEIPT_CREDIT_CAP } from '../lib/credits.js';
@@ -249,6 +251,13 @@ export const DEFAULT_SETTINGS = {
   // Head-and-Tail Shielded Privacy Mode: keeps prompt embedding + first layers AND final layers +
   // lm_head + sampling on this device so remote helpers NEVER see plaintext prompts or output tokens.
   pipeline_shielded: true,
+  // All-Cloud Mode (paired devices only): runs 100% of layers on paired cloud/remote GPUs with 0 local layers.
+  pipeline_all_cloud: false,
+  // Prompt & output inversion protection tier in Shielded mode:
+  //   'standard' — local embeddings + opening/closing layers + lm_head, zero tokens/text on wire.
+  //   'enhanced' — deeper local split (4+ head / 2+ tail), 32-token causal length bucketing, + subtle activation perturbation (sigma=0.015).
+  //   'maximum'  — deepest local split (6+ head / 3+ tail), length bucketing, stronger activation perturbation (sigma=0.035), relay-only transport.
+  pipeline_privacy_shield: 'standard',
   // Symmetric Co-op Access: peers contributing layers to a cluster automatically get access to chat
   // with the pooled model through their own Sidecar Chat & local OpenAI endpoint.
   pipeline_symmetric_access: true,
@@ -391,6 +400,8 @@ const RULES = {
   pipeline_helpers: [isPeerIdList, `Must be a list of at most ${MAX_OWN_MACHINES} peer ids`],
   pipeline_wire_dtype: [v => ['auto', 'bf16', 'int8', 'int4', 'mxfp8'].includes(v), 'Must be one of auto, bf16, int8, int4, or mxfp8'],
   pipeline_shielded: boolean,
+  pipeline_all_cloud: boolean,
+  pipeline_privacy_shield: [v => ['standard', 'enhanced', 'maximum'].includes(v), 'Must be one of standard, enhanced, or maximum'],
   pipeline_symmetric_access: boolean,
 };
 
@@ -452,13 +463,15 @@ export class SettingsStore {
   #values;
   #legacyPrivate;
   #listed;
+  #secretBox;
   #turn = Promise.resolve();
 
-  constructor(path, values, legacyPrivate, listed) {
+  constructor(path, values, legacyPrivate, listed, secretBox = null) {
     this.#path = path;
     this.#values = values;
     this.#legacyPrivate = legacyPrivate;
     this.#listed = listed;
+    this.#secretBox = secretBox;
   }
 
   #serialized(work) {
@@ -467,7 +480,7 @@ export class SettingsStore {
     return running;
   }
 
-  static async open(path) {
+  static async open(path, { secretBox = null } = {}) {
     let stored = {};
     try {
       stored = JSON.parse(await readFile(path, 'utf8'));
@@ -475,6 +488,9 @@ export class SettingsStore {
       if (e.code !== 'ENOENT') throw e;
     }
     const { [LEGACY_PRIVATE_MODELS]: legacyPrivate, [LISTED_MODELS]: listed = [], ...current } = stored;
+    if (current.engine_keys && typeof current.engine_keys === 'object' && !Array.isArray(current.engine_keys)) {
+      current.engine_keys = unsealMap(current.engine_keys, secretBox);
+    }
     if (legacyPrivate !== undefined && !isModelList(legacyPrivate)) throw new InvalidSettings({ [LEGACY_PRIVATE_MODELS]: RULES.shared_models[1] });
     if (!isNameList(MAX_LISTED_MODELS)(listed)) throw new InvalidSettings({ [LISTED_MODELS]: `Must be a list of at most ${MAX_LISTED_MODELS} model names` });
     // A file written by another version may hold settings this one does not have. Those are
@@ -483,7 +499,7 @@ export class SettingsStore {
     const unknown = Object.keys(current).filter(key => !isKnown(key));
     if (unknown.length) console.warn(`[settings] ignored stored settings this version does not have: ${unknown.join(', ')}`);
     const values = applySettings(DEFAULT_SETTINGS, Object.fromEntries(Object.entries(current).filter(([key]) => isKnown(key))));
-    return new SettingsStore(path, values, legacyPrivate ?? null, listed);
+    return new SettingsStore(path, values, legacyPrivate ?? null, listed, secretBox);
   }
 
   get(key) {
@@ -540,6 +556,7 @@ export class SettingsStore {
     // Until the old list has been carried over it stays in the file, so a node that stops first loses nothing.
     const stored = {
       ...next,
+      engine_keys: sealMap(next.engine_keys, this.#secretBox),
       ...(nextListed.length && { [LISTED_MODELS]: nextListed }),
       ...(nextLegacyPrivate && { [LEGACY_PRIVATE_MODELS]: nextLegacyPrivate }),
     };
