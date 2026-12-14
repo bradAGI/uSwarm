@@ -2308,6 +2308,7 @@ export class PipelineCluster extends EventEmitter {
   #promoting = false;
   #promoteTimer = null;
   #promoteBlockedUntil = 0;
+  #recentlyReleased = new Map(); // peerId -> ts (wait briefly for busy->false catalog republish on fast model switch)
   #cachedModels = []; // HF repo IDs already having .safetensors shards warm on disk
   #lastStats = null; // { tokens_per_second, first_token_ms, speculative_accept_rate }
   #helping = new Map(); // peerId -> { worker, start_layer, end_layer, model, backend, device }
@@ -2336,9 +2337,21 @@ export class PipelineCluster extends EventEmitter {
     network.handleStream(PIPELINE_MAGIC, (peerId, stream) => this.handleStream(peerId, stream));
     network.handleStream(COOP_MAGIC, (peerId, stream) => this.#handleCoopStream(peerId, stream));
     network.handle?.('pipeline_progress', (peerId, msg) => this.#onHelperProgress(peerId, msg));
+    network.handle?.('pipeline_cancel', (peerId, msg) => this.#onHelperCancel(peerId, msg));
     network.on('gone', peerId => this.#peerGone(peerId));
     network.on('changed', () => this.#maybePromoteWaiting());
     this.#refreshCachedModels().catch(() => {});
+  }
+
+  #onHelperCancel(fromPeerId, msg) {
+    const targetAttempt = typeof msg?.attempt_id === 'string' ? msg.attempt_id : '';
+    for (const [keyPeer, entry] of this.#helping.entries()) {
+      const matchesPeer = keyPeer === fromPeerId || entry.reportPeer === fromPeerId;
+      const matchesAttempt = Boolean(targetAttempt && entry.attemptId && entry.attemptId === targetAttempt);
+      if (matchesPeer || matchesAttempt) {
+        entry.abort?.abort(new Error('Canceled by pool head'));
+      }
+    }
   }
 
   #recomputeStartProgress(attemptId) {
@@ -2691,24 +2704,75 @@ export class PipelineCluster extends EventEmitter {
       await reject('Pipeline helper mode is turned off on this machine');
       return;
     }
+    // If this same peer already holds a stale/previous session (e.g. rapid model switch or Stop+Start),
+    // abort it and wait briefly for cleanup so the GPU is never stuck "Helping another pool" or double-allocated.
+    const existingSamePeer = this.#helping.get(peerId);
+    if (existingSamePeer) {
+      existingSamePeer.abort?.abort(new Error('Superseded by new stream from same peer'));
+      if (existingSamePeer.donePromise) {
+        await Promise.race([
+          existingSamePeer.donePromise,
+          new Promise(r => { const t = setTimeout(r, 2500); t.unref?.(); }),
+        ]);
+      }
+    }
     if (!isOwn && this.#helping.size >= 1) {
       await reject('This swarm GPU is currently busy helping another pool');
       return;
     }
 
+    const streamAbort = new AbortController();
+    let resolveDone = () => {};
+    const donePromise = new Promise(r => { resolveDone = () => r(undefined); });
+    let activeReportPeer = peerId;
+    let activeAttemptId = '';
     let worker = null;
     let nextRemote = null;
+    let activeRingCandidate = null;
+    let activeRingNextPeer = null;
     let ownCoopBridge = null;
+    const onStreamAbort = () => {
+      if (activeRingNextPeer) {
+        this.#network.sendTo?.(activeRingNextPeer, { type: 'pipeline_cancel', attempt_id: activeAttemptId });
+        activeRingNextPeer = null;
+      }
+      if (activeRingCandidate) { try { activeRingCandidate.close('Upstream stream aborted'); } catch {} activeRingCandidate = null; }
+      if (nextRemote) { try { nextRemote.close('Upstream stream aborted'); } catch {} }
+      if (worker) { worker.stop().catch(() => {}); }
+      stream.recv.stop?.(0n)?.catch?.(() => {});
+      stream.send.reset?.(0n)?.catch?.(() => {});
+    };
+    streamAbort.signal.addEventListener('abort', onStreamAbort, { once: true });
+    // Watch peer disconnect (`gone`) alongside control-plane `pipeline_cancel` so closing,
+    // switching models, or crashing Head aborts in-flight shard downloads or GPU loads immediately
+    // without touching iroh's SendStream/RecvStream mutexes.
+    const onPeerGone = gonePeer => {
+      if ((gonePeer === peerId || gonePeer === activeReportPeer) && !streamAbort.signal.aborted) {
+        streamAbort.abort(new Error(`Peer ${gonePeer.slice(0, 8)} disconnected`));
+      }
+    };
+    this.#network.on?.('gone', onPeerGone);
+
     try {
       const backend = this.#settings.get('pipeline_backend') || 'auto';
       const maxVramMb = this.#maxVramMb();
       let command = null;
       const ensureWorker = async () => {
         if (worker) return worker;
+        if (streamAbort.signal.aborted) throw new Error('Stream aborted');
         command ??= await this.#resolveWorkerCommand({ autoInstall: true });
+        if (streamAbort.signal.aborted) throw new Error('Stream aborted');
         worker = await spawnStageWorker({ command, backend, maxVramMb });
+        if (streamAbort.signal.aborted) {
+          await worker.stop().catch(() => {});
+          throw new Error('Stream aborted');
+        }
         this.#helping.set(peerId, {
           worker,
+          abort: streamAbort,
+          donePromise,
+          reportPeer: activeReportPeer,
+          attemptId: activeAttemptId,
           model: null,
           start_layer: null,
           end_layer: null,
@@ -2802,13 +2866,24 @@ export class PipelineCluster extends EventEmitter {
                   new Promise((_, rej) => { const t = setTimeout(() => rej(new Error(label)), ms); t.unref?.(); }),
                 ]);
                 const nextStream = await openWithTimeout(this.#network.openStreamTo(nextPeer), 2500, 'ring openStreamTo timeout');
+                if (streamAbort.signal.aborted) {
+                  nextStream.send.reset?.(0n)?.catch?.(() => {});
+                  nextStream.recv.stop?.(0n)?.catch?.(() => {});
+                  return null;
+                }
                 candidate = new RemoteStageClient(nextStream);
+                activeRingCandidate = candidate;
+                activeRingNextPeer = nextPeer;
                 await candidate.init({ timeoutMs: 2500 });
                 // Zero-spawn fast ping before OP_OPEN so blackholed cloud NAT fails in 2s instead of stalling!
                 await candidate.request(OP_INFO, { ping: true }, null, { timeoutMs: 2500 });
                 const nextReply = await candidate.request(OP_OPEN, frame.meta.next_open, null, { timeoutMs: 900_000 });
+                activeRingCandidate = null;
+                activeRingNextPeer = null;
                 return { candidate, nextPeer, nextConn, nextReply };
               } catch (ringErr) {
+                activeRingCandidate = null;
+                activeRingNextPeer = null;
                 console.warn(`[pipeline-helper] Ring chain -> ${nextPeer.slice(0, 8)} fallback: ${ringErr?.message || ringErr}`);
                 candidate?.close();
                 return null;
@@ -2819,6 +2894,12 @@ export class PipelineCluster extends EventEmitter {
               ? frame.meta.report_to_peer_id
               : peerId;
             const reportAttemptId = typeof frame.meta.attempt_id === 'string' ? frame.meta.attempt_id : '';
+            activeReportPeer = reportPeer;
+            activeAttemptId = reportAttemptId;
+            const curHelp = this.#helping.get(peerId);
+            if (curHelp?.abort === streamAbort) {
+              this.#helping.set(peerId, { ...curHelp, reportPeer, attemptId: reportAttemptId });
+            }
             let lastHelperProg = null;
             const sendHelperProgress = (phase, prog = null) => {
               if (!reportAttemptId || !this.#network.sendTo) return;
@@ -2884,8 +2965,10 @@ export class PipelineCluster extends EventEmitter {
                   tieWordEmbeddings: Boolean(frame.meta.tie_word_embeddings),
                   includeTokenizer: startLayer === 0,
                   origin: safeOrigin,
+                  signal: streamAbort.signal,
                   concurrency: 6,
                   onProgress: p => {
+                    if (streamAbort.signal.aborted) return;
                     lastHelperProg = p;
                     const now = Date.now();
                     if (p.done_files < p.total_files && now - lastProgSentAt < 750) return;
@@ -2893,6 +2976,7 @@ export class PipelineCluster extends EventEmitter {
                     sendHelperProgress('downloading', p);
                   },
                 });
+                if (streamAbort.signal.aborted) throw new Error('Stream aborted');
                 if (this.#modelsDir() && maxCacheBytes > 0) {
                   await enforceShardDiskCap({ modelsDir: this.#modelsDir(), maxBytes: maxCacheBytes, preserveDir: destDir }).catch(() => {});
                 }
@@ -2990,6 +3074,10 @@ export class PipelineCluster extends EventEmitter {
             }
             this.#helping.set(peerId, {
               worker,
+              abort: streamAbort,
+              donePromise,
+              reportPeer,
+              attemptId: reportAttemptId,
               model: modelInfo.modelName,
               start_layer: startLayer,
               end_layer: endLayer,
@@ -3093,17 +3181,21 @@ export class PipelineCluster extends EventEmitter {
           }
           await writeIrohFrame(stream.send, OP_ERROR, { error: `Unknown pipeline op ${frame.op}` });
         } catch (err) {
+          if (streamAbort.signal.aborted) break;
           console.warn(`[pipeline-helper] op=${frame.op} error: ${err?.message || err}`);
-          await writeIrohFrame(stream.send, OP_ERROR, { error: err.message });
+          await writeIrohFrame(stream.send, OP_ERROR, { error: err.message }).catch(() => {});
         }
       }
     } catch (err) {
-      await reject(err.message);
+      if (!streamAbort.signal.aborted) await reject(err.message);
     } finally {
+      this.#network.off?.('gone', onPeerGone);
+      streamAbort.signal.removeEventListener('abort', onStreamAbort);
       console.warn(`[pipeline-helper] stream closed for ${peerId.slice(0, 8)}`);
+      if (activeRingCandidate) { try { activeRingCandidate.close(); } catch {} activeRingCandidate = null; }
       if (nextRemote) nextRemote.close();
       const entry = this.#helping.get(peerId);
-      if (entry?.worker === worker) {
+      if (entry?.abort === streamAbort || entry?.worker === worker) {
         this.#helping.delete(peerId);
         if (entry.coopBridge) {
           await entry.coopBridge.close().catch(() => {});
@@ -3117,6 +3209,7 @@ export class PipelineCluster extends EventEmitter {
         ownCoopBridge = null;
       }
       if (worker) await worker.stop().catch(() => {});
+      resolveDone();
     }
   }
 
@@ -3125,6 +3218,16 @@ export class PipelineCluster extends EventEmitter {
   }
 
   stop() {
+    const cancelTargets = new Set([
+      ...(this.#starting?.helpers ?? []),
+      ...(this.#run?.helpers ?? []),
+    ]);
+    const cancelAttempt = this.#starting?.attemptId || '';
+    const now = Date.now();
+    for (const peerId of cancelTargets) {
+      this.#recentlyReleased.set(peerId, now);
+      this.#network.sendTo?.(peerId, { type: 'pipeline_cancel', attempt_id: cancelAttempt });
+    }
     this.#startAbort?.abort(new Error('Stopped by user'));
     return this.#serially(() => this.#stopNow(null));
   }
@@ -4094,6 +4197,19 @@ export class PipelineCluster extends EventEmitter {
 
     if (autoSelect) {
       helpers = this.#collectAutoHelpers(swarmScope, targetRepoHint);
+      // After a rapid Stop -> Start / model switch, give helpers we just released up to 1.5s to
+      // broadcast their `busy: false` catalog update before treating the swarm as empty.
+      const now = Date.now();
+      for (const [pid, ts] of this.#recentlyReleased.entries()) {
+        if (now - ts > 4000) this.#recentlyReleased.delete(pid);
+      }
+      if (helpers.length === 0 && this.#recentlyReleased.size > 0) {
+        const deadline = Date.now() + 1500;
+        while (helpers.length === 0 && Date.now() < deadline) {
+          await new Promise(r => setTimeout(r, 80));
+          helpers = this.#collectAutoHelpers(swarmScope, targetRepoHint);
+        }
+      }
     } else if (legacyUsePublic && this.#settings.get('public_network')) {
       for (const p of (this.#network.publicGpuPoolPeers?.() ?? []).filter(p => !p.gpu_pool?.busy)) addUnique(p.peer_id);
     }

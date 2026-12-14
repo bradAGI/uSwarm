@@ -5290,7 +5290,7 @@ $('chat-messages').addEventListener('click', e => {
       try {
         addPoolModel(repo, swarm);
         selectedPoolRepo = repo;
-        if (state?.pipeline?.status === 'waiting' || state?.pipeline?.status === 'running') {
+        if (state?.pipeline?.status === 'waiting' || state?.pipeline?.status === 'running' || state?.pipeline?.status === 'starting') {
           await api('POST', '/api/pipeline/stop', {});
         }
         applyState(await api('PUT', '/api/settings', { pipeline_model_dir: repo, pipeline_swarm: swarm }));
@@ -7022,7 +7022,7 @@ $('pipeline-start').addEventListener('click', async () => {
   const patch = {};
   if (state?.settings?.pipeline_model_dir !== repo) patch.pipeline_model_dir = repo;
   if (state?.settings?.pipeline_swarm !== swarm) patch.pipeline_swarm = swarm;
-  if (state?.pipeline?.status === 'running' || state?.pipeline?.status === 'waiting') {
+  if (state?.pipeline?.status === 'running' || state?.pipeline?.status === 'waiting' || state?.pipeline?.status === 'starting') {
     await clusterAction('/api/pipeline/stop', {});
   }
   if (Object.keys(patch).length) await saveCluster(patch);

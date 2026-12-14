@@ -117,9 +117,14 @@ export async function startApp({ dataDir, port, host = '127.0.0.1', settings: in
   const pipeline = new PipelineCluster({ settings, network, modelsDir: () => transfers.modelsDir(), ...(hfCacheDir !== undefined ? { hfCacheDir } : {}), workerCommand: pipelineWorkerCommand, envManager: pipelineEnv });
   pipeline.admits = () => sharing.admits();
   network.gpuPoolAdvertisement = peerId => pipeline.poolInfoForPeer(peerId);
-  let lastGpuPoolAd = JSON.stringify(pipeline.publicPoolInfo());
+  const gpuPoolAdKey = () => JSON.stringify({
+    pub: pipeline.publicPoolInfo(),
+    busy: pipeline.state().helping.length > 0,
+    helper: Boolean(settings.get('pipeline_helper')),
+  });
+  let lastGpuPoolAd = gpuPoolAdKey();
   const syncGpuPoolAd = () => {
-    const nextAd = JSON.stringify(pipeline.publicPoolInfo());
+    const nextAd = gpuPoolAdKey();
     if (nextAd !== lastGpuPoolAd) {
       lastGpuPoolAd = nextAd;
       network.republish();
