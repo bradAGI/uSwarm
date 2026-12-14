@@ -2306,6 +2306,7 @@ export class PipelineCluster extends EventEmitter {
   #startAbort = null; // AbortController for canceling in-flight shard downloads on stop()
   #events = []; // [{ ts, text, tone }] — live status timeline for GPU Pool UI
   #promoting = false;
+  #promoteTimer = null;
   #promoteBlockedUntil = 0;
   #cachedModels = []; // HF repo IDs already having .safetensors shards warm on disk
   #lastStats = null; // { tokens_per_second, first_token_ms, speculative_accept_rate }
@@ -3932,6 +3933,37 @@ export class PipelineCluster extends EventEmitter {
   #maybePromoteWaiting() {
     if (!this.#waiting || this.#promoting || this.#run) return;
     if (Date.now() < this.#promoteBlockedUntil) return;
+    const w0 = this.#waiting;
+    const found = this.#collectAutoHelpers(w0.swarm, w0.modelInfo?.repo ?? w0.modelInfo?.modelName);
+    if (!found.length) return;
+    // When multiple cloud GPUs connect in the same discovery burst, wait briefly (~2s) if
+    // the first GPU alone doesn't cover the model's VRAM yet so sibling GPUs can join the split.
+    const helperVramGb = found.reduce((sum, peerId) => {
+      const info = this.#network.gpuPoolInfoOf?.(peerId)
+        ?? (this.#network.publicGpuPoolPeers?.() ?? []).find(p => p.peer_id === peerId)?.gpu_pool;
+      return sum + Math.round((Number(info?.vram_mb) || 24576) / 1024);
+    }, 0);
+    const availGb = w0.startOpts?.allCloud ? helperVramGb : ((w0.localGb || 0) + helperVramGb);
+    const minFitGb = Math.max(1, Math.ceil((w0.neededGb || 0) * 0.55));
+    if (availGb < minFitGb && !this.#promoteTimer) {
+      this.#promoteTimer = setTimeout(() => {
+        this.#promoteTimer = null;
+        this.#runPromoteWaiting();
+      }, 2000);
+      this.#promoteTimer.unref?.();
+      return;
+    }
+    if (availGb >= minFitGb && this.#promoteTimer) {
+      clearTimeout(this.#promoteTimer);
+      this.#promoteTimer = null;
+    }
+    if (this.#promoteTimer) return;
+    this.#runPromoteWaiting();
+  }
+
+  #runPromoteWaiting() {
+    if (!this.#waiting || this.#promoting || this.#run) return;
+    if (Date.now() < this.#promoteBlockedUntil) return;
     const found = this.#collectAutoHelpers(this.#waiting.swarm, this.#waiting.modelInfo?.repo ?? this.#waiting.modelInfo?.modelName);
     if (!found.length) return;
     this.#promoting = true;
@@ -3952,6 +3984,7 @@ export class PipelineCluster extends EventEmitter {
         const shielded = allCloud ? false : (hasPublicHelper ? true : w.startOpts.shielded);
         this.#waiting = null;
         this.#starting = { model: w.modelInfo.modelName, repo: w.modelInfo.repo ?? null, helpers: [...helpers], phase: 'probing', progress: null };
+        this.#startAbort = new AbortController();
         this.#status = STATUS.starting;
         this.#error = null;
         this.emit('changed');
@@ -3965,13 +3998,23 @@ export class PipelineCluster extends EventEmitter {
             startOpts: { ...w.startOpts, shielded },
           });
         } catch (err) {
-          // Helper dropped mid-handshake: keep the swarm open in waiting state with short backoff.
-          this.#promoteBlockedUntil = Date.now() + 2500;
+          const aborted = this.#startAbort?.signal?.aborted;
           this.#starting = null;
-          this.#waiting = w;
-          this.#status = STATUS.waiting;
-          this.#error = null;
+          if (aborted) {
+            this.#waiting = null;
+            this.#status = STATUS.stopped;
+            this.#error = null;
+            this.#pushEvent('Start canceled.', 'info', false);
+          } else {
+            // Helper dropped mid-handshake: keep the swarm open in waiting state with short backoff.
+            this.#promoteBlockedUntil = Date.now() + 2500;
+            this.#waiting = w;
+            this.#status = STATUS.waiting;
+            this.#error = null;
+          }
           this.emit('changed');
+        } finally {
+          this.#startAbort = null;
         }
       } finally {
         this.#promoting = false;
@@ -4182,6 +4225,7 @@ export class PipelineCluster extends EventEmitter {
   }
 
   async #stopNow(reason) {
+    if (this.#promoteTimer) { clearTimeout(this.#promoteTimer); this.#promoteTimer = null; }
     const run = this.#run;
     this.#run = null;
     this.#waiting = null;
