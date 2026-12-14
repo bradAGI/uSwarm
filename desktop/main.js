@@ -28,12 +28,15 @@ import { app, BrowserWindow, dialog, powerMonitor, powerSaveBlocker, safeStorage
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 
-// Run from source, Electron names the app's data folder after package.json's `name`, which was
-// `sidecar` before it became `uswarm`. Where that folder exists it is kept, so the node keeps its
-// identity, settings, ledger and chats. A packaged app is named by `productName` and is unaffected.
-if (!app.isPackaged) {
+// Electron names the app's default data folder after package.json's `name`, which was `sidecar`
+// before it became `uswarm`. When using the default data folder (not an explicit `--user-data-dir`),
+// keep using the existing `sidecar` folder so upgrades never lose identity, settings, ledger, or chats.
+if (!process.argv.some(arg => arg === '--user-data-dir' || arg.startsWith('--user-data-dir='))) {
   const before = path.join(app.getPath('appData'), 'sidecar');
-  if (existsSync(before)) app.setPath('userData', before);
+  const current = app.getPath('userData');
+  if (before !== current && existsSync(before) && !existsSync(path.join(current, 'identity.json'))) {
+    app.setPath('userData', before);
+  }
 }
 
 import { startApp } from '../server/app.js';

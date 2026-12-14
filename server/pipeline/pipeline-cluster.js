@@ -2931,36 +2931,45 @@ export class PipelineCluster extends EventEmitter {
             let chainInfos = [];
             if (nextOutcome) {
               const { candidate, nextPeer, nextConn, nextReply } = nextOutcome;
-              nextRemote = candidate;
-              chained = true;
-              chainInfos = [nextReply.meta, ...(nextReply.meta.chain_infos ?? [])];
-              // Attempt zero-copy pinned TLS 1.3 tensor lane from our Python worker -> next peer's Python worker!
-              const nextHost = extractHost(nextConn.address);
-              const nextHosts = [...new Set([
-                ...(Array.isArray(nextReply.meta.direct_hosts) ? nextReply.meta.direct_hosts : []),
-                nextHost,
-                ...(this.#network.directAddressesOf?.(nextPeer) ?? []).map(extractHost),
-              ].filter(Boolean))];
-              if (
-                frame.meta.enable_direct !== false
-                && nextHosts.length
-                && nextReply.meta.direct_port
-                && nextReply.meta.direct_cert_sha256
-                && nextReply.meta.direct_auth_token
-                && (nextReply.meta.chain_direct !== false)
-              ) {
-                try {
-                  const dc = await worker.client.request(OP_FORWARD, {
-                    helper: 'connect_direct',
-                    host: nextHosts[0],
-                    hosts: nextHosts,
-                    port: nextReply.meta.direct_port,
-                    cert_sha256: nextReply.meta.direct_cert_sha256,
-                    auth_token: nextReply.meta.direct_auth_token,
-                    needs_ple_ids: Boolean(nextReply.meta.needs_ple_ids),
-                  });
-                  chainDirect = Boolean(dc.meta.direct_connected);
-                } catch {}
+              const gotChainInfos = [nextReply.meta, ...(nextReply.meta.chain_infos ?? [])];
+              const expectedChainLen = Number(frame.meta.expected_chain_len || 0);
+              if (expectedChainLen > 0 && gotChainInfos.length < expectedChainLen) {
+                // Partial ring chain (a downstream hop failed): close `candidate` immediately so its GPU
+                // frees VRAM before Head falls back to Star QUIC, preventing double-worker OOM on the same GPU.
+                console.warn(`[pipeline-helper] Partial ring chain (${gotChainInfos.length}/${expectedChainLen}) -> closing ${nextPeer.slice(0, 8)} before Star fallback`);
+                candidate.close();
+              } else {
+                nextRemote = candidate;
+                chained = true;
+                chainInfos = gotChainInfos;
+                // Attempt zero-copy pinned TLS 1.3 tensor lane from our Python worker -> next peer's Python worker!
+                const nextHost = extractHost(nextConn.address);
+                const nextHosts = [...new Set([
+                  ...(Array.isArray(nextReply.meta.direct_hosts) ? nextReply.meta.direct_hosts : []),
+                  nextHost,
+                  ...(this.#network.directAddressesOf?.(nextPeer) ?? []).map(extractHost),
+                ].filter(Boolean))];
+                if (
+                  frame.meta.enable_direct !== false
+                  && nextHosts.length
+                  && nextReply.meta.direct_port
+                  && nextReply.meta.direct_cert_sha256
+                  && nextReply.meta.direct_auth_token
+                  && (nextReply.meta.chain_direct !== false)
+                ) {
+                  try {
+                    const dc = await worker.client.request(OP_FORWARD, {
+                      helper: 'connect_direct',
+                      host: nextHosts[0],
+                      hosts: nextHosts,
+                      port: nextReply.meta.direct_port,
+                      cert_sha256: nextReply.meta.direct_cert_sha256,
+                      auth_token: nextReply.meta.direct_auth_token,
+                      needs_ple_ids: Boolean(nextReply.meta.needs_ple_ids),
+                    });
+                    chainDirect = Boolean(dc.meta.direct_connected);
+                  } catch {}
+                }
               }
             }
             let coopBridge = ownCoopBridge ?? this.#helping.get(peerId)?.coopBridge ?? null;
@@ -3629,7 +3638,7 @@ export class PipelineCluster extends EventEmitter {
                 ...progressMeta,
                 ...(effectiveQuantizeBits ? { quantize_bits: effectiveQuantizeBits } : {}),
                 ...(isFinalRemote && eagle3Repo ? { eagle3_repo: eagle3Repo } : {}),
-                ...(nestedOpen ? { next_peer_id: orderedRemotes[idx + 1].peerId, next_open: nestedOpen } : {}),
+                ...(nestedOpen ? { next_peer_id: orderedRemotes[idx + 1].peerId, next_open: nestedOpen, expected_chain_len: orderedRemotes.length - 1 - idx } : {}),
               };
               nestedOpen = openPayload;
             }
@@ -3643,7 +3652,8 @@ export class PipelineCluster extends EventEmitter {
             }
             setPlannedStageStatus(s => (s.role === 'remote' || s.role === 'remote-head') && s.peer_id === orderedRemotes[0].peerId, 'ready');
             setHelperPhase(orderedRemotes[0].peerId, `Ready · Layers ${remoteSplits[0].start_layer}–${remoteSplits[0].end_layer}`);
-            // Ring fallback: re-open direct streams from Head to downstream helpers [1..N-1].
+            // Ring fallback: allow any closed partial ring hop to unload VRAM before re-opening direct Star streams.
+            await new Promise(r => setTimeout(r, 300));
             const restOpens = await Promise.all(orderedRemotes.slice(1).map(async (r, i) => {
               const stream = await this.#network.openStreamTo(r.peerId);
               const client = new RemoteStageClient(stream);
