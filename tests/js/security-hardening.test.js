@@ -197,13 +197,13 @@ test('HTTP server serves strict CSP without unsafe-inline scripts and serves /bo
     assert.ok(!csp.includes("script-src 'self' 'unsafe-inline'"), `CSP still allows unsafe-inline scripts: ${csp}`);
     assert.match(csp, /object-src 'none'/);
     const html = await res.text();
-    assert.ok(html.includes('<script src="/boot.js"></script>'));
-    assert.ok(html.includes('<script type="module" src="/app.js"></script>'));
+    assert.ok(html.includes('<script src="/boot.ts"></script>'));
+    assert.ok(html.includes('<script type="module" src="/app.ts"></script>'));
     assert.ok(!/<script(?:\s+type="module")?>/i.test(html), 'index.html should have no inline <script> blocks');
 
-    const bootRes = await fetch(`http://127.0.0.1:${port}/boot.js`);
+    const bootRes = await fetch(`http://127.0.0.1:${port}/boot.ts`);
     assert.equal(bootRes.status, 200);
-    const appRes = await fetch(`http://127.0.0.1:${port}/app.js`);
+    const appRes = await fetch(`http://127.0.0.1:${port}/app.ts`);
     assert.equal(appRes.status, 200);
   } finally {
     await new Promise(r => server.close(r));
