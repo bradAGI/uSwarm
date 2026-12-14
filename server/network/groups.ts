@@ -103,9 +103,9 @@ export class Groups extends EventEmitter {
   #identity;
   #groups; // group id -> { group_id, name, secret, owner_key, owner_id, roster, shared_models }
   #saving = Promise.resolve();
-  #turn = Promise.resolve();
+  #turn: Promise<unknown> = Promise.resolve();
 
-  #serialized(work) {
+  #serialized<T>(work: () => Promise<T>): Promise<T> {
     const running = this.#turn.catch(() => {}).then(work);
     this.#turn = running.catch(() => {});
     return running;

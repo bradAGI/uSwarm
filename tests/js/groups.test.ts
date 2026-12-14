@@ -21,8 +21,8 @@ async function ownerAndFriend() {
   const [ownerId, friendId] = [await newIdentity(), await newIdentity()];
   const owner = await openGroups(ownerId);
   const friend = await openGroups(friendId);
-  const groupId = await owner.create('Team') as unknown as string;
-  const invite = await owner.invite(groupId, friendId.peerId) as unknown as string;
+  const groupId = await owner.create('Team');
+  const invite = await owner.invite(groupId, friendId.peerId);
   return { ownerId, friendId, owner, friend, groupId, invite };
 }
 
@@ -88,7 +88,7 @@ test('groups survive a restart in a file only the owner can read, and leaving on
   const identity = await newIdentity();
   const dir = await scratchDir();
   const groups = await openGroups(identity, dir);
-  const groupId = await groups.create('Family') as unknown as string;
+  const groupId = await groups.create('Family');
   await groups.share(groupId, ['llama3']);
   assert.equal((await stat(join(dir, 'groups.json'))).mode & 0o777, OWNER_ONLY);
   const again = await openGroups(identity, dir);
