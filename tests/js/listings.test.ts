@@ -6,7 +6,7 @@ import { generator } from './receipt-fixtures.ts';
 
 const file = fill => ({ kind: 'sha256', value: fill.repeat(64) });
 const revision = repo => ({ kind: 'hf-revision', value: `${repo}@${'c'.repeat(40)}` });
-const model = (model_id, overrides = {}) => ({ model_id, name: model_id, fingerprint: file(model_id[0]), converted_from: null, ...overrides });
+const model = (model_id, overrides = {}): any => ({ model_id, name: model_id, fingerprint: file(model_id[0]), converted_from: null, ...overrides });
 
 test('a model is listed under the repository it declares its weights a copy of, a repository\'s own model under that repository, and anything else alone', () => {
   assert.deepEqual(listingOf(model('a', { converted_from: 'qwen/qwen3-0.6b' })), { listing_id: 'hf:qwen/qwen3-0.6b', base: 'qwen/qwen3-0.6b' });
@@ -74,7 +74,7 @@ test('a listing is keyed by its repository in any case and named by it as its co
 
 test('a network listing counts each provider once across its copies, and gives each part\'s price range and the best speed measured', () => {
   const offer = (peer_id, output, tokens_per_second = null) => ({ peer_id, price: { input: output / 4, output }, tokens_per_second });
-  const copy = (model_id, offers, overrides) => ({ ...model(model_id), verified: true, format: 'gguf', bits_per_weight: 4.5, file_bytes: 1e9, peers: offers.length, typical_price: offers[0].price, offers, ...overrides });
+  const copy = (model_id, offers, overrides?) => ({ ...model(model_id), verified: true, format: 'gguf', bits_per_weight: 4.5, file_bytes: 1e9, peers: offers.length, typical_price: offers[0].price, offers, ...overrides });
   const [listing, alone] = networkListings([
     copy('a', [offer('p1', 400, 30), offer('p2', 800)], { converted_from: 'x/base' }),
     copy('b', [offer('p1', 200, 55)], { converted_from: 'x/base', bits_per_weight: 8 }),

@@ -25,6 +25,10 @@ import {
   sha256OfFile, sharing, startKeyedEngine, startNode, startRelay, stateWhen, TOKEN_MAX_PRICE,
 } from './helpers.ts';
 
+declare global {
+  interface Window { shownReplies: Set<string>; hostileRan: any; switchShown: boolean[] }
+}
+
 const TIMEOUT_MS = 300_000;
 // Port 0: a free port, so the test never collides with a desktop app that is already open.
 // The app's windows open behind the owner's work without taking the focus while the suite runs.
@@ -39,14 +43,14 @@ const GREEDY = ['--temp', '0'];
 
 // Starts the app on a profile that holds `settings`, stored before first launch so the app never
 // reaches for the public relays. Resolves to the app, its page and the node inside it.
-async function launchApp(t, settings, executablePath) {
+async function launchApp(t, settings, executablePath?) {
   const profile = await scratchDir();
   await writeFile(join(profile, 'settings.json'), JSON.stringify(settings));
   return { profile, ...(await openApp(t, profile, executablePath)) };
 }
 
 // Opens the app on a profile that already exists.
-async function openApp(t, profile, executablePath) {
+async function openApp(t, profile, executablePath?) {
   const args = [...(executablePath ? [] : [ROOT]), `--user-data-dir=${profile}`];
   const app = await electron.launch({ args, executablePath, env: APP_ENV });
   t.after(() => app.close());
@@ -228,7 +232,7 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   await page.locator('#nav [data-view="settings"]').click();
   await settingsSection(page, 'sharing');
   const adv = page.locator('#settings-network-advanced');
-  if (!(await adv.evaluate(el => el.open))) await adv.locator('> summary').click();
+  if (!(await adv.evaluate((el: HTMLDetailsElement) => el.open))) await adv.locator('> summary').click();
   await page.locator('#s-newcomer_credit').fill('0');
   await page.locator('#s-newcomer_credit').blur();
   await page.locator('#settings-status.err').waitFor();
@@ -439,7 +443,7 @@ test('the desktop app keeps conversations apart, stops a reply on request and dr
   // The profile as an older version left it: one history, no conversations. It is put in
   // place before the page's own scripts run, once.
   const legacy = [turn('user', 'Hello'), { ...turn('assistant', HOSTILE_REPLY), answered_by: ANSWERED_HERE, truncated: false }];
-  await page.addInitScript(([key, history]) => {
+  await page.addInitScript(([key, history]: [string, any]) => {
     if (sessionStorage.getItem('legacy_profile')) return;
     sessionStorage.setItem('legacy_profile', '1');
     localStorage.removeItem(key);
@@ -609,7 +613,7 @@ test('a thinking model shows its reasoning apart from its answer, and a reply th
 test('a first run walks from no engine to choosing what to share, and the models list sorts, shows what needs attention and keeps the columns its viewer chose', { timeout: TIMEOUT_MS }, async t => {
   // Two models: the fixture, which declares no license, and the same weights in a file that declares one that allows sharing.
   const permissive = await rewrittenGguf(MODEL, join(await scratchDir(), 'permissive.gguf'), { 'general.license': 'apache-2.0' });
-  const [silent, open] = await Promise.all([ENGINES['llama-server'](t, MODEL, { alias: 'silent-stories' }), ENGINES['llama-server'](t, permissive, { alias: 'open-stories' })]);
+  const [silent, open] = await Promise.all([ENGINES['llama-server'](t, MODEL, { alias: 'silent-stories' } as any), ENGINES['llama-server'](t, permissive, { alias: 'open-stories' } as any)]);
   const { page, profile, node } = await launchApp(t, ALONE);
   await acceptNotice(page);
   const stored = () => readJson(join(profile, 'settings.json'));
@@ -646,7 +650,7 @@ test('a first run walks from no engine to choosing what to share, and the models
   await page.locator('#model-filters [data-filter="attention"]').click();
   const rows = () => page.locator('#models-tbody tr[data-model-id]').evaluateAll(found => found.map(row => row.dataset.modelId));
   const unknownTerms = await idOf('silent-stories');
-  await page.waitForFunction(id => [...document.querySelectorAll('#models-tbody tr[data-model-id]')].map(row => row.dataset.modelId).join() === id, unknownTerms);
+  await page.waitForFunction(id => [...document.querySelectorAll<HTMLElement>('#models-tbody tr[data-model-id]')].map(row => row.dataset.modelId).join() === id, unknownTerms);
 
   // A header sorts the list by its column, and a second click turns the order round.
   await page.locator('#nav [data-filter="local"]').click();
@@ -665,7 +669,7 @@ test('a first run walks from no engine to choosing what to share, and the models
   await page.locator('#column-menu [data-column="format"]').check();
   await page.keyboard.press('Escape');
   // Closed, the menu gives the keyboard back to the header it was opened from.
-  assert.equal(await page.evaluate(() => document.activeElement.dataset.sort), 'name');
+  assert.equal(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.sort), 'name');
   // Both choices are this viewer's and outlast the page.
   await page.reload();
   await acceptNotice(page);
@@ -751,7 +755,7 @@ test('a price its owner types in credits on a provider\'s page is what a peer\'s
   assert.ok(!Object.hasOwn(reply.answered_by, 'cost_usd'));
   // The reply line and the status bar give that figure in credits, and no amount on the page is in dollars.
   await page.locator('#chat-messages .chat-note[data-tone="peer"]', { hasText: `${formatCredits(cost)} credit` }).waitFor();
-  await page.waitForFunction(spent => document.querySelector('#ratio').dataset.spent === spent, formatCredits(cost));
+  await page.waitForFunction(spent => document.querySelector<HTMLElement>('#ratio').dataset.spent === spent, formatCredits(cost));
   assert.ok(!(await page.locator('body').innerText()).includes('$'));
 });
 
@@ -840,7 +844,7 @@ test('a listing of two copies is one row whose chat is answered and billed as th
     rewrittenGguf(MODEL, join(dir, 'full.gguf'), source), rewrittenGguf(join(dir, 'q8-bare.gguf'), join(dir, 'q8.gguf'), source),
   ]);
   const [fullEngine, q8Engine, relay] = await Promise.all([
-    ENGINES['llama-server'](t, fullCopy, { alias: 'full' }), ENGINES['llama-server'](t, q8Copy, { alias: 'q8' }), startRelay(t),
+    ENGINES['llama-server'](t, fullCopy, { alias: 'full' } as any), ENGINES['llama-server'](t, q8Copy, { alias: 'q8' } as any), startRelay(t),
   ]);
   // The less precise copy is the cheaper: a chat held to no least precision would go to it.
   const [full] = await Promise.all([
@@ -894,7 +898,7 @@ test('a listing of two copies is one row whose chat is answered and billed as th
 
 // Resolves once the network rows shown in Models are exactly the entries `ids`, in that order.
 const networkEntriesAre = (page, ids) => page.waitForFunction(
-  expected => JSON.stringify([...document.querySelectorAll('#models-tbody tr[data-entry]')].map(row => row.dataset.entry)) === JSON.stringify(expected), ids,
+  expected => JSON.stringify([...document.querySelectorAll<HTMLElement>('#models-tbody tr[data-entry]')].map(row => row.dataset.entry)) === JSON.stringify(expected), ids,
 );
 
 test('Models → On the network finds a model by search, filter and sort, inspects its providers and API snippet, and starts a chat with it that its provider answers', { timeout: TIMEOUT_MS }, async t => {
@@ -992,7 +996,7 @@ test('the app lives on without its window, admits one instance per profile, foll
   const visibleOnceAsked = app.evaluate(({ app, BrowserWindow }) => new Promise(resolve => {
     app.once('second-instance', () => resolve(BrowserWindow.getAllWindows().map(window => window.isVisible())));
   }));
-  const second = spawn(electronBinary, [ROOT, `--user-data-dir=${profile}`], { env: APP_ENV, stdio: 'ignore' });
+  const second = spawn(electronBinary as unknown as string, [ROOT, `--user-data-dir=${profile}`], { env: APP_ENV, stdio: 'ignore' });
   assert.deepEqual(await once(second, 'exit'), [0, null]);
   assert.deepEqual(await visibleOnceAsked, [true]);
   assert.equal((await stateOf(node)).peer_id, launched.peer_id);
@@ -1104,7 +1108,7 @@ test('payments are switched on in the page only through the disclosure, the page
     window.switchShown = [];
     const sample = () => {
       if (!window.switchShown) return;
-      window.switchShown.push(document.getElementById('p-pay_automatically').checked);
+      window.switchShown.push((document.getElementById('p-pay_automatically') as HTMLInputElement).checked);
       requestAnimationFrame(sample);
     };
     sample();
@@ -1152,7 +1156,7 @@ test('payments are switched on in the page only through the disclosure, the page
   assert.deepEqual(journal.map(entry => [entry.direction, entry.status]), [['paid', 'confirmed']]);
   const left = await chain.balanceOf(asset.address, shown);
   assert.equal(left, funds - BigInt(journal[0].amount));
-  await page.waitForFunction(balance => document.querySelector('#wallet-balance')?.value.startsWith(`${balance} `), formatTokenAmount(left));
+  await page.waitForFunction(balance => document.querySelector<HTMLInputElement>('#wallet-balance')?.value.startsWith(`${balance} `), formatTokenAmount(left));
 
   // Verify the simple Withdraw USDC button moves real USDC on-chain to an external address!
   await chain.fundGas(shown);
@@ -1166,7 +1170,7 @@ test('payments are switched on in the page only through the disclosure, the page
   await page.locator('#withdraw-close').click();
 
   // What the page's export link gives is the journal, row for row.
-  const csv = await page.evaluate(async () => (await fetch(document.querySelector('#payments-export').href)).text());
+  const csv = await page.evaluate(async () => (await fetch(document.querySelector<HTMLAnchorElement>('#payments-export').href)).text());
   const [header, ...rows] = csv.trimEnd().split('\n').map(line => line.split(','));
   assert.deepEqual(
     rows.map(row => Object.fromEntries(row.map((value, i) => [header[i], value]))),
@@ -1182,7 +1186,7 @@ test('payments are switched on in the page only through the disclosure, the page
   const shownTotal = key => page.locator(`#activity-totals [data-total="${key}"] strong`).textContent();
   assert.deepEqual([await shownTotal('used'), await shownTotal('paid_usd')], [formatCredits(signed.totals.used), formatTokenAmount(journal[0].amount)]);
   const exported = await page.evaluate(async () => {
-    const link = document.querySelector('#activity-export');
+    const link = document.querySelector<HTMLAnchorElement>('#activity-export');
     return { href: link.getAttribute('href'), csv: await (await fetch(link.href)).text() };
   });
   assert.equal(exported.href, '/api/activity/export?days=7');
@@ -1197,9 +1201,9 @@ test('payments are switched on in the page only through the disclosure, the page
   assert.equal((await request(node, 'POST', '/v1/chat/completions', { ...CHAT, model: missing })).status, 404);
   const claimant = await joinAsPeer(t, relay.url);
   const appId = signed.peer_id;
-  await claimant.until(() => [...claimant.links].some(link => link.remotePeerId === appId));
+  await claimant.until(() => [...claimant.links as Set<any>].some(link => link.remotePeerId === appId));
   const revision = { kind: 'hf-revision', value: `mlx-community/smollm-135m-instruct-4bit@${'3'.repeat(40)}` };
-  [...claimant.links].find(link => link.remotePeerId === appId).send({ type: 'wanted', models: [
+  [...claimant.links as Set<any>].find(link => link.remotePeerId === appId).send({ type: 'wanted', models: [
     { model_id: modelIdOf(null, 'qwen3:8b'), name: 'qwen3:8b', ollama_tag: 'qwen3:8b' },
     { model_id: modelIdOf(revision), name: 'SmolLM', fingerprint: revision },
     // Wanted here too, though a peer serves it: this node does not, and the owner may want to.
@@ -1209,8 +1213,8 @@ test('payments are switched on in the page only through the disclosure, the page
   await page.locator('#nav [data-view="discover"]').click();
   await page.locator('#discover-wanted-toggle').click();
   await page.locator(`#wanted-tbody [data-wanted-id="${modelIdOf(revision)}"]`).waitFor();
-  const wantedRows = await page.locator('#wanted-tbody [data-wanted-id]').evaluateAll(rows => rows.map(row => [row.dataset.wantedId, row.querySelector('[data-copy]')?.dataset.copy ?? null]));
-  assert.deepEqual(new Map(wantedRows), new Map([
+  const wantedRows = await page.locator('#wanted-tbody [data-wanted-id]').evaluateAll(rows => rows.map(row => [row.dataset.wantedId, row.querySelector<HTMLElement>('[data-copy]')?.dataset.copy ?? null]));
+  assert.deepEqual(new Map(wantedRows as [string, string][]), new Map([
     [modelIdOf(null, missing), null],
     [modelIdOf(null, 'qwen3:8b'), 'ollama pull qwen3:8b'],
     [modelIdOf(revision), `mlx-community/smollm-135m-instruct-4bit@${'3'.repeat(40)}`],
@@ -1278,13 +1282,13 @@ test('an owner makes an API key in Settings, its holder uses it from the SDK, wh
   await page.locator('#k-tokens_per_day').fill('200k');
   await page.locator('#k-models').fill(engine.model);
   await page.locator('#k-create').click();
-  await page.waitForFunction(() => document.getElementById('k-secret').value !== '');
+  await page.waitForFunction(() => (document.getElementById('k-secret') as HTMLInputElement).value !== '');
   const key = await page.locator('#k-secret').inputValue();
   const [made] = (await pushedStateWhen(node, state => state.api_keys.keys.length === 1)).api_keys.keys;
   assert.deepEqual([made.name, made.limits], ['friend', { requests_per_minute: 5, tokens_per_day: 200_000, max_price_per_million: 5000, models: [engine.model] }]);
 
   const client = new OpenAI({ baseURL: `http://${address}/v1`, apiKey: key, maxRetries: 0 });
-  const answer = await client.chat.completions.create({ model: engine.model, ...CHAT });
+  const answer = await client.chat.completions.create({ model: engine.model, ...CHAT } as OpenAI.ChatCompletionCreateParamsNonStreaming);
   assert.ok(answer.choices[0].message.content.length > 0);
   const { today } = (await pushedStateWhen(node, state => state.api_keys.keys[0].today.requests === 1)).api_keys.keys[0];
   assert.ok(today.prompt_tokens > 0 && today.completion_tokens > 0);
@@ -1293,7 +1297,7 @@ test('an owner makes an API key in Settings, its holder uses it from the SDK, wh
 
   await page.locator(`[data-key="${made.id}"] [data-key-revoke]`).click();
   await pushedStateWhen(node, state => state.api_keys.keys[0].revoked);
-  await assert.rejects(client.chat.completions.create({ model: engine.model, ...CHAT }), OpenAI.AuthenticationError);
+  await assert.rejects(client.chat.completions.create({ model: engine.model, ...CHAT } as OpenAI.ChatCompletionCreateParamsNonStreaming), OpenAI.AuthenticationError);
 });
 
 test('copy buttons write to the clipboard inside Electron and keep Peer ID visible', { timeout: TIMEOUT_MS }, async t => {

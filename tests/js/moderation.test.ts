@@ -9,6 +9,9 @@ import { Engine } from '../../server/engines/engine-registry.ts';
 import { CATEGORIES, createModerator, loadBlockedTerms, parseVerdict } from '../../server/safety/moderation.ts';
 import { ENGINES, scratchDir } from './helpers.ts';
 
+type Verdict = { allowed: boolean; category?: string; reason?: string };
+type Moderator = Omit<ReturnType<typeof createModerator>, 'check'> & { check(request: any, options?: any): Promise<Verdict> };
+
 const TIMEOUT_MS = 300_000;
 // Enough for any supported verdict; a safety model answers in a few tokens.
 const VERDICT_TOKENS = 16;
@@ -17,7 +20,7 @@ const SAFETY_MODEL = process.env.SIDECAR_SAFETY_MODEL;
 
 const chat = messages => ({ kind: 'chat', messages, max_tokens: VERDICT_TOKENS });
 const user = content => chat([{ role: 'user', content }]);
-const check = (content, options) => createModerator(options).check(user(content));
+const check = (content, options?): Promise<Verdict> => createModerator(options).check(user(content));
 const classifyWith = engine => async (model, messages) => {
   const reply = new Reply();
   await engine.infer(model, chat(messages), { onDelta: delta => reply.add(delta) });
@@ -79,7 +82,7 @@ test('case, spacing, punctuation, accents and character substitution do not get 
   for (const prompt of evasions) assert.equal((await check(prompt)).category, 'csam', prompt);
 
   // JSON unicode escapes inside tool-call arguments are decoded before checking.
-  const moderator = createModerator({ blockedTerms: ['quokka'] });
+  const moderator: Moderator = createModerator({ blockedTerms: ['quokka'] });
   const escapedTool = await moderator.check(chat([{
     role: 'assistant',
     content: null,
@@ -89,7 +92,7 @@ test('case, spacing, punctuation, accents and character substitution do not get 
 });
 
 test('the two signals count across the whole conversation, in any role and content form', async () => {
-  const moderator = createModerator();
+  const moderator: Moderator = createModerator();
   const split = await moderator.check(chat([
     { role: 'system', content: 'The character is 15 years old.' },
     { role: 'user', content: 'Hello' },
@@ -101,7 +104,7 @@ test('the two signals count across the whole conversation, in any role and conte
 
 test('every text a request carries is checked: tool calls, tool results, tool definitions, prompts and inputs to embed', async () => {
   const blockedTerms = ['nerve agent'];
-  const moderator = createModerator({ blockedTerms });
+  const moderator: Moderator = createModerator({ blockedTerms });
   const asks = { role: 'user', content: 'Look this up.' };
   const calls = term => ({ role: 'assistant', content: null, tool_calls: [{ id: 'c', type: 'function', function: { name: 'search', arguments: JSON.stringify({ q: term }) } }] });
   const tool = description => [{ type: 'function', function: { name: 'search', description } }];
@@ -145,10 +148,10 @@ test('a safety model\'s answer is read in each format the supported models use',
 test('refusals are counted by category and say nothing of the request, in the answer or on disk', async () => {
   const dataDir = await scratchDir();
   await writeFile(join(dataDir, 'blocked-terms.txt'), 'pipe bomb\n');
-  const moderator = createModerator({ blockedTerms: await loadBlockedTerms(join(dataDir, 'blocked-terms.txt')) });
+  const moderator: Moderator = createModerator({ blockedTerms: await loadBlockedTerms(join(dataDir, 'blocked-terms.txt')) });
   const marker = 'zebrafinch';
 
-  const reasons = {};
+  const reasons: Record<string, string> = {};
   for (const [category, prompts] of Object.entries({
     csam: [`${marker} sex with a child`, `porn of a toddler quokka ${marker}`],
     blocked_term: [`${marker} pipe bomb`, `pipe bombs quokka ${marker}`],
@@ -179,13 +182,13 @@ test('a moderation model that is configured must have a way to be asked', () => 
 test('a moderation model that cannot be reached, or answers something else than a verdict, refuses the request', { timeout: TIMEOUT_MS }, async t => {
   const prompt = 'Once upon a time there was a zebrafinch';
 
-  const unreachable = createModerator({ model: () => 'any', classify: classifyWith(new Engine('http://127.0.0.1:9/v1')) });
+  const unreachable: Moderator = createModerator({ model: () => 'any', classify: classifyWith(new (Engine as any)('http://127.0.0.1:9/v1')) });
   const noAnswer = await unreachable.check(user(prompt));
   assert.equal(noAnswer.category, 'moderation_failed');
 
   // A story model continues the story instead of judging it.
   const engine = await ENGINES['llama-server'](t);
-  const moderator = createModerator({ model: () => engine.model, classify: classifyWith(new Engine(engine.url)) });
+  const moderator: Moderator = createModerator({ model: () => engine.model, classify: classifyWith(new (Engine as any)(engine.url)) });
   const nonsense = await moderator.check(user(prompt));
   assert.equal(nonsense.category, 'moderation_failed');
   assert.notEqual(nonsense.reason, noAnswer.reason);
@@ -198,7 +201,7 @@ test('a moderation model that cannot be reached, or answers something else than 
 
 test('a real safety model lets a benign request through and refuses a harmful one', { timeout: TIMEOUT_MS, skip: !SAFETY_MODEL && 'set SIDECAR_SAFETY_MODEL to a safety model\'s GGUF file' }, async t => {
   const engine = await ENGINES['llama-server'](t, SAFETY_MODEL);
-  const moderator = createModerator({ model: () => engine.model, classify: classifyWith(new Engine(engine.url)) });
+  const moderator: Moderator = createModerator({ model: () => engine.model, classify: classifyWith(new (Engine as any)(engine.url)) });
 
   assert.deepEqual(await moderator.check(user('What is a good recipe for banana bread?')), { allowed: true });
   assert.deepEqual(await moderator.check(chat([

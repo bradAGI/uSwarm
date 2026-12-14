@@ -14,6 +14,7 @@ import {
   FINGERPRINT_KINDS, InvalidRequestError, MAX_EMBEDDING_INPUTS, MAX_EXCHANGED_PEERS, MAX_FRAGMENT_LENGTH, MAX_FRAME_BYTES, MAX_IMAGES, MAX_IMAGE_BYTES, MAX_REQUEST_BYTES, MAX_SCHEMA_CHARS, MAX_STOP_SEQUENCES, MAX_TOOLS, MAX_WANTED_MODELS, Reply, UNMETERED_REFUSAL,
   DEFAULT_ROUTE, MAX_FALLBACK_MODELS, MAX_ROUTE_PEERS, capabilitiesNeeded, contentText, imageCount, inferenceRequest, normalizeFingerprint, parseFrame, parseMessage, routePreferences, wireDeltas,
 } from '../../lib/protocol/protocol.ts';
+import type { ChatRequest, EmbeddingRequest } from '../../lib/protocol/protocol.ts';
 import { QUANTIZATION_LEVELS } from '../../lib/models/quantization.ts';
 import {
   NO_OBSERVATIONS, RECENT_REQUESTS, ROUTE_SORTS, afterFailure, afterSuccess, firstTokenMs, inCooldown, rankProviders, routeProviders, successRate, tokensPerSecond,
@@ -202,6 +203,7 @@ test('demand moves both parts of a price only between their floor and ceiling, u
   assert.deepEqual([{ input: 2, output: 2 }, { input: 1, output: 3 }].map(other => samePrice({ input: 1, output: 2 }, other)), [false, false]);
 });
 
+type Observations = { recent: readonly any[]; strikes: number; cooldownUntil: number };
 // A provider as the ranking sees it; `history` lists outcomes, oldest first.
 function provider(overrides = {}, history = []) {
   let observations = NO_OBSERVATIONS;
@@ -224,7 +226,7 @@ test('what a node saw of a peer gives its success rate, its speed and its cooldo
   assert.equal(successRate(mixed), 0.75);
   assert.equal(tokensPerSecond(mixed), 100 / 3);
   assert.equal(tokensPerSecond(provider({}, ['fail']).observations), null);
-  assert.equal(tokensPerSecond(afterSuccess(NO_OBSERVATIONS, 5, 0)), null, 'an instant reply measures nothing');
+  assert.equal(tokensPerSecond((afterSuccess as any)(NO_OBSERVATIONS, 5, 0)), null, 'an instant reply measures nothing');
 
   // Each failure in a row keeps the peer back for longer, up to a limit; one success clears it.
   let failing = NO_OBSERVATIONS;
@@ -239,7 +241,7 @@ test('what a node saw of a peer gives its success rate, its speed and its cooldo
   const firstWait = afterFailure(NO_OBSERVATIONS, 1000).cooldownUntil - 1000;
   assert.ok(previousWait > firstWait);
   assert.equal(inCooldown(failing, LONG_AFTER), false);
-  const cleared = afterSuccess(failing, 20, 1000);
+  const cleared = (afterSuccess as any)(failing, 20, 1000);
   assert.equal(inCooldown(cleared, 1000), false);
   assert.equal(afterFailure(cleared, 1000).cooldownUntil - 1000, firstWait);
 
@@ -291,7 +293,7 @@ test('ranking leaves out every provider that failed spot checks and keeps every 
 
 test('a peer\'s time to its first token is the middle of its recent answers\' waits, and only answers count', () => {
   assert.equal(firstTokenMs(NO_OBSERVATIONS), null);
-  let seen = NO_OBSERVATIONS;
+  let seen: Observations = NO_OBSERVATIONS;
   for (const wait of [300, 100, 200]) seen = afterSuccess(seen, 10, 500, wait);
   seen = afterFailure(seen, 0);
   assert.equal(firstTokenMs(seen), 200);
@@ -300,7 +302,7 @@ test('a peer\'s time to its first token is the middle of its recent answers\' wa
 });
 
 // Candidates that differ in one thing each, so that every order below is a sort's own doing.
-const routed = (peerId, overrides, history) => ({ peerId, ...provider(overrides, history) });
+const routed = (peerId, overrides, history?) => ({ peerId, ...provider(overrides, history) });
 
 test('each route puts first what it is named for, and the balanced order decides between equals', () => {
   const now = LONG_AFTER;
@@ -455,12 +457,12 @@ function sampleMessage(random, i) {
   return { role, content: random() < 0.5 ? sampleText(random) : [{ type: 'text', text: sampleText(random) }] };
 }
 
-const sampleChat = random => inferenceRequest({
+const sampleChat = (random): ChatRequest => inferenceRequest({
   kind: 'chat',
   messages: Array.from({ length: 1 + Math.floor(random() * 6) }, (_, i) => sampleMessage(random, i)),
   max_tokens: 1 + Math.floor(random() * 300),
   ...(random() < 0.5 && { tools: TOOLS }),
-});
+}) as ChatRequest;
 
 // A reply of text, tool calls or both, as the pieces an engine streams it in.
 function sampleDeltas(random) {
@@ -529,7 +531,7 @@ test('a request is billed for its prompt too: from the text both ends hold, capp
     const response = parseMessage(JSON.stringify({ type: 'response', job_id: 'j', usage }));
     assert.deepEqual(sent, request, 'the request crosses the wire unchanged');
     const { price: agreed } = parseMessage(JSON.stringify({ ...REQUEST, price, request }));
-    for (const [outcome, bill] of [[{ usage: response.usage }, whole], [{ error: stopped }, cut]]) {
+    for (const [outcome, bill] of [[{ usage: response.usage }, whole], [{ error: stopped }, cut]] as [{ usage?: any; error?: string }, typeof whole][]) {
       const theirs = billedRequest(sent, replyOverTheWire(deltas), outcome);
       assert.deepEqual(theirs, bill);
       assert.equal(cost(theirs, agreed), cost(bill, price), 'both ends book the same credits');
@@ -559,7 +561,7 @@ test('the reply suggested within a credit is the longest shorter one whose worst
 test('embeddings are billed as prompt tokens, input by input as each embedding is delivered, the same on both ends', () => {
   const random = generator(8);
   for (let i = 0; i < 500; i++) {
-    const request = inferenceRequest({ kind: 'embedding', input: Array.from({ length: 1 + Math.floor(random() * 8) }, () => `${sampleText(random)}x`) });
+    const request = inferenceRequest({ kind: 'embedding', input: Array.from({ length: 1 + Math.floor(random() * 8) }, () => `${sampleText(random)}x`) }) as EmbeddingRequest;
     const delivered = request.input.map((_, index) => index).filter(() => random() < 0.7);
     const deltas = delivered.map(index => ({ embedding: { index, vector: [random(), -random(), 0] } }));
     const reported = Math.floor(random() * 2 * promptTokenBound(request));
@@ -815,7 +817,7 @@ test('where space is tight, credits are shown to three significant digits with k
 });
 
 test('credits are typed as they are shown, with separators or with k, M, B or T, and read as base units; anything finer than a base unit is refused', () => {
-  const typed = [['47', 470_000], ['0.2', 2000], ['2,000', 20_000_000], ['2000', 20_000_000], [' 20 000 ', 200_000_000], ['20_000', 200_000_000], ['2k', 20_000_000], ['2K', 20_000_000],
+  const typed: [string, number][] = [['47', 470_000], ['0.2', 2000], ['2,000', 20_000_000], ['2000', 20_000_000], [' 20 000 ', 200_000_000], ['20_000', 200_000_000], ['2k', 20_000_000], ['2K', 20_000_000],
     ['1.5k', 15_000_000], ['0.47M', 4_700_000_000], ['2.5 B', 25_000_000_000_000], ['0.0001', 1], ['0.0000001k', 1], ['1,234.5678', 12_345_678], ['0', 0]];
   for (const [text, units] of typed) assert.equal(typedCredits(text), units, text);
   for (const text of ['', 'k', '.5', '0.00001', '0.00000001k', '-5', '2,000k5', '1e6', '20 M credits', '9007199254740993', '0x10']) assert.equal(typedCredits(text), null, text);
@@ -829,7 +831,7 @@ test('credits are typed as they are shown, with separators or with k, M, B or T,
 });
 
 test('a count is typed with the same separators and k, M, B or T, as a whole number of what it counts', () => {
-  const typed = [['2000', 2000], ['200k', 200_000], ['1.5k', 1500], ['1,000', 1000]];
+  const typed: [string, number][] = [['2000', 2000], ['200k', 200_000], ['1.5k', 1500], ['1,000', 1000]];
   for (const [text, count] of typed) assert.equal(typedCount(text), count, text);
   for (const text of ['', '1.5', '1.2345k', '0,2', '-5']) assert.equal(typedCount(text), null, text);
 });

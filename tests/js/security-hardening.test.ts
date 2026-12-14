@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import test from 'node:test';
 
@@ -187,9 +188,9 @@ test('Ed25519 release manifest signature verification accepts authentic feed and
 test('HTTP server serves strict CSP without unsafe-inline scripts and serves /boot.js and /app.js', async () => {
   const fakeSidecar = { on() {}, off() {}, state: () => ({}) };
   const server = createHttpServer(fakeSidecar);
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
   try {
-    const { port } = server.address();
+    const { port } = server.address() as AddressInfo;
     const res = await fetch(`http://127.0.0.1:${port}/`);
     assert.equal(res.status, 200);
     const csp = res.headers.get('content-security-policy') || '';
@@ -227,9 +228,9 @@ test('POST/DELETE /api/external-link validates magnet: and uswarm: URIs cleanly'
     },
   };
   const server = createHttpServer(fakeSidecar);
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
   try {
-    const { port } = server.address();
+    const { port } = server.address() as AddressInfo;
     const res = await fetch(`http://127.0.0.1:${port}/api/external-link`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

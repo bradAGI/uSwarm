@@ -64,7 +64,7 @@ test('a model nobody serves is wanted where it was asked for and at its peers, a
 
   // A peer driven by hand claims the model over and over, beside more models than a message may name.
   const flooder = await joinAsPeer(t, relay.url);
-  const link = () => [...flooder.links].find(candidate => candidate.remotePeerId === other.sidecar.peerId);
+  const link = (): any => [...flooder.links].find((candidate: any) => candidate.remotePeerId === other.sidecar.peerId);
   await flooder.until(link);
   const junk = Array.from({ length: MAX_WANTED_MODELS - 1 }, (_, i) => named(`junk-${i}`));
   link().send({ type: 'wanted', models: Array.from({ length: MAX_WANTED_MODELS + 1 }, (_, i) => named(`too-many-${i}`)) });

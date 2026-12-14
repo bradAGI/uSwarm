@@ -54,7 +54,7 @@ test('a model of which nothing is known goes by its engine\'s id, whole, with no
 // Every combination of what can be known of a model, each under several engine ids.
 function* everyModel() {
   const sources = [null, 'Qwen/Qwen3.8-Flash-Next'];
-  const repositories = [[null, null], ['org/Served-Model', { kind: 'hf-revision', value: `org/served-model@${'c'.repeat(40)}` }], [null, { kind: 'hf-revision', value: `org/served-model@${'c'.repeat(40)}` }], [null, SHA]];
+  const repositories: [string | null, any][] = [[null, null], ['org/Served-Model', { kind: 'hf-revision', value: `org/served-model@${'c'.repeat(40)}` }], [null, { kind: 'hf-revision', value: `org/served-model@${'c'.repeat(40)}` }], [null, SHA]];
   for (const converted_from of sources) {
     for (const source_stated of converted_from ? [false, true] : [false]) {
       for (const [repository, fingerprint] of repositories) {

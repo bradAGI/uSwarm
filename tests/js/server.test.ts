@@ -28,7 +28,7 @@ const balanceOf = (ledger, peerId) => ledger.account(peerId).used - ledger.accou
 // Two sessions joined back to back, as the two ends of one connection.
 async function connect(identityA, identityB, tap = frame => frame) {
   const inbox = { a: [], b: [] };
-  const ready = { a: Promise.withResolvers(), b: Promise.withResolvers() };
+  const ready = { a: (Promise as any).withResolvers(), b: (Promise as any).withResolvers() };
   let a, b;
   a = new WireSession({ identity: identityA, write: frame => b.receive(tap(frame)), onReady: ready.a.resolve, onMessage: m => inbox.a.push(m) });
   b = new WireSession({ identity: identityB, write: frame => a.receive(frame), onReady: ready.b.resolve, onMessage: m => inbox.b.push(m) });

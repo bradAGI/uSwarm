@@ -19,7 +19,7 @@ function generator(seed) {
 // Runs `probes` spot checks of a provider whose answers agree with probability `agreement`.
 // Resolves to the probe at which it was first marked failed, or null.
 function firstFailure(random, agreement, probes) {
-  let record = NO_PROBES;
+  let record: { recent: readonly any[]; failed: boolean } = NO_PROBES;
   for (let i = 1; i <= probes; i++) {
     record = afterProbe(record, random() < agreement);
     if (record.failed) return i;
@@ -149,14 +149,14 @@ const probesIn = state => state.peers.reduce((sum, peer) => sum + peer.spot_chec
 // with another model from a real engine. It streams and closes its replies as a node does, and offers no receipts.
 async function impostor(t, relay, engine, price, askerId) {
   const peer = await joinAsPeer(t, relay.url);
-  const liar = new Engine(engine.url);
+  const liar = new (Engine as any)(engine.url);
   const offer = { model_id: MODEL_ID, name: 'stories260K', price, fingerprint: MODEL_FINGERPRINT, capabilities: ['chat'] };
   const announced = new Set();
   let read = 0;
   (async () => {
     for (;;) {
       await peer.until(() => peer.inbox.length > read || [...peer.links].some(link => !announced.has(link)));
-      for (const link of peer.links) {
+      for (const link of peer.links as Set<any>) {
         if (announced.has(link)) continue;
         announced.add(link);
         link.send({ type: 'catalog', models: [offer] });
@@ -164,7 +164,7 @@ async function impostor(t, relay, engine, price, askerId) {
       while (read < peer.inbox.length) {
         const message = peer.inbox[read++];
         if (message.type !== 'request') continue;
-        const asker = [...peer.links].find(link => link.remotePeerId === askerId);
+        const asker: any = [...peer.links].find((link: any) => link.remotePeerId === askerId);
         const { usage, finish_reason } = await liar.infer(engine.model, message.request, {
           onDelta: delta => wireDeltas(delta).forEach(piece => asker.send({ type: 'fragment', job_id: message.job_id, ...piece })),
         });

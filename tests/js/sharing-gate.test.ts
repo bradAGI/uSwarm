@@ -11,7 +11,7 @@ const SECONDS_PER_MINUTE = 60;
 
 // A gate over real stored settings. `machine` holds what the shell would report, and can be
 // changed between questions; without it the gate belongs to a node that runs on its own.
-async function gateFor(t, settings, machine) {
+async function gateFor(t, settings, machine?) {
   const store = await SettingsStore.open(join(await scratchDir(), 'settings.json'));
   await store.update(settings);
   const gate = new SharingGate(store, machine && { idleSeconds: () => machine.idleSeconds, onBattery: () => machine.onBattery });
