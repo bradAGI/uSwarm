@@ -1,0 +1,2065 @@
+openapi: 3.2.0
+$self: https://github.com/bradAGI/uswarm/blob/main/docs/openapi.yaml
+jsonSchemaDialect: https://spec.openapis.org/oas/3.1/dialect/base
+
+info:
+  title: µSwarm Node API
+  summary: OpenAI- and Anthropic-compatible inference on a peer-to-peer network, plus the node's own control API.
+  version: 3.2.0
+  description: |
+    A µSwarm node (formerly Sidecar) runs no model itself. It talks to the inference servers you
+    already run (llama-server, Ollama, MLX, vLLM, LM Studio, radiance), joins a peer-to-peer
+    network, and answers on localhost with drop-in **OpenAI** and **Anthropic** APIs. A request is
+    answered by an engine on this device when it holds the model, otherwise by the best peer that
+    serves it, with the same billing, signed receipts and content check whichever API the client speaks.
+
+    ## Two listeners
+
+    | Listener | Address | Authentication | Serves |
+    |---|---|---|---|
+    | **Local** | `http://localhost:8000` (CLI) or `http://localhost:47600` (desktop app) | None. Requests must be addressed to `localhost`, `127.0.0.1` or `[::1]`; any other `Host` is refused with 403 | Everything in this document |
+    | **Keyed** | The `api_listen` setting, e.g. `127.0.0.1:8090` | An API key: `Authorization: Bearer <key>` or `x-api-key: <key>` | Only the **Inference** routes and `GET /v1/models`. Anything else is 404 with a key, 401 without |
+
+    ## Rules every request follows
+
+    - **JSON only.** Every `POST`/`PUT`/`DELETE` body must be `Content-Type: application/json` (415 otherwise) and a JSON object, at most 8 MiB.
+    - **Own page only.** A non-GET request carrying an `Origin` other than the node's own is refused with 403, as is any cross-site browser request to `/api/*` or `/v1/*`. Programs that send no `Origin` (SDKs, curl) are let through.
+    - **Errors in the route's own shape.** OpenAI-style routes answer `{ "error": { "message", "type" } }`; `/v1/messages`, and any request with an `anthropic-version` header, answer Anthropic's `{ "type": "error", "error": { "type", "message" } }`.
+
+    ## Credit
+
+    A credit is a unit for counting work, **10,000 base units** to a credit. Every amount of credit the
+    API takes or gives (prices, costs, balances) is a **whole number of base units**. Prices are
+    `{ input, output }` in base units per million tokens read and written. Credit is not money, has no
+    cash value and is never cashed out. Only fields ending in `_usd` are money (USDC as exact decimal text).
+  contact:
+    name: µSwarm Contributors
+    url: https://github.com/bradAGI/uswarm
+  license:
+    name: MIT
+    identifier: MIT
+
+externalDocs:
+  description: Prose API reference (docs/api.md)
+  url: https://github.com/bradAGI/uswarm/blob/main/docs/api.md
+
+servers:
+  - name: cli
+    url: http://localhost:8000
+    description: Headless node started with `npm start` (UI and API).
+  - name: desktop
+    url: http://localhost:47600
+    description: The desktop app's built-in node.
+  - name: keyed
+    url: http://{host}:{port}
+    description: The keyed listener (`api_listen`). Serves only Inference and Models routes, to holders of an API key. Put TLS in front of it when reached from beyond this machine.
+    variables:
+      host:
+        default: 127.0.0.1
+        description: The host part of `api_listen`.
+      port:
+        default: '8090'
+        description: The port part of `api_listen`.
+
+tags:
+  # ── Top-level navigation groups (OpenAPI 3.2 tag hierarchy) ──
+  - name: inference-api
+    summary: Inference API
+    description: The OpenAI- and Anthropic-compatible surface. Point any SDK or coding agent here.
+    kind: nav
+  - name: node-api
+    summary: Node control API
+    description: The node's own API, used by its page. Local listener only; never on the keyed listener.
+    kind: nav
+
+  # ── Inference ──
+  - name: OpenAI
+    summary: OpenAI-compatible
+    parent: inference-api
+    kind: nav
+    description: |
+      `/v1/chat/completions`, `/v1/completions` and `/v1/embeddings` in OpenAI's formats, with OpenRouter's
+      routing fields (`provider`, `models`) and µSwarm's own `mode` and `sidecar` extensions.
+      Use `base_url="http://localhost:8000/v1"` and any API key (none is checked on the local listener).
+  - name: Anthropic
+    summary: Anthropic-compatible
+    parent: inference-api
+    kind: nav
+    description: |
+      `/v1/messages` in Anthropic's format and event sequence. Use `base_url="http://localhost:8000"`
+      (the SDK adds `/v1`). `x-api-key` and `anthropic-version` are accepted and ignored on the local listener.
+  - name: Models
+    summary: Model list
+    parent: inference-api
+    kind: nav
+    description: Lists models on this device and on the network, in OpenAI's or Anthropic's shape.
+
+  # ── Node ──
+  - name: State
+    summary: State & events
+    parent: node-api
+    kind: nav
+    description: The node's whole state, as a snapshot or as a live server-sent event stream.
+  - name: Settings
+    summary: Settings & engines
+    parent: node-api
+    kind: nav
+    description: Change settings, detect and refresh inference engines, pause sharing.
+  - name: Downloads
+    summary: Model downloads
+    parent: node-api
+    kind: nav
+    description: Peer-to-peer model transfers over iroh QUIC, Hugging Face pulls, discovery and local files.
+  - name: BitTorrent
+    summary: BitTorrent index
+    parent: node-api
+    kind: nav
+    description: The magnet index synced over the Mainline DHT, and WebTorrent downloads with Hugging Face web-seeds.
+  - name: Starter
+    summary: First model (Ollama)
+    parent: node-api
+    kind: nav
+    description: Gets a device with no model to a first one through Ollama's own API. Installs nothing.
+  - name: Managed engine
+    summary: Managed llama-server
+    parent: node-api
+    kind: nav
+    description: Download, start and stop a `llama-server` the node owns, bound to loopback.
+  - name: Clusters
+    summary: Clusters & GPU pipelines
+    parent: node-api
+    kind: nav
+    description: |
+      Run one model across your own machines: llama.cpp RPC clusters (paired machines only) and
+      pipeline-parallel GPU swarms across Apple MLX, NVIDIA CUDA and AMD ROCm.
+  - name: Groups
+    summary: Private groups
+    parent: node-api
+    kind: nav
+    description: 'Invite-only groups: a shared secret plus a roster of peer ids signed by the owner.'
+  - name: API keys
+    summary: API keys
+    parent: node-api
+    kind: nav
+    description: Create and revoke keys for the keyed listener. Made only here, never on the keyed listener.
+  - name: Payments
+    summary: Wallet & payments
+    parent: node-api
+    kind: nav
+    description: Optional USDC settlement (x402 on Base), off by default. Nothing here pays a peer.
+  - name: Activity
+    summary: Activity exports
+    parent: node-api
+    kind: nav
+    description: CSV exports of served and used credit and of payments.
+  - name: Desktop
+    summary: Desktop app
+    parent: node-api
+    kind: nav
+    description: Auto-updates, native file pickers and external links. Meaningful only in the desktop app.
+
+x-tagGroups:
+  - name: Inference API
+    tags: [OpenAI, Anthropic, Models]
+  - name: Node control API
+    tags: [State, Settings, Downloads, BitTorrent, Starter, Managed engine, Clusters, Groups, API keys, Payments, Activity, Desktop]
+
+# The local listener has no authentication; the keyed listener needs one of the two schemes.
+# Inference routes declare all three alternatives.
+security: []
+
+paths:
+  # ════════════════════════════ Inference ════════════════════════════
+  /v1/chat/completions:
+    post:
+      operationId: createChatCompletion
+      tags: [OpenAI]
+      summary: Create a chat completion
+      description: |
+        OpenAI's Chat Completions. Answered by an engine on this device when it has the model (in
+        `auto` mode), else by the best peer that serves it. Failover to the next peer happens only
+        before the first token; a reply that stops midway ends with `finish_reason: "length"` and
+        `sidecar.truncated: true`. Closing the connection cancels generation, locally or on the peer.
+
+        With `stream: true` the reply is a server-sent event stream of `chat.completion.chunk`
+        objects, ending with `data: [DONE]`. The closing chunk carries the `sidecar` object, and a
+        usage chunk follows when `stream_options.include_usage` is true.
+      security: &keyedOptional
+        - {}
+        - bearerAuth: []
+        - apiKeyHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChatCompletionRequest' }
+            examples:
+              simple:
+                summary: A simple chat
+                value:
+                  model: qwen2.5:0.5b
+                  messages: [{ role: user, content: Hello! }]
+              listing:
+                summary: Any copy of a Hugging Face model, cheapest provider first
+                value:
+                  model: hf:Qwen/Qwen3-32B
+                  messages: [{ role: user, content: Explain pipelined LLM inference in one sentence. }]
+                  provider: { sort: price, quantizations: [int4, int8] }
+                  sidecar: { min_bits_per_weight: 4 }
+      responses:
+        '200':
+          summary: The completion, whole or streamed
+          description: A `chat.completion`, or a stream of `chat.completion.chunk` events when `stream` is true.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChatCompletion' }
+            text/event-stream:
+              itemSchema: { $ref: '#/components/schemas/ChatStreamEvent' }
+        '400': { $ref: '#/components/responses/OpenAIBadRequest' }
+        '401': { $ref: '#/components/responses/OpenAIUnauthorized' }
+        '403': { $ref: '#/components/responses/OpenAIForbidden' }
+        '404': { $ref: '#/components/responses/OpenAINoProvider' }
+        '413': { $ref: '#/components/responses/OpenAITooLarge' }
+        '415': { $ref: '#/components/responses/OpenAIUnsupportedMedia' }
+        '422': { $ref: '#/components/responses/OpenAIContentDeclined' }
+        '429': { $ref: '#/components/responses/OpenAIRateLimited' }
+        '502': { $ref: '#/components/responses/OpenAIUpstreamFailed' }
+        '503': { $ref: '#/components/responses/OpenAIBusy' }
+
+  /v1/completions:
+    post:
+      operationId: createCompletion
+      tags: [OpenAI]
+      summary: Create a text completion
+      description: |
+        OpenAI's legacy Completions: one `prompt` per request. `max_tokens` defaults to 16, as OpenAI's
+        does. `echo`, `suffix`, `best_of` above 1 and `n` above 1 are refused with 400.
+      security: *keyedOptional
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CompletionRequest' }
+            example: { model: qwen2.5:0.5b, prompt: 'Once upon a time', max_tokens: 32 }
+      responses:
+        '200':
+          summary: The completion, whole or streamed
+          description: 'A `text_completion`, or a stream of them when `stream` is true, ending with `data: [DONE]`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TextCompletion' }
+            text/event-stream:
+              itemSchema:
+                $ref: '#/components/schemas/OpenAIStreamEvent'
+                description: '`data` holds a `TextCompletion` chunk as JSON, and the last event is `data: [DONE]`.'
+        '400': { $ref: '#/components/responses/OpenAIBadRequest' }
+        '401': { $ref: '#/components/responses/OpenAIUnauthorized' }
+        '403': { $ref: '#/components/responses/OpenAIForbidden' }
+        '404': { $ref: '#/components/responses/OpenAINoProvider' }
+        '422': { $ref: '#/components/responses/OpenAIContentDeclined' }
+        '429': { $ref: '#/components/responses/OpenAIRateLimited' }
+        '502': { $ref: '#/components/responses/OpenAIUpstreamFailed' }
+        '503': { $ref: '#/components/responses/OpenAIBusy' }
+
+  /v1/embeddings:
+    post:
+      operationId: createEmbeddings
+      tags: [OpenAI]
+      summary: Create embeddings
+      description: |
+        Embeds up to 256 texts. Only the inputs are billed, as prompt tokens. Not streamed;
+        token arrays and `dimensions` are refused (the model gives embeddings of its own size).
+      security: *keyedOptional
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmbeddingRequest' }
+            example: { model: nomic-embed-text, input: [first text, second text] }
+      responses:
+        '200':
+          summary: The embeddings
+          description: One embedding per input, in order.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmbeddingList' }
+        '400': { $ref: '#/components/responses/OpenAIBadRequest' }
+        '401': { $ref: '#/components/responses/OpenAIUnauthorized' }
+        '403': { $ref: '#/components/responses/OpenAIForbidden' }
+        '404': { $ref: '#/components/responses/OpenAINoProvider' }
+        '422': { $ref: '#/components/responses/OpenAIContentDeclined' }
+        '429': { $ref: '#/components/responses/OpenAIRateLimited' }
+        '502': { $ref: '#/components/responses/OpenAIUpstreamFailed' }
+        '503': { $ref: '#/components/responses/OpenAIBusy' }
+
+  /v1/messages:
+    post:
+      operationId: createMessage
+      tags: [Anthropic]
+      summary: Create a message
+      description: |
+        Anthropic's Messages API, routed, billed and checked exactly like an OpenAI request.
+        `max_tokens` is required. Thinking is turned off with `thinking: { "type": "disabled" }`.
+        A matched stop sequence reads as `end_turn`, because OpenAI-compatible engines do not say
+        which stop ended a reply. Server tools (those with a `type` other than `custom`) are refused.
+
+        With `stream: true` the reply follows Anthropic's event sequence: `message_start`,
+        `content_block_start`, `content_block_delta` (`text_delta`, `input_json_delta` or
+        `thinking_delta`), `content_block_stop`, `message_delta` (carrying the `sidecar` object) and `message_stop`.
+      parameters:
+        - $ref: '#/components/parameters/AnthropicVersion'
+      security: *keyedOptional
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MessageRequest' }
+            example:
+              model: qwen2.5:0.5b
+              max_tokens: 256
+              messages: [{ role: user, content: Hello! }]
+      responses:
+        '200':
+          summary: The message, whole or streamed
+          description: An Anthropic `message`, or Anthropic's event stream when `stream` is true.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Message' }
+            text/event-stream:
+              itemSchema: { $ref: '#/components/schemas/AnthropicStreamEvent' }
+        '400': { $ref: '#/components/responses/AnthropicError' }
+        '401': { $ref: '#/components/responses/AnthropicError' }
+        '403': { $ref: '#/components/responses/AnthropicError' }
+        '404': { $ref: '#/components/responses/AnthropicError' }
+        '413': { $ref: '#/components/responses/AnthropicError' }
+        '422': { $ref: '#/components/responses/AnthropicError' }
+        '429': { $ref: '#/components/responses/AnthropicError' }
+        '502': { $ref: '#/components/responses/AnthropicError' }
+        '503': { $ref: '#/components/responses/AnthropicError' }
+
+  /v1/models:
+    get:
+      operationId: listModels
+      tags: [Models]
+      summary: List models
+      description: |
+        Models on this device (`owned_by: "local"`) and on the network (`owned_by: "network"`).
+        A request with an `anthropic-version` header, as Anthropic's SDKs send, gets Anthropic's list
+        instead. On the keyed listener only the models the key allows are listed.
+      parameters:
+        - $ref: '#/components/parameters/AnthropicVersion'
+      security: *keyedOptional
+      responses:
+        '200':
+          summary: The models
+          description: OpenAI's list, or Anthropic's when `anthropic-version` is sent.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/OpenAIModelList'
+                  - $ref: '#/components/schemas/AnthropicModelList'
+        '401': { $ref: '#/components/responses/OpenAIUnauthorized' }
+        '429': { $ref: '#/components/responses/OpenAIRateLimited' }
+
+  # ════════════════════════════ State ════════════════════════════
+  /api/state:
+    get:
+      operationId: getState
+      tags: [State]
+      summary: Get the node's state
+      description: A snapshot of everything the page draws. The same object `/api/events` pushes.
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/events:
+    get:
+      operationId: streamState
+      tags: [State]
+      summary: Stream the node's state
+      description: |
+        A server-sent event stream. The first event is the whole state; every change after that sends
+        the whole state again, with bursts merged. Clients that stall are dropped. Returns 503 when
+        too many streams are open.
+      responses:
+        '200':
+          summary: State events
+          description: Each event's `data` is the full `State` as JSON.
+          content:
+            text/event-stream:
+              itemSchema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: string
+                    contentMediaType: application/json
+                    contentSchema: { $ref: '#/components/schemas/State' }
+        '503': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ════════════════════════════ Settings ════════════════════════════
+  /api/settings:
+    put:
+      operationId: updateSettings
+      tags: [Settings]
+      summary: Update settings
+      description: |
+        Changes the settings named in the body; others stay as they are. Settings this version does
+        not have, and known settings with bad values, are refused with 400 and an `errors` list.
+        Amounts of credit are whole base units; payment limits are base units of the payment token.
+        `engine_keys` names only the keys it sets (`""` removes one). See `docs/settings.md` for every setting.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SettingsUpdate' }
+            example:
+              nickname: alice
+              shared_models: [qwen2.5:0.5b]
+              model_base_prices: { 'llama3.3:70b': { input: 250000, output: 1000000 } }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        '400':
+          summary: Invalid settings
+          description: What is wrong with each setting.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingsError' }
+
+  /api/engines:
+    get:
+      operationId: detectEngines
+      tags: [Settings]
+      summary: Detect local engines
+      description: Finds inference servers already running on this machine at their default addresses, so the owner can pick from a list.
+      responses:
+        '200':
+          summary: Engines found
+          description: The engines found and the models each serves.
+          content:
+            application/json:
+              schema: { type: array, items: { type: object, additionalProperties: true } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/refresh:
+    post:
+      operationId: refreshEngines
+      tags: [Settings]
+      summary: Refresh engines
+      description: Asks every engine again which models it serves, then returns the state.
+      requestBody: { $ref: '#/components/requestBodies/Empty' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/sharing/toggle:
+    post:
+      operationId: toggleSharing
+      tags: [Settings]
+      summary: Pause or resume serving peers
+      description: Flips the owner's switch that decides whether peers are served. A paused node refuses peers as busy.
+      requestBody: { $ref: '#/components/requestBodies/Empty' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ════════════════════════════ Downloads ════════════════════════════
+  /api/models/download:
+    post:
+      operationId: downloadModel
+      tags: [Downloads]
+      summary: Download a model from peers
+      description: |
+        Starts a verified multi-peer download of one exact model over iroh QUIC, dialing seeders found
+        on the DHT or Nostr if none are connected. Every piece and every whole file is checked by SHA-256.
+        With `allow_hf_fallback` and no peer seeding it, falls back to pulling its Hugging Face repository over HTTPS.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model_id]
+              properties:
+                model_id: { $ref: '#/components/schemas/ModelId' }
+                allow_hf_fallback: { type: boolean, default: false, description: 'Pull from Hugging Face over HTTPS when no peer seeds the model.' }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  /api/models/download/cancel:
+    post:
+      operationId: cancelModelDownload
+      tags: [Downloads]
+      summary: Cancel a download
+      description: Cancels an active download and removes its partial files.
+      requestBody: { $ref: '#/components/requestBodies/ModelIdBody' }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/models/download/dismiss:
+    post:
+      operationId: dismissModelDownload
+      tags: [Downloads]
+      summary: Dismiss a finished download
+      description: Removes a completed, canceled or failed download from `state.downloads`.
+      requestBody: { $ref: '#/components/requestBodies/ModelIdBody' }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/models/find:
+    post:
+      operationId: findModel
+      tags: [Downloads]
+      summary: Find seeders of a model
+      description: Queries the Mainline DHT and dials known Nostr seeders for a model id or a Hugging Face repository.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query: { type: string, description: 'A 64-hex model id or an `org/repo` Hugging Face repository.', examples: [Qwen/Qwen3-0.6B] }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/models/discover:
+    get:
+      operationId: discoverModels
+      tags: [Downloads]
+      summary: Browse and search models
+      description: Searches models across the live P2P swarm, Hugging Face and the BitTorrent index, with live seeder availability beside each.
+      parameters:
+        - { name: q, in: query, description: Search text, schema: { type: string, default: '' } }
+        - name: source
+          in: query
+          description: Where to search. `bt_index` is an alias of `pirateface`.
+          schema: { type: string, enum: [all, swarm, hf, pirateface, bt_index], default: all }
+        - name: format
+          in: query
+          description: Weight format.
+          schema: { type: string, enum: [all, gguf, mlx, safetensors, lora], default: all }
+        - name: sort
+          in: query
+          description: Sort key.
+          schema: { type: string, enum: [downloads, likes, lastModified], default: downloads }
+        - { name: dir, in: query, description: Sort direction, schema: { type: string, enum: [asc, desc], default: desc } }
+        - { name: limit, in: query, description: 'Page size (default 50, or 100 for the BitTorrent index).', schema: { type: integer, minimum: 1, maximum: 200 } }
+        - { name: offset, in: query, description: Items to skip, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/models/hf-files:
+    get:
+      operationId: listHuggingFaceFiles
+      tags: [Downloads]
+      summary: List a Hugging Face repository's files
+      description: Lists the safe downloadable static files of a repository, with sizes and official LFS SHA-256 digests. Scripts and pickle weights are never listed.
+      parameters:
+        - { name: repo, in: query, required: true, description: '`org/name` repository id.', schema: { type: string, examples: [Qwen/Qwen3-0.6B] } }
+        - { name: revision, in: query, description: 'Branch, tag or commit.', schema: { type: string, default: main } }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/Error' }
+
+  /api/models/pull-hf:
+    post:
+      operationId: pullFromHuggingFace
+      tags: [Downloads]
+      summary: Pull a Hugging Face repository
+      description: |
+        Swarm first: downloads over iroh QUIC if a peer already seeds the repository, otherwise pulls
+        verified files over HTTPS from Hugging Face into `models_dir`, then seeds them. A repository with
+        several GGUF quantizations needs `file` (409 otherwise).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [repo]
+              properties:
+                repo: { type: string, description: '`org/name` repository id.' }
+                revision: { type: string, default: main }
+                file: { type: string, description: 'One file to pull, required for multi-quantization GGUF repositories.' }
+                auto_start: { type: boolean, default: false, description: 'Start the managed engine on the model once pulled.' }
+                auto_share: { type: boolean, default: false, description: 'Share the model with peers once pulled.' }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  /api/models/delete:
+    post:
+      operationId: deleteLocalModel
+      tags: [Downloads]
+      summary: Delete a local model
+      description: Deletes a model's files from `models_dir`, named by model id or by path.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                model_id: { $ref: '#/components/schemas/ModelId' }
+                path: { type: string, description: 'Path of the file or folder inside `models_dir`.' }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/Error' }
+
+  /api/local-models:
+    get:
+      operationId: listLocalModelFiles
+      tags: [Downloads]
+      summary: List model files on disk
+      description: The `.gguf`, `.rad`, safetensors, MLX and LoRA files found in `models_dir`, whether or not an engine serves them.
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ════════════════════════════ BitTorrent ════════════════════════════
+  /api/bt-index/sync:
+    post:
+      operationId: syncTorrentIndex
+      tags: [BitTorrent]
+      summary: Sync the magnet index
+      description: Syncs the weekly magnet index over the Mainline DHT. `/api/pirateface/sync` is the same route under its older name.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                force: { type: boolean, default: true, description: 'Sync even when the index is fresh.' }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/bt-index/download:
+    post:
+      operationId: downloadTorrent
+      tags: [BitTorrent]
+      summary: Download a model by magnet
+      description: |
+        Downloads and seeds a model over WebTorrent with Hugging Face HTTP web-seeds (BEP-19), into
+        `models_dir`, with SHA-256 verification. `/api/pirateface/download` is the same route under its older name.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                repo: { type: [string, 'null'], description: 'Hugging Face repository the torrent holds.' }
+                magnet: { type: [string, 'null'], description: 'A `magnet:` link.' }
+                filename: { type: [string, 'null'], description: 'One file of the torrent.' }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/pirateface/sync:
+    post:
+      operationId: syncTorrentIndexLegacy
+      tags: [BitTorrent]
+      summary: Sync the magnet index (older name)
+      deprecated: true
+      description: Same as `POST /api/bt-index/sync`.
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { force: { type: boolean, default: true } } }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/pirateface/download:
+    post:
+      operationId: downloadTorrentLegacy
+      tags: [BitTorrent]
+      summary: Download a model by magnet (older name)
+      deprecated: true
+      description: Same as `POST /api/bt-index/download`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                repo: { type: [string, 'null'] }
+                magnet: { type: [string, 'null'] }
+                filename: { type: [string, 'null'] }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ════════════════════════════ Starter ════════════════════════════
+  /api/starter:
+    get:
+      operationId: getStarterStatus
+      tags: [Starter]
+      summary: Get the starter's status
+      description: Whether Ollama is installed and running, and the starter models offered (only permissively licensed ones).
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/starter/start:
+    post:
+      operationId: startStarterEngine
+      tags: [Starter]
+      summary: Start Ollama
+      description: Runs `ollama serve` as a child the node stops when it closes. Never starts one when one already answers.
+      requestBody: { $ref: '#/components/requestBodies/Empty' }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  /api/starter/cancel:
+    post:
+      operationId: cancelStarterPull
+      tags: [Starter]
+      summary: Cancel the starter download
+      requestBody: { $ref: '#/components/requestBodies/Empty' }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/starter/pull:
+    post:
+      operationId: pullStarterModel
+      tags: [Starter]
+      summary: Download a starter model
+      description: |
+        Pulls a starter model through Ollama and streams progress as server-sent events, ending with
+        `{ "outcome" }` or `{ "error" }` and then `data: [DONE]`. A finished download adds Ollama to the
+        `engines` setting. Closing the connection cancels the download.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model]
+              properties:
+                model: { type: string, description: 'A starter model''s Ollama tag., examples: [''smollm2:135m'']' }
+                share: { type: boolean, default: false, description: 'Offer the model to peers once it is there.' }
+      responses:
+        '200':
+          summary: Progress events
+          description: Progress events, then the outcome.
+          content:
+            text/event-stream:
+              itemSchema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: string
+                    contentMediaType: application/json
+                    description: 'A progress object, then `{ "outcome": … }` or `{ "error": { "message" } }`, then `[DONE]`.'
+        '400': { $ref: '#/components/responses/Error' }
+
+  # ════════════════════════════ Managed engine ════════════════════════════
+  /api/managed-engine/install:
+    post:
+      operationId: installManagedEngine
+      tags: [Managed engine]
+      summary: Install llama-server
+      description: Uses an installed `llama-server`, or downloads the official `ggml-org/llama.cpp` release for this platform and verifies its published SHA-256 digest. Refuses a release with no digest.
+      requestBody: { $ref: '#/components/requestBodies/Empty' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/managed-engine/start:
+    post:
+      operationId: startManagedEngine
+      tags: [Managed engine]
+      summary: Start llama-server
+      description: Starts the managed `llama-server` on `127.0.0.1`, waits for `/health`, and adds it to the node's engines.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                model_path: { type: [string, 'null'], description: 'A `.gguf` inside `models_dir` to load.' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/managed-engine/stop:
+    post:
+      operationId: stopManagedEngine
+      tags: [Managed engine]
+      summary: Stop llama-server
+      requestBody: { $ref: '#/components/requestBodies/Empty' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/managed-engine/cancel:
+    post:
+      operationId: cancelManagedEngineInstall
+      tags: [Managed engine]
+      summary: Cancel the llama-server download
+      description: Cancels the download in progress and removes partial files.
+      requestBody: { $ref: '#/components/requestBodies/Empty' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/managed-engine/uninstall:
+    post:
+      operationId: uninstallManagedEngine
+      tags: [Managed engine]
+      summary: Uninstall llama-server
+      description: Stops and removes a copy µSwarm downloaded. System or Homebrew binaries are refused with 409.
+      requestBody: { $ref: '#/components/requestBodies/Empty' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  # ════════════════════════════ Clusters ════════════════════════════
+  /api/cluster/pairing:
+    post:
+      operationId: openClusterPairing
+      tags: [Clusters]
+      summary: Show a pairing code
+      description: Opens pairing on this machine and returns a code to type on your other machine.
+      requestBody: { $ref: '#/components/requestBodies/Empty' }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/cluster/pair:
+    post:
+      operationId: pairClusterMachine
+      tags: [Clusters]
+      summary: Pair with another machine
+      description: Adds the machine to `own_machines` when the code it shows is right. Only paired machines may use each other in a cluster.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [peer_id, code]
+              properties:
+                peer_id: { $ref: '#/components/schemas/PeerId' }
+                code: { type: string, description: 'The pairing code the other machine shows.' }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/cluster/start:
+    post:
+      operationId: startClusterEngine
+      tags: [Clusters]
+      summary: Start the llama.cpp RPC cluster
+      description: Runs `llama-server --rpc` on this machine with the helpers' memory reached through authenticated tunnels. Its engine is listed beside `engines` while it runs.
+      requestBody: { $ref: '#/components/requestBodies/Empty' }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/cluster/stop:
+    post:
+      operationId: stopClusterEngine
+      tags: [Clusters]
+      summary: Stop the llama.cpp RPC cluster
+      requestBody: { $ref: '#/components/requestBodies/Empty' }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/pipeline/start:
+    post:
+      operationId: startPipeline
+      tags: [Clusters]
+      summary: Start a GPU pipeline swarm
+      description: |
+        Splits a model's layers across helpers (Apple MLX, NVIDIA CUDA, AMD ROCm) in proportion to their
+        memory bandwidth and VRAM, starts stage 0 here, and exposes the pool as a local OpenAI-compatible
+        engine. 409 when the pipeline cluster is not enabled.
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PipelineStart' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/pipeline/stop:
+    post:
+      operationId: stopPipeline
+      tags: [Clusters]
+      summary: Stop the GPU pipeline swarm
+      requestBody: { $ref: '#/components/requestBodies/Empty' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/pipeline/env/install:
+    post:
+      operationId: installPipelineEnv
+      tags: [Clusters]
+      summary: Install the pipeline's Python environment
+      description: Installs the Python environment the stage workers run in.
+      requestBody: { $ref: '#/components/requestBodies/Empty' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/pipeline/env/uninstall:
+    post:
+      operationId: uninstallPipelineEnv
+      tags: [Clusters]
+      summary: Remove the pipeline's Python environment
+      requestBody: { $ref: '#/components/requestBodies/Empty' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  # ════════════════════════════ Groups ════════════════════════════
+  /api/groups:
+    post:
+      operationId: createGroup
+      tags: [Groups]
+      summary: Create a group
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [name], properties: { name: { type: string, description: 'The group''s name.' } } }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/groups/invite:
+    post:
+      operationId: inviteToGroup
+      tags: [Groups]
+      summary: Invite a peer
+      description: Returns an invite naming the invited peer, so nobody else can use it. It holds the group's secret.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [group_id, peer_id]
+              properties:
+                group_id: { type: string }
+                peer_id: { $ref: '#/components/schemas/PeerId' }
+      responses:
+        '200':
+          summary: The invite
+          description: An invite to hand to that peer.
+          content:
+            application/json:
+              schema: { type: object, required: [invite], properties: { invite: { type: string } } }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/groups/remove:
+    post:
+      operationId: removeFromGroup
+      tags: [Groups]
+      summary: Remove a peer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [group_id, peer_id]
+              properties:
+                group_id: { type: string }
+                peer_id: { $ref: '#/components/schemas/PeerId' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/groups/join:
+    post:
+      operationId: joinGroup
+      tags: [Groups]
+      summary: Join a group
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [invite], properties: { invite: { type: string, description: 'An invite naming this node.' } } }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/groups/leave:
+    post:
+      operationId: leaveGroup
+      tags: [Groups]
+      summary: Leave a group
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [group_id], properties: { group_id: { type: string } } }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/groups/models:
+    put:
+      operationId: shareWithGroup
+      tags: [Groups]
+      summary: Set a group's shared models
+      description: Replaces the list of models shared with one group.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [group_id, shared_models]
+              properties:
+                group_id: { type: string }
+                shared_models: { type: array, items: { type: string }, description: 'Model names, as their engines report them.' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        '400': { $ref: '#/components/responses/Error' }
+
+  # ════════════════════════════ API keys ════════════════════════════
+  /api/keys:
+    post:
+      operationId: createApiKey
+      tags: [API keys]
+      summary: Create an API key
+      description: |
+        Creates a key for the keyed listener. The key (256 random bits) is in this answer and nowhere else, ever;
+        the node keeps only its SHA-256. At most 64 keys are kept.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 64 }
+                limits: { $ref: '#/components/schemas/ApiKeyLimits' }
+            example:
+              name: alice
+              limits: { requests_per_minute: 20, tokens_per_day: 200000, max_price_per_million: 2000000, models: [qwen2.5:0.5b] }
+      responses:
+        '200':
+          summary: The new key
+          description: The key, shown this once.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, key]
+                properties:
+                  id: { type: string }
+                  key: { type: string, examples: [sk-uswarm-…] }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/keys/revoke:
+    post:
+      operationId: revokeApiKey
+      tags: [API keys]
+      summary: Revoke an API key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [id], properties: { id: { type: string } } }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        '400': { $ref: '#/components/responses/Error' }
+
+  # ════════════════════════════ Payments ════════════════════════════
+  /api/wallet:
+    get:
+      operationId: getWallet
+      tags: [Payments]
+      summary: Get the wallet
+      description: The node's wallet address, balance and totals (`earned_usd`, `spent_usd`, as USDC decimal text).
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/payments:
+    get:
+      operationId: listPayments
+      tags: [Payments]
+      summary: List payments
+      description: 'The payment journal: payments made and received.'
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/wallet/binding-statement:
+    get:
+      operationId: getWalletBindingStatement
+      tags: [Payments]
+      summary: Get the wallet binding statement
+      description: The statement a wallet signs to be paid in place of the node's own wallet (`payment_pay_to`).
+      parameters:
+        - { name: address, in: query, required: true, schema: { $ref: '#/components/schemas/WalletAddress' } }
+      responses:
+        '200':
+          summary: The statement
+          description: The text to sign.
+          content:
+            application/json:
+              schema: { type: object, required: [statement], properties: { statement: { type: string } } }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/payments/disclosure:
+    post:
+      operationId: acceptPaymentDisclosure
+      tags: [Payments]
+      summary: Accept the payment disclosure
+      description: Neither payment switch works until the disclosure is accepted at its current version. 409 for a version no longer in force.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [version], properties: { version: { type: integer } } }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/wallet/recovery-key:
+    post:
+      operationId: getWalletRecoveryKey
+      tags: [Payments]
+      summary: Reveal the wallet's recovery key
+      description: 'The one place the wallet''s private key leaves the node, to the owner''s own page, only with `confirm: true`.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [confirm], properties: { confirm: { const: true } } }
+      responses:
+        '200':
+          summary: The recovery key
+          description: Keep it secret.
+          content:
+            application/json:
+              schema: { type: object, required: [recovery_key], properties: { recovery_key: { type: string } } }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/wallet/withdraw:
+    post:
+      operationId: withdrawFromWallet
+      tags: [Payments]
+      summary: Withdraw from the wallet
+      description: Sends USDC from the node's wallet to an address.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to, amount, confirm]
+              properties:
+                to: { $ref: '#/components/schemas/WalletAddress' }
+                amount: { type: integer, minimum: 1, maximum: 1000000000000, description: 'USDC base units (6 decimals).' }
+                confirm: { const: true }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  # ════════════════════════════ Activity ════════════════════════════
+  /api/activity/export:
+    get:
+      operationId: exportActivity
+      tags: [Activity]
+      summary: Export activity as CSV
+      description: Rows by UTC day, peer and model. `served_credits` and `used_credits` are in credits as exact decimal text; `received_usd` and `paid_usd` in USDC.
+      parameters:
+        - { name: days, in: query, required: true, description: The period in days, schema: { type: integer, enum: [7, 30, 90] } }
+      responses:
+        '200': { $ref: '#/components/responses/Csv' }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/payments/export:
+    get:
+      operationId: exportPayments
+      tags: [Activity]
+      summary: Export payments as CSV
+      responses:
+        '200': { $ref: '#/components/responses/Csv' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ════════════════════════════ Desktop ════════════════════════════
+  /api/updates/check:
+    post:
+      operationId: checkForUpdates
+      tags: [Desktop]
+      summary: Check for an update
+      description: Checks GitHub Releases now and downloads a newer release in the background. 409 outside a packaged desktop app.
+      requestBody: { $ref: '#/components/requestBodies/Empty' }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/updates/install:
+    post:
+      operationId: installUpdate
+      tags: [Desktop]
+      summary: Install the downloaded update
+      description: Closes the node, applies the update and relaunches. 409 when no update is ready.
+      requestBody: { $ref: '#/components/requestBodies/Empty' }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/dialog/pick:
+    post:
+      operationId: pickPath
+      tags: [Desktop]
+      summary: Open a native file picker
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                kind: { type: string, enum: [directory, file], default: directory }
+                title: { type: string }
+                default_path: { type: string }
+                extensions: { type: array, items: { type: string } }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/external-link:
+    post:
+      operationId: receiveExternalLink
+      tags: [Desktop]
+      summary: Hand the node an external link
+      description: 'Takes a `magnet:` or `uswarm:` link, as the desktop app does when the OS opens one.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [url], properties: { url: { type: string } } }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: clearExternalLink
+      tags: [Desktop]
+      summary: Clear an external link
+      parameters:
+        - { name: id, in: query, description: 'The link to clear; all when absent.', schema: { type: string } }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: An API key as a bearer token, as OpenAI's SDKs send it. Keyed listener only.
+    apiKeyHeader:
+      type: apiKey
+      in: header
+      name: x-api-key
+      description: An API key in `x-api-key`, as Anthropic's SDKs send it. Keyed listener only.
+
+  parameters:
+    AnthropicVersion:
+      name: anthropic-version
+      in: header
+      required: false
+      description: Sent by Anthropic's SDKs. Accepted and ignored, except that it selects Anthropic's shape for the model list and for errors.
+      schema: { type: string, examples: ['2023-06-01'] }
+
+  requestBodies:
+    Empty:
+      description: An empty JSON object. Reading it is what keeps other websites from posting here.
+      required: true
+      content:
+        application/json:
+          schema: { type: object, maxProperties: 0 }
+          example: {}
+    ModelIdBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [model_id]
+            properties:
+              model_id: { $ref: '#/components/schemas/ModelId' }
+
+  responses:
+    Forbidden:
+      summary: Forbidden
+      description: The request was not addressed to localhost, or came from another site's page (`Origin` / `Sec-Fetch-Site`). Every local route can answer this.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/OpenAIError' }
+    State:
+      summary: The node's state
+      description: The whole state after the change.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/State' }
+    Ok:
+      summary: Done
+      description: The result of the operation (often the state).
+      content:
+        application/json:
+          schema: { type: object, additionalProperties: true }
+    Csv:
+      summary: A CSV file
+      description: 'Offered as a file to keep (`Content-Disposition: attachment`).'
+      content:
+        text/csv:
+          schema: { type: string }
+    Error:
+      summary: Error
+      description: The request could not be met.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/OpenAIError' }
+    OpenAIBadRequest:
+      summary: Invalid request
+      description: The request is malformed, asks for what this node does not do (`n` above 1, `logprobs`, an OpenRouter field it cannot honor), is past a limit, or no peer serving the model can do what it needs.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/OpenAIError' }
+    OpenAIUnauthorized:
+      summary: No valid API key
+      description: Keyed listener only.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/OpenAIError' }
+    OpenAIForbidden:
+      summary: Forbidden
+      description: The `Host` is not localhost, the `Origin` is another site's, or the API key does not allow this model.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/OpenAIError' }
+    OpenAINoProvider:
+      summary: No provider
+      description: Nobody serves the model, or the route (`only`, `ignore`, `allow_fallbacks`, `max_price`, `quantizations`, `min_bits_per_weight`) leaves nobody.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/OpenAIError' }
+    OpenAITooLarge:
+      summary: Body too large
+      description: The body is over 8 MiB.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/OpenAIError' }
+    OpenAIUnsupportedMedia:
+      summary: Not JSON
+      description: '`Content-Type` must be `application/json`.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/OpenAIError' }
+    OpenAIContentDeclined:
+      summary: Content declined
+      description: Every peer declined the request after its content check (or, for an API key, this node's own check did).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/OpenAIError' }
+    OpenAIRateLimited:
+      summary: Over the key's limit
+      description: Keyed listener only. `Retry-After` says when to try again.
+      headers:
+        Retry-After:
+          description: Seconds to wait.
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/OpenAIError' }
+    OpenAIUpstreamFailed:
+      summary: Engine or peers failed
+      description: |
+        Any other failure of an engine or of the peers. When every peer refused for lack of credit, the
+        error carries `code: "insufficient_credit"` and `retry_max_tokens`.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/OpenAIError' }
+          examples:
+            insufficientCredit:
+              summary: Out of credit with every provider
+              value:
+                error: { message: This request could take your balance below the credit limit, type: server_error, code: insufficient_credit, retry_max_tokens: 300 }
+    OpenAIBusy:
+      summary: Every peer busy
+      description: Every peer that serves the model was busy.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/OpenAIError' }
+    AnthropicError:
+      summary: Error
+      description: An error in Anthropic's shape. Statuses mean the same as on the OpenAI routes.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AnthropicErrorBody' }
+
+  schemas:
+    # ──────────── Identifiers ────────────
+    ModelId:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+      description: An exact model's id, the SHA-256 of its fingerprint (or of its name when it has none).
+    PeerId:
+      type: string
+      pattern: '^[0-9a-f]{32}$'
+      description: A peer's id, the first 16 bytes of the SHA-256 of its P-256 identity key, in hexadecimal.
+    WalletAddress:
+      type: string
+      pattern: '^0x[0-9a-fA-F]{40}$'
+    BaseUnits:
+      type: integer
+      minimum: 0
+      description: Whole base units of credit (10,000 to a credit).
+    Price:
+      type: object
+      description: Base units of credit per million tokens read (`input`) and written (`output`).
+      required: [input, output]
+      properties:
+        input: { $ref: '#/components/schemas/BaseUnits' }
+        output: { $ref: '#/components/schemas/BaseUnits' }
+    Capability:
+      type: string
+      enum: [chat, completions, embeddings, tools, images]
+
+    # ──────────── Routing extensions (shared by every inference route) ────────────
+    RoutingFields:
+      type: object
+      description: µSwarm's and OpenRouter's routing fields. They choose among peers only and are never sent to a peer.
+      properties:
+        mode:
+          type: string
+          enum: [auto, local, p2p]
+          default: auto
+          description: '`auto`: this device if it has the model, else a peer. `local`: this device only. `p2p`: peers only.'
+        models:
+          type: array
+          maxItems: 8
+          items: { type: string }
+          description: Fallback models, tried in order when the one before finds nobody to answer before any reply arrives.
+        provider: { $ref: '#/components/schemas/ProviderPreferences' }
+        sidecar:
+          type: object
+          additionalProperties: false
+          description: µSwarm's own routing field.
+          properties:
+            min_bits_per_weight:
+              type: number
+              exclusiveMinimum: 0
+              maximum: 64
+              description: The fewest bits per weight a provider's copy may have. A copy that states none is left out.
+    ProviderPreferences:
+      type: object
+      additionalProperties: false
+      description: |
+        OpenRouter's `provider` object. Fields that cannot be honored here are refused with 400, never ignored:
+        `preferred_min_throughput`, `preferred_max_latency`, `data_collection: "deny"`, `zdr: true`,
+        `enforce_distillable_text: true`, and `max_price.image` / `.request`.
+      properties:
+        sort:
+          description: '`price`, `throughput` or `latency`, or `{ by }` naming one. Left out, the order is balanced.'
+          oneOf:
+            - { type: string, enum: [price, throughput, latency] }
+            - type: object
+              required: [by]
+              properties:
+                by: { type: string, enum: [price, throughput, latency] }
+                partition: { type: string, const: model }
+        order: { type: array, maxItems: 64, items: { $ref: '#/components/schemas/PeerId' }, description: 'Peers asked first, in this order.' }
+        only: { type: array, maxItems: 64, items: { $ref: '#/components/schemas/PeerId' }, description: 'The only peers asked.' }
+        ignore: { type: array, maxItems: 64, items: { $ref: '#/components/schemas/PeerId' }, description: 'Peers never asked.' }
+        allow_fallbacks: { type: boolean, default: true, description: '`false` asks only the peers in `order`, or the top-ranked one when it names none.' }
+        require_parameters: { type: boolean, description: 'Taken either way; a peer is only asked when it can do everything the request needs.' }
+        max_price:
+          type: object
+          additionalProperties: false
+          description: The most this request pays per million tokens. Each 1 is read as 1,000,000 base units of credit (up to 6 decimals).
+          properties:
+            prompt: { type: number, exclusiveMinimum: 0 }
+            completion: { type: number, exclusiveMinimum: 0 }
+        quantizations:
+          type: array
+          description: OpenRouter's quantization levels a copy may be in. `fp4` also takes `mxfp4`/`nvfp4`; `fp8` takes `mxfp8`.
+          items: { type: string, enum: [int4, int8, fp4, mxfp4, nvfp4, fp6, fp8, mxfp8, fp16, bf16, fp32, unknown] }
+        data_collection: { type: string, const: allow }
+        zdr: { type: boolean, const: false }
+        enforce_distillable_text: { type: boolean, const: false }
+
+    AnsweredBy:
+      type: object
+      description: Who answered, what it cost and how fast. Added to every response, and to a stream's closing chunk or `message_delta`.
+      properties:
+        mode: { type: string, enum: [local, p2p] }
+        peer: { oneOf: [{ $ref: '#/components/schemas/PeerId' }, { type: 'null' }] }
+        nickname: { type: [string, 'null'] }
+        model_id: { $ref: '#/components/schemas/ModelId' }
+        price: { oneOf: [{ $ref: '#/components/schemas/Price' }, { type: 'null' }], description: 'The peer''s price; `null` for this device.' }
+        cost: { $ref: '#/components/schemas/BaseUnits' }
+        truncated: { type: boolean, description: 'True when the reply stopped before it was finished.' }
+        first_token_ms: { type: [number, 'null'] }
+        tokens_per_second: { type: [number, 'null'] }
+
+    # ──────────── OpenAI: chat ────────────
+    ChatCompletionRequest:
+      allOf:
+        - $ref: '#/components/schemas/RoutingFields'
+        - type: object
+          required: [messages]
+          properties:
+            model: { type: string, description: 'A model name or id from `/v1/models`, or `hf:<repo>` for any copy of a listing. Without one, the first model on this device answers.' }
+            messages: { type: array, minItems: 1, maxItems: 256, items: { $ref: '#/components/schemas/ChatMessage' } }
+            max_tokens: { type: integer, minimum: 1, maximum: 1000000, default: 512 }
+            max_completion_tokens: { type: integer, minimum: 1, maximum: 1000000, description: 'Takes precedence over `max_tokens`.' }
+            temperature: { type: number, minimum: 0, maximum: 2 }
+            top_p: { type: number, minimum: 0, maximum: 1 }
+            frequency_penalty: { type: number, minimum: -2, maximum: 2 }
+            presence_penalty: { type: number, minimum: -2, maximum: 2 }
+            seed: { type: integer }
+            stop: { $ref: '#/components/schemas/Stop' }
+            tools: { type: array, maxItems: 128, items: { $ref: '#/components/schemas/Tool' } }
+            tool_choice:
+              oneOf:
+                - { type: string, enum: [none, auto, required] }
+                - type: object
+                  required: [type, function]
+                  properties:
+                    type: { const: function }
+                    function: { type: object, required: [name], properties: { name: { type: string } } }
+            parallel_tool_calls: { type: boolean }
+            response_format: { $ref: '#/components/schemas/ResponseFormat' }
+            reasoning_effort: { type: string, description: '`none` turns a thinking model''s thinking off; other values are left to the engine.' }
+            stream: { type: boolean, default: false }
+            stream_options: { type: object, properties: { include_usage: { type: boolean } } }
+            n: { type: integer, const: 1, description: 'Only 1 is accepted.' }
+    Stop:
+      description: Up to 16 stop sequences of 1–256 characters.
+      oneOf:
+        - { type: string, minLength: 1, maxLength: 256 }
+        - { type: array, maxItems: 16, items: { type: string, minLength: 1, maxLength: 256 } }
+    ChatMessage:
+      type: object
+      required: [role]
+      description: '`developer` is read as `system`. Images are allowed only in `user` messages, as `data:` URLs.'
+      properties:
+        role: { type: string, enum: [system, developer, user, assistant, tool] }
+        content:
+          oneOf:
+            - { type: string }
+            - { type: array, items: { $ref: '#/components/schemas/ContentPart' } }
+            - { type: 'null' }
+        tool_calls: { type: array, maxItems: 64, items: { $ref: '#/components/schemas/ToolCall' } }
+        tool_call_id: { type: string, maxLength: 128 }
+    ContentPart:
+      oneOf:
+        - type: object
+          required: [type, text]
+          properties:
+            type: { const: text }
+            text: { type: string }
+        - type: object
+          required: [type, image_url]
+          description: At most 8 images of 2 MiB each per request; PNG, JPEG, GIF or WebP. No URL is ever fetched.
+          properties:
+            type: { const: image_url }
+            image_url:
+              oneOf:
+                - { type: string, pattern: '^data:image/' }
+                - type: object
+                  required: [url]
+                  properties:
+                    url: { type: string, pattern: '^data:image/' }
+                    detail: { type: string, enum: [auto, low, high] }
+    Tool:
+      type: object
+      required: [type, function]
+      properties:
+        type: { const: function }
+        function:
+          type: object
+          required: [name]
+          properties:
+            name: { type: string }
+            description: { type: string }
+            parameters: { type: object, description: 'A JSON Schema of at most 64 KiB, nested at most 32 deep.' }
+            strict: { type: boolean }
+    ToolCall:
+      type: object
+      required: [type, function]
+      properties:
+        id: { type: string, maxLength: 128 }
+        type: { const: function }
+        function:
+          type: object
+          required: [name, arguments]
+          properties:
+            name: { type: string }
+            arguments: { type: string, description: 'The arguments as JSON text.' }
+    ResponseFormat:
+      oneOf:
+        - type: object
+          required: [type]
+          properties: { type: { type: string, enum: [text, json_object] } }
+        - type: object
+          required: [type, json_schema]
+          properties:
+            type: { const: json_schema }
+            json_schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                description: { type: string, maxLength: 4096 }
+                schema: { type: object }
+                strict: { type: boolean }
+    Usage:
+      type: object
+      properties:
+        prompt_tokens: { type: integer }
+        completion_tokens: { type: integer }
+        total_tokens: { type: integer }
+    FinishReason:
+      type: string
+      enum: [stop, length, tool_calls]
+      description: '`length` also ends a reply that was cut short.'
+    ChatCompletion:
+      type: object
+      required: [id, object, created, model, choices, sidecar]
+      properties:
+        id: { type: string }
+        object: { const: chat.completion }
+        created: { type: integer }
+        model: { type: string, description: 'The model that answered.' }
+        choices:
+          type: array
+          items:
+            type: object
+            properties:
+              index: { type: integer }
+              finish_reason: { $ref: '#/components/schemas/FinishReason' }
+              message:
+                type: object
+                properties:
+                  role: { const: assistant }
+                  content: { type: [string, 'null'] }
+                  reasoning_content: { type: string, description: 'A thinking model''s reasoning.' }
+                  tool_calls: { type: array, items: { $ref: '#/components/schemas/ToolCall' } }
+        usage: { $ref: '#/components/schemas/Usage' }
+        sidecar: { $ref: '#/components/schemas/AnsweredBy' }
+    ChatCompletionChunk:
+      type: object
+      properties:
+        id: { type: string }
+        object: { const: chat.completion.chunk }
+        created: { type: integer }
+        model: { type: string }
+        choices:
+          type: array
+          items:
+            type: object
+            properties:
+              index: { type: integer }
+              finish_reason: { oneOf: [{ $ref: '#/components/schemas/FinishReason' }, { type: 'null' }] }
+              delta:
+                type: object
+                properties:
+                  role: { const: assistant }
+                  content: { type: string }
+                  reasoning_content: { type: string }
+                  tool_calls: { type: array, items: { type: object, additionalProperties: true } }
+        usage: { $ref: '#/components/schemas/Usage' }
+        sidecar: { $ref: '#/components/schemas/AnsweredBy' }
+    ChatStreamEvent:
+      type: object
+      required: [data]
+      description: One chat stream event. The last event's `data` is the literal `[DONE]`.
+      properties:
+        data:
+          type: string
+          contentMediaType: application/json
+          contentSchema: { $ref: '#/components/schemas/ChatCompletionChunk' }
+    OpenAIStreamEvent:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: string
+          contentMediaType: application/json
+          description: A chunk as JSON, or the literal `[DONE]` at the end.
+
+    # ──────────── OpenAI: completions & embeddings ────────────
+    CompletionRequest:
+      allOf:
+        - $ref: '#/components/schemas/RoutingFields'
+        - type: object
+          required: [prompt]
+          properties:
+            model: { type: string }
+            prompt:
+              description: One prompt (a list of one is accepted).
+              oneOf:
+                - { type: string }
+                - { type: array, minItems: 1, maxItems: 1, items: { type: string } }
+            max_tokens: { type: integer, minimum: 1, maximum: 1000000, default: 16 }
+            temperature: { type: number, minimum: 0, maximum: 2 }
+            top_p: { type: number, minimum: 0, maximum: 1 }
+            frequency_penalty: { type: number, minimum: -2, maximum: 2 }
+            presence_penalty: { type: number, minimum: -2, maximum: 2 }
+            seed: { type: integer }
+            stop: { $ref: '#/components/schemas/Stop' }
+            stream: { type: boolean, default: false }
+            stream_options: { type: object, properties: { include_usage: { type: boolean } } }
+    TextCompletion:
+      type: object
+      properties:
+        id: { type: string }
+        object: { const: text_completion }
+        created: { type: integer }
+        model: { type: string }
+        choices:
+          type: array
+          items:
+            type: object
+            properties:
+              text: { type: string }
+              index: { type: integer }
+              logprobs: { type: 'null' }
+              finish_reason: { oneOf: [{ $ref: '#/components/schemas/FinishReason' }, { type: 'null' }] }
+        usage: { $ref: '#/components/schemas/Usage' }
+        sidecar: { $ref: '#/components/schemas/AnsweredBy' }
+    EmbeddingRequest:
+      allOf:
+        - $ref: '#/components/schemas/RoutingFields'
+        - type: object
+          required: [input]
+          properties:
+            model: { type: string }
+            input:
+              oneOf:
+                - { type: string, minLength: 1 }
+                - { type: array, minItems: 1, maxItems: 256, items: { type: string, minLength: 1 } }
+            encoding_format: { type: string, enum: [float, base64], default: float, description: '`base64` is little-endian 32-bit floats.' }
+    EmbeddingList:
+      type: object
+      properties:
+        object: { const: list }
+        model: { type: string }
+        data:
+          type: array
+          items:
+            type: object
+            properties:
+              object: { const: embedding }
+              index: { type: integer }
+              embedding:
+                oneOf:
+                  - { type: array, items: { type: number } }
+                  - { type: string, contentEncoding: base64 }
+        usage:
+          type: object
+          properties:
+            prompt_tokens: { type: integer }
+            total_tokens: { type: integer }
+        sidecar: { $ref: '#/components/schemas/AnsweredBy' }
+
+    # ──────────── OpenAI & Anthropic: models ────────────
+    OpenAIModelList:
+      type: object
+      properties:
+        object: { const: list }
+        data:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, description: 'The model''s name.' }
+              object: { const: model }
+              created: { type: integer }
+              owned_by: { type: string, enum: [local, network] }
+              sidecar:
+                type: object
+                properties:
+                  model_id: { $ref: '#/components/schemas/ModelId' }
+                  verified: { type: boolean, description: 'False for a model with no fingerprint.' }
+                  capabilities:
+                    oneOf:
+                      - { type: array, items: { $ref: '#/components/schemas/Capability' } }
+                      - { type: 'null' }
+                    description: '`null` for a model of yours not asked yet (it is asked once you share it).'
+    AnthropicModelList:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            properties:
+              type: { const: model }
+              id: { type: string }
+              display_name: { type: string }
+              created_at: { type: string, format: date-time }
+
+    # ──────────── Anthropic: messages ────────────
+    MessageRequest:
+      allOf:
+        - $ref: '#/components/schemas/RoutingFields'
+        - type: object
+          required: [max_tokens, messages]
+          properties:
+            model: { type: string }
+            max_tokens: { type: integer, minimum: 1, maximum: 1000000 }
+            system:
+              oneOf:
+                - { type: string }
+                - type: array
+                  items: { type: object, required: [type, text], properties: { type: { const: text }, text: { type: string } } }
+            messages:
+              type: array
+              minItems: 1
+              maxItems: 256
+              items:
+                type: object
+                required: [role, content]
+                properties:
+                  role: { type: string, enum: [user, assistant] }
+                  content:
+                    oneOf:
+                      - { type: string }
+                      - { type: array, items: { $ref: '#/components/schemas/AnthropicContentBlock' } }
+            tools:
+              type: array
+              maxItems: 128
+              items:
+                type: object
+                required: [name]
+                properties:
+                  type: { const: custom, description: 'Server tools run only on Anthropic''s servers and are refused.' }
+                  name: { type: string }
+                  description: { type: string }
+                  input_schema: { type: object }
+            tool_choice:
+              type: object
+              required: [type]
+              properties:
+                type: { type: string, enum: [auto, any, tool, none] }
+                name: { type: string }
+                disable_parallel_tool_use: { type: boolean }
+            temperature: { type: number, minimum: 0, maximum: 2 }
+            top_p: { type: number, minimum: 0, maximum: 1 }
+            stop_sequences: { type: array, maxItems: 16, items: { type: string, minLength: 1, maxLength: 256 } }
+            thinking:
+              type: object
+              properties: { type: { type: string, enum: [disabled, enabled] } }
+              description: '`{ "type": "disabled" }` turns thinking off.'
+            stream: { type: boolean, default: false }
+    AnthropicContentBlock:
+      oneOf:
+        - type: object
+          required: [type, text]
+          properties: { type: { const: text }, text: { type: string } }
+        - type: object
+          required: [type, source]
+          description: Base64 images only; no URL is fetched.
+          properties:
+            type: { const: image }
+            source:
+              type: object
+              required: [type, media_type, data]
+              properties:
+                type: { const: base64 }
+                media_type: { type: string, enum: [image/png, image/jpeg, image/gif, image/webp] }
+                data: { type: string, contentEncoding: base64 }
+        - type: object
+          required: [type, id, name, input]
+          properties:
+            type: { const: tool_use }
+            id: { type: string }
+            name: { type: string }
+            input: { type: object }
+        - type: object
+          required: [type, tool_use_id]
+          properties:
+            type: { const: tool_result }
+            tool_use_id: { type: string }
+            content:
+              oneOf:
+                - { type: string }
+                - { type: array, items: { type: object, properties: { type: { const: text }, text: { type: string } } } }
+        - type: object
+          required: [type]
+          description: Earlier thinking is skipped, not shown to the model again.
+          properties: { type: { type: string, enum: [thinking, redacted_thinking] } }
+    Message:
+      type: object
+      properties:
+        id: { type: string }
+        type: { const: message }
+        role: { const: assistant }
+        model: { type: string }
+        content:
+          type: array
+          items:
+            oneOf:
+              - type: object
+                required: [type]
+                properties: { type: { const: thinking }, thinking: { type: string }, signature: { type: string } }
+              - type: object
+                required: [type, text]
+                properties: { type: { const: text }, text: { type: string } }
+              - type: object
+                required: [type, id, name, input]
+                properties: { type: { const: tool_use }, id: { type: string }, name: { type: string }, input: { type: object } }
+        stop_reason: { type: string, enum: [end_turn, max_tokens, tool_use] }
+        stop_sequence: { type: 'null' }
+        usage:
+          type: object
+          properties:
+            input_tokens: { type: integer }
+            output_tokens: { type: integer }
+        sidecar: { $ref: '#/components/schemas/AnsweredBy' }
+    AnthropicStreamEvent:
+      type: object
+      required: [event, data]
+      properties:
+        event:
+          type: string
+          enum: [message_start, content_block_start, content_block_delta, content_block_stop, message_delta, message_stop]
+        data:
+          type: string
+          contentMediaType: application/json
+          description: The event's JSON, in Anthropic's shape. `message_delta` also carries `sidecar`.
+
+    # ──────────── Errors ────────────
+    OpenAIError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [message, type]
+          properties:
+            message: { type: string }
+            type: { type: string, enum: [invalid_request_error, server_error] }
+            code: { type: string, examples: [insufficient_credit] }
+            retry_max_tokens: { type: [integer, 'null'], description: 'With `insufficient_credit`: the longest `max_tokens` that fits the credit providers extend you.' }
+    AnthropicErrorBody:
+      type: object
+      required: [type, error]
+      properties:
+        type: { const: error }
+        error:
+          type: object
+          required: [type, message]
+          properties:
+            type:
+              type: string
+              enum: [invalid_request_error, authentication_error, permission_error, not_found_error, request_too_large, rate_limit_error, overloaded_error, api_error]
+            message: { type: string }
+    SettingsError:
+      allOf:
+        - $ref: '#/components/schemas/OpenAIError'
+        - type: object
+          properties:
+            error:
+              type: object
+              properties:
+                errors: { type: array, items: { type: string }, description: 'What is wrong with each setting.' }
+
+    # ──────────── Node ────────────
+    ApiKeyLimits:
+      type: object
+      description: Every limit is optional.
+      properties:
+        requests_per_minute: { type: integer, minimum: 1, description: 'Requests let in over any 60 seconds; past it, 429 with `Retry-After`.' }
+        tokens_per_day: { type: integer, minimum: 1, description: 'Tokens read and written per UTC day; replies are cut to what is left.' }
+        max_price_per_million: { $ref: '#/components/schemas/BaseUnits' }
+        models: { type: array, items: { type: string }, description: 'Model names, ids or listings the key may name, written exactly.' }
+    PipelineStart:
+      type: object
+      description: Options for a GPU pipeline swarm. All are optional.
+      properties:
+        model: { type: string, description: 'Hugging Face repository of the model.' }
+        model_dir: { type: string, description: 'Local snapshot folder of the model.' }
+        helpers: { type: array, items: { $ref: '#/components/schemas/PeerId' }, description: 'Paired machines to use as stages (alias: `helper_peers`).' }
+        use_public_swarm: { type: boolean, description: 'Also use public swarm helpers (alias: `pipeline_swarm`, `swarm`).' }
+        standby_helpers: { type: array, items: { $ref: '#/components/schemas/PeerId' }, description: 'Helpers held in reserve.' }
+        draft_dir: { type: string, description: 'A draft model for speculative decoding.' }
+        backend: { type: string, description: 'Stage backend, e.g. `mlx` or `torch`.' }
+        wire_dtype: { type: string, description: 'Activation precision on the wire, e.g. `bf16`, `mxfp8`, `int8`, `int4`.' }
+        speculative_mode: { type: string, description: 'Speculative decoding mode, e.g. MTP or EAGLE-3.' }
+      additionalProperties: true
+    SettingsUpdate:
+      type: object
+      description: Any subset of the settings. The main ones are listed; see `docs/settings.md` for all.
+      additionalProperties: true
+      properties:
+        nickname: { type: string, maxLength: 24 }
+        engines: { type: array, items: { type: string, format: uri } }
+        engine_keys: { type: object, additionalProperties: { type: string }, description: 'Bearer keys by engine URL; `""` removes one.' }
+        engine_paths: { type: object, additionalProperties: { type: object, additionalProperties: { type: string } } }
+        shared_models: { type: array, maxItems: 256, items: { type: string } }
+        public_override: { type: array, items: { type: string } }
+        share_new_models: { type: boolean }
+        public_network: { type: boolean }
+        model_base_prices: { type: object, additionalProperties: { type: object, properties: { input: { $ref: '#/components/schemas/BaseUnits' }, output: { $ref: '#/components/schemas/BaseUnits' } } } }
+        model_sizes: { type: object, additionalProperties: { type: integer, minimum: 1 } }
+        model_sources: { type: object, additionalProperties: { type: string } }
+        model_quantizations: { type: object, additionalProperties: { type: string } }
+        price_floor: { type: number, minimum: 0 }
+        price_ceiling: { type: number, minimum: 0 }
+        max_price: { type: number, exclusiveMinimum: 0 }
+        price_cap_per_million: { $ref: '#/components/schemas/BaseUnits' }
+        newcomer_credit: { $ref: '#/components/schemas/BaseUnits' }
+        receipt_credit_cap: { $ref: '#/components/schemas/BaseUnits' }
+        newcomer_credit_budget: { $ref: '#/components/schemas/BaseUnits' }
+        max_tokens: { type: integer, minimum: 1 }
+        max_concurrent: { type: integer, minimum: 1 }
+        license_lookup: { type: boolean }
+        moderation_model: { type: string }
+        peer_images: { type: boolean }
+        spot_check_every: { type: integer, minimum: 0 }
+        spot_checks_per_minute: { type: integer, minimum: 0, maximum: 60 }
+        nostr_relays: { type: array, items: { type: string } }
+        dht_bootstrap: { type: array, items: { type: string } }
+        iroh_relays: { type: array, items: { type: string } }
+        privacy_relay_only: { type: boolean }
+        api_listen: { type: string, examples: ['127.0.0.1:8090'] }
+        accept_payments: { type: boolean }
+        pay_automatically: { type: boolean }
+        payment_facilitator: { type: string }
+        payment_rpc_url: { type: string }
+        payment_max_per_payment: { type: integer, minimum: 0 }
+        payment_max_per_day: { type: integer, minimum: 0 }
+        share_when_idle: { type: boolean }
+        idle_minutes: { type: integer, minimum: 1 }
+        share_on_ac_only: { type: boolean }
+        start_at_login: { type: boolean }
+        auto_update: { type: boolean }
+        cluster_helper: { type: boolean }
+        cluster_interface: { type: string }
+        cluster_network_trusted: { type: boolean }
+    State:
+      type: object
+      description: |
+        Everything the page draws. Large and still growing; the main properties are listed and the
+        rest are allowed. Amounts of credit are base units.
+      additionalProperties: true
+      properties:
+        peer_id: { $ref: '#/components/schemas/PeerId' }
+        settings: { type: object, additionalProperties: true, description: 'The settings in force (keys never shown back).' }
+        engines:
+          type: array
+          description: Each engine and its models, with `shared`, `shared_publicly`, `capabilities`, `license`, `price` and more.
+          items: { type: object, additionalProperties: true }
+        network_models: { type: array, items: { type: object, additionalProperties: true }, description: 'Each exact model peers serve, with its offers, lowest and typical price.' }
+        network_listings: { type: array, items: { type: object, additionalProperties: true }, description: 'Copies of one model gathered by repository, with `listing_id`, `copies`, `price_range`.' }
+        local_listings: { type: array, items: { type: object, additionalProperties: true } }
+        peers: { type: array, items: { type: object, additionalProperties: true }, description: 'Connected peers with `standing`, `credit`, `connection`, `found_by`.' }
+        route_sorts: { type: array, items: { type: string } }
+        receipts_held: { type: integer }
+        activity: { type: object, additionalProperties: true }
+        downloads: { type: array, items: { type: object, additionalProperties: true } }
+        api_keys: { type: object, additionalProperties: true }
+        moderation: { type: object, additionalProperties: true }
+        wanted: { type: array, items: { type: object, additionalProperties: true } }
+        shell: { type: [object, 'null'], additionalProperties: true, description: 'Desktop app details; `null` for a CLI node.' }
