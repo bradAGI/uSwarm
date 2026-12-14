@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import { createServer } from 'node:net';
+import type { AddressInfo } from 'node:net';
 import { join as joinPath } from 'node:path';
 
 import { EndpointAddr, EndpointTicket, SecretKey } from '@number0/iroh';
@@ -29,12 +30,20 @@ function publicPlace(address) {
   return { channel: PUBLIC_CHANNEL, self: getPublicKey(secretKey), announcement: announcer(secretKey, PUBLIC_CHANNEL, address) };
 }
 
+interface JoinOptions {
+  nostrRelays?: string[];
+  dhtBootstrap?: string[];
+  identity?: any;
+  admits?: (peerId: string) => boolean;
+  mayIntroduce?: (peerId: string, otherPeerId: string) => boolean;
+}
+
 // A member of the swarm that records what the layer above would see. It uses no iroh relay, and only the discovery it is given.
-async function join(t, { nostrRelays = [], dhtBootstrap = [], identity: given, admits, mayIntroduce } = {}) {
+async function join(t, { nostrRelays = [], dhtBootstrap = [], identity: given, admits, mayIntroduce }: JoinOptions = {}) {
   const identity = given ?? await newIdentity();
   const path = joinPath(await scratchDir(), 'peers.json');
-  const member = new EventEmitter();
-  const links = new Set();
+  const member: EventEmitter & { lost?: number } = new EventEmitter();
+  const links = new Set<any>();
   const met = new Set(); // the id of every peer that ever authenticated
   const inbox = [];
   const swarm = await joinSwarm({
@@ -143,7 +152,7 @@ test('a node that leaves while a relay has yet to answer its connection leaves q
   }).listen(0, '127.0.0.1');
   t.after(() => silent.close());
   await once(silent, 'listening');
-  const bulletin = joinBulletin({ relays: [`ws://127.0.0.1:${silent.address().port}`], places: () => [publicPlace(() => 'an address')], onAddress() {} });
+  const bulletin = joinBulletin({ relays: [`ws://127.0.0.1:${(silent.address() as AddressInfo).port}`], places: () => [publicPlace(() => 'an address')], onAddress() {} });
   const [socket] = await once(reached, 'socket');
   // An error nobody listens for would end the process, and with it this test.
   bulletin.stop();

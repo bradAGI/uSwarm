@@ -115,16 +115,16 @@ test('a download can be canceled, and the page downloads a starter model with it
   await download.waitFor();
   // Every amount the progress bar shows on the way.
   await page.evaluate(() => {
-    window.shownProgress = new Set();
+    (window as any).shownProgress = new Set();
     new MutationObserver(() => {
       const bar = document.querySelector('[data-starter-progress]');
-      if (bar) window.shownProgress.add(Number(bar.dataset.starterProgress));
+      if (bar) (window as any).shownProgress.add(Number((bar as HTMLElement).dataset.starterProgress));
     }).observe(document.querySelector('#models-empty'), { childList: true, subtree: true });
   });
   await download.click();
   await page.locator('#models-tbody tr').waitFor({ timeout: TIMEOUT_MS });
 
-  const shown = await page.evaluate(() => [...window.shownProgress]);
+  const shown = await page.evaluate(() => [...(window as any).shownProgress]);
   assert.ok(shown.some(bytes => bytes > 0 && bytes < MODEL.size_bytes), JSON.stringify(shown));
   assert.deepEqual(await ollamaModels(), [MODEL.name]);
   assert.deepEqual((await settings()).engines, [engineUrl]);

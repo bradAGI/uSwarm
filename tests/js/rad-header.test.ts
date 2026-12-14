@@ -15,14 +15,15 @@ const { createdBy: CREATED_BY, encodings: ENCODINGS } = MOE;
 const { n_ctx_train: CONTEXT, n_expert: EXPERTS, n_expert_used: EXPERTS_USED } = MOE.metadata;
 // MOE_RAD's encodings, in its order.
 const [INT8, CODEBOOK4, BF16] = [0, 1, 2];
-const TRUNK = MOE.entries.filter(entry => entry.expert === undefined);
-const EXPERT_ENTRIES = MOE.entries.filter(entry => entry.expert !== undefined);
+type RadEntry = { name: string; encoding: number; shape: number[]; expert?: number };
+const TRUNK = (MOE.entries as RadEntry[]).filter(entry => entry.expert === undefined);
+const EXPERT_ENTRIES = (MOE.entries as RadEntry[]).filter(entry => entry.expert !== undefined);
 assert.ok([INT8, CODEBOOK4, BF16].every(i => MOE.entries.some(entry => entry.encoding === i)));
 assert.deepEqual(EXPERT_ENTRIES.map(entry => entry.encoding), EXPERT_ENTRIES.map(() => CODEBOOK4));
 const elementsOf = shape => shape.reduce((product, n) => product * n, 1);
 const parametersOf = entries => entries.reduce((sum, entry) => sum + elementsOf(entry.shape), 0);
 
-async function written(spec = MOE) {
+async function written(spec: any = MOE) {
   const path = join(await scratchDir(), 'model.rad');
   return { path, ...(await writtenRad(path, spec)) };
 }
@@ -145,7 +146,7 @@ test('counts a hostile file declares are checked against the file before anythin
     }
   }
   // A table placed past the end of the file, or a string blob longer than the file.
-  for (const [field, value] of [['dir_off', 2n ** 62n], ['str_bytes', 2n ** 62n], ['enc_off', 2n ** 64n - 8n]]) {
+  for (const [field, value] of [['dir_off', 2n ** 62n], ['str_bytes', 2n ** 62n], ['enc_off', 2n ** 64n - 8n]] as [string, bigint][]) {
     const { path } = await written();
     await patched(path, RAD_HEADER[field], value);
     await assert.rejects(readRad(path), RadError, field);

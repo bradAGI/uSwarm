@@ -254,7 +254,7 @@ test('cluster tunnel auth timeout is a hard wall-clock deadline against slow-tri
   try {
     const port = Number(tunnel.address.split(':')[1]);
     const started = performance.now();
-    await new Promise(resolve => {
+    await new Promise<void>(resolve => {
       const sock = connect(port, '127.0.0.1');
       const trickler = setInterval(() => { if (!sock.destroyed) sock.write(Buffer.from([0x41])); }, 40);
       sock.on('close', () => { clearInterval(trickler); resolve(); });
@@ -269,9 +269,9 @@ test('cluster tunnel auth timeout is a hard wall-clock deadline against slow-tri
 
 test('HTTP API blocks cross-origin GET and Sec-Fetch-Site: cross-site requests and sets CORP/Referrer-Policy', async t => {
   const node = await startNode(t, ALONE);
-  const crossOriginGet = await request(node, 'GET', '/api/state', undefined, { Origin: 'https://evil.example' });
+  const crossOriginGet = await request(node, 'GET', '/api/state', undefined, { Origin: 'https://evil.example' } as any);
   assert.equal(crossOriginGet.status, 403);
-  const crossSiteGet = await request(node, 'GET', '/api/state', undefined, { 'Sec-Fetch-Site': 'cross-site' });
+  const crossSiteGet = await request(node, 'GET', '/api/state', undefined, { 'Sec-Fetch-Site': 'cross-site' } as any);
   assert.equal(crossSiteGet.status, 403);
 
   const ok = await fetch(`${node.url}/api/state`);

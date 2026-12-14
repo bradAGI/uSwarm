@@ -36,9 +36,11 @@ const WEATHER_TOOL = {
 const WEATHER_QUESTION = { role: 'user', content: 'What is the weather in Paris right now? Use the tool.' };
 const WEATHER_REPORT = JSON.stringify({ temperature_c: 18, sky: 'clear' });
 
-const openai = node => new OpenAI({ baseURL: `${node.url}/v1`, apiKey: 'unused' });
+// The node's answers carry fields the SDKs' types do not name (`sidecar`, `reasoning_content`), and the
+// requests here carry OpenRouter's and the node's own, so the clients are untyped.
+const openai = (node): any => new OpenAI({ baseURL: `${node.url}/v1`, apiKey: 'unused' });
 // Anthropic's SDK adds /v1 itself.
-const anthropic = node => new Anthropic({ baseURL: node.url, apiKey: 'unused' });
+const anthropic = (node): any => new Anthropic({ baseURL: node.url, apiKey: 'unused' });
 
 const receiptsIn = async dataDir => (await readFile(join(dataDir, 'receipts.jsonl'), 'utf8')).trimEnd().split('\n').map(line => JSON.parse(line));
 
@@ -49,7 +51,7 @@ async function pair(t, engine, providerSettings = {}) {
   const [providerDir, consumerDir] = [await scratchDir(), await scratchDir()];
   const provider = await startNode(t, { ...swarm, ...sharing(engine), ...providerSettings }, providerDir);
   const consumer = await startNode(t, swarm, consumerDir);
-  const [{ price }] = (await stateWhen(consumer, state => state.network_models.length > 0)).network_models;
+  const [{ price }] = (await stateWhen(consumer, state => state.network_models.length > 0) as any).network_models;
   return { provider, consumer, providerDir, consumerDir, price, booked: 0, receipts: 0 };
 }
 
@@ -61,7 +63,7 @@ async function agreed(nodes, credits) {
   nodes.receipts += 1;
   // Waited for until it is there or past it, so that a booking that differs fails rather than waits.
   for (const [node, side] of [[nodes.provider, 'served'], [nodes.consumer, 'used']]) {
-    const { totals, receipts_held: held } = await stateWhen(node, state => state.totals[side] >= nodes.booked && state.receipts_held >= nodes.receipts);
+    const { totals, receipts_held: held } = await stateWhen(node, state => state.totals[side] >= nodes.booked && state.receipts_held >= nodes.receipts) as any;
     assert.deepEqual([totals[side], held], [nodes.booked, nodes.receipts], side);
   }
   const [given, kept] = [(await receiptsIn(nodes.providerDir)).at(-1), (await receiptsIn(nodes.consumerDir)).at(-1)];
@@ -71,7 +73,7 @@ async function agreed(nodes, credits) {
 
 // The same, for an answer whose credits the client's SDK does not pass on: the consumer's books say what they were.
 async function agreedOnNext(nodes) {
-  const { totals } = await stateWhen(nodes.consumer, state => state.totals.used > nodes.booked);
+  const { totals } = await stateWhen(nodes.consumer, state => state.totals.used > nodes.booked) as any;
   await agreed(nodes, totals.used - nodes.booked);
 }
 
@@ -87,7 +89,7 @@ function billedChat(nodes, body, { text = '', reasoning = '', calls = [] }, usag
 const routes = nodes => [['local', nodes.provider], ['peer', nodes.consumer]];
 
 test('OpenAI SDK: a tool-call round trip whole and streamed, legacy completions and JSON output, locally and through a peer', { timeout: TIMEOUT_MS, skip: needs(TOOL_MODEL, 'SIDECAR_TOOL_MODEL') }, async t => {
-  const engine = await ENGINES['llama-server'](t, TOOL_MODEL, { alias: ALIAS, options: ['--jinja'] });
+  const engine = await ENGINES['llama-server'](t, TOOL_MODEL, { alias: ALIAS, options: ['--jinja'] } as any);
   const nodes = await pair(t, engine);
   const listed = await openai(nodes.consumer).models.list();
   assert.deepEqual(listed.data.map(model => [model.id, model.owned_by, model.sidecar.capabilities]), [[engine.model, 'network', ['chat', 'completions', 'tools']]]);
@@ -150,7 +152,7 @@ test('OpenAI SDK: a tool-call round trip whole and streamed, legacy completions 
 });
 
 test('Anthropic SDK: tool use and its result, the exact event stream, models and errors, locally and through a peer', { timeout: TIMEOUT_MS, skip: needs(TOOL_MODEL, 'SIDECAR_TOOL_MODEL') }, async t => {
-  const engine = await ENGINES['llama-server'](t, TOOL_MODEL, { alias: ALIAS, options: ['--jinja'] });
+  const engine = await ENGINES['llama-server'](t, TOOL_MODEL, { alias: ALIAS, options: ['--jinja'] } as any);
   const nodes = await pair(t, engine);
   const tool = { name: WEATHER_TOOL.function.name, description: WEATHER_TOOL.function.description, input_schema: WEATHER_TOOL.function.parameters };
   const question = { role: 'user', content: [{ type: 'text', text: WEATHER_QUESTION.content }] };
@@ -192,9 +194,9 @@ test('Anthropic SDK: tool use and its result, the exact event stream, models and
   assert.deepEqual(models.data.map(model => [model.type, model.id]), [['model', engine.model]]);
   assert.equal((await request(nodes.consumer, 'GET', '/v1/models')).body.object, 'list');
   // A request without max_tokens is refused, in Anthropic's error shape; an x-api-key header is accepted and ignored.
-  await assert.rejects(anthropic(nodes.consumer).messages.create({ model: engine.model, messages: [question] }), error => error.status === 400 && error.error.error.type === 'invalid_request_error');
+  await assert.rejects(anthropic(nodes.consumer).messages.create({ model: engine.model, messages: [question] }), (error => error.status === 400 && error.error.error.type === 'invalid_request_error') as (error: any) => boolean);
   const keyed = await request(nodes.provider, 'POST', '/v1/messages', { model: engine.model, max_tokens: 4, messages: [{ role: 'user', content: 'Hi' }] },
-    { 'Content-Type': 'application/json', 'x-api-key': 'sk-anything', 'anthropic-version': '2023-06-01' });
+    { 'Content-Type': 'application/json', 'x-api-key': 'sk-anything', 'anthropic-version': '2023-06-01' } as any);
   assert.equal(keyed.status, 200, JSON.stringify(keyed.body));
   assert.equal(keyed.body.type, 'message');
 });
@@ -222,7 +224,7 @@ test('embeddings come back the same from the node\'s engine and from a peer, in 
   const [listed] = (await openai(nodes.consumer).models.list()).data;
   assert.ok(listed.sidecar.capabilities.includes('embeddings'), JSON.stringify(listed.sidecar));
 
-  const vectors = {};
+  const vectors: Record<string, number[][]> = {};
   for (const [where, node] of routes(nodes)) {
     // Each answer through a peer is billed for every input it embedded, as prompt tokens.
     const embedded = async asked => {
@@ -285,12 +287,12 @@ test('both SDKs pass OpenRouter\'s routing fields and fallback models through, r
 
   // A per-image limit of OpenRouter's has nothing here to hold to: refused, never ignored.
   const perImage = { ...asked, provider: { max_price: { prompt: 1, image: 0.01 } } };
-  await assert.rejects(openai(nodes.consumer).chat.completions.create(perImage), error => error.status === 400 && /image and request prices/.test(error.message));
-  await assert.rejects(anthropic(nodes.consumer).messages.create(perImage), error => error.status === 400 && error.error.error.type === 'invalid_request_error');
+  await assert.rejects(openai(nodes.consumer).chat.completions.create(perImage), (error => error.status === 400 && /image and request prices/.test(error.message)) as (error: any) => boolean);
+  await assert.rejects(anthropic(nodes.consumer).messages.create(perImage), (error => error.status === 400 && error.error.error.type === 'invalid_request_error') as (error: any) => boolean);
   // A route that leaves no provider finds none, in each API's own error shape.
   const nobody = { ...asked, provider: { max_price: atThePeg({ ...nodes.price, output: nodes.price.output - 1 }) } };
-  await assert.rejects(openai(nodes.consumer).chat.completions.create(nobody), error => error.status === 404);
-  await assert.rejects(anthropic(nodes.consumer).messages.create(nobody), error => error.status === 404 && error.error.error.type === 'not_found_error');
+  await assert.rejects(openai(nodes.consumer).chat.completions.create(nobody), (error => error.status === 404) as (error: any) => boolean);
+  await assert.rejects(anthropic(nodes.consumer).messages.create(nobody), (error => error.status === 404 && error.error.error.type === 'not_found_error') as (error: any) => boolean);
 });
 
 test('a provider refuses what its model cannot do with a typed refusal, and the asker never sends what no provider offers', { timeout: TIMEOUT_MS }, async t => {
@@ -298,7 +300,7 @@ test('a provider refuses what its model cannot do with a typed refusal, and the 
   const relay = await startRelay(t);
   const provider = await startNode(t, { ...ALONE, nostr_relays: [relay.url], ...sharing(engine) });
   const consumer = await startNode(t, { ...ALONE, nostr_relays: [relay.url] });
-  const [seen] = (await stateWhen(consumer, state => state.network_models.length > 0)).network_models;
+  const [seen] = (await stateWhen(consumer, state => state.network_models.length > 0) as any).network_models;
   // The tiny model chats and completes, but its engine was not started to embed or to read images.
   assert.deepEqual(seen.capabilities, ['chat', 'completions', 'tools']);
   const refused = await request(consumer, 'POST', '/v1/embeddings', { model: MODEL_ID, input: 'x' });
@@ -306,8 +308,8 @@ test('a provider refuses what its model cannot do with a typed refusal, and the 
 
   // A peer that sends one anyway is told why, in words the asker matches.
   const peer = await joinAsPeer(t, relay.url);
-  await peer.until(() => [...peer.links].some(link => link.remotePeerId === provider.sidecar.peerId));
-  const link = [...peer.links].find(each => each.remotePeerId === provider.sidecar.peerId);
+  await peer.until(() => [...peer.links as Set<any>].some(link => link.remotePeerId === provider.sidecar.peerId));
+  const link = [...peer.links as Set<any>].find(each => each.remotePeerId === provider.sidecar.peerId);
   await peer.until(() => peer.inbox.some(message => message.type === 'catalog' && message.models.length));
   const { model_id, price } = peer.inbox.findLast(message => message.type === 'catalog').models[0];
   const answerTo = async (job_id, asked) => {
@@ -348,7 +350,7 @@ function pngDataUrl(size, [r, g, b] = [255, 0, 0]) {
 }
 
 test('a vision model reads an image sent through a peer that takes images, billed at the flat image charge, and a peer that does not refuses it', { timeout: TIMEOUT_MS, skip: needs(VISION_MODEL && VISION_MMPROJ, 'SIDECAR_VISION_MODEL and SIDECAR_VISION_MMPROJ') }, async t => {
-  const engine = await ENGINES['llama-server'](t, VISION_MODEL, { alias: ALIAS, options: ['--mmproj', VISION_MMPROJ] });
+  const engine = await ENGINES['llama-server'](t, VISION_MODEL, { alias: ALIAS, options: ['--mmproj', VISION_MMPROJ] } as any);
   const nodes = await pair(t, engine, { peer_images: true });
   const red = pngDataUrl(32);
   const asked = { model: engine.model, max_tokens: 8, temperature: 0, messages: [{ role: 'user', content: [{ type: 'text', text: 'What color is this image? One word.' }, { type: 'image_url', image_url: { url: red } }] }] };
@@ -374,7 +376,7 @@ test('a vision model reads an image sent through a peer that takes images, bille
   assert.deepEqual([refused.status, refused.body.error.message], [400, 'No peer that serves this model says it can do what the request needs (chat, images)']);
   const peer = await joinAsPeer(t, nodes.consumer.sidecar.state().settings.nostr_relays[0]);
   await peer.until(() => peer.inbox.some(message => message.type === 'catalog' && message.models.length));
-  const link = [...peer.links].find(each => each.remotePeerId === nodes.provider.sidecar.peerId);
+  const link = [...peer.links as Set<any>].find(each => each.remotePeerId === nodes.provider.sidecar.peerId);
   const { model_id, price } = peer.inbox.findLast(message => message.type === 'catalog' && message.models.length).models[0];
   link.send({ type: 'request', job_id: 'look', model_id, price, nonce: 'nonce-look', request: inferenceRequest({ kind: 'chat', ...asked }) });
   await peer.until(() => peer.inbox.some(message => message.type === 'response' && message.job_id === 'look'));
@@ -431,7 +433,7 @@ async function thinksApart(t, engine) {
 }
 
 test('a thinking model under llama-server thinks apart from its answer, locally and through a peer, and answers directly when asked not to think', { timeout: TIMEOUT_MS, skip: needs(THINKING_MODEL, 'SIDECAR_THINKING_MODEL') }, async t => {
-  await thinksApart(t, await ENGINES['llama-server'](t, THINKING_MODEL, { alias: ALIAS, options: ['--jinja', '--reasoning-format', 'deepseek'] }));
+  await thinksApart(t, await ENGINES['llama-server'](t, THINKING_MODEL, { alias: ALIAS, options: ['--jinja', '--reasoning-format', 'deepseek'] } as any));
 });
 
 test('a thinking model under MLX thinks apart from its answer, locally and through a peer, and answers directly when asked not to think', { timeout: TIMEOUT_MS, skip: !ON_APPLE_SILICON && 'MLX runs on Apple Silicon only' }, async t => {

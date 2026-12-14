@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { connect, createServer } from 'node:net';
+import type { AddressInfo, Socket } from 'node:net';
 
 import { CHALLENGE_BYTES, listenTunnel, openTunnel } from '../../server/cluster/cluster-tunnel.ts';
 
@@ -11,7 +12,7 @@ const TOKEN = randomBytes(32).toString('hex');
 
 // A real TCP service that sends back whatever it receives, standing where rpc-server would.
 async function echoServer(t) {
-  const sockets = new Set();
+  const sockets = new Set<Socket>();
   const server = createServer(socket => {
     sockets.add(socket);
     socket.on('close', () => sockets.delete(socket));
@@ -22,7 +23,7 @@ async function echoServer(t) {
     for (const socket of sockets) socket.destroy();
     server.close();
   });
-  return { port: server.address().port, connections: () => sockets.size };
+  return { port: (server.address() as AddressInfo).port, connections: () => sockets.size };
 }
 
 // Writes `bytes` through a connection to 127.0.0.1:`port` and resolves to what comes back before it closes.

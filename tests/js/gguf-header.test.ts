@@ -48,7 +48,7 @@ test('the tensor type most tensors of a file have is the one llama-quantize chos
   const [F32, Q8_0, BF16] = [0, 8, 30];
   const dir = await scratchDir();
   assert.equal((await readGguf(MODEL)).common_tensor_type, F32);
-  for (const [type, tensorType, fileType] of [['Q8_0', Q8_0, 7], ['BF16', BF16, 32]]) {
+  for (const [type, tensorType, fileType] of [['Q8_0', Q8_0, 7], ['BF16', BF16, 32]] as [string, number, number][]) {
     const path = join(dir, `${type}.gguf`);
     await run('llama-quantize', [MODEL, path, type]);
     const header = await readGguf(path);
@@ -68,7 +68,7 @@ test('the tensor type most tensors of a file have is the one llama-quantize chos
 // A mixture-of-experts model in the shape llama.cpp writes one: each layer's experts stacked
 // in one tensor per projection, beside a router and weights every token goes through.
 const EXPERTS = 8;
-const MOE_TENSORS = [
+const MOE_TENSORS: [string, number][] = [
   ['token_embd.weight', 4096],
   ['blk.0.attn_q.weight', 1024],
   ['blk.0.ffn_gate_inp.weight', 64],
@@ -88,7 +88,7 @@ async function moeModel(metadata, tensors = MOE_TENSORS) {
   const path = join(await scratchDir(), 'moe.gguf');
   const sizes = await writtenGguf(path, { metadata: { 'general.architecture': 'moe-test', 'general.name': 'MoE', ...metadata }, tensors });
   // The bytes of expert weights, in all and by layer.
-  const expertBytes = layer => [...sizes].filter(([name]) => isExpertTensor(name) && (layer === undefined || layerOf(name) === layer)).reduce((sum, [, bytes]) => sum + bytes, 0);
+  const expertBytes = (layer => [...sizes as Map<string, number>].filter(([name]) => isExpertTensor(name) && (layer === undefined || layerOf(name) === layer)).reduce((sum, [, bytes]) => sum + bytes, 0)) as (layer?: number) => number;
   return { path, expertBytes };
 }
 
@@ -119,7 +119,7 @@ test('experts kept one tensor each, as older files keep them, count the same', a
   const stacked = MOE_TENSORS.filter(([name]) => !name.includes('gate_up'));
   const split = stacked.flatMap(([name, elements]) => (isExpertTensor(name)
     ? Array.from({ length: EXPERTS }, (_, expert) => [name.replace('_exps.weight', `.${expert}.weight`), elements / EXPERTS])
-    : [[name, elements]]));
+    : [[name, elements]])) as [string, number][];
   const merged = await readGguf((await moeModel({ 'moe-test.expert_count': EXPERTS, 'moe-test.expert_used_count': 2 }, stacked)).path);
   const legacy = await readGguf((await moeModel({ 'moe-test.expert_count': EXPERTS, 'moe-test.expert_used_count': 2 }, split)).path);
   assert.equal(legacy.file_bytes - legacy.active_bytes, merged.file_bytes - merged.active_bytes);
@@ -256,5 +256,5 @@ test('a safetensors file whose JSON header is null yields null instead of throwi
   const len = Buffer.alloc(8);
   len.writeBigUInt64LE(BigInt(payload.length));
   await writeFile(join(dir, 'model.safetensors'), Buffer.concat([len, payload]));
-  assert.equal(await countWeights(dir), null);
+  assert.equal(await (countWeights as (dir: string, quantization?: unknown) => Promise<unknown>)(dir), null);
 });

@@ -64,7 +64,7 @@ test('cluster settings start off, accept only what is safe to act on, and hold t
     ['cluster_interface', '0.0.0.0'], ['cluster_interface', '::'], ['cluster_interface', 'my-laptop.local'],
     ['cluster_model', 'relative/model.gguf'], ['cluster_model', 42],
     ['cluster_helper', 'yes'],
-  ]) await assert.rejects(settings.update({ [key]: bad }), refusedFor(key), `${key}: ${JSON.stringify(bad)}`);
+  ] as [string, unknown][]) await assert.rejects(settings.update({ [key]: bad }), refusedFor(key), `${key}: ${JSON.stringify(bad)}`);
 
   // Helping needs a chosen interface and the owner's word that the network is trusted.
   await assert.rejects(settings.update({ cluster_helper: true }), refusedFor('cluster_interface,cluster_network_trusted'));
@@ -234,8 +234,8 @@ test('a peer that is not one of the owner\'s machines is refused, cannot pair wi
   const helper = await startMachine(t, relay);
   assert.equal((await request(helper, 'PUT', '/api/settings', HELPING)).status, 200);
   const stranger = await joinAsPeer(t, relay.url);
-  await stranger.until(() => [...stranger.links].some(link => link.remotePeerId === helper.peerId));
-  const link = [...stranger.links].find(each => each.remotePeerId === helper.peerId);
+  await stranger.until(() => [...stranger.links as Set<any>].some(link => link.remotePeerId === helper.peerId));
+  const link = [...stranger.links as Set<any>].find(each => each.remotePeerId === helper.peerId);
   const answer = async message => {
     link.send({ type: 'cluster', ...message });
     await stranger.until(() => stranger.inbox.some(m => m.type === 'cluster_reply' && m.request_id === message.request_id));

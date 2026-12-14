@@ -72,7 +72,7 @@ test('whatever the node can say of a quantization crosses the wire unchanged, an
     { label: 'Q4', bits: 0, scheme: 'int' }, { label: 'Q4', bits: 4.5, scheme: 'int' }, { label: 'Q4', bits: 33, scheme: 'int' }, { label: 'Q4', bits: '4', scheme: 'int' },
     { label: 'Q4', bits: 4, scheme: 'uint' }, { label: 'Q4', bits: 4, scheme: ['int'] }, { label: ['Q4'], bits: 4, scheme: 'int' }, { label: 'Q4', bits: 4 },
   ]) assert.equal(normalizeQuantization(bad), null, JSON.stringify(bad));
-  assert.deepEqual([statedQuantization('Q4_K_M'), statedQuantization('q4_k_m'), statedQuantization('constructor'), statedQuantization(['Q4_K_M'])], [ggufQuantization(FTYPE.MOSTLY_Q4_K_M), null, null, null]);
+  assert.deepEqual([statedQuantization('Q4_K_M'), statedQuantization('q4_k_m'), statedQuantization('constructor'), statedQuantization(['Q4_K_M'])], [(ggufQuantization as (fileType: number, commonType?: number) => unknown)(FTYPE.MOSTLY_Q4_K_M), null, null, null]);
 });
 
 test('weights stored one way are that quantization, and weights stored several ways say they are mixed instead of claiming one width', () => {

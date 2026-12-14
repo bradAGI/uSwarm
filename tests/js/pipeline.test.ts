@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createServer } from 'node:http';
 import { connect as connectSocket } from 'node:net';
+import type { AddressInfo } from 'node:net';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -375,12 +376,12 @@ test('pipeline-shards downloads ONLY the shards covering a helper stage [start, 
     res.writeHead(200);
     res.end(files[name]);
   });
-  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  await new Promise<void>(r => srv.listen(0, '127.0.0.1', r));
   t.after(() => new Promise(r => {
     srv.closeAllConnections?.();
     srv.close(r);
   }));
-  const origin = `http://127.0.0.1:${srv.address().port}`;
+  const origin = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
 
   const dest = await mkdtemp(join(tmpdir(), 'sidecar-shards-'));
   t.after(() => rm(dest, { recursive: true, force: true }));
@@ -821,7 +822,7 @@ finally:
     env: {
       PATH: '', // Proves openssl CLI is never invoked!
       SIDECAR_TLS_CERT_PEM: certPem,
-      SIDECAR_TLS_KEY_PEM: keyPem,
+      SIDECAR_TLS_KEY_PEM: keyPem as string,
     },
     timeout: 15_000,
   });
@@ -847,10 +848,10 @@ test('pipeline-env: detects RTX 3090 on Windows, MLX on Apple Silicon, picks uv 
   const win3090 = await detectPipelineHardware({
     platform: 'win32',
     arch: 'x64',
-    exec: async bin => {
+    exec: (async bin => {
       if (bin === 'nvidia-smi') return { stdout: 'NVIDIA GeForce RTX 3090\n' };
       throw new Error('not found');
-    },
+    }) as any,
   });
   assert.equal(win3090.profile, 'cuda');
   assert.match(win3090.label, /RTX 3090/);
@@ -870,11 +871,11 @@ test('pipeline-env: detects RTX 3090 on Windows, MLX on Apple Silicon, picks uv 
       dataDir: dir,
       platform: 'win32',
       arch: 'x64',
-      exec: async bin => {
+      exec: (async bin => {
         if (bin === 'nvidia-smi') return { stdout: 'NVIDIA GeForce RTX 3090\n' };
         if (bin === 'uv.exe') return { stdout: 'uv 0.7.0\n' };
         throw new Error('not found');
-      },
+      }) as any,
       runner: async (bin, args) => {
         calls.push([bin, ...args]);
         if (args[0] === 'venv') {
@@ -898,7 +899,7 @@ test('pipeline-env: detects RTX 3090 on Windows, MLX on Apple Silicon, picks uv 
     assert.ok(calls.some(c => c[0] === 'uv.exe' && c.includes('torchao')));
 
     // Fresh manager probing the same dataDir discovers ready state immediately!
-    const reloaded = new PipelineEnvManager({ dataDir: dir, platform: 'win32', arch: 'x64', exec: async () => ({ stdout: 'NVIDIA GeForce RTX 3090\n' }) });
+    const reloaded = new PipelineEnvManager({ dataDir: dir, platform: 'win32', arch: 'x64', exec: (async () => ({ stdout: 'NVIDIA GeForce RTX 3090\n' })) as any });
     const probed = await reloaded.probe();
     assert.equal(probed.status, 'ready');
     assert.equal(probed.profile, 'cuda');
@@ -963,7 +964,7 @@ test('detect: discovers Windows llama-server.exe on arbitrary custom ports via t
   const found = await discoverRunningEngineCandidates({
     platform: 'win32',
     excludePorts: new Set([47600]),
-    exec: async bin => {
+    exec: (async bin => {
       if (bin === 'tasklist') {
         return {
           stdout: [
@@ -981,7 +982,7 @@ test('detect: discovers Windows llama-server.exe on arbitrary custom ports via t
           '  TCP    0.0.0.0:11435          0.0.0.0:0              LISTENING       5200',
         ].join('\r\n'),
       };
-    },
+    }) as any,
   });
   assert.deepEqual(found, [
     { name: 'llama-server', url: 'http://127.0.0.1:12345/v1' },
@@ -996,13 +997,13 @@ test('pipeline-env: reuses existing Windows CUDA Python automatically with zero 
       dataDir: dir,
       platform: 'win32',
       arch: 'x64',
-      exec: async (bin, args) => {
+      exec: (async (bin, args) => {
         if (bin === 'nvidia-smi') return { stdout: 'NVIDIA GeForce RTX 3090\n' };
         if (bin === 'python' && args[0] === '-c') {
           return { stdout: 'SIDECAR_PY_OK:C:\\Users\\friend\\miniconda3\\python.exe\r\n' };
         }
         throw new Error('not found');
-      },
+      }) as any,
     });
     const st = await envMgr.probe();
     assert.equal(st.status, 'ready');
@@ -1012,7 +1013,7 @@ test('pipeline-env: reuses existing Windows CUDA Python automatically with zero 
     const direct = await detectExistingPython({
       profile: 'cuda',
       platform: 'win32',
-      exec: async () => ({ stdout: 'SIDECAR_PY_OK:C:\\Py\\python.exe\n' }),
+      exec: (async () => ({ stdout: 'SIDECAR_PY_OK:C:\\Py\\python.exe\n' })) as any,
     });
     assert.equal(direct, 'C:\\Py\\python.exe');
   } finally {
@@ -1095,9 +1096,9 @@ test('Shard-Only Huge Model: Head & Public Helper NEVER download the full model 
     }
     res.writeHead(200).end(files[file]);
   });
-  await new Promise(r => hfServer.listen(0, '127.0.0.1', r));
+  await new Promise<void>(r => hfServer.listen(0, '127.0.0.1', r));
   t.after(() => new Promise(r => hfServer.close(r)));
-  const shardOrigin = `http://127.0.0.1:${hfServer.address().port}`;
+  const shardOrigin = `http://127.0.0.1:${(hfServer.address() as AddressInfo).port}`;
 
   const helper = await startNode(t, { ...ALONE, nostr_relays: [relay.url], nickname: 'ShardHelper', pipeline_public_helper: true }, undefined, {
     pipelineWorkerCommand: MOCK_WORKER,
@@ -1258,7 +1259,7 @@ test('Solo & Seed-First Swarm Start: starts immediately on 1 machine if model fi
     pipelineWorkerCommand: MOCK_WORKER,
     hfCacheDir: cacheDir,
   });
-  const promoted = await stateWhen(solo, s => s.pipeline.status === 'running' && s.pipeline.stages.length === 3);
+  const promoted: any = await stateWhen(solo, s => s.pipeline.status === 'running' && s.pipeline.stages.length === 3);
   assert.equal(promoted.pipeline.stages[1].peer_id, helper.sidecar.peerId);
   assert.equal(promoted.pipeline.shielded, true);
 });
@@ -1455,11 +1456,11 @@ test('pipeline-env: Linux NVIDIA auto-selects mlx[cuda12] / mlx[cuda13] + mlx-lm
   const linuxCuda12 = await detectPipelineHardware({
     platform: 'linux',
     arch: 'x64',
-    exec: async (bin, args) => {
+    exec: (async (bin, args) => {
       if (bin === 'nvidia-smi' && args.length > 0) return { stdout: 'NVIDIA L4\n' };
       if (bin === 'nvidia-smi') return { stdout: '| NVIDIA-SMI 550.90   Driver Version: 550.90   CUDA Version: 12.4 |\n' };
       throw new Error('not found');
-    },
+    }) as any,
   });
   assert.equal(linuxCuda12.profile, 'cuda');
   assert.ok(linuxCuda12.optionalPackages.includes('mlx[cuda12]'));
@@ -1468,11 +1469,11 @@ test('pipeline-env: Linux NVIDIA auto-selects mlx[cuda12] / mlx[cuda13] + mlx-lm
   const linuxCuda13 = await detectPipelineHardware({
     platform: 'linux',
     arch: 'x64',
-    exec: async (bin, args) => {
+    exec: (async (bin, args) => {
       if (bin === 'nvidia-smi' && args.length > 0) return { stdout: 'NVIDIA RTX 5090\n' };
       if (bin === 'nvidia-smi') return { stdout: '| NVIDIA-SMI 580.10   Driver Version: 580.10   CUDA Version: 13.0 |\n' };
       throw new Error('not found');
-    },
+    }) as any,
   });
   assert.ok(linuxCuda13.optionalPackages.includes('mlx[cuda13]'));
   assert.ok(linuxCuda13.optionalPackages.includes('mlx-lm'));
@@ -1483,12 +1484,12 @@ test('pipeline-env: Linux NVIDIA auto-selects mlx[cuda12] / mlx[cuda13] + mlx-lm
       dataDir: dir,
       platform: 'linux',
       arch: 'x64',
-      exec: async (bin, args) => {
+      exec: (async (bin, args) => {
         if (bin === 'nvidia-smi' && args.length > 0) return { stdout: 'NVIDIA L4\n' };
         if (bin === 'nvidia-smi') return { stdout: '| CUDA Version: 12.8 |\n' };
         if (bin === 'uv') return { stdout: 'uv 0.7.0\n' };
         throw new Error('not found');
-      },
+      }) as any,
       runner: async (bin, args) => {
         if (args[0] === 'venv') {
           const py = venvPythonPath(join(dir, 'pipeline-venv'), 'linux');
@@ -1506,7 +1507,7 @@ test('pipeline-env: Linux NVIDIA auto-selects mlx[cuda12] / mlx[cuda13] + mlx-lm
       dataDir: dir,
       platform: 'linux',
       arch: 'x64',
-      exec: async () => ({ stdout: 'NVIDIA L4\n' }),
+      exec: (async () => ({ stdout: 'NVIDIA L4\n' })) as any,
     });
     const probed = await reloaded.probe();
     assert.equal(probed.status, 'ready');
@@ -1539,13 +1540,13 @@ test('1-click local TP launcher: builds torch.distributed.run (NCCL) and mlx.dis
   });
   assert.ok(jaccl.command.includes('mlx.distributed_run'));
   assert.ok(jaccl.command.includes('jaccl'));
-  assert.equal(jaccl.env.MLX_METAL_FAST_SYNCH, '1');
-  assert.equal(jaccl.env.MLX_IBV_DEVICES, '/tmp/ibv.json');
+  assert.equal((jaccl.env as Record<string, string>).MLX_METAL_FAST_SYNCH, '1');
+  assert.equal((jaccl.env as Record<string, string>).MLX_IBV_DEVICES, '/tmp/ibv.json');
 
   const ring = buildLocalTpWorkerCommand({ command: base, backend: 'mlx', tpSize: 4 });
   assert.ok(ring.command.includes('ring'));
   assert.ok(ring.command.includes('4'));
-  assert.equal(ring.env.SIDECAR_MLX_TP_BACKEND, 'ring');
+  assert.equal((ring.env as Record<string, string>).SIDECAR_MLX_TP_BACKEND, 'ring');
 });
 
 test('recommendedMicrobatchDepth auto-scales WAN pipeline depth D=ceil(RTT/stageMs)+1 up to 6', async () => {
@@ -1580,7 +1581,7 @@ test('resumable shard downloads preserve .part on abort and resume via HTTP 206 
     await writeFile(join(dir, 'model-00001-of-00002.safetensors.part'), fullShard.subarray(0, partialBytes));
 
     const rangeHeadersSeen = [];
-    const fetchFn = async (url, init = {}) => {
+    const fetchFn = async (url, init: any = {}) => {
       const path = String(url);
       const method = (init.method || 'GET').toUpperCase();
       if (path.endsWith('/config.json')) {
