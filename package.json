@@ -107,7 +107,7 @@
     "@nostr-relay/core": "^0.0.41",
     "@nostr-relay/event-repository-sqlite": "^0.0.41",
     "@nostr-relay/validator": "^0.0.41",
-    "@types/node": "^22.20.8",
+    "@types/node": "^26.6.12",
     "electron": "^45.4.1",
     "electron-builder": "^26.18.0",
     "hardhat": "^3.22.0",
