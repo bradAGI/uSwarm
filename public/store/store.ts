@@ -7,7 +7,82 @@ import { DEFAULT_FILTERS, EXPLORE_SORTS } from '../lib/ui/explore.ts';
 import { DISCOVER_COLUMNS } from '../lib/ui/table-sort.ts';
 import { DISCOVER_VIEW_KEY, storage } from './storage.ts';
 
-const state = {
+// The state the node pushes on /api/events (server/sidecar.ts). It is the node's JSON, read
+// field by field all over the page, so it is typed loosely.
+export interface NodeState {
+  [key: string]: any;
+}
+
+// A table's sort: the column's key (null for the default order) and its direction.
+export interface TableView {
+  sort: string | null;
+  descending: boolean;
+}
+
+// The row being renamed or waiting for its delete to be confirmed.
+export interface RowEdit {
+  id: string;
+  mode: string;
+}
+
+export interface PageState {
+  node: NodeState | null;
+  models: any[];
+  rows: any[];
+  attention: any;
+  catalog: any[];
+  modelsQuery: string;
+  peersQuery: string;
+  swarmsQuery: string;
+  currentView: string;
+  modelFilter: string;
+  settingsSection: string;
+  creditsTab: string;
+  pulling: any;
+  starterError: string;
+  shareStarter: boolean;
+  selectedKey: string;
+  modelTab: string;
+  apiRoute: string | null;
+  modelView: any;
+  modelsNotice: string;
+  discoverHasMore: boolean;
+  discoverLoadingMore: boolean;
+  discoverQuery: string;
+  discoverSource: string;
+  discoverFormat: string;
+  discoverSort: string;
+  discoverLoaded: boolean;
+  discoverLoading: boolean;
+  discoverError: string;
+  discoverNotice: string;
+  discoverSelected: string | null;
+  discoverRevision: string;
+  discoverTab: string;
+  discoverWantedMode: boolean;
+  discoverView: TableView;
+  filesView: TableView;
+  modelsError: string;
+  exploreFilters: any;
+  exploreSort: any;
+  rowEdit: RowEdit | null;
+  editingLastMessage: boolean;
+  pinnedToEnd: boolean;
+  detectedEngines: any[];
+  pairDrawerOpen: boolean;
+  pairDismissedCode: string | null;
+  selectedPoolRepo: string;
+  pendingChatPoolRepo: string;
+  selectedSwarmId: string;
+  welcomeStep: number;
+}
+
+// A change to the state: a patch, or a function of the state that returns one.
+export type StatePatch = Partial<PageState>;
+export type StateChange = StatePatch | ((state: PageState) => StatePatch);
+export type StateListener = (state: PageState, patch: StatePatch) => void;
+
+const state: PageState = {
   // The state the node pushed last, null until the first push.
   node: null,
   // Worked out from `node` at each push (store/actions/node.js, store/selectors.js).
@@ -75,17 +150,17 @@ const state = {
   welcomeStep: 1,
 };
 
-const listeners = new Set();
+const listeners = new Set<StateListener>();
 
-export const getState = () => state;
+export const getState = (): PageState => state;
 
-export function subscribe(listener) {
+export function subscribe(listener: StateListener) {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
 
 // `change` is a patch, or a function of the state that returns one.
-export function update(change) {
+export function update(change: StateChange): StatePatch {
   const patch = typeof change === 'function' ? change(state) : change;
   Object.assign(state, patch);
   for (const listener of listeners) listener(state, patch);
