@@ -578,7 +578,7 @@ class RemoteStageClient {
     await this.#raceClosed(writeIrohChunked(this.#stream.send, PIPELINE_MAGIC), timeoutMs);
   }
 
-  request(op, meta = {}, payload = null, { timeoutMs = 0 } = {}) {
+  request(op, meta = {}, payload = null, { timeoutMs = (op === OP_FORWARD || op === OP_FORWARD_BATCH ? 90_000 : 0) } = {}) {
     const run = this.#queue.then(async () => {
       if (this.#closed) throw (this.#closeError || new Error('Remote stage stream is closed'));
       try {
@@ -2621,15 +2621,17 @@ export class PipelineCluster extends EventEmitter {
                   ]);
                   probeClient = new RemoteStageClient(s);
                   await probeClient.init({ timeoutMs: 2500 });
-                  // Zero-spawn 64 KB burst ping: verifies multi-packet MTU / NAT stability in ~1 ms on LAN/same-DC
-                  // without spawning a throwaway Python worker, and catches symmetric cloud NAT blackholes in 2s!
-                  const burst = Buffer.alloc(64 * 1024);
+                  // Warm-up 1-RTT ping (completes QUIC handshake/MTU discovery) followed by a 16 KB burst
+                  // (fits inside initial CWND so high-RTT WAN links don't pay 4-RTT slow-start and falsely
+                  // fail as NAT blackholes, while still catching broken/blackholed UDP paths in 2s!).
+                  await probeClient.request(OP_INFO, { ping: true }, null, { timeoutMs: 2500 });
+                  const burst = Buffer.alloc(16 * 1024);
                   const tBurst0 = performance.now();
-                  await probeClient.request(OP_INFO, { ping: true }, burst, { timeoutMs: 2000 });
+                  await probeClient.request(OP_INFO, { ping: true }, burst, { timeoutMs: 2500 });
                   nextRttMs = Number((performance.now() - tBurst0).toFixed(1));
-                  nextReachable = nextRttMs <= 300;
+                  nextReachable = nextRttMs <= 800;
                   if (!nextReachable) {
-                    console.warn(`[pipeline-helper] Ring probe -> ${nextPeer.slice(0, 8)} too slow for 64KB burst (${nextRttMs} ms) — using Star QUIC`);
+                    console.warn(`[pipeline-helper] Ring probe -> ${nextPeer.slice(0, 8)} too slow for 16KB burst (${nextRttMs} ms) — using Star QUIC`);
                   }
                 } catch (probeErr) {
                   console.warn(`[pipeline-helper] Ring probe -> ${nextPeer.slice(0, 8)} unreachable: ${probeErr?.message || probeErr}`);
