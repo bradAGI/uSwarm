@@ -14,7 +14,11 @@ Bug reports and pull requests are welcome. For a security problem, read [SECURIT
 - **No tests that reach public servers.** Every test node names its relays and DHT entry points, as the existing tests do.
 - **Rules in one place.** What a request is billed for is `billedRequest` in `lib/economy/credits.js`, prices and what tokens cost at one (`cost`) are `lib/economy/pricing.js`, credit lines are `lib/economy/standing.js`, and so on. Change a rule there, not at a call site.
 - **Docs that still match.** A change to how someone installs, runs or configures a node updates the page in `docs/` that describes it.
-- **`npm test` passing**, plus `npm run test:install` for a change to `scripts/install.sh`.
+- **`npm test` passing**, plus `npm run test:install` for a change to `scripts/install.sh`, and `npm run typecheck` reporting no more errors than before.
+- **A line in [CHANGELOG.md](CHANGELOG.md)** under Unreleased for anything a user or operator would notice.
+- **The repository's layout and naming**: a file goes in the folder of its domain and is named after its main export, in kebab-case; error classes end in `Error` (see section 3 of [docs/typescript-migration.md](docs/typescript-migration.md)). `.editorconfig` and `.gitattributes` keep formatting and line endings the same on every platform.
+
+Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 Commit messages use the imperative mood ("Retry a capability check that failed"), with a subject under 72 characters and a body that says why.
 

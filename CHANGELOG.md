@@ -1,0 +1,127 @@
+# Changelog
+
+All notable changes to µSwarm (formerly Sidecar) are recorded here.
+
+The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Wire-protocol versions (`sidecar_v9`), receipt versions and disclosure versions change on their own schedule and are noted where they change.
+
+## [Unreleased]
+
+### Changed
+- **Node.js 22.18 or newer is required** (was 22). Node 22.18+ and Electron 45 run TypeScript files by stripping their types, so there is still no build step. `scripts/install.sh` now checks the minor version too.
+- **The code is organized in folders by domain:**
+  - `server/` has `config`, `facade`, `http`, `engines`, `models`, `network`, `economy`, `payments`, `safety`, `transfer`, `cluster`, `pipeline` and `system`.
+  - `lib/` has `protocol`, `economy`, `models` and `ui`.
+  - `desktop/` has `lifecycle`, `window`, `system`, `menus` and `updates`.
+- **Each file is named after what it holds**, and every error class ends in `Error`. The conventions are in `docs/typescript-migration.md` and `AGENTS.md`.
+- **Entry points and names:**
+  - The command-line entry point is `server/cli.js` (was `server/node.js`). The installer still runs the `server/node.js` of older releases.
+  - The facade class `Sidecar` is now `NodeFacade`, `startSidecar` is `startApp`, and `PirateFaceManager` is `TorrentIndex`.
+  - The package is named `uswarm`.
+  - Run from source, the desktop app keeps using its existing `sidecar` data folder, so no identity, ledger or chat is lost.
+- **Page files moved, and their URLs with them:**
+  - The `lib/` files the page loads are served at their new paths (for example `/lib/ui/markdown.js`).
+  - The page's images moved to `/images/`.
+- **The desktop shell is split by concern.** `desktop/main.js` is now only the composition root.
+
+### Added
+- **TypeScript migration has started:**
+  - TypeScript 7.0 (`npm run typecheck`).
+  - The first eleven server modules are converted to `.ts`, passing `--strict`.
+  - `docs/typescript-migration.md` and `docs/typescript-version.md` record the findings and the plan.
+- **Repository housekeeping:**
+  - `.editorconfig`, `.gitattributes` (LF everywhere) and `.nvmrc`.
+  - Issue and pull request templates, and Dependabot.
+  - `CODE_OF_CONDUCT.md` and this changelog.
+  - `llms.txt` for AI tools.
+- **Page assets:** the node serves `robots.txt` (disallow all), a web app manifest, `favicon.ico`, `apple-touch-icon.png` and 192/512 px icons.
+
+### Removed
+- The stale `skills/sidecar/` copy of the agent skill (use `skills/uswarm/`).
+
+### Fixed
+- The desktop app's legacy-data-folder fallback no longer overrides a profile given with `--user-data-dir`.
+
+## [3.2.0] - 2026-12-14
+
+### Added
+- **Newcomer-friendly sharing and swarm ratio.**
+- **"Public All-Cloud" pooling:** run a model with no local layers on paired or public swarm GPUs.
+
+### Changed
+- GPU and WAN pooling is about 2.2× faster.
+- README benchmarks are updated for Qwen4 on 2× L4 and 2× L40S, over LAN and WAN.
+- The repository root layout was cleaned up.
+
+### Fixed
+- Pooled `reasoning_content` streaming and the speed of one-token pool replies.
+- Front-end and back-end QA bugs and undefined calls, with regression tests.
+
+## [3.1.0] - 2026-12-13
+
+### Added
+- **BitTorrent model distribution:**
+  - A magnet index of about 139k open-weight models.
+  - Seeds and leechers scraped over BEP-15 UDP trackers and the BEP-33 Mainline DHT.
+  - Hugging Face HTTP web-seeds (BEP-19).
+  - Per-model seed toggles and speed caps.
+  - Infinite-scroll browsing.
+- **Pipeline-parallel GPU swarms** across Apple MLX, NVIDIA CUDA (including native `mlx-cuda`) and AMD ROCm, over iroh QUIC:
+  - shard-only downloads
+  - Head-and-Tail Shielded privacy
+  - a zero-copy TLS 1.3 tensor lane
+  - multi-stage KV prefix caching
+  - Native MTP and EAGLE-3 speculative decoding, with tree drafting
+  - fused Triton INT4/FP8 kernels
+  - FP8/INT8 KV cache
+  - local NCCL/JACCL tensor parallelism
+  - hot failover to standby helpers
+  - automatic setup of the GPU worker runtime (uv, Python 3.12, CUDA/MLX/ROCm)
+- **Opt-in public swarm GPU pooling**, with automatic discovery and per-model swarm joining.
+- **Engines and models:**
+  - A managed `llama-server` installed in one click, with SHA-256 verification.
+  - Relay-only privacy mode.
+  - Native OS file and folder pickers.
+  - Safe deletion of local models.
+- **Desktop and page:**
+  - Desktop auto-updates from GitHub Releases: unsigned-safe on macOS, `electron-updater` on Windows and Linux.
+  - A redesigned desktop UI with onboarding, Swarms and GPU Pool views, and a context menu on model rows.
+  - The agent skill (`skills/uswarm/SKILL.md`).
+- **Model formats:** Kimi K2 block-FP8 and K2.5 INT4 checkpoint loading.
+
+### Changed
+- The project is renamed from Sidecar to µSwarm, and the repository URLs point to `bradAGI/uswarm`.
+- The crypto wallet is hidden by default; usage is governed by a free swarm ratio.
+
+### Fixed
+- Windows `llama-server` detection on IPv4 and custom ports.
+- Electron clipboard permission.
+- Pipeline layer splits are capped by each GPU's VRAM.
+
+### Security
+- Fixes from a security audit, released with v3.1.0.
+
+## [3.0.0] - 2026-11-19
+
+First tagged release.
+
+### Added
+- **A node that runs no model itself.** It connects the inference engines you already run (llama-server, Ollama, MLX, vLLM, LM Studio, radiance) and joins a peer-to-peer network over iroh QUIC.
+- **Discovery:** remembered peers, peer exchange, Nostr relays and the BitTorrent Mainline DHT.
+- **Models identified by their exact weights** (fingerprints), with listings that gather the copies of one model.
+- **OpenAI-compatible and Anthropic-compatible APIs on localhost:** chat, completions, embeddings and messages, with streaming, tools, images and reasoning. Requests are routed to local engines or peers, with OpenRouter-style routing.
+- **Credit accounting:**
+  - signed, countersigned receipts and receipt gossip
+  - standing and a leaderboard
+  - demand-based pricing
+  - spot checks against impostor providers
+- **Private groups.**
+- **Sharing:** models are private by default and gated by license; there is a content check for strangers' requests.
+- **Access and payments:** API keys for a separate keyed listener, and optional x402 USDC payments on Base.
+- **Clusters:** llama.cpp RPC clusters across your own paired machines.
+- **Desktop app** (Electron) with a tray.
+- **Server installer** (`scripts/install.sh`) and a Docker image.
+
+[Unreleased]: https://github.com/bradAGI/uswarm/compare/v3.2.0...HEAD
+[3.2.0]: https://github.com/bradAGI/uswarm/compare/v3.1.0...v3.2.0
+[3.1.0]: https://github.com/bradAGI/uswarm/compare/v3.0.0...v3.1.0
+[3.0.0]: https://github.com/bradAGI/uswarm/releases/tag/v3.0.0

@@ -1,0 +1,27 @@
+{
+  "name": "µSwarm",
+  "short_name": "µSwarm",
+  "description": "Peer-to-peer client for open-weight AI: local engines, a peer network, and OpenAI- and Anthropic-compatible APIs on localhost.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0e1618",
+  "theme_color": "#0e1618",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

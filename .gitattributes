@@ -1,0 +1,18 @@
+# Every text file is stored with LF line endings and checked out with LF on every platform, so
+# scripts, tests that compare bytes and the installer behave the same on Windows, macOS and Linux.
+* text=auto eol=lf
+
+# Shell scripts must keep LF even if a tool decides otherwise: sh refuses \r.
+*.sh text eol=lf
+tests/cluster/bin/* text eol=lf
+
+# Binary files are never converted or diffed as text.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.icns binary
+*.gguf binary
+*.rad binary
+*.wasm binary
+*.zip binary

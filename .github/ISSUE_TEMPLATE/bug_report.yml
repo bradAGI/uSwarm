@@ -1,0 +1,62 @@
+name: Bug report
+description: Something in µSwarm does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **Security problems go through [private reporting](https://github.com/bradAGI/uswarm/security/advisories/new), never here** (see SECURITY.md).
+        Please leave out prompts, keys, wallet addresses and anything else you would not publish.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: The smallest set of steps that shows it.
+      placeholder: |
+        1. Start the node with `npm start -- --engine http://localhost:8080/v1`
+        2. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where
+      options:
+        - Desktop app
+        - CLI node (npm start)
+        - Server install (scripts/install.sh, Docker)
+        - OpenAI / Anthropic API
+        - Peer network / discovery
+        - GPU swarm (pipeline) or LAN cluster
+        - Model downloads / BitTorrent
+        - Payments
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: µSwarm version
+      placeholder: v3.2.0, or a commit
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: OS, Node.js version and inference engine
+      placeholder: Windows 11, Node 22.18, llama-server b6000
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The node's stderr around the problem. Remove anything private.
+      render: text
