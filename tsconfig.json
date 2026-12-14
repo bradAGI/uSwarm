@@ -25,5 +25,5 @@
     // public/ and the root are one URL space.
     "rootDirs": ["public", "."]
   },
-  "include": ["lib/**/*", "server/**/*", "desktop/**/*", "public/**/*.ts"]
+  "include": ["lib/**/*", "server/**/*", "desktop/**/*", "public/**/*.ts", "tests/**/*.ts", "tests/**/*.mts"]
 }

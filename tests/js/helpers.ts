@@ -321,7 +321,7 @@ export const offering = (node, ...providers) => stateWhen(node, state =>
 
 // A node on its own scratch directory, listening on a free port, once it has settled. `timeouts`
 // shortens the waits a node has for a peer that stays silent (`replyInactivityMs`, `countersignTimeoutMs`).
-export async function startNode(t, settings, dataDir, timeouts) {
+export async function startNode(t, settings?, dataDir?, timeouts?) {
   // A test node asks no public server anything, so licenses are not looked up on Hugging Face.
   // It buys at the price the tests' providers ask unless a test sets its own limit.
   const node = await startApp({ dataDir: dataDir ?? await scratchDir(), port: 0, settings: { license_lookup: false, max_price: TOKEN_MAX_PRICE, ...settings }, ...timeouts });
@@ -333,7 +333,7 @@ export async function startNode(t, settings, dataDir, timeouts) {
 // A node as its owner runs it: a process of its own, started from the command line on `dataDir`
 // with the environment `env`. Resolves to { url, peerId, pid, stop(), kill() }; a stopped node has
 // left its peers and saved what it knows, and a killed one was given no chance to do either.
-export async function startNodeProcess(t, dataDir, options, env) {
+export async function startNodeProcess(t, dataDir, options?, env?) {
   const { line, child } = await startUntil(t, process.execPath, [join(ROOT, 'server/cli.ts'), '--port', '0', '--data-dir', dataDir, ...options], 'stdout', '"ready"', env);
   const { url, peer_id: peerId } = JSON.parse(line);
   return {
@@ -393,7 +393,7 @@ export async function joinAsPeer(t, relay) {
   return { identity, links, inbox, until };
 }
 
-export async function request(node, method, path, body, headers = { 'Content-Type': 'application/json' }) {
+export async function request(node, method, path, body?, headers = { 'Content-Type': 'application/json' }) {
   const response = await fetch(node.url + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: response.status, body: await response.json() };
 }

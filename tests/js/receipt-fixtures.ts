@@ -22,7 +22,7 @@ export const bodyFor = (provider, consumer, { tokens = 10, price = 2, timestamp 
   receiptBody({ provider, consumer, modelId, price: perToken(price), tokens: { prompt: 0, reply: tokens }, nonce, timestamp });
 
 // A receipt made the way two peers make one: the provider signs, the consumer checks and countersigns.
-export async function signedReceipt(provider, consumer, fields) {
+export async function signedReceipt(provider, consumer, fields?) {
   const body = bodyFor(provider, consumer, fields);
   const { receipt } = await countersign(await signAsProvider(body, provider.privateKey), body, consumer.privateKey);
   return receipt;

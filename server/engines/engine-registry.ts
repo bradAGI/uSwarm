@@ -54,7 +54,7 @@ const isCount = value => Number.isInteger(value) && value >= 0;
 // id follows from it alone, so every node holding those weights derives the same id
 // whatever it calls them, and the id never changes again. Without one the name is all
 // there is, and equal names are taken for the same model. The two never share an id.
-export const modelIdOf = (fingerprint, name) =>
+export const modelIdOf = (fingerprint, name?) =>
   createHash('sha256').update(fingerprint ? `${fingerprint.kind}\n${fingerprint.value}` : `${NAMED}\n${name}`).digest('hex');
 
 // The name peers are told a model by. An engine started on a file (llama-server without
