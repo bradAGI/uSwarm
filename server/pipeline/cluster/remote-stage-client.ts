@@ -1,6 +1,7 @@
 // A remote stage reached over a secondary iroh QUIC binary stream.
 
 import { OP_ERROR, PIPELINE_MAGIC, readIrohFrame, writeIrohChunked, writeIrohFrame } from '../pipeline-wire.ts';
+import type { PipelineFrame } from '../pipeline-wire.ts';
 
 // Wraps a remote stage reachable over a secondary iroh QUIC binary stream with the exact same
 // `.request(op, meta, payload)` interface as a local `SocketFrameClient`.
@@ -19,9 +20,9 @@ export class RemoteStageClient {
     return this.#closed;
   }
 
-  #raceClosed(promise, timeoutMs = 0) {
+  #raceClosed<T>(promise: Promise<T>, timeoutMs = 0): Promise<T> {
     if (this.#closed) return Promise.reject(this.#closeError || new Error('Remote stage stream is closed'));
-    return new Promise((resolve, reject) => {
+    return new Promise<T>((resolve, reject) => {
       let settled = false;
       let timer = null;
       const done = (fn, val) => {
@@ -46,7 +47,7 @@ export class RemoteStageClient {
     await this.#raceClosed(writeIrohChunked(this.#stream.send, PIPELINE_MAGIC), timeoutMs);
   }
 
-  request(op, meta = {}, payload = null, { timeoutMs = 0 } = {}) {
+  request(op, meta = {}, payload = null, { timeoutMs = 0 } = {}): Promise<PipelineFrame> {
     const run = this.#queue.then(async () => {
       if (this.#closed) throw (this.#closeError || new Error('Remote stage stream is closed'));
       try {

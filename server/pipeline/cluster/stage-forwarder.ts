@@ -4,6 +4,7 @@
 // batch, closing a session) goes through here.
 
 import { OP_CLOSE, OP_FORWARD, OP_FORWARD_BATCH } from '../pipeline-wire.ts';
+import type { FrameMeta } from '../pipeline-wire.ts';
 import { privacyShieldProfile } from './privacy-shield.ts';
 
 export class StageForwarder {
@@ -68,8 +69,7 @@ export class StageForwarder {
           ...(eagle3LookaheadK > 0 ? { eagle3_lookahead_k: eagle3LookaheadK } : {}),
           ...(eagle3PromptTail ? { eagle3_prompt_tail: eagle3PromptTail } : {}),
         };
-    /** @type {any} */
-    let currentMeta = {
+    let currentMeta: FrameMeta = {
       session_id: sessionId,
       token_ids: tokenIds,
       out_wire_dtype: wire,
@@ -235,8 +235,7 @@ export class StageForwarder {
     }
     const wire = this.wireForSeqLen(items.length);
     const noiseStd = this.stage0NoiseStd();
-    /** @type {any} */
-    let currentMeta = {
+    let currentMeta: FrameMeta = {
       session_ids: sessionIds,
       token_ids: tokenIds,
       out_wire_dtype: wire,

@@ -24,11 +24,11 @@ export function localDirectHosts() {
     for (const e of entries) {
       const addr = e?.address;
       if (!addr) continue;
-      if (e.family === 'IPv4' || e.family === 4) {
+      if ((e.family as string | number) === 'IPv4' || (e.family as string | number) === 4) {
         if (addr.startsWith('169.254.')) continue;
         if (e.internal || addr.startsWith('127.')) loopV4.push(addr);
         else lanV4.push(addr);
-      } else if (e.family === 'IPv6' || e.family === 6) {
+      } else if ((e.family as string | number) === 'IPv6' || (e.family as string | number) === 6) {
         if (addr.toLowerCase().startsWith('fe80:')) continue;
         if (!e.internal && addr !== '::1') otherV6.push(addr);
       }

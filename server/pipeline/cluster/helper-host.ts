@@ -16,6 +16,7 @@ import {
   readIrohFrame,
   writeIrohFrame,
 } from '../pipeline-wire.ts';
+import type { FrameMeta } from '../pipeline-wire.ts';
 import { enforceShardDiskCap, ensureStageShards, hasAllStageShards } from '../pipeline-shards.ts';
 import { startCoopOpenAiBridge } from './coop-access.ts';
 import { extractHost, localDirectHosts } from './direct-hosts.ts';
@@ -441,7 +442,7 @@ export class HelperHost {
             ...(frame.meta.out_wire_dtype ? { out_wire_dtype: frame.meta.out_wire_dtype } : {}),
           }
         : (() => {
-            const m = {
+            const m: FrameMeta = {
               session_id: frame.meta.session_id,
               seq_len: localReply.meta.seq_len,
               wire_dtype: localReply.meta.wire_dtype,

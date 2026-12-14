@@ -28,7 +28,9 @@ const MAX_REDIRECTS = 5;
 const READY_MARKER = '.sidecar-ready.json';
 
 export class PipelineEnvError extends Error {
-  constructor(status, message) {
+  status: number;
+
+  constructor(status: number, message: string) {
     super(message);
     this.status = status;
   }
@@ -214,7 +216,7 @@ export async function detectExistingPython({
   platform = process.platform,
   exec = execFileAsync,
   env = process.env,
-} = {}) {
+}: { profile?: string; platform?: string; exec?: typeof execFileAsync; env?: NodeJS.ProcessEnv } = {}) {
   if (!profile || profile === 'cpu') return null;
   const isWin = platform === 'win32';
   const pySub = isWin ? 'python.exe' : join('bin', 'python3');
@@ -437,7 +439,7 @@ export class PipelineEnvManager extends EventEmitter {
         const { done, value } = await reader.read();
         if (done) break;
         hash.update(value);
-        if (!out.write(value)) await new Promise(r => out.once('drain', r));
+        if (!out.write(value)) await new Promise(r => out.once('drain', r as () => void));
       }
       await new Promise<void>((resolve, reject) => out.end(err => (err ? reject(err) : resolve())));
     } catch (err) {

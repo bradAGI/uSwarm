@@ -3,7 +3,7 @@
 const THINK_OPEN_TAGS = ['<think>', '<|thought|>'];
 const THINK_CLOSE_TAGS = ['</think>', '</|thought|>'];
 
-function partialTagSuffixLength(text, tags) {
+function partialTagSuffixLength(text: string, tags: string[]): number {
   let hold = 0;
   for (const tag of tags) {
     const maxLen = Math.min(text.length, tag.length - 1);
@@ -17,7 +17,7 @@ function partialTagSuffixLength(text, tags) {
   return hold;
 }
 
-function findEarliestTag(text, tags) {
+function findEarliestTag(text: string, tags: string[]): { idx: number; tag: string } | null {
   let bestIdx = -1;
   let bestTag = '';
   for (const tag of tags) {
@@ -32,7 +32,13 @@ function findEarliestTag(text, tags) {
 
 // Streaming splitter for reasoning models (<think>...</think> or prompts that open <think> before generation).
 export class ThinkingStreamParser {
-  constructor(startsInThinking = false) {
+  inThinking: boolean;
+  pending: string;
+  trimLead: boolean;
+  content: string;
+  reasoning: string;
+
+  constructor(startsInThinking: boolean = false) {
     this.inThinking = Boolean(startsInThinking);
     this.pending = '';
     this.trimLead = false;
@@ -40,7 +46,7 @@ export class ThinkingStreamParser {
     this.reasoning = '';
   }
 
-  #takeContent(str) {
+  #takeContent(str: string): string {
     if (!str) return '';
     let out = str;
     if (this.trimLead) {
@@ -51,13 +57,13 @@ export class ThinkingStreamParser {
     return out;
   }
 
-  #takeReasoning(str) {
+  #takeReasoning(str: string): string {
     if (!str) return '';
     this.reasoning += str;
     return str;
   }
 
-  push(chunk) {
+  push(chunk: string): { content: string; reasoning: string } {
     if (!chunk) return { content: '', reasoning: '' };
     this.pending += chunk;
     let content = '';
@@ -93,7 +99,7 @@ export class ThinkingStreamParser {
     return { content, reasoning };
   }
 
-  flush() {
+  flush(): { content: string; reasoning: string } {
     if (!this.pending) return { content: '', reasoning: '' };
     const tail = this.pending;
     this.pending = '';

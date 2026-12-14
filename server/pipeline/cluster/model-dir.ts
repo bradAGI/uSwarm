@@ -50,7 +50,7 @@ function diskWeightBits(config, rawConfig) {
     const method = String(qcfg.quant_method || '').toLowerCase();
     if (method === 'fp8') return 8;
     if (method === 'compressed-tensors') {
-      const g0 = qcfg.config_groups && Object.values(qcfg.config_groups)[0];
+      const g0 = qcfg.config_groups && (Object.values(qcfg.config_groups)[0] as any);
       const bits = Number(g0?.weights?.num_bits);
       return bits > 0 ? bits : 4;
     }

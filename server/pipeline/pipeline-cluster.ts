@@ -48,6 +48,10 @@ export { validateRemoteShardOrigin, validateRemoteShardPath } from './cluster/re
 export { buildLocalTpWorkerCommand, DEFAULT_STAGE_SERVER, sanitizedWorkerEnv, spawnStageWorker } from './cluster/stage-worker.ts';
 export { ThinkingStreamParser } from './cluster/thinking-stream-parser.ts';
 
+// What a caller asks `start` for: the API body or the CLI options, read field by field
+// (camelCase or snake_case) by `resolveStartOptions`.
+type StartRequest = Record<string, any>;
+
 const STATUS = { stopped: 'stopped', waiting: 'waiting', starting: 'starting', running: 'running', failed: 'failed' };
 
 // Coordinates both the Helper side (answering "SP01" iroh QUIC streams from paired peers) and the
@@ -357,7 +361,7 @@ export class PipelineCluster extends EventEmitter {
     await this.#helperHost.handleStream(peerId, stream);
   }
 
-  start(opts = {}) {
+  start(opts: StartRequest = {}) {
     return this.#serially(() => this.#start(opts));
   }
 
@@ -519,7 +523,7 @@ export class PipelineCluster extends EventEmitter {
     return this.state();
   }
 
-  async #start(opts = {}) {
+  async #start(opts: StartRequest = {}) {
     if (this.#run || this.#waiting) throw new ClusterError(409, 'Pipeline cluster is already running');
     const { modelDir, swarmScope, isGroupScope, helpers, standbyHelpers, hasPublicHelper, shardOrigin, startOpts } = resolveStartOptions({
       opts,

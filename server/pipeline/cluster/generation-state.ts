@@ -3,8 +3,59 @@
 // frame must cut from it (`pendingTruncate`, `pendingCompactTree`), and the drafts the last stage
 // proposed for the next step.
 
+// A draft tree the last stage proposed: tokens, each one's parent index, and its acceptance odds.
+export interface EagleTree {
+  tokens: number[];
+  parents: number[];
+  prob: number;
+}
+
+export interface GenerationStateOptions {
+  sessionId: string;
+  temperature: number;
+  topP: number;
+  useSeed: number | null | undefined;
+  maxTokens: number;
+  signal?: AbortSignal | null;
+  promptIds: number[];
+  generatedIds: number[];
+  eosIds: Set<number>;
+  onToken?: ((text: string) => void) | null;
+  onProgress?: ((ids: number[]) => void) | null;
+  emitDelta: (delta: string) => void;
+  pendingTruncate: number | null;
+  kvLen: number;
+}
+
 export class GenerationState {
-  constructor({ sessionId, temperature, topP, useSeed, maxTokens, signal, promptIds, generatedIds, eosIds, onToken, onProgress, emitDelta, pendingTruncate, kvLen }) {
+  sessionId: string;
+  temperature: number;
+  topP: number;
+  useSeed: number | null | undefined;
+  maxTokens: number;
+  signal: AbortSignal | null | undefined;
+  promptIds: number[];
+  generatedIds: number[];
+  eosIds: Set<number>;
+  onToken: ((text: string) => void) | null | undefined;
+  onProgress: ((ids: number[]) => void) | null | undefined;
+  emitDelta: (delta: string) => void;
+  pendingDecodeIds: number[];
+  finishReason: string;
+  pendingTruncate: number | null;
+  pendingCompactTree: any;
+  kvLen: number;
+  done: boolean;
+  nextInputTok: number | undefined;
+  pendingEagleDrafts: number[];
+  pendingEagleLookahead: number[];
+  pendingEagleTree: EagleTree | null;
+  draftSeedExtra: number[];
+  draftSynced: boolean;
+  specDrafted: number;
+  specAccepted: number;
+
+  constructor({ sessionId, temperature, topP, useSeed, maxTokens, signal, promptIds, generatedIds, eosIds, onToken, onProgress, emitDelta, pendingTruncate, kvLen }: GenerationStateOptions) {
     this.sessionId = sessionId;
     this.temperature = temperature;
     this.topP = topP;

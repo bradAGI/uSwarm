@@ -2,6 +2,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 
 export const MAX_HTTP_BODY_BYTES = 10 * 1024 * 1024;
 
@@ -172,7 +173,7 @@ export function startOpenAiBridge({ modelInfo, getReplicas, awaitRecovery }) {
     server.once('error', rejectSrv);
     server.listen(0, '127.0.0.1', () => {
       server.unref();
-      const { port } = server.address();
+      const { port } = server.address() as AddressInfo;
       resolveSrv({
         url: `http://127.0.0.1:${port}/v1`,
         generateWithFailover,

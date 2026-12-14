@@ -70,8 +70,8 @@ const WORKER_ENV_EXACT = new Set([
 ]);
 const WORKER_ENV_PREFIXES = ['LC_', 'SIDECAR_', 'MLX_', 'CUDA_', 'TORCH_', 'PYTORCH_', 'ROCM_', 'HIP_', 'TRITON_'];
 
-export function sanitizedWorkerEnv(extra = {}, baseEnv = process.env) {
-  const out = {};
+export function sanitizedWorkerEnv(extra: Record<string, any> = {}, baseEnv: NodeJS.ProcessEnv = process.env): Record<string, any> {
+  const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(baseEnv || {})) {
     if (v === undefined) continue;
     const upper = k.toUpperCase();
@@ -138,7 +138,7 @@ export async function spawnStageWorker({
     stderrTail = (stderrTail + chunk.toString('utf8')).slice(-4000);
   });
 
-  const readyInfo = await new Promise((resolveReady, rejectReady) => {
+  const readyInfo = await new Promise<Record<string, any>>((resolveReady, rejectReady) => {
     let stdoutBuf = '';
     const timer = setTimeout(() => {
       cleanup().catch(() => {});

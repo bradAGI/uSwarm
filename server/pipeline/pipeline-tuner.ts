@@ -155,6 +155,17 @@ export function orderHelpersByRingTsp(helperProfiles, pairwiseRtt = null) {
 // 2. Otherwise pick the FEWEST helpers (k = 1..maxHelpers) whose usable VRAM + Head's usable VRAM
 //    fits `modelBytes * kvHeadroom`, minimizing closed-ring TSP RTT (ties broken by aggregate GB/s).
 // 3. Remaining helpers are returned as `standby` for instant failover without adding WAN hops.
+export interface MinHopOptions {
+  headInfo?: Record<string, any> | null;
+  helperProfiles?: any[];
+  modelBytes?: number;
+  headSafetyFactor?: number;
+  helperSafetyFactor?: number;
+  kvHeadroom?: number;
+  maxHelpers?: number;
+  pairwiseRtt?: any;
+}
+
 export function selectMinHopHelpers({
   headInfo,
   helperProfiles = [],
@@ -164,7 +175,7 @@ export function selectMinHopHelpers({
   kvHeadroom = 1.05,
   maxHelpers = 4,
   pairwiseRtt = null,
-} = {}) {
+}: MinHopOptions = {}) {
   const usableBytes = (info, factor) => {
     const mb = Number(info?.vram_mb);
     return Number.isFinite(mb) && mb > 0 ? mb * 1024 * 1024 * factor : 0;

@@ -4,6 +4,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 
 import { COOP_MAGIC, OP_ERROR, OP_FORWARD, OP_OK, readIrohFrame, writeIrohChunked, writeIrohFrame } from '../pipeline-wire.ts';
 import { MAX_HTTP_BODY_BYTES } from './openai-bridge.ts';
@@ -67,7 +68,7 @@ export function startCoopOpenAiBridge({ modelName, modelDir = '', headPeerId, ne
           for (;;) {
             const frame = await readIrohFrame(qStream.recv);
             if (frame.op === OP_FORWARD && (frame.meta.delta || frame.meta.reasoning_delta) && streamMode && !res.writableEnded) {
-              const deltaObj = { role: 'assistant' };
+              const deltaObj: { role: string; reasoning_content?: string; content?: string } = { role: 'assistant' };
               if (frame.meta.reasoning_delta) deltaObj.reasoning_content = frame.meta.reasoning_delta;
               if (frame.meta.delta) deltaObj.content = frame.meta.delta;
               res.write(`data: ${JSON.stringify({
@@ -132,7 +133,7 @@ export function startCoopOpenAiBridge({ modelName, modelDir = '', headPeerId, ne
     server.once('error', rejectSrv);
     server.listen(0, '127.0.0.1', () => {
       server.unref();
-      const { port } = server.address();
+      const { port } = server.address() as AddressInfo;
       resolveSrv({
         url: `http://127.0.0.1:${port}/v1`,
         modelName,

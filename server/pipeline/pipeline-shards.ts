@@ -7,6 +7,7 @@ import { mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 
 const HF_ORIGIN = 'https://huggingface.co';
 const TOKENIZER_FILES = [
@@ -42,10 +43,10 @@ export function shardsForLayerRange(indexData, { startLayer, endLayer, numLayers
   const isLast = endLayer >= numLayers;
   const hasMtp = Object.keys(weightMap).some(k => k.toLowerCase().startsWith('mtp.'));
   const needEmbed = isFirst || (isLast && (tieWordEmbeddings || hasMtp));
-  const allShards = new Set();
-  const needed = new Set();
+  const allShards = new Set<string>();
+  const needed = new Set<string>();
 
-  for (const [key, shard] of Object.entries(weightMap)) {
+  for (const [key, shard] of Object.entries(weightMap as Record<string, string>)) {
     if (!isSafeFilename(shard)) continue;
     allShards.add(shard);
     const low = key.toLowerCase();
@@ -108,7 +109,7 @@ export async function hasAllStageShards({ dir, startLayer, endLayer, numLayers, 
 }
 
 async function downloadFileResumable(url, destPath, { fetchFn = fetch, signal = null, token = null, expectedBytes = 0, onBytes = null } = {}) {
-  const headers = { 'user-agent': 'Sidecar/3.1' };
+  const headers: Record<string, string> = { 'user-agent': 'Sidecar/3.1' };
   if (token) headers.authorization = `Bearer ${token}`;
   // Deterministic `.part` path so closing/reopening the app resumes seamlessly via HTTP Range!
   const partPath = `${destPath}.part`;
@@ -165,7 +166,7 @@ async function downloadFileResumable(url, destPath, { fetchFn = fetch, signal = 
     if (onBytes && totalBytes > 0) onBytes(0, totalBytes, false);
   }
 
-  const bodyStream = Readable.fromWeb(res.body);
+  const bodyStream = Readable.fromWeb(res.body as WebReadableStream);
   const outStream = createWriteStream(partPath, { flags: resuming ? 'a' : 'w' });
   const pipeOpts = signal ? { signal } : undefined;
   if (onBytes) {
@@ -333,7 +334,7 @@ export async function ensureStageShards({
   const preCredited = new Map();
   // Fast parallel HEAD preflight (~150 ms) + local `.part` scan so total bytes, resumed %, and ETA are exact from second 0!
   if (missingShards.length > 0 && onProgress) {
-    const headers = { 'user-agent': 'Sidecar/3.1' };
+    const headers: Record<string, string> = { 'user-agent': 'Sidecar/3.1' };
     if (token) headers.authorization = `Bearer ${token}`;
     await Promise.all(missingShards.map(async shard => {
       try {

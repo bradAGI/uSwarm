@@ -95,7 +95,18 @@ export async function writeIrohFrame(send, op, meta = {}, payload = null, flags 
   await writeIrohChunked(send, encodeFrame(op, meta, payload, flags));
 }
 
-export async function readIrohFrame(recv) {
+// A frame's metadata: JSON written by a peer or a stage worker, read field by field.
+export type FrameMeta = Record<string, any>;
+
+// One decoded frame: its op (OP_*), flags, metadata and raw payload.
+export interface PipelineFrame {
+  op: number;
+  flags: number;
+  meta: FrameMeta;
+  payload: Buffer;
+}
+
+export async function readIrohFrame(recv): Promise<PipelineFrame> {
   const header = await readIrohExact(recv, FRAME_HEADER_BYTES);
   const op = header.readUInt8(0);
   const flags = header.readUInt8(1);
@@ -106,7 +117,7 @@ export async function readIrohFrame(recv) {
   // Coalesce meta + payload into ONE readIrohExact call (cuts N-API async wakeups by 33% per hop!).
   const bodyLen = metaLen + payloadLen;
   const body = bodyLen ? await readIrohExact(recv, bodyLen) : Buffer.alloc(0);
-  let meta = {};
+  let meta: FrameMeta = {};
   if (metaLen) {
     try {
       meta = JSON.parse(body.toString('utf8', 0, metaLen));
@@ -146,7 +157,7 @@ export class SocketFrameClient {
   }
 
   // Serialized request/response RPC call over the binary socket.
-  request(op, meta = {}, payload = null, flags = 0) {
+  request(op, meta = {}, payload = null, flags = 0): Promise<PipelineFrame> {
     const run = this.#queue.then(async () => {
       if (this.#closedError) throw this.#closedError;
       const frame = encodeFrame(op, meta, payload, flags);
@@ -163,7 +174,7 @@ export class SocketFrameClient {
     return run;
   }
 
-  #nextFrame() {
+  #nextFrame(): Promise<PipelineFrame> {
     if (this.#frames.length) return Promise.resolve(this.#frames.shift());
     if (this.#closedError) return Promise.reject(this.#closedError);
     return new Promise((resolve, reject) => {
@@ -188,7 +199,7 @@ export class SocketFrameClient {
       const metaRaw = this.#buf.subarray(FRAME_HEADER_BYTES, FRAME_HEADER_BYTES + metaLen);
       const payload = Buffer.from(this.#buf.subarray(FRAME_HEADER_BYTES + metaLen, total));
       this.#buf = this.#buf.subarray(total);
-      let meta = {};
+      let meta: FrameMeta = {};
       if (metaLen) {
         try {
           meta = JSON.parse(metaRaw.toString('utf8'));
@@ -198,7 +209,7 @@ export class SocketFrameClient {
           return;
         }
       }
-      const frame = { op, flags, meta, payload };
+      const frame: PipelineFrame = { op, flags, meta, payload };
       const waiter = this.#waiters.shift();
       if (waiter) waiter.resolve(frame);
       else this.#frames.push(frame);
@@ -308,7 +319,14 @@ export function computeLayerSplits(numLayers, stageProfiles, explicitSplitLayer 
 // layers + lm_head + sampling on the requester's local Head device, while remote helpers only run
 // middle transformer layers (so remote peers NEVER receive plaintext prompts or output tokens!).
 // Returns `{ head: { start_layer, end_layer }, middles: [{ start_layer, end_layer }...], tail: { start_layer, end_layer } }`.
-export function computeShieldedLayerSplits(numLayers, stageProfiles, opts = {}) {
+export interface ShieldedSplitOptions {
+  minHeadLayers?: number;
+  minTailLayers?: number;
+  maxLocalLayers?: number;
+  modelBytes?: number;
+}
+
+export function computeShieldedLayerSplits(numLayers, stageProfiles, opts: ShieldedSplitOptions = {}) {
   const n = stageProfiles.length;
   if (!Number.isInteger(numLayers) || numLayers < 3) {
     throw new Error('Shielded Head-and-Tail mode requires at least 3 layers');
