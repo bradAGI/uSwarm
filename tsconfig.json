@@ -20,7 +20,10 @@
     "strict": false,
     "skipLibCheck": true,
     "resolveJsonModule": true,
-    "types": ["node"]
+    "types": ["node"],
+    // The page imports lib/ by its URL (/lib/...), which the node serves from the repository root:
+    // public/ and the root are one URL space.
+    "rootDirs": ["public", "."]
   },
   "include": ["lib/**/*", "server/**/*", "desktop/**/*", "public/**/*.ts"]
 }
