@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { MAX_CLOCK_SKEW_MS, MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, RECEIPT_VERSION, normalizeReceiptIds, normalizeReceipts, receiptId } from '../../lib/receipts.js';
 import { TOKENS_PER_PRICE } from '../../lib/pricing.js';
 import { ServedGraph, creditLine, standing, unbacked } from '../../lib/standing.js';
-import { ReceiptStore } from '../../server/receipt-store.js';
+import { ReceiptStore } from '../../server/economy/receipt-store.js';
 import { scratchDir } from './helpers.js';
 import { NOW, generator, newIdentities, signedReceipt } from './receipt-fixtures.js';
 

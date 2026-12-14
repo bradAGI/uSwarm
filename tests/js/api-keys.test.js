@@ -5,8 +5,8 @@ import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { dayOf } from '../../lib/activity.js';
-import { ApiKeyError, ApiKeys, MAX_KEYS, USAGE_DAYS } from '../../server/api-keys.js';
-import { InvalidSettings, SettingsStore } from '../../server/settings.js';
+import { ApiKeyError, ApiKeys, MAX_KEYS, USAGE_DAYS } from '../../server/http/api-keys.js';
+import { InvalidSettings, SettingsStore } from '../../server/config/settings-store.js';
 import { scratchDir } from './helpers.js';
 
 const DAY_MS = 86_400_000;

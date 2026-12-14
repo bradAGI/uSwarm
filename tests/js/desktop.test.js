@@ -16,8 +16,8 @@ import { summarize } from '../../lib/activity.js';
 import { CREDIT_DECIMALS, formatCredits, formatTokenAmount, fromBaseUnits, typedCredits } from '../../lib/money.js';
 import { postedPrice, suggestedPrice } from '../../lib/pricing.js';
 import { RECENT_REQUESTS } from '../../lib/provider-score.js';
-import { modelIdOf } from '../../server/engines.js';
-import { SHARING } from '../../server/sharing.ts';
+import { modelIdOf } from '../../server/engines/engine-registry.js';
+import { SHARING } from '../../server/network/sharing-gate.ts';
 import { startChain } from './chain.js';
 import { MOE_RAD, writtenRad } from './rad-file.js';
 import {

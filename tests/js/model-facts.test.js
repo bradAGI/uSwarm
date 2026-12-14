@@ -15,13 +15,13 @@ import { promisify } from 'node:util';
 
 import { normalizeFingerprint } from '../../lib/protocol.js';
 import { normalizeQuantization } from '../../lib/quantization.js';
-import { Engine, modelIdOf, publicName } from '../../server/engines.js';
-import { readGguf } from '../../server/gguf-header.js';
-import { countWeights, findSnapshot, hubCacheDir, readConfig } from '../../server/hf-snapshot.js';
-import { LICENSE_TERMS, PERMISSIONS, UNKNOWN_TERMS, licenseKey, termsOf } from '../../server/license-terms.js';
-import { CHECK_STATUSES, LICENSE_SOURCES, licenseOf } from '../../server/licenses.js';
-import { ModelFacts, SOURCES } from '../../server/model-facts.js';
-import { readRad } from '../../server/rad-header.js';
+import { Engine, modelIdOf, publicName } from '../../server/engines/engine-registry.js';
+import { readGguf } from '../../server/models/gguf-header.js';
+import { countWeights, findSnapshot, hubCacheDir, readConfig } from '../../server/models/hf-snapshot.js';
+import { LICENSE_TERMS, PERMISSIONS, UNKNOWN_TERMS, licenseKey, termsOf } from '../../server/models/license-terms.js';
+import { CHECK_STATUSES, LICENSE_SOURCES, licenseOf } from '../../server/models/licenses.js';
+import { ModelFacts, SOURCES } from '../../server/models/model-facts.js';
+import { readRad } from '../../server/models/rad-header.js';
 import { BIG_ENDIAN_MODEL, ENGINES, MLX_MODEL, MODEL, MODEL_FINGERPRINT, MODEL_PARAMETERS, ON_APPLE_SILICON, ROOT, freePort, rewrittenGguf, scratchDir, sha256OfFile, startKeyedEngine, startNode, startUntil, writtenGguf } from './helpers.js';
 import { MOE_RAD, writtenRad } from './rad-file.js';
 

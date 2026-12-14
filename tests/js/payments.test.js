@@ -13,9 +13,9 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { generateKeyPair, identityFrom } from '../../lib/identity.js';
 import {
   PaymentBuyer, PaymentError, PaymentJournal, PaymentProvider, chainHead, findSettlement, remoteFacilitator, seenOnChain, selfFacilitator,
-} from '../../server/payments.js';
-import { BUNDLED_SNAPSHOT, Denylist, SanctionedAddress, updateOfacList } from '../../server/sanctions.js';
-import { bindingFor, bindingStatement, chainIdOf, loadOrCreateWallet, loadWallet, readWalletKey, verifyWalletBinding } from '../../server/wallet.js';
+} from '../../server/payments/payments.js';
+import { BUNDLED_SNAPSHOT, Denylist, SanctionedAddress, updateOfacList } from '../../server/payments/sanctions.js';
+import { bindingFor, bindingStatement, chainIdOf, loadOrCreateWallet, loadWallet, readWalletKey, verifyWalletBinding } from '../../server/payments/wallet.js';
 import { startChain } from './chain.js';
 import { scratchDir } from './helpers.js';
 

@@ -14,9 +14,9 @@ import {
   ManagedEngine,
   isAllowedEngineUrl,
   pickLlamaCppAsset,
-} from '../../server/managed-engine.js';
-import { InvalidSettings, SettingsStore } from '../../server/settings.js';
-import { stripDirectFromAddr } from '../../server/swarm.js';
+} from '../../server/engines/managed-engine.js';
+import { InvalidSettings, SettingsStore } from '../../server/config/settings-store.js';
+import { stripDirectFromAddr } from '../../server/network/swarm.js';
 import { ALONE, scratchDir, startNode } from './helpers.js';
 
 const execFile = promisify(execFileCb);

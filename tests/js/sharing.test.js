@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 
-import { InvalidSettings, SettingsStore } from '../../server/settings.js';
-import { SHARING, SharingGate } from '../../server/sharing.ts';
+import { InvalidSettings, SettingsStore } from '../../server/config/settings-store.js';
+import { SHARING, SharingGate } from '../../server/network/sharing-gate.ts';
 import { request, scratchDir, startNode } from './helpers.js';
 
 const SECONDS_PER_MINUTE = 60;

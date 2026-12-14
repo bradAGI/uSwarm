@@ -6,7 +6,7 @@ import test from 'node:test';
 
 import { _electron as electron } from 'playwright-core';
 
-import { discoverLocalModels, pickNativePath } from '../../server/path-picker.js';
+import { discoverLocalModels, pickNativePath } from '../../server/system/path-picker.js';
 import { ALONE, ROOT, request, startNode, stateWhen } from './helpers.js';
 
 test('pickNativePath prefers Electron shell.pickPath when present and falls back cleanly on macOS, Windows, and Linux', async () => {

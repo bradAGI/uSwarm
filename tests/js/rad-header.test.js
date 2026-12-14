@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { open, truncate } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { RadError, convertedFrom, readRad } from '../../server/rad-header.js';
+import { RadError, convertedFrom, readRad } from '../../server/models/rad-header.js';
 import { MOE_RAD, RAD_ENTRY, RAD_ENTRY_BYTES, RAD_HEADER, writtenRad } from './rad-file.js';
 import { scratchDir } from './helpers.js';
 

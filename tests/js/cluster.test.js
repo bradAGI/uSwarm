@@ -12,9 +12,9 @@ import { promisify } from 'node:util';
 import { _electron as electron } from 'playwright';
 
 import { parseMessage } from '../../lib/protocol.js';
-import { MAX_PAIRING_ATTEMPTS, Pairing } from '../../server/cluster.js';
-import { findProgram } from '../../server/cluster-programs.ts';
-import { InvalidSettings, SettingsStore } from '../../server/settings.js';
+import { MAX_PAIRING_ATTEMPTS, Pairing } from '../../server/cluster/cluster.js';
+import { findProgram } from '../../server/cluster/cluster-programs.ts';
+import { InvalidSettings, SettingsStore } from '../../server/config/settings-store.js';
 import { CHAT, MODEL, MODEL_FINGERPRINT, MODEL_ID, ROOT, joinAsPeer, pushedStateWhen, request, scratchDir, startNodeProcess, startRelay } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;

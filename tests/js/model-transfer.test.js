@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { copyFile, mkdir, readdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { isSafeBundleFileName, ModelTransfers, TransferError, pieceSizeFor, safeModelDirName, safeModelFileName } from '../../server/model-transfer.js';
+import { isSafeBundleFileName, ModelTransfers, TransferError, pieceSizeFor, safeModelDirName, safeModelFileName } from '../../server/transfer/model-transfers.js';
 import {
   ALONE, MODEL, MODEL_FINGERPRINT, MODEL_ID,
   pinned, publicly, scratchDir, sha256OfFile, startDht, startKeyedEngine, startNode, startRelay, stateWhen, writtenGguf,

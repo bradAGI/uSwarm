@@ -10,8 +10,8 @@ import { createInterface } from 'node:readline';
 
 import { sseEvents } from '../../lib/sse.js';
 import { startSidecar } from '../../server/app.js';
-import { OLLAMA_URL } from '../../server/detect.js';
-import { STARTER_MODELS } from '../../server/starter-data.js';
+import { OLLAMA_URL } from '../../server/engines/engine-detection.js';
+import { STARTER_MODELS } from '../../server/engines/starter-data.js';
 import { ROOT, request, scratchDir } from '../js/helpers.js';
 
 const ALONE = { nostr_relays: [], iroh_relays: [] };
@@ -67,7 +67,7 @@ async function nodeStartsOllamaAndServesAStarterModel() {
 
 // The node as the launcher and the service run it: ended with a signal, it stops the Ollama it started.
 async function signaledNodeStopsItsOllama() {
-  const child = spawn('node', [join(ROOT, 'server/node.js'), '--port', '0', '--data-dir', await scratchDir(), '--nostr-relays', '', '--iroh-relays', ''],
+  const child = spawn('node', [join(ROOT, 'server/cli.js'), '--port', '0', '--data-dir', await scratchDir(), '--nostr-relays', '', '--iroh-relays', ''],
     { stdio: ['ignore', 'pipe', 'inherit'] });
   const lines = createInterface({ input: child.stdout });
   const [first] = await once(lines, 'line');

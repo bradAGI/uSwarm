@@ -6,18 +6,18 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { verifyReleaseManifestSignature } from '../../desktop/mac-updater.js';
-import { createHttpServer } from '../../server/http.js';
+import { createHttpServer } from '../../server/http/http-server.js';
 import {
   bucketPromptWithDecoys,
   privacyShieldProfile,
   sanitizedWorkerEnv,
   validateRemoteShardOrigin,
   validateRemoteShardPath,
-} from '../../server/pipeline-cluster.js';
-import { computeShieldedLayerSplits } from '../../server/pipeline-wire.js';
-import { PirateFaceManager } from '../../server/pirateface.js';
-import { createSecretBox, ENC_PREFIX } from '../../server/secret-box.ts';
-import { SettingsStore } from '../../server/settings.js';
+} from '../../server/pipeline/pipeline-cluster.js';
+import { computeShieldedLayerSplits } from '../../server/pipeline/pipeline-wire.js';
+import { PirateFaceManager } from '../../server/transfer/torrent-index.js';
+import { createSecretBox, ENC_PREFIX } from '../../server/config/secret-box.ts';
+import { SettingsStore } from '../../server/config/settings-store.js';
 
 test('helper shard origin blocks SSRF and allows only huggingface.co in production', () => {
   assert.equal(validateRemoteShardOrigin(null), undefined);

@@ -15,7 +15,7 @@
   "type": "module",
   "main": "desktop/main.js",
   "scripts": {
-    "start": "node server/node.js",
+    "start": "node server/cli.js",
     "desktop": "electron .",
     "test": "node --test tests/js/*.test.js",
     "test:coverage": "mkdir -p coverage && node --test --experimental-test-coverage --test-coverage-include='lib/**' --test-coverage-include='server/**' --test-coverage-include='desktop/**' --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info tests/js/*.test.js",

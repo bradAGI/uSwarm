@@ -163,7 +163,10 @@ async function checkSystemInstall(sourceKind) {
   assert.deepEqual([config.uid, config.gid, mode(paths.configFile)], [0, user.gid, 0o640]);
   const data = statSync(paths.dataDir);
   assert.deepEqual([data.uid, data.gid, mode(paths.dataDir)], [user.uid, user.gid, 0o700]);
-  assert.equal(statSync(join(paths.prefix, 'app/server/node.js')).uid, 0);
+  // The entry point is server/cli.js, or server/node.js in a release from before the server had folders.
+  const entry = ['app/server/cli.js', 'app/server/node.js'].map(file => join(paths.prefix, file)).find(exists);
+  assert.ok(entry, 'the installed app has an entry point');
+  assert.equal(statSync(entry).uid, 0);
   assert.ok(!exists(join(paths.prefix, 'app/tests')) && !exists(join(paths.prefix, 'app/desktop')));
   assert.equal(exists(paths.unit), HAS_SYSTEMD);
   if (HAS_SYSTEMD) run('systemd-analyze', ['verify', paths.unit]);

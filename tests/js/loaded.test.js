@@ -13,7 +13,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
-import { Engine, loadedModels } from '../../server/engines.js';
+import { Engine, loadedModels } from '../../server/engines/engine-registry.js';
 import { CHAT, ENGINES, MODEL, MODEL_ID, chatRequest, freePort, request, scratchDir, sharing, startLlamaRouter, startNode, startRelay, startUntil, stateWhen } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;

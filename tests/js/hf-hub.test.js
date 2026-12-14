@@ -11,12 +11,12 @@ import { copyFile, mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/
 import { join } from 'node:path';
 
 import { startSidecar } from '../../server/app.js';
-import { CURRENT_REVISION, HUB_URL, HubCards, MAX_CONCURRENT, RETRY_BASE_MS, RETRY_MAX_MS, cardFromModelInfo } from '../../server/hf-hub.js';
-import { MAX_BASE_MODELS, baseModelsOf, findSnapshot, hubCacheDir } from '../../server/hf-snapshot.js';
-import { LICENSE_TERMS, termsOf } from '../../server/license-terms.js';
-import { licenseOf } from '../../server/licenses.js';
-import { ModelFacts } from '../../server/model-facts.js';
-import { InvalidSettings, SettingsStore } from '../../server/settings.js';
+import { CURRENT_REVISION, HUB_URL, HubCards, MAX_CONCURRENT, RETRY_BASE_MS, RETRY_MAX_MS, cardFromModelInfo } from '../../server/models/hf-hub.js';
+import { MAX_BASE_MODELS, baseModelsOf, findSnapshot, hubCacheDir } from '../../server/models/hf-snapshot.js';
+import { LICENSE_TERMS, termsOf } from '../../server/models/license-terms.js';
+import { licenseOf } from '../../server/models/licenses.js';
+import { ModelFacts } from '../../server/models/model-facts.js';
+import { InvalidSettings, SettingsStore } from '../../server/config/settings-store.js';
 import { ENGINES, MLX_MODEL, MODEL, ON_APPLE_SILICON, freePort, scratchDir, settled, startChatlessEngine, startKeyedEngine, stateWhen } from './helpers.js';
 import { HUB_ANSWERS, startHubReplay, targetOf } from './hub-replay.js';
 

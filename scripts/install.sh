@@ -185,7 +185,7 @@ local_source() {
 }
 
 install_app() {
-  [ -f "$1/package.json" ] && [ -f "$1/server/node.js" ] && [ -f "$1/scripts/install.sh" ] \
+  [ -f "$1/package.json" ] && { [ -f "$1/server/cli.js" ] || [ -f "$1/server/node.js" ]; } && [ -f "$1/scripts/install.sh" ] \
     || die "$1 does not hold a Sidecar tree"
   rm -rf "$prefix/app.new"
   mkdir -p "$prefix/app.new"
@@ -223,8 +223,15 @@ remove_service_user() {
   fi
 }
 
+# The command-line entry point of the tree in $1: server/cli.js, or server/node.js in releases
+# before the server was arranged in folders.
+app_entry() {
+  if [ -f "$1/server/cli.js" ]; then say server/cli.js; else say server/node.js; fi
+}
+
 write_launcher() {
   mkdir -p "$bin_dir"
+  entry=$(app_entry "$prefix/app")
   cat > "$launcher" <<EOF
 #!/bin/sh
 # Starts the Sidecar node installed in $prefix with the options in $config_file.
@@ -244,7 +251,7 @@ set -f
 for engine in \${SIDECAR_ENGINES-}; do set -- --engine "\$engine" "\$@"; done
 for model in \${SIDECAR_SHARE-}; do set -- --share "\$model" "\$@"; done
 set +f
-exec "$node_path" "$prefix/app/server/node.js" --data-dir "$data_dir" "\$@"
+exec "$node_path" "$prefix/app/$entry" --data-dir "$data_dir" "\$@"
 EOF
   chmod 755 "$launcher"
 }

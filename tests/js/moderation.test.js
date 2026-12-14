@@ -5,8 +5,8 @@ import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { Reply } from '../../lib/protocol.js';
-import { Engine } from '../../server/engines.js';
-import { CATEGORIES, createModerator, loadBlockedTerms, parseVerdict } from '../../server/moderation.js';
+import { Engine } from '../../server/engines/engine-registry.js';
+import { CATEGORIES, createModerator, loadBlockedTerms, parseVerdict } from '../../server/safety/moderation.js';
 import { ENGINES, scratchDir } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;

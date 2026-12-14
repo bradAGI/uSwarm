@@ -7,8 +7,8 @@ import { join } from 'node:path';
 
 import { WireSession } from '../../lib/peer-wire.js';
 import { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, receiptId } from '../../lib/receipts.js';
-import { RECEIPT_BURST, ReceiptGossip } from '../../server/receipt-gossip.js';
-import { ReceiptStore } from '../../server/receipt-store.js';
+import { RECEIPT_BURST, ReceiptGossip } from '../../server/economy/receipt-gossip.js';
+import { ReceiptStore } from '../../server/economy/receipt-store.js';
 import { scratchDir } from './helpers.js';
 import { newIdentities, newIdentity, signedReceipt } from './receipt-fixtures.js';
 

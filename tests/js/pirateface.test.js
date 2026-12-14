@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { shardsForLayerRange } from '../../server/pipeline-shards.js';
+import { shardsForLayerRange } from '../../server/pipeline/pipeline-shards.js';
 import {
   PirateFaceManager,
   estimateBloom,
@@ -15,7 +15,7 @@ import {
   loadIndexFromDir,
   parseMagnetLine,
   parseRawMagnet,
-} from '../../server/pirateface.js';
+} from '../../server/transfer/torrent-index.js';
 
 const HASH_A = 'a'.repeat(40);
 const HASH_B = 'b'.repeat(40);

@@ -12,8 +12,8 @@ import { _electron as electron } from 'playwright';
 
 import { sseEvents } from '../../lib/sse.js';
 import { startSidecar } from '../../server/app.js';
-import { STARTER_MODELS } from '../../server/starter-data.js';
-import { offeredModels } from '../../server/starter.js';
+import { STARTER_MODELS } from '../../server/engines/starter-data.js';
+import { offeredModels } from '../../server/engines/starter.js';
 import { CHAT, ROOT, request, scratchDir } from '../js/helpers.js';
 
 const exec = promisify(execFile);

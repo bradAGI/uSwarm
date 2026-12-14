@@ -6,8 +6,8 @@ import { join } from 'node:path';
 
 import { wireDeltas } from '../../lib/protocol.js';
 import { FAIL_LEVEL, HONEST_AGREEMENT, MIN_PROBES, NO_PROBES, RECENT_PROBES, afterProbe, binomialAtMost, firstWord, probeMessages, sameAnswer } from '../../lib/spot-check.js';
-import { Engine } from '../../server/engines.js';
-import { SpotChecks } from '../../server/spot-checks.js';
+import { Engine } from '../../server/engines/engine-registry.js';
+import { SpotChecks } from '../../server/economy/spot-checks.js';
 import { ENGINES, MODEL_FINGERPRINT, MODEL_ID, joinAsPeer, request, scratchDir, sharing, startNode, startRelay, stateWhen, TOKEN_PRICE } from './helpers.js';
 
 // A fixed seed keeps a failure reproducible.

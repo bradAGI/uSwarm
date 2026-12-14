@@ -5,8 +5,8 @@ import { readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { parseMessage } from '../../lib/protocol.js';
-import { PUBLIC_CHANNEL } from '../../server/discovery.js';
-import { GroupError, Groups, groupChannel } from '../../server/groups.js';
+import { PUBLIC_CHANNEL } from '../../server/network/discovery.js';
+import { GroupError, Groups, groupChannel } from '../../server/network/groups.js';
 import { ENGINES, MODEL_ID, joinAsPeer, promptTokensRead, request, scratchDir, startDht, startNode, startRelay, stateWhen, TOKEN_PRICE } from './helpers.js';
 import { newIdentity } from './receipt-fixtures.js';
 
