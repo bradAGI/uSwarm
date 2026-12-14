@@ -139,6 +139,8 @@ th { position: sticky; top: 0; z-index: 1; height: 24px; padding: 0 8px; backgro
 th:last-child { border-right: 0; }
 td { height: var(--row); padding: 0 8px; border-bottom: 0; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 0; }
 td.fit, th.fit { width: 1%; max-width: none; }
+table.cols-resized { table-layout: fixed; }
+table.cols-resized td.fit, table.cols-resized th.fit { width: auto; }
 /* A listing of this device's copies opens and closes like a folder; its copies are indented under it. */
 .disclosure { width: 18px; height: 18px; margin: 0 4px 0 -4px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--text-muted); vertical-align: middle; cursor: pointer; }
 .disclosure::before { content: '\25B8'; }
@@ -1148,12 +1150,12 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <thead>
           <tr>
             <th>Model</th>
-            <th class="fit">Network</th>
+            <th class="fit" style="min-width:104px">Network</th>
             <th style="width:248px">VRAM Ready</th>
-            <th class="fit">Status</th>
-            <th class="fit num">GPUs</th>
-            <th class="fit num">Speed</th>
-            <th class="fit num">Time left</th>
+            <th class="fit" style="min-width:168px">Status</th>
+            <th class="fit num" style="min-width:74px">GPUs</th>
+            <th class="fit num" style="min-width:96px">Speed</th>
+            <th class="fit num" style="min-width:88px">Time left</th>
           </tr>
         </thead>
         <tbody id="pool-tbody" tabindex="0" aria-label="Model swarms"></tbody>

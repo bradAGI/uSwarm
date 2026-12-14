@@ -8647,7 +8647,8 @@ function decorateResizableTable(table) {
       th.append(handle);
     }
   });
-  if (hasCustom) table.style.tableLayout = 'fixed';
+  table.classList.toggle('cols-resized', hasCustom);
+  if (!hasCustom) table.style.tableLayout = '';
 }
 
 function initResizableTables() {
@@ -8682,6 +8683,7 @@ function initResizableTables() {
       delete savedColWidths[table.id][key];
       if (!Object.keys(savedColWidths[table.id]).length) {
         delete savedColWidths[table.id];
+        table.classList.remove('cols-resized');
         table.style.tableLayout = '';
       }
       storage.write(COL_WIDTHS_KEY, savedColWidths);
@@ -8707,7 +8709,7 @@ function initResizableTables() {
         col.style.maxWidth = 'none';
       }
     }
-    table.style.tableLayout = 'fixed';
+    table.classList.add('cols-resized');
 
     const startX = e.clientX;
     const startW = Math.round(th.getBoundingClientRect().width);
