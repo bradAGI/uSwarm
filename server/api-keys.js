@@ -10,7 +10,7 @@ import { readFile, rename, writeFile } from 'node:fs/promises';
 import { ACTIVITY_PERIODS, dayOf } from '../lib/activity.js';
 import { MAX_NAME_LENGTH } from '../lib/protocol.js';
 
-const KEY_PREFIX = 'sk-sidecar-';
+const KEY_PREFIX = 'sk-uswarm-';
 const SECRET_BYTES = 32;
 // How much of a key the page shows, so its owner can tell keys apart: a few characters of the secret, which leave it unguessable.
 const SHOWN_CHARACTERS = 4;

@@ -512,11 +512,11 @@ export function createHttpServer(sidecar) {
     const url = parseUrl(request);
     const { pathname } = url;
     assertOwnPage(request, pathname);
-    if (request.method === 'GET' && pathname === '/api/payments/export') return response.writeHead(200, csvHeaders('sidecar-payments.csv')).end(sidecar.paymentsCsv());
+    if (request.method === 'GET' && pathname === '/api/payments/export') return response.writeHead(200, csvHeaders('uswarm-payments.csv')).end(sidecar.paymentsCsv());
     if (request.method === 'GET' && pathname === '/api/activity/export') {
       const days = Number(url.searchParams.get('days'));
       if (!ACTIVITY_PERIODS.includes(days)) throw new HttpError(400, `days must be one of: ${ACTIVITY_PERIODS.join(', ')}`);
-      return response.writeHead(200, csvHeaders(`sidecar-activity-${days}-days.csv`)).end(sidecar.activityCsv(days));
+      return response.writeHead(200, csvHeaders(`uswarm-activity-${days}-days.csv`)).end(sidecar.activityCsv(days));
     }
     if (request.method === 'GET' && pathname === '/api/events') return events.add(response);
     if (request.method === 'POST' && Object.hasOwn(INFERENCE_ROUTES, pathname)) {

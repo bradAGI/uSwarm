@@ -1,7 +1,10 @@
 import { EventEmitter } from 'node:events';
+import { readFileSync } from 'node:fs';
 import { readdir, realpath, rm } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+
+const APP_VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 import { ACTIVITY_PERIODS, activityRows, dayOf, periodStart } from '../lib/activity.js';
 import { asCopy, isListingId, listingIdOf, listingOf, localListings, meetsPrecision, networkListings } from '../lib/listings.js';
@@ -258,6 +261,7 @@ export class Sidecar extends EventEmitter {
       // The keyed API: where it listens, and every key with its limits and what it used; never a key itself.
       api_keys: { listener: this.#keyListener.state(), keys: this.#apiKeys.list() },
       // What the desktop app around this node offers; null for a node on its own.
+      version: this.#shell?.version ?? APP_VERSION,
       shell: this.#shell && {
         version: this.#shell.version,
         can_start_at_login: Boolean(this.#shell.setLoginItem),
@@ -1188,7 +1192,7 @@ export class Sidecar extends EventEmitter {
     }
 
     // If the user typed an exact org/repo id not yet in results, surface it directly for inspection.
-    if (cleanOffset === 0 && cleanSource !== 'swarm' && isRepoId(cleanQuery) && !seenRepos.has(lowerQuery) && !hfByRepo.has(lowerQuery)) {
+    if (cleanOffset === 0 && cleanSource !== 'swarm' && cleanQuery.includes('/') && isRepoId(cleanQuery) && !seenRepos.has(lowerQuery) && !hfByRepo.has(lowerQuery)) {
       const sw = swarmByRepo.get(lowerQuery);
       const pf = pfAttach(cleanQuery);
       if (cleanSource !== 'pirateface' || pf) {

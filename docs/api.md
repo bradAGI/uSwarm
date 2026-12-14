@@ -83,7 +83,7 @@ To let someone else use your node, give them a key. A node can open a second lis
 ```bash
 curl http://localhost:8000/api/keys -H "Content-Type: application/json" \
   -d '{"name":"alice","limits":{"requests_per_minute":20,"tokens_per_day":200000,"max_price_per_million":2000000,"models":["qwen2.5:0.5b"]}}'
-# {"id":"…","key":"sk-sidecar-…"}   the key is shown this once
+# {"id":"…","key":"sk-uswarm-…"}   the key is shown this once
 curl http://localhost:8000/api/keys/revoke -H "Content-Type: application/json" -d '{"id":"…"}'
 ```
 

@@ -226,6 +226,8 @@ function applyState(next) {
   renderNav();
   renderStatusBar();
   renderSharingControl();
+  const appVer = state.shell?.version || state.version;
+  if (appVer && $('welcome-version')) $('welcome-version').textContent = `Version ${appVer}`;
   handlePendingLink();
   if (pendingChatPoolRepo && state?.pipeline?.status === 'running') {
     const target = findPooledChatModel(pendingChatPoolRepo);
@@ -561,6 +563,7 @@ function showPeersTopTab(tab) {
   }
   $('peers-list-panel').hidden = peersTopTab !== 'list';
   $('peers-leaderboard-panel').hidden = peersTopTab !== 'leaderboard';
+  if (currentView === 'peers') syncSearchInput();
   if (state && peersTopTab === 'leaderboard') renderLeaderboard();
 }
 
@@ -604,7 +607,7 @@ function syncSearchInput() {
     input.placeholder = modelFilter === 'network' ? 'Search network models… (/)' : 'Filter library… (/)';
   } else if (currentView === 'peers') {
     input.value = peersQuery;
-    input.placeholder = 'Filter peers or models… (/)';
+    input.placeholder = peersTopTab === 'leaderboard' ? 'Filter leaderboard… (/)' : 'Filter peers or models… (/)';
   } else if (currentView === 'swarms') {
     input.value = swarmsQuery;
     input.placeholder = 'Filter swarms… (/)';
@@ -700,6 +703,7 @@ $('list-search').addEventListener('input', e => {
   } else if (currentView === 'peers') {
     peersQuery = value;
     renderPeers();
+    if (peersTopTab === 'leaderboard') renderLeaderboard();
   } else if (currentView === 'swarms') {
     swarmsQuery = value;
     renderGroups();
@@ -2154,7 +2158,7 @@ function showRowMenu(x, y, row) {
     `<button type="button" class="ctx-item" role="menuitem" data-row-act="copy-id" data-val="${esc(target)}"><span>Copy API model ID</span></button>`,
     !row.listing && row.verified ? `<button type="button" class="ctx-item" role="menuitem" data-row-act="copy-fp" data-val="${esc(fullFingerprint(row.fingerprint))}"><span>Copy fingerprint</span></button>` : '',
     `<button type="button" class="ctx-item" role="menuitem" data-row-act="api"><span>Show API snippet</span></button>`,
-    row.local && !row.listing ? `<button type="button" class="ctx-item" role="menuitem" data-row-act="price"><span>Edit price…</span></button>` : '',
+    row.local && !row.listing ? `<button type="button" class="ctx-item" role="menuitem" data-row-act="price"><span>Edit ratio cost…</span></button>` : '',
     !row.local ? `<button type="button" class="ctx-item" role="menuitem" data-row-act="providers"><span>Inspect providers</span></button>` : '',
     hubRepo ? `<div class="ctx-sep"></div><a class="ctx-item" role="menuitem" href="${HUGGING_FACE}/${esc(hubRepo)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;color:inherit"><span>Open on Hugging Face ↗</span></a>` : '',
     row.local && !row.listing && row.deletable ? `<div class="ctx-sep"></div><button type="button" class="ctx-item danger" role="menuitem" data-row-act="delete"><span>Delete model files…${row.file_bytes ? ` (${esc(fmtSize(row.file_bytes))})` : ''}</span></button>` : '',
@@ -3105,6 +3109,7 @@ $('discover-scroll').addEventListener('scroll', e => {
   if (el.scrollTop + el.clientHeight >= el.scrollHeight - 240) loadMoreDiscover();
 }, { passive: true });
 
+$('discover-paste-magnet')?.addEventListener('click', () => openPasteMagnetDialog());
 $('discover-pf-sync').addEventListener('click', async () => {
   const btn = $('discover-pf-sync');
   btn.disabled = true;
@@ -4290,15 +4295,21 @@ function renderLeaderboard() {
     reached: row.backed,
     used: row.consumed,
   }));
-  const sorted = sortedBy(ranked, LEADERBOARD_COLUMNS.find(c => c.key === leaderboardView.sort), leaderboardView.descending);
+  const q = peersQuery.trim().toLowerCase();
+  const filtered = q
+    ? ranked.filter(row => row.label.toLowerCase().includes(q) || String(row.peer_id ?? '').toLowerCase().includes(q))
+    : ranked;
+  const sorted = sortedBy(filtered, LEADERBOARD_COLUMNS.find(c => c.key === leaderboardView.sort), leaderboardView.descending);
   part('leaderboard-columns').html = headerCells(LEADERBOARD_COLUMNS, leaderboardView, 'data-lb-sort');
-  part('leaderboard-tbody').html = sorted.map(row => `<tr${row.is_self ? ' data-self' : ''}>
+  part('leaderboard-tbody').html = sorted.length
+    ? sorted.map(row => `<tr${row.is_self ? ' data-self' : ''}>
       <td class="fit num">${row.rank}</td>
       <td>${esc(row.label)}${row.is_self ? '<span class="tag">you</span>' : ''}</td>
       <td class="fit num">${formatCredits(row.reached)}</td>
       <td class="fit num wide muted">${formatCredits(row.served)}</td>
       <td class="fit num wide muted">${formatCredits(row.used)}</td>
-    </tr>`).join('');
+    </tr>`).join('')
+    : `<tr><td colspan="5" class="muted" style="text-align:center;padding:18px">${q ? 'No peers match your filter.' : 'No leaderboard entries yet.'}</td></tr>`;
   $('leaderboard-note').textContent = state.leaderboard.length <= 1
     ? 'No peer has served you yet. Peers appear here once a request of yours is answered.'
     : `Ranked in ratio units by service that reached you (includes peers seen earlier, even if currently offline), from your ledger and ${plural(state.receipts_held, 'signed receipt')}.`;
@@ -5075,7 +5086,9 @@ async function requestReply(conversation) {
   }
   // The name goes with the id: a model keeps its name when its file has been read and its id changes.
   Object.assign(conversation, { model_id: model.model_id, model_name: model.name });
-  const maxTokens = Number($('chat-max-tokens').value);
+  const rawMax = Math.floor(Number($('chat-max-tokens').value));
+  const maxTokens = Number.isFinite(rawMax) && rawMax >= 1 ? rawMax : 2048;
+  if (String(maxTokens) !== $('chat-max-tokens').value) $('chat-max-tokens').value = String(maxTokens);
   const body = {
     model: model.model_id, messages: requestMessages(conversation), max_tokens: maxTokens,
     ...(conversation.thinking === false && { reasoning_effort: 'none' }),
@@ -5184,7 +5197,7 @@ async function copyText(button, text) {
     button.style.minWidth = '';
     button.textContent = label;
     button.disabled = false;
-    if (keepLabel && state) renderStatus();
+    if (keepLabel && state) renderStatusBar();
   }, COPIED_NOTICE_MS);
 }
 
@@ -5256,7 +5269,7 @@ $('chat-messages').addEventListener('click', e => {
     quickStartBtn.textContent = 'Starting…';
     (async () => {
       try {
-        addPoolModelEntry(repo, swarm);
+        addPoolModel(repo, swarm);
         selectedPoolRepo = repo;
         if (state?.pipeline?.status === 'waiting' || state?.pipeline?.status === 'running') {
           await api('POST', '/api/pipeline/stop', {});
@@ -5677,6 +5690,7 @@ const MEBIBYTE = 1024 * 1024;
 const machineName = peerId => peerName({ peer_id: peerId, nickname: state.peers.find(peer => peer.peer_id === peerId)?.nickname ?? '' });
 const savingCluster = new Set();
 let pairDrawerOpen = false;
+let pairDismissedCode = null;
 let poolTab = 'general';
 let localModelsCache = { snapshots: [], ggufs: [] };
 let loadingLocalModels = false;
@@ -5894,7 +5908,9 @@ function renderCluster() {
     : '<option value="">No other machine is connected</option>';
   if (selectedPeer && strangers.some(peer => peer.peer_id === selectedPeer)) $('cluster-pair-peer').value = selectedPeer;
   $('cluster-code').textContent = cluster.pairing ? `${cluster.pairing.code} (expires ${new Date(cluster.pairing.expires_at).toLocaleTimeString()})` : '';
-  const showPair = pairDrawerOpen || Boolean(cluster.pairing);
+  if (!cluster.pairing) pairDismissedCode = null;
+  const activePairing = Boolean(cluster.pairing && cluster.pairing.code !== pairDismissedCode);
+  const showPair = pairDrawerOpen || activePairing;
   const connectBar = $('swarms-connect-bar');
   if (connectBar && showPair) {
     connectBar.hidden = false;
@@ -6617,9 +6633,11 @@ function showSwarmsStatus(message, tone) {
 
 async function saveCluster(patch, keys = Object.keys(patch)) {
   for (const key of keys) savingCluster.add(key);
+  let ok = false;
   try {
     applyState(await api('PUT', '/api/settings', patch));
     showSwarmsStatus('Saved', 'ok');
+    ok = true;
   } catch (err) {
     showSwarmsStatus(Object.values(err.errors ?? {}).join('; ') || err.message, 'err');
   } finally {
@@ -6627,6 +6645,7 @@ async function saveCluster(patch, keys = Object.keys(patch)) {
     for (const id of ['cluster-helpers', 'pool-tbody']) drawnParts.delete(id);
     renderCluster();
   }
+  return ok;
 }
 
 async function clusterAction(path, body, done) {
@@ -6871,17 +6890,27 @@ $('c-pipeline_model_select').addEventListener('change', e => {
   const val = e.target.value.trim();
   if (val) $('pool-inline-repo').value = val;
 });
+function isValidPoolModelRef(v) {
+  if (typeof v !== 'string' || !v || v.length > 4096 || v.includes('\0')) return false;
+  return v.startsWith('/') || /^[A-Za-z]:[\\/]/.test(v) || /^[\w.-]+\/[\w.-]+$/.test(v);
+}
 async function confirmAddPoolModel() {
   const raw = ($('pool-inline-repo').value.trim() || $('c-pipeline_model_select').value.trim());
   if (!raw) return showSwarmsStatus('Choose a model or paste a Hugging Face repo like Qwen/Qwen4-35B-A3B-FP8', 'err');
+  if (!isValidPoolModelRef(raw)) {
+    return showSwarmsStatus('Must be an absolute model snapshot folder path or a Hugging Face repo id (org/model)', 'err');
+  }
   const swarm = $('pool-add-swarm').value || 'auto';
+  const active = state?.pipeline?.status === 'running' || state?.pipeline?.status === 'waiting' || state?.pipeline?.status === 'starting';
+  if (!active) {
+    const ok = await saveCluster({ pipeline_model_dir: raw, pipeline_swarm: swarm });
+    if (!ok) return;
+  }
   addPoolModel(raw, swarm);
   $('pool-inline-repo').value = '';
   $('c-pipeline_model_select').value = '';
   $('pool-add-bar').hidden = true;
-  const active = state?.pipeline?.status === 'running' || state?.pipeline?.status === 'waiting' || state?.pipeline?.status === 'starting';
-  if (!active) await saveCluster({ pipeline_model_dir: raw, pipeline_swarm: swarm });
-  else renderCluster();
+  renderCluster();
 }
 $('pool-add-confirm').addEventListener('click', confirmAddPoolModel);
 $('pool-inline-repo').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); confirmAddPoolModel(); } });
@@ -6892,11 +6921,14 @@ function openSwarmsConnect(mode = 'pair', toggle = false) {
   if (toggle && !bar.hidden && swarmsConnectMode === mode) {
     bar.hidden = true;
     pairDrawerOpen = false;
+    pairDismissedCode = state?.cluster?.pairing?.code ?? null;
     return;
   }
   swarmsConnectMode = mode;
   bar.hidden = false;
   pairDrawerOpen = mode === 'pair';
+  if (mode === 'pair') pairDismissedCode = null;
+  else pairDismissedCode = state?.cluster?.pairing?.code ?? null;
   $('cluster-pair-drawer').hidden = mode !== 'pair';
   $('swarms-join-bar').hidden = mode !== 'invite';
   for (const b of $('swarms-connect-mode').querySelectorAll('[data-connect-mode]')) {
@@ -6922,12 +6954,14 @@ $('swarms-connect-mode').addEventListener('click', e => {
 });
 $('cluster-pair-close').addEventListener('click', () => {
   pairDrawerOpen = false;
+  pairDismissedCode = state?.cluster?.pairing?.code ?? null;
   $('swarms-connect-bar').hidden = true;
   $('swarms-join-bar').hidden = true;
   renderCluster();
 });
 $('cluster-show-code').addEventListener('click', async () => {
   pairDrawerOpen = true;
+  pairDismissedCode = null;
   await clusterAction('/api/cluster/pairing', {});
   if (state && !state.settings.pipeline_helper) {
     await saveCluster({ pipeline_helper: true });
@@ -7494,13 +7528,13 @@ const KEY_NUMBER_LIMITS = {
   tokens_per_day: AS_COUNT,
   max_price_per_million: { read: typedCredits, invalid: AS_SOME_CREDITS.invalid },
 };
-const usageText = used => `${plural(used.requests, 'request')}, ${plural(used.prompt_tokens + used.completion_tokens, 'token')}, ${creditsText(used.credits)} at peers`;
+const usageText = used => `${plural(used.requests, 'request')}, ${plural(used.prompt_tokens + used.completion_tokens, 'token')}, ${formatCredits(used.credits)} ratio units at peers`;
 
 function keyLimitsText({ requests_per_minute: perMinute, tokens_per_day: perDay, max_price_per_million: price, models }) {
   const limits = [
     perMinute && `${perMinute} a minute`,
     perDay && `${perDay.toLocaleString()} tokens a day`,
-    price && `peers at ${formatCredits(price)} credits per million at most`,
+    price && `peers at ${formatCredits(price)} ratio cost per million at most`,
     models && `only ${models.join(', ')}`,
   ].filter(Boolean);
   return limits.length ? limits.join(' · ') : 'No limits';
@@ -7554,7 +7588,10 @@ $('k-create').addEventListener('click', async () => {
   const made = await keyAction('POST', '/api/keys', { name: $('k-name').value, limits: { ...typed, ...(models.length && { models }) } }, 'Key created. Copy it now');
   $('k-made').hidden = !made;
   $('k-secret').value = made?.key ?? '';
-  if (made) for (const id of ['k-name', 'k-models', ...Object.keys(KEY_NUMBER_LIMITS).map(limit => `k-${limit}`)]) $(id).value = '';
+  if (made) {
+    for (const id of ['k-name', 'k-models', ...Object.keys(KEY_NUMBER_LIMITS).map(limit => `k-${limit}`)]) $(id).value = '';
+    try { applyState(await api('GET', '/api/state')); } catch {}
+  }
 });
 $('k-copy').addEventListener('click', e => copyText(e.currentTarget, $('k-secret').value));
 $('k-copy-openai').addEventListener('click', e => copyText(e.currentTarget, $('k-local-openai').value));
@@ -8143,8 +8180,7 @@ function openPasteMagnetDialog() {
     try {
       await api('POST', '/api/pirateface/download', { magnet: raw });
       closeModal();
-      switchView('models');
-      setModelFilter('local');
+      switchView('models', 'local');
     } catch (err) {
       btn.disabled = false;
       btn.textContent = 'Download Model';
@@ -8185,8 +8221,7 @@ function handlePendingLink() {
         await clearLink();
         await api('POST', '/api/pirateface/download', { magnet: link.uri });
         closeModal();
-        switchView('models');
-        setModelFilter('local');
+        switchView('models', 'local');
       } catch (err) {
         btn.disabled = false;
         btn.textContent = 'Download Model';
@@ -8216,7 +8251,7 @@ function handlePendingLink() {
       btn.textContent = 'Starting…';
       try {
         await clearLink();
-        addPoolModelEntry(link.repo, 'auto');
+        addPoolModel(link.repo, 'auto');
         selectedPoolRepo = link.repo;
         applyState(await api('PUT', '/api/settings', { pipeline_model_dir: link.repo, pipeline_swarm: 'auto' }));
         applyState(await api('POST', '/api/pipeline/start', { model_dir: link.repo, swarm: 'auto' }));

@@ -18,12 +18,12 @@ test('a key is shown once and kept only as its hash; it opens the node after a r
   const path = await keysFile();
   const keys = await ApiKeys.open(path);
   const { id, key } = await keys.create({ name: 'friend' });
-  assert.match(key, /^sk-sidecar-[A-Za-z0-9_-]{43}$/);
+  assert.match(key, /^sk-uswarm-[A-Za-z0-9_-]{43}$/);
   const other = await keys.create({ name: 'other' });
   assert.notEqual(other.key, key);
 
   const file = await readFile(path, 'utf8');
-  assert.ok(!file.includes(key) && !file.includes(key.slice('sk-sidecar-'.length)), 'the file never holds the key');
+  assert.ok(!file.includes(key) && !file.includes(key.slice('sk-uswarm-'.length)), 'the file never holds the key');
   // Its owner alone may read it: a hash of a key is still what a guess is checked against.
   assert.equal((await stat(path)).mode & 0o777, 0o600);
   // What the page is shown names the key and never holds it, nor its hash.
@@ -36,7 +36,7 @@ test('a key is shown once and kept only as its hash; it opens the node after a r
   const reopened = await ApiKeys.open(path);
   assert.equal(reopened.authenticate(key).id, id);
   assert.equal(reopened.authenticate(other.key).id, other.id);
-  for (const wrong of [undefined, '', 'sk-sidecar-', `${key}x`, key.slice(0, -1), key.toUpperCase()]) {
+  for (const wrong of [undefined, '', 'sk-uswarm-', `${key}x`, key.slice(0, -1), key.toUpperCase()]) {
     assert.throws(() => reopened.authenticate(wrong), refused(401), String(wrong));
   }
 

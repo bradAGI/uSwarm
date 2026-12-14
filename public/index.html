@@ -581,6 +581,8 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
 .form [aria-invalid="true"] { border-color: var(--red); }
 .choices { display: flex; flex-direction: column; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
 .form .choice, .modal .choice { display: flex; align-self: stretch; align-items: center; gap: 10px; min-height: 36px; padding: 4px 10px; cursor: pointer; }
+.pane .choice { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 6px 14px; border-bottom: 1px solid var(--border); cursor: pointer; }
+.pane .choice input[type="checkbox"] { flex: none; width: 16px; height: 16px; padding: 0; accent-color: var(--accent); }
 .form .choice[hidden] { display: none; }
 .modal .choice input { flex: none; width: 16px; height: 16px; accent-color: var(--accent); }
 .modal .choices { max-height: 50vh; overflow-y: auto; }
@@ -919,7 +921,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       <div class="chat-messages" id="chat-messages" role="log" aria-live="off" aria-label="Messages" tabindex="0"></div>
       <div class="chat-announce" id="chat-announce" role="status" aria-live="polite"></div>
       <div class="chat-editing" id="chat-editing" hidden><span>Editing your last message. Sending replaces it and the reply.</span><button type="button" class="chat-action" id="chat-edit-cancel">Cancel</button></div>
-      <form class="composer" id="composer">
+      <form class="composer" id="composer" novalidate>
         <textarea id="chat-prompt" aria-label="Message" placeholder="Message the model. Enter sends, Shift+Enter adds a line." rows="1"></textarea>
         <div class="composer-opt-wrap">
           <button type="button" class="btn btn-sm" id="chat-options-btn" aria-haspopup="true" aria-expanded="false" aria-controls="chat-options-pop" title="Thinking and reply length">⚙ Options</button>
@@ -1019,6 +1021,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
       </select>
       <button type="button" class="filter-pill" id="discover-wanted-toggle" aria-pressed="false" title="Models requested by you or your peers" hidden>Requested by peers <span class="muted" id="discover-wanted-count">0</span></button>
       <button type="button" class="filter-pill" id="discover-pf-sync" title="Sync the open-weight BitTorrent magnet index"><svg class="bt-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3v5a4 4 0 0 0 8 0V3M2.5 5.5h3M10.5 5.5h3"/></svg> <span>Sync magnets</span></button>
+      <button type="button" class="filter-pill" id="discover-paste-magnet" title="Download an open-weight model from a magnet:? link">🧲 Paste magnet</button>
       <span class="spacer"></span>
       <span class="muted" id="discover-count" role="status" aria-live="polite"></span>
       <label class="field"><span>Sort</span>
@@ -1609,7 +1612,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
         <label for="k-tokens_per_day">Most tokens a day (UTC)</label><input type="text" inputmode="numeric" id="k-tokens_per_day" spellcheck="false" placeholder="No limit, or such as 200k">
         <label for="k-max_price_per_million">Max ratio cost per M tokens</label><input type="text" inputmode="decimal" id="k-max_price_per_million" spellcheck="false" placeholder="No limit, or such as 200">
         <label for="k-models">Allowed models, one per line</label><textarea id="k-models" rows="2" placeholder="Every model" spellcheck="false"></textarea>
-        <div class="inline"><button type="button" class="btn" id="k-create">Create key</button></div>
+        <div class="inline" style="grid-column:2"><button type="button" class="btn" id="k-create">Create key</button></div>
         <div class="group" id="k-made" hidden>
           <label for="k-secret">The new key</label>
           <div class="inline"><input type="text" id="k-secret" readonly><button type="button" class="btn" id="k-copy">Copy</button></div>
@@ -1656,7 +1659,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); font:
     <p><strong>No warranty.</strong> µSwarm is provided as is, and model answers may be wrong.</p>
   </div>
   <p class="welcome-terms">By continuing you agree to the <button type="button" class="link-btn" id="welcome-terms-toggle">Terms &amp; Privacy Notice</button>.</p>
-  <p class="welcome-version" id="welcome-version">Version 3.1.0</p>
+  <p class="welcome-version" id="welcome-version">Version 3.2.0</p>
   </div>
   </div>
   <div class="welcome-step" data-welcome-step="2" tabindex="-1" hidden>

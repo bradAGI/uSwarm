@@ -190,8 +190,9 @@ export class Groups extends EventEmitter {
 
   join(text) {
     return this.#serialized(async () => {
+      if (typeof text !== 'string' || !text.trim()) throw new GroupError('Paste a µSwarm invite to join');
       const invite = readInvite(text);
-      if (!invite || !(await signedByOwner(invite.roster, invite.owner_key))) throw new GroupError('This is not a Sidecar invite, or it was changed after it was made');
+      if (!invite || !(await signedByOwner(invite.roster, invite.owner_key))) throw new GroupError('This is not a µSwarm invite, or it was changed after it was made');
       if (!invite.roster.members.includes(this.#identity.peerId)) {
         throw new GroupError('This invite was made for another peer. Send your peer ID to whoever invited you and ask for a new one');
       }

@@ -66,12 +66,12 @@ test('a key opens the inference routes to both SDKs and is counted; no key, a wr
   // Without the key, with another, or once it is revoked: 401, whatever the route.
   const fetched = (path, headers = {}, init = {}) => fetch(`${keyed}${path}`, { ...init, headers: { 'Content-Type': 'application/json', ...headers } });
   const body = JSON.stringify(chat(engine.model));
-  for (const headers of [{}, { Authorization: 'Bearer sk-sidecar-wrong' }, { 'x-api-key': `${key}x` }, { Authorization: key }]) {
+  for (const headers of [{}, { Authorization: 'Bearer sk-uswarm-wrong' }, { 'x-api-key': `${key}x` }, { Authorization: key }]) {
     for (const path of ['/v1/chat/completions', '/v1/messages']) assert.equal((await fetched(path, headers, { method: 'POST', body })).status, 401, `${path} ${JSON.stringify(headers)}`);
     for (const path of ['/v1/models', '/', '/api/state']) assert.equal((await fetched(path, headers)).status, 401, path);
   }
-  await assert.rejects(openai(keyed, 'sk-sidecar-wrong').chat.completions.create(chat(engine.model)), OpenAI.AuthenticationError);
-  await assert.rejects(anthropic(keyed, 'sk-sidecar-wrong').messages.create(chat(engine.model)), Anthropic.AuthenticationError);
+  await assert.rejects(openai(keyed, 'sk-uswarm-wrong').chat.completions.create(chat(engine.model)), OpenAI.AuthenticationError);
+  await assert.rejects(anthropic(keyed, 'sk-uswarm-wrong').messages.create(chat(engine.model)), Anthropic.AuthenticationError);
 
   // With the key, the page, its API, the wallet and the payments are not there at all.
   const bearer = { Authorization: `Bearer ${key}` };
