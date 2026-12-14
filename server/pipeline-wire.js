@@ -256,12 +256,15 @@ export function computeLayerSplits(numLayers, stageProfiles, explicitSplitLayer 
   const bytesPerLayer = modelBytes > 0 ? modelBytes / numLayers : 0;
   let caps = stageProfiles.map(() => numLayers);
   if (bytesPerLayer > 0 && stageProfiles.every(p => Number(p?.vram_mb) > 0)) {
-    const rawCaps = stageProfiles.map((p, idx) => {
+    const strictCaps = stageProfiles.map((p, idx) => {
       const usableFrac = idx === n - 1 ? 0.78 : 0.85;
       return Math.max(1, Math.floor((Number(p.vram_mb) * usableFrac * 1024 * 1024) / bytesPerLayer));
     });
-    if (rawCaps.reduce((a, b) => a + b, 0) >= numLayers) {
-      caps = rawCaps;
+    const baseCaps = stageProfiles.map(p => Math.max(1, Math.floor((Number(p.vram_mb) * 0.85 * 1024 * 1024) / bytesPerLayer)));
+    if (strictCaps.reduce((a, b) => a + b, 0) >= numLayers) {
+      caps = strictCaps;
+    } else if (baseCaps.reduce((a, b) => a + b, 0) >= numLayers) {
+      caps = baseCaps;
     }
   }
 
