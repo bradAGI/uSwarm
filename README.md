@@ -147,6 +147,7 @@ See [docs/README.md](docs/README.md) for the complete documentation map.
 
 - **Contributing:** See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/development.md](docs/development.md) (`npm test` runs the full suite).
 - **Security:** Report vulnerabilities privately via [SECURITY.md](SECURITY.md).
+- **Changes:** See [CHANGELOG.md](CHANGELOG.md). Contributors follow the [code of conduct](CODE_OF_CONDUCT.md). AI tools can start from [llms.txt](llms.txt).
 
 ## Open-Weight Scope & Compliance
 

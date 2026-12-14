@@ -1,0 +1,4 @@
+# The node serves its page to its owner on localhost only. Nothing here is for crawlers,
+# including when someone puts the node behind a proxy.
+User-agent: *
+Disallow: /

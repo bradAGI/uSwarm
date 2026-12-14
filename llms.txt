@@ -1,0 +1,47 @@
+# µSwarm
+
+> µSwarm (formerly Sidecar) is an open-source peer-to-peer client for open-weight AI models. A node runs no model itself: it connects the inference engines you already run (llama-server, Ollama, MLX, vLLM, LM Studio, radiance), joins a peer network over iroh QUIC, and answers OpenAI- and Anthropic-compatible APIs on localhost. A request is answered by a local engine when it holds the model, otherwise by the best peer, with usage counted in credits backed by signed receipts. It also distributes models over BitTorrent and pools GPUs across machines (Apple MLX, NVIDIA CUDA, AMD ROCm) for pipeline-parallel inference.
+
+Key facts for working with this repository:
+
+- Node.js 22.18+, ES modules, no build step: `.ts` files run by type stripping (TypeScript 7, `npm run typecheck`). `npm start` runs the CLI node (UI and API on :8000); `npm run desktop` runs the Electron app (:47600).
+- Layout: `server/` (the node, in domain folders), `lib/` (pure logic shared with the page: `protocol/`, `economy/`, `models/`, `ui/`), `public/` (the page), `desktop/` (Electron shell), `workers/pipeline/` (Python GPU workers), `tests/js/` (node:test suites).
+- Conventions: a file is named after its main export in kebab-case, error classes end in `Error`, exports are named. Strings that cross the wire or derive keys (`sidecar_v9`, `'sidecar iroh key'`) never change.
+- `AGENTS.md` holds the invariants every change must keep (billing, receipts, routing, licenses, privacy). Read it before changing behaviour.
+
+## Docs
+
+- [README](https://github.com/bradAGI/uswarm/blob/main/README.md): what µSwarm is, quickstart, capabilities and benchmarks
+- [How it works](https://github.com/bradAGI/uswarm/blob/main/docs/how-it-works.md): model identity by exact weights, listings, routing, billing
+- [API reference](https://github.com/bradAGI/uswarm/blob/main/docs/api.md): the OpenAI and Anthropic routes, routing fields, errors, API keys, the node's own `/api/*` routes
+- [Install](https://github.com/bradAGI/uswarm/blob/main/docs/install.md): desktop app and running from source
+- [Engines](https://github.com/bradAGI/uswarm/blob/main/docs/engines.md): supported inference engines and formats
+- [Settings](https://github.com/bradAGI/uswarm/blob/main/docs/settings.md): every setting, its flag and default
+- [Agent skill](https://github.com/bradAGI/uswarm/blob/main/skills/uswarm/SKILL.md): how a coding agent uses a running node
+
+## Network and economy
+
+- [Network](https://github.com/bradAGI/uswarm/blob/main/docs/network.md): discovery (Nostr, DHT, peer exchange) and private groups
+- [Choosing peers](https://github.com/bradAGI/uswarm/blob/main/docs/choosing-peers.md): how providers are ranked
+- [Economy](https://github.com/bradAGI/uswarm/blob/main/docs/economy.md): credits, prices, receipts, standing
+- [Payments](https://github.com/bradAGI/uswarm/blob/main/docs/payments.md): optional x402 USDC settlement
+- [Safety and licenses](https://github.com/bradAGI/uswarm/blob/main/docs/safety-and-licenses.md): content checks and license rules
+
+## Scaling
+
+- [GPU swarms](https://github.com/bradAGI/uswarm/blob/main/docs/pipeline-cluster.md): pipeline-parallel inference across machines
+- [LAN clusters](https://github.com/bradAGI/uswarm/blob/main/docs/cluster.md): llama.cpp RPC across your own machines
+- [Server deployment](https://github.com/bradAGI/uswarm/blob/main/docs/server.md) and [Operator's guide](https://github.com/bradAGI/uswarm/blob/main/docs/OPERATORS.md)
+
+## Development
+
+- [AGENTS.md](https://github.com/bradAGI/uswarm/blob/main/AGENTS.md): invariants and codebase notes for anyone changing the code
+- [Development](https://github.com/bradAGI/uswarm/blob/main/docs/development.md): project structure and test suites
+- [Contributing](https://github.com/bradAGI/uswarm/blob/main/CONTRIBUTING.md) and [Security policy](https://github.com/bradAGI/uswarm/blob/main/SECURITY.md)
+
+## Optional
+
+- [TypeScript migration](https://github.com/bradAGI/uswarm/blob/main/docs/typescript-migration.md): findings, naming conventions, layout, plan
+- [TypeScript version](https://github.com/bradAGI/uswarm/blob/main/docs/typescript-version.md): why TypeScript 7 and the references followed
+- [Changelog](https://github.com/bradAGI/uswarm/blob/main/CHANGELOG.md)
+- [FAQ](https://github.com/bradAGI/uswarm/blob/main/docs/faq.md)

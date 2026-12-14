@@ -4,6 +4,22 @@
   "description": "Open-source peer-to-peer client for open-weight AI — BitTorrent model distribution and private cross-vendor GPU pooling",
   "author": "µSwarm Contributors",
   "license": "MIT",
+  "homepage": "https://github.com/bradAGI/uswarm#readme",
+  "bugs": {
+    "url": "https://github.com/bradAGI/uswarm/issues"
+  },
+  "keywords": [
+    "p2p",
+    "llm",
+    "open-weight",
+    "inference",
+    "openai-compatible",
+    "anthropic-compatible",
+    "bittorrent",
+    "iroh",
+    "gpu-pooling",
+    "electron"
+  ],
   "engines": {
     "node": ">=22.18"
   },

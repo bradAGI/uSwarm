@@ -1,0 +1,20 @@
+# Weekly dependency updates. Minor and patch updates come grouped in one pull request per
+# ecosystem; major updates (Electron, TypeScript, iroh...) come one by one, since each needs its
+# own look (native modules, the Node version Electron bundles, type-checking changes).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
