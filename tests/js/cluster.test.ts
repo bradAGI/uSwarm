@@ -106,7 +106,7 @@ test('a pairing code is single-use, expires, and closes after a few wrong guesse
 
 // Whether llama.cpp here can really spread a model: an rpc-server is installed and
 // llama-server was built with RPC. Where it cannot, the nodes find the real programs in
-// tests/cluster/bin first, which stand where rpc-server would and check that llama-server's
+// tests/cluster/bin first (launchers of tests/cluster/stand-ins/*.ts), which stand where rpc-server would and check that llama-server's
 // connections reach it, and a real llama-server still serves the model, all of it at home.
 async function realRpc() {
   if (!(await findProgram(['ggml-rpc-server', 'rpc-server'], { platform: process.platform, env: process.env, homeDir: homedir() }))) return false;
