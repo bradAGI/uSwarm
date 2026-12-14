@@ -7,6 +7,7 @@
 // Only questions put to the model count: a node also asks other paths whether the model is loaded.
 // Listens on a free port, prints the port, then runs until killed.
 import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 
 const MODEL = 'warming-up';
 const LOADING = { error: { code: 503, message: 'Loading model', type: 'unavailable_error' } };
@@ -34,4 +35,4 @@ const server = createServer((request, response) => {
   });
 });
 
-server.listen(0, '127.0.0.1', () => console.log(server.address().port));
+server.listen(0, '127.0.0.1', () => console.log((server.address() as AddressInfo).port));

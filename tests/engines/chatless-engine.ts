@@ -4,6 +4,7 @@
 // the network exactly as it talks to any other engine.
 // Listens on a free port, prints the port, then runs until killed.
 import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 
 const MODEL = 'reads-aloud';
 const REFUSAL = { error: { message: `${MODEL} is a text-to-speech model and does not support chat completions`, type: 'invalid_request_error' } };
@@ -18,4 +19,4 @@ const server = createServer((request, response) => {
   return response.writeHead(404).end();
 });
 
-server.listen(0, '127.0.0.1', () => console.log(server.address().port));
+server.listen(0, '127.0.0.1', () => console.log((server.address() as AddressInfo).port));

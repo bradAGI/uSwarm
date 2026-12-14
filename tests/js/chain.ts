@@ -37,7 +37,7 @@ export async function startChain() {
   const transport = http(rpcUrl);
   const reader = createPublicClient({ chain: hardhat, transport });
   // One of the node's own unlocked accounts pays for deployments and mints.
-  const [deployer] = await reader.request({ method: 'eth_accounts' });
+  const [deployer] = await reader.request({ method: 'eth_accounts' } as any) as any;
   const writer = createWalletClient({ account: deployer, chain: hardhat, transport });
   const token = await compileToken();
   const mined = hash => reader.waitForTransactionReceipt({ hash });
@@ -48,14 +48,14 @@ export async function startChain() {
     reader,
     close: () => server.close(),
     async deployToken() {
-      const { contractAddress } = await mined(await writer.deployContract(token));
+      const { contractAddress } = await mined(await writer.deployContract(token as any));
       return contractAddress;
     },
     async mint(asset, to, value) {
-      await mined(await writer.writeContract({ address: asset, abi: token.abi, functionName: 'mint', args: [to, value] }));
+      await mined(await writer.writeContract({ address: asset, abi: token.abi, functionName: 'mint', args: [to, value] } as any));
     },
     // Gives an account the native coin it needs to pay gas.
     fundGas: account => reader.request({ method: 'hardhat_setBalance', params: [account, toHex(GAS_MONEY)] }),
-    balanceOf: (asset, account) => reader.readContract({ address: asset, abi: token.abi, functionName: 'balanceOf', args: [account] }),
+    balanceOf: (asset, account) => reader.readContract({ address: asset, abi: token.abi, functionName: 'balanceOf', args: [account] } as any),
   };
 }

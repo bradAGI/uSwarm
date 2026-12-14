@@ -6,6 +6,7 @@
 import { once } from 'node:events';
 import { readFile, readdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 
 import { ROOT } from './helpers.ts';
@@ -16,7 +17,7 @@ const MARKER_PATH = '/seen';
 
 const names = (await readdir(FIXTURES)).filter(name => name.endsWith('.json'));
 // What the hub answered, by the name of the file that holds it.
-export const HUB_ANSWERS = Object.fromEntries(await Promise.all(names.map(async name =>
+export const HUB_ANSWERS: Record<string, any> = Object.fromEntries(await Promise.all(names.map(async name =>
   [name.slice(0, -'.json'.length), JSON.parse(await readFile(join(FIXTURES, name), 'utf8'))])));
 
 const pathOf = url => url.slice(new URL(url).origin.length);
@@ -51,7 +52,7 @@ export async function startHubReplay(t) {
     server.closeAllConnections();
     server.close();
   });
-  const url = `http://127.0.0.1:${server.address().port}`;
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {
     url,
     requests,

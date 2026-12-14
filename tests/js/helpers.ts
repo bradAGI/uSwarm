@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream, statSync } from 'node:fs';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -56,7 +57,7 @@ export const scratchDir = () => mkdtemp(join(tmpdir(), 'sidecar-test-'));
 export async function freePort() {
   const server = createServer().listen(0, '127.0.0.1');
   await once(server, 'listening');
-  const { port } = server.address();
+  const { port } = server.address() as AddressInfo;
   server.close();
   return port;
 }
@@ -149,7 +150,7 @@ export async function writtenGguf(target, { metadata, tensors }) {
   let offset = 0;
   const table = tensors.flatMap(([name, elements]) => {
     const info = [ggufString(name), ggufUint32(1), ggufUint64(elements), ggufUint32(GGUF_FLOAT32_TENSOR), ggufUint64(offset)];
-    offset += sizes.get(name);
+    offset += sizes.get(name) as number;
     return info;
   });
   const header = Buffer.concat([Buffer.from('GGUF'), ggufUint32(GGUF_VERSION), ggufUint64(tensors.length), ggufUint64(Object.keys(metadata).length), ...pairs, ...table]);
@@ -199,7 +200,7 @@ export async function rewrittenGguf(source, target, metadata) {
 // Engines a user might run. Each resolves to { url, model }: its OpenAI base URL and the model name it serves.
 export const ENGINES = {
   // `alias` is the name the model is served under, in place of its path; `options` are passed on to llama-server.
-  'llama-server': async (t, model = MODEL, { alias, options = [] } = {}) => {
+  'llama-server': async (t, model = MODEL, { alias, options = [] }: { alias?: string, options?: string[] } = {}) => {
     const port = await freePort();
     // --metrics: tests read from it how many tokens the engine has written.
     const named = alias ? ['--alias', alias] : [];
@@ -373,7 +374,7 @@ export async function pushedStateWhen(node, accept) {
 export async function joinAsPeer(t, relay) {
   const identity = await identityFrom(await generateKeyPair({ extractable: true }));
   const changed = new EventEmitter();
-  const links = new Set();
+  const links = new Set<any>();
   const inbox = [];
   const swarm = await joinSwarm({
     identity,
@@ -393,13 +394,13 @@ export async function joinAsPeer(t, relay) {
   return { identity, links, inbox, until };
 }
 
-export async function request(node, method, path, body?, headers = { 'Content-Type': 'application/json' }) {
+export async function request(node, method, path, body?, headers: Record<string, string> = { 'Content-Type': 'application/json' }) {
   const response = await fetch(node.url + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: response.status, body: await response.json() };
 }
 
 // Asks for a streamed chat. `chunks` yields each chunk as the node sends it; `signal` hangs up.
-export async function openStream(node, body, signal) {
+export async function openStream(node, body, signal?) {
   const response = await fetch(`${node.url}/v1/chat/completions`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, stream: true }), signal,
   });
@@ -407,7 +408,7 @@ export async function openStream(node, body, signal) {
 }
 
 // Resolves with the node's state once `accept(state)` holds, checking again on every change.
-export function stateWhen(node, accept) {
+export function stateWhen(node, accept): Promise<any> {
   return new Promise(resolve => {
     const check = () => {
       const state = node.sidecar.state();

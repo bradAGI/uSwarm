@@ -6,6 +6,7 @@
 // (0 when none is given), so a test can catch a reply while it is still being written.
 // Listens on a free port, prints the port, then runs until killed.
 import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { setTimeout as pause } from 'node:timers/promises';
 
 const MODEL = 'unmetered-stories';
@@ -39,4 +40,4 @@ const server = createServer((request, response) => {
   response.writeHead(404).end();
 });
 
-server.listen(0, '127.0.0.1', () => console.log(server.address().port));
+server.listen(0, '127.0.0.1', () => console.log((server.address() as AddressInfo).port));

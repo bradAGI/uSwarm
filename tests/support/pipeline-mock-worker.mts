@@ -6,6 +6,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import { readFileSync, unlinkSync, existsSync } from 'node:fs';
 import { createServer } from 'node:net';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import {
   FRAME_HEADER_BYTES,
@@ -267,7 +268,7 @@ const server = createServer(sock => {
 
 if (useTcp) {
   server.listen(Number(tcpPortArg), '127.0.0.1', () => {
-    const addr = server.address();
+    const addr = server.address() as AddressInfo;
     process.stdout.write(`${JSON.stringify({ ready: true, tcp_port: addr.port, backend, device, vram_mb: vramMb, bandwidth_gbps: bandwidthGbps })}\n`);
   });
 } else {

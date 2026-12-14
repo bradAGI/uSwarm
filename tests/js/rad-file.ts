@@ -25,6 +25,11 @@ const KV_F64 = 100;
 const PLANE_TILED = 0;
 const PLANE_TABLE = 1;
 
+export interface RadPlane { role: string; dtype: string; block?: number[]; table?: number[]; [key: string]: any }
+export interface RadEncoding { scheme: string; transform?: string; planes: RadPlane[]; [key: string]: any }
+export interface RadEntrySpec { name: string; encoding: number; shape: number[]; layer?: number; expert?: number; slot?: number; quantizer?: string; options?: string; [key: string]: any }
+export interface RadSpec { architecture: string; name?: string; quant?: string; recipe?: string; createdBy?: string; metadata?: Record<string, any>; encodings: RadEncoding[]; entries: RadEntrySpec[] }
+
 // Header fields by their byte offset (abi_layout_table.h), for tests that damage one.
 export const RAD_HEADER = Object.freeze({
   magic: 0, version: 4, file_bytes: 8, arch_id: 16, model_name: 24, quant: 32, recipe: 40, created_by: 48,
@@ -47,7 +52,7 @@ const EXPERTS = 4;
 // codes into a sixteen-value table (two adjacent entries per expert, each layer's experts
 // together), bf16 norms, and what the converter states of the checkpoint. Its encodings, in
 // order: int8, the 4-bit codebook, bf16.
-export const MOE_RAD = Object.freeze({
+export const MOE_RAD: Readonly<RadSpec> = Object.freeze({
   architecture: 'qwen4exp',
   name: 'Flash-Next test',
   createdBy: 'rad-convert Nov 12 2026 from Qwen/Qwen3.8-Flash-Next',
@@ -75,7 +80,7 @@ const aligned = (value, to) => Math.ceil(value / to) * to;
 const elementsOf = shape => shape.reduce((product, n) => product * n, 1);
 
 // rad_enc_view: a weight of shape [d0, ..., dn] is [d0 * ... * d(n-1), dn].
-const viewOf = shape => [elementsOf(shape.slice(0, -1)), shape.at(-1)];
+const viewOf = (shape: number[]): [number, number] => [elementsOf(shape.slice(0, -1)), shape.at(-1)];
 
 // rad_enc_plane_bytes: a TABLE plane is its own extents, a TILED one an element a block; every row starts on a byte.
 function planeBytes(plane, [rows, cols]) {
@@ -104,7 +109,7 @@ function encodingBytes({ scheme, transform = '', planes }) {
 //   encodings   [{ scheme, transform, planes: [{ role, dtype, block: [rows, cols] } | { role, dtype, table: [rows, cols] }] }]
 //   entries     [{ name, encoding, shape, layer, expert, slot, quantizer, options }]: an index into
 //               `encodings`, a logical shape, and the movement unit (-1 outside any layer or expert)
-export async function writtenRad(target, { architecture, name = architecture, quant = '', recipe = '', createdBy = '', metadata = {}, encodings, entries }) {
+export async function writtenRad(target, { architecture, name = architecture, quant = '', recipe = '', createdBy = '', metadata = {}, encodings, entries }: RadSpec) {
   const strings = new Map([['', 0]]);
   let stringBytes = 1;
   const intern = text => {

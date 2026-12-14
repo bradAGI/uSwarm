@@ -7,6 +7,7 @@
 // talks to any other engine.
 // Listens on a free port, prints the port, then runs until killed.
 import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 
 const MODELS = ['first-in-line', 'second-in-line', 'third-in-line', 'fourth-in-line'];
 const STREAMED = ['/v1/chat/completions', '/v1/completions'];
@@ -34,4 +35,4 @@ const server = createServer((request, response) => {
   });
 });
 
-server.listen(0, '127.0.0.1', () => console.log(server.address().port));
+server.listen(0, '127.0.0.1', () => console.log((server.address() as AddressInfo).port));

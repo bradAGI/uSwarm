@@ -281,6 +281,7 @@ export function toJson(value) {
 }
 
 class Literal {
+  declare text: string;
   constructor(text) {
     this.text = text;
   }

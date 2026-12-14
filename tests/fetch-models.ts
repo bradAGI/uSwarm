@@ -38,7 +38,7 @@ async function download({ repo, revision, file, sha256 }, path) {
   const hash = createHash('sha256');
   const part = `${path}.part`;
   const hashing = new Transform({ transform(chunk, encoding, done) { hash.update(chunk); done(null, chunk); } });
-  await pipeline(Readable.fromWeb(response.body), hashing, createWriteStream(part));
+  await pipeline(Readable.fromWeb(response.body as any), hashing, createWriteStream(part));
   const got = hash.digest('hex');
   if (got !== sha256) {
     await rm(part);

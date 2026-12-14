@@ -16,6 +16,7 @@
 // answers a chat for any of them alike.
 // Listens on a free port, prints the port, then runs until killed.
 import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { setTimeout as pause } from 'node:timers/promises';
 
 const [key, model, file, firstPauseMs = '0', piecePauseMs = '0', root = ''] = process.argv.slice(2);
@@ -60,4 +61,4 @@ const server = createServer((request, response) => {
   return answer(404, { error: { message: 'Not found', type: 'invalid_request_error' } });
 });
 
-server.listen(0, '127.0.0.1', () => console.log(server.address().port));
+server.listen(0, '127.0.0.1', () => console.log((server.address() as AddressInfo).port));

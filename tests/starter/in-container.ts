@@ -18,7 +18,7 @@ const ALONE = { nostr_relays: [], iroh_relays: [] };
 const OLLAMA_PROGRAM = '/usr/bin/ollama';
 const [MODEL] = STARTER_MODELS;
 const ollamaVersion = () => fetch(`${new URL(OLLAMA_URL).origin}/api/version`);
-const assertOllamaGone = () => assert.rejects(ollamaVersion(), error => error.cause?.code === 'ECONNREFUSED');
+const assertOllamaGone = () => assert.rejects(ollamaVersion(), (error: any) => error.cause?.code === 'ECONNREFUSED');
 
 // Every event of a download, read to the end of the stream.
 async function pull(node, model) {
@@ -26,7 +26,7 @@ async function pull(node, model) {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model, share: true }),
   });
   assert.equal(response.status, 200);
-  return Array.fromAsync(sseEvents(response.body));
+  return (Array as any).fromAsync(sseEvents(response.body));
 }
 
 async function nodeStartsOllamaAndServesAStarterModel() {
