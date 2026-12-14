@@ -18,6 +18,20 @@ env:
   LLAMA_CPP_BUILD: b12870
 
 jobs:
+  # Every file is TypeScript, run by stripping types: nothing else checks them, so this must
+  # stay at zero errors.
+  typecheck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
