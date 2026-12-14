@@ -3,7 +3,7 @@
 // Streams (the state the node pushes, a starter download, a chat reply) are in events.js.
 
 // One request to the node; the endpoint functions below are this with their method and path.
-export async function request(method, path, body) {
+export async function request(method: string, path: string, body?: unknown): Promise<any> {
   const response = await fetch(path, {
     method,
     headers: body ? { 'Content-Type': 'application/json' } : {},

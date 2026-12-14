@@ -40,10 +40,10 @@ function keyCard(key) {
 export function renderApiKeys() {
   const { listener, keys } = getState().node.api_keys;
   const origin = location.origin.replace('127.0.0.1', 'localhost');
-  $('k-local-openai').value = `${origin}/v1`;
-  $('k-local-anthropic').value = origin;
+  $<HTMLInputElement>('k-local-openai').value = `${origin}/v1`;
+  $<HTMLInputElement>('k-local-anthropic').value = origin;
   // The field follows the setting when it changes, and is otherwise left as the owner is typing it.
-  const field = $('k-listen');
+  const field = $<HTMLInputElement>('k-listen');
   if (field.dataset.shown !== getState().node.settings.api_listen) field.value = field.dataset.shown = getState().node.settings.api_listen;
   $('k-listening').textContent = listener.url ? `Answering at ${listener.url}/v1 for anyone with a key.`
     : listener.error ? `Not listening: ${listener.error}` : 'Off. Write host:port, such as 127.0.0.1:8090 for this machine alone behind a proxy or tunnel; 0.0.0.0 means every network interface.';
@@ -63,34 +63,34 @@ async function keyAction(method, path, body, done) {
 
 // Wires this view's controls; app.js calls it once, in page order.
 export function mountApiKeys() {
-  $('k-listen-save').addEventListener('click', () => keyAction('PUT', '/api/settings', { api_listen: $('k-listen').value.trim() }, 'Listening address saved'));
+  $('k-listen-save').addEventListener('click', () => keyAction('PUT', '/api/settings', { api_listen: $<HTMLInputElement>('k-listen').value.trim() }, 'Listening address saved'));
   $('k-create').addEventListener('click', async () => {
     const typed = {};
     for (const [limit, { read, invalid }] of Object.entries(KEY_NUMBER_LIMITS)) {
-      const text = $(`k-${limit}`).value.trim();
+      const text = $<HTMLInputElement>(`k-${limit}`).value.trim();
       if (!text) continue;
       typed[limit] = read(text);
       // Unreadable or zero: a limit of none would be a key that can do nothing.
       if (!typed[limit]) return showSettingsStatus(`${document.querySelector(`label[for="k-${limit}"]`).textContent}: ${invalid}`, 'err');
     }
-    const models = lines($('k-models').value);
-    const made = await keyAction('POST', '/api/keys', { name: $('k-name').value, limits: { ...typed, ...(models.length && { models }) } }, 'Key created. Copy it now');
+    const models = lines($<HTMLTextAreaElement>('k-models').value);
+    const made = await keyAction('POST', '/api/keys', { name: $<HTMLInputElement>('k-name').value, limits: { ...typed, ...(models.length && { models }) } }, 'Key created. Copy it now');
     $('k-made').hidden = !made;
-    $('k-secret').value = made?.key ?? '';
+    $<HTMLInputElement>('k-secret').value = made?.key ?? '';
     if (made) {
-      for (const id of ['k-name', 'k-models', ...Object.keys(KEY_NUMBER_LIMITS).map(limit => `k-${limit}`)]) $(id).value = '';
+      for (const id of ['k-name', 'k-models', ...Object.keys(KEY_NUMBER_LIMITS).map(limit => `k-${limit}`)]) $<HTMLInputElement | HTMLTextAreaElement>(id).value = '';
       try { await reloadNodeState(); } catch {}
     }
   });
-  $('k-copy').addEventListener('click', e => copyText(e.currentTarget, $('k-secret').value));
-  $('k-copy-openai').addEventListener('click', e => copyText(e.currentTarget, $('k-local-openai').value));
-  $('k-copy-anthropic').addEventListener('click', e => copyText(e.currentTarget, $('k-local-anthropic').value));
+  $('k-copy').addEventListener('click', e => copyText(e.currentTarget, $<HTMLInputElement>('k-secret').value));
+  $('k-copy-openai').addEventListener('click', e => copyText(e.currentTarget, $<HTMLInputElement>('k-local-openai').value));
+  $('k-copy-anthropic').addEventListener('click', e => copyText(e.currentTarget, $<HTMLInputElement>('k-local-anthropic').value));
   $('k-list').addEventListener('click', e => {
-    const id = e.target.closest('[data-key-revoke]')?.dataset.keyRevoke;
+    const id = (e.target as HTMLElement).closest<HTMLElement>('[data-key-revoke]')?.dataset.keyRevoke;
     if (id) keyAction('POST', '/api/keys/revoke', { id }, 'Key revoked: it opens nothing from now on');
   });
   // Enter in these fields must not save the rest of the settings form.
-  $('settings-form').querySelector('[data-section="keys"]').addEventListener('keydown', e => {
-    if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault();
+  $('settings-form').querySelector<HTMLElement>('[data-section="keys"]').addEventListener('keydown', e => {
+    if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') e.preventDefault();
   });
 }

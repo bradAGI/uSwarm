@@ -67,7 +67,7 @@ export function renderActivity() {
   // Money appears where payments are on or money has moved: otherwise it is a column of zeros.
   const money = payments.accepting || payments.paying || activity.rows.some(hasMoney);
   part('activity-periods').html = ACTIVITY_PERIODS.map(days => `<button type="button" data-days="${days}" aria-pressed="${days === activityDays}">${days} days</button>`).join('');
-  $('activity-export').href = `/api/activity/export?days=${activityDays}`;
+  $<HTMLAnchorElement>('activity-export').href = `/api/activity/export?days=${activityDays}`;
   const tiles = [
     ['served', formatCredits(totals.served), 'Shared with peers'],
     ['used', formatCredits(totals.used), 'Used from peers'],
@@ -78,7 +78,7 @@ export function renderActivity() {
   $('activity-chart').hidden = !hasAnyActivity;
   $('activity-tabs').hidden = !hasAnyActivity;
   if (hasAnyActivity) part('activity-chart').html = activityChart(summary.by_day);
-  for (const tab of $('activity-tabs').children) {
+  for (const tab of $('activity-tabs').children as HTMLCollectionOf<HTMLElement>) {
     const selected = tab.dataset.group === activityGroup;
     tab.setAttribute('aria-selected', String(selected));
     tab.tabIndex = selected ? 0 : -1;
@@ -113,20 +113,20 @@ export function renderActivity() {
 // Wires this view's controls; app.js calls it once, in page order.
 export function mountActivity() {
   $('activity-table').addEventListener('click', e => {
-    const key = e.target.closest('[data-act-sort]')?.dataset.actSort;
+    const key = (e.target as HTMLElement).closest<HTMLElement>('[data-act-sort]')?.dataset.actSort;
     if (!key) return;
     activityView = nextSort(activityView, key, ACTIVITY_DESCENDING_FIRST);
     renderActivity();
   });
 
   $('activity-periods').addEventListener('click', e => {
-    const days = Number(e.target.closest('[data-days]')?.dataset.days);
+    const days = Number((e.target as HTMLElement).closest<HTMLElement>('[data-days]')?.dataset.days);
     if (!days) return;
     activityDays = days;
     renderActivity();
   });
   $('activity-tabs').addEventListener('click', e => {
-    activityGroup = e.target.closest('[data-group]')?.dataset.group ?? activityGroup;
+    activityGroup = (e.target as HTMLElement).closest<HTMLElement>('[data-group]')?.dataset.group ?? activityGroup;
     renderActivity();
   });
   wireTablistKeys($('activity-tabs'), tab => {

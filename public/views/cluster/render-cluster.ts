@@ -18,11 +18,11 @@ export function renderCluster() {
 
   // Pairing bar
   const strangers = getState().node.peers.filter(peer => !settings.own_machines.includes(peer.peer_id));
-  const selectedPeer = $('cluster-pair-peer').value;
+  const selectedPeer = $<HTMLSelectElement>('cluster-pair-peer').value;
   part('cluster-pair-peer').html = strangers.length
     ? `<option value="">Choose a connected machine</option>${strangers.map(peer => `<option value="${esc(peer.peer_id)}">${esc(peer.nickname ? `${peer.nickname} (${peer.peer_id.slice(0, 12)})` : peer.peer_id.slice(0, 16))}</option>`).join('')}`
     : '<option value="">No other machine is connected</option>';
-  if (selectedPeer && strangers.some(peer => peer.peer_id === selectedPeer)) $('cluster-pair-peer').value = selectedPeer;
+  if (selectedPeer && strangers.some(peer => peer.peer_id === selectedPeer)) $<HTMLSelectElement>('cluster-pair-peer').value = selectedPeer;
   $('cluster-code').textContent = cluster.pairing ? `${cluster.pairing.code} (expires ${new Date(cluster.pairing.expires_at).toLocaleTimeString()})` : '';
   if (!cluster.pairing) update({ pairDismissedCode: null });
   const activePairing = Boolean(cluster.pairing && cluster.pairing.code !== getState().pairDismissedCode);
@@ -32,7 +32,7 @@ export function renderCluster() {
     connectBar.hidden = false;
     $('cluster-pair-drawer').hidden = false;
     $('swarms-join-bar').hidden = true;
-    for (const b of $('swarms-connect-mode').querySelectorAll('[data-connect-mode]')) {
+    for (const b of $('swarms-connect-mode').querySelectorAll<HTMLElement>('[data-connect-mode]')) {
       b.setAttribute('aria-pressed', String(b.dataset.connectMode === 'pair'));
     }
   } else if (connectBar && $('swarms-join-bar').hidden) {
@@ -48,7 +48,7 @@ export function renderCluster() {
     ...groups.map(g => `<option value="${esc(g.group_id)}">Friends: ${esc(g.name)}</option>`),
   ].join('');
   const validSwarms = ['auto', 'public', 'private', ...groups.map(g => g.group_id)];
-  const addSwarmSel = $('pool-add-swarm');
+  const addSwarmSel = $<HTMLSelectElement>('pool-add-swarm');
   if (addSwarmSel) {
     const prev = addSwarmSel.value || settings.pipeline_swarm || 'auto';
     part('pool-add-swarm').html = swarmOptsHtml;
@@ -57,7 +57,7 @@ export function renderCluster() {
 
   // Toolbar Lend GPU pill (Off / Friends / Public)
   const lendMode = settings.pipeline_public_helper ? 'public' : settings.pipeline_helper ? 'private' : 'off';
-  const lendSel = $('pool-lend-select');
+  const lendSel = $<HTMLSelectElement>('pool-lend-select');
   if (lendSel) {
     lendSel.dataset.mode = lendMode;
     if (!savingCluster.has('pipeline_helper') && !savingCluster.has('pipeline_public_helper')) {
@@ -73,7 +73,7 @@ export function renderCluster() {
     ? (configuredRepo || pipeline.waiting?.model || pipeline.model || '')
     : '';
   const poolMap = new Map();
-  const upsertRow = (repo, swarm, flags = {}) => {
+  const upsertRow = (repo, swarm, flags: { userAdded?: boolean; helping?: boolean; warmPeers?: number } = {}) => {
     const clean = String(repo || '').trim();
     if (!clean) return;
     const key = clean.toLowerCase();
@@ -111,7 +111,7 @@ export function renderCluster() {
   }
   const selectedEntry = poolModels.find(m => m.repo === getState().selectedPoolRepo) || null;
   const selectedSwarm = selectedEntry?.swarm || settings.pipeline_swarm || 'auto';
-  const swarmSel = $('c-pipeline_swarm');
+  const swarmSel = $<HTMLSelectElement>('c-pipeline_swarm');
   if (swarmSel) {
     part('c-pipeline_swarm').html = swarmOptsHtml;
     if (!savingCluster.has('pipeline_swarm')) {
@@ -432,8 +432,8 @@ export function renderCluster() {
   if (settings.cluster_interface && !choices.some(choice => choice.address === settings.cluster_interface)) choices.push({ name: 'gone', address: settings.cluster_interface, internal: false });
   part('c-cluster_interface').html = `<option value="">Choose an interface</option>${choices.map(choice =>
     `<option value="${esc(choice.address)}">${esc(choice.name)} ${esc(choice.address)}${choice.internal ? ' (this machine only)' : ''}</option>`).join('')}`;
-  for (const key of ['cluster_network_trusted', 'cluster_helper']) if (!savingCluster.has(key)) $(`c-${key}`).checked = settings[key];
-  for (const key of ['cluster_interface', 'cluster_model']) if (!savingCluster.has(key) && document.activeElement !== $(`c-${key}`)) $(`c-${key}`).value = settings[key];
+  for (const key of ['cluster_network_trusted', 'cluster_helper']) if (!savingCluster.has(key)) $<HTMLInputElement>(`c-${key}`).checked = settings[key];
+  for (const key of ['cluster_interface', 'cluster_model']) if (!savingCluster.has(key) && document.activeElement !== $(`c-${key}`)) $<HTMLSelectElement | HTMLInputElement>(`c-${key}`).value = settings[key];
   $('cluster-helping').textContent = cluster.helping
     ? `Lending to ${machineName(cluster.helping.main)}, reached at ${cluster.helping.address}`
     : settings.cluster_helper ? 'Ready for your paired machines' : 'Off';
@@ -445,8 +445,8 @@ export function renderCluster() {
   const [tone, label] = ENGINE_STATES[engine.status];
   $('cluster-engine-state').dataset.tone = tone;
   $('cluster-engine-state').textContent = label;
-  $('cluster-start').disabled = engine.status === 'running' || engine.status === 'starting';
-  $('cluster-stop').disabled = engine.status === 'stopped' || engine.status === 'failed';
+  $<HTMLButtonElement>('cluster-start').disabled = engine.status === 'running' || engine.status === 'starting';
+  $<HTMLButtonElement>('cluster-stop').disabled = engine.status === 'stopped' || engine.status === 'failed';
   const lenders = engine.helpers.map(helper => `${machineName(helper.peer_id)} (${fmtSize(helper.memory?.total_mib * MEBIBYTE) || 'memory not known'})`).join(', ');
   $('cluster-engine-note').textContent = engine.status === 'running' ? `Serving ${engine.model} across this machine and ${lenders}. Listed in Library.`
     : engine.error ?? 'Runs a GGUF file across paired machines on a trusted LAN.';
@@ -454,19 +454,19 @@ export function renderCluster() {
   if (pipeline) {
     for (const key of ['pipeline_shielded', 'pipeline_all_cloud', 'pipeline_symmetric_access']) {
       if (!savingCluster.has(key) && $(`c-${key}`)) {
-        $(`c-${key}`).checked = key === 'pipeline_shielded' ? desiredShielded : key === 'pipeline_all_cloud' ? desiredAllCloud : Boolean(settings[key]);
+        $<HTMLInputElement>(`c-${key}`).checked = key === 'pipeline_shielded' ? desiredShielded : key === 'pipeline_all_cloud' ? desiredAllCloud : Boolean(settings[key]);
       }
     }
-    if ($('c-pipeline_shielded')) $('c-pipeline_shielded').disabled = publicSwarmEnforced && !desiredAllCloud;
-    if ($('c-pipeline_all_cloud')) $('c-pipeline_all_cloud').disabled = false;
-    const privSelect = $('pool-privacy-select');
+    if ($('c-pipeline_shielded')) $<HTMLInputElement>('c-pipeline_shielded').disabled = publicSwarmEnforced && !desiredAllCloud;
+    if ($('c-pipeline_all_cloud')) $<HTMLInputElement>('c-pipeline_all_cloud').disabled = false;
+    const privSelect = $<HTMLSelectElement>('pool-privacy-select');
     if (privSelect && !savingCluster.has('pipeline_shielded') && !savingCluster.has('pipeline_all_cloud') && !savingCluster.has('pipeline_privacy_shield')) {
       const privVal = desiredAllCloud ? 'all_cloud' : desiredShielded ? desiredShieldTier : 'off';
       privSelect.value = privVal;
       privSelect.dataset.mode = (privVal === 'off' || privVal === 'all_cloud') ? 'off' : 'shield';
-      const offOpt = privSelect.querySelector('option[value="off"]');
+      const offOpt = privSelect.querySelector<HTMLOptionElement>('option[value="off"]');
       if (offOpt) offOpt.disabled = publicSwarmEnforced;
-      const cloudOpt = privSelect.querySelector('option[value="all_cloud"]');
+      const cloudOpt = privSelect.querySelector<HTMLOptionElement>('option[value="all_cloud"]');
       if (cloudOpt) cloudOpt.disabled = false;
     }
     const shieldedNote = $('pool-shielded-note');
@@ -482,13 +482,13 @@ export function renderCluster() {
             : 'Privacy is OFF — only allowed for your own paired GPUs; switch Privacy to Standard, Enhanced, or Maximum to keep prompts local when using cloud GPUs.';
     }
     for (const key of ['pipeline_backend', 'pipeline_python', 'pipeline_model_dir', 'pipeline_draft_dir', 'pipeline_wire_dtype', 'pipeline_privacy_shield']) {
-      if (!savingCluster.has(key) && document.activeElement !== $(`c-${key}`)) $(`c-${key}`).value = settings[key] ?? (key === 'pipeline_privacy_shield' ? 'standard' : '');
+      if (!savingCluster.has(key) && document.activeElement !== $(`c-${key}`)) $<HTMLSelectElement | HTMLInputElement>(`c-${key}`).value = settings[key] ?? (key === 'pipeline_privacy_shield' ? 'standard' : '');
     }
-    const shardCapInput = $('c-pipeline_max_shard_cache_gb');
+    const shardCapInput = $<HTMLInputElement>('c-pipeline_max_shard_cache_gb');
     if (shardCapInput && !savingCluster.has('pipeline_max_shard_cache_gb') && document.activeElement !== shardCapInput) {
       shardCapInput.value = String(settings.pipeline_max_shard_cache_gb ?? 50);
     }
-    const memInput = $('c-pipeline_max_vram_gb');
+    const memInput = $<HTMLInputElement>('c-pipeline_max_vram_gb');
     if (memInput && !savingCluster.has('pipeline_max_vram_gb') && document.activeElement !== memInput) {
       memInput.value = capGb > 0 ? String(capGb) : '';
     }
@@ -530,8 +530,8 @@ export function renderCluster() {
             : `Auto-installs on first use${env.label ? ` · ${env.label}` : ''}`;
       $('pipeline-env-state').dataset.tone = envTone;
       $('pipeline-env-state').textContent = envLabel;
-      const installBtn = $('pipeline-env-install');
-      const uninstallBtn = $('pipeline-env-uninstall');
+      const installBtn = $<HTMLButtonElement>('pipeline-env-install');
+      const uninstallBtn = $<HTMLButtonElement>('pipeline-env-uninstall');
       installBtn.hidden = env.status === 'ready';
       installBtn.disabled = env.status === 'installing';
       installBtn.textContent = env.status === 'installing' ? 'Installing…' : 'Pre-install runtime';
@@ -560,8 +560,8 @@ export function renderCluster() {
       : ['', 'Stopped'];
     $('pipeline-engine-state').dataset.tone = pTone;
     $('pipeline-engine-state').textContent = pLabel;
-    $('pipeline-start').disabled = !getState().selectedPoolRepo || pipeline.status === 'starting' || isSelActive;
-    $('pipeline-stop').disabled = !isPipelineLive;
+    $<HTMLButtonElement>('pipeline-start').disabled = !getState().selectedPoolRepo || pipeline.status === 'starting' || isSelActive;
+    $<HTMLButtonElement>('pipeline-stop').disabled = !isPipelineLive;
     const chatToolbarBtn = $('pipeline-chat-btn');
     if (chatToolbarBtn) chatToolbarBtn.hidden = !selRunning;
     const startingShielded = selStarting && plannedStages.some(s => s.role === 'local-tail');

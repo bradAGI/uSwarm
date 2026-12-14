@@ -9,9 +9,9 @@ function colKeyOf(th, idx) {
   return sortEl?.dataset.sort || sortEl?.dataset.peerSort || sortEl?.dataset.discoverSort || th.textContent.trim().toLowerCase() || `col-${idx}`;
 }
 
-function decorateResizableTable(table) {
+function decorateResizableTable(table: HTMLTableElement) {
   if (!table?.id) return;
-  const ths = [...table.querySelectorAll('thead tr:first-child > th')];
+  const ths = [...table.querySelectorAll<HTMLTableCellElement>('thead tr:first-child > th')];
   if (!ths.length) return;
   const widths = savedColWidths[table.id] || {};
   let hasCustom = false;
@@ -36,7 +36,7 @@ function decorateResizableTable(table) {
 }
 
 export function initResizableTables() {
-  const tables = [...document.querySelectorAll('table[id]')];
+  const tables = [...document.querySelectorAll<HTMLTableElement>('table[id]')];
   for (const t of tables) {
     decorateResizableTable(t);
     const thead = t.querySelector('thead');
@@ -46,19 +46,19 @@ export function initResizableTables() {
   }
   let suppressClickUntil = 0;
   document.addEventListener('click', e => {
-    if (Date.now() < suppressClickUntil && e.target.closest('th')) {
+    if (Date.now() < suppressClickUntil && (e.target as HTMLElement).closest<HTMLElement>('th')) {
       e.stopPropagation();
       e.preventDefault();
     }
   }, true);
 
   document.addEventListener('dblclick', e => {
-    const handle = e.target.closest('.col-resizer');
+    const handle = (e.target as HTMLElement).closest<HTMLElement>('.col-resizer');
     if (!handle) return;
     e.preventDefault();
     e.stopPropagation();
     const th = handle.closest('th');
-    const table = handle.closest('table[id]');
+    const table = handle.closest<HTMLTableElement>('table[id]');
     if (!th || !table) return;
     const key = th.dataset.colKey;
     th.style.width = '';
@@ -75,16 +75,16 @@ export function initResizableTables() {
   });
 
   document.addEventListener('pointerdown', e => {
-    const handle = e.target.closest('.col-resizer');
+    const handle = (e.target as HTMLElement).closest<HTMLElement>('.col-resizer');
     if (!handle || e.button !== 0) return;
     const th = handle.closest('th');
-    const table = handle.closest('table[id]');
+    const table = handle.closest<HTMLTableElement>('table[id]');
     if (!th || !table) return;
     e.preventDefault();
     e.stopPropagation();
 
     // Freeze current widths on all sibling headers before switching to fixed layout so nothing jumps.
-    const ths = [...table.querySelectorAll('thead tr:first-child > th')];
+    const ths = [...table.querySelectorAll<HTMLTableCellElement>('thead tr:first-child > th')];
     for (const col of ths) {
       if (col.classList.contains('col-gear')) continue;
       if (!col.style.width) {

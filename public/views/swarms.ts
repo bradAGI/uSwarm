@@ -23,7 +23,7 @@ let savingPublic = false;
 
 function showSwarmsPaneTab(tab) {
   swarmsPaneTab = tab === 'models' ? 'models' : 'overview';
-  for (const btn of $('swarms-pane-tabs').querySelectorAll('[data-swarms-pane]')) {
+  for (const btn of $('swarms-pane-tabs').querySelectorAll<HTMLElement>('[data-swarms-pane]')) {
     const active = btn.dataset.swarmsPane === swarmsPaneTab;
     btn.setAttribute('aria-selected', String(active));
     btn.tabIndex = active ? 0 : -1;
@@ -226,18 +226,18 @@ export function mountSwarms() {
   $('swarms-create-close').addEventListener('click', () => { $('swarms-create-bar').hidden = true; });
 
   $('swarms-tbody').addEventListener('click', async e => {
-    if (e.target.id === 'g-public_network' || e.target.closest('label')?.querySelector('#g-public_network')) return;
-    const poolScope = e.target.closest('[data-swarm-pool]')?.dataset.swarmPool;
+    if ((e.target as HTMLElement).id === 'g-public_network' || (e.target as HTMLElement).closest<HTMLElement>('label')?.querySelector('#g-public_network')) return;
+    const poolScope = (e.target as HTMLElement).closest<HTMLElement>('[data-swarm-pool]')?.dataset.swarmPool;
     if (poolScope) {
       await saveCluster({ pipeline_swarm: poolScope });
       switchView('pool');
       return;
     }
-    if (e.target.closest('[data-devices-pair-open]')) {
+    if ((e.target as HTMLElement).closest<HTMLElement>('[data-devices-pair-open]')) {
       openSwarmsConnect('pair', false);
       return;
     }
-    const inviteRow = e.target.closest('[data-swarm-invite-row]')?.dataset.swarmInviteRow;
+    const inviteRow = (e.target as HTMLElement).closest<HTMLElement>('[data-swarm-invite-row]')?.dataset.swarmInviteRow;
     if (inviteRow) {
       update({ selectedSwarmId: inviteRow });
       invitingGroup = inviteRow;
@@ -245,22 +245,22 @@ export function mountSwarms() {
       renderGroups();
       return;
     }
-    const tr = e.target.closest('tr[data-swarm-id]');
+    const tr = (e.target as HTMLElement).closest<HTMLElement>('tr[data-swarm-id]');
     if (!tr) return;
     update({ selectedSwarmId: tr.dataset.swarmId });
-    for (const row of $('swarms-tbody').children) row.setAttribute('aria-selected', String(row.dataset.swarmId === getState().selectedSwarmId));
+    for (const row of $('swarms-tbody').children as HTMLCollectionOf<HTMLElement>) row.setAttribute('aria-selected', String(row.dataset.swarmId === getState().selectedSwarmId));
     swarmsPaneControl.expand();
     renderSwarmDetail();
   });
   $('swarms-tbody').addEventListener('change', async e => {
-    if (e.target.id !== 'g-public_network') return;
+    if ((e.target as HTMLInputElement).id !== 'g-public_network') return;
     savingPublic = true;
-    const saved = await groupAction('PUT', '/api/settings', { public_network: e.target.checked }, e.target.checked ? 'Joined Public Swarm' : 'Left Public Swarm (private swarms only)');
+    const saved = await groupAction('PUT', '/api/settings', { public_network: (e.target as HTMLInputElement).checked }, (e.target as HTMLInputElement).checked ? 'Joined Public Swarm' : 'Left Public Swarm (private swarms only)');
     savingPublic = false;
-    if (!saved) e.target.checked = getState().node.settings.public_network;
+    if (!saved) (e.target as HTMLInputElement).checked = getState().node.settings.public_network;
   });
   $('swarms-pane-tabs').addEventListener('click', e => {
-    const btn = e.target.closest('[data-swarms-pane]');
+    const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-swarms-pane]');
     if (btn) { showSwarmsPaneTab(btn.dataset.swarmsPane); swarmsPaneControl.expand(); }
   });
   wireTablistKeys($('swarms-pane-tabs'), btn => { showSwarmsPaneTab(btn.dataset.swarmsPane); swarmsPaneControl.expand(); });
@@ -268,9 +268,9 @@ export function mountSwarms() {
   $('s-copy-id').addEventListener('click', e => getState().node && copyText(e.currentTarget, getState().node.peer_id));
   $('g-copy-id').addEventListener('click', e => getState().node && copyText(e.currentTarget, getState().node.peer_id));
   $('g-create').addEventListener('click', async () => {
-    const created = await groupAction('POST', '/api/groups', { name: $('g-new-name').value }, 'Swarm created — click + Invite peer below');
+    const created = await groupAction('POST', '/api/groups', { name: $<HTMLInputElement>('g-new-name').value }, 'Swarm created — click + Invite peer below');
     if (created) {
-      $('g-new-name').value = '';
+      $<HTMLInputElement>('g-new-name').value = '';
       $('swarms-create-bar').hidden = true;
       const newest = getState().node.groups.at(-1);
       if (newest) update({ selectedSwarmId: newest.group_id });
@@ -278,7 +278,7 @@ export function mountSwarms() {
     }
   });
   $('g-starter-chips').addEventListener('click', async e => {
-    const chip = e.target.closest('[data-starter-swarm]');
+    const chip = (e.target as HTMLElement).closest<HTMLElement>('[data-starter-swarm]');
     if (!chip) return;
     const created = await groupAction('POST', '/api/groups', { name: chip.dataset.starterSwarm }, `${chip.dataset.starterSwarm} swarm created`);
     if (created) {
@@ -289,9 +289,9 @@ export function mountSwarms() {
     }
   });
   $('g-join').addEventListener('click', async () => {
-    const joined = await groupAction('POST', '/api/groups/join', { invite: $('g-invite-in').value.trim() }, 'Joined swarm');
+    const joined = await groupAction('POST', '/api/groups/join', { invite: $<HTMLInputElement>('g-invite-in').value.trim() }, 'Joined swarm');
     if (joined) {
-      $('g-invite-in').value = '';
+      $<HTMLInputElement>('g-invite-in').value = '';
       $('swarms-connect-bar').hidden = true;
       $('swarms-join-bar').hidden = true;
       const newest = getState().node.groups.at(-1);
@@ -300,47 +300,47 @@ export function mountSwarms() {
     }
   });
   $('swarms-detail').addEventListener('click', async e => {
-    const poolScope = e.target.closest('[data-swarm-pool]')?.dataset.swarmPool;
+    const poolScope = (e.target as HTMLElement).closest<HTMLElement>('[data-swarm-pool]')?.dataset.swarmPool;
     if (poolScope) {
       await saveCluster({ pipeline_swarm: poolScope });
       switchView('pool');
       return;
     }
-    if (e.target.closest('[data-devices-pair-open]')) {
+    if ((e.target as HTMLElement).closest<HTMLElement>('[data-devices-pair-open]')) {
       update({ pairDrawerOpen: true });
       renderCluster();
       $('cluster-pair-code')?.focus();
       return;
     }
-    const forgetId = e.target.closest('[data-device-forget]')?.dataset.deviceForget;
+    const forgetId = (e.target as HTMLElement).closest<HTMLElement>('[data-device-forget]')?.dataset.deviceForget;
     if (forgetId) {
       const without = list => list.filter(id => id !== forgetId);
       await saveCluster({ own_machines: without(getState().node.settings.own_machines), cluster_helpers: without(getState().node.settings.cluster_helpers), pipeline_helpers: without(getState().node.settings.pipeline_helpers ?? []) });
       renderGroups();
       return;
     }
-    const card = e.target.closest('[data-group]');
+    const card = (e.target as HTMLElement).closest<HTMLElement>('[data-group]');
     if (!card) return;
     const groupId = card.dataset.group;
-    const remove = e.target.closest('[data-group-remove]');
+    const remove = (e.target as HTMLElement).closest<HTMLElement>('[data-group-remove]');
     if (remove) {
       await groupAction('POST', '/api/groups/remove', { group_id: groupId, peer_id: remove.dataset.groupRemove }, 'Removed member');
-    } else if (e.target.closest('[data-group-invite-toggle]')) {
+    } else if ((e.target as HTMLElement).closest<HTMLElement>('[data-group-invite-toggle]')) {
       invitingGroup = invitingGroup === groupId ? '' : groupId;
-    } else if (e.target.closest('[data-group-invite-make]')) {
-      const peerInput = card.querySelector('[data-group-invite-peer]');
+    } else if ((e.target as HTMLElement).closest<HTMLElement>('[data-group-invite-make]')) {
+      const peerInput = card.querySelector<HTMLInputElement>('[data-group-invite-peer]');
       const peerId = peerInput?.value.trim().toLowerCase() ?? '';
       const made = await groupAction('POST', '/api/groups/invite', { group_id: groupId, peer_id: peerId }, 'Invite made — copy and send it privately');
       if (made?.invite) generatedInvites.set(groupId, made.invite);
-    } else if (e.target.closest('[data-group-invite-copy]')) {
-      const out = card.querySelector('[data-group-invite-out]');
-      if (out?.value) copyText(e.target.closest('[data-group-invite-copy]'), out.value);
+    } else if ((e.target as HTMLElement).closest<HTMLElement>('[data-group-invite-copy]')) {
+      const out = card.querySelector<HTMLInputElement>('[data-group-invite-out]');
+      if (out?.value) copyText((e.target as HTMLElement).closest<HTMLElement>('[data-group-invite-copy]'), out.value);
       return;
-    } else if (e.target.closest('[data-group-leave]')) {
+    } else if ((e.target as HTMLElement).closest<HTMLElement>('[data-group-leave]')) {
       leavingGroup = groupId;
-    } else if (e.target.closest('[data-group-stay]')) {
+    } else if ((e.target as HTMLElement).closest<HTMLElement>('[data-group-stay]')) {
       leavingGroup = '';
-    } else if (e.target.closest('[data-group-leave-confirm]')) {
+    } else if ((e.target as HTMLElement).closest<HTMLElement>('[data-group-leave-confirm]')) {
       leavingGroup = '';
       if (invitingGroup === groupId) invitingGroup = '';
       generatedInvites.delete(groupId);
@@ -351,9 +351,9 @@ export function mountSwarms() {
     renderGroups();
   });
   $('swarms-detail').addEventListener('change', async e => {
-    const card = e.target.closest('[data-group]');
-    if (!card || !e.target.dataset.groupModel) return;
-    const names = [...card.querySelectorAll('[data-group-model]:checked')].map(box => box.dataset.groupModel);
+    const card = (e.target as HTMLElement).closest<HTMLElement>('[data-group]');
+    if (!card || !(e.target as HTMLElement).dataset.groupModel) return;
+    const names = [...card.querySelectorAll<HTMLInputElement>('[data-group-model]:checked')].map(box => box.dataset.groupModel);
     await groupAction('PUT', '/api/groups/models', { group_id: card.dataset.group, shared_models: names }, 'Swarm sharing updated');
     drawnParts.delete('swarms-detail');
     renderGroups();

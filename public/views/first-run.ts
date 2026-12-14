@@ -109,8 +109,8 @@ export function renderWelcomeEngine() {
 
 export function fillWelcomeToggles() {
   for (const t of WELCOME_TOGGLES) {
-    $(t.id).closest('.welcome-toggle').hidden = !getState().node || !t.shown();
-    $(t.id).checked = Boolean(getState().node?.settings[t.setting]);
+    $(t.id).closest<HTMLElement>('.welcome-toggle').hidden = !getState().node || !t.shown();
+    $<HTMLInputElement>(t.id).checked = Boolean(getState().node?.settings[t.setting]);
   }
   $('welcome-downloading').hidden = !welcomeStartedDownload;
   $('welcome-downloading').textContent = `Downloading ${FIRST_MODEL.name} in the background — Transfers will open next.`;
@@ -121,7 +121,7 @@ function showWelcomeStep(step) {
   for (const id of ['welcome-error', 'welcome-error-3']) $(id).hidden = true;
   if (step === 3) renderWelcomeEngine();
   if (step === 4) fillWelcomeToggles();
-  for (const el of document.querySelectorAll('[data-welcome-step]')) {
+  for (const el of document.querySelectorAll<HTMLElement>('[data-welcome-step]')) {
     el.hidden = el.dataset.welcomeStep !== String(step);
     // The step itself takes the focus, so that Tab starts at its top and no button is ringed unasked.
     if (!el.hidden) el.focus();
@@ -176,10 +176,10 @@ export function mountFirstRun() {
   $('welcome-skip-btn-4').addEventListener('click', closeWelcomeScreen);
   $('welcome-next-btn').addEventListener('click', () => showWelcomeStep(4));
   $('welcome-engine').addEventListener('click', e => {
-    if (e.target.closest('#welcome-install-engine-btn')) installWelcomeEngine();
+    if ((e.target as HTMLElement).closest<HTMLElement>('#welcome-install-engine-btn')) installWelcomeEngine();
   });
   $('welcome-download-btn').addEventListener('click', async e => {
-    const button = e.currentTarget;
+    const button = e.currentTarget as HTMLButtonElement;
     button.disabled = true;
     $('welcome-error').hidden = true;
     if (engineToInstall()) installWelcomeEngine();
@@ -205,13 +205,13 @@ export function mountFirstRun() {
   });
   $('welcome-toggles').addEventListener('change', () => { $('welcome-error-3').hidden = true; });
   $('welcome-finish-btn').addEventListener('click', async e => {
-    const button = e.currentTarget;
-    const changed = getState().node ? WELCOME_TOGGLES.filter(t => t.shown() && $(t.id).checked !== Boolean(getState().node.settings[t.setting])) : [];
+    const button = e.currentTarget as HTMLButtonElement;
+    const changed = getState().node ? WELCOME_TOGGLES.filter(t => t.shown() && $<HTMLInputElement>(t.id).checked !== Boolean(getState().node.settings[t.setting])) : [];
     button.disabled = true;
     $('welcome-error-3').hidden = true;
     try {
       if (changed.length) {
-        await saveSettings(Object.fromEntries(changed.map(t => [t.setting, $(t.id).checked])));
+        await saveSettings(Object.fromEntries(changed.map(t => [t.setting, $<HTMLInputElement>(t.id).checked])));
         fillSettings();
       }
     } catch (err) {

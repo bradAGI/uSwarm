@@ -24,7 +24,7 @@ const savingDesktop = new Set();
 let dismissedUpdateBanner = null;
 
 async function triggerCheckUpdates() {
-  const btn = $('update-check-btn');
+  const btn = $<HTMLButtonElement>('update-check-btn');
   if (btn) btn.disabled = true;
   try {
     await checkForUpdates();
@@ -36,7 +36,7 @@ async function triggerCheckUpdates() {
 }
 
 export async function triggerInstallUpdate() {
-  const controls = [$('update-install-btn'), $('update-banner-install'), $('toolbar-update'), $('update-status')];
+  const controls = [$<HTMLButtonElement>('update-install-btn'), $<HTMLButtonElement>('update-banner-install'), $<HTMLButtonElement>('toolbar-update'), $<HTMLButtonElement>('update-status')];
   for (const el of controls) if (el) el.disabled = true;
   try {
     await installUpdate();
@@ -47,25 +47,25 @@ export async function triggerInstallUpdate() {
 }
 
 export function renderDesktopSettings() {
-  for (const group of document.querySelectorAll('.shell-only')) group.hidden = !getState().node.shell;
-  const pill = $('update-status');
+  for (const group of document.querySelectorAll<HTMLElement>('.shell-only')) group.hidden = !getState().node.shell;
+  const pill = $<HTMLButtonElement>('update-status');
   const banner = $('update-banner');
-  const toolbarBtn = $('toolbar-update');
+  const toolbarBtn = $<HTMLButtonElement>('toolbar-update');
   if (!getState().node.shell) {
     pill.hidden = true;
     banner.hidden = true;
     toolbarBtn.hidden = true;
     return;
   }
-  for (const key of DESKTOP_TOGGLES) if (!savingDesktop.has(`d-${key}`)) $(`d-${key}`).checked = getState().node.settings[key];
-  $('d-start_at_login').closest('.choice').hidden = !getState().node.shell.can_start_at_login;
+  for (const key of DESKTOP_TOGGLES) if (!savingDesktop.has(`d-${key}`)) $<HTMLInputElement>(`d-${key}`).checked = getState().node.settings[key];
+  $('d-start_at_login').closest<HTMLElement>('.choice').hidden = !getState().node.shell.can_start_at_login;
   // A pushed state must not overwrite a number that is being typed.
-  if (document.activeElement !== $('d-idle_minutes')) $('d-idle_minutes').value = getState().node.settings.idle_minutes;
+  if (document.activeElement !== $('d-idle_minutes')) $<HTMLInputElement>('d-idle_minutes').value = getState().node.settings.idle_minutes;
   if (getState().node.shell?.version) $('welcome-version').textContent = `Version ${getState().node.shell.version}`;
   const { status, version, progress } = getState().node.shell.updates;
   $('app-version').textContent = [`Version ${getState().node.shell.version}.`, UPDATE_NOTES[status]?.(version, progress) ?? ''].filter(Boolean).join(' ');
-  const checkBtn = $('update-check-btn');
-  const installBtn = $('update-install-btn');
+  const checkBtn = $<HTMLButtonElement>('update-check-btn');
+  const installBtn = $<HTMLButtonElement>('update-install-btn');
   checkBtn.hidden = status === 'ready';
   checkBtn.disabled = !['idle', 'failed'].includes(status);
   checkBtn.textContent = status === 'checking' ? 'Checking…'
@@ -103,8 +103,8 @@ export function renderDesktopSettings() {
     toolbarBtn.textContent = `↻ Update to ${verTag}`;
     toolbarBtn.title = `Restart µSwarm now to install verified release ${verTag}.`;
     $('update-banner-title').textContent = `µSwarm ${verTag} is ready to install`;
-    $('update-banner-install').disabled = false;
-    $('update-banner-notes').href = verTag
+    $<HTMLButtonElement>('update-banner-install').disabled = false;
+    $<HTMLAnchorElement>('update-banner-notes').href = verTag
       ? `https://github.com/bradAGI/uswarm/releases/tag/${encodeURIComponent(verTag)}`
       : 'https://github.com/bradAGI/uswarm/releases/latest';
     banner.hidden = dismissedUpdateBanner === (version ?? '__dismissed__');
@@ -138,7 +138,7 @@ export function mountDesktop() {
   });
 
   $('settings-form').addEventListener('change', async e => {
-    const field = e.target;
+    const field = e.target as HTMLInputElement;
     if (!field.id.startsWith('d-')) return;
     const value = field.type === 'checkbox' ? field.checked : field.valueAsNumber;
     savingDesktop.add(field.id);

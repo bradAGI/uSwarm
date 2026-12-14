@@ -26,7 +26,7 @@ export function openSwarmsConnect(mode = 'pair', toggle = false) {
   else update({ pairDismissedCode: getState().node?.cluster?.pairing?.code ?? null });
   $('cluster-pair-drawer').hidden = mode !== 'pair';
   $('swarms-join-bar').hidden = mode !== 'invite';
-  for (const b of $('swarms-connect-mode').querySelectorAll('[data-connect-mode]')) {
+  for (const b of $('swarms-connect-mode').querySelectorAll<HTMLElement>('[data-connect-mode]')) {
     b.setAttribute('aria-pressed', String(b.dataset.connectMode === mode));
   }
   if (mode === 'pair') {
@@ -39,12 +39,12 @@ export function openSwarmsConnect(mode = 'pair', toggle = false) {
   }
 }
 async function pairMachine() {
-  const peerId = $('cluster-pair-peer').value;
-  const code = $('cluster-pair-code').value.trim();
+  const peerId = $<HTMLSelectElement>('cluster-pair-peer').value;
+  const code = $<HTMLInputElement>('cluster-pair-code').value.trim();
   if (!peerId || !code) return showSwarmsStatus('Choose a connected machine and type the code it shows', 'err');
   await clusterAction('/api/cluster/pair', { peer_id: peerId, code }, 'Paired');
   if (getState().node.settings.own_machines.includes(peerId)) {
-    $('cluster-pair-code').value = '';
+    $<HTMLInputElement>('cluster-pair-code').value = '';
     update({ pairDrawerOpen: false });
     renderCluster();
   }
@@ -58,7 +58,7 @@ export function mountPairing() {
     openSwarmsConnect('pair', false);
   });
   $('swarms-connect-mode').addEventListener('click', e => {
-    const mode = e.target.closest('[data-connect-mode]')?.dataset.connectMode;
+    const mode = (e.target as HTMLElement).closest<HTMLElement>('[data-connect-mode]')?.dataset.connectMode;
     if (mode) openSwarmsConnect(mode, false);
   });
   $('cluster-pair-close').addEventListener('click', () => {
@@ -90,7 +90,7 @@ export function mountPairing() {
     const saved = loadPoolModels().find(m => m.repo === repo);
     const swarm = saved?.swarm || getState().node?.settings?.pipeline_swarm || 'auto';
     addPoolModel(repo, swarm);
-    const patch = {};
+    const patch: Record<string, unknown> = {};
     if (getState().node?.settings?.pipeline_model_dir !== repo) patch.pipeline_model_dir = repo;
     if (getState().node?.settings?.pipeline_swarm !== swarm) patch.pipeline_swarm = swarm;
     if (getState().node?.pipeline?.status === 'running' || getState().node?.pipeline?.status === 'waiting') {

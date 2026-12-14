@@ -7,9 +7,19 @@ import { $ } from '../components/dom.ts';
 import { renderNav, switchView } from '../sidebar.ts';
 import { AS_CREDITS, AS_LINES, AS_NUMBER, AS_SOME_CREDITS, AS_TEXT } from './setting-readers.ts';
 
+// A field of the settings form that holds a setting's text.
+type SettingInput = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+
+// How a setting is shown in its field and read back from it (setting-readers.ts).
+interface SettingField {
+  show(value: any): any;
+  read(text: string): any;
+  invalid?: string;
+}
+
 // How each setting is shown in its field and read back from it, and, where the node's own
 // reason would not fit the field as shown, what the owner is told when the node refuses it.
-const SETTING_FIELDS = {
+const SETTING_FIELDS: Record<string, SettingField> = {
   nickname: AS_TEXT,
   models_dir: AS_TEXT,
   moderation_model: AS_TEXT,
@@ -60,21 +70,21 @@ export function showSettingsSection(section) {
   if (section === 'asking' || section === 'advanced') section = 'sharing';
   if (!['general', 'engines', 'sharing', 'keys'].includes(section)) section = 'general';
   update({ settingsSection: section });
-  for (const tab of $('settings-tabs').children) {
+  for (const tab of $('settings-tabs').children as HTMLCollectionOf<HTMLElement>) {
     const selected = tab.dataset.section === section;
     tab.setAttribute('aria-selected', String(selected));
     tab.tabIndex = selected ? 0 : -1;
   }
-  for (const group of $('settings-form').querySelectorAll(':scope > [data-section]')) group.hidden = group.dataset.section !== section;
+  for (const group of $('settings-form').querySelectorAll<HTMLElement>(':scope > [data-section]')) group.hidden = group.dataset.section !== section;
   $('settings-form').scrollTop = 0;
   if (getState().node) renderNav();
 }
 
 export function fillSettings() {
-  for (const [key, field] of Object.entries(SETTING_FIELDS)) $(`s-${key}`).value = field.show(getState().node.settings[key]);
+  for (const [key, field] of Object.entries(SETTING_FIELDS)) $<SettingInput>(`s-${key}`).value = field.show(getState().node.settings[key]);
   setFolderPill('s-models_dir-display', getState().node.settings.models_dir || '', 'Default (app data/models)');
-  $('s-peer-id').value = getState().node.peer_id;
-  for (const key of INSTANT_SETTINGS) $(`s-${key}`).checked = getState().node.settings[key];
+  $<HTMLInputElement>('s-peer-id').value = getState().node.peer_id;
+  for (const key of INSTANT_SETTINGS) $<HTMLInputElement>(`s-${key}`).checked = getState().node.settings[key];
   const backendHint = $('s-pipeline-backend-hint');
   if (backendHint && getState().node.pipeline?.env) {
     const env = getState().node.pipeline.env;
@@ -92,7 +102,7 @@ export function showSettingsStatus(message, tone) {
 }
 
 async function saveAllSettings() {
-  const patch = Object.fromEntries(Object.entries(SETTING_FIELDS).map(([key, field]) => [key, field.read($(`s-${key}`).value)]));
+  const patch = Object.fromEntries(Object.entries(SETTING_FIELDS).map(([key, field]) => [key, field.read($<SettingInput>(`s-${key}`).value)]));
   try {
     await saveSettings(patch);
     fillSettings();
@@ -102,9 +112,9 @@ async function saveAllSettings() {
     clearRefusal($('settings-form'));
     const invalid = Object.fromEntries(Object.entries(SETTING_FIELDS).filter(([, field]) => field.invalid).map(([key, field]) => [key, field.invalid]));
     showSettingsStatus(explainRefusal(err, invalid), 'err');
-    const first = $('settings-form').querySelector('[aria-invalid]');
+    const first = $('settings-form').querySelector<HTMLElement>('[aria-invalid]');
     if (first) {
-      showSettingsSection(first.closest('[data-section]').dataset.section);
+      showSettingsSection(first.closest<HTMLElement>('[data-section]').dataset.section);
       first.closest('details')?.setAttribute('open', '');
       first.focus();
     }
@@ -118,18 +128,18 @@ const INSTANT_SETTINGS = ['license_lookup', 'share_new_models', 'idle_seeding', 
 // Wires this view's controls; app.js calls it once, in page order.
 export function mountSettingsForm() {
   $('settings-tabs').addEventListener('click', e => {
-    const tab = e.target.closest('[data-section]');
+    const tab = (e.target as HTMLElement).closest<HTMLElement>('[data-section]');
     if (tab) showSettingsSection(tab.dataset.section);
   });
   wireTablistKeys($('settings-tabs'), tab => showSettingsSection(tab.dataset.section));
   showSettingsSection('general');
 
   $('settings-form').addEventListener('click', async e => {
-    if (e.target.closest('#settings-open-pool-btn')) {
+    if ((e.target as HTMLElement).closest<HTMLElement>('#settings-open-pool-btn')) {
       switchView('cluster');
       return;
     }
-    const quickEng = e.target.closest('[data-quick-engine]');
+    const quickEng = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-quick-engine]');
     if (quickEng) {
       const url = quickEng.dataset.quickEngine;
       if (!url) return;
@@ -149,7 +159,7 @@ export function mountSettingsForm() {
     }
   });
   $('settings-form').addEventListener('change', e => {
-    const id = e.target.id;
+    const id = (e.target as HTMLElement).id;
     if (!id?.startsWith('s-')) return;
     const key = id.slice(2);
     if (INSTANT_SETTINGS.includes(key) || !Object.hasOwn(SETTING_FIELDS, key)) return;
@@ -162,10 +172,10 @@ export function mountSettingsForm() {
   for (const key of INSTANT_SETTINGS) {
     $(`s-${key}`).addEventListener('change', async ({ target }) => {
       try {
-        await saveSettings({ [key]: target.checked });
+        await saveSettings({ [key]: (target as HTMLInputElement).checked });
         showSettingsStatus('Settings saved', 'ok');
       } catch (err) {
-        target.checked = getState().node.settings[key];
+        (target as HTMLInputElement).checked = getState().node.settings[key];
         showSettingsStatus(err.message, 'err');
       }
     });

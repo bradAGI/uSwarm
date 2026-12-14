@@ -16,7 +16,7 @@ async function applyPickedPath(target, value) {
   const clusterKey = target.dataset.clusterSetting;
   if (clusterKey) {
     if (clusterKey === 'pipeline_model_dir' && value) {
-      addPoolModel(value, $('pool-add-swarm')?.value || getState().node?.settings?.pipeline_swarm || 'auto');
+      addPoolModel(value, $<HTMLSelectElement>('pool-add-swarm')?.value || getState().node?.settings?.pipeline_swarm || 'auto');
       $('pool-add-bar').hidden = true;
     }
     await saveCluster({ [clusterKey]: value });
@@ -39,16 +39,16 @@ async function applyPickedPath(target, value) {
 export function mountPathPickers() {
   for (const [selectId, { inputId, setting }] of Object.entries(LOCAL_MODEL_SELECT_MAP)) {
     $(selectId).addEventListener('change', e => {
-      const val = e.target.value.trim();
-      $(inputId).value = val;
+      const val = (e.target as HTMLSelectElement).value.trim();
+      $<HTMLInputElement>(inputId).value = val;
       saveCluster({ [setting]: val });
     });
   }
 
   document.addEventListener('click', async e => {
-    const pickBtn = e.target.closest('[data-pick-target]');
+    const pickBtn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-pick-target]');
     if (pickBtn) {
-      const target = $(pickBtn.dataset.pickTarget);
+      const target = $<HTMLInputElement>(pickBtn.dataset.pickTarget);
       if (!target) return;
       const prevText = pickBtn.textContent;
       pickBtn.disabled = true;
@@ -74,7 +74,7 @@ export function mountPathPickers() {
       }
       return;
     }
-    const clearBtn = e.target.closest('[data-clear-target]');
+    const clearBtn = (e.target as HTMLElement).closest<HTMLElement>('[data-clear-target]');
     if (clearBtn) {
       const target = $(clearBtn.dataset.clearTarget);
       if (!target) return;

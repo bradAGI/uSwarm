@@ -24,7 +24,7 @@ const PAYMENT_STATUS = {
   signed: 'Waiting for the provider',
   lapsed: 'Never collected',
 };
-const settler = () => document.querySelector('input[name="p-settler"]:checked')?.value;
+const settler = () => document.querySelector<HTMLInputElement>('input[name="p-settler"]:checked')?.value;
 
 function showPaymentsStatus(message, tone) {
   $('payments-status').textContent = message;
@@ -32,13 +32,13 @@ function showPaymentsStatus(message, tone) {
 }
 
 async function renderBinding() {
-  const address = $('p-payment_pay_to').value.trim();
+  const address = $<HTMLInputElement>('p-payment_pay_to').value.trim();
   $('p-binding').hidden = !address;
   if (!address) return;
   try {
-    $('p-binding-statement').value = (await fetchBindingStatement(address)).statement;
+    $<HTMLTextAreaElement>('p-binding-statement').value = (await fetchBindingStatement(address)).statement;
   } catch (err) {
-    $('p-binding-statement').value = err.message;
+    $<HTMLTextAreaElement>('p-binding-statement').value = err.message;
   }
 }
 
@@ -48,14 +48,14 @@ function networkDefaults(networkId) {
 
 export function fillPayments() {
   const { settings, payments } = getState().node;
-  for (const key of AMOUNT_FIELDS) $(`p-${key}`).value = fromBaseUnits(settings[key], TOKEN_DECIMALS);
-  const known = Object.entries(payments.networks).map(([id, network]) => [id, `${network.name}, USDC`]);
+  for (const key of AMOUNT_FIELDS) $<HTMLInputElement>(`p-${key}`).value = fromBaseUnits(settings[key], TOKEN_DECIMALS);
+  const known = Object.entries(payments.networks as Record<string, any>).map(([id, network]) => [id, `${network.name}, USDC`]);
   const options = Object.hasOwn(payments.networks, settings.payment_network) ? known : [...known, [settings.payment_network, `${settings.payment_network}, ${settings.payment_asset.name}`]];
   $('p-payment_network').innerHTML = options.map(([id, label]) => `<option value="${esc(id)}">${esc(label)}</option>`).join('');
-  $('p-payment_network').value = settings.payment_network;
+  $<HTMLSelectElement>('p-payment_network').value = settings.payment_network;
   const defaults = networkDefaults(settings.payment_network);
-  $('p-payment_rpc_url').value = '';
-  $('p-payment_rpc_url').placeholder = settings.payment_rpc_url
+  $<HTMLInputElement>('p-payment_rpc_url').value = '';
+  $<HTMLInputElement>('p-payment_rpc_url').placeholder = settings.payment_rpc_url
     ? `Saved: ${settings.payment_rpc_url}`
     : defaults?.rpcUrl
       ? `Default: ${defaults.rpcUrl}`
@@ -67,11 +67,11 @@ export function fillPayments() {
       ? `Using Base's public RPC (${defaults.rpcUrl}) by default. Paste a custom Alchemy/QuickNode URL to override.`
       : 'Set an RPC server to read balances and confirm payments on-chain.';
   const self = settings.payment_facilitator === payments.self_facilitator;
-  for (const radio of document.querySelectorAll('input[name="p-settler"]')) radio.checked = radio.value === (self ? 'self' : 'facilitator');
-  $('p-payment_facilitator').value = self ? '' : (settings.payment_facilitator || defaults?.facilitatorUrl || '');
-  $('p-sanctions_list_url').value = settings.sanctions_list_url;
-  $('p-payment_pay_to').value = settings.payment_pay_to;
-  $('p-payment_pay_to_signature').value = settings.payment_pay_to_signature;
+  for (const radio of document.querySelectorAll<HTMLInputElement>('input[name="p-settler"]')) radio.checked = radio.value === (self ? 'self' : 'facilitator');
+  $<HTMLInputElement>('p-payment_facilitator').value = self ? '' : (settings.payment_facilitator || defaults?.facilitatorUrl || '');
+  $<HTMLInputElement>('p-sanctions_list_url').value = settings.sanctions_list_url;
+  $<HTMLInputElement>('p-payment_pay_to').value = settings.payment_pay_to;
+  $<HTMLInputElement>('p-payment_pay_to_signature').value = settings.payment_pay_to_signature;
   $('p-daily-cap-hint').textContent = `Per-payment cap: ${fromBaseUnits(settings.payment_max_per_payment, TOKEN_DECIMALS)} USDC (editable in Advanced).`;
   clearRefusal($('wallet-form'));
   renderBinding();
@@ -79,26 +79,26 @@ export function fillPayments() {
 
 // The payment settings as the fields have them, switches aside. Throws when an amount is not one.
 function paymentsPatch({ forKey = null } = {}) {
-  const netId = $('p-payment_network').value;
+  const netId = $<HTMLSelectElement>('p-payment_network').value;
   const defaults = networkDefaults(netId);
   let facilitator = settler() === 'self'
     ? getState().node.payments.self_facilitator
-    : $('p-payment_facilitator').value.trim();
+    : $<HTMLInputElement>('p-payment_facilitator').value.trim();
   // 1-click default: on testnets with a public facilitator use it; on Base Mainnet default to self-settle over Base RPC.
   if (forKey === 'accept_payments' && !facilitator) {
     facilitator = defaults?.facilitatorUrl || getState().node.payments.self_facilitator;
   }
-  const patch = {
+  const patch: Record<string, any> = {
     payment_facilitator: facilitator,
-    sanctions_list_url: $('p-sanctions_list_url').value.trim(),
-    payment_pay_to: $('p-payment_pay_to').value.trim(),
-    payment_pay_to_signature: $('p-payment_pay_to').value.trim() ? $('p-payment_pay_to_signature').value.trim() : '',
+    sanctions_list_url: $<HTMLInputElement>('p-sanctions_list_url').value.trim(),
+    payment_pay_to: $<HTMLInputElement>('p-payment_pay_to').value.trim(),
+    payment_pay_to_signature: $<HTMLInputElement>('p-payment_pay_to').value.trim() ? $<HTMLInputElement>('p-payment_pay_to_signature').value.trim() : '',
   };
   for (const key of AMOUNT_FIELDS) {
-    const text = $(`p-${key}`).value.trim();
+    const text = $<HTMLInputElement>(`p-${key}`).value.trim();
     patch[key] = toBaseUnits(text, TOKEN_DECIMALS);
     if (patch[key] === null) {
-      const err = new Error(`${nameOf(key)}: enter an amount of USDC such as 0.05, with at most ${TOKEN_DECIMALS} decimals`);
+      const err: Error & { field?: string } = new Error(`${nameOf(key)}: enter an amount of USDC such as 0.05, with at most ${TOKEN_DECIMALS} decimals`);
       err.field = `p-${key}`;
       throw err;
     }
@@ -108,7 +108,7 @@ function paymentsPatch({ forKey = null } = {}) {
   }
   const network = getState().node.payments.networks[netId];
   if (network) Object.assign(patch, { payment_network: netId, payment_asset: network.asset });
-  const rpcInput = $('p-payment_rpc_url').value.trim();
+  const rpcInput = $<HTMLInputElement>('p-payment_rpc_url').value.trim();
   if (rpcInput) {
     patch.payment_rpc_url = rpcInput;
   } else if (forKey && !getState().node.settings.payment_rpc_url && defaults?.rpcUrl) {
@@ -131,9 +131,9 @@ async function savePayments(patch, fromForm) {
     await saveSettings(patch);
   } catch (err) {
     showPaymentsStatus(explainRefusal(err), 'err');
-    const first = $('wallet-form').querySelector('[aria-invalid]');
+    const first = $('wallet-form').querySelector<HTMLElement>('[aria-invalid]');
     if (first) {
-      if (first.closest('#wallet-advanced')) $('wallet-advanced').open = true;
+      if (first.closest('#wallet-advanced')) $<HTMLDetailsElement>('wallet-advanced').open = true;
       first.focus();
     }
     return;
@@ -170,7 +170,7 @@ function showPaymentsFieldError(err) {
   if (err.field && $(err.field)) {
     const field = $(err.field);
     field.setAttribute('aria-invalid', 'true');
-    if (field.closest('#wallet-advanced')) $('wallet-advanced').open = true;
+    if (field.closest('#wallet-advanced')) $<HTMLDetailsElement>('wallet-advanced').open = true;
     field.focus();
   }
 }
@@ -253,12 +253,12 @@ function showWithdrawModal() {
     <p class="status-msg ok" id="withdraw-ok" hidden></p>
     <div class="inline" style="margin-top:12px"><button type="button" class="btn btn-primary" id="withdraw-confirm">Send withdrawal</button><button type="button" class="btn" id="withdraw-close">Close</button></div>`, true);
   $('withdraw-close').onclick = closeModal;
-  $('withdraw-max').onclick = () => { $('withdraw-amount').value = balStr; };
+  $('withdraw-max').onclick = () => { $<HTMLInputElement>('withdraw-amount').value = balStr; };
   $('withdraw-confirm').onclick = async () => {
     $('withdraw-error').hidden = true;
     $('withdraw-ok').hidden = true;
-    const to = $('withdraw-to').value.trim();
-    const amount = toBaseUnits($('withdraw-amount').value.trim(), TOKEN_DECIMALS);
+    const to = $<HTMLInputElement>('withdraw-to').value.trim();
+    const amount = toBaseUnits($<HTMLInputElement>('withdraw-amount').value.trim(), TOKEN_DECIMALS);
     if (!/^0x[0-9a-fA-F]{40}$/.test(to)) {
       $('withdraw-error').textContent = 'Enter a valid 0x destination address.';
       $('withdraw-error').hidden = false;
@@ -269,7 +269,7 @@ function showWithdrawModal() {
       $('withdraw-error').hidden = false;
       return;
     }
-    $('withdraw-confirm').disabled = true;
+    $<HTMLButtonElement>('withdraw-confirm').disabled = true;
     $('withdraw-confirm').textContent = 'Sending…';
     try {
       const res = await withdraw({ to, amount, confirm: true });
@@ -280,7 +280,7 @@ function showWithdrawModal() {
     } catch (err) {
       $('withdraw-error').textContent = err.message;
       $('withdraw-error').hidden = false;
-      $('withdraw-confirm').disabled = false;
+      $<HTMLButtonElement>('withdraw-confirm').disabled = false;
       $('withdraw-confirm').textContent = 'Send withdrawal';
     }
   };
@@ -297,7 +297,7 @@ export function renderPayments() {
   const { payments, settings, totals } = getState().node;
   renderPaymentsStatus();
   const doing = [payments.accepting && 'Earning USDC', payments.paying && 'Auto-paying', payments.awaiting && `${plural(payments.awaiting, 'payment')} unanswered`].filter(Boolean);
-  for (const [key, on] of Object.entries(PAYMENT_SWITCHES)) $(`p-${key}`).checked = payments[on];
+  for (const [key, on] of Object.entries(PAYMENT_SWITCHES)) $<HTMLInputElement>(`p-${key}`).checked = payments[on];
   part('payments-banner').html = doing.length
     ? `<span class="state" data-tone="ok">On</span><span>${esc(doing.join(' · '))}.</span>`
     : '<span class="state">Optional</span><span><strong>µSwarm runs on free swarm ratio by default</strong> — no wallet or crypto required. Turn on USDC below only if you want to settle credit tabs in USDC or auto-top-up.</span>';
@@ -322,16 +322,16 @@ function showRecoveryKey() {
   $('recovery-close').onclick = closeModal;
   $('recovery-confirm').onclick = async () => {
     $('recovery-error').hidden = true;
-    $('recovery-confirm').disabled = true;
+    $<HTMLButtonElement>('recovery-confirm').disabled = true;
     try {
-      $('recovery-key').value = (await fetchRecoveryKey({ confirm: true })).recovery_key;
+      $<HTMLTextAreaElement>('recovery-key').value = (await fetchRecoveryKey({ confirm: true })).recovery_key;
       $('recovery-key').hidden = false;
       $('recovery-confirm').hidden = true;
     } catch (err) {
       $('recovery-error').textContent = err.message;
       $('recovery-error').hidden = false;
     } finally {
-      $('recovery-confirm').disabled = false;
+      $<HTMLButtonElement>('recovery-confirm').disabled = false;
     }
   };
 }
@@ -350,7 +350,7 @@ export function mountPayments() {
   // Saving the simple Daily spend cap auto-derives a sensible per-payment cap (min(daily/5, 0.25 USDC))
   // unless the user already edited per-payment cap directly in Advanced.
   $('p-payment_max_per_day').addEventListener('change', async () => {
-    const daily = toBaseUnits($('p-payment_max_per_day').value.trim(), TOKEN_DECIMALS);
+    const daily = toBaseUnits($<HTMLInputElement>('p-payment_max_per_day').value.trim(), TOKEN_DECIMALS);
     if (daily === null || daily <= 0) {
       showPaymentsStatus('Enter a daily cap in USDC such as 1.00', 'err');
       fillPayments();
@@ -375,8 +375,8 @@ export function mountPayments() {
   });
 
   $('wallet-panel').addEventListener('click', e => {
-    if (e.target.id === 'wallet-recovery') showRecoveryKey();
-    if (e.target.id === 'wallet-copy') copyText(e.target, $('wallet-address').value);
-    if (e.target.id === 'wallet-withdraw') showWithdrawModal();
+    if ((e.target as HTMLElement).id === 'wallet-recovery') showRecoveryKey();
+    if ((e.target as HTMLElement).id === 'wallet-copy') copyText(e.target, $<HTMLInputElement>('wallet-address').value);
+    if ((e.target as HTMLElement).id === 'wallet-withdraw') showWithdrawModal();
   });
 }

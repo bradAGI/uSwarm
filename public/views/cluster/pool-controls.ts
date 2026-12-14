@@ -36,7 +36,7 @@ export async function saveCluster(patch, keys = Object.keys(patch)) {
   return ok;
 }
 
-export async function clusterAction(path, body, done) {
+export async function clusterAction(path, body, done?: string) {
   try {
     await sendCommand(path, body);
     if (done) showSwarmsStatus(done, 'ok');
@@ -82,7 +82,7 @@ function showPoolRowMenu(x, y, repo) {
   menu.hidden = false;
   menu.style.left = `${Math.min(x, innerWidth - menu.offsetWidth - 8)}px`;
   menu.style.top = `${Math.min(y, innerHeight - menu.offsetHeight - 8)}px`;
-  menu.querySelector('button:not(:disabled)')?.focus();
+  menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
 }
 
 async function removeSelectedPoolModel(repo) {
@@ -99,20 +99,20 @@ function isValidPoolModelRef(v) {
   return v.startsWith('/') || /^[A-Za-z]:[\\/]/.test(v) || /^[\w.-]+\/[\w.-]+$/.test(v);
 }
 async function confirmAddPoolModel() {
-  const raw = ($('pool-inline-repo').value.trim() || $('c-pipeline_model_select').value.trim());
+  const raw = ($<HTMLInputElement>('pool-inline-repo').value.trim() || $<HTMLSelectElement>('c-pipeline_model_select').value.trim());
   if (!raw) return showSwarmsStatus('Choose a model or paste a Hugging Face repo like Qwen/Qwen4-35B-A3B-FP8', 'err');
   if (!isValidPoolModelRef(raw)) {
     return showSwarmsStatus('Must be an absolute model snapshot folder path or a Hugging Face repo id (org/model)', 'err');
   }
-  const swarm = $('pool-add-swarm').value || 'auto';
+  const swarm = $<HTMLSelectElement>('pool-add-swarm').value || 'auto';
   const active = getState().node?.pipeline?.status === 'running' || getState().node?.pipeline?.status === 'waiting' || getState().node?.pipeline?.status === 'starting';
   if (!active) {
     const ok = await saveCluster({ pipeline_model_dir: raw, pipeline_swarm: swarm });
     if (!ok) return;
   }
   addPoolModel(raw, swarm);
-  $('pool-inline-repo').value = '';
-  $('c-pipeline_model_select').value = '';
+  $<HTMLInputElement>('pool-inline-repo').value = '';
+  $<HTMLSelectElement>('c-pipeline_model_select').value = '';
   $('pool-add-bar').hidden = true;
   renderCluster();
 }
@@ -120,7 +120,7 @@ async function confirmAddPoolModel() {
 // Wires this view's controls; app.js calls it once, in page order.
 export function mountPoolControls() {
   $('view-pool').addEventListener('change', e => {
-    const field = e.target;
+    const field = e.target as HTMLInputElement;
     const key = field.dataset.clusterSetting;
     if (key) {
       const val = field.type === 'checkbox'
@@ -129,7 +129,7 @@ export function mountPoolControls() {
           ? Math.max(0, Number(field.value) || 0)
           : field.value.trim();
       if (key === 'pipeline_swarm' && getState().selectedPoolRepo) {
-        addPoolModel(getState().selectedPoolRepo, val);
+        addPoolModel(getState().selectedPoolRepo, val as string);
       }
       if (key === 'pipeline_all_cloud' && val) {
         saveCluster({ pipeline_all_cloud: true, pipeline_shielded: false });
@@ -140,25 +140,25 @@ export function mountPoolControls() {
       }
     }
     if (field.dataset.clusterHelper) {
-      saveCluster({ cluster_helpers: [...$('cluster-helpers').querySelectorAll('input:checked')].map(box => box.dataset.clusterHelper) });
+      saveCluster({ cluster_helpers: [...$('cluster-helpers').querySelectorAll<HTMLInputElement>('input:checked')].map(box => box.dataset.clusterHelper) });
     }
   });
   $('pool-tbody').addEventListener('click', e => {
-    const row = e.target.closest('tr[data-pool-repo]');
+    const row = (e.target as HTMLElement).closest<HTMLElement>('tr[data-pool-repo]');
     if (!row) return;
     update({ selectedPoolRepo: row.dataset.poolRepo });
     renderCluster();
   });
   $('pool-tbody').addEventListener('dblclick', e => {
-    const row = e.target.closest('tr[data-pool-repo]');
+    const row = (e.target as HTMLElement).closest<HTMLElement>('tr[data-pool-repo]');
     if (!row) return;
     update({ selectedPoolRepo: row.dataset.poolRepo });
     renderCluster();
-    if (!$('pipeline-start').disabled) $('pipeline-start').click();
+    if (!$<HTMLButtonElement>('pipeline-start').disabled) $('pipeline-start').click();
   });
 
   $('pool-tbody').addEventListener('contextmenu', e => {
-    const tr = e.target.closest('tr[data-pool-repo]');
+    const tr = (e.target as HTMLElement).closest<HTMLElement>('tr[data-pool-repo]');
     if (!tr) return;
     e.preventDefault();
     update({ selectedPoolRepo: tr.dataset.poolRepo });
@@ -167,7 +167,7 @@ export function mountPoolControls() {
   });
 
   $('pool-row-menu').addEventListener('click', async e => {
-    const btn = e.target.closest('[data-pool-act]');
+    const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-pool-act]');
     const repo = $('pool-row-menu').dataset.repo;
     hidePoolRowMenu(false);
     if (!btn || !repo) return;
@@ -186,15 +186,15 @@ export function mountPoolControls() {
         const pipe = getState().node?.pipeline;
         const activeRepo = pipe?.model || getState().node?.settings?.pipeline_model_dir || '';
         const alreadyLaunching = repo === activeRepo && (pipe?.status === 'starting' || pipe?.status === 'waiting');
-        if (!alreadyLaunching && !$('pipeline-start').disabled) $('pipeline-start').click();
+        if (!alreadyLaunching && !$<HTMLButtonElement>('pipeline-start').disabled) $('pipeline-start').click();
         switchView('chat');
       }
     } else if (act === 'start') {
       update({ selectedPoolRepo: repo });
       renderCluster();
-      if (!$('pipeline-start').disabled) $('pipeline-start').click();
+      if (!$<HTMLButtonElement>('pipeline-start').disabled) $('pipeline-start').click();
     } else if (act === 'stop') {
-      if (!$('pipeline-stop').disabled) $('pipeline-stop').click();
+      if (!$<HTMLButtonElement>('pipeline-stop').disabled) $('pipeline-stop').click();
     } else if (act === 'copy') {
       navigator.clipboard?.writeText(repo).catch(() => {});
       showSwarmsStatus('Copied model ID', 'ok');
@@ -219,7 +219,7 @@ export function mountPoolControls() {
       return;
     }
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-    const rows = [...$('pool-tbody').querySelectorAll('tr[data-pool-repo]')];
+    const rows = [...$('pool-tbody').querySelectorAll<HTMLTableRowElement>('tr[data-pool-repo]')];
     if (!rows.length) return;
     e.preventDefault();
     const idx = Math.max(0, rows.findIndex(r => r.dataset.poolRepo === getState().selectedPoolRepo));
@@ -228,7 +228,7 @@ export function mountPoolControls() {
     renderCluster();
   });
   $('pool-gpu-list').addEventListener('click', e => {
-    const peerId = e.target.closest('[data-forget]')?.dataset.forget;
+    const peerId = (e.target as HTMLElement).closest<HTMLElement>('[data-forget]')?.dataset.forget;
     if (!peerId) return;
     const without = list => list.filter(id => id !== peerId);
     saveCluster({ own_machines: without(getState().node.settings.own_machines), cluster_helpers: without(getState().node.settings.cluster_helpers), pipeline_helpers: without(getState().node.settings.pipeline_helpers ?? []) });
@@ -237,7 +237,7 @@ export function mountPoolControls() {
     await removeSelectedPoolModel(getState().selectedPoolRepo);
   });
   $('pool-empty').addEventListener('click', async e => {
-    const repo = e.target.closest('[data-quick-pool]')?.dataset.quickPool;
+    const repo = (e.target as HTMLElement).closest<HTMLElement>('[data-quick-pool]')?.dataset.quickPool;
     if (!repo) return;
     const swarm = getState().node?.settings?.pipeline_swarm || 'auto';
     addPoolModel(repo, swarm);
@@ -246,20 +246,20 @@ export function mountPoolControls() {
     else renderCluster();
   });
   $('pool-mem-presets').addEventListener('click', e => {
-    const btn = e.target.closest('[data-mem-cap]');
+    const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-mem-cap]');
     if (!btn) return;
     saveCluster({ pipeline_max_vram_gb: Number(btn.dataset.memCap) || 0 });
   });
   $('pool-lend-select').addEventListener('change', e => {
-    const mode = e.target.value;
-    e.target.dataset.mode = mode;
+    const mode = (e.target as HTMLSelectElement).value;
+    (e.target as HTMLSelectElement).dataset.mode = mode;
     if (mode === 'off') saveCluster({ pipeline_helper: false, pipeline_public_helper: false });
     else if (mode === 'private') saveCluster({ pipeline_helper: true, pipeline_public_helper: false });
     else if (mode === 'public') saveCluster({ pipeline_helper: true, pipeline_public_helper: true });
   });
   $('pool-privacy-select')?.addEventListener('change', e => {
-    const val = e.target.value;
-    e.target.dataset.mode = (val === 'off' || val === 'all_cloud') ? 'off' : 'shield';
+    const val = (e.target as HTMLSelectElement).value;
+    (e.target as HTMLSelectElement).dataset.mode = (val === 'off' || val === 'all_cloud') ? 'off' : 'shield';
     if (val === 'all_cloud') {
       saveCluster({ pipeline_shielded: false, pipeline_all_cloud: true, pipeline_privacy_shield: 'standard' });
     } else if (val === 'off') {
@@ -280,12 +280,12 @@ export function mountPoolControls() {
   });
   $('pool-restart-apply')?.addEventListener('click', async () => {
     await clusterAction('/api/pipeline/stop', {}, 'Restarting with new privacy settings…');
-    if (!$('pipeline-start').disabled) $('pipeline-start').click();
+    if (!$<HTMLButtonElement>('pipeline-start').disabled) $('pipeline-start').click();
   });
   $('pool-general-facts')?.addEventListener('click', async e => {
-    if (!e.target.closest('[data-pool-restart]')) return;
+    if (!(e.target as HTMLElement).closest<HTMLElement>('[data-pool-restart]')) return;
     await clusterAction('/api/pipeline/stop', {}, 'Restarting with new privacy settings…');
-    if (!$('pipeline-start').disabled) $('pipeline-start').click();
+    if (!$<HTMLButtonElement>('pipeline-start').disabled) $('pipeline-start').click();
   });
   $('pool-add-btn').addEventListener('click', () => {
     const bar = $('pool-add-bar');
@@ -294,11 +294,11 @@ export function mountPoolControls() {
   });
   $('pool-add-cancel').addEventListener('click', () => {
     $('pool-add-bar').hidden = true;
-    $('pool-inline-repo').value = '';
+    $<HTMLInputElement>('pool-inline-repo').value = '';
   });
   $('c-pipeline_model_select').addEventListener('change', e => {
-    const val = e.target.value.trim();
-    if (val) $('pool-inline-repo').value = val;
+    const val = (e.target as HTMLSelectElement).value.trim();
+    if (val) $<HTMLInputElement>('pool-inline-repo').value = val;
   });
   $('pool-add-confirm').addEventListener('click', confirmAddPoolModel);
   $('pool-inline-repo').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); confirmAddPoolModel(); } });

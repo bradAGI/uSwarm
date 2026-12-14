@@ -21,7 +21,7 @@ export const swarmsPaneControl = wirePaneSplitter('swarms-splitter', 'swarms-pan
 
 function showPoolTab(tab) {
   poolTab = ['general', 'details', 'memory', 'advanced', 'logger'].includes(tab) ? tab : 'general';
-  for (const btn of $('pool-tabs').querySelectorAll('[data-pool-tab]')) {
+  for (const btn of $('pool-tabs').querySelectorAll<HTMLElement>('[data-pool-tab]')) {
     const active = btn.dataset.poolTab === poolTab;
     btn.setAttribute('aria-selected', String(active));
     btn.tabIndex = active ? 0 : -1;
@@ -109,7 +109,7 @@ export function renderLocalModelSelects() {
   const ggufs = localModelsCache.ggufs ?? [];
 
   const fillSelect = (selectId, items, currentValue, emptyLabel, noneLabel) => {
-    const el = $(selectId);
+    const el = $<HTMLSelectElement>(selectId);
     if (!el) return;
     const opts = [`<option value="">${esc(items.length ? noneLabel : emptyLabel)}</option>`];
     const hasCurrent = currentValue && items.some(item => item.path === currentValue);
@@ -139,7 +139,7 @@ export function renderLocalModelSelects() {
     { repo: 'meta-llama/Llama-3.2-1B-Instruct', label: 'meta-llama/Llama-3.2-1B-Instruct · for Llama 3.1/3.3' },
     { repo: 'google/gemma-3-1b-it', label: 'google/gemma-3-1b-it · for Gemma 3 models' },
   ];
-  const draftSel = $('c-pipeline_draft_select');
+  const draftSel = $<HTMLSelectElement>('c-pipeline_draft_select');
   if (draftSel) {
     const cur = settings.pipeline_draft_dir || '';
     const draftSnaps = [...snaps].sort((a, b) => (a.size_bytes - b.size_bytes) || a.label.localeCompare(b.label));
@@ -180,7 +180,7 @@ export async function refreshLocalModels() {
 // Wires this view's controls; app.js calls it once, in page order.
 export function mountPoolModels() {
   $('pool-tabs').addEventListener('click', e => {
-    const btn = e.target.closest('[data-pool-tab]');
+    const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-pool-tab]');
     if (btn) { showPoolTab(btn.dataset.poolTab); poolPaneControl.expand(); }
   });
   wireTablistKeys($('pool-tabs'), btn => { showPoolTab(btn.dataset.poolTab); poolPaneControl.expand(); });

@@ -21,7 +21,7 @@ export function renderManagedEngine() {
   if (!box || !getState().node?.managed_engine) return;
   const m = getState().node.managed_engine;
   const models = m.available_models ?? [];
-  const prevSelect = $('managed-model-select')?.value ?? '';
+  const prevSelect = $<HTMLSelectElement>('managed-model-select')?.value ?? '';
   const uninstallBtn = m.source === 'managed'
     ? ' <button type="button" class="btn" data-managed-uninstall title="Stop and remove the µSwarm-installed llama-server binary">Uninstall</button>'
     : '';
@@ -109,7 +109,7 @@ export async function managedEngineAction(path, body, button) {
 export function renderPrivacyUi() {
   if (!getState().node) return;
   const on = Boolean(getState().node.settings.privacy_relay_only);
-  $('s-nickname').disabled = on;
+  $<HTMLInputElement>('s-nickname').disabled = on;
   $('s-nickname-hint').textContent = on
     ? 'Hidden from peers while relay-only privacy mode is on.'
     : 'Peers see it next to your peer ID.';
@@ -149,7 +149,7 @@ export async function scanEngines() {
 }
 
 // `keys` holds only the keys to set; the node keeps the others, which the page never sees.
-export async function useEngines(urls, keys) {
+export async function useEngines(urls, keys?: Record<string, string>) {
   try {
     await saveSettings({ engines: urls, ...(keys && { engine_keys: keys }) });
     showSettingsStatus('Engines updated', 'ok');
@@ -198,27 +198,27 @@ async function saveEngineFolders(url, folders) {
 // Wires this view's controls; app.js calls it once, in page order.
 export function mountEngines() {
   $('managed-engine-box').addEventListener('click', e => {
-    if (e.target.closest('[data-managed-install]')) {
-      managedEngineAction('/api/managed-engine/install', {}, e.target.closest('[data-managed-install]'));
-    } else if (e.target.closest('[data-managed-cancel]')) {
-      managedEngineAction('/api/managed-engine/cancel', {}, e.target.closest('[data-managed-cancel]'));
-    } else if (e.target.closest('[data-managed-uninstall]')) {
-      managedEngineAction('/api/managed-engine/uninstall', {}, e.target.closest('[data-managed-uninstall]'));
-    } else if (e.target.closest('[data-managed-start]') || e.target.closest('[data-managed-switch]')) {
-      const btn = e.target.closest('[data-managed-start],[data-managed-switch]');
-      const modelPath = $('managed-model-select')?.value || btn.dataset.managedStart || null;
+    if ((e.target as HTMLElement).closest<HTMLElement>('[data-managed-install]')) {
+      managedEngineAction('/api/managed-engine/install', {}, (e.target as HTMLElement).closest<HTMLElement>('[data-managed-install]'));
+    } else if ((e.target as HTMLElement).closest<HTMLElement>('[data-managed-cancel]')) {
+      managedEngineAction('/api/managed-engine/cancel', {}, (e.target as HTMLElement).closest<HTMLElement>('[data-managed-cancel]'));
+    } else if ((e.target as HTMLElement).closest<HTMLElement>('[data-managed-uninstall]')) {
+      managedEngineAction('/api/managed-engine/uninstall', {}, (e.target as HTMLElement).closest<HTMLElement>('[data-managed-uninstall]'));
+    } else if ((e.target as HTMLElement).closest<HTMLElement>('[data-managed-start]') || (e.target as HTMLElement).closest<HTMLElement>('[data-managed-switch]')) {
+      const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-managed-start],[data-managed-switch]');
+      const modelPath = $<HTMLSelectElement>('managed-model-select')?.value || btn.dataset.managedStart || null;
       managedEngineAction('/api/managed-engine/start', { model_path: modelPath }, btn);
-    } else if (e.target.closest('[data-managed-stop]')) {
-      managedEngineAction('/api/managed-engine/stop', {}, e.target.closest('[data-managed-stop]'));
-    } else if (e.target.closest('[data-engine-connect]')) {
-      useEngines([...new Set([...chosenEngines().map(eng => eng.url), e.target.closest('[data-engine-connect]').dataset.engineConnect])]);
-    } else if (e.target.closest('[data-engine-detect]')) {
+    } else if ((e.target as HTMLElement).closest<HTMLElement>('[data-managed-stop]')) {
+      managedEngineAction('/api/managed-engine/stop', {}, (e.target as HTMLElement).closest<HTMLElement>('[data-managed-stop]'));
+    } else if ((e.target as HTMLElement).closest<HTMLElement>('[data-engine-connect]')) {
+      useEngines([...new Set([...chosenEngines().map(eng => eng.url), (e.target as HTMLElement).closest<HTMLElement>('[data-engine-connect]').dataset.engineConnect])]);
+    } else if ((e.target as HTMLElement).closest<HTMLElement>('[data-engine-detect]')) {
       scanEngines();
       refreshNode().catch(() => {});
-    } else if (e.target.closest('[data-engine-add-open]')) {
+    } else if ((e.target as HTMLElement).closest<HTMLElement>('[data-engine-add-open]')) {
       $('engine-address').focus();
-    } else if (e.target.closest('#managed-delete-model-btn')) {
-      const sel = $('managed-model-select');
+    } else if ((e.target as HTMLElement).closest<HTMLElement>('#managed-delete-model-btn')) {
+      const sel = $<HTMLSelectElement>('managed-model-select');
       const chosenPath = sel?.value || '';
       const info = (getState().node?.managed_engine?.available_models ?? []).find(x => x.path === chosenPath);
       if (chosenPath) {
@@ -226,17 +226,17 @@ export function mountEngines() {
           path: chosenPath,
           label: info?.name || chosenPath.split(/[\\/]/).pop() || 'this model',
           sizeBytes: info?.size_bytes || 0,
-          button: e.target.closest('#managed-delete-model-btn'),
+          button: (e.target as HTMLElement).closest<HTMLElement>('#managed-delete-model-btn'),
         });
       }
-    } else if (e.target.closest('#managed-discover-btn')) {
+    } else if ((e.target as HTMLElement).closest<HTMLElement>('#managed-discover-btn')) {
       openDiscover();
-    } else if (e.target.closest('#open-gpu-pool-btn')) {
+    } else if ((e.target as HTMLElement).closest<HTMLElement>('#open-gpu-pool-btn')) {
       switchView('pool');
     }
   });
   $('engines-scan-btn').addEventListener('click', async e => {
-    const btn = e.currentTarget;
+    const btn = e.currentTarget as HTMLButtonElement;
     btn.disabled = true;
     try {
       await refreshNode();
@@ -250,16 +250,16 @@ export function mountEngines() {
   });
 
   $('engine-choices').addEventListener('change', () => {
-    useEngines([...$('engine-choices').querySelectorAll('input:checked')].map(box => box.dataset.engineUrl));
+    useEngines([...$('engine-choices').querySelectorAll<HTMLInputElement>('input:checked')].map(box => box.dataset.engineUrl));
   });
   $('engine-add').addEventListener('click', async () => {
-    const url = $('engine-address').value.trim();
+    const url = $<HTMLInputElement>('engine-address').value.trim();
     if (!url) return;
-    const key = $('engine-key').value.trim();
+    const key = $<HTMLInputElement>('engine-key').value.trim();
     await useEngines([...new Set([...chosenEngines().map(engine => engine.url), url])], key ? { [url]: key } : undefined);
     if (getState().node.engines.some(engine => engine.url === url)) {
-      $('engine-address').value = '';
-      $('engine-key').value = '';
+      $<HTMLInputElement>('engine-address').value = '';
+      $<HTMLInputElement>('engine-key').value = '';
     }
   });
   $('engine-folders-open').addEventListener('click', () => {
@@ -269,16 +269,16 @@ export function mountEngines() {
   });
 
   $('engine-folder-add').addEventListener('click', async () => {
-    const url = $('engine-folder-engine').value;
-    const [from, to] = [$('engine-folder-from').value.trim(), $('engine-folder-to').value.trim()];
+    const url = $<HTMLSelectElement>('engine-folder-engine').value;
+    const [from, to] = [$<HTMLInputElement>('engine-folder-from').value.trim(), $<HTMLInputElement>('engine-folder-to').value.trim()];
     if (!url || !from || !to) return;
     if (await saveEngineFolders(url, { ...getState().node.settings.engine_paths[url], [from]: to })) {
-      $('engine-folder-from').value = '';
-      $('engine-folder-to').value = '';
+      $<HTMLInputElement>('engine-folder-from').value = '';
+      $<HTMLInputElement>('engine-folder-to').value = '';
     }
   });
   $('engine-folders').addEventListener('click', e => {
-    const button = e.target.closest('[data-unmap-engine]');
+    const button = (e.target as HTMLElement).closest<HTMLElement>('[data-unmap-engine]');
     if (!button) return;
     const { [button.dataset.unmapFolder]: _, ...kept } = getState().node.settings.engine_paths[button.dataset.unmapEngine];
     saveEngineFolders(button.dataset.unmapEngine, kept);

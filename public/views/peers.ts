@@ -169,13 +169,13 @@ function showPeerColumnMenu(x, y, column = '') {
   menu.hidden = false;
   menu.style.left = `${Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 4))}px`;
   menu.style.top = `${Math.max(4, Math.min(y, innerHeight - menu.offsetHeight - 4))}px`;
-  menu.querySelector('input:not([disabled])')?.focus();
+  menu.querySelector<HTMLInputElement>('input:not([disabled])')?.focus();
 }
 
 export function hidePeerColumnMenu(restoreFocus = false) {
   if ($('peer-column-menu').hidden) return;
   $('peer-column-menu').hidden = true;
-  if (restoreFocus) ($('peers-head').querySelector(`[data-peer-sort="${peerColumnMenuOpener}"]`) ?? $('peers-head').querySelector('[data-peer-sort]'))?.focus();
+  if (restoreFocus) ($('peers-head').querySelector<HTMLElement>(`[data-peer-sort="${peerColumnMenuOpener}"]`) ?? $('peers-head').querySelector<HTMLElement>('[data-peer-sort]'))?.focus();
 }
 
 const selectedPeer = () => getState().node?.peers.find(peer => peer.peer_id === selectedPeerId) ?? null;
@@ -258,11 +258,11 @@ const PEER_TABS = {
 };
 
 function renderPeerSelection() {
-  for (const row of $('peers-tbody').children) row.setAttribute('aria-selected', String(row.dataset.peerId === selectedPeerId));
+  for (const row of $('peers-tbody').children as HTMLCollectionOf<HTMLElement>) row.setAttribute('aria-selected', String(row.dataset.peerId === selectedPeerId));
   const peer = selectedPeer();
   const offered = peer ? servedBy(peer).length : 0;
   $('peer-models-tab').textContent = peer ? `Models offered (${offered})` : 'Models offered';
-  for (const tab of $('peer-tabs').querySelectorAll('[role="tab"]')) {
+  for (const tab of $('peer-tabs').querySelectorAll<HTMLElement>('[role="tab"]')) {
     const selected = tab.dataset.tab === peerTab;
     tab.setAttribute('aria-selected', String(selected));
     tab.tabIndex = selected ? 0 : -1;
@@ -300,7 +300,7 @@ const REFUSAL_CAUSES = {
 
 export function renderModeration() {
   const { error, refusals } = getState().node.moderation;
-  const counted = Object.entries(refusals).filter(([, count]) => count > 0);
+  const counted = Object.entries(refusals as Record<string, number>).filter(([, count]) => count > 0);
   const total = counted.reduce((sum, [, count]) => sum + count, 0);
   const tally = total
     ? `Content check: ${plural(total, 'peer request')} refused since the node started (${counted.map(([category, count]) => `${count} ${REFUSAL_CAUSES[category]}`).join(', ')}).`
@@ -346,43 +346,43 @@ export function renderLeaderboard() {
 // Wires this view's controls; app.js calls it once, in page order.
 export function mountPeers() {
   $('peers-head').addEventListener('click', e => {
-    if (e.target.closest('#peers-col-gear')) {
-      const { right, bottom } = e.target.closest('#peers-col-gear').getBoundingClientRect();
+    if ((e.target as HTMLElement).closest<HTMLElement>('#peers-col-gear')) {
+      const { right, bottom } = (e.target as HTMLElement).closest<HTMLElement>('#peers-col-gear').getBoundingClientRect();
       return showPeerColumnMenu(right - 180, bottom + 2, 'peer');
     }
-    const key = e.target.closest('[data-peer-sort]')?.dataset.peerSort;
+    const key = (e.target as HTMLElement).closest<HTMLElement>('[data-peer-sort]')?.dataset.peerSort;
     if (!key) return;
     const descending = peerView.sort === key ? !peerView.descending : PEER_DESCENDING_FIRST.has(key);
     changePeerView({ sort: key, descending });
   });
   $('peers-head').addEventListener('contextmenu', e => {
     e.preventDefault();
-    showPeerColumnMenu(e.clientX, e.clientY, e.target.closest('[data-peer-sort]')?.dataset.peerSort ?? '');
+    showPeerColumnMenu(e.clientX, e.clientY, (e.target as HTMLElement).closest<HTMLElement>('[data-peer-sort]')?.dataset.peerSort ?? '');
   });
   $('peers-head').addEventListener('keydown', e => {
     if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return;
     e.preventDefault();
-    const { left, bottom } = e.target.getBoundingClientRect();
-    showPeerColumnMenu(left, bottom, e.target.dataset.peerSort ?? '');
+    const { left, bottom } = (e.target as HTMLElement).getBoundingClientRect();
+    showPeerColumnMenu(left, bottom, (e.target as HTMLElement).dataset.peerSort ?? '');
   });
   $('peer-column-menu').addEventListener('change', e => {
-    const key = e.target.dataset.peerColumn;
+    const key = (e.target as HTMLInputElement).dataset.peerColumn;
     if (!key) return;
-    changePeerView({ columns: e.target.checked ? [...peerView.columns, key] : peerView.columns.filter(shown => shown !== key) });
+    changePeerView({ columns: (e.target as HTMLInputElement).checked ? [...peerView.columns, key] : peerView.columns.filter(shown => shown !== key) });
   });
   $('peer-column-menu').addEventListener('click', e => {
-    if (e.target.closest('[data-reset-peer-columns]')) {
+    if ((e.target as HTMLElement).closest<HTMLElement>('[data-reset-peer-columns]')) {
       changePeerView({ columns: [...DEFAULT_PEER_COLUMNS], sort: null, descending: false });
       hidePeerColumnMenu(true);
     }
   });
 
   $('peers-tbody').addEventListener('click', e => {
-    selectedPeerId = e.target.closest('tr[data-peer-id]')?.dataset.peerId ?? '';
+    selectedPeerId = (e.target as HTMLElement).closest<HTMLElement>('tr[data-peer-id]')?.dataset.peerId ?? '';
     renderPeerSelection();
   });
   $('peers-tbody').addEventListener('keydown', e => {
-    const rows = [...$('peers-tbody').querySelectorAll('tr[data-peer-id]')];
+    const rows = [...$('peers-tbody').querySelectorAll<HTMLTableRowElement>('tr[data-peer-id]')];
     if (!rows.length || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
     e.preventDefault();
     const at = rows.findIndex(r => r.dataset.peerId === selectedPeerId);
@@ -392,7 +392,7 @@ export function mountPeers() {
     next.scrollIntoView({ block: 'nearest' });
   });
   $('peer-tabs').addEventListener('click', e => {
-    const tab = e.target.closest('[data-tab]');
+    const tab = (e.target as HTMLElement).closest<HTMLElement>('[data-tab]');
     if (!tab) return;
     peerTab = tab.dataset.tab;
     peersPaneControl.expand();
@@ -404,34 +404,34 @@ export function mountPeers() {
     renderPeerSelection();
   });
   $('peer-pane').addEventListener('click', e => {
-    const copy = e.target.closest('[data-copy]');
+    const copy = (e.target as HTMLElement).closest<HTMLElement>('[data-copy]');
     if (copy) return copyText(copy, copy.dataset.copy);
-    const chat = e.target.closest('[data-peer-chat]');
+    const chat = (e.target as HTMLElement).closest<HTMLElement>('[data-peer-chat]');
     if (chat) return chatWith(chat.dataset.peerChat);
-    const poolPeer = e.target.closest('[data-pool-peer]');
+    const poolPeer = (e.target as HTMLElement).closest<HTMLElement>('[data-pool-peer]');
     if (poolPeer) {
       update({ pairDrawerOpen: true });
       switchView('pool');
       renderCluster();
-      const sel = $('cluster-pair-peer');
+      const sel = $<HTMLSelectElement>('cluster-pair-peer');
       if (sel) sel.value = poolPeer.dataset.poolPeer;
       $('cluster-pair-code')?.focus();
       return;
     }
-    if (e.target.closest('[data-pool-open]')) {
+    if ((e.target as HTMLElement).closest<HTMLElement>('[data-pool-open]')) {
       switchView('pool');
     }
   });
 
   $('peers-alert').addEventListener('click', e => {
-    if (!e.target.closest('[data-fix-moderation]')) return;
+    if (!(e.target as HTMLElement).closest<HTMLElement>('[data-fix-moderation]')) return;
     switchView('settings');
     showSettingsSection('sharing');
     $('s-moderation_model').focus();
   });
 
   $('leaderboard-head').addEventListener('click', e => {
-    const key = e.target.closest('[data-lb-sort]')?.dataset.lbSort;
+    const key = (e.target as HTMLElement).closest<HTMLElement>('[data-lb-sort]')?.dataset.lbSort;
     if (!key) return;
     leaderboardView = nextSort(leaderboardView, key, LEADERBOARD_DESCENDING_FIRST);
     renderLeaderboard();

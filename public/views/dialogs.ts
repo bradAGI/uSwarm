@@ -47,7 +47,7 @@ export function openPasteMagnetDialog() {
       </div>
     </form>
   `, true);
-  const input = $('paste-magnet-input');
+  const input = $<HTMLInputElement>('paste-magnet-input');
   const errEl = $('paste-magnet-err');
   $('paste-magnet-cancel').addEventListener('click', closeModal);
   $('paste-magnet-form').addEventListener('submit', async e => {
@@ -58,7 +58,7 @@ export function openPasteMagnetDialog() {
       errEl.hidden = false;
       return;
     }
-    const btn = $('paste-magnet-go');
+    const btn = $<HTMLButtonElement>('paste-magnet-go');
     btn.disabled = true;
     btn.textContent = 'Starting…';
     errEl.hidden = true;
@@ -99,7 +99,7 @@ export function handlePendingLink() {
     `, true);
     $('ext-link-cancel').addEventListener('click', () => { clearLink(); closeModal(); });
     $('ext-link-accept')?.addEventListener('click', async () => {
-      const btn = $('ext-link-accept');
+      const btn = $<HTMLButtonElement>('ext-link-accept');
       btn.disabled = true;
       btn.textContent = 'Starting…';
       try {
@@ -131,7 +131,7 @@ export function handlePendingLink() {
     `, true);
     $('ext-link-cancel').addEventListener('click', () => { clearLink(); closeModal(); });
     $('ext-link-accept').addEventListener('click', async () => {
-      const btn = $('ext-link-accept');
+      const btn = $<HTMLButtonElement>('ext-link-accept');
       btn.disabled = true;
       btn.textContent = 'Starting…';
       try {
@@ -156,7 +156,7 @@ export function handlePendingLink() {
 // Every model of this device, to tick for sharing: ticked to begin with are those shared now and
 // those that may be shared (lib/model-status.js); the rest say why not. Nothing changes until the owner confirms.
 export function openShareChooser() {
-  const models = localModels();
+  const models: any[] = localModels();
   const rows = models.map(model => {
     const choice = shareChoice(model);
     const ticked = model.share_requested || choice.preselected;
@@ -171,7 +171,7 @@ export function openShareChooser() {
   $('share-cancel').onclick = closeModal;
   $('share-confirm').onclick = async () => {
     const listed = models.map(model => model.name);
-    const ticked = [...$('modal').querySelectorAll('[data-choose]:checked')].map(box => box.dataset.choose);
+    const ticked = [...$('modal').querySelectorAll<HTMLInputElement>('[data-choose]:checked')].map(box => box.dataset.choose);
     try {
       await saveSettings({ shared_models: [...getState().node.settings.shared_models.filter(name => !listed.includes(name)), ...ticked] });
     } catch (err) {
@@ -219,7 +219,7 @@ export function mountDialogs() {
     if (!open) return;
     if (e.key === 'Escape' && modalDismissable) return closeModal();
     if (e.key !== 'Tab') return;
-    const focusable = [...$('modal').querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')].filter(el => !el.hidden);
+    const focusable = [...$('modal').querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')].filter(el => !el.hidden);
     if (!focusable.length) return;
     const first = focusable[0];
     const last = focusable.at(-1);

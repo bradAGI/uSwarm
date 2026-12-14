@@ -17,7 +17,7 @@ const savedTheme = storage.read(THEME_KEY, 'system');
 export function mountTheme() {
   $('theme-toggle').addEventListener('click', e => {
     const names = Object.keys(THEMES);
-    const next = names[(names.indexOf(e.currentTarget.dataset.theme) + 1) % names.length];
+    const next = names[(names.indexOf((e.currentTarget as HTMLElement).dataset.theme) + 1) % names.length];
     storage.write(THEME_KEY, next);
     applyTheme(next);
   });
