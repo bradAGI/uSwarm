@@ -17,7 +17,7 @@ const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 // One address is spelled many ways on an EVM chain (checksummed or not), so they are compared in lower case.
 const normalize = address => (EVM_ADDRESS.test(address) ? address.toLowerCase() : address);
 
-export class SanctionedAddress extends Error {
+export class SanctionedAddressError extends Error {
   constructor(address) {
     super(`${address} is on the sanctions denylist`);
     this.address = address;
@@ -61,7 +61,7 @@ export class Denylist {
   }
 
   assertAllowed(address) {
-    if (this.has(address)) throw new SanctionedAddress(address);
+    if (this.has(address)) throw new SanctionedAddressError(address);
   }
 }
 

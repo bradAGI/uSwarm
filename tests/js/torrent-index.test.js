@@ -8,7 +8,7 @@ import test from 'node:test';
 
 import { shardsForLayerRange } from '../../server/pipeline/pipeline-shards.js';
 import {
-  PirateFaceManager,
+  TorrentIndex,
   estimateBloom,
   hfWebSeedUrl,
   isSafeTorrentModelFile,
@@ -83,7 +83,7 @@ test('loadIndexFromDir applies weekly shards in order and honors removed-*.txt',
   assert.equal(loaded.entries.get('org/removedmodel'), undefined);
 });
 
-test('PirateFaceManager downloads via BitTorrent, verifies SHA-256, excludes unsafe files, and saves into models_dir', async t => {
+test('TorrentIndex downloads via BitTorrent, verifies SHA-256, excludes unsafe files, and saves into models_dir', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'sidecar-pf-mgr-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const modelsDir = join(dir, 'models');
@@ -140,7 +140,7 @@ test('PirateFaceManager downloads via BitTorrent, verifies SHA-256, excludes uns
   await mkdir(shardsDir, { recursive: true });
   await writeFile(join(shardsDir, '2026-12-07.txt'), `magnet:?xt=urn:btih:${HASH_A}&ws=https://pirateface.co/api/ws/Org/Tiny-GGUF/${COMMIT_A}\n`);
 
-  const pf = new PirateFaceManager({
+  const pf = new TorrentIndex({
     dataDir: dir,
     modelsDir,
     createClient: createMockClient,
@@ -202,7 +202,7 @@ test('hfWebSeedUrl builds direct HF URLs for single-file torrents and strips roo
   await mkdir(shardsDir, { recursive: true });
   await writeFile(join(shardsDir, '2026-12-07.txt'), `magnet:?xt=urn:btih:${HASH_B}&ws=https://pirateface.co/api/ws/Qwen/Qwen3-32B/${COMMIT_A}\n`);
   let capturedWs = null;
-  const pf = new PirateFaceManager({
+  const pf = new TorrentIndex({
     dataDir: dir,
     modelsDir: join(dir, 'models'),
     hubUrl: 'https://huggingface.co',
@@ -236,7 +236,7 @@ test('hfWebSeedUrl builds direct HF URLs for single-file torrents and strips roo
   assert.equal(res.headers.get('location'), `https://huggingface.co/Qwen/Qwen3-32B/resolve/${COMMIT_A}/config.json`);
 });
 
-test('PirateFaceManager.syncSeeding auto-seeds matching local models verify-only and stops immediately when maySeed turns false', async t => {
+test('TorrentIndex.syncSeeding auto-seeds matching local models verify-only and stops immediately when maySeed turns false', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'sidecar-pf-seed-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const shardsDir = join(dir, 'pirateface-index', 'shards');
@@ -249,7 +249,7 @@ test('PirateFaceManager.syncSeeding auto-seeds matching local models verify-only
   let allowSeed = true;
   let deselectedCount = 0;
   let removedCount = 0;
-  const pf = new PirateFaceManager({
+  const pf = new TorrentIndex({
     dataDir: dir,
     modelsDir: join(dir, 'models'),
     maySeed: () => allowSeed,
@@ -310,7 +310,7 @@ test('shardsForLayerRange skips Qwen4 model.visual shards and puts mtp + embed_t
   assert.ok(!stage1.shards.includes('shard-vision.safetensors'), 'vision shard skipped on last stage');
 });
 
-test('estimateBloom and PirateFaceManager.queueDhtScrape compute live Seeds & Leechers 100% P2P via BEP-33 DHT', async t => {
+test('estimateBloom and TorrentIndex.queueDhtScrape compute live Seeds & Leechers 100% P2P via BEP-33 DHT', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'sidecar-pf-dht-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
 
@@ -351,7 +351,7 @@ test('estimateBloom and PirateFaceManager.queueDhtScrape compute live Seeds & Le
     destroy(cb) { cb?.(); },
   };
 
-  const pf = new PirateFaceManager({
+  const pf = new TorrentIndex({
     dataDir: dir,
     modelsDir: join(dir, 'models'),
     createDht: async () => mockDht,
@@ -398,7 +398,7 @@ test('estimateBloom and PirateFaceManager.queueDhtScrape compute live Seeds & Le
   ].join('\n'));
   await pf.close();
 
-  const pf2 = new PirateFaceManager({ dataDir: dir, modelsDir: join(dir, 'models') });
+  const pf2 = new TorrentIndex({ dataDir: dir, modelsDir: join(dir, 'models') });
   t.after(() => pf2.close());
   await pf2.init();
   assert.ok(pf2.indexStatus().dht_indexed_count >= 2, 'persisted DHT counts restored on init');
@@ -410,7 +410,7 @@ test('estimateBloom and PirateFaceManager.queueDhtScrape compute live Seeds & Le
   // Verify BEP-15 UDP batch scraper takes the fast path when available and falls back to DHT for missed hashes
   let udpBatches = 0;
   let dhtFallbacks = 0;
-  const pf3 = new PirateFaceManager({
+  const pf3 = new TorrentIndex({
     dataDir: await mkdtemp(join(tmpdir(), 'sidecar-pf-udp-')),
     modelsDir: join(dir, 'models'),
     udpScraper: {
@@ -479,7 +479,7 @@ test('per-model torrent seeding toggle starts and stops individual seeds cleanly
   };
 
   let unseeded = new Set();
-  const pf = new PirateFaceManager({
+  const pf = new TorrentIndex({
     dataDir: dir,
     modelsDir: join(dir, 'models'),
     maySeed: () => true,
@@ -547,7 +547,7 @@ test('per-torrent upload and download speed limits attach and update live via Th
   };
 
   let limits = { 'Org/CapModel': { download_bps: 2_000_000, upload_bps: 500_000 } };
-  const pf = new PirateFaceManager({
+  const pf = new TorrentIndex({
     dataDir: dir,
     modelsDir: join(dir, 'models'),
     maySeed: () => true,

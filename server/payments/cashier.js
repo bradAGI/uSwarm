@@ -18,9 +18,9 @@ import { PAYMENT_NETWORKS } from './payment-networks.ts';
 import {
   PaymentBuyer, PaymentError, PaymentJournal, PaymentProvider, authorizationUsed, chainHead, findSettlement, remoteFacilitator, seenOnChain, selfFacilitator,
 } from './payments.js';
-import { BUNDLED_SNAPSHOT, Denylist, SanctionedAddress, updateOfacList } from './sanctions.js';
+import { BUNDLED_SNAPSHOT, Denylist, SanctionedAddressError, updateOfacList } from './sanctions.js';
 import { SELF_FACILITATOR } from '../config/settings-store.js';
-import { WrongChain, bindingFor, bindingStatement, loadOrCreateWallet, loadWallet, readWalletKey, verifyWalletBinding } from './wallet.js';
+import { WrongChainError, bindingFor, bindingStatement, loadOrCreateWallet, loadWallet, readWalletKey, verifyWalletBinding } from './wallet.js';
 
 // Reasons a payment is refused that the other side acts on, sent as a settlement's `errorReason`.
 // A wallet on a sanctions list: the peer is not paid, or taken payment from, again while this node runs.
@@ -281,7 +281,7 @@ export class Cashier extends EventEmitter {
     try {
       this.#listed.assertAllowed(to);
     } catch (e) {
-      if (e instanceof SanctionedAddress) throw new PaymentError(SANCTIONED_REFUSAL, 'That destination address is on the sanctions list');
+      if (e instanceof SanctionedAddressError) throw new PaymentError(SANCTIONED_REFUSAL, 'That destination address is on the sanctions list');
       throw e;
     }
     const asset = this.#settings.get('payment_asset').address;
@@ -385,7 +385,7 @@ export class Cashier extends EventEmitter {
       this.emit('sold');
       return settlement;
     } catch (e) {
-      if (e instanceof SanctionedAddress) return refused(network, SANCTIONED_REFUSAL);
+      if (e instanceof SanctionedAddressError) return refused(network, SANCTIONED_REFUSAL);
       if (e instanceof PaymentError) return refused(network, e.reason);
       // The facilitator or the RPC server could not be reached. A viem error's full text can
       // hold the RPC URL, which may carry a key, so only its short form is logged.
@@ -443,7 +443,7 @@ export class Cashier extends EventEmitter {
     try {
       return await this.#buyer().pay(required, limits, peerId);
     } catch (e) {
-      if (!(e instanceof SanctionedAddress)) throw e;
+      if (!(e instanceof SanctionedAddressError)) throw e;
       this.#barred.set(peerId, SANCTIONED_REFUSAL);
       throw new PaymentError(SANCTIONED_REFUSAL, e.message);
     }
@@ -549,7 +549,7 @@ export class Cashier extends EventEmitter {
       return await question();
     } catch (e) {
       if (e instanceof BaseError) throw new PaymentError('rpc_unavailable', `The RPC server did not answer: ${e.shortMessage}`);
-      if (e instanceof WrongChain) throw new PaymentError('rpc_unavailable', e.message);
+      if (e instanceof WrongChainError) throw new PaymentError('rpc_unavailable', e.message);
       throw e;
     }
   }

@@ -14,7 +14,7 @@ import { _electron as electron } from 'playwright';
 import { parseMessage } from '../../lib/protocol.js';
 import { MAX_PAIRING_ATTEMPTS, Pairing } from '../../server/cluster/cluster.js';
 import { findProgram } from '../../server/cluster/cluster-programs.ts';
-import { InvalidSettings, SettingsStore } from '../../server/config/settings-store.js';
+import { InvalidSettingsError, SettingsStore } from '../../server/config/settings-store.js';
 import { CHAT, MODEL, MODEL_FINGERPRINT, MODEL_ID, ROOT, joinAsPeer, pushedStateWhen, request, scratchDir, startNodeProcess, startRelay } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;
@@ -57,7 +57,7 @@ test('cluster settings start off, accept only what is safe to act on, and hold t
   const cluster = () => ['own_machines', 'cluster_helper', 'cluster_interface', 'cluster_network_trusted', 'cluster_helpers', 'cluster_model'].map(key => settings.get(key));
   assert.deepEqual(cluster(), [[], false, '', false, [], '']);
 
-  const refusedFor = key => e => e instanceof InvalidSettings && Object.keys(e.errors).join() === key;
+  const refusedFor = key => e => e instanceof InvalidSettingsError && Object.keys(e.errors).join() === key;
   for (const [key, bad] of [
     ['own_machines', ['not a peer id']], ['own_machines', PEER_A],
     // Every interface at once is never a choice: the owner names the one network that is trusted.

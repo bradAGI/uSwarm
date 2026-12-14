@@ -24,7 +24,7 @@ import {
   toByteArray,
 } from '../../server/pipeline/pipeline-wire.js';
 import {
-  PipelineAutoTuner,
+  PipelineTuner,
   optimalSpeculativeK,
   optimalSpeculativeTree,
   orderHelpersByRtt,
@@ -329,7 +329,7 @@ test('pipeline-tuner scales speculative k* across LAN/Metro/Regional/Cross-Count
   assert.equal(topo[1].mode, 'pp');
   assert.equal(topo[1].tp_size, 1);
 
-  const tuner = new PipelineAutoTuner({ initialRttMs: 25, initialLinkMbps: 200 });
+  const tuner = new PipelineTuner({ initialRttMs: 25, initialLinkMbps: 200 });
   tuner.recordPlainStep({ totalMs: 32, payloadBytes: 16384 });
   tuner.recordSpecStep({ k: 5, accepted: 4, draftMs: 5, verifyTotalMs: 36, payloadBytes: 24576 });
   const snap = tuner.snapshot();
@@ -1409,9 +1409,9 @@ test('min-hop greedy packer + pairwise-RTT ring TSP + speculative tree & async W
   const wanTree = optimalSpeculativeTree({ ringRttMs: 60, acceptRate: 0.65 });
   assert.ok(wanTree.max_nodes > lanTree.max_nodes && wanTree.width >= 3 && wanTree.depth >= 5);
 
-  const lanTuner = new PipelineAutoTuner({ initialRttMs: 2 });
+  const lanTuner = new PipelineTuner({ initialRttMs: 2 });
   assert.equal(lanTuner.shouldAsyncLookahead({ topProb: 0.9, chainLen: 4 }), false);
-  const wanTuner = new PipelineAutoTuner({ initialRttMs: 55 });
+  const wanTuner = new PipelineTuner({ initialRttMs: 55 });
   assert.equal(wanTuner.shouldAsyncLookahead({ topProb: 0.5, chainLen: 4 }), true);
   assert.equal(wanTuner.shouldAsyncLookahead({ topProb: 0.1, chainLen: 4 }), false);
 });

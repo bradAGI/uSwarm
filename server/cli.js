@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { TOKEN_DECIMALS, toBaseUnits, typedCredits } from '../lib/money.js';
-import { startSidecar } from './app.js';
-import { InvalidSettings } from './config/settings-store.js';
+import { startApp } from './app.js';
+import { InvalidSettingsError } from './config/settings-store.js';
 
 const DEFAULT_PORT = 8000;
 const USAGE = `Usage: node server/node.js [options]
@@ -77,7 +77,7 @@ const KEY_SEPARATOR = '=';
 function engineKeysFrom(value) {
   const entries = value.split(/\s+/).filter(Boolean).map(entry => {
     const at = entry.indexOf(KEY_SEPARATOR);
-    if (at < 1) throw new InvalidSettings({ engine_keys: `Each entry of ${ENGINE_KEYS_VARIABLE} must be <engine url>${KEY_SEPARATOR}<key>` });
+    if (at < 1) throw new InvalidSettingsError({ engine_keys: `Each entry of ${ENGINE_KEYS_VARIABLE} must be <engine url>${KEY_SEPARATOR}<key>` });
     return [entry.slice(0, at), entry.slice(at + 1)];
   });
   return Object.fromEntries(entries);
@@ -87,7 +87,7 @@ function engineKeysFrom(value) {
 function creditsFrom(setting, text) {
   if (text === undefined) return undefined;
   const credits = typedCredits(text);
-  if (credits === null) throw new InvalidSettings({ [setting]: 'Must be an amount of credits, such as 2000, 0.2 or 1.5k, of at most four decimals' });
+  if (credits === null) throw new InvalidSettingsError({ [setting]: 'Must be an amount of credits, such as 2000, 0.2 or 1.5k, of at most four decimals' });
   return credits;
 }
 
@@ -95,7 +95,7 @@ function creditsFrom(setting, text) {
 function tokenUnitsFrom(setting, amount) {
   if (amount === undefined) return undefined;
   const units = toBaseUnits(amount, TOKEN_DECIMALS);
-  if (units === null) throw new InvalidSettings({ [setting]: `Must be an amount of the payment token, such as 0.10, of at most ${TOKEN_DECIMALS} decimals` });
+  if (units === null) throw new InvalidSettingsError({ [setting]: `Must be an amount of the payment token, such as 0.10, of at most ${TOKEN_DECIMALS} decimals` });
   return units;
 }
 
@@ -173,7 +173,7 @@ function readOptions() {
   delete process.env[ENGINE_KEYS_VARIABLE];
   const port = Number(values.port);
   if (!/^\d+$/.test(values.port) || !Number.isInteger(port) || port < 0 || port > 65535) {
-    throw new InvalidSettings({ port: 'Must be an integer from 0 to 65535' });
+    throw new InvalidSettingsError({ port: 'Must be an integer from 0 to 65535' });
   }
   return {
     dataDir: values['data-dir'],
@@ -184,7 +184,7 @@ function readOptions() {
 }
 
 async function main() {
-  const node = await startSidecar(readOptions());
+  const node = await startApp(readOptions());
   // One JSON object on the first line, so a program that starts the node can find it.
   console.log(JSON.stringify({ event: 'ready', peer_id: node.sidecar.peerId, url: node.url }));
   console.log(`Sidecar is running. Open ${node.url}`);
@@ -194,7 +194,7 @@ async function main() {
 }
 
 function fail(e) {
-  console.error(e instanceof InvalidSettings ? `${e.message}\n\n${USAGE}` : e);
+  console.error(e instanceof InvalidSettingsError ? `${e.message}\n\n${USAGE}` : e);
   process.exit(1);
 }
 

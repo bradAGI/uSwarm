@@ -423,7 +423,7 @@ const TOGETHER = [
   ['privacy_relay_only', s => !s.privacy_relay_only || s.iroh_relays.length > 0, 'Relay-only privacy mode requires at least one iroh relay'],
 ];
 
-export class InvalidSettings extends Error {
+export class InvalidSettingsError extends Error {
   constructor(errors) {
     super(`Invalid settings: ${Object.entries(errors).map(([key, reason]) => `${key}: ${reason}`).join('; ')}`);
     this.errors = errors;
@@ -438,7 +438,7 @@ function engineKeys(current, changed, engines) {
     .filter(([url, key]) => key !== '' && (engines.includes(url) || Object.hasOwn(changed, url))));
 }
 
-// Returns `current` with `patch` applied. Throws InvalidSettings unless every key in `patch` is
+// Returns `current` with `patch` applied. Throws InvalidSettingsError unless every key in `patch` is
 // a known setting with an acceptable value and the result still makes sense as a whole.
 function applySettings(current, patch) {
   const errors = {};
@@ -453,7 +453,7 @@ function applySettings(current, patch) {
     next.engine_paths = Object.fromEntries(Object.entries(next.engine_paths).filter(([url]) => next.engines.includes(url) || Object.hasOwn(patch.engine_paths ?? {}, url)));
     for (const [key, holds, reason] of TOGETHER) if (!holds(next)) errors[key] = reason;
   }
-  if (Object.keys(errors).length) throw new InvalidSettings(errors);
+  if (Object.keys(errors).length) throw new InvalidSettingsError(errors);
   return next;
 }
 
@@ -491,8 +491,8 @@ export class SettingsStore {
     if (current.engine_keys && typeof current.engine_keys === 'object' && !Array.isArray(current.engine_keys)) {
       current.engine_keys = unsealMap(current.engine_keys, secretBox);
     }
-    if (legacyPrivate !== undefined && !isModelList(legacyPrivate)) throw new InvalidSettings({ [LEGACY_PRIVATE_MODELS]: RULES.shared_models[1] });
-    if (!isNameList(MAX_LISTED_MODELS)(listed)) throw new InvalidSettings({ [LISTED_MODELS]: `Must be a list of at most ${MAX_LISTED_MODELS} model names` });
+    if (legacyPrivate !== undefined && !isModelList(legacyPrivate)) throw new InvalidSettingsError({ [LEGACY_PRIVATE_MODELS]: RULES.shared_models[1] });
+    if (!isNameList(MAX_LISTED_MODELS)(listed)) throw new InvalidSettingsError({ [LISTED_MODELS]: `Must be a list of at most ${MAX_LISTED_MODELS} model names` });
     // A file written by another version may hold settings this one does not have. Those are
     // left out, so an upgrade never stops a node; a known setting with a bad value still does.
     const isKnown = key => Object.hasOwn(RULES, key);
@@ -510,7 +510,7 @@ export class SettingsStore {
     return structuredClone(this.#values);
   }
 
-  // The settings as `patch` would leave them, without saving anything. Throws InvalidSettings like `update`.
+  // The settings as `patch` would leave them, without saving anything. Throws InvalidSettingsError like `update`.
   preview(patch) {
     return applySettings(this.#values, patch);
   }

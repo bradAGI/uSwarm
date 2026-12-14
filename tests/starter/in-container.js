@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
 import { sseEvents } from '../../lib/sse.js';
-import { startSidecar } from '../../server/app.js';
+import { startApp } from '../../server/app.js';
 import { OLLAMA_URL } from '../../server/engines/engine-detection.js';
 import { STARTER_MODELS } from '../../server/engines/starter-data.js';
 import { ROOT, request, scratchDir } from '../js/helpers.js';
@@ -31,7 +31,7 @@ async function pull(node, model) {
 
 async function nodeStartsOllamaAndServesAStarterModel() {
   const dataDir = await scratchDir();
-  const node = await startSidecar({ dataDir, port: 0, settings: ALONE });
+  const node = await startApp({ dataDir, port: 0, settings: ALONE });
   const idle = (await request(node, 'GET', '/api/starter')).body;
   assert.deepEqual([idle.ollama.path, idle.ollama.running, idle.ollama.started_here], [OLLAMA_PROGRAM, false, false]);
   await assertOllamaGone();

@@ -30,7 +30,7 @@ import { FUZZ_RUNS, assertPlain, assertUntouched, fuzz, garble, limitsOf, mutate
 import { startNode } from './helpers.js';
 
 const {
-  InvalidRequest, MAX_EMBEDDING_INPUTS, MAX_EXCHANGED_PEERS, MAX_FRAGMENT_LENGTH, MAX_GROUP_MEMBERS, MAX_IMAGES, MAX_NAME_LENGTH,
+  InvalidRequestError, MAX_EMBEDDING_INPUTS, MAX_EXCHANGED_PEERS, MAX_FRAGMENT_LENGTH, MAX_GROUP_MEMBERS, MAX_IMAGES, MAX_NAME_LENGTH,
   MAX_FRAME_BYTES, MAX_NICKNAME_LENGTH, MAX_SCHEMA_CHARS, MAX_STOP_SEQUENCES, MAX_TOOLS, MAX_TOOL_CALLS, MAX_WANTED_MODELS,
   DEFAULT_ROUTE, MAX_FALLBACK_MODELS, MAX_ROUTE_PEERS, Reply, imageCount, inferenceRequest, parseFrame, parseMessage, replyDelta, wireDeltas,
 } = protocol;
@@ -278,12 +278,12 @@ function readOrRefuse(read, input, refusal) {
   }
 }
 
-test('a request is refused with InvalidRequest or read into one that reads the same again, also across the wire', async () => {
+test('a request is refused with InvalidRequestError or read into one that reads the same again, also across the wire', async () => {
   const valid = clientRequests();
   await fuzz('inferenceRequest', async (rng, timed) => {
     const generate = generator(rng, false);
     const raw = rng.chance(0.8) ? plant(rng, mutate(rng, rng.pick(valid), generate, LIST_LIMITS)) : { ...generate.object(), kind: rng.pick(['chat', 'completion', 'embedding']) };
-    const request = await timed(() => readOrRefuse(inferenceRequest, raw, InvalidRequest));
+    const request = await timed(() => readOrRefuse(inferenceRequest, raw, InvalidRequestError));
     if (request === null) return;
     assert.deepEqual(inferenceRequest(request), request);
     const sent = JSON.parse(JSON.stringify(request));
@@ -293,12 +293,12 @@ test('a request is refused with InvalidRequest or read into one that reads the s
   });
 });
 
-test('a local client\'s body is refused with InvalidRequest or becomes a request the wire takes as it is', async () => {
+test('a local client\'s body is refused with InvalidRequestError or becomes a request the wire takes as it is', async () => {
   await fuzz('translators', async (rng, timed) => {
     const generate = generator(rng, false);
     const route = rng.pick(Object.keys(ROUTES));
     const body = rng.chance(0.8) ? plant(rng, mutate(rng, rng.pick(CLIENT_BODIES[route]), generate, LIST_LIMITS)) : generate.value();
-    const answer = await timed(() => readOrRefuse(ROUTES[route], body, InvalidRequest));
+    const answer = await timed(() => readOrRefuse(ROUTES[route], body, InvalidRequestError));
     if (answer === null) return;
     assert.deepEqual(inferenceRequest(answer.request), answer.request);
     assertPlain(answer.request, OPAQUE);

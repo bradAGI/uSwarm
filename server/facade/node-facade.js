@@ -24,8 +24,8 @@ import { TransferError } from '../transfer/model-transfers.js';
 import { parseRawMagnet } from '../transfer/torrent-index.js';
 import { discoverLocalModels, pickNativePath } from '../system/path-picker.js';
 import { csvField } from '../payments/payments.js';
-import { PeerDeclinedContent, PeerError, PeerExcluded, PeerIncapable, PeerShortOfCredit, PeerUnavailable } from '../network/peer-network.js';
-import { InvalidSettings } from '../config/settings-store.js';
+import { PeerDeclinedContentError, PeerError, PeerExcludedError, PeerIncapableError, PeerShortOfCreditError, PeerUnavailableError } from '../network/peer-network.js';
+import { InvalidSettingsError } from '../config/settings-store.js';
 
 export const CHAT_MODES = ['auto', 'local', 'p2p'];
 
@@ -88,7 +88,7 @@ function maskedUrl(url) {
 
 // The whole node behind one interface: engines on this device, the peer
 // network, settings and credits. Emits `changed` when its state does.
-export class Sidecar extends EventEmitter {
+export class NodeFacade extends EventEmitter {
   #identity;
   #settings;
   #accounting;
@@ -466,7 +466,7 @@ export class Sidecar extends EventEmitter {
   async #updateSettings(patch) {
     const before = this.#settings.all();
     const objections = await this.#cashier.objections(this.#settings.preview(patch));
-    if (Object.keys(objections).length) throw new InvalidSettings(objections);
+    if (Object.keys(objections).length) throw new InvalidSettingsError(objections);
     // Only a change that names the address moves the listener, so one that cannot have its address
     // never holds up an unrelated setting; naming the same address again tries it once more.
     if (Object.hasOwn(patch, 'api_listen')) await this.#listenForKeys(patch.api_listen, before.api_listen);
@@ -582,7 +582,7 @@ export class Sidecar extends EventEmitter {
         // The listener's state says so too, for the page.
         console.error(`[api keys] the keyed API is not listening: ${restoring.message}`);
       });
-      throw new InvalidSettings({ api_listen: `Could not listen there: ${e.message}` });
+      throw new InvalidSettingsError({ api_listen: `Could not listen there: ${e.message}` });
     }
   }
 
@@ -671,16 +671,16 @@ export class Sidecar extends EventEmitter {
         // Nobody served it: that is demand, unless the content was declined, no peer could do what
         // was asked, the request's own rules left no peer to ask, the asker left, the model is held
         // here, or what was asked for is a listing and not a model.
-        const demand = e instanceof PeerError && !(e instanceof PeerDeclinedContent) && !(e instanceof PeerIncapable) && !(e instanceof PeerExcluded);
+        const demand = e instanceof PeerError && !(e instanceof PeerDeclinedContentError) && !(e instanceof PeerIncapableError) && !(e instanceof PeerExcludedError);
         if (demand && !signal?.aborted && !locals.length && remotes.length === 1) this.#network.wantedHere(remotes[0].model_id);
         throw e;
       }
     } catch (e) {
-      if (e instanceof PeerDeclinedContent) throw new ChatError(CONTENT_REFUSED_STATUS, e.message);
-      if (e instanceof PeerIncapable) throw new ChatError(INCAPABLE_STATUS, e.message);
-      if (e instanceof PeerExcluded) throw new ChatError(EXCLUDED_STATUS, e.message);
-      if (e instanceof PeerUnavailable) throw new ChatError(503, e.message);
-      if (e instanceof PeerShortOfCredit) throw new ChatError(502, e.message, { code: INSUFFICIENT_CREDIT, retry_max_tokens: e.retryMaxTokens });
+      if (e instanceof PeerDeclinedContentError) throw new ChatError(CONTENT_REFUSED_STATUS, e.message);
+      if (e instanceof PeerIncapableError) throw new ChatError(INCAPABLE_STATUS, e.message);
+      if (e instanceof PeerExcludedError) throw new ChatError(EXCLUDED_STATUS, e.message);
+      if (e instanceof PeerUnavailableError) throw new ChatError(503, e.message);
+      if (e instanceof PeerShortOfCreditError) throw new ChatError(502, e.message, { code: INSUFFICIENT_CREDIT, retry_max_tokens: e.retryMaxTokens });
       if (e instanceof EngineError || e instanceof PeerError) throw new ChatError(502, e.message);
       throw e;
     }

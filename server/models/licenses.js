@@ -15,7 +15,7 @@ const OVERRIDE_RULES = {
   source_url: [value => value === null || (typeof value === 'string' && URL.canParse(value)), 'Must be a URL or null'],
 };
 
-export class InvalidLicenseOverrides extends Error {}
+export class InvalidLicenseOverridesError extends Error {}
 
 // Where a license shown for a model can have been looked for: the model's own file,
 // Ollama's account of the file it holds, the model's card in the local Hugging Face
@@ -155,14 +155,14 @@ export async function loadLicenseOverrides(path) {
     overrides = JSON.parse(text);
   } catch (e) {
     if (!(e instanceof SyntaxError)) throw e;
-    throw new InvalidLicenseOverrides(`${path} is not JSON: ${e.message}`);
+    throw new InvalidLicenseOverridesError(`${path} is not JSON: ${e.message}`);
   }
-  if (!isObject(overrides)) throw new InvalidLicenseOverrides(`${path} must hold an object keyed by model name`);
+  if (!isObject(overrides)) throw new InvalidLicenseOverridesError(`${path} must hold an object keyed by model name`);
   for (const [model, override] of Object.entries(overrides)) {
-    if (!isObject(override)) throw new InvalidLicenseOverrides(`${path}: "${model}" must be an object`);
+    if (!isObject(override)) throw new InvalidLicenseOverridesError(`${path}: "${model}" must be an object`);
     for (const [field, value] of Object.entries(override)) {
-      if (!Object.hasOwn(OVERRIDE_RULES, field)) throw new InvalidLicenseOverrides(`${path}: "${model}" has an unknown field "${field}"`);
-      if (!OVERRIDE_RULES[field][0](value)) throw new InvalidLicenseOverrides(`${path}: "${model}".${field}: ${OVERRIDE_RULES[field][1]}`);
+      if (!Object.hasOwn(OVERRIDE_RULES, field)) throw new InvalidLicenseOverridesError(`${path}: "${model}" has an unknown field "${field}"`);
+      if (!OVERRIDE_RULES[field][0](value)) throw new InvalidLicenseOverridesError(`${path}: "${model}".${field}: ${OVERRIDE_RULES[field][1]}`);
     }
   }
   return overrides;

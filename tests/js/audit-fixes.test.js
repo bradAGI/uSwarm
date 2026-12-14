@@ -24,7 +24,7 @@ import { PaymentJournal } from '../../server/payments/payments.js';
 import { ReceiptGossip } from '../../server/economy/receipt-gossip.js';
 import { ReceiptStore } from '../../server/economy/receipt-store.js';
 import { RememberedPeers } from '../../server/network/remembered-peers.ts';
-import { InvalidSettings, SettingsStore } from '../../server/config/settings-store.js';
+import { InvalidSettingsError, SettingsStore } from '../../server/config/settings-store.js';
 import { request, scratchDir, startNode } from './helpers.js';
 
 const newIdentity = () => generateKeyPair({ extractable: true }).then(identityFrom);
@@ -243,9 +243,9 @@ test('cluster mutual-auth pairing rejects strangers, isolates per-peer attempts,
   // Settings reject alternate IPv6 wildcard spellings and duplicate peer IDs.
   const settings = await SettingsStore.open(join(await scratchDir(), 'settings.json'));
   for (const bad of ['::0', '0:0:0:0:0:0:0:0', '::ffff:0.0.0.0']) {
-    await assert.rejects(settings.update({ cluster_interface: bad }), InvalidSettings, bad);
+    await assert.rejects(settings.update({ cluster_interface: bad }), InvalidSettingsError, bad);
   }
-  await assert.rejects(settings.update({ own_machines: [initiator, initiator] }), InvalidSettings);
+  await assert.rejects(settings.update({ own_machines: [initiator, initiator] }), InvalidSettingsError);
 });
 
 test('cluster tunnel auth timeout is a hard wall-clock deadline against slow-trickle bytes', async () => {

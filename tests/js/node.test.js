@@ -17,7 +17,7 @@ import { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, countersign, receiptBody, re
 import { MAX_UNSIGNED_IN_A_ROW } from '../../server/economy/accounting.js';
 import { KNOWN_ENGINES, detectEngines } from '../../server/engines/engine-detection.js';
 import { modelIdOf } from '../../server/engines/engine-registry.js';
-import { startSidecar } from '../../server/app.js';
+import { startApp } from '../../server/app.js';
 import { loadOrCreateIdentity } from '../../server/network/identity-store.ts';
 import { DEFAULT_SETTINGS, MAX_SHARED_MODELS } from '../../server/config/settings-store.js';
 import { ALONE, CHAT, untimed, ENGINES, chatRequest, idOf, offering, pinned, promptTokensRead, publicly, replyOf, MODEL, MODEL_FINGERPRINT, MODEL_ID, ON_APPLE_SILICON, ROOT, joinAsPeer, openStream, request, pushedStateWhen, rewrittenGguf, scratchDir, settled, sha256OfFile, sharing, startChatlessEngine, startDht, startKeyedEngine, startOneAtATimeEngine, startNode, startNodeProcess, startRelay, startUnsteadyEngine, startUntil, startUsagelessEngine, stateWhen, tokenPriced, TOKEN_MAX_PRICE, TOKEN_PRICE, writtenGguf } from './helpers.js';
@@ -1457,7 +1457,7 @@ test('a model is offered under its name while its file is being read and under i
 
   // The fingerprint is kept: a node that starts again knows the model by it at once, and that it can chat.
   await provider.close();
-  const again = await startSidecar({ dataDir, port: 0, settings });
+  const again = await startApp({ dataDir, port: 0, settings });
   t.after(() => again.close());
   const [known] = again.sidecar.state().engines[0].models;
   assert.deepEqual([known.model_id, known.verified, known.hashing, known.capabilities?.chat, known.shared], [fingerprinted, true, false, true, true]);
@@ -1543,7 +1543,7 @@ test('a model that cannot chat is found out when its owner shares it, never befo
 
   // What was learned of a fingerprinted model is kept: after a restart it is offered at once.
   await provider.close();
-  const again = await startSidecar({ dataDir, port: 0 });
+  const again = await startApp({ dataDir, port: 0 });
   t.after(() => again.close());
   assert.deepEqual(models(again)[engine.model], [true, true, true]);
   // A model known only by its name is asked again, because the name may stand for other weights by now.

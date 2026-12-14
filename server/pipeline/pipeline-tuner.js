@@ -398,7 +398,7 @@ export function recommendedMicrobatchDepth({
   return Math.max(2, Math.min(maxDepth, byUsers, Math.max(stageCount, target)));
 }
 
-export class PipelineAutoTuner {
+export class PipelineTuner {
   #ringRttMs;
   #linkMbps;
   #draftMsPerTok = 1.5;

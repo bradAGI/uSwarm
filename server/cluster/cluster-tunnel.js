@@ -19,7 +19,7 @@ const MAX_TUNNEL_CONNECTIONS = 64;
 const MAX_UNAUTH_CONNECTIONS = 16;
 const LOOPBACK = '127.0.0.1';
 
-class TunnelClosed extends Error {}
+class TunnelClosedError extends Error {}
 
 const answerTo = (token, challenge) => createHmac('sha256', Buffer.from(token, 'hex')).update(CONTEXT).update(challenge).digest();
 
@@ -31,14 +31,14 @@ function readExactly(socket, size) {
       if (bytes === null) return;
       if (bytes.length < size) {
         done();
-        return reject(new TunnelClosed('The connection ended before the handshake completed'));
+        return reject(new TunnelClosedError('The connection ended before the handshake completed'));
       }
       done();
       resolve(bytes);
     };
     const closed = () => {
       done();
-      reject(new TunnelClosed('The connection closed during the handshake'));
+      reject(new TunnelClosedError('The connection closed during the handshake'));
     };
     const done = () => {
       socket.off('readable', attempt);
@@ -63,7 +63,7 @@ const join = (a, b) => a.pipe(b).pipe(a);
 // One end of a connection failed. The other is closed by `join`; what happened is logged
 // unless it was only the far side going away, which is how every connection ends.
 function logFailure(e) {
-  if (e instanceof TunnelClosed || ['ECONNRESET', 'EPIPE'].includes(e.code)) return;
+  if (e instanceof TunnelClosedError || ['ECONNRESET', 'EPIPE'].includes(e.code)) return;
   console.warn('[cluster] tunnel:', e.message);
 }
 

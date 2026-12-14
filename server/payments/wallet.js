@@ -28,7 +28,7 @@ export async function bindingFor(identity, address, walletSignature) {
 
 // The RPC server answers for another chain than the one asked about. The message leaves the
 // server's URL out: it can carry an API key, and the message reaches the page and the log.
-export class WrongChain extends Error {
+export class WrongChainError extends Error {
   constructor(chainId, network) {
     super(`The RPC server serves chain ${chainId}, not ${network}`);
   }
@@ -63,7 +63,7 @@ export class Wallet {
   async balance({ rpcUrl, network, asset }) {
     const client = createPublicClient({ transport: http(rpcUrl) });
     const chainId = await client.getChainId();
-    if (chainId !== chainIdOf(network)) throw new WrongChain(chainId, network);
+    if (chainId !== chainIdOf(network)) throw new WrongChainError(chainId, network);
     return client.readContract({ address: asset, abi: erc20Abi, functionName: 'balanceOf', args: [this.address] });
   }
 
@@ -71,7 +71,7 @@ export class Wallet {
   async ethBalance({ rpcUrl, network }) {
     const client = createPublicClient({ transport: http(rpcUrl) });
     const chainId = await client.getChainId();
-    if (chainId !== chainIdOf(network)) throw new WrongChain(chainId, network);
+    if (chainId !== chainIdOf(network)) throw new WrongChainError(chainId, network);
     return client.getBalance({ address: this.address });
   }
 
@@ -84,7 +84,7 @@ export class Wallet {
     const transport = http(rpcUrl);
     const pub = createPublicClient({ transport });
     const chainId = await pub.getChainId();
-    if (chainId !== expectedChainId) throw new WrongChain(chainId, network);
+    if (chainId !== expectedChainId) throw new WrongChainError(chainId, network);
 
     const [tokenBal, gasBal] = await Promise.all([
       pub.readContract({ address: asset, abi: erc20Abi, functionName: 'balanceOf', args: [this.address] }),

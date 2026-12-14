@@ -51,7 +51,7 @@ import {
   writeIrohChunked,
   writeIrohFrame,
 } from './pipeline-wire.js';
-import { PipelineAutoTuner, orderHelpersByRtt, orderHelpersByRingTsp, planHybridTopology, recommendedMicrobatchDepth, ringCycleRttMs, selectMinHopHelpers } from './pipeline-tuner.js';
+import { PipelineTuner, orderHelpersByRtt, orderHelpersByRingTsp, planHybridTopology, recommendedMicrobatchDepth, ringCycleRttMs, selectMinHopHelpers } from './pipeline-tuner.js';
 
 // Ultra-fast zero-VRAM suffix matcher in JS (<0.02 ms) used to propose 1-3 token continuations
 // for async double-buffered WAN lookahead while the previous speculative frame is still in flight.
@@ -612,7 +612,7 @@ class RemoteStageClient {
 
 // One active N-stage pipeline replica: Stage 0 (local) + Stages 1..N-1 (remote over iroh QUIC,
 // either direct stage-to-stage chained ring or star-routed). Supports true continuous GPU
-// micro-batching (OP_FORWARD_BATCH), RTT/bandwidth auto-tuning (PipelineAutoTuner), and
+// micro-batching (OP_FORWARD_BATCH), RTT/bandwidth auto-tuning (PipelineTuner), and
 // adaptive fused speculative decoding.
 const THINK_OPEN_TAGS = ['<think>', '<|thought|>'];
 const THINK_CLOSE_TAGS = ['</think>', '</|thought|>'];
@@ -787,7 +787,7 @@ class PipelineReplica {
     this.#supportsBatch = stages.every(s => s.info?.supports_batch !== false);
     this.#supportsPrefixCache = stages.length > 0 && stages.every(s => s.info?.supports_prefix_cache === true);
     this.#prefixExactOnly = stages.some(s => s.info?.prefix_cache_exact_only === true);
-    this.#tuner = new PipelineAutoTuner({ initialRttMs, initialLinkMbps });
+    this.#tuner = new PipelineTuner({ initialRttMs, initialLinkMbps });
     this.#onStats = onStats;
     // Keep remote QUIC streams + NAT pinholes warm between chat turns (zero-IPC Node ping prevents idle NAT stalls!).
     const remoteExec = this.#execStages.filter(s => (s.role === 'remote' || s.role === 'remote-head') && s.client);

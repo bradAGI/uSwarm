@@ -15,7 +15,7 @@ import {
   isAllowedEngineUrl,
   pickLlamaCppAsset,
 } from '../../server/engines/managed-engine.js';
-import { InvalidSettings, SettingsStore } from '../../server/config/settings-store.js';
+import { InvalidSettingsError, SettingsStore } from '../../server/config/settings-store.js';
 import { stripDirectFromAddr } from '../../server/network/swarm.js';
 import { ALONE, scratchDir, startNode } from './helpers.js';
 
@@ -174,7 +174,7 @@ test('privacy_relay_only strips direct addresses and requires an iroh relay', as
   const store = await SettingsStore.open(join(dir, 'settings.json'));
   await assert.rejects(
     store.update({ iroh_relays: [], privacy_relay_only: true }),
-    e => e instanceof InvalidSettings && /iroh relay/i.test(e.errors.privacy_relay_only),
+    e => e instanceof InvalidSettingsError && /iroh relay/i.test(e.errors.privacy_relay_only),
   );
   await store.update({ iroh_relays: ['https://relay.example/'], privacy_relay_only: true });
   assert.equal(store.get('privacy_relay_only'), true);

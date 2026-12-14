@@ -8,7 +8,7 @@ import { EventEmitter } from 'node:events';
 import { homedir, networkInterfaces } from 'node:os';
 
 import { ClusterEngine } from './cluster-engine.js';
-import { Lending } from './cluster-lending.js';
+import { ClusterLending } from './cluster-lending.js';
 import { ClusterError } from './cluster-programs.ts';
 
 export { ClusterError };
@@ -119,7 +119,7 @@ export class Cluster extends EventEmitter {
     this.#settings = settings;
     this.#network = network;
     const changed = () => this.emit('changed');
-    this.#lending = new Lending({
+    this.#lending = new ClusterLending({
       settings,
       where,
       isConnected: peerId => network.isConnected?.(peerId) ?? true,

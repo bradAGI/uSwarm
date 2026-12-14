@@ -11,7 +11,7 @@ import { promisify } from 'node:util';
 import { _electron as electron } from 'playwright';
 
 import { sseEvents } from '../../lib/sse.js';
-import { startSidecar } from '../../server/app.js';
+import { startApp } from '../../server/app.js';
 import { STARTER_MODELS } from '../../server/engines/starter-data.js';
 import { offeredModels } from '../../server/engines/starter.js';
 import { CHAT, ROOT, request, scratchDir } from '../js/helpers.js';
@@ -74,7 +74,7 @@ test('a download can be canceled, and the page downloads a starter model with it
   const ollama = await startOllama(t);
   const engineUrl = `${ollama}/v1`;
   const dataDir = await scratchDir();
-  const node = await startSidecar({ dataDir, port: 0, settings: ALONE, ollamaUrl: engineUrl });
+  const node = await startApp({ dataDir, port: 0, settings: ALONE, ollamaUrl: engineUrl });
   t.after(() => node.close());
   const settings = async () => JSON.parse(await readFile(join(dataDir, 'settings.json'), 'utf8'));
   const ollamaModels = async () => (await (await fetch(`${ollama}/api/tags`)).json()).models.map(model => model.name);

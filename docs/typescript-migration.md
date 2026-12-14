@@ -74,7 +74,7 @@ These names fall into **four kinds, and they cannot all be renamed the same way:
    - `ledger.json`'s `unit: "microdollar"` is already handled this way.
    - Read the old key once, write the new one, and delete the old.
 4. **Internal identifiers. Free to rename during the conversion.**
-   - The `Sidecar` class (`server/sidecar.js`), `startSidecar`, `package.json` `"name": "sidecar"` (the product name is already `uSwarm`), `pirateface.js` (whose routes already have the neutral alias `/api/bt-index/*`), and log prefixes.
+   - The `Sidecar` class (`server/sidecar.js`), `startApp`, `package.json` `"name": "sidecar"` (the product name is already `uSwarm`), `pirateface.js` (whose routes already have the neutral alias `/api/bt-index/*`), and log prefixes.
 
 Other naming observations:
 - `skills/sidecar/SKILL.md` and `skills/uswarm/SKILL.md` both exist. One should go, or point to the other.

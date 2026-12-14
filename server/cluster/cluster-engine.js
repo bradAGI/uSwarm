@@ -7,7 +7,7 @@ import { access, constants } from 'node:fs/promises';
 
 import { ClusterError, LOOPBACK, findProgram } from './cluster-programs.ts';
 import { openTunnel } from './cluster-tunnel.js';
-import { OwnedProgram, ProgramFailed } from '../system/owned-program.js';
+import { OwnedProgram, ProgramFailedError } from '../system/owned-program.js';
 
 const TOKEN_BYTES = 32;
 // What llama-server logs once the model is loaded and it answers requests.
@@ -127,7 +127,7 @@ export class ClusterEngine {
       const [, base, portText] = await program.waitFor(LLAMA_SERVER_READY);
       const boundPort = Number(portText);
       if (!Number.isInteger(boundPort) || boundPort < 1 || boundPort > 65535) {
-        throw new ProgramFailed(`llama-server reported an invalid port: ${portText}`);
+        throw new ProgramFailedError(`llama-server reported an invalid port: ${portText}`);
       }
       run.url = `${base}/v1`;
       program.exited.then(() => this.#serially(async () => {
@@ -139,9 +139,9 @@ export class ClusterEngine {
         await this.#stopNow(null);
         throw new ClusterError(409, 'The cluster was stopped before it was ready');
       }
-      const reason = e instanceof ProgramFailed ? `llama-server did not start: ${e.message}` : e.message;
+      const reason = e instanceof ProgramFailedError ? `llama-server did not start: ${e.message}` : e.message;
       await this.#stopNow(reason);
-      if (e instanceof ProgramFailed) throw new ClusterError(502, reason);
+      if (e instanceof ProgramFailedError) throw new ClusterError(502, reason);
       throw e;
     }
   }

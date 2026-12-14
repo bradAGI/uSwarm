@@ -21,10 +21,10 @@ import { CREDIT_DECIMALS, fromBaseUnits } from '../../lib/money.js';
 import { cost, suggestedPrice } from '../../lib/pricing.js';
 import { CREDIT_REFUSAL } from '../../lib/protocol.js';
 import { TOP_UP_REQUESTS } from '../../server/economy/accounting.js';
-import { startSidecar } from '../../server/app.js';
+import { startApp } from '../../server/app.js';
 import { SANCTIONED_REFUSAL, UNSERVED_REFUSAL } from '../../server/payments/cashier.js';
 import { modelIdOf } from '../../server/engines/engine-registry.js';
-import { InvalidSettings } from '../../server/config/settings-store.js';
+import { InvalidSettingsError } from '../../server/config/settings-store.js';
 import { chainIdOf, loadOrCreateWallet } from '../../server/payments/wallet.js';
 import { startChain } from './chain.js';
 import { CHAT, ENGINES, MODEL_ID, ROOT, freePort, TOKEN_PRICE, tokenPriced, chatRequest, joinAsPeer, request, scratchDir, startNode, sharing, startNodeProcess, startRelay, startUntil, startUsagelessEngine, stateWhen } from './helpers.js';
@@ -709,7 +709,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
       assert.deepEqual(Object.keys(refused.body.error.errors), [key]);
     }
     // Nor at the start, from the command line or a caller's settings.
-    await assert.rejects(startSidecar({ dataDir: await scratchDir(), port: 0, settings: { ...ALONE, pay_automatically: true } }), InvalidSettings);
+    await assert.rejects(startApp({ dataDir: await scratchDir(), port: 0, settings: { ...ALONE, pay_automatically: true } }), InvalidSettingsError);
     // A text that is not the one in force cannot be accepted.
     assert.equal((await request(node, 'POST', '/api/payments/disclosure', { version: 'an earlier text' })).status, 409);
     const untouched = node.sidecar.state();

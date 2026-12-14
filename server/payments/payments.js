@@ -30,7 +30,7 @@ import {
 } from 'viem';
 
 import { formatCredits } from '../../lib/money.js';
-import { WrongChain, chainIdOf } from './wallet.js';
+import { WrongChainError, chainIdOf } from './wallet.js';
 
 const OWNER_ONLY = 0o600;
 const SCHEME = 'exact';
@@ -134,7 +134,7 @@ function carriedOut(receipt, { asset, from, to, value, nonce }) {
 async function clientFor(rpcUrl, network) {
   const client = createPublicClient({ transport: http(rpcUrl) });
   const chainId = await client.getChainId();
-  if (chainId !== chainIdOf(network)) throw new WrongChain(chainId, network);
+  if (chainId !== chainIdOf(network)) throw new WrongChainError(chainId, network);
   return client;
 }
 
@@ -394,7 +394,7 @@ export class PaymentProvider {
 
   // Verifies and settles a PaymentPayload from the peer `payerPeerId`. Resolves, only after the
   // transfer has settled, to { credits, amount, transaction, payer, settlement }, where
-  // `settlement` is the facilitator's SettlementResponse. Throws PaymentError or SanctionedAddress.
+  // `settlement` is the facilitator's SettlementResponse. Throws PaymentError or SanctionedAddressError.
   async settle(payload, terms, payerPeerId) {
     if (!isPaymentPayloadV2(payload)) throw new PaymentError('malformed', 'Not an x402 v2 payment payload');
     const { credits, peerId } = parseResource(payload.resource);
@@ -494,7 +494,7 @@ export class PaymentBuyer {
   }
 
   // Signs a PaymentPayload for a PaymentRequired from the peer `providerPeerId` and journals
-  // the spend. Throws PaymentError when the request is outside `limits`, SanctionedAddress
+  // the spend. Throws PaymentError when the request is outside `limits`, SanctionedAddressError
   // when the recipient is denylisted.
   pay(paymentRequired, limits, providerPeerId) {
     const paying = this.#turn.then(() => this.#pay(paymentRequired, limits, providerPeerId));

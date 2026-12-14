@@ -19,7 +19,7 @@ export function childEnv(env) {
   return clean;
 }
 
-export class ProgramFailed extends Error {}
+export class ProgramFailedError extends Error {}
 
 export class OwnedProgram {
   #child;
@@ -75,7 +75,7 @@ export class OwnedProgram {
   }
 
   // Resolves to the match of the first line that `pattern` matches; rejects with
-  // ProgramFailed if the program ends or times out first.
+  // ProgramFailedError if the program ends or times out first.
   waitFor(pattern, { timeoutMs = DEFAULT_WAIT_TIMEOUT_MS } = {}) {
     return new Promise((resolve, reject) => {
       let settled = false;
@@ -90,9 +90,9 @@ export class OwnedProgram {
         const match = pattern.exec(line);
         if (match) finish(resolve)(match);
       });
-      const timer = setTimeout(() => finish(reject)(new ProgramFailed(`The program did not become ready within ${timeoutMs / 1000} seconds`)), timeoutMs);
+      const timer = setTimeout(() => finish(reject)(new ProgramFailedError(`The program did not become ready within ${timeoutMs / 1000} seconds`)), timeoutMs);
       timer.unref();
-      this.#exited.then(() => finish(reject)(new ProgramFailed(this.reason || 'The program stopped')));
+      this.#exited.then(() => finish(reject)(new ProgramFailedError(this.reason || 'The program stopped')));
     });
   }
 
@@ -134,7 +134,7 @@ const accepts = port => new Promise(resolve => {
 
 // Resolves once `program` accepts TCP connections on 127.0.0.1:`port`. Some programs say
 // nothing when they start listening, so a connection is tried until one succeeds; rejects
-// with ProgramFailed if the program ends, is canceled via `signal`, or `timeoutMs` passes first.
+// with ProgramFailedError if the program ends, is canceled via `signal`, or `timeoutMs` passes first.
 export async function accepting(program, port, { timeoutMs, intervalMs, signal } = {}) {
   const deadline = Date.now() + timeoutMs;
   let ended = false;
@@ -142,11 +142,11 @@ export async function accepting(program, port, { timeoutMs, intervalMs, signal }
     ended = true;
   });
   while (!ended) {
-    if (signal?.aborted) throw new ProgramFailed('Waiting for the program was canceled');
+    if (signal?.aborted) throw new ProgramFailedError('Waiting for the program was canceled');
     if (await accepts(port)) return;
-    if (signal?.aborted) throw new ProgramFailed('Waiting for the program was canceled');
-    if (Date.now() >= deadline) throw new ProgramFailed(`Nothing accepted connections on port ${port} within ${timeoutMs / 1000} seconds`);
+    if (signal?.aborted) throw new ProgramFailedError('Waiting for the program was canceled');
+    if (Date.now() >= deadline) throw new ProgramFailedError(`Nothing accepted connections on port ${port} within ${timeoutMs / 1000} seconds`);
     await sleep(intervalMs, undefined, { signal }).catch(() => {});
   }
-  throw new ProgramFailed(program.reason || 'The program stopped before it accepted connections');
+  throw new ProgramFailedError(program.reason || 'The program stopped before it accepted connections');
 }

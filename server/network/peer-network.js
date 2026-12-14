@@ -34,23 +34,23 @@ const CANCELED = 'The request was canceled';
 export class PeerError extends Error {}
 
 // The peer could not take the request as it stood; asking again later may succeed.
-export class PeerUnavailable extends PeerError {}
+export class PeerUnavailableError extends PeerError {}
 
 // The peer's price moved after the request's price was read from its catalog.
-class PeerRepriced extends PeerUnavailable {}
+class PeerRepricedError extends PeerUnavailableError {}
 
 // The peer's content check declined the conversation; another peer's may not.
-export class PeerDeclinedContent extends PeerError {}
+export class PeerDeclinedContentError extends PeerError {}
 
 // The request's own routing (its peers, price limit or least bits per weight) leaves no peer to ask.
-export class PeerExcluded extends PeerError {}
+export class PeerExcludedError extends PeerError {}
 
 // The peer cannot do what the request needs with this model (tools, images, embeddings...), or will not take it from peers.
-export class PeerIncapable extends PeerError {}
+export class PeerIncapableError extends PeerError {}
 
 // The peer refused for lack of credit. Where every peer did, `retryMaxTokens` is the longest
 // reply the credit they told this node of would hold, or null when it holds none.
-export class PeerShortOfCredit extends PeerError {
+export class PeerShortOfCreditError extends PeerError {
   constructor(message, retryMaxTokens = null) {
     super(message);
     this.retryMaxTokens = retryMaxTokens;
@@ -58,7 +58,7 @@ export class PeerShortOfCredit extends PeerError {
 }
 
 // The peer refused for lack of credit and sells some: `quote` is the `payment_required` it sent first.
-class PeerWantsPayment extends PeerShortOfCredit {
+class PeerWantsPaymentError extends PeerShortOfCreditError {
   constructor(message, quote) {
     super(message);
     this.quote = quote;
@@ -99,8 +99,8 @@ function commonClaim(claims) {
 }
 
 const REFUSALS = new Map([
-  [BUSY_REFUSAL, PeerUnavailable], [PRICE_REFUSAL, PeerRepriced], [CONTENT_REFUSAL, PeerDeclinedContent],
-  [CAPABILITY_REFUSAL, PeerIncapable], [IMAGES_REFUSAL, PeerIncapable], [CREDIT_REFUSAL, PeerShortOfCredit],
+  [BUSY_REFUSAL, PeerUnavailableError], [PRICE_REFUSAL, PeerRepricedError], [CONTENT_REFUSAL, PeerDeclinedContentError],
+  [CAPABILITY_REFUSAL, PeerIncapableError], [IMAGES_REFUSAL, PeerIncapableError], [CREDIT_REFUSAL, PeerShortOfCreditError],
 ]);
 // Whether an offer is one a request's route allows: within its price limit, part by part, and of
 // a copy as precise as it asks for (lib/listings.js), by what the offer claims of its weights.
@@ -565,7 +565,7 @@ export class PeerNetwork extends EventEmitter {
     const serving = this.#offersOf(modelIds);
     if (!serving.length) throw new PeerError('No peer serves this model right now');
     const capable = serving.filter(({ offer }) => able(offer, needed));
-    if (!capable.length) throw new PeerIncapable(`No peer that serves this model says it can do what the request needs (${needed.join(', ')})`);
+    if (!capable.length) throw new PeerIncapableError(`No peer that serves this model says it can do what the request needs (${needed.join(', ')})`);
     // A price counts in the ranking by what it could make this request cost.
     const worstCase = worstCaseTokens(request);
     const affordable = capable.flatMap(({ session, modelId }) => {
@@ -580,7 +580,7 @@ export class PeerNetwork extends EventEmitter {
     const checked = affordable.filter(candidate => !candidate.failedChecks);
     if (!checked.length) throw new PeerError('Every peer that serves this model within your price limit failed spot checks: its answers are not those of this model');
     const queue = routeProviders(checked.filter(({ offer }) => withinRoute(offer, route)), performance.now(), route);
-    if (!queue.length) throw new PeerExcluded('No peer that serves this model is one the request allows: its peers, price limit, quantizations or least bits per weight rule out every one');
+    if (!queue.length) throw new PeerExcludedError('No peer that serves this model is one the request allows: its peers, price limit, quantizations or least bits per weight rule out every one');
 
     const failures = [];
     // What each peer that refused for lack of credit asked, and the credit it says this node has there.
@@ -621,9 +621,9 @@ export class PeerNetwork extends EventEmitter {
         // A caller that has left is not waiting for another peer, and its leaving says nothing about this one.
         if (!(e instanceof PeerError) || signal?.aborted) throw e;
         failures.push(e);
-        if (e instanceof PeerShortOfCredit) shortOf.push({ credit: session.creditToSpend ?? 0, price: offer.price });
+        if (e instanceof PeerShortOfCreditError) shortOf.push({ credit: session.creditToSpend ?? 0, price: offer.price });
         // A peer that sells credit is not held to have failed: it is paid, after the others, and asked again.
-        if (e instanceof PeerWantsPayment && mayPay && this.#cashier.paying && !quotes.has(session)) {
+        if (e instanceof PeerWantsPaymentError && mayPay && this.#cashier.paying && !quotes.has(session)) {
           quotes.set(session, e.quote);
           payFirst.add(candidate);
           queue.push(candidate);
@@ -631,15 +631,15 @@ export class PeerNetwork extends EventEmitter {
         }
         const expectedAmount = BigInt(quotes.get(session)?.required?.accepts?.[0]?.amount ?? '0');
         const paidEnough = paid.has(session) && boughtAmount >= expectedAmount;
-        if (paidEnough && (e instanceof PeerShortOfCredit || e instanceof PeerDeclinedContent || e instanceof PeerRepriced)) {
+        if (paidEnough && (e instanceof PeerShortOfCreditError || e instanceof PeerDeclinedContentError || e instanceof PeerRepricedError)) {
           console.warn(`[p2p] ${peerId} was paid and did not serve the request; it is not paid again until this node restarts`);
           this.#cashier.notServedBy(peerId);
         }
         // A peer that declined the content did what it is there to do, and the next one may judge
         // otherwise; one that cannot do what was asked had said so before its catalog was read.
-        if (e instanceof PeerDeclinedContent || e instanceof PeerIncapable) continue;
+        if (e instanceof PeerDeclinedContentError || e instanceof PeerIncapableError) continue;
         // A stale price is this node's outdated view, so it does not count against the peer.
-        if (!(e instanceof PeerRepriced)) {
+        if (!(e instanceof PeerRepricedError)) {
           this.#observe(peerId, modelId, seen => afterFailure(seen, performance.now()));
         } else if (!repriced.has(candidate)) {
           repriced.add(candidate);
@@ -654,19 +654,19 @@ export class PeerNetwork extends EventEmitter {
         tokens_per_second: replySpeed(tokens, reply.generationMs), first_token_ms: reply.waitMs,
       };
     }
-    if (failures.every(e => e instanceof PeerDeclinedContent)) {
-      throw new PeerDeclinedContent('Every peer that serves this model declined the request after checking its content');
+    if (failures.every(e => e instanceof PeerDeclinedContentError)) {
+      throw new PeerDeclinedContentError('Every peer that serves this model declined the request after checking its content');
     }
-    if (failures.every(e => e instanceof PeerIncapable)) {
-      throw new PeerIncapable(`No peer that serves this model would do what the request needs (${needed.join(', ')}): ${failures.map(e => e.message).join('; ')}`);
+    if (failures.every(e => e instanceof PeerIncapableError)) {
+      throw new PeerIncapableError(`No peer that serves this model would do what the request needs (${needed.join(', ')}): ${failures.map(e => e.message).join('; ')}`);
     }
     const reasons = failures.map(e => e.message).join('; ');
-    if (failures.every(e => e instanceof PeerShortOfCredit)) {
+    if (failures.every(e => e instanceof PeerShortOfCreditError)) {
       const longest = Math.max(0, ...shortOf.map(({ credit, price }) => longestReplyWithin(request, credit, price) ?? 0));
-      throw new PeerShortOfCredit(`No peer answered: ${reasons}`, longest || null);
+      throw new PeerShortOfCreditError(`No peer answered: ${reasons}`, longest || null);
     }
     // Peers that were only busy or repricing free up by themselves, so the caller is told when nothing else stood in the way.
-    const Failure = failures.every(e => e instanceof PeerUnavailable) ? PeerUnavailable : PeerError;
+    const Failure = failures.every(e => e instanceof PeerUnavailableError) ? PeerUnavailableError : PeerError;
     throw new Failure(`No peer answered: ${reasons}`);
   }
 
@@ -1148,7 +1148,7 @@ export class PeerNetwork extends EventEmitter {
     const job = this.#pending.get(job_id);
     if (job?.session !== session) return;
     const failure = error === undefined ? null
-      : error === CREDIT_REFUSAL && job.quote ? new PeerWantsPayment(error, job.quote)
+      : error === CREDIT_REFUSAL && job.quote ? new PeerWantsPaymentError(error, job.quote)
         : new (REFUSALS.get(error) ?? PeerError)(error);
     this.#finish(job_id, usage, failure, finishReason);
   }

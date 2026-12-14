@@ -8,7 +8,7 @@ import { freemem, totalmem } from 'node:os';
 
 import { ClusterError, LOOPBACK, findProgram } from './cluster-programs.ts';
 import { listenTunnel } from './cluster-tunnel.js';
-import { OwnedProgram, ProgramFailed, accepting } from '../system/owned-program.js';
+import { OwnedProgram, ProgramFailedError, accepting } from '../system/owned-program.js';
 
 // rpc-server comes only with llama.cpp built with GGML_RPC on; newer builds name it ggml-rpc-server.
 const RPC_SERVERS = ['ggml-rpc-server', 'rpc-server'];
@@ -29,7 +29,7 @@ async function freeLoopbackPort() {
 // share it is also what the GPU has.
 const systemMemory = () => ({ total_mib: Math.floor(totalmem() / MEBIBYTE), free_mib: Math.floor(freemem() / MEBIBYTE) });
 
-export class Lending {
+export class ClusterLending {
   #settings;
   #where;
   #isConnected;
@@ -126,7 +126,7 @@ export class Lending {
       await tunnel?.close();
       await program.stop();
       if (e instanceof ClusterError) throw e;
-      if (e instanceof ProgramFailed) throw new ClusterError(502, `rpc-server did not start: ${e.message}`);
+      if (e instanceof ProgramFailedError) throw new ClusterError(502, `rpc-server did not start: ${e.message}`);
       // The interface's address is gone or was never this machine's.
       if (e.syscall === 'listen') throw new ClusterError(409, `Could not listen on ${cluster_interface}: ${e.message}`);
       throw e;

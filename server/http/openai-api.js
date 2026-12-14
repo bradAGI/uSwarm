@@ -2,7 +2,7 @@
 // (lib/protocol.js). Only the formats live here: routing, billing and moderation are the node's.
 import { randomUUID } from 'node:crypto';
 
-import { CAPABILITIES, InvalidRequest, inferenceRequest, routePreferences } from '../../lib/protocol.js';
+import { CAPABILITIES, InvalidRequestError, inferenceRequest, routePreferences } from '../../lib/protocol.js';
 import { CHAT_MODES, ChatError } from '../facade/node-facade.js';
 
 // What a chat may generate when the client sets no limit.
@@ -16,7 +16,7 @@ const unixTime = () => Math.floor(Date.now() / 1000);
 const newCallId = () => `call_${randomUUID().replaceAll('-', '')}`;
 
 function refuse(message) {
-  throw new InvalidRequest(message);
+  throw new InvalidRequestError(message);
 }
 
 // What every route reads beside the request itself: which model, through what (`mode`, Sidecar's

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 
-import { InvalidSettings, SettingsStore } from '../../server/config/settings-store.js';
+import { InvalidSettingsError, SettingsStore } from '../../server/config/settings-store.js';
 import { SHARING, SharingGate } from '../../server/network/sharing-gate.ts';
 import { request, scratchDir, startNode } from './helpers.js';
 
@@ -88,7 +88,7 @@ test('a node on its own ignores the rules it cannot follow, and can still be pau
 test('the settings behind the rules accept only what the rules can use', async () => {
   const store = await SettingsStore.open(join(await scratchDir(), 'settings.json'));
   for (const patch of [{ idle_minutes: -1 }, { idle_minutes: 1.5 }, { share_when_idle: 'yes' }, { share_on_ac_only: 1 }, { start_at_login: null }, { auto_update: 0 }]) {
-    await assert.rejects(store.update(patch), InvalidSettings, JSON.stringify(patch));
+    await assert.rejects(store.update(patch), InvalidSettingsError, JSON.stringify(patch));
   }
   assert.deepEqual(
     [store.get('share_when_idle'), store.get('share_on_ac_only'), store.get('start_at_login'), store.get('auto_update')],

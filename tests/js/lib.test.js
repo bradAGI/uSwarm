@@ -11,7 +11,7 @@ import {
   basePrice, cheaperFirst, cost, farAboveTypical, median, postedPrice, samePrice, steppedMultiplier, suggestedPrice, typicalPrice, withinPriceLimit,
 } from '../../lib/pricing.js';
 import {
-  FINGERPRINT_KINDS, InvalidRequest, MAX_EMBEDDING_INPUTS, MAX_EXCHANGED_PEERS, MAX_FRAGMENT_LENGTH, MAX_FRAME_BYTES, MAX_IMAGES, MAX_IMAGE_BYTES, MAX_REQUEST_BYTES, MAX_SCHEMA_CHARS, MAX_STOP_SEQUENCES, MAX_TOOLS, MAX_WANTED_MODELS, Reply, UNMETERED_REFUSAL,
+  FINGERPRINT_KINDS, InvalidRequestError, MAX_EMBEDDING_INPUTS, MAX_EXCHANGED_PEERS, MAX_FRAGMENT_LENGTH, MAX_FRAME_BYTES, MAX_IMAGES, MAX_IMAGE_BYTES, MAX_REQUEST_BYTES, MAX_SCHEMA_CHARS, MAX_STOP_SEQUENCES, MAX_TOOLS, MAX_WANTED_MODELS, Reply, UNMETERED_REFUSAL,
   DEFAULT_ROUTE, MAX_FALLBACK_MODELS, MAX_ROUTE_PEERS, capabilitiesNeeded, contentText, imageCount, inferenceRequest, normalizeFingerprint, parseFrame, parseMessage, routePreferences, wireDeltas,
 } from '../../lib/protocol.js';
 import { QUANTIZATION_LEVELS } from '../../lib/quantization.js';
@@ -955,7 +955,7 @@ test('every request a node takes fits in one frame, whatever characters its text
       try {
         return inferenceRequest(asking(text));
       } catch (e) {
-        if (e instanceof InvalidRequest) return null;
+        if (e instanceof InvalidRequestError) return null;
         throw e;
       }
     })();
@@ -1017,7 +1017,7 @@ test('a request keeps the fields it was read for and nothing else, and says what
     'input must be': { kind: 'embedding', input: ['one', ''] },
     [`larger than the ${MAX_REQUEST_BYTES}`]: { ...CHAT_REQUEST, messages: [{ role: 'user', content: 'x'.repeat(MAX_REQUEST_BYTES) }] },
   };
-  for (const [reason, request] of Object.entries(refused)) assert.throws(() => inferenceRequest(request), { name: 'Error', constructor: InvalidRequest, message: new RegExp(reason) });
+  for (const [reason, request] of Object.entries(refused)) assert.throws(() => inferenceRequest(request), { name: 'Error', constructor: InvalidRequestError, message: new RegExp(reason) });
   // Exactly at its limits, a request is taken.
   assert.equal(imageCount(inferenceRequest(userSays(...Array(MAX_IMAGES - 1).fill(image(10)), image(MAX_IMAGE_BYTES)))), MAX_IMAGES);
 });
@@ -1067,10 +1067,10 @@ test('a client\'s routing fields are read into what the node can honor, and ever
     'sidecar.min_bits_per_weight must be': { sidecar: { min_bits_per_weight: 65 } },
     'sidecar.surprise is not supported': { sidecar: { surprise: true } },
   };
-  for (const [reason, body] of Object.entries(refused)) assert.throws(() => routePreferences(body), { constructor: InvalidRequest, message: new RegExp(reason) }, reason);
+  for (const [reason, body] of Object.entries(refused)) assert.throws(() => routePreferences(body), { constructor: InvalidRequestError, message: new RegExp(reason) }, reason);
   // Only OpenRouter's own levels, as it writes them, in a list.
   for (const quantizations of [['int3'], 'int4', ['INT4'], [['int4']], { 0: 'int4' }, ['mixed']]) {
-    assert.throws(() => routePreferences({ provider: { quantizations } }), { constructor: InvalidRequest, message: /provider.quantizations must be a list of/ }, JSON.stringify(quantizations));
+    assert.throws(() => routePreferences({ provider: { quantizations } }), { constructor: InvalidRequestError, message: /provider.quantizations must be a list of/ }, JSON.stringify(quantizations));
   }
 });
 
@@ -1079,7 +1079,7 @@ const nested = depth => JSON.parse(`${'{"a":'.repeat(depth)}1${'}'.repeat(depth)
 
 test('a schema nested too deep to walk is refused as invalid, from a client and from a peer', () => {
   const deep = { ...CHAT_REQUEST, tools: [{ type: 'function', function: { name: 'f', parameters: nested(100_000) } }] };
-  assert.throws(() => inferenceRequest(deep), InvalidRequest);
+  assert.throws(() => inferenceRequest(deep), InvalidRequestError);
   assert.equal(parseMessage(JSON.stringify({ ...REQUEST, request: CHAT_REQUEST }).replace('"kind":"chat"', `"kind":"chat","response_format":{"type":"json_schema","json_schema":{"name":"f","schema":${'['.repeat(100_000)}${']'.repeat(100_000)}}}`)), null);
 });
 
@@ -1087,8 +1087,8 @@ test('a schema nested too deep to walk is refused as invalid, from a client and 
 const deepList = (value, depth = 100_000) => JSON.parse(`${'['.repeat(depth)}${JSON.stringify(value)}${']'.repeat(depth)}`);
 
 test('a kind or role given as a list nested too deep to write as text is refused as invalid', () => {
-  assert.throws(() => inferenceRequest({ ...CHAT_REQUEST, kind: deepList('chat') }), InvalidRequest);
-  assert.throws(() => inferenceRequest({ ...CHAT_REQUEST, messages: [{ role: deepList('developer'), content: 'Hi' }] }), InvalidRequest);
+  assert.throws(() => inferenceRequest({ ...CHAT_REQUEST, kind: deepList('chat') }), InvalidRequestError);
+  assert.throws(() => inferenceRequest({ ...CHAT_REQUEST, messages: [{ role: deepList('developer'), content: 'Hi' }] }), InvalidRequestError);
 });
 
 // A list of one name looks up the same handler as the name, and is not equal to it.

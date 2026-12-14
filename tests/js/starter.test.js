@@ -13,7 +13,7 @@ import { _electron as electron } from 'playwright';
 import { termsOf } from '../../server/models/license-terms.js';
 import { OLLAMA, PERMISSIVE_LICENSES, STARTER_MODELS } from '../../server/engines/starter-data.js';
 import { findBinary, offeredModels } from '../../server/engines/starter.js';
-import { startSidecar } from '../../server/app.js';
+import { startApp } from '../../server/app.js';
 import { ROOT, freePort, request, scratchDir } from './helpers.js';
 
 const TIMEOUT_MS = 120_000;
@@ -26,7 +26,7 @@ const ollamaPath = await findBinary(OLLAMA, HERE);
 async function startNodeWithoutOllama(t) {
   const dataDir = await scratchDir();
   const ollamaUrl = `http://127.0.0.1:${await freePort()}/v1`;
-  const node = await startSidecar({ dataDir, port: 0, settings: ALONE, ollamaUrl });
+  const node = await startApp({ dataDir, port: 0, settings: ALONE, ollamaUrl });
   t.after(() => node.close());
   return { node, dataDir, ollamaUrl };
 }

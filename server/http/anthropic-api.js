@@ -3,7 +3,7 @@
 // OpenAI one. Only the formats live here.
 import { randomUUID } from 'node:crypto';
 
-import { InvalidRequest, MAX_SCHEMA_DEPTH, inferenceRequest, isKeyOf, nestsWithin, routePreferences } from '../../lib/protocol.js';
+import { InvalidRequestError, MAX_SCHEMA_DEPTH, inferenceRequest, isKeyOf, nestsWithin, routePreferences } from '../../lib/protocol.js';
 import { CHAT_MODES, ChatError } from '../facade/node-facade.js';
 import { answeredBy } from './openai-api.js';
 
@@ -17,7 +17,7 @@ const TOOL_CHOICES = { auto: 'auto', any: 'required', none: 'none' };
 const ERROR_TYPES = { 400: 'invalid_request_error', 401: 'authentication_error', 403: 'permission_error', 404: 'not_found_error', 413: 'request_too_large', 415: 'invalid_request_error', 422: 'invalid_request_error', 429: 'rate_limit_error', 503: 'overloaded_error' };
 
 function refuse(message) {
-  throw new InvalidRequest(message);
+  throw new InvalidRequestError(message);
 }
 
 const textPart = (block, where) =>

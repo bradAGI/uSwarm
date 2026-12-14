@@ -10,13 +10,13 @@ import { once } from 'node:events';
 import { copyFile, mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { startSidecar } from '../../server/app.js';
+import { startApp } from '../../server/app.js';
 import { CURRENT_REVISION, HUB_URL, HubCards, MAX_CONCURRENT, RETRY_BASE_MS, RETRY_MAX_MS, cardFromModelInfo } from '../../server/models/hf-hub.js';
 import { MAX_BASE_MODELS, baseModelsOf, findSnapshot, hubCacheDir } from '../../server/models/hf-snapshot.js';
 import { LICENSE_TERMS, termsOf } from '../../server/models/license-terms.js';
 import { licenseOf } from '../../server/models/licenses.js';
 import { ModelFacts } from '../../server/models/model-facts.js';
-import { InvalidSettings, SettingsStore } from '../../server/config/settings-store.js';
+import { InvalidSettingsError, SettingsStore } from '../../server/config/settings-store.js';
 import { ENGINES, MLX_MODEL, MODEL, ON_APPLE_SILICON, freePort, scratchDir, settled, startChatlessEngine, startKeyedEngine, stateWhen } from './helpers.js';
 import { HUB_ANSWERS, startHubReplay, targetOf } from './hub-replay.js';
 
@@ -374,7 +374,7 @@ test('lookups are on until the owner turns them off, and the choice is kept', as
   assert.equal(store.get('license_lookup'), true);
 
   await store.update({ license_lookup: false });
-  await assert.rejects(store.update({ license_lookup: 'yes' }), InvalidSettings);
+  await assert.rejects(store.update({ license_lookup: 'yes' }), InvalidSettingsError);
   assert.equal((await SettingsStore.open(path)).get('license_lookup'), false);
 });
 
@@ -502,7 +502,7 @@ test('a node\'s state says, for every model, what was checked for its license an
   const remote = mlx.url.replace('127.0.0.1', 'localhost.');
   const dataDir = await scratchDir();
   const start = async settings => {
-    const node = await startSidecar({ dataDir, port: 0, hubUrl: hub.url, settings });
+    const node = await startApp({ dataDir, port: 0, hubUrl: hub.url, settings });
     t.after(() => node.close());
     return node;
   };

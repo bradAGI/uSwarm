@@ -15,7 +15,7 @@ import {
   validateRemoteShardPath,
 } from '../../server/pipeline/pipeline-cluster.js';
 import { computeShieldedLayerSplits } from '../../server/pipeline/pipeline-wire.js';
-import { PirateFaceManager } from '../../server/transfer/torrent-index.js';
+import { TorrentIndex } from '../../server/transfer/torrent-index.js';
 import { createSecretBox, ENC_PREFIX } from '../../server/config/secret-box.ts';
 import { SettingsStore } from '../../server/config/settings-store.js';
 
@@ -75,7 +75,7 @@ test('PirateFace blocks downloads and DHT scrapes when privacy_relay_only is act
   const dir = await mkdtemp(join(tmpdir(), 'uswarm-pf-privacy-'));
   let dhtCreated = 0;
   try {
-    const pf = new PirateFaceManager({
+    const pf = new TorrentIndex({
       dataDir: dir,
       modelsDir: () => join(dir, 'models'),
       isPrivacyRelayOnly: () => true,

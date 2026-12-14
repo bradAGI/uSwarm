@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 
 import { ACTIVITY_PERIODS } from '../../lib/activity.js';
-import { InvalidRequest } from '../../lib/protocol.js';
+import { InvalidRequestError } from '../../lib/protocol.js';
 import * as anthropic from './anthropic-api.js';
 import { ApiKeyError } from './api-keys.js';
 import { ClusterError } from '../cluster/cluster.js';
@@ -12,7 +12,7 @@ import { ManagedEngineError } from '../engines/managed-engine.js';
 import { TransferError } from '../transfer/model-transfers.js';
 import * as openai from './openai-api.js';
 import { PaymentError } from '../payments/payments.js';
-import { InvalidSettings } from '../config/settings-store.js';
+import { InvalidSettingsError } from '../config/settings-store.js';
 import { ChatError } from '../facade/node-facade.js';
 import { StarterError } from '../engines/starter.js';
 
@@ -148,7 +148,7 @@ async function readJson(request) {
   return body;
 }
 
-// Answers an inference route through `infer` (`Sidecar.infer`, or its keyed form): `translate`
+// Answers an inference route through `infer` (`NodeFacade.infer`, or its keyed form): `translate`
 // reads the body into the node's request and says how to write the reply, whole (`whole(result)`)
 // or streamed (`chunks(send)`, then `delta` per piece and `end(result)`). Nothing is streamed
 // before the first piece of the reply, so a request that fails before then is still answered with
@@ -559,7 +559,7 @@ function presentedKey({ headers }) {
 // is reached through the owner's own proxy or tunnel, and takes no page's word for anything: the
 // key is all that lets a request in. Every request is held to its key's limits before its body is
 // read, and is then answered as the owner's own would be, except that what it says is checked
-// as a stranger's is and it never pays (`Sidecar.inferForKey`).
+// as a stranger's is and it never pays (`NodeFacade.inferForKey`).
 export function createKeyServer(sidecar) {
   async function handle(request, response) {
     const key = sidecar.apiKey(presentedKey(request));
@@ -581,7 +581,7 @@ export function createKeyServer(sidecar) {
 // Answers a request that failed, in its API's own error shape, with the status that says why.
 function answerError(request, response, e) {
   const status = e instanceof HttpError || e instanceof ChatError || e instanceof StarterError || e instanceof ClusterError || e instanceof ApiKeyError || e instanceof TransferError || e instanceof ManagedEngineError ? e.status
-    : e instanceof InvalidSettings || e instanceof GroupError || e instanceof InvalidRequest ? 400
+    : e instanceof InvalidSettingsError || e instanceof GroupError || e instanceof InvalidRequestError ? 400
       // A payments request that cannot be met as things stand, such as accepting a disclosure that is no longer in force.
       : e instanceof PaymentError ? 409 : 500;
   if (status === 500) console.error('[http]', e);
@@ -595,6 +595,6 @@ function answerError(request, response, e) {
   const pathname = typeof request.url === 'string' && URL.canParse(request.url, 'http://localhost')
     ? new URL(request.url, 'http://localhost').pathname : '';
   if (speaksAnthropic(request, pathname)) return sendJson(response, status, anthropic.errorBody(status, message));
-  const details = e instanceof InvalidSettings ? { errors: e.errors } : e instanceof ChatError ? e.details : {};
+  const details = e instanceof InvalidSettingsError ? { errors: e.errors } : e instanceof ChatError ? e.details : {};
   sendJson(response, status, openai.errorBody(status, message, details));
 }

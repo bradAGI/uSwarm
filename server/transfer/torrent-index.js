@@ -58,7 +58,7 @@ const PRIORITY_REPO_RE = /^(?:unsloth|qwen|deepseek-ai|meta-llama|mistralai|goog
 
 // Standard BEP-15 BitTorrent UDP tracker batch scraper (up to 74 infohashes per UDP packet).
 // Automatically detects DNS sinkholes (0.0.0.0 / loopback) or blocked UDP and backs off cleanly
-// so PirateFaceManager seamlessly falls back to trackerless BEP-33 Mainline DHT.
+// so TorrentIndex seamlessly falls back to trackerless BEP-33 Mainline DHT.
 class UdpTrackerScraper {
   #host;
   #port;
@@ -473,7 +473,7 @@ async function sha256File(filePath) {
   });
 }
 
-export class PirateFaceManager extends EventEmitter {
+export class TorrentIndex extends EventEmitter {
   #dataDir;
   #modelsDirFn;
   #onModelReady;

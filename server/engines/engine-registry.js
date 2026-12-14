@@ -66,7 +66,7 @@ export const publicName = name => (isAbsolute(name) || win32.isAbsolute(name) ? 
 export class EngineError extends Error {}
 
 // The engine was reached and would not do what it was asked.
-class EngineRefusal extends EngineError {}
+class EngineRefusalError extends EngineError {}
 
 // Client for one OpenAI-compatible inference server: vLLM, Ollama, llama-server, LM Studio, MLX.
 // `apiKey` is that server's own bearer key, if it needs one.
@@ -113,7 +113,7 @@ export class Engine {
     }
     if (!response.ok) {
       // An engine that cannot answer yet has said nothing about the model it was asked of.
-      const Failure = NOT_YET_STATUSES.includes(response.status) ? EngineError : EngineRefusal;
+      const Failure = NOT_YET_STATUSES.includes(response.status) ? EngineError : EngineRefusalError;
       throw new Failure(`${this.#baseUrl} answered ${response.status}: ${refusal.slice(0, 300)}`);
     }
     return response;
@@ -167,7 +167,7 @@ export class Engine {
       }
       return false;
     } catch (e) {
-      if (e instanceof EngineRefusal || e instanceof SyntaxError) return false;
+      if (e instanceof EngineRefusalError || e instanceof SyntaxError) return false;
       throw this.#failure(e, signal);
     } finally {
       // The first piece of a reply is the whole answer; the engine need not write the rest.

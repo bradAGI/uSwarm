@@ -27,7 +27,7 @@ import { app, BrowserWindow, dialog, powerMonitor, powerSaveBlocker, safeStorage
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 
-import { startSidecar } from '../server/app.js';
+import { startApp } from '../server/app.js';
 import { createSecretBox } from '../server/config/secret-box.ts';
 import { createMenus } from './menus.js';
 import { Updates } from './updates.js';
@@ -123,7 +123,7 @@ function showWindow(appUrl) {
   if (IN_BACKGROUND) window.showInactive();
 }
 
-// What the node may ask of the app around it, see `startSidecar`.
+// What the node may ask of the app around it, see `startApp`.
 function shellFor(updates, { checkForUpdates, installUpdate }) {
   // A locked screen means the owner is away, however recently a key was pressed to lock it.
   let locked = false;
@@ -164,7 +164,7 @@ async function run() {
   let openMainWindow = () => {};
   const updates = new Updates({ onNotifyClick: () => openMainWindow() });
   let triggerInstall = () => {};
-  const node = await startSidecar({
+  const node = await startApp({
     dataDir: app.getPath('userData'),
     port,
     shell: shellFor(updates, {
