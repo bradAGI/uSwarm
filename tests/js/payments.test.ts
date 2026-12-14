@@ -4,6 +4,7 @@ import { randomBytes, randomInt } from 'node:crypto';
 import { once } from 'node:events';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 
 import { authorizationTypes } from '@x402/evm';
@@ -35,13 +36,13 @@ const journaled = (journal, payload) => journal.find('paid', payload.payload.aut
 // Serves `handle(request body) -> response body` as JSON over HTTP on a free local port.
 async function serveJson(t, handle) {
   const server = createServer(async (request, response) => {
-    const chunks = await Array.fromAsync(request);
+    const chunks = await (Array as any).fromAsync(request);
     const { status = 200, type = 'application/json', body } = await handle(request.url, Buffer.concat(chunks).toString());
     response.writeHead(status, { 'Content-Type': type }).end(body);
   }).listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => server.close());
-  return `http://127.0.0.1:${server.address().port}`;
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
 describe('payments on a local chain', { timeout: TIMEOUT_MS }, () => {
@@ -406,7 +407,7 @@ describe('payments on a local chain', { timeout: TIMEOUT_MS }, () => {
 test('payments journaled while credit was of another size stay on record and buy no credit now', async () => {
   const path = join(await scratchDir(), 'payments.jsonl');
   const peer = (await newIdentity()).peerId;
-  const entry = (nonce, more) => ({
+  const entry = (nonce, more?) => ({
     timestamp: new Date().toISOString(), direction: 'received', peer_id: peer, wallet: privateKeyToAccount(generatePrivateKey()).address, amount: '50000',
     network: 'eip155:84532', asset: '0x036CbD53842c5426634e7929541eC2318f3dCF7e', transaction: toHex(randomBytes(32)), usd: '0.05', status: 'settled', nonce, ...more,
   });

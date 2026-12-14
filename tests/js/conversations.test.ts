@@ -8,6 +8,9 @@ import {
 import { ROUTE_SORTS } from '../../lib/economy/provider-score.ts';
 import { DEFAULT_ROUTE, inferenceRequest, routePreferences } from '../../lib/protocol/protocol.ts';
 
+type Restore = (saved, legacyHistory?) => ReturnType<typeof restoreConversations>;
+type NewConversation = Parameters<typeof newConversation>[0];
+
 const turn = (role, content) => ({ role, content });
 
 test('a first run carries the old single history over as the first conversation', () => {
@@ -31,13 +34,13 @@ test('a store always opens on a conversation', () => {
     assert.deepEqual([store.conversations.length, store.conversations[0].messages, store.current], [1, [], store.conversations[0].id]);
   }
   const [kept, other] = [newConversation({ model_id: 'm1' }), newConversation({ model_id: 'm2' })];
-  assert.equal(restoreConversations({ current: other.id, conversations: [kept, other] }).current, other.id);
-  assert.equal(restoreConversations({ current: 'gone', conversations: [kept, other] }).current, kept.id);
+  assert.equal((restoreConversations as Restore)({ current: other.id, conversations: [kept, other] }).current, other.id);
+  assert.equal((restoreConversations as Restore)({ current: 'gone', conversations: [kept, other] }).current, kept.id);
 });
 
 test('a reply that was still arriving when the page closed comes back marked as cut short', () => {
   const conversation = { ...newConversation({ model_id: 'm' }), messages: [turn('user', 'q'), { ...turn('assistant', 'half a rep'), pending: true }] };
-  const store = restoreConversations({ current: conversation.id, conversations: [conversation] });
+  const store = (restoreConversations as Restore)({ current: conversation.id, conversations: [conversation] });
   assert.deepEqual(store.conversations[0].messages[1], { ...turn('assistant', 'half a rep'), truncated: true });
 });
 
@@ -114,25 +117,25 @@ test('a conversation keeps its model by id, follows it by name when the id has c
   assert.equal(talkingTo('b1', 'beta'), renamed);
   assert.equal(talkingTo('gone', 'nowhere'), first);
   // A conversation stored before names were kept has only an id to go by.
-  assert.equal(conversationModel({ model_id: 'gone' }, models), first);
+  assert.equal(conversationModel({ model_id: 'gone' } as Parameters<typeof conversationModel>[0], models), first);
   assert.equal(talkingTo('', ''), first);
   assert.equal(conversationModel(newConversation(), []), undefined);
   // A new conversation takes over the model of the one it was started from.
-  const next = newConversation({ ...newConversation({ model_id: 'c', model_name: 'beta' }), messages: ['kept out'] });
+  const next = newConversation({ ...newConversation({ model_id: 'c', model_name: 'beta' }), messages: ['kept out'] } as NewConversation);
   assert.deepEqual([next.model_id, next.model_name, next.messages], ['c', 'beta', []]);
 });
 
 test('a conversation asks its peers for the route it chose, when the node offers it, and for the least bits per weight chosen for a listing, as the node reads a request', () => {
-  const routed = fields => requestRouting({ ...newConversation(), ...fields }, ROUTE_SORTS);
+  const routed = fields => requestRouting({ ...newConversation(), ...fields } as Parameters<typeof requestRouting>[0], ROUTE_SORTS);
   const read = fields => routePreferences(routed(fields));
   // Balanced is no route at all: the node's own order.
   assert.deepEqual([routed({}), routed({ route: null })], [{}, {}]);
   assert.deepEqual(read({}), DEFAULT_ROUTE);
   for (const sort of ROUTE_SORTS) assert.deepEqual(read({ route: sort }), { ...DEFAULT_ROUTE, sort });
   // A route the node does not offer, such as one a newer page stored, is not sent.
-  assert.deepEqual(requestRouting({ ...newConversation(), route: 'latency' }, ['price']), {});
+  assert.deepEqual(requestRouting({ ...newConversation(), route: 'latency' } as unknown as Parameters<typeof requestRouting>[0], ['price']), {});
   assert.deepEqual(read({ route: 'price', min_bits_per_weight: 8.5 }), { ...DEFAULT_ROUTE, sort: 'price', min_bits_per_weight: 8.5 });
   // A new conversation keeps the route of the one it was started from, and not a listing's least bits per weight.
-  const next = newConversation({ ...newConversation({ model_id: 'hf:a/b', model_name: 'a/b' }), route: 'price', min_bits_per_weight: 8 });
-  assert.deepEqual([next.model_id, next.route, next.min_bits_per_weight], ['hf:a/b', 'price', undefined]);
+  const next = newConversation({ ...newConversation({ model_id: 'hf:a/b', model_name: 'a/b' }), route: 'price', min_bits_per_weight: 8 } as NewConversation);
+  assert.deepEqual([next.model_id, next.route, (next as { min_bits_per_weight?: number }).min_bits_per_weight], ['hf:a/b', 'price', undefined]);
 });

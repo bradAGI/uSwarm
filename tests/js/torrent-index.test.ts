@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -100,7 +101,7 @@ test('TorrentIndex downloads via BitTorrent, verifies SHA-256, excludes unsafe f
   const createMockClient = () => ({
     async get() { return null; },
     add(_input, { path: destDir }) {
-      const torrent = new EventEmitter();
+      const torrent: any = new EventEmitter();
       torrent.infoHash = HASH_A;
       torrent.name = 'tiny-gguf';
       torrent.magnetURI = `magnet:?xt=urn:btih:${HASH_A}`;
@@ -157,7 +158,7 @@ test('TorrentIndex downloads via BitTorrent, verifies SHA-256, excludes unsafe f
   await pf.init();
 
   await pf.download({ repo: 'Org/Tiny-GGUF' });
-  await new Promise(resolve => {
+  await new Promise<void>(resolve => {
     const check = () => {
       const dl = pf.listDownloads()[0];
       if (dl && (dl.status === 'completed' || dl.status === 'failed')) {
@@ -219,7 +220,7 @@ test('hfWebSeedUrl builds direct HF URLs for single-file torrents and strips roo
     createClient: () => ({
       async get() { return null; },
       add() {
-        const torrent = new EventEmitter();
+        const torrent: any = new EventEmitter();
         torrent.infoHash = HASH_B;
         torrent.name = 'Qwen3-32B';
         torrent.files = [
@@ -266,7 +267,7 @@ test('TorrentIndex.syncSeeding auto-seeds matching local models verify-only and 
     createClient: () => ({
       async get() { return null; },
       add() {
-        const torrent = new EventEmitter();
+        const torrent: any = new EventEmitter();
         torrent.infoHash = HASH_A;
         torrent.name = 'Qwen3-32B';
         torrent.files = [{ name: 'config.json', path: 'Qwen3-32B/config.json', deselect() { deselectedCount++; } }];
@@ -476,7 +477,7 @@ test('per-model torrent seeding toggle starts and stops individual seeds cleanly
     async get(hash) { return activeTorrents.get(hash) ?? null; },
     add(src) {
       const hash = src.includes(HASH_1) ? HASH_1 : HASH_2;
-      const tor = new EventEmitter();
+      const tor: any = new EventEmitter();
       tor.infoHash = hash;
       tor.files = [];
       tor.numPeers = 2;
@@ -493,7 +494,7 @@ test('per-model torrent seeding toggle starts and stops individual seeds cleanly
     dataDir: dir,
     modelsDir: join(dir, 'models'),
     maySeed: () => true,
-    isModelUnseeded: ({ repo, name }) => unseeded.has(repo) || unseeded.has(name),
+    isModelUnseeded: (({ repo, name }) => unseeded.has(repo) || unseeded.has(name)) as any,
     createClient: async () => fakeClient,
   });
   t.after(() => pf.close());
@@ -544,7 +545,7 @@ test('per-torrent upload and download speed limits attach and update live via Th
   const fakeClient = {
     async get() { return null; },
     add() {
-      const tor = new EventEmitter();
+      const tor: any = new EventEmitter();
       tor.infoHash = HASH_1;
       tor.files = [];
       tor._peers = new Map();
@@ -556,7 +557,7 @@ test('per-torrent upload and download speed limits attach and update live via Th
     destroy(cb) { cb?.(); },
   };
 
-  let limits = { 'Org/CapModel': { download_bps: 2_000_000, upload_bps: 500_000 } };
+  let limits: Record<string, { download_bps?: number, upload_bps?: number }> = { 'Org/CapModel': { download_bps: 2_000_000, upload_bps: 500_000 } };
   const pf = new TorrentIndex({
     dataDir: dir,
     modelsDir: join(dir, 'models'),
@@ -601,7 +602,7 @@ function completingClient(files, { name = 'tiny-gguf', infohash = HASH_A, added 
     async get() { return null; },
     add(_input, { path: destDir }) {
       added.count++;
-      const torrent = new EventEmitter();
+      const torrent: any = new EventEmitter();
       torrent.infoHash = infohash;
       torrent.name = name;
       torrent.magnetURI = `magnet:?xt=urn:btih:${infohash}`;
@@ -624,7 +625,7 @@ function completingClient(files, { name = 'tiny-gguf', infohash = HASH_A, added 
 const sha256Of = content => createHash('sha256').update(content).digest('hex');
 const gitOidOf = content => createHash('sha1').update(`blob ${content.length}\0`).update(content).digest('hex');
 
-async function indexWith(t, { files, digests, magnetLine = `magnet:?xt=urn:btih:${HASH_A}&ws=https://pirateface.co/api/ws/Org/Tiny-GGUF/${COMMIT_A}\n`, added, name }) {
+async function indexWith(t, { files, digests, magnetLine = `magnet:?xt=urn:btih:${HASH_A}&ws=https://pirateface.co/api/ws/Org/Tiny-GGUF/${COMMIT_A}\n`, added, name }: { files, digests, magnetLine?: string, added?: { count: number }, name?: string }) {
   const dir = await mkdtemp(join(tmpdir(), 'uswarm-pf-verify-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const shardsDir = join(dir, 'pirateface-index', 'shards');
@@ -647,7 +648,7 @@ async function indexWith(t, { files, digests, magnetLine = `magnet:?xt=urn:btih:
   return { pf, modelsDir, asked };
 }
 
-const settled = pf => new Promise(resolve => {
+const settled = pf => new Promise<any>(resolve => {
   const check = () => {
     const dl = pf.listDownloads()[0];
     if (dl && ['completed', 'failed'].includes(dl.status)) {
@@ -768,9 +769,9 @@ test('listHfFileDigests reads every file of a commit, LFS digests and git blob i
     if (!page) return res.writeHead(404).end();
     res.writeHead(page.status, { 'Content-Type': 'application/json', ...(page.link && { Link: page.link }) }).end(JSON.stringify(page.body));
   });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
   t.after(() => server.close());
-  const hubUrl = `http://127.0.0.1:${server.address().port}`;
+  const hubUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
   const { commit, files } = await listHfFileDigests('Org/Tiny', { revision: 'main', hubUrl });
   assert.equal(commit, COMMIT_A);

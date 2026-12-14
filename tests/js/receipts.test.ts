@@ -167,10 +167,10 @@ test('the normalizer rejects every malformed field and never throws on hostile i
   const validLabels = [receipt.provider.toUpperCase(), `${receipt.provider}0`];
   for (const field of Object.keys(receipt)) {
     for (const value of hostileValues) {
-      if (value === receipt[field] || (['model_id', 'nonce'].includes(field) && validLabels.includes(value))) continue;
+      if (value === receipt[field] || (['model_id', 'nonce'].includes(field) && validLabels.includes(value as string))) continue;
       assert.equal(normalizeReceipt({ ...receipt, [field]: value }), null, `${field}=${String(value).slice(0, 20)}`);
     }
-    const { [field]: removed, ...missing } = receipt;
+    const { [field]: removed, ...missing } = receipt as Record<string, any>;
     assert.equal(normalizeReceipt(missing), null, `missing ${field}`);
   }
   // The last is a receipt as the version before this one wrote it: its one price was per token.

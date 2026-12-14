@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { copyFile, mkdir, readdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -118,7 +119,7 @@ test('ModelTransfers detects a poisoned piece, bans the bad peer, and completes 
     getPeers: () => [bad, good],
   });
 
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     const check = () => {
       const [entry] = transfers.list();
       if (entry.status === 'completed') resolve();
@@ -292,7 +293,7 @@ test('a peer downloads a verified MLX safetensors snapshot folder over iroh QUIC
     ['tokenizer.json', tokenizerBytes],
     ['README.md', readmeBytes],
     ['model.safetensors', weightsBytes],
-  ]) {
+  ] as const) {
     const hash = createHash('sha256').update(buf).digest('hex');
     await writeFile(join(blobsDir, hash), buf);
     await symlink(join('..', '..', 'blobs', hash), join(snapDir, name));
@@ -572,7 +573,7 @@ test('swarm-wide Nostr seed index and on-demand Mainline DHT lookup discover and
 });
 
 // Local mock Hugging Face Hub HTTP server for deterministic, offline testing of HF HTTPS pulls.
-async function startMockHfHub(t, repos) {
+async function startMockHfHub(t, repos: Record<string, any>) {
   let resolveRequests = 0;
   const server = createServer((req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
@@ -602,7 +603,7 @@ async function startMockHfHub(t, repos) {
     if (treeMatch) {
       const repo = repos[treeMatch[1].toLowerCase()];
       if (!repo) return res.writeHead(404).end('not found');
-      const entries = Object.entries(repo.files).map(([name, info]) => ({
+      const entries = Object.entries(repo.files).map(([name, info]: [string, any]) => ({
         type: 'file',
         path: name,
         size: info.body.length,
@@ -620,10 +621,10 @@ async function startMockHfHub(t, repos) {
     }
     res.writeHead(404).end('not found');
   });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
   return {
-    url: `http://127.0.0.1:${server.address().port}`,
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     resolveRequests: () => resolveRequests,
   };
 }

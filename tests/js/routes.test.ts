@@ -42,7 +42,7 @@ test('a route puts first the cheaper, the faster or the quicker provider where t
   ]);
   const consumer = await startNode(t, pinned(relay));
   await offering(consumer, fast, slowStart, slowWriter, untried);
-  const ask = async (provider, sidecar) => {
+  const ask = async (provider, sidecar?) => {
     const answer = await request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID, mode: 'p2p', provider, sidecar });
     assert.equal(answer.status, 200, JSON.stringify(answer.body));
     return answer.body.sidecar;
@@ -136,8 +136,8 @@ test('copies that declare the same source are one listing, which routes across t
   // A provider lists its own copy under the same listing.
   assert.deepEqual(full.sidecar.state().local_listings.map(entry => [entry.listing_id, entry.copies.length]), [[listingId, 1]]);
 
-  const ask = (model, provider, sidecar) => request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model, mode: 'p2p', provider, sidecar });
-  const answeredBy = async (...asked) => {
+  const ask = (model, provider?, sidecar?) => request(consumer, 'POST', '/v1/chat/completions', { ...CHAT, model, mode: 'p2p', provider, sidecar });
+  const answeredBy = async (...asked: Parameters<typeof ask>) => {
     const answer = await ask(...asked);
     assert.equal(answer.status, 200, JSON.stringify(answer.body));
     return [answer.body.sidecar.model_id, answer.body.sidecar.peer];
@@ -172,7 +172,7 @@ test('a request takes only the copies in the quantization levels it names, by wh
   const [fullEngine, q8Engine, custom, relay] = await Promise.all([
     ENGINES['llama-server'](t, fullCopy, { alias: 'full' }), ENGINES['llama-server'](t, q8Copy, { alias: 'q8' }), startKeyedEngine(t, '', 'flashnext'), startRelay(t),
   ]);
-  const serving = (engine, settings) => startNode(t, { ...pinned(relay), ...sharing(engine), ...settings });
+  const serving = (engine, settings?) => startNode(t, { ...pinned(relay), ...sharing(engine), ...settings });
   // The full-precision copy asks twice the eight-bit one's price, so a route by price takes the eight-bit one when it may.
   const [full, q8, stated] = await Promise.all([
     serving(fullEngine, { model_base_prices: { [fullEngine.model]: postedPrice(TOKEN_PRICE, 2) } }), serving(q8Engine), serving(custom, { model_quantizations: { flashnext: 'Q4_K_M' } }),
@@ -193,7 +193,7 @@ test('a request takes only the copies in the quantization levels it names, by wh
   ]);
 
   const ask = (node, model, provider) => request(node, 'POST', '/v1/chat/completions', { ...CHAT, model, mode: node === consumer ? 'p2p' : undefined, provider });
-  const answeredBy = async (...asked) => {
+  const answeredBy = async (...asked: Parameters<typeof ask>) => {
     const answer = await ask(...asked);
     assert.equal(answer.status, 200, JSON.stringify(answer.body));
     return [answer.body.sidecar.model_id, answer.body.sidecar.peer];

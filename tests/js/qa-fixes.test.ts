@@ -118,7 +118,7 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
   await page.locator('#chat-options-btn').click();
   await page.locator('#chat-max-tokens').fill('-5');
   await page.locator('#chat-options-btn').click();
-  await page.waitForFunction(() => document.getElementById('chat-max-tokens')?.value === '2048');
+  await page.waitForFunction(() => (document.getElementById('chat-max-tokens') as HTMLInputElement)?.value === '2048');
   await page.locator('#chat-prompt').fill('hello');
   await page.locator('#chat-send').click();
   await page.waitForFunction(() => document.querySelectorAll('#chat-messages .chat-message').length >= 2);

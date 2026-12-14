@@ -87,7 +87,7 @@ export function vocabularyOf(...files) {
 
 // Numeric exports named MAX_*: the limits a module promises to keep.
 export const limitsOf = (...modules) =>
-  [...new Set(modules.flatMap(module => Object.entries(module).filter(([name, v]) => name.startsWith('MAX_') && Number.isSafeInteger(v)).map(([, v]) => v)))];
+  [...new Set(modules.flatMap(module => Object.entries(module).filter(([name, v]) => name.startsWith('MAX_') && Number.isSafeInteger(v)).map(([, v]) => v as number)))];
 
 const hex = (rng, length) => Array.from({ length }, () => '0123456789abcdef'[rng.int(16)]).join('');
 const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';

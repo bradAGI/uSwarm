@@ -16,16 +16,21 @@ import { generator, newIdentities, perToken, signedReceipt } from './receipt-fix
 const ALLOWANCE = 100;
 const LIMITS = { newcomer_credit: ALLOWANCE, receipt_credit_cap: 1000, newcomer_credit_budget: 400 };
 
+interface Books extends Omit<Accounting, 'served' | 'reserve'> {
+  served(request: Parameters<Accounting['served']>[0], billed, forSale?): ReturnType<Accounting['served']>;
+  reserve(peerId, credits, forSale?): ReturnType<Accounting['reserve']>;
+}
+
 // A node's books: `peer` is how it appears in a request, `accounting` what is under test.
 // `options` are the rest of what an Accounting takes: its timeouts, and the credit peers bought.
-async function party(t, { limits = LIMITS, ...options } = {}) {
+async function party(t, { limits = LIMITS, ...options }: { limits?: Record<string, number>, countersignTimeoutMs?: number, bought?: (peerId: string) => number } = {}) {
   const dir = await scratchDir();
   const identity = await identityFrom(await generateKeyPair());
   const settings = await SettingsStore.open(join(dir, 'settings.json'));
   await settings.update(limits);
   const ledger = await Ledger.open(join(dir, 'ledger.json'));
   const receipts = await ReceiptStore.open(join(dir, 'receipts.jsonl'), identity.peerId);
-  const accounting = new Accounting({ identity, ledger, receipts, settings, ...options });
+  const accounting: Books = new Accounting({ identity, ledger, receipts, settings, ...options });
   t.after(() => accounting.close());
   return { dir, identity, settings, ledger, receipts, accounting, peer: { peerId: identity.peerId, publicKey: identity.publicKey } };
 }
@@ -40,7 +45,7 @@ function exchange(provider, consumer, price = 2) {
 const BILL = { prompt: 12, reply: 10 };
 
 // Books a request on both sides and has both sign its receipt. Resolves to the receipt.
-async function settle(provider, consumer, billed = BILL, price) {
+async function settle(provider, consumer, billed = BILL, price?) {
   const { jobId, served, used } = exchange(provider, consumer, price);
   const offer = await provider.accounting.served(served, billed);
   await consumer.accounting.used(used, billed);

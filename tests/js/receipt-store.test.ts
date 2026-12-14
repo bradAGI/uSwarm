@@ -15,7 +15,7 @@ let peers;
 before(async () => { [self, ...peers] = await newIdentities(9); });
 
 const newPath = async () => join(await scratchDir(), 'receipts.jsonl');
-const openStore = async (limits, path, owner = self) => ReceiptStore.open(path ?? await newPath(), owner.peerId, limits);
+const openStore = async (limits, path?, owner = self) => ReceiptStore.open(path ?? await newPath(), owner.peerId, limits);
 const linesOf = async path => (await readFile(path, 'utf8')).split('\n').filter(Boolean);
 const idsOf = receipts => Promise.all(receipts.map(receiptId));
 
@@ -250,7 +250,7 @@ test('two nodes exchange exactly what the other lacks, a bounded message at a ti
 
 test('receipts gossiped between real stores give a stranger standing, and a ring none', async () => {
   const [a, b, c, ring1, ring2] = peers;
-  const stores = new Map(await Promise.all([a, b, c].map(async peer => [peer, await openStore(undefined, undefined, peer)])));
+  const stores = new Map(await Promise.all([a, b, c].map(async peer => [peer, await openStore(undefined, undefined, peer)] as const)));
   const sync = async (from, to) => addAll(stores.get(to), normalizeReceipts(stores.get(from).select(stores.get(to).missing(stores.get(from).summary()))));
 
   // a serves b, b serves c. c has never met a.

@@ -9,6 +9,8 @@ import { _electron as electron } from 'playwright-core';
 import { discoverLocalModels, pickNativePath } from '../../server/system/path-picker.ts';
 import { ALONE, ROOT, request, startNode, stateWhen } from './helpers.ts';
 
+type PickExec = Parameters<typeof pickNativePath>[0]['exec'];
+
 test('pickNativePath prefers Electron shell.pickPath when present and falls back cleanly on macOS, Windows, and Linux', async () => {
   // 1. Electron desktop shell
   const electronCalls = [];
@@ -30,22 +32,22 @@ test('pickNativePath prefers Electron shell.pickPath when present and falls back
     platform: 'darwin',
     kind: 'directory',
     title: 'Pick folder',
-    exec: async (bin, args) => {
+    exec: (async (bin, args) => {
       assert.equal(bin, 'osascript');
       assert.ok(args.includes('Pick folder'));
       return { stdout: '/Users/test/Models/\n' };
-    },
+    }) as PickExec,
   });
   assert.deepEqual(macRes, { path: '/Users/test/Models', canceled: false });
 
   const macCanceled = await pickNativePath({
     platform: 'darwin',
     kind: 'file',
-    exec: async () => {
-      const err = new Error('User canceled (-128)');
+    exec: (async () => {
+      const err: Error & { stderr?: string } = new Error('User canceled (-128)');
       err.stderr = 'execution error: User canceled. (-128)';
       throw err;
-    },
+    }) as unknown as PickExec,
   });
   assert.deepEqual(macCanceled, { path: null, canceled: true });
 
@@ -55,13 +57,13 @@ test('pickNativePath prefers Electron shell.pickPath when present and falls back
     kind: 'file',
     title: 'Choose GGUF',
     extensions: ['gguf'],
-    exec: async (bin, args, opts) => {
+    exec: (async (bin, args, opts) => {
       assert.equal(bin, 'powershell.exe');
       assert.ok(args.includes('-STA'));
       assert.equal(opts.env.SIDECAR_PICK_TITLE, 'Choose GGUF');
       assert.match(opts.env.SIDECAR_PICK_FILTER, /\*\.gguf/);
       return { stdout: 'C:\\Models\\qwen3-4b.gguf\r\n' };
-    },
+    }) as PickExec,
   });
   assert.deepEqual(winRes, { path: 'C:\\Models\\qwen3-4b.gguf', canceled: false });
 
@@ -70,15 +72,15 @@ test('pickNativePath prefers Electron shell.pickPath when present and falls back
     platform: 'linux',
     kind: 'directory',
     title: 'Pick folder',
-    exec: async bin => {
+    exec: (async bin => {
       if (bin === 'zenity') {
-        const err = new Error('not found');
+        const err: NodeJS.ErrnoException = new Error('not found');
         err.code = 'ENOENT';
         throw err;
       }
       assert.equal(bin, 'kdialog');
       return { stdout: '/home/user/models\n' };
-    },
+    }) as PickExec,
   });
   assert.deepEqual(linuxRes, { path: '/home/user/models', canceled: false });
 });
@@ -170,7 +172,7 @@ test('UI Choose folder buttons pick and save Swarms model folder and Settings mo
   await page.locator('#pool-add-btn').click();
   await page.locator('[data-pick-target="c-pipeline_model_dir"]').click();
   await stateWhen(node, s => s.settings.pipeline_model_dir === pickedModel);
-  await page.waitForFunction(expected => document.getElementById('c-pipeline_model_dir')?.value === expected, pickedModel);
+  await page.waitForFunction(expected => (document.getElementById('c-pipeline_model_dir') as HTMLInputElement)?.value === expected, pickedModel);
 
   // Settings -> General -> Choose folder for Downloaded models folder (zero typed path!)
   await page.locator('#nav button[data-view="settings"]').click();
