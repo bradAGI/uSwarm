@@ -107,7 +107,7 @@ export function renderModels() {
     const entryAttr = row.entryId ? ` data-entry="${esc(row.entryId)}"` : '';
     return `<tr data-key="${esc(rowKey(row))}" ${ids}${entryAttr}${parent ? ` data-parent="${esc(parent)}"` : ''}>${columns.map(column => column.cell(row, Boolean(parent))).join('')}<td class="col-gear"></td></tr>`;
   }).join('');
-  for (const box of $('models-tbody').querySelectorAll('[data-share-group]')) box.indeterminate = box.hasAttribute('data-mixed');
+  for (const box of $('models-tbody').querySelectorAll<HTMLInputElement>('[data-share-group]')) box.indeterminate = box.hasAttribute('data-mixed');
   const isStarter = rows.length === 0 && needsStarter();
   $('models-empty').hidden = rows.length > 0;
   $('models-empty').dataset.starter = String(isStarter);
@@ -124,10 +124,10 @@ export function renderModels() {
 // Marks the selected row and fills the pane under the list. The rows themselves are left
 // in place, so a double-click still lands on the row its first click selected.
 export function renderModelSelection() {
-  for (const row of $('models-tbody').children) row.setAttribute('aria-selected', String(row.dataset.key === getState().selectedKey));
-  $('chat-selected').disabled = !canChatRow(selectedRow());
+  for (const row of $('models-tbody').children as HTMLCollectionOf<HTMLElement>) row.setAttribute('aria-selected', String(row.dataset.key === getState().selectedKey));
+  ($('chat-selected') as HTMLButtonElement).disabled = !canChatRow(selectedRow());
   if (!['general', 'pricing', 'providers', 'api'].includes(getState().modelTab)) update({ modelTab: 'general' });
-  for (const tab of $('model-tabs').querySelectorAll('[role="tab"]')) {
+  for (const tab of $('model-tabs').querySelectorAll<HTMLElement>('[role="tab"]')) {
     const selected = tab.dataset.tab === getState().modelTab;
     tab.setAttribute('aria-selected', String(selected));
     tab.tabIndex = selected ? 0 : -1;
@@ -161,7 +161,7 @@ export async function saveSharing(control, patch) {
 export const shareModels = (control, names) => saveSharing(control, { shared_models: names });
 // Saves one model's entry in a per-model setting from its fields in the details pane: `entry`
 // is what the fields say, or undefined when they are empty, which removes the entry.
-async function setPerModel(button, setting, fields, name, entry, invalid) {
+async function setPerModel(button, setting, fields, name, entry, invalid?: string) {
   const values = { ...getState().node.settings[setting] };
   if (entry === undefined) delete values[name];
   else values[name] = entry;
@@ -216,42 +216,42 @@ export async function modelDownloadAction(path, modelId, button, extra = {}) {
 
 // Wires this view's controls; app.js calls it once, in page order.
 export function mountModelsView() {
-  $('models-alert').addEventListener('click', e => {
-    if (!e.target.closest('[data-fix-moderation]')) return;
+  $('models-alert').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
+    if (!e.target.closest<HTMLElement>('[data-fix-moderation]')) return;
     switchView('settings');
     showSettingsSection('sharing');
     $('s-moderation_model').focus();
   });
 
-  $('models-empty').addEventListener('change', e => {
+  $('models-empty').addEventListener('change', (e: Event & { target: HTMLInputElement }) => {
     if (e.target.id !== 'starter-share') return;
     update({ shareStarter: e.target.checked });
     renderModels();
   });
-  $('models-empty').addEventListener('click', e => {
-    const copy = e.target.closest('[data-copy]');
+  $('models-empty').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
+    const copy = e.target.closest<HTMLElement>('[data-copy]');
     if (copy) return copyText(copy, copy.dataset.copy);
-    const pull = e.target.closest('[data-starter-pull]');
+    const pull = e.target.closest<HTMLElement>('[data-starter-pull]');
     if (pull) starterAction(() => pullStarterModel(pull.dataset.starterPull));
-    else if (e.target.closest('[data-starter-cancel]')) starterAction(() => cancelStarter());
-    else if (e.target.closest('#starter-pull-hf')) openDiscover();
-    else if (e.target.closest('#starter-manage-engines')) {
+    else if (e.target.closest<HTMLElement>('[data-starter-cancel]')) starterAction(() => cancelStarter());
+    else if (e.target.closest<HTMLElement>('#starter-pull-hf')) openDiscover();
+    else if (e.target.closest<HTMLElement>('#starter-manage-engines')) {
       switchView('settings');
       showSettingsSection('engines');
     }
-    else if (e.target.closest('[data-managed-install]')) managedEngineAction('/api/managed-engine/install', {}, e.target.closest('[data-managed-install]'));
-    else if (e.target.closest('[data-managed-cancel]')) managedEngineAction('/api/managed-engine/cancel', {}, e.target.closest('[data-managed-cancel]'));
-    else if (e.target.closest('[data-managed-uninstall]')) managedEngineAction('/api/managed-engine/uninstall', {}, e.target.closest('[data-managed-uninstall]'));
-    else if (e.target.closest('[data-managed-stop]')) managedEngineAction('/api/managed-engine/stop', {}, e.target.closest('[data-managed-stop]'));
-    else if (e.target.closest('[data-managed-start]')) managedEngineAction('/api/managed-engine/start', { model_path: e.target.closest('[data-managed-start]').dataset.managedStart || null }, e.target.closest('[data-managed-start]'));
-    else if (e.target.closest('[data-engine-connect]')) useEngines([...new Set([...chosenEngines().map(eng => eng.url), e.target.closest('[data-engine-connect]').dataset.engineConnect])]);
-    else if (e.target.closest('[data-engine-add-open]') || e.target.closest('#starter-add-engine')) {
+    else if (e.target.closest<HTMLElement>('[data-managed-install]')) managedEngineAction('/api/managed-engine/install', {}, e.target.closest<HTMLElement>('[data-managed-install]'));
+    else if (e.target.closest<HTMLElement>('[data-managed-cancel]')) managedEngineAction('/api/managed-engine/cancel', {}, e.target.closest<HTMLElement>('[data-managed-cancel]'));
+    else if (e.target.closest<HTMLElement>('[data-managed-uninstall]')) managedEngineAction('/api/managed-engine/uninstall', {}, e.target.closest<HTMLElement>('[data-managed-uninstall]'));
+    else if (e.target.closest<HTMLElement>('[data-managed-stop]')) managedEngineAction('/api/managed-engine/stop', {}, e.target.closest<HTMLElement>('[data-managed-stop]'));
+    else if (e.target.closest<HTMLElement>('[data-managed-start]')) managedEngineAction('/api/managed-engine/start', { model_path: e.target.closest<HTMLElement>('[data-managed-start]').dataset.managedStart || null }, e.target.closest<HTMLElement>('[data-managed-start]'));
+    else if (e.target.closest<HTMLElement>('[data-engine-connect]')) useEngines([...new Set([...chosenEngines().map(eng => eng.url), e.target.closest<HTMLElement>('[data-engine-connect]').dataset.engineConnect])], undefined);
+    else if (e.target.closest<HTMLElement>('[data-engine-add-open]') || e.target.closest<HTMLElement>('#starter-add-engine')) {
       switchView('settings');
       showSettingsSection('engines');
       $('engine-address').focus();
     }
-    else if (e.target.closest('#starter-start')) starterAction(() => startStarter());
-    else if (e.target.closest('[data-engine-detect]') || e.target.closest('#starter-check')) starterAction(async () => {
+    else if (e.target.closest<HTMLElement>('#starter-start')) starterAction(() => startStarter());
+    else if (e.target.closest<HTMLElement>('[data-engine-detect]') || e.target.closest<HTMLElement>('#starter-check')) starterAction(async () => {
       scanEngines();
       await refreshNode();
       await scanEngines();
@@ -262,11 +262,11 @@ export function mountModelsView() {
     if (getState().currentView === 'models' && needsStarter() && !getState().pulling) loadStarter();
   });
 
-  $('models-tbody').addEventListener('click', async e => {
-    const seedBtn = e.target.closest('[data-seed-mode]');
+  $('models-tbody').addEventListener('click', async (e: MouseEvent & { target: HTMLElement }) => {
+    const seedBtn = e.target.closest<HTMLElement>('[data-seed-mode]');
     if (seedBtn) {
       e.stopPropagation();
-      const seg = seedBtn.closest('[data-seed-model]');
+      const seg = seedBtn.closest<HTMLElement>('[data-seed-model]');
       const name = seg?.dataset.seedModel;
       const mode = seedBtn.dataset.seedMode;
       if (!name || !mode) return;
@@ -274,10 +274,10 @@ export function mountModelsView() {
       if (model) await setModelSeeding(seedBtn, model, mode === 'on');
       return;
     }
-    const modeBtn = e.target.closest('[data-share-mode]');
+    const modeBtn = e.target.closest<HTMLElement>('[data-share-mode]');
     if (modeBtn) {
       e.stopPropagation();
-      const seg = modeBtn.closest('[data-share-model]');
+      const seg = modeBtn.closest<HTMLElement>('[data-share-model]');
       const name = seg?.dataset.shareModel;
       const mode = modeBtn.dataset.shareMode;
       if (!name || !mode) return;
@@ -308,41 +308,41 @@ export function mountModelsView() {
         return;
       }
       if (mode === 'public') {
-        const patch = { shared_models: [...others, name] };
+        const patch: { shared_models: string[]; public_override?: string[] } = { shared_models: [...others, name] };
         if (model && shareState(model).overridable) patch.public_override = [...otherOverrides, name];
         await saveSharing(modeBtn, patch);
         return;
       }
     }
-    const expand = e.target.closest('[data-expand]')?.dataset.expand;
+    const expand = e.target.closest<HTMLElement>('[data-expand]')?.dataset.expand;
     if (expand) {
       if (!openListings.delete(expand)) openListings.add(expand);
       renderModels();
       // The list was drawn afresh: the keyboard goes back to the control it was on.
-      $('models-tbody').querySelector(`[data-expand="${CSS.escape(expand)}"]`)?.focus();
+      $('models-tbody').querySelector<HTMLElement>(`[data-expand="${CSS.escape(expand)}"]`)?.focus();
     }
-    update({ selectedKey: e.target.closest('[data-key]')?.dataset.key ?? '' });
+    update({ selectedKey: e.target.closest<HTMLElement>('[data-key]')?.dataset.key ?? '' });
     renderModelSelection();
   });
-  $('models-tbody').addEventListener('contextmenu', e => {
-    const tr = e.target.closest('tr[data-key]');
+  $('models-tbody').addEventListener('contextmenu', (e: MouseEvent & { target: HTMLElement }) => {
+    const tr = e.target.closest<HTMLElement>('tr[data-key]');
     if (!tr) return;
     e.preventDefault();
     update({ selectedKey: tr.dataset.key });
     renderModelSelection();
     showRowMenu(e.clientX, e.clientY, selectedRow());
   });
-  $('models-tbody').addEventListener('dblclick', e => {
-    const key = e.target.closest('[data-key]')?.dataset.key;
+  $('models-tbody').addEventListener('dblclick', (e: MouseEvent & { target: HTMLElement }) => {
+    const key = e.target.closest<HTMLElement>('[data-key]')?.dataset.key;
     const row = selectedRow();
-    if (key && row && canChatRow(row) && !e.target.closest('[data-expand], label')) chatWith(chatTargetOf(row));
+    if (key && row && canChatRow(row) && !e.target.closest<HTMLElement>('[data-expand], label')) chatWith(chatTargetOf(row));
   });
   // Keyboard navigation on the Models table: ↑/↓ select, Enter chats, Space toggles share, ←/→ expand listings.
-  $('models-tbody').addEventListener('keydown', e => {
-    if (e.target.closest('input')) return;
-    const onDisclosure = Boolean(e.target.closest('.disclosure'));
-    if (!onDisclosure && e.target.closest('button')) return;
-    const rows = [...$('models-tbody').querySelectorAll('tr[data-key]')];
+  $('models-tbody').addEventListener('keydown', (e: KeyboardEvent & { target: HTMLElement }) => {
+    if (e.target.closest<HTMLElement>('input')) return;
+    const onDisclosure = Boolean(e.target.closest<HTMLElement>('.disclosure'));
+    if (!onDisclosure && e.target.closest<HTMLElement>('button')) return;
+    const rows = [...$('models-tbody').querySelectorAll<HTMLTableRowElement>('tr[data-key]')];
     if (!rows.length) return;
     const at = rows.findIndex(r => r.dataset.key === getState().selectedKey);
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -365,7 +365,7 @@ export function mountModelsView() {
       if (toggleRowSharing(row, box)) e.preventDefault();
     } else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && getState().selectedKey) {
       const tr = rows[at];
-      const btn = tr?.querySelector('[data-expand]');
+      const btn = tr?.querySelector<HTMLElement>('[data-expand]');
       if (btn && ((e.key === 'ArrowRight' && btn.getAttribute('aria-expanded') === 'false') || (e.key === 'ArrowLeft' && btn.getAttribute('aria-expanded') === 'true'))) {
         e.preventDefault();
         btn.click();
@@ -378,8 +378,8 @@ export function mountModelsView() {
       if (rect) showRowMenu(rect.left + 24, rect.bottom, selectedRow());
     }
   });
-  $('model-tabs').addEventListener('click', e => {
-    const tab = e.target.closest('[data-tab]');
+  $('model-tabs').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
+    const tab = e.target.closest<HTMLElement>('[data-tab]');
     if (!tab) return;
     update({ modelTab: tab.dataset.tab });
     modelsPaneControl.expand();
@@ -394,28 +394,28 @@ export function mountModelsView() {
     const row = selectedRow();
     if (row && canChatRow(row)) chatWith(chatTargetOf(row));
   });
-  $('models-tbody').addEventListener('change', e => {
-    const group = e.target.closest('[data-share-group]');
+  $('models-tbody').addEventListener('change', (e: Event & { target: HTMLElement }) => {
+    const group = e.target.closest<HTMLInputElement>('[data-share-group]');
     if (group) {
       const names = shareableCopies(modelRows().find(row => row.key === group.dataset.shareGroup)).map(copy => copy.name);
       const others = getState().node.settings.shared_models.filter(name => !names.includes(name));
       return shareModels(group, group.checked ? [...others, ...names] : others);
     }
-    const box = e.target.closest('[data-share]');
+    const box = e.target.closest<HTMLInputElement>('[data-share]');
     if (!box) return;
     const others = getState().node.settings.shared_models.filter(name => name !== box.dataset.share);
     shareModels(box, box.checked ? [...others, box.dataset.share] : others);
   });
 
-  $('model-pane').addEventListener('change', e => {
-    const seedBox = e.target.closest('[data-toggle-seed]');
+  $('model-pane').addEventListener('change', (e: Event & { target: HTMLInputElement }) => {
+    const seedBox = e.target.closest<HTMLInputElement>('[data-toggle-seed]');
     if (seedBox) {
       const name = seedBox.dataset.toggleSeed;
       const model = allModels().find(m => m.local && m.name === name);
       if (model) return setModelSeeding(seedBox, model, seedBox.checked);
       return;
     }
-    const override = e.target.closest('[data-public-override]');
+    const override = e.target.closest<HTMLInputElement>('[data-public-override]');
     if (override) {
       const name = override.dataset.publicOverride;
       const others = getState().node.settings.public_override.filter(other => other !== name);
@@ -433,18 +433,18 @@ export function mountModelsView() {
     renderModelSelection();
   });
 
-  $('model-pane').addEventListener('click', e => {
-    const copy = e.target.closest('[data-copy]');
+  $('model-pane').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
+    const copy = e.target.closest<HTMLElement>('[data-copy]');
     if (copy) return copyText(copy, copy.dataset.copy);
-    const startManaged = e.target.closest('[data-managed-start]');
+    const startManaged = e.target.closest<HTMLElement>('[data-managed-start]');
     if (startManaged) return managedEngineAction('/api/managed-engine/start', { model_path: startManaged.dataset.managedStart }, startManaged);
-    const startDl = e.target.closest('[data-download-model]');
+    const startDl = e.target.closest<HTMLElement>('[data-download-model]');
     if (startDl) return modelDownloadAction('/api/models/download', startDl.dataset.downloadModel, startDl);
-    const startHf = e.target.closest('[data-download-hf]');
+    const startHf = e.target.closest<HTMLElement>('[data-download-hf]');
     if (startHf) return modelDownloadAction('/api/models/download', startHf.dataset.downloadHf, startHf, { allow_hf_fallback: true });
-    const cancelDl = e.target.closest('[data-download-cancel]');
+    const cancelDl = e.target.closest<HTMLElement>('[data-download-cancel]');
     if (cancelDl) return modelDownloadAction('/api/models/download/cancel', cancelDl.dataset.downloadCancel, cancelDl);
-    const dlLimit = e.target.closest('[data-dl-speed-limit]');
+    const dlLimit = e.target.closest<HTMLElement>('[data-dl-speed-limit]');
     if (dlLimit) {
       return promptTorrentLimits(
         dlLimit,
@@ -453,19 +453,19 @@ export function mountModelsView() {
         Number(dlLimit.dataset.dlCurUl) || null,
       );
     }
-    const dlSeed = e.target.closest('[data-dl-toggle-seed]');
+    const dlSeed = e.target.closest<HTMLElement>('[data-dl-toggle-seed]');
     if (dlSeed) {
       const key = dlSeed.dataset.dlToggleSeed;
       const enable = dlSeed.dataset.dlSeedEnable === '1';
       const match = allModels().find(m => m.local && (m.name === key || m.repository === key || m.converted_from === key));
       return setModelSeeding(dlSeed, match ?? { name: key }, enable);
     }
-    const dismissDl = e.target.closest('[data-download-dismiss]');
+    const dismissDl = e.target.closest<HTMLElement>('[data-download-dismiss]');
     if (dismissDl) return modelDownloadAction('/api/models/download/dismiss', dismissDl.dataset.downloadDismiss, dismissDl);
-    const setLimit = e.target.closest('[data-set-torrent-limit]');
+    const setLimit = e.target.closest<HTMLElement>('[data-set-torrent-limit]');
     if (setLimit) {
-      const dlBps = parseMbpsToBps($('torrent-dl-limit')?.value);
-      const ulBps = parseMbpsToBps($('torrent-ul-limit')?.value);
+      const dlBps = parseMbpsToBps(($('torrent-dl-limit') as HTMLInputElement)?.value);
+      const ulBps = parseMbpsToBps(($('torrent-ul-limit') as HTMLInputElement)?.value);
       if (Number.isNaN(dlBps) || Number.isNaN(ulBps)) {
         update({ modelsError: 'Torrent speed caps must be non-negative numbers in MB/s (or blank for Unlimited).' });
         renderModels();
@@ -473,24 +473,24 @@ export function mountModelsView() {
       }
       return saveTorrentLimit(setLimit, setLimit.dataset.setTorrentLimit, { download_bps: dlBps, upload_bps: ulBps });
     }
-    const clearLimit = e.target.closest('[data-clear-torrent-limit]');
+    const clearLimit = e.target.closest<HTMLElement>('[data-clear-torrent-limit]');
     if (clearLimit) {
       return saveTorrentLimit(clearLimit, clearLimit.dataset.clearTorrentLimit, { download_bps: null, upload_bps: null });
     }
-    const price = e.target.closest('[data-set-price]');
+    const price = e.target.closest<HTMLElement>('[data-set-price]');
     if (price) {
       const fields = PRICE_PARTS.map(([part]) => $(`model-price-${part}`));
       return setPerModel(price, 'model_base_prices', fields, price.dataset.setPrice, typedPrice(fields), AS_SOME_CREDITS.invalid);
     }
-    const unshare = e.target.closest('[data-unshare]');
+    const unshare = e.target.closest<HTMLElement>('[data-unshare]');
     if (unshare) return shareModels(unshare, getState().node.settings.shared_models.filter(name => name !== unshare.dataset.unshare));
-    const quantization = e.target.closest('[data-set-quantization]');
-    if (quantization) return setPerModel(quantization, 'model_quantizations', [$('model-quantization')], quantization.dataset.setQuantization, $('model-quantization').value || undefined);
-    const source = e.target.closest('[data-set-source]');
-    if (source) return setPerModel(source, 'model_sources', [$('model-source')], source.dataset.setSource, $('model-source').value.trim() || undefined);
-    const size = e.target.closest('[data-set-size]');
+    const quantization = e.target.closest<HTMLElement>('[data-set-quantization]');
+    if (quantization) return setPerModel(quantization, 'model_quantizations', [$('model-quantization')], quantization.dataset.setQuantization, ($('model-quantization') as HTMLSelectElement).value || undefined);
+    const source = e.target.closest<HTMLElement>('[data-set-source]');
+    if (source) return setPerModel(source, 'model_sources', [$('model-source')], source.dataset.setSource, ($('model-source') as HTMLInputElement).value.trim() || undefined);
+    const size = e.target.closest<HTMLElement>('[data-set-size]');
     if (size) {
-      const field = $('model-size');
+      const field = $('model-size') as HTMLInputElement;
       if (field.validity.badInput) {
         field.setAttribute('aria-invalid', 'true');
         const container = size.closest('dd');
@@ -504,7 +504,7 @@ export function mountModelsView() {
       const gigabytes = numberIn(field);
       return setPerModel(size, 'model_sizes', [field], size.dataset.setSize, gigabytes === undefined ? undefined : Math.round(gigabytes * BYTES_PER_GB));
     }
-    const button = e.target.closest('[data-share-all]');
+    const button = e.target.closest<HTMLElement>('[data-share-all]');
     if (!button) return;
     const engine = getState().node.engines.find(listed => listed.url === button.dataset.shareAll);
     const shareable = engine.models.filter(model => model.shareable).map(model => model.name);

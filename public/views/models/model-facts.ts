@@ -390,7 +390,7 @@ export async function saveTorrentLimit(control, target, { download_bps = null, u
   for (const [k, v] of Object.entries(getState().node.settings.torrent_limits ?? {})) {
     if (!aliasSet.has(String(k).toLowerCase())) next[k] = v;
   }
-  const entry = {};
+  const entry: { download_bps?: number; upload_bps?: number } = {};
   if (download_bps && download_bps > 0) entry.download_bps = Math.round(download_bps);
   if (upload_bps && upload_bps > 0) entry.upload_bps = Math.round(upload_bps);
   if (Object.keys(entry).length) next[model.name] = entry;
@@ -418,8 +418,8 @@ export function promptTorrentLimits(_control, key, curDlBps = null, curUlBps = n
     closeModal();
   });
   $('m-tor-save')?.addEventListener('click', async () => {
-    const dlBps = parseMbpsToBps($('m-tor-dl')?.value);
-    const ulBps = parseMbpsToBps($('m-tor-ul')?.value);
+    const dlBps = parseMbpsToBps(($('m-tor-dl') as HTMLInputElement)?.value);
+    const ulBps = parseMbpsToBps(($('m-tor-ul') as HTMLInputElement)?.value);
     if (Number.isNaN(dlBps) || Number.isNaN(ulBps)) {
       const err = $('m-tor-err');
       if (err) { err.textContent = 'Enter a non-negative number in MB/s (or leave blank for Unlimited).'; err.hidden = false; }

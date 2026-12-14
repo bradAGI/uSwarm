@@ -88,8 +88,8 @@ export async function findOnDht(query, button = null) {
 
 // Wires this view's controls; app.js calls it once, in page order.
 export function mountWanted() {
-  $('wanted-head').addEventListener('click', e => {
-    const key = e.target.closest('[data-wanted-sort]')?.dataset.wantedSort;
+  $('wanted-head').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
+    const key = e.target.closest<HTMLElement>('[data-wanted-sort]')?.dataset.wantedSort;
     if (!key) return;
     wantedView = nextSort(wantedView, key, WANTED_DESCENDING_FIRST);
     renderWanted();

@@ -37,7 +37,7 @@ const copyLabel = model => [formatOf(model), quantText(model), fmtSize(model.fil
 // Every provider of every copy in `copies` (network models), the copies below the least bits
 // per weight chosen for the listing left out. The choice is offered where copies differ in it.
 function providersTable(listingId, copies) {
-  const levels = [...new Set(copies.map(copy => copy.bits_per_weight).filter(bits => bits !== null && bits !== undefined))].sort((a, b) => a - b);
+  const levels = [...new Set<number>(copies.map(copy => copy.bits_per_weight).filter(bits => bits !== null && bits !== undefined))].sort((a, b) => a - b);
   const least = leastBits.get(listingId) ?? null;
   const choice = levels.length > 1
     ? `<div class="strip"><label class="field"><span>Minimum quality</span><select id="least-bits" data-listing="${esc(listingId)}" aria-label="Fewest bits per weight a copy may have">

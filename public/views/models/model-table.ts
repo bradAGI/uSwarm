@@ -283,21 +283,21 @@ function showColumnMenu(x, y, column) {
   // Kept inside the window, however near its edge the pointer was.
   menu.style.left = `${Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 4))}px`;
   menu.style.top = `${Math.max(4, Math.min(y, innerHeight - menu.offsetHeight - 4))}px`;
-  menu.querySelector('input:not([disabled])').focus();
+  menu.querySelector<HTMLInputElement>('input:not([disabled])').focus();
 }
 
 export function hideColumnMenu(restoreFocus = false) {
   if ($('column-menu').hidden) return;
   $('column-menu').hidden = true;
-  if (restoreFocus) ($('models-head').querySelector(`[data-sort="${columnMenuOpener}"]`) ?? $('models-head').querySelector('[data-sort]'))?.focus();
+  if (restoreFocus) ($('models-head').querySelector<HTMLElement>(`[data-sort="${columnMenuOpener}"]`) ?? $('models-head').querySelector<HTMLElement>('[data-sort]'))?.focus();
 }
 
 // Library filter bar above the model table (All, On this device, On the network, and Needs attention when > 0).
 export function renderModelFilters() {
   const attn = attentionTotal();
-  const strip = $('model-filters')?.closest('.model-filters');
+  const strip = $('model-filters')?.closest<HTMLElement>('.model-filters');
   if (strip) strip.hidden = attn === 0 && getState().modelFilter !== 'attention';
-  const filters = [
+  const filters: { filter: string; label: string; count: number; alert?: boolean }[] = [
     { filter: 'all', label: 'All', count: modelRows().length },
     { filter: 'local', label: 'On this device', count: modelRows().filter(MODEL_FILTERS.local).length },
     { filter: 'network', label: 'On the network', count: modelRows().filter(MODEL_FILTERS.network).length },
@@ -313,41 +313,41 @@ export function renderModelFilters() {
 export function mountModelTable() {
   update({ modelView: storedModelView() });
 
-  $('models-head').addEventListener('click', e => {
+  $('models-head').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     if (e.target.closest('#models-col-gear')) {
       const { right, bottom } = e.target.closest('#models-col-gear').getBoundingClientRect();
       return showColumnMenu(right - 180, bottom + 2, 'name');
     }
-    const key = e.target.closest('[data-sort]')?.dataset.sort;
+    const key = e.target.closest<HTMLElement>('[data-sort]')?.dataset.sort;
     if (!key) return;
     const descending = getState().modelView.sort === key ? !getState().modelView.descending : DESCENDING_FIRST_COLUMNS.has(key);
     changeModelView({ sort: key, descending });
   });
-  $('models-head').addEventListener('contextmenu', e => {
+  $('models-head').addEventListener('contextmenu', (e: MouseEvent & { target: HTMLElement }) => {
     e.preventDefault();
-    showColumnMenu(e.clientX, e.clientY, e.target.closest('[data-sort]')?.dataset.sort ?? '');
+    showColumnMenu(e.clientX, e.clientY, e.target.closest<HTMLElement>('[data-sort]')?.dataset.sort ?? '');
   });
   // The keyboard's way to the same menu: the context menu key, or Shift+F10.
-  $('models-head').addEventListener('keydown', e => {
+  $('models-head').addEventListener('keydown', (e: KeyboardEvent & { target: HTMLElement }) => {
     if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return;
     e.preventDefault();
     const { left, bottom } = e.target.getBoundingClientRect();
     showColumnMenu(left, bottom, e.target.dataset.sort);
   });
-  $('column-menu').addEventListener('change', e => {
+  $('column-menu').addEventListener('change', (e: Event & { target: HTMLInputElement }) => {
     const key = e.target.dataset.column;
     if (!key) return;
     changeModelView({ columns: e.target.checked ? [...getState().modelView.columns, key] : getState().modelView.columns.filter(shown => shown !== key) });
   });
-  $('column-menu').addEventListener('click', e => {
+  $('column-menu').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     if (e.target.closest('[data-reset-columns]')) {
       changeModelView({ columns: [...DEFAULT_MODEL_COLUMNS], sort: null, descending: false });
       hideColumnMenu(true);
     }
   });
 
-  $('model-filters').addEventListener('click', e => {
-    const filter = e.target.closest('[data-filter]')?.dataset.filter;
+  $('model-filters').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
+    const filter = e.target.closest<HTMLElement>('[data-filter]')?.dataset.filter;
     if (filter) switchView('models', filter);
   });
 }

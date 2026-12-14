@@ -39,7 +39,7 @@ export function renderConversations() {
 function editRow(id, mode, focus) {
   update({ rowEdit: mode === 'none' ? null : { id, mode } });
   renderConversations();
-  const target = $('conversations').querySelector(`[data-id="${CSS.escape(id)}"] ${focus}`);
+  const target = $('conversations').querySelector<HTMLInputElement>(`[data-id="${CSS.escape(id)}"] ${focus}`);
   target.focus();
   if (mode === 'rename') target.select();
 }
@@ -69,7 +69,7 @@ const CONVERSATION_ACTIONS = {
     chats.conversations.splice(chats.conversations.indexOf(conversation), 1);
     if (!chats.conversations.length) chats.conversations.push(newConversation(conversation));
     openConversation(currentChat()?.id ?? chats.conversations[0].id);
-    $('conversations').querySelector('[aria-current="true"]').focus();
+    $('conversations').querySelector<HTMLElement>('[aria-current="true"]').focus();
   },
 };
 
@@ -86,9 +86,9 @@ export function mountConversationList() {
   // A reply still arriving when the page closes is kept as far as it got.
   addEventListener('pagehide', saveChats);
 
-  $('conversations').addEventListener('click', e => {
-    const action = CONVERSATION_ACTIONS[e.target.closest('[data-act]')?.dataset.act];
-    const id = e.target.closest('[data-id]')?.dataset.id;
+  $('conversations').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
+    const action = CONVERSATION_ACTIONS[e.target.closest<HTMLElement>('[data-act]')?.dataset.act];
+    const id = e.target.closest<HTMLElement>('[data-id]')?.dataset.id;
     if (action) action(chats.conversations.find(c => c.id === id));
   });
   $('conversations').addEventListener('keydown', e => {
@@ -102,7 +102,7 @@ export function mountConversationList() {
     e.stopPropagation();
   });
   // Leaving the field keeps the name, and leaves the keyboard wherever it went.
-  $('conversations').addEventListener('focusout', e => {
+  $('conversations').addEventListener('focusout', (e: FocusEvent & { target: HTMLInputElement }) => {
     if (getState().rowEdit?.mode !== 'rename' || !e.target.matches('input')) return;
     storeName(e.target);
     update({ rowEdit: null });

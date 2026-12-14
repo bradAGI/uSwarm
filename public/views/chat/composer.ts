@@ -16,6 +16,20 @@ import { inFlight, NO_MODEL_NOTICE } from './conversation-list.ts';
 import { conversationChanged, drawReply, followNewText, renderComposer, renderSystemPrompt, renderThinkingSwitch } from './messages.ts';
 import { chatModel, sanitizeMaxTokens } from './model-picker.ts';
 
+// A reply as it is written into the conversation.
+interface ReplyMessage {
+  role: string;
+  content: string;
+  reasoning: string;
+  max_tokens: number;
+  thinking: boolean;
+  pending?: boolean;
+  live_tokens?: number;
+  live_tps?: number;
+  stopped?: boolean;
+  truncated?: boolean;
+}
+
 // What the owner is told when every peer refused a request for lack of credit.
 const creditNotice = (maxTokens, retry) => (retry
   ? `Not enough credit for a reply this long. A reply of up to ${maxTokens.toLocaleString()} tokens could cost more than the credit your peers extend to you; one of up to ${retry.toLocaleString()} fits.`
@@ -39,7 +53,7 @@ async function requestReply(conversation) {
     ...(conversation.thinking === false && { reasoning_effort: 'none' }),
     ...requestRouting(conversation, getState().node.route_sorts),
   };
-  const reply = { role: 'assistant', content: '', reasoning: '', max_tokens: maxTokens, thinking: conversation.thinking !== false, pending: true };
+  const reply: ReplyMessage = { role: 'assistant', content: '', reasoning: '', max_tokens: maxTokens, thinking: conversation.thinking !== false, pending: true };
   conversation.messages.push(reply);
   const stop = new AbortController();
   inFlight.set(conversation.id, stop);
@@ -79,19 +93,19 @@ async function requestReply(conversation) {
 
 function sendChat() {
   const conversation = currentChat();
-  const prompt = $('chat-prompt').value.trim();
+  const prompt = ($('chat-prompt') as HTMLTextAreaElement).value.trim();
   if (!prompt || inFlight.has(conversation.id)) return;
   if (getState().editingLastMessage) conversation.messages.length = lastUserIndex(conversation);
   update({ editingLastMessage: false });
   conversation.messages.push({ role: 'user', content: prompt });
-  $('chat-prompt').value = '';
+  ($('chat-prompt') as HTMLTextAreaElement).value = '';
   update({ pinnedToEnd: true });
   requestReply(conversation);
 }
 
 function stopEditing() {
   update({ editingLastMessage: false });
-  $('chat-prompt').value = '';
+  ($('chat-prompt') as HTMLTextAreaElement).value = '';
   renderComposer();
 }
 
@@ -104,12 +118,13 @@ const MESSAGE_ACTIONS = {
   },
   // The two ways out of a reply that was all thinking: room to finish, or no thinking at all.
   'retry-longer'(conversation, message) {
-    $('chat-max-tokens').value = 2 * message.max_tokens;
+    // The field takes the number as it is: the browser writes it as text.
+    ($('chat-max-tokens') as HTMLInputElement).value = (2 * message.max_tokens) as unknown as string;
     MESSAGE_ACTIONS.regenerate(conversation);
   },
   // A request refused for lack of credit, asked again for as long a reply as that credit holds.
   'retry-shorter'(conversation, message) {
-    $('chat-max-tokens').value = message.retry_max_tokens;
+    ($('chat-max-tokens') as HTMLInputElement).value = message.retry_max_tokens;
     MESSAGE_ACTIONS.regenerate(conversation);
   },
   'earn-credit': () => showEarnCredit(),
@@ -120,7 +135,7 @@ const MESSAGE_ACTIONS = {
   },
   edit(conversation, message) {
     update({ editingLastMessage: true });
-    $('chat-prompt').value = message.content;
+    ($('chat-prompt') as HTMLTextAreaElement).value = message.content;
     renderComposer();
     $('chat-prompt').focus();
   },
@@ -150,13 +165,13 @@ export function mountComposer() {
     update({ editingLastMessage: false });
     conversationChanged(conversation);
   });
-  $('chat-messages').addEventListener('click', e => {
+  $('chat-messages').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     const conversation = currentChat();
     const sample = e.target.closest('.sample-prompt');
-    const codeCopy = e.target.closest('.md-copy');
-    const action = e.target.closest('[data-act]');
-    const setup = e.target.closest('[data-setup]')?.dataset.setup;
-    const quickStartBtn = e.target.closest('[data-quick-start]');
+    const codeCopy = e.target.closest<HTMLElement>('.md-copy');
+    const action = e.target.closest<HTMLElement>('[data-act]');
+    const setup = e.target.closest<HTMLElement>('[data-setup]')?.dataset.setup;
+    const quickStartBtn = e.target.closest<HTMLButtonElement>('[data-quick-start]');
     const quickMagnetBtn = e.target.closest('[data-quick-magnet]');
     if (quickStartBtn) {
       const repo = quickStartBtn.dataset.quickStart;
@@ -175,7 +190,7 @@ export function mountComposer() {
         } catch (err) {
           quickStartBtn.disabled = false;
           quickStartBtn.textContent = '▶ Start & Chat';
-          openModal(`<h2>Could not start model</h2><p class="hint">${esc(err.message)}</p><div class="modal-actions"><button type="button" class="btn btn-primary" data-close>OK</button></div>`);
+          openModal(`<h2>Could not start model</h2><p class="hint">${esc(err.message)}</p><div class="modal-actions"><button type="button" class="btn btn-primary" data-close>OK</button></div>`, undefined);
         }
       })();
       return;
@@ -194,32 +209,32 @@ export function mountComposer() {
     }
     else if (setup === 'setup-share') openShareChooser();
     else if (sample) {
-      $('chat-prompt').value = sample.textContent;
+      ($('chat-prompt') as HTMLTextAreaElement).value = sample.textContent;
       sendChat();
     } else if (codeCopy) copyText(codeCopy, codeCopy.closest('.md-code').querySelector('code').textContent);
-    else if (action) MESSAGE_ACTIONS[action.dataset.act](conversation, conversation.messages[action.closest('[data-index]').dataset.index], action);
+    else if (action) MESSAGE_ACTIONS[action.dataset.act](conversation, conversation.messages[action.closest<HTMLElement>('[data-index]').dataset.index], action);
   });
-  $('chat-messages').addEventListener('scroll', e => {
+  $('chat-messages').addEventListener('scroll', (e: Event & { currentTarget: HTMLElement }) => {
     const { scrollHeight, scrollTop, clientHeight } = e.currentTarget;
     update({ pinnedToEnd: scrollHeight - scrollTop - clientHeight < 24 });
   });
   // The pane shrinks when the composer grows or the system prompt opens: the newest text stays in view.
   new ResizeObserver(followNewText).observe($('chat-messages'));
-  $('chat-system-toggle').addEventListener('click', e => {
+  $('chat-system-toggle').addEventListener('click', (e: MouseEvent & { currentTarget: HTMLElement }) => {
     const open = $('chat-system-row').hidden;
     $('chat-system-row').hidden = !open;
     e.currentTarget.setAttribute('aria-expanded', String(open));
     if (open) $('chat-system').focus();
   });
-  $('chat-route').addEventListener('change', e => {
+  $('chat-route').addEventListener('change', (e: Event & { target: HTMLSelectElement }) => {
     currentChat().route = e.target.value || null;
     saveChats();
   });
-  $('chat-thinking').addEventListener('change', e => {
+  $('chat-thinking').addEventListener('change', (e: Event & { target: HTMLInputElement }) => {
     currentChat().thinking = e.target.checked;
     saveChats();
   });
-  $('chat-system').addEventListener('input', e => {
+  $('chat-system').addEventListener('input', (e: Event & { target: HTMLTextAreaElement }) => {
     currentChat().system = e.target.value;
     saveChats();
     renderSystemPrompt();

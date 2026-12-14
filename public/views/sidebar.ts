@@ -107,7 +107,7 @@ export function renderNav() {
 
 function showPeersTopTab(tab) {
   peersTopTab = tab === 'leaderboard' ? 'leaderboard' : 'list';
-  for (const btn of $('peers-top-tabs').querySelectorAll('[data-peers-view]')) {
+  for (const btn of $('peers-top-tabs').querySelectorAll<HTMLElement>('[data-peers-view]')) {
     const active = btn.dataset.peersView === peersTopTab;
     btn.setAttribute('aria-selected', String(active));
     btn.tabIndex = active ? 0 : -1;
@@ -120,7 +120,7 @@ function showPeersTopTab(tab) {
 
 export function showCreditsTab(tab) {
   update({ creditsTab: tab === 'wallet' ? 'wallet' : 'activity' });
-  for (const btn of $('credits-tabs').querySelectorAll('[data-credits-tab]')) {
+  for (const btn of $('credits-tabs').querySelectorAll<HTMLElement>('[data-credits-tab]')) {
     const active = btn.dataset.creditsTab === getState().creditsTab;
     btn.setAttribute('aria-selected', String(active));
     btn.tabIndex = active ? 0 : -1;
@@ -152,7 +152,7 @@ export function renderCreditsKpi() {
 }
 
 function syncSearchInput() {
-  const input = $('list-search');
+  const input = $('list-search') as HTMLInputElement;
   if (getState().currentView === 'models') {
     input.value = getState().modelFilter === 'network' ? getState().exploreFilters.query : getState().modelsQuery;
     input.placeholder = getState().modelFilter === 'network' ? 'Search network models… (/)' : 'Filter library… (/)';
@@ -180,8 +180,8 @@ export function switchView(view, filter = getState().modelFilter) {
     const el = $(id);
     if (el) { el.textContent = ''; el.className = 'status-msg'; }
   }
-  for (const el of document.querySelectorAll('.view')) el.hidden = el.id !== `view-${view}`;
-  for (const el of document.querySelectorAll('#toolbar [data-views]')) el.hidden = !el.dataset.views.split(' ').includes(view);
+  for (const el of document.querySelectorAll<HTMLElement>('.view')) el.hidden = el.id !== `view-${view}`;
+  for (const el of document.querySelectorAll<HTMLElement>('#toolbar [data-views]')) el.hidden = !el.dataset.views.split(' ').includes(view);
   syncSearchInput();
   renderNav();
   if (!getState().node) return;
@@ -232,19 +232,19 @@ export const peersPaneControl = wirePaneSplitter('peers-splitter', 'peers-pane',
 
 // Wires this view's controls; app.js calls it once, in page order.
 export function mountSidebar() {
-  $('nav').addEventListener('click', e => {
-    const item = NAV[e.target.closest('[data-nav]')?.dataset.nav];
+  $('nav').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
+    const item = NAV[e.target.closest<HTMLElement>('[data-nav]')?.dataset.nav];
     if (!item) return;
     if (item.view === 'discover') update({ discoverWantedMode: false });
     switchView(item.view, item.filter);
   });
-  $('peers-top-tabs').addEventListener('click', e => {
-    const tab = e.target.closest('[data-peers-view]');
+  $('peers-top-tabs').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
+    const tab = e.target.closest<HTMLElement>('[data-peers-view]');
     if (tab) showPeersTopTab(tab.dataset.peersView);
   });
   wireTablistKeys($('peers-top-tabs'), tab => showPeersTopTab(tab.dataset.peersView));
-  $('credits-tabs').addEventListener('click', e => {
-    const tab = e.target.closest('[data-credits-tab]');
+  $('credits-tabs').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
+    const tab = e.target.closest<HTMLElement>('[data-credits-tab]');
     if (tab) showCreditsTab(tab.dataset.creditsTab);
   });
   wireTablistKeys($('credits-tabs'), tab => showCreditsTab(tab.dataset.creditsTab));
@@ -253,7 +253,7 @@ export function mountSidebar() {
     openDiscover();
   });
 
-  $('list-search').addEventListener('input', e => {
+  $('list-search').addEventListener('input', (e: Event & { target: HTMLInputElement }) => {
     const value = e.target.value;
     if (getState().currentView === 'models') {
       if (getState().modelFilter === 'network') changeExploreFilters({ query: value });

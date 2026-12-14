@@ -69,10 +69,10 @@ export function renderModelPicker() {
   $('chat-status').dataset.tone = selected ? (selected.local ? 'ok' : 'peer') : '';
 
   part('chat-route').html = ['<option value="">Balanced</option>', ...getState().node.route_sorts.map(sort => `<option value="${esc(sort)}">${esc(ROUTE_NAMES[sort] ?? sort)}</option>`)].join('');
-  $('chat-route').value = getState().node.route_sorts.includes(conversation.route) ? conversation.route : '';
+  ($('chat-route') as HTMLSelectElement).value = getState().node.route_sorts.includes(conversation.route) ? conversation.route : '';
   // A model on this device answers here first, whatever the route: there is no peer to choose.
   const here = !selected || selected.local;
-  $('chat-route').disabled = here;
+  ($('chat-route') as HTMLSelectElement).disabled = here;
   $('chat-route').parentElement.hidden = here;
   $('chat-route').title = here ? 'Answered by your own engine: no peer is chosen' : 'How the peer that answers is chosen';
 }
@@ -99,7 +99,7 @@ export function showModelMenu(open) {
 }
 
 export function sanitizeMaxTokens() {
-  const field = $('chat-max-tokens');
+  const field = $('chat-max-tokens') as HTMLInputElement;
   if (!field) return 2048;
   const rawMax = Math.floor(Number(field.value));
   const maxTokens = Number.isFinite(rawMax) && rawMax >= 1 ? rawMax : 2048;
@@ -120,14 +120,14 @@ export function mountModelPicker() {
     pop.hidden = nextHidden;
     $('chat-options-btn').setAttribute('aria-expanded', String(!pop.hidden));
   });
-  $('model-menu').addEventListener('click', e => {
-    const option = e.target.closest('[data-model-id]');
+  $('model-menu').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
+    const option = e.target.closest<HTMLElement>('[data-model-id]');
     if (!option) return;
     showModelMenu(false);
     selectChatModel(option.dataset.modelId);
   });
   // The path is read as the click was made: a row that redrew itself has left the page by now.
-  document.addEventListener('click', e => {
+  document.addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     if (!e.target.closest('.picker')) showModelMenu(false);
     if (!e.target.closest('.composer-opt-wrap')) {
       if (!$('chat-options-pop').hidden) sanitizeMaxTokens();
@@ -141,17 +141,17 @@ export function mountModelPicker() {
     if (!e.target.closest('.filter-pop')) closeFilterPopovers();
     if (!e.composedPath().some(el => el === $('chat-list') || el === $('chat-list-toggle'))) showConversationList(false);
   });
-  document.addEventListener('pointerdown', e => {
+  document.addEventListener('pointerdown', (e: PointerEvent & { target: HTMLElement }) => {
     if (e.button !== 0) return;
     if (!e.target.closest('#row-menu')) hideRowMenu(false);
     if (!e.target.closest('#pool-row-menu')) hidePoolRowMenu(false);
     if (!e.target.closest('#column-menu, #models-col-gear')) hideColumnMenu(false);
     if (!e.target.closest('#peer-column-menu, #peers-col-gear')) hidePeerColumnMenu(false);
   });
-  document.addEventListener('keydown', e => {
+  document.addEventListener('keydown', (e: KeyboardEvent & { target: HTMLElement }) => {
     if (e.key === '/' && (getState().currentView === 'models' || getState().currentView === 'peers' || getState().currentView === 'discover') && !e.target.closest('input, textarea, select, [contenteditable]')) {
       e.preventDefault();
-      const field = getState().currentView === 'discover' ? $('discover-search') : $('list-search');
+      const field = (getState().currentView === 'discover' ? $('discover-search') : $('list-search')) as HTMLInputElement;
       field.focus();
       field.select();
     }

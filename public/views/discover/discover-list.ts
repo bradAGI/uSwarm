@@ -223,7 +223,7 @@ export async function openDiscover(repo = '', revision = 'main') {
   if (repo) {
     update({ discoverQuery: repo.trim() });
     update({ discoverFormat: 'all' });
-    $('discover-search').value = getState().discoverQuery;
+    ($('discover-search') as HTMLInputElement).value = getState().discoverQuery;
     update({ discoverSelected: getState().discoverQuery.toLowerCase() });
     update({ discoverTab: 'files' });
   }
@@ -240,7 +240,18 @@ export async function openDiscover(repo = '', revision = 'main') {
   }
 }
 
-export async function startDiscoverPull({ repo, revision = 'main', file = null, swarmModelId = null, button = null, autoStart = true, autoShare = false }) {
+// A pull from the swarm names the model's id and may name no repository.
+interface DiscoverPull {
+  repo?: string;
+  revision?: string;
+  file?: string;
+  swarmModelId?: string;
+  button?: HTMLButtonElement;
+  autoStart?: boolean;
+  autoShare?: boolean;
+}
+
+export async function startDiscoverPull({ repo, revision = 'main', file = null, swarmModelId = null, button = null, autoStart = true, autoShare = false }: DiscoverPull) {
   update({ discoverError: '' });
   update({ discoverNotice: '' });
   if (button) button.disabled = true;
@@ -333,9 +344,9 @@ function mergeLiveSwarmIntoDiscover() {
 
 export function renderDiscover() {
   mergeLiveSwarmIntoDiscover();
-  $('discover-source').value = getState().discoverSource;
-  $('discover-format').value = getState().discoverFormat;
-  $('discover-sort').value = getState().discoverSort;
+  ($('discover-source') as HTMLSelectElement).value = getState().discoverSource;
+  ($('discover-format') as HTMLSelectElement).value = getState().discoverFormat;
+  ($('discover-sort') as HTMLSelectElement).value = getState().discoverSort;
   $('discover-sort').parentElement.hidden = getState().discoverWantedMode || getState().discoverSource === 'swarm';
   const wantedN = getState().node?.wanted?.length ?? 0;
   $('discover-wanted-count').textContent = String(wantedN);
@@ -353,7 +364,7 @@ export function renderDiscover() {
     return;
   }
   $('wanted-empty').hidden = true;
-  const pfBtn = $('discover-pf-sync');
+  const pfBtn = $('discover-pf-sync') as HTMLButtonElement;
   if (pfBtn && getState().node?.pirateface) {
     const pf = getState().node.pirateface;
     pfBtn.disabled = pf.status === 'syncing';

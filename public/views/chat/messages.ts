@@ -129,7 +129,7 @@ export function followNewText() {
 }
 
 // The models of this device, one per name: sharing is chosen by name.
-export const localModels = () => [...new Map(getState().node.engines.flatMap(engine => engine.models).map(model => [model.name, model])).values()];
+export const localModels = () => [...new Map<string, any>(getState().node.engines.flatMap(engine => engine.models).map(model => [model.name, model])).values()];
 
 // The steps from a new node to one that serves peers and is served by them, from what the node
 // says now: each `done`, the first that is not `now`, and the rest `todo`.
@@ -266,7 +266,7 @@ function renderChatMessages() {
   }
   drawnParts.delete('chat-messages');
   container.innerHTML = conversation.messages.map((message, index) => messageHtml(conversation, message, index)).join('');
-  for (const article of container.querySelectorAll('.chat-message.assistant')) drawReply(article, conversation.messages[article.dataset.index]);
+  for (const article of container.querySelectorAll<HTMLElement>('.chat-message.assistant')) drawReply(article, conversation.messages[article.dataset.index]);
   followNewText();
 }
 
@@ -280,12 +280,12 @@ export function renderComposer() {
 
 // Whether the open conversation lets a thinking model think; conversations from before the switch do.
 export function renderThinkingSwitch() {
-  $('chat-thinking').checked = currentChat().thinking !== false;
+  ($('chat-thinking') as HTMLInputElement).checked = currentChat().thinking !== false;
 }
 
 export function renderSystemPrompt() {
   const { system } = currentChat();
-  if ($('chat-system').value !== system) $('chat-system').value = system;
+  if (($('chat-system') as HTMLTextAreaElement).value !== system) ($('chat-system') as HTMLTextAreaElement).value = system;
   $('chat-system-toggle').toggleAttribute('data-set', system.trim() !== '');
 }
 

@@ -18,7 +18,7 @@ const SHARING_LABELS = {
 };
 
 export function renderSharingControl() {
-  const button = $('toggle-sharing');
+  const button = $('toggle-sharing') as HTMLButtonElement;
   const label = $('toggle-sharing-label');
   if (getState().node.moderation.error) {
     button.className = 'btn btn-warn';
@@ -61,7 +61,7 @@ async function toggleSharingAction() {
     $('s-moderation_model').focus();
     return;
   }
-  const button = $('toggle-sharing');
+  const button = $('toggle-sharing') as HTMLButtonElement;
   button.disabled = true;
   try {
     await toggleNodeSharing();

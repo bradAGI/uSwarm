@@ -43,8 +43,8 @@ async function startPirateFaceDownload({ repo = null, magnet = null, filename = 
 
 // Wires this view's controls; app.js calls it once, in page order.
 export function mountDiscoverControls() {
-  $('discover-head').addEventListener('click', e => {
-    const key = e.target.closest('[data-discover-sort]')?.dataset.discoverSort;
+  $('discover-head').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
+    const key = e.target.closest<HTMLElement>('[data-discover-sort]')?.dataset.discoverSort;
     if (!key) return;
     update({ discoverView: nextSort(getState().discoverView, key, DISCOVER_DESCENDING_FIRST) });
     storage.write(DISCOVER_VIEW_KEY, getState().discoverView);
@@ -58,13 +58,13 @@ export function mountDiscoverControls() {
     }
     renderDiscover();
   });
-  $('discover-source').addEventListener('change', e => {
+  $('discover-source').addEventListener('change', (e: Event & { target: HTMLSelectElement }) => {
     update({ discoverWantedMode: false });
     update({ discoverSource: e.target.value });
     update({ discoverSelected: null });
     loadDiscover();
   });
-  $('discover-format').addEventListener('change', e => {
+  $('discover-format').addEventListener('change', (e: Event & { target: HTMLSelectElement }) => {
     update({ discoverWantedMode: false });
     update({ discoverFormat: e.target.value });
     update({ discoverSelected: null });
@@ -74,7 +74,7 @@ export function mountDiscoverControls() {
     update({ discoverWantedMode: !getState().discoverWantedMode });
     renderDiscover();
   });
-  $('discover-sort').addEventListener('change', e => {
+  $('discover-sort').addEventListener('change', (e: Event & { target: HTMLSelectElement }) => {
     update({ discoverSort: e.target.value });
     update({ discoverView: (getState().discoverSort === 'seeders' || getState().discoverSort === 'leechers')
       ? { sort: getState().discoverSort, descending: true }
@@ -83,23 +83,23 @@ export function mountDiscoverControls() {
     loadDiscover();
   });
   $('discover-go').addEventListener('click', () => {
-    update({ discoverQuery: $('discover-search').value.trim() });
+    update({ discoverQuery: ($('discover-search') as HTMLInputElement).value.trim() });
     update({ discoverRevision: 'main' });
     update({ discoverSelected: null });
     loadDiscover();
   });
   $('discover-search').addEventListener('keydown', e => {
     if (e.key !== 'Enter') return;
-    update({ discoverQuery: $('discover-search').value.trim() });
+    update({ discoverQuery: ($('discover-search') as HTMLInputElement).value.trim() });
     update({ discoverRevision: 'main' });
     update({ discoverSelected: null });
     loadDiscover();
   });
 
-  $('discover-more').addEventListener('click', e => {
-    if (e.target.closest('#discover-load-more')) loadMoreDiscover();
+  $('discover-more').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
+    if (e.target.closest<HTMLElement>('#discover-load-more')) loadMoreDiscover();
   });
-  $('discover-scroll').addEventListener('scroll', e => {
+  $('discover-scroll').addEventListener('scroll', (e: Event & { currentTarget: HTMLElement }) => {
     if (getState().discoverWantedMode || getState().discoverLoading || getState().discoverLoadingMore || !getState().discoverHasMore) return;
     const el = e.currentTarget;
     if (el.scrollTop + el.clientHeight >= el.scrollHeight - 240) loadMoreDiscover();
@@ -107,7 +107,7 @@ export function mountDiscoverControls() {
 
   $('discover-paste-magnet')?.addEventListener('click', () => openPasteMagnetDialog());
   $('discover-pf-sync').addEventListener('click', async () => {
-    const btn = $('discover-pf-sync');
+    const btn = $('discover-pf-sync') as HTMLButtonElement;
     btn.disabled = true;
     btn.innerHTML = `${MAGNET_ICO} <span>Syncing magnets…</span>`;
     update({ discoverError: null });
@@ -127,18 +127,18 @@ export function mountDiscoverControls() {
       btn.disabled = false;
     }
   });
-  $('discover-tbody').addEventListener('click', e => {
-    const cancel = e.target.closest('[data-download-cancel]');
+  $('discover-tbody').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
+    const cancel = e.target.closest<HTMLElement>('[data-download-cancel]');
     if (cancel) return modelDownloadAction('/api/models/download/cancel', cancel.dataset.downloadCancel, cancel);
-    const pfMag = e.target.closest('[data-discover-pf-magnet]');
+    const pfMag = e.target.closest<HTMLButtonElement>('[data-discover-pf-magnet]');
     if (pfMag) return startPirateFaceDownload({ magnet: pfMag.dataset.discoverPfMagnet, button: pfMag });
-    const pfRepo = e.target.closest('[data-discover-pf-repo]');
+    const pfRepo = e.target.closest<HTMLButtonElement>('[data-discover-pf-repo]');
     if (pfRepo) return startPirateFaceDownload({ repo: pfRepo.dataset.discoverPfRepo, button: pfRepo });
-    const p2p = e.target.closest('[data-discover-p2p]');
+    const p2p = e.target.closest<HTMLButtonElement>('[data-discover-p2p]');
     if (p2p) return startDiscoverPull({ swarmModelId: p2p.dataset.discoverP2p, repo: p2p.dataset.discoverRepo || null, button: p2p });
-    const pull = e.target.closest('[data-discover-pull]');
+    const pull = e.target.closest<HTMLButtonElement>('[data-discover-pull]');
     if (pull) return startDiscoverPull({ repo: pull.dataset.discoverPull, button: pull });
-    const inspectBtn = e.target.closest('[data-discover-inspect]');
+    const inspectBtn = e.target.closest<HTMLElement>('[data-discover-inspect]');
     if (inspectBtn) {
       update({ discoverSelected: inspectBtn.dataset.discoverInspect.toLowerCase() });
       update({ discoverRevision: 'main' });
@@ -149,7 +149,7 @@ export function mountDiscoverControls() {
       renderDiscover();
       return;
     }
-    const tr = e.target.closest('tr[data-dkey]');
+    const tr = e.target.closest<HTMLElement>('tr[data-dkey]');
     if (!tr) return;
     update({ discoverSelected: tr.dataset.dkey });
     update({ discoverRevision: 'main' });
@@ -191,8 +191,8 @@ export function mountDiscoverControls() {
     renderDiscover();
     $('discover-tbody').querySelector(`tr[data-dkey="${CSS.escape(getState().discoverSelected)}"]`)?.scrollIntoView({ block: 'nearest' });
   });
-  $('discover-tabs').addEventListener('click', e => {
-    const tab = e.target.closest('[data-dtab]');
+  $('discover-tabs').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
+    const tab = e.target.closest<HTMLElement>('[data-dtab]');
     if (!tab) return;
     update({ discoverTab: tab.dataset.dtab });
     discoverPaneControl.expand();
@@ -203,31 +203,31 @@ export function mountDiscoverControls() {
     discoverPaneControl.expand();
     renderDiscoverDetail();
   });
-  $('discover-detail').addEventListener('click', async e => {
-    const pfMag = e.target.closest('[data-discover-pf-magnet]');
+  $('discover-detail').addEventListener('click', async (e: MouseEvent & { target: HTMLElement }) => {
+    const pfMag = e.target.closest<HTMLButtonElement>('[data-discover-pf-magnet]');
     if (pfMag) return startPirateFaceDownload({ magnet: pfMag.dataset.discoverPfMagnet, button: pfMag });
-    const pfRepo = e.target.closest('[data-discover-pf-repo]');
+    const pfRepo = e.target.closest<HTMLButtonElement>('[data-discover-pf-repo]');
     if (pfRepo) return startPirateFaceDownload({ repo: pfRepo.dataset.discoverPfRepo, button: pfRepo });
-    const poolRepo = e.target.closest('[data-discover-pool]')?.dataset.discoverPool;
+    const poolRepo = e.target.closest<HTMLElement>('[data-discover-pool]')?.dataset.discoverPool;
     if (poolRepo) {
       addPoolModel(poolRepo, getState().node?.settings?.pipeline_swarm || 'auto');
       await saveCluster({ pipeline_model_dir: poolRepo });
       switchView('pool');
       return;
     }
-    const filesSort = e.target.closest('[data-files-sort]');
+    const filesSort = e.target.closest<HTMLElement>('[data-files-sort]');
     if (filesSort) {
       update({ filesView: nextSort(getState().filesView, filesSort.dataset.filesSort, FILES_DESCENDING_FIRST) });
       renderDiscoverDetail();
       return;
     }
-    const copy = e.target.closest('[data-copy]');
+    const copy = e.target.closest<HTMLElement>('[data-copy]');
     if (copy) return copyText(copy, copy.dataset.copy);
-    const startManaged = e.target.closest('[data-managed-start]');
+    const startManaged = e.target.closest<HTMLElement>('[data-managed-start]');
     if (startManaged) return managedEngineAction('/api/managed-engine/start', { model_path: startManaged.dataset.managedStart }, startManaged);
-    const cancel = e.target.closest('[data-download-cancel]');
+    const cancel = e.target.closest<HTMLElement>('[data-download-cancel]');
     if (cancel) return modelDownloadAction('/api/models/download/cancel', cancel.dataset.downloadCancel, cancel);
-    const dlLimit = e.target.closest('[data-dl-speed-limit]');
+    const dlLimit = e.target.closest<HTMLElement>('[data-dl-speed-limit]');
     if (dlLimit) {
       return promptTorrentLimits(
         dlLimit,
@@ -236,20 +236,20 @@ export function mountDiscoverControls() {
         Number(dlLimit.dataset.dlCurUl) || null,
       );
     }
-    const dlSeed = e.target.closest('[data-dl-toggle-seed]');
+    const dlSeed = e.target.closest<HTMLElement>('[data-dl-toggle-seed]');
     if (dlSeed) {
       const key = dlSeed.dataset.dlToggleSeed;
       const enable = dlSeed.dataset.dlSeedEnable === '1';
       const match = allModels().find(m => m.local && (m.name === key || m.repository === key || m.converted_from === key));
       return setModelSeeding(dlSeed, match ?? { name: key }, enable);
     }
-    const dismiss = e.target.closest('[data-download-dismiss]');
+    const dismiss = e.target.closest<HTMLElement>('[data-download-dismiss]');
     if (dismiss) return modelDownloadAction('/api/models/download/dismiss', dismiss.dataset.downloadDismiss, dismiss);
-    const inspectHf = e.target.closest('[data-discover-inspect-hf]');
+    const inspectHf = e.target.closest<HTMLElement>('[data-discover-inspect-hf]');
     if (inspectHf) return inspectDiscoverRepo(inspectHf.dataset.discoverInspectHf, getState().discoverRevision, true);
-    const retry = e.target.closest('[data-discover-retry]');
+    const retry = e.target.closest<HTMLElement>('[data-discover-retry]');
     if (retry) return inspectDiscoverRepo(retry.dataset.discoverRetry, getState().discoverRevision, true);
-    const find = e.target.closest('[data-discover-find]');
+    const find = e.target.closest<HTMLButtonElement>('[data-discover-find]');
     if (find) {
       find.disabled = true;
       try {
@@ -265,9 +265,9 @@ export function mountDiscoverControls() {
       }
       return;
     }
-    const p2p = e.target.closest('[data-discover-p2p]');
+    const p2p = e.target.closest<HTMLButtonElement>('[data-discover-p2p]');
     if (p2p) return startDiscoverPull({ swarmModelId: p2p.dataset.discoverP2p, button: p2p });
-    const runLocal = e.target.closest('[data-discover-run]');
+    const runLocal = e.target.closest<HTMLElement>('[data-discover-run]');
     if (runLocal) {
       managedEngineAction('/api/managed-engine/start', { model_path: runLocal.dataset.discoverRun }, runLocal).then(() => {
         update({ discoverNotice: 'Model is running on built-in llama-server — ready in Chat and Models.' });
@@ -275,7 +275,7 @@ export function mountDiscoverControls() {
       });
       return;
     }
-    const pullFile = e.target.closest('[data-discover-pull-file]');
+    const pullFile = e.target.closest<HTMLButtonElement>('[data-discover-pull-file]');
     if (pullFile) {
       return startDiscoverPull({
         repo: pullFile.dataset.discoverRepo,
@@ -284,7 +284,7 @@ export function mountDiscoverControls() {
         button: pullFile,
       });
     }
-    const pull = e.target.closest('[data-discover-pull]');
+    const pull = e.target.closest<HTMLButtonElement>('[data-discover-pull]');
     if (pull) {
       return startDiscoverPull({
         repo: pull.dataset.discoverPull,
@@ -294,12 +294,12 @@ export function mountDiscoverControls() {
     }
   });
 
-  $('wanted-tbody').addEventListener('click', e => {
-    const copy = e.target.closest('[data-copy]');
+  $('wanted-tbody').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
+    const copy = e.target.closest<HTMLElement>('[data-copy]');
     if (copy) return copyText(copy, copy.dataset.copy);
-    const find = e.target.closest('[data-find-dht]');
+    const find = e.target.closest<HTMLElement>('[data-find-dht]');
     if (find) return findOnDht(find.dataset.findDht, find);
-    const pull = e.target.closest('[data-pull-hf-repo]');
+    const pull = e.target.closest<HTMLElement>('[data-pull-hf-repo]');
     if (pull) return openDiscover(pull.dataset.pullHfRepo, pull.dataset.pullHfRev);
   });
 }

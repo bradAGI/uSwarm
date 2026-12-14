@@ -79,7 +79,7 @@ export function showRowMenu(x, y, row) {
   menu.hidden = false;
   menu.style.left = `${Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 4))}px`;
   menu.style.top = `${Math.max(4, Math.min(y, innerHeight - menu.offsetHeight - 4))}px`;
-  menu.querySelector('[role="menuitem"]')?.focus();
+  menu.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
 }
 
 export async function deleteLocalModelAction({ modelId = null, path = null, label = 'this model', sizeBytes = 0, button = null } = {}) {
@@ -117,10 +117,10 @@ export async function deleteLocalModelAction({ modelId = null, path = null, labe
 export function mountRowMenu() {
   $('row-menu').addEventListener('keydown', e => {
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
-    const items = [...$('row-menu').querySelectorAll('[role="menuitem"]')];
+    const items = [...$('row-menu').querySelectorAll<HTMLElement>('[role="menuitem"]')];
     if (!items.length) return;
     e.preventDefault();
-    const at = items.indexOf(document.activeElement);
+    const at = items.indexOf(document.activeElement as HTMLElement);
     const next = {
       ArrowDown: items[(at + 1) % items.length],
       ArrowUp: items.at(at <= 0 ? -1 : at - 1),
@@ -130,8 +130,8 @@ export function mountRowMenu() {
     next?.focus();
   });
 
-  $('row-menu').addEventListener('click', e => {
-    const item = e.target.closest('[data-row-act]');
+  $('row-menu').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
+    const item = e.target.closest<HTMLElement>('[data-row-act]');
     if (!item) return hideRowMenu(false);
     const row = selectedRow();
     hideRowMenu(false);
@@ -175,8 +175,8 @@ export function mountRowMenu() {
     }
   });
 
-  document.addEventListener('click', e => {
-    const btn = e.target.closest('[data-delete-model-id], [data-delete-model-path]');
+  document.addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
+    const btn = e.target.closest<HTMLButtonElement>('[data-delete-model-id], [data-delete-model-path]');
     if (!btn) return;
     deleteLocalModelAction({
       modelId: btn.dataset.deleteModelId || null,

@@ -13,7 +13,7 @@ import { discoverDownloadFor, discoverFilesCache, selectedDiscoverItem } from '.
 export function renderDiscoverDetail() {
   const activeCount = (getState().node?.downloads ?? []).filter(isActiveDownload).length + (getState().node?.transfers ?? []).length;
   $('discover-transfers-tab').textContent = activeCount ? `Downloads (${activeCount})` : 'Downloads';
-  for (const tab of $('discover-tabs').querySelectorAll('[data-dtab]')) {
+  for (const tab of $('discover-tabs').querySelectorAll<HTMLElement>('[data-dtab]')) {
     const active = tab.dataset.dtab === getState().discoverTab;
     tab.setAttribute('aria-selected', String(active));
     tab.tabIndex = active ? 0 : -1;

@@ -19,7 +19,7 @@ export const UNKNOWN_LICENSE = 'unknown';
 
 const levelName = level => ({ [OTHER_LEVEL]: 'Other', [UNKNOWN_LEVEL]: 'Not stated' })[level] ?? level.toUpperCase();
 const gigabytes = bytes => `${bytes / BYTES_PER_GB} GB`;
-const sizeBucketName = ({ min, max }) => (min === undefined ? `Under ${gigabytes(max)}` : max === undefined ? `Over ${gigabytes(min)}` : `${gigabytes(min)} to ${gigabytes(max)}`);
+const sizeBucketName = ({ min, max }: { min?: number; max?: number }) => (min === undefined ? `Under ${gigabytes(max)}` : max === undefined ? `Over ${gigabytes(min)}` : `${gigabytes(min)} to ${gigabytes(max)}`);
 const checkbox = (attributes, checked, label) => `<label><input type="checkbox" ${attributes}${checked ? ' checked' : ''}>${label}</label>`;
 export const connectionsKnown = () => getState().node.peers.some(peer => Object.hasOwn(peer, 'connection'));
 export const licenseFactText = terms => (terms.license === UNKNOWN_LICENSE
@@ -27,7 +27,7 @@ export const licenseFactText = terms => (terms.license === UNKNOWN_LICENSE
   : `${esc(terms.license)}. Sharing: ${PERMISSIONS[terms.sharing].toLowerCase()}. Paid serving: ${PERMISSIONS[terms.paid_serving].toLowerCase()}`);
 
 export function closeFilterPopovers(exceptId = '') {
-  for (const menu of $('network-filters').querySelectorAll('.filter-pop-menu')) {
+  for (const menu of $('network-filters').querySelectorAll<HTMLElement>('.filter-pop-menu')) {
     const keep = menu.id === exceptId;
     menu.hidden = !keep;
     const btn = $('network-filters').querySelector(`[data-pop="${menu.id}"]`);
@@ -35,24 +35,27 @@ export function closeFilterPopovers(exceptId = '') {
   }
 }
 
+// The price slider is given numbers, which the browser writes as text.
+type NumberSlider = Omit<HTMLInputElement, 'max' | 'value'> & { max: string | number; value: string | number };
+
 export function renderNetworkFilters() {
-  part('explore-capabilities').html = catalogCapabilities(getState().catalog).map(capability =>
+  part('explore-capabilities').html = catalogCapabilities(getState().catalog).map((capability: string) =>
     checkbox(`data-capability="${esc(capability)}"`, getState().exploreFilters.capabilities.includes(capability), CAPABILITY_NAMES[capability] ?? esc(capability))).join('') || '<span class="muted">None listed</span>';
   part('explore-sizes').html = SIZE_BUCKETS.map(bucket => checkbox(`data-size="${bucket.key}"`, getState().exploreFilters.sizes.includes(bucket.key), sizeBucketName(bucket))).join('');
   part('explore-quantizations').html = catalogQuantizations(getState().catalog).map(level =>
     checkbox(`data-quantization="${esc(level)}"`, getState().exploreFilters.quantizations.includes(level), levelName(level))).join('') || '<span class="muted">None listed</span>';
   const highest = highestOutputPrice(getState().catalog);
-  const slider = $('explore-price');
+  const slider = $('explore-price') as unknown as NumberSlider;
   slider.max = highest;
   slider.value = Math.min(getState().exploreFilters.maxOutputPrice ?? highest, highest);
   $('explore-price-value').textContent = getState().exploreFilters.maxOutputPrice === null ? 'Any' : `Up to ${compactCredits(getState().exploreFilters.maxOutputPrice)}`;
-  for (const box of $('network-filters').querySelectorAll('[data-flag]')) {
+  for (const box of $('network-filters').querySelectorAll<HTMLInputElement>('[data-flag]')) {
     box.checked = getState().exploreFilters[box.dataset.flag];
-    const pill = box.closest('.filter-pill');
+    const pill = box.closest<HTMLElement>('.filter-pill');
     if (pill) pill.dataset.active = String(box.checked);
   }
   const setPopLabel = (id, base, active) => {
-    const btn = $('network-filters').querySelector(`[data-pop="${id}"]`);
+    const btn = $('network-filters').querySelector<HTMLElement>(`[data-pop="${id}"]`);
     if (!btn) return;
     btn.dataset.active = String(Boolean(active));
     btn.textContent = active ? `${base}: ${active} ▾` : `${base} ▾`;
@@ -74,8 +77,8 @@ export function changeExploreFilters(change) {
 
 // Wires this view's controls; app.js calls it once, in page order.
 export function mountNetworkFilters() {
-  $('network-filters').addEventListener('click', e => {
-    const pop = e.target.closest('[data-pop]');
+  $('network-filters').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
+    const pop = e.target.closest<HTMLElement>('[data-pop]');
     if (pop) {
       const id = pop.dataset.pop;
       const opening = $(id).hidden;
@@ -89,14 +92,14 @@ export function mountNetworkFilters() {
       }
       return;
     }
-    const sort = e.target.closest('#explore-sorts [data-sort]')?.dataset.sort;
+    const sort = e.target.closest<HTMLElement>('#explore-sorts [data-sort]')?.dataset.sort;
     if (sort) {
       update({ exploreSort: sort });
       if (getState().modelView.sort) changeModelView({ sort: null, descending: false });
       else renderModels();
     }
   });
-  $('network-filters').addEventListener('input', e => {
+  $('network-filters').addEventListener('input', (e: Event & { target: HTMLInputElement }) => {
     const box = e.target;
     if (box.id === 'explore-price') {
       const price = Number(box.value);
@@ -109,7 +112,7 @@ export function mountNetworkFilters() {
     else if (box.dataset.flag) changeExploreFilters({ [box.dataset.flag]: box.checked });
   });
   $('explore-clear').addEventListener('click', () => {
-    $('list-search').value = '';
+    ($('list-search') as HTMLInputElement).value = '';
     closeFilterPopovers();
     changeExploreFilters({ ...DEFAULT_FILTERS });
   });
