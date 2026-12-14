@@ -14,7 +14,7 @@ import {
   compareVersions,
   isAllowedReleaseUrl,
   parseMacFeed,
-} from '../../desktop/mac-updater.js';
+} from '../../desktop/updates/mac-updater.js';
 import { ALONE, scratchDir, startNode } from './helpers.js';
 
 const sha512Base64 = buf => createHash('sha512').update(buf).digest('base64');

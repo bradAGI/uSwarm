@@ -118,7 +118,7 @@ lib/               shared by the node and, where STATIC_FILES lists a file, the 
   economy/         credits, pricing, receipts, standing, spot-check, provider-score, money*, activity*
   models/          listings*, quantization*, model-name*, standard-copy*, model-status*
   ui/              conversations*, explore*, html*, markdown*, model-view*, table-sort*
-desktop/           main, menus, updates, mac-updater (Electron shell)
+desktop/           main.js (composition root), lifecycle/ (environment, process-setup, shutdown), window/ (main-window, window-security), system/ (external-links, shell-bridge), menus/ (app-menus), updates/ (app-updates, mac-updater)
 public/            index.html, app.js, boot.js, icon.svg, images/
 tests/
   js/              the node:test suites, one per module, and helpers.js
