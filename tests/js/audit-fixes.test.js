@@ -6,11 +6,11 @@ import { writeFile } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { join } from 'node:path';
 
-import { promptTokenBound } from '../../lib/credits.js';
-import { createSigner, createVerifier, generateKeyPair, identityFrom, importPeerKey, newNonce } from '../../lib/identity.js';
-import { WireSession } from '../../lib/peer-wire.js';
-import { Reply, parseFrame, parseMessage } from '../../lib/protocol.js';
-import { sseEvents } from '../../lib/sse.js';
+import { promptTokenBound } from '../../lib/economy/credits.js';
+import { createSigner, createVerifier, generateKeyPair, identityFrom, importPeerKey, newNonce } from '../../lib/protocol/identity.js';
+import { WireSession } from '../../lib/protocol/peer-wire.js';
+import { Reply, parseFrame, parseMessage } from '../../lib/protocol/protocol.js';
+import { sseEvents } from '../../lib/protocol/sse.js';
 import { Accounting } from '../../server/economy/accounting.js';
 import { ApiKeys, ApiKeyError } from '../../server/http/api-keys.js';
 import { Pairing, pairProof } from '../../server/cluster/cluster.js';

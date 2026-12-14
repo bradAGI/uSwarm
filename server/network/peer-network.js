@@ -1,19 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 
-import { billedRequest, longestReplyWithin, worstCaseTokens } from '../../lib/credits.js';
-import { newNonce } from '../../lib/identity.js';
-import { meetsPrecision } from '../../lib/listings.js';
+import { billedRequest, longestReplyWithin, worstCaseTokens } from '../../lib/economy/credits.js';
+import { newNonce } from '../../lib/protocol/identity.js';
+import { meetsPrecision } from '../../lib/models/listings.js';
 import {
   basePrice, boundedMultiplier, cheaperFirst, cost, farAboveTypical, median, postedPrice, samePrice, steppedMultiplier, suggestedPrice, typicalPrice, withinPriceLimit,
-} from '../../lib/pricing.js';
+} from '../../lib/economy/pricing.js';
 import {
   BUSY_REFUSAL, CAPABILITIES, CAPABILITY_REFUSAL, CONTENT_REFUSAL, COUNTERSIGN_REFUSAL, CREDIT_REFUSAL, DEFAULT_ROUTE, IMAGES_REFUSAL, PRICE_REFUSAL, Reply,
   UNMETERED_REFUSAL, capabilitiesNeeded, deltaFits, wireDeltas,
-} from '../../lib/protocol.js';
-import { afterFailure, afterSuccess, firstTokenMs, replySpeed, routeProviders, successRate, tokensPerSecond } from '../../lib/provider-score.js';
-import { SERVICES } from '../../lib/model-status.js';
-import { receiptId } from '../../lib/receipts.js';
+} from '../../lib/protocol/protocol.js';
+import { afterFailure, afterSuccess, firstTokenMs, replySpeed, routeProviders, successRate, tokensPerSecond } from '../../lib/economy/provider-score.js';
+import { SERVICES } from '../../lib/models/model-status.js';
+import { receiptId } from '../../lib/economy/receipts.js';
 import { PUBLIC_CHANNEL } from './discovery.js';
 import { modelIdOf, publicName } from '../engines/engine-registry.js';
 import { licenseKey, termsOf } from '../models/license-terms.js';

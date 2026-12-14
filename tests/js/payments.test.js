@@ -10,7 +10,7 @@ import { authorizationTypes } from '@x402/evm';
 import { isHash, toHex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 
-import { generateKeyPair, identityFrom } from '../../lib/identity.js';
+import { generateKeyPair, identityFrom } from '../../lib/protocol/identity.js';
 import {
   PaymentBuyer, PaymentError, PaymentJournal, PaymentProvider, chainHead, findSettlement, remoteFacilitator, seenOnChain, selfFacilitator,
 } from '../../server/payments/payments.js';

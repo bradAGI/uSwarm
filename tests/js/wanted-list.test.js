@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { MAX_WANTED_MODELS } from '../../lib/protocol.js';
+import { MAX_WANTED_MODELS } from '../../lib/protocol/protocol.js';
 import { modelIdOf } from '../../server/engines/engine-registry.js';
 import { WANTED_MIN_GAP_MS, WANTED_TTL_MS, WantedList } from '../../server/network/wanted-list.js';
 import { CHAT, joinAsPeer, request, startNode, startRelay, stateWhen } from './helpers.js';

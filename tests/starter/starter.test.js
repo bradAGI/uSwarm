@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 
 import { _electron as electron } from 'playwright';
 
-import { sseEvents } from '../../lib/sse.js';
+import { sseEvents } from '../../lib/protocol/sse.js';
 import { startApp } from '../../server/app.js';
 import { STARTER_MODELS } from '../../server/engines/starter-data.js';
 import { offeredModels } from '../../server/engines/starter.js';

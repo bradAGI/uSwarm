@@ -27,7 +27,7 @@ import { homedir, networkInterfaces, tmpdir, totalmem } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { generateEphemeralTlsCert } from '../../lib/ephemeral-tls.js';
+import { generateEphemeralTlsCert } from '../../lib/protocol/ephemeral-tls.js';
 import { ClusterError } from '../cluster/cluster-programs.ts';
 import { validateRevision } from '../models/hf-download.js';
 import { isRepoId } from '../models/hf-snapshot.js';

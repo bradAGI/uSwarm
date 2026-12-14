@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { TOKEN_DECIMALS, toBaseUnits, typedCredits } from '../lib/money.js';
+import { TOKEN_DECIMALS, toBaseUnits, typedCredits } from '../lib/economy/money.js';
 import { startApp } from './app.js';
 import { InvalidSettingsError } from './config/settings-store.js';
 

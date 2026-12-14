@@ -1,26 +1,26 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { esc } from '../../lib/html.js';
-import { ACTIVITY_PERIODS, activityRows, dayOf, summarize } from '../../lib/activity.js';
-import { IMAGE_PROMPT_TOKENS, billedPromptTokens, billedRequest, billedTokens, interruptedTokens, longestReplyWithin, promptTokenBound, textTokenBound, worstCaseTokens } from '../../lib/credits.js';
-import { CREDIT_DECIMALS, TOKEN_DECIMALS, UNITS_PER_CREDIT, compactCredits, formatCredits, formatTokenAmount, fromBaseUnits, sumDecimals, toBaseUnits, typedCount, typedCredits } from '../../lib/money.js';
-import { MAX_PAYMENT_OPTIONS } from '../../lib/payment-wire.js';
+import { esc } from '../../lib/ui/html.js';
+import { ACTIVITY_PERIODS, activityRows, dayOf, summarize } from '../../lib/economy/activity.js';
+import { IMAGE_PROMPT_TOKENS, billedPromptTokens, billedRequest, billedTokens, interruptedTokens, longestReplyWithin, promptTokenBound, textTokenBound, worstCaseTokens } from '../../lib/economy/credits.js';
+import { CREDIT_DECIMALS, TOKEN_DECIMALS, UNITS_PER_CREDIT, compactCredits, formatCredits, formatTokenAmount, fromBaseUnits, sumDecimals, toBaseUnits, typedCount, typedCredits } from '../../lib/economy/money.js';
+import { MAX_PAYMENT_OPTIONS } from '../../lib/protocol/payment-wire.js';
 import {
   DEMAND_DECAY, DEMAND_RISE, MIN_PRICE, OUTPUT_PRICE_PER_INPUT_PRICE, TOKENS_PER_PRICE, UNSIZED_OUTPUT_PRICE,
   basePrice, cheaperFirst, cost, farAboveTypical, median, postedPrice, samePrice, steppedMultiplier, suggestedPrice, typicalPrice, withinPriceLimit,
-} from '../../lib/pricing.js';
+} from '../../lib/economy/pricing.js';
 import {
   FINGERPRINT_KINDS, InvalidRequestError, MAX_EMBEDDING_INPUTS, MAX_EXCHANGED_PEERS, MAX_FRAGMENT_LENGTH, MAX_FRAME_BYTES, MAX_IMAGES, MAX_IMAGE_BYTES, MAX_REQUEST_BYTES, MAX_SCHEMA_CHARS, MAX_STOP_SEQUENCES, MAX_TOOLS, MAX_WANTED_MODELS, Reply, UNMETERED_REFUSAL,
   DEFAULT_ROUTE, MAX_FALLBACK_MODELS, MAX_ROUTE_PEERS, capabilitiesNeeded, contentText, imageCount, inferenceRequest, normalizeFingerprint, parseFrame, parseMessage, routePreferences, wireDeltas,
-} from '../../lib/protocol.js';
-import { QUANTIZATION_LEVELS } from '../../lib/quantization.js';
+} from '../../lib/protocol/protocol.js';
+import { QUANTIZATION_LEVELS } from '../../lib/models/quantization.js';
 import {
   NO_OBSERVATIONS, RECENT_REQUESTS, ROUTE_SORTS, afterFailure, afterSuccess, firstTokenMs, inCooldown, rankProviders, routeProviders, successRate, tokensPerSecond,
-} from '../../lib/provider-score.js';
-import { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, receiptId } from '../../lib/receipts.js';
-import { sseEvents } from '../../lib/sse.js';
-import { createSigner, createVerifier, generateKeyPair, identityFrom, importPeerKey, newNonce } from '../../lib/identity.js';
+} from '../../lib/economy/provider-score.js';
+import { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, receiptId } from '../../lib/economy/receipts.js';
+import { sseEvents } from '../../lib/protocol/sse.js';
+import { createSigner, createVerifier, generateKeyPair, identityFrom, importPeerKey, newNonce } from '../../lib/protocol/identity.js';
 import { newIdentities, signedReceipt } from './receipt-fixtures.js';
 
 test('esc leaves no character that can break out of text or a quoted attribute', () => {

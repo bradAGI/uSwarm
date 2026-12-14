@@ -2,8 +2,8 @@ import { createHash, hkdfSync, randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 
-import { importPeerKey } from '../../lib/identity.js';
-import { MAX_GROUP_MEMBERS, MAX_NAME_LENGTH, normalizeRoster } from '../../lib/protocol.js';
+import { importPeerKey } from '../../lib/protocol/identity.js';
+import { MAX_GROUP_MEMBERS, MAX_NAME_LENGTH, normalizeRoster } from '../../lib/protocol/protocol.js';
 
 // Private groups: invite-only networks of named peers that need no server.
 //

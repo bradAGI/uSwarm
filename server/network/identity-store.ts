@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 
-import { exportKeyPair, generateKeyPair, identityFrom, importKeyPair } from '../../lib/identity.js';
+import { exportKeyPair, generateKeyPair, identityFrom, importKeyPair } from '../../lib/protocol/identity.js';
 
 const OWNER_ONLY = 0o600;
 

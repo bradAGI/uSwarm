@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { join } from 'node:path';
 
-import { generateKeyPair, identityFrom } from '../../lib/identity.js';
-import { receiptId, verifyReceipt } from '../../lib/receipts.js';
+import { generateKeyPair, identityFrom } from '../../lib/protocol/identity.js';
+import { receiptId, verifyReceipt } from '../../lib/economy/receipts.js';
 import { Accounting, LEADERBOARD_ROWS, MAX_UNSIGNED_IN_A_ROW, TOP_UP_REQUESTS } from '../../server/economy/accounting.js';
 import { Ledger } from '../../server/economy/ledger.js';
 import { ReceiptStore } from '../../server/economy/receipt-store.js';

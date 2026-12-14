@@ -7,8 +7,8 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { EventEmitter } from 'node:events';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 
-import { ACTIVITY_PERIODS, dayOf } from '../../lib/activity.js';
-import { MAX_NAME_LENGTH } from '../../lib/protocol.js';
+import { ACTIVITY_PERIODS, dayOf } from '../../lib/economy/activity.js';
+import { MAX_NAME_LENGTH } from '../../lib/protocol/protocol.js';
 
 const KEY_PREFIX = 'sk-uswarm-';
 const SECRET_BYTES = 32;

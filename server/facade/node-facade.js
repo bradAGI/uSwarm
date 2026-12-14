@@ -6,14 +6,14 @@ import { isDeepStrictEqual } from 'node:util';
 
 const APP_VERSION = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
 
-import { ACTIVITY_PERIODS, activityRows, dayOf, periodStart } from '../../lib/activity.js';
-import { asCopy, isListingId, listingIdOf, listingOf, localListings, meetsPrecision, networkListings } from '../../lib/listings.js';
-import { farAboveTypical, suggestedPrice } from '../../lib/pricing.js';
-import { billedRequest, worstCaseTokens } from '../../lib/credits.js';
-import { CREDIT_DECIMALS, fromBaseUnits } from '../../lib/money.js';
-import { DEFAULT_ROUTE, Reply, imageCount } from '../../lib/protocol.js';
-import { ROUTE_SORTS, replySpeed } from '../../lib/provider-score.js';
-import { betterSupportedCopy, fetchOf } from '../../lib/standard-copy.js';
+import { ACTIVITY_PERIODS, activityRows, dayOf, periodStart } from '../../lib/economy/activity.js';
+import { asCopy, isListingId, listingIdOf, listingOf, localListings, meetsPrecision, networkListings } from '../../lib/models/listings.js';
+import { farAboveTypical, suggestedPrice } from '../../lib/economy/pricing.js';
+import { billedRequest, worstCaseTokens } from '../../lib/economy/credits.js';
+import { CREDIT_DECIMALS, fromBaseUnits } from '../../lib/economy/money.js';
+import { DEFAULT_ROUTE, Reply, imageCount } from '../../lib/protocol/protocol.js';
+import { ROUTE_SORTS, replySpeed } from '../../lib/economy/provider-score.js';
+import { betterSupportedCopy, fetchOf } from '../../lib/models/standard-copy.js';
 import { MAX_UNSIGNED_IN_A_ROW } from '../economy/accounting.js';
 import { EngineError, modelIdOf } from '../engines/engine-registry.js';
 import { listHfRepoFiles, searchHfModels, validateRevision } from '../models/hf-download.js';

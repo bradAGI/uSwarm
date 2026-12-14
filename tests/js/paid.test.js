@@ -14,12 +14,12 @@ import OpenAI from 'openai';
 import { formatUnits, toHex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 
-import { ACTIVITY_PERIODS, dayOf, summarize } from '../../lib/activity.js';
-import { worstCaseTokens } from '../../lib/credits.js';
-import { generateKeyPair, identityFrom } from '../../lib/identity.js';
-import { CREDIT_DECIMALS, fromBaseUnits } from '../../lib/money.js';
-import { cost, suggestedPrice } from '../../lib/pricing.js';
-import { CREDIT_REFUSAL } from '../../lib/protocol.js';
+import { ACTIVITY_PERIODS, dayOf, summarize } from '../../lib/economy/activity.js';
+import { worstCaseTokens } from '../../lib/economy/credits.js';
+import { generateKeyPair, identityFrom } from '../../lib/protocol/identity.js';
+import { CREDIT_DECIMALS, fromBaseUnits } from '../../lib/economy/money.js';
+import { cost, suggestedPrice } from '../../lib/economy/pricing.js';
+import { CREDIT_REFUSAL } from '../../lib/protocol/protocol.js';
 import { TOP_UP_REQUESTS } from '../../server/economy/accounting.js';
 import { startApp } from '../../server/app.js';
 import { SANCTIONED_REFUSAL, UNSERVED_REFUSAL } from '../../server/payments/cashier.js';

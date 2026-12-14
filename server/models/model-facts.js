@@ -84,8 +84,8 @@ import { createReadStream } from 'node:fs';
 import { readFile, readdir, realpath, rename, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, posix } from 'node:path';
 
-import { CAPABILITIES } from '../../lib/protocol.js';
-import { ggufQuantization, ggufQuantizationNamed, quantizationOfParts, statedQuantization } from '../../lib/quantization.js';
+import { CAPABILITIES } from '../../lib/protocol/protocol.js';
+import { ggufQuantization, ggufQuantizationNamed, quantizationOfParts, statedQuantization } from '../../lib/models/quantization.js';
 import { hostFileAllowed, hostPathOf } from '../engines/engine-paths.ts';
 import { GgufError, readGguf } from './gguf-header.js';
 import { CURRENT_REVISION, HubCards } from './hf-hub.js';

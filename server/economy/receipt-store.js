@@ -1,8 +1,8 @@
 import { EventEmitter } from 'node:events';
 import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
 
-import { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, isOutdatedReceipt, normalizeReceipt, receiptId, verifyReceipt } from '../../lib/receipts.js';
-import { ServedGraph } from '../../lib/standing.js';
+import { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, isOutdatedReceipt, normalizeReceipt, receiptId, verifyReceipt } from '../../lib/economy/receipts.js';
+import { ServedGraph } from '../../lib/economy/standing.js';
 
 // How many receipts are kept. Anyone can mint valid receipts between identities of
 // their own, so what is kept is decided by how a receipt relates to this node:

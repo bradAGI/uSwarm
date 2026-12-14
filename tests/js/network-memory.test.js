@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, stat, watch, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 
-import { NO_OBSERVATIONS, RECENT_REQUESTS, afterFailure, afterSuccess } from '../../lib/provider-score.js';
+import { NO_OBSERVATIONS, RECENT_REQUESTS, afterFailure, afterSuccess } from '../../lib/economy/provider-score.js';
 import { DEMAND_MEMORY_MS, MAX_OBSERVED_OFFERS, MAX_PRICED_MODELS, NetworkMemory } from '../../server/network/network-memory.js';
 import { scratchDir } from './helpers.js';
 

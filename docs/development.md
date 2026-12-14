@@ -3,13 +3,27 @@
 ## Project Structure
 
 ```text
-index.html          # Single-file UI rendered directly by Electron or browser (no build step)
-server/             # Node core: engines, iroh QUIC swarm, pipeline coordinator, ledger, wallet, HTTP API
-lib/                # Shared pure logic: wire protocol, identity, pricing, credits, peer ranking, markdown
+server/             # The node (no build step; .ts files run by type stripping)
+  app.js  cli.js    #   wiring (startApp) and the command line
+  config/           #   settings store, OS-keychain secrets
+  facade/           #   NodeFacade, what the HTTP layer calls
+  http/             #   HTTP server, OpenAI and Anthropic APIs, API keys
+  engines/          #   inference engines: registry, detection, managed llama-server, Ollama starter
+  models/           #   what a model is: GGUF/.rad headers, Hugging Face, licenses
+  network/          #   iroh QUIC swarm, discovery (Nostr, DHT), peer network, groups
+  economy/          #   ledger, accounting, receipts, spot checks
+  payments/         #   wallet, x402 payments, sanctions list
+  safety/           #   content check
+  transfer/         #   P2P model transfers, BitTorrent index
+  cluster/          #   llama.cpp RPC clusters across your machines
+  pipeline/         #   pipeline-parallel GPU swarms
+  system/           #   child programs, native file picker
+lib/                # Pure logic shared by the node and the page: protocol/, economy/, models/, ui/
+public/             # The page (no build step): index.html, app.js, boot.js, images/
 workers/pipeline/   # Python MLX & PyTorch stage workers + pinned TLS 1.3 direct tensor transport
 desktop/            # Electron shell: main process, window, menu bar / tray, auto-updater
 scripts/install.sh  # Headless Linux/macOS server installer & systemd/launchd setup
-tests/              # Unit, integration, Hardhat EVM payment, pipeline GPU, and Electron E2E tests
+tests/              # js/ (suites), engines/ (fake engines), support/, install/, starter/, fixtures/
 Dockerfile          # Container build for headless deployments
 docker-compose.yml  # One-command container launcher
 ```

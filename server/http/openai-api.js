@@ -2,7 +2,7 @@
 // (lib/protocol.js). Only the formats live here: routing, billing and moderation are the node's.
 import { randomUUID } from 'node:crypto';
 
-import { CAPABILITIES, InvalidRequestError, inferenceRequest, routePreferences } from '../../lib/protocol.js';
+import { CAPABILITIES, InvalidRequestError, inferenceRequest, routePreferences } from '../../lib/protocol/protocol.js';
 import { CHAT_MODES, ChatError } from '../facade/node-facade.js';
 
 // What a chat may generate when the client sets no limit.

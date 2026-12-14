@@ -29,7 +29,7 @@ import {
   isAddressEqual, isHash, parseAbi, parseEventLogs, publicActions,
 } from 'viem';
 
-import { formatCredits } from '../../lib/money.js';
+import { formatCredits } from '../../lib/economy/money.js';
 import { WrongChainError, chainIdOf } from './wallet.js';
 
 const OWNER_ONLY = 0o600;

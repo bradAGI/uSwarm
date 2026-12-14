@@ -18,7 +18,7 @@ import {
   OP_OPEN,
   OP_TRUNCATE,
   encodeFrame,
-} from '../server/pipeline/pipeline-wire.js';
+} from '../../server/pipeline/pipeline-wire.js';
 
 const argv = process.argv.slice(2);
 const arg = name => {

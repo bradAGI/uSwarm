@@ -11,14 +11,14 @@ import { join } from 'node:path';
 
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure';
 
-import { newNonce } from '../../lib/identity.js';
-import * as paymentWire from '../../lib/payment-wire.js';
-import { WireSession } from '../../lib/peer-wire.js';
-import { suggestedPrice } from '../../lib/pricing.js';
-import { ROUTE_SORTS } from '../../lib/provider-score.js';
-import * as protocol from '../../lib/protocol.js';
-import { MAX_QUANT_LABEL_LENGTH, QUANTIZATION_LEVELS, QUANT_SCHEMES } from '../../lib/quantization.js';
-import * as receipts from '../../lib/receipts.js';
+import { newNonce } from '../../lib/protocol/identity.js';
+import * as paymentWire from '../../lib/protocol/payment-wire.js';
+import { WireSession } from '../../lib/protocol/peer-wire.js';
+import { suggestedPrice } from '../../lib/economy/pricing.js';
+import { ROUTE_SORTS } from '../../lib/economy/provider-score.js';
+import * as protocol from '../../lib/protocol/protocol.js';
+import { MAX_QUANT_LABEL_LENGTH, QUANTIZATION_LEVELS, QUANT_SCHEMES } from '../../lib/models/quantization.js';
+import * as receipts from '../../lib/economy/receipts.js';
 import * as anthropic from '../../server/http/anthropic-api.js';
 import { PUBLIC_CHANNEL, announcedAddress, announcer } from '../../server/network/discovery.js';
 import { modelIdOf } from '../../server/engines/engine-registry.js';
@@ -37,7 +37,7 @@ const {
 const { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE } = receipts;
 
 const VOCABULARY = vocabularyOf(
-  '../../lib/protocol.js', '../../lib/payment-wire.js', '../../lib/receipts.js',
+  '../../lib/protocol/protocol.js', '../../lib/protocol/payment-wire.js', '../../lib/economy/receipts.js',
   '../../server/http/openai-api.js', '../../server/http/anthropic-api.js', '../../server/network/groups.js', '../../server/network/discovery.js',
 );
 // Limits a list may be grown to: those of strings are reached by the generator's long strings instead.

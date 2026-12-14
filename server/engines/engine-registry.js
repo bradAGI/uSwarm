@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { isAbsolute, win32 } from 'node:path';
 
-import { SERVICES } from '../../lib/model-status.js';
-import { FINISH_REASONS, UNMETERED_REFUSAL } from '../../lib/protocol.js';
-import { sseEvents } from '../../lib/sse.js';
+import { SERVICES } from '../../lib/models/model-status.js';
+import { FINISH_REASONS, UNMETERED_REFUSAL } from '../../lib/protocol/protocol.js';
+import { sseEvents } from '../../lib/protocol/sse.js';
 import { KNOWN_ENGINES, detectEngines } from './engine-detection.js';
 
 // How long a model may take to answer a probe: an engine may have to load the model first.

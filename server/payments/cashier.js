@@ -12,7 +12,7 @@ import { join } from 'node:path';
 
 import { BaseError, formatUnits, isAddressEqual, parseUnits } from 'viem';
 
-import { TOKEN_DECIMALS } from '../../lib/money.js';
+import { TOKEN_DECIMALS } from '../../lib/economy/money.js';
 import { PAYMENT_DISCLOSURE } from './payment-disclosure.ts';
 import { PAYMENT_NETWORKS } from './payment-networks.ts';
 import {

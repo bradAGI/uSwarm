@@ -8,8 +8,8 @@ import { join } from 'node:path';
 
 import yaml from 'js-yaml';
 
-import { isKeyOf } from '../../lib/protocol.js';
-import { normalizeQuantization } from '../../lib/quantization.js';
+import { isKeyOf } from '../../lib/protocol/protocol.js';
+import { normalizeQuantization } from '../../lib/models/quantization.js';
 
 // `org/name`, or a bare name for the hub's oldest repositories: each part starts and ends
 // with a letter or digit, as the hub requires, so that no part is `.` or `..` in a URL.

@@ -7,9 +7,9 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
-import { TOKEN_DECIMALS, fromBaseUnits } from '../../lib/money.js';
-import { postedPrice } from '../../lib/pricing.js';
-import { RECENT_REQUESTS } from '../../lib/provider-score.js';
+import { TOKEN_DECIMALS, fromBaseUnits } from '../../lib/economy/money.js';
+import { postedPrice } from '../../lib/economy/pricing.js';
+import { RECENT_REQUESTS } from '../../lib/economy/provider-score.js';
 import { modelIdOf } from '../../server/engines/engine-registry.js';
 import {
   ALONE, CHAT, ENGINES, MODEL, MODEL_ID, TOKEN_MAX_PRICE, TOKEN_PRICE, idOf, offering, pinned, pushedStateWhen, request, rewrittenGguf, scratchDir,

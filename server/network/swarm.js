@@ -3,8 +3,8 @@ import { hkdfSync } from 'node:crypto';
 import { Endpoint, EndpointAddr, EndpointTicket, presetMinimal, RelayMode } from '@number0/iroh';
 import { getPublicKey } from 'nostr-tools/pure';
 
-import { WireSession } from '../../lib/peer-wire.js';
-import { EXTENSION_NAME, MAX_EXCHANGED_PEERS, MAX_FRAME_BYTES } from '../../lib/protocol.js';
+import { WireSession } from '../../lib/protocol/peer-wire.js';
+import { EXTENSION_NAME, MAX_EXCHANGED_PEERS, MAX_FRAME_BYTES } from '../../lib/protocol/protocol.js';
 import { joinDht } from './dht.js';
 import { PUBLIC_CHANNEL, announcer, joinBulletin, modelTopicKey, seedAnnouncer } from './discovery.js';
 

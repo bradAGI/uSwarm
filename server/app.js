@@ -1,7 +1,7 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { Reply } from '../lib/protocol.js';
+import { Reply } from '../lib/protocol/protocol.js';
 import { OLLAMA_URL } from './engines/engine-detection.js';
 import { Accounting } from './economy/accounting.js';
 import { ApiKeys } from './http/api-keys.js';

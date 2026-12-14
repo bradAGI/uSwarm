@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
-import { generateEphemeralTlsCert } from '../../lib/ephemeral-tls.js';
+import { generateEphemeralTlsCert } from '../../lib/protocol/ephemeral-tls.js';
 import {
   IROH_CHUNK_BYTES,
   OP_FORWARD,
@@ -44,7 +44,7 @@ import { ALONE, request, startNode, startRelay, stateWhen } from './helpers.js';
 const execFileAsync = promisify(execFile);
 
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
-const MOCK_WORKER = [process.execPath, join(ROOT, 'tests/pipeline-mock-worker.mjs')];
+const MOCK_WORKER = [process.execPath, join(ROOT, 'tests/support/pipeline-mock-worker.mjs')];
 
 async function createFakeSnapshot(baseDir, repo = 'TestOrg/TestModel-32B', revision = 'abcdef0123456789', numLayers = 28) {
   const dir = join(baseDir, `models--${repo.replace('/', '--')}`, 'snapshots', revision);

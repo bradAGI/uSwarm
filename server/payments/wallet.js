@@ -5,7 +5,7 @@ import { ExactEvmScheme } from '@x402/evm/exact/client';
 import { createPublicClient, createWalletClient, erc20Abi, http, isAddress, isHex, verifyMessage } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 
-import { importPeerKey } from '../../lib/identity.js';
+import { importPeerKey } from '../../lib/protocol/identity.js';
 
 const OWNER_ONLY = 0o600;
 const PEER_SIGN_ALGORITHM = { name: 'ECDSA', hash: 'SHA-256' };

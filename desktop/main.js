@@ -1,5 +1,6 @@
-// Desktop shell: runs a Sidecar node inside the app, shows its page in a window, and keeps the
+// Desktop shell: runs a node inside the app, shows its page in a window, and keeps the
 // node running from the menu bar or tray while no window is open.
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -26,6 +27,14 @@ import { app, BrowserWindow, dialog, powerMonitor, powerSaveBlocker, safeStorage
 // and causing ~25s stalls between chat turns when the window is behind another app.
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
+
+// Run from source, Electron names the app's data folder after package.json's `name`, which was
+// `sidecar` before it became `uswarm`. Where that folder exists it is kept, so the node keeps its
+// identity, settings, ledger and chats. A packaged app is named by `productName` and is unaffected.
+if (!app.isPackaged) {
+  const before = path.join(app.getPath('appData'), 'sidecar');
+  if (existsSync(before)) app.setPath('userData', before);
+}
 
 import { startApp } from '../server/app.js';
 import { createSecretBox } from '../server/config/secret-box.ts';

@@ -1,6 +1,6 @@
 # TypeScript migration: findings and plan
 
-Status: **phase 2 under way.** The first module, `server/sharing.ts`, is converted and runs as TypeScript on Node and in the desktop app, with no build step.
+Status: **phase 2 under way.** The first module, `server/network/sharing-gate.ts`, is converted and runs as TypeScript on Node and in the desktop app, with no build step.
 
 `npm run typecheck` runs `tsc` (TypeScript 7.0, see [typescript-version.md](typescript-version.md)) over `lib/`, `server/` and `desktop/`, emitting nothing: `.ts` files directly, and JavaScript through `allowJs` and `checkJs`. It is not yet a CI gate.
 
@@ -10,14 +10,14 @@ Status: **phase 2 under way.** The first module, `server/sharing.ts`, is convert
 |---|---|---|
 | Phase 1, TypeScript 5.9 | 210 | 0 |
 | TypeScript 7.0 | 190 | 0 |
-| 18 `new Promise()` hints added (TS2810) | 172 | 1: `server/sharing.ts` |
+| 18 `new Promise()` hints added (TS2810) | 172 | 1: `server/network/sharing-gate.ts` |
 | Batch 1: small standalone server modules | **172** | 11, all passing `--strict`: `sharing`, `payment-disclosure`, `payment-networks`, `moderation-terms`, `cluster-programs`, `identity-store`, `secret-box`, `remembered-peers`, `engine-paths`, `key-listener`, `loaded-models` |
 
 Batch 1 had no errors of its own, so the count holds; it adds types other modules can now import (`EngineFolders`, `SecretBox`, `PeerAddress`, `PaymentNetwork`, `ClusterError`...). `key-listener` now refuses an address that is none with a plain error rather than failing to destructure `null` (settings refuse such an address first, so this is never reached).
 
 **Test baseline on Windows.** Some tests fail on `main` too and are not caused by the migration: `engine-paths` (4, symlinks need privileges), `server` (2), `security-hardening` (1) and `moderation` (1). Compare a test's failures with `main`'s before blaming a conversion.
 
-**How a module is converted.** `server/sharing.ts` is the pattern:
+**How a module is converted.** `server/network/sharing-gate.ts` is the pattern:
 1. `git mv` the file to `.ts`, so its history follows it.
 2. Type its exports, its constructor's inputs as small interfaces (`SharingSettings`, `SharingHost`), and its constants `as const` with a union type derived from them (`SharingStatus`).
 3. Import it everywhere by its `.ts` name: code, tests, and the paths `AGENTS.md` and `docs/` give.
@@ -30,7 +30,7 @@ Batch 1 had no errors of its own, so the count holds; it adds types other module
 
 | Mode | Errors | Notes |
 |---|---|---|
-| Default (`strict: false`), this PR | **210** | 76 of them in `server/pipeline-cluster.js` |
+| Default (`strict: false`), this PR | **210** | 76 of them in `server/pipeline/pipeline-cluster.js` |
 | `--strict` | **4,683** | 2,740 are TS7006 (parameter has implicit `any`) and 634 TS7031 (destructured binding implicit `any`): annotations, not defects |
 
 Default-mode errors by kind:
@@ -46,7 +46,7 @@ Default-mode errors by kind:
 
 **No real bug found among the likeliest candidates.** Every TS2554, TS2551, TS2349 and TS2722 was checked by hand. All are inference artefacts. The suspicious `next_tree_parents` is in fact sent by `workers/pipeline/stage_mlx.py:1542`, so it is a gap in the type the checker guessed, not a typo. Typing the wire replies (phase 2) removes this whole class of error.
 
-Hot spots, in order: `server/pipeline-cluster.js` (76), `server/payments.js` (18), `server/peers.js` (12), `lib/protocol.js` (10), `server/accounting.js` (8).
+Hot spots, in order: `server/pipeline/pipeline-cluster.js` (76), `server/payments/payments.js` (18), `server/network/peer-network.js` (12), `lib/protocol/protocol.js` (10), `server/economy/accounting.js` (8).
 
 ## 2. Names
 
@@ -73,78 +73,79 @@ These names fall into **four kinds, and they cannot all be renamed the same way:
    - 11 `localStorage` keys (`sidecar_conversations`, `sidecar_theme`, ...). Renaming them silently loses every conversation.
    - `ledger.json`'s `unit: "microdollar"` is already handled this way.
    - Read the old key once, write the new one, and delete the old.
-4. **Internal identifiers. Free to rename during the conversion.**
-   - The `Sidecar` class (`server/sidecar.js`), `startApp`, `package.json` `"name": "sidecar"` (the product name is already `uSwarm`), `pirateface.js` (whose routes already have the neutral alias `/api/bt-index/*`), and log prefixes.
+4. **Internal identifiers. Renamed (done).**
+   - The facade class `Sidecar` is now `NodeFacade` (`server/facade/node-facade.js`), and `startSidecar` is `startApp` (`server/app.js`).
+   - `PirateFaceManager` is `TorrentIndex` (`server/transfer/torrent-index.js`). Its routes keep the alias `/api/bt-index/*` beside the deprecated `/api/pirateface/*`.
+   - The package `name` is `uswarm`. A desktop app run from source keeps using `%APPDATA%/sidecar` (or the platform's equivalent) when that folder exists, so no identity, ledger or chat is lost; packaged apps are named by `productName` and are unaffected.
+   - Product text that still says Sidecar (user agents, messages, the payment disclosure) is left for a branding change: the disclosure is versioned, and changing its text asks every owner to accept it again.
 
 Other naming observations:
-- `skills/sidecar/SKILL.md` and `skills/uswarm/SKILL.md` both exist. One should go, or point to the other.
+- The stale `skills/sidecar/` copy is removed; `skills/uswarm/SKILL.md` is the agent skill.
 - The `/api/pirateface/*` routes duplicate `/api/bt-index/*`. They are marked deprecated in `docs/openapi.yaml`.
-- File names are consistently kebab-case, and exports are named, with no default exports. Keep both.
 
-## 3. Components and layout
+## 3. Layout and conventions
 
-### Today
+### Conventions (in force)
+
+1. **Folders by domain.** Every server file lives in the folder of what it is about; only the two entry points (`app.js`, `cli.js`) sit at the top of `server/`.
+2. **A file is named after its main export**, in kebab-case: `PeerNetwork` is in `peer-network.js`, `SharingGate` in `sharing-gate.ts`, `TorrentIndex` in `torrent-index.js`. A module of related functions is named for its topic (`hf-snapshot.js`, `pipeline-wire.js`).
+3. **Classes are named for what they are**, not for a brand or a role suffix: `NodeFacade`, `ClusterLending`, `PipelineTuner`.
+4. **Every error class ends in `Error`**: `InvalidSettingsError`, `PeerUnavailableError`, `WrongChainError`.
+5. **Exports are named**, never default.
+6. **A test file is named after the module it tests** (`tests/js/sharing-gate.test.js`). Fake engines are in `tests/engines/`, other test servers in `tests/support/`.
+7. **Strings that cross the wire or derive keys never change with a rename** (section 2, kind 1).
+
+### Layout (done)
 
 ```
-desktop/   4 files    Electron shell (main, menus, updates, mac-updater)
-lib/      25 files    pure functions shared by node and page, served raw to the browser
-public/    3 files    the page; app.js is ONE 8,735-line file
-server/   63 files    flat, no subfolders
-workers/   9 files    Python GPU stage workers (out of scope)
-tests/js/ 61 files    node:test, real components
+server/
+  app.js, cli.js   wiring (startApp) and the command line
+  config/          settings-store, secret-box
+  facade/          node-facade (NodeFacade: what the HTTP layer calls)
+  http/            http-server, openai-api, anthropic-api, api-keys, key-listener
+  engines/         engine-registry, engine-detection, engine-paths, loaded-models, managed-engine, starter, starter-data
+  models/          model-facts, model-library, gguf-header, rad-header, hf-download, hf-hub, hf-snapshot, licenses, license-terms
+  network/         swarm, discovery, dht, peer-network, groups, identity-store, remembered-peers, network-memory, sharing-gate, wanted-list
+  economy/         accounting, ledger, receipt-store, receipt-gossip, spot-checks
+  payments/        wallet, payments, cashier, sanctions (+ ofac-snapshot.txt), payment-disclosure, payment-networks
+  safety/          moderation, moderation-terms
+  transfer/        model-transfers, torrent-index
+  cluster/         cluster, cluster-engine, cluster-lending, cluster-tunnel, cluster-programs
+  pipeline/        pipeline-cluster, pipeline-env, pipeline-shards, pipeline-tuner, pipeline-wire
+  system/          owned-program, path-picker
+lib/               shared by the node and, where STATIC_FILES lists a file, the page
+  protocol/        protocol, peer-wire, payment-wire, identity, ephemeral-tls, sse*
+  economy/         credits, pricing, receipts, standing, spot-check, provider-score, money*, activity*
+  models/          listings*, quantization*, model-name*, standard-copy*, model-status*
+  ui/              conversations*, explore*, html*, markdown*, model-view*, table-sort*
+desktop/           main, menus, updates, mac-updater (Electron shell)
+public/            index.html, app.js, boot.js, icon.svg, images/
+tests/
+  js/              the node:test suites, one per module, and helpers.js
+  engines/         fake inference engines the suites run against
+  support/         a Nostr relay, the pipeline's mock worker
+  install/, starter/, cluster/, fixtures/
+workers/pipeline/  Python GPU stage workers (out of scope)
 ```
+`*` = served to the browser (`STATIC_FILES` in `server/http/http-server.js`), at the URL of its path: `/lib/ui/markdown.js`. Those stay JavaScript.
 
-**The largest files, which have the most to gain from splitting:**
+### Still to split
 
 | File | Lines | Holds |
 |---|---|---|
 | `public/app.js` | 8,735 | Every view of the page: state, sidebar, models, discover, explore filters, peers, activity, chat, settings, cluster, swarms, API keys |
-| `server/pipeline-cluster.js` | 4,031 | Pipeline helper and head, layer splitting, speculative decoding loop, failover |
-| `server/pirateface.js` | 2,032 | Magnet index sync, DHT scrape, WebTorrent download and seed |
-| `server/sidecar.js` | 1,720 | The facade: about 60 public methods across every feature |
-| `server/peers.js` | 1,465 | Catalog, offers, serving, routing, payments flow |
-| `server/model-transfer.js` | 1,351 | P2P file transfer |
+| `server/pipeline/pipeline-cluster.js` | 4,031 | Pipeline helper and head, layer splitting, speculative decoding loop, failover, and an unrelated `ThinkingStreamParser` |
+| `server/transfer/torrent-index.js` | 2,032 | Magnet index sync, DHT scrape, WebTorrent download and seed |
+| `server/facade/node-facade.js` | 1,720 | About 60 public methods across every feature; to split by feature (inference, settings, models, groups, payments, clusters) |
+| `server/network/peer-network.js` | 1,465 | Catalog, offers, serving, routing, payments flow |
+| `server/transfer/model-transfers.js` | 1,351 | P2P file transfer |
 
-### Proposed layout
+## 4. Decisions
 
-Move files **while** converting each domain, not as a separate big-bang move. That way every move is reviewed alongside its types.
-
-```
-src/
-  shared/            ← lib/ (still compiled for the browser)
-    protocol/        protocol, peer-wire, identity, payment-wire, domains
-    economy/         credits, pricing, money, receipts, standing, spot-check
-    models/          listings, quantization, model-name, standard-copy
-    ui/              conversations, markdown, explore, model-status, model-view, table-sort, activity, html
-  node/              ← server/
-    app.ts, node.ts (CLI)
-    facade/          sidecar.ts split by feature (inference, settings, models, groups, payments, clusters)
-    http/            http, openai-api, anthropic-api, api-keys, key-listener
-    engines/         engines, detect, engine-paths, loaded-models, managed-engine, starter, starter-data
-    models/          model-facts, gguf-header, rad-header, hf-snapshot, hf-hub, hf-download, model-library, licenses, license-terms
-    network/         swarm, discovery, dht, remembered-peers, groups, peers, network-memory, wanted, sharing
-    economy/         accounting, ledger, receipt-store, receipt-gossip, spot-checks
-    payments/        wallet, payments, cashier, sanctions, payment-disclosure, payment-networks, secret-box
-    safety/          moderation, moderation-terms
-    transfer/        model-transfer, torrent-index (← pirateface)
-    cluster/         cluster, cluster-engine, cluster-lending, cluster-tunnel, cluster-programs, owned-program
-    pipeline/        pipeline-cluster (split: helper, head, decode-loop, failover), -env, -shards, -tuner, -wire
-  desktop/           ← desktop/
-  page/              ← public/app.js split by view (state, sidebar, models, discover, peers, activity, chat, settings, cluster, swarms, api-keys)
-```
-
-Every move breaks paths that `AGENTS.md`, `docs/` and `STATIC_FILES` in `server/http.js` name. Update them in the same PR as the move.
-
-## 4. Decisions needed before phase 2
-
-1. **Build step.** The page and `lib/` are served to the browser as they are, and there is no build today, by design. Choose one:
-   - **(a)** Keep browser-facing code as JavaScript with JSDoc types, checked by `tsc`. No build step.
-   - **(b)** Add esbuild for the page only.
-   - **(c)** Compile everything to `dist/`.
-   (a) is cheapest and keeps the design. (b) is needed before `public/app.js` can become typed modules.
-2. **How the node runs TypeScript.** Node 22.18+ strips types natively, so `.ts` files run with no build. The Electron 45 runtime also needs checking. The alternative is compiling `server/` with `tsc`.
-3. **Renames.** Agree on the four kinds in section 2 before any rename lands.
-4. **CI gate.** Once the 210 default-mode errors are fixed, make `npm run typecheck` a required check, then raise strictness one directory at a time.
+1. **Build step for the page: open.** The page and the served `lib/` files run in the browser with no build. Either they stay JavaScript with JSDoc types, checked by `tsc` (no build), or esbuild bundles the page, which `public/app.js` needs before it can become typed modules.
+2. **How the node runs TypeScript: decided.** Node 22.18+ and Electron 45 strip types; there is no build for `server/` or `desktop/` ([typescript-version.md](typescript-version.md)).
+3. **Renames: decided and done** (section 2).
+4. **CI gate: open.** Once the default-mode errors are fixed, make `npm run typecheck` a required check, then raise strictness one folder at a time.
 
 ## 5. Phases
 

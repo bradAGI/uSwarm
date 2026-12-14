@@ -13,8 +13,8 @@ import { appendFile, copyFile, mkdir, readFile, readdir, realpath, stat, symlink
 import { dirname, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 
-import { normalizeFingerprint } from '../../lib/protocol.js';
-import { normalizeQuantization } from '../../lib/quantization.js';
+import { normalizeFingerprint } from '../../lib/protocol/protocol.js';
+import { normalizeQuantization } from '../../lib/models/quantization.js';
 import { Engine, modelIdOf, publicName } from '../../server/engines/engine-registry.js';
 import { readGguf } from '../../server/models/gguf-header.js';
 import { countWeights, findSnapshot, hubCacheDir, readConfig } from '../../server/models/hf-snapshot.js';

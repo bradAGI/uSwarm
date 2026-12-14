@@ -2,8 +2,8 @@ import { SimplePool, useWebSocketImplementation } from 'nostr-tools/pool';
 import { finalizeEvent, validateEvent, verifyEvent } from 'nostr-tools/pure';
 import WebSocket from 'ws';
 
-import { EXTENSION_NAME, FINGERPRINT_KINDS } from '../../lib/protocol.js';
-import { normalizeQuantization } from '../../lib/quantization.js';
+import { EXTENSION_NAME, FINGERPRINT_KINDS } from '../../lib/protocol/protocol.js';
+import { normalizeQuantization } from '../../lib/models/quantization.js';
 import { modelIdOf } from '../engines/engine-registry.js';
 
 // A relay connection that says so when it is closed before it was ever made. nostr-tools takes

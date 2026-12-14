@@ -3,7 +3,7 @@
 // OpenAI one. Only the formats live here.
 import { randomUUID } from 'node:crypto';
 
-import { InvalidRequestError, MAX_SCHEMA_DEPTH, inferenceRequest, isKeyOf, nestsWithin, routePreferences } from '../../lib/protocol.js';
+import { InvalidRequestError, MAX_SCHEMA_DEPTH, inferenceRequest, isKeyOf, nestsWithin, routePreferences } from '../../lib/protocol/protocol.js';
 import { CHAT_MODES, ChatError } from '../facade/node-facade.js';
 import { answeredBy } from './openai-api.js';
 

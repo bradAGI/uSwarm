@@ -1,8 +1,8 @@
 import { EventEmitter } from 'node:events';
 
-import { cost } from '../../lib/pricing.js';
-import { countersign, receiptBody, receiptId, signAsProvider } from '../../lib/receipts.js';
-import { creditLine, leaderboard, standing, unbacked } from '../../lib/standing.js';
+import { cost } from '../../lib/economy/pricing.js';
+import { countersign, receiptBody, receiptId, signAsProvider } from '../../lib/economy/receipts.js';
+import { creditLine, leaderboard, standing, unbacked } from '../../lib/economy/standing.js';
 
 // How long a consumer has to return a receipt offer with its signature.
 export const COUNTERSIGN_TIMEOUT_MS = 30_000;

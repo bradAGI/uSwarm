@@ -8,12 +8,12 @@ import { request as httpRequest } from 'node:http';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { basename, dirname, join, relative } from 'node:path';
 
-import { DEFAULT_NEWCOMER_CREDIT, billedRequest, longestReplyWithin, worstCaseTokens } from '../../lib/credits.js';
-import { TOKENS_PER_PRICE, cost, median, postedPrice, suggestedPrice } from '../../lib/pricing.js';
-import { COUNTERSIGN_REFUSAL, CREDIT_REFUSAL } from '../../lib/protocol.js';
-import { RECENT_REQUESTS } from '../../lib/provider-score.js';
-import { MIN_SUPPORT } from '../../lib/standard-copy.js';
-import { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, countersign, receiptBody, receiptId, signAsProvider, verifyReceipt } from '../../lib/receipts.js';
+import { DEFAULT_NEWCOMER_CREDIT, billedRequest, longestReplyWithin, worstCaseTokens } from '../../lib/economy/credits.js';
+import { TOKENS_PER_PRICE, cost, median, postedPrice, suggestedPrice } from '../../lib/economy/pricing.js';
+import { COUNTERSIGN_REFUSAL, CREDIT_REFUSAL } from '../../lib/protocol/protocol.js';
+import { RECENT_REQUESTS } from '../../lib/economy/provider-score.js';
+import { MIN_SUPPORT } from '../../lib/models/standard-copy.js';
+import { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, countersign, receiptBody, receiptId, signAsProvider, verifyReceipt } from '../../lib/economy/receipts.js';
 import { MAX_UNSIGNED_IN_A_ROW } from '../../server/economy/accounting.js';
 import { KNOWN_ENGINES, detectEngines } from '../../server/engines/engine-detection.js';
 import { modelIdOf } from '../../server/engines/engine-registry.js';
@@ -1376,7 +1376,7 @@ test('the local server answers only local, well-formed requests for what it publ
   assert.equal(rebound.statusCode, 403);
   assert.equal(await status('POST', '/v1/chat/completions', CHAT, { 'Content-Type': 'text/plain' }), 415);
   assert.equal(await status('PUT', '/api/settings', { nickname: 'x' }, { 'Content-Type': 'text/plain' }), 415);
-  for (const hidden of ['/server/cli.js', '/package.json', '/lib/protocol.js', '/lib/../package.json', '/%2e%2e/package.json', '/settings.json']) {
+  for (const hidden of ['/server/cli.js', '/package.json', '/lib/protocol/protocol.js', '/lib/../package.json', '/%2e%2e/package.json', '/settings.json']) {
     assert.equal(await status('GET', hidden), 404, hidden);
   }
   for (const bad of [{}, { messages: [] }, { messages: [{ role: 'root', content: 'x' }] }, { ...CHAT, max_tokens: -1 }, { ...CHAT, mode: 'fast' }, { ...CHAT, stream: 'yes' }, { ...CHAT, model: 7 }]) {

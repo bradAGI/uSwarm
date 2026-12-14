@@ -1,4 +1,4 @@
-import { MAX_RECEIPT_IDS, receiptId } from '../../lib/receipts.js';
+import { MAX_RECEIPT_IDS, receiptId } from '../../lib/economy/receipts.js';
 
 // What one peer may make this node do with receipts: a burst the size of one summary, then
 // a steady trickle. Checking a receipt costs two signature verifications and sending one

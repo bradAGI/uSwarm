@@ -11,7 +11,7 @@ import { promisify } from 'node:util';
 
 import { _electron as electron } from 'playwright';
 
-import { parseMessage } from '../../lib/protocol.js';
+import { parseMessage } from '../../lib/protocol/protocol.js';
 import { MAX_PAIRING_ATTEMPTS, Pairing } from '../../server/cluster/cluster.js';
 import { findProgram } from '../../server/cluster/cluster-programs.ts';
 import { InvalidSettingsError, SettingsStore } from '../../server/config/settings-store.js';

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { dayOf } from '../../lib/activity.js';
+import { dayOf } from '../../lib/economy/activity.js';
 import { ApiKeyError, ApiKeys, MAX_KEYS, USAGE_DAYS } from '../../server/http/api-keys.js';
 import { InvalidSettingsError, SettingsStore } from '../../server/config/settings-store.js';
 import { scratchDir } from './helpers.js';

@@ -2,7 +2,7 @@ import { randomInt } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 
-import { NO_PROBES, afterProbe, firstWord, probeMaxTokens, probeMessages, sameAnswer } from '../../lib/spot-check.js';
+import { NO_PROBES, afterProbe, firstWord, probeMaxTokens, probeMessages, sameAnswer } from '../../lib/economy/spot-check.js';
 
 const MINUTE_MS = 60_000;
 // Consecutive probe refusals before a refusal counts as a failed probe (defeating selective probe dodging).

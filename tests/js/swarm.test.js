@@ -9,8 +9,8 @@ import { join as joinPath } from 'node:path';
 import { EndpointAddr, EndpointTicket, SecretKey } from '@number0/iroh';
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure';
 
-import { generateKeyPair, identityFrom } from '../../lib/identity.js';
-import { MAX_EXCHANGED_PEERS } from '../../lib/protocol.js';
+import { generateKeyPair, identityFrom } from '../../lib/protocol/identity.js';
+import { MAX_EXCHANGED_PEERS } from '../../lib/protocol/protocol.js';
 import { PUBLIC_CHANNEL, announcer, joinBulletin } from '../../server/network/discovery.js';
 import { RememberedPeers } from '../../server/network/remembered-peers.ts';
 import { MAX_INTRODUCTIONS_PER_PEER, connectionOver, joinSwarm } from '../../server/network/swarm.js';

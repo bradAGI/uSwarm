@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 
-import { MAX_WANTED_MODELS } from '../../lib/protocol.js';
+import { MAX_WANTED_MODELS } from '../../lib/protocol/protocol.js';
 import { modelIdOf } from '../engines/engine-registry.js';
 
 // Demand nobody met is forgotten this long after it was last seen, here or in a peer's word.

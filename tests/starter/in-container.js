@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
-import { sseEvents } from '../../lib/sse.js';
+import { sseEvents } from '../../lib/protocol/sse.js';
 import { startApp } from '../../server/app.js';
 import { OLLAMA_URL } from '../../server/engines/engine-detection.js';
 import { STARTER_MODELS } from '../../server/engines/starter-data.js';

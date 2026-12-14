@@ -1,6 +1,6 @@
 import { readFile, rename, writeFile } from 'node:fs/promises';
 
-import { NO_OBSERVATIONS, RECENT_REQUESTS } from '../../lib/provider-score.js';
+import { NO_OBSERVATIONS, RECENT_REQUESTS } from '../../lib/economy/provider-score.js';
 
 // Enough for every model of every peer a node deals with in a large network, and a bound on what strangers can make it keep.
 export const MAX_OBSERVED_OFFERS = 1024;

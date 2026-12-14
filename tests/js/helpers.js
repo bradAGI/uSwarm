@@ -13,10 +13,10 @@ import { fileURLToPath } from 'node:url';
 
 import DHT from 'bittorrent-dht';
 
-import { generateKeyPair, identityFrom } from '../../lib/identity.js';
-import { suggestedPrice } from '../../lib/pricing.js';
-import { Reply } from '../../lib/protocol.js';
-import { sseEvents } from '../../lib/sse.js';
+import { generateKeyPair, identityFrom } from '../../lib/protocol/identity.js';
+import { suggestedPrice } from '../../lib/economy/pricing.js';
+import { Reply } from '../../lib/protocol/protocol.js';
+import { sseEvents } from '../../lib/protocol/sse.js';
 import { startApp } from '../../server/app.js';
 import { modelIdOf } from '../../server/engines/engine-registry.js';
 import { RememberedPeers } from '../../server/network/remembered-peers.ts';
@@ -85,7 +85,7 @@ export async function startUntil(t, command, args, stream, readyText, env = proc
 // A private Nostr relay, so tests never depend on public ones. Listens on `port` when given, else on a free one.
 // Resolves to { url, stop() }; a stopped relay has dropped its connections and answers no more.
 export async function startRelay(t, port = 0) {
-  const { line, child } = await startUntil(t, 'node', [join(ROOT, 'tests/relay.js'), String(port)], 'stdout', '');
+  const { line, child } = await startUntil(t, 'node', [join(ROOT, 'tests/support/relay.js'), String(port)], 'stdout', '');
   return {
     url: `ws://127.0.0.1:${line.trim()}`,
     async stop() {
@@ -236,7 +236,7 @@ export async function startLlamaRouter(t, modelsDir) {
 // An engine that streams replies without ever reporting token usage (tests/usageless-engine.js),
 // waiting `pauseMs` between the pieces of a reply. Resolves to its OpenAI base URL.
 export async function startUsagelessEngine(t, pauseMs = 0) {
-  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/usageless-engine.js'), String(pauseMs)], 'stdout', '');
+  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/engines/usageless-engine.js'), String(pauseMs)], 'stdout', '');
   return `http://127.0.0.1:${line.trim()}/v1`;
 }
 
@@ -249,21 +249,21 @@ export const settled = state => state.engines.every(engine => engine.models.ever
 
 // An engine whose one model, `model`, refuses every chat (tests/chatless-engine.js). Resolves to { url, model }.
 export async function startChatlessEngine(t) {
-  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/chatless-engine.js')], 'stdout', '');
+  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/engines/chatless-engine.js')], 'stdout', '');
   return { url: `http://127.0.0.1:${line.trim()}/v1`, model: 'reads-aloud' };
 }
 
 // An engine that answers one request at a time and drops connections that arrive meanwhile
 // (tests/one-at-a-time-engine.js). Resolves to its OpenAI base URL.
 export async function startOneAtATimeEngine(t) {
-  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/one-at-a-time-engine.js')], 'stdout', '');
+  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/engines/one-at-a-time-engine.js')], 'stdout', '');
   return `http://127.0.0.1:${line.trim()}/v1`;
 }
 
 // An engine whose one model, `model`, chats once the engine has dropped one request and
 // answered 503 to the next (tests/unsteady-engine.js). Resolves to { url, model }.
 export async function startUnsteadyEngine(t) {
-  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/unsteady-engine.js')], 'stdout', '');
+  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/engines/unsteady-engine.js')], 'stdout', '');
   return { url: `http://127.0.0.1:${line.trim()}/v1`, model: 'warming-up' };
 }
 
@@ -275,7 +275,7 @@ export async function startUnsteadyEngine(t) {
 // { url, model, authorizations() }, the last resolving to every distinct Authorization header
 // the engine was sent, a missing one as null.
 export async function startKeyedEngine(t, key, model, file = '', { firstPauseMs = 0, piecePauseMs = 0, root = '' } = {}) {
-  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/keyed-engine.js'), key, model, file, String(firstPauseMs), String(piecePauseMs), root], 'stdout', '');
+  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/engines/keyed-engine.js'), key, model, file, String(firstPauseMs), String(piecePauseMs), root], 'stdout', '');
   const address = `http://127.0.0.1:${line.trim()}`;
   return { url: `${address}/v1`, model, authorizations: async () => (await fetch(`${address}/authorizations`)).json() };
 }

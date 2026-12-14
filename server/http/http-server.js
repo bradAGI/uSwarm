@@ -2,8 +2,8 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 
-import { ACTIVITY_PERIODS } from '../../lib/activity.js';
-import { InvalidRequestError } from '../../lib/protocol.js';
+import { ACTIVITY_PERIODS } from '../../lib/economy/activity.js';
+import { InvalidRequestError } from '../../lib/protocol/protocol.js';
 import * as anthropic from './anthropic-api.js';
 import { ApiKeyError } from './api-keys.js';
 import { ClusterError } from '../cluster/cluster.js';
@@ -23,29 +23,29 @@ const STATIC_FILES = {
   '/': ['public/index.html', 'text/html; charset=utf-8'],
   '/boot.js': ['public/boot.js', 'text/javascript; charset=utf-8'],
   '/app.js': ['public/app.js', 'text/javascript; charset=utf-8'],
-  '/lib/activity.js': ['lib/activity.js', 'text/javascript; charset=utf-8'],
+  '/lib/economy/activity.js': ['lib/economy/activity.js', 'text/javascript; charset=utf-8'],
   '/icon.svg': ['public/icon.svg', 'image/svg+xml'],
-  '/splash-hero.jpg': ['public/splash-hero.jpg', 'image/jpeg'],
-  '/splash-hero-light.jpg': ['public/splash-hero-light.jpg', 'image/jpeg'],
-  '/splash-how.jpg': ['public/splash-how.jpg', 'image/jpeg'],
-  '/splash-how-light.jpg': ['public/splash-how-light.jpg', 'image/jpeg'],
-  '/splash-step2.jpg': ['public/splash-step2.jpg', 'image/jpeg'],
-  '/splash-step2-light.jpg': ['public/splash-step2-light.jpg', 'image/jpeg'],
-  '/splash-step3.jpg': ['public/splash-step3.jpg', 'image/jpeg'],
-  '/splash-step3-light.jpg': ['public/splash-step3-light.jpg', 'image/jpeg'],
-  '/lib/conversations.js': ['lib/conversations.js', 'text/javascript; charset=utf-8'],
-  '/lib/explore.js': ['lib/explore.js', 'text/javascript; charset=utf-8'],
-  '/lib/html.js': ['lib/html.js', 'text/javascript; charset=utf-8'],
-  '/lib/listings.js': ['lib/listings.js', 'text/javascript; charset=utf-8'],
-  '/lib/quantization.js': ['lib/quantization.js', 'text/javascript; charset=utf-8'],
-  '/lib/standard-copy.js': ['lib/standard-copy.js', 'text/javascript; charset=utf-8'],
-  '/lib/markdown.js': ['lib/markdown.js', 'text/javascript; charset=utf-8'],
-  '/lib/model-name.js': ['lib/model-name.js', 'text/javascript; charset=utf-8'],
-  '/lib/model-status.js': ['lib/model-status.js', 'text/javascript; charset=utf-8'],
-  '/lib/model-view.js': ['lib/model-view.js', 'text/javascript; charset=utf-8'],
-  '/lib/money.js': ['lib/money.js', 'text/javascript; charset=utf-8'],
-  '/lib/sse.js': ['lib/sse.js', 'text/javascript; charset=utf-8'],
-  '/lib/table-sort.js': ['lib/table-sort.js', 'text/javascript; charset=utf-8'],
+  '/images/splash-hero.jpg': ['public/images/splash-hero.jpg', 'image/jpeg'],
+  '/images/splash-hero-light.jpg': ['public/images/splash-hero-light.jpg', 'image/jpeg'],
+  '/images/splash-how.jpg': ['public/images/splash-how.jpg', 'image/jpeg'],
+  '/images/splash-how-light.jpg': ['public/images/splash-how-light.jpg', 'image/jpeg'],
+  '/images/splash-step2.jpg': ['public/images/splash-step2.jpg', 'image/jpeg'],
+  '/images/splash-step2-light.jpg': ['public/images/splash-step2-light.jpg', 'image/jpeg'],
+  '/images/splash-step3.jpg': ['public/images/splash-step3.jpg', 'image/jpeg'],
+  '/images/splash-step3-light.jpg': ['public/images/splash-step3-light.jpg', 'image/jpeg'],
+  '/lib/ui/conversations.js': ['lib/ui/conversations.js', 'text/javascript; charset=utf-8'],
+  '/lib/ui/explore.js': ['lib/ui/explore.js', 'text/javascript; charset=utf-8'],
+  '/lib/ui/html.js': ['lib/ui/html.js', 'text/javascript; charset=utf-8'],
+  '/lib/models/listings.js': ['lib/models/listings.js', 'text/javascript; charset=utf-8'],
+  '/lib/models/quantization.js': ['lib/models/quantization.js', 'text/javascript; charset=utf-8'],
+  '/lib/models/standard-copy.js': ['lib/models/standard-copy.js', 'text/javascript; charset=utf-8'],
+  '/lib/ui/markdown.js': ['lib/ui/markdown.js', 'text/javascript; charset=utf-8'],
+  '/lib/models/model-name.js': ['lib/models/model-name.js', 'text/javascript; charset=utf-8'],
+  '/lib/models/model-status.js': ['lib/models/model-status.js', 'text/javascript; charset=utf-8'],
+  '/lib/ui/model-view.js': ['lib/ui/model-view.js', 'text/javascript; charset=utf-8'],
+  '/lib/economy/money.js': ['lib/economy/money.js', 'text/javascript; charset=utf-8'],
+  '/lib/protocol/sse.js': ['lib/protocol/sse.js', 'text/javascript; charset=utf-8'],
+  '/lib/ui/table-sort.js': ['lib/ui/table-sort.js', 'text/javascript; charset=utf-8'],
 };
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',

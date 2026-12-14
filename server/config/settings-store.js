@@ -4,10 +4,10 @@ import { isIP } from 'node:net';
 import { sealMap, unsealMap } from './secret-box.ts';
 import { isAbsolute } from 'node:path';
 
-import { DEFAULT_NEWCOMER_CREDIT, DEFAULT_NEWCOMER_CREDIT_BUDGET, DEFAULT_RECEIPT_CREDIT_CAP } from '../../lib/credits.js';
-import { TOKEN_DECIMALS, UNITS_PER_CREDIT } from '../../lib/money.js';
-import { MAX_NAME_LENGTH, MAX_NICKNAME_LENGTH } from '../../lib/protocol.js';
-import { STATED_QUANTIZATIONS, statedQuantization } from '../../lib/quantization.js';
+import { DEFAULT_NEWCOMER_CREDIT, DEFAULT_NEWCOMER_CREDIT_BUDGET, DEFAULT_RECEIPT_CREDIT_CAP } from '../../lib/economy/credits.js';
+import { TOKEN_DECIMALS, UNITS_PER_CREDIT } from '../../lib/economy/money.js';
+import { MAX_NAME_LENGTH, MAX_NICKNAME_LENGTH } from '../../lib/protocol/protocol.js';
+import { STATED_QUANTIZATIONS, statedQuantization } from '../../lib/models/quantization.js';
 import { DEFAULT_DHT_BOOTSTRAP } from '../network/dht.js';
 import { MAX_FOLDERS_PER_ENGINE, MAX_PATH_LENGTH, isEngineFolders } from '../engines/engine-paths.ts';
 import { isRepoId } from '../models/hf-snapshot.js';

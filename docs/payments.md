@@ -43,5 +43,5 @@ Click **Withdraw USDC** in the Wallet screen to transfer earned USDC to any Base
 ### Rules & Safeguards
 - **Licenses:** Only models whose license is verified to allow paid serving are sold for USDC; others remain credit-only.
 - **Bought credit:** Tied to the single provider paid, excluded from peer standing and leaderboards, non-transferable, and subject to the same content checks as free requests.
-- **Sanctions screening:** Both sides screen counterparty addresses against the US Treasury [SDN list](https://www.treasury.gov/ofac/downloads/sdn.xml) (refreshed daily, with a bundled fallback in `server/ofac-snapshot.txt`) plus your optional `sanctions.txt` in the data directory.
+- **Sanctions screening:** Both sides screen counterparty addresses against the US Treasury [SDN list](https://www.treasury.gov/ofac/downloads/sdn.xml) (refreshed daily, with a bundled fallback in `server/payments/ofac-snapshot.txt`) plus your optional `sanctions.txt` in the data directory.
 - **Non-custodial:** Sidecar holds no keys, routes no payments, operates no facilitator, and takes no fee.
