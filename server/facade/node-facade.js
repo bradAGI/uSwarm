@@ -20,7 +20,7 @@ import { listHfRepoFiles, searchHfModels, validateRevision } from '../models/hf-
 import { HUB_URL } from '../models/hf-hub.js';
 import { isRepoId } from '../models/hf-snapshot.js';
 import { LOOKING_UP, allowsSharing, maySell, mayShare } from '../models/licenses.js';
-import { TransferError } from '../transfer/model-transfers.js';
+import { TransferError } from '../transfer/transfer-error.js';
 import { parseRawMagnet } from '../transfer/torrent-index.js';
 import { discoverLocalModels, pickNativePath } from '../system/path-picker.js';
 import { csvField } from '../payments/payments.js';

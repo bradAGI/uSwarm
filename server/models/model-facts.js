@@ -90,7 +90,7 @@ import { hostFileAllowed, hostPathOf } from '../engines/engine-paths.ts';
 import { GgufError, readGguf } from './gguf-header.js';
 import { CURRENT_REVISION, HubCards } from './hf-hub.js';
 import { CARD_FILE, baseModelsOf, countSingleSafetensors, countWeights, findSnapshot, hubCacheDir, hubRepoOf, isRepoId, quantizationOf, quantizedFromOf, readAdapterConfig, readCard, readCardFile, readConfig } from './hf-snapshot.js';
-import { isSafeBundleFileName } from '../transfer/model-transfers.js';
+import { isSafeBundleFileName } from '../transfer/file-safety.js';
 import { RadError, hasRadMagic, readRad } from './rad-header.js';
 
 const isCapabilities = found => found !== null && typeof found === 'object' && CAPABILITIES.every(capability => typeof found[capability] === 'boolean');

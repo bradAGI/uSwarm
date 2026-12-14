@@ -12,7 +12,8 @@ import { isAbsolute, join, relative, sep } from 'node:path';
 
 import { HUB_URL } from './hf-hub.js';
 import { isRepoId } from './hf-snapshot.js';
-import { TransferError, isSafeBundleFileName, isSafeGgufPartName, safeModelDirName, safeModelFileName } from '../transfer/model-transfers.js';
+import { isSafeBundleFileName, isSafeGgufPartName, safeModelDirName, safeModelFileName } from '../transfer/file-safety.js';
+import { TransferError } from '../transfer/transfer-error.js';
 
 const TREE_TIMEOUT_MS = 15_000;
 const FILE_CONNECT_TIMEOUT_MS = 30_000;

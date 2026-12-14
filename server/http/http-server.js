@@ -9,7 +9,7 @@ import { ApiKeyError } from './api-keys.js';
 import { ClusterError } from '../cluster/cluster.js';
 import { GroupError } from '../network/groups.js';
 import { ManagedEngineError } from '../engines/managed-engine.js';
-import { TransferError } from '../transfer/model-transfers.js';
+import { TransferError } from '../transfer/transfer-error.js';
 import * as openai from './openai-api.js';
 import { PaymentError } from '../payments/payments.js';
 import { InvalidSettingsError } from '../config/settings-store.js';
