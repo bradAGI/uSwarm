@@ -111,12 +111,19 @@ export const statedQuantization = label => (typeof label === 'string' && STATABL
 const MIXED_SHARE = 0.05;
 const SCHEME_LABELS = { int: 'INT', fp: 'FP', bf: 'BF', mxfp: 'MXFP', nvfp: 'NVFP' };
 
+// One way a container stores some of its weights (`stored_as` of readRad).
+export interface StoredPart {
+  scheme: string | null;
+  bits: number | null;
+  parameters: number;
+}
+
 // The quantization of weights stored in several ways, `parts` as [{ scheme, bits, parameters }]:
 // the way that holds all but a sliver of them, labeled as OpenRouter names its level ("INT8", "FP8")
 // or by its width alone where it has no scheme; else "Mixed" and the widths of the parts that hold a
 // real share, with no scheme and no level, since no one width describes them. Null for no weights,
 // or where a real share is stored at a width nothing here knows.
-export function quantizationOfParts(parts) {
+export function quantizationOfParts(parts: StoredPart[]) {
   const total = parts.reduce((sum, part) => sum + part.parameters, 0);
   const held = parts.filter(part => part.parameters > 0 && part.parameters >= total * MIXED_SHARE);
   if (!held.length || held.some(part => part.bits === null)) return null;

@@ -12,6 +12,37 @@ import { hfWebSeedUrl } from './web-seed.ts';
 
 const PROGRESS_EMIT_MS = 250;
 
+// A BitTorrent download of a model, as it is kept while it runs.
+export interface TorrentJob {
+  id: string;
+  repo: string | null;
+  name: string;
+  infohash: string | null;
+  magnet: string | null;
+  status: string;
+  total_bytes: number;
+  received_bytes: number;
+  rate_bps: number;
+  upload_bps: number;
+  peers: number;
+  seeders: number | null;
+  leechers: number | null;
+  files_done: number;
+  files_total: number;
+  saved_path: string | null;
+  error: string | null;
+  started_at: number;
+  stageDir: string;
+  torrent: any;
+  lastEmit: number;
+  // The Hugging Face web seed added to the torrent, when there is one.
+  hf_webseed?: string;
+  // The torrent's files that are downloaded, once its metadata named them.
+  selectedFiles?: any[];
+  // 'huggingface' once every file matched the hub's digests.
+  verified?: string;
+}
+
 export class TorrentDownloads {
   #modelsDirFn;
   #client;
@@ -26,7 +57,7 @@ export class TorrentDownloads {
   #isClosed;
   #emitChanged;
   #fileDigests;
-  #downloads = new Map(); // id -> job
+  #downloads = new Map<string, TorrentJob>(); // id -> job
 
   // `lookupRepo(repo)` finds a repository in the magnet index; `seed(target)` starts seeding a
   // finished download; `onModelReady({ model_id, path, repo })` is told of every model saved.
@@ -161,7 +192,7 @@ export class TorrentDownloads {
     const stageDir = join(modelsDir, '.pirateface-staging', safeModelDirName(resolvedRepo || displayName || infohash, infohash || 'magnet'));
     await mkdir(stageDir, { recursive: true });
 
-    const job = {
+    const job: TorrentJob = {
       id: jobId,
       repo: resolvedRepo,
       name: filename ? `${displayName} (${filename})` : displayName,

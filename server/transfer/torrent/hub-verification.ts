@@ -9,6 +9,7 @@
 import { basename } from 'node:path';
 
 import { listHfFileDigests } from '../../models/hf-download.ts';
+import type { HfFileDigest, HfFileDigests } from '../../models/hf-download.ts';
 import { gitBlobSha1File, sha256File } from '../file-safety.ts';
 
 // The hub's digests for `repo` at `revision`, or an error saying the download cannot be verified.
@@ -30,7 +31,7 @@ export function repoPathOf(torrentPath, torrentName) {
 
 // The hub's entry for a torrent file: by its path in the repository, else by its name when exactly
 // one file of the repository has that name.
-function entryFor(repoPath, digests) {
+function entryFor(repoPath: string, digests: HfFileDigests): HfFileDigest | null {
   const exact = digests.files.get(repoPath);
   if (exact) return exact;
   const name = basename(repoPath);

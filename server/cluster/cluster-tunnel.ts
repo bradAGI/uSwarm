@@ -8,6 +8,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { once } from 'node:events';
 import { connect, createServer } from 'node:net';
+import type { AddressInfo, Socket } from 'node:net';
 
 export const CHALLENGE_BYTES = 32;
 const ANSWER_BYTES = 32; // an HMAC-SHA256
@@ -24,7 +25,7 @@ class TunnelClosedError extends Error {}
 const answerTo = (token, challenge) => createHmac('sha256', Buffer.from(token, 'hex')).update(CONTEXT).update(challenge).digest();
 
 // Resolves to the next `size` bytes of `socket`, leaving the rest for whoever reads it next.
-function readExactly(socket, size) {
+function readExactly(socket: Socket, size: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const attempt = () => {
       const bytes = socket.read(size);
@@ -69,8 +70,8 @@ function logFailure(e) {
 
 // A TCP server that keeps track of its connections, so that closing it ends them too.
 async function trackedServer(host, onConnection) {
-  const sockets = new Set();
-  const track = socket => {
+  const sockets = new Set<Socket>();
+  const track = (socket: Socket) => {
     sockets.add(socket);
     socket.on('error', logFailure);
     socket.on('close', () => sockets.delete(socket));
@@ -89,7 +90,7 @@ async function trackedServer(host, onConnection) {
   server.listen(0, host);
   await once(server, 'listening');
   return {
-    port: server.address().port,
+    port: (server.address() as AddressInfo).port,
     async close() {
       const closed = new Promise(resolve => server.close(resolve));
       for (const socket of sockets) socket.destroy();

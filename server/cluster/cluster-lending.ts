@@ -4,6 +4,7 @@
 // reached from the network solely through the tunnel in server/cluster-tunnel.js.
 import { once } from 'node:events';
 import { createServer } from 'node:net';
+import type { AddressInfo } from 'node:net';
 import { freemem, totalmem } from 'node:os';
 
 import { ClusterError, LOOPBACK, findProgram } from './cluster-programs.ts';
@@ -20,14 +21,27 @@ const MEBIBYTE = 1024 * 1024;
 async function freeLoopbackPort() {
   const server = createServer().listen(0, LOOPBACK);
   await once(server, 'listening');
-  const { port } = server.address();
+  const { port } = server.address() as AddressInfo;
   await new Promise(resolve => server.close(resolve));
   return port;
 }
 
 // What the helper reports of its memory: the machine's, which on a computer whose graphics
 // share it is also what the GPU has.
-const systemMemory = () => ({ total_mib: Math.floor(totalmem() / MEBIBYTE), free_mib: Math.floor(freemem() / MEBIBYTE) });
+const systemMemory = (): SystemMemory => ({ total_mib: Math.floor(totalmem() / MEBIBYTE), free_mib: Math.floor(freemem() / MEBIBYTE) });
+
+// What a helper reports of its memory, in mebibytes.
+export interface SystemMemory {
+  total_mib: number;
+  free_mib: number;
+}
+
+export interface ClusterLendingOptions {
+  settings: any;
+  where: { platform: string; env: NodeJS.ProcessEnv; homeDir: string };
+  isConnected?: (peerId: string) => boolean;
+  onChange: () => void;
+}
 
 export class ClusterLending {
   #settings;
@@ -40,7 +54,7 @@ export class ClusterLending {
 
   // `where` is { platform, env, homeDir }, for finding and running rpc-server; `onChange` is
   // called whenever this machine starts or stops lending.
-  constructor({ settings, where, isConnected = () => true, onChange }) {
+  constructor({ settings, where, isConnected = () => true, onChange }: ClusterLendingOptions) {
     this.#settings = settings;
     this.#where = where;
     this.#isConnected = isConnected;

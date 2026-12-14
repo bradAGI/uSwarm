@@ -286,7 +286,7 @@ export class MagnetIndex {
         const existing = targetHash ? await client.get(targetHash) : null;
         torrent = await new Promise((resolvePromise, reject) => {
           const timer = setTimeout(() => reject(new Error('PirateFace magnet-index sync timed out')), INDEX_SYNC_TIMEOUT_MS);
-          const done = (err, t) => {
+          const done = (err, t?) => {
             clearTimeout(timer);
             if (err) reject(err);
             else resolvePromise(t);

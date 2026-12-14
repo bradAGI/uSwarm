@@ -110,7 +110,7 @@ export async function isWritableAppBundle(appPath) {
 }
 
 // Parses `electron-builder`'s `latest-mac.yml` and picks the `.zip` asset matching `arch`.
-export function parseMacFeed(yamlText, arch = process.arch) {
+export function parseMacFeed(yamlText, arch: string = process.arch) {
   const doc = yaml.load(yamlText, { schema: yaml.JSON_SCHEMA });
   if (!doc || typeof doc !== 'object' || typeof doc.version !== 'string') {
     throw new Error('Invalid latest-mac.yml feed');
@@ -177,6 +177,20 @@ async function readBoundedText(response, maxBytes) {
 }
 
 // Checks `latest-mac.yml`, and if a newer version exists, downloads & SHA-512-verifies the `.zip` into `cacheDir`.
+// What checkAndDownloadMacUpdate is given: the version running, where to look and keep the
+// download, and what to call as it goes.
+export interface MacUpdateCheckOptions {
+  currentVersion: string;
+  arch?: string;
+  feedBase?: string;
+  cacheDir: string;
+  publicKeyPem?: string | null;
+  onChecking?: () => void;
+  onDownloading?: (version: string) => void;
+  onProgress?: (pct: number) => void;
+  signal?: AbortSignal;
+}
+
 export async function checkAndDownloadMacUpdate({
   currentVersion,
   arch = process.arch,
@@ -187,7 +201,7 @@ export async function checkAndDownloadMacUpdate({
   onDownloading,
   onProgress,
   signal,
-}) {
+}: MacUpdateCheckOptions) {
   const base = feedBase.replace(/\/+$/, '');
   const parsedBase = new URL(base);
   const baseOrigin = parsedBase.origin;
@@ -264,7 +278,7 @@ export async function checkAndDownloadMacUpdate({
       hash.update(chunk);
       received += chunk.length;
       if (!out.write(chunk)) {
-        await new Promise((resolve, reject) => {
+        await new Promise<void>((resolve, reject) => {
           out.once('drain', resolve);
           out.once('error', reject);
         });

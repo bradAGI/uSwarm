@@ -27,4 +27,4 @@ export const startsHidden = app =>
 export const canStartAtLogin = app => app.isPackaged && ['darwin', 'win32'].includes(process.platform);
 
 // What the system reports that can change whether peers are served. Linux reports only the last two.
-export const POWER_EVENTS = ['lock-screen', 'unlock-screen', 'on-ac', 'on-battery', 'suspend', 'resume'];
+export const POWER_EVENTS = ['lock-screen', 'unlock-screen', 'on-ac', 'on-battery', 'suspend', 'resume'] as const;

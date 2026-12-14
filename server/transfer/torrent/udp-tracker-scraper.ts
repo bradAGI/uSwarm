@@ -59,7 +59,7 @@ export class UdpTrackerScraper {
     this.#backoffUntil = Date.now() + UDP_BACKOFF_MS;
   }
 
-  #sendRecv(buf, txId, timeoutMs = UDP_SCRAPE_TIMEOUT_MS) {
+  #sendRecv(buf: Buffer, txId: number, timeoutMs = UDP_SCRAPE_TIMEOUT_MS): Promise<Buffer> {
     return new Promise((resolvePromise, reject) => {
       if (this.#closed) return reject(new Error('UDP scraper closed'));
       const sock = this.#ensureSocket();

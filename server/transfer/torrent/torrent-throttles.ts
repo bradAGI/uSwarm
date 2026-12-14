@@ -1,6 +1,12 @@
 // Per-model BitTorrent speed caps: `torrent_limits` (upload and download bytes per second, by
 // repository, name or infohash) applied to each torrent through speed-limiter ThrottleGroups,
 // changed live when the settings change.
+// One entry of `torrent_limits`: bytes per second each way.
+export interface TorrentLimit {
+  upload_bps?: number;
+  download_bps?: number;
+}
+
 export class TorrentThrottles {
   #getLimits;
   #ThrottleGroupCtor = null;
@@ -11,7 +17,7 @@ export class TorrentThrottles {
   }
 
   limitFor(keys = []) {
-    const map = this.#getLimits?.() || {};
+    const map: Record<string, TorrentLimit> = this.#getLimits?.() || {};
     const entries = Object.entries(map);
     if (!entries.length) return { upload_bps: null, download_bps: null };
     const cleanKeys = keys.filter(Boolean).map(k => String(k).toLowerCase());

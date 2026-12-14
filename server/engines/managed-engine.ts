@@ -13,6 +13,7 @@ import { EventEmitter } from 'node:events';
 import { constants as fsConstants, createWriteStream } from 'node:fs';
 import { access, chmod, mkdir, readdir, realpath, rm, stat, unlink } from 'node:fs/promises';
 import { createServer } from 'node:net';
+import type { AddressInfo } from 'node:net';
 import { homedir } from 'node:os';
 import { basename, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
@@ -42,7 +43,9 @@ const LLAMA_SERVER_INFO = OTHER_ENGINES.find(e => e.binary === 'llama-server') ?
 };
 
 export class ManagedEngineError extends Error {
-  constructor(status, message) {
+  declare status: number;
+
+  constructor(status: number, message: string) {
     super(message);
     this.status = status;
   }
@@ -143,7 +146,7 @@ async function freeLoopbackPort() {
     const srv = createServer();
     srv.once('error', reject);
     srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address();
+      const { port } = srv.address() as AddressInfo;
       srv.close(() => resolve(port));
     });
   });
@@ -330,7 +333,7 @@ export class ManagedEngine extends EventEmitter {
   }
 
   // Downloads and extracts the official `ggml-org/llama.cpp` release binary into `dataDir/engines/llama-cpp/`.
-  async install({ signal } = {}) {
+  async install({ signal }: { signal?: AbortSignal } = {}) {
     if (this.#installTask) return this.#installTask;
     const ac = new AbortController();
     this.#installAbort = ac;
@@ -430,7 +433,7 @@ export class ManagedEngine extends EventEmitter {
           if (received > MAX_ARCHIVE_BYTES) throw new ManagedEngineError(502, 'Engine archive exceeded size limit');
           hash.update(chunk);
           if (!out.write(chunk)) {
-            await new Promise((resolve, reject) => {
+            await new Promise<void>((resolve, reject) => {
               out.once('drain', resolve);
               out.once('error', reject);
             });

@@ -63,6 +63,35 @@ export const modelIdOf = (fingerprint, name) =>
 // win32.basename splits on both separators, so it serves paths from either kind of system.
 export const publicName = name => (isAbsolute(name) || win32.isAbsolute(name) ? win32.basename(name) : name);
 
+// What a model can do, each found out by asking it.
+export interface Capabilities {
+  chat: boolean;
+  completions: boolean;
+  embeddings: boolean;
+  tools: boolean;
+  images: boolean;
+}
+
+// A model an engine serves, as the registry keeps it.
+export interface EngineModel {
+  model_id: string;
+  former_id: string | null;
+  name: string;
+  fingerprint: { kind: string; value: string } | null;
+  verified: boolean;
+  hashing: boolean;
+  facts: Record<string, any>;
+  capabilities: Capabilities | null;
+}
+
+// An engine and what it answered when last asked.
+export interface EngineListing {
+  url: string;
+  engine: Engine;
+  error: string | null;
+  models: EngineModel[];
+}
+
 export class EngineError extends Error {}
 
 // The engine was reached and would not do what it was asked.
@@ -101,7 +130,7 @@ export class Engine {
 
   // Resolves to the engine's response once it has answered with success; the body is still unread.
   async #request(path, body, signal) {
-    const headers = { 'Content-Type': 'application/json' };
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (this.#apiKey) headers.Authorization = `Bearer ${this.#apiKey}`;
     let response;
     let refusal;
@@ -125,7 +154,7 @@ export class Engine {
     if (signal?.aborted) return new EngineError('The request was canceled');
     // fetch reports every network failure as a TypeError whose cause says what happened. A
     // refused connection is an AggregateError (one per address tried) whose message is empty.
-    if (e instanceof TypeError) return new EngineError(`Could not reach ${this.#baseUrl}: ${e.cause?.message || e.cause?.code || e.message}`);
+    if (e instanceof TypeError) return new EngineError(`Could not reach ${this.#baseUrl}: ${(e.cause as NodeJS.ErrnoException)?.message || (e.cause as NodeJS.ErrnoException)?.code || e.message}`);
     if (e instanceof SyntaxError) return new EngineError(`${this.#baseUrl} did not answer with JSON`);
     return e;
   }
@@ -147,8 +176,8 @@ export class Engine {
   // What `model` can do, as { chat, completions, embeddings, tools, images }, each found out by
   // asking it (PROBES). Rejects with an EngineError when the engine could not be asked, which
   // says nothing about the model.
-  async capabilities(model) {
-    const found = {};
+  async capabilities(model: string): Promise<Capabilities> {
+    const found = {} as Capabilities;
     for (const [capability, { path, body }] of Object.entries(PROBES)) {
       found[capability] = CHAT_ONLY.includes(capability) && !found.chat ? false : await this.#answers(path, { model, ...body });
     }
@@ -298,7 +327,7 @@ export class EngineRegistry extends EventEmitter {
   #keyOf;
   #pathsOf;
   #facts;
-  #engines = []; // { url, engine, error, models }
+  #engines: EngineListing[] = []; // { url, engine, error, models }
   #asked = new Map(); // model id -> its capabilities, as found out since this node started
   #asking = new Map(); // model id -> the question in flight
   #turns = new Map(); // engine url -> the last question asked of it
@@ -325,7 +354,7 @@ export class EngineRegistry extends EventEmitter {
 
   async #refresh(urls, stated) {
     const key = (url, name) => `${url} ${name}`;
-    const before = new Map(this.#engines.flatMap(({ url, models }) => models.map(model => [key(url, model.name), model])));
+    const before = new Map<string, EngineModel>(this.#engines.flatMap(({ url, models }) => models.map(model => [key(url, model.name), model])));
     this.#engines = await Promise.all(urls.map(async url => {
       const apiKey = this.#keyOf(url);
       const engine = new Engine(url, apiKey);
@@ -347,7 +376,7 @@ export class EngineRegistry extends EventEmitter {
     }
   }
 
-  #model(name, { fingerprint, hashing, ...facts }, before) {
+  #model(name, { fingerprint, hashing, ...facts }, before: EngineModel | undefined): EngineModel {
     const model_id = modelIdOf(fingerprint, publicName(name));
     const verified = fingerprint !== null;
     return {

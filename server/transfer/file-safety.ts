@@ -63,7 +63,7 @@ export function safeModelDirName(name, revision) {
 
 // The SHA-256 of a whole file, read as a stream. An abort `signal`, when given, stops the read
 // with a 499 TransferError.
-export async function sha256File(path, signal = null) {
+export async function sha256File(path: string, signal: AbortSignal | null = null): Promise<string> {
   return new Promise((resolve, reject) => {
     const hash = createHash('sha256');
     const stream = createReadStream(path);

@@ -57,7 +57,7 @@ export class ClusterEngine {
     return this.#serially(() => this.#start());
   }
 
-  stop(opts = {}) {
+  stop(opts: { timeoutMs?: number } = {}) {
     this.#stopRequested = true;
     // A start still waiting on a helper or on llama-server gives up now instead of holding the stop back.
     if (this.#status === STATUS.starting && this.#run) {
@@ -124,7 +124,7 @@ export class ClusterEngine {
       const program = new OwnedProgram(path, ['-m', model, '--rpc', servers, '--host', LOOPBACK, '--port', '0'], this.#where.env);
       run.program = program;
       this.#onChange();
-      const [, base, portText] = await program.waitFor(LLAMA_SERVER_READY);
+      const [, base, portText] = (await program.waitFor(LLAMA_SERVER_READY)) as RegExpExecArray;
       const boundPort = Number(portText);
       if (!Number.isInteger(boundPort) || boundPort < 1 || boundPort > 65535) {
         throw new ProgramFailedError(`llama-server reported an invalid port: ${portText}`);
@@ -168,7 +168,7 @@ export class ClusterEngine {
     if (refused) throw refused.reason;
   }
 
-  async #stopNow(error, { timeoutMs } = {}) {
+  async #stopNow(error, { timeoutMs }: { timeoutMs?: number } = {}) {
     this.#stopRequested = false;
     const run = this.#run;
     if (!run) return;

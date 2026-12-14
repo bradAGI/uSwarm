@@ -36,7 +36,7 @@ export class AppUpdates extends EventEmitter {
   #notifiedVersion = null;
   #installing = false;
 
-  constructor({ onNotifyClick } = {}) {
+  constructor({ onNotifyClick }: { onNotifyClick?: () => void } = {}) {
     super();
     this.#onNotifyClick = onNotifyClick ?? null;
     if (!app.isPackaged || process.platform === 'darwin') return;

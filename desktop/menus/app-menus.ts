@@ -3,6 +3,7 @@
 import path from 'node:path';
 
 import { Menu, Tray } from 'electron';
+import type { MenuItemConstructorOptions } from 'electron';
 
 import { SHARING } from '../../server/network/sharing-gate.ts';
 import { UPDATES } from '../updates/app-updates.ts';
@@ -23,7 +24,7 @@ function toggleLabel({ status, override }) {
   return status === SHARING.ACTIVE ? 'Pause sharing' : 'Share now';
 }
 
-function updateItem({ status, version, progress }, { checkForUpdates, restartToUpdate }) {
+function updateItem({ status, version, progress }, { checkForUpdates, restartToUpdate }): MenuItemConstructorOptions {
   if (status === UPDATES.READY) return { label: `Restart to update to ${version}`, click: restartToUpdate };
   if (status === UPDATES.DOWNLOADING) {
     const pct = typeof progress === 'number' ? ` (${progress}%)` : '';
@@ -53,7 +54,7 @@ export function createAppMenus(node, appRoot, commands) {
     const facts = JSON.stringify([peers.length, sharing, shell.updates]);
     if (facts === drawn) return;
     drawn = facts;
-    const items = [
+    const items: MenuItemConstructorOptions[] = [
       { label: peersLabel(peers.length), enabled: false },
       { label: SHARING_LABELS[sharing.status], enabled: false },
       { type: 'separator' },
@@ -66,7 +67,7 @@ export function createAppMenus(node, appRoot, commands) {
     tray.setToolTip(`${APP_TITLE}: ${SHARING_LABELS[sharing.status]}`);
     tray.setContextMenu(Menu.buildFromTemplate(items));
     Menu.setApplicationMenu(Menu.buildFromTemplate([
-      ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
+      ...(process.platform === 'darwin' ? [{ role: 'appMenu' as const }] : []),
       { label: 'Node', submenu: items },
       { role: 'editMenu' },
       { role: 'viewMenu' },

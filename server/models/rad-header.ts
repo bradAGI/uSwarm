@@ -48,6 +48,13 @@ const KV_STR = 2;
 const KV_F64 = 100;
 // The metadata the facts read: the context rad-convert says the model was trained for, and its expert counts.
 const KEPT_METADATA = ['n_ctx_train', 'n_expert', 'n_expert_used'];
+
+// The metadata a container states that is kept (KEPT_METADATA).
+export interface RadMetadata {
+  n_ctx_train?: number;
+  n_expert?: number;
+  n_expert_used?: number;
+}
 const TABLE_PLANE = 1;
 // radiance's core dtypes (rad_types.h) by number: the bits of one element, and the kind of number
 // it is, for those a weight's values can be stored as directly.
@@ -200,7 +207,7 @@ async function readEncodings(reader, { offset, count }) {
 
 async function readMetadata(reader, strings, { offset, count }) {
   const table = await reader.read(offset, count * KV_BYTES);
-  const metadata = {};
+  const metadata: RadMetadata = {};
   for (let i = 0; i < count; i++) {
     const at = i * KV_BYTES;
     const key = await strings.at(table.readBigUInt64LE(at), 'metadata key');
@@ -254,7 +261,7 @@ async function readDirectory(reader, strings, { offset, count }, encodings) {
 
 // The share of the experts' bytes a token is not run through, by the counts the model states;
 // zero unless it states both and they can be true.
-function idleShare({ n_expert: count, n_expert_used: used }) {
+function idleShare({ n_expert: count, n_expert_used: used }: RadMetadata) {
   return Number.isSafeInteger(count) && Number.isSafeInteger(used) && used > 0 && used <= count ? 1 - used / count : 0;
 }
 

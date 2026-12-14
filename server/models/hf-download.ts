@@ -140,7 +140,7 @@ export async function searchHfModels({ query = '', format = 'all', sort = 'downl
   const cleanQuery = typeof query === 'string' ? query.trim().slice(0, 128) : '';
   const cleanFormat = DISCOVER_FORMATS.has(format) ? format : 'all';
   const cleanSort = DISCOVER_SORTS.has(sort) ? sort : 'downloads';
-  const cleanLimit = Math.max(1, Math.min(50, Number.isInteger(limit) ? limit : Number.parseInt(limit, 10) || 30));
+  const cleanLimit = Math.max(1, Math.min(50, Number.isInteger(limit) ? limit : Number.parseInt(limit as unknown as string, 10) || 30));
 
   const base = hubUrl.replace(/\/+$/, '');
   const baseOrigin = new URL(base).origin;
@@ -218,13 +218,26 @@ const GIT_OID_HEX = /^[0-9a-f]{40}$/;
 // The next page of a hub listing, from its `Link: <url>; rel="next"` header, or null.
 const nextPageOf = response => response.headers.get('link')?.match(/<([^>]+)>\s*;\s*rel="next"/)?.[1] ?? null;
 
+// What Hugging Face says one file of a repository holds (listHfFileDigests).
+export interface HfFileDigest {
+  sha256: string | null;
+  git_oid: string | null;
+  size: number | null;
+}
+
+// Every file of a repository at one commit, by its path in the repository.
+export interface HfFileDigests {
+  commit: string;
+  files: Map<string, HfFileDigest>;
+}
+
 // What Hugging Face says each file of `repo` at `revision` holds, for checking files that arrived
 // another way (BitTorrent). Every file of the repository, nested ones included, by its path in the
 // repository: `sha256` for a file kept in LFS (the official digest of its content), `git_oid` for
 // any file (the git blob id, the SHA-1 of "blob <size>\0" and the content), and `size`. The
 // revision is resolved to its commit first, so the answer describes one fixed set of files.
 // Throws TransferError when the hub cannot answer; nothing is guessed.
-export async function listHfFileDigests(repo, { revision = 'main', hubUrl = HUB_URL, signal = null } = {}) {
+export async function listHfFileDigests(repo, { revision = 'main', hubUrl = HUB_URL, signal = null }: { revision?: string; hubUrl?: string; signal?: AbortSignal | null } = {}): Promise<HfFileDigests> {
   if (!isRepoId(repo)) throw new TransferError(400, 'Invalid Hugging Face repository id (expected org/name)');
   const rev = validateRevision(revision);
   const base = hubUrl.replace(/\/+$/, '');
@@ -232,7 +245,7 @@ export async function listHfFileDigests(repo, { revision = 'main', hubUrl = HUB_
   const commit = await resolveHfCommit(base, repo, rev, fetchOptions);
   if (!commit) throw new TransferError(502, `Hugging Face did not say which commit ${repo} at ${rev} is`);
 
-  const files = new Map();
+  const files = new Map<string, HfFileDigest>();
   let url = `${base}/api/models/${repo}/tree/${commit}?recursive=true`;
   for (let page = 0; url; page++) {
     if (page >= MAX_TREE_PAGES) throw new TransferError(502, `The file list of ${repo} is longer than ${MAX_TREE_PAGES} pages`);
@@ -432,7 +445,7 @@ async function downloadOneFile(url, targetPath, expectedSha256, { baseOrigin, al
       const chunk = Buffer.from(value);
       hash.update(chunk);
       if (!out.write(chunk)) {
-        await new Promise((resolve, reject) => {
+        await new Promise<void>((resolve, reject) => {
           out.once('drain', resolve);
           out.once('error', reject);
         });

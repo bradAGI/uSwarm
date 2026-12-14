@@ -177,7 +177,7 @@ function declaredInGguf(metadata, source) {
 const configContext = config => count(config?.max_position_embeddings ?? config?.text_config?.max_position_embeddings);
 
 // The JSON an engine answers with, or null when it has no such endpoint.
-async function ask(url, apiKey, body) {
+async function ask(url: string, apiKey: string | null | undefined, body?: object): Promise<any> {
   try {
     const response = await fetch(url, {
       method: body ? 'POST' : 'GET',
@@ -199,7 +199,7 @@ async function ask(url, apiKey, body) {
 }
 
 // The engine's own model entries by name; empty when it lists none.
-async function listing(api, apiKey) {
+async function listing(api: string, apiKey: string | null | undefined): Promise<Map<string, any>> {
   const listed = await ask(`${api}/models`, apiKey);
   const entries = Array.isArray(listed?.data) ? listed.data : [];
   return new Map(entries.filter(entry => typeof entry?.id === 'string').map(entry => [entry.id, entry]));

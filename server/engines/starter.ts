@@ -26,7 +26,9 @@ const OPENAI_PATH = /\/v1\/?$/;
 
 // A request the starter cannot carry out, with the HTTP status that says why.
 export class StarterError extends Error {
-  constructor(status, message) {
+  declare status: number;
+
+  constructor(status: number, message: string) {
     super(message);
     this.status = status;
   }
@@ -245,7 +247,7 @@ export class Starter {
     } catch (e) {
       if (stop.aborted) return 'canceled';
       // fetch reports every network failure as a TypeError whose cause says what happened.
-      if (e instanceof TypeError) throw new StarterError(502, `Could not reach Ollama at ${this.#apiUrl}: ${e.cause?.message ?? e.message}`);
+      if (e instanceof TypeError) throw new StarterError(502, `Could not reach Ollama at ${this.#apiUrl}: ${(e.cause as Error)?.message ?? e.message}`);
       if (e instanceof SyntaxError) throw new StarterError(502, `Ollama at ${this.#apiUrl} did not answer with JSON`);
       throw e;
     } finally {

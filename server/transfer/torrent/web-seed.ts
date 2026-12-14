@@ -2,6 +2,7 @@
 // and the localhost 302 redirector that strips a multi-file torrent's root folder from Range
 // requests before sending them to the Hub.
 import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 
 import { HUB_URL } from '../../models/hf-hub.ts';
 import { isRepoId } from '../../models/hf-snapshot.ts';
@@ -94,7 +95,7 @@ export class WebSeedProxy {
     });
     server.unref?.();
     this.#server = server;
-    const { port } = server.address();
+    const { port } = server.address() as AddressInfo;
     this.#origin = `http://127.0.0.1:${port}`;
     return this.#origin;
   }

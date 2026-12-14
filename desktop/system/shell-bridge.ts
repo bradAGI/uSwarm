@@ -4,6 +4,7 @@
 // `state.shell` and never talks to Electron itself.
 
 import { app, dialog, powerMonitor, safeStorage } from 'electron';
+import type { OpenDialogOptions } from 'electron';
 
 import { createSecretBox } from '../../server/config/secret-box.ts';
 import { HIDDEN_FLAG, canStartAtLogin } from '../lifecycle/environment.ts';
@@ -27,11 +28,11 @@ export function createShellBridge({ updates, mainWindow, checkForUpdates, instal
     checkForUpdates,
     installUpdate,
     pickPath: async ({ kind, title, defaultPath, extensions }) => {
-      const properties = kind === 'file' ? ['openFile'] : ['openDirectory', 'createDirectory'];
+      const properties: OpenDialogOptions['properties'] = kind === 'file' ? ['openFile'] : ['openDirectory', 'createDirectory'];
       const filters = kind === 'file' && extensions?.length
         ? [{ name: extensions.map(e => `.${e}`).join(', '), extensions }, { name: 'All files', extensions: ['*'] }]
         : undefined;
-      const opts = { title, properties, ...(defaultPath ? { defaultPath } : {}), ...(filters ? { filters } : {}) };
+      const opts: OpenDialogOptions = { title, properties, ...(defaultPath ? { defaultPath } : {}), ...(filters ? { filters } : {}) };
       const window = mainWindow.browserWindow;
       const result = window ? await dialog.showOpenDialog(window, opts) : await dialog.showOpenDialog(opts);
       return { path: result.canceled ? null : (result.filePaths?.[0] ?? null), canceled: Boolean(result.canceled) };

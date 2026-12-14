@@ -55,7 +55,7 @@ async function openOrNull(path) {
   }
 }
 
-async function readOrNull(path, encoding) {
+async function readOrNull(path: string, encoding: BufferEncoding): Promise<string | null> {
   try {
     return await readFile(path, encoding);
   } catch (e) {
@@ -212,7 +212,7 @@ const elementsOf = shape => (Array.isArray(shape) && shape.every(n => Number.isS
 // The weights one tensor table stands for. A packed tensor holds `bits` of each
 // weight in 32-bit words, so its weights are its words times 32 / bits; the scales
 // and biases beside it describe the packing and are not weights of the model.
-function parametersIn(tensors, quantization) {
+function parametersIn(tensors: Record<string, any>, quantization) {
   let parameters = 0;
   for (const [name, tensor] of Object.entries(tensors)) {
     const [, layer, part] = /^(.*)\.(weight|scales|biases)$/.exec(name) ?? [];
@@ -307,7 +307,7 @@ const wholeBits = bits => (Number.isInteger(bits) && bits > 0 ? bits : null);
 // What a compressed-tensors config's groups store their weights as, when every group says the same.
 function compressedTensors(config) {
   if (isKeyOf(COMPRESSED_FORMATS, config.format)) return COMPRESSED_FORMATS[config.format];
-  const kinds = new Set(Object.values(isObject(config.config_groups) ? config.config_groups : {})
+  const kinds = new Set(Object.values((isObject(config.config_groups) ? config.config_groups : {}) as Record<string, any>)
     .map(group => (isKeyOf(COMPRESSED_TYPES, group?.weights?.type) && wholeBits(group.weights.num_bits) ? `${group.weights.type} ${group.weights.num_bits}` : null)));
   if (kinds.size !== 1 || kinds.has(null)) return null;
   const [type, bits] = [...kinds][0].split(' ');

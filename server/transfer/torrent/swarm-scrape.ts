@@ -21,6 +21,15 @@ const DHT_EMIT_COALESCE_MS = 300;
 const DHT_SAVE_DEBOUNCE_MS = 8_000;
 const PRIORITY_REPO_RE = /^(?:unsloth|qwen|deepseek-ai|meta-llama|mistralai|google|openai|openai-community|nvidia|mlx-community|bartowski|lmstudio-community|ggml-org|moonshotai|zai-org|liquidai)\/|gguf|mlx/i;
 
+// A torrent's swarm as a DHT scrape counted it.
+export interface DhtCount {
+  seeders: number | null;
+  leechers: number | null;
+  rawPeers?: number;
+  bep33?: boolean;
+  at?: number;
+}
+
 export class SwarmScrape {
   #indexDir;
   #createDht;
@@ -32,10 +41,10 @@ export class SwarmScrape {
   #emitChanged;
   #dht = null;
   #dhtPromise = null;
-  #dhtCounts = new Map(); // infohash -> { seeders, leechers, rawPeers, bep33, at }
+  #dhtCounts = new Map<string, DhtCount>(); // infohash -> { seeders, leechers, rawPeers, bep33, at }
   #dhtPending = new Set(); // infohashes queued or in-flight
   #dhtInFlight = new Set(); // infohashes actively mid-walk on DHT
-  #dhtWatched = new Set(); // infohashes on the currently viewed page
+  #dhtWatched = new Set<string>(); // infohashes on the currently viewed page
   #dhtRetries = new Map(); // infohash -> retry count for 0-reply walks
   #dhtQueue = []; // prioritized infohashes waiting to scrape
   #dhtActive = 0;
@@ -373,7 +382,7 @@ export class SwarmScrape {
     let replies = 0;
     const rawPeers = new Set();
 
-    const result = await new Promise(resolvePromise => {
+    const result = await new Promise<DhtCount>(resolvePromise => {
       let finished = false;
       const finish = () => {
         if (finished) return;

@@ -56,9 +56,11 @@ async function run() {
       checkForUpdates: () => updates.check(),
       installUpdate: () => shutdown?.installUpdate(),
     }),
-  });
+    // startApp's options that only tests set (timeouts, caches) are typed as required there.
+  } as Parameters<typeof startApp>[0]);
   const { sidecar: facade } = node;
-  for (const event of POWER_EVENTS) powerMonitor.on(event, () => facade.shellChanged());
+  // Each is one of powerMonitor's events; its typings take one event name per overload, not a union.
+  for (const event of POWER_EVENTS) powerMonitor.on(event as any, () => facade.shellChanged());
   updates.on('changed', () => facade.shellChanged());
 
   shutdown = new Shutdown({ node, updates, mainWindow, appNapBlockerId });

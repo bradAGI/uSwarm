@@ -49,7 +49,7 @@ const shownForm = forms => [...forms].sort(([a, countA], [b, countB]) => countB 
 // `models` gathered into listings, in the order each listing's first copy comes:
 // [{ listing_id, base, name, copies }], named by the base, or by the one model of a listing that
 // has none. `providersOf(model)` is how many providers declare a copy's form of the base.
-export function groupedByListing(models, providersOf = () => 1) {
+export function groupedByListing(models, providersOf: (model: any) => number = () => 1) {
   const listings = new Map();
   for (const model of models) {
     const { listing_id, base } = listingOf(model);

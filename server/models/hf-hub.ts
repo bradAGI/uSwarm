@@ -109,6 +109,15 @@ async function boundedText(response) {
 // `records` is what an earlier run learned (see `records()`), `enabled()` the owner's
 // switch, read before every request, and `baseUrl` where the hub is. Emits `recorded`
 // each time there is something new to keep: a card read, or a failure.
+// What asking the hub for a card came to: the card, or why there is none and, for a rate
+// limit, when to ask again.
+export interface HubAnswer {
+  card?: Record<string, any>;
+  failure?: string;
+  url: string;
+  retryIn?: number;
+}
+
 export class HubCards extends EventEmitter {
   #baseUrl;
   #timeoutMs;
@@ -119,7 +128,7 @@ export class HubCards extends EventEmitter {
   #underWay = 0;
   #pausedUntil = 0; // no request is sent before this time: the hub's rate limit
   #waking = false;
-  #timers = new Set();
+  #timers = new Set<NodeJS.Timeout>();
   #closing = new AbortController();
 
   constructor({ baseUrl = HUB_URL, timeoutMs = REQUEST_TIMEOUT_MS, enabled, records = {} }) {
@@ -201,7 +210,7 @@ export class HubCards extends EventEmitter {
     this.#drain();
   }
 
-  #record({ key, repo, revision }, { card, failure, url, retryIn }) {
+  #record({ key, repo, revision }, { card, failure, url, retryIn }: HubAnswer) {
     const now = Date.now();
     const kept = { url, revision, checked_at: new Date(now).toISOString() };
     if (card) {
@@ -226,7 +235,7 @@ export class HubCards extends EventEmitter {
   }
 
   // Resolves to { card, url } or { failure, url, retryIn }, or to null when the node is closing.
-  async #ask({ repo, revision }) {
+  async #ask({ repo, revision }): Promise<HubAnswer | null> {
     let url = `${this.#baseUrl}/api/models/${repo}/revision/${revision}?expand[]=cardData`;
     const { origin } = new URL(url);
     const signal = AbortSignal.any([this.#closing.signal, AbortSignal.timeout(this.#timeoutMs)]);

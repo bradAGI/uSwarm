@@ -9,6 +9,7 @@ import { homedir, networkInterfaces } from 'node:os';
 
 import { ClusterEngine } from './cluster-engine.ts';
 import { ClusterLending } from './cluster-lending.ts';
+import type { SystemMemory } from './cluster-lending.ts';
 import { ClusterError } from './cluster-programs.ts';
 
 export { ClusterError };
@@ -100,6 +101,14 @@ export class Pairing {
 function interfaces() {
   return Object.entries(networkInterfaces()).flatMap(([name, addresses]) =>
     addresses.map(({ address, internal }) => ({ name, address, internal })));
+}
+
+// A machine's answer to a `cluster` request.
+export interface ClusterReply {
+  error?: string;
+  confirm?: string;
+  address?: string | null;
+  memory?: SystemMemory | null;
 }
 
 // Emits `changed` when what the page shows changes, and `engines` when the cluster engine
@@ -214,7 +223,7 @@ export class Cluster extends EventEmitter {
     this.emit('changed');
   }
 
-  #ask(peerId, body, { timeoutMs = REPLY_TIMEOUT_MS, signal } = {}) {
+  #ask(peerId, body, { timeoutMs = REPLY_TIMEOUT_MS, signal }: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<ClusterReply> {
     const request_id = randomUUID();
     return new Promise((resolve, reject) => {
       if (signal?.aborted) return reject(new ClusterError(409, 'Cluster request was canceled'));

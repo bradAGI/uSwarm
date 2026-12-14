@@ -57,7 +57,7 @@ export class TorrentSeeds {
   // Zero-copy BitTorrent seeding: links a verified local model folder/file into a seed directory
   // matching the PirateFace torrent layout and attaches it in verify-only mode (all pieces deselected
   // so it ONLY uploads verified pieces and never downloads extra data).
-  async seedLocalModel({ repo, name = null, path: localPath, torrentSource = null } = {}) {
+  async seedLocalModel({ repo, name = null, path: localPath, torrentSource = null }: { repo?: string; name?: string | null; path?: string; torrentSource?: any } = {}) {
     if (this.#isClosed() || !this.#maySeed() || !repo || !localPath) return false;
     if (this.#isModelUnseeded({ repo, name, path: localPath })) return false;
     if (this.#seeds.size >= MAX_AUTO_SEEDS) return false;
