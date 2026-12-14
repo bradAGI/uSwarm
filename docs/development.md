@@ -50,7 +50,7 @@ npm run test:starter   # Starter flow inside containers
 Tests requiring larger capabilities (`SIDECAR_TOOL_MODEL`, `SIDECAR_THINKING_MODEL`, `SIDECAR_VISION_MODEL`, `SIDECAR_VISION_MMPROJ`, `SIDECAR_SAFETY_MODEL`, `SIDECAR_IMPOSTOR_MODEL`) skip automatically unless set. Fetch all pinned SHA-256 fixtures from `tests/models.json` (~2.5 GB) in one command:
 
 ```bash
-env $(node tests/fetch-models.js ~/sidecar-test-models) npm test
+env $(node tests/fetch-models.ts ~/sidecar-test-models) npm test
 ```
 
 ---

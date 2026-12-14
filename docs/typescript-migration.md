@@ -97,7 +97,7 @@ Other naming observations:
 3. **Classes are named for what they are**, not for a brand or a role suffix: `NodeFacade`, `ClusterLending`, `PipelineTuner`.
 4. **Every error class ends in `Error`**: `InvalidSettingsError`, `PeerUnavailableError`, `WrongChainError`.
 5. **Exports are named**, never default.
-6. **A test file is named after the module it tests** (`tests/js/sharing-gate.test.js`). Fake engines are in `tests/engines/`, other test servers in `tests/support/`.
+6. **A test file is named after the module it tests** (`tests/js/sharing-gate.test.ts`). Fake engines are in `tests/engines/`, other test servers in `tests/support/`.
 7. **Strings that cross the wire or derive keys never change with a rename** (section 2, kind 1).
 
 ### Layout (done)
