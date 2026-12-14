@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { Reply } from '../../lib/protocol/protocol.js';
-import { Engine } from '../../server/engines/engine-registry.js';
-import { CATEGORIES, createModerator, loadBlockedTerms, parseVerdict } from '../../server/safety/moderation.js';
+import { Reply } from '../../lib/protocol/protocol.ts';
+import { Engine } from '../../server/engines/engine-registry.ts';
+import { CATEGORIES, createModerator, loadBlockedTerms, parseVerdict } from '../../server/safety/moderation.ts';
 import { ENGINES, scratchDir } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;

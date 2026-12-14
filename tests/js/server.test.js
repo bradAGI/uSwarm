@@ -6,17 +6,17 @@ import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { generateKeyPair, identityFrom } from '../../lib/protocol/identity.js';
-import { WireSession } from '../../lib/protocol/peer-wire.js';
-import { InvalidRequestError, MAX_NAME_LENGTH, parseMessage } from '../../lib/protocol/protocol.js';
-import { STATED_QUANTIZATIONS } from '../../lib/models/quantization.js';
-import * as anthropic from '../../server/http/anthropic-api.js';
-import { MAX_BODY_BYTES } from '../../server/http/http-server.js';
+import { generateKeyPair, identityFrom } from '../../lib/protocol/identity.ts';
+import { WireSession } from '../../lib/protocol/peer-wire.ts';
+import { InvalidRequestError, MAX_NAME_LENGTH, parseMessage } from '../../lib/protocol/protocol.ts';
+import { STATED_QUANTIZATIONS } from '../../lib/models/quantization.ts';
+import * as anthropic from '../../server/http/anthropic-api.ts';
+import { MAX_BODY_BYTES } from '../../server/http/http-server.ts';
 import { loadOrCreateIdentity } from '../../server/network/identity-store.ts';
-import { LEDGER_UNIT, Ledger } from '../../server/economy/ledger.js';
+import { LEDGER_UNIT, Ledger } from '../../server/economy/ledger.ts';
 import { MAX_AGE_MS, MAX_REMEMBERED_PEERS, RememberedPeers } from '../../server/network/remembered-peers.ts';
-import { TOKEN_DECIMALS } from '../../lib/economy/money.js';
-import { InvalidSettingsError, MAX_SHARED_MODELS, SettingsStore } from '../../server/config/settings-store.js';
+import { TOKEN_DECIMALS } from '../../lib/economy/money.ts';
+import { InvalidSettingsError, MAX_SHARED_MODELS, SettingsStore } from '../../server/config/settings-store.ts';
 import { request, startNode } from './helpers.js';
 import { generator } from './receipt-fixtures.js';
 

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { FULL_WEIGHT_STANDING, MIN_SUPPORT, betterSupportedCopy } from '../../lib/models/standard-copy.js';
+import { FULL_WEIGHT_STANDING, MIN_SUPPORT, betterSupportedCopy } from '../../lib/models/standard-copy.ts';
 import { generator } from './receipt-fixtures.js';
 
 const RUNS = 400;

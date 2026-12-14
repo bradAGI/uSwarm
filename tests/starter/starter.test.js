@@ -10,10 +10,10 @@ import { promisify } from 'node:util';
 
 import { _electron as electron } from 'playwright';
 
-import { sseEvents } from '../../lib/protocol/sse.js';
-import { startApp } from '../../server/app.js';
-import { STARTER_MODELS } from '../../server/engines/starter-data.js';
-import { offeredModels } from '../../server/engines/starter.js';
+import { sseEvents } from '../../lib/protocol/sse.ts';
+import { startApp } from '../../server/app.ts';
+import { STARTER_MODELS } from '../../server/engines/starter-data.ts';
+import { offeredModels } from '../../server/engines/starter.ts';
 import { CHAT, ROOT, request, scratchDir } from '../js/helpers.js';
 
 const exec = promisify(execFile);

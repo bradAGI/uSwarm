@@ -123,7 +123,7 @@ There is no installer script for Windows; none has been tested. Install [Node.js
 git clone --branch v3.0.0 https://github.com/bradAGI/uswarm.git
 cd sidecar
 npm ci --omit=dev
-node server/cli.js
+node server/cli.ts
 ```
 
 To have it start when you sign in, create a task in Task Scheduler that runs that last command in that folder. The desktop app's installer (`npm run dist`) is the other way.

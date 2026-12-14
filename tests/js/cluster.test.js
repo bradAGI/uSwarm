@@ -11,10 +11,10 @@ import { promisify } from 'node:util';
 
 import { _electron as electron } from 'playwright';
 
-import { parseMessage } from '../../lib/protocol/protocol.js';
-import { MAX_PAIRING_ATTEMPTS, Pairing } from '../../server/cluster/cluster.js';
+import { parseMessage } from '../../lib/protocol/protocol.ts';
+import { MAX_PAIRING_ATTEMPTS, Pairing } from '../../server/cluster/cluster.ts';
 import { findProgram } from '../../server/cluster/cluster-programs.ts';
-import { InvalidSettingsError, SettingsStore } from '../../server/config/settings-store.js';
+import { InvalidSettingsError, SettingsStore } from '../../server/config/settings-store.ts';
 import { CHAT, MODEL, MODEL_FINGERPRINT, MODEL_ID, ROOT, joinAsPeer, pushedStateWhen, request, scratchDir, startNodeProcess, startRelay } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;

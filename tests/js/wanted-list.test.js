@@ -2,9 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { MAX_WANTED_MODELS } from '../../lib/protocol/protocol.js';
-import { modelIdOf } from '../../server/engines/engine-registry.js';
-import { WANTED_MIN_GAP_MS, WANTED_TTL_MS, WantedList } from '../../server/network/wanted-list.js';
+import { MAX_WANTED_MODELS } from '../../lib/protocol/protocol.ts';
+import { modelIdOf } from '../../server/engines/engine-registry.ts';
+import { WANTED_MIN_GAP_MS, WANTED_TTL_MS, WantedList } from '../../server/network/wanted-list.ts';
 import { CHAT, joinAsPeer, request, startNode, startRelay, stateWhen } from './helpers.js';
 
 const TIMEOUT_MS = 300_000;

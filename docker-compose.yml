@@ -17,7 +17,7 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-    # Options of `node server/cli.js --help`, added to the image's own, for example:
+    # Options of `node server/cli.ts --help`, added to the image's own, for example:
     # command: ["--engine", "http://host.docker.internal:11434/v1", "--share", "qwen2.5:0.5b"]
     restart: unless-stopped
 

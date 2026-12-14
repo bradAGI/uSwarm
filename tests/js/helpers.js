@@ -13,15 +13,15 @@ import { fileURLToPath } from 'node:url';
 
 import DHT from 'bittorrent-dht';
 
-import { generateKeyPair, identityFrom } from '../../lib/protocol/identity.js';
-import { suggestedPrice } from '../../lib/economy/pricing.js';
-import { Reply } from '../../lib/protocol/protocol.js';
-import { sseEvents } from '../../lib/protocol/sse.js';
-import { startApp } from '../../server/app.js';
-import { modelIdOf } from '../../server/engines/engine-registry.js';
+import { generateKeyPair, identityFrom } from '../../lib/protocol/identity.ts';
+import { suggestedPrice } from '../../lib/economy/pricing.ts';
+import { Reply } from '../../lib/protocol/protocol.ts';
+import { sseEvents } from '../../lib/protocol/sse.ts';
+import { startApp } from '../../server/app.ts';
+import { modelIdOf } from '../../server/engines/engine-registry.ts';
 import { RememberedPeers } from '../../server/network/remembered-peers.ts';
-import { DEFAULT_SETTINGS } from '../../server/config/settings-store.js';
-import { joinSwarm } from '../../server/network/swarm.js';
+import { DEFAULT_SETTINGS } from '../../server/config/settings-store.ts';
+import { joinSwarm } from '../../server/network/swarm.ts';
 import { perToken } from './receipt-fixtures.js';
 
 export const ROOT = fileURLToPath(new URL('../..', import.meta.url));
@@ -334,7 +334,7 @@ export async function startNode(t, settings, dataDir, timeouts) {
 // with the environment `env`. Resolves to { url, peerId, pid, stop(), kill() }; a stopped node has
 // left its peers and saved what it knows, and a killed one was given no chance to do either.
 export async function startNodeProcess(t, dataDir, options, env) {
-  const { line, child } = await startUntil(t, process.execPath, [join(ROOT, 'server/cli.js'), '--port', '0', '--data-dir', dataDir, ...options], 'stdout', '"ready"', env);
+  const { line, child } = await startUntil(t, process.execPath, [join(ROOT, 'server/cli.ts'), '--port', '0', '--data-dir', dataDir, ...options], 'stdout', '"ready"', env);
   const { url, peer_id: peerId } = JSON.parse(line);
   return {
     url,

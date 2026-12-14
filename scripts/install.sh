@@ -185,7 +185,7 @@ local_source() {
 }
 
 install_app() {
-  [ -f "$1/package.json" ] && { [ -f "$1/server/cli.js" ] || [ -f "$1/server/node.js" ]; } && [ -f "$1/scripts/install.sh" ] \
+  [ -f "$1/package.json" ] && { [ -f "$1/server/cli.ts" ] || [ -f "$1/server/cli.js" ] || [ -f "$1/server/node.js" ]; } && [ -f "$1/scripts/install.sh" ] \
     || die "$1 does not hold a Sidecar tree"
   rm -rf "$prefix/app.new"
   mkdir -p "$prefix/app.new"
@@ -223,10 +223,13 @@ remove_service_user() {
   fi
 }
 
-# The command-line entry point of the tree in $1: server/cli.js, or server/node.js in releases
-# before the server was arranged in folders.
+# The command-line entry point of the tree in $1: server/cli.ts, or server/cli.js and then
+# server/node.js in earlier releases.
 app_entry() {
-  if [ -f "$1/server/cli.js" ]; then say server/cli.js; else say server/node.js; fi
+  for entry in server/cli.ts server/cli.js server/node.js; do
+    if [ -f "$1/$entry" ]; then say "$entry"; return; fi
+  done
+  say server/node.js
 }
 
 write_launcher() {

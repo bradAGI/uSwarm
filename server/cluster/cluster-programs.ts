@@ -1,6 +1,6 @@
 // What both sides of a cluster share: where llama.cpp's programs are found, and how a
 // request that cannot be carried out is reported.
-import { findBinary } from '../engines/starter.js';
+import { findBinary } from '../engines/starter.ts';
 
 export const LOOPBACK = '127.0.0.1';
 

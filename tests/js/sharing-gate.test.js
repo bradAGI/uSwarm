@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 
-import { InvalidSettingsError, SettingsStore } from '../../server/config/settings-store.js';
+import { InvalidSettingsError, SettingsStore } from '../../server/config/settings-store.ts';
 import { SHARING, SharingGate } from '../../server/network/sharing-gate.ts';
 import { request, scratchDir, startNode } from './helpers.js';
 

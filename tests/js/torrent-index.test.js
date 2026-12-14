@@ -7,8 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { listHfFileDigests } from '../../server/models/hf-download.js';
-import { shardsForLayerRange } from '../../server/pipeline/pipeline-shards.js';
+import { listHfFileDigests } from '../../server/models/hf-download.ts';
+import { shardsForLayerRange } from '../../server/pipeline/pipeline-shards.ts';
 import {
   TorrentIndex,
   estimateBloom,
@@ -17,7 +17,7 @@ import {
   loadIndexFromDir,
   parseMagnetLine,
   parseRawMagnet,
-} from '../../server/transfer/torrent-index.js';
+} from '../../server/transfer/torrent-index.ts';
 
 const HASH_A = 'a'.repeat(40);
 const HASH_B = 'b'.repeat(40);

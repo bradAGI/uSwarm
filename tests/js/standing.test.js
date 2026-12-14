@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { MAX_HOPS, ServedGraph, creditLine, leaderboard, standing, unbacked } from '../../lib/economy/standing.js';
+import { MAX_HOPS, ServedGraph, creditLine, leaderboard, standing, unbacked } from '../../lib/economy/standing.ts';
 import { generator } from './receipt-fixtures.js';
 
 const GRAPHS = 60;

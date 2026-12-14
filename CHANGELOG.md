@@ -14,14 +14,14 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
   - `desktop/` has `lifecycle`, `window`, `system`, `menus` and `updates`.
 - **Each file is named after what it holds**, and every error class ends in `Error`. The conventions are in `docs/typescript-migration.md` and `AGENTS.md`.
 - **Entry points and names:**
-  - The command-line entry point is `server/cli.js` (was `server/node.js`). The installer still runs the `server/node.js` of older releases.
+  - The command-line entry point is `server/cli.ts` (was `server/node.js`). The installer still runs the `server/node.js` of older releases.
   - The facade class `Sidecar` is now `NodeFacade`, `startSidecar` is `startApp`, and `PirateFaceManager` is `TorrentIndex`.
   - The package is named `uswarm`.
   - Run from source, the desktop app keeps using its existing `sidecar` data folder, so no identity, ledger or chat is lost.
 - **Page files moved, and their URLs with them:**
-  - The `lib/` files the page loads are served at their new paths (for example `/lib/ui/markdown.js`).
+  - The `lib/` files the page loads are served at their new paths (for example `/lib/ui/markdown.ts`).
   - The page's images moved to `/images/`.
-- **The desktop shell is split by concern.** `desktop/main.js` is now only the composition root.
+- **The desktop shell is split by concern.** `desktop/main.ts` is now only the composition root.
 
 ### Added
 - **TypeScript migration has started:**

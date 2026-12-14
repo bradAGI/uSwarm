@@ -10,12 +10,12 @@ import { authorizationTypes } from '@x402/evm';
 import { isHash, toHex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 
-import { generateKeyPair, identityFrom } from '../../lib/protocol/identity.js';
+import { generateKeyPair, identityFrom } from '../../lib/protocol/identity.ts';
 import {
   PaymentBuyer, PaymentError, PaymentJournal, PaymentProvider, chainHead, findSettlement, remoteFacilitator, seenOnChain, selfFacilitator,
-} from '../../server/payments/payments.js';
-import { BUNDLED_SNAPSHOT, Denylist, SanctionedAddressError, updateOfacList } from '../../server/payments/sanctions.js';
-import { bindingFor, bindingStatement, chainIdOf, loadOrCreateWallet, loadWallet, readWalletKey, verifyWalletBinding } from '../../server/payments/wallet.js';
+} from '../../server/payments/payments.ts';
+import { BUNDLED_SNAPSHOT, Denylist, SanctionedAddressError, updateOfacList } from '../../server/payments/sanctions.ts';
+import { bindingFor, bindingStatement, chainIdOf, loadOrCreateWallet, loadWallet, readWalletKey, verifyWalletBinding } from '../../server/payments/wallet.ts';
 import { startChain } from './chain.js';
 import { scratchDir } from './helpers.js';
 

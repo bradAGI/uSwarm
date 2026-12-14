@@ -4,10 +4,10 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { wireDeltas } from '../../lib/protocol/protocol.js';
-import { FAIL_LEVEL, HONEST_AGREEMENT, MIN_PROBES, NO_PROBES, RECENT_PROBES, afterProbe, binomialAtMost, firstWord, probeMessages, sameAnswer } from '../../lib/economy/spot-check.js';
-import { Engine } from '../../server/engines/engine-registry.js';
-import { SpotChecks } from '../../server/economy/spot-checks.js';
+import { wireDeltas } from '../../lib/protocol/protocol.ts';
+import { FAIL_LEVEL, HONEST_AGREEMENT, MIN_PROBES, NO_PROBES, RECENT_PROBES, afterProbe, binomialAtMost, firstWord, probeMessages, sameAnswer } from '../../lib/economy/spot-check.ts';
+import { Engine } from '../../server/engines/engine-registry.ts';
+import { SpotChecks } from '../../server/economy/spot-checks.ts';
 import { ENGINES, MODEL_FINGERPRINT, MODEL_ID, joinAsPeer, request, scratchDir, sharing, startNode, startRelay, stateWhen, TOKEN_PRICE } from './helpers.js';
 
 // A fixed seed keeps a failure reproducible.

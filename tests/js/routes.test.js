@@ -7,10 +7,10 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
-import { TOKEN_DECIMALS, fromBaseUnits } from '../../lib/economy/money.js';
-import { postedPrice } from '../../lib/economy/pricing.js';
-import { RECENT_REQUESTS } from '../../lib/economy/provider-score.js';
-import { modelIdOf } from '../../server/engines/engine-registry.js';
+import { TOKEN_DECIMALS, fromBaseUnits } from '../../lib/economy/money.ts';
+import { postedPrice } from '../../lib/economy/pricing.ts';
+import { RECENT_REQUESTS } from '../../lib/economy/provider-score.ts';
+import { modelIdOf } from '../../server/engines/engine-registry.ts';
 import {
   ALONE, CHAT, ENGINES, MODEL, MODEL_ID, TOKEN_MAX_PRICE, TOKEN_PRICE, idOf, offering, pinned, pushedStateWhen, request, rewrittenGguf, scratchDir,
   sha256OfFile, sharing, startKeyedEngine, startNode, startNodeProcess, startRelay, startUsagelessEngine, stateWhen,

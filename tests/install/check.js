@@ -121,7 +121,7 @@ async function assertNodeRuns({ launcher, configFile, dataDir, identity }) {
     assert.deepEqual([state.settings.nostr_relays, state.settings.iroh_relays], [[], []]);
     assert.deepEqual(state.settings.shared_models.toSorted(), shared);
     assert.equal(state.settings.nickname, nickname);
-    for (const path of ['/', '/icon.svg', '/lib/ui/html.js', '/lib/protocol/sse.js']) assert.equal((await fetch(ready.url + path)).status, 200, path);
+    for (const path of ['/', '/icon.svg', '/lib/ui/html.ts', '/lib/protocol/sse.ts']) assert.equal((await fetch(ready.url + path)).status, 200, path);
     await assertLoopbackOnly(port);
   } finally {
     await stop(child);
@@ -163,8 +163,8 @@ async function checkSystemInstall(sourceKind) {
   assert.deepEqual([config.uid, config.gid, mode(paths.configFile)], [0, user.gid, 0o640]);
   const data = statSync(paths.dataDir);
   assert.deepEqual([data.uid, data.gid, mode(paths.dataDir)], [user.uid, user.gid, 0o700]);
-  // The entry point is server/cli.js, or server/node.js in a release from before the server had folders.
-  const entry = ['app/server/cli.js', 'app/server/node.js'].map(file => join(paths.prefix, file)).find(exists);
+  // The entry point is server/cli.ts, or server/cli.js or server/node.js in an earlier release.
+  const entry = ['app/server/cli.ts', 'app/server/cli.js', 'app/server/node.js'].map(file => join(paths.prefix, file)).find(exists);
   assert.ok(entry, 'the installed app has an entry point');
   assert.equal(statSync(entry).uid, 0);
   assert.ok(!exists(join(paths.prefix, 'app/tests')) && !exists(join(paths.prefix, 'app/desktop')));

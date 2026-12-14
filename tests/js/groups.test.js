@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { parseMessage } from '../../lib/protocol/protocol.js';
-import { PUBLIC_CHANNEL } from '../../server/network/discovery.js';
-import { GroupError, Groups, groupChannel } from '../../server/network/groups.js';
+import { parseMessage } from '../../lib/protocol/protocol.ts';
+import { PUBLIC_CHANNEL } from '../../server/network/discovery.ts';
+import { GroupError, Groups, groupChannel } from '../../server/network/groups.ts';
 import { ENGINES, MODEL_ID, joinAsPeer, promptTokensRead, request, scratchDir, startDht, startNode, startRelay, stateWhen, TOKEN_PRICE } from './helpers.js';
 import { newIdentity } from './receipt-fixtures.js';
 

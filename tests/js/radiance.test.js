@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { copyFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { modelIdOf } from '../../server/engines/engine-registry.js';
+import { modelIdOf } from '../../server/engines/engine-registry.ts';
 import { ROOT, chatRequest, pinned, publicly, scratchDir, sha256OfFile, startKeyedEngine, startNode, startRelay, stateWhen, tokenPriced } from './helpers.js';
 import { MOE_RAD, writtenRad } from './rad-file.js';
 

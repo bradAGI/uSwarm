@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { connect, createServer } from 'node:net';
 
-import { CHALLENGE_BYTES, listenTunnel, openTunnel } from '../../server/cluster/cluster-tunnel.js';
+import { CHALLENGE_BYTES, listenTunnel, openTunnel } from '../../server/cluster/cluster-tunnel.ts';
 
 const TOKEN = randomBytes(32).toString('hex');
 

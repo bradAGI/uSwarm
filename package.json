@@ -29,9 +29,9 @@
     "url": "https://github.com/bradAGI/uswarm.git"
   },
   "type": "module",
-  "main": "desktop/main.js",
+  "main": "desktop/main.ts",
   "scripts": {
-    "start": "node server/cli.js",
+    "start": "node server/cli.ts",
     "desktop": "electron .",
     "test": "node --test tests/js/*.test.js",
     "test:coverage": "mkdir -p coverage && node --test --experimental-test-coverage --test-coverage-include='lib/**' --test-coverage-include='server/**' --test-coverage-include='desktop/**' --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info tests/js/*.test.js",

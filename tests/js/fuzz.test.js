@@ -11,20 +11,20 @@ import { join } from 'node:path';
 
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure';
 
-import { newNonce } from '../../lib/protocol/identity.js';
-import * as paymentWire from '../../lib/protocol/payment-wire.js';
-import { WireSession } from '../../lib/protocol/peer-wire.js';
-import { suggestedPrice } from '../../lib/economy/pricing.js';
-import { ROUTE_SORTS } from '../../lib/economy/provider-score.js';
-import * as protocol from '../../lib/protocol/protocol.js';
-import { MAX_QUANT_LABEL_LENGTH, QUANTIZATION_LEVELS, QUANT_SCHEMES } from '../../lib/models/quantization.js';
-import * as receipts from '../../lib/economy/receipts.js';
-import * as anthropic from '../../server/http/anthropic-api.js';
-import { PUBLIC_CHANNEL, announcedAddress, announcer } from '../../server/network/discovery.js';
-import { modelIdOf } from '../../server/engines/engine-registry.js';
-import { GroupError, Groups, groupChannel } from '../../server/network/groups.js';
-import { MAX_BODY_BYTES } from '../../server/http/http-server.js';
-import * as openai from '../../server/http/openai-api.js';
+import { newNonce } from '../../lib/protocol/identity.ts';
+import * as paymentWire from '../../lib/protocol/payment-wire.ts';
+import { WireSession } from '../../lib/protocol/peer-wire.ts';
+import { suggestedPrice } from '../../lib/economy/pricing.ts';
+import { ROUTE_SORTS } from '../../lib/economy/provider-score.ts';
+import * as protocol from '../../lib/protocol/protocol.ts';
+import { MAX_QUANT_LABEL_LENGTH, QUANTIZATION_LEVELS, QUANT_SCHEMES } from '../../lib/models/quantization.ts';
+import * as receipts from '../../lib/economy/receipts.ts';
+import * as anthropic from '../../server/http/anthropic-api.ts';
+import { PUBLIC_CHANNEL, announcedAddress, announcer } from '../../server/network/discovery.ts';
+import { modelIdOf } from '../../server/engines/engine-registry.ts';
+import { GroupError, Groups, groupChannel } from '../../server/network/groups.ts';
+import { MAX_BODY_BYTES } from '../../server/http/http-server.ts';
+import * as openai from '../../server/http/openai-api.ts';
 import { NOW, newIdentities, signedReceipt } from './receipt-fixtures.js';
 import { FUZZ_RUNS, assertPlain, assertUntouched, fuzz, garble, limitsOf, mutate, plant, prototypeKeys, toJson, values, vocabularyOf } from './fuzz.js';
 import { startNode } from './helpers.js';
@@ -37,8 +37,8 @@ const {
 const { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE } = receipts;
 
 const VOCABULARY = vocabularyOf(
-  '../../lib/protocol/protocol.js', '../../lib/protocol/payment-wire.js', '../../lib/economy/receipts.js',
-  '../../server/http/openai-api.js', '../../server/http/anthropic-api.js', '../../server/network/groups.js', '../../server/network/discovery.js',
+  '../../lib/protocol/protocol.ts', '../../lib/protocol/payment-wire.ts', '../../lib/economy/receipts.ts',
+  '../../server/http/openai-api.ts', '../../server/http/anthropic-api.ts', '../../server/network/groups.ts', '../../server/network/discovery.ts',
 );
 // Limits a list may be grown to: those of strings are reached by the generator's long strings instead.
 const LIST_LIMITS = [MAX_EXCHANGED_PEERS, MAX_WANTED_MODELS, MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, MAX_IMAGES, MAX_TOOLS,

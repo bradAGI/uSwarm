@@ -5,19 +5,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { verifyReleaseManifestSignature } from '../../desktop/updates/mac-updater.js';
-import { createHttpServer } from '../../server/http/http-server.js';
+import { verifyReleaseManifestSignature } from '../../desktop/updates/mac-updater.ts';
+import { createHttpServer } from '../../server/http/http-server.ts';
 import {
   bucketPromptWithDecoys,
   privacyShieldProfile,
   sanitizedWorkerEnv,
   validateRemoteShardOrigin,
   validateRemoteShardPath,
-} from '../../server/pipeline/pipeline-cluster.js';
-import { computeShieldedLayerSplits } from '../../server/pipeline/pipeline-wire.js';
-import { TorrentIndex } from '../../server/transfer/torrent-index.js';
+} from '../../server/pipeline/pipeline-cluster.ts';
+import { computeShieldedLayerSplits } from '../../server/pipeline/pipeline-wire.ts';
+import { TorrentIndex } from '../../server/transfer/torrent-index.ts';
 import { createSecretBox, ENC_PREFIX } from '../../server/config/secret-box.ts';
-import { SettingsStore } from '../../server/config/settings-store.js';
+import { SettingsStore } from '../../server/config/settings-store.ts';
 
 test('helper shard origin blocks SSRF and allows only huggingface.co in production', () => {
   assert.equal(validateRemoteShardOrigin(null), undefined);

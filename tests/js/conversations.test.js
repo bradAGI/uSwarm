@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 import {
   MAX_CONVERSATIONS, MAX_MESSAGES, MAX_STORED_LENGTH,
   conversationModel, conversationTitle, newConversation, requestMessages, requestRouting, restoreConversations, trimConversations,
-} from '../../lib/ui/conversations.js';
-import { ROUTE_SORTS } from '../../lib/economy/provider-score.js';
-import { DEFAULT_ROUTE, inferenceRequest, routePreferences } from '../../lib/protocol/protocol.js';
+} from '../../lib/ui/conversations.ts';
+import { ROUTE_SORTS } from '../../lib/economy/provider-score.ts';
+import { DEFAULT_ROUTE, inferenceRequest, routePreferences } from '../../lib/protocol/protocol.ts';
 
 const turn = (role, content) => ({ role, content });
 

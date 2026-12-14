@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { markdownBlocks } from '../../lib/ui/markdown.js';
+import { markdownBlocks } from '../../lib/ui/markdown.ts';
 
 const render = text => markdownBlocks(text).join('');
 const link = (href, label) => `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`;
