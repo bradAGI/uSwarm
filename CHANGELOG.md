@@ -24,10 +24,13 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - **The desktop shell is split by concern.** `desktop/main.ts` is now only the composition root.
 
 ### Added
-- **TypeScript migration has started:**
-  - TypeScript 7.0 (`npm run typecheck`).
-  - The first eleven server modules are converted to `.ts`, passing `--strict`.
-  - `docs/typescript-migration.md` and `docs/typescript-version.md` record the findings and the plan.
+- **The whole codebase is TypeScript**:
+  - Covers the node, the desktop app, the shared `lib/`, the page and the tests.
+  - Uses TypeScript 7.0.
+  - `npm run typecheck` reports zero errors, and CI runs it.
+  - Still no build step: Node 22.18+ and Electron strip types, and the node serves the page's `.ts` files with their types stripped.
+  - `docs/typescript-migration.md` and `docs/typescript-version.md` record how it was done.
+- **The page is split into layers** a front-end framework can take over one at a time: `node-api/`, `store/` and `views/` (`public/README.md`).
 - **Repository housekeeping:**
   - `.editorconfig`, `.gitattributes` (LF everywhere) and `.nvmrc`.
   - Issue and pull request templates, and Dependabot.

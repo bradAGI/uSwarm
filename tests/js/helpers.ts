@@ -73,14 +73,17 @@ export async function startUntil(t, command, args, stream, readyText, env = proc
   const child = spawn(command, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
   t.after(() => child.kill());
   const lines = createInterface({ input: child[stream] });
-  child[stream === 'stdout' ? 'stderr' : 'stdout'].resume();
+  // What the process said on its other stream, kept so that a start that fails says why.
+  const said = [];
+  child[stream === 'stdout' ? 'stderr' : 'stdout'].on('data', chunk => said.push(String(chunk)));
   for await (const line of lines) {
     if (line.includes(readyText)) {
       lines.on('line', () => {});
       return { line, child };
     }
   }
-  throw new Error(`${command} exited before it was ready`);
+  const tail = said.join('').trim().split('\n').slice(-6).join('\n');
+  throw new Error(`${command} exited before it was ready${tail ? `:\n${tail}` : ''}`);
 }
 
 // A private Nostr relay, so tests never depend on public ones. Listens on `port` when given, else on a free one.

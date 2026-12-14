@@ -1,6 +1,6 @@
 # TypeScript migration: findings and plan
 
-Status: **phase 3 under way: every file of `server/`, `desktop/` and `lib/` is TypeScript.** They run as `.ts` on Node and in the desktop app with no build step; the page's `.ts` modules are served with their types stripped (`server/http/page-files.ts`). What remains: `public/` (after its restructure), the tests, and bringing `npm run typecheck` to zero errors.
+Status: **complete. Every file of the repository is TypeScript** (306 `.ts`/`.mts` files: `server/`, `desktop/`, `lib/`, `public/` and `tests/`), and `npm run typecheck` reports **zero errors** over all of them; CI runs it on every push and pull request. There is no build step: Node and Electron strip types at run time, and the node strips them from the page's files as it serves them (`server/http/page-files.ts`). The only JavaScript left is the two three-line launchers in `tests/cluster/bin/` (programs found by name on PATH must be extensionless, and Node strips types only from `.ts`); their code is in `tests/cluster/stand-ins/`.
 
 `npm run typecheck` runs `tsc` (TypeScript 7.0, see [typescript-version.md](typescript-version.md)) over `lib/`, `server/` and `desktop/`, emitting nothing: `.ts` files directly, and JavaScript through `allowJs` and `checkJs`. It is not yet a CI gate.
 
@@ -14,7 +14,11 @@ Status: **phase 3 under way: every file of `server/`, `desktop/` and `lib/` is T
 | Batch 1: small standalone server modules | 172 | 11, all passing `--strict`: `sharing`, `payment-disclosure`, `payment-networks`, `moderation-terms`, `cluster-programs`, `identity-store`, `secret-box`, `remembered-peers`, `engine-paths`, `key-listener`, `loaded-models` |
 | Oversized files split (transfer, facade, peer network, pipeline) | 124 | 11 |
 | Every file of `server/`, `desktop/`, `lib/` renamed to `.ts` (164 files) | 421 | 175 |
-| `new Promise()` JSDoc hints replaced by `new Promise<void>()` | **404** | 175 |
+| `new Promise()` JSDoc hints replaced by `new Promise<void>()` | 404 | 175 |
+| `public/` (57 files, split into `node-api/`, `store/`, `views/`) made TypeScript and included | 1,081 | 232 |
+| Types fixed area by area (pipeline, page, network/economy/payments/HTTP, models/engines/transfer/desktop) | 0 outside tests | 232 |
+| Tests made TypeScript (73 files) and included in the type check | 789 | 305 |
+| Test types fixed; optional arguments typed in the application; stand-ins moved to `.ts` | **0** | 306 |
 
 Batch 1 had no errors of its own, so the count holds; it adds types other modules can now import (`EngineFolders`, `SecretBox`, `PeerAddress`, `PaymentNetwork`, `ClusterError`...). `key-listener` now refuses an address that is none with a plain error rather than failing to destructure `null` (settings refuse such an address first, so this is never reached).
 
