@@ -12,7 +12,7 @@ import { generateSecretKey, getPublicKey } from 'nostr-tools/pure';
 import { generateKeyPair, identityFrom } from '../../lib/identity.js';
 import { MAX_EXCHANGED_PEERS } from '../../lib/protocol.js';
 import { PUBLIC_CHANNEL, announcer, joinBulletin } from '../../server/discovery.js';
-import { RememberedPeers } from '../../server/remembered-peers.js';
+import { RememberedPeers } from '../../server/remembered-peers.ts';
 import { MAX_INTRODUCTIONS_PER_PEER, connectionOver, joinSwarm } from '../../server/swarm.js';
 import { freePort, scratchDir, startDht, startRelay } from './helpers.js';
 

@@ -5,45 +5,66 @@ export const MAX_REMEMBERED_PEERS = 256;
 // A peer not met for this long has most likely moved or gone.
 export const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
+// Where a peer was last reached: its iroh address and its peer id.
+export interface PeerAddress {
+  address: string;
+  peer_id: string;
+}
+
+// As stored: when it was last met, in milliseconds since the epoch.
+interface RememberedPeer extends PeerAddress {
+  seen: number;
+}
+
+const isRememberedPeer = (peer: unknown, oldest: number): peer is RememberedPeer => {
+  if (!peer || typeof peer !== 'object') return false;
+  const p = peer as Partial<RememberedPeer>;
+  return typeof p.address === 'string' && typeof p.peer_id === 'string'
+    && typeof p.seen === 'number' && Number.isFinite(p.seen) && p.seen > oldest;
+};
+
 // Where the peers this node has connected to were last reached, persisted as JSON
 // and kept from least to most recently met. With these a node finds its way back
 // into the network when no discovery service answers.
 export class RememberedPeers {
-  #path;
-  #peers; // endpoint id -> { address, peer_id, seen }
-  #saving = Promise.resolve();
+  #path: string;
+  #peers: Map<string, RememberedPeer>; // endpoint id -> where and when
+  #saving: Promise<void> = Promise.resolve();
 
-  constructor(path, peers) {
+  constructor(path: string, peers: Map<string, RememberedPeer>) {
     this.#path = path;
     this.#peers = peers;
   }
 
-  static async open(path) {
-    let stored = {};
+  static async open(path: string): Promise<RememberedPeers> {
+    let stored: Record<string, unknown> = {};
     try {
-      const parsed = JSON.parse(await readFile(path, 'utf8'));
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) stored = parsed;
+      const parsed: unknown = JSON.parse(await readFile(path, 'utf8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) stored = parsed as Record<string, unknown>;
       else console.warn(`[p2p] ignoring malformed remembered peers in ${path}`);
     } catch (e) {
-      if (e.code === 'ENOENT') stored = {};
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') stored = {};
       else if (e instanceof SyntaxError) console.warn(`[p2p] ignoring corrupt remembered peers in ${path}: ${e.message}`);
       else throw e;
     }
     const oldest = Date.now() - MAX_AGE_MS;
-    const valid = Object.entries(stored).filter(([, peer]) =>
-      peer && typeof peer === 'object' && typeof peer.address === 'string' && typeof peer.peer_id === 'string' && Number.isFinite(peer.seen) && peer.seen > oldest);
+    const valid = Object.entries(stored)
+      .filter((entry): entry is [string, RememberedPeer] => isRememberedPeer(entry[1], oldest));
     return new RememberedPeers(path, new Map(valid));
   }
 
-  list() {
+  list(): PeerAddress[] {
     return [...this.#peers.values()].map(({ address, peer_id }) => ({ address, peer_id }));
   }
 
   // Call only for a peer that has authenticated on a connection to that endpoint.
-  record(endpointId, { address, peer_id }) {
+  record(endpointId: string, { address, peer_id }: PeerAddress): Promise<void> {
     this.#peers.delete(endpointId);
     this.#peers.set(endpointId, { address, peer_id, seen: Date.now() });
-    if (this.#peers.size > MAX_REMEMBERED_PEERS) this.#peers.delete(this.#peers.keys().next().value);
+    if (this.#peers.size > MAX_REMEMBERED_PEERS) {
+      const oldestId = this.#peers.keys().next().value;
+      if (oldestId !== undefined) this.#peers.delete(oldestId);
+    }
     // Writes are chained and go through a rename so a crash never leaves half a file.
     this.#saving = this.#saving.catch(() => {}).then(async () => {
       const snapshot = JSON.stringify(Object.fromEntries(this.#peers), null, 2);

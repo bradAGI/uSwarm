@@ -86,7 +86,7 @@ import { dirname, isAbsolute, join, posix } from 'node:path';
 
 import { CAPABILITIES } from '../lib/protocol.js';
 import { ggufQuantization, ggufQuantizationNamed, quantizationOfParts, statedQuantization } from '../lib/quantization.js';
-import { hostFileAllowed, hostPathOf } from './engine-paths.js';
+import { hostFileAllowed, hostPathOf } from './engine-paths.ts';
 import { GgufError, readGguf } from './gguf-header.js';
 import { CURRENT_REVISION, HubCards } from './hf-hub.js';
 import { CARD_FILE, baseModelsOf, countSingleSafetensors, countWeights, findSnapshot, hubCacheDir, hubRepoOf, isRepoId, quantizationOf, quantizedFromOf, readAdapterConfig, readCard, readCardFile, readConfig } from './hf-snapshot.js';

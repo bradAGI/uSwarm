@@ -18,7 +18,7 @@ import { MAX_UNSIGNED_IN_A_ROW } from '../../server/accounting.js';
 import { KNOWN_ENGINES, detectEngines } from '../../server/detect.js';
 import { modelIdOf } from '../../server/engines.js';
 import { startSidecar } from '../../server/app.js';
-import { loadOrCreateIdentity } from '../../server/identity-store.js';
+import { loadOrCreateIdentity } from '../../server/identity-store.ts';
 import { DEFAULT_SETTINGS, MAX_SHARED_MODELS } from '../../server/settings.js';
 import { ALONE, CHAT, untimed, ENGINES, chatRequest, idOf, offering, pinned, promptTokensRead, publicly, replyOf, MODEL, MODEL_FINGERPRINT, MODEL_ID, ON_APPLE_SILICON, ROOT, joinAsPeer, openStream, request, pushedStateWhen, rewrittenGguf, scratchDir, settled, sha256OfFile, sharing, startChatlessEngine, startDht, startKeyedEngine, startOneAtATimeEngine, startNode, startNodeProcess, startRelay, startUnsteadyEngine, startUntil, startUsagelessEngine, stateWhen, tokenPriced, TOKEN_MAX_PRICE, TOKEN_PRICE, writtenGguf } from './helpers.js';
 import { newIdentity, signedReceipt } from './receipt-fixtures.js';

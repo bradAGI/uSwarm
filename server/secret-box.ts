@@ -5,8 +5,23 @@
 
 export const ENC_PREFIX = 'enc:v1:';
 
-export function createSecretBox(provider = null) {
-  const available = () => {
+// What Electron's `safeStorage` offers; a CLI node has none.
+export interface SecretProvider {
+  isEncryptionAvailable(): boolean;
+  encryptString(plainText: string): Uint8Array;
+  decryptString(encrypted: Buffer): string;
+}
+
+export interface SecretBox {
+  available(): boolean;
+  // A sealed secret, or the value as it is when it is not a secret to seal or nothing can seal it.
+  seal<T>(value: T): T | string;
+  // The plain secret; '' when it is sealed and cannot be opened here.
+  unseal<T>(value: T): T | string;
+}
+
+export function createSecretBox(provider: SecretProvider | null = null): SecretBox {
+  const available = (): boolean => {
     try {
       return Boolean(provider && typeof provider.isEncryptionAvailable === 'function' && provider.isEncryptionAvailable());
     } catch {
@@ -18,13 +33,13 @@ export function createSecretBox(provider = null) {
     available,
     seal(value) {
       if (typeof value !== 'string' || value.length === 0 || value.startsWith(ENC_PREFIX)) return value;
-      if (!available()) return value;
+      if (!provider || !available()) return value;
       const encrypted = provider.encryptString(value);
       return `${ENC_PREFIX}${Buffer.from(encrypted).toString('base64')}`;
     },
     unseal(value) {
       if (typeof value !== 'string' || !value.startsWith(ENC_PREFIX)) return value;
-      if (!available()) {
+      if (!provider || !available()) {
         console.warn('[secret-box] stored secret is OS-keychain encrypted, but keychain decryption is unavailable in this environment');
         return '';
       }
@@ -32,26 +47,31 @@ export function createSecretBox(provider = null) {
         const buf = Buffer.from(value.slice(ENC_PREFIX.length), 'base64');
         return provider.decryptString(buf);
       } catch (err) {
-        console.warn('[secret-box] failed to decrypt stored secret:', err.message);
+        console.warn('[secret-box] failed to decrypt stored secret:', (err as Error).message);
         return '';
       }
     },
   };
 }
 
-export function sealMap(map, secretBox) {
-  if (!map || typeof map !== 'object' || Array.isArray(map) || !secretBox?.available?.()) return map;
-  const out = {};
+type SecretMap = Record<string, unknown>;
+const isMap = (map: unknown): map is SecretMap => Boolean(map) && typeof map === 'object' && !Array.isArray(map);
+
+// Every string of `map` sealed, when `secretBox` can seal; `map` as it is otherwise.
+export function sealMap<T>(map: T, secretBox: SecretBox | null | undefined): T | SecretMap {
+  if (!isMap(map) || !secretBox?.available?.()) return map;
+  const out: SecretMap = {};
   for (const [k, v] of Object.entries(map)) {
     out[k] = typeof v === 'string' ? secretBox.seal(v) : v;
   }
   return out;
 }
 
-export function unsealMap(map, secretBox) {
-  if (!map || typeof map !== 'object' || Array.isArray(map)) return map;
+// Every string of `map` unsealed; an entry that cannot be unsealed here is left out.
+export function unsealMap<T>(map: T, secretBox?: SecretBox | null): T | SecretMap {
+  if (!isMap(map)) return map;
   const box = secretBox ?? createSecretBox(null);
-  const out = {};
+  const out: SecretMap = {};
   for (const [k, v] of Object.entries(map)) {
     const plain = typeof v === 'string' ? box.unseal(v) : v;
     if (plain !== '') out[k] = plain;

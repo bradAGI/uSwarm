@@ -2,7 +2,12 @@
 // statements as they stand here, and the node stores which version was accepted and when.
 // Change a statement and the version with it: an owner who accepted the old text is then
 // asked again before payments can be switched on.
-export const PAYMENT_DISCLOSURE = Object.freeze({
+export interface PaymentDisclosure {
+  readonly version: string;
+  readonly statements: readonly string[];
+}
+
+export const PAYMENT_DISCLOSURE: PaymentDisclosure = Object.freeze({
   version: '2026-12-02.3',
   statements: Object.freeze([
     'Sidecar is software you run. The project holds no funds and no keys, moves no money, takes no fee, and gives no legal, tax or financial advice. Payments go straight from one user\'s wallet to another\'s.',

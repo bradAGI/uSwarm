@@ -13,8 +13,8 @@ import { join } from 'node:path';
 import { BaseError, formatUnits, isAddressEqual, parseUnits } from 'viem';
 
 import { TOKEN_DECIMALS } from '../lib/money.js';
-import { PAYMENT_DISCLOSURE } from './payment-disclosure.js';
-import { PAYMENT_NETWORKS } from './payment-networks.js';
+import { PAYMENT_DISCLOSURE } from './payment-disclosure.ts';
+import { PAYMENT_NETWORKS } from './payment-networks.ts';
 import {
   PaymentBuyer, PaymentError, PaymentJournal, PaymentProvider, authorizationUsed, chainHead, findSettlement, remoteFacilitator, seenOnChain, selfFacilitator,
 } from './payments.js';

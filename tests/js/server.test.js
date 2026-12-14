@@ -12,9 +12,9 @@ import { InvalidRequest, MAX_NAME_LENGTH, parseMessage } from '../../lib/protoco
 import { STATED_QUANTIZATIONS } from '../../lib/quantization.js';
 import * as anthropic from '../../server/anthropic-api.js';
 import { MAX_BODY_BYTES } from '../../server/http.js';
-import { loadOrCreateIdentity } from '../../server/identity-store.js';
+import { loadOrCreateIdentity } from '../../server/identity-store.ts';
 import { LEDGER_UNIT, Ledger } from '../../server/ledger.js';
-import { MAX_AGE_MS, MAX_REMEMBERED_PEERS, RememberedPeers } from '../../server/remembered-peers.js';
+import { MAX_AGE_MS, MAX_REMEMBERED_PEERS, RememberedPeers } from '../../server/remembered-peers.ts';
 import { TOKEN_DECIMALS } from '../../lib/money.js';
 import { InvalidSettings, MAX_SHARED_MODELS, SettingsStore } from '../../server/settings.js';
 import { request, startNode } from './helpers.js';

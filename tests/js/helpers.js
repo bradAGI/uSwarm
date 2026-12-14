@@ -19,7 +19,7 @@ import { Reply } from '../../lib/protocol.js';
 import { sseEvents } from '../../lib/sse.js';
 import { startSidecar } from '../../server/app.js';
 import { modelIdOf } from '../../server/engines.js';
-import { RememberedPeers } from '../../server/remembered-peers.js';
+import { RememberedPeers } from '../../server/remembered-peers.ts';
 import { DEFAULT_SETTINGS } from '../../server/settings.js';
 import { joinSwarm } from '../../server/swarm.js';
 import { perToken } from './receipt-fixtures.js';

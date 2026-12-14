@@ -16,7 +16,7 @@ import {
 } from '../../server/pipeline-cluster.js';
 import { computeShieldedLayerSplits } from '../../server/pipeline-wire.js';
 import { PirateFaceManager } from '../../server/pirateface.js';
-import { createSecretBox, ENC_PREFIX } from '../../server/secret-box.js';
+import { createSecretBox, ENC_PREFIX } from '../../server/secret-box.ts';
 import { SettingsStore } from '../../server/settings.js';
 
 test('helper shard origin blocks SSRF and allows only huggingface.co in production', () => {

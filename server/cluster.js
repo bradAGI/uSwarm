@@ -9,7 +9,7 @@ import { homedir, networkInterfaces } from 'node:os';
 
 import { ClusterEngine } from './cluster-engine.js';
 import { Lending } from './cluster-lending.js';
-import { ClusterError } from './cluster-programs.js';
+import { ClusterError } from './cluster-programs.ts';
 
 export { ClusterError };
 

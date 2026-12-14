@@ -1,7 +1,7 @@
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { isIP } from 'node:net';
 
-import { sealMap, unsealMap } from './secret-box.js';
+import { sealMap, unsealMap } from './secret-box.ts';
 import { isAbsolute } from 'node:path';
 
 import { DEFAULT_NEWCOMER_CREDIT, DEFAULT_NEWCOMER_CREDIT_BUDGET, DEFAULT_RECEIPT_CREDIT_CAP } from '../lib/credits.js';
@@ -9,10 +9,10 @@ import { TOKEN_DECIMALS, UNITS_PER_CREDIT } from '../lib/money.js';
 import { MAX_NAME_LENGTH, MAX_NICKNAME_LENGTH } from '../lib/protocol.js';
 import { STATED_QUANTIZATIONS, statedQuantization } from '../lib/quantization.js';
 import { DEFAULT_DHT_BOOTSTRAP } from './dht.js';
-import { MAX_FOLDERS_PER_ENGINE, MAX_PATH_LENGTH, isEngineFolders } from './engine-paths.js';
+import { MAX_FOLDERS_PER_ENGINE, MAX_PATH_LENGTH, isEngineFolders } from './engine-paths.ts';
 import { isRepoId } from './hf-snapshot.js';
 import { DEFAULT_NOSTR_RELAYS } from './discovery.js';
-import { BASE, PAYMENT_NETWORKS } from './payment-networks.js';
+import { BASE, PAYMENT_NETWORKS } from './payment-networks.ts';
 import { OFAC_SDN_URL } from './sanctions.js';
 import { DEFAULT_IROH_RELAYS } from './swarm.js';
 

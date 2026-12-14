@@ -6,7 +6,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { freemem, totalmem } from 'node:os';
 
-import { ClusterError, LOOPBACK, findProgram } from './cluster-programs.js';
+import { ClusterError, LOOPBACK, findProgram } from './cluster-programs.ts';
 import { listenTunnel } from './cluster-tunnel.js';
 import { OwnedProgram, ProgramFailed, accepting } from './owned-program.js';
 

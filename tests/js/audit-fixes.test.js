@@ -23,7 +23,7 @@ import { childEnv } from '../../server/owned-program.js';
 import { PaymentJournal } from '../../server/payments.js';
 import { ReceiptGossip } from '../../server/receipt-gossip.js';
 import { ReceiptStore } from '../../server/receipt-store.js';
-import { RememberedPeers } from '../../server/remembered-peers.js';
+import { RememberedPeers } from '../../server/remembered-peers.ts';
 import { InvalidSettings, SettingsStore } from '../../server/settings.js';
 import { request, scratchDir, startNode } from './helpers.js';
 

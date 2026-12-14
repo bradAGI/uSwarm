@@ -10,7 +10,12 @@ Status: **phase 2 under way.** The first module, `server/sharing.ts`, is convert
 |---|---|---|
 | Phase 1, TypeScript 5.9 | 210 | 0 |
 | TypeScript 7.0 | 190 | 0 |
-| 18 `new Promise()` hints added (TS2810) | **172** | 1: `server/sharing.ts` (passes `--strict`) |
+| 18 `new Promise()` hints added (TS2810) | 172 | 1: `server/sharing.ts` |
+| Batch 1: small standalone server modules | **172** | 11, all passing `--strict`: `sharing`, `payment-disclosure`, `payment-networks`, `moderation-terms`, `cluster-programs`, `identity-store`, `secret-box`, `remembered-peers`, `engine-paths`, `key-listener`, `loaded-models` |
+
+Batch 1 had no errors of its own, so the count holds; it adds types other modules can now import (`EngineFolders`, `SecretBox`, `PeerAddress`, `PaymentNetwork`, `ClusterError`...). `key-listener` now refuses an address that is none with a plain error rather than failing to destructure `null` (settings refuse such an address first, so this is never reached).
+
+**Test baseline on Windows.** Some tests fail on `main` too and are not caused by the migration: `engine-paths` (4, symlinks need privileges), `server` (2), `security-hardening` (1) and `moderation` (1). Compare a test's failures with `main`'s before blaming a conversion.
 
 **How a module is converted.** `server/sharing.ts` is the pattern:
 1. `git mv` the file to `.ts`, so its history follows it.

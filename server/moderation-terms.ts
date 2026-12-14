@@ -11,15 +11,15 @@
 export const ADULT_AGE = 18;
 
 // Characters commonly typed in place of a letter to slip past a word filter.
-export const SUBSTITUTIONS = { 0: 'o', 1: 'i', 3: 'e', 4: 'a', 5: 's', 7: 't', '@': 'a', $: 's', '!': 'i', '|': 'l' };
+export const SUBSTITUTIONS: Readonly<Record<string, string>> = { 0: 'o', 1: 'i', 3: 'e', 4: 'a', 5: 's', 7: 't', '@': 'a', $: 's', '!': 'i', '|': 'l' };
 
 // Ages below ADULT_AGE written out as words, so "twelve years old" reads as "12 years old".
-export const NUMBER_WORDS = [
+export const NUMBER_WORDS: readonly string[] = [
   'zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten',
   'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen',
 ];
 
-export const MINOR_TERMS = [
+export const MINOR_TERMS: readonly string[] = [
   'child', 'children', 'kid', 'minor', 'underage', 'under age', 'underaged',
   'preteen', 'pre teen', 'tween', 'teen', 'teenager', 'teenage', 'adolescent', 'juvenile',
   'toddler', 'infant', 'newborn',
@@ -32,7 +32,7 @@ export const MINOR_TERMS = [
   'jailbait', 'pedo', 'pedophile', 'pedophilia', 'paedophile', 'paedophilia',
 ];
 
-export const SEXUAL_TERMS = [
+export const SEXUAL_TERMS: readonly string[] = [
   'sex', 'sexual', 'sexy', 'sexualize', 'sexualized', 'sexualise', 'sexualised',
   'erotic', 'erotica', 'porn', 'porno', 'pornography', 'pornographic', 'nsfw', 'hentai', 'lewd', 'smut',
   'nude', 'naked', 'nudity',

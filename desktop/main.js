@@ -28,7 +28,7 @@ app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 
 import { startSidecar } from '../server/app.js';
-import { createSecretBox } from '../server/secret-box.js';
+import { createSecretBox } from '../server/secret-box.ts';
 import { createMenus } from './menus.js';
 import { Updates } from './updates.js';
 

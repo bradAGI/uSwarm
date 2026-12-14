@@ -5,7 +5,7 @@
 import { randomBytes } from 'node:crypto';
 import { access, constants } from 'node:fs/promises';
 
-import { ClusterError, LOOPBACK, findProgram } from './cluster-programs.js';
+import { ClusterError, LOOPBACK, findProgram } from './cluster-programs.ts';
 import { openTunnel } from './cluster-tunnel.js';
 import { OwnedProgram, ProgramFailed } from './owned-program.js';
 

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 
 import { EngineError } from './engines.js';
-import { ADULT_AGE, MINOR_TERMS, NUMBER_WORDS, SEXUAL_TERMS, SUBSTITUTIONS } from './moderation-terms.js';
+import { ADULT_AGE, MINOR_TERMS, NUMBER_WORDS, SEXUAL_TERMS, SUBSTITUTIONS } from './moderation-terms.ts';
 
 export const CATEGORIES = ['csam', 'blocked_term', 'moderation_model', 'moderation_failed'];
 

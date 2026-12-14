@@ -8,18 +8,34 @@ import { loadedModels } from './engines.js';
 // that learns nothing would still keep awake an engine that sleeps when nobody uses it.
 export const LOADED_CHECK_MS = 30_000;
 
+// Whether a model is loaded: true, false, or null when no engine serving it says.
+export type Loaded = boolean | null;
+
+// What this class reads of the engine registry (server/engines.js, EngineRegistry.status()).
+export interface EngineStatus {
+  url: string;
+  models: ReadonlyArray<{ name: string; model_id: string }>;
+}
+
+export interface LoadedModelsOptions {
+  registry: { status(): readonly EngineStatus[] };
+  // The bearer key of the engine at `url`, if it needs one.
+  keyOf(url: string): string | undefined;
+  intervalMs?: number;
+}
+
 // Which of this node's models are loaded in an engine's memory right now: the ones that
 // answer without first spending seconds or minutes reading their weights. Emits `changed`
-// when that changes for any model. `keyOf(url)` is the bearer key of the engine at `url`.
+// when that changes for any model.
 export class LoadedModels extends EventEmitter {
-  #registry;
-  #keyOf;
-  #timer;
-  #loaded = new Map(); // model id -> true, false, or null when no engine serving it says
-  #silent = new Set(); // URLs of engines that answered without saying what is loaded
-  #checking = Promise.resolve();
+  #registry: LoadedModelsOptions['registry'];
+  #keyOf: LoadedModelsOptions['keyOf'];
+  #timer: NodeJS.Timeout;
+  #loaded = new Map<string, Loaded>(); // model id -> whether it is loaded
+  #silent = new Set<string>(); // URLs of engines that answered without saying what is loaded
+  #checking: Promise<void> = Promise.resolve();
 
-  constructor({ registry, keyOf, intervalMs = LOADED_CHECK_MS }) {
+  constructor({ registry, keyOf, intervalMs = LOADED_CHECK_MS }: LoadedModelsOptions) {
     super();
     this.#registry = registry;
     this.#keyOf = keyOf;
@@ -28,32 +44,35 @@ export class LoadedModels extends EventEmitter {
   }
 
   // Whether a model of this node is loaded: true, false, or null when its engine cannot say.
-  of(model) {
+  of(model: { model_id: string }): Loaded {
     return this.#loaded.get(model.model_id) ?? null;
   }
 
   // Asks every engine afresh.
-  check() {
+  check(): Promise<void> {
     return this.#queue(() => true);
   }
 
   // Checks run one at a time, so an older answer never replaces a newer one.
-  #queue(asks) {
+  #queue(asks: (url: string) => boolean): Promise<void> {
     const check = () => this.#check(asks);
     // A check that failed was reported to whoever asked for it, and the next one runs all the same.
     this.#checking = this.#checking.then(check, check);
     return this.#checking;
   }
 
-  close() {
+  close(): void {
     clearInterval(this.#timer);
   }
 
   // Asks the engines whose URL `asks` accepts. One that is not asked is one that does not say what is loaded.
-  async #check(asks) {
-    const answers = await Promise.all(this.#registry.status().map(async engine => ({ engine, loaded: asks(engine.url) ? await loadedModels(engine.url, this.#keyOf(engine.url)) : new Map() })));
+  async #check(asks: (url: string) => boolean): Promise<void> {
+    const answers = await Promise.all(this.#registry.status().map(async engine => ({
+      engine,
+      loaded: (asks(engine.url) ? await loadedModels(engine.url, this.#keyOf(engine.url)) : new Map()) as Map<string, boolean> | null,
+    })));
     this.#silent = new Set(answers.filter(({ loaded }) => loaded?.size === 0).map(({ engine }) => engine.url));
-    const now = new Map();
+    const now = new Map<string, Loaded>();
     // Two engines may hold the same weights: the model is loaded if either has it in memory.
     for (const { engine, loaded } of answers) {
       for (const model of engine.models) {

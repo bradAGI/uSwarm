@@ -28,7 +28,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { generateEphemeralTlsCert } from '../lib/ephemeral-tls.js';
-import { ClusterError } from './cluster-programs.js';
+import { ClusterError } from './cluster-programs.ts';
 import { validateRevision } from './hf-download.js';
 import { isRepoId } from './hf-snapshot.js';
 import {
