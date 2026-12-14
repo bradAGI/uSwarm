@@ -379,7 +379,7 @@ async function downloadOneFile(url, targetPath, expectedSha256, { baseOrigin, al
       }
       onBytes(chunk.length);
     }
-    await new Promise((resolve, reject) => {
+    await new Promise(/** @param {(value?: void) => void} resolve */ (resolve, reject) => {
       out.end(err => (err ? reject(err) : resolve()));
     });
   } catch (e) {

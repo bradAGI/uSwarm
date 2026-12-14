@@ -2,7 +2,7 @@
 
 ## Ubuntu, start to finish
 
-A headless Ubuntu 22.04 or 24.04 server (x64 or arm64) needs Node.js 22, an engine with a model, and the node. Ubuntu's own `nodejs` package is too old, so take the official build from nodejs.org and check it against the published checksums:
+A headless Ubuntu 22.04 or 24.04 server (x64 or arm64) needs Node.js 22.18 or newer, an engine with a model, and the node. Ubuntu's own `nodejs` package is too old, so take the official build from nodejs.org and check it against the published checksums:
 
 ```bash
 sudo apt-get install -y git curl xz-utils ca-certificates
@@ -40,7 +40,7 @@ The page is reached through an SSH tunnel; see [Reaching a node on a server](#re
 
 ## The installer
 
-`scripts/install.sh` installs a node on Linux or macOS and sets up a service that starts it at boot and restarts it if it fails. It needs Node.js 22 or newer and git, and installs neither: if Node.js is missing or too old it says where to get it and stops. Distribution packages are often older than that, and adding a third-party package source for you would mean running one more script as root.
+`scripts/install.sh` installs a node on Linux or macOS and sets up a service that starts it at boot and restarts it if it fails. It needs Node.js 22.18 or newer and git, and installs neither: if Node.js is missing or too old it says where to get it and stops. Distribution packages are often older than that, and adding a third-party package source for you would mean running one more script as root.
 
 Download it, read it, then run it:
 

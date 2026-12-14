@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import { Menu, Tray } from 'electron';
 
-import { SHARING } from '../server/sharing.js';
+import { SHARING } from '../server/sharing.ts';
 import { UPDATES } from './updates.js';
 
 // The name people know the app by. `app.name` is the package name, which also names the profile folder.

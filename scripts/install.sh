@@ -17,7 +17,9 @@ set -eu
 # The release installed when neither --version nor --ref is given.
 DEFAULT_VERSION="v3.1.0"
 DEFAULT_REPO="https://github.com/bradAGI/uswarm.git"
+# The oldest Node.js that runs the node: from 22.18 it strips the types from its .ts files.
 MIN_NODE_MAJOR=22
+MIN_NODE_MINOR=18
 # What a node needs at run time; tests, docs and the desktop shell stay behind.
 APP_FILES="package.json package-lock.json public lib server workers"
 SERVICE_USER="sidecar"
@@ -107,13 +109,14 @@ launchd_domain() { printf 'gui/%s' "$(id -u)"; }
 launchd_loaded() { launchctl print "$(launchd_domain)/$LAUNCHD_LABEL" >/dev/null 2>&1; }
 
 find_node() {
-  node_path=$(command -v node) || die "Node.js $MIN_NODE_MAJOR or newer is needed and none was found.
+  node_path=$(command -v node) || die "Node.js $MIN_NODE_MAJOR.$MIN_NODE_MINOR or newer is needed and none was found.
 $(node_hint)"
   case "$node_path" in
     *[\"\'\$\`\\\<\&\>\%\ \	"$nl"]*) die "unsupported characters in node path: $node_path" ;;
   esac
   node_major=$("$node_path" -p 'process.versions.node.split(".")[0]')
-  [ "$node_major" -ge "$MIN_NODE_MAJOR" ] || die "Node.js $MIN_NODE_MAJOR or newer is needed; $node_path is $("$node_path" --version).
+  node_minor=$("$node_path" -p 'process.versions.node.split(".")[1]')
+  { [ "$node_major" -gt "$MIN_NODE_MAJOR" ] || { [ "$node_major" -eq "$MIN_NODE_MAJOR" ] && [ "$node_minor" -ge "$MIN_NODE_MINOR" ]; }; } || die "Node.js $MIN_NODE_MAJOR.$MIN_NODE_MINOR or newer is needed; $node_path is $("$node_path" --version).
 $(node_hint)"
   command -v npm >/dev/null || die "npm was not found next to $node_path; install it with Node.js"
   if [ "$os" = Darwin ] && [ "$(uname -m)" != arm64 ]; then

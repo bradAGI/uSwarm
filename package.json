@@ -5,7 +5,7 @@
   "author": "µSwarm Contributors",
   "license": "MIT",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.18"
   },
   "private": true,
   "repository": {
@@ -96,7 +96,7 @@
     "openai": "^7.61.0",
     "playwright": "^1.65.1",
     "solc": "^0.8.39",
-    "typescript": "^5.9.3"
+    "typescript": "~7.0.2"
   },
   "dependencies": {
     "@number0/iroh": "^1.2.0",

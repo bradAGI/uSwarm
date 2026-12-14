@@ -17,7 +17,7 @@ import { CREDIT_DECIMALS, formatCredits, formatTokenAmount, fromBaseUnits, typed
 import { postedPrice, suggestedPrice } from '../../lib/pricing.js';
 import { RECENT_REQUESTS } from '../../lib/provider-score.js';
 import { modelIdOf } from '../../server/engines.js';
-import { SHARING } from '../../server/sharing.js';
+import { SHARING } from '../../server/sharing.ts';
 import { startChain } from './chain.js';
 import { MOE_RAD, writtenRad } from './rad-file.js';
 import {

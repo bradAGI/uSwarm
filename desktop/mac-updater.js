@@ -277,7 +277,7 @@ export async function checkAndDownloadMacUpdate({
         }
       }
     }
-    await new Promise((resolve, reject) => out.end(err => (err ? reject(err) : resolve())));
+    await new Promise(/** @param {(value?: void) => void} resolve */ (resolve, reject) => out.end(err => (err ? reject(err) : resolve())));
   } catch (e) {
     out.destroy();
     reader.cancel().catch(() => {});

@@ -177,7 +177,7 @@ export class Starter {
       process.once('exit', this.#killChild);
       const log = createInterface({ input: child.stderr });
       let last = '';
-      await new Promise((resolve, reject) => {
+      await new Promise(/** @param {(value?: void) => void} resolve */ (resolve, reject) => {
         const timer = setTimeout(() => {
           child.kill();
           const escalate = setTimeout(() => {

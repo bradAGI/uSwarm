@@ -3,7 +3,7 @@
 µSwarm runs on **macOS (Apple Silicon)**, **Linux (x64 / arm64)**, and **Windows (x64 / arm64)**.
 
 > [!NOTE]
-> Intel Macs are not supported because the underlying transport ([iroh](https://www.iroh.computer)) ships no `x86_64` macOS binary. Running from source requires **Node.js 22+**.
+> Intel Macs are not supported because the underlying transport ([iroh](https://www.iroh.computer)) ships no `x86_64` macOS binary. Running from source requires **Node.js 22.18+**.
 
 ---
 

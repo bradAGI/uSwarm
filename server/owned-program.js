@@ -39,7 +39,7 @@ export class OwnedProgram {
         for (const listener of [...this.#lines]) listener(line);
       });
     }
-    this.#exited = new Promise(resolve => {
+    this.#exited = new Promise(/** @param {(value?: void) => void} resolve */ resolve => {
       const gone = () => {
         process.off('exit', this.#killOnExit);
         this.#lines.clear();

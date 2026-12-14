@@ -519,7 +519,7 @@ export async function spawnStageWorker({
     client.close();
     if (child.exitCode === null && !child.killed) {
       child.kill(process.platform === 'win32' ? undefined : 'SIGTERM');
-      await new Promise(r => {
+      await new Promise(/** @param {(value?: void) => void} r */ r => {
         const t = setTimeout(() => {
           if (child.exitCode === null) child.kill(process.platform === 'win32' ? undefined : 'SIGKILL');
           r();
@@ -2075,7 +2075,7 @@ function startOpenAiBridge({ modelInfo, getReplicas, awaitRecovery }) {
       resolveSrv({
         url: `http://127.0.0.1:${port}/v1`,
         generateWithFailover,
-        close: () => new Promise(r => {
+        close: () => new Promise(/** @param {(value?: void) => void} r */ r => {
           server.closeAllConnections?.();
           server.close(() => r());
         }),
@@ -2213,7 +2213,7 @@ function startCoopOpenAiBridge({ modelName, modelDir = '', headPeerId, network }
         url: `http://127.0.0.1:${port}/v1`,
         modelName,
         headPeerId,
-        close: () => new Promise(r => {
+        close: () => new Promise(/** @param {(value?: void) => void} r */ r => {
           server.closeAllConnections?.();
           server.close(() => r());
         }),

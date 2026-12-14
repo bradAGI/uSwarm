@@ -29,7 +29,7 @@ import { PipelineEnvManager } from './pipeline-env.js';
 import { ReceiptStore } from './receipt-store.js';
 import { RememberedPeers } from './remembered-peers.js';
 import { InvalidSettings, SettingsStore } from './settings.js';
-import { SharingGate } from './sharing.js';
+import { SharingGate } from './sharing.ts';
 import { Sidecar } from './sidecar.js';
 import { SpotChecks } from './spot-checks.js';
 import { Starter } from './starter.js';

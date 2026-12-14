@@ -1,8 +1,25 @@
 # TypeScript migration: findings and plan
 
-Status: **phase 1** (type-check the JavaScript as it is). Nothing about how the node runs, builds or ships has changed.
+Status: **phase 2 under way.** The first module, `server/sharing.ts`, is converted and runs as TypeScript on Node and in the desktop app, with no build step.
 
-`npm run typecheck` runs `tsc` over `lib/`, `server/` and `desktop/` with `allowJs` and `checkJs`, emitting nothing. It is not yet a CI gate.
+`npm run typecheck` runs `tsc` (TypeScript 7.0, see [typescript-version.md](typescript-version.md)) over `lib/`, `server/` and `desktop/`, emitting nothing: `.ts` files directly, and JavaScript through `allowJs` and `checkJs`. It is not yet a CI gate.
+
+## 0. Progress
+
+| | Errors (`npm run typecheck`) | Modules in TypeScript |
+|---|---|---|
+| Phase 1, TypeScript 5.9 | 210 | 0 |
+| TypeScript 7.0 | 190 | 0 |
+| 18 `new Promise()` hints added (TS2810) | **172** | 1: `server/sharing.ts` (passes `--strict`) |
+
+**How a module is converted.** `server/sharing.ts` is the pattern:
+1. `git mv` the file to `.ts`, so its history follows it.
+2. Type its exports, its constructor's inputs as small interfaces (`SharingSettings`, `SharingHost`), and its constants `as const` with a union type derived from them (`SharingStatus`).
+3. Import it everywhere by its `.ts` name: code, tests, and the paths `AGENTS.md` and `docs/` give.
+4. `npm run typecheck` must not report more errors than before, and the module itself should pass `--strict`.
+5. Run its tests, start the CLI node, and start the desktop app.
+
+**Runtime requirements that changed:** Node.js **22.18** or newer (was 22), in `package.json`, `scripts/install.sh` and the docs. Docker (`node:22-slim`) and CI (`node-version: 22`) already resolve to a later 22.x.
 
 ## 1. What the checker found
 

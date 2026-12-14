@@ -150,7 +150,7 @@ export class SocketFrameClient {
     const run = this.#queue.then(async () => {
       if (this.#closedError) throw this.#closedError;
       const frame = encodeFrame(op, meta, payload, flags);
-      await new Promise((resolve, reject) => {
+      await new Promise(/** @param {(value?: void) => void} resolve */ (resolve, reject) => {
         this.#socket.write(frame, err => (err ? reject(err) : resolve()));
       });
       const reply = await this.#nextFrame();

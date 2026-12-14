@@ -587,7 +587,7 @@ export class PirateFaceManager extends EventEmitter {
       res.writeHead(302, { Location: location, 'Cache-Control': 'no-store' });
       res.end();
     });
-    await new Promise((resolvePromise, reject) => {
+    await new Promise(/** @param {(value?: void) => void} resolvePromise */ (resolvePromise, reject) => {
       server.once('error', reject);
       server.listen(0, '127.0.0.1', () => {
         server.off('error', reject);
@@ -839,7 +839,7 @@ export class PirateFaceManager extends EventEmitter {
           dht.on('error', err => {
             console.warn('[pirateface] Mainline DHT warning:', err?.message || err);
           });
-          await new Promise(resolvePromise => {
+          await new Promise(/** @param {(value?: void) => void} resolvePromise */ resolvePromise => {
             const timer = setTimeout(resolvePromise, 4_000);
             dht.once('ready', () => {
               clearTimeout(timer);
@@ -1998,7 +1998,7 @@ export class PirateFaceManager extends EventEmitter {
       const dht = this.#dht;
       this.#dht = null;
       this.#dhtPromise = null;
-      await new Promise(resolvePromise => {
+      await new Promise(/** @param {(value?: void) => void} resolvePromise */ resolvePromise => {
         const timer = setTimeout(resolvePromise, 1500);
         try {
           dht.destroy(() => {
@@ -2015,12 +2015,12 @@ export class PirateFaceManager extends EventEmitter {
       const srv = this.#proxyServer;
       this.#proxyServer = null;
       this.#proxyOrigin = null;
-      await new Promise(resolvePromise => srv.close(() => resolvePromise()));
+      await new Promise(/** @param {(value?: void) => void} resolvePromise */ resolvePromise => srv.close(() => resolvePromise()));
     }
     if (this.#client) {
       const client = this.#client;
       this.#client = null;
-      await new Promise(resolvePromise => {
+      await new Promise(/** @param {(value?: void) => void} resolvePromise */ resolvePromise => {
         const timer = setTimeout(resolvePromise, 2000);
         client.destroy(() => {
           clearTimeout(timer);

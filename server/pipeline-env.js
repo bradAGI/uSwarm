@@ -439,7 +439,7 @@ export class PipelineEnvManager extends EventEmitter {
         hash.update(value);
         if (!out.write(value)) await new Promise(r => out.once('drain', r));
       }
-      await new Promise((resolve, reject) => out.end(err => (err ? reject(err) : resolve())));
+      await new Promise(/** @param {(value?: void) => void} resolve */ (resolve, reject) => out.end(err => (err ? reject(err) : resolve())));
     } catch (err) {
       out.destroy();
       reader.cancel().catch(() => {});

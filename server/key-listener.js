@@ -31,7 +31,7 @@ export class KeyListener {
       const { host, port } = listenAddressOf(address);
       const server = this.#create();
       try {
-        await new Promise((resolve, reject) => {
+        await new Promise(/** @param {(value?: void) => void} resolve */ (resolve, reject) => {
           const onError = e => reject(e);
           server.once('error', onError);
           server.listen(port, host, () => {
