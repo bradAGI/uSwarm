@@ -117,7 +117,7 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   await settingsSection(page, 'general');
   await answered(page, page.locator('#s-nickname').fill('ada').then(() => page.locator('#s-nickname').blur()));
   await settingsSection(page, 'sharing');
-  await page.locator('#settings-optional-usdc > summary').click();
+  await page.locator('#settings-network-advanced > summary').click();
   await answered(page, page.locator('#s-max_concurrent').fill('2').then(() => page.locator('#s-max_concurrent').blur()));
   await answered(page, page.locator('#s-price_floor').fill('1.5').then(() => page.locator('#s-price_floor').blur()));
   await answered(page, page.locator('#s-price_ceiling').fill('6').then(() => page.locator('#s-price_ceiling').blur()));
@@ -190,7 +190,12 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   const shown = await page.evaluate(() => [...window.shownReplies]);
   assert.ok(shown.some(text => text.length > 0 && text.length < history[1].content.length && history[1].content.startsWith(text)), JSON.stringify(shown));
   // Who answered is kept with the reply, so it is still there when the history is drawn again.
-  assert.deepEqual(untimed(history[1].answered_by), { mode: 'local', peer: null, nickname: null, price: null, cost: 0, truncated: false });
+  const ans = untimed(history[1].answered_by);
+  assert.deepEqual(
+    { mode: ans.mode, peer: ans.peer, nickname: ans.nickname, price: ans.price, cost: ans.cost, truncated: ans.truncated },
+    { mode: 'local', peer: null, nickname: null, price: null, cost: 0, truncated: false },
+  );
+  assert.ok(ans.completion_tokens > 0);
   assert.equal(history[1].truncated, false);
 
   // Unticking an engine stops using it at once, and ticking it again brings it back.
@@ -339,7 +344,9 @@ test('an engine behind a key is added with its key in the settings, and its mode
   // The engine answered only because it was sent its key, which is stored and never sent back.
   const listed = await pushedStateWhen(node, state => state.engines[0]?.models.length === 1);
   assert.deepEqual([listed.engines[0].has_key, await engine.authorizations()], [true, ['Bearer tunnel-key']]);
-  assert.deepEqual((await readJson(join(profile, 'settings.json'))).engine_keys, { [engine.url]: 'tunnel-key' });
+  const storedKeys = (await readJson(join(profile, 'settings.json'))).engine_keys;
+  assert.equal(typeof storedKeys[engine.url], 'string');
+  assert.ok(storedKeys[engine.url].startsWith('enc:v1:') && !storedKeys[engine.url].includes('tunnel-key'));
   assert.ok(!JSON.stringify(await stateOf(node)).includes('tunnel-key'));
 
   // Its size is unknown, so it starts at the price suggested for such a model, until its owner states the size of its weights.
@@ -606,35 +613,25 @@ test('a first run walks from no engine to choosing what to share, and the models
   const { page, profile, node } = await launchApp(t, ALONE);
   await acceptNotice(page);
   const stored = () => readJson(join(profile, 'settings.json'));
-  const step = (key, at) => page.locator(`#setup [data-step="${key}"][data-state="${at}"]`);
 
-  // With no engine nothing can answer: the empty chat says what to do first and offers no prompts.
-  await step('engine', 'now').waitFor();
+  // With no engine nothing can answer: the empty chat shows the 1-click Quick-Start and offers no sample prompts yet.
+  await page.locator('.quickstart-wrap').waitFor();
   assert.equal(await page.locator('.sample-prompt').count(), 0);
-  await step('engine', 'now').locator('button').click();
-  if (!await page.locator('#engine-address').isVisible()) {
-    await page.locator('#nav [data-view="settings"]').click();
-    await page.locator('#settings-tabs [data-section="engines"]').click();
-  }
+  await page.locator('#nav [data-view="settings"]').click();
+  await settingsSection(page, 'engines');
   for (const engine of [silent, open]) {
     await page.locator('#engine-address').fill(engine.url);
     await answered(page, page.locator('#engine-add').click());
   }
   await pushedStateWhen(node, state => state.engines.flatMap(engine => engine.models).length === 2);
 
-  // Next is choosing what to share, and prompts are offered now that a model can answer.
+  // Sample prompts are offered now that models can answer, and nothing is shared until the owner shares in Library.
   await page.locator('#nav [data-view="chat"]').click();
-  await step('engine', 'done').waitFor();
   await page.locator('.sample-prompt').first().waitFor();
-  await step('share', 'now').locator('button').click();
-  // Ticked to begin with: the model whose license allows sharing, and not the one whose license nobody knows.
-  const choice = name => page.locator(`#modal [data-choose="${name}"]`);
-  assert.deepEqual([await choice('open-stories').isChecked(), await choice('silent-stories').isChecked()], [true, false]);
-  // Nothing is shared before the owner confirms.
   assert.deepEqual((await stored()).shared_models, []);
-  await answered(page, page.locator('#share-confirm').click());
+  await page.locator('#nav [data-filter="local"]').click();
+  await answered(page, page.locator('#models-tbody [data-share-model="open-stories"] [data-share-mode="public"]').click());
   assert.deepEqual((await stored()).shared_models, ['open-stories']);
-  await step('share', 'done').waitFor();
 
   // New models can be shared as their licenses allow, which the owner turns on in Settings.
   await page.locator('#nav [data-view="settings"]').click();

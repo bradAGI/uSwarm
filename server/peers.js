@@ -1356,9 +1356,13 @@ export class PeerNetwork extends EventEmitter {
     const worstCase = cost(worstCaseTokens(asked), price);
     // Paired machines and Private Group members share freely with zero credit limits;
     // with BitTorrent-style idle seeding on (default), unpaid public seeders also serve
-    // any peer freely while idle (0 active requests) and enforce ratio/credit limits under load.
+    // any newcomer freely while idle (0 active requests), AND always unchoke peers who are
+    // actively sharing models or lending a public GPU so newcomers building ratio never get stuck.
     const trustedCoop = this.#settings.get('own_machines').includes(peerId) || this.sharesGroupWith(peerId);
-    const idleUnchoke = !(forSale && this.#cashier.accepting) && this.#settings.get('idle_seeding') && this.#serving.size === 0;
+    const peerIsContributing = (Array.isArray(session.models) && session.models.length > 0) || session.gpuPool?.public === true;
+    const idleUnchoke = !(forSale && this.#cashier.accepting)
+      && this.#settings.get('idle_seeding')
+      && (this.#serving.size === 0 || peerIsContributing);
     if (this.#serving.size >= this.#settings.get('max_concurrent')) {
       // Only creditworthy demand at the posted price moves the price.
       if (trustedCoop || this.#accounting.creditLeft(peerId, forSale) >= worstCase) this.#noteDemand(local.model, true);

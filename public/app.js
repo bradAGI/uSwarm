@@ -373,22 +373,27 @@ function renderStatusBar() {
   const told = state.peers.filter(peer => peer.credit_to_spend !== null);
   const spendable = told.reduce((sum, peer) => sum + peer.credit_to_spend, 0);
   const { served, used } = state.totals;
-  const ratioTag = used > 0 ? `Ratio ${(served / used).toFixed(2)}×` : (served > 0 ? 'Ratio ∞' : 'Ratio 1.00×');
+  const sharedCount = state.engines.flatMap(e => e.models).filter(m => m.shared).length;
+  const btSeeds = state.pirateface?.seeding_count ?? 0;
+  const lendingGpu = Boolean(state.settings?.pipeline_helper);
+  const isContributing = sharedCount > 0 || btSeeds > 0 || lendingGpu;
+  const newcomerGrace = used < 50_000;
+  const ratioTag = used > 0
+    ? (isContributing && served < used ? `Ratio ${(served / used).toFixed(2)}× · Seeding` : `Ratio ${(served / used).toFixed(2)}×`)
+    : (served > 0 ? 'Ratio ∞' : 'Ratio 1.00×');
   $('ratio').textContent = ratioTag;
   $('ratio').dataset.spent = formatCredits(used);
   if (told.length) $('ratio').dataset.spendable = spendable;
   else delete $('ratio').dataset.spendable;
   $('ratio').title = `Swarm ratio — shared ${formatCredits(served)} · used ${formatCredits(used)}`
     + (told.length ? ` · priority balance ${formatCredits(spendable)}` : '')
-    + '. Free while peers are idle; ratio prioritizes your requests under load. Click to open Activity.';
-  $('ratio').dataset.state = (used === 0 || served >= used) ? 'ok' : 'low';
+    + '. Sharing models or lending your GPU always works at any ratio and unchokes you across the public swarm; idle peers are free for newcomers. Click to open Activity.';
+  $('ratio').dataset.state = (used === 0 || served >= used || isContributing || newcomerGrace) ? 'ok' : 'low';
   if (state.moderation.error) {
     $('sharing-state').textContent = 'Sharing halted';
     $('sharing-state').dataset.state = 'halted';
     $('sharing-state').title = `${state.moderation.error}. Click to fix in Network & sharing settings.`;
   } else {
-    const sharedCount = state.engines.flatMap(e => e.models).filter(m => m.shared).length;
-    const btSeeds = state.pirateface?.seeding_count ?? 0;
     const btTag = btSeeds > 0 ? ` · ${btSeeds} seeded` : '';
     $('sharing-state').textContent = state.sharing.status === 'active'
       ? (sharedCount || btSeeds ? `${sharedCount ? `Seeding ${sharedCount}` : 'Seeding'}${btTag}` : 'Nothing shared yet')
