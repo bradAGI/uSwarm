@@ -14,18 +14,18 @@ import OpenAI from 'openai';
 import { formatUnits, toHex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 
-import { ACTIVITY_PERIODS, dayOf, summarize } from '../../lib/activity.js';
-import { worstCaseTokens } from '../../lib/credits.js';
-import { generateKeyPair, identityFrom } from '../../lib/identity.js';
-import { CREDIT_DECIMALS, fromBaseUnits } from '../../lib/money.js';
-import { cost, suggestedPrice } from '../../lib/pricing.js';
-import { CREDIT_REFUSAL } from '../../lib/protocol.js';
-import { TOP_UP_REQUESTS } from '../../server/accounting.js';
-import { startSidecar } from '../../server/app.js';
-import { SANCTIONED_REFUSAL, UNSERVED_REFUSAL } from '../../server/cashier.js';
-import { modelIdOf } from '../../server/engines.js';
-import { InvalidSettings } from '../../server/settings.js';
-import { chainIdOf, loadOrCreateWallet } from '../../server/wallet.js';
+import { ACTIVITY_PERIODS, dayOf, summarize } from '../../lib/economy/activity.js';
+import { worstCaseTokens } from '../../lib/economy/credits.js';
+import { generateKeyPair, identityFrom } from '../../lib/protocol/identity.js';
+import { CREDIT_DECIMALS, fromBaseUnits } from '../../lib/economy/money.js';
+import { cost, suggestedPrice } from '../../lib/economy/pricing.js';
+import { CREDIT_REFUSAL } from '../../lib/protocol/protocol.js';
+import { TOP_UP_REQUESTS } from '../../server/economy/accounting.js';
+import { startApp } from '../../server/app.js';
+import { SANCTIONED_REFUSAL, UNSERVED_REFUSAL } from '../../server/payments/cashier.js';
+import { modelIdOf } from '../../server/engines/engine-registry.js';
+import { InvalidSettingsError } from '../../server/config/settings-store.js';
+import { chainIdOf, loadOrCreateWallet } from '../../server/payments/wallet.js';
 import { startChain } from './chain.js';
 import { CHAT, ENGINES, MODEL_ID, ROOT, freePort, TOKEN_PRICE, tokenPriced, chatRequest, joinAsPeer, request, scratchDir, startNode, sharing, startNodeProcess, startRelay, startUntil, startUsagelessEngine, stateWhen } from './helpers.js';
 
@@ -709,7 +709,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
       assert.deepEqual(Object.keys(refused.body.error.errors), [key]);
     }
     // Nor at the start, from the command line or a caller's settings.
-    await assert.rejects(startSidecar({ dataDir: await scratchDir(), port: 0, settings: { ...ALONE, pay_automatically: true } }), InvalidSettings);
+    await assert.rejects(startApp({ dataDir: await scratchDir(), port: 0, settings: { ...ALONE, pay_automatically: true } }), InvalidSettingsError);
     // A text that is not the one in force cannot be accepted.
     assert.equal((await request(node, 'POST', '/api/payments/disclosure', { version: 'an earlier text' })).status, 409);
     const untouched = node.sidecar.state();
@@ -846,7 +846,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     const dataDir = await scratchDir();
     const options = ['--port', '0', '--data-dir', dataDir, '--nostr-relays', '', '--dht-bootstrap', '', '--iroh-relays', '',
       '--payment-facilitator', 'https://facilitator.example', '--payment-max-per-payment', '0.005', '--payment-max-per-day', '0.006'];
-    await startUntil(t, process.execPath, [join(ROOT, 'server/node.js'), ...options], 'stdout', '"ready"');
+    await startUntil(t, process.execPath, [join(ROOT, 'server/cli.js'), ...options], 'stdout', '"ready"');
     const saved = JSON.parse(await readFile(join(dataDir, 'settings.json'), 'utf8'));
     const expected = { payment_facilitator: 'https://facilitator.example', payment_max_per_payment: 5000, payment_max_per_day: 6000, accept_payments: false, pay_automatically: false };
     assert.deepEqual(Object.fromEntries(Object.keys(expected).map(key => [key, saved[key]])), expected);

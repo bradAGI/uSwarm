@@ -13,15 +13,15 @@ import { fileURLToPath } from 'node:url';
 
 import DHT from 'bittorrent-dht';
 
-import { generateKeyPair, identityFrom } from '../../lib/identity.js';
-import { suggestedPrice } from '../../lib/pricing.js';
-import { Reply } from '../../lib/protocol.js';
-import { sseEvents } from '../../lib/sse.js';
-import { startSidecar } from '../../server/app.js';
-import { modelIdOf } from '../../server/engines.js';
-import { RememberedPeers } from '../../server/remembered-peers.js';
-import { DEFAULT_SETTINGS } from '../../server/settings.js';
-import { joinSwarm } from '../../server/swarm.js';
+import { generateKeyPair, identityFrom } from '../../lib/protocol/identity.js';
+import { suggestedPrice } from '../../lib/economy/pricing.js';
+import { Reply } from '../../lib/protocol/protocol.js';
+import { sseEvents } from '../../lib/protocol/sse.js';
+import { startApp } from '../../server/app.js';
+import { modelIdOf } from '../../server/engines/engine-registry.js';
+import { RememberedPeers } from '../../server/network/remembered-peers.ts';
+import { DEFAULT_SETTINGS } from '../../server/config/settings-store.js';
+import { joinSwarm } from '../../server/network/swarm.js';
 import { perToken } from './receipt-fixtures.js';
 
 export const ROOT = fileURLToPath(new URL('../..', import.meta.url));
@@ -85,7 +85,7 @@ export async function startUntil(t, command, args, stream, readyText, env = proc
 // A private Nostr relay, so tests never depend on public ones. Listens on `port` when given, else on a free one.
 // Resolves to { url, stop() }; a stopped relay has dropped its connections and answers no more.
 export async function startRelay(t, port = 0) {
-  const { line, child } = await startUntil(t, 'node', [join(ROOT, 'tests/relay.js'), String(port)], 'stdout', '');
+  const { line, child } = await startUntil(t, 'node', [join(ROOT, 'tests/support/relay.js'), String(port)], 'stdout', '');
   return {
     url: `ws://127.0.0.1:${line.trim()}`,
     async stop() {
@@ -236,7 +236,7 @@ export async function startLlamaRouter(t, modelsDir) {
 // An engine that streams replies without ever reporting token usage (tests/usageless-engine.js),
 // waiting `pauseMs` between the pieces of a reply. Resolves to its OpenAI base URL.
 export async function startUsagelessEngine(t, pauseMs = 0) {
-  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/usageless-engine.js'), String(pauseMs)], 'stdout', '');
+  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/engines/usageless-engine.js'), String(pauseMs)], 'stdout', '');
   return `http://127.0.0.1:${line.trim()}/v1`;
 }
 
@@ -249,21 +249,21 @@ export const settled = state => state.engines.every(engine => engine.models.ever
 
 // An engine whose one model, `model`, refuses every chat (tests/chatless-engine.js). Resolves to { url, model }.
 export async function startChatlessEngine(t) {
-  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/chatless-engine.js')], 'stdout', '');
+  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/engines/chatless-engine.js')], 'stdout', '');
   return { url: `http://127.0.0.1:${line.trim()}/v1`, model: 'reads-aloud' };
 }
 
 // An engine that answers one request at a time and drops connections that arrive meanwhile
 // (tests/one-at-a-time-engine.js). Resolves to its OpenAI base URL.
 export async function startOneAtATimeEngine(t) {
-  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/one-at-a-time-engine.js')], 'stdout', '');
+  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/engines/one-at-a-time-engine.js')], 'stdout', '');
   return `http://127.0.0.1:${line.trim()}/v1`;
 }
 
 // An engine whose one model, `model`, chats once the engine has dropped one request and
 // answered 503 to the next (tests/unsteady-engine.js). Resolves to { url, model }.
 export async function startUnsteadyEngine(t) {
-  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/unsteady-engine.js')], 'stdout', '');
+  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/engines/unsteady-engine.js')], 'stdout', '');
   return { url: `http://127.0.0.1:${line.trim()}/v1`, model: 'warming-up' };
 }
 
@@ -275,7 +275,7 @@ export async function startUnsteadyEngine(t) {
 // { url, model, authorizations() }, the last resolving to every distinct Authorization header
 // the engine was sent, a missing one as null.
 export async function startKeyedEngine(t, key, model, file = '', { firstPauseMs = 0, piecePauseMs = 0, root = '' } = {}) {
-  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/keyed-engine.js'), key, model, file, String(firstPauseMs), String(piecePauseMs), root], 'stdout', '');
+  const { line } = await startUntil(t, 'node', [join(ROOT, 'tests/engines/keyed-engine.js'), key, model, file, String(firstPauseMs), String(piecePauseMs), root], 'stdout', '');
   const address = `http://127.0.0.1:${line.trim()}`;
   return { url: `${address}/v1`, model, authorizations: async () => (await fetch(`${address}/authorizations`)).json() };
 }
@@ -324,7 +324,7 @@ export const offering = (node, ...providers) => stateWhen(node, state =>
 export async function startNode(t, settings, dataDir, timeouts) {
   // A test node asks no public server anything, so licenses are not looked up on Hugging Face.
   // It buys at the price the tests' providers ask unless a test sets its own limit.
-  const node = await startSidecar({ dataDir: dataDir ?? await scratchDir(), port: 0, settings: { license_lookup: false, max_price: TOKEN_MAX_PRICE, ...settings }, ...timeouts });
+  const node = await startApp({ dataDir: dataDir ?? await scratchDir(), port: 0, settings: { license_lookup: false, max_price: TOKEN_MAX_PRICE, ...settings }, ...timeouts });
   t.after(() => node.close());
   await stateWhen(node, settled);
   return node;
@@ -334,7 +334,7 @@ export async function startNode(t, settings, dataDir, timeouts) {
 // with the environment `env`. Resolves to { url, peerId, pid, stop(), kill() }; a stopped node has
 // left its peers and saved what it knows, and a killed one was given no chance to do either.
 export async function startNodeProcess(t, dataDir, options, env) {
-  const { line, child } = await startUntil(t, process.execPath, [join(ROOT, 'server/node.js'), '--port', '0', '--data-dir', dataDir, ...options], 'stdout', '"ready"', env);
+  const { line, child } = await startUntil(t, process.execPath, [join(ROOT, 'server/cli.js'), '--port', '0', '--data-dir', dataDir, ...options], 'stdout', '"ready"', env);
   const { url, peer_id: peerId } = JSON.parse(line);
   return {
     url,

@@ -6,17 +6,17 @@ import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { generateKeyPair, identityFrom } from '../../lib/identity.js';
-import { WireSession } from '../../lib/peer-wire.js';
-import { InvalidRequest, MAX_NAME_LENGTH, parseMessage } from '../../lib/protocol.js';
-import { STATED_QUANTIZATIONS } from '../../lib/quantization.js';
-import * as anthropic from '../../server/anthropic-api.js';
-import { MAX_BODY_BYTES } from '../../server/http.js';
-import { loadOrCreateIdentity } from '../../server/identity-store.js';
-import { LEDGER_UNIT, Ledger } from '../../server/ledger.js';
-import { MAX_AGE_MS, MAX_REMEMBERED_PEERS, RememberedPeers } from '../../server/remembered-peers.js';
-import { TOKEN_DECIMALS } from '../../lib/money.js';
-import { InvalidSettings, MAX_SHARED_MODELS, SettingsStore } from '../../server/settings.js';
+import { generateKeyPair, identityFrom } from '../../lib/protocol/identity.js';
+import { WireSession } from '../../lib/protocol/peer-wire.js';
+import { InvalidRequestError, MAX_NAME_LENGTH, parseMessage } from '../../lib/protocol/protocol.js';
+import { STATED_QUANTIZATIONS } from '../../lib/models/quantization.js';
+import * as anthropic from '../../server/http/anthropic-api.js';
+import { MAX_BODY_BYTES } from '../../server/http/http-server.js';
+import { loadOrCreateIdentity } from '../../server/network/identity-store.ts';
+import { LEDGER_UNIT, Ledger } from '../../server/economy/ledger.js';
+import { MAX_AGE_MS, MAX_REMEMBERED_PEERS, RememberedPeers } from '../../server/network/remembered-peers.ts';
+import { TOKEN_DECIMALS } from '../../lib/economy/money.js';
+import { InvalidSettingsError, MAX_SHARED_MODELS, SettingsStore } from '../../server/config/settings-store.js';
 import { request, startNode } from './helpers.js';
 import { generator } from './receipt-fixtures.js';
 
@@ -185,10 +185,10 @@ test('reservations keep a peer within its line however its requests interleave, 
 test('stored settings that are no longer valid stop the node instead of being used', async () => {
   const path = join(await scratchDir(), 'settings.json');
   await writeFile(path, JSON.stringify({ newcomer_credit: -10 }));
-  await assert.rejects(SettingsStore.open(path), InvalidSettings);
+  await assert.rejects(SettingsStore.open(path), InvalidSettingsError);
   // A setting this version does not have does not excuse a bad value for one it has.
   await writeFile(path, JSON.stringify({ trackers: [], max_tokens: 0 }));
-  await assert.rejects(SettingsStore.open(path), InvalidSettings);
+  await assert.rejects(SettingsStore.open(path), InvalidSettingsError);
 });
 
 test('amounts stored in a credit of another size are not read as credits of this size', async () => {
@@ -210,7 +210,7 @@ test('payments are only ever in a token of six decimals, whose smallest part buy
   const asset = settings.get('payment_asset');
   assert.equal(asset.decimals, TOKEN_DECIMALS);
   for (const decimals of [0, 2, 5, 7, 18]) {
-    await assert.rejects(settings.update({ payment_asset: { ...asset, decimals } }), e => e instanceof InvalidSettings && Object.keys(e.errors).join() === 'payment_asset');
+    await assert.rejects(settings.update({ payment_asset: { ...asset, decimals } }), e => e instanceof InvalidSettingsError && Object.keys(e.errors).join() === 'payment_asset');
   }
 });
 
@@ -223,7 +223,7 @@ test('a settings file from another version opens: settings that do not exist her
   // The next save leaves them out of the file, and the owner still cannot add a setting that does not exist.
   await settings.update({ nickname: 'bob' });
   assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), settings.all());
-  await assert.rejects(settings.update({ trackers: [] }), e => e instanceof InvalidSettings && e.errors.trackers === 'Unknown setting');
+  await assert.rejects(settings.update({ trackers: [] }), e => e instanceof InvalidSettingsError && e.errors.trackers === 'Unknown setting');
 });
 
 test('price settings are multiples of a model\'s base price, and the ceiling never sits below the floor', async () => {
@@ -232,7 +232,7 @@ test('price settings are multiples of a model\'s base price, and the ceiling nev
   const prices = store => ['price_floor', 'price_ceiling', 'max_price'].map(key => store.get(key));
   assert.deepEqual(prices(settings), [1, 4, 4]);
 
-  const refusedFor = key => e => e instanceof InvalidSettings && Object.keys(e.errors).join() === key;
+  const refusedFor = key => e => e instanceof InvalidSettingsError && Object.keys(e.errors).join() === key;
   for (const key of ['price_floor', 'price_ceiling', 'max_price']) {
     for (const bad of [0, -1, '2', null, NaN, Infinity]) await assert.rejects(settings.update({ [key]: bad }), refusedFor(key), `${key}: ${bad}`);
   }
@@ -246,7 +246,7 @@ test('price settings are multiples of a model\'s base price, and the ceiling nev
   assert.deepEqual(prices(await SettingsStore.open(path)), [6, 6, 2.5]);
 
   await writeFile(path, JSON.stringify({ price_ceiling: 0.5 }));
-  await assert.rejects(SettingsStore.open(path), InvalidSettings);
+  await assert.rejects(SettingsStore.open(path), InvalidSettingsError);
 });
 
 test('an engine\'s key belongs to that engine: a change names only the keys it sets or clears, and a removed engine takes its key along', async () => {
@@ -254,7 +254,7 @@ test('an engine\'s key belongs to that engine: a change names only the keys it s
   const settings = await SettingsStore.open(path);
   const [a, b] = ['https://a.example/v1', 'http://127.0.0.1:9/v1'];
   assert.deepEqual(settings.get('engine_keys'), {});
-  const refused = patch => assert.rejects(settings.update(patch), e => e instanceof InvalidSettings && Object.keys(e.errors).join() === 'engine_keys', JSON.stringify(patch));
+  const refused = patch => assert.rejects(settings.update(patch), e => e instanceof InvalidSettingsError && Object.keys(e.errors).join() === 'engine_keys', JSON.stringify(patch));
 
   await settings.update({ engines: [a, b], engine_keys: { [a]: 'key-a' } });
   // The page never sees the keys it holds, so a change that sets one leaves the others as they were.
@@ -286,7 +286,7 @@ test('an engine\'s folders belong to that engine: a mapping names only engines i
   await settings.update({ engines: [a, b], engine_paths: folders });
   assert.deepEqual((await SettingsStore.open(path)).get('engine_paths'), folders);
   for (const bad of [{ 'http://127.0.0.1:7/v1': { '/models': '/data' } }, { [a]: { '/models': 'relative' } }, { [a]: { '/models/../etc': '/data' } }, []]) {
-    await assert.rejects(settings.update({ engine_paths: bad }), e => e instanceof InvalidSettings && Object.keys(e.errors).join() === 'engine_paths', JSON.stringify(bad));
+    await assert.rejects(settings.update({ engine_paths: bad }), e => e instanceof InvalidSettingsError && Object.keys(e.errors).join() === 'engine_paths', JSON.stringify(bad));
   }
   assert.deepEqual(settings.get('engine_paths'), folders);
   await settings.update({ engines: [b] });
@@ -304,7 +304,7 @@ test('an owner\'s price for a model is whole numbers of credits per million toke
   const tooMany = Object.fromEntries(Array.from({ length: MAX_SHARED_MODELS + 1 }, (_, i) => [`m${i}`, price]));
   const badPrices = [70, {}, [], null, '2', { input: 0, output: 4 }, { input: 1.5 }, { output: '2' }, { output: null }, { output: Number.MAX_SAFE_INTEGER + 1 }, { ...price, cached: 1 }];
   for (const bad of [...badPrices.map(m => ({ m })), [], null, tooMany, { ['x'.repeat(257)]: price }]) {
-    await assert.rejects(settings.update({ model_base_prices: bad }), e => e instanceof InvalidSettings && Object.keys(e.errors).join() === 'model_base_prices');
+    await assert.rejects(settings.update({ model_base_prices: bad }), e => e instanceof InvalidSettingsError && Object.keys(e.errors).join() === 'model_base_prices');
   }
   await settings.update({ model_base_prices: {} });
   assert.deepEqual((await SettingsStore.open(path)).get('model_base_prices'), {});
@@ -318,7 +318,7 @@ test('an owner\'s statement of a model\'s size is a whole number of bytes, by th
   assert.deepEqual((await SettingsStore.open(path)).get('model_sizes'), { 'remote-model': 66e9 });
   const tooMany = Object.fromEntries(Array.from({ length: MAX_SHARED_MODELS + 1 }, (_, i) => [`m${i}`, 1e9]));
   for (const bad of [{ m: 0 }, { m: 1.5 }, { m: '66e9' }, { m: null }, { m: Number.MAX_SAFE_INTEGER + 1 }, [], null, tooMany, { ['x'.repeat(257)]: 1e9 }]) {
-    await assert.rejects(settings.update({ model_sizes: bad }), e => e instanceof InvalidSettings && Object.keys(e.errors).join() === 'model_sizes');
+    await assert.rejects(settings.update({ model_sizes: bad }), e => e instanceof InvalidSettingsError && Object.keys(e.errors).join() === 'model_sizes');
   }
 });
 
@@ -331,7 +331,7 @@ test('an owner\'s statement of where a model\'s weights came from is a Hugging F
   const tooMany = Object.fromEntries(Array.from({ length: MAX_SHARED_MODELS + 1 }, (_, i) => [`m${i}`, 'org/model']));
   const badRepos = ['', 'https://huggingface.co/Qwen/Qwen3-0.6B', 'a/b/c', '../etc', 'org/..', '-org/model', 'org/model-', 'org model', `org/${'x'.repeat(MAX_NAME_LENGTH)}`, 7, null];
   for (const bad of [...badRepos.map(repo => ({ m: repo })), [], null, tooMany]) {
-    await assert.rejects(settings.update({ model_sources: bad }), e => e instanceof InvalidSettings && Object.keys(e.errors).join() === 'model_sources', JSON.stringify(bad)?.slice(0, 80));
+    await assert.rejects(settings.update({ model_sources: bad }), e => e instanceof InvalidSettingsError && Object.keys(e.errors).join() === 'model_sources', JSON.stringify(bad)?.slice(0, 80));
   }
   // Whatever an owner may state, a peer reads back unchanged.
   const random = generator(11);
@@ -343,7 +343,7 @@ test('an owner\'s statement of where a model\'s weights came from is a Hugging F
     try {
       await settings.update({ model_sources: { m: repo } });
     } catch (e) {
-      if (!(e instanceof InvalidSettings)) throw e;
+      if (!(e instanceof InvalidSettingsError)) throw e;
       continue;
     }
     taken++;
@@ -362,7 +362,7 @@ test('an owner\'s statement of how a model is quantized is one of a fixed list o
   assert.deepEqual((await SettingsStore.open(path)).get('model_quantizations'), every);
   const tooMany = Object.fromEntries(Array.from({ length: MAX_SHARED_MODELS + 1 }, (_, i) => [`m${i}`, 'Q4_K_M']));
   for (const bad of [...['', 'q4_k_m', '4-bit', 'Q4_K_M ', 'constructor', 4, null, ['Q4_K_M']].map(label => ({ m: label })), [], null, tooMany]) {
-    await assert.rejects(settings.update({ model_quantizations: bad }), e => e instanceof InvalidSettings && Object.keys(e.errors).join() === 'model_quantizations', JSON.stringify(bad)?.slice(0, 80));
+    await assert.rejects(settings.update({ model_quantizations: bad }), e => e instanceof InvalidSettingsError && Object.keys(e.errors).join() === 'model_quantizations', JSON.stringify(bad)?.slice(0, 80));
   }
 });
 
@@ -390,9 +390,9 @@ test('every model is private until its owner shares it, and the choice is stored
   assert.deepEqual(settings.get('shared_models'), []);
   await settings.update({ shared_models: ['qwen2.5:0.5b'] });
   assert.deepEqual((await SettingsStore.open(path)).get('shared_models'), ['qwen2.5:0.5b']);
-  for (const bad of [[null], 'qwen2.5:0.5b', Array(MAX_SHARED_MODELS + 1).fill('m')]) await assert.rejects(settings.update({ shared_models: bad }), InvalidSettings);
+  for (const bad of [[null], 'qwen2.5:0.5b', Array(MAX_SHARED_MODELS + 1).fill('m')]) await assert.rejects(settings.update({ shared_models: bad }), InvalidSettingsError);
   // The list a node kept before sharing was chosen per model is no setting any more.
-  await assert.rejects(settings.update({ private_models: [] }), InvalidSettings);
+  await assert.rejects(settings.update({ private_models: [] }), InvalidSettingsError);
 });
 
 test('a settings file from when every model was shared keeps that meaning once, and is then written in the new form', async () => {
@@ -421,7 +421,7 @@ test('a settings file from when every model was shared keeps that meaning once, 
 
   // An old list that is not a list of names stops the node, as any bad setting does.
   await writeFile(path, JSON.stringify({ private_models: 'everything' }));
-  await assert.rejects(SettingsStore.open(path), InvalidSettings);
+  await assert.rejects(SettingsStore.open(path), InvalidSettingsError);
   // A new file has nothing to carry over.
   const fresh = await SettingsStore.open(join(await scratchDir(), 'settings.json'));
   await fresh.carryOverSharing(['a-model']);
@@ -450,15 +450,15 @@ test('a model listed for the first time is shared when its owner asks for new mo
   }
   // What was listed is no setting: it cannot be set, and is never shown with the settings.
   assert.ok(!Object.hasOwn(reopened.all(), 'listed_models'));
-  await assert.rejects(settings.update({ listed_models: [] }), InvalidSettings);
+  await assert.rejects(settings.update({ listed_models: [] }), InvalidSettingsError);
   await writeFile(path, JSON.stringify({ listed_models: 'everything' }));
-  await assert.rejects(SettingsStore.open(path), InvalidSettings);
+  await assert.rejects(SettingsStore.open(path), InvalidSettingsError);
 });
 
 test('an Anthropic tool use whose input nests too deep to write as arguments is refused as invalid', () => {
   const input = JSON.parse(`${'{"a":'.repeat(100_000)}1${'}'.repeat(100_000)}`);
   const body = { max_tokens: 1, messages: [{ role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'f', input }] }] };
-  assert.throws(() => anthropic.messages(body), InvalidRequest);
+  assert.throws(() => anthropic.messages(body), InvalidRequestError);
 });
 
 test('an Anthropic field given as a list nested too deep to write as text is refused as invalid', () => {
@@ -472,7 +472,7 @@ test('an Anthropic field given as a list nested too deep to write as text is ref
     media_type: saying({ type: 'image', source: { type: 'base64', media_type: deep, data: 'AAAA' } }),
     data: saying({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: deep } }),
   };
-  for (const [field, body] of Object.entries(bodies)) assert.throws(() => anthropic.messages(body), InvalidRequest, field);
+  for (const [field, body] of Object.entries(bodies)) assert.throws(() => anthropic.messages(body), InvalidRequestError, field);
 });
 
 // The connection is dropped once the answer is out, so a client that took it as open would send

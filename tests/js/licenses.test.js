@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { LICENSE_TERMS, PERMISSIONS, termsOf } from '../../server/license-terms.js';
-import { CHECK_STATUSES, InvalidLicenseOverrides, LICENSE_SOURCES, NOT_LOOKED_UP_REASONS, allowsSharing, licenseOf, loadLicenseOverrides, maySell, mayShare, maySharePublicly } from '../../server/licenses.js';
+import { LICENSE_TERMS, PERMISSIONS, termsOf } from '../../server/models/license-terms.js';
+import { CHECK_STATUSES, InvalidLicenseOverridesError, LICENSE_SOURCES, NOT_LOOKED_UP_REASONS, allowsSharing, licenseOf, loadLicenseOverrides, maySell, mayShare, maySharePublicly } from '../../server/models/licenses.js';
 import { scratchDir } from './helpers.js';
 
 const UNKNOWN = { license: 'unknown', paid_serving: 'unknown', sharing: 'unknown', conditions: [], source_url: null };
@@ -213,10 +213,10 @@ test('an overrides file with anything but known fields and values is rejected wh
     { m: { declared: { id: 'mit' } } },
   ]) {
     await writeFile(path, JSON.stringify(bad));
-    await assert.rejects(loadLicenseOverrides(path), InvalidLicenseOverrides, JSON.stringify(bad));
+    await assert.rejects(loadLicenseOverrides(path), InvalidLicenseOverridesError, JSON.stringify(bad));
   }
   await writeFile(path, '{');
-  await assert.rejects(loadLicenseOverrides(path), InvalidLicenseOverrides);
+  await assert.rejects(loadLicenseOverrides(path), InvalidLicenseOverridesError);
 });
 
 test('a license that many publishers use links to its official text, not to one model that happens to carry it', () => {

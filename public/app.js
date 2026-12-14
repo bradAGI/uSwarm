@@ -1,18 +1,18 @@
 // The page is a view of the local Sidecar node: it draws the state the node
 // pushes and sends chats and settings back. All inference and peer traffic
 // happen in the node.
-import { ACTIVITY_PERIODS, DEFAULT_PERIOD, summarize } from './lib/activity.js';
-import { conversationModel, conversationTitle, newConversation, requestMessages, requestRouting, restoreConversations, trimConversations } from './lib/conversations.js';
-import { DEFAULT_FILTERS, EXPLORE_SORTS, OTHER_LEVEL, SIZE_BUCKETS, apiKindOf, apiSnippet, catalogCapabilities, catalogEntries, catalogQuantizations, filteredCatalog, highestOutputPrice, sortedCatalog } from './lib/explore.js';
-import { esc } from './lib/html.js';
-import { isListingId, meetsBits } from './lib/listings.js';
-import { markdownBlocks } from './lib/markdown.js';
-import { engineHost, needsAttention, servesNothing, shareChoice, shareState } from './lib/model-status.js';
-import { modelName, titleOf } from './lib/model-name.js';
-import { restoredColumns } from './lib/model-view.js';
-import { CREDIT_DECIMALS, TOKEN_DECIMALS, UNITS_PER_CREDIT, compactCredits, formatCredits, formatTokenAmount, fromBaseUnits, toBaseUnits, typedCount, typedCredits } from './lib/money.js';
-import { STATED_QUANTIZATIONS, UNKNOWN_LEVEL } from './lib/quantization.js';
-import { sseEvents } from './lib/sse.js';
+import { ACTIVITY_PERIODS, DEFAULT_PERIOD, summarize } from './lib/economy/activity.js';
+import { conversationModel, conversationTitle, newConversation, requestMessages, requestRouting, restoreConversations, trimConversations } from './lib/ui/conversations.js';
+import { DEFAULT_FILTERS, EXPLORE_SORTS, OTHER_LEVEL, SIZE_BUCKETS, apiKindOf, apiSnippet, catalogCapabilities, catalogEntries, catalogQuantizations, filteredCatalog, highestOutputPrice, sortedCatalog } from './lib/ui/explore.js';
+import { esc } from './lib/ui/html.js';
+import { isListingId, meetsBits } from './lib/models/listings.js';
+import { markdownBlocks } from './lib/ui/markdown.js';
+import { engineHost, needsAttention, servesNothing, shareChoice, shareState } from './lib/models/model-status.js';
+import { modelName, titleOf } from './lib/models/model-name.js';
+import { restoredColumns } from './lib/ui/model-view.js';
+import { CREDIT_DECIMALS, TOKEN_DECIMALS, UNITS_PER_CREDIT, compactCredits, formatCredits, formatTokenAmount, fromBaseUnits, toBaseUnits, typedCount, typedCredits } from './lib/economy/money.js';
+import { STATED_QUANTIZATIONS, UNKNOWN_LEVEL } from './lib/models/quantization.js';
+import { sseEvents } from './lib/protocol/sse.js';
 import {
   ACTIVITY_COLUMNS, ACTIVITY_DESCENDING_FIRST,
   DISCOVER_COLUMNS, DISCOVER_DESCENDING_FIRST,
@@ -20,7 +20,7 @@ import {
   LEADERBOARD_COLUMNS, LEADERBOARD_DESCENDING_FIRST,
   WANTED_COLUMNS, WANTED_DESCENDING_FIRST,
   nextSort, sortedBy,
-} from './lib/table-sort.js';
+} from './lib/ui/table-sort.js';
 
 function headerCells(columns, view, attr = 'data-sort') {
   return columns.map(column => {

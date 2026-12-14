@@ -11,34 +11,34 @@ import { join } from 'node:path';
 
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure';
 
-import { newNonce } from '../../lib/identity.js';
-import * as paymentWire from '../../lib/payment-wire.js';
-import { WireSession } from '../../lib/peer-wire.js';
-import { suggestedPrice } from '../../lib/pricing.js';
-import { ROUTE_SORTS } from '../../lib/provider-score.js';
-import * as protocol from '../../lib/protocol.js';
-import { MAX_QUANT_LABEL_LENGTH, QUANTIZATION_LEVELS, QUANT_SCHEMES } from '../../lib/quantization.js';
-import * as receipts from '../../lib/receipts.js';
-import * as anthropic from '../../server/anthropic-api.js';
-import { PUBLIC_CHANNEL, announcedAddress, announcer } from '../../server/discovery.js';
-import { modelIdOf } from '../../server/engines.js';
-import { GroupError, Groups, groupChannel } from '../../server/groups.js';
-import { MAX_BODY_BYTES } from '../../server/http.js';
-import * as openai from '../../server/openai-api.js';
+import { newNonce } from '../../lib/protocol/identity.js';
+import * as paymentWire from '../../lib/protocol/payment-wire.js';
+import { WireSession } from '../../lib/protocol/peer-wire.js';
+import { suggestedPrice } from '../../lib/economy/pricing.js';
+import { ROUTE_SORTS } from '../../lib/economy/provider-score.js';
+import * as protocol from '../../lib/protocol/protocol.js';
+import { MAX_QUANT_LABEL_LENGTH, QUANTIZATION_LEVELS, QUANT_SCHEMES } from '../../lib/models/quantization.js';
+import * as receipts from '../../lib/economy/receipts.js';
+import * as anthropic from '../../server/http/anthropic-api.js';
+import { PUBLIC_CHANNEL, announcedAddress, announcer } from '../../server/network/discovery.js';
+import { modelIdOf } from '../../server/engines/engine-registry.js';
+import { GroupError, Groups, groupChannel } from '../../server/network/groups.js';
+import { MAX_BODY_BYTES } from '../../server/http/http-server.js';
+import * as openai from '../../server/http/openai-api.js';
 import { NOW, newIdentities, signedReceipt } from './receipt-fixtures.js';
 import { FUZZ_RUNS, assertPlain, assertUntouched, fuzz, garble, limitsOf, mutate, plant, prototypeKeys, toJson, values, vocabularyOf } from './fuzz.js';
 import { startNode } from './helpers.js';
 
 const {
-  InvalidRequest, MAX_EMBEDDING_INPUTS, MAX_EXCHANGED_PEERS, MAX_FRAGMENT_LENGTH, MAX_GROUP_MEMBERS, MAX_IMAGES, MAX_NAME_LENGTH,
+  InvalidRequestError, MAX_EMBEDDING_INPUTS, MAX_EXCHANGED_PEERS, MAX_FRAGMENT_LENGTH, MAX_GROUP_MEMBERS, MAX_IMAGES, MAX_NAME_LENGTH,
   MAX_FRAME_BYTES, MAX_NICKNAME_LENGTH, MAX_SCHEMA_CHARS, MAX_STOP_SEQUENCES, MAX_TOOLS, MAX_TOOL_CALLS, MAX_WANTED_MODELS,
   DEFAULT_ROUTE, MAX_FALLBACK_MODELS, MAX_ROUTE_PEERS, Reply, imageCount, inferenceRequest, parseFrame, parseMessage, replyDelta, wireDeltas,
 } = protocol;
 const { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE } = receipts;
 
 const VOCABULARY = vocabularyOf(
-  '../../lib/protocol.js', '../../lib/payment-wire.js', '../../lib/receipts.js',
-  '../../server/openai-api.js', '../../server/anthropic-api.js', '../../server/groups.js', '../../server/discovery.js',
+  '../../lib/protocol/protocol.js', '../../lib/protocol/payment-wire.js', '../../lib/economy/receipts.js',
+  '../../server/http/openai-api.js', '../../server/http/anthropic-api.js', '../../server/network/groups.js', '../../server/network/discovery.js',
 );
 // Limits a list may be grown to: those of strings are reached by the generator's long strings instead.
 const LIST_LIMITS = [MAX_EXCHANGED_PEERS, MAX_WANTED_MODELS, MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, MAX_IMAGES, MAX_TOOLS,
@@ -278,12 +278,12 @@ function readOrRefuse(read, input, refusal) {
   }
 }
 
-test('a request is refused with InvalidRequest or read into one that reads the same again, also across the wire', async () => {
+test('a request is refused with InvalidRequestError or read into one that reads the same again, also across the wire', async () => {
   const valid = clientRequests();
   await fuzz('inferenceRequest', async (rng, timed) => {
     const generate = generator(rng, false);
     const raw = rng.chance(0.8) ? plant(rng, mutate(rng, rng.pick(valid), generate, LIST_LIMITS)) : { ...generate.object(), kind: rng.pick(['chat', 'completion', 'embedding']) };
-    const request = await timed(() => readOrRefuse(inferenceRequest, raw, InvalidRequest));
+    const request = await timed(() => readOrRefuse(inferenceRequest, raw, InvalidRequestError));
     if (request === null) return;
     assert.deepEqual(inferenceRequest(request), request);
     const sent = JSON.parse(JSON.stringify(request));
@@ -293,12 +293,12 @@ test('a request is refused with InvalidRequest or read into one that reads the s
   });
 });
 
-test('a local client\'s body is refused with InvalidRequest or becomes a request the wire takes as it is', async () => {
+test('a local client\'s body is refused with InvalidRequestError or becomes a request the wire takes as it is', async () => {
   await fuzz('translators', async (rng, timed) => {
     const generate = generator(rng, false);
     const route = rng.pick(Object.keys(ROUTES));
     const body = rng.chance(0.8) ? plant(rng, mutate(rng, rng.pick(CLIENT_BODIES[route]), generate, LIST_LIMITS)) : generate.value();
-    const answer = await timed(() => readOrRefuse(ROUTES[route], body, InvalidRequest));
+    const answer = await timed(() => readOrRefuse(ROUTES[route], body, InvalidRequestError));
     if (answer === null) return;
     assert.deepEqual(inferenceRequest(answer.request), answer.request);
     assertPlain(answer.request, OPAQUE);

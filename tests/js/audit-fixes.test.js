@@ -6,25 +6,25 @@ import { writeFile } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { join } from 'node:path';
 
-import { promptTokenBound } from '../../lib/credits.js';
-import { createSigner, createVerifier, generateKeyPair, identityFrom, importPeerKey, newNonce } from '../../lib/identity.js';
-import { WireSession } from '../../lib/peer-wire.js';
-import { Reply, parseFrame, parseMessage } from '../../lib/protocol.js';
-import { sseEvents } from '../../lib/sse.js';
-import { Accounting } from '../../server/accounting.js';
-import { ApiKeys, ApiKeyError } from '../../server/api-keys.js';
-import { Pairing, pairProof } from '../../server/cluster.js';
-import { listenTunnel } from '../../server/cluster-tunnel.js';
-import { Groups, GroupError } from '../../server/groups.js';
-import { readCardFile } from '../../server/hf-snapshot.js';
-import { Ledger } from '../../server/ledger.js';
-import { createModerator } from '../../server/moderation.js';
-import { childEnv } from '../../server/owned-program.js';
-import { PaymentJournal } from '../../server/payments.js';
-import { ReceiptGossip } from '../../server/receipt-gossip.js';
-import { ReceiptStore } from '../../server/receipt-store.js';
-import { RememberedPeers } from '../../server/remembered-peers.js';
-import { InvalidSettings, SettingsStore } from '../../server/settings.js';
+import { promptTokenBound } from '../../lib/economy/credits.js';
+import { createSigner, createVerifier, generateKeyPair, identityFrom, importPeerKey, newNonce } from '../../lib/protocol/identity.js';
+import { WireSession } from '../../lib/protocol/peer-wire.js';
+import { Reply, parseFrame, parseMessage } from '../../lib/protocol/protocol.js';
+import { sseEvents } from '../../lib/protocol/sse.js';
+import { Accounting } from '../../server/economy/accounting.js';
+import { ApiKeys, ApiKeyError } from '../../server/http/api-keys.js';
+import { Pairing, pairProof } from '../../server/cluster/cluster.js';
+import { listenTunnel } from '../../server/cluster/cluster-tunnel.js';
+import { Groups, GroupError } from '../../server/network/groups.js';
+import { readCardFile } from '../../server/models/hf-snapshot.js';
+import { Ledger } from '../../server/economy/ledger.js';
+import { createModerator } from '../../server/safety/moderation.js';
+import { childEnv } from '../../server/system/owned-program.js';
+import { PaymentJournal } from '../../server/payments/payments.js';
+import { ReceiptGossip } from '../../server/economy/receipt-gossip.js';
+import { ReceiptStore } from '../../server/economy/receipt-store.js';
+import { RememberedPeers } from '../../server/network/remembered-peers.ts';
+import { InvalidSettingsError, SettingsStore } from '../../server/config/settings-store.js';
 import { request, scratchDir, startNode } from './helpers.js';
 
 const newIdentity = () => generateKeyPair({ extractable: true }).then(identityFrom);
@@ -243,9 +243,9 @@ test('cluster mutual-auth pairing rejects strangers, isolates per-peer attempts,
   // Settings reject alternate IPv6 wildcard spellings and duplicate peer IDs.
   const settings = await SettingsStore.open(join(await scratchDir(), 'settings.json'));
   for (const bad of ['::0', '0:0:0:0:0:0:0:0', '::ffff:0.0.0.0']) {
-    await assert.rejects(settings.update({ cluster_interface: bad }), InvalidSettings, bad);
+    await assert.rejects(settings.update({ cluster_interface: bad }), InvalidSettingsError, bad);
   }
-  await assert.rejects(settings.update({ own_machines: [initiator, initiator] }), InvalidSettings);
+  await assert.rejects(settings.update({ own_machines: [initiator, initiator] }), InvalidSettingsError);
 });
 
 test('cluster tunnel auth timeout is a hard wall-clock deadline against slow-trickle bytes', async () => {

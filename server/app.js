@@ -1,38 +1,38 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { Reply } from '../lib/protocol.js';
-import { OLLAMA_URL } from './detect.js';
-import { Accounting } from './accounting.js';
-import { ApiKeys } from './api-keys.js';
-import { Cashier } from './cashier.js';
-import { Cluster } from './cluster.js';
-import { EngineError, EngineRegistry } from './engines.js';
-import { Groups } from './groups.js';
-import { HUB_URL } from './hf-hub.js';
-import { createHttpServer, createKeyServer } from './http.js';
-import { KeyListener } from './key-listener.js';
-import { loadOrCreateIdentity } from './identity-store.js';
-import { Ledger } from './ledger.js';
-import { ModelFacts } from './model-facts.js';
-import { ModelLibrary } from './model-library.js';
-import { ModelTransfers } from './model-transfer.js';
-import { PirateFaceManager } from './pirateface.js';
-import { licenseOf, loadLicenseOverrides } from './licenses.js';
-import { LoadedModels } from './loaded-models.js';
-import { ManagedEngine } from './managed-engine.js';
-import { createModerator, loadBlockedTerms } from './moderation.js';
-import { NetworkMemory } from './network-memory.js';
-import { PeerNetwork } from './peers.js';
-import { PipelineCluster } from './pipeline-cluster.js';
-import { PipelineEnvManager } from './pipeline-env.js';
-import { ReceiptStore } from './receipt-store.js';
-import { RememberedPeers } from './remembered-peers.js';
-import { InvalidSettings, SettingsStore } from './settings.js';
-import { SharingGate } from './sharing.js';
-import { Sidecar } from './sidecar.js';
-import { SpotChecks } from './spot-checks.js';
-import { Starter } from './starter.js';
+import { Reply } from '../lib/protocol/protocol.js';
+import { OLLAMA_URL } from './engines/engine-detection.js';
+import { Accounting } from './economy/accounting.js';
+import { ApiKeys } from './http/api-keys.js';
+import { Cashier } from './payments/cashier.js';
+import { Cluster } from './cluster/cluster.js';
+import { EngineError, EngineRegistry } from './engines/engine-registry.js';
+import { Groups } from './network/groups.js';
+import { HUB_URL } from './models/hf-hub.js';
+import { createHttpServer, createKeyServer } from './http/http-server.js';
+import { KeyListener } from './http/key-listener.ts';
+import { loadOrCreateIdentity } from './network/identity-store.ts';
+import { Ledger } from './economy/ledger.js';
+import { ModelFacts } from './models/model-facts.js';
+import { ModelLibrary } from './models/model-library.js';
+import { ModelTransfers } from './transfer/model-transfers.js';
+import { TorrentIndex } from './transfer/torrent-index.js';
+import { licenseOf, loadLicenseOverrides } from './models/licenses.js';
+import { LoadedModels } from './engines/loaded-models.ts';
+import { ManagedEngine } from './engines/managed-engine.js';
+import { createModerator, loadBlockedTerms } from './safety/moderation.js';
+import { NetworkMemory } from './network/network-memory.js';
+import { PeerNetwork } from './network/peer-network.js';
+import { PipelineCluster } from './pipeline/pipeline-cluster.js';
+import { PipelineEnvManager } from './pipeline/pipeline-env.js';
+import { ReceiptStore } from './economy/receipt-store.js';
+import { RememberedPeers } from './network/remembered-peers.ts';
+import { InvalidSettingsError, SettingsStore } from './config/settings-store.js';
+import { SharingGate } from './network/sharing-gate.ts';
+import { NodeFacade } from './facade/node-facade.js';
+import { SpotChecks } from './economy/spot-checks.js';
+import { Starter } from './engines/starter.js';
 
 // Enough for any supported verdict; a safety model answers in a few tokens.
 const VERDICT_TOKENS = 16;
@@ -55,7 +55,7 @@ const MODERATION_TIMEOUT_MS = 30_000;
 //   setLoginItem(on)  registers the app to start at login; absent where that cannot be done
 // The shell calls `sidecar.shellChanged()` when any of what it reports may have changed.
 // Resolves to { sidecar, url, close }.
-export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings: initial = {}, ollamaUrl = OLLAMA_URL, hubUrl = HUB_URL, hubCache, replyInactivityMs, countersignTimeoutMs, loadedCheckMs, paymentConfirmationMs, sanctionsRefreshMs, pipelineWorkerCommand = null, hfCacheDir, shell = null }) {
+export async function startApp({ dataDir, port, host = '127.0.0.1', settings: initial = {}, ollamaUrl = OLLAMA_URL, hubUrl = HUB_URL, hubCache, replyInactivityMs, countersignTimeoutMs, loadedCheckMs, paymentConfirmationMs, sanctionsRefreshMs, pipelineWorkerCommand = null, hfCacheDir, shell = null }) {
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
   const identity = await loadOrCreateIdentity(join(dataDir, 'identity.json'));
   const settings = await SettingsStore.open(join(dataDir, 'settings.json'), { secretBox: shell?.secretBox ?? null });
@@ -66,7 +66,7 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
     // simply does nothing, and must not stop the node over an unrelated setting.
     const judged = await cashier.objections(settings.preview(initial));
     const objections = Object.fromEntries(Object.entries(judged).filter(([key]) => Object.hasOwn(initial, key)));
-    if (Object.keys(objections).length) throw new InvalidSettings(objections);
+    if (Object.keys(objections).length) throw new InvalidSettingsError(objections);
     await settings.update(initial);
     await cashier.sync();
   }
@@ -132,7 +132,7 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
     syncBitTorrentSeeds();
   });
   const managedEngine = new ManagedEngine({ dataDir, modelsDir: () => transfers.modelsDir() });
-  const pirateface = new PirateFaceManager({
+  const pirateface = new TorrentIndex({
     dataDir,
     modelsDir: () => transfers.modelsDir(),
     hubUrl,
@@ -166,7 +166,7 @@ export async function startSidecar({ dataDir, port, host = '127.0.0.1', settings
   // The sidecar is made before its keyed server, which answers through it.
   let sidecar = null;
   const keyListener = new KeyListener(() => createKeyServer(sidecar));
-  sidecar = new Sidecar({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, pipeline, groups, loaded, apiKeys, keyListener, transfers, library, managedEngine, pirateface, hubUrl, shell });
+  sidecar = new NodeFacade({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, pipeline, groups, loaded, apiKeys, keyListener, transfers, library, managedEngine, pirateface, hubUrl, shell });
 
   // A fingerprint that took time to work out changes the model's id, and a license that was looked up
   // changes what may be shared and sold; peers and the page are then told.

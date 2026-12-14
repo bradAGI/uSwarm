@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { dayOf } from '../../lib/activity.js';
-import { ApiKeyError, ApiKeys, MAX_KEYS, USAGE_DAYS } from '../../server/api-keys.js';
-import { InvalidSettings, SettingsStore } from '../../server/settings.js';
+import { dayOf } from '../../lib/economy/activity.js';
+import { ApiKeyError, ApiKeys, MAX_KEYS, USAGE_DAYS } from '../../server/http/api-keys.js';
+import { InvalidSettingsError, SettingsStore } from '../../server/config/settings-store.js';
 import { scratchDir } from './helpers.js';
 
 const DAY_MS = 86_400_000;
@@ -148,6 +148,6 @@ test('the address the keyed API listens on is a host this machine has and a port
     assert.equal(settings.get('api_listen'), good);
   }
   for (const bad of ['8090', ':8090', '127.0.0.1', '127.0.0.1:0', '127.0.0.1:65536', 'example.com:8090', '::1:8090', 'http://127.0.0.1:8090', 7]) {
-    await assert.rejects(settings.update({ api_listen: bad }), e => e instanceof InvalidSettings && Object.keys(e.errors).join() === 'api_listen', String(bad));
+    await assert.rejects(settings.update({ api_listen: bad }), e => e instanceof InvalidSettingsError && Object.keys(e.errors).join() === 'api_listen', String(bad));
   }
 });

@@ -1,5 +1,6 @@
-// Desktop shell: runs a Sidecar node inside the app, shows its page in a window, and keeps the
+// Desktop shell: runs a node inside the app, shows its page in a window, and keeps the
 // node running from the menu bar or tray while no window is open.
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -27,8 +28,16 @@ import { app, BrowserWindow, dialog, powerMonitor, powerSaveBlocker, safeStorage
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 
-import { startSidecar } from '../server/app.js';
-import { createSecretBox } from '../server/secret-box.js';
+// Run from source, Electron names the app's data folder after package.json's `name`, which was
+// `sidecar` before it became `uswarm`. Where that folder exists it is kept, so the node keeps its
+// identity, settings, ledger and chats. A packaged app is named by `productName` and is unaffected.
+if (!app.isPackaged) {
+  const before = path.join(app.getPath('appData'), 'sidecar');
+  if (existsSync(before)) app.setPath('userData', before);
+}
+
+import { startApp } from '../server/app.js';
+import { createSecretBox } from '../server/config/secret-box.ts';
 import { createMenus } from './menus.js';
 import { Updates } from './updates.js';
 
@@ -123,7 +132,7 @@ function showWindow(appUrl) {
   if (IN_BACKGROUND) window.showInactive();
 }
 
-// What the node may ask of the app around it, see `startSidecar`.
+// What the node may ask of the app around it, see `startApp`.
 function shellFor(updates, { checkForUpdates, installUpdate }) {
   // A locked screen means the owner is away, however recently a key was pressed to lock it.
   let locked = false;
@@ -164,7 +173,7 @@ async function run() {
   let openMainWindow = () => {};
   const updates = new Updates({ onNotifyClick: () => openMainWindow() });
   let triggerInstall = () => {};
-  const node = await startSidecar({
+  const node = await startApp({
     dataDir: app.getPath('userData'),
     port,
     shell: shellFor(updates, {

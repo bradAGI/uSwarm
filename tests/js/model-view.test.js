@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { restoredColumns } from '../../lib/model-view.js';
+import { restoredColumns } from '../../lib/ui/model-view.js';
 
 const COLUMNS = ['name', 'runs', 'format', 'quant', 'size', 'license'];
 const DEFAULTS = ['name', 'runs', 'quant', 'license'];

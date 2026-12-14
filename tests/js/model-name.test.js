@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { modelName, titleOf } from '../../lib/model-name.js';
+import { modelName, titleOf } from '../../lib/models/model-name.js';
 
 const NOTHING_KNOWN = { name: 'flashnext', converted_from: null, source_stated: false, repository: null, fingerprint: null, declared_name: null };
 const SHA = { kind: 'sha256', value: 'a'.repeat(64) };

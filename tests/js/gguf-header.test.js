@@ -6,8 +6,8 @@ import { readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
-import { GgufError, readGguf } from '../../server/gguf-header.js';
-import { countWeights } from '../../server/hf-snapshot.js';
+import { GgufError, readGguf } from '../../server/models/gguf-header.js';
+import { countWeights } from '../../server/models/hf-snapshot.js';
 import { BIG_ENDIAN_MODEL, MODEL, MODEL_PARAMETERS, scratchDir, writtenGguf } from './helpers.js';
 
 const run = promisify(execFile);

@@ -5,8 +5,8 @@ import test from 'node:test';
 
 import { _electron as electron } from 'playwright-core';
 
-import { parseMessage } from '../../lib/protocol.js';
-import { ThinkingStreamParser, aggregateStartProgress } from '../../server/pipeline-cluster.js';
+import { parseMessage } from '../../lib/protocol/protocol.js';
+import { ThinkingStreamParser, aggregateStartProgress } from '../../server/pipeline/pipeline-cluster.js';
 import { ALONE, MODEL, ROOT, request, startKeyedEngine, startNode } from './helpers.js';
 
 const PKG_VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;

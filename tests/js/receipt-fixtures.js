@@ -1,7 +1,7 @@
 // Real identities and fully signed receipts for the tests.
-import { generateKeyPair, identityFrom, newNonce } from '../../lib/identity.js';
-import { OUTPUT_PRICE_PER_INPUT_PRICE, TOKENS_PER_PRICE } from '../../lib/pricing.js';
-import { countersign, receiptBody, signAsProvider } from '../../lib/receipts.js';
+import { generateKeyPair, identityFrom, newNonce } from '../../lib/protocol/identity.js';
+import { OUTPUT_PRICE_PER_INPUT_PRICE, TOKENS_PER_PRICE } from '../../lib/economy/pricing.js';
+import { countersign, receiptBody, signAsProvider } from '../../lib/economy/receipts.js';
 
 export const NOW = Date.UTC(2026, 0, 1);
 

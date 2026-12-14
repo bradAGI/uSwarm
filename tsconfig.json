@@ -1,0 +1,26 @@
+{
+  // The TypeScript migration (docs/typescript-migration.md, docs/typescript-version.md).
+  // Node (22.18+) and Electron 45 run .ts files by stripping their types, so nothing is
+  // emitted: `npm run typecheck` only checks. .ts files may use only syntax that strips
+  // away (erasableSyntaxOnly) and import each other with their .ts extension.
+  // Files the page loads in the browser (public/, and the lib/ files named in
+  // STATIC_FILES in server/http.js) stay JavaScript, checked through checkJs.
+  "compilerOptions": {
+    "target": "es2023",
+    "lib": ["es2023", "dom"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "strict": false,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "types": ["node"]
+  },
+  "include": ["lib/**/*", "server/**/*", "desktop/**/*"]
+}

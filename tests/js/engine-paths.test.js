@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { mkdir, realpath, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { hostFileAllowed, hostPathOf, isEngineFolders } from '../../server/engine-paths.js';
+import { hostFileAllowed, hostPathOf, isEngineFolders } from '../../server/engines/engine-paths.ts';
 import { scratchDir } from './helpers.js';
 
 // A host folder of models, a file beside it that no mapping covers, and a link inside it to that file.

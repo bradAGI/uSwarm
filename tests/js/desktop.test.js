@@ -12,12 +12,12 @@ import OpenAI from 'openai';
 import { _electron as electron } from 'playwright';
 import { privateKeyToAccount } from 'viem/accounts';
 
-import { summarize } from '../../lib/activity.js';
-import { CREDIT_DECIMALS, formatCredits, formatTokenAmount, fromBaseUnits, typedCredits } from '../../lib/money.js';
-import { postedPrice, suggestedPrice } from '../../lib/pricing.js';
-import { RECENT_REQUESTS } from '../../lib/provider-score.js';
-import { modelIdOf } from '../../server/engines.js';
-import { SHARING } from '../../server/sharing.js';
+import { summarize } from '../../lib/economy/activity.js';
+import { CREDIT_DECIMALS, formatCredits, formatTokenAmount, fromBaseUnits, typedCredits } from '../../lib/economy/money.js';
+import { postedPrice, suggestedPrice } from '../../lib/economy/pricing.js';
+import { RECENT_REQUESTS } from '../../lib/economy/provider-score.js';
+import { modelIdOf } from '../../server/engines/engine-registry.js';
+import { SHARING } from '../../server/network/sharing-gate.ts';
 import { startChain } from './chain.js';
 import { MOE_RAD, writtenRad } from './rad-file.js';
 import {

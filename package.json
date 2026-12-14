@@ -1,11 +1,11 @@
 {
-  "name": "sidecar",
+  "name": "uswarm",
   "version": "3.2.0",
   "description": "Open-source peer-to-peer client for open-weight AI — BitTorrent model distribution and private cross-vendor GPU pooling",
   "author": "µSwarm Contributors",
   "license": "MIT",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.18"
   },
   "private": true,
   "repository": {
@@ -15,7 +15,7 @@
   "type": "module",
   "main": "desktop/main.js",
   "scripts": {
-    "start": "node server/node.js",
+    "start": "node server/cli.js",
     "desktop": "electron .",
     "test": "node --test tests/js/*.test.js",
     "test:coverage": "mkdir -p coverage && node --test --experimental-test-coverage --test-coverage-include='lib/**' --test-coverage-include='server/**' --test-coverage-include='desktop/**' --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info tests/js/*.test.js",
@@ -23,6 +23,7 @@
     "test:starter": "node --test tests/starter/*.test.js",
     "docs:api:lint": "npx -y @redocly/cli@2.92.0 lint docs/openapi.yaml",
     "docs:api": "npx -y @redocly/cli@2.92.0 build-docs docs/openapi.yaml -o docs/api-reference.html",
+    "typecheck": "tsc -p .",
     "dist": "electron-builder --publish never"
   },
   "build": {
@@ -90,12 +91,14 @@
     "@nostr-relay/core": "^0.0.41",
     "@nostr-relay/event-repository-sqlite": "^0.0.41",
     "@nostr-relay/validator": "^0.0.41",
+    "@types/node": "^22.20.8",
     "electron": "^45.4.1",
     "electron-builder": "^26.18.0",
     "hardhat": "^3.22.0",
     "openai": "^7.61.0",
     "playwright": "^1.65.1",
-    "solc": "^0.8.39"
+    "solc": "^0.8.39",
+    "typescript": "~7.0.2"
   },
   "dependencies": {
     "@number0/iroh": "^1.2.0",

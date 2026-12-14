@@ -10,12 +10,12 @@ import { authorizationTypes } from '@x402/evm';
 import { isHash, toHex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 
-import { generateKeyPair, identityFrom } from '../../lib/identity.js';
+import { generateKeyPair, identityFrom } from '../../lib/protocol/identity.js';
 import {
   PaymentBuyer, PaymentError, PaymentJournal, PaymentProvider, chainHead, findSettlement, remoteFacilitator, seenOnChain, selfFacilitator,
-} from '../../server/payments.js';
-import { BUNDLED_SNAPSHOT, Denylist, SanctionedAddress, updateOfacList } from '../../server/sanctions.js';
-import { bindingFor, bindingStatement, chainIdOf, loadOrCreateWallet, loadWallet, readWalletKey, verifyWalletBinding } from '../../server/wallet.js';
+} from '../../server/payments/payments.js';
+import { BUNDLED_SNAPSHOT, Denylist, SanctionedAddressError, updateOfacList } from '../../server/payments/sanctions.js';
+import { bindingFor, bindingStatement, chainIdOf, loadOrCreateWallet, loadWallet, readWalletKey, verifyWalletBinding } from '../../server/payments/wallet.js';
 import { startChain } from './chain.js';
 import { scratchDir } from './helpers.js';
 
@@ -286,14 +286,14 @@ describe('payments on a local chain', { timeout: TIMEOUT_MS }, () => {
     await chain.mint(m.token, wallet.address, USDC);
     const buyer = new PaymentBuyer({ wallet, journal: await PaymentJournal.open(join(buyerDir, 'payments.jsonl')), denylist: NOBODY });
     const payload = await buyer.pay(m.provider.quote(1000, m.terms), m.limits, m.providerId);
-    await assert.rejects(m.provider.settle(payload, m.terms, m.buyerId), SanctionedAddress);
+    await assert.rejects(m.provider.settle(payload, m.terms, m.buyerId), SanctionedAddressError);
     await assertNothingSold(m);
   });
 
   test('a buyer signs nothing for a sanctioned wallet', async () => {
     const m = await newMarket();
     const buyer = new PaymentBuyer({ wallet: m.buyerWallet, journal: m.buyerJournal, denylist: new Denylist([m.providerWallet.address.toLowerCase()]) });
-    await assert.rejects(buyer.pay(m.provider.quote(1000, m.terms), m.limits, m.providerId), SanctionedAddress);
+    await assert.rejects(buyer.pay(m.provider.quote(1000, m.terms), m.limits, m.providerId), SanctionedAddressError);
     assert.deepEqual(m.buyerJournal.entries(), []);
   });
 
@@ -467,7 +467,7 @@ test('the denylist reads the owner\'s file and matches EVM addresses in any case
   const denylist = await Denylist.load([join(dir, 'sanctions.txt'), join(dir, 'missing.txt')]);
 
   assert.equal(denylist.size, 2);
-  assert.throws(() => denylist.assertAllowed(listed), SanctionedAddress);
+  assert.throws(() => denylist.assertAllowed(listed), SanctionedAddressError);
   assert.equal(denylist.has(alsoListed.toLowerCase()), true);
   assert.equal(denylist.has(privateKeyToAccount(generatePrivateKey()).address), false);
   assert.equal(denylist.has('# my own list'), false);

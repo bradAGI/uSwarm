@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
-import { generateEphemeralTlsCert } from '../../lib/ephemeral-tls.js';
+import { generateEphemeralTlsCert } from '../../lib/protocol/ephemeral-tls.js';
 import {
   IROH_CHUNK_BYTES,
   OP_FORWARD,
@@ -22,9 +22,9 @@ import {
   encodeFrame,
   planReplicas,
   toByteArray,
-} from '../../server/pipeline-wire.js';
+} from '../../server/pipeline/pipeline-wire.js';
 import {
-  PipelineAutoTuner,
+  PipelineTuner,
   optimalSpeculativeK,
   optimalSpeculativeTree,
   orderHelpersByRtt,
@@ -34,17 +34,17 @@ import {
   selectMinHopHelpers,
   selectPrefillChunkSize,
   selectWireDtype,
-} from '../../server/pipeline-tuner.js';
-import { ensureStageShards, shardsForLayerRange } from '../../server/pipeline-shards.js';
-import { DEFAULT_STAGE_SERVER, buildLocalTpWorkerCommand, findBestPrefixMatch, spawnStageWorker } from '../../server/pipeline-cluster.js';
-import { PipelineEnvManager, detectExistingPython, detectPipelineHardware, pickUvAsset, venvPythonPath } from '../../server/pipeline-env.js';
-import { discoverRunningEngineCandidates } from '../../server/detect.js';
+} from '../../server/pipeline/pipeline-tuner.js';
+import { ensureStageShards, shardsForLayerRange } from '../../server/pipeline/pipeline-shards.js';
+import { DEFAULT_STAGE_SERVER, buildLocalTpWorkerCommand, findBestPrefixMatch, spawnStageWorker } from '../../server/pipeline/pipeline-cluster.js';
+import { PipelineEnvManager, detectExistingPython, detectPipelineHardware, pickUvAsset, venvPythonPath } from '../../server/pipeline/pipeline-env.js';
+import { discoverRunningEngineCandidates } from '../../server/engines/engine-detection.js';
 import { ALONE, request, startNode, startRelay, stateWhen } from './helpers.js';
 
 const execFileAsync = promisify(execFile);
 
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
-const MOCK_WORKER = [process.execPath, join(ROOT, 'tests/pipeline-mock-worker.mjs')];
+const MOCK_WORKER = [process.execPath, join(ROOT, 'tests/support/pipeline-mock-worker.mjs')];
 
 async function createFakeSnapshot(baseDir, repo = 'TestOrg/TestModel-32B', revision = 'abcdef0123456789', numLayers = 28) {
   const dir = join(baseDir, `models--${repo.replace('/', '--')}`, 'snapshots', revision);
@@ -329,7 +329,7 @@ test('pipeline-tuner scales speculative k* across LAN/Metro/Regional/Cross-Count
   assert.equal(topo[1].mode, 'pp');
   assert.equal(topo[1].tp_size, 1);
 
-  const tuner = new PipelineAutoTuner({ initialRttMs: 25, initialLinkMbps: 200 });
+  const tuner = new PipelineTuner({ initialRttMs: 25, initialLinkMbps: 200 });
   tuner.recordPlainStep({ totalMs: 32, payloadBytes: 16384 });
   tuner.recordSpecStep({ k: 5, accepted: 4, draftMs: 5, verifyTotalMs: 36, payloadBytes: 24576 });
   const snap = tuner.snapshot();
@@ -1264,7 +1264,7 @@ test('Solo & Seed-First Swarm Start: starts immediately on 1 machine if model fi
 });
 
 test('Swarm Ratio: computePayoutShares weights layers × measured GPU speed and sums to exact 10,000 bps', async () => {
-  const { computePayoutShares } = await import('../../server/pipeline-wire.js');
+  const { computePayoutShares } = await import('../../server/pipeline/pipeline-wire.js');
   // Equal-speed GPUs split strictly by layer count
   const equal = computePayoutShares([
     { peer_id: 'head', start_layer: 0, end_layer: 8, measured_gbps: 400 },
@@ -1286,7 +1286,7 @@ test('Swarm Ratio: computePayoutShares weights layers × measured GPU speed and 
 });
 
 test('Warm-Shard Preference & LRU Disk Cap: evicts oldest shards past cap and prefers peers with warm cached shards', async t => {
-  const { enforceShardDiskCap, listCachedShardRepos } = await import('../../server/pipeline-shards.js');
+  const { enforceShardDiskCap, listCachedShardRepos } = await import('../../server/pipeline/pipeline-shards.js');
   const { mkdir, writeFile, utimes } = await import('node:fs/promises');
   const tmpModels = await mkdtemp(join(tmpdir(), 'sidecar-lru-'));
   t.after(() => rm(tmpModels, { recursive: true, force: true }));
@@ -1409,9 +1409,9 @@ test('min-hop greedy packer + pairwise-RTT ring TSP + speculative tree & async W
   const wanTree = optimalSpeculativeTree({ ringRttMs: 60, acceptRate: 0.65 });
   assert.ok(wanTree.max_nodes > lanTree.max_nodes && wanTree.width >= 3 && wanTree.depth >= 5);
 
-  const lanTuner = new PipelineAutoTuner({ initialRttMs: 2 });
+  const lanTuner = new PipelineTuner({ initialRttMs: 2 });
   assert.equal(lanTuner.shouldAsyncLookahead({ topProb: 0.9, chainLen: 4 }), false);
-  const wanTuner = new PipelineAutoTuner({ initialRttMs: 55 });
+  const wanTuner = new PipelineTuner({ initialRttMs: 55 });
   assert.equal(wanTuner.shouldAsyncLookahead({ topProb: 0.5, chainLen: 4 }), true);
   assert.equal(wanTuner.shouldAsyncLookahead({ topProb: 0.1, chainLen: 4 }), false);
 });
@@ -1549,7 +1549,7 @@ test('1-click local TP launcher: builds torch.distributed.run (NCCL) and mlx.dis
 });
 
 test('recommendedMicrobatchDepth auto-scales WAN pipeline depth D=ceil(RTT/stageMs)+1 up to 6', async () => {
-  const { recommendedMicrobatchDepth } = await import('../../server/pipeline-tuner.js');
+  const { recommendedMicrobatchDepth } = await import('../../server/pipeline/pipeline-tuner.js');
   // Fast LAN or small batch -> D=1 (single lock-step batch)
   assert.equal(recommendedMicrobatchDepth({ ringRttMs: 0.3, stageMs: 25, activeUsers: 16, stageCount: 2 }), 1);
   assert.equal(recommendedMicrobatchDepth({ ringRttMs: 80, stageMs: 25, activeUsers: 2, stageCount: 2 }), 1);
@@ -1561,7 +1561,7 @@ test('recommendedMicrobatchDepth auto-scales WAN pipeline depth D=ceil(RTT/stage
 });
 
 test('resumable shard downloads preserve .part on abort and resume via HTTP 206 Range without re-downloading prior bytes', async () => {
-  const { ensureStageShards } = await import('../../server/pipeline-shards.js');
+  const { ensureStageShards } = await import('../../server/pipeline/pipeline-shards.js');
   const { readFile } = await import('node:fs/promises');
   const dir = await mkdtemp(join(tmpdir(), 'sidecar-resume-shard-'));
   try {
@@ -1636,7 +1636,7 @@ test('resumable shard downloads preserve .part on abort and resume via HTTP 206 
 });
 
 test('SocketFrameClient custom closeMessage reports real worker exit reason & lean shielded split caps local layers', async () => {
-  const { SocketFrameClient, computeShieldedLayerSplits } = await import('../../server/pipeline-wire.js');
+  const { SocketFrameClient, computeShieldedLayerSplits } = await import('../../server/pipeline/pipeline-wire.js');
   const { EventEmitter } = await import('node:events');
   const fakeSock = Object.assign(new EventEmitter(), {
     write() {},

@@ -17,7 +17,9 @@ set -eu
 # The release installed when neither --version nor --ref is given.
 DEFAULT_VERSION="v3.1.0"
 DEFAULT_REPO="https://github.com/bradAGI/uswarm.git"
+# The oldest Node.js that runs the node: from 22.18 it strips the types from its .ts files.
 MIN_NODE_MAJOR=22
+MIN_NODE_MINOR=18
 # What a node needs at run time; tests, docs and the desktop shell stay behind.
 APP_FILES="package.json package-lock.json public lib server workers"
 SERVICE_USER="sidecar"
@@ -107,13 +109,14 @@ launchd_domain() { printf 'gui/%s' "$(id -u)"; }
 launchd_loaded() { launchctl print "$(launchd_domain)/$LAUNCHD_LABEL" >/dev/null 2>&1; }
 
 find_node() {
-  node_path=$(command -v node) || die "Node.js $MIN_NODE_MAJOR or newer is needed and none was found.
+  node_path=$(command -v node) || die "Node.js $MIN_NODE_MAJOR.$MIN_NODE_MINOR or newer is needed and none was found.
 $(node_hint)"
   case "$node_path" in
     *[\"\'\$\`\\\<\&\>\%\ \	"$nl"]*) die "unsupported characters in node path: $node_path" ;;
   esac
   node_major=$("$node_path" -p 'process.versions.node.split(".")[0]')
-  [ "$node_major" -ge "$MIN_NODE_MAJOR" ] || die "Node.js $MIN_NODE_MAJOR or newer is needed; $node_path is $("$node_path" --version).
+  node_minor=$("$node_path" -p 'process.versions.node.split(".")[1]')
+  { [ "$node_major" -gt "$MIN_NODE_MAJOR" ] || { [ "$node_major" -eq "$MIN_NODE_MAJOR" ] && [ "$node_minor" -ge "$MIN_NODE_MINOR" ]; }; } || die "Node.js $MIN_NODE_MAJOR.$MIN_NODE_MINOR or newer is needed; $node_path is $("$node_path" --version).
 $(node_hint)"
   command -v npm >/dev/null || die "npm was not found next to $node_path; install it with Node.js"
   if [ "$os" = Darwin ] && [ "$(uname -m)" != arm64 ]; then
@@ -182,7 +185,7 @@ local_source() {
 }
 
 install_app() {
-  [ -f "$1/package.json" ] && [ -f "$1/server/node.js" ] && [ -f "$1/scripts/install.sh" ] \
+  [ -f "$1/package.json" ] && { [ -f "$1/server/cli.js" ] || [ -f "$1/server/node.js" ]; } && [ -f "$1/scripts/install.sh" ] \
     || die "$1 does not hold a Sidecar tree"
   rm -rf "$prefix/app.new"
   mkdir -p "$prefix/app.new"
@@ -220,8 +223,15 @@ remove_service_user() {
   fi
 }
 
+# The command-line entry point of the tree in $1: server/cli.js, or server/node.js in releases
+# before the server was arranged in folders.
+app_entry() {
+  if [ -f "$1/server/cli.js" ]; then say server/cli.js; else say server/node.js; fi
+}
+
 write_launcher() {
   mkdir -p "$bin_dir"
+  entry=$(app_entry "$prefix/app")
   cat > "$launcher" <<EOF
 #!/bin/sh
 # Starts the Sidecar node installed in $prefix with the options in $config_file.
@@ -241,7 +251,7 @@ set -f
 for engine in \${SIDECAR_ENGINES-}; do set -- --engine "\$engine" "\$@"; done
 for model in \${SIDECAR_SHARE-}; do set -- --share "\$model" "\$@"; done
 set +f
-exec "$node_path" "$prefix/app/server/node.js" --data-dir "$data_dir" "\$@"
+exec "$node_path" "$prefix/app/$entry" --data-dir "$data_dir" "\$@"
 EOF
   chmod 755 "$launcher"
 }
