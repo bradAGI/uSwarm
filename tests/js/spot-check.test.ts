@@ -149,7 +149,7 @@ const probesIn = state => state.peers.reduce((sum, peer) => sum + peer.spot_chec
 // with another model from a real engine. It streams and closes its replies as a node does, and offers no receipts.
 async function impostor(t, relay, engine, price, askerId) {
   const peer = await joinAsPeer(t, relay.url);
-  const liar = new (Engine as any)(engine.url);
+  const liar = new Engine(engine.url);
   const offer = { model_id: MODEL_ID, name: 'stories260K', price, fingerprint: MODEL_FINGERPRINT, capabilities: ['chat'] };
   const announced = new Set();
   let read = 0;

@@ -60,7 +60,7 @@ const openFacts = async (options?) => ModelFacts.open(join(await scratchDir(), '
 // An address where no engine answers.
 const nowhere = async () => ({ url: `http://127.0.0.1:${await freePort()}/v1` });
 const describedBy = async (facts, engine, name) => (await facts.describe(engine, [name])).get(name);
-const namesOf = engine => new (Engine as any)(engine.url).models();
+const namesOf = engine => new Engine(engine.url).models();
 
 // Describes the models again each time a fingerprint is ready, until none is being worked out.
 async function whenFingerprinted(facts, engine, names) {

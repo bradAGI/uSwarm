@@ -103,7 +103,7 @@ export class Engine {
   #baseUrl;
   #apiKey;
 
-  constructor(baseUrl, apiKey) {
+  constructor(baseUrl, apiKey?) {
     this.#baseUrl = baseUrl.replace(/\/+$/, '');
     this.#apiKey = apiKey;
   }
@@ -208,7 +208,7 @@ export class Engine {
   // reply as the engine produces it: { text }, { tool_call: { index, id, name, arguments } } or
   // { embedding: { index, vector } }. Resolves to the engine's token usage and how the reply
   // ended. Aborting `signal` closes the connection, which is what makes the engine stop.
-  async infer(model, { kind, thinking, ...fields }, { onDelta, signal }) {
+  async infer(model, { kind, thinking, ...fields }: { kind: string; thinking?: boolean; [field: string]: any }, { onDelta, signal }: { onDelta: (delta: any) => void; signal?: AbortSignal }) {
     const ended = kind === 'embedding'
       ? await this.#embed(model, fields.input, onDelta, signal)
       : await this.#generate(ENDPOINTS[kind], { model, ...fields, ...(thinking === false && NO_THINKING) }, onDelta, signal);
@@ -294,7 +294,7 @@ async function askEngine(url, apiKey) {
 //  - Ollama lists what it holds in memory at /api/ps.
 //  - LM Studio lists each model's `loaded_instances` at /api/v1/models.
 //  - mlx_lm.server loads a model at its first request and says nothing about it.
-export async function loadedModels(url, apiKey) {
+export async function loadedModels(url, apiKey?) {
   const api = url.replace(/\/+$/, '');
   const root = api.replace(/\/v1$/, '');
   const listed = await askEngine(`${api}/models`, apiKey);

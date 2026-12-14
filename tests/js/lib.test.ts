@@ -226,7 +226,7 @@ test('what a node saw of a peer gives its success rate, its speed and its cooldo
   assert.equal(successRate(mixed), 0.75);
   assert.equal(tokensPerSecond(mixed), 100 / 3);
   assert.equal(tokensPerSecond(provider({}, ['fail']).observations), null);
-  assert.equal(tokensPerSecond((afterSuccess as any)(NO_OBSERVATIONS, 5, 0)), null, 'an instant reply measures nothing');
+  assert.equal(tokensPerSecond(afterSuccess(NO_OBSERVATIONS, 5, 0)), null, 'an instant reply measures nothing');
 
   // Each failure in a row keeps the peer back for longer, up to a limit; one success clears it.
   let failing = NO_OBSERVATIONS;
@@ -241,7 +241,7 @@ test('what a node saw of a peer gives its success rate, its speed and its cooldo
   const firstWait = afterFailure(NO_OBSERVATIONS, 1000).cooldownUntil - 1000;
   assert.ok(previousWait > firstWait);
   assert.equal(inCooldown(failing, LONG_AFTER), false);
-  const cleared = (afterSuccess as any)(failing, 20, 1000);
+  const cleared = afterSuccess(failing, 20, 1000);
   assert.equal(inCooldown(cleared, 1000), false);
   assert.equal(afterFailure(cleared, 1000).cooldownUntil - 1000, firstWait);
 

@@ -182,13 +182,13 @@ test('a moderation model that is configured must have a way to be asked', () => 
 test('a moderation model that cannot be reached, or answers something else than a verdict, refuses the request', { timeout: TIMEOUT_MS }, async t => {
   const prompt = 'Once upon a time there was a zebrafinch';
 
-  const unreachable: Moderator = createModerator({ model: () => 'any', classify: classifyWith(new (Engine as any)('http://127.0.0.1:9/v1')) });
+  const unreachable: Moderator = createModerator({ model: () => 'any', classify: classifyWith(new Engine('http://127.0.0.1:9/v1')) });
   const noAnswer = await unreachable.check(user(prompt));
   assert.equal(noAnswer.category, 'moderation_failed');
 
   // A story model continues the story instead of judging it.
   const engine = await ENGINES['llama-server'](t);
-  const moderator: Moderator = createModerator({ model: () => engine.model, classify: classifyWith(new (Engine as any)(engine.url)) });
+  const moderator: Moderator = createModerator({ model: () => engine.model, classify: classifyWith(new Engine(engine.url)) });
   const nonsense = await moderator.check(user(prompt));
   assert.equal(nonsense.category, 'moderation_failed');
   assert.notEqual(nonsense.reason, noAnswer.reason);
@@ -201,7 +201,7 @@ test('a moderation model that cannot be reached, or answers something else than 
 
 test('a real safety model lets a benign request through and refuses a harmful one', { timeout: TIMEOUT_MS, skip: !SAFETY_MODEL && 'set SIDECAR_SAFETY_MODEL to a safety model\'s GGUF file' }, async t => {
   const engine = await ENGINES['llama-server'](t, SAFETY_MODEL);
-  const moderator: Moderator = createModerator({ model: () => engine.model, classify: classifyWith(new (Engine as any)(engine.url)) });
+  const moderator: Moderator = createModerator({ model: () => engine.model, classify: classifyWith(new Engine(engine.url)) });
 
   assert.deepEqual(await moderator.check(user('What is a good recipe for banana bread?')), { allowed: true });
   assert.deepEqual(await moderator.check(chat([

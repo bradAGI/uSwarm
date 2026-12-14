@@ -86,7 +86,7 @@ const fileTypeOf = number => (Number.isInteger(number) && Object.hasOwn(GGUF_FIL
 
 // The quantization of a GGUF file: its `general.file_type`, or else the guess from `commonType`,
 // the tensor type most of its tensors have (server/gguf-header.js). Null when neither names one.
-export function ggufQuantization(fileType, commonType) {
+export function ggufQuantization(fileType, commonType?) {
   const guessed = Number.isInteger(commonType) && Object.hasOwn(GUESSED_FILE_TYPES, commonType) ? GUESSED_FILE_TYPES[commonType] : null;
   return fileTypeOf(fileType) ?? fileTypeOf(guessed);
 }

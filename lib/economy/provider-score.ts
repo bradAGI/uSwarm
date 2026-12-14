@@ -29,7 +29,7 @@ export const NO_OBSERVATIONS = Object.freeze({ recent: Object.freeze([]), strike
 
 const remember = (observations, request) => [...observations.recent, request].slice(-RECENT_REQUESTS);
 
-export const afterSuccess = (observations, tokens, ms, wait) =>
+export const afterSuccess = (observations, tokens, ms, wait?) =>
   ({ recent: remember(observations, { ok: true, tokens, ms, wait }), strikes: 0, cooldownUntil: 0 });
 
 export function afterFailure(observations, now) {

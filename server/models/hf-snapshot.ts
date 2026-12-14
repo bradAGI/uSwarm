@@ -257,7 +257,7 @@ export async function countSingleSafetensors(path) {
 //   file_bytes, tensor_bytes their size on disk, and that size without the headers
 //   dtype                    the dtype most of their bytes are stored as (Dtype in safetensors' src/tensor.rs)
 // `quantization` is the block of that name in an MLX config.json, when there is one.
-export async function countWeights(dir, quantization) {
+export async function countWeights(dir, quantization?) {
   let names;
   try {
     names = (await readdir(dir)).filter(name => SAFETENSORS.test(name));
