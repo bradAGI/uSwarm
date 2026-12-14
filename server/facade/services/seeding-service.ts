@@ -23,7 +23,7 @@ export class SeedingService {
   torrentLimitOf(model) {
     const map = this.#settings.get('torrent_limits') ?? {};
     const keys = [model?.name, model?.facts?.repository, model?.facts?.converted_from].filter(Boolean).map(v => String(v).toLowerCase());
-    for (const [k, v] of Object.entries(map)) {
+    for (const [k, v] of Object.entries(map) as [string, any][]) {
       if (keys.includes(String(k).toLowerCase()) && v && typeof v === 'object') {
         return {
           upload_bps: v.upload_bps ?? null,

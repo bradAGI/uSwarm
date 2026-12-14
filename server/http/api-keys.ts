@@ -41,6 +41,8 @@ const NO_LIMITS = Object.freeze(Object.fromEntries(Object.keys(LIMITS).map(limit
 // A key or a request through one that is refused, with the HTTP status that says why. A request
 // over a limit is told in `retryAfter` how many seconds to wait.
 export class ApiKeyError extends Error {
+  declare status: number;
+  declare retryAfter: number | null;
   constructor(status, message, retryAfter = null) {
     super(message);
     this.status = status;
@@ -113,7 +115,7 @@ export class ApiKeys extends EventEmitter {
 
   // Makes a key named `name` with `limits` (each optional). Resolves to { id, key }; the key is
   // never shown again. Past MAX_KEYS the oldest revoked key makes room.
-  async create({ name, limits } = {}) {
+  async create({ name, limits }: { name?: string; limits?: any } = {}) {
     if (typeof name !== 'string' || !name.trim() || name.length > MAX_KEY_NAME_LENGTH) throw new ApiKeyError(400, `name must be 1 to ${MAX_KEY_NAME_LENGTH} characters`);
     const checked = limitsOf(limits);
     if (this.#keys.length >= MAX_KEYS) {

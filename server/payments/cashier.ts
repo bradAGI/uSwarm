@@ -108,8 +108,8 @@ export class Cashier extends EventEmitter {
     this.#confirmationTimeoutMs = confirmationTimeoutMs;
     // The facilitator is the owner's choice at the moment of each payment, not at start.
     const facilitator = {
-      verify: (...args) => this.#facilitator().verify(...args),
-      settle: (...args) => this.#facilitator().settle(...args),
+      verify: (...args: [any, any]) => this.#facilitator().verify(...args),
+      settle: (...args: [any, any]) => this.#facilitator().settle(...args),
     };
     // The list is replaced whole when it is refreshed, so it is asked through this object each time.
     const listed = { assertAllowed: address => this.#denylist.assertAllowed(address) };
@@ -241,7 +241,7 @@ export class Cashier extends EventEmitter {
   // { setting: reason }: a switch without the accepted disclosure, or an address to be paid
   // at that its own wallet has not bound to this node.
   async objections(next) {
-    const errors = {};
+    const errors: Record<string, string> = {};
     for (const key of SWITCHES) if (next[key] && !this.#agreed) errors[key] = 'Accept the payments disclosure first';
     if (next.payment_pay_to) {
       const binding = await bindingFor(this.#identity, next.payment_pay_to, next.payment_pay_to_signature);

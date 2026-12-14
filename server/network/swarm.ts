@@ -60,7 +60,7 @@ function withTimeout(promise, ms, label) {
   let timer;
   const timeout = new Promise((_, reject) => {
     timer = setTimeout(() => {
-      const e = new Error(`${label} timed out`);
+      const e: Error & { code?: string } = new Error(`${label} timed out`);
       e.code = 'GenericFailure';
       reject(e);
     }, ms);
@@ -119,6 +119,8 @@ export function stripDirectFromAddr(addr) {
 class Link {
   // How many dials the addresses this peer passed on have started.
   introductions = 0;
+  declare foundBy: string;
+  declare claimedPeerId: string | null | undefined;
   #connection;
   #stream;
   #session;
@@ -196,7 +198,7 @@ class Link {
   // Opens a secondary bidirectional QUIC stream on this authenticated connection (e.g. for P2P model file transfer).
   openStream() {
     if (this.closed) {
-      const e = new Error('The peer connection is closed');
+      const e: Error & { code?: string } = new Error('The peer connection is closed');
       e.code = 'GenericFailure';
       return Promise.reject(e);
     }
@@ -306,6 +308,23 @@ export async function joinSwarm({
   identity, nostrRelays, dhtBootstrap, irohRelays, remembered, relayOnly = false, onPeer, onMessage, onStream = null, onPathChanged, onPeerGone,
   channels = () => [PUBLIC_CHANNEL], admits = () => true, mayIntroduce = () => true,
   seedModels = () => [], onSeedListing = null,
+}: {
+  identity: any;
+  nostrRelays: string[];
+  dhtBootstrap: string[];
+  irohRelays: string[];
+  remembered: any;
+  relayOnly?: boolean;
+  onPeer: (link: Link) => void;
+  onMessage: (link: Link, message: any) => void;
+  onStream?: ((link: Link, stream: any) => void) | null;
+  onPathChanged?: (link: Link) => void;
+  onPeerGone?: (link: Link) => void;
+  channels?: () => any[];
+  admits?: (peerId: string) => boolean;
+  mayIntroduce?: (peerId: string, otherPeerId: string) => boolean;
+  seedModels?: () => any[];
+  onSeedListing?: ((listing: any) => void) | null;
 }) {
   const derived = await deriver(identity);
   const secretKey = Array.from(derived.key('sidecar iroh key'));
@@ -344,8 +363,8 @@ export async function joinSwarm({
     }
   }) || dhtBootstrap.some(entry => isLoopbackHost(entry.replace(/:\d+$/, '')))
     || (!nostrRelays.length && !dhtBootstrap.length);
-  const links = new Map(); // endpoint id -> the link to that endpoint
-  const peers = new Set(); // the links whose peer has authenticated, longest connected first
+  const links = new Map<string, Link>(); // endpoint id -> the link to that endpoint
+  const peers = new Set<Link>(); // the links whose peer has authenticated, longest connected first
   const pendingInbound = new Set(); // unauthenticated inbound links, capped separately from `peers`
   let welcoming = 0;
   const handshakeTimers = new WeakMap(); // link -> timer closing links that never authenticate
@@ -518,7 +537,7 @@ export async function joinSwarm({
 
   // Dials the address in `ticket` unless its endpoint is connected or being dialed already.
   // `foundBy` names where the address came from. Returns whether a dial was started.
-  function dial(ticket, foundBy, claimedPeerId) {
+  function dial(ticket, foundBy: string, claimedPeerId?: string | null) {
     let address;
     try {
       address = sanitizeAddress(EndpointTicket.fromString(ticket).endpointAddr(), foundBy);
@@ -538,7 +557,7 @@ export async function joinSwarm({
       return false;
     }
     if (dialing.size >= MAX_DIALING) return false;
-    const attempt = { address, newer: null, foundBy, claimedPeerId };
+    const attempt: { address: any; newer: any; foundBy: string; claimedPeerId?: string | null; done?: Promise<void> } = { address, newer: null, foundBy, claimedPeerId };
     attempt.done = reach(remoteId, attempt)
       .catch(e => console.error('[p2p] dial failed:', e))
       .finally(() => dialing.delete(remoteId));

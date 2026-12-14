@@ -57,7 +57,7 @@ export class NetworkMemory {
   // A file that cannot be parsed, or entries in it that do not hold up, are what the node
   // would know after a first start anyway, so they are dropped with one line and never stop it.
   static async open(path) {
-    let stored = {};
+    let stored: any = {};
     try {
       stored = JSON.parse(await readFile(path, 'utf8'));
     } catch (e) {
@@ -67,11 +67,11 @@ export class NetworkMemory {
     const now = Date.now();
     const observed = validEntries(stored?.observed, ([peerId, modelId, seen]) => typeof peerId === 'string' && typeof modelId === 'string' && isObservations(seen))
       .slice(-MAX_OBSERVED_OFFERS)
-      .map(([peerId, modelId, { recent, strikes }]) => [offerKey(peerId, modelId), {
+      .map(([peerId, modelId, { recent, strikes }]): [string, any] => [offerKey(peerId, modelId), {
         peerId, modelId, seen: { recent: recent.map(({ ok, tokens, ms, wait }) => ({ ok, tokens, ms, wait })), strikes, cooldownUntil: 0 },
       }]);
     const demand = validEntries(stored?.demand, ([modelId, entry]) => typeof modelId === 'string' && isDemand(entry, now)).slice(-MAX_PRICED_MODELS)
-      .map(([modelId, { multiplier, at }]) => [modelId, { multiplier, at }]);
+      .map(([modelId, { multiplier, at }]): [string, { multiplier: number; at: number }] => [modelId, { multiplier, at }]);
     const dropped = ['observed', 'demand'].reduce((sum, part) => sum + (Array.isArray(stored?.[part]) ? stored[part].length : 0), 0) - observed.length - demand.length;
     if (dropped > 0) console.warn(`[network memory] dropped ${dropped} entries of ${path} that were invalid, stale or over the limit`);
     return new NetworkMemory(path, new Map(observed), new Map(demand));

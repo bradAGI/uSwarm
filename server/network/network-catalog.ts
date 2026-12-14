@@ -40,7 +40,36 @@ export function recordOf(seen) {
 // in lib/pricing.js), and every peer's own offer, cheapest first, with that peer's standing
 // here and how it answered this node for that model (`recordOf`). What is said of the model itself (its names, size, license and fingerprint) is what
 // those peers claim, never something this node checked. `sessions` holds one session per peer.
-export function networkModels(sessions, { accounting, memory, spotChecks }) {
+// One exact model peers serve, as `networkModels` lists it. The facts are its providers' commonest claim.
+export interface NetworkModel {
+  model_id: string;
+  fingerprint: { kind: string; value: string } | null;
+  verified: boolean;
+  name: string | null;
+  parameters?: any;
+  bits_per_weight?: any;
+  quantization?: any;
+  format?: any;
+  converted_from?: any;
+  source_stated?: any;
+  repository?: any;
+  file_bytes?: any;
+  active_bytes?: any;
+  context_length?: any;
+  declared_name?: any;
+  license?: any;
+  ollama_tag?: string | null;
+  license_terms: { license: any; sharing: any; paid_serving: any };
+  answered: number;
+  capabilities: string[];
+  downloadable: boolean;
+  peers: number;
+  price: { input: number; output: number };
+  typical_price: { input: number; output: number } | null;
+  offers: any[];
+}
+
+export function networkModels(sessions, { accounting, memory, spotChecks }): NetworkModel[] {
   const byId = new Map();
   for (const session of sessions) {
     for (const model of session.models) {
@@ -48,7 +77,7 @@ export function networkModels(sessions, { accounting, memory, spotChecks }) {
       byId.get(model.model_id).push({ session, model });
     }
   }
-  return [...byId.values()].map(served => {
+  return [...byId.values()].map((served): NetworkModel => {
     const [{ model: { model_id, fingerprint, verified } }] = served;
     const claimed = field => commonClaim(served.map(({ model }) => model[field]));
     const prices = served.map(({ model }) => model.price);

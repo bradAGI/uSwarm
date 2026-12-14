@@ -48,12 +48,40 @@ const BODY_FIELDS = [
   'input_price', 'output_price', 'prompt_tokens', 'completion_tokens', 'credits', 'nonce', 'timestamp',
 ];
 
+// The signed body of a receipt, in `BODY_FIELDS` order: prices in base units of credit per million
+// tokens, `credits` exactly `cost` of the rest.
+export interface ReceiptBody {
+  v: number;
+  provider: string;
+  consumer: string;
+  provider_key: string;
+  consumer_key: string;
+  model_id: string;
+  input_price: number;
+  output_price: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  credits: number;
+  nonce: string;
+  timestamp: number;
+}
+// A body with the provider's signature, as the provider offers it.
+export interface ReceiptOffer extends ReceiptBody {
+  provider_signature: string;
+}
+// A receipt with both signatures.
+export interface Receipt extends ReceiptOffer {
+  consumer_signature: string;
+}
+// String.prototype.isWellFormed is ES2024; the target's lib is ES2023.
+type WellFormedString = string & { isWellFormed(): boolean };
+
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const matching = (v, pattern) => (typeof v === 'string' && pattern.test(v) ? v : null);
 // Free text that goes into the canonical form: a line break in it would let two
 // different receipts serialize to the same bytes.
 const label = v =>
-  (typeof v === 'string' && v.length > 0 && v.length <= MAX_LABEL_LENGTH && !CONTROL_CHARACTER.test(v) && v.isWellFormed() ? v : null);
+  (typeof v === 'string' && v.length > 0 && v.length <= MAX_LABEL_LENGTH && !CONTROL_CHARACTER.test(v) && (v as WellFormedString).isWellFormed() ? v : null);
 const positive = v => (Number.isSafeInteger(v) && v > 0 ? v : null);
 const tokens = v => (Number.isSafeInteger(v) && v >= 0 ? v : null);
 
@@ -61,7 +89,7 @@ const toBase64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)));
 const fromBase64 = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
 const toHex = bytes => [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, '0')).join('');
 
-function normalizeBody(raw) {
+function normalizeBody(raw): ReceiptBody | null {
   if (!isObject(raw) || raw.v !== RECEIPT_VERSION) return null;
   const body = {
     v: RECEIPT_VERSION,
@@ -99,9 +127,9 @@ export const isOutdatedReceipt = raw => isObject(raw) && Number.isInteger(raw.v)
 export const normalizeNonce = label;
 
 // A body with the provider's signature, as the provider sends it to the consumer. Null when malformed.
-export const normalizeOffer = raw => normalizeSigned(raw, ['provider_signature']);
+export const normalizeOffer = (raw): ReceiptOffer | null => normalizeSigned(raw, ['provider_signature']) as ReceiptOffer | null;
 // A receipt with both signatures. Null when malformed; the signatures are not checked here.
-export const normalizeReceipt = raw => normalizeSigned(raw, ['provider_signature', 'consumer_signature']);
+export const normalizeReceipt = (raw): Receipt | null => normalizeSigned(raw, ['provider_signature', 'consumer_signature']) as Receipt | null;
 
 // A list of receipt ids from a peer. Null unless every entry is an id and the list is within bounds.
 export function normalizeReceiptIds(raw) {

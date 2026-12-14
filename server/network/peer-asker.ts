@@ -2,6 +2,7 @@ import { billedRequest, longestReplyWithin, worstCaseTokens } from '../../lib/ec
 import { meetsPrecision } from '../../lib/models/listings.ts';
 import { cost, withinPriceLimit } from '../../lib/economy/pricing.ts';
 import { DEFAULT_ROUTE, Reply, capabilitiesNeeded } from '../../lib/protocol/protocol.ts';
+import type { Route } from '../../lib/protocol/protocol.ts';
 import { afterFailure, afterSuccess, replySpeed, routeProviders } from '../../lib/economy/provider-score.ts';
 import { PaymentError } from '../payments/payments.ts';
 import {
@@ -65,7 +66,7 @@ export class PeerAsker {
   // answered, or of the first asked for (server/spot-checks.js), which probes by chatting.
   // `mayPay` false keeps the request from buying credit, whatever the owner allows: only the
   // owner's own requests may spend the wallet.
-  async infer(modelIds, request, { route = DEFAULT_ROUTE, mayPay = true, onDelta, signal } = {}) {
+  async infer(modelIds, request, { route = DEFAULT_ROUTE, mayPay = true, onDelta, signal }: { route?: Readonly<Route>; mayPay?: boolean; onDelta?: (delta: any) => void; signal?: AbortSignal } = {}) {
     let answered = null;
     try {
       const result = await this.#infer(modelIds, request, route, { mayPay, onDelta, signal });
@@ -199,7 +200,7 @@ export class PeerAsker {
 
   // Books a reply a peer gave this node at `price`, and notes how the peer did. Resolves to
   // what it cost, and to the tokens written that it was billed for.
-  async #book(session, modelId, request, price, reply, signal) {
+  async #book(session, modelId, request, price, reply, signal?: AbortSignal) {
     const { usage, failure, jobId, nonce } = reply;
     const peerId = session.remotePeerId;
     const billed = billedRequest(request, reply.reply, failure ? { error: failure.message } : { usage });

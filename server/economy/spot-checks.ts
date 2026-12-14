@@ -36,7 +36,7 @@ export class SpotChecks extends EventEmitter {
   }
 
   static async open(path, settings) {
-    let stored = {};
+    let stored: Record<string, any> = {};
     try {
       const parsed = JSON.parse(await readFile(path, 'utf8'));
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) stored = parsed;
@@ -50,7 +50,7 @@ export class SpotChecks extends EventEmitter {
     // an earlier size. What the probes found still holds; what they cost starts again.
     const earlier = Object.values(stored).filter(record => Object.hasOwn(record, 'credits')).length;
     if (earlier) console.warn(`[spot check] ${earlier} records in ${path} counted what probes cost in credits of an earlier size; that count starts again`);
-    const records = Object.entries(stored).map(([key, { credits, ...record }]) => [key, { spent: 0, ...record }]);
+    const records = Object.entries(stored).map(([key, { credits, ...record }]): [string, any] => [key, { spent: 0, ...record }]);
     return new SpotChecks(path, settings, new Map(records));
   }
 

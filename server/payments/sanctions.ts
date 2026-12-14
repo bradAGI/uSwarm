@@ -18,6 +18,7 @@ const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const normalize = address => (EVM_ADDRESS.test(address) ? address.toLowerCase() : address);
 
 export class SanctionedAddressError extends Error {
+  declare address: string;
   constructor(address) {
     super(`${address} is on the sanctions denylist`);
     this.address = address;

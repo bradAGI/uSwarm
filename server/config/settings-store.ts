@@ -296,7 +296,7 @@ const isPerModel = isValue => v => isMap(v) && Object.keys(v).length <= MAX_SHAR
 const PRICE_PARTS = ['input', 'output'];
 // A price of the owner's: one or both parts, each a positive whole number of base units of credit per million tokens, and nothing else.
 const isOwnerPrice = v => isMap(v) && Object.keys(v).length > 0
-  && Object.entries(v).every(([part, credits]) => PRICE_PARTS.includes(part) && isWholeAmount(credits) && credits <= MAX_AMOUNT);
+  && Object.entries(v).every(([part, credits]: [string, any]) => PRICE_PARTS.includes(part) && isWholeAmount(credits) && credits <= MAX_AMOUNT);
 const TORRENT_LIMIT_PARTS = ['upload_bps', 'download_bps'];
 const isTorrentLimit = v => isMap(v) && Object.keys(v).length > 0
   && Object.entries(v).every(([part, bps]) => TORRENT_LIMIT_PARTS.includes(part) && isWholeAmount(bps));
@@ -406,7 +406,7 @@ const RULES = {
 };
 
 // What must hold between settings that are each acceptable, as [setting to blame, whether it holds, reason].
-const TOGETHER = [
+const TOGETHER: [string, (s: any) => boolean, string][] = [
   ['engine_keys', s => Object.keys(s.engine_keys).every(url => s.engines.includes(url)), 'Each key must belong to one of the engines'],
   ['engine_paths', s => Object.keys(s.engine_paths).every(url => s.engines.includes(url)), 'Each engine\'s folders must belong to one of the engines'],
   ['price_ceiling', s => s.price_ceiling >= s.price_floor, 'Must be at least price_floor'],
@@ -424,6 +424,7 @@ const TOGETHER = [
 ];
 
 export class InvalidSettingsError extends Error {
+  declare errors: Record<string, string>;
   constructor(errors) {
     super(`Invalid settings: ${Object.entries(errors).map(([key, reason]) => `${key}: ${reason}`).join('; ')}`);
     this.errors = errors;
@@ -481,7 +482,7 @@ export class SettingsStore {
   }
 
   static async open(path, { secretBox = null } = {}) {
-    let stored = {};
+    let stored: Record<string, any> = {};
     try {
       stored = JSON.parse(await readFile(path, 'utf8'));
     } catch (e) {
@@ -538,7 +539,7 @@ export class SettingsStore {
   // ones are shared when `share_new_models` is on. Every name is remembered either way, so a
   // model is new once: turning the setting on later, or a model its owner took back, shares
   // nothing that was listed before. Resolves to the names it shared.
-  noteListed(models) {
+  noteListed(models: { name: string; allowed: boolean }[]) {
     return this.#serialized(async () => {
       const fresh = [...new Map(models.filter(({ name }) => !this.#listed.includes(name)).map(model => [model.name, model])).values()];
       if (!fresh.length) return [];

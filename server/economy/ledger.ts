@@ -6,18 +6,32 @@ import { readFile, rename, writeFile } from 'node:fs/promises';
 // so it is dropped rather than misread.
 export const LEDGER_UNIT = 'microdollar';
 
+// One peer's account as stored, in base units of credit.
+export interface StoredAccount {
+  served: number;
+  used: number;
+  payable?: number;
+}
+// One peer's account as `accounts()` lists it.
+export interface LedgerAccount {
+  peer_id: string;
+  served: number;
+  used: number;
+  payable: number;
+}
+
 // Credits exchanged with each peer, persisted as JSON: what we `served` them
 // and what we `used` of theirs. `payable` is the part of `served` that was of models
 // their owner may sell, which is all that credit bought with money can pay for; it
 // is written only once there is some.
 export class Ledger {
-  #path;
-  #accounts;
+  #path: string;
+  #accounts: Map<string, StoredAccount>;
   #saving = Promise.resolve();
   // peer id -> credits held for requests in flight. A restart ends those requests, so this is never saved.
-  #reserved = new Map();
+  #reserved = new Map<string, number>();
 
-  constructor(path, accounts) {
+  constructor(path: string, accounts: Map<string, StoredAccount>) {
     this.#path = path;
     this.#accounts = accounts;
   }
@@ -30,7 +44,7 @@ export class Ledger {
       if (e.code === 'ENOENT') return new Ledger(path, new Map());
       throw e;
     }
-    if (stored.unit === LEDGER_UNIT) return new Ledger(path, new Map(Object.entries(stored.accounts)));
+    if (stored.unit === LEDGER_UNIT) return new Ledger(path, new Map(Object.entries(stored.accounts as Record<string, StoredAccount>)));
     if (Object.hasOwn(stored, 'unit')) throw new Error(`${path} counts in ${stored.unit}, which this version does not know`);
     console.warn(`[ledger] dropped the dealings with ${Object.keys(stored).length} peers kept in ${path} in credits of an earlier size; the books start again`);
     const ledger = new Ledger(path, new Map());
@@ -38,7 +52,7 @@ export class Ledger {
     return ledger;
   }
 
-  account(peerId) {
+  account(peerId: string): Omit<LedgerAccount, 'peer_id'> {
     return { served: 0, used: 0, payable: 0, ...this.#accounts.get(peerId) };
   }
 
@@ -75,7 +89,7 @@ export class Ledger {
     return this.#reserved.size > (this.#reserved.has(peerId) ? 1 : 0);
   }
 
-  accounts() {
+  accounts(): LedgerAccount[] {
     return [...this.#accounts.keys()].map(peerId => ({ peer_id: peerId, ...this.account(peerId) }));
   }
 

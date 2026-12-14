@@ -108,7 +108,7 @@ export const interruptedTokens = (text, error, maxTokens) =>
 //
 // Embeddings have no reply text. Their inputs are billed as prompt tokens, each only once its
 // embedding was delivered, so here too both sides bill what crossed the wire.
-export function billedRequest(request, reply, { usage, error }) {
+export function billedRequest(request, reply, { usage, error }: { usage?: any; error?: string }) {
   if (request.kind === 'embedding') {
     const delivered = request.input.filter((_, index) => reply.embeddings[index] !== undefined);
     return { prompt: delivered.length ? believed(usage?.prompt_tokens, textsBound(delivered)) : 0, reply: 0 };

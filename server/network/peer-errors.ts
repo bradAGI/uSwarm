@@ -23,6 +23,7 @@ export class PeerIncapableError extends PeerError {}
 // The peer refused for lack of credit. Where every peer did, `retryMaxTokens` is the longest
 // reply the credit they told this node of would hold, or null when it holds none.
 export class PeerShortOfCreditError extends PeerError {
+  declare retryMaxTokens: number | null;
   constructor(message, retryMaxTokens = null) {
     super(message);
     this.retryMaxTokens = retryMaxTokens;
@@ -31,6 +32,7 @@ export class PeerShortOfCreditError extends PeerError {
 
 // The peer refused for lack of credit and sells some: `quote` is the `payment_required` it sent first.
 export class PeerWantsPaymentError extends PeerShortOfCreditError {
+  declare quote: any;
   constructor(message, quote) {
     super(message);
     this.quote = quote;

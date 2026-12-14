@@ -116,7 +116,7 @@ export class ModelLibraryService {
 
   // Lists safe downloadable files in a Hugging Face repository for inspection / quantization selection,
   // enriched with live PirateFace BitTorrent availability when listed.
-  async listHfFiles(repo, revision = 'main', { signal } = {}) {
+  async listHfFiles(repo, revision = 'main', { signal }: { signal?: AbortSignal } = {}) {
     const [hf, pf] = await Promise.all([
       listHfRepoFiles(repo, { revision, hubUrl: this.#hubUrl, signal }),
       this.#pirateface ? this.#pirateface.lookupRepo(repo).catch(() => null) : Promise.resolve(null),
@@ -130,7 +130,7 @@ export class ModelLibraryService {
   // Swarm-first Hugging Face pull: downloads over iroh QUIC P2P if a Sidecar peer already seeds this
   // repository/revision, otherwise pulls directly from Hugging Face over HTTPS into `models_dir`
   // (where ModelLibrary immediately hashes and seeds it P2P to the swarm).
-  async pullFromHuggingFace({ repo, revision = 'main', file = null, autoStart = false, autoShare = false } = {}) {
+  async pullFromHuggingFace({ repo, revision = 'main', file = null, autoStart = false, autoShare = false }: { repo?: string; revision?: string; file?: string | null; autoStart?: boolean; autoShare?: boolean } = {}) {
     if (!this.#transfers) throw new TransferError(409, 'Model downloads are not enabled');
     if (typeof repo !== 'string' || !isRepoId(repo.trim())) {
       throw new TransferError(400, 'Enter a Hugging Face repository id like org/model-name');

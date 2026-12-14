@@ -64,7 +64,8 @@ export class Wallet {
     const client = createPublicClient({ transport: http(rpcUrl) });
     const chainId = await client.getChainId();
     if (chainId !== chainIdOf(network)) throw new WrongChainError(chainId, network);
-    return client.readContract({ address: asset, abi: erc20Abi, functionName: 'balanceOf', args: [this.address] });
+    // viem's parameter types need strictNullChecks: under strict: false they ask for authorizationList.
+    return client.readContract({ address: asset, abi: erc20Abi, functionName: 'balanceOf', args: [this.address] } as any);
   }
 
   // Native ETH balance (in wei) on `network`, used to check whether the wallet can pay gas for a withdrawal.
@@ -87,7 +88,8 @@ export class Wallet {
     if (chainId !== expectedChainId) throw new WrongChainError(chainId, network);
 
     const [tokenBal, gasBal] = await Promise.all([
-      pub.readContract({ address: asset, abi: erc20Abi, functionName: 'balanceOf', args: [this.address] }),
+      // viem's parameter types need strictNullChecks: under strict: false they ask for authorizationList.
+      pub.readContract({ address: asset, abi: erc20Abi, functionName: 'balanceOf', args: [this.address] } as any),
       pub.getBalance({ address: this.address }),
     ]);
     if (tokenBal < value) throw new Error('Insufficient USDC balance in this wallet');
@@ -107,7 +109,7 @@ export class Wallet {
       abi: erc20Abi,
       functionName: 'transfer',
       args: [to, value],
-    });
+    } as any); // viem's parameter types need strictNullChecks: under strict: false they ask for authorizationList.
     const receipt = await pub.waitForTransactionReceipt({ hash });
     if (receipt.status !== 'success') throw new Error('Withdrawal transaction reverted on-chain');
     return { hash, to, amount: value.toString(), network };

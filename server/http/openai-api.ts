@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { CAPABILITIES, InvalidRequestError, inferenceRequest, routePreferences } from '../../lib/protocol/protocol.ts';
+import type { EmbeddingRequest } from '../../lib/protocol/protocol.ts';
 import { CHAT_MODES, ChatError } from '../facade/node-facade.ts';
 
 // What a chat may generate when the client sets no limit.
@@ -58,7 +59,7 @@ function chatChunks(send, includeUsage) {
   const base = { id: `chatcmpl-${randomUUID()}`, object: 'chat.completion.chunk', created: unixTime() };
   let started = false;
   const called = new Set();
-  const chunk = (model, choices, extra) => send({ ...base, model, choices, ...extra });
+  const chunk = (model, choices, extra?) => send({ ...base, model, choices, ...extra });
   return {
     delta(delta, model) {
       const opening = started ? {} : { role: 'assistant' };
@@ -115,7 +116,7 @@ export function chatCompletions(body) {
 
 function completionChunks(send, includeUsage) {
   const base = { id: `cmpl-${randomUUID()}`, object: 'text_completion', created: unixTime() };
-  const chunk = (model, choices, extra) => send({ ...base, model, choices, ...extra });
+  const chunk = (model, choices, extra?) => send({ ...base, model, choices, ...extra });
   return {
     delta: ({ text }, model) => chunk(model, [{ text, index: 0, logprobs: null, finish_reason: null }]),
     end(result) {
@@ -156,7 +157,7 @@ export function embeddings(body) {
   const encoding = body.encoding_format ?? ENCODINGS[0];
   if (!ENCODINGS.includes(encoding)) refuse(`encoding_format must be one of: ${ENCODINGS.join(', ')}`);
   if (given(body.dimensions)) refuse('dimensions is not supported: the model gives embeddings of its own size');
-  const request = inferenceRequest({ ...body, kind: 'embedding' });
+  const request = inferenceRequest({ ...body, kind: 'embedding' }) as EmbeddingRequest;
   const whole = result => {
     const { embeddings: vectors } = result.reply;
     if (result.truncated || request.input.some((_, index) => vectors[index] === undefined)) {

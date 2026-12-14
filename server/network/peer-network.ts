@@ -60,7 +60,7 @@ export class PeerNetwork extends EventEmitter {
   // Connections closed because their peer is not admitted, since this node started.
   refused = 0;
   // Optional Public Swarm GPU Pool capability advertised in catalog messages.
-  gpuPoolAdvertisement = () => null;
+  gpuPoolAdvertisement: (peerId: string) => any = () => null;
   #sessions = new Map(); // link -> what we know of the peer on it: { link, remotePeerId, publicKey, send, nickname, models, groups, creditToSpend }
   #transferTimer = null;
   #memory; // how peers answered our requests for each model, and how far demand moved each model's price; kept across restarts

@@ -216,7 +216,11 @@ export async function loadBlockedTerms(path) {
 //                 read at every check, so the operator's choice holds from the next request on
 //   classify      async (model, messages) => the model's answer as text; must throw
 //                 EngineError when the model cannot be asked
-export function createModerator({ blockedTerms = [], model = () => null, classify } = {}) {
+export function createModerator({ blockedTerms = [], model = () => null, classify }: {
+  blockedTerms?: string[];
+  model?: () => string | null;
+  classify?: (model: string, messages: any[], options?: { signal?: AbortSignal }) => Promise<string>;
+} = {}) {
   const minors = compile(MINOR_TERMS);
   const sexual = compile(SEXUAL_TERMS);
   const unreadable = blockedTerms.find(term => wordsOf(term).length === 0);

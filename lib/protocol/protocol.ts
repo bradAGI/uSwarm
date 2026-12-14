@@ -271,7 +271,7 @@ const CHAT_ROLES = ['system', 'user', 'assistant', 'tool'];
 // OpenAI's newer name for the system role, which engines do not all know.
 const ROLE_ALIASES = { developer: 'system' };
 
-const SAMPLING = {
+const SAMPLING: Record<string, [(v: any) => boolean, string]> = {
   temperature: [v => Number.isFinite(v) && v >= 0 && v <= 2, 'a number from 0 to 2'],
   top_p: [v => Number.isFinite(v) && v >= 0 && v <= 1, 'a number from 0 to 1'],
   frequency_penalty: [v => Number.isFinite(v) && v >= -2 && v <= 2, 'a number from -2 to 2'],
@@ -279,8 +279,18 @@ const SAMPLING = {
   seed: [Number.isSafeInteger, 'an integer'],
 };
 
-function samplingOf(raw) {
-  const sampling = {};
+// The sampling fields a completion or chat request may carry, as OpenAI names them.
+export interface Sampling {
+  temperature?: number;
+  top_p?: number;
+  frequency_penalty?: number;
+  presence_penalty?: number;
+  seed?: number;
+  stop?: string[];
+}
+
+function samplingOf(raw): Sampling {
+  const sampling: Sampling = {};
   for (const [field, [valid, what]] of Object.entries(SAMPLING)) {
     if (!given(raw[field])) continue;
     if (!valid(raw[field])) invalid(`${field} must be ${what}`);
@@ -375,11 +385,30 @@ function toolCallOf(call, where) {
   };
 }
 
-function messageOf(m, i) {
+// A content part of a chat message: some text, or an image by URL.
+export type ContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string; detail?: string } };
+
+export interface ToolCall {
+  id: string;
+  type: 'function';
+  function: { name: string; arguments: string };
+}
+
+// One message of a chat request, normalized by `messageOf`.
+export interface ChatMessage {
+  role: string;
+  content: string | ContentPart[] | null;
+  tool_calls?: ToolCall[];
+  tool_call_id?: string;
+}
+
+function messageOf(m, i): ChatMessage {
   const where = `messages[${i}]`;
   const role = isKeyOf(ROLE_ALIASES, m?.role) ? ROLE_ALIASES[m.role] : m?.role;
   if (!isObject(m) || !CHAT_ROLES.includes(role)) invalid(`${where}.role must be one of ${[...CHAT_ROLES, ...Object.keys(ROLE_ALIASES)].join(', ')}`);
-  const message = { role, content: contentOf(m.content, role, where) };
+  const message: ChatMessage = { role, content: contentOf(m.content, role, where) as ChatMessage['content'] };
   if (role === 'assistant' && given(m.tool_calls)) {
     if (!Array.isArray(m.tool_calls) || m.tool_calls.length > MAX_TOOL_CALLS) invalid(`${where}.tool_calls must be a list of at most ${MAX_TOOL_CALLS} calls`);
     message.tool_calls = m.tool_calls.map((call, j) => toolCallOf(call, `${where}.tool_calls[${j}]`));
@@ -445,11 +474,33 @@ export function capabilitiesNeeded(request) {
   return ['chat', ...(request.tools ? ['tools'] : []), ...(imageCount(request) ? ['images'] : [])];
 }
 
-function chatRequestOf(raw) {
+// The one request shape (`inferenceRequest`), with OpenAI's own field names.
+export interface ChatRequest extends Sampling {
+  kind: 'chat';
+  messages: ChatMessage[];
+  max_tokens: number;
+  tools?: any[];
+  tool_choice?: any;
+  parallel_tool_calls?: boolean;
+  response_format?: any;
+  thinking?: false;
+}
+export interface CompletionRequest extends Sampling {
+  kind: 'completion';
+  prompt: string;
+  max_tokens: number;
+}
+export interface EmbeddingRequest {
+  kind: 'embedding';
+  input: string[];
+}
+export type InferenceRequest = ChatRequest | CompletionRequest | EmbeddingRequest;
+
+function chatRequestOf(raw): ChatRequest {
   if (!Array.isArray(raw.messages) || raw.messages.length === 0 || raw.messages.length > MAX_CHAT_MESSAGES) {
     invalid(`messages must be a list of 1 to ${MAX_CHAT_MESSAGES} messages`);
   }
-  const request = { kind: 'chat', messages: raw.messages.map(messageOf), max_tokens: maxTokensOf(raw.max_tokens), ...samplingOf(raw) };
+  const request: ChatRequest = { kind: 'chat', messages: raw.messages.map(messageOf), max_tokens: maxTokensOf(raw.max_tokens), ...samplingOf(raw) };
   if (given(raw.tools)) {
     if (!Array.isArray(raw.tools) || raw.tools.length > MAX_TOOLS) invalid(`tools must be a list of at most ${MAX_TOOLS} tools`);
     // An empty list asks for no tools, which is what leaving it out says to every engine.
@@ -464,14 +515,14 @@ function chatRequestOf(raw) {
   return request;
 }
 
-function completionRequestOf(raw) {
+function completionRequestOf(raw): CompletionRequest {
   // A list of one prompt is how some clients send a single one.
   const prompt = Array.isArray(raw.prompt) && raw.prompt.length === 1 ? raw.prompt[0] : raw.prompt;
   if (typeof prompt !== 'string') invalid('prompt must be a text (one prompt per request)');
   return { kind: 'completion', prompt, max_tokens: maxTokensOf(raw.max_tokens), ...samplingOf(raw) };
 }
 
-function embeddingRequestOf(raw) {
+function embeddingRequestOf(raw): EmbeddingRequest {
   const input = typeof raw.input === 'string' ? [raw.input] : raw.input;
   const valid = Array.isArray(input) && input.length > 0 && input.length <= MAX_EMBEDDING_INPUTS
     && input.every(text => typeof text === 'string' && text.length > 0);
@@ -486,7 +537,7 @@ const REQUEST_KINDS = { chat: chatRequestOf, completion: completionRequestOf, em
 const frameBytes = value => new TextEncoder().encode(JSON.stringify(JSON.stringify(value))).length;
 
 // The request `raw` describes, in the shared shape, with `raw.kind` saying which kind it is.
-export function inferenceRequest(raw) {
+export function inferenceRequest(raw): InferenceRequest {
   if (!isObject(raw) || !isKeyOf(REQUEST_KINDS, raw.kind)) invalid(`kind must be one of ${Object.keys(REQUEST_KINDS).join(', ')}`);
   const request = REQUEST_KINDS[raw.kind](raw);
   if (frameBytes(request) > MAX_REQUEST_BYTES) invalid(`The request is larger than the ${MAX_REQUEST_BYTES} bytes a node takes`);
@@ -508,7 +559,19 @@ export function inferenceRequest(raw) {
 // answered by a provider it ruled out. Malformed fields throw InvalidRequestError.
 export const MAX_ROUTE_PEERS = 64;
 export const MAX_FALLBACK_MODELS = 8;
-export const DEFAULT_ROUTE = Object.freeze({
+// A request's routing (`routePreferences`), the asker's alone.
+export interface Route {
+  models: readonly string[];
+  sort: string | null;
+  order: readonly string[];
+  only: readonly string[] | null;
+  ignore: readonly string[];
+  allow_fallbacks: boolean;
+  max_price: { input: number | null; output: number | null } | null;
+  quantizations: string[] | null;
+  min_bits_per_weight: number | null;
+}
+export const DEFAULT_ROUTE: Readonly<Route> = Object.freeze({
   models: Object.freeze([]), sort: null, order: Object.freeze([]), only: null, ignore: Object.freeze([]), allow_fallbacks: true, max_price: null, quantizations: null, min_bits_per_weight: null,
 });
 // Peer ids are the first 16 bytes of a SHA-256, in hexadecimal (lib/identity.js).
@@ -532,7 +595,7 @@ const MAX_PRICE_PARTS = { prompt: 'input', completion: 'output' };
 function peerIdsOf(value, what) {
   const valid = Array.isArray(value) && value.length <= MAX_ROUTE_PEERS && value.every(peerId => typeof peerId === 'string' && PEER_ID.test(peerId));
   if (!valid) invalid(`${what} must be a list of at most ${MAX_ROUTE_PEERS} peer ids (32 hexadecimal digits each)`);
-  return [...new Set(value)];
+  return [...new Set<string>(value)];
 }
 
 function sortOf(sort) {
@@ -547,7 +610,7 @@ function sortOf(sort) {
 // each base unit of a token of TOKEN_DECIMALS decimals), read exactly from the number as written and
 // never rounded into a limit the client did not set.
 const MAX_PRICE_TERMS = `per million tokens, above 0 and to ${TOKEN_DECIMALS} decimals at most: each 1 is ${(10 ** TOKEN_DECIMALS).toLocaleString('en-US')} base units of credit`;
-function routeMaxPriceOf(value) {
+function routeMaxPriceOf(value): Route['max_price'] {
   if (!isObject(value)) invalid(`provider.max_price must be { prompt, completion }, ${MAX_PRICE_TERMS}`);
   for (const [field, limit] of Object.entries(value)) {
     if (given(limit) && !isKeyOf(MAX_PRICE_PARTS, field)) invalid('provider.max_price takes prompt and completion only: image and request prices are not supported, since an image is billed as prompt tokens and nothing is priced per request');
@@ -557,7 +620,7 @@ function routeMaxPriceOf(value) {
     const credits = typeof v === 'number' && v > 0 ? toBaseUnits(String(v), TOKEN_DECIMALS) : null;
     return credits ?? invalid(`provider.max_price.prompt and .completion must be ${MAX_PRICE_TERMS}`);
   };
-  return Object.fromEntries(Object.entries(MAX_PRICE_PARTS).map(([field, pricePart]) => [pricePart, part(value[field])]));
+  return Object.fromEntries(Object.entries(MAX_PRICE_PARTS).map(([field, pricePart]) => [pricePart, part(value[field])])) as Route['max_price'];
 }
 
 // The levels a request takes, each once, as OpenRouter writes them. A body is bounded in bytes,
@@ -565,7 +628,7 @@ function routeMaxPriceOf(value) {
 function quantizationsOf(value) {
   const valid = Array.isArray(value) && value.every(level => typeof level === 'string' && QUANTIZATION_LEVELS.includes(level));
   if (!valid) invalid(`provider.quantizations must be a list of ${QUANTIZATION_LEVELS.join(', ')}`);
-  return [...new Set(value)];
+  return [...new Set<string>(value)];
 }
 
 function objectOrNothing(value, what) {
@@ -573,12 +636,12 @@ function objectOrNothing(value, what) {
   return isObject(value) ? value : invalid(`${what} must be an object`);
 }
 
-export function routePreferences(body) {
-  const route = { ...DEFAULT_ROUTE };
+export function routePreferences(body): Route {
+  const route: Route = { ...DEFAULT_ROUTE };
   if (given(body.models)) {
     const valid = Array.isArray(body.models) && body.models.length <= MAX_FALLBACK_MODELS && body.models.every(model => bounded(model, MAX_NAME_LENGTH));
     if (!valid) invalid(`models must be a list of at most ${MAX_FALLBACK_MODELS} model names or ids`);
-    route.models = [...new Set(body.models)];
+    route.models = [...new Set<string>(body.models)];
   }
   const provider = objectOrNothing(body.provider, 'provider');
   for (const [field, value] of Object.entries(provider)) {

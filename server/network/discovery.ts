@@ -11,6 +11,10 @@ import { modelIdOf } from '../engines/engine-registry.ts';
 // is still connecting as an error event: with nobody listening, that event would end the
 // process of a node that is only leaving.
 class RelaySocket extends WebSocket {
+  // ws is plain JavaScript without types: what this class uses of it.
+  declare readyState: number;
+  declare url: string;
+  declare once: (event: string, listener: (error: Error) => void) => this;
   close(...args) {
     if (this.readyState === WebSocket.CONNECTING) {
       this.once('error', error => console.warn(`[discovery] left ${this.url} before it answered: ${error.message}`));
@@ -189,7 +193,7 @@ export async function announcedAddress(event, channel, self) {
 // Returns `report(name, error)`; pass no error when the server did what was asked.
 export function healthLog() {
   const failing = new Set();
-  return (name, error) => {
+  return (name: string, error?: any) => {
     if (!error) {
       if (failing.delete(name)) console.warn(`[discovery] ${name} is working again`);
     } else if (!failing.has(name)) {

@@ -50,13 +50,13 @@ function bump(index, exact, from, to, credits) {
   else index.delete(from);
 }
 
-const NO_EDGES = new Map();
+const NO_EDGES = new Map<string, number>();
 const sum = values => values.reduce((total, value) => total + value, 0);
 
 // Who has served whom how many credits in total.
 export class ServedGraph {
-  #consumers = new Map(); // provider -> consumer -> credits (Number, capped at MAX_SAFE_INTEGER)
-  #providers = new Map(); // consumer -> provider -> credits
+  #consumers = new Map<string, Map<string, number>>(); // provider -> consumer -> credits (Number, capped at MAX_SAFE_INTEGER)
+  #providers = new Map<string, Map<string, number>>(); // consumer -> provider -> credits
   #consumersExact = new Map(); // provider -> consumer -> BigInt credits (exact add/subtract)
   #providersExact = new Map(); // consumer -> provider -> BigInt credits
 
@@ -85,6 +85,12 @@ export class ServedGraph {
   }
 }
 
+interface FlowArc {
+  to: number;
+  capacity: number;
+  twin?: FlowArc;
+}
+
 // Maximum flow by shortest augmenting paths (Edmonds-Karp): O(nodes * arcs^2).
 class FlowNetwork {
   #ids = new Map();
@@ -101,8 +107,8 @@ class FlowNetwork {
   arc(from, to, capacity) {
     if (!(capacity > 0)) return;
     const forward = { to: this.#node(to), capacity };
-    const backward = { to: this.#node(from), capacity: 0, twin: forward };
-    forward.twin = backward;
+    const backward: FlowArc = { to: this.#node(from), capacity: 0, twin: forward };
+    (forward as FlowArc).twin = backward;
     this.#arcs[backward.to].push(forward);
     this.#arcs[forward.to].push(backward);
   }
@@ -138,8 +144,8 @@ class FlowNetwork {
 // `{ peer_id, served, used }`, as its ledger lists them) when given, since a node needs
 // no receipt for what it took part in and a consumer may have withheld one; otherwise
 // from the receipts like every other edge.
-function viewOf(graph, evaluator, accounts) {
-  const own = field => new Map(accounts.filter(a => a[field] > 0 && a.peer_id !== evaluator).map(a => [a.peer_id, a[field]]));
+function viewOf(graph: ServedGraph, evaluator: string, accounts) {
+  const own = (field: string): Map<string, number> => new Map(accounts.filter(a => a[field] > 0 && a.peer_id !== evaluator).map(a => [a.peer_id, a[field]]));
   const served = accounts ? own('served') : graph.servedBy(evaluator);
   const used = accounts ? own('used') : graph.servedTo(evaluator);
   const edge = (from, to) => {
@@ -204,7 +210,7 @@ function subjectSide(view, subject) {
 //   backing:  its service that leads back to the evaluator and is not already spoken for;
 //   standing: backing less what the evaluator has served it. Negative when it owes more than is backed.
 // With no third parties involved, standing equals direct.
-export function standing(graph, evaluator, subject, accounts) {
+export function standing(graph: ServedGraph, evaluator: string, subject, accounts?) {
   const view = viewOf(graph, evaluator, accounts);
   const served = view.served.get(subject) ?? 0;
   const fromEvaluatorSide = evaluatorSide(view, subject);
@@ -213,7 +219,7 @@ export function standing(graph, evaluator, subject, accounts) {
 }
 
 // Credits the evaluator has served that nothing in the served graph returns to it: what it is owed on trust alone.
-export function unbacked(graph, evaluator, accounts) {
+export function unbacked(graph: ServedGraph, evaluator: string, accounts?) {
   const view = viewOf(graph, evaluator, accounts);
   return sum([...view.served.values()]) - returned(view, view.served);
 }
@@ -238,7 +244,7 @@ export function creditLine({ standing: balance, direct }, owedOnTrust, { unconfi
 // receipts say, shown but never ranked on, since peers can sign them for each other
 // at no cost. The evaluator's own row counts everything it has served. Rankings
 // differ between evaluators by design: each sees only what connects to itself.
-export function leaderboard(graph, evaluator, accounts) {
+export function leaderboard(graph: ServedGraph, evaluator: string, accounts?) {
   const view = viewOf(graph, evaluator, accounts);
   const backed = new Map(view.used);
   for (const [creditor, credits] of view.used) {

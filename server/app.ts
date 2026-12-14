@@ -1,3 +1,4 @@
+import type { AddressInfo } from 'node:net';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -55,7 +56,26 @@ const MODERATION_TIMEOUT_MS = 30_000;
 //   setLoginItem(on)  registers the app to start at login; absent where that cannot be done
 // The shell calls `sidecar.shellChanged()` when any of what it reports may have changed.
 // Resolves to { sidecar, url, close }.
-export async function startApp({ dataDir, port, host = '127.0.0.1', settings: initial = {}, ollamaUrl = OLLAMA_URL, hubUrl = HUB_URL, hubCache, replyInactivityMs, countersignTimeoutMs, loadedCheckMs, paymentConfirmationMs, sanctionsRefreshMs, pipelineWorkerCommand = null, hfCacheDir, shell = null }) {
+// What `startApp` takes. Every part but `dataDir` and `port` is optional.
+export interface StartAppOptions {
+  dataDir: string;
+  port: number;
+  host?: string;
+  settings?: Record<string, unknown>;
+  ollamaUrl?: string;
+  hubUrl?: string;
+  hubCache?: any;
+  replyInactivityMs?: number;
+  countersignTimeoutMs?: number;
+  loadedCheckMs?: number;
+  paymentConfirmationMs?: number;
+  sanctionsRefreshMs?: number;
+  pipelineWorkerCommand?: any;
+  hfCacheDir?: string;
+  shell?: any;
+}
+
+export async function startApp({ dataDir, port, host = '127.0.0.1', settings: initial = {}, ollamaUrl = OLLAMA_URL, hubUrl = HUB_URL, hubCache, replyInactivityMs, countersignTimeoutMs, loadedCheckMs, paymentConfirmationMs, sanctionsRefreshMs, pipelineWorkerCommand = null, hfCacheDir, shell = null }: StartAppOptions) {
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
   const identity = await loadOrCreateIdentity(join(dataDir, 'identity.json'));
   const settings = await SettingsStore.open(join(dataDir, 'settings.json'), { secretBox: shell?.secretBox ?? null });
@@ -88,7 +108,7 @@ export async function startApp({ dataDir, port, host = '127.0.0.1', settings: in
   const moderator = createModerator({
     blockedTerms: await loadBlockedTerms(join(dataDir, 'blocked-terms.txt')),
     model: () => settings.get('moderation_model') || null,
-    classify: async (model, messages, { signal } = {}) => {
+    classify: async (model, messages, { signal }: { signal?: AbortSignal } = {}) => {
       const local = registry.find(model);
       if (!local) throw new EngineError(`No engine serves the moderation model "${model}"`);
       const verdict = new Reply();
@@ -142,7 +162,7 @@ export async function startApp({ dataDir, port, host = '127.0.0.1', settings: in
       && sharing.admits()
       && settings.get('dht_bootstrap').length > 0,
     ),
-    isModelUnseeded: ({ repo, name } = {}) => {
+    isModelUnseeded: ({ repo, name }: { repo?: string; name?: string } = {}) => {
       const list = settings.get('unseeded_models') ?? [];
       if (!list.length) return false;
       const lower = new Set(list.map(v => String(v).toLowerCase()));
@@ -227,7 +247,7 @@ export async function startApp({ dataDir, port, host = '127.0.0.1', settings: in
       }).catch(() => {});
     }
     syncBitTorrentSeeds();
-    await new Promise((resolve, reject) => server.once('error', reject).listen(port, host, resolve));
+    await new Promise<void>((resolve, reject) => server.once('error', reject).listen(port, host, resolve));
     // A keyed listener that cannot have its address leaves the rest of the node running; the page says why.
     try {
       await keyListener.listen(settings.get('api_listen'));
@@ -241,7 +261,7 @@ export async function startApp({ dataDir, port, host = '127.0.0.1', settings: in
   }
   return {
     sidecar,
-    url: `http://localhost:${server.address().port}`,
+    url: `http://localhost:${(server.address() as AddressInfo).port}`,
     // Safe to call more than once: every caller waits for the same shutdown.
     close: () => (closing ??= shutDown()),
   };

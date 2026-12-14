@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import type { ServerResponse } from 'node:http';
 import { fileURLToPath } from 'node:url';
 
 import { ACTIVITY_PERIODS } from '../../lib/economy/activity.ts';
@@ -143,6 +144,8 @@ const INFERENCE_ROUTES = {
 const speaksAnthropic = (request, pathname) => pathname === '/v1/messages' || request.headers['anthropic-version'] !== undefined;
 
 class HttpError extends Error {
+  declare status: number;
+  declare details: Record<string, any>;
   constructor(status, message, details = {}) {
     super(message);
     this.status = status;
@@ -266,7 +269,7 @@ function sendJson(response, status, body) {
 // One shared SSE broadcaster per HTTP server: coalesces bursts, serializes state once for all
 // connected pages, enforces a client cap, and drops stalled clients before memory builds up.
 function createStateStream(sidecar) {
-  const clients = new Set();
+  const clients = new Set<ServerResponse>();
   let timer = null;
 
   const flush = () => {
@@ -641,7 +644,7 @@ export function createKeyServer(sidecar) {
 
 // Answers a request that failed, in its API's own error shape, with the status that says why.
 function answerError(request, response, e) {
-  const status = e instanceof HttpError || e instanceof ChatError || e instanceof StarterError || e instanceof ClusterError || e instanceof ApiKeyError || e instanceof TransferError || e instanceof ManagedEngineError ? e.status
+  const status = e instanceof HttpError || e instanceof ChatError || e instanceof StarterError || e instanceof ClusterError || e instanceof ApiKeyError || e instanceof TransferError || e instanceof ManagedEngineError ? (e as { status: number }).status
     : e instanceof InvalidSettingsError || e instanceof GroupError || e instanceof InvalidRequestError ? 400
       // A payments request that cannot be met as things stand, such as accepting a disclosure that is no longer in force.
       : e instanceof PaymentError ? 409 : 500;

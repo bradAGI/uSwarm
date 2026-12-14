@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { cost } from '../../lib/economy/pricing.ts';
 import { countersign, receiptBody, receiptId, signAsProvider } from '../../lib/economy/receipts.ts';
 import { creditLine, leaderboard, standing, unbacked } from '../../lib/economy/standing.ts';
+import type { Ledger } from './ledger.ts';
 
 // How long a consumer has to return a receipt offer with its signature.
 export const COUNTERSIGN_TIMEOUT_MS = 30_000;
@@ -40,9 +41,18 @@ const keyOf = (peerId, jobId) => `${peerId} ${jobId}`;
 // A request is `{ peer: { peerId, publicKey }, jobId, modelId, price, nonce }` and `billed`
 // is what `billedRequest` gave for it: the tokens, which cost what `cost` says at that price. Emits `changed` when an account, a standing or the
 // receipts held change.
+// A request as it is booked: who the other side is, and the terms its receipt names.
+export interface AccountedRequest {
+  peer: { peerId: string; publicKey: string };
+  jobId: string;
+  modelId: string;
+  price: { input: number; output: number };
+  nonce: string;
+}
+
 export class Accounting extends EventEmitter {
   #identity;
-  #ledger;
+  #ledger: Ledger;
   #receipts;
   #settings;
   #bought;
@@ -59,7 +69,14 @@ export class Accounting extends EventEmitter {
 
   // `bought(peerId)` is the credit a peer has bought from this node in settled payments
   // (the payment journal's figure); call `purchased()` whenever it has grown.
-  constructor({ identity, ledger, receipts, settings, bought = () => 0, countersignTimeoutMs = COUNTERSIGN_TIMEOUT_MS }) {
+  constructor({ identity, ledger, receipts, settings, bought = () => 0, countersignTimeoutMs = COUNTERSIGN_TIMEOUT_MS }: {
+    identity: any;
+    ledger: Ledger;
+    receipts: any;
+    settings: any;
+    bought?: (peerId: string) => number;
+    countersignTimeoutMs?: number;
+  }) {
     super();
     this.#identity = identity;
     this.#ledger = ledger;
@@ -162,7 +179,7 @@ export class Accounting extends EventEmitter {
 
   // Books a request this node answered, of a model that may be sold when `forSale`. Resolves
   // to the receipt offer for the consumer to sign, or to null when the amounts make no valid receipt.
-  async served({ peer, jobId, ...terms }, billed, forSale) {
+  async served({ peer, jobId, ...terms }: AccountedRequest, billed, forSale) {
     const credits = cost(billed, terms.price);
     // Booked before anything is awaited: in the turn the reservation is released, so the peer's line never looks longer than it is.
     const booked = this.#book(peer.peerId, { served: credits, payable: forSale ? credits : 0 });
@@ -216,7 +233,7 @@ export class Accounting extends EventEmitter {
   }
 
   // Books a request a peer answered for this node, and notes the receipt this node expects to be offered for it.
-  async used({ peer, jobId, ...terms }, billed) {
+  async used({ peer, jobId, ...terms }: AccountedRequest, billed) {
     const booked = this.#book(peer.peerId, { used: cost(billed, terms.price) });
     const body = this.#bodyOf(peer, this.#identity, terms, billed);
     if (body) {

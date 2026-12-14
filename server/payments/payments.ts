@@ -52,6 +52,7 @@ const AUTHORIZATION_STATE_ABI = parseAbi([
 
 // A payment that was refused. `reason` is a stable code; the message is for people.
 export class PaymentError extends Error {
+  declare reason: string;
   constructor(reason, message) {
     super(message);
     this.reason = reason;
@@ -99,7 +100,8 @@ export function selfFacilitator({ network, rpcUrl, account }) {
     rpcUrls: { default: { http: [rpcUrl] } },
   });
   const client = createWalletClient({ account, chain, transport: http(rpcUrl) }).extend(publicActions);
-  const signer = toFacilitatorEvmSigner({ ...client, address: account.address });
+  // viem's client types need strictNullChecks to be read as an object.
+  const signer = toFacilitatorEvmSigner({ ...(client as any), address: account.address });
   return new x402Facilitator().register(network, new ExactEvmScheme(signer));
 }
 
@@ -164,12 +166,13 @@ export async function findSettlement({ rpcUrl, network, asset, from, to, value, 
 // Whether the EIP-3009 transfer authorization `nonce` of `from` has already been used on chain.
 export async function authorizationUsed({ rpcUrl, network, asset, from, nonce }) {
   const client = await clientFor(rpcUrl, network);
+  // viem's parameter types need strictNullChecks: under strict: false they ask for authorizationList.
   return Boolean(await client.readContract({
     address: asset,
     abi: AUTHORIZATION_STATE_ABI,
     functionName: 'authorizationState',
     args: [from, nonce],
-  }));
+  } as any));
 }
 
 const journalKey = ({ direction, wallet, nonce, network = '', asset = '' }) =>
@@ -399,7 +402,7 @@ export class PaymentProvider {
     if (!isPaymentPayloadV2(payload)) throw new PaymentError('malformed', 'Not an x402 v2 payment payload');
     const { credits, peerId } = parseResource(payload.resource);
     if (peerId !== this.#peerId) throw new PaymentError('wrong_resource', 'The payment is for another provider');
-    const authorization = payload.payload?.authorization;
+    const authorization: any = payload.payload?.authorization;
     if (!authorization || !isAddress(authorization.from) || !isHash(authorization.nonce)
       || !/^\d+$/.test(authorization.value) || !/^\d+$/.test(authorization.validBefore)) {
       throw new PaymentError('malformed', 'The payment carries no transfer authorization');

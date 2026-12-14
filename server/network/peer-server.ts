@@ -11,6 +11,17 @@ import { partyOf } from './party-of.ts';
 const HEX_MODEL_ID = /^[0-9a-f]{64}$/;
 const GENERIC_ENGINE_FAILURE = 'The inference server could not complete the request';
 
+// A peer request an engine here is working on.
+interface ServingJob {
+  session: any;
+  jobId: string;
+  modelId: string;
+  controller: AbortController;
+  sent: any;
+  startedAt: number;
+  firstTextAt: number | null;
+}
+
 // The serving side of the network: answers a peer's `request` from a local engine, within what
 // this node allows. A request is admitted step by step (receipts countersigned, model offered,
 // capabilities, sharing rules, posted price, slots, credit), judged by the content check, served
@@ -38,7 +49,7 @@ export class PeerServer {
   #changed;
   #syncTransferTimer;
   #replyInactivityMs;
-  #serving = new Set(); // { session, jobId, modelId, controller } per peer request an engine is working on
+  #serving = new Set<ServingJob>(); // { session, jobId, modelId, controller } per peer request an engine is working on
 
   constructor({
     settings, accounting, moderator, licenses, cashier, offers, payments, wanted, knownAs, admits, sharesGroupWith, isLive, tellCredit, noteDemand, changed,
@@ -144,7 +155,7 @@ export class PeerServer {
     }
 
     const sent = new Reply();
-    const job = { session, jobId: job_id, modelId: local.model.model_id, controller: new AbortController(), sent, startedAt: Date.now(), firstTextAt: null };
+    const job: ServingJob = { session, jobId: job_id, modelId: local.model.model_id, controller: new AbortController(), sent, startedAt: Date.now(), firstTextAt: null };
     this.#serving.add(job);
     this.#syncTransferTimer();
     this.#changed();

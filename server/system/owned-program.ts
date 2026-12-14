@@ -23,7 +23,7 @@ export class ProgramFailedError extends Error {}
 
 export class OwnedProgram {
   #child;
-  #lines = new Set();
+  #lines = new Set<(line: string) => void>();
   #last = '';
   #exited;
   #killOnExit = () => this.#child.kill();
@@ -135,7 +135,7 @@ const accepts = port => new Promise(resolve => {
 // Resolves once `program` accepts TCP connections on 127.0.0.1:`port`. Some programs say
 // nothing when they start listening, so a connection is tried until one succeeds; rejects
 // with ProgramFailedError if the program ends, is canceled via `signal`, or `timeoutMs` passes first.
-export async function accepting(program, port, { timeoutMs, intervalMs, signal } = {}) {
+export async function accepting(program, port, { timeoutMs, intervalMs, signal }: { timeoutMs?: number; intervalMs?: number; signal?: AbortSignal } = {}) {
   const deadline = Date.now() + timeoutMs;
   let ended = false;
   program.exited.then(() => {
