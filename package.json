@@ -21,6 +21,7 @@
     "test:coverage": "mkdir -p coverage && node --test --experimental-test-coverage --test-coverage-include='lib/**' --test-coverage-include='server/**' --test-coverage-include='desktop/**' --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info tests/js/*.test.js",
     "test:install": "node --test tests/install/*.test.js",
     "test:starter": "node --test tests/starter/*.test.js",
+    "typecheck": "tsc -p .",
     "dist": "electron-builder --publish never"
   },
   "build": {
@@ -88,12 +89,14 @@
     "@nostr-relay/core": "^0.0.41",
     "@nostr-relay/event-repository-sqlite": "^0.0.41",
     "@nostr-relay/validator": "^0.0.41",
+    "@types/node": "^22.20.8",
     "electron": "^45.4.1",
     "electron-builder": "^26.18.0",
     "hardhat": "^3.22.0",
     "openai": "^7.61.0",
     "playwright": "^1.65.1",
-    "solc": "^0.8.39"
+    "solc": "^0.8.39",
+    "typescript": "^5.9.3"
   },
   "dependencies": {
     "@number0/iroh": "^1.2.0",
