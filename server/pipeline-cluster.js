@@ -614,6 +614,109 @@ class RemoteStageClient {
 // either direct stage-to-stage chained ring or star-routed). Supports true continuous GPU
 // micro-batching (OP_FORWARD_BATCH), RTT/bandwidth auto-tuning (PipelineAutoTuner), and
 // adaptive fused speculative decoding.
+const THINK_OPEN_TAGS = ['<think>', '<|thought|>'];
+const THINK_CLOSE_TAGS = ['</think>', '</|thought|>'];
+
+function partialTagSuffixLength(text, tags) {
+  let hold = 0;
+  for (const tag of tags) {
+    const maxLen = Math.min(text.length, tag.length - 1);
+    for (let n = maxLen; n > hold; n--) {
+      if (tag.startsWith(text.slice(text.length - n))) {
+        hold = n;
+        break;
+      }
+    }
+  }
+  return hold;
+}
+
+function findEarliestTag(text, tags) {
+  let bestIdx = -1;
+  let bestTag = '';
+  for (const tag of tags) {
+    const idx = text.indexOf(tag);
+    if (idx !== -1 && (bestIdx === -1 || idx < bestIdx)) {
+      bestIdx = idx;
+      bestTag = tag;
+    }
+  }
+  return bestIdx === -1 ? null : { idx: bestIdx, tag: bestTag };
+}
+
+// Streaming splitter for reasoning models (<think>...</think> or prompts that open <think> before generation).
+export class ThinkingStreamParser {
+  constructor(startsInThinking = false) {
+    this.inThinking = Boolean(startsInThinking);
+    this.pending = '';
+    this.trimLead = false;
+    this.content = '';
+    this.reasoning = '';
+  }
+
+  #takeContent(str) {
+    if (!str) return '';
+    let out = str;
+    if (this.trimLead) {
+      out = out.replace(/^[\r\n]+/, '');
+      if (out.length > 0) this.trimLead = false;
+    }
+    this.content += out;
+    return out;
+  }
+
+  #takeReasoning(str) {
+    if (!str) return '';
+    this.reasoning += str;
+    return str;
+  }
+
+  push(chunk) {
+    if (!chunk) return { content: '', reasoning: '' };
+    this.pending += chunk;
+    let content = '';
+    let reasoning = '';
+    while (this.pending.length > 0) {
+      if (this.inThinking) {
+        const hit = findEarliestTag(this.pending, THINK_CLOSE_TAGS);
+        if (hit) {
+          reasoning += this.#takeReasoning(this.pending.slice(0, hit.idx));
+          this.pending = this.pending.slice(hit.idx + hit.tag.length);
+          this.inThinking = false;
+          this.trimLead = true;
+          continue;
+        }
+        const hold = partialTagSuffixLength(this.pending, THINK_CLOSE_TAGS);
+        reasoning += this.#takeReasoning(this.pending.slice(0, this.pending.length - hold));
+        this.pending = hold ? this.pending.slice(this.pending.length - hold) : '';
+        break;
+      }
+      const hit = findEarliestTag(this.pending, THINK_OPEN_TAGS);
+      if (hit) {
+        content += this.#takeContent(this.pending.slice(0, hit.idx));
+        this.pending = this.pending.slice(hit.idx + hit.tag.length);
+        this.inThinking = true;
+        this.trimLead = false;
+        continue;
+      }
+      const hold = partialTagSuffixLength(this.pending, THINK_OPEN_TAGS);
+      content += this.#takeContent(this.pending.slice(0, this.pending.length - hold));
+      this.pending = hold ? this.pending.slice(this.pending.length - hold) : '';
+      break;
+    }
+    return { content, reasoning };
+  }
+
+  flush() {
+    if (!this.pending) return { content: '', reasoning: '' };
+    const tail = this.pending;
+    this.pending = '';
+    return this.inThinking
+      ? { content: '', reasoning: this.#takeReasoning(tail) }
+      : { content: this.#takeContent(tail), reasoning: '' };
+  }
+}
+
 class PipelineReplica {
   #headWorker;
   #stages; // [{ role: 'local' | 'remote' | 'local-tail', peerId, client, start_layer, end_layer, info }]
@@ -1038,7 +1141,7 @@ class PipelineReplica {
   // Runs one chat completion end-to-end across all stages, automatically coalescing concurrent
   // sessions into batched GPU + TLS/QUIC forward passes (`OP_FORWARD_BATCH`), running Prompt-Lookup
   // N-gram / Tree / Draft speculation, and supporting mid-stream token-history replay failover!
-  async generate({ messages, maxTokens = 256, temperature = 0, topP = 1, seed = null, thinking = null, signal = null, onToken = null, replayPrefixIds = null, onProgress = null }) {
+  async generate({ messages, maxTokens = 256, temperature = 0, topP = 1, seed = null, thinking = null, signal = null, onToken = null, onReasoning = null, replayPrefixIds = null, onProgress = null }) {
     this.#inFlight++;
     const sessionId = randomUUID();
     const useSeed = seed ?? randomInt(1, 0x7fffffff);
@@ -1249,10 +1352,12 @@ class PipelineReplica {
       if (promptPrefixId) this.#recordPrefixEntry(promptPrefixId, promptIds);
 
       const generatedIds = replayPrefixIds?.length ? [...replayPrefixIds] : [];
+      const thinkParser = new ThinkingStreamParser(Boolean(tokRes.meta.starts_in_thinking) && thinking !== false);
       let emittedText = '';
       if (replayPrefixIds?.length) {
         const preDec = await this.#headClient.request(OP_FORWARD, { helper: 'decode', token_ids: replayPrefixIds });
         emittedText = preDec.meta.text ?? '';
+        thinkParser.push(emittedText);
       }
       let pendingDecodeIds = [];
       let finishReason = 'length';
@@ -1263,7 +1368,9 @@ class PipelineReplica {
       const emitDelta = delta => {
         if (!delta) return;
         emittedText += delta;
-        onToken?.(delta);
+        const parsed = thinkParser.push(delta);
+        if (parsed.reasoning) onReasoning?.(parsed.reasoning);
+        if (parsed.content) onToken?.(parsed.content);
       };
 
       const recordNewTokens = newIds => {
@@ -1732,12 +1839,20 @@ class PipelineReplica {
         token_ids: generatedIds,
       });
       const fullText = finalDec.meta.text ?? '';
-      if (onToken && fullText.length > emittedText.length) {
-        onToken(fullText.slice(emittedText.length));
+      if (fullText.length > emittedText.length) {
+        const parsed = thinkParser.push(fullText.slice(emittedText.length));
+        if (parsed.reasoning) onReasoning?.(parsed.reasoning);
+        if (parsed.content) onToken?.(parsed.content);
       }
+      const flushed = thinkParser.flush();
+      if (flushed.reasoning) onReasoning?.(flushed.reasoning);
+      if (flushed.content) onToken?.(flushed.content);
 
-      const decodeSec = Math.max(0.05, (performance.now() - (generatedIds.length > 1 ? tFirstToken : tStart)) / 1000);
-      const tokPerSec = Number((generatedIds.length / decodeSec).toFixed(1));
+      let tokPerSec = null;
+      if (generatedIds.length >= 2) {
+        const decodeSec = Math.max(0.05, (performance.now() - tFirstToken) / 1000);
+        tokPerSec = Number(((generatedIds.length - 1) / decodeSec).toFixed(1));
+      }
       this.#onStats?.({
         tokens_per_second: tokPerSec,
         first_token_ms: firstTokenMs,
@@ -1761,7 +1876,8 @@ class PipelineReplica {
       }
 
       return {
-        text: fullText,
+        text: thinkParser.content,
+        reasoning: thinkParser.reasoning,
         finishReason,
         usage: {
           prompt_tokens: promptIds.length,
@@ -1890,6 +2006,17 @@ function startOpenAiBridge({ modelInfo, getReplicas, awaitRecovery }) {
                 choices: [{ index: 0, delta: { role: 'assistant', content: delta }, finish_reason: null }],
               })}\n\n`);
             },
+            onReasoning: delta => {
+              if (res.writableEnded || controller.signal.aborted) return;
+              ensureSseHeaders();
+              res.write(`data: ${JSON.stringify({
+                id: completionId,
+                object: 'chat.completion.chunk',
+                created,
+                model: modelInfo.modelName,
+                choices: [{ index: 0, delta: { role: 'assistant', reasoning_content: delta }, finish_reason: null }],
+              })}\n\n`);
+            },
           });
           if (!res.writableEnded) {
             ensureSseHeaders();
@@ -1922,7 +2049,7 @@ function startOpenAiBridge({ modelInfo, getReplicas, awaitRecovery }) {
           object: 'chat.completion',
           created,
           model: modelInfo.modelName,
-          choices: [{ index: 0, message: { role: 'assistant', content: result.text }, finish_reason: result.finishReason }],
+          choices: [{ index: 0, message: { role: 'assistant', content: result.text, ...(result.reasoning ? { reasoning_content: result.reasoning } : {}) }, finish_reason: result.finishReason }],
           usage: result.usage,
         }));
         return;
@@ -2015,13 +2142,16 @@ function startCoopOpenAiBridge({ modelName, modelDir = '', headPeerId, network }
           }
           for (;;) {
             const frame = await readIrohFrame(qStream.recv);
-            if (frame.op === OP_FORWARD && frame.meta.delta && streamMode && !res.writableEnded) {
+            if (frame.op === OP_FORWARD && (frame.meta.delta || frame.meta.reasoning_delta) && streamMode && !res.writableEnded) {
+              const deltaObj = { role: 'assistant' };
+              if (frame.meta.reasoning_delta) deltaObj.reasoning_content = frame.meta.reasoning_delta;
+              if (frame.meta.delta) deltaObj.content = frame.meta.delta;
               res.write(`data: ${JSON.stringify({
                 id: completionId,
                 object: 'chat.completion.chunk',
                 created,
                 model: modelName,
-                choices: [{ index: 0, delta: { role: 'assistant', content: frame.meta.delta }, finish_reason: null }],
+                choices: [{ index: 0, delta: deltaObj, finish_reason: null }],
               })}\n\n`);
               continue;
             }
@@ -2046,7 +2176,7 @@ function startCoopOpenAiBridge({ modelName, modelDir = '', headPeerId, network }
                   object: 'chat.completion',
                   created,
                   model: modelName,
-                  choices: [{ index: 0, message: { role: 'assistant', content: frame.meta.text || '' }, finish_reason: frame.meta.finish_reason || 'stop' }],
+                  choices: [{ index: 0, message: { role: 'assistant', content: frame.meta.text || '', ...(frame.meta.reasoning ? { reasoning_content: frame.meta.reasoning } : {}) }, finish_reason: frame.meta.finish_reason || 'stop' }],
                   usage: frame.meta.usage,
                 }));
               }
@@ -2371,9 +2501,15 @@ export class PipelineCluster extends EventEmitter {
               writeIrohFrame(stream.send, OP_FORWARD, { delta }).catch(() => {});
             }
           : null,
+        onReasoning: streamTokens
+          ? reasoning_delta => {
+              writeIrohFrame(stream.send, OP_FORWARD, { reasoning_delta }).catch(() => {});
+            }
+          : null,
       });
       await writeIrohFrame(stream.send, OP_OK, {
         text: result.text,
+        ...(result.reasoning ? { reasoning: result.reasoning } : {}),
         finish_reason: result.finishReason,
         usage: result.usage,
       });
@@ -3550,7 +3686,11 @@ export class PipelineCluster extends EventEmitter {
           initialRttMs: estimatedRingRttMs,
           initialLinkMbps: usedDirectTransport ? 5000 : 180,
           onStats: stats => {
-            this.#lastStats = stats;
+            this.#lastStats = {
+              ...(this.#lastStats ?? {}),
+              ...stats,
+              tokens_per_second: stats.tokens_per_second ?? this.#lastStats?.tokens_per_second ?? null,
+            };
             this.emit('changed');
           },
         }));

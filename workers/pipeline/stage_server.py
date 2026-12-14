@@ -107,6 +107,8 @@ class StageServer:
         self.tail_backend: Optional[Any] = None
         self.tokenizer: Optional[Any] = None
         self.eos_token_ids: set[int] = set()
+        self._think_open_ids: set[int] = set()
+        self._think_close_ids: set[int] = set()
         self.draft_backend: Optional[Any] = None
         self._draft_sessions: dict[str, int] = {}
         # Per-session incremental detokenizer state: sid -> (last_tokens_list, emitted_text_len)
@@ -158,6 +160,26 @@ class StageServer:
             elif ceos is not None:
                 eos.add(int(ceos))
         self.eos_token_ids = eos
+        # Track special thinking boundary token IDs (e.g. Qwen3/Qwen4/DeepSeek-R1 <think> / </think>)
+        # so skip_special_tokens=True does not silently strip </think> and merge reasoning into the answer.
+        unk_id = getattr(tok, "unk_token_id", None)
+        open_ids: set[int] = set()
+        close_ids: set[int] = set()
+        for open_tok, close_tok in (("<think>", "</think>"), ("<|thought|>", "</|thought|>")):
+            try:
+                oid = tok.convert_tokens_to_ids(open_tok)
+                if isinstance(oid, int) and oid >= 0 and oid != unk_id:
+                    open_ids.add(oid)
+            except Exception:
+                pass
+            try:
+                cid = tok.convert_tokens_to_ids(close_tok)
+                if isinstance(cid, int) and cid >= 0 and cid != unk_id:
+                    close_ids.add(cid)
+            except Exception:
+                pass
+        self._think_open_ids = open_ids
+        self._think_close_ids = close_ids
 
     def _tokenize_messages(self, messages: list[dict[str, Any]], thinking: Optional[bool] = None) -> list[int]:
         if self.tokenizer is None:
@@ -182,10 +204,44 @@ class StageServer:
         text = "\n".join(f"{m.get('role', 'user')}: {m.get('content', '')}" for m in messages) + "\nassistant:"
         return [int(x) for x in self.tokenizer.encode(text)]
 
-    def _decode_tokens(self, token_ids: list[int]) -> str:
-        if self.tokenizer is None:
+    def _decode_preserving_think(self, token_ids: list[int]) -> str:
+        if self.tokenizer is None or not token_ids:
             return ""
-        return self.tokenizer.decode(token_ids, skip_special_tokens=True)
+        if not self._think_open_ids and not self._think_close_ids:
+            return self.tokenizer.decode(token_ids, skip_special_tokens=True)
+        parts: list[str] = []
+        run: list[int] = []
+        for tid in token_ids:
+            if tid in self._think_open_ids:
+                if run:
+                    parts.append(self.tokenizer.decode(run, skip_special_tokens=True))
+                    run = []
+                parts.append("<think>")
+            elif tid in self._think_close_ids:
+                if run:
+                    parts.append(self.tokenizer.decode(run, skip_special_tokens=True))
+                    run = []
+                parts.append("</think>")
+            else:
+                run.append(tid)
+        if run:
+            parts.append(self.tokenizer.decode(run, skip_special_tokens=True))
+        return "".join(parts)
+
+    def _prompt_starts_in_thinking(self, prompt_ids: list[int], thinking: Optional[bool] = None) -> bool:
+        if thinking is False or self.tokenizer is None or not prompt_ids:
+            return False
+        tail = prompt_ids[-16:]
+        try:
+            text = self.tokenizer.decode(tail, skip_special_tokens=False)
+        except Exception:
+            text = self._decode_preserving_think(tail)
+        last_open = max(text.rfind("<think>"), text.rfind("<|thought|>"))
+        last_close = max(text.rfind("</think>"), text.rfind("</|thought|>"))
+        return last_open >= 0 and last_open > last_close
+
+    def _decode_tokens(self, token_ids: list[int]) -> str:
+        return self._decode_preserving_think(token_ids)
 
     def _decode_delta(self, session_id: str, new_ids: list[int]) -> str:
         """O(1) incremental UTF-8/SentencePiece-safe detokenizer piggybacked on Stage 0 forward."""
@@ -195,14 +251,14 @@ class StageServer:
         # Keep a small sliding window (last 12 tokens) so subword spaces & multi-byte UTF-8 join cleanly.
         if len(prev_ids) > 12:
             prev_ids = prev_ids[-8:]
-            prev_text = self.tokenizer.decode(prev_ids, skip_special_tokens=True)
+            prev_text = self._decode_preserving_think(prev_ids)
         merged = prev_ids + [int(x) for x in new_ids]
-        full = self.tokenizer.decode(merged, skip_special_tokens=True)
+        full = self._decode_preserving_think(merged)
         # Hold back trailing replacement char (incomplete multi-byte UTF-8 sequence) until next token.
         if full.endswith("\ufffd"):
             self._detok_state[session_id] = (merged, prev_text)
             return ""
-        delta = full[len(prev_text) :] if full.startswith(prev_text) else self.tokenizer.decode(new_ids, skip_special_tokens=True)
+        delta = full[len(prev_text) :] if full.startswith(prev_text) else self._decode_preserving_think(new_ids)
         self._detok_state[session_id] = (merged, full)
         return delta
 
@@ -520,7 +576,8 @@ class StageServer:
                 return OP_OK, {"found": True, "repo_id": found["repo_id"], "vocab_size": found.get("vocab_size")}, b""
             if helper == "tokenize":
                 ids = self._tokenize_messages(meta["messages"], thinking=meta.get("thinking"))
-                return OP_OK, {"token_ids": ids, "eos_token_ids": sorted(self.eos_token_ids)}, b""
+                starts_in_thinking = self._prompt_starts_in_thinking(ids, thinking=meta.get("thinking"))
+                return OP_OK, {"token_ids": ids, "eos_token_ids": sorted(self.eos_token_ids), "starts_in_thinking": starts_in_thinking}, b""
             if helper == "decode":
                 text = self._decode_tokens([int(x) for x in meta.get("token_ids", [])])
                 return OP_OK, {"text": text}, b""

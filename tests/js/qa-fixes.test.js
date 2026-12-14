@@ -5,9 +5,51 @@ import test from 'node:test';
 
 import { _electron as electron } from 'playwright-core';
 
+import { ThinkingStreamParser } from '../../server/pipeline-cluster.js';
 import { ALONE, MODEL, ROOT, request, startKeyedEngine, startNode } from './helpers.js';
 
 const PKG_VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
+
+test('ThinkingStreamParser separates reasoning_content from answer content across split chunks', () => {
+  // Case 1: Prompt already opened <think> (Qwen3 / Qwen4 / DeepSeek-R1 default thinking mode)
+  const p1 = new ThinkingStreamParser(true);
+  let r1 = '';
+  let c1 = '';
+  for (const piece of ['Let me ', 'count words.', '</thi', 'nk>\n\nGreetings ', 'from the uSwarm team!']) {
+    const out = p1.push(piece);
+    r1 += out.reasoning;
+    c1 += out.content;
+  }
+  const f1 = p1.flush();
+  r1 += f1.reasoning;
+  c1 += f1.content;
+  assert.equal(r1, 'Let me count words.');
+  assert.equal(c1, 'Greetings from the uSwarm team!');
+  assert.equal(p1.reasoning, r1);
+  assert.equal(p1.content, c1);
+
+  // Case 2: Model emits explicit <think>...</think> inline
+  const p2 = new ThinkingStreamParser(false);
+  let r2 = '';
+  let c2 = '';
+  for (const piece of ['<thi', 'nk>step 1</th', 'ink>\n4']) {
+    const out = p2.push(piece);
+    r2 += out.reasoning;
+    c2 += out.content;
+  }
+  const f2 = p2.flush();
+  r2 += f2.reasoning;
+  c2 += f2.content;
+  assert.equal(r2, 'step 1');
+  assert.equal(c2, '4');
+
+  // Case 3: Plain non-thinking model with angle brackets
+  const p3 = new ThinkingStreamParser(false);
+  const o3 = p3.push('2 < 3 and 5 > 4');
+  const f3 = p3.flush();
+  assert.equal(o3.reasoning + f3.reasoning, '');
+  assert.equal(o3.content + f3.content, '2 < 3 and 5 > 4');
+});
 
 test('backend QA regressions: one-word discover, CSV filenames, µSwarm invite errors, version in state', async t => {
   const node = await startNode(t, ALONE);
@@ -72,13 +114,13 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
   await page.waitForTimeout(2100);
   assert.deepEqual(pageErrors, [], `unexpected pageerrors after peer ID copy: ${pageErrors.join('; ')}`);
 
-  // Bug 5: Negative Max tokens in closed Options popover must not block Send.
+  // Bug 5 (Pass 1 + Pass 2): Negative Max tokens clamps immediately when closing Options and never blocks Send.
   await page.locator('#chat-options-btn').click();
   await page.locator('#chat-max-tokens').fill('-5');
   await page.locator('#chat-options-btn').click();
+  await page.waitForFunction(() => document.getElementById('chat-max-tokens')?.value === '2048');
   await page.locator('#chat-prompt').fill('hello');
   await page.locator('#chat-send').click();
-  await page.waitForFunction(() => document.getElementById('chat-max-tokens')?.value === '2048');
   await page.waitForFunction(() => document.querySelectorAll('#chat-messages .chat-message').length >= 2);
 
   // Bug 8 & 10: Library row context menu ("Edit ratio cost…") + styled public-override checkbox.
@@ -107,19 +149,20 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
   await page.locator('#paste-magnet-form').waitFor({ state: 'visible' });
   await page.keyboard.press('Escape');
 
-  // Bug 1: GPU Pool rejects invalid model ref without adding to table or localStorage.
+  // Bug 1 & Pass 2 Bug 4: GPU Pool rejects invalid model ref without adding to table/localStorage, and error never leaks to Friends & Devices.
   await page.locator('#nav button[data-view="pool"]').click();
   await page.locator('#pool-add-btn').click();
   await page.locator('#pool-inline-repo').fill('bad repo??');
   await page.locator('#pool-inline-repo').press('Enter');
-  await page.waitForFunction(() => document.getElementById('swarms-status')?.classList.contains('err'));
+  await page.waitForFunction(() => document.getElementById('pool-status')?.classList.contains('err'));
   const storedPool = await page.evaluate(() => localStorage.getItem('sidecar_pool_models_v2') || '');
   assert.ok(!storedPool.includes('bad repo??'), 'invalid repo must not be persisted to localStorage');
   assert.equal(await page.locator('#pool-add-bar').isVisible(), true, 'add bar should stay open on validation error');
   await page.locator('#pool-add-cancel').click();
 
-  // Bug 4: Friends & Devices "Done" closes pairing bar while a 6-digit code is live and stays closed.
+  // Bug 4: Friends & Devices "Done" closes pairing bar while a 6-digit code is live, and pool error did not leak here.
   await page.locator('#nav button[data-view="swarms"]').click();
+  assert.equal((await page.locator('#swarms-status').textContent() ?? '').trim(), '', 'pool error must not leak into Friends & Devices');
   await page.locator('#swarms-tb-connect').click();
   await page.locator('#cluster-show-code').click();
   await page.waitForFunction(() => (document.getElementById('cluster-code')?.textContent || '').trim().length > 0);

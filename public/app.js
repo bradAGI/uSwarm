@@ -505,7 +505,10 @@ function poolNavStatus() {
   const onlineIds = new Set();
   for (const m of state?.cluster?.machines ?? []) if (m.connected) onlineIds.add(m.peer_id);
   for (const peer of state?.peers ?? []) if (peer.gpu_pool) onlineIds.add(peer.peer_id);
-  if (onlineIds.size) return `${onlineIds.size + 1} GPUs`;
+  if (onlineIds.size) {
+    const total = state?.settings?.pipeline_all_cloud ? onlineIds.size : onlineIds.size + 1;
+    return `${total} ${total === 1 ? 'GPU' : 'GPUs'}`;
+  }
   return state?.settings?.pipeline_public_helper ? 'Public' : state?.settings?.pipeline_helper ? 'Ready' : '';
 }
 
@@ -625,6 +628,10 @@ function switchView(view, filter = modelFilter) {
   }
   currentView = view;
   modelFilter = filter === WANTED ? 'all' : filter;
+  for (const id of ['swarms-status', 'pool-status']) {
+    const el = $(id);
+    if (el) { el.textContent = ''; el.className = 'status-msg'; }
+  }
   for (const el of document.querySelectorAll('.view')) el.hidden = el.id !== `view-${view}`;
   for (const el of document.querySelectorAll('#toolbar [data-views]')) el.hidden = !el.dataset.views.split(' ').includes(view);
   syncSearchInput();
@@ -4121,10 +4128,10 @@ const PEER_TABS = {
       ['GPU Pool', poolAction],
       ['Found by', esc(FOUND_BY[peer.found_by] ?? peer.found_by)],
       ['Groups', esc(groups)],
-      ['Served / Used', `${creditsText(peer.served)} served · ${creditsText(peer.used)} used`],
-      ['Standing', `${fmtSigned(peer.standing)} credits`],
-      ['Credit left here', `${creditsText(peer.credit)}${peer.prepaid ? ` · ${creditsText(peer.prepaid)} prepaid` : ''}`],
-      ['You can spend there', peer.credit_to_spend !== null ? creditsText(peer.credit_to_spend) : 'Not reported yet'],
+      ['Served / Used', `${formatCredits(peer.served)} served · ${formatCredits(peer.used)} used (ratio units)`],
+      ['Standing', `${fmtSigned(peer.standing)} ratio units`],
+      ['Priority left here', `${formatCredits(peer.credit)}${peer.prepaid ? ` · ${formatCredits(peer.prepaid)} prepaid` : ''}`],
+      ['Can spend there', peer.credit_to_spend !== null ? formatCredits(peer.credit_to_spend) : 'Not reported yet'],
       ['Performance', peer.success_rate === null && peer.tokens_per_second === null && peer.first_token_ms === null
         ? 'No requests answered yet'
         : `Success ${fmtRate(peer.success_rate)} · Speed ${fmtSpeed(peer.tokens_per_second)} · First token ${fmtSeconds(peer.first_token_ms)}`],
@@ -4961,11 +4968,24 @@ function showModelMenu(open) {
   $('chat-model').setAttribute('aria-expanded', String(open));
 }
 
+function sanitizeMaxTokens() {
+  const field = $('chat-max-tokens');
+  if (!field) return 2048;
+  const rawMax = Math.floor(Number(field.value));
+  const maxTokens = Number.isFinite(rawMax) && rawMax >= 1 ? rawMax : 2048;
+  if (String(maxTokens) !== field.value) field.value = String(maxTokens);
+  return maxTokens;
+}
+
 $('chat-model').addEventListener('click', () => showModelMenu($('model-menu').hidden));
+$('chat-max-tokens').addEventListener('change', sanitizeMaxTokens);
+$('chat-max-tokens').addEventListener('blur', sanitizeMaxTokens);
 $('chat-options-btn').addEventListener('click', e => {
   e.stopPropagation();
   const pop = $('chat-options-pop');
-  pop.hidden = !pop.hidden;
+  const nextHidden = !pop.hidden;
+  if (nextHidden) sanitizeMaxTokens();
+  pop.hidden = nextHidden;
   $('chat-options-btn').setAttribute('aria-expanded', String(!pop.hidden));
 });
 $('model-menu').addEventListener('click', e => {
@@ -4978,6 +4998,7 @@ $('model-menu').addEventListener('click', e => {
 document.addEventListener('click', e => {
   if (!e.target.closest('.picker')) showModelMenu(false);
   if (!e.target.closest('.composer-opt-wrap')) {
+    if (!$('chat-options-pop').hidden) sanitizeMaxTokens();
     $('chat-options-pop').hidden = true;
     $('chat-options-btn').setAttribute('aria-expanded', 'false');
   }
@@ -5086,9 +5107,7 @@ async function requestReply(conversation) {
   }
   // The name goes with the id: a model keeps its name when its file has been read and its id changes.
   Object.assign(conversation, { model_id: model.model_id, model_name: model.name });
-  const rawMax = Math.floor(Number($('chat-max-tokens').value));
-  const maxTokens = Number.isFinite(rawMax) && rawMax >= 1 ? rawMax : 2048;
-  if (String(maxTokens) !== $('chat-max-tokens').value) $('chat-max-tokens').value = String(maxTokens);
+  const maxTokens = sanitizeMaxTokens();
   const body = {
     model: model.model_id, messages: requestMessages(conversation), max_tokens: maxTokens,
     ...(conversation.thinking === false && { reasoning_effort: 'none' }),
@@ -6623,12 +6642,11 @@ function renderCluster() {
 }
 
 function showSwarmsStatus(message, tone) {
-  for (const id of ['swarms-status', 'pool-status']) {
-    const el = $(id);
-    if (!el) continue;
-    el.textContent = message;
-    el.className = `status-msg ${tone}`;
-  }
+  const targetId = currentView === 'pool' ? 'pool-status' : 'swarms-status';
+  const el = $(targetId);
+  if (!el) return;
+  el.textContent = message;
+  el.className = `status-msg ${tone}`;
 }
 
 async function saveCluster(patch, keys = Object.keys(patch)) {
