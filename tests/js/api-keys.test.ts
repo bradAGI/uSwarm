@@ -56,10 +56,10 @@ test('a key admits as many requests a minute as its limit allows, and says when 
   const held = keys.authenticate(key);
   keys.admit(held, NOON);
   keys.admit(held, NOON + 20_000);
-  assert.throws(() => keys.admit(held, NOON + 30_000), e => refused(429)(e) && e.retryAfter === 30);
+  assert.throws(() => keys.admit(held, NOON + 30_000), (e: any) => refused(429)(e) && e.retryAfter === 30);
   // A refused request takes no place in the minute: the first one's leaving makes room.
   keys.admit(held, NOON + 60_000);
-  assert.throws(() => keys.admit(held, NOON + 60_001), e => refused(429)(e) && e.retryAfter === 20);
+  assert.throws(() => keys.admit(held, NOON + 60_001), (e: any) => refused(429)(e) && e.retryAfter === 20);
   // A key without the limit is never paced.
   const free = keys.authenticate((await keys.create({ name: 'free' })).key);
   for (let i = 0; i < 1000; i++) keys.admit(free, NOON);
@@ -77,7 +77,7 @@ test('a key\'s tokens a day are counted by UTC day: once they are spent its requ
   keys.used(id, { prompt_tokens: 10, completion_tokens: 20, credits: 0 }, NOON);
   const midnight = Date.parse('2026-12-03T00:00:00Z');
   for (const asked of [() => keys.admit(held, NOON), () => keys.replyTokensLeft(held, NOON)]) {
-    assert.throws(asked, e => refused(429)(e) && e.retryAfter === (midnight - NOON) / 1000);
+    assert.throws(asked, (e: any) => refused(429)(e) && e.retryAfter === (midnight - NOON) / 1000);
   }
   keys.admit(held, midnight);
   assert.equal(keys.replyTokensLeft(held, midnight), 100);
@@ -128,7 +128,7 @@ test('a key\'s name and limits are checked when it is made, and the keys kept ar
     { name: 'a', limits: { max_price_per_million: -1 } }, { name: 'a', limits: { models: [] } },
     { name: 'a', limits: { models: [3] } }, { name: 'a', limits: { burst: 3 } }, { name: 'a', limits: [] },
   ]) {
-    await assert.rejects(keys.create(bad), refused(400), JSON.stringify(bad));
+    await assert.rejects(keys.create(bad as any), refused(400), JSON.stringify(bad));
   }
   const made = [];
   for (let i = 0; i < MAX_KEYS; i++) made.push(await keys.create({ name: `key ${i}` }));

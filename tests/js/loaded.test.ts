@@ -10,6 +10,7 @@ import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { copyFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -54,7 +55,7 @@ test('llama-server reports its model loaded, a router reports a model it unloade
   const seen = await stateWhen(asker, state => offersOf(state).length === 2);
   const loadedBy = Object.fromEntries(offersOf(seen).map(offer => [offer.peer_id, offer.loaded]));
   assert.deepEqual(loadedBy, { [coldNode.sidecar.peerId]: false, [warmNode.sidecar.peerId]: true });
-  assert.deepEqual(...offersOf(seen).map(offer => offer.price));
+  assert.deepEqual(...(offersOf(seen).map(offer => offer.price) as [unknown, unknown]));
 
   const reply = await request(asker, 'POST', '/v1/chat/completions', { ...CHAT, model: MODEL_ID, mode: 'p2p' });
   assert.equal(reply.status, 200, JSON.stringify(reply.body));
@@ -81,7 +82,7 @@ async function startLister(t, ownedBy) {
     server.closeAllConnections();
   });
   return {
-    url: `http://127.0.0.1:${server.address().port}/v1`,
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`,
     count: () => count,
     async asked(times) {
       while (count < times) await once(server, 'listed');
@@ -91,8 +92,8 @@ async function startLister(t, ownedBy) {
 
 test('an engine that does not say what is loaded is told apart from one that cannot be reached', async t => {
   const silent = await startLister(t, 'radiance');
-  assert.deepEqual(await loadedModels(silent.url), new Map());
-  assert.equal(await loadedModels(`http://127.0.0.1:${await freePort()}/v1`), null);
+  assert.deepEqual(await (loadedModels as any)(silent.url), new Map());
+  assert.equal(await (loadedModels as any)(`http://127.0.0.1:${await freePort()}/v1`), null);
 });
 
 test('an engine that does not say what is loaded is left to sleep between listings, while one that does is asked again and again', { timeout: TIMEOUT_MS }, async t => {
@@ -119,8 +120,8 @@ test('Ollama says which models it holds in memory: none until one is asked, then
   await startUntil(t, 'docker', ['run', '--rm', '--name', container, '-p', `127.0.0.1:${port}:11434`, OLLAMA_IMAGE], 'stderr', 'Listening on');
   await run('docker', ['exec', container, 'ollama', 'pull', OLLAMA_MODEL]);
   const url = `http://127.0.0.1:${port}/v1`;
-  assert.deepEqual(await loadedModels(url), new Map([[OLLAMA_MODEL, false]]));
+  assert.deepEqual(await (loadedModels as any)(url), new Map([[OLLAMA_MODEL, false]]));
   // Only the load matters here, not what the model says.
-  await new Engine(url).infer(OLLAMA_MODEL, chatRequest(2), { onDelta: () => {} });
-  assert.deepEqual(await loadedModels(url), new Map([[OLLAMA_MODEL, true]]));
+  await new (Engine as any)(url).infer(OLLAMA_MODEL, chatRequest(2), { onDelta: () => {} });
+  assert.deepEqual(await (loadedModels as any)(url), new Map([[OLLAMA_MODEL, true]]));
 });

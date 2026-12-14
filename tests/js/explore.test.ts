@@ -21,7 +21,7 @@ const offer = (peer_id, nickname, output, figures = {}) => ({
 });
 
 // A network model as the state lists it (PeerNetwork.models()).
-const networkModel = (model_id, overrides = {}) => {
+const networkModel = (model_id, overrides: any = {}) => {
   const offers = overrides.offers ?? [offer('p1', 'one', 100)];
   return {
     model_id, name: model_id, fingerprint: null, verified: true, format: 'gguf', bits_per_weight: 4, quantization: null, file_bytes: 1e9, active_bytes: 1e9, context_length: null,

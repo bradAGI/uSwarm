@@ -45,7 +45,7 @@ const sha256 = data => createHash('sha256').update(data).digest('hex');
 const readJson = async path => JSON.parse(await readFile(path, 'utf8'));
 const notLookedUp = reason => ({ status: 'not-looked-up', source: null, url: null, checked_at: null, failure: null, retry_at: null, reason });
 // Nothing at all was read of a model: every field is null, and its license says why it was not looked up.
-const assertNothingRead = (facts, reason, label) => {
+const assertNothingRead = (facts, reason, label?) => {
   assert.equal(facts.source, null, label);
   assert.deepEqual(EVERY_FIELD.filter(field => field !== 'license_check' && facts[field] !== null), [], label);
   assert.deepEqual(facts.license_check, notLookedUp(reason), label);
@@ -56,11 +56,11 @@ const MLX_SNAPSHOT = await findSnapshot(HUB_CACHE, MLX_MODEL);
 const cachedRepos = async () => (await readdir(HUB_CACHE).catch(e => (e.code === 'ENOENT' ? [] : Promise.reject(e))))
   .filter(name => name.startsWith('models--')).map(name => name.slice('models--'.length).replaceAll('--', '/'));
 
-const openFacts = async options => ModelFacts.open(join(await scratchDir(), 'model-facts.json'), options);
+const openFacts = async (options?) => ModelFacts.open(join(await scratchDir(), 'model-facts.json'), options);
 // An address where no engine answers.
 const nowhere = async () => ({ url: `http://127.0.0.1:${await freePort()}/v1` });
 const describedBy = async (facts, engine, name) => (await facts.describe(engine, [name])).get(name);
-const namesOf = engine => new Engine(engine.url).models();
+const namesOf = engine => new (Engine as any)(engine.url).models();
 
 // Describes the models again each time a fingerprint is ready, until none is being worked out.
 async function whenFingerprinted(facts, engine, names) {
@@ -197,7 +197,7 @@ test('a mixture-of-experts file gives the size its engine reads per token, also 
   const dir = await scratchDir();
   const model = join(dir, 'moe.gguf');
   const store = join(dir, 'model-facts.json');
-  const sizes = await writtenGguf(model, {
+  const sizes: any = await writtenGguf(model, {
     metadata: { 'general.architecture': 'moe-test', 'moe-test.expert_count': 4, 'moe-test.expert_used_count': 1 },
     tensors: [['token_embd.weight', 1024], ['blk.0.ffn_gate_exps.weight', 4096], ['blk.0.ffn_down_exps.weight', 4096]],
   });
@@ -291,7 +291,7 @@ test('a llama-server model is fingerprinted by the hash of its file, kept across
   const names = await namesOf(engine);
   assert.deepEqual(names, [path]);
 
-  const [[, first]] = [...await facts.describe(engine, names)];
+  const [[, first]] = [...await (facts as any).describe(engine, names)];
   assert.deepEqual([first.fingerprint, first.hashing], [null, true]);
   assert.deepEqual([...await whenFingerprinted(facts, engine, names)].map(([name, model]) => [name, model.fingerprint]), [[path, MODEL_FINGERPRINT]]);
   const { size, mtimeMs } = await stat(path);
@@ -300,7 +300,7 @@ test('a llama-server model is fingerprinted by the hash of its file, kept across
 
   // A node that restarts reads the saved hash: it has the answer at once, with nothing left to read.
   const restarted = await ModelFacts.open(store);
-  const again = await restarted.describe({ url: `${engine.url}/` }, [...names, 'not-served']);
+  const again = await (restarted as any).describe({ url: `${engine.url}/` }, [...names, 'not-served']);
   assert.deepEqual([...again].map(([name, model]) => [name, model.fingerprint, model.hashing]), [[path, MODEL_FINGERPRINT, false], ['not-served', null, false]]);
 
   // More bytes make it another file, with another hash.
@@ -318,7 +318,7 @@ test('a llama-server model is fingerprinted by the hash of its file, kept across
 });
 
 test('the same file served by two engines under two names has one fingerprint and one id, and another file another', { timeout: TIMEOUT_MS }, async t => {
-  const [plain, aliased] = await Promise.all([ENGINES['llama-server'](t), ENGINES['llama-server'](t, MODEL, { alias: 'stories' })]);
+  const [plain, aliased] = await Promise.all([ENGINES['llama-server'](t), ENGINES['llama-server'](t, MODEL, { alias: 'stories' } as any)]);
   const facts = await openFacts();
   const [byPath, byAlias] = [
     (await whenFingerprinted(facts, plain, [plain.model])).get(plain.model),
@@ -387,7 +387,7 @@ test('a model served from a content-addressed store is fingerprinted by the SHA-
 test('a model card declares the license, and the repository and its revision are the fingerprint', async () => {
   const hubCache = await scratchDir();
   // Front matter as these repositories declare it.
-  const cards = [
+  const cards: any[] = [
     ['bartowski/Qwen_Qwen3-0.6B-GGUF', 'base_model: Qwen/Qwen3-0.6B\nbase_model_relation: quantized', null],
     ['unsloth/GLM-5.3-GGUF', 'base_model:\n- zai-org/GLM-5.3\nlicense: other', { id: 'other', name: null, link: null }],
     ['google/gemma-7b-it', 'license: gemma\nbase_model: google/gemma-7b', { id: 'gemma', name: null, link: null }],
@@ -543,7 +543,7 @@ test('an MLX model is fingerprinted by the repository and the revision the Huggi
   const engine = await ENGINES.mlx(t);
   const revision = (await readFile(join(HUB_CACHE, `models--${MLX_MODEL.replace('/', '--')}`, 'refs', 'main'), 'utf8')).trim();
   const facts = await openFacts();
-  const described = await facts.describe(engine, [MLX_MODEL, 'org/never-downloaded']);
+  const described = await (facts as any).describe(engine, [MLX_MODEL, 'org/never-downloaded']);
   const served = described.get(MLX_MODEL);
 
   assert.deepEqual([served.source, served.format, served.parameters, served.architecture], ['hf-cache', 'safetensors', SMOLLM_PARAMETERS, 'llama']);
@@ -566,7 +566,7 @@ test('an owner states the size of a model whose weights this node cannot read, a
   const [engine, silent] = await Promise.all([ENGINES['llama-server'](t), startKeyedEngine(t, '', 'remote-model')]);
   const facts = await openFacts({ hubCache: await scratchDir() });
   const statedSizes = { [engine.model]: 66e9, [silent.model]: 66e9 };
-  const sizeOf = async (url, name, stated) => {
+  const sizeOf = async (url, name, stated?) => {
     const described = await describedBy(facts, { url, stated: { sizes: stated } }, name);
     return [described.file_bytes, described.size_stated];
   };
@@ -587,7 +587,7 @@ test('an owner states the size of a model whose weights this node cannot read, a
 test('an owner states the quantization of a model whose weights this node cannot read, from a fixed list, and never overrides one it read', { timeout: TIMEOUT_MS }, async t => {
   const [engine, silent] = await Promise.all([ENGINES['llama-server'](t), startKeyedEngine(t, '', 'remote-model')]);
   const facts = await openFacts({ hubCache: await scratchDir() });
-  const quantizationOf = async (url, name, quantizations) => {
+  const quantizationOf = async (url, name, quantizations?) => {
     const described = await describedBy(facts, { url, stated: { quantizations } }, name);
     assertWellFormed(described);
     return [described.quantization, described.quantization_stated];
@@ -611,7 +611,7 @@ test('an owner states the repository a model\'s weights were converted from, whi
   await cachedCard(hubCache, source, 'license: apache-2.0');
   const facts = await openFacts({ hubCache });
   const sources = { [engine.model]: source, [silent.model]: source };
-  const described = (url, name, stated) => describedBy(facts, { url, stated }, name);
+  const described = (url, name, stated?) => describedBy(facts, { url, stated }, name);
 
   const bare = await described(remote, silent.model);
   assert.deepEqual([bare.converted_from, bare.source_stated, bare.source_license], [null, false, null]);
@@ -632,7 +632,7 @@ test('an owner states the repository a model\'s weights were converted from, whi
 
 // A radiance container as rad-convert writes it, in a folder of its own beside the card it was
 // published with, as the owner keeps one on ai-server. Resolves to { dir, path, header }.
-async function radFolder({ card = true, spec = MOE_RAD } = {}) {
+async function radFolder({ card = true, spec = MOE_RAD }: { card?: boolean; spec?: any } = {}) {
   const dir = await realpath(await scratchDir());
   const path = join(dir, 'flash.rad');
   await writtenRad(path, spec);
@@ -708,7 +708,7 @@ test('an engine that names its model file by a path in its container is read thr
     startKeyedEngine(t, '', 'flashnext', MODEL, { root: path }),
   ]);
   const facts = await openFacts({ hubCache: await scratchDir() });
-  const describe = (engine, paths) => describedBy(facts, { url: engine.url, paths }, 'flashnext');
+  const describe = (engine, paths?) => describedBy(facts, { url: engine.url, paths }, 'flashnext');
   const folders = { '/models': dir };
 
   // The container's own path is nothing on this machine until its folder is mapped.
@@ -782,12 +782,12 @@ test('Ollama states the SHA-256 of the weights it holds, the same its registry p
   const engine = { url: `http://127.0.0.1:${port}/v1` };
   assert.deepEqual(await namesOf(engine), [OLLAMA_MODEL]);
 
-  const described = await (await openFacts()).describe(engine, [OLLAMA_MODEL, 'never-pulled:latest']);
+  const described = await (await openFacts() as any).describe(engine, [OLLAMA_MODEL, 'never-pulled:latest']);
   const facts = described.get(OLLAMA_MODEL);
   const published = await fetch(OLLAMA_MANIFEST_URL, { headers: { Accept: OLLAMA_MANIFEST_TYPE } });
   assert.equal(published.status, 200);
   const manifest = Buffer.from(await published.arrayBuffer());
-  const weights = JSON.parse(manifest).layers.find(layer => layer.mediaType === OLLAMA_WEIGHTS_TYPE);
+  const weights = JSON.parse(manifest as any).layers.find(layer => layer.mediaType === OLLAMA_WEIGHTS_TYPE);
 
   // The identity is the weights file alone, so a llama-server that holds the same GGUF serves the same model.
   assert.deepEqual([facts.fingerprint, facts.hashing], [{ kind: 'sha256', value: weights.digest.replace(/^sha256:/, '') }, false]);

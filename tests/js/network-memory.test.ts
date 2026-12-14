@@ -70,7 +70,7 @@ test('a burst of changes is written together, shortly after, without waiting for
       if (filename === basename(path) && await stat(path).then(() => true, () => false)) return;
     }
   })();
-  let observations = NO_OBSERVATIONS;
+  let observations: any = NO_OBSERVATIONS;
   for (let i = 0; i < RECENT_REQUESTS; i++) memory.observe('peer', 'model', observations = afterSuccess(observations, i + 1, 10, i));
   // Nothing is on disk while the burst goes on.
   await assert.rejects(stat(path), { code: 'ENOENT' });

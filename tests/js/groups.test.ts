@@ -12,7 +12,7 @@ import { newIdentity } from './receipt-fixtures.ts';
 
 const OWNER_ONLY = 0o600;
 
-async function openGroups(identity, dir) {
+async function openGroups(identity, dir?) {
   return Groups.open(join(dir ?? await scratchDir(), 'groups.json'), identity);
 }
 
@@ -21,8 +21,8 @@ async function ownerAndFriend() {
   const [ownerId, friendId] = [await newIdentity(), await newIdentity()];
   const owner = await openGroups(ownerId);
   const friend = await openGroups(friendId);
-  const groupId = await owner.create('Team');
-  const invite = await owner.invite(groupId, friendId.peerId);
+  const groupId = await owner.create('Team') as unknown as string;
+  const invite = await owner.invite(groupId, friendId.peerId) as unknown as string;
   return { ownerId, friendId, owner, friend, groupId, invite };
 }
 
@@ -88,7 +88,7 @@ test('groups survive a restart in a file only the owner can read, and leaving on
   const identity = await newIdentity();
   const dir = await scratchDir();
   const groups = await openGroups(identity, dir);
-  const groupId = await groups.create('Family');
+  const groupId = await groups.create('Family') as unknown as string;
   await groups.share(groupId, ['llama3']);
   assert.equal((await stat(join(dir, 'groups.json'))).mode & 0o777, OWNER_ONLY);
   const again = await openGroups(identity, dir);
@@ -137,7 +137,7 @@ function everListed(node) {
 
 // An owner whose node shares the engine's model with a new group, and a friend that joins it
 // by invite. Everything goes through the page's API.
-async function groupOfTwo(t, swarm, engine, ownerSettings = PRIVATE) {
+async function groupOfTwo(t, swarm, engine, ownerSettings: Record<string, unknown> = PRIVATE) {
   const owner = await startNode(t, { ...swarm, ...ownerSettings, engines: [engine.url], nickname: 'owner' });
   const friendDir = await scratchDir();
   const friend = await startNode(t, { ...swarm, ...PRIVATE, nickname: 'friend' }, friendDir);
@@ -158,7 +158,7 @@ test('two members find each other only through their group and trade credit as a
   const { owner, friend, friendDir, groupId } = await groupOfTwo(t, swarm, engine);
   const ownerSaw = everListed(owner);
 
-  const seen = await stateWhen(friend, state => state.network_models.some(model => model.model_id === MODEL_ID));
+  const seen: any = await stateWhen(friend, state => state.network_models.some(model => model.model_id === MODEL_ID));
   assert.deepEqual(peerRow(seen, idOf(owner)).groups, [groupId]);
   assert.deepEqual(seen.groups.map(group => [group.name, group.owner, group.members.every(member => member.is_self || member.connected)]), [['Team', false, true]]);
   const reply = await askPeers(friend);
@@ -172,7 +172,7 @@ test('two members find each other only through their group and trade credit as a
   ]);
 
   // A node that dials the owner where the friend reached it is let go as soon as it has said who it is.
-  const [remembered] = Object.values(JSON.parse(await readFile(join(friendDir, 'peers.json'), 'utf8')));
+  const [remembered]: any[] = Object.values(JSON.parse(await readFile(join(friendDir, 'peers.json'), 'utf8')));
   assert.equal(remembered.peer_id, idOf(owner));
   const dialingDir = await scratchDir();
   await writeFile(join(dialingDir, 'peers.json'), JSON.stringify({ owner: { ...remembered, seen: Date.now() } }));
@@ -220,7 +220,7 @@ test('a node in both the public network and a group serves its group-only model 
   const swarm = network(relay, dht);
   const { owner, friend } = await groupOfTwo(t, swarm, engine, { public_network: true });
   const outsider = await joinAsPeer(t, relay.url);
-  const findOwner = () => [...outsider.links].find(link => link.remotePeerId === idOf(owner));
+  const findOwner = (): any => [...outsider.links].find((link: any) => link.remotePeerId === idOf(owner));
   await outsider.until(findOwner);
   const state = await stateWhen(owner, now => now.peers.length === 2);
   assert.equal(peerRow(state, idOf(friend)).groups.length, 1);
@@ -236,7 +236,7 @@ test('a node in both the public network and a group serves its group-only model 
   assert.equal(await promptTokensRead(engine), before);
   // The member is served, and is never introduced to the public peer.
   assert.equal((await askPeers(friend)).status, 200);
-  assert.ok(![...outsider.links].some(link => link.remotePeerId === idOf(friend)));
+  assert.ok(![...outsider.links].some((link: any) => link.remotePeerId === idOf(friend)));
 });
 
 test('a model whose license is not known reaches a group member and no stranger on the public network, until its owner overrides that', { timeout: TIMEOUT_MS }, async t => {
@@ -245,7 +245,7 @@ test('a model whose license is not known reaches a group member and no stranger 
   // The fixture declares no license. Its owner shares it publicly as well as with the group.
   const { owner, friend } = await groupOfTwo(t, swarm, engine, { public_network: true, shared_models: [engine.model] });
   const outsider = await joinAsPeer(t, relay.url);
-  const findOwner = () => [...outsider.links].find(link => link.remotePeerId === idOf(owner));
+  const findOwner = (): any => [...outsider.links].find((link: any) => link.remotePeerId === idOf(owner));
   await outsider.until(findOwner);
   const ownModel = state => state.engines.flatMap(listed => listed.models).find(model => model.model_id === MODEL_ID);
   const before = await stateWhen(owner, now => now.peers.length === 2 && ownModel(now)?.shared);

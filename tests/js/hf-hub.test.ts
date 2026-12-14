@@ -73,7 +73,7 @@ const MLX_LISTED_FILES = ['config.json', 'model.safetensors.index.json', 'tokeni
 const readJson = async path => JSON.parse(await readFile(path, 'utf8'));
 const elapsed = record => Date.parse(record.retry_at) - Date.parse(record.checked_at);
 
-function openCards(t, hub, options) {
+function openCards(t, hub, options?) {
   const cards = new HubCards({ baseUrl: hub.url, enabled: () => true, ...options });
   t.after(() => cards.close());
   return cards;
@@ -97,7 +97,7 @@ async function cachedWithoutCard(cacheDir, { repo, revision }) {
   return join(dir, 'snapshots', revision);
 }
 
-async function openFacts(t, hub, { path, hubCache, enabled = () => true } = {}) {
+async function openFacts(t, hub, { path, hubCache, enabled = () => true }: { path?: string; hubCache?: string; enabled?: () => boolean } = {}) {
   const facts = await ModelFacts.open(path ?? join(await scratchDir(), 'model-facts.json'), { hubCache, lookup: { baseUrl: hub.url, enabled } });
   t.after(() => facts.close());
   return facts;
@@ -205,7 +205,7 @@ test('what was looked up is kept in the facts cache and never asked for again', 
   const first = await settledFacts(facts, target.repo);
   await facts.close();
 
-  const [stored, base] = Object.values((await readJson(path)).lookups);
+  const [stored, base]: any[] = Object.values((await readJson(path)).lookups);
   assert.deepEqual([stored.card, stored.revision, stored.url], [DECLARED['conversion-with-license'].card, target.revision, hub.url + answer.url.slice(HUB_URL.length)]);
   assert.equal(stored.checked_at, first.license_check.checked_at);
   assert.deepEqual([base.card, base.revision, base.url], [BASES['base-agreeing'].card, CURRENT_REVISION, currentCardUrl(hub, 'Qwen/Qwen2.5-0.5B')]);
@@ -217,7 +217,7 @@ test('what was looked up is kept in the facts cache and never asked for again', 
 
 test('a conversion\'s license is compared with what the model it names as its base declares', async t => {
   // The conversion, what its base's card makes of the license, and the permissions that follow.
-  const cases = [
+  const cases: any[] = [
     ['conversion-with-license', 'Qwen/Qwen2.5-0.5B', 'agrees', ['allowed', 'allowed'], LICENSE_TERMS['apache-2.0'].conditions],
     ['relabeled-forbidding', 'mistralai/Codestral-22B-v0.1', 'conflicting', ['forbidden', 'forbidden'], [...LICENSE_TERMS['apache-2.0'].conditions, ...LICENSE_TERMS.mnpl.conditions]],
     ['relabeled-with-conditions', 'NousResearch/Meta-Llama-3-8B', 'conflicting', ['allowed', 'allowed'], [...LICENSE_TERMS['apache-2.0'].conditions, ...LICENSE_TERMS.llama3.conditions]],
@@ -353,7 +353,7 @@ test('the source an owner states of weights this node cannot read is asked about
   const remote = { url: engine.url.replace('127.0.0.1', '0.0.0.0'), stated: { sources: { flashnext: source } } };
   let enabled = false;
   const facts = await openFacts(t, hub, { hubCache: await scratchDir(), enabled: () => enabled });
-  const described = async () => (await facts.describe(remote, ['flashnext'])).get('flashnext');
+  const described = async (): Promise<any> => (await facts.describe(remote as any, ['flashnext'])).get('flashnext');
 
   assert.deepEqual((await described()).source_license.check, notLookedUp('lookup-off'));
   assert.deepEqual(await hub.seen(), []);
@@ -380,7 +380,7 @@ test('lookups are on until the owner turns them off, and the choice is kept', as
 
 test('a lookup that fails is recorded with its reason and not repeated until its time has come', async t => {
   const elsewhere = await startHubReplay(t);
-  const failures = [
+  const failures: any[] = [
     ['missing-repo', [], /sign-in/],
     ['missing-revision', [], /revision/],
     ['permissive', [{ status: 500, body: 'Internal Error' }], /answered 500/],
@@ -497,7 +497,7 @@ test('a node\'s state says, for every model, what was checked for its license an
   t.after(() => Object.entries(before).forEach(([name, value]) => (value === undefined ? delete process.env[name] : (process.env[name] = value))));
 
   const hub = await startHubReplay(t);
-  const [mlx, gguf, chatless] = await Promise.all([ENGINES.mlx(t), ENGINES['llama-server'](t, MODEL, { alias: 'stories' }), startChatlessEngine(t)]);
+  const [mlx, gguf, chatless] = await Promise.all([ENGINES.mlx(t), ENGINES['llama-server'](t, MODEL, { alias: 'stories' } as any), startChatlessEngine(t)]);
   // The same MLX, by a name the node does not take for this machine, as an engine elsewhere on the network would be.
   const remote = mlx.url.replace('127.0.0.1', 'localhost.');
   const dataDir = await scratchDir();

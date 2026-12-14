@@ -14,7 +14,7 @@ import { newIdentities, newIdentity, signedReceipt } from './receipt-fixtures.ts
 
 // A node as far as receipts go: its store, its gossip, and `changed`, emitted whenever it stores a receipt.
 // `shows(peer, receipt)` is whether it lets a peer see a receipt.
-async function node(shows = () => true) {
+async function node(shows: (peer?, receipt?) => boolean = () => true) {
   const identity = await newIdentity();
   const receipts = await ReceiptStore.open(join(await scratchDir(), 'receipts.jsonl'), identity.peerId);
   const changed = new EventEmitter();
@@ -35,7 +35,7 @@ async function connect(a, b) {
   const sent = new Map([[a, []], [b, []]]);
   const crossed = new EventEmitter();
   const ends = new Map();
-  const end = (self, other) => new Promise(ready => {
+  const end = (self, other) => new Promise<WireSession>(ready => {
     const session = new WireSession({
       identity: self.identity,
       write: frame => ends.get(other).receive(frame),

@@ -32,7 +32,7 @@ test('a model radiance serves from a container in a mapped folder reaches peers 
 
   // A peer sees what the provider read, as its claim: the license by the id the card names, and the listing of the checkpoint it was converted from.
   const consumer = await startNode(t, pinned(relay));
-  const { network_models: [offered], network_listings: [listing] } = await stateWhen(consumer, state => state.network_models.length === 1);
+  const { network_models: [offered], network_listings: [listing] } = await stateWhen(consumer, state => state.network_models.length === 1) as any;
   assert.deepEqual(
     [offered.model_id, offered.fingerprint, offered.license, offered.license_terms.license, offered.quantization, offered.context_length, offered.format, offered.converted_from],
     [own.model_id, fingerprint, 'qwen-community-1.0', 'Qwen Community License 1.0', own.facts.quantization, MOE_RAD.metadata.n_ctx_train, 'rad', SOURCE]);

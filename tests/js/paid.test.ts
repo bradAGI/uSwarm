@@ -7,6 +7,7 @@ import { EventEmitter, once } from 'node:events';
 import { watch } from 'node:fs';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { createServer, request as httpRequest } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 
 import { authorizationTypes } from '@x402/evm';
@@ -87,7 +88,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     }
 
     // A provider that accepts payments and settles them itself, its wallet holding the gas for that.
-    async function provider({ dir, settings = {}, accept = true, timeouts } = {}) {
+    async function provider({ dir, settings = {}, accept = true, timeouts }: { dir?: string; settings?: Record<string, unknown>; accept?: boolean; timeouts?: any } = {}) {
       const node = await startNode(t, {
         ...swarm, ...onChain, ...NO_CREDIT, ...sharing(engine), nickname: 'provider',
         payment_facilitator: 'self', payment_min_sale: 1, ...settings,
@@ -99,7 +100,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     }
 
     // A buyer that pays automatically from a wallet holding `funds`.
-    async function buyer({ dir, settings = {}, funds = 10 * USDC, timeouts } = {}) {
+    async function buyer({ dir, settings = {}, funds = 10 * USDC, timeouts }: { dir?: string; settings?: Record<string, unknown>; funds?: number; timeouts?: any } = {}) {
       const node = await startNode(t, { ...swarm, ...onChain, ...settings }, dir ?? await scratchDir(), timeouts);
       const wallet = await withPayments(node, { pay_automatically: true });
       if (funds) await chain.mint(asset.address, wallet, BigInt(funds));
@@ -143,7 +144,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     assert.equal((await chain.reader.getTransactionReceipt({ hash: purchase.transaction })).status, 'success');
 
     // The request left a receipt like any other, for what was served and not for what was bought.
-    const [served, used] = await Promise.all([seller.node, customer.node].map(node => stateWhen(node, state => state.receipts_held === 1)));
+    const [served, used]: any[] = await Promise.all([seller.node, customer.node].map(node => stateWhen(node, state => state.receipts_held === 1)));
     assert.deepEqual([served.totals, used.totals], [{ served: billed, used: 0 }, { served: 0, used: billed }]);
 
     // The credit bought is kept apart: what is left of it is the buyer's to draw, and its standing is untouched.
@@ -213,7 +214,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     const signedFor = ({ activity: { ledger, receipted } }) => ledger.served + ledger.used > 0 && ledger.served === receipted.served && ledger.used === receipted.used;
 
     for (const [node, other] of [[seller.node, customer.node], [customer.node, seller.node]]) {
-      const state = await stateWhen(node, signedFor);
+      const state: any = await stateWhen(node, signedFor);
       const now = Date.now();
       const wallet = (await request(node, 'GET', '/api/wallet')).body;
       const account = peerRow(state, idOf(other));
@@ -298,7 +299,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     const { key } = (await request(customer.node, 'POST', '/api/keys', { name: 'friend' })).body;
     const keyed = new OpenAI({ baseURL: `${customer.node.sidecar.state().api_keys.listener.url}/v1`, apiKey: key, maxRetries: 0 });
 
-    await assert.rejects(keyed.chat.completions.create({ ...CHAT, model: m.modelId, mode: 'p2p' }), e => e instanceof OpenAI.APIError && e.status === 502 && e.code === 'insufficient_credit');
+    await assert.rejects(keyed.chat.completions.create({ ...CHAT, model: m.modelId, mode: 'p2p' } as any), e => e instanceof OpenAI.APIError && e.status === 502 && e.code === 'insufficient_credit');
     assert.deepEqual([await journalOf(customer.node), await journalOf(seller.node)], [[], []]);
     assert.equal(await m.balance(customer.wallet), BigInt(funds));
 
@@ -378,7 +379,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     const price = suggestedPrice(null);
     const terms = { network: chain.network, asset: m.asset, payTo: wallet.address, maxTimeoutSeconds: 60 };
     // A thousand credits for a thousand base units of USDC.
-    const quoteFor = overrides => ({
+    const quoteFor = (overrides?) => ({
       x402Version: 2,
       resource: { url: `sidecar://${peer.identity.peerId}/credits/1000`, description: '$0.001 of Sidecar credit' },
       accepts: [{
@@ -543,7 +544,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     await stateWhen(customer.node, sells);
 
     // The journal says `settled` once the transfer has settled. The process is killed the moment the file says so.
-    const journaled = new Promise((resolve, reject) => {
+    const journaled = new Promise<void>((resolve, reject) => {
       const watcher = watch(providerDir, (event, file) => {
         if (file !== 'payments.jsonl') return;
         readFile(join(providerDir, file), 'utf8').then(text => {
@@ -586,7 +587,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     const passed = new EventEmitter();
     let silent = false;
     const server = createServer(async (incoming, outgoing) => {
-      const body = Buffer.concat(await Array.fromAsync(incoming)).toString();
+      const body = Buffer.concat(await (Array as any).fromAsync(incoming)).toString();
       if (silent) return;
       const answer = await fetch(chain.rpcUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
       const text = await answer.text();
@@ -602,7 +603,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
       server.closeAllConnections();
       server.close();
     });
-    return { url: `http://127.0.0.1:${server.address().port}`, sent: once(passed, 'sent'), resume: () => { silent = false; } };
+    return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, sent: once(passed, 'sent'), resume: () => { silent = false; } };
   }
 
   test('a provider killed after the transfer settled and before its journal said so finds the transfer on the chain when it is back, and credits the buyer once', async t => {
@@ -664,7 +665,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     }).listen(0, '127.0.0.1');
     await once(publisher, 'listening');
     t.after(() => publisher.close());
-    const source = `http://127.0.0.1:${publisher.address().port}`;
+    const source = `http://127.0.0.1:${(publisher.address() as AddressInfo).port}`;
     const listed = state => state.payments.sanctions;
 
     // Before payments are on nothing is fetched: the list is the one that came with the node.
@@ -826,7 +827,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     assert.ok(pages.every(text => !text.includes(key.slice(2))));
 
     // A page of another origin, a website or another port of this machine, changes nothing here; the node's own page does.
-    const from = (origin, method, path, body) => request(seller.node, method, path, body, { 'Content-Type': 'application/json', Origin: origin });
+    const from = (origin, method, path, body) => request(seller.node, method, path, body, { 'Content-Type': 'application/json', Origin: origin } as any);
     for (const origin of ['https://evil.example', seller.node.url.replace(/\d+$/, '1'), 'null']) {
       assert.equal((await from(origin, 'PUT', '/api/settings', { payment_pay_to: '' })).status, 403, origin);
       assert.equal((await from(origin, 'POST', '/api/wallet/recovery-key', { confirm: true })).status, 403, origin);
@@ -835,7 +836,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     }
     assert.equal((await from(seller.node.url, 'PUT', '/api/settings', { payment_min_sale: 2 })).status, 200);
     // A name rebound to this machine is turned away before anything else is looked at.
-    const rebound = await new Promise((resolve, reject) => {
+    const rebound: any = await new Promise((resolve, reject) => {
       httpRequest(`${seller.node.url}/api/wallet`, { headers: { Host: 'evil.example' } }, resolve).on('error', reject).end();
     });
     rebound.resume();

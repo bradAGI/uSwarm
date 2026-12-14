@@ -68,7 +68,7 @@ test('every starter model is under a license that lets anyone serve it, and noth
   }
   // Licenses with use restrictions, a research-only license, one nobody has read, and none at all: the name decides nothing.
   const restricted = ['gemma', 'llama3.2', 'qwen-research', 'no-such-license', undefined].map(license => ({ name: 'smollm2:135m', license }));
-  assert.deepEqual(offeredModels(restricted), []);
+  assert.deepEqual(offeredModels(restricted as any), []);
 });
 
 test('with no Ollama answering, the node says what is installed and refuses what it cannot do', { timeout: TIMEOUT_MS }, async t => {
@@ -89,7 +89,7 @@ test('with no Ollama answering, the node says what is installed and refuses what
   const { stdout } = await promisify(execFile)('sh', ['-c', 'command -v llama-server']);
   assert.equal(body.other_engines.find(engine => engine.name === 'llama-server').path, stdout.trim());
 
-  const refused = async (path, payload, headers) => {
+  const refused = async (path, payload, headers?) => {
     const reply = await request(node, 'POST', path, payload, headers);
     return reply.status;
   };

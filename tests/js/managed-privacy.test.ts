@@ -4,6 +4,7 @@ import { createHash, generateKeyPairSync } from 'node:crypto';
 import { once } from 'node:events';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
@@ -82,7 +83,7 @@ process.on('SIGTERM', () => srv.close(() => process.exit(0)));
           name: 'llama-b9999-bin-macos-arm64.tar.gz',
           size: archiveBytes.length,
           ...(omitDigest ? {} : { digest: `sha256:${sha256}` }),
-          browser_download_url: `http://127.0.0.1:${server.address().port}/download/llama.tar.gz`,
+          browser_download_url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/download/llama.tar.gz`,
         }],
       }));
       return;
@@ -109,7 +110,7 @@ process.on('SIGTERM', () => srv.close(() => process.exit(0)));
   const makeEngine = dir => new ManagedEngine({
     dataDir: dir,
     modelsDir,
-    releaseApiUrl: `http://127.0.0.1:${server.address().port}/releases/latest`,
+    releaseApiUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/releases/latest`,
     platform: 'darwin',
     arch: 'arm64',
     env: { PATH: '' },
