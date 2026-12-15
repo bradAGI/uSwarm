@@ -4,6 +4,7 @@ import { UNKNOWN_LEVEL } from '../../shared/models/quantization.ts';
 import { catalogCapabilities, catalogQuantizations, DEFAULT_FILTERS, EXPLORE_SORTS, highestOutputPrice, OTHER_LEVEL, SIZE_BUCKETS } from '../../shared/ui/explore.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
 import { getState, update } from '../../store/store.ts';
+import { button } from '../../components/button.ts';
 import { placeMenu } from '../../components/context-menu.ts';
 import { icon } from '../../components/icon.ts';
 import { $, part, setHtml } from '../../components/dom.ts';
@@ -68,7 +69,7 @@ export function renderNetworkFilters() {
   const inUse = $('network-filter-pills').querySelectorAll('[data-active="true"]').length;
   $('network-filters-count').textContent = inUse ? `Filters (${inUse})` : 'Filters';
   part('explore-sorts').html = EXPLORE_SORTS.map(sort =>
-    `<button type="button" data-sort="${sort}" aria-pressed="${!getState().modelView.sort && sort === getState().exploreSort}" title="${EXPLORE_SORT_NAMES[sort][1]}">${EXPLORE_SORT_NAMES[sort][0]}</button>`).join('');
+    button({ label: EXPLORE_SORT_NAMES[sort][0], kind: 'bare', pressed: !getState().modelView.sort && sort === getState().exploreSort, title: EXPLORE_SORT_NAMES[sort][1], data: { sort } })).join('');
 }
 
 export function changeExploreFilters(change) {

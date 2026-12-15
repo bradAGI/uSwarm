@@ -1,4 +1,7 @@
 // What the Models view says about a model: where it runs, its size, format, license, source and the rest.
+import { button } from '../../components/button.ts';
+import { copyButton } from '../../components/copy-button.ts';
+import { checkboxChoice } from '../../components/switch.ts';
 import { icon } from '../../components/icon.ts';
 import { formatCredits } from '../../shared/economy/money.ts';
 import { modelName } from '../../shared/models/model-name.ts';
@@ -57,7 +60,7 @@ export function sizeFact(model) {
   const note = model.size_stated
     ? 'As you stated it. Peers are told this size, which nothing checks, and the suggested price follows from it.'
     : 'Not known to this node, so the price suggested for it is a gigabyte\'s. State the size of its weights to price it, and to show peers, by that size.';
-  return ['Size', `<span class="inline">${field}<button class="btn" data-set-size="${esc(model.name)}">Set</button></span> <span class="muted">${note}</span>`];
+  return ['Size', `<span class="inline">${field}${button({ label: 'Set', data: { setSize: model.name } })}</span> <span class="muted">${note}</span>`];
 }
 
 // The repository a model's weights are a copy of: for a local model the model's own declaration,
@@ -69,7 +72,7 @@ export function sourceFact(model) {
   const note = model.source_stated
     ? 'As you stated it. Peers are told this and nothing verifies it: it puts this model in that repository\'s listing, where it is still billed and spot-checked as itself.'
     : 'Not declared by the model. If you know the Hugging Face repository its weights were converted from, state it to list this model with the other copies of it. Peers are told this and nothing verifies it.';
-  return [['Converted from', `<span class="inline">${field}<button class="btn" data-set-source="${esc(model.name)}">Set</button></span> <span class="muted">${note}</span>`]];
+  return [['Converted from', `<span class="inline">${field}${button({ label: 'Set', data: { setSource: model.name } })}</span> <span class="muted">${note}</span>`]];
 }
 
 // Whether the owner can state how a model's weights are quantized: a model of theirs of which none was read.
@@ -83,7 +86,7 @@ export function quantizationFact(model) {
   const note = model.quantization_stated
     ? 'As you stated it. Peers are told this and nothing verifies it: requests that name quantization levels choose by it.'
     : 'Not read from the model. If you know how its weights are quantized, state it so that requests that name quantization levels can choose it. Peers are told this and nothing verifies it.';
-  return ['Quantization', `<span class="inline"><select id="model-quantization" aria-label="How its weights are quantized">${options}</select><button class="btn" data-set-quantization="${esc(model.name)}">Set</button></span> <span class="muted">${note}</span>`];
+  return ['Quantization', `<span class="inline"><select id="model-quantization" aria-label="How its weights are quantized">${options}</select>${button({ label: 'Set', data: { setQuantization: model.name } })}</span> <span class="muted">${note}</span>`];
 }
 
 // The two parts of a price, with what each is called where the owner sets it.
@@ -95,7 +98,7 @@ export function ownPriceFact(model) {
   const set = getState().node.settings.model_base_prices[model.name] ?? {};
   const fields = PRICE_PARTS.map(([part, label, verb]) =>
     `<span class="muted">${label}</span> <input type="text" inputmode="decimal" id="model-price-${part}" value="${set[part] === undefined ? '' : formatCredits(set[part])}" placeholder="${formatCredits(model.suggested_price[part])}" aria-label="Your base price ${verb} a million tokens, in credits">`).join(' ');
-  return ['Your prices', `<span class="inline">${fields}<button class="btn" data-set-price="${esc(model.name)}">Set</button></span>
+  return ['Your prices', `<span class="inline">${fields}${button({ label: 'Set', data: { setPrice: model.name } })}</span>
     <span class="muted">Credits per million tokens, before demand moves them. Either left empty is the one its size suggests: ${priceText(model.suggested_price)}.</span>`];
 }
 
@@ -194,7 +197,7 @@ export function nameFact(model) {
 // The id its engine serves a model as, where the name shown is another: what the API is asked for, beside the model ID.
 export function servedAsFact(model) {
   const id = modelName(model).served_as;
-  return id ? [['Served as', `<span class="mono">${esc(id)}</span> <button class="chat-action" data-copy="${esc(id)}">Copy</button> <span class="muted">${model.local ? 'the id its engine lists it under' : 'the id its providers list it under'}: the API takes it, or the model ID</span>`]] : [];
+  return id ? [['Served as', `<span class="mono">${esc(id)}</span> ${copyButton(id, { kind: 'inline' })} <span class="muted">${model.local ? 'the id its engine lists it under' : 'the id its providers list it under'}: the API takes it, or the model ID</span>`]] : [];
 }
 
 export function verifiedCell(model) {
@@ -207,7 +210,7 @@ export function verifiedCell(model) {
 // How a model is known for what it is, as rows for the details pane.
 export function identityFacts(model) {
   const fingerprint = model.verified
-    ? `<span class="mono" title="${esc(fullFingerprint(model.fingerprint))}">${esc(shortFingerprint(model.fingerprint))}…</span> <button class="chat-action" data-copy="${esc(fullFingerprint(model.fingerprint))}">Copy</button>`
+    ? `<span class="mono" title="${esc(fullFingerprint(model.fingerprint))}">${esc(shortFingerprint(model.fingerprint))}…</span> ${copyButton(fullFingerprint(model.fingerprint), { kind: 'inline' })}`
     : model.hashing
       ? 'Being read from the file. Until then the model goes by its name.'
       : 'None: nothing states which weights this is, so it goes by its name.';
@@ -320,7 +323,7 @@ export function sharingNote(model) {
 // (`public_override`): offered only where the license neither allows nor forbids it, and never ticked for them.
 export function publicOverrideControl(model) {
   if (!model.local || !shareState(model).overridable) return '';
-  return `<label class="choice"><input type="checkbox" data-public-override="${esc(model.name)}"${model.public_override ? ' checked' : ''}><span class="choice-main"><strong>Offer it on the public network anyway</strong><span>Its license doesn’t clearly allow sharing it with strangers. Turn this on only if you know you have the right to: you are responsible for it, not µSwarm.</span></span></label>`;
+  return checkboxChoice({ label: 'Offer it on the public network anyway', description: 'Its license doesn’t clearly allow sharing it with strangers. Turn this on only if you know you have the right to: you are responsible for it, not µSwarm.', checked: Boolean(model.public_override), data: { publicOverride: model.name } });
 }
 
 // Tells the owner of a copy few peers hold that many hold another one of the same name. Nothing is fetched for them.

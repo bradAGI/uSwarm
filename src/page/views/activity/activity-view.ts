@@ -1,6 +1,6 @@
 // Activity: what the node earned and spent, added up in the page from the rows the node keeps (src/shared/economy/activity.ts).
 import { ACTIVITY_PERIODS, DEFAULT_PERIOD, summarize } from '../../shared/economy/activity.ts';
-import * as client from '../../node-api/client.ts';
+import { activityExportUrl } from '../../node-api/client.ts';
 import { formatCredits } from '../../shared/economy/money.ts';
 import { modelName } from '../../shared/models/model-name.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
@@ -9,6 +9,7 @@ import { creditsText, peerName, usd } from '../../lib/format.ts';
 import { allModels } from '../../store/selectors.ts';
 import { getState } from '../../store/store.ts';
 import { wireTablistKeys } from '../../components/tabs.ts';
+import { button } from '../../components/button.ts';
 import { $, part } from '../../components/dom.ts';
 import { headerCells } from '../../components/data-table.ts';
 import { nameText } from '../models/model-table.ts';
@@ -66,8 +67,8 @@ export function renderActivity() {
   const { totals } = summary;
   // Money appears where payments are on or money has moved: otherwise it is a column of zeros.
   const money = payments.accepting || payments.paying || activity.rows.some(hasMoney);
-  part('activity-periods').html = ACTIVITY_PERIODS.map(days => `<button type="button" data-days="${days}" aria-pressed="${days === activityDays}">${days} days</button>`).join('');
-  $<HTMLAnchorElement>('activity-export').href = client.activityExportUrl(activityDays);
+  part('activity-periods').html = ACTIVITY_PERIODS.map(days => button({ label: `${days} days`, kind: 'bare', pressed: days === activityDays, data: { days } })).join('');
+  $<HTMLAnchorElement>('activity-export').href = activityExportUrl(activityDays);
   const tiles = [
     ['served', formatCredits(totals.served), 'Shared with peers'],
     ['used', formatCredits(totals.used), 'Used from peers'],

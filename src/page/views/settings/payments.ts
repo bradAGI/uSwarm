@@ -7,9 +7,11 @@ import { acceptPaymentDisclosure, fetchBindingStatement, fetchRecoveryKey, fetch
 import { saveSettings } from '../../store/actions/settings.ts';
 import { getState } from '../../store/store.ts';
 import { copyText } from '../../components/copy-button.ts';
+import { stateChip } from '../../components/state-chip.ts';
 import { button } from '../../components/button.ts';
 import { confirmDialog } from '../../components/confirm-dialog.ts';
-import { closeDialog, openDialog } from '../../components/dialog.ts';
+import { openDialog } from '../../components/dialog.ts';
+import { dataTable, plainHeaderCells } from '../../components/data-table.ts';
 import { $, into, part } from '../../components/dom.ts';
 import { statusLine } from '../../components/toast.ts';
 import { formField, textInput } from '../../components/form-field.ts';
@@ -215,13 +217,13 @@ export async function refreshWallet() {
       <td class="fit">${esc(PAYMENT_STATUS[entry.status] ?? entry.status)}</td>
     </tr>`).join('');
   part('wallet-panel').html = `<label for="wallet-balance">Balance</label>
-    <div class="inline"><input type="text" id="wallet-balance" readonly value="${esc(balance)}"><button type="button" class="btn btn-primary" id="wallet-withdraw">Withdraw USDC</button></div>
+    <div class="inline"><input type="text" id="wallet-balance" readonly value="${esc(balance)}">${button({ label: 'Withdraw USDC', kind: 'primary', id: 'wallet-withdraw' })}</div>
     <label for="wallet-address">Address (${esc(networkName)})</label>
-    <div class="inline"><input type="text" id="wallet-address" readonly value="${esc(wallet.address)}"><button type="button" class="btn" id="wallet-copy">Copy</button></div>
+    <div class="inline"><input type="text" id="wallet-address" readonly value="${esc(wallet.address)}">${button({ label: 'Copy', id: 'wallet-copy' })}</div>
     <p class="hint">Send USDC on ${esc(networkName)} to top up (${usd(wallet.earned_usd)} earned · ${usd(wallet.spent_usd)} spent). Tokens sent on any other network are lost.</p>
     <label>Recent payments</label>
-    <div class="recent-payments">${rows ? `<table><thead><tr><th class="fit">When</th><th class="fit"></th><th>Peer</th><th class="fit num" title="In USDC. A payment buys one credit for each 0.01 USDC with the peer paid">Amount</th><th class="fit">Status</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="hint">No USDC payments yet.</p>'}</div>
-    <div class="payment-actions"><a class="btn" id="payments-export" href="${paymentsExportUrl}" download>Export CSV</a><button type="button" class="btn" id="wallet-recovery">Show recovery key</button></div>`;
+    <div class="recent-payments">${rows ? dataTable({ head: plainHeaderCells([{ label: 'When', head: 'fit' }, { label: '', head: 'fit' }, { label: 'Peer' }, { label: 'Amount', head: 'fit num', title: 'In USDC. A payment buys one credit for each 0.01 USDC with the peer paid' }, { label: 'Status', head: 'fit' }]), body: rows }) : '<p class="hint">No USDC payments yet.</p>'}</div>
+    <div class="payment-actions">${button({ label: 'Export CSV', id: 'payments-export', href: paymentsExportUrl, attributes: { download: true } })}${button({ label: 'Show recovery key', id: 'wallet-recovery' })}</div>`;
 }
 
 function showWithdrawModal() {
@@ -239,43 +241,45 @@ function showWithdrawModal() {
     <div class="form withdraw__form">
       ${formField({ id: 'withdraw-to', label: 'Destination address (0x…)', control: textInput({ id: 'withdraw-to', placeholder: '0x…', code: true }) })}
       <label for="withdraw-amount">Amount (USDC)</label>
-      <div class="inline"><input type="text" inputmode="decimal" id="withdraw-amount" placeholder="${esc(balStr)}" spellcheck="false">${button({ label: 'Max', id: 'withdraw-max' })}</div>
+      <div class="inline"><input type="text" inputmode="decimal" id="withdraw-amount" placeholder="${esc(balStr)}" spellcheck="false">${button({ label: 'Max', id: 'withdraw-max', data: { action: 'max' } })}</div>
     </div>
     ${statusLine({ id: 'withdraw-error' })}
     ${statusLine({ id: 'withdraw-ok', tone: 'ok' })}
-    <div class="inline withdraw__actions">${button({ label: 'Send withdrawal', kind: 'primary', id: 'withdraw-confirm' })}${button({ label: 'Close', id: 'withdraw-close' })}</div>` });
-  $('withdraw-close').onclick = closeDialog;
-  $('withdraw-max').onclick = () => { $<HTMLInputElement>('withdraw-amount').value = balStr; };
-  $('withdraw-confirm').onclick = async () => {
-    $('withdraw-error').hidden = true;
-    $('withdraw-ok').hidden = true;
-    const to = $<HTMLInputElement>('withdraw-to').value.trim();
-    const amount = toBaseUnits($<HTMLInputElement>('withdraw-amount').value.trim(), TOKEN_DECIMALS);
-    if (!/^0x[0-9a-fA-F]{40}$/.test(to)) {
-      $('withdraw-error').textContent = 'Enter a valid 0x destination address.';
-      $('withdraw-error').hidden = false;
-      return;
-    }
-    if (!amount || amount <= 0) {
-      $('withdraw-error').textContent = 'Enter an amount of USDC greater than 0.';
-      $('withdraw-error').hidden = false;
-      return;
-    }
-    $<HTMLButtonElement>('withdraw-confirm').disabled = true;
-    $('withdraw-confirm').textContent = 'Sending…';
-    try {
-      const res = await withdraw({ to, amount, confirm: true });
-      $('withdraw-ok').textContent = `Sent ${fromBaseUnits(amount, TOKEN_DECIMALS)} USDC! Tx: ${res.hash.slice(0, 18)}…`;
-      $('withdraw-ok').hidden = false;
-      $('withdraw-confirm').hidden = true;
-      refreshWallet();
-    } catch (err) {
-      $('withdraw-error').textContent = err.message;
-      $('withdraw-error').hidden = false;
-      $<HTMLButtonElement>('withdraw-confirm').disabled = false;
-      $('withdraw-confirm').textContent = 'Send withdrawal';
-    }
-  };
+    <div class="inline withdraw__actions">${button({ label: 'Send withdrawal', kind: 'primary', id: 'withdraw-confirm', data: { action: 'send' } })}${button({ label: 'Close', id: 'withdraw-close', data: { close: true } })}</div>`, actions: {
+    max: () => { $<HTMLInputElement>('withdraw-amount').value = balStr; },
+    send: sendWithdrawal,
+  } });
+}
+
+async function sendWithdrawal() {
+  $('withdraw-error').hidden = true;
+  $('withdraw-ok').hidden = true;
+  const to = $<HTMLInputElement>('withdraw-to').value.trim();
+  const amount = toBaseUnits($<HTMLInputElement>('withdraw-amount').value.trim(), TOKEN_DECIMALS);
+  if (!/^0x[0-9a-fA-F]{40}$/.test(to)) {
+    $('withdraw-error').textContent = 'Enter a valid 0x destination address.';
+    $('withdraw-error').hidden = false;
+    return;
+  }
+  if (!amount || amount <= 0) {
+    $('withdraw-error').textContent = 'Enter an amount of USDC greater than 0.';
+    $('withdraw-error').hidden = false;
+    return;
+  }
+  $<HTMLButtonElement>('withdraw-confirm').disabled = true;
+  $('withdraw-confirm').textContent = 'Sending…';
+  try {
+    const res = await withdraw({ to, amount, confirm: true });
+    $('withdraw-ok').textContent = `Sent ${fromBaseUnits(amount, TOKEN_DECIMALS)} USDC! Tx: ${res.hash.slice(0, 18)}…`;
+    $('withdraw-ok').hidden = false;
+    $('withdraw-confirm').hidden = true;
+    refreshWallet();
+  } catch (err) {
+    $('withdraw-error').textContent = err.message;
+    $('withdraw-error').hidden = false;
+    $<HTMLButtonElement>('withdraw-confirm').disabled = false;
+    $('withdraw-confirm').textContent = 'Send withdrawal';
+  }
 }
 
 export function renderPaymentsStatus() {
@@ -291,8 +295,8 @@ export function renderPayments() {
   const doing = [payments.accepting && 'Earning USDC', payments.paying && 'Auto-paying', payments.awaiting && `${plural(payments.awaiting, 'payment')} unanswered`].filter(Boolean);
   for (const [key, on] of Object.entries(PAYMENT_SWITCHES)) $<HTMLInputElement>(`p-${key}`).checked = payments[on];
   part('payments-banner').html = doing.length
-    ? `<span class="state" data-tone="ok">On</span><span>${esc(doing.join(' · '))}.</span>`
-    : '<span class="state">Optional</span><span><strong>µSwarm runs on free swarm ratio by default</strong> — no wallet or crypto required. Turn on USDC below only if you want to settle credit tabs in USDC or auto-top-up.</span>';
+    ? `${stateChip('On', 'ok')}<span>${esc(doing.join(' · '))}.</span>`
+    : `${stateChip('Optional')}<span><strong>µSwarm runs on free swarm ratio by default</strong> — no wallet or crypto required. Turn on USDC below only if you want to settle credit tabs in USDC or auto-top-up.</span>`;
   const { addresses, refreshed_at: refreshedAt, error } = payments.sanctions;
   $('p-sanctions-note').textContent = `${addresses.toLocaleString()} addresses listed here, ${refreshedAt ? `last fetched ${new Date(refreshedAt).toLocaleString()}` : 'not fetched since the node started'}.`
     + (error ? ` The last fetch failed: ${error}` : '');
@@ -310,22 +314,22 @@ function showRecoveryKey() {
     </div>
     <textarea id="recovery-key" rows="3" readonly hidden></textarea>
     ${statusLine({ id: 'recovery-error' })}
-    <div class="inline">${button({ label: 'Show the key', id: 'recovery-confirm' })}${button({ label: 'Close', kind: 'primary', id: 'recovery-close' })}</div>` });
-  $('recovery-close').onclick = closeDialog;
-  $('recovery-confirm').onclick = async () => {
-    $('recovery-error').hidden = true;
-    $<HTMLButtonElement>('recovery-confirm').disabled = true;
-    try {
-      $<HTMLTextAreaElement>('recovery-key').value = (await fetchRecoveryKey({ confirm: true })).recovery_key;
-      $('recovery-key').hidden = false;
-      $('recovery-confirm').hidden = true;
-    } catch (err) {
-      $('recovery-error').textContent = err.message;
-      $('recovery-error').hidden = false;
-    } finally {
-      $<HTMLButtonElement>('recovery-confirm').disabled = false;
-    }
-  };
+    <div class="inline">${button({ label: 'Show the key', id: 'recovery-confirm', data: { action: 'show' } })}${button({ label: 'Close', kind: 'primary', id: 'recovery-close', data: { close: true } })}</div>`, actions: { show: revealRecoveryKey } });
+}
+
+async function revealRecoveryKey() {
+  $('recovery-error').hidden = true;
+  $<HTMLButtonElement>('recovery-confirm').disabled = true;
+  try {
+    $<HTMLTextAreaElement>('recovery-key').value = (await fetchRecoveryKey({ confirm: true })).recovery_key;
+    $('recovery-key').hidden = false;
+    $('recovery-confirm').hidden = true;
+  } catch (err) {
+    $('recovery-error').textContent = err.message;
+    $('recovery-error').hidden = false;
+  } finally {
+    $<HTMLButtonElement>('recovery-confirm').disabled = false;
+  }
 }
 
 // Wires this view's controls; app.ts calls it once, in page order.

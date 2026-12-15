@@ -1,9 +1,8 @@
 // The Models list's row menu, and deleting a model from this device.
+import { deleteModel, downloadModel } from '../../store/actions/models.ts';
 import { modelName } from '../../shared/models/model-name.ts';
-import * as client from '../../node-api/client.ts';
 import { shareState } from '../../shared/models/model-status.ts';
 import { fmtSize } from '../../lib/format.ts';
-import { deleteModel } from '../../store/actions/models.ts';
 import { receiveNodeState } from '../../store/actions/node.ts';
 import { chatTargetOf, copiesOf, rowKey } from '../../store/selectors.ts';
 import { getState, update } from '../../store/store.ts';
@@ -133,7 +132,7 @@ export function mountRowMenu() {
     if (act === 'chat' && canChatRow(row)) chatWith(chatTargetOf(row));
     else if (act === 'download' && !row.local && !row.listing) {
       modelsPaneControl.expand();
-      modelDownloadAction(client.downloadModel, row.model_id, null);
+      modelDownloadAction(downloadModel, row.model_id, null);
     } else if (act === 'copy-id' || act === 'copy-fp') writeClipboard(item.dataset.val).catch(() => {});
     else if (act === 'api') {
       update({ modelTab: 'api' });

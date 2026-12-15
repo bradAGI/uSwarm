@@ -5,11 +5,14 @@
 import { esc } from '../shared/ui/escape-html.ts';
 import { attrs, classes } from './dom.ts';
 
-export const badge = (text: string, { ok = false, title }: { ok?: boolean; title?: string } = {}) =>
-  `<span${attrs({ class: classes('badge', ok && 'badge-ok'), title })}>${esc(text)}</span>`;
+// `html` is markup another component drew (an icon), drawn before the text.
+export const badge = (text: string, { ok = false, title, html = '' }: { ok?: boolean; title?: string; html?: string } = {}) =>
+  `<span${attrs({ class: classes('badge', ok && 'badge-ok'), title })}>${html}${html && text ? ' ' : ''}${esc(text)}</span>`;
 
-export const tag = (text: string, { tone, title }: { tone?: 'ok' | 'err' | 'live'; title?: string } = {}) =>
-  `<span${attrs({ class: 'tag', 'data-tone': tone, title })}>${esc(text)}</span>`;
+// `html` is markup another component drew (an icon), drawn before the text with a space.
+export const tag = (text: string, { tone, title, html }: { tone?: 'ok' | 'err' | 'live' | 'peer'; title?: string; html?: string } = {}) =>
+  `<span${attrs({ class: 'tag', 'data-tone': tone, title })}>${html ? `${html} ` : ''}${esc(text)}</span>`;
 
-export const chip = (text: string, { tone, title }: { tone?: 'ok' | 'warn'; title?: string } = {}) =>
-  `<span${attrs({ class: 'chip', 'data-tone': tone, title })}>${esc(text)}</span>`;
+// `modifier` names a variant in BEM (`format` is `chip chip--format`).
+export const chip = (text: string, { tone, title, modifier }: { tone?: 'ok' | 'warn'; title?: string; modifier?: string } = {}) =>
+  `<span${attrs({ class: classes('chip', modifier && `chip--${modifier}`), 'data-tone': tone, title })}>${esc(text)}</span>`;

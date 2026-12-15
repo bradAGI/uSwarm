@@ -27,38 +27,36 @@ export function openPasteMagnetDialog() {
       <input type="text" id="paste-magnet-input" placeholder="magnet:?xt=urn:btih:…" spellcheck="false" autocomplete="off" required>
       ${statusLine({ id: 'paste-magnet-err' })}
       <div class="modal-actions">
-        ${button({ label: 'Cancel', id: 'paste-magnet-cancel' })}
+        ${button({ label: 'Cancel', id: 'paste-magnet-cancel', data: { close: true } })}
         ${button({ label: 'Download Model', type: 'submit', kind: 'primary', id: 'paste-magnet-go' })}
       </div>
     </form>
-  ` });
-  const input = $<HTMLInputElement>('paste-magnet-input');
+  `, onSubmit: submitMagnet });
+  $('paste-magnet-input').focus();
+}
+
+async function submitMagnet() {
   const errEl = $('paste-magnet-err');
-  $('paste-magnet-cancel').addEventListener('click', closeDialog);
-  $('paste-magnet-form').addEventListener('submit', async e => {
-    e.preventDefault();
-    const raw = input.value.trim();
-    if (!/^magnet:/i.test(raw)) {
-      errEl.textContent = 'Paste a valid magnet:? link.';
-      errEl.hidden = false;
-      return;
-    }
-    const btn = $<HTMLButtonElement>('paste-magnet-go');
-    btn.disabled = true;
-    btn.textContent = 'Starting…';
-    errEl.hidden = true;
-    try {
-      await pirateFaceDownload({ magnet: raw });
-      closeDialog();
-      switchView('models', 'local');
-    } catch (err) {
-      btn.disabled = false;
-      btn.textContent = 'Download Model';
-      errEl.textContent = err.message;
-      errEl.hidden = false;
-    }
-  });
-  input.focus();
+  const raw = $<HTMLInputElement>('paste-magnet-input').value.trim();
+  if (!/^magnet:/i.test(raw)) {
+    errEl.textContent = 'Paste a valid magnet:? link.';
+    errEl.hidden = false;
+    return;
+  }
+  const btn = $<HTMLButtonElement>('paste-magnet-go');
+  btn.disabled = true;
+  btn.textContent = 'Starting…';
+  errEl.hidden = true;
+  try {
+    await pirateFaceDownload({ magnet: raw });
+    closeDialog();
+    switchView('models', 'local');
+  } catch (err) {
+    btn.disabled = false;
+    btn.textContent = 'Download Model';
+    errEl.textContent = err.message;
+    errEl.hidden = false;
+  }
 }
 
 export function handlePendingLink() {
@@ -66,6 +64,10 @@ export function handlePendingLink() {
   if (!link || !link.id || link.id === lastHandledPendingLinkId) return;
   lastHandledPendingLinkId = link.id;
   const clearLink = () => clearExternalLink(link.id).catch(() => {});
+  const cancelLink = () => {
+    clearLink();
+    closeDialog();
+  };
 
   if (link.kind === 'magnet') {
     const relayBlocked = Boolean(getState().node?.settings?.privacy_relay_only);
@@ -77,13 +79,10 @@ export function handlePendingLink() {
         : '<p class="hint">µSwarm will download verified model files into your Library and never execute remote code.</p>'}
       ${statusLine({ id: 'ext-link-err' })}
       <div class="modal-actions">
-        ${button({ label: 'Cancel', id: 'ext-link-cancel' })}
-        ${relayBlocked ? '' : button({ label: 'Download Model', kind: 'primary', id: 'ext-link-accept' })}
+        ${button({ label: 'Cancel', id: 'ext-link-cancel', data: { action: 'cancel' } })}
+        ${relayBlocked ? '' : button({ label: 'Download Model', kind: 'primary', id: 'ext-link-accept', data: { action: 'accept' } })}
       </div>
-    ` });
-    $('ext-link-cancel').addEventListener('click', () => { clearLink(); closeDialog(); });
-    $('ext-link-accept')?.addEventListener('click', async () => {
-      const btn = $<HTMLButtonElement>('ext-link-accept');
+    `, actions: { cancel: cancelLink, accept: async (btn: HTMLButtonElement) => {
       btn.disabled = true;
       btn.textContent = 'Starting…';
       try {
@@ -98,7 +97,7 @@ export function handlePendingLink() {
         errEl.textContent = err.message;
         errEl.hidden = false;
       }
-    });
+    } } });
     return;
   }
 
@@ -108,13 +107,10 @@ export function handlePendingLink() {
       <p class="hint">Runs locally on this device or automatically pools idle GPU Swarm peers while keeping prompts local.</p>
       ${statusLine({ id: 'ext-link-err' })}
       <div class="modal-actions">
-        ${button({ label: 'Cancel', id: 'ext-link-cancel' })}
-        ${button({ label: 'Start & Chat', html: icon('play'), kind: 'primary', id: 'ext-link-accept' })}
+        ${button({ label: 'Cancel', id: 'ext-link-cancel', data: { action: 'cancel' } })}
+        ${button({ label: 'Start & Chat', html: icon('play'), kind: 'primary', id: 'ext-link-accept', data: { action: 'accept' } })}
       </div>
-    ` });
-    $('ext-link-cancel').addEventListener('click', () => { clearLink(); closeDialog(); });
-    $('ext-link-accept').addEventListener('click', async () => {
-      const btn = $<HTMLButtonElement>('ext-link-accept');
+    `, actions: { cancel: cancelLink, accept: async (btn: HTMLButtonElement) => {
       btn.disabled = true;
       btn.textContent = 'Starting…';
       try {
@@ -132,7 +128,7 @@ export function handlePendingLink() {
         errEl.textContent = err.message;
         errEl.hidden = false;
       }
-    });
+    } } });
   }
 }
 
@@ -149,9 +145,7 @@ export function openShareChooser() {
     <div class="prose"><p>Peers can use the models you tick, and each answer earns you credit. Ticked to begin with are the models whose license is known to allow sharing.</p></div>
     <div class="choices">${rows}</div>
     ${statusLine({ id: 'share-error' })}
-    <div class="inline">${button({ label: 'Share the ticked models', kind: 'primary', id: 'share-confirm' })}${button({ label: 'Cancel', id: 'share-cancel' })}</div>` });
-  $('share-cancel').onclick = closeDialog;
-  $('share-confirm').onclick = async () => {
+    <div class="inline">${button({ label: 'Share the ticked models', kind: 'primary', id: 'share-confirm', data: { action: 'share' } })}${button({ label: 'Cancel', id: 'share-cancel', data: { close: true } })}</div>`, actions: { share: async () => {
     const listed = models.map(model => model.name);
     const ticked = [...$('modal').querySelectorAll<HTMLInputElement>('[data-choose]:checked')].map(box => box.dataset.choose);
     try {
@@ -164,7 +158,7 @@ export function openShareChooser() {
     storage.write(SHARE_CHOSEN_KEY, true);
     closeDialog();
     renderSetup();
-  };
+  } } });
 }
 
 // What earns credit, for an owner whose request was refused for lack of it, with the way to start.
@@ -175,20 +169,17 @@ export function showEarnCredit() {
       <p>Peers extend credit to the nodes that serve them. A peer you answer lets you spend there what your answers earned, and peers that learn of your work from the receipts it signed extend you some credit too.</p>
       <p>Until you have earned some, each peer lets a newcomer spend a small allowance. <strong>Share a model</strong> and leave your node running to earn more.</p>
     </div>
-    <div class="modal-actions">${button({ label: 'Close', id: 'earn-close' })}${models.length ? button({ label: 'Choose what to share', kind: 'primary', id: 'earn-share' }) : button({ label: 'Connect an engine', kind: 'primary', id: 'earn-engine' })}</div>` });
-  $('earn-close').onclick = closeDialog;
-  if (models.length) {
-    $('earn-share').onclick = () => {
+    <div class="modal-actions">${button({ label: 'Close', id: 'earn-close', data: { close: true } })}${models.length ? button({ label: 'Choose what to share', kind: 'primary', id: 'earn-share', data: { action: 'share' } }) : button({ label: 'Connect an engine', kind: 'primary', id: 'earn-engine', data: { action: 'engine' } })}</div>`, actions: {
+    share() {
       closeDialog();
       openShareChooser();
-    };
-  } else {
-    $('earn-engine').onclick = () => {
+    },
+    engine() {
       closeDialog();
       switchView('settings');
       showSettingsSection('engines');
-    };
-  }
+    },
+  } });
 }
 
 // Wires this view's controls; app.ts calls it once, in page order.

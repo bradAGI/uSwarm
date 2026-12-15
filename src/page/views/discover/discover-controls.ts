@@ -1,7 +1,7 @@
 // Discover's controls: search, filters, sorting, tabs, the list and the detail pane.
+import { btIndexDownload, btIndexSync, cancelModelDownload, dismissModelDownload, findModels } from '../../store/actions/models.ts';
+import { startManagedEngine } from '../../store/actions/settings.ts';
 import { DISCOVER_DESCENDING_FIRST, FILES_DESCENDING_FIRST, nextSort } from '../../shared/ui/table-sort.ts';
-import * as client from '../../node-api/client.ts';
-import { btIndexDownload, btIndexSync, findModels } from '../../store/actions/models.ts';
 import { receiveNodeState } from '../../store/actions/node.ts';
 import { addPoolModel } from '../../store/actions/gpu-pool-models.ts';
 import { allModels } from '../../store/selectors.ts';
@@ -130,7 +130,7 @@ export function mountDiscoverControls() {
   });
   $('discover-tbody').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     const cancel = e.target.closest<HTMLElement>('[data-download-cancel]');
-    if (cancel) return modelDownloadAction(client.cancelModelDownload, cancel.dataset.downloadCancel, cancel);
+    if (cancel) return modelDownloadAction(cancelModelDownload, cancel.dataset.downloadCancel, cancel);
     // A model already on this device is opened in the Library, not downloaded again.
     if (e.target.closest('[data-discover-library]')) return switchView('models', 'local');
     const pfMag = e.target.closest<HTMLButtonElement>('[data-discover-pf-magnet]');
@@ -227,9 +227,9 @@ export function mountDiscoverControls() {
     const copy = e.target.closest<HTMLElement>('[data-copy]');
     if (copy) return copyText(copy, copy.dataset.copy);
     const startManaged = e.target.closest<HTMLElement>('[data-managed-start]');
-    if (startManaged) return managedEngineAction(client.startManagedEngine, { model_path: startManaged.dataset.managedStart }, startManaged);
+    if (startManaged) return managedEngineAction(startManagedEngine, { model_path: startManaged.dataset.managedStart }, startManaged);
     const cancel = e.target.closest<HTMLElement>('[data-download-cancel]');
-    if (cancel) return modelDownloadAction(client.cancelModelDownload, cancel.dataset.downloadCancel, cancel);
+    if (cancel) return modelDownloadAction(cancelModelDownload, cancel.dataset.downloadCancel, cancel);
     const dlLimit = e.target.closest<HTMLElement>('[data-dl-speed-limit]');
     if (dlLimit) {
       return promptTorrentLimits(
@@ -247,7 +247,7 @@ export function mountDiscoverControls() {
       return setModelSeeding(dlSeed, match ?? { name: key }, enable);
     }
     const dismiss = e.target.closest<HTMLElement>('[data-download-dismiss]');
-    if (dismiss) return modelDownloadAction(client.dismissModelDownload, dismiss.dataset.downloadDismiss, dismiss);
+    if (dismiss) return modelDownloadAction(dismissModelDownload, dismiss.dataset.downloadDismiss, dismiss);
     const inspectHf = e.target.closest<HTMLElement>('[data-discover-inspect-hf]');
     if (inspectHf) return inspectDiscoverRepo(inspectHf.dataset.discoverInspectHf, getState().discoverRevision, true);
     const retry = e.target.closest<HTMLElement>('[data-discover-retry]');
@@ -272,7 +272,7 @@ export function mountDiscoverControls() {
     if (p2p) return startDiscoverPull({ swarmModelId: p2p.dataset.discoverP2p, button: p2p });
     const runLocal = e.target.closest<HTMLElement>('[data-discover-run]');
     if (runLocal) {
-      managedEngineAction(client.startManagedEngine, { model_path: runLocal.dataset.discoverRun }, runLocal).then(() => {
+      managedEngineAction(startManagedEngine, { model_path: runLocal.dataset.discoverRun }, runLocal).then(() => {
         update({ discoverNotice: 'Model is running on built-in llama-server — ready in Chat and Models.' });
         renderDiscover();
       });

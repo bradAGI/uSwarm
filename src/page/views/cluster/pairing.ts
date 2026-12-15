@@ -1,6 +1,6 @@
 // Connecting the owner's machines into a Cluster: pairing codes, and starting and stopping the cluster.
+import { pairCluster, startCluster, startClusterPairing, stopCluster } from '../../store/actions/gpu-pool.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
-import * as client from '../../node-api/client.ts';
 import { getState, update } from '../../store/store.ts';
 import { $, part } from '../../components/dom.ts';
 import { switchView } from '../shell/sidebar.ts';
@@ -42,7 +42,7 @@ async function pairMachine() {
   const peerId = $<HTMLSelectElement>('cluster-pair-peer').value;
   const code = $<HTMLInputElement>('cluster-pair-code').value.trim();
   if (!peerId || !code) return showStatusMessage('Choose a connected machine and type the code it shows', 'err');
-  await clusterAction(client.pairCluster, { peer_id: peerId, code }, 'Paired');
+  await clusterAction(pairCluster, { peer_id: peerId, code }, 'Paired');
   if (getState().node.settings.own_machines.includes(peerId)) {
     $<HTMLInputElement>('cluster-pair-code').value = '';
     update({ pairDrawerOpen: false });
@@ -71,7 +71,7 @@ export function mountPairing() {
   $('cluster-show-code').addEventListener('click', async () => {
     update({ pairDrawerOpen: true });
     update({ pairDismissedCode: null });
-    await clusterAction(client.startClusterPairing, {});
+    await clusterAction(startClusterPairing, {});
     if (getState().node && !getState().node.settings.pipeline_helper) {
       await saveCluster({ pipeline_helper: true });
     }
@@ -82,8 +82,8 @@ export function mountPairing() {
     e.preventDefault();
     pairMachine();
   });
-  $('cluster-start').addEventListener('click', () => clusterAction(client.startCluster, {}, 'Cluster started'));
-  $('cluster-stop').addEventListener('click', () => clusterAction(client.stopCluster, {}, 'Cluster stopped'));
+  $('cluster-start').addEventListener('click', () => clusterAction(startCluster, {}, 'Cluster started'));
+  $('cluster-stop').addEventListener('click', () => clusterAction(stopCluster, {}, 'Cluster stopped'));
 }
 
 // The pairing half of Friends & Devices' Connect bar: the machines that may be paired, this

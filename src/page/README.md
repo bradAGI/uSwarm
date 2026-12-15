@@ -24,6 +24,13 @@ The rule is that a layer imports only layers below it: `node-api/` and `store/` 
 and never touch the DOM (they use only `fetch`, `EventSource` and `localStorage`). Views never call
 `fetch`, and change the store only through `update()` or an action.
 
+Views reach the node only through `store/actions/`: an action that takes the node's answer into the
+store (`saveSettings`, `startPipeline`), or one of the node's commands that an action module
+re-exports for a view to hand to `sendCommand` or `sendRequest` (`store/actions/node.ts`), which
+take the state the node answers with (`startManagedEngine`, `downloadModel`, `createGroup`). The one
+exception is a link: a view takes the URL of a download the node serves (`activityExportUrl`,
+`paymentsExportUrl`) from `node-api/client.ts` as it is, since building a URL calls nothing.
+
 ## Components
 
 Every button, chip, menu, table header, dialog, tab list, switch and icon starts from one of these;
@@ -32,16 +39,16 @@ escapes every value it writes.
 
 | Module | What it draws | Pattern |
 |---|---|---|
-| `button.ts` | Buttons and links drawn as buttons | [Button](https://www.w3.org/WAI/ARIA/apg/patterns/button/) |
+| `button.ts` | Buttons and links drawn as buttons, with an icon before or after the label; `bare` for a button another pattern styles (a segmented control's option, a list item, a sidebar link) | [Button](https://www.w3.org/WAI/ARIA/apg/patterns/button/) |
 | `copy-button.ts` | A button that copies a text | [Button](https://www.w3.org/WAI/ARIA/apg/patterns/button/) |
 | `icon.ts` | The one set of line icons, decorative inline SVG | [Non-text content](https://www.w3.org/WAI/WCAG22/Understanding/non-text-content) |
-| `dialog.ts` | The one modal dialog | [Dialog (modal)](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/) |
+| `dialog.ts` | The one modal dialog; what its controls do is passed as `actions` (by `data-action`) and `onSubmit`, answered by one listener on `#modal` | [Dialog (modal)](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/) |
 | `confirm-dialog.ts` | A question before something is destroyed, instead of `confirm()` | [Alert dialog](https://www.w3.org/WAI/ARIA/apg/patterns/alertdialog/) |
 | `context-menu.ts` | Row menus, column menus and filter popovers | [Menu button](https://www.w3.org/WAI/ARIA/apg/patterns/menu-button/) |
 | `tabs.ts` | Tab lists tied to their panels, horizontal and vertical (Settings' section list) | [Tabs](https://www.w3.org/WAI/ARIA/apg/patterns/tabs/) |
 | `splitter.ts` | The bar between a list and its detail pane | [Window splitter](https://www.w3.org/WAI/ARIA/apg/patterns/windowsplitter/) |
-| `data-table.ts` | Sortable headers, the columns menu, column widths by drag or keyboard | [Table](https://www.w3.org/WAI/ARIA/apg/patterns/table/), [sortable](https://www.w3.org/WAI/ARIA/apg/patterns/table/examples/sortable-table/) |
-| `switch.ts` | On/off settings | [Switch](https://www.w3.org/WAI/ARIA/apg/patterns/switch/) |
+| `data-table.ts` | Tables (`dataTable`), plain and sortable headers, the columns menu, column widths by drag or keyboard | [Table](https://www.w3.org/WAI/ARIA/apg/patterns/table/), [sortable](https://www.w3.org/WAI/ARIA/apg/patterns/table/examples/sortable-table/) |
+| `switch.ts` | On/off settings, checkbox rows, and a switch after its words (the welcome screen) | [Switch](https://www.w3.org/WAI/ARIA/apg/patterns/switch/) |
 | `disclosure.ts` | Details blocks and show/hide toggles | [Disclosure](https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/) |
 | `tooltip.ts` | A control's description on hover and focus | [Tooltip](https://www.w3.org/WAI/ARIA/apg/patterns/tooltip/) |
 | `form-field.ts` | Labelled inputs with hints | [Labels](https://www.w3.org/WAI/tutorials/forms/labels/) |
@@ -85,7 +92,9 @@ own state would. No module-level `let` is shared between files.
 ## Views
 
 A view module exports its `render…()` functions and one `mount…()` function, which wires its
-controls once. `app.ts` calls the mounts in page order, which keeps the order in which listeners
+controls once: one delegated listener per event on the view's root or pane (`data-` attributes
+name what was clicked), never a listener or an `onclick` on markup a render just drew. A dialog's
+controls go through `actions` (`components/dialog.ts`) the same way. `app.ts` calls the mounts in page order, which keeps the order in which listeners
 were added. Views draw by writing HTML strings into elements; `components/dom.ts` (`part`) skips a
 write that would not change anything.
 

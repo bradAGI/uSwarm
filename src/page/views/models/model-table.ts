@@ -16,6 +16,8 @@ import { columnMenuHtml, columnsGearCell, headerCells } from '../../components/d
 import { tag } from '../../components/badge.ts';
 import { stateChip } from '../../components/state-chip.ts';
 import { titleAttr } from '../../components/tooltip.ts';
+import { button } from '../../components/button.ts';
+import { disclosureButton } from '../../components/disclosure.ts';
 import { $, part } from '../../components/dom.ts';
 import { closeFilterPopovers } from './network-filters.ts';
 import { fmtSpeed, hidePeerColumnMenu } from '../peers/peers-view.ts';
@@ -38,7 +40,7 @@ function shareModeOf(model) {
 function shareCell(model) {
   if (!model.local) return '<span class="muted">—</span>';
   if (model.seeded_only) {
-    if (!model.shareable) return '<span class="state" data-tone="kept">Can’t seed</span>';
+    if (!model.shareable) return stateChip('Can’t seed', 'kept');
     const seedOn = !model.seeding_disabled;
     const globalOff = !getState().node.settings.share_model_files || !getState().node.settings.seed_models_dir;
     const onTitle = globalOff
@@ -48,13 +50,13 @@ function shareCell(model) {
         : 'Seed this model over BitTorrent & P2P';
     const onLabel = seedOn && (model.bt_seed?.active || model.seeding_publicly) ? 'Seeding' : 'Seed';
     return `<span class="share-seg" data-seed-model="${esc(model.name)}" role="group" aria-label="Torrent seeding for ${esc(model.name)}">
-      <button type="button" data-seed-mode="off" aria-pressed="${!seedOn}" title="Stop seeding this model">Off</button>
-      <button type="button" data-seed-mode="on" aria-pressed="${seedOn}" data-tone="${seedOn && !globalOff ? 'ok' : ''}" title="${esc(onTitle)}">${onLabel}</button>
+      ${button({ label: 'Off', kind: 'bare', pressed: !seedOn, title: 'Stop seeding this model', data: { seedMode: 'off' } })}
+      ${button({ label: onLabel, kind: 'bare', pressed: seedOn, title: onTitle, data: { seedMode: 'on', tone: seedOn && !globalOff ? 'ok' : '' } })}
     </span>`;
   }
   const sharing = shareState(model);
   if (sharing.box === null) {
-    return `<span class="state" data-tone="${sharing.tone}"${sharing.reason ? ` title="${esc(sharing.reason)}"` : ''}>${sharing.text}</span>`;
+    return stateChip(sharing.text, sharing.tone, { title: sharing.reason || undefined });
   }
   const mode = shareModeOf(model);
   const canSwarms = (getState().node?.groups?.length ?? 0) > 0 || sharing.overridable || mode === 'swarms';
@@ -65,9 +67,9 @@ function shareCell(model) {
     ? 'License not declared — click to explicitly allow sharing on the public swarm'
     : 'Share on the public swarm and with your private swarms';
   return `<span class="share-seg" data-share-model="${esc(model.name)}" role="group" aria-label="Sharing for ${esc(model.name)}">
-    <button type="button" data-share-mode="off" aria-pressed="${mode === 'off'}">Off</button>
-    <button type="button" data-share-mode="swarms" aria-pressed="${mode === 'swarms'}" data-tone="peer" title="${esc(swarmsTitle)}"${canSwarms ? '' : ' disabled'}>Swarms</button>
-    <button type="button" data-share-mode="public" aria-pressed="${mode === 'public'}" data-tone="ok" title="${esc(pubTitle)}">Public</button>
+    ${button({ label: 'Off', kind: 'bare', pressed: mode === 'off', data: { shareMode: 'off' } })}
+    ${button({ label: 'Swarms', kind: 'bare', pressed: mode === 'swarms', title: swarmsTitle, disabled: !canSwarms, data: { shareMode: 'swarms', tone: 'peer' } })}
+    ${button({ label: 'Public', kind: 'bare', pressed: mode === 'public', title: pubTitle, data: { shareMode: 'public', tone: 'ok' } })}
   </span>`;
 }
 
@@ -79,11 +81,11 @@ export const shareableCopies = row => row.copies.filter(copy => shareState(copy)
 function shareAllCell(row) {
   if (!row.local) return '';
   const copies = shareableCopies(row);
-  if (!copies.length) return '<span class="state" data-tone="kept">Can’t share</span>';
+  if (!copies.length) return stateChip('Can’t share', 'kept');
   const requested = copies.filter(copy => copy.share_requested).length;
   const text = requested === copies.length ? 'All shared' : requested ? `${requested} of ${copies.length} shared` : 'Private';
   const tone = row.copies.some(copy => copy.shared) ? 'ok' : '';
-  return `<label class="share"><input type="checkbox" data-share-group="${esc(row.key)}" aria-label="Share every copy of ${esc(row.listing.name)} with peers"${requested === copies.length ? ' checked' : ''}${requested && requested < copies.length ? ' data-mixed' : ''}><span class="state wide" data-tone="${tone}">${text}</span></label>`;
+  return `<label class="share"><input type="checkbox" data-share-group="${esc(row.key)}" aria-label="Share every copy of ${esc(row.listing.name)} with peers"${requested === copies.length ? ' checked' : ''}${requested && requested < copies.length ? ' data-mixed' : ''}>${stateChip(text, tone, { wide: true })}</label>`;
 }
 
 // A listing of several copies is named by the repository they declare, as a model is by src/shared/models/model-name.ts.
@@ -148,7 +150,7 @@ const MODEL_COLUMNS = [
     cell: (row, child) => {
       const open = openListings.has(row.key);
       const toggle = row.listing && row.local
-        ? `<button type="button" class="disclosure" data-expand="${esc(row.key)}" aria-expanded="${open}" aria-label="${open ? 'Hide' : 'Show'} the copies of ${esc(row.listing.name)}"></button>` : '';
+        ? disclosureButton({ expanded: open, what: `the copies of ${row.listing.name}`, data: { expand: row.key } }) : '';
       const copiesBadge = row.listing && !row.local ? ` ${tag(`${copiesOf(row).length} copies`)}` : '';
       return `<td class="name${child ? ' copy' : ''}" title="${esc(nameText(row))}">${toggle}${nameHtml(row)}${copiesBadge}${rowTransferTag(row)}</td>`;
     },
@@ -197,11 +199,11 @@ const MODEL_COLUMNS = [
     key: 'loaded', label: 'Status', head: 'fit wide', title: 'Whether the model is ready in memory or waiting to load', sort: row => (row.listing ? '' : loadedOf(row).text),
     cell: row => {
       if (row.listing) return '<td class="fit wide"></td>';
-      if (row.local && getState().attention.models.has(row.model_id)) return `<td class="fit wide"><span class="state" data-tone="unverified" title="${esc(getState().attention.models.get(row.model_id))}">Needs check</span></td>`;
+      if (row.local && getState().attention.models.has(row.model_id)) return `<td class="fit wide">${stateChip('Needs check', 'unverified', { title: getState().attention.models.get(row.model_id) })}</td>`;
       const loaded = loadedOf(row);
       const label = loaded.tone === 'warm' ? (row.local ? 'Ready' : 'Online') : loaded.text;
       return loaded.tone
-        ? `<td class="fit wide"><span class="state" data-tone="${loaded.tone === 'warm' ? 'ok' : loaded.tone}" title="${LOADED_NOTES[loaded.tone]}">${esc(label)}</span></td>`
+        ? `<td class="fit wide">${stateChip(label, loaded.tone === 'warm' ? 'ok' : loaded.tone, { title: LOADED_NOTES[loaded.tone] })}</td>`
         : `<td class="fit wide muted" title="${LOADED_NOTES['']}">—</td>`;
     },
   },
@@ -294,7 +296,7 @@ export function renderModelFilters() {
     filters.push({ filter: 'attention', label: 'Needs attention', count: attn, alert: true });
   }
   part('model-filters').html = filters.map(item =>
-    `<button type="button" data-filter="${esc(item.filter)}" aria-pressed="${item.filter === getState().modelFilter}"${item.alert ? ' data-alert="true"' : ''}>${esc(item.label)} <span class="muted">${esc(item.count)}</span></button>`).join('');
+    button({ label: item.label, after: ` <span class="muted">${esc(item.count)}</span>`, kind: 'bare', pressed: item.filter === getState().modelFilter, data: { filter: item.filter, alert: item.alert ? 'true' : null } })).join('');
 }
 
 // Wires this view's controls; app.ts calls it once, in page order.

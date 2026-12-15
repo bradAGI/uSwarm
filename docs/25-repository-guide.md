@@ -420,11 +420,12 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/node-api/events.ts` | The streams the page reads: the pushed state, a starter download, a chat reply |
 | `src/page/store/actions/chat.ts` | Chat actions: re-exports the streamed chat reply |
 | `src/page/store/actions/gpu-pool-models.ts` | Adding models to and removing them from the GPU Pool list |
-| `src/page/store/actions/gpu-pool.ts` | Starting and stopping the pipeline |
-| `src/page/store/actions/models.ts` | Finding, downloading, deleting and sharing models, and the starter model |
+| `src/page/store/actions/gpu-pool.ts` | Starting and stopping the pipeline, its runtime and the RPC cluster, and pairing machines |
+| `src/page/store/actions/groups.ts` | Private groups: making, joining, leaving, inviting, removing members and sharing models with them |
+| `src/page/store/actions/models.ts` | Finding, downloading, deleting and sharing models, model downloads, and the starter model |
 | `src/page/store/actions/node.ts` | Receiving the node's state and sending commands that answer with it |
 | `src/page/store/actions/payments.ts` | Wallet and payment actions |
-| `src/page/store/actions/settings.ts` | Settings, engines, updates and links handed over from outside |
+| `src/page/store/actions/settings.ts` | Settings, engines and the managed engine, API keys, updates and links handed over from outside |
 | `src/page/store/conversations.ts` | The chat's conversations as the page holds them, saved through `storage` |
 | `src/page/store/gpu-pool-models.ts` | The GPU Pool list, kept in this browser |
 | `src/page/store/selectors.ts` | Data derived from the state: all models, model rows, chat targets |
@@ -442,8 +443,8 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/components/confirm-dialog.ts` | Asking one question in the page's own dialog instead of `confirm()` (Alert dialog pattern) |
 | `src/page/components/context-menu.ts` | Menus that float over the page: items, keeping them inside the window, arrow keys (Menu button pattern) |
 | `src/page/components/copy-button.ts` | A button that copies a text and says "Copied" on itself for a moment |
-| `src/page/components/data-table.ts` | Sortable table headers, the columns menu, and column widths by drag or keyboard (Table pattern) |
-| `src/page/components/dialog.ts` | The one modal dialog: its title, focus kept inside, Escape (Dialog pattern) |
+| `src/page/components/data-table.ts` | Tables, plain and sortable headers, the columns menu, and column widths by drag or keyboard (Table pattern) |
+| `src/page/components/dialog.ts` | The one modal dialog: its title, focus kept inside, Escape, and its controls' actions answered by one listener (Dialog pattern) |
 | `src/page/components/disclosure.ts` | Details blocks and show/hide toggle buttons (Disclosure pattern) |
 | `src/page/components/dom.ts` | Finding elements, escaped attributes, the page's one HTML sink behind the Trusted Types policy, and redrawing a part only when it changed |
 | `src/page/components/download-strip.ts` | Progress bars and a running download's bar, words and Cancel |
@@ -452,7 +453,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/components/icon.ts` | The page's one set of line icons, as inline SVG hidden from assistive technology |
 | `src/page/components/splitter.ts` | The bar between a list and its detail pane, by drag or keyboard (Window splitter pattern) |
 | `src/page/components/state-chip.ts` | A status as a word with a colored dot that only repeats it |
-| `src/page/components/switch.ts` | On/off settings as switches, and checkbox rows for a choice among several (Switch pattern) |
+| `src/page/components/switch.ts` | On/off settings as switches, a switch after its words, and checkbox rows for a choice among several (Switch pattern) |
 | `src/page/components/tabs.ts` | Tab lists tied to their panels, horizontal or vertical, with arrow keys (Tabs pattern) |
 | `src/page/components/toast.ts` | Status lines that say how an action went |
 | `src/page/components/tooltip.ts` | Tooltips tied to their control, shown on hover and focus (Tooltip pattern) |
@@ -470,19 +471,28 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/views/discover/discover-controls.ts` | Get Models: search, filters, sorting, tabs and panes |
 | `src/page/views/discover/discover-detail.ts` | Get Models: the selected repository's files, downloads and transfers |
 | `src/page/views/discover/discover-list.ts` | Get Models: the swarm and Hugging Face catalog and its list |
-| `src/page/views/gpu-pool/gpu-pool-view.ts` | GPU Pool: drawing one model across the owner's machines |
+| `src/page/views/gpu-pool/gpu-pool-view.ts` | GPU Pool: drawing the view, one pane after another, from one snapshot |
 | `src/page/views/gpu-pool/legacy-rpc.ts` | GPU Pool › Tuning: the legacy LAN llama.cpp RPC cluster's controls |
 | `src/page/views/gpu-pool/pool-controls.ts` | GPU Pool: saving, starting, stopping, presets and adding models |
+| `src/page/views/gpu-pool/pool-general.ts` | GPU Pool › General: the selected model's piece map and facts |
+| `src/page/views/gpu-pool/pool-gpus.ts` | GPU Pool › GPUs & Layers: each GPU with its layers, and how the engine is doing |
+| `src/page/views/gpu-pool/pool-logger.ts` | GPU Pool › Logger: the pool's milestones |
+| `src/page/views/gpu-pool/pool-memory.ts` | GPU Pool › Memory & Privacy: network, memory cap, privacy and lending |
 | `src/page/views/gpu-pool/pool-models.ts` | GPU Pool: tabs, its model list and local models that can join |
+| `src/page/views/gpu-pool/pool-snapshot.ts` | GPU Pool: what every pane is drawn from, worked out once per drawing |
+| `src/page/views/gpu-pool/pool-table.ts` | GPU Pool: the toolbar and the list of models in the pool |
+| `src/page/views/gpu-pool/pool-tuning.ts` | GPU Pool › Tuning: backend, wire format, draft model and the worker runtime |
 | `src/page/views/groups/groups-view.ts` | Friends & Devices: the public network and private groups with their detail pane |
 | `src/page/views/models/model-facts.ts` | Models: what is said about a model (where it runs, size, format, license, source, price) |
+| `src/page/views/models/model-list-controls.ts` | Models: the list's controls (selection, row menu, keyboard, sharing and seeding switches) |
 | `src/page/views/models/model-entries.ts` | Models: what the owner states about a model in its details pane (size, source, quantization, price), saved per model |
+| `src/page/views/models/model-pane-controls.ts` | Models: the details pane's tabs and controls |
 | `src/page/views/models/model-pane.ts` | Models: the side pane of a selected model (providers, downloads, API snippet) |
 | `src/page/views/models/model-table.ts` | Models: `MODEL_COLUMNS`, sorting, the column menu and sharing cells |
-| `src/page/views/models/models-view.ts` | Models: alerts, rows, selection and controls |
+| `src/page/views/models/models-view.ts` | Models: alerts, rows and selection; mounts the list, pane and starter controls |
 | `src/page/views/models/network-filters.ts` | Models: filters of the models on the network |
 | `src/page/views/models/row-menu.ts` | Models: the row menu, and deleting a model from this device |
-| `src/page/views/models/starter.ts` | Models: the first-model panel through Ollama for a device with none |
+| `src/page/views/models/starter.ts` | Models: the first-model panel through Ollama for a device with none, and its controls |
 | `src/page/views/models/torrent-limits.ts` | Models: per-model seeding switches and BitTorrent speed caps |
 | `src/page/views/models/wanted.ts` | Models: the wanted list, and finding a model on the DHT |
 | `src/page/views/peers/peers-view.ts` | Peers and the leaderboard |
@@ -698,7 +708,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/page/components/confirm-dialog.test.ts` | The question is escaped and the safe answer comes first |
 | `tests/page/components/context-menu.test.ts` | Menu items, menus kept inside the window, and arrow keys |
 | `tests/page/components/copy-button.test.ts` | A copy button carries its text escaped |
-| `tests/page/components/data-table.test.ts` | Sortable headers, the columns button and keyboard column widths |
+| `tests/page/components/data-table.test.ts` | Plain tables, sortable headers, the columns button and keyboard column widths |
 | `tests/page/components/dialog.test.ts` | Dialogs are titled and keep Tab inside |
 | `tests/page/components/disclosure.test.ts` | Details blocks and show/hide toggles say what they hide |
 | `tests/page/components/dom.test.ts` | Escaped attributes and the one HTML sink |

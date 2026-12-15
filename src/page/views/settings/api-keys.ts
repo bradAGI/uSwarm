@@ -1,11 +1,12 @@
 // Settings → API keys.
+import { createApiKey, revokeApiKey, writeSettings } from '../../store/actions/settings.ts';
 import { formatCredits, typedCount, typedCredits } from '../../shared/economy/money.ts';
-import * as client from '../../node-api/client.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
 import { plural } from '../../lib/format.ts';
 import { reloadNodeState, sendRequest } from '../../store/actions/node.ts';
 import { getState } from '../../store/store.ts';
 import { copyText } from '../../components/copy-button.ts';
+import { button } from '../../components/button.ts';
 import { $, part } from '../../components/dom.ts';
 import { AS_SOME_CREDITS, lines } from './setting-readers.ts';
 import { showSettingsStatus } from './settings-form.ts';
@@ -30,7 +31,7 @@ function keyLimitsText({ requests_per_minute: perMinute, tokens_per_day: perDay,
 }
 
 function keyCard(key) {
-  const action = key.revoked ? '<span class="muted">Revoked</span>' : `<button type="button" class="btn" data-key-revoke="${esc(key.id)}">Revoke</button>`;
+  const action = key.revoked ? '<span class="muted">Revoked</span>' : button({ label: 'Revoke', data: { keyRevoke: key.id } });
   return `<section class="group-card" data-key="${esc(key.id)}">
       <div class="group-head"><strong>${esc(key.name)}</strong><span class="muted mono">${esc(key.prefix)}</span><span class="spacer"></span>${action}</div>
       <p class="hint">${esc(keyLimitsText(key.limits))}</p>
@@ -64,7 +65,7 @@ async function keyAction(endpoint, body, done) {
 
 // Wires this view's controls; app.ts calls it once, in page order.
 export function mountApiKeys() {
-  $('k-listen-save').addEventListener('click', () => keyAction(client.putSettings, { api_listen: $<HTMLInputElement>('k-listen').value.trim() }, 'Listening address saved'));
+  $('k-listen-save').addEventListener('click', () => keyAction(writeSettings, { api_listen: $<HTMLInputElement>('k-listen').value.trim() }, 'Listening address saved'));
   $('k-create').addEventListener('click', async () => {
     const typed = {};
     for (const [limit, { read, invalid }] of Object.entries(KEY_NUMBER_LIMITS)) {
@@ -75,7 +76,7 @@ export function mountApiKeys() {
       if (!typed[limit]) return showSettingsStatus(`${document.querySelector(`label[for="k-${limit}"]`).textContent}: ${invalid}`, 'err');
     }
     const models = lines($<HTMLTextAreaElement>('k-models').value);
-    const made = await keyAction(client.createApiKey, { name: $<HTMLInputElement>('k-name').value, limits: { ...typed, ...(models.length && { models }) } }, 'Key created. Copy it now');
+    const made = await keyAction(createApiKey, { name: $<HTMLInputElement>('k-name').value, limits: { ...typed, ...(models.length && { models }) } }, 'Key created. Copy it now');
     $('k-made').hidden = !made;
     $<HTMLInputElement>('k-secret').value = made?.key ?? '';
     if (made) {
@@ -88,7 +89,7 @@ export function mountApiKeys() {
   $('k-copy-anthropic').addEventListener('click', e => copyText(e.currentTarget as HTMLElement, $<HTMLInputElement>('k-local-anthropic').value));
   $('k-list').addEventListener('click', e => {
     const id = (e.target as HTMLElement).closest<HTMLElement>('[data-key-revoke]')?.dataset.keyRevoke;
-    if (id) keyAction(client.revokeApiKey, { id }, 'Key revoked: it opens nothing from now on');
+    if (id) keyAction(revokeApiKey, { id }, 'Key revoked: it opens nothing from now on');
   });
   // Enter in these fields must not save the rest of the settings form.
   $('settings-form').querySelector<HTMLElement>('[data-section="keys"]').addEventListener('keydown', e => {

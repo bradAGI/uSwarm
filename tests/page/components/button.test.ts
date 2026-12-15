@@ -28,3 +28,13 @@ test('a link drawn as a button opens a new tab safely', () => {
   assert.match(html, /^<a /);
   assert.match(html, /rel="noopener noreferrer"/);
 });
+
+test('markup before and after the label, such as icons', () => {
+  const html = button({ label: 'Hugging Face', html: '<svg class="before"></svg>', after: '<svg class="after"></svg>' });
+  assert.match(html, />\s*<svg class="before"><\/svg> Hugging Face<svg class="after"><\/svg><\/button>$/);
+});
+
+test('a bare button carries only the class it is given', () => {
+  assert.equal(button({ label: '7 days', kind: 'bare', pressed: true, data: { days: 7 } }), '<button type="button" data-days="7" aria-pressed="true">7 days</button>');
+  assert.match(button({ label: 'Open', kind: 'bare', className: 'conversation-open' }), /^<button type="button" class="conversation-open">/);
+});

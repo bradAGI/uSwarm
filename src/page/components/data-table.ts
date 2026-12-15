@@ -32,6 +32,23 @@ export function headerCells(columns: TableColumn[], view: SortView, attribute = 
     `<th${attrs({ class: column.head ?? '', 'aria-sort': sortOrder(view, column.key), title: column.title })}><button type="button" class="sort"${attrs({ [attribute]: column.key })}>${esc(column.label)}</button></th>`).join('');
 }
 
+// The header cells of a table that does not sort, each label escaped. `head` is the cell's class.
+export const plainHeaderCells = (columns: Pick<TableColumn, 'label' | 'head' | 'title'>[]) =>
+  columns.map(column => `<th${attrs({ class: column.head || null, title: column.title })}>${esc(column.label)}</th>`).join('');
+
+export interface DataTableOptions {
+  // The header row's cells: plainHeaderCells, or headerCells for one that sorts.
+  head: string;
+  // The rows, drawn by the view with esc() on every value.
+  body: string;
+  id?: string;
+  className?: string;
+}
+
+// A table: its one header row, then its rows.
+export const dataTable = ({ head, body, id, className }: DataTableOptions) =>
+  `<table${attrs({ id, class: className })}><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+
 // The last header cell: the gear button that opens the menu of columns.
 // `menu` is the id of the menu it opens, which it says is open in `aria-expanded`.
 export const columnsGearCell = (id: string, ariaLabel = 'Choose columns', menu?: string) =>

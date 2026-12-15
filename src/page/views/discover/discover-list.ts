@@ -6,9 +6,13 @@ import { discoverModels, downloadSwarmModel, fetchHfFiles, findModels, pullHf } 
 import { receiveNodeState } from '../../store/actions/node.ts';
 import { allModels } from '../../store/selectors.ts';
 import { getState, update } from '../../store/store.ts';
+import { alertContent, alertMessage, showAlertStrip } from '../../components/alert-strip.ts';
+import { badge, chip } from '../../components/badge.ts';
+import { button } from '../../components/button.ts';
 import { icon } from '../../components/icon.ts';
+import { stateChip } from '../../components/state-chip.ts';
 import { $, into, part } from '../../components/dom.ts';
-import { headerCells } from '../../components/data-table.ts';
+import { headerCells, plainHeaderCells } from '../../components/data-table.ts';
 import { isActiveDownload } from '../models/model-pane.ts';
 import { MAGNET_ICO } from '../models/row-menu.ts';
 import { renderWanted } from '../models/wanted.ts';
@@ -185,7 +189,7 @@ function renderDiscoverMore() {
   el.hidden = false;
   part('discover-more').html = `<span class="muted">Showing ${discoverItems.length.toLocaleString()} of ${discoverTotal.toLocaleString()} models${remaining ? ` (${remaining.toLocaleString()} more in local BitTorrent index)` : ''}</span>
     <span class="spacer"></span>
-    <button type="button" class="btn btn-sm" id="discover-load-more"${getState().discoverLoadingMore ? ' disabled' : ''}>${getState().discoverLoadingMore ? 'Loading more…' : 'Load 100 more'}</button>`;
+    ${button({ label: getState().discoverLoadingMore ? 'Loading more…' : 'Load 100 more', small: true, id: 'discover-load-more', disabled: getState().discoverLoadingMore })}`;
 }
 
 export async function inspectDiscoverRepo(repo, revision = 'main', force = false) {
@@ -288,14 +292,11 @@ export async function startDiscoverPull({ repo, revision = 'main', file = null, 
 }
 
 export function renderDiscoverAlert() {
-  const html = [
-    getState().discoverError ? `<span class="state" data-tone="err">${esc(getState().discoverError)}</span>` : '',
-    getState().discoverNotice ? `<span class="state" data-tone="peer">${esc(getState().discoverNotice)}</span>` : '',
-  ].filter(Boolean).join('');
-  const el = $('discover-alert');
-  el.className = getState().discoverError ? 'strip strip-alert' : 'strip strip-info';
-  el.hidden = !html;
-  part('discover-alert').html = html;
+  const messages = [
+    getState().discoverError ? alertMessage(getState().discoverError, 'err') : '',
+    getState().discoverNotice ? alertMessage(getState().discoverNotice, 'peer') : '',
+  ].filter(Boolean);
+  showAlertStrip($('discover-alert'), alertContent(messages), getState().discoverError ? 'err' : 'info');
 }
 
 // Live-syncs newly connected P2P/DHT swarm seeders from SSE `state` into `discoverItems`.
@@ -393,39 +394,39 @@ export function renderDiscover() {
     ? ''
     : `Showing ${rows.length.toLocaleString()} of ${discoverTotal.toLocaleString()} models (${pfCount} BitTorrent${swarmCount ? `, ${swarmCount} from µSwarm peers` : ''})`;
   renderDiscoverAlert();
-  part('discover-columns').html = `${headerCells(DISCOVER_COLUMNS, getState().discoverView, 'data-discover-sort')}<th class="fit col-action">Action</th>`;
+  part('discover-columns').html = `${headerCells(DISCOVER_COLUMNS, getState().discoverView, 'data-discover-sort')}${plainHeaderCells([{ label: 'Action', head: 'fit col-action' }])}`;
 
   part('discover-tbody').html = rows.map(item => {
     const key = discoverKeyOf(item);
     const selected = key === getState().discoverSelected;
     const dl = discoverDownloadFor(item);
     const sourceBadge = item.swarm_downloadable
-      ? `<span class="state" data-tone="ok" title="Seeded by connected peers">${plural(item.swarm_peers || 1, 'peer')}</span>${item.pirateface ? ` <span class="badge badge-ok" title="Also available via BitTorrent magnet">${MAGNET_ICO}</span>` : ''}`
+      ? `${stateChip(plural(item.swarm_peers || 1, 'peer'), 'ok', { title: 'Seeded by connected peers' })}${item.pirateface ? ` ${badge('', { ok: true, html: MAGNET_ICO, title: 'Also available via BitTorrent magnet' })}` : ''}`
       : item.pirateface
-        ? `<span class="state" data-tone="ok" title="BitTorrent magnet (${esc(item.pirateface.infohash?.slice(0, 12) || '')})">${MAGNET_ICO} BitTorrent</span>`
+        ? stateChip('BitTorrent', 'ok', { html: MAGNET_ICO, title: `BitTorrent magnet (${item.pirateface.infohash?.slice(0, 12) || ''})` })
         : item.gated
           ? '<span class="muted" title="Requires approval on Hugging Face">Gated</span>'
           : '<span class="muted" title="Downloads from Hugging Face and seeds to peers once saved">Hugging Face</span>';
-    const formatBadge = `<span class="chip chip--format">${esc(FORMAT_LABELS[item.format] ?? item.format ?? 'Other')}</span>`;
+    const formatBadge = chip(FORMAT_LABELS[item.format] ?? item.format ?? 'Other', { modifier: 'format' });
     let action;
     if (isActiveDownload(dl)) {
       const pct = dl.total_bytes ? Math.min(100, Math.round(100 * dl.downloaded_bytes / dl.total_bytes)) : 0;
       const lbl = dl.status === 'verifying' ? 'Verifying…' : dl.phase === 'metadata' ? 'Finding peers…' : `${pct}%`;
-      action = `<span class="mono">${esc(lbl)}</span> <button type="button" class="btn btn-sm" data-download-cancel="${esc(dl.model_id)}">Cancel</button>`;
+      action = `<span class="mono">${esc(lbl)}</span> ${button({ label: 'Cancel', small: true, data: { downloadCancel: dl.model_id } })}`;
     } else if (item.local || dl?.status === 'completed') {
-      action = `<button type="button" class="btn btn-sm btn-row" data-discover-library="${esc(item.repo ?? item.name ?? '')}">${icon('library')}Open in Library</button>`;
+      action = button({ label: 'Open in Library', html: icon('library'), small: true, className: 'btn-row', data: { discoverLibrary: item.repo ?? item.name ?? '' } });
     } else if (item.pirateface?.raw_magnet) {
-      action = `<button type="button" class="btn btn-sm btn-row" data-discover-pf-magnet="${esc(item.pirateface.magnet)}">${MAGNET_ICO}Download</button>`;
+      action = button({ label: 'Download', html: MAGNET_ICO, small: true, className: 'btn-row', data: { discoverPfMagnet: item.pirateface.magnet } });
     } else if (item.swarm_downloadable) {
-      action = `<button type="button" class="btn btn-sm btn-row" data-discover-p2p="${esc(item.swarm_model_id)}" data-discover-repo="${esc(item.repo ?? '')}">${icon('download')}Download</button>`;
+      action = button({ label: 'Download', html: icon('download'), small: true, className: 'btn-row', data: { discoverP2p: item.swarm_model_id, discoverRepo: item.repo ?? '' } });
     } else if (item.gated) {
       action = '<span class="muted">Gated</span>';
     } else if ((getState().discoverSource === 'bt_index' || getState().discoverSource === 'pirateface') && item.repo && item.pirateface) {
-      action = `<button type="button" class="btn btn-sm btn-row" data-discover-pf-repo="${esc(item.repo)}">${MAGNET_ICO}Download</button>`;
+      action = button({ label: 'Download', html: MAGNET_ICO, small: true, className: 'btn-row', data: { discoverPfRepo: item.repo } });
     } else if (item.format === 'gguf') {
-      action = `<button type="button" class="btn btn-sm btn-row" data-discover-inspect="${esc(item.repo)}">Files…</button>`;
+      action = button({ label: 'Files…', small: true, className: 'btn-row', data: { discoverInspect: item.repo } });
     } else if (item.repo) {
-      action = `<button type="button" class="btn btn-sm btn-row" data-discover-pull="${esc(item.repo)}">${icon('download')}Download</button>`;
+      action = button({ label: 'Download', html: icon('download'), small: true, className: 'btn-row', data: { discoverPull: item.repo } });
     } else {
       action = '—';
     }

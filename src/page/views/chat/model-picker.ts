@@ -9,6 +9,7 @@ import { allModels, chatListings, chatModels, chatTargets } from '../../store/se
 import { getState } from '../../store/store.ts';
 import { hidePoolRowMenu } from '../gpu-pool/pool-controls.ts';
 import { poolPaneControl, groupsPaneControl } from '../gpu-pool/pool-models.ts';
+import { button } from '../../components/button.ts';
 import { $, part } from '../../components/dom.ts';
 import { formatOf, placeOf } from '../models/model-facts.ts';
 import { leastBits } from '../models/model-pane.ts';
@@ -44,10 +45,17 @@ export function renderModelPicker() {
   $('chat-model-name').textContent = selected ? shownName(selected).title : 'No model yet';
   $('chat-model').title = selected ? nameText(selected) : '';
 
-  const option = (m, meta) => `<button type="button" class="picker-option" role="option" data-model-id="${esc(m.model_id)}" aria-selected="${m.model_id === selected?.model_id}" title="${esc(nameText(m))}">
+  const option = (m, meta) => button({
+    kind: 'bare',
+    className: 'picker-option',
+    title: nameText(m),
+    data: { modelId: m.model_id },
+    attributes: { role: 'option', 'aria-selected': String(m.model_id === selected?.model_id) },
+    html: `
       <span class="picker-name">${nameHtml(m)}</span>
       <span class="picker-meta">${esc(meta)}</span>
-    </button>`;
+    `,
+  });
   const isPooledModel = m => Boolean(getState().node?.pipeline?.status === 'running' && m.local && (m.engine_url === getState().node.pipeline.url || (getState().node.pipeline.model && m.name === getState().node.pipeline.model)));
   const privacyBadge = m => {
     if (!m) return '';

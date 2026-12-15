@@ -14,8 +14,18 @@ export interface StateChipOptions {
   title?: string;
   id?: string;
   wide?: boolean;
+  // A class of the view's own beside `state` (the chat's `chat-note`).
+  className?: string;
   live?: boolean;
+  hidden?: boolean;
+  // A paragraph of its own, for a message that stands on its own line until it is filled in.
+  paragraph?: boolean;
+  // Markup another component drew: an icon before the words (with a space), a tag after them.
+  html?: string;
+  after?: string;
 }
 
-export const stateChip = (text: string, tone: Tone | string = '', { title, id, wide, live }: StateChipOptions = {}) =>
-  `<span${attrs({ class: classes('state', wide && 'wide'), id, 'data-tone': tone, title, role: live ? 'status' : null })}>${esc(text)}</span>`;
+export function stateChip(text: string, tone: Tone | string = '', { title, id, wide, className, live, hidden, paragraph, html = '', after = '' }: StateChipOptions = {}) {
+  const tag = paragraph ? 'p' : 'span';
+  return `<${tag}${attrs({ id, class: classes('state', className, wide && 'wide'), 'data-tone': tone || null, title, role: live ? 'status' : null, hidden })}>${html}${html && text ? ' ' : ''}${esc(text)}${after}</${tag}>`;
+}

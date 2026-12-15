@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { pageModule } from '../../support/page-imports.ts';
 
 // components/data-table.ts: sortable headers and column widths.
-const { headerCells, columnsGearCell, columnMenuHtml, sortOrder, clampColumnWidth, keyedColumnWidth, MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH, COLUMN_STEP } = await pageModule('components/data-table.ts');
+const { dataTable, plainHeaderCells, headerCells, columnsGearCell, columnMenuHtml, sortOrder, clampColumnWidth, keyedColumnWidth, MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH, COLUMN_STEP } = await pageModule('components/data-table.ts');
 
 test('each header is a sort button, with aria-sort on its cell', () => {
   const columns = [{ key: 'name', label: 'Name' }, { key: 'size', label: '"><img src=x onerror=alert(1)>', head: 'num' }];
@@ -35,4 +35,11 @@ test('the columns menu is a menu of checkbox items, those always shown fixed, th
   assert.equal((html.match(/role="menuitemcheckbox"/g) ?? []).length, 2);
   assert.match(html, / data-column="name" checked disabled/);
   assert.match(html, /role="menuitem" data-reset-columns>Reset to default columns</);
+});
+
+test('a plain table: header labels and titles escaped, then the rows as drawn', () => {
+  const head = plainHeaderCells([{ label: 'Model' }, { label: 'In & out', head: 'fit num', title: 'Per "million"' }]);
+  assert.equal(head, '<th>Model</th><th class="fit num" title="Per &quot;million&quot;">In &amp; out</th>');
+  assert.equal(dataTable({ head, body: '<tr><td>x</td></tr>', className: 'engine-table' }),
+    `<table class="engine-table"><thead><tr>${head}</tr></thead><tbody><tr><td>x</td></tr></tbody></table>`);
 });

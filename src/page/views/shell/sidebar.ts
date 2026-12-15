@@ -11,6 +11,7 @@ import { renderSetup } from '../chat/messages.ts';
 import { renderModelPicker } from '../chat/model-picker.ts';
 import { refreshLocalModels } from '../gpu-pool/pool-models.ts';
 import { renderGpuPool } from '../gpu-pool/gpu-pool-view.ts';
+import { button } from '../../components/button.ts';
 import { wirePaneSplitter } from '../../components/splitter.ts';
 import { wireTablistKeys } from '../../components/tabs.ts';
 import { $, part } from '../../components/dom.ts';
@@ -96,8 +97,13 @@ export function renderNav() {
     const alertN = getState().node && item.badgeAlert ? item.badgeAlert() : 0;
     const alertBadge = alertN > 0 ? `<span class="nav-alert" title="${esc(plural(alertN, 'item'))} need attention">${esc(alertN)}</span>` : '';
     const label = `<span class="nav-label">${esc(item.label)}</span>`;
-    const attrs = `data-view="${esc(item.view)}"${item.filter ? ` data-filter="${esc(item.filter)}"` : ''}`;
-    return `<button data-nav="${esc(index)}" ${attrs} class="${item.sub ? 'sub' : ''}" aria-current="${current ? 'page' : 'false'}">${navIconSvg(item.icon)}${label}${count}${alertBadge}</button>`;
+    return button({
+      kind: 'bare',
+      className: item.sub ? 'sub' : '',
+      html: `${navIconSvg(item.icon)}${label}${count}${alertBadge}`,
+      data: { nav: index, view: item.view, filter: item.filter || null },
+      attributes: { 'aria-current': current ? 'page' : 'false' },
+    });
   }).join('');
 }
 

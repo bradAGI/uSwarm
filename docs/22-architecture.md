@@ -82,11 +82,11 @@ below adopts it).
 | [Unidirectional data flow (Flux)](https://facebookarchive.github.io/flux/docs/in-depth-overview) | node-api → store → views; views never fetch (`src/page/README.md`) | In use |
 | [Feature-Sliced Design](https://feature-sliced.design/) | Layers that import only downward; `src/page/components/` is its `shared/ui` | In use |
 | [WAI-ARIA Authoring Practices](https://www.w3.org/WAI/ARIA/apg/patterns/) | One component per widget pattern (below) | In use (F3) |
-| [Container and presentational split](https://www.patterns.dev/react/presentational-container-pattern/) | A component renders HTML from its inputs; wiring events and state lives in the view | In use for the components; some views still write buttons by hand (F4) |
+| [Container and presentational split](https://www.patterns.dev/react/presentational-container-pattern/) | A component renders HTML from its inputs; wiring events and state lives in the view | In use (F4): every view draws its controls through the components |
 | [Design tokens](https://design-tokens.github.io/community-group/format/) | Every color, size and space is a CSS custom property in `styles/tokens.css` | In use (colors and font sizes; spacing used by new rules) |
 | [CSS cascade layers](https://developer.mozilla.org/en-US/docs/Web/CSS/@layer) | `@layer tokens, base, components, views` decides which rule wins | In use |
 | [BEM naming](https://getbem.com/naming/) | `block__element--modifier` classes for every component | In use for new classes (`settings-card__title`, `setting-row--stacked`, `btn-row`); older names change with their component |
-| [Event delegation](https://javascript.info/event-delegation) | One listener per view root instead of rebinding `onclick` after each render | Partly; completed by F4 |
+| [Event delegation](https://javascript.info/event-delegation) | One listener per view root instead of rebinding `onclick` after each render | In use (F4); a dialog's controls answer through `actions` in `components/dialog.ts` |
 
 ### Tests
 
@@ -224,12 +224,12 @@ Every item of the plan and the December 2026 reviews, by area. A ticked item is 
 - [x] Look at the running app
 
 **F4 Views**
-- [ ] Every view builds its buttons, chips, menus, tables and dialogs from the components (menus, tables, dialogs, tabs, switches, icons and chips are; about 140 hand-written `.btn` buttons remain in view templates, most in `starter.ts`, `discover-detail.ts`, `model-pane.ts`, `engines.ts` and `groups-view.ts`)
-- [ ] One delegated listener per view root, instead of rebinding `onclick` after each render (lists and panes are delegated; the withdraw, recovery-key, share and earn-credit dialogs still set `onclick` on the buttons they draw)
-- [ ] Split `views/gpu-pool/gpu-pool-view.ts` (748 lines) and `views/models/models-view.ts` by pane (begun: `cluster/pairing.ts` draws the pairing bar, `gpu-pool/legacy-rpc.ts` the Tuning tab's RPC cluster, `models/model-entries.ts` the details pane's stated facts; `renderGpuPool` still draws the table and the General and GPUs tabs in one function)
-- [ ] The nine views that call `node-api/client.ts` directly go through actions, or the README says that is allowed
+- [x] Every view builds its buttons, chips, menus, tables and dialogs from the components: no view writes a `<button>`, `.btn`, `.state`, tag, badge, chip, empty state, checkbox row, switch or `<table>` by hand (155 buttons and links, 57 state chips, 18 tags, badges and chips, 22 empty states, 17 tables, 6 checkbox and switch rows). The components grew what the views needed, each with its test: `button` an icon after the label and a `bare` kind for buttons another pattern styles (segmented options, list items, the sidebar's links); `stateChip` an icon, trailing markup, a class and a paragraph form; `tag`, `badge` and `chip` an icon or variant; `dataTable` and `plainHeaderCells`; `trailingSwitch` for the welcome screen
+- [x] One delegated listener per view root, instead of rebinding `onclick` after each render: a dialog's controls answer through `actions` and `onSubmit` (`components/dialog.ts`), one listener bound on `#modal` by `mountDialog`, so the withdraw, recovery-key, share, earn-credit, magnet, link, torrent-limit and confirm dialogs bind nothing to what they draw; every other listener is bound in a view's `mount…()`
+- [x] Split `views/gpu-pool/gpu-pool-view.ts` and `views/models/models-view.ts` by pane: `renderGpuPool` works out `poolSnapshot()` (`pool-snapshot.ts`) and draws `pool-table.ts`, `pool-general.ts`, `pool-gpus.ts`, `pool-memory.ts`, `pool-tuning.ts` and `pool-logger.ts` from it; `mountModelsView` wires `model-list-controls.ts`, `model-pane-controls.ts` and the starter's controls (`starter.ts`)
+- [x] The views that called `node-api/client.ts` go through `store/actions/` (the commands they hand to `sendCommand` and `sendRequest` are re-exported there; `store/actions/groups.ts` is new); `src/page/README.md` states the one exception, the URLs of the CSV exports
 - [ ] Port one small view (`wanted`, `activity`, `api-keys` or `conversation-list`) as the framework trial
-- [ ] Look at the running app
+- [x] Look at the running app: every screen in light and dark at 1,280 and 600 pixels, and 142 states (each tab, a selected row, row and column menus, every dialog with its error and its answer) captured headless before and after, pixel for pixel the same, with no console error or Trusted Types violation
 
 **F5 Accessibility**
 - [x] `#modal` gets `aria-labelledby`
@@ -322,9 +322,9 @@ screens, what each holds, the files that draw it, and the components the plan gi
 | Screen (sidebar label) | Root element | Parts | View files | Components it will use |
 |---|---|---|---|---|
 | Chat | `#view-chat` | Conversation list, messages, composer, model picker | `views/chat/conversation-list.ts`, `messages.ts`, `composer.ts`, `model-picker.ts`; `store/actions/chat.ts`, `store/conversations.ts` | `button`, `empty-state`, `alert-strip`, `context-menu` (conversation actions) |
-| Library, with On this device and On the network | `#view-models` (filter `all`, `local`, `network`) | Models table, row menu, column menu, model pane with tabs (General, Price, Providers, API), wanted list, first-model starter | `views/models/models-view.ts`, `model-table.ts`, `row-menu.ts`, `model-pane.ts`, `model-facts.ts`, `wanted.ts`, `starter.ts`, `network-filters.ts`, `torrent-limits.ts` | `data-table`, `context-menu`, `tabs`, `state-chip`, `download-strip`, `alert-strip`, `empty-state`, `confirm-dialog` |
+| Library, with On this device and On the network | `#view-models` (filter `all`, `local`, `network`) | Models table, row menu, column menu, model pane with tabs (General, Price, Providers, API), wanted list, first-model starter | `views/models/models-view.ts`, `model-table.ts`, `model-list-controls.ts`, `row-menu.ts`, `model-pane.ts`, `model-pane-controls.ts`, `model-facts.ts`, `wanted.ts`, `starter.ts`, `network-filters.ts`, `torrent-limits.ts` | `data-table`, `context-menu`, `tabs`, `state-chip`, `download-strip`, `alert-strip`, `empty-state`, `confirm-dialog` |
 | Get Models | `#view-discover` | Search and filters, results list, detail pane, downloads | `views/discover/discover-controls.ts`, `discover-list.ts`, `discover-detail.ts` | `data-table`, `badge`, `download-strip`, `alert-strip` |
-| GPU Pool | `#view-pool` | Pool models, controls, helpers and memory, pairing | `views/gpu-pool/gpu-pool-view.ts`, `pool-controls.ts`, `pool-models.ts`; `views/cluster/pairing.ts` (pairing the owner's machines); `store/actions/gpu-pool.ts`, `gpu-pool-models.ts`, `store/gpu-pool-models.ts` | `context-menu`, `badge`, `switch`, `empty-state`, `disclosure` |
+| GPU Pool | `#view-pool` | Pool models, controls, helpers and memory, pairing | `views/gpu-pool/gpu-pool-view.ts`, `pool-snapshot.ts`, `pool-table.ts`, `pool-general.ts`, `pool-gpus.ts`, `pool-memory.ts`, `pool-tuning.ts`, `pool-logger.ts`, `pool-controls.ts`, `pool-models.ts`; `views/cluster/pairing.ts` (pairing the owner's machines); `store/actions/gpu-pool.ts`, `gpu-pool-models.ts`, `store/gpu-pool-models.ts` | `context-menu`, `badge`, `switch`, `empty-state`, `disclosure` |
 | Friends & Devices | `#view-swarms` | Overview, models shared with each swarm, invites | `views/groups/groups-view.ts` | `tabs`, `state-chip`, `copy-button`, `empty-state` |
 | Peers | `#view-peers` | Connected peers and Leaderboard tabs; peers table with connection, credit and speed; column menu; peer pane with tabs (General, Models offered, Spot checks, Exchanges) | `views/peers/peers-view.ts`, `views/models/network-filters.ts` | `data-table`, `context-menu`, `state-chip`, `alert-strip` |
 | Activity | `#view-credits` | Totals, Swarm Activity tab (periods, export), USDC Settlement (optional) tab (payments, withdrawal) | `views/activity/activity-view.ts`, `views/settings/payments.ts` | `tabs`, `data-table`, `confirm-dialog`, `form-field` |
@@ -439,6 +439,7 @@ the plan still changes. "Keep" means it already fits.
 |---|---|---|---|
 | `chat.ts` | Page: store | Action creators (async actions) | Keep |
 | `gpu-pool.ts` | Page: store | Action creators (async actions) | Keep |
+| `groups.ts` | Page: store | Action creators (commands for `sendRequest`) | Keep |
 | `gpu-pool-models.ts` | Page: store | Action creators (async actions) | Keep |
 | `models.ts` | Page: store | Action creators (async actions) | Keep |
 | `node.ts` | Page: store | Action creators (async actions) | Keep |
@@ -491,7 +492,9 @@ One folder per screen, named as the sidebar names it; no file at the top of the 
 
 | File | Layer | Pattern | Change |
 |---|---|---|---|
-| `gpu-pool-view.ts` | Page: views | Feature view | Use `badge`, `empty-state`; split by pane (748 lines) |
+| `gpu-pool-view.ts` | Page: views | Feature view | Done (F4): draws each pane from one snapshot |
+| `pool-general.ts`, `pool-gpus.ts`, `pool-logger.ts`, `pool-memory.ts`, `pool-table.ts`, `pool-tuning.ts` | Page: views | Feature view, one per pane | Keep |
+| `pool-snapshot.ts` | Page: views | Selector (view model) | Becomes store selectors when a framework takes the view |
 | `pool-controls.ts` | Page: views | Feature view | Use `context-menu` |
 | `pool-models.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
 
@@ -508,7 +511,8 @@ One folder per screen, named as the sidebar names it; no file at the top of the 
 | `model-facts.ts` | Page: views | Feature view | Keep |
 | `model-pane.ts` | Page: views | Feature view | Use `download-strip`, `tabs` |
 | `model-table.ts` | Page: views | Feature view | `data-table` sort header, `context-menu` for columns; escape labels and numbers (F4) |
-| `models-view.ts` | Page: views | Feature view | Use `alert-strip`; split it (largest after `gpu-pool-view`) |
+| `model-list-controls.ts`, `model-pane-controls.ts` | Page: views | Event delegation, one root each | Keep |
+| `models-view.ts` | Page: views | Feature view | Done (F4): split by pane |
 | `network-filters.ts` | Page: views | Feature view | Use `context-menu` (F4) |
 | `row-menu.ts` | Page: views | Feature view | Use `context-menu`; replace `confirm()` with `confirm-dialog` |
 | `starter.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |

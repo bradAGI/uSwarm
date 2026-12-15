@@ -8,6 +8,7 @@ import { DISCLAIMER_KEY, storage } from '../../store/storage.ts';
 import { getState, update } from '../../store/store.ts';
 import { icon } from '../../components/icon.ts';
 import { $, into } from '../../components/dom.ts';
+import { trailingSwitch } from '../../components/switch.ts';
 import { renderDiscover } from '../discover/discover-list.ts';
 import { isActiveDownload } from '../models/model-pane.ts';
 import { fillSettings } from '../settings/settings-form.ts';
@@ -181,7 +182,7 @@ export function mountWelcomeScreen() {
   $('welcome-model-publisher').textContent = FIRST_MODEL.publisher;
   $('welcome-model-name').textContent = FIRST_MODEL.name;
   into($('welcome-model-tags')).html = FIRST_MODEL.tags.map(tag => `<span>${esc(tag)}</span>`).join('');
-  into($('welcome-toggles')).html = WELCOME_TOGGLES.map(t => `<label class="welcome-toggle" for="${esc(t.id)}"><span><strong>${esc(t.title)}</strong><small id="${esc(t.id)}-hint">${esc(t.hint)}</small></span><input type="checkbox" role="switch" id="${esc(t.id)}" aria-describedby="${esc(t.id)}-hint"></label>`).join('');
+  into($('welcome-toggles')).html = WELCOME_TOGGLES.map(t => trailingSwitch({ label: t.title, description: t.hint, id: t.id, className: 'welcome-toggle' })).join('');
 
   $('disclaimer-accept-btn').addEventListener('click', () => {
     storage.write(DISCLAIMER_KEY, 1);

@@ -5,12 +5,17 @@
 import { esc } from '../shared/ui/escape-html.ts';
 import { attrs, classes, dataAttrs } from './dom.ts';
 
-export type ButtonKind = 'default' | 'primary' | 'danger' | 'warn' | 'inline';
+// `inline` is the text-like action beside facts and messages (`.chat-action`); `bare` draws no
+// button look of its own, for a button another pattern styles by its own class (a segmented
+// control's option, a list item, a sidebar link).
+export type ButtonKind = 'default' | 'primary' | 'danger' | 'warn' | 'inline' | 'bare';
 
 export interface ButtonOptions {
   label?: string;
   // Markup drawn before the label, such as an icon (components/icon.ts).
   html?: string;
+  // Markup drawn after the label, such as the external-link icon of a link out.
+  after?: string;
   kind?: ButtonKind;
   small?: boolean;
   type?: 'button' | 'submit';
@@ -33,16 +38,17 @@ export interface ButtonOptions {
   attributes?: Record<string, unknown>;
 }
 
-const KIND_CLASS: Record<ButtonKind, string> = { default: '', primary: 'btn-primary', danger: 'btn-danger', warn: 'btn-warn', inline: '' };
+const KIND_CLASS: Record<ButtonKind, string> = { default: '', primary: 'btn-primary', danger: 'btn-danger', warn: 'btn-warn', inline: '', bare: '' };
 
 export function buttonClass({ kind = 'default', small = false, className = '' }: Pick<ButtonOptions, 'kind' | 'small' | 'className'> = {}) {
+  if (kind === 'bare') return classes(className);
   return kind === 'inline' ? classes('chat-action', className) : classes('btn', small && 'btn-sm', KIND_CLASS[kind], className);
 }
 
 export function button(options: ButtonOptions): string {
-  const { label = '', html = '', type = 'button', id, title, ariaLabel, disabled, hidden, pressed, expanded, controls, data, href, newTab, attributes } = options;
-  const common = attrs({ id, class: buttonClass(options), title, 'aria-label': ariaLabel, hidden }) + dataAttrs(data) + attrs(attributes);
-  const content = `${html}${html && label ? ' ' : ''}${esc(label)}`;
+  const { label = '', html = '', after = '', type = 'button', id, title, ariaLabel, disabled, hidden, pressed, expanded, controls, data, href, newTab, attributes } = options;
+  const common = attrs({ id, class: buttonClass(options) || null, title, 'aria-label': ariaLabel, hidden }) + dataAttrs(data) + attrs(attributes);
+  const content = `${html}${html && label ? ' ' : ''}${esc(label)}${after}`;
   if (href !== undefined) {
     return `<a${common}${attrs({ href, target: newTab ? '_blank' : null, rel: newTab ? 'noopener noreferrer' : null })}>${content}</a>`;
   }

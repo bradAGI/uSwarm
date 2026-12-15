@@ -11,6 +11,6 @@ test('the question is paragraphs of escaped text, then Cancel and the answer', (
   assert.equal((html.match(/<p>/g) ?? []).length, 2);
   assert.doesNotMatch(html, /<img/);
   assert.ok(html.indexOf('data-confirm="no"') < html.indexOf('data-confirm="yes"'), 'the safe answer comes first');
-  assert.match(html, /class="btn btn-danger" data-confirm="yes">Clear chat</);
+  assert.match(html, /class="btn btn-danger" data-action="confirm" data-confirm="yes">Clear chat</);
   assert.match(html, /id="modal-description"/);
 });

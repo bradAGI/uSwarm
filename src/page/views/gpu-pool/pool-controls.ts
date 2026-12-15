@@ -1,6 +1,6 @@
 // The GPU Pool's controls: saving its settings, starting and stopping it, its row menu, presets and adding models.
+import { installPipelineEnv, startPipelineCommand, stopPipeline, uninstallPipelineEnv } from '../../store/actions/gpu-pool.ts';
 import { sendCommand } from '../../store/actions/node.ts';
-import * as client from '../../node-api/client.ts';
 import { addPoolModel, removePoolModel } from '../../store/actions/gpu-pool-models.ts';
 import { loadPoolModels } from '../../store/gpu-pool-models.ts';
 import { saveSettings } from '../../store/actions/settings.ts';
@@ -127,15 +127,15 @@ export function mountPoolControls() {
     if (getState().node?.settings?.pipeline_model_dir !== repo) patch.pipeline_model_dir = repo;
     if (getState().node?.settings?.pipeline_swarm !== swarm) patch.pipeline_swarm = swarm;
     if (getState().node?.pipeline?.status === 'running' || getState().node?.pipeline?.status === 'waiting' || getState().node?.pipeline?.status === 'starting') {
-      await clusterAction(client.stopPipeline, {});
+      await clusterAction(stopPipeline, {});
     }
     if (Object.keys(patch).length) await saveCluster(patch);
-    await clusterAction(client.startPipeline, {}, 'GPU Pool started');
+    await clusterAction(startPipelineCommand, {}, 'GPU Pool started');
   });
-  $('pipeline-stop').addEventListener('click', () => clusterAction(client.stopPipeline, {}, 'GPU Pool stopped'));
-  $('pipeline-env-install').addEventListener('click', () => clusterAction(client.installPipelineEnv, {}, 'GPU worker runtime ready'));
-  $('pipeline-env-retry').addEventListener('click', () => clusterAction(client.installPipelineEnv, {}, 'GPU worker runtime ready'));
-  $('pipeline-env-uninstall').addEventListener('click', () => clusterAction(client.uninstallPipelineEnv, {}, 'GPU worker runtime uninstalled'));
+  $('pipeline-stop').addEventListener('click', () => clusterAction(stopPipeline, {}, 'GPU Pool stopped'));
+  $('pipeline-env-install').addEventListener('click', () => clusterAction(installPipelineEnv, {}, 'GPU worker runtime ready'));
+  $('pipeline-env-retry').addEventListener('click', () => clusterAction(installPipelineEnv, {}, 'GPU worker runtime ready'));
+  $('pipeline-env-uninstall').addEventListener('click', () => clusterAction(uninstallPipelineEnv, {}, 'GPU worker runtime uninstalled'));
   $('view-pool').addEventListener('change', e => {
     const field = e.target as HTMLInputElement;
     const key = field.dataset.clusterSetting;
@@ -296,12 +296,12 @@ export function mountPoolControls() {
     $('chat-prompt')?.focus();
   });
   $('pool-restart-apply')?.addEventListener('click', async () => {
-    await clusterAction(client.stopPipeline, {}, 'Restarting with new privacy settings…');
+    await clusterAction(stopPipeline, {}, 'Restarting with new privacy settings…');
     if (!$<HTMLButtonElement>('pipeline-start').disabled) $('pipeline-start').click();
   });
   $('pool-general-facts')?.addEventListener('click', async e => {
     if (!(e.target as HTMLElement).closest<HTMLElement>('[data-pool-restart]')) return;
-    await clusterAction(client.stopPipeline, {}, 'Restarting with new privacy settings…');
+    await clusterAction(stopPipeline, {}, 'Restarting with new privacy settings…');
     if (!$<HTMLButtonElement>('pipeline-start').disabled) $('pipeline-start').click();
   });
   $('pool-add-btn').addEventListener('click', () => {

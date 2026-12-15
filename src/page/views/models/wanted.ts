@@ -1,13 +1,15 @@
 // Models peers asked for that nobody serves, and finding a model on the DHT.
 import { esc } from '../../shared/ui/escape-html.ts';
 import { tag } from '../../components/badge.ts';
+import { button } from '../../components/button.ts';
+import { copyButton } from '../../components/copy-button.ts';
 import { nextSort, sortedBy, WANTED_COLUMNS, WANTED_DESCENDING_FIRST } from '../../shared/ui/table-sort.ts';
 import { fmtRelativeTime, plural } from '../../lib/format.ts';
 import { findModels } from '../../store/actions/models.ts';
 import { receiveNodeState } from '../../store/actions/node.ts';
 import { getState, update } from '../../store/store.ts';
 import { $, into, part } from '../../components/dom.ts';
-import { headerCells } from '../../components/data-table.ts';
+import { headerCells, plainHeaderCells } from '../../components/data-table.ts';
 import { fullFingerprint, shortFingerprint } from './model-facts.ts';
 import { renderModelsAlert } from './models-view.ts';
 
@@ -25,18 +27,18 @@ export function renderWanted() {
   const q = getState().modelsQuery.trim().toLowerCase();
   const filtered = q ? getState().node.wanted.filter(m => (m.name ?? m.model_id).toLowerCase().includes(q) || (wantedSource(m) ?? '').toLowerCase().includes(q)) : getState().node.wanted;
   const list = sortedBy(filtered, WANTED_COLUMNS.find(c => c.key === wantedView.sort), wantedView.descending);
-  part('wanted-columns').html = `${headerCells(WANTED_COLUMNS, wantedView, 'data-wanted-sort')}<th title="Where it can be had, as peers state it. Nothing is downloaded for you.">How to get it</th><th class="fit">Action</th>`;
+  part('wanted-columns').html = `${headerCells(WANTED_COLUMNS, wantedView, 'data-wanted-sort')}${plainHeaderCells([{ label: 'How to get it', title: 'Where it can be had, as peers state it. Nothing is downloaded for you.' }, { label: 'Action', head: 'fit' }])}`;
   part('wanted-tbody').html = list.map(model => {
     const source = wantedSource(model);
     const how = source
-      ? `<span class="copyable"><code title="${esc(source)}">${esc(source)}</code><button type="button" class="btn btn-sm" data-copy="${esc(source)}">Copy</button></span>`
+      ? `<span class="copyable"><code title="${esc(source)}">${esc(source)}</code>${copyButton(source)}</span>`
       : `<span class="muted" title="${model.fingerprint ? esc(fullFingerprint(model.fingerprint)) : 'Asked for by name or id only'}">${model.fingerprint ? `Fingerprint ${esc(shortFingerprint(model.fingerprint))}…` : 'Not known'}</span>`;
     const totalWanted = (model.peers ?? 0) + (model.asked_here ? 1 : 0);
     const wantedBy = `${esc(totalWanted)}${model.asked_here ? tag('you') : ''}`;
     const repoHint = model.fetch?.repo ?? (typeof model.name === 'string' && /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(model.name) ? model.name : null);
-    const findBtn = `<button type="button" class="btn btn-sm" data-find-dht="${esc(model.model_id)}" title="Query Mainline DHT and Nostr swarm for seeders">Find on DHT</button>`;
+    const findBtn = button({ label: 'Find on DHT', small: true, title: 'Query Mainline DHT and Nostr swarm for seeders', data: { findDht: model.model_id } });
     const pullBtn = repoHint
-      ? ` <button type="button" class="btn btn-sm" data-pull-hf-repo="${esc(repoHint)}" data-pull-hf-rev="${esc(model.fetch?.revision ?? 'main')}" title="Open in Get Models to pull from the µSwarm network or Hugging Face and seed P2P">Open in Get Models</button>`
+      ? ` ${button({ label: 'Open in Get Models', small: true, title: 'Open in Get Models to pull from the µSwarm network or Hugging Face and seed P2P', data: { pullHfRepo: repoHint, pullHfRev: model.fetch?.revision ?? 'main' } })}`
       : '';
     const askedExact = model.last_asked ? new Date(model.last_asked).toLocaleString() : '';
     return `<tr data-wanted-id="${esc(model.model_id)}">

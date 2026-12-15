@@ -26,3 +26,6 @@ export {
   cancelStarter,
 } from '../../node-api/client.ts';
 export { starterPullEvents } from '../../node-api/events.ts';
+
+// Commands that answer with the node's state, for a view to hand to sendCommand (./node.ts).
+export { cancelModelDownload, dismissModelDownload, downloadModel } from '../../node-api/client.ts';

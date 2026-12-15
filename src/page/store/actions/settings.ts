@@ -19,3 +19,14 @@ export {
   installUpdate,
   deleteExternalLink as clearExternalLink,
 } from '../../node-api/client.ts';
+
+// Commands that answer with the node's state (the managed engine's) or with what the caller needs
+// (an API key), for a view to hand to sendCommand or sendRequest (./node.ts).
+export {
+  cancelManagedEngine,
+  createApiKey,
+  revokeApiKey,
+  startManagedEngine,
+  stopManagedEngine,
+  uninstallManagedEngine,
+} from '../../node-api/client.ts';

@@ -1,8 +1,10 @@
 // Dialog (modal): https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/
 // One dialog at a time, in `#modal` inside `#modal-backdrop` (index.html). It is labelled by its
 // title (`aria-labelledby`), keeps Tab inside itself, closes on Escape or a click outside when it
-// may be left unanswered, and gives the keyboard back to where it was. Looks:
-// styles/components/dialogs.css.
+// may be left unanswered, and gives the keyboard back to where it was. What its controls do is
+// passed as `actions`, by each control's `data-action`, and a form's submit as `onSubmit`: one
+// listener of each, bound once on `#modal` by mountDialog, answers whatever dialog is open, so
+// nothing is bound to the controls a dialog draws. Looks: styles/components/dialogs.css.
 import { esc } from '../shared/ui/escape-html.ts';
 import { $, attrs, setHtml } from './dom.ts';
 
@@ -23,6 +25,19 @@ export interface DialogOptions {
   described?: boolean;
   // Called once the dialog closes, however it was closed.
   onClose?: () => void;
+  // What each control does, by its `data-action` (`button({ data: { action: 'save' } })`).
+  actions?: Record<string, DialogAction>;
+  // What submitting a form in the dialog does; the browser's own submit is always prevented.
+  onSubmit?: (form: HTMLFormElement, event: Event) => void;
+}
+
+export type DialogAction = (control: HTMLElement, event: Event) => void;
+
+// The control a click landed on that names an action in `actions`, with what it does, or null.
+export function dialogActionFor(target: { closest?(selector: string): unknown } | null, actions: Record<string, DialogAction>) {
+  const control = target?.closest?.('[data-action]') as HTMLElement | null | undefined;
+  const run = control ? actions[control.dataset.action] : undefined;
+  return control && typeof run === 'function' ? { control, run } : null;
 }
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -30,6 +45,8 @@ const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), selec
 let dismissable = false;
 let opener: HTMLElement | null = null;
 let onClosed: (() => void) | null = null;
+let actions: Record<string, DialogAction> = {};
+let onSubmit: DialogOptions['onSubmit'] = null;
 
 // The dialog's markup: its title, then its body.
 export const dialogHtml = ({ title, titleTag = 'h2', body }: Pick<DialogOptions, 'title' | 'titleTag' | 'body'>) =>
@@ -44,6 +61,8 @@ export function openDialog(options: DialogOptions): HTMLElement {
   opener = document.activeElement as HTMLElement;
   dismissable = options.dismissable ?? true;
   onClosed = options.onClose ?? null;
+  actions = options.actions ?? {};
+  onSubmit = options.onSubmit ?? null;
   modal.setAttribute('role', options.role ?? 'dialog');
   modal.setAttribute('aria-labelledby', DIALOG_TITLE_ID);
   if (options.described) modal.setAttribute('aria-describedby', DIALOG_DESCRIPTION_ID);
@@ -60,6 +79,8 @@ export function closeDialog() {
   setHtml($('modal'), '');
   const closed = onClosed;
   onClosed = null;
+  actions = {};
+  onSubmit = null;
   opener?.focus();
   closed?.();
 }
@@ -81,7 +102,13 @@ export function mountDialog() {
     if (e.target === $('modal-backdrop') && dismissable) closeDialog();
   });
   $('modal').addEventListener('click', e => {
-    if ((e.target as HTMLElement).closest('[data-close]')) closeDialog();
+    if ((e.target as HTMLElement).closest('[data-close]')) return closeDialog();
+    const action = dialogActionFor(e.target as HTMLElement, actions);
+    if (action) action.run(action.control, e);
+  });
+  $('modal').addEventListener('submit', e => {
+    e.preventDefault();
+    if (onSubmit && e.target instanceof HTMLFormElement) onSubmit(e.target, e);
   });
   document.addEventListener('keydown', e => {
     if (!isDialogOpen()) return;

@@ -4,6 +4,8 @@ import { esc } from '../../shared/ui/escape-html.ts';
 import { fmtSize } from '../../lib/format.ts';
 import { getState } from '../../store/store.ts';
 import { $, part } from '../../components/dom.ts';
+import { emptyState } from '../../components/empty-state.ts';
+import { checkboxChoice } from '../../components/switch.ts';
 import { ENGINE_STATES, machineName, MEBIBYTE, savingCluster } from './pool-models.ts';
 
 export function renderLegacyRpc() {
@@ -17,10 +19,7 @@ export function renderLegacyRpc() {
   $('cluster-helping').textContent = cluster.helping
     ? `Lending to ${machineName(cluster.helping.main)}, reached at ${cluster.helping.address}`
     : settings.cluster_helper ? 'Ready for your paired machines' : 'Off';
-  part('cluster-helpers').html = cluster.machines.map(machine => `<label class="choice">
-      <input type="checkbox" data-cluster-helper="${esc(machine.peer_id)}"${settings.cluster_helpers.includes(machine.peer_id) ? ' checked' : ''}>
-      <span class="choice-main"><strong>${esc(machineName(machine.peer_id))}</strong></span>
-    </label>`).join('') || '<p class="empty">Pair a machine first.</p>';
+  part('cluster-helpers').html = cluster.machines.map(machine => checkboxChoice({ label: machineName(machine.peer_id), checked: settings.cluster_helpers.includes(machine.peer_id), data: { clusterHelper: machine.peer_id } })).join('') || emptyState('Pair a machine first.');
   const { engine } = cluster;
   const [tone, label] = ENGINE_STATES[engine.status];
   $('cluster-engine-state').dataset.tone = tone;

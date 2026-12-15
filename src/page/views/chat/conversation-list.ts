@@ -3,6 +3,7 @@ import { conversationTitle, newConversation } from '../../shared/ui/conversation
 import { esc } from '../../shared/ui/escape-html.ts';
 import { chats, currentChat, dropLegacyHistory, saveChats } from '../../store/conversations.ts';
 import { getState, update } from '../../store/store.ts';
+import { button } from '../../components/button.ts';
 import { $, into } from '../../components/dom.ts';
 import { icon } from '../../components/icon.ts';
 import { tooltip } from '../../components/tooltip.ts';
@@ -21,17 +22,18 @@ export const inFlight = new Map();
 // --- The list of conversations ---
 export function renderConversations() {
   into($('conversations')).html = chats.conversations.map(conversation => {
-    const title = esc(conversationTitle(conversation));
+    const name = conversationTitle(conversation);
+    const title = esc(name);
     const current = conversation.id === chats.current;
     const edit = getState().rowEdit?.id === conversation.id ? getState().rowEdit.mode : 'none';
     const row = {
-      none: `<button type="button" class="conversation-open" data-act="open" aria-current="${current}" title="${title}">${title}</button>
-        ${tooltip({ trigger: `<button type="button" class="chat-icon" data-act="rename" aria-label="Rename ${title}" aria-describedby="${esc(`tip-rename-${conversation.id}`)}">${icon('edit')}</button>`, text: 'Rename', id: `tip-rename-${conversation.id}` })}
-        ${tooltip({ trigger: `<button type="button" class="chat-icon" data-act="confirm" aria-label="Delete ${title}" aria-describedby="${esc(`tip-delete-${conversation.id}`)}">${icon('trash')}</button>`, text: 'Delete', id: `tip-delete-${conversation.id}` })}`,
+      none: `${button({ label: name, kind: 'bare', className: 'conversation-open', title: name, data: { act: 'open' }, attributes: { 'aria-current': String(current) } })}
+        ${tooltip({ trigger: button({ html: icon('edit'), kind: 'bare', className: 'chat-icon', ariaLabel: `Rename ${name}`, data: { act: 'rename' }, attributes: { 'aria-describedby': `tip-rename-${conversation.id}` } }), text: 'Rename', id: `tip-rename-${conversation.id}` })}
+        ${tooltip({ trigger: button({ html: icon('trash'), kind: 'bare', className: 'chat-icon', ariaLabel: `Delete ${name}`, data: { act: 'confirm' }, attributes: { 'aria-describedby': `tip-delete-${conversation.id}` } }), text: 'Delete', id: `tip-delete-${conversation.id}` })}`,
       rename: `<input value="${title}" maxlength="80" aria-label="Name of this conversation">`,
       delete: `<span>Delete?</span>
-        <button class="btn chat-danger" data-act="delete" aria-label="Delete ${title} for good">Delete</button>
-        <button class="btn" data-act="keep" aria-label="Keep ${title}">Keep</button>`,
+        ${button({ label: 'Delete', className: 'chat-danger', ariaLabel: `Delete ${name} for good`, data: { act: 'delete' } })}
+        ${button({ label: 'Keep', ariaLabel: `Keep ${name}`, data: { act: 'keep' } })}`,
     }[edit];
     return `<li class="conversation" data-id="${esc(conversation.id)}"${current ? ' data-current' : ''}${inFlight.has(conversation.id) ? ' data-busy' : ''}>${row}</li>`;
   }).join('');
