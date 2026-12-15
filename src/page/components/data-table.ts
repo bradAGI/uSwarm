@@ -206,7 +206,27 @@ const drawnControls = new WeakMap<Element, string>();
 
 // Gives every table with an id its control, drawn again only when its header changed, and takes
 // away a control whose table is gone or no longer sorts. The keyboard stays where it was.
+// Names each cell after its column, so that a list drawn as cards on a phone (its header row
+// hidden) still says what each value is. Cells holding a control or under an unnamed or Action
+// column need no name.
+function labelCells(table: HTMLTableElement) {
+  const head = table.tHead?.rows[0];
+  if (!head) return;
+  const names = [...head.cells].map(cell => (cell.querySelector('.sort__label')?.textContent ?? cell.textContent).trim());
+  for (const body of table.tBodies) {
+    for (const row of body.rows) {
+      if (row.cells.length !== names.length) continue;
+      [...row.cells].forEach((cell, index) => {
+        const name = index === 0 || /^action$/i.test(names[index]) || cell.querySelector('button, select, input, a') ? '' : names[index];
+        if (name && cell.dataset.label !== name) cell.dataset.label = name;
+        else if (!name && cell.dataset.label) delete cell.dataset.label;
+      });
+    }
+  }
+}
+
 function syncSortControls() {
+  for (const table of document.querySelectorAll<HTMLTableElement>('table')) labelCells(table);
   for (const control of document.querySelectorAll<HTMLElement>('.table-sort[data-sort-control]')) {
     const table = control.nextElementSibling;
     if (!(table instanceof HTMLTableElement) || table.id !== control.dataset.sortControl) control.remove();

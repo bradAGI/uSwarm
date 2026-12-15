@@ -136,9 +136,13 @@ test('every data column of every grid sorts ascending, descending, then back to 
     }
     const tables = await page.$$eval('#main > .view:not([hidden]) table[id]', found => found
       .filter(table => (table as HTMLElement).offsetParent !== null && table.querySelector('thead button.sort'))
-      .map(table => ({ id: table.id, headless: getComputedStyle((table as HTMLTableElement).tHead).display === 'none' })));
-    for (const { id: table, headless } of tables) {
+      .map(table => ({ id: table.id, headless: getComputedStyle((table as HTMLTableElement).tHead).display === 'none', rows: [...(table as HTMLTableElement).tBodies].reduce((n, body) => n + body.rows.length, 0) })));
+    for (const { id: table, headless, rows } of tables) {
       const control = page.locator(`.table-sort[data-sort-control="${table}"]`);
+      if (!rows) {
+        assert.equal(await control.isVisible(), false, `#${table} is empty, so it offers nothing to sort`);
+        continue;
+      }
       if (!headless) {
         assert.equal(await control.isVisible(), false, `#${table} shows its header, so no sort control`);
         continue;
@@ -214,7 +218,8 @@ test('every data column of every grid sorts ascending, descending, then back to 
       assert.deepEqual(await rowsOf(page, table), natural);
     }
   }
-  for (const table of ['models-table', 'swarms-table', 'pool-table', 'pool-gpus-table', 'peers-table', 'leaderboard-table']) {
+  // The node runs alone, so its Peers list is empty and offers nothing to sort on a phone.
+  for (const table of ['models-table', 'swarms-table', 'pool-table', 'pool-gpus-table', 'leaderboard-table']) {
     assert.ok(narrowTried.has(table), `narrow #${table} was found and tried; tried ${[...narrowTried].join(', ')}`);
   }
   t.diagnostic(`narrow grids tried: ${[...narrowTried].join(', ')}; columns seen to reorder: ${narrowOrdered}`);
