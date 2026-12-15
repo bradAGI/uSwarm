@@ -80,6 +80,6 @@ Work on µSwarm itself.
 | # | Page | What it covers |
 |---|---|---|
 | 20 | [Development](20-development.md) | The repository's layout, the test suites, the payment tests and CI. Agents and contributors also read [`AGENTS.md`](../AGENTS.md) |
-| 21 | [Architecture and patterns](21-architecture.md) | The patterns the code follows, the plan that completes them, the site map of the page's screens, and every file mapped to its layer and pattern |
+| 21 | [Architecture and patterns](21-architecture.md) | The patterns the code follows, the plan that completes them, checklists for the front end, back end and docs, the site map of the page's screens, and every file mapped to its layer and pattern |
 | 22 | [TypeScript migration: findings and plan](22-typescript-migration.md) | How the code moved to TypeScript and to its folders, and why |
 | 23 | [TypeScript version and references](23-typescript-version.md) | Which TypeScript the project uses, and the reference documents behind the choice |

@@ -174,6 +174,126 @@ The page phases end with one short check in the running app.
 | B4 | An injectable logger with levels and JSON output, and request ids (CLI-6, SDK-5, API-7) | No bare `console` call outside the logger |
 | B5 | Typed events, `/metrics` named by OpenTelemetry's conventions (API-2, API-5, SDK-4) | The page no longer needs the full-state stream |
 
+## Checklists
+
+Every item of the plan and the December 2026 reviews, by area. A ticked item is done on
+`Traves-Theberge/typescript-phase1`; tick an item in the same commit as its change.
+
+### Front end
+
+**F0 Page and shared cleanup**
+- [ ] Move the payments export link (`views/settings/payments.ts:231`) into `node-api/client.ts`
+- [ ] Send every `localStorage` key through `store/storage.ts`: `store/pool-models.ts`, `store/conversations.ts:19`, the pane keys in `views/sidebar.ts` and `views/cluster/pool-models.ts`
+- [ ] Delete the copy of `compareValues` in `views/models/model-table.ts:239`; use `shared/ui/table-sort.ts`
+- [ ] Move seeding and torrent limits out of `views/models/model-facts.ts` (lines 342-430) into `models/torrent-limits.ts`, ending the two import cycles
+- [ ] Move `views/network-filters.ts` into `views/models/`; `usd` into `page/shared/format.ts`
+- [ ] Split `shared/protocol/protocol.ts` into the wire contract and `inference-request.ts`
+- [ ] Move `shared/protocol/ephemeral-tls.ts` to `src/server/pipeline/`
+- [ ] Fix stale headers: `app.ts`, `store/store.ts:10`, `peer-wire.ts`, `credits.ts`, `html.ts`, `desktop/updates/mac-updater.ts:92,353`
+
+**F1 Rules**
+- [ ] AGENTS.md: a new widget starts from a component; every value is escaped; no inline styles; no color outside `tokens.css`; class names follow BEM
+
+**F2 Styles**
+- [ ] `src/page/styles/tokens.css`, `base.css`, `components/`, `views/`, each in its `@layer`, served through `STATIC_FILES`
+- [ ] No `<style>` block in `index.html` (lines 13-832 today); its 43 inline styles and the 42 in views become classes
+- [ ] Define `--warn` (`settings/payments.ts:244`) and style `.badge`, `.badge-ok`
+- [ ] Use `--on-accent` for the 97 hard-coded colors; the welcome screen's palette moves into the tokens
+- [ ] Remove the 13 unused selectors listed in phase F2
+- [ ] A spacing and type scale replaces sizes like 11.5px, 12px, 12.5px
+- [ ] Look at the running app: the page looks the same
+
+**F3 Components** (`src/page/components/`, each with its pattern link, stylesheet and tests)
+- [ ] `button`, `copy-button`
+- [ ] `dialog`, `confirm-dialog` (replaces `confirm()` in `row-menu.ts:91` and the confirmation in `settings/payments.ts:151`)
+- [ ] `context-menu` (replaces the 5 copies of menu positioning)
+- [ ] `tabs`, `splitter` (from `components/controls.ts`)
+- [ ] `data-table` with sortable headers and keyboard column resize (from `tables.ts`, `resizable-tables.ts`, and the copies in `model-table.ts` and `peers.ts`)
+- [ ] `switch`, `disclosure`, `tooltip`, `form-field`
+- [ ] `state-chip`, `badge`, `alert-strip`, `toast`, `empty-state`, `download-strip`
+- [ ] Escape every interpolated number and label (`model-table.ts:159,258,280`, `discover-detail.ts:164`, `wanted.ts:42,44`, `peers.ts:157,167,243`, `sidebar.ts:93,102`)
+- [ ] `components/clipboard.ts` stops importing the status bar view
+- [ ] Look at the running app
+
+**F4 Views**
+- [ ] Every view builds its buttons, chips, menus, tables and dialogs from the components
+- [ ] One delegated listener per view root, instead of rebinding `onclick` after each render
+- [ ] Split `views/cluster/render-cluster.ts` (748 lines) and `views/models/models-view.ts` by pane
+- [ ] The nine views that call `node-api/client.ts` directly go through actions, or the README says that is allowed
+- [ ] Port one small view (`wanted`, `activity`, `api-keys` or `conversation-list`) as the framework trial
+- [ ] Look at the running app
+
+**F5 Accessibility**
+- [ ] `#modal` gets `aria-labelledby`
+- [ ] Every tab list has `role=tabpanel` and `aria-controls`
+- [ ] Column resize works from the keyboard
+- [ ] Status bar buttons have text labels, not only `title`
+- [ ] Status dots carry text, not only color; emoji icons have text alternatives
+
+**F6 Trusted Types**
+- [ ] The page's CSP requires Trusted Types, with `shared/ui/html.ts` as the one policy
+
+### Back end
+
+**B0 Server cleanup**
+- [ ] One `isLoopbackAddress`, tested, replacing the three that disagree (`network/swarm.ts:41`, `engines/managed-engine.ts:55`, `http/control-access.ts:20`)
+- [ ] One GitHub release download with its SHA-256 check (`system/release-download.ts`) for `managed-engine.ts` and `pipeline/pipeline-env.ts`
+- [ ] Split `payments/payments.ts` into `payment-journal.ts`, `payment-provider.ts`, `payment-buyer.ts`, `chain.ts`
+- [ ] Move the layer and payout maths out of `pipeline/pipeline-wire.ts` into `pipeline/cluster/layer-plan.ts`
+- [ ] Move `discoverLocalModels` out of `system/path-picker.ts` into `models/`; use `hubCacheDir`
+- [ ] Move `findBinary` into `system/`, `ClusterError` into `cluster/cluster-error.ts`, the `Engine` class into `engines/engine.ts`, `torrent-index.ts` into `transfer/torrent/`, `allows-live-dht.ts` beside the torrent code
+- [ ] Rename after their exports: `page-files.ts`, `unseeded-models.ts`, `sanctions.ts`, `identity-store.ts`, `pipeline/cluster/swarm-helpers.ts`
+- [ ] Remove dead code: `#registry` in `peer-network.ts`, the `FRAME_HEADER_BYTES` export; decide on `planHybridTopology`
+- [ ] User-facing "Sidecar" to µSwarm: `managed-engine.ts:283,360`, `model-library-service.ts:298,312`, `path-picker.ts:150`, `payments.ts:393`, `payment-disclosure.ts:13` (with a `version` bump)
+- [ ] Fix stale headers: `pipeline-tuner.ts:6,8`, `pipeline-cluster.ts:4`, `hf-download.ts:1-7`, `path-picker.ts:2`; add headers to the 38 files that start with imports
+
+**B1 Rules**
+- [ ] AGENTS.md: the core imports no adapter; errors extend `UswarmError`; no bare `console`
+
+**B2 Errors and routes** (changes what the API answers: confirm first)
+- [ ] `core/uswarm-error.ts` and `core/error-codes.ts`; all 23 error classes extend `UswarmError`
+- [ ] `/api/*` errors as RFC 9457 Problem Details with a stable `code`, each listed in `openapi.yaml`
+- [ ] `http/http-server.ts` under 250 lines; routes in `http/routes/<tag>-routes.ts`, one file per OpenAPI tag
+
+**B3 Health** (confirm first)
+- [ ] `GET /healthz` and `GET /readyz`, in the spec and the contract test; the Docker health check uses `/healthz`
+
+**B4 Logging** (confirm first)
+- [ ] `core/logger.ts` with levels and JSON lines, injected through `startApp`; no bare `console` outside it (113 today)
+- [ ] `x-request-id` accepted or made, returned and logged; `--log-level`, `--log-format` on the CLI
+
+**B5 Events and metrics** (confirm first)
+- [ ] Typed facade events (peer, engine, download, request served) and typed events on `/api/events`
+- [ ] `GET /metrics` named by OpenTelemetry's conventions
+
+**Also from the gap report**
+- [ ] One typed client for the HTTP API, generated from `openapi.yaml`, used by the CLI and the page (SDK-2)
+- [ ] Typed `NodeFacade` parameters and a shared `NodeState` (SDK-3)
+- [ ] The CLI's `config`, `models`, `keys` and `doctor` commands (CLI-1 to CLI-4)
+- [ ] A fake engine and relay so `npm test` passes on any machine (X-2)
+- [ ] The installer installs as `uswarm` and migrates `sidecar` installs (X-1)
+
+### Docs
+
+**Done in this effort**
+- [x] Pages numbered in reading order, in seven parts, glossary second, each ending with links to the page before and after
+- [x] Glossary, reference page (environment variables, ports) and this architecture page
+- [x] Every route in the API page; the OpenAPI spec described for people and agents, linted, and held to the node by tests
+- [x] The peer protocol page; the command line page
+- [x] AGENTS.md as the one guide, loaded by CLAUDE.md and GEMINI.md
+- [x] Old name, app file names, Ollama, the vLLM port, the CI job list and the contributor type-check rule fixed
+
+**Still to do**
+- [ ] Bring `22-typescript-migration.md` up to date: lines 5, 99-100, 126, 147 and the out-of-date "Still to split" table (149-175)
+- [ ] Bring `23-typescript-version.md` up to date: lines 38 and 46
+- [ ] README: trim the marketing language and the tables that cannot be checked (lines 73-129); point the quickstart at `03-install.md` instead of repeating it
+- [ ] Decide the copyright holder in `LICENSE` ("Sidecar Contributors" against "µSwarm Contributors" in `package.json`)
+- [ ] Delete the four screenshots no page uses (`discover.png`, `discover-dark.png`, `first-model.png`, `wallet.png`), or use them
+- [ ] A "Build on µSwarm" guide (X-4), and the API reference published with the docs
+- [ ] A versioning policy for the API, the SDK and the protocol (X-6, API-9)
+- [ ] `src/page/README.md` lists the components and their patterns (with F3)
+- [ ] Each docs change keeps the docs test passing: numbers, index, footers, links
+
 ## Site map
 
 The node's page is one document (`src/page/index.html`) whose sidebar switches between screens;
