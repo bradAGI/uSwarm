@@ -9,7 +9,7 @@ other page collects. Words used here are defined in the [glossary](02-glossary.m
 |---|---|---|
 | The `uswarm` commands, their options, output and exit codes | [Command line](05-cli.md) | `src/server/cli/` |
 | Every setting, its option and its default | [Settings](16-settings.md) | `src/server/config/settings-store.ts` |
-| Every HTTP route, in prose | [API](06-api.md) | `src/server/http/http-server.ts` |
+| Every HTTP route, in prose | [API](06-api.md) | `src/server/http/routes/` (one file per tag), guards in `src/server/http/http-server.ts` |
 | Every HTTP route, field and status, machine-readable | [`openapi.yaml`](openapi.yaml) (`npm run docs:api` builds a browsable page) | the same; `tests/server/http/api-contract.test.ts` checks the node against it |
 | The messages nodes exchange, and their framing | [Peer protocol](17-protocol.md) | `src/shared/protocol/protocol.ts` |
 | Running a node on a server, the installer | [Server](12-server.md), [Operators](13-operators.md) | `scripts/install.sh` |

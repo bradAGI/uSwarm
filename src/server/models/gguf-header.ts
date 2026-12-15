@@ -15,11 +15,14 @@
 // is checked against what is left of the file before a byte is set aside for it.
 import { constants as fsConstants } from 'node:fs';
 import { open } from 'node:fs/promises';
+import { UswarmError } from '../core/uswarm-error.ts';
 
 const OPEN_FLAGS = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
 
 // The file is not GGUF, or is damaged, or is laid out in a way this reader refuses.
-export class GgufError extends Error {}
+export class GgufError extends UswarmError {
+  static code = 'invalid_gguf' as const;
+}
 
 const MAGIC = 'GGUF';
 // Version 1 counted in 32 bits and was replaced within weeks; llama.cpp refuses it too.

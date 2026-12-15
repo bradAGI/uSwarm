@@ -18,6 +18,7 @@ import { DEFAULT_NOSTR_RELAYS } from '../network/discovery.ts';
 import { BASE, PAYMENT_NETWORKS } from '../payments/payment-networks.ts';
 import { OFAC_SDN_URL } from '../payments/denylist.ts';
 import { DEFAULT_IROH_RELAYS } from '../network/swarm.ts';
+import { UswarmError } from '../core/uswarm-error.ts';
 
 const MAX_URLS = 16;
 const MAX_PORT = 65535;
@@ -426,10 +427,15 @@ const TOGETHER: [string, (s: any) => boolean, string][] = [
   ['privacy_relay_only', s => !s.privacy_relay_only || s.iroh_relays.length > 0, 'Relay-only privacy mode requires at least one iroh relay'],
 ];
 
-export class InvalidSettingsError extends Error {
+// A settings change refused as a whole: `errors` maps each setting at fault to what is wrong with
+// it. The HTTP layer answers it with 400 and `errors`.
+export class InvalidSettingsError extends UswarmError {
+  static status = 400;
+  static code = 'invalid_settings' as const;
+
   declare errors: Record<string, string>;
   constructor(errors) {
-    super(`Invalid settings: ${Object.entries(errors).map(([key, reason]) => `${key}: ${reason}`).join('; ')}`);
+    super(`Invalid settings: ${Object.entries(errors).map(([key, reason]) => `${key}: ${reason}`).join('; ')}`, { details: { errors } });
     this.errors = errors;
   }
 }

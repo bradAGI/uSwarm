@@ -2,6 +2,7 @@
 // snapshot of the US Treasury's list, the owner's own file, and refreshes of the list.
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { UswarmError } from '../core/uswarm-error.ts';
 
 // The US Treasury's Specially Designated Nationals list. Sanctioned wallets appear in it as
 //   <idType>Digital Currency Address - ETH</idType>
@@ -19,7 +20,9 @@ const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 // One address is spelled many ways on an EVM chain (checksummed or not), so they are compared in lower case.
 const normalize = address => (EVM_ADDRESS.test(address) ? address.toLowerCase() : address);
 
-export class SanctionedAddressError extends Error {
+export class SanctionedAddressError extends UswarmError {
+  static code = 'sanctioned_address' as const;
+
   declare address: string;
   constructor(address) {
     super(`${address} is on the sanctions denylist`);

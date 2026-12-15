@@ -9,6 +9,8 @@ import { readFile, rename, writeFile } from 'node:fs/promises';
 
 import { ACTIVITY_PERIODS, dayOf } from '../../shared/economy/activity.ts';
 import { MAX_NAME_LENGTH } from '../../shared/protocol/inference-request.ts';
+import { UswarmError } from '../core/uswarm-error.ts';
+import type { ErrorCode } from '../core/error-codes.ts';
 
 const KEY_PREFIX = 'sk-uswarm-';
 const SECRET_BYTES = 32;
@@ -40,12 +42,12 @@ const NO_LIMITS = Object.freeze(Object.fromEntries(Object.keys(LIMITS).map(limit
 
 // A key or a request through one that is refused, with the HTTP status that says why. A request
 // over a limit is told in `retryAfter` how many seconds to wait.
-export class ApiKeyError extends Error {
-  declare status: number;
+const CODE_OF_STATUS: Record<number, ErrorCode> = { 401: 'invalid_api_key', 403: 'model_not_allowed', 404: 'not_found', 409: 'too_many_keys', 429: 'rate_limited' };
+
+export class ApiKeyError extends UswarmError {
   declare retryAfter: number | null;
   constructor(status, message, retryAfter = null) {
-    super(message);
-    this.status = status;
+    super(message, { status, code: CODE_OF_STATUS[status] ?? 'invalid_request' });
     this.retryAfter = retryAfter;
   }
 }

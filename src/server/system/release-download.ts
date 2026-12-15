@@ -9,6 +9,7 @@ import { unlink } from 'node:fs/promises';
 
 import { isLoopbackAddress } from './loopback.ts';
 import { USER_AGENT } from './user-agent.ts';
+import { UswarmError } from '../core/uswarm-error.ts';
 
 // The hosts a release's metadata and assets are served from and redirected through.
 const RELEASE_HOSTS = new Set([
@@ -22,12 +23,11 @@ const MAX_RELEASE_BYTES = 2 * 1024 * 1024;
 const RELEASE_TIMEOUT_MS = 20_000;
 const ASSET_TIMEOUT_MS = 180_000;
 
-export class ReleaseDownloadError extends Error {
-  status: number;
+export class ReleaseDownloadError extends UswarmError {
+  static code = 'release_download_failed' as const;
 
   constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
+    super(message, { status });
   }
 }
 

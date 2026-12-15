@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util';
 import { CONTROL_TOKEN_VARIABLE, DEFAULT_NODE_URL, NodeClient } from './node-client.ts';
 import { terminalStyle } from './terminal-style.ts';
 import type { TerminalStyle } from './terminal-style.ts';
+import { UswarmError } from '../core/uswarm-error.ts';
 
 // Where a command writes and reads. The real process in cli.ts; plain objects in the tests.
 export interface CliOutput {
@@ -30,7 +31,9 @@ export interface CliCommand {
 
 // An argument or option a command could not use. The command line prints it with the command's
 // help to read, and exits with 1.
-export class CliUsageError extends Error {}
+export class CliUsageError extends UswarmError {
+  static code = 'cli_usage' as const;
+}
 
 // The options every command that talks to a running node takes.
 export const NODE_OPTIONS = {

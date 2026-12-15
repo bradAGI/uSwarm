@@ -1,12 +1,14 @@
 // docs/06-api.md lists every route of the OpenAPI spec, and the spec covers every route the
-// control listener in src/server/http/http-server.ts answers, its page aside.
+// control listener answers (src/server/http/routes/ and health-routes.ts), its page aside.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { load } from 'js-yaml';
 
+import { ERROR_CODES } from '../../src/server/core/error-codes.ts';
 import { ROOT } from '../support/helpers.ts';
 
 const METHODS = ['get', 'put', 'post', 'delete', 'patch', 'head', 'options', 'trace'];
@@ -26,20 +28,16 @@ async function documentedRoutes() {
   return new Set([...section.matchAll(/^\| `([A-Z]+ \/[^`?\s]*)` \|/gm)].map(match => match[1]));
 }
 
-// What the control listener answers besides its page: the keys of the `routes` table in
-// createHttpServer, the routes `handle()` answers itself, and the inference routes.
+// What the control listener answers besides its page: the `'METHOD /path':` keys of every file
+// of routes (src/server/http/routes/, one per tag) and of the health routes.
 async function controlRoutes() {
-  const source = await readFile(join(ROOT, 'src/server/http/http-server.ts'), 'utf8');
-  const table = source.match(/^ {2}const routes = \{\n([\s\S]*?)\n {2}\};$/m)?.[1];
-  assert.ok(table, 'http-server.ts has its routes table');
-  const server = source.split('export function createHttpServer')[1]?.split('export function createKeyServer')[0];
-  const inference = source.match(/^const INFERENCE_ROUTES = \{\n([\s\S]*?)\n\};$/m)?.[1];
-  assert.ok(server && inference, 'http-server.ts has createHttpServer and INFERENCE_ROUTES');
-  return [
-    ...[...table.matchAll(/^ {4}'([A-Z]+ \/[^']*)':/gm)].map(match => match[1]),
-    ...[...server.matchAll(/request\.method === '([A-Z]+)' && pathname === '(\/[^']+)'/g)].map(match => `${match[1]} ${match[2]}`),
-    ...[...inference.matchAll(/^ {2}'(\/[^']+)':/gm)].map(match => `POST ${match[1]}`),
-  ];
+  const dir = join(ROOT, 'src/server/http/routes');
+  const files = [...(await readdir(dir)).filter(name => name.endsWith('-routes.ts')).map(name => join(dir, name))];
+  const health = join(ROOT, 'src/server/http/health-routes.ts');
+  if (existsSync(health)) files.push(health);
+  const sources = await Promise.all(files.map(file => readFile(file, 'utf8')));
+  assert.ok(sources.length > 10, 'src/server/http/routes holds the route files');
+  return sources.flatMap(source => [...source.matchAll(/^ {2,4}'([A-Z]+ \/[^']*)':/gm)].map(match => match[1]));
 }
 
 test('docs/06-api.md lists every operation of docs/openapi.yaml', async () => {
@@ -56,7 +54,7 @@ test('docs/06-api.md lists no route docs/openapi.yaml does not have', async () =
 
 test('docs/openapi.yaml documents every route of the control listener', async () => {
   const routes = await controlRoutes();
-  assert.ok(routes.length > 50, `http-server.ts parsed to ${routes.length} routes`);
+  assert.ok(routes.length > 50, `the route files parsed to ${routes.length} routes`);
   const operations = new Set(await specOperations());
   assert.deepEqual(routes.filter(route => !operations.has(route)), [], 'missing from docs/openapi.yaml');
 });
@@ -64,4 +62,11 @@ test('docs/openapi.yaml documents every route of the control listener', async ()
 test('docs/openapi.yaml documents no route the node does not answer', async () => {
   const routes = new Set(await controlRoutes());
   assert.deepEqual((await specOperations()).filter(operation => !routes.has(operation)), [], 'in docs/openapi.yaml but answered by no route');
+});
+
+test('docs/openapi.yaml lists every error code the node has, and no other', async () => {
+  const spec = load(await readFile(join(ROOT, 'docs/openapi.yaml'), 'utf8')) as any;
+  const schema = spec.components.schemas.ErrorCode;
+  assert.deepEqual([...schema.enum].sort(), Object.keys(ERROR_CODES).sort(), 'ErrorCode.enum matches src/server/core/error-codes.ts');
+  assert.deepEqual(Object.keys(ERROR_CODES).filter(code => !schema.description.includes(`\`${code}\``)), [], 'every code is described in ErrorCode');
 });

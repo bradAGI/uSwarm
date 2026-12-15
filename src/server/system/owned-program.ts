@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { connect } from 'node:net';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { UswarmError } from '../core/uswarm-error.ts';
 
 // How much of a program's last words is passed on when it fails.
 const MAX_REASON_LENGTH = 300;
@@ -19,7 +20,9 @@ export function childEnv(env) {
   return clean;
 }
 
-export class ProgramFailedError extends Error {}
+export class ProgramFailedError extends UswarmError {
+  static code = 'program_failed' as const;
+}
 
 export class OwnedProgram {
   #child;

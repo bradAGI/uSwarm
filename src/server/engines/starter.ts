@@ -10,6 +10,7 @@ import { findBinary } from '../system/find-binary.ts';
 import { childEnv } from '../system/owned-program.ts';
 import { termsOf } from '../models/license-terms.ts';
 import { OLLAMA, OTHER_ENGINES, PERMISSIVE_LICENSES, STARTER_MODELS } from './starter-data.ts';
+import { UswarmError } from '../core/uswarm-error.ts';
 
 // A port with nothing behind it refuses at once; this bounds the wait on one that accepts and then says nothing.
 const PROBE_TIMEOUT_MS = 2000;
@@ -24,12 +25,11 @@ const MAX_REASON_LENGTH = 300;
 const OPENAI_PATH = /\/v1\/?$/;
 
 // A request the starter cannot carry out, with the HTTP status that says why.
-export class StarterError extends Error {
-  declare status: number;
+export class StarterError extends UswarmError {
+  static code = 'starter_refused' as const;
 
   constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
+    super(message, { status });
   }
 }
 

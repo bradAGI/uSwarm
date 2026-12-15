@@ -7,6 +7,7 @@ import { readFile, rename, writeFile } from 'node:fs/promises';
 import { importPeerKey } from '../../shared/protocol/identity.ts';
 import { MAX_GROUP_MEMBERS, normalizeRoster } from '../../shared/protocol/protocol.ts';
 import { MAX_NAME_LENGTH } from '../../shared/protocol/inference-request.ts';
+import { UswarmError } from '../core/uswarm-error.ts';
 
 // Private groups: invite-only networks of named peers that need no server.
 //
@@ -24,7 +25,11 @@ import { MAX_NAME_LENGTH } from '../../shared/protocol/inference-request.ts';
 // owner's public key and the roster, which already lists the peer it was made for; it holds
 // no private key, so whoever holds it can neither sign for the owner nor join as anyone else.
 
-export class GroupError extends Error {}
+// A group change refused by the group rules; the HTTP layer answers it with 400.
+export class GroupError extends UswarmError {
+  static status = 400;
+  static code = 'group_refused' as const;
+}
 
 const INVITE_PREFIX = 'sidecar-invite:';
 const ROSTER_CONTEXT = 'sidecar-group-roster-v1';

@@ -9,6 +9,7 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { once } from 'node:events';
 import { connect, createServer } from 'node:net';
 import type { AddressInfo, Socket } from 'node:net';
+import { UswarmError } from '../core/uswarm-error.ts';
 
 export const CHALLENGE_BYTES = 32;
 const ANSWER_BYTES = 32; // an HMAC-SHA256
@@ -20,7 +21,9 @@ const MAX_TUNNEL_CONNECTIONS = 64;
 const MAX_UNAUTH_CONNECTIONS = 16;
 const LOOPBACK = '127.0.0.1';
 
-class TunnelClosedError extends Error {}
+class TunnelClosedError extends UswarmError {
+  static code = 'tunnel_closed' as const;
+}
 
 const answerTo = (token, challenge) => createHmac('sha256', Buffer.from(token, 'hex')).update(CONTEXT).update(challenge).digest();
 

@@ -1,6 +1,7 @@
 // How the command line talks to a node that is already running: the same HTTP API the page and
 // the SDKs use, nothing private. A node on another machine needs its control token, given in
 // USWARM_CONTROL_TOKEN (never as an option, which every user of the machine could read).
+import { UswarmError } from '../core/uswarm-error.ts';
 
 export const DEFAULT_NODE_URL = 'http://127.0.0.1:8000';
 export const CONTROL_TOKEN_VARIABLE = 'USWARM_CONTROL_TOKEN';
@@ -8,9 +9,10 @@ export const CONTROL_TOKEN_VARIABLE = 'USWARM_CONTROL_TOKEN';
 // A node that could not be reached, or that refused or failed what it was asked. `status` is the
 // HTTP status of a refusal (null when nothing answered), and `errors` the settings at fault in a
 // refused settings change (setting to message), as the node's 400 names them.
-export class NodeClientError extends Error {
-  readonly status: number | null;
-  readonly errors: Record<string, string> | null;
+export class NodeClientError extends UswarmError<number | null> {
+  static code = 'node_client_failed' as const;
+
+  declare readonly errors: Record<string, string> | null;
   constructor(message: string, { status = null, errors = null }: { status?: number | null; errors?: Record<string, string> | null } = {}) {
     super(message);
     this.status = status;

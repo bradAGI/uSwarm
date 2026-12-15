@@ -21,8 +21,8 @@ function cssFiles(dir: string): string[] {
 const SHEETS = cssFiles(STYLES).map(file => relative(STYLES, file).replaceAll('\\', '/')).sort();
 const INDEX = read(join(ROOT, 'src/page/index.html'));
 const LINKED = [...INDEX.matchAll(/<link rel="stylesheet" href="\/styles\/([^"]+)">/g)].map(match => match[1]);
-// The `/styles/...` lines of STATIC_FILES in http-server.ts: [url, file, content type].
-const SERVED = [...read(join(ROOT, 'src/server/http/http-server.ts')).matchAll(/^\s*'(\/styles\/[^']+)': \['([^']+)', '([^']+)'\],$/gm)]
+// The `/styles/...` lines of STATIC_FILES in static-files.ts: [url, file, content type].
+const SERVED = [...read(join(ROOT, 'src/server/http/static-files.ts')).matchAll(/^\s*'(\/styles\/[^']+)': \['([^']+)', '([^']+)'\],$/gm)]
   .map(([, url, file, type]) => ({ url, file, type }));
 
 test('every stylesheet in src/page/styles is in STATIC_FILES as CSS, and every one listed there exists', () => {
