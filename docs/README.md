@@ -1,6 +1,6 @@
 # µSwarm documentation
 
-µSwarm (formerly Sidecar) connects the inference engines you run to a peer-to-peer network over
+µSwarm connects the inference engines you run to a peer-to-peer network over
 iroh QUIC, and answers OpenAI and Anthropic API requests on your machine, from your engines or
 from peers.
 

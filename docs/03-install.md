@@ -3,7 +3,7 @@
 µSwarm runs on macOS (Apple Silicon), Linux (x64, arm64) and Windows (x64, arm64). Intel Macs are
 not supported: the transport, [iroh](https://www.iroh.computer), ships no `x86_64` macOS build.
 
-µSwarm was called Sidecar before. The old name stays where it names data or crosses the wire: the
+Some names are spelled `sidecar` because they name data or cross the wire, and they never change: the
 `~/.sidecar` data directory, the `SIDECAR_*` environment variables, the Docker volume
 `sidecar-data`. File and app names are spelled `uSwarm` (`uSwarm.app`, `uSwarm-<version>-...`).
 
@@ -53,7 +53,7 @@ over. The files in it are listed in [Settings](17-settings.md).
 | macOS | `~/Library/Application Support/uswarm` |
 | Linux | `~/.config/uswarm` |
 
-An app upgraded from Sidecar keeps using the `sidecar` folder beside it, as long as the `uswarm`
+An app upgraded from an earlier version keeps using its `sidecar` folder beside it, as long as the `uswarm`
 folder holds no identity. A headless node keeps its data in `~/.sidecar`, or `/var/lib/sidecar` for
 a system-wide server install.
 
@@ -88,8 +88,8 @@ docker compose up -d --build                      # the page and API on http://l
 ## Server
 
 `scripts/install.sh` installs a headless node on Linux or macOS as the `uswarm` command and service
-([Run on a server](13-server.md)). Until the next release is tagged, its default is v3.2.0, the last
-release made under the name Sidecar; `--ref main` installs the current code.
+([Run on a server](13-server.md)). Until the next release is tagged, its default is v3.2.0, which
+installs the `sidecar` command; `--ref main` installs the current code as `uswarm`.
 
 ## First engine and model
 

@@ -61,17 +61,9 @@ Default-mode errors by kind:
 
 Hot spots, in order: `src/server/pipeline/pipeline-cluster.ts` (76), the payments core (18; since split into `payment-provider.ts`, `payment-buyer.ts`, `payment-journal.ts` and `chain.ts`), `src/server/network/peer-network.ts` (12), `src/shared/protocol/protocol.ts` (10), `src/server/economy/accounting.ts` (8).
 
-## 2. Names
+## 2. Identifiers spelled `sidecar`
 
-The product has been renamed from **Sidecar** to **µSwarm**, and at the start of the migration the code still mostly said Sidecar. Occurrences in `server/ lib/ desktop/ public/` then:
-
-| Name | In code | In docs, README and skills | Files |
-|---|---|---|---|
-| `sidecar` / `Sidecar` | 245 | 95 | 63+ |
-| `µSwarm` / `uswarm` / `uSwarm` | 63 | 100 | 18+ |
-| `pirateface` / `PirateFace` | 209 | 6 | 9 |
-
-These names fall into **four kinds, and they cannot all be renamed the same way:**
+At the start of the migration many identifiers in code, docs and data were spelled `sidecar` (245 in code, 95 in docs, in 63+ files), and `pirateface` 209 times in code. These names fall into **four kinds, and they cannot all be renamed the same way:**
 
 1. **Cryptographic domain separators and wire identifiers. Never rename in place.** `'sidecar iroh key'`, `'sidecar nostr key'`, `'sidecar iroh port'`, `'sidecar dht port'`, `'sidecar group tag'`, `'sidecar group announcement key'`, `'sidecar-receipt-v3'`, `'sidecar-wallet-binding-v1'`, `'sidecar-group-roster-v1'`, `'sidecar-wire-v3'`, `'sidecar_v9'`, `'sidecar_announcement'`, `'sidecar-pipeline'`, `'sidecar-tensor'`.
    - The iroh key, Nostr key and UDP ports are **derived from these strings**. Changing one gives every node a new network identity and new ports, invalidates every remembered address and every signed receipt, and splits the network.
@@ -87,10 +79,10 @@ These names fall into **four kinds, and they cannot all be renamed the same way:
    - `ledger.json`'s `unit: "microdollar"` is already handled this way.
    - Read the old key once, write the new one, and delete the old.
 4. **Internal identifiers. Renamed (done).**
-   - The facade class `Sidecar` is now `NodeFacade` (`src/server/facade/node-facade.ts`), and `startSidecar` is `startApp` (`src/server/app.ts`).
+   - The old facade class is now `NodeFacade` (`src/server/facade/node-facade.ts`), started by `startApp` (`src/server/app.ts`).
    - `PirateFaceManager` is `TorrentIndex` (`src/server/transfer/torrent/torrent-index.ts`). Its routes keep the alias `/api/bt-index/*` beside the deprecated `/api/pirateface/*`.
    - The package `name` is `uswarm`. The desktop app keeps using `%APPDATA%/sidecar` (or the platform's equivalent) when that folder exists and the new one holds no identity, so no identity, ledger or chat is lost. This covers running from source and packaged builds whose `app.asar` still named the package `sidecar` (`keepLegacyDataFolder`, `src/desktop/lifecycle/process-setup.ts`).
-   - Product text that said Sidecar was changed in phase B0: downloads and update checks name the app `uSwarm/<version>`, messages say µSwarm, and the payment disclosure says µSwarm at version `2026-12-14.1`, which asks every owner who accepted the earlier text to accept it again.
+   - Product text was changed in phase B0: downloads and update checks name the app `uSwarm/<version>`, messages say µSwarm, and the payment disclosure says µSwarm at version `2026-12-14.1`, which asks every owner who accepted the earlier text to accept it again.
 
 Other naming observations:
 - The stale `skills/sidecar/` copy is removed; `skills/uswarm/SKILL.md` is the agent skill.

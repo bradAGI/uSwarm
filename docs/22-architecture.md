@@ -252,7 +252,7 @@ Every item of the plan and the December 2026 reviews, by area. A ticked item is 
 - [x] Move `findBinary` into `system/find-binary.ts`, `ClusterError` into `cluster/cluster-error.ts`, the `Engine` class into `engines/engine.ts`, `torrent-index.ts` into `transfer/torrent/`, `allows-live-dht.ts` beside the torrent code
 - [x] Rename after their exports: `http/read-page-file.ts`, `models/is-unseeded.ts`, `payments/denylist.ts`, `network/load-or-create-identity.ts`, `pipeline/cluster/collect-auto-helpers.ts`
 - [x] Remove dead code: `#registry` in `peer-network.ts`, the `FRAME_HEADER_BYTES` export; the unused hybrid topology planner deleted with its test
-- [x] User-facing "Sidecar" to µSwarm: `managed-engine.ts`, `model-library-service.ts`, `pick-native-path.ts`, `payment-provider.ts`, `payment-disclosure.ts` (version `2026-12-14.1`)
+- [x] User-facing text says µSwarm: `managed-engine.ts`, `model-library-service.ts`, `pick-native-path.ts`, `payment-provider.ts`, `payment-disclosure.ts` (version `2026-12-14.1`)
 - [x] Fix stale headers: `pipeline-tuner.ts:6,8`, `pipeline-cluster.ts:4`, `hf-download.ts:1-7`, `pick-native-path.ts:2`; add headers to the files that started with imports
 
 **B1 Rules**
@@ -297,7 +297,7 @@ Every item of the plan and the December 2026 reviews, by area. A ticked item is 
 - [x] Bring `23-typescript-migration.md` up to date, with its "Still to split" table
 - [x] Bring `24-typescript-version.md` up to date
 - [x] README: trim the marketing language and the tables that cannot be checked; point the quickstart at `03-install.md` instead of repeating it
-- [x] Decide the copyright holder in `LICENSE` ("Sidecar Contributors" against "µSwarm Contributors" in `package.json`)
+- [x] Decide the copyright holder in `LICENSE`, matching `package.json`
 - [x] Delete the four screenshots no page uses (`discover.png`, `discover-dark.png`, `first-model.png`, `wallet.png`), or use them
 - [x] A "Build on µSwarm" guide (X-4), and the API reference published with the docs: [`07-build-on-uswarm.md`](07-build-on-uswarm.md), and `.github/workflows/docs.yml` publishing `npm run docs:api` to GitHub Pages
 - [x] A versioning policy for the API, the SDK and the protocol (X-6, API-9): [Versioning](19-reference.md#versioning)

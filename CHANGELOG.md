@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to µSwarm (formerly Sidecar) are recorded here.
+All notable changes to µSwarm are recorded here.
 
 The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Wire-protocol versions (`sidecar_v9`), receipt versions and disclosure versions change on their own schedule and are noted where they change.
 
@@ -34,7 +34,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Changed
 - **The page names prices and balances in credits.** Labels that said "Ratio cost", "Ratio / M" or "ratio units" now say price or credits; "swarm ratio" names only credits shared against credits used.
-- **Downloads and update checks name the app as `uSwarm/<version>`**, and messages, the managed engine's label ("µSwarm managed") and the payments disclosure say µSwarm instead of Sidecar.
+- **Downloads and update checks name the app as `uSwarm/<version>`**, and messages, the managed engine's label ("µSwarm managed") and the payments disclosure say µSwarm.
 - **The page's files are served from new paths**: the shared modules under `/shared/` and images under `/images/`. Nothing on the wire, on disk or in `localStorage` changed.
 - **Dependencies:** js-yaml 5, viem 2.58.13, x402 2.34, ws 8.23.2, Electron 45.7, Playwright 1.66. Packages that run install scripts are approved by name and version in `allowScripts`.
 - **Internal:** the codebase is TypeScript with `npm run typecheck` at zero errors in CI; code is in `src/` in folders by domain, files are named after what they hold, the page is split into layers and its styles into layered stylesheets, the HTTP routes are split by tag, and the test suite has one file per module with real waits instead of sleeps. Nothing a client sees changed beyond what is listed here.
@@ -110,7 +110,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - **Model formats:** Kimi K2 block-FP8 and K2.5 INT4 checkpoint loading.
 
 ### Changed
-- The project is renamed from Sidecar to µSwarm, and the repository URLs point to `bradAGI/uswarm`.
+- The repository URLs point to `bradAGI/uswarm`.
 - The crypto wallet is hidden by default; usage is governed by a free swarm ratio.
 
 ### Fixed

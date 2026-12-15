@@ -12,7 +12,7 @@
   <a href="https://github.com/bradAGI/uswarm/releases">Releases</a>
 </p>
 
-µSwarm (formerly Sidecar) is an open-source peer-to-peer client for open-weight AI models. It
+µSwarm is an open-source peer-to-peer client for open-weight AI models. It
 connects the inference engines you run to a network of other nodes, and answers OpenAI and
 Anthropic API requests on your machine, from your own engines or from peers that share the model.
 
