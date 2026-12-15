@@ -45,6 +45,14 @@ const REQUESTS: [string, string, string, unknown?, Record<string, string>?][] = 
   ['the activity export for a period it does not offer', 'GET', '/api/activity/export?days=3'],
   ['a group invite with a body that is not JSON', 'POST', '/api/groups/invite', 'not json'],
   ['a state request from another site\'s page', 'GET', '/api/state', undefined, { 'sec-fetch-site': 'cross-site' }],
+  ['a refresh posted by another site\'s page', 'POST', '/api/refresh', {}, { origin: 'http://example.com' }],
+  ['the model list asked by another site\'s page', 'GET', '/v1/models', undefined, { origin: 'http://example.com' }],
+  ['an API key made with a body that is not JSON', 'POST', '/api/keys', { name: 'contract' }, { 'content-type': 'text/plain' }],
+  ['a completion with a body that is not JSON', 'POST', '/v1/completions', { model: 'm', prompt: 'Hi' }, { 'content-type': 'text/plain' }],
+  ['an Anthropic message with a body that is not JSON', 'POST', '/v1/messages', { ...CHAT, model: 'm' }, { ...ANTHROPIC, 'content-type': 'text/plain' }],
+  ['the managed engine started on a path that is not a string', 'POST', '/api/managed-engine/start', { model_path: 7 }],
+  ['a cluster pairing with no code', 'POST', '/api/cluster/pair', { peer_id: 'nope' }],
+  ['a withdrawal without confirm', 'POST', '/api/wallet/withdraw', { to: '0x0000000000000000000000000000000000000000', amount: 1 }],
 ];
 
 test('the node answers as its OpenAPI spec says, status and body', async t => {

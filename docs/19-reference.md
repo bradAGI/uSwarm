@@ -1,29 +1,28 @@
 # Reference
 
-Where each fact about µSwarm is written down, the environment variables and ports that no
-other page collects, and how each part of µSwarm is versioned. Words used here are defined in the [glossary](02-glossary.md).
+Where each fact about µSwarm is written down, the environment variables and ports no other page
+collects, and how each part of µSwarm is versioned.
 
 ## Reference pages
 
 | Subject | Page | Source of truth |
 |---|---|---|
 | The `uswarm` commands, their options, output and exit codes | [Command line](05-cli.md) | `src/server/cli/` |
-| Every setting, its option and its default | [Settings](17-settings.md) | `src/server/config/settings-store.ts` |
-| Every HTTP route, in prose | [API](06-api.md) | `src/server/http/routes/` (one file per tag), guards in `src/server/http/http-server.ts` |
+| Every setting, its option and its default; the files in the data directory | [Settings](17-settings.md) | `src/server/config/settings-store.ts` |
+| Every HTTP route, in prose | [API](06-api.md) | `src/server/http/routes/` (one file per tag) and `src/server/http/health-routes.ts`; guards in `src/server/http/http-server.ts` |
 | Every HTTP route, field and status, machine-readable | [`openapi.yaml`](openapi.yaml) (`npm run docs:api` builds a browsable page) | the same; `tests/server/http/api-contract.test.ts` checks the node against it |
 | The messages nodes exchange, and their framing | [Peer protocol](18-protocol.md) | `src/shared/protocol/protocol.ts` |
 | Running a node on a server, the installer | [Server](13-server.md), [Operators](14-operators.md) | `scripts/install.sh` |
 | Logs, request ids, health checks | [Server](13-server.md#logs) | `src/server/core/logger.ts`, `src/server/core/request-id.ts`, `src/server/http/health-routes.ts` |
-| How the code is laid out, and how to work on it | [Development](21-development.md), [`AGENTS.md`](../AGENTS.md) | the repository |
+| How the code is laid out, how to work on it, and the variables only tests read | [Development](21-development.md), [`AGENTS.md`](../AGENTS.md) | the repository |
 | The patterns the code follows, the plan, and every file's place | [Architecture](22-architecture.md) | `src/` |
 | Building apps, tools and programs on a node | [Build on µSwarm](07-build-on-uswarm.md) | the API and `src/server/app.ts` |
 | How versions change | [Versioning](#versioning) | `package.json`, `docs/openapi.yaml`, `src/shared/protocol/protocol.ts`, `src/shared/economy/receipts.ts` |
-| The words used everywhere | [Glossary](02-glossary.md) | |
 
 ## Environment variables
 
-Options are given as command-line flags or settings ([Settings](17-settings.md)). The environment
-carries only what must not appear on a command line, or what other programs set.
+Options are command-line flags or settings ([Settings](17-settings.md)). The environment carries
+only what must not appear on a command line, or what other programs set.
 
 | Variable | Read by | Meaning |
 |---|---|---|
@@ -34,20 +33,23 @@ carries only what must not appear on a command line, or what other programs set.
 | `USWARM_RELEASE_PUBLIC_KEY_PEM` | the desktop app, on macOS | An Ed25519 public key (PEM). When set, an update is installed only if `latest-mac.yml.sig` is a valid signature of the release manifest. Releases do not publish that signature yet. |
 | `HF_HUB_CACHE`, `HF_HOME`, `XDG_CACHE_HOME` | the node | Where Hugging Face's cache of model snapshots is looked for, in that order of precedence. The default is `~/.cache/huggingface/hub`. |
 | `VIRTUAL_ENV`, `CONDA_PREFIX` | the GPU Pool | Python environments it checks, with the system's `python3`, for a PyTorch or MLX install to reuse before it downloads a runtime of its own. `pipeline_python` names one outright. |
+| `CUDA_VISIBLE_DEVICES` | the GPU Pool | The GPUs workers may use; a worker pinned to one GPU gets a narrowed copy. |
+| `SIDECAR_TORCH_KV_BITS`, `SIDECAR_MLX_KV_BITS` | GPU Pool workers | `8` stores a PyTorch worker's KV cache in 8 bits; `4` or `8` does so for an MLX worker. Off by default. |
+| `XDG_CONFIG_HOME` | the installer | Where a per-user install keeps its options file and systemd unit. The default is `~/.config`. |
 | `NO_COLOR`, `TERM` | the command line | A non-empty `NO_COLOR`, or `TERM=dumb`, turns colour off. |
 
-The installer's options file (`/etc/uswarm/uswarm.env`, or `~/.config/uswarm/uswarm.env`)
-sets `SIDECAR_ENGINES`, `SIDECAR_SHARE`, `SIDECAR_NICKNAME`, `SIDECAR_PORT`,
-`SIDECAR_NOSTR_RELAYS`, `SIDECAR_IROH_RELAYS` and `SIDECAR_ENGINE_KEYS`. The launcher turns each
-of these into the matching option ([Server](13-server.md)). It also takes each of them spelled
-`USWARM_` (`USWARM_ENGINES`, `USWARM_PORT`, ...), from the file or its environment; where both
-spellings are set, the `USWARM_` one wins. The node itself reads only the `SIDECAR_` names.
+The installer's options file (`/etc/uswarm/uswarm.env`, or `${XDG_CONFIG_HOME:-~/.config}/uswarm/uswarm.env`
+for a per-user install) sets `SIDECAR_ENGINES`, `SIDECAR_SHARE`, `SIDECAR_NICKNAME`, `SIDECAR_PORT`,
+`SIDECAR_NOSTR_RELAYS`, `SIDECAR_IROH_RELAYS` and `SIDECAR_ENGINE_KEYS`. The launcher turns each into
+the matching option ([Server](13-server.md)). It also takes each spelled `USWARM_` (`USWARM_ENGINES`,
+`USWARM_PORT`, ...), from the file or its environment; where both are set, the `USWARM_` one wins. Of
+these options-file variables, the node itself reads only the `SIDECAR_` spelling.
 
-GPU Pool workers get only an allowlist of the node's environment: the Hugging Face cache and
-download variables, the library paths, and the CUDA, ROCm and NCCL variables
-(`sanitizedWorkerEnv` in `src/server/pipeline/cluster/stage-worker.ts`). The node also sets
-variables of its own for them, such as `SIDECAR_IPC_TOKEN` and `SIDECAR_TLS_CERT_PEM`. Those
-are not for anyone to set.
+GPU Pool workers get only an allowlist of the node's environment: the Hugging Face cache and download
+variables, the library paths, and the CUDA, ROCm, NCCL and `SIDECAR_` variables (`sanitizedWorkerEnv`
+in `src/server/pipeline/cluster/stage-worker.ts`). The node sets some for them itself, which are not
+for anyone to set: `SIDECAR_IPC_TOKEN`, `SIDECAR_TLS_CERT_PEM`, `SIDECAR_TLS_KEY_PEM`,
+`SIDECAR_MAX_VRAM_MB` and `SIDECAR_MLX_TP_BACKEND`.
 
 ## Ports
 
@@ -56,7 +58,17 @@ are not for anyone to set.
 | 8000 (`--port`) | HTTP | The CLI node's page and API | This machine only, by default (`--host 127.0.0.1`) |
 | 47600 (`SIDECAR_PORT`) | HTTP | The desktop app's page and API | This machine only |
 | `api_listen`, e.g. 8090 | HTTP | The keyed listener, when set | Wherever the owner points it; put TLS in front of it |
-| Derived from the node's identity | UDP | iroh QUIC to peers (one port per address family), and the BitTorrent DHT | Peers; the log names the ports at start |
+| Derived from the node's identity | UDP | iroh QUIC to peers: one port on both IPv4 and IPv6, IPv4 alone where there is no IPv6, a random port if the derived one is taken | Peers; the log names the port at start |
+| Derived from the node's identity, separate from iroh's | UDP | The BitTorrent DHT, for discovery | Anyone on the DHT |
+| Chosen by WebTorrent | TCP and UDP | The torrent client, while a magnet download or seeding runs (not in relay-only mode) | BitTorrent peers |
+| Random | HTTP | The managed `llama-server` | This machine only (`127.0.0.1`) |
+| Random | TCP | A cluster helper's `rpc-server` | This machine only |
+| Random | TCP | A cluster helper's tunnel to its `rpc-server` | `cluster_interface`; a connection must answer an HMAC challenge first |
+| Random | TCP | A GPU Pool worker's direct tensor lane | Every interface; TLS with a pinned server certificate, and a token for the client |
+
+The node reaches out to the Nostr relays (`wss://`), the iroh relays (`https://`) and the DHT
+bootstrap nodes in its settings. [The network](08-network.md) explains each, and an empty list turns
+that way off.
 
 ## Versioning
 
@@ -94,7 +106,7 @@ Its version is the app's, and a change that breaks a client needs a new major ve
 | Changing a message (`detail`, `error.message`) | No. Act on `code`, which never changes once given out (`src/server/core/error-codes.ts`) |
 
 On `/v1/*` the node keeps OpenAI's and Anthropic's own shapes, and ignores fields it does not read.
-The `sidecar` object in their answers crosses the wire under that name and is never renamed. On
+The `sidecar` object in their answers keeps its name, because clients read it. On
 `/api/*`, `PUT /api/settings` refuses a setting it does not know, so a client written for a newer
 node can be refused by an older one.
 
@@ -125,13 +137,13 @@ with the body or its unit. A node drops receipts of an earlier version when it o
 `receipts.jsonl`, with one logged line, because their signatures cannot be checked against the new
 body.
 
-None of these strings changes as part of a rename: the protocol name, the signing contexts, the
+None of these strings ever changes: the protocol name, the signing contexts, the
 `type` and fields of a peer message, the key-derivation labels (`'sidecar iroh key'`), and the
 refusal texts peers match word for word.
 
 ### Files in the data directory
 
-The data directory keeps its path (`~/.sidecar`, `/var/lib/sidecar`), because it holds the identity
+The data directory's path (`~/.sidecar`, `/var/lib/sidecar`) never changes, because it holds the identity
 and the credit ledger.
 
 | File | When its format changes |
