@@ -9,6 +9,9 @@ import { access, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
+// A llama.cpp build `npm run test:setup` downloaded counts as installed: this puts it first on PATH.
+import './test-engines.ts';
+
 const SEE = 'see docs/20-development.md';
 
 interface Requirement {
@@ -42,12 +45,12 @@ export async function programOnPath(name: string, env = process.env): Promise<st
   return null;
 }
 
-// Python 3 by its full path. Windows' `python3` in WindowsApps is a stub that offers the Store.
+// Python 3 with numpy (workers/pipeline/wire.py imports it), by its full path. Windows' `python3` in WindowsApps is a stub that offers the Store.
 async function python3() {
   for (const name of process.platform === 'win32' ? ['python', 'python3'] : ['python3', 'python']) {
     const path = await programOnPath(name);
     if (!path || /WindowsApps/i.test(path)) continue;
-    const said = spawnSync(path, ['-c', 'import sys; print(sys.version_info[0])'], { encoding: 'utf8', timeout: 10_000 });
+    const said = spawnSync(path, ['-c', 'import sys, numpy; print(sys.version_info[0])'], { encoding: 'utf8', timeout: 10_000 });
     if (said.stdout?.trim() === '3') return path;
   }
   return null;
@@ -75,7 +78,7 @@ async function makesSymlinks() {
   }
 }
 
-const LLAMA_CPP = 'llama.cpp\'s programs on PATH: `brew install llama.cpp`, a release from github.com/ggml-org/llama.cpp, or a build of it';
+const LLAMA_CPP = '`npm run test:setup` (downloads the pinned llama.cpp build into .test-engines/), or llama.cpp\'s programs on PATH: `brew install llama.cpp`, a release from github.com/ggml-org/llama.cpp, or a build of it';
 
 export const REQUIREMENTS: Record<string, Requirement> = {
   'llama-server': {
@@ -103,9 +106,9 @@ export const REQUIREMENTS: Record<string, Requirement> = {
     check: () => programOnPath('llama-gguf'),
   },
   python: {
-    what: 'Python 3',
+    what: 'Python 3 with numpy',
     unlocks: 'the pipeline\'s Python transport test (workers/pipeline)',
-    install: 'python.org, or your package manager\'s python3',
+    install: 'python.org, or your package manager\'s python3; then `python3 -m pip install numpy`',
     check: python3,
   },
   hardhat: {
@@ -159,5 +162,7 @@ export function requirement(name: string): Promise<string | true | null> {
 export async function absent(...names: string[]): Promise<string | false> {
   const absent = [];
   for (const name of names) if (await requirement(name) === null) absent.push(name);
-  return absent.length ? `needs ${absent.join(' and ')} (${SEE})` : false;
+  if (!absent.length) return false;
+  const setup = absent.some(name => name.startsWith('llama-')) ? 'run npm run test:setup; ' : '';
+  return `needs ${absent.join(' and ')} (${setup}${SEE})`;
 }

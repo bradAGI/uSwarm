@@ -9,6 +9,7 @@ import { promisify } from 'node:util';
 import { GgufError, readGguf } from '../../../src/server/models/gguf-header.ts';
 import { countWeights } from '../../../src/server/models/hf-snapshot.ts';
 import { BIG_ENDIAN_MODEL, MODEL, MODEL_PARAMETERS, scratchDir, writtenGguf } from '../../support/helpers.ts';
+import { absent } from '../../support/requirements.ts';
 
 const run = promisify(execFile);
 
@@ -43,7 +44,7 @@ test('the header of a real file gives its version, its general metadata and its 
   assert.equal(header.active_bytes, size);
 });
 
-test('the tensor type most tensors of a file have is the one llama-quantize chose for it, across all the shards of a split file', async () => {
+test('the tensor type most tensors of a file have is the one llama-quantize chose for it, across all the shards of a split file', { skip: await absent('llama-quantize', 'llama-gguf-split') }, async () => {
   // GGML_TYPE_F32, _Q8_0 and _BF16 in llama.cpp's ggml/include/ggml.h; LLAMA_FTYPE_MOSTLY_Q8_0 and _BF16 in include/llama.h.
   const [F32, Q8_0, BF16] = [0, 8, 30];
   const dir = await scratchDir();
@@ -92,7 +93,7 @@ async function moeModel(metadata, tensors = MOE_TENSORS) {
   return { path, expertBytes };
 }
 
-test('the active size of a mixture-of-experts model leaves out the experts a token does not go through', async () => {
+test('the active size of a mixture-of-experts model leaves out the experts a token does not go through', { skip: await absent('llama-gguf') }, async () => {
   const { path, expertBytes } = await moeModel({ 'moe-test.expert_count': EXPERTS, 'moe-test.expert_used_count': 2 });
   const header = await readGguf(path);
   const { size } = await stat(path);
@@ -152,7 +153,7 @@ test('a model is taken as dense unless its own architecture states how many expe
   assert.equal(header.active_bytes, header.file_bytes - stated.expertBytes(1) * 7 / 8);
 });
 
-test('a split mixture-of-experts model has the same active size from whichever shard is named', async () => {
+test('a split mixture-of-experts model has the same active size from whichever shard is named', { skip: await absent('llama-gguf-split') }, async () => {
   const { path, expertBytes } = await moeModel({ 'moe-test.expert_count': EXPERTS, 'moe-test.expert_used_count': 2 });
   const dir = await scratchDir();
   await run('llama-gguf-split', ['--split', '--split-max-tensors', '4', path, join(dir, 'split')]);
@@ -186,7 +187,7 @@ test('a big-endian file reads the same as its little-endian twin', async () => {
   assert.deepEqual({ ...big, little_endian: true, files: little.files }, little);
 });
 
-test('a model split into shards is counted whole, from whichever shard is named', async () => {
+test('a model split into shards is counted whole, from whichever shard is named', { skip: await absent('llama-gguf-split') }, async () => {
   const dir = await scratchDir();
   await run('llama-gguf-split', ['--split', '--split-max-tensors', '20', MODEL, join(dir, 'split')]);
   const shards = (await readdir(dir)).sort().map(name => join(dir, name));
@@ -203,7 +204,7 @@ test('a model split into shards is counted whole, from whichever shard is named'
   }
 });
 
-test('a split model with a shard missing is rejected', async () => {
+test('a split model with a shard missing is rejected', { skip: await absent('llama-gguf-split') }, async () => {
   const dir = await scratchDir();
   await run('llama-gguf-split', ['--split', '--split-max-tensors', '20', MODEL, join(dir, 'split')]);
   const [first] = (await readdir(dir)).sort();
@@ -242,7 +243,7 @@ test('a file that is missing is reported as such, not as a bad file', async () =
   await assert.rejects(readGguf(join(await scratchDir(), 'absent.gguf')), { code: 'ENOENT' });
 });
 
-test('a split GGUF sibling shard outside allowFile is rejected', async () => {
+test('a split GGUF sibling shard outside allowFile is rejected', { skip: await absent('llama-gguf-split') }, async () => {
   const dir = await scratchDir();
   await run('llama-gguf-split', ['--split', '--split-max-tensors', '20', MODEL, join(dir, 'split')]);
   const [first, second] = (await readdir(dir)).sort().map(name => join(dir, name));

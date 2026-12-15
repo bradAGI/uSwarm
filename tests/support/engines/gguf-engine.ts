@@ -32,8 +32,10 @@ const STORY = 'Once upon a time , there was a little girl named Lily . She liked
 const TEMPLATE_TOKENS = 4;
 const CHARS_PER_TOKEN = 4;
 const EMBEDDING_SIZE = 64;
-// Words written between two pauses, so a long reply takes a moment to write, as a real one does.
-const WORDS_PER_PAUSE = 8;
+// A reply's first words come at once, as a small model writes a short reply; past them it writes
+// a word a millisecond, so a long reply takes a moment, as a real one does, and can be stopped midway.
+const WORDS_AT_ONCE = 16;
+const MS_PER_WORD = 1;
 let promptTokensTotal = 0;
 let predictedTotal = 0;
 
@@ -62,10 +64,12 @@ async function streamReply(response, { chat, maxTokens, includeUsage, promptToke
   const send = fields => response.write(`data: ${JSON.stringify({ id: 'chatcmpl-gguf-engine', object, created: Math.floor(Date.now() / 1000), model: id, ...fields })}\n\n`);
   response.writeHead(200, { 'Content-Type': 'text/event-stream' });
   if (chat) send({ choices: [{ index: 0, delta: { role: 'assistant', content: null }, finish_reason: null }] });
+  const started = Date.now();
   for (const [i, word] of words.entries()) {
+    const wait = started + (i - WORDS_AT_ONCE) * MS_PER_WORD - Date.now();
+    if (wait > 0) await pause(wait);
     // Whoever asked has hung up: an engine stops generating then.
     if (response.destroyed) return;
-    if (i > 0 && i % WORDS_PER_PAUSE === 0) await pause(1);
     send({ choices: [choice(word)] });
     predictedTotal++;
   }

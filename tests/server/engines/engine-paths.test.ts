@@ -8,6 +8,7 @@ import { join } from 'node:path';
 
 import { hostFileAllowed, hostPathOf, isEngineFolders } from '../../../src/server/engines/engine-paths.ts';
 import { scratchDir } from '../../support/helpers.ts';
+import { absent } from '../../support/requirements.ts';
 
 // A host folder of models, a file beside it that no mapping covers, and a link inside it to that file.
 async function folders() {
@@ -23,7 +24,7 @@ async function folders() {
   return { root, models };
 }
 
-test('a path under a mapped folder is that file in the folder the owner named, through its links', async () => {
+test('a path under a mapped folder is that file in the folder the owner named, through its links', { skip: await absent('symlinks') }, async () => {
   const { root, models } = await folders();
   const mapping = { '/models': models };
   assert.equal(await hostPathOf('/models/flash/flash.rad', mapping, false), join(models, 'flash', 'flash.rad'));
@@ -38,7 +39,7 @@ test('a path under a mapped folder is that file in the folder the owner named, t
   assert.equal(await hostPathOf('/models/gone.rad', mapping, true), null);
 });
 
-test('nothing outside a mapped folder is handed out, however the path or a link inside it tries to leave', async () => {
+test('nothing outside a mapped folder is handed out, however the path or a link inside it tries to leave', { skip: await absent('symlinks') }, async () => {
   const { root, models } = await folders();
   const mapping = { '/models': models };
   for (const path of ['/models/../other/secret.rad', '/models/flash/../../../other/secret.rad', '/models/escape.rad', '/models/./../other/secret.rad']) {
@@ -49,7 +50,7 @@ test('nothing outside a mapped folder is handed out, however the path or a link 
   assert.equal(await hostPathOf('/models/top.rad', { '/models': join(root, 'linked') }, false), join(models, 'top.rad'));
 });
 
-test('a path no mapping covers is refused once folders are mapped, and read as it is only from an unmapped local engine', async () => {
+test('a path no mapping covers is refused once folders are mapped, and read as it is only from an unmapped local engine', { skip: await absent('symlinks') }, async () => {
   const { root, models } = await folders();
   const here = join(root, 'other', 'secret.rad');
   // Once an engine has mapped folders (e.g. a container on loopback), paths outside them are refused.
@@ -72,11 +73,14 @@ test('a path no mapping covers is refused once folders are mapped, and read as i
   }
 });
 
+// A folder on this machine, written as this platform writes one: `/data` here is `C:\data` on Windows.
+const here = (path: string) => (process.platform === 'win32' && path.startsWith('/') ? `C:${path.replaceAll('/', '\\')}` : path);
+
 test('an engine\'s folders are at most a few, each absolute and written plainly on both sides', () => {
-  for (const good of [{}, { '/models': '/data/models/rad', '/': '/srv' }]) assert.equal(isEngineFolders(good), true, JSON.stringify(good));
-  const many = Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`/m${i}`, `/data/${i}`]));
+  for (const good of [{}, { '/models': here('/data/models/rad'), '/': here('/srv') }]) assert.equal(isEngineFolders(good), true, JSON.stringify(good));
+  const many = Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`/m${i}`, here(`/data/${i}`)]));
   for (const bad of [
-    null, [], 'x', { models: '/data' }, { '/models': 'data' }, { '/models/': '/data' }, { '/models': '/data/' }, { '/models//rad': '/data' },
-    { '/models/../etc': '/data' }, { '/models': '/data/./rad' }, { '/models': 7 }, { '/models': `/${'x'.repeat(4096)}` }, many, { '/a\0': '/b' },
+    null, [], 'x', { models: here('/data') }, { '/models': 'data' }, { '/models/': here('/data') }, { '/models': here('/data/') }, { '/models//rad': here('/data') },
+    { '/models/../etc': here('/data') }, { '/models': here('/data/./rad') }, { '/models': 7 }, { '/models': here(`/${'x'.repeat(4096)}`) }, many, { '/a\0': here('/b') },
   ]) assert.equal(isEngineFolders(bad), false, JSON.stringify(bad));
 });
