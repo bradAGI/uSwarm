@@ -18,6 +18,7 @@ import { mountPoolControls } from './views/gpu-pool/pool-controls.ts';
 import { mountPoolModels } from './views/gpu-pool/pool-models.ts';
 import { watchComputedStyles } from './components/computed-styles.ts';
 import { hydrateIcons } from './components/icon.ts';
+import { mountTooltips } from './components/tooltip.ts';
 import { linkPageTabs } from './views/shell/page-tabs.ts';
 import { initResizableTables } from './components/data-table.ts';
 import { mountDialogs } from './views/shell/dialogs.ts';
@@ -57,6 +58,7 @@ subscribe((_, patch) => {
 });
 
 // The views wire their controls, in page order.
+mountTooltips();
 mountStatusBar();
 mountSidebar();
 mountModelTable();

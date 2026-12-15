@@ -456,7 +456,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/components/switch.ts` | On/off settings as switches, a switch after its words, and checkbox rows for a choice among several (Switch pattern) |
 | `src/page/components/tabs.ts` | Tab lists tied to their panels, horizontal or vertical, with arrow keys (Tabs pattern) |
 | `src/page/components/toast.ts` | Status lines that say how an action went |
-| `src/page/components/tooltip.ts` | Tooltips tied to their control, shown on hover and focus (Tooltip pattern) |
+| `src/page/components/tooltip.ts` | The page's one tooltip: every control's `data-tip`, shown on hover and focus, hidden on Escape, kept inside the window (Tooltip pattern) |
 
 ### Views, one folder per screen
 
@@ -475,9 +475,9 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/views/gpu-pool/legacy-rpc.ts` | GPU Pool › Tuning: the legacy LAN llama.cpp RPC cluster's controls |
 | `src/page/views/gpu-pool/pool-controls.ts` | GPU Pool: saving, starting, stopping, presets and adding models |
 | `src/page/views/gpu-pool/pool-general.ts` | GPU Pool › General: the selected model's piece map and facts |
-| `src/page/views/gpu-pool/pool-gpus.ts` | GPU Pool › GPUs & Layers: each GPU with its layers, and how the engine is doing |
+| `src/page/views/gpu-pool/pool-gpus.ts` | GPU Pool › GPUs & layers: each GPU with its layers, and how the engine is doing |
 | `src/page/views/gpu-pool/pool-logger.ts` | GPU Pool › Logger: the pool's milestones |
-| `src/page/views/gpu-pool/pool-memory.ts` | GPU Pool › Memory & Privacy: network, memory cap, privacy and lending |
+| `src/page/views/gpu-pool/pool-memory.ts` | GPU Pool › Memory & privacy: network, memory cap, privacy and lending |
 | `src/page/views/gpu-pool/pool-models.ts` | GPU Pool: tabs, its model list and local models that can join |
 | `src/page/views/gpu-pool/pool-snapshot.ts` | GPU Pool: what every pane is drawn from, worked out once per drawing |
 | `src/page/views/gpu-pool/pool-table.ts` | GPU Pool: the toolbar and the list of models in the pool |
@@ -537,7 +537,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/styles/components/tabs.css` | Tab lists and the detail pane's collapse toggle |
 | `src/page/styles/components/toast.css` | Status lines and their tones |
 | `src/page/styles/components/toolbar.css` | The toolbar and its search and select controls |
-| `src/page/styles/components/tooltip.css` | Tooltips shown on hover and focus |
+| `src/page/styles/components/tooltip.css` | The tooltip bubble, in the theme's surface colours |
 | `src/page/styles/components/update-banner.css` | The banner offering an app update |
 | `src/page/styles/components/utilities.css` | Small shared utilities (monospace numbers, muted text) |
 | `src/page/styles/views/activity.css` | The Activity view |
@@ -721,7 +721,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/page/components/switch.test.ts` | Switches are role=switch checkboxes inside their labels |
 | `tests/page/components/tabs.test.ts` | Tab lists move with the arrow keys and name their panels |
 | `tests/page/components/toast.test.ts` | Status lines write text, never markup |
-| `tests/page/components/tooltip.test.ts` | Tooltips are tied to their control and escaped |
+| `tests/page/components/tooltip.test.ts` | Tooltips: placement inside the window, hover delay, focus, Escape and blur, and every control in the page's markup having one |
 
 ### tests/server
 
@@ -794,6 +794,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/regressions/audit-fixes.test.ts` | Regression tests for security and reliability audit fixes |
 | `tests/regressions/qa-fixes.test.ts` | Regression tests for QA findings in the back end and the page |
 | `tests/regressions/security-hardening.test.ts` | Regression tests for hardening: shard origins and paths, worker environments, relay-only mode |
+| `tests/regressions/theme-and-toolbar.test.ts` | The theme toggle says the theme the page draws on every view under both system schemes, and the toolbar keeps its controls inside its own row at every width (headless Chromium) |
 | `tests/fuzz/fuzz.test.ts` | Feeds everything a stranger can send seeded hostile input |
 | `tests/fuzz/fuzz.ts` | The seeded generator of hostile values and mutations |
 | `tests/packaging/agent-docs.test.ts` | AGENTS.md, CLAUDE.md and GEMINI.md stay in step and AGENTS.md stays true |

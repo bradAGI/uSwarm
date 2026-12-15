@@ -18,7 +18,7 @@ If it prints `RPC not supported in this build`, rebuild llama.cpp with `-DGGML_R
 
 Pairing adds a machine to `own_machines`. Only paired machines can help each other. Pairing also gives that machine free service from this one with no credit limit, and lets it be a GPU Pool helper.
 
-In **Friends & Devices → Connect / Join → Pair my device**, show a code on one machine, then pick that machine on the other and enter the code. A code is eight characters (`XXXX-XXXX`) and lasts five minutes. Five wrong attempts, or two from one peer, close it.
+In **Friends & Devices → Connect or join → Pair my device**, show a code on one machine, then pick that machine on the other and enter the code. A code is eight characters (`XXXX-XXXX`) and lasts five minutes. Five wrong attempts, or two from one peer, close it.
 
 ## Lend and run
 

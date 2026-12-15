@@ -4,7 +4,7 @@
   .composer-opt-wrap { position: relative; flex: none; }
   .composer-pop { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 30; display: flex; flex-direction: column; gap: var(--space-2); width: max-content; min-width: 220px; max-width: calc(100vw - 2 * var(--space-8)); padding: 10px 12px; background: var(--bg-surface); border: 1px solid var(--border-active); border-radius: var(--radius); box-shadow: var(--shadow-lift); }
   .composer-pop[hidden] { display: none; }
-  .composer-pop label { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: var(--text-12-5); color: var(--text-primary); cursor: pointer; }
+  .composer-pop label { display: flex; align-items: center; min-height: 24px; justify-content: space-between; gap: 10px; font-size: var(--text-12-5); color: var(--text-primary); cursor: pointer; }
   .composer-pop input[type="number"] { width: 82px; height: 24px; padding: 0 6px; border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-base); color: var(--text-primary); font: var(--text-12) var(--mono); text-align: right; }
   .composer-pop__hint { margin-bottom: var(--space-3); font-size: var(--text-11); color: var(--text-muted); }
   .chat-main > .strip { flex-wrap: nowrap; border-bottom: 0; }
@@ -39,7 +39,6 @@
   .conversation-open:hover { background: var(--bg-raised); color: var(--text-primary); }
   .conversation-open:active { background: var(--bg-hover); }
   .conversation-open[aria-current="true"] { color: var(--accent); font-weight: 600; }
-  .conversation .tooltip__bubble { left: auto; right: 0; }
   /* A reply is being written in this conversation. */
   .conversation[data-busy] .conversation-open::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: var(--accent); }
   .conversation span { flex: 1; padding-left: 10px; color: var(--text-secondary); }

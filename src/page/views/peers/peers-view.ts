@@ -203,8 +203,8 @@ const PEER_TABS = {
         : `Relayed via ${esc(peer.connection.relay)}`;
     const isPaired = (getState().node.settings.own_machines ?? []).includes(peer.peer_id);
     const poolAction = isPaired
-      ? `${stateChip('Paired', 'ok')} ${button({ label: 'Open GPU Pool →', kind: 'inline', data: { poolOpen: true } })}`
-      : button({ label: 'Pool GPUs with this peer', small: true, kind: 'primary', data: { poolPeer: peer.peer_id } });
+      ? `${stateChip('Paired', 'ok')} ${button({ tip: 'Open the GPU Pool view', label: 'Open GPU Pool →', kind: 'inline', data: { poolOpen: true } })}`
+      : button({ tip: 'Pool your GPUs with this peer to run bigger models', label: 'Pool GPUs with this peer', small: true, kind: 'primary', data: { poolPeer: peer.peer_id } });
     return facts([
       ['Peer', `${esc(peerName(peer))}`],
       ['Peer ID', `<span class="mono">${esc(peer.peer_id)}</span> ${copyButton(peer.peer_id, { kind: 'inline' })}`],
@@ -247,7 +247,7 @@ const PEER_TABS = {
         <td class="fit num wide">${fmtSpeed(offer.tokens_per_second)}</td>
         <td class="fit num wide">${fmtSeconds(offer.first_token_ms)}</td>
         <td class="fit wide">${offer.checks ? offerChecks(offer) : '<span class="muted">not checked</span>'}</td>
-        <td class="fit">${canChat ? button({ label: 'Chat', html: icon('chat'), small: true, data: { peerChat: model.model_id } }) : ''}</td>
+        <td class="fit">${canChat ? button({ tip: 'Open a chat with this model, answered by this peer', label: 'Chat', html: icon('chat'), small: true, data: { peerChat: model.model_id } }) : ''}</td>
       </tr>`;
     }).join('')}${heldRows}` });
   },
@@ -325,7 +325,7 @@ export function renderModeration() {
     ? `Content check: ${plural(total, 'peer request')} refused since the node started (${counted.map(([category, count]) => `${count} ${REFUSAL_CAUSES[category]}`).join(', ')}).`
     : '';
   showAlertStrip($('peers-alert'), error
-    ? alertContent([alertMessage(`Serving paused by content check: ${error}`)], button({ label: 'Fix in Sharing settings', small: true, data: { fixModeration: true } }))
+    ? alertContent([alertMessage(`Serving paused by content check: ${error}`)], button({ tip: 'Open the Privacy settings to see what the content check needs', label: 'Fix in Sharing settings', small: true, data: { fixModeration: true } }))
     : '');
   $('moderation-note').hidden = !tally;
   part('moderation-note').html = tally;

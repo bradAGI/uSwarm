@@ -81,13 +81,13 @@ export function renderDesktopSettings() {
     pill.disabled = false;
     pill.dataset.state = 'downloading';
     pill.textContent = `Downloading update v${version}${typeof progress === 'number' ? ` · ${progress}%` : ''}`;
-    pill.title = 'Downloading verified update from GitHub Releases. Click to view in Settings.';
+    pill.dataset.tip = 'Downloading verified update from GitHub Releases. Click to view in Settings.';
     toolbarBtn.hidden = false;
     toolbarBtn.disabled = false;
     toolbarBtn.className = 'btn';
     toolbarBtn.dataset.state = 'downloading';
     toolbarBtn.textContent = `Updating v${version}${typeof progress === 'number' ? ` · ${progress}%` : ''}`;
-    toolbarBtn.title = 'Downloading verified update in the background. Click to view details.';
+    toolbarBtn.dataset.tip = 'Downloading verified update in the background. Click to view details.';
     banner.hidden = true;
   } else if (status === 'ready') {
     const verTag = version ? `v${String(version).replace(/^v/i, '')}` : '';
@@ -95,13 +95,13 @@ export function renderDesktopSettings() {
     pill.disabled = false;
     pill.dataset.state = 'ready';
     pill.textContent = `Update ready: ${verTag}`;
-    pill.title = `µSwarm ${verTag} is verified and ready. Click to restart and install.`;
+    pill.dataset.tip = `µSwarm ${verTag} is verified and ready. Click to restart and install.`;
     toolbarBtn.hidden = false;
     toolbarBtn.disabled = false;
     toolbarBtn.className = 'btn btn-primary';
     toolbarBtn.dataset.state = 'ready';
     toolbarBtn.textContent = `Update to ${verTag}`;
-    toolbarBtn.title = `Restart µSwarm now to install verified release ${verTag}.`;
+    toolbarBtn.dataset.tip = `Restart µSwarm now to install verified release ${verTag}.`;
     $('update-banner-title').textContent = `µSwarm ${verTag} is ready to install`;
     $<HTMLButtonElement>('update-banner-install').disabled = false;
     $<HTMLAnchorElement>('update-banner-notes').href = verTag

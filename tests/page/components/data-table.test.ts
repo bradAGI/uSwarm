@@ -34,12 +34,12 @@ test('the columns menu is a menu of checkbox items, those always shown fixed, th
   const html = columnMenuHtml(columns, [columns[0]], 'column', 'data-reset-columns');
   assert.equal((html.match(/role="menuitemcheckbox"/g) ?? []).length, 2);
   assert.match(html, / data-column="name" checked disabled/);
-  assert.match(html, /role="menuitem" data-reset-columns>Reset to default columns</);
+  assert.match(html, /role="menuitem" data-reset-columns data-tip="[^"]+">Reset to default columns</);
 });
 
 test('a plain table: header labels and titles escaped, then the rows as drawn', () => {
   const head = plainHeaderCells([{ label: 'Model' }, { label: 'In & out', head: 'fit num', title: 'Per "million"' }]);
-  assert.equal(head, '<th>Model</th><th class="fit num" title="Per &quot;million&quot;">In &amp; out</th>');
+  assert.equal(head, '<th>Model</th><th class="fit num" data-tip="Per &quot;million&quot;">In &amp; out</th>');
   assert.equal(dataTable({ head, body: '<tr><td>x</td></tr>', className: 'engine-table' }),
     `<table class="engine-table"><thead><tr>${head}</tr></thead><tbody><tr><td>x</td></tr></tbody></table>`);
 });

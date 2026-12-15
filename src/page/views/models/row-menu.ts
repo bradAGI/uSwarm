@@ -65,19 +65,19 @@ export function showRowMenu(x, y, row) {
   const canDownload = !row.local && !row.listing && row.downloadable && !isActiveDownload(downloadOf(row.model_id));
   const size = row.file_bytes ? ` (${fmtSize(row.file_bytes)})` : '';
   const items = [
-    chatable ? menuItem({ label: 'Chat with model', html: icon('play'), shortcut: 'Enter', tone: 'primary', data: { rowAct: 'chat' } }) : '',
-    canDownload ? menuItem({ label: `Download P2P${size}`, html: icon('download'), data: { rowAct: 'download' } }) : '',
-    canShare ? menuItem({ label: isShared ? 'Make private' : 'Share with peers', shortcut: 'Space', data: { rowAct: 'toggle-share' } }) : '',
-    canSeedToggle ? menuItem({ label: isSeedEnabled ? 'Pause torrent seeding' : 'Enable torrent seeding', data: { rowAct: 'toggle-seed' } }) : '',
-    canSeedToggle ? menuItem({ label: 'Set torrent speed limits…', data: { rowAct: 'torrent-limits' } }) : '',
+    chatable ? menuItem({ tip: 'Open a chat with this model', label: 'Chat with model', html: icon('play'), shortcut: 'Enter', tone: 'primary', data: { rowAct: 'chat' } }) : '',
+    canDownload ? menuItem({ tip: 'Download its file from peers, checked against its fingerprint', label: `Download P2P${size}`, html: icon('download'), data: { rowAct: 'download' } }) : '',
+    canShare ? menuItem({ tip: isShared ? 'Stop offering it to peers' : 'Offer it to peers', label: isShared ? 'Make private' : 'Share with peers', shortcut: 'Space', data: { rowAct: 'toggle-share' } }) : '',
+    canSeedToggle ? menuItem({ tip: isSeedEnabled ? 'Stop seeding its files over BitTorrent' : 'Seed its files over BitTorrent', label: isSeedEnabled ? 'Pause torrent seeding' : 'Enable torrent seeding', data: { rowAct: 'toggle-seed' } }) : '',
+    canSeedToggle ? menuItem({ tip: 'Cap how fast its files download and upload', label: 'Set torrent speed limits…', data: { rowAct: 'torrent-limits' } }) : '',
     (chatable || canShare || canSeedToggle || canDownload) ? menuSeparator() : '',
-    menuItem({ label: 'Copy API model ID', data: { rowAct: 'copy-id', val: target } }),
-    !row.listing && row.verified ? menuItem({ label: 'Copy fingerprint', data: { rowAct: 'copy-fp', val: fullFingerprint(row.fingerprint) } }) : '',
-    menuItem({ label: 'Show API snippet', data: { rowAct: 'api' } }),
-    row.local && !row.listing ? menuItem({ label: 'Edit price…', data: { rowAct: 'price' } }) : '',
-    !row.local ? menuItem({ label: 'Inspect providers', data: { rowAct: 'providers' } }) : '',
-    hubRepo ? `${menuSeparator()}${menuItem({ label: 'Open on Hugging Face', html: icon('external'), href: `${HUGGING_FACE}/${hubRepo}` })}` : '',
-    row.local && !row.listing && row.deletable ? `${menuSeparator()}${menuItem({ label: `Delete model files…${size}`, tone: 'danger', data: { rowAct: 'delete' } })}` : '',
+    menuItem({ tip: 'Copy the id the API asks for it by', label: 'Copy API model ID', data: { rowAct: 'copy-id', val: target } }),
+    !row.listing && row.verified ? menuItem({ tip: 'Copy the hash that identifies its exact weights', label: 'Copy fingerprint', data: { rowAct: 'copy-fp', val: fullFingerprint(row.fingerprint) } }) : '',
+    menuItem({ tip: 'Show code that calls this model through the API', label: 'Show API snippet', data: { rowAct: 'api' } }),
+    row.local && !row.listing ? menuItem({ tip: 'Set what peers pay to use it', label: 'Edit price…', data: { rowAct: 'price' } }) : '',
+    !row.local ? menuItem({ tip: 'See which peers serve it, and at what price', label: 'Inspect providers', data: { rowAct: 'providers' } }) : '',
+    hubRepo ? `${menuSeparator()}${menuItem({ tip: 'Open its page on Hugging Face in your browser', label: 'Open on Hugging Face', html: icon('external'), href: `${HUGGING_FACE}/${hubRepo}` })}` : '',
+    row.local && !row.listing && row.deletable ? `${menuSeparator()}${menuItem({ tip: 'Delete its files from this device (asks first)', label: `Delete model files…${size}`, tone: 'danger', data: { rowAct: 'delete' } })}` : '',
   ].filter(Boolean);
   openContextMenu(menu, items.join(''), x, y);
 }

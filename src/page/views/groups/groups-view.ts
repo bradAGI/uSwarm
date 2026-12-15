@@ -23,6 +23,9 @@ import { $, drawnParts, part } from '../../components/dom.ts';
 import { nameHtml, shownName } from '../models/model-table.ts';
 import { fmtSigned } from '../peers/peers-view.ts';
 import { switchView } from '../shell/sidebar.ts';
+import { checkbox } from '../../components/switch.ts';
+import { textInput } from '../../components/form-field.ts';
+import { confirmDialog } from '../../components/confirm-dialog.ts';
 
 let groupsPaneTab = 'overview';
 let leavingGroup = '';
@@ -60,14 +63,14 @@ function renderSwarmDetail() {
       <td>${esc(machineName(m.peer_id))}</td>
       <td class="mono muted">${esc(m.peer_id.slice(0, 12))}…</td>
       <td class="fit">${stateChip(m.connected ? 'Online' : 'Offline', m.connected ? 'ok' : '')}</td>
-      <td class="fit">${button({ label: 'Forget', small: true, data: { deviceForget: m.peer_id } })}</td>
+      <td class="fit">${button({ tip: 'Unpair this device', label: 'Forget', small: true, data: { deviceForget: m.peer_id } })}</td>
     </tr>`).join('');
     part('swarms-detail').html = `<div class="strip">
         <strong>My Devices</strong>
         <span class="muted">${plural(machines.length, 'paired device')} · Unlimited private sharing &amp; GPU pooling</span>
         <span class="spacer"></span>
-        ${button({ label: 'Pool GPUs', html: icon('pool'), small: true, data: { swarmPool: 'private' } })}
-        ${button({ label: 'Pair a device', html: icon('plus'), small: true, kind: 'primary', data: { devicesPairOpen: true } })}
+        ${button({ tip: 'Pool the GPUs of your own devices', label: 'Pool GPUs', html: icon('pool'), small: true, data: { swarmPool: 'private' } })}
+        ${button({ tip: 'Pair another of your devices with a code', label: 'Pair a device', html: icon('plus'), small: true, kind: 'primary', data: { devicesPairOpen: true } })}
       </div>
       ${devRows
         ? dataTable({ head: plainHeaderCells([{ label: 'Device' }, { label: 'Peer ID' }, { label: 'Status', head: 'fit' }, { label: 'Action', head: 'fit' }]), body: devRows })
@@ -98,7 +101,7 @@ function renderSwarmDetail() {
         ${stateChip(pubOn ? `Connected · ${plural(getState().node.peers.length, 'peer')}` : 'Private groups only', pubOn ? 'ok' : '')}
         <span class="muted">Toggle <strong>Joined</strong> above for invite-only · set model sharing in Library</span>
         <span class="spacer"></span>
-        ${button({ label: 'Pool GPUs', html: icon('pool'), small: true, data: { swarmPool: 'public' } })}
+        ${button({ tip: 'Pool GPUs with peers on the public network', label: 'Pool GPUs', html: icon('pool'), small: true, data: { swarmPool: 'public' } })}
       </div>
       ${peerRows
         ? dataTable({ head: plainHeaderCells([{ label: 'Peer' }, { label: 'Connection', head: 'fit' }, { label: 'Models', head: 'fit num' }, { label: 'Standing', head: 'fit num' }]), body: peerRows })
@@ -109,7 +112,7 @@ function renderSwarmDetail() {
   // Selected private group
   const shareable = getState().node.engines.flatMap(engine => engine.models).filter(model => model.shareable);
   if (groupsPaneTab === 'models') {
-    const models = shareable.map(model => checkboxChoice({ label: shownName(model).full, checked: group.shared_models.includes(model.name), data: { groupModel: model.name } })).join('');
+    const models = shareable.map(model => checkboxChoice({ tip: 'Share this model with the group', label: shownName(model).full, checked: group.shared_models.includes(model.name), data: { groupModel: model.name } })).join('');
     part('swarms-detail').html = `<div data-group="${esc(group.group_id)}">
       <div class="strip"><span class="muted">Models checked below are shared with <strong>${esc(group.name)}</strong> members even if kept off the public network.</span></div>
       ${models ? `<div class="choices swarm-models">${models}</div>` : emptyState('No shareable local model running yet.', { block: true })}
@@ -118,25 +121,25 @@ function renderSwarmDetail() {
   }
 
   const inviteBtn = group.owner
-    ? button({ label: invitingGroup === group.group_id ? 'Close invite' : '+ Invite peer', small: true, kind: 'primary', data: { groupInviteToggle: group.group_id } })
+    ? button({ tip: invitingGroup === group.group_id ? 'Close the invite form' : 'Invite a peer to this group by its peer ID', label: invitingGroup === group.group_id ? 'Close invite' : 'Invite peer', html: invitingGroup === group.group_id ? '' : icon('plus'), small: true, kind: 'primary', data: { groupInviteToggle: group.group_id } })
     : '';
   const inviteVal = generatedInvites.get(group.group_id) ?? '';
   const inviteDrawer = group.owner && invitingGroup === group.group_id
     ? `<div class="strip swarm-invite">
-        <input type="text" data-group-invite-peer placeholder="Peer ID (32 hex characters)" spellcheck="false" autocomplete="off" class="strip-input swarm-invite__peer">
-        ${button({ label: 'Make invite', small: true, kind: 'primary', data: { groupInviteMake: true } })}
-        ${inviteVal ? `<input type="text" data-group-invite-out readonly value="${esc(inviteVal)}" class="strip-input swarm-invite__code">${button({ label: 'Copy invite', small: true, data: { groupInviteCopy: true } })}` : ''}
+        ${textInput({ data: { groupInvitePeer: true }, placeholder: 'Peer ID (32 hex characters)', code: true, className: 'strip-input swarm-invite__peer', ariaLabel: 'Peer ID of the peer to invite' })}
+        ${button({ tip: 'Make an invite code for this peer', label: 'Make invite', small: true, kind: 'primary', data: { groupInviteMake: true } })}
+        ${inviteVal ? `${textInput({ data: { groupInviteOut: true }, readOnly: true, value: inviteVal, className: 'strip-input swarm-invite__code', ariaLabel: 'Invite code' })}${button({ tip: 'Copy the invite code to send to the peer', label: 'Copy invite', small: true, data: { groupInviteCopy: true } })}` : ''}
         <span class="muted text-11-5">Single-peer invite — send privately</span>
       </div>`
     : '';
   const leave = leavingGroup === group.group_id
-    ? `${button({ label: group.owner ? 'Confirm leave' : 'Leave for good', small: true, data: { groupLeaveConfirm: true } })} ${button({ label: 'Stay', small: true, data: { groupStay: true } })}`
-    : button({ label: 'Leave', small: true, data: { groupLeave: true } });
+    ? `${button({ tip: 'Leave this group for good', label: group.owner ? 'Confirm leave' : 'Leave for good', small: true, data: { groupLeaveConfirm: true } })} ${button({ tip: 'Stay in this group', label: 'Stay', small: true, data: { groupStay: true } })}`
+    : button({ tip: 'Leave this group (asks first)', label: 'Leave', small: true, data: { groupLeave: true } });
   const memberRows = group.members.map(member => {
     const tone = member.is_self || member.connected ? 'ok' : '';
     const who = member.is_self ? 'You' : peerName(member);
     const role = member.peer_id === group.owner_id ? ` ${tag('Owner')}` : '';
-    const remove = group.owner && !member.is_self ? button({ label: 'Remove', small: true, data: { groupRemove: member.peer_id } }) : '';
+    const remove = group.owner && !member.is_self ? button({ tip: 'Take this member out of the group', label: 'Remove', small: true, data: { groupRemove: member.peer_id } }) : '';
     return `<tr>
       <td>${stateChip(who, tone, { title: member.peer_id, after: role })}</td>
       <td class="mono muted">${esc(member.peer_id.slice(0, 12))}…</td>
@@ -148,7 +151,7 @@ function renderSwarmDetail() {
       <strong>${esc(group.name)}</strong>
       <span class="muted">${group.owner ? 'Owner' : 'Member'} · ${plural(group.members.length, 'member')}</span>
       <span class="spacer"></span>
-      ${button({ label: 'Pool GPUs', html: icon('pool'), small: true, data: { swarmPool: group.group_id } })}
+      ${button({ tip: 'Pool GPUs with this group', label: 'Pool GPUs', html: icon('pool'), small: true, data: { swarmPool: group.group_id } })}
       ${inviteBtn}
       ${leave}
     </div>
@@ -171,7 +174,7 @@ export function renderGroups() {
       html: `<tr data-swarm-id="public" aria-selected="${getState().selectedSwarmId === 'public'}">
         <td title="Public network">Public network</td>
         <td class="fit">Open network</td>
-        <td class="fit"><label class="inline public-toggle"><input type="checkbox" id="g-public_network" aria-label="Join the public network"${pubOn ? ' checked' : ''}> ${pubOn ? 'On' : 'Off'}</label></td>
+        <td class="fit">${checkbox({ className: 'inline public-toggle', id: 'g-public_network', ariaLabel: 'Join the public network', tip: pubOn ? 'Leave the public network: only your groups reach you' : 'Join the public network, where any peer can reach you', checked: pubOn, label: pubOn ? ' On' : ' Off' })}</td>
         <td class="fit num">${getState().node.peers.length}</td>
         <td class="fit num">${pubSharedCount + (getState().node.network_models?.length ?? 0)}</td>
         <td class="fit">${stateChip(pubOn ? 'Connected' : 'Paused', pubOn ? 'ok' : '')}</td>
@@ -187,7 +190,7 @@ export function renderGroups() {
         <td class="fit num">${pairedOnline + 1} / ${pairedMachines.length + 1}</td>
         <td class="fit num">All</td>
         <td class="fit">${stateChip(pairedOnline ? `${pairedOnline} online` : 'Ready', 'ok')}</td>
-        <td class="fit">${button({ label: 'Pair', small: true, data: { devicesPairOpen: true } })}</td>
+        <td class="fit">${button({ tip: 'Pair another of your devices with a code', label: 'Pair', small: true, data: { devicesPairOpen: true } })}</td>
       </tr>`,
     },
     ...getState().node.groups.map(group => {
@@ -201,7 +204,7 @@ export function renderGroups() {
           <td class="fit num">${online} / ${group.members.length}</td>
           <td class="fit num">${group.shared_models.length}</td>
           <td class="fit">${stateChip('Connected', 'ok')}</td>
-          <td class="fit">${group.owner ? button({ label: 'Invite', small: true, data: { swarmInviteRow: group.group_id } }) : '<span class="muted">—</span>'}</td>
+          <td class="fit">${group.owner ? button({ tip: 'Invite a peer to this group', label: 'Invite', small: true, data: { swarmInviteRow: group.group_id } }) : '<span class="muted">—</span>'}</td>
         </tr>`,
       };
     }),
@@ -323,6 +326,7 @@ export function mountGroups() {
     }
     const forgetId = (e.target as HTMLElement).closest<HTMLElement>('[data-device-forget]')?.dataset.deviceForget;
     if (forgetId) {
+      if (!await confirmDialog({ title: 'Forget this device?', message: 'It is no longer one of your own machines: it stops lending its GPU to you and you to it. Pair it again with a new code to undo this.', confirmLabel: 'Forget device', danger: true })) return;
       const without = list => list.filter(id => id !== forgetId);
       await saveCluster({ own_machines: without(getState().node.settings.own_machines), cluster_helpers: without(getState().node.settings.cluster_helpers), pipeline_helpers: without(getState().node.settings.pipeline_helpers ?? []) });
       renderGroups();
@@ -333,6 +337,7 @@ export function mountGroups() {
     const groupId = card.dataset.group;
     const remove = (e.target as HTMLElement).closest<HTMLElement>('[data-group-remove]');
     if (remove) {
+      if (!await confirmDialog({ title: 'Remove this member?', message: 'They leave the group and no longer see the models it shares. Invite them again to undo this.', confirmLabel: 'Remove member', danger: true })) return;
       await groupAction(removeGroupMember, { group_id: groupId, peer_id: remove.dataset.groupRemove }, 'Removed member');
     } else if ((e.target as HTMLElement).closest<HTMLElement>('[data-group-invite-toggle]')) {
       invitingGroup = invitingGroup === groupId ? '' : groupId;

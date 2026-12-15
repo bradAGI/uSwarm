@@ -189,7 +189,7 @@ function renderDiscoverMore() {
   el.hidden = false;
   part('discover-more').html = `<span class="muted">Showing ${discoverItems.length.toLocaleString()} of ${discoverTotal.toLocaleString()} models${remaining ? ` (${remaining.toLocaleString()} more in local BitTorrent index)` : ''}</span>
     <span class="spacer"></span>
-    ${button({ label: getState().discoverLoadingMore ? 'Loading more…' : 'Load 100 more', small: true, id: 'discover-load-more', disabled: getState().discoverLoadingMore })}`;
+    ${button({ tip: 'Fetch the next 100 results', label: getState().discoverLoadingMore ? 'Loading more…' : 'Load 100 more', small: true, id: 'discover-load-more', disabled: getState().discoverLoadingMore })}`;
 }
 
 export async function inspectDiscoverRepo(repo, revision = 'main', force = false) {
@@ -376,7 +376,7 @@ export function renderDiscover() {
         ? `${fmtCompact(pf.count)} magnets`
         : 'Sync magnets';
     into(pfBtn).html = `${MAGNET_ICO} <span>${esc(pfText)}</span>`;
-    pfBtn.title = pf.count > 0
+    pfBtn.dataset.tip = pf.count > 0
       ? `BitTorrent magnet index (${pf.count.toLocaleString()} magnets · ${(pf.dht_indexed_count || 0).toLocaleString()} P2P DHT swarms indexed · build ${pf.build || 'cached'}). Click to refresh.`
       : (pf.error ? `Last sync error: ${pf.error}. Click to retry.` : 'Sync BitTorrent magnet index over Mainline DHT');
   }
@@ -412,21 +412,21 @@ export function renderDiscover() {
     if (isActiveDownload(dl)) {
       const pct = dl.total_bytes ? Math.min(100, Math.round(100 * dl.downloaded_bytes / dl.total_bytes)) : 0;
       const lbl = dl.status === 'verifying' ? 'Verifying…' : dl.phase === 'metadata' ? 'Finding peers…' : `${pct}%`;
-      action = `<span class="mono">${esc(lbl)}</span> ${button({ label: 'Cancel', small: true, data: { downloadCancel: dl.model_id } })}`;
+      action = `<span class="mono">${esc(lbl)}</span> ${button({ tip: 'Stop this download', label: 'Cancel', small: true, data: { downloadCancel: dl.model_id } })}`;
     } else if (item.local || dl?.status === 'completed') {
-      action = button({ label: 'Open in Library', html: icon('library'), small: true, className: 'btn-row', data: { discoverLibrary: item.repo ?? item.name ?? '' } });
+      action = button({ tip: 'Show this model in the Library', label: 'Open in Library', html: icon('library'), small: true, className: 'btn-row', data: { discoverLibrary: item.repo ?? item.name ?? '' } });
     } else if (item.pirateface?.raw_magnet) {
-      action = button({ label: 'Download', html: MAGNET_ICO, small: true, className: 'btn-row', data: { discoverPfMagnet: item.pirateface.magnet } });
+      action = button({ tip: 'Download it over BitTorrent from its magnet link', label: 'Download', html: MAGNET_ICO, small: true, className: 'btn-row', data: { discoverPfMagnet: item.pirateface.magnet } });
     } else if (item.swarm_downloadable) {
-      action = button({ label: 'Download', html: icon('download'), small: true, className: 'btn-row', data: { discoverP2p: item.swarm_model_id, discoverRepo: item.repo ?? '' } });
+      action = button({ tip: 'Download it from peers, checked against its fingerprint', label: 'Download', html: icon('download'), small: true, className: 'btn-row', data: { discoverP2p: item.swarm_model_id, discoverRepo: item.repo ?? '' } });
     } else if (item.gated) {
       action = '<span class="muted">Gated</span>';
     } else if ((getState().discoverSource === 'bt_index' || getState().discoverSource === 'pirateface') && item.repo && item.pirateface) {
-      action = button({ label: 'Download', html: MAGNET_ICO, small: true, className: 'btn-row', data: { discoverPfRepo: item.repo } });
+      action = button({ tip: 'Download it over BitTorrent, each file checked against Hugging Face', label: 'Download', html: MAGNET_ICO, small: true, className: 'btn-row', data: { discoverPfRepo: item.repo } });
     } else if (item.format === 'gguf') {
-      action = button({ label: 'Files…', small: true, className: 'btn-row', data: { discoverInspect: item.repo } });
+      action = button({ tip: 'Choose which of its files to download', label: 'Files…', small: true, className: 'btn-row', data: { discoverInspect: item.repo } });
     } else if (item.repo) {
-      action = button({ label: 'Download', html: icon('download'), small: true, className: 'btn-row', data: { discoverPull: item.repo } });
+      action = button({ tip: 'Download it from Hugging Face, then seed it to peers', label: 'Download', html: icon('download'), small: true, className: 'btn-row', data: { discoverPull: item.repo } });
     } else {
       action = '—';
     }
@@ -466,8 +466,8 @@ export function renderDiscover() {
       <td class="name" title="${esc(item.repo ?? item.name)}">${esc(item.repo ?? item.name)}</td>
       <td class="fit">${sourceBadge}</td>
       <td class="fit">${formatBadge}</td>
-      <td class="fit num" title="${esc(seedsTitle)}">${seedsCell}</td>
-      <td class="fit num" title="${esc(leechersTitle)}">${leechersCell}</td>
+      <td class="fit num"${totalSeeds === null && !item.dht_pending ? ' data-empty' : ''} title="${esc(seedsTitle)}">${seedsCell}</td>
+      <td class="fit num"${totalLeechers === null && !item.dht_pending ? ' data-empty' : ''} title="${esc(leechersTitle)}">${leechersCell}</td>
       <td class="fit wide">${esc(item.license ?? '—')}</td>
       <td class="fit num wide">${fmtCompact(item.downloads)}</td>
       <td class="fit num wide">${fmtCompact(item.likes)}</td>

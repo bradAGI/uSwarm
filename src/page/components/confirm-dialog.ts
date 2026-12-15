@@ -25,7 +25,7 @@ export function confirmBody({ message, confirmLabel = 'OK', cancelLabel = 'Cance
   const paragraphs = message.split(/\n\s*\n/).map(text => `<p>${esc(text.trim())}</p>`).join('');
   const more = details ? disclosure({ summary: details.summary, body: `<div class="prose">${details.paragraphs.map(text => `<p>${esc(text)}</p>`).join('')}</div>` }) : '';
   return `<div${attrs({ class: 'prose', id: DIALOG_DESCRIPTION_ID })}>${paragraphs}</div>${more}
-    <div class="modal-actions">${button({ label: cancelLabel, data: { action: 'confirm', confirm: 'no' } })}${button({ label: confirmLabel, kind: danger ? 'danger' : 'primary', data: { action: 'confirm', confirm: 'yes' } })}</div>`;
+    <div class="modal-actions">${button({ tip: 'Close this without doing anything', label: cancelLabel, data: { action: 'confirm', confirm: 'no' } })}${button({ tip: 'Go ahead with this', label: confirmLabel, kind: danger ? 'danger' : 'primary', data: { action: 'confirm', confirm: 'yes' } })}</div>`;
 }
 
 export function confirmDialog(options: ConfirmOptions): Promise<boolean> {

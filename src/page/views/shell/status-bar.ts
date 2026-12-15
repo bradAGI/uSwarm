@@ -23,7 +23,7 @@ export function renderSharingControl() {
   const button = $('toggle-sharing') as HTMLButtonElement;
   const label = $('toggle-sharing-label');
   const setIcon = (name: IconName) => part('toggle-sharing-icon').html = icon(name);
-  const tip = (text: string) => { $('toggle-sharing-tip').textContent = text; };
+  const tip = (text: string) => { button.dataset.tip = text; };
   if (getState().node.moderation.error) {
     button.className = 'btn btn-warn';
     setIcon('alert');
@@ -112,21 +112,21 @@ export function renderStatusBar() {
   $('ratio').dataset.spent = formatCredits(used);
   if (told.length) $('ratio').dataset.spendable = String(spendable);
   else delete $('ratio').dataset.spendable;
-  $('ratio').title = `Swarm ratio — credits shared ${formatCredits(served)} · used ${formatCredits(used)}`
+  $('ratio').dataset.tip = `Swarm ratio — credits shared ${formatCredits(served)} · used ${formatCredits(used)}`
     + (told.length ? ` · priority balance ${formatCredits(spendable)}` : '')
     + '. Sharing models or lending your GPU always works at any ratio and unchokes you across the public swarm; idle peers are free for newcomers. Click to open Activity.';
   $('ratio').dataset.state = (used === 0 || served >= used || isContributing || newcomerGrace) ? 'ok' : 'low';
   if (getState().node.moderation.error) {
     $('sharing-state').textContent = 'Sharing halted';
     $('sharing-state').dataset.state = 'halted';
-    $('sharing-state').title = `${getState().node.moderation.error}. Click to fix in Network & sharing settings.`;
+    $('sharing-state').dataset.tip = `${getState().node.moderation.error}. Click to fix in Network & sharing settings.`;
   } else {
     const btTag = btSeeds > 0 ? ` · ${btSeeds} seeded` : '';
     $('sharing-state').textContent = getState().node.sharing.status === 'active'
       ? (sharedCount || btSeeds ? `${sharedCount ? `Seeding ${sharedCount}` : 'Seeding'}${btTag}` : 'Nothing shared yet')
       : SHARING_LABELS[getState().node.sharing.status];
     $('sharing-state').dataset.state = getState().node.sharing.status;
-    $('sharing-state').title = 'Sharing and seeding status. Click to open Network & sharing settings (use Pause sharing in the toolbar to pause).';
+    $('sharing-state').dataset.tip = 'Sharing and seeding status. Click to open Network & sharing settings (use Pause sharing in the toolbar to pause).';
   }
   const reachable = getState().node.engines.filter(engine => !engine.error).length;
   const managed = getState().node.managed_engine;
@@ -137,7 +137,7 @@ export function renderStatusBar() {
       : managed?.installed && reachable === 0
         ? 'Engine: Ready'
         : `Engines ${reachable}/${getState().node.engines.length}`;
-  $('engine-count').title = managed?.installed && reachable === 0
+  $('engine-count').dataset.tip = managed?.installed && reachable === 0
     ? 'llama-server is installed and ready — download or start a model to serve it. Click to open Engines settings.'
     : 'Connected inference engines. Click to open Engines settings.';
   $('privacy-state').hidden = !getState().node.settings.privacy_relay_only;

@@ -8,8 +8,8 @@ import type { ButtonOptions } from './button.ts';
 export const COPIED_NOTICE_MS = 1500;
 
 // A button that copies `text`. `label` defaults to "Copy".
-export const copyButton = (text: string, options: ButtonOptions = {}) =>
-  button({ label: 'Copy', small: options.kind !== 'inline', ...options, data: { ...options.data, copy: text } });
+export const copyButton = (text: string, options: Partial<ButtonOptions> = {}) =>
+  button({ label: 'Copy', tip: 'Copy it to the clipboard', small: options.kind !== 'inline', ...options, data: { ...options.data, copy: text } });
 
 export async function writeClipboard(text: string) {
   if (navigator.clipboard?.writeText) {

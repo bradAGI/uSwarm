@@ -39,4 +39,4 @@ export interface DownloadStripOptions {
 
 // A running download: the bar (full while it is being verified), its words, and Cancel.
 export const downloadStrip = ({ modelId, pct, status, detail }: DownloadStripOptions) =>
-  `${progressBar({ value: status === 'verifying' ? 100 : pct, name: detail, title: detail, className: 'download-bar' })}<span class="mono">${esc(detail)}</span>${button({ label: 'Cancel', small: true, data: { downloadCancel: modelId } })}`;
+  `${progressBar({ value: status === 'verifying' ? 100 : pct, name: detail, title: detail, className: 'download-bar' })}<span class="mono">${esc(detail)}</span>${button({ tip: 'Stop this download', label: 'Cancel', small: true, data: { downloadCancel: modelId } })}`;

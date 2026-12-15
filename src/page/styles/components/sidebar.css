@@ -18,9 +18,9 @@
   #nav .count.alert, #nav .nav-alert { padding: 0 5px; border-radius: 2px; background: var(--red-soft); color: var(--red); font: 600 var(--text-11) var(--mono); }
   #nav h3 { padding: 10px 10px 3px; font-size: var(--text-11); }
   #nav .nav-divider { height: 1px; background: var(--border); margin: 6px 0; }
-  .nav-toggle, .tooltip.nav-toggle, .nav-scrim { display: none; }
+  .nav-toggle, .toolbar-item.nav-toggle, .nav-scrim { display: none; }
   @media (max-width: 767px) {
-    .tooltip.nav-toggle { display: inline-flex; }
+    .toolbar-item.nav-toggle { display: inline-flex; }
     /* The drawer: the same tree, over the page, from the left edge. */
     #sidebar { position: fixed; inset: 0 auto 0 0; z-index: 60; width: min(280px, 86vw); transform: translateX(-100%); visibility: hidden; transition: transform 0.16s ease, visibility 0s linear 0.16s; box-shadow: var(--shadow-lift); }
     body.nav-open #sidebar { transform: none; visibility: visible; transition: transform 0.16s ease; }

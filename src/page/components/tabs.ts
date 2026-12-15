@@ -5,6 +5,7 @@
 // Looks: styles/components/tabs.css.
 import { esc } from '../shared/ui/escape-html.ts';
 import { attrs, dataAttrs } from './dom.ts';
+import { tipAttr } from './tooltip.ts';
 
 // Which tab the arrow keys, Home and End move to from `at`, among `count` (null for another key).
 export function nextTabIndex(at: number, count: number, key: string): number | null {
@@ -19,8 +20,8 @@ export function nextVerticalTabIndex(at: number, count: number, key: string): nu
 }
 
 // A tab button, for tab lists drawn from data.
-export const tab = ({ id, label, selected, controls, data }: { id?: string; label: string; selected: boolean; controls?: string; data?: Record<string, unknown> }) =>
-  `<button type="button" role="tab"${attrs({ id, 'aria-selected': String(selected), 'aria-controls': controls, tabindex: selected ? null : '-1' })}${dataAttrs(data)}>${esc(label)}</button>`;
+export const tab = ({ id, label, tip, selected, controls, data }: { id?: string; label: string; tip: string; selected: boolean; controls?: string; data?: Record<string, unknown> }) =>
+  `<button type="button" role="tab"${attrs({ id, 'aria-selected': String(selected), 'aria-controls': controls, tabindex: selected ? null : '-1' })}${tipAttr(tip)}${dataAttrs(data)}>${esc(label)}</button>`;
 
 // Wire arrow-key navigation onto a horizontal tab list: `onSelect` gets the tab moved to.
 export function wireTablistKeys(list: HTMLElement, onSelect: (tab: HTMLElement) => void) {
@@ -79,5 +80,5 @@ export function selectTab(list: HTMLElement, selected: HTMLElement | null) {
 }
 
 // A tab list drawn from data, its tabs carrying `data-<attribute>`.
-export const tabList = (tabs: { key: string; label: string }[], selectedKey: string, attribute: string, controls?: string) =>
-  tabs.map(item => tab({ label: item.label, selected: item.key === selectedKey, controls, data: { [attribute]: item.key } })).join('');
+export const tabList = (tabs: { key: string; label: string; tip: string }[], selectedKey: string, attribute: string, controls?: string) =>
+  tabs.map(item => tab({ label: item.label, tip: item.tip, selected: item.key === selectedKey, controls, data: { [attribute]: item.key } })).join('');

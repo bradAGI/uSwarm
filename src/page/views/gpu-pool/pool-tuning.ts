@@ -28,7 +28,7 @@ export function renderPoolTuning(view: PoolSnapshot) {
     const uninstallBtn = $<HTMLButtonElement>('pipeline-env-uninstall');
     installBtn.hidden = env.status === 'ready';
     installBtn.disabled = env.status === 'installing';
-    installBtn.textContent = env.status === 'installing' ? 'Installing…' : 'Pre-install runtime';
+    installBtn.textContent = env.status === 'installing' ? 'Installing…' : 'Install runtime now';
     uninstallBtn.hidden = env.status !== 'ready' || env.source === 'system';
     uninstallBtn.disabled = pipeline.status === 'running' || pipeline.status === 'starting';
     $('pipeline-env-note').textContent = env.status === 'installing'

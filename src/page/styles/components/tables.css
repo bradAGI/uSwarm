@@ -29,7 +29,6 @@
   th.col-gear button { width: 28px; height: 26px; border: 0; background: none; color: var(--text-muted); cursor: pointer; font-size: var(--text-13); }
   th.col-gear button:hover { color: var(--text-primary); background: var(--bg-hover); }
   td.col-gear { width: 28px; max-width: none; padding: 0; }
-  th.col-gear .tooltip__bubble { left: auto; right: 0; font-weight: 400; text-transform: none; }
   .col-resizer { position: absolute; top: 0; right: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 3; user-select: none; touch-action: none; }
   .col-resizer::after { content: ''; position: absolute; top: 3px; bottom: 3px; right: 0; width: 2px; border-radius: 1px; background: transparent; transition: background 0.12s ease; }
   .col-resizer:hover::after, .col-resizer.dragging::after, .col-resizer:focus-visible::after { background: var(--accent); }
@@ -54,14 +53,16 @@
   /* A phone-sized window: each row of the main lists is two lines, its name on the first and the
      rest after it, so nothing breaks mid-word or scrolls sideways; the headers make way. */
   @media (max-width: 600px) {
-    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table) thead { display: none; }
-    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table) tbody tr { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-5); padding: var(--space-3) var(--space-5); }
-    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table) td { display: block; flex: none; width: auto !important; height: auto; max-width: none; overflow: visible; padding: 0; border: 0 !important; font-size: var(--text-12); color: var(--text-secondary); }
-    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table) td:first-child { flex: 1 1 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-13); color: var(--text-primary); }
-    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table) td:last-child { margin-left: auto; }
-    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table) td.col-gear { display: none; }
-    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table) tbody tr + tr { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
-    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table) tbody tr[aria-selected="true"] td { color: var(--on-accent); }
+    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) thead { display: none; }
+    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) tbody tr { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-5); padding: var(--space-3) var(--space-5); }
+    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) td { display: block; flex: none; width: auto !important; height: auto; max-width: none; overflow: visible; padding: 0; border: 0 !important; font-size: var(--text-12); color: var(--text-secondary); }
+    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) td:first-child { flex: 1 1 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-13); color: var(--text-primary); }
+    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) td:last-child { margin-left: auto; }
+    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) td.col-gear { display: none; }
+    /* A cell that holds only a dash says nothing once the headers are gone. */
+    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) td[data-empty] { display: none; }
+    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) tbody tr + tr { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+    :is(#models-table, #discover-table, #swarms-table, #peers-table, #pool-table, .table--stack) tbody tr[aria-selected="true"] td { color: var(--on-accent); }
     table.cols-resized { table-layout: auto; }
   }
 }

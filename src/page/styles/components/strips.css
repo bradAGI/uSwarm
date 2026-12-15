@@ -2,8 +2,8 @@
 @layer components {
   .filter-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-height: 36px; padding: 5px 10px; background: var(--bg-raised); border-bottom: 1px solid var(--border); }
   .filter-bar .btn { height: 24px; padding: 0 8px; font-size: var(--text-12); }
-  .filter-bar .segmented { height: 24px; }
-  .filter-bar .segmented button { height: 22px; padding: 0 8px; font-size: var(--text-12); }
+  .filter-bar .segmented { height: 26px; }
+  .filter-bar .segmented button { height: 24px; padding: 0 8px; font-size: var(--text-12); }
   .pane > .scroll > .strip { background: var(--bg-surface); padding: 6px 14px; font-size: var(--text-12-5); }
   .filter-pill { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); color: var(--text-secondary); font-size: var(--text-12); font-weight: 500; cursor: pointer; white-space: nowrap; }
   .filter-pill input[type="checkbox"] { width: 13px; height: 13px; margin: 0; accent-color: var(--accent); cursor: pointer; }

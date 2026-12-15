@@ -20,7 +20,7 @@
   .btn-row, td .btn-row { border-color: transparent; background: none; color: var(--accent); font-weight: 500; }
   tr:hover .btn-row, td .btn-row:focus-visible { border-color: var(--border-active); }
   .btn-row:hover { background: var(--accent-glow); }
-  .chat-action { margin: 0 -6px; padding: 1px 6px; border: 0; border-radius: 4px; background: none; color: var(--text-muted); font-size: var(--text-12); font-weight: 500; cursor: pointer; }
+  .chat-action { display: inline-flex; align-items: center; min-height: 24px; margin: 0 -6px; padding: 0 6px; border: 0; border-radius: 4px; background: none; color: var(--text-muted); font-size: var(--text-12); font-weight: 500; cursor: pointer; }
   .chat-action:hover { background: var(--bg-raised); color: var(--text-primary); }
   /* The text a copy button puts on the clipboard where the Clipboard API is refused (components/copy-button.ts). */
   .copy-button__buffer { position: fixed; opacity: 0; pointer-events: none; }

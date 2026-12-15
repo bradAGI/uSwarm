@@ -9,7 +9,7 @@ import { COL_WIDTHS_KEY, storage } from '../store/storage.ts';
 import { menuCheckbox, menuSeparator } from './context-menu.ts';
 import { attrs } from './dom.ts';
 import { icon } from './icon.ts';
-import { tooltip } from './tooltip.ts';
+import { tipAttr } from './tooltip.ts';
 
 export interface TableColumn {
   key: string;
@@ -26,15 +26,21 @@ export interface SortView {
 
 export const sortOrder = (view: SortView, key: string) => (view.sort !== key ? 'none' : view.descending ? 'descending' : 'ascending');
 
+// A sort button's tooltip: what the column holds, where it says, and what a press does.
+export function sortTip(column: Pick<TableColumn, 'title' | 'key'>, view: SortView) {
+  const order = sortOrder(view, column.key) === 'none' ? 'Sort by this column' : 'Reverse the order';
+  return column.title ? `${column.title}. ${order}` : order;
+}
+
 // A header cell per column, each a button carrying `attribute` (such as `data-sort`) with its key.
 export function headerCells(columns: TableColumn[], view: SortView, attribute = 'data-sort') {
   return columns.map(column =>
-    `<th${attrs({ class: column.head ?? '', 'aria-sort': sortOrder(view, column.key), title: column.title })}><button type="button" class="sort"${attrs({ [attribute]: column.key })}>${esc(column.label)}</button></th>`).join('');
+    `<th${attrs({ class: column.head ?? '', 'aria-sort': sortOrder(view, column.key) })}><button type="button" class="sort"${attrs({ [attribute]: column.key })}${tipAttr(sortTip(column, view))}>${esc(column.label)}</button></th>`).join('');
 }
 
 // The header cells of a table that does not sort, each label escaped. `head` is the cell's class.
 export const plainHeaderCells = (columns: Pick<TableColumn, 'label' | 'head' | 'title'>[]) =>
-  columns.map(column => `<th${attrs({ class: column.head || null, title: column.title })}>${esc(column.label)}</th>`).join('');
+  columns.map(column => `<th${attrs({ class: column.head || null })}${tipAttr(column.title)}>${esc(column.label)}</th>`).join('');
 
 export interface DataTableOptions {
   // The header row's cells: plainHeaderCells, or headerCells for one that sorts.
@@ -52,12 +58,12 @@ export const dataTable = ({ head, body, id, className }: DataTableOptions) =>
 // The last header cell: the gear button that opens the menu of columns.
 // `menu` is the id of the menu it opens, which it says is open in `aria-expanded`.
 export const columnsGearCell = (id: string, ariaLabel = 'Choose columns', menu?: string) =>
-  `<th class="col-gear">${tooltip({ trigger: `<button type="button"${attrs({ id, 'aria-label': ariaLabel, 'aria-haspopup': 'true', 'aria-expanded': 'false', 'aria-controls': menu, 'aria-describedby': `${id}-tip` })}>${icon('gear')}</button>`, text: 'Choose columns', id: `${id}-tip` })}</th>`;
+  `<th class="col-gear"><button type="button"${attrs({ id, 'aria-label': ariaLabel, 'aria-haspopup': 'true', 'aria-expanded': 'false', 'aria-controls': menu })}${tipAttr('Choose which columns this table shows')}>${icon('gear')}</button></th>`;
 
 // The menu of columns: a box per column (those always shown ticked and fixed), then a reset.
 export function columnMenuHtml(columns: TableColumn[], shown: TableColumn[], attribute: string, resetAttribute: string) {
-  return columns.map(column => menuCheckbox({ label: column.label, checked: shown.includes(column), disabled: column.always, data: { [attribute]: column.key }, id: `${attribute}-${column.key}` })).join('')
-    + `${menuSeparator()}<button type="button" class="ctx-item" role="menuitem"${attrs({ [resetAttribute]: true })}>Reset to default columns</button>`;
+  return columns.map(column => menuCheckbox({ label: column.label, tip: column.always ? 'Always shown' : `Show or hide the ${column.label} column`, checked: shown.includes(column), disabled: column.always, data: { [attribute]: column.key }, id: `${attribute}-${column.key}` })).join('')
+    + `${menuSeparator()}<button type="button" class="ctx-item" role="menuitem"${attrs({ [resetAttribute]: true })}${tipAttr('Show the columns this table starts with')}>Reset to default columns</button>`;
 }
 
 // Column widths.
@@ -106,7 +112,7 @@ function decorateResizableTable(table: HTMLTableElement) {
     if (!th.querySelector('.col-resizer')) {
       const handle = document.createElement('span');
       handle.className = 'col-resizer';
-      handle.title = 'Drag or use ← → to resize column (double-click or Delete to reset)';
+      handle.dataset.tip = 'Drag, or use ← and →, to resize the column; double-click or Delete resets it';
       handle.tabIndex = 0;
       handle.setAttribute('role', 'separator');
       handle.setAttribute('aria-orientation', 'vertical');

@@ -17,7 +17,7 @@ export async function setPerModel(button, setting, fields, name, entry, invalid?
   button.disabled = true;
   try {
     await saveSettings({ [setting]: values });
-    for (const field of fields) field.removeAttribute('aria-invalid');
+    for (const field of fields) { field.removeAttribute('aria-invalid'); delete field.dataset.tip; }
     const freshBtn = $('model-pane').querySelector(`[data-set-${setting === 'model_base_prices' ? 'price' : setting === 'model_sizes' ? 'size' : setting === 'model_sources' ? 'source' : 'quantization'}]`);
     const pill = document.createElement('span');
     pill.className = 'saved-pill';
@@ -28,7 +28,7 @@ export async function setPerModel(button, setting, fields, name, entry, invalid?
     const message = (err.errors && invalid) || Object.values(err.errors ?? {}).join('; ') || err.message;
     for (const field of fields) {
       field.setAttribute('aria-invalid', 'true');
-      field.title = message;
+      field.dataset.tip = message;
     }
     const note = document.createElement('span');
     note.className = 'inline-err';

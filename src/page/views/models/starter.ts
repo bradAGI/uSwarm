@@ -33,8 +33,8 @@ export function starterPanel() {
         <div class="panel-empty">
           <span><strong>Built-in engine ready</strong> — llama-server is installed on this device. Download a GGUF model to start chatting and seeding.</span>
           <div class="panel-empty-actions">
-            ${button({ label: 'Get Models', html: icon('download'), kind: 'primary', id: 'starter-pull-hf' })}
-            ${button({ label: 'Manage engines…', id: 'starter-manage-engines' })}
+            ${button({ tip: 'Find a model to download', label: 'Get Models', html: icon('download'), kind: 'primary', id: 'starter-pull-hf' })}
+            ${button({ tip: 'Open the Engines settings', label: 'Manage engines…', id: 'starter-manage-engines' })}
           </div>
         </div>
       </div>
@@ -45,13 +45,13 @@ export function starterPanel() {
     ? dataTable({ head: plainHeaderCells([{ label: 'Model file' }, { label: 'Size', head: 'num fit' }, { label: 'Action', head: 'col-action' }]), body: availableModels.map(item => `<tr>
           <td><span class="mono">${esc(item.name)}</span></td>
           <td class="num fit">${fmtSize(item.size_bytes)}</td>
-          <td class="col-action">${button({ label: 'Run', html: icon('play'), small: true, kind: 'primary', disabled: !m?.installed, title: m?.installed ? undefined : 'Install llama-server first', data: { managedStart: item.path } })} ${button({ label: 'Delete', small: true, kind: 'danger', title: 'Delete model file from disk', data: { deleteModelPath: item.path, deleteModelLabel: item.name, deleteModelSize: item.size_bytes || 0 } })}</td>
+          <td class="col-action">${button({ label: 'Run', html: icon('play'), small: true, kind: 'primary', disabled: !m?.installed, tip: m?.installed ? 'Load this file in the built-in engine' : 'Install llama-server first', data: { managedStart: item.path } })} ${button({ label: 'Delete', small: true, kind: 'danger', tip: 'Delete model file from disk', data: { deleteModelPath: item.path, deleteModelLabel: item.name, deleteModelSize: item.size_bytes || 0 } })}</td>
         </tr>`).join(''), className: 'engine-table' })
     : `<div class="panel-empty">
         <span>No model file yet. Download a verified GGUF, MLX, or LoRA model from the swarm or Hugging Face.</span>
         <div class="panel-empty-actions">
-          ${button({ label: 'Get Models', html: icon('download'), kind: 'primary', id: 'starter-pull-hf' })}
-          ${button({ label: 'Manage engines…', id: 'starter-manage-engines' })}
+          ${button({ tip: 'Find a model to download', label: 'Get Models', html: icon('download'), kind: 'primary', id: 'starter-pull-hf' })}
+          ${button({ tip: 'Open the Engines settings', label: 'Manage engines…', id: 'starter-manage-engines' })}
         </div>
       </div>`;
 
@@ -63,8 +63,8 @@ export function starterPanel() {
         <strong>Models on this device</strong>
         <span class="muted">${m?.installed ? 'llama-server installed' : 'Install or connect an engine in Settings → Engines'}</span>
         <span class="spacer"></span>
-        ${button({ label: 'Manage engines…', small: true, id: 'starter-manage-engines' })}
-        ${availableModels.length ? button({ label: 'Get Models', html: icon('download'), small: true, kind: 'primary', id: 'starter-pull-hf' }) : ''}
+        ${button({ tip: 'Open the Engines settings', label: 'Manage engines…', small: true, id: 'starter-manage-engines' })}
+        ${availableModels.length ? button({ tip: 'Find a model to download', label: 'Get Models', html: icon('download'), small: true, kind: 'primary', id: 'starter-pull-hf' }) : ''}
       </div>
       ${modelRows}
     </div>

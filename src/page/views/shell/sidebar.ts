@@ -66,19 +66,19 @@ function creditsNavStatus() {
 }
 
 const NAV = [
-  { view: 'chat', icon: 'chat', label: 'Chat' },
+  { view: 'chat', icon: 'chat', label: 'Chat', tip: 'Talk to a model, here or on a peer' },
   { heading: 'Models' },
-  { view: 'models', filter: 'all', icon: 'all', label: 'Library', brief: 'All', count: () => modelRows().length, badgeAlert: attentionTotal },
-  { view: 'models', filter: 'local', icon: 'local', label: 'On this device', brief: 'On this device', sub: true, count: () => modelRows().filter(MODEL_FILTERS.local).length },
-  { view: 'models', filter: 'network', icon: 'network', label: 'On the network', brief: 'On the network', sub: true, count: () => modelRows().filter(MODEL_FILTERS.network).length },
-  { view: 'discover', icon: 'discover', label: 'Get Models', status: () => { const n = (getState().node?.downloads ?? []).filter(isActiveDownload).length; return n ? `${n} active` : ''; } },
+  { view: 'models', filter: 'all', icon: 'all', label: 'Library', tip: 'Every model you can use, here and on the network', brief: 'All', count: () => modelRows().length, badgeAlert: attentionTotal },
+  { view: 'models', filter: 'local', icon: 'local', label: 'On this device', tip: 'The models this device serves', brief: 'On this device', sub: true, count: () => modelRows().filter(MODEL_FILTERS.local).length },
+  { view: 'models', filter: 'network', icon: 'network', label: 'On the network', tip: 'The models peers serve', brief: 'On the network', sub: true, count: () => modelRows().filter(MODEL_FILTERS.network).length },
+  { view: 'discover', icon: 'discover', label: 'Get Models', tip: 'Find and download models', status: () => { const n = (getState().node?.downloads ?? []).filter(isActiveDownload).length; return n ? `${n} active` : ''; } },
   { heading: 'Network' },
-  { view: 'pool', icon: 'pool', label: 'GPU Pool', status: poolNavStatus },
-  { view: 'swarms', icon: 'swarms', label: 'Friends & Devices', count: () => (getState().node.settings.public_network ? 1 : 0) + (getState().node.groups?.length ?? 0) },
-  { view: 'peers', icon: 'peers', label: 'Peers', count: () => getState().node.peers.length },
-  { view: 'credits', icon: 'credits', label: 'Activity' },
+  { view: 'pool', icon: 'pool', label: 'GPU Pool', tip: 'Run one model across several GPUs', status: poolNavStatus },
+  { view: 'swarms', icon: 'swarms', label: 'Friends & Devices', tip: 'Your private groups and paired devices', count: () => (getState().node.settings.public_network ? 1 : 0) + (getState().node.groups?.length ?? 0) },
+  { view: 'peers', icon: 'peers', label: 'Peers', tip: 'The nodes you are connected to, and how they rank', count: () => getState().node.peers.length },
+  { view: 'credits', icon: 'credits', label: 'Activity', tip: 'What you shared and used, by model, peer and day' },
   { divider: true },
-  { view: 'settings', icon: 'settings', label: 'Settings' },
+  { view: 'settings', icon: 'settings', label: 'Settings', tip: 'How this node runs, shares and connects' },
 ];
 let peersTopTab = 'list';
 
@@ -99,6 +99,7 @@ export function renderNav() {
     const label = `<span class="nav-label">${esc(item.label)}</span>`;
     return button({
       kind: 'bare',
+      tip: item.tip,
       className: item.sub ? 'sub' : '',
       html: `${navIconSvg(item.icon)}${label}${count}${alertBadge}`,
       data: { nav: index, view: item.view, filter: item.filter || null },

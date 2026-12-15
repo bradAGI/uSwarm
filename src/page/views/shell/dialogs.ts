@@ -16,6 +16,7 @@ import { checkboxChoice } from '../../components/switch.ts';
 import { statusLine } from '../../components/toast.ts';
 import { showSettingsSection } from '../settings/settings-form.ts';
 import { switchView } from './sidebar.ts';
+import { textInput } from '../../components/form-field.ts';
 
 let lastHandledPendingLinkId = null;
 
@@ -24,11 +25,11 @@ export function openPasteMagnetDialog() {
     <p class="hint">Paste any BitTorrent <code>magnet:?xt=urn:btih:…</code> link for an open-weight model to download and verify it in µSwarm.</p>
     <form id="paste-magnet-form" class="modal-form">
       <label for="paste-magnet-input">Magnet link</label>
-      <input type="text" id="paste-magnet-input" placeholder="magnet:?xt=urn:btih:…" spellcheck="false" autocomplete="off" required>
+      ${textInput({ id: 'paste-magnet-input', placeholder: 'magnet:?xt=urn:btih:…', code: true, required: true })}
       ${statusLine({ id: 'paste-magnet-err' })}
       <div class="modal-actions">
-        ${button({ label: 'Cancel', id: 'paste-magnet-cancel', data: { close: true } })}
-        ${button({ label: 'Download Model', type: 'submit', kind: 'primary', id: 'paste-magnet-go' })}
+        ${button({ tip: 'Close without downloading', label: 'Cancel', id: 'paste-magnet-cancel', data: { close: true } })}
+        ${button({ tip: 'Download the model this magnet link names', label: 'Download model', type: 'submit', kind: 'primary', id: 'paste-magnet-go' })}
       </div>
     </form>
   `, onSubmit: submitMagnet });
@@ -79,8 +80,8 @@ export function handlePendingLink() {
         : '<p class="hint">µSwarm will download verified model files into your Library and never execute remote code.</p>'}
       ${statusLine({ id: 'ext-link-err' })}
       <div class="modal-actions">
-        ${button({ label: 'Cancel', id: 'ext-link-cancel', data: { action: 'cancel' } })}
-        ${relayBlocked ? '' : button({ label: 'Download Model', kind: 'primary', id: 'ext-link-accept', data: { action: 'accept' } })}
+        ${button({ tip: 'Close without downloading', label: 'Cancel', id: 'ext-link-cancel', data: { action: 'cancel' } })}
+        ${relayBlocked ? '' : button({ tip: 'Download the model this link names', label: 'Download model', kind: 'primary', id: 'ext-link-accept', data: { action: 'accept' } })}
       </div>
     `, actions: { cancel: cancelLink, accept: async (btn: HTMLButtonElement) => {
       btn.disabled = true;
@@ -107,8 +108,8 @@ export function handlePendingLink() {
       <p class="hint">Runs locally on this device or automatically pools idle GPU Swarm peers while keeping prompts local.</p>
       ${statusLine({ id: 'ext-link-err' })}
       <div class="modal-actions">
-        ${button({ label: 'Cancel', id: 'ext-link-cancel', data: { action: 'cancel' } })}
-        ${button({ label: 'Start & Chat', html: icon('play'), kind: 'primary', id: 'ext-link-accept', data: { action: 'accept' } })}
+        ${button({ tip: 'Close without starting it', label: 'Cancel', id: 'ext-link-cancel', data: { action: 'cancel' } })}
+        ${button({ tip: 'Start the model this link names and chat with it', label: 'Start and chat', html: icon('play'), kind: 'primary', id: 'ext-link-accept', data: { action: 'accept' } })}
       </div>
     `, actions: { cancel: cancelLink, accept: async (btn: HTMLButtonElement) => {
       btn.disabled = true;
@@ -123,7 +124,7 @@ export function handlePendingLink() {
         switchView('chat');
       } catch (err) {
         btn.disabled = false;
-        btn.textContent = 'Start & Chat';
+        btn.textContent = 'Start and chat';
         const errEl = $('ext-link-err');
         errEl.textContent = err.message;
         errEl.hidden = false;
@@ -139,13 +140,13 @@ export function openShareChooser() {
   const rows = models.map(model => {
     const choice = shareChoice(model);
     const ticked = model.share_requested || choice.preselected;
-    return checkboxChoice({ label: model.name, description: choice.reason, checked: Boolean(ticked), disabled: !choice.selectable, data: { choose: model.name } });
+    return checkboxChoice({ tip: choice.selectable ? 'Tick to share this model' : choice.reason, label: model.name, description: choice.reason, checked: Boolean(ticked), disabled: !choice.selectable, data: { choose: model.name } });
   }).join('');
   openDialog({ title: 'Choose what to share', titleTag: 'h3', body: `
     <div class="prose"><p>Peers can use the models you tick, and each answer earns you credit. Ticked to begin with are the models whose license is known to allow sharing.</p></div>
     <div class="choices">${rows}</div>
     ${statusLine({ id: 'share-error' })}
-    <div class="inline">${button({ label: 'Share the ticked models', kind: 'primary', id: 'share-confirm', data: { action: 'share' } })}${button({ label: 'Cancel', id: 'share-cancel', data: { close: true } })}</div>`, actions: { share: async () => {
+    <div class="inline">${button({ tip: 'Offer the ticked models to peers', label: 'Share the ticked models', kind: 'primary', id: 'share-confirm', data: { action: 'share' } })}${button({ tip: 'Close without sharing', label: 'Cancel', id: 'share-cancel', data: { close: true } })}</div>`, actions: { share: async () => {
     const listed = models.map(model => model.name);
     const ticked = [...$('modal').querySelectorAll<HTMLInputElement>('[data-choose]:checked')].map(box => box.dataset.choose);
     try {
@@ -169,7 +170,7 @@ export function showEarnCredit() {
       <p>Peers extend credit to the nodes that serve them. A peer you answer lets you spend there what your answers earned, and peers that learn of your work from the receipts it signed extend you some credit too.</p>
       <p>Until you have earned some, each peer lets a newcomer spend a small allowance. <strong>Share a model</strong> and leave your node running to earn more.</p>
     </div>
-    <div class="modal-actions">${button({ label: 'Close', id: 'earn-close', data: { close: true } })}${models.length ? button({ label: 'Choose what to share', kind: 'primary', id: 'earn-share', data: { action: 'share' } }) : button({ label: 'Connect an engine', kind: 'primary', id: 'earn-engine', data: { action: 'engine' } })}</div>`, actions: {
+    <div class="modal-actions">${button({ tip: 'Close this', label: 'Close', id: 'earn-close', data: { close: true } })}${models.length ? button({ tip: 'Pick models to offer to peers', label: 'Choose what to share', kind: 'primary', id: 'earn-share', data: { action: 'share' } }) : button({ tip: 'Open the Engines settings', label: 'Connect an engine', kind: 'primary', id: 'earn-engine', data: { action: 'engine' } })}</div>`, actions: {
     share() {
       closeDialog();
       openShareChooser();

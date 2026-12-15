@@ -12,7 +12,7 @@ import { ENGINE_STATES, machineName, poolModelDisplayName, SHARD_ONLY_POOL_PRESE
 export function poolSnapshot() {
   const { cluster, settings, pipeline } = getState().node;
 
-  // Swarm dropdowns (Add bar + Memory & Privacy tab)
+  // Swarm dropdowns (Add bar + Memory & privacy tab)
   const groups = getState().node.groups ?? [];
   const swarmOptsHtml = [
     '<option value="auto">Public + My Devices (Auto)</option>',

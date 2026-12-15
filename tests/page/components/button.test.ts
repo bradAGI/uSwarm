@@ -23,6 +23,12 @@ test('kinds, sizes, states and data attributes', () => {
   assert.match(html, /data-row-act="x"/);
 });
 
+test('a button carries its tooltip in data-tip, escaped, and no native title', () => {
+  const html = button({ label: 'Go', tip: 'Do "it" <now>' });
+  assert.match(html, / data-tip="Do &quot;it&quot; &lt;now&gt;"/);
+  assert.doesNotMatch(html, / title=/);
+});
+
 test('a link drawn as a button opens a new tab safely', () => {
   const html = button({ label: 'Docs', href: 'https://example.org', newTab: true });
   assert.match(html, /^<a /);

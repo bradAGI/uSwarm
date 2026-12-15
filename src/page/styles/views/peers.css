@@ -3,4 +3,9 @@
   #swarms-tbody td:first-child, #peers-tbody td:first-child { font-weight: 500; }
   /* The leaderboard with no rows. */
   .leaderboard-empty { text-align: center; padding: var(--space-9); }
+  /* On a phone a leaderboard row is a card: the rank beside the name, then the figures. */
+  @media (max-width: 600px) {
+    #peers-leaderboard-panel .table--stack td:first-child { flex: none; font-size: var(--text-12); color: var(--text-muted); }
+    #peers-leaderboard-panel .table--stack td:nth-child(2) { flex: 1 1 auto; min-width: 0; font-weight: 600; }
+  }
 }

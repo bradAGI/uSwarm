@@ -10,6 +10,7 @@ import { stateChip } from '../../components/state-chip.ts';
 import { checkboxChoice } from '../../components/switch.ts';
 import { $ } from '../../components/dom.ts';
 import { saveSharing } from './models-view.ts';
+import { textInput } from '../../components/form-field.ts';
 
 // Per-model BitTorrent & P2P file seeding toggle (`unseeded_models` opt-out list).
 export function torrentSeedingControl(model) {
@@ -32,7 +33,7 @@ export function torrentSeedingControl(model) {
   } else {
     detail = 'Enabled for this model. Seeds verified weights over BitTorrent & P2P when permitted by license.';
   }
-  return checkboxChoice({ label: 'Seed model files (BitTorrent & P2P)', description: detail, checked: Boolean(enabled), data: { toggleSeed: model.name } });
+  return checkboxChoice({ tip: 'Seed its files to other peers over BitTorrent', label: 'Seed model files (BitTorrent & P2P)', description: detail, checked: Boolean(enabled), data: { toggleSeed: model.name } });
 }
 
 export async function setModelSeeding(control, model, enable) {
@@ -70,10 +71,10 @@ export function torrentLimitControl(model) {
   const hasCap = Boolean(lim.download_bps || lim.upload_bps);
   return `<div class="strip">
     <span class="muted">Torrent speed caps (MB/s):</span>
-    <label class="field"><span>Max download</span><input id="torrent-dl-limit" type="number" step="0.1" min="0" placeholder="Unlimited" value="${esc(mbpsInputVal(lim.download_bps))}"></label>
-    <label class="field"><span>Max upload</span><input id="torrent-ul-limit" type="number" step="0.1" min="0" placeholder="Unlimited" value="${esc(mbpsInputVal(lim.upload_bps))}"></label>
-    ${button({ label: 'Save caps', small: true, data: { setTorrentLimit: model.name } })}
-    ${hasCap ? button({ label: 'Unlimited', small: true, data: { clearTorrentLimit: model.name } }) : ''}
+    <label class="field"><span>Max download</span>${textInput({ id: 'torrent-dl-limit', type: 'number', step: 0.1, min: 0, placeholder: 'Unlimited', value: mbpsInputVal(lim.download_bps) })}</label>
+    <label class="field"><span>Max upload</span>${textInput({ id: 'torrent-ul-limit', type: 'number', step: 0.1, min: 0, placeholder: 'Unlimited', value: mbpsInputVal(lim.upload_bps) })}</label>
+    ${button({ tip: 'Save these speed limits', label: 'Save caps', small: true, data: { setTorrentLimit: model.name } })}
+    ${hasCap ? button({ tip: 'Take the speed limits off', label: 'Unlimited', small: true, data: { clearTorrentLimit: model.name } }) : ''}
   </div>`;
 }
 export async function saveTorrentLimit(control, target, { download_bps = null, upload_bps = null } = {}) {
@@ -96,14 +97,14 @@ export function promptTorrentLimits(_control, key, curDlBps = null, curUlBps = n
   openDialog({ title: 'Torrent speed limits', body: `
     <p class="muted torrent-limits__intro">Set per-torrent bandwidth caps for <code>${esc(key)}</code>. Leave a field blank or <code>0</code> for unlimited speed.</p>
     <div class="torrent-limits__fields">
-      <label class="field"><span>Max download (MB/s)</span><input id="m-tor-dl" type="number" step="0.1" min="0" placeholder="Unlimited" value="${esc(mbpsInputVal(curDlBps))}"></label>
-      <label class="field"><span>Max upload (MB/s)</span><input id="m-tor-ul" type="number" step="0.1" min="0" placeholder="Unlimited" value="${esc(mbpsInputVal(curUlBps))}"></label>
+      <label class="field"><span>Max download (MB/s)</span>${textInput({ id: 'm-tor-dl', type: 'number', step: 0.1, min: 0, placeholder: 'Unlimited', value: mbpsInputVal(curDlBps) })}</label>
+      <label class="field"><span>Max upload (MB/s)</span>${textInput({ id: 'm-tor-ul', type: 'number', step: 0.1, min: 0, placeholder: 'Unlimited', value: mbpsInputVal(curUlBps) })}</label>
     </div>
     ${stateChip('', 'err', { id: 'm-tor-err', paragraph: true, hidden: true })}
     <div class="modal-actions">
-      ${button({ label: 'Cancel', id: 'm-tor-cancel', data: { close: true } })}
-      ${button({ label: 'Unlimited', id: 'm-tor-clear', data: { action: 'clear' } })}
-      ${button({ label: 'Save caps', kind: 'primary', id: 'm-tor-save', data: { action: 'save' } })}
+      ${button({ tip: 'Close without changing the limits', label: 'Cancel', id: 'm-tor-cancel', data: { close: true } })}
+      ${button({ tip: 'Take the speed limits off', label: 'Unlimited', id: 'm-tor-clear', data: { action: 'clear' } })}
+      ${button({ tip: 'Save these speed limits', label: 'Save caps', kind: 'primary', id: 'm-tor-save', data: { action: 'save' } })}
     </div>
   `, actions: {
     clear: async control => {

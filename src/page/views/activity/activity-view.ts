@@ -67,7 +67,7 @@ export function renderActivity() {
   const { totals } = summary;
   // Money appears where payments are on or money has moved: otherwise it is a column of zeros.
   const money = payments.accepting || payments.paying || activity.rows.some(hasMoney);
-  part('activity-periods').html = ACTIVITY_PERIODS.map(days => button({ label: `${days} days`, kind: 'bare', pressed: days === activityDays, data: { days } })).join('');
+  part('activity-periods').html = ACTIVITY_PERIODS.map(days => button({ tip: `Show the last ${days} days`, label: `${days} days`, kind: 'bare', pressed: days === activityDays, data: { days } })).join('');
   $<HTMLAnchorElement>('activity-export').href = activityExportUrl(activityDays);
   const tiles = [
     ['served', formatCredits(totals.served), 'Shared with peers'],

@@ -97,7 +97,7 @@
   .welcome-cta-size { font-weight: 500; opacity: 0.8; white-space: nowrap; }
   /* The download button keeps its label on one line and its size on the line under it on a phone. */
   @media (max-width: 480px) { #welcome-download-btn { flex-direction: column; gap: 0; height: auto; padding: var(--space-4) var(--space-10); } }
-  .welcome-skip { display: inline-flex; align-items: center; gap: var(--space-2); }
+  .welcome-skip { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 24px; }
   .welcome-bar button { display: inline-flex; align-items: center; gap: var(--space-2); }
   /* The last step's checklist of what the node can do now. */
   .welcome-checks { display: flex; flex-direction: column; gap: var(--space-3); width: min(520px, 100%); margin: var(--space-8) 0 0; padding: 0; list-style: none; text-align: left; }

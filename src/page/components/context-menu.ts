@@ -5,6 +5,7 @@
 // view keeps what each item does. Looks: styles/components/menus.css.
 import { esc } from '../shared/ui/escape-html.ts';
 import { attrs, classes, dataAttrs, setHtml } from './dom.ts';
+import { tipAttr } from './tooltip.ts';
 
 export interface MenuItemOptions {
   label: string;
@@ -17,12 +18,13 @@ export interface MenuItemOptions {
   // A link instead of a button.
   href?: string;
   disabled?: boolean;
-  title?: string;
+  // What choosing it does, in a few plain words: its tooltip (components/tooltip.ts).
+  tip: string;
 }
 
-export function menuItem({ label, html = '', shortcut, tone, data, href, disabled, title }: MenuItemOptions) {
+export function menuItem({ label, html = '', shortcut, tone, data, href, disabled, tip }: MenuItemOptions) {
   const content = `<span>${html}${html ? ' ' : ''}${esc(label)}</span>${shortcut ? `<span class="ctx-kbd">${esc(shortcut)}</span>` : ''}`;
-  const common = `${attrs({ class: classes('ctx-item', tone), role: 'menuitem' })}${dataAttrs(data)}${attrs({ title })}`;
+  const common = `${attrs({ class: classes('ctx-item', tone), role: 'menuitem' })}${dataAttrs(data)}${tipAttr(tip)}`;
   return href !== undefined
     ? `<a${common}${attrs({ href, target: '_blank', rel: 'noopener noreferrer' })}>${content}</a>`
     : `<button type="button"${common}${attrs({ disabled })}>${content}</button>`;
@@ -31,8 +33,8 @@ export function menuItem({ label, html = '', shortcut, tone, data, href, disable
 export const menuSeparator = () => '<div class="ctx-sep" role="separator"></div>';
 
 // A ticked or unticked choice in a menu that is a group of checkboxes (the columns to show).
-export const menuCheckbox = ({ label, checked, disabled, data, id }: { label: string; checked: boolean; disabled?: boolean; data?: Record<string, unknown>; id?: string }) =>
-  `<label><input type="checkbox" role="menuitemcheckbox"${attrs({ id })}${dataAttrs(data)}${attrs({ checked, disabled, 'aria-label': label })}><span aria-hidden="true">${esc(label)}</span></label>`;
+export const menuCheckbox = ({ label, tip, checked, disabled, data, id }: { label: string; tip: string; checked: boolean; disabled?: boolean; data?: Record<string, unknown>; id?: string }) =>
+  `<label${tipAttr(tip)}><input type="checkbox" role="menuitemcheckbox"${attrs({ id })}${dataAttrs(data)}${attrs({ checked, disabled, 'aria-label': label })}><span aria-hidden="true">${esc(label)}</span></label>`;
 
 // Where a menu of `size` opened at `point` goes so that all of it stays inside `viewport`, at
 // least `margin` from each edge.

@@ -43,12 +43,12 @@ export function renderModelPicker() {
   const models = chatModels();
   const selected = chatModel();
   $('chat-model-name').textContent = selected ? shownName(selected).title : 'No model yet';
-  $('chat-model').title = selected ? nameText(selected) : '';
+  $('chat-model').dataset.tip = selected ? `Choose the model to chat with (now ${nameText(selected)})` : 'Choose the model to chat with';
 
   const option = (m, meta) => button({
     kind: 'bare',
     className: 'picker-option',
-    title: nameText(m),
+    tip: `Chat with ${nameText(m)}`,
     data: { modelId: m.model_id },
     attributes: { role: 'option', 'aria-selected': String(m.model_id === selected?.model_id) },
     html: `
@@ -82,7 +82,7 @@ export function renderModelPicker() {
   const here = !selected || selected.local;
   ($('chat-route') as HTMLSelectElement).disabled = here;
   $('chat-route').parentElement.hidden = here;
-  $('chat-route').title = here ? 'Answered by your own engine: no peer is chosen' : 'How the peer that answers is chosen';
+  $('chat-route').dataset.tip = here ? 'Answered by your own engine: no peer is chosen' : 'How the peer that answers is chosen';
 }
 
 // Has the open conversation talk to a model or a listing (`target`, its id). A listing is asked

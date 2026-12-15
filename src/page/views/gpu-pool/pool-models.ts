@@ -93,7 +93,7 @@ export function setFolderPill(pillId, value, emptyLabel) {
   const pill = $(pillId);
   if (!pill) return;
   pill.textContent = shortFolderLabel(value, emptyLabel);
-  pill.title = value || emptyLabel;
+  pill.dataset.tip = value || emptyLabel;
   pill.dataset.empty = value ? 'false' : 'true';
 }
 
@@ -159,7 +159,7 @@ export function renderLocalModelSelects() {
     part('c-pipeline_draft_select').html = opts.join('');
     draftSel.value = cur;
   }
-  fillSelect('c-cluster_model_select', ggufs, settings.cluster_model || '', 'No .gguf files detected — click Choose .gguf…', 'Choose a local .gguf model…');
+  fillSelect('c-cluster_model_select', ggufs, settings.cluster_model || '', 'No .gguf files detected — click Choose file…', 'Choose a local .gguf model…');
 }
 
 export async function refreshLocalModels() {

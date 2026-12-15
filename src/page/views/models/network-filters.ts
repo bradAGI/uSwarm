@@ -11,6 +11,7 @@ import { $, part, setHtml } from '../../components/dom.ts';
 import { BYTES_PER_GB } from './model-facts.ts';
 import { changeModelView, closeAllMenus } from './model-table.ts';
 import { renderModels } from './models-view.ts';
+import { checkbox } from '../../components/switch.ts';
 
 const EXPLORE_SORT_NAMES = {
   popular: ['Popular', 'Most answers on the receipts your node holds, its own and those it learned from peers'],
@@ -22,7 +23,6 @@ const CAPABILITY_NAMES = { chat: 'Chat', completions: 'Completions', embeddings:
 const levelName = level => ({ [OTHER_LEVEL]: 'Other', [UNKNOWN_LEVEL]: 'Not stated' })[level] ?? level.toUpperCase();
 const gigabytes = bytes => `${bytes / BYTES_PER_GB} GB`;
 const sizeBucketName = ({ min, max }: { min?: number; max?: number }) => (min === undefined ? `Under ${gigabytes(max)}` : max === undefined ? `Over ${gigabytes(min)}` : `${gigabytes(min)} to ${gigabytes(max)}`);
-const checkbox = (attributes, checked, label) => `<label><input type="checkbox" ${attributes}${checked ? ' checked' : ''}>${label}</label>`;
 export const connectionsKnown = () => getState().node.peers.some(peer => Object.hasOwn(peer, 'connection'));
 
 export function closeFilterPopovers(exceptId = '') {
@@ -39,10 +39,10 @@ type NumberSlider = Omit<HTMLInputElement, 'max' | 'value'> & { max: string | nu
 
 export function renderNetworkFilters() {
   part('explore-capabilities').html = catalogCapabilities(getState().catalog).map((capability: string) =>
-    checkbox(`data-capability="${esc(capability)}"`, getState().exploreFilters.capabilities.includes(capability), CAPABILITY_NAMES[capability] ?? esc(capability))).join('') || '<span class="muted">None listed</span>';
-  part('explore-sizes').html = SIZE_BUCKETS.map(bucket => checkbox(`data-size="${bucket.key}"`, getState().exploreFilters.sizes.includes(bucket.key), sizeBucketName(bucket))).join('');
+    checkbox({ data: { capability }, checked: getState().exploreFilters.capabilities.includes(capability), label: CAPABILITY_NAMES[capability] ?? capability, tip: `Only models that can do ${(CAPABILITY_NAMES[capability] ?? capability).toLowerCase()}` })).join('') || '<span class="muted">None listed</span>';
+  part('explore-sizes').html = SIZE_BUCKETS.map(bucket => checkbox({ data: { size: bucket.key }, checked: getState().exploreFilters.sizes.includes(bucket.key), label: sizeBucketName(bucket), tip: `Only models ${sizeBucketName(bucket).toLowerCase()}` })).join('');
   part('explore-quantizations').html = catalogQuantizations(getState().catalog).map(level =>
-    checkbox(`data-quantization="${esc(level)}"`, getState().exploreFilters.quantizations.includes(level), levelName(level))).join('') || '<span class="muted">None listed</span>';
+    checkbox({ data: { quantization: level }, checked: getState().exploreFilters.quantizations.includes(level), label: levelName(level), tip: `Only copies quantized as ${levelName(level)}` })).join('') || '<span class="muted">None listed</span>';
   const highest = highestOutputPrice(getState().catalog);
   const slider = $('explore-price') as unknown as NumberSlider;
   slider.max = highest;
@@ -69,7 +69,7 @@ export function renderNetworkFilters() {
   const inUse = $('network-filter-pills').querySelectorAll('[data-active="true"]').length;
   $('network-filters-count').textContent = inUse ? `Filters (${inUse})` : 'Filters';
   part('explore-sorts').html = EXPLORE_SORTS.map(sort =>
-    button({ label: EXPLORE_SORT_NAMES[sort][0], kind: 'bare', pressed: !getState().modelView.sort && sort === getState().exploreSort, title: EXPLORE_SORT_NAMES[sort][1], data: { sort } })).join('');
+    button({ label: EXPLORE_SORT_NAMES[sort][0], kind: 'bare', pressed: !getState().modelView.sort && sort === getState().exploreSort, tip: EXPLORE_SORT_NAMES[sort][1], data: { sort } })).join('');
 }
 
 export function changeExploreFilters(change) {

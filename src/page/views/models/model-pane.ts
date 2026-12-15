@@ -31,6 +31,7 @@ import {
 } from './model-facts.ts';
 import { fmtCapTag, torrentLimitControl, torrentSeedingControl } from './torrent-limits.ts';
 import { MAGNET_ICO } from './row-menu.ts';
+import { selectInput } from '../../components/form-field.ts';
 
 // The row selected in the list: a model, a copy shown under its listing, or a listing of several copies.
 export const selectedRow = () => modelRows().find(row => rowKey(row) === getState().selectedKey) ?? allModels().find(model => model.model_id === getState().selectedKey);
@@ -49,9 +50,7 @@ function providersTable(listingId, copies) {
   const levels = [...new Set<number>(copies.map(copy => copy.bits_per_weight).filter(bits => bits !== null && bits !== undefined))].sort((a, b) => a - b);
   const least = leastBits.get(listingId) ?? null;
   const choice = levels.length > 1
-    ? `<div class="strip"><label class="field"><span>Minimum quality</span><select id="least-bits" data-listing="${esc(listingId)}" aria-label="Fewest bits per weight a copy may have">
-        <option value="">Any copy</option>${levels.map(bits => `<option value="${bits}"${bits === least ? ' selected' : ''}>${Number(bits.toFixed(1))}-bit or more</option>`).join('')}
-      </select></label><span class="muted">A chat with this model is answered by a copy at least this precise.</span></div>` : '';
+    ? `<div class="strip"><label class="field"><span>Minimum quality</span>${selectInput({ id: 'least-bits', data: { listing: listingId }, ariaLabel: 'Fewest bits per weight a copy may have', options: [{ value: '', label: 'Any copy' }, ...levels.map(bits => ({ value: bits, label: `${Number(bits.toFixed(1))}-bit or more`, selected: bits === least }))] })}</label><span class="muted">A chat with this model is answered by a copy at least this precise.</span></div>` : '';
   const offers = copies.filter(copy => meetsBits(copy.bits_per_weight ?? null, least)).flatMap(copy => copy.offers.map(offer => ({ copy, offer })));
   const connections = connectionsKnown();
   const head = plainHeaderCells([
@@ -108,13 +107,13 @@ function downloadControl(model) {
   }
   if (dl?.status === 'completed') {
     const mlxCmd = (dl.kind === 'dir' || (dl.kind === 'parts' && dl.format === 'safetensors')) ? `mlx_lm.server --model ${JSON.stringify(dl.path)}` : null;
-    const serveBtn = mlxCmd ? copyButton(mlxCmd, { label: 'Copy MLX cmd', title: 'Copy command to run this folder with mlx_lm.server' }) : '';
-    return `${stateChip('Downloaded & verified', 'ok')}<code>${esc(dl.path)}</code>${copyButton(dl.path, { label: 'Copy path' })}${serveBtn}${button({ label: 'Dismiss', small: true, data: { downloadDismiss: model.model_id } })}`;
+    const serveBtn = mlxCmd ? copyButton(mlxCmd, { label: 'Copy MLX command', tip: 'Copy command to run this folder with mlx_lm.server' }) : '';
+    return `${stateChip('Downloaded & verified', 'ok')}<code>${esc(dl.path)}</code>${copyButton(dl.path, { label: 'Copy path' })}${serveBtn}${button({ tip: 'Hide this finished download', label: 'Dismiss', small: true, data: { downloadDismiss: model.model_id } })}`;
   }
   if (dl && (dl.status === 'failed' || dl.status === 'canceled')) {
     const msg = dl.status === 'failed' ? `Download failed: ${dl.error ?? 'transfer error'}` : 'Download canceled';
-    const retry = !model.local && model.downloadable ? button({ label: 'Retry P2P download', small: true, data: { downloadModel: model.model_id } }) : '';
-    return `${stateChip(msg, dl.status === 'failed' ? 'err' : '')}${retry}${button({ label: 'Dismiss', small: true, data: { downloadDismiss: model.model_id } })}`;
+    const retry = !model.local && model.downloadable ? button({ tip: 'Try the download from peers again', label: 'Retry P2P download', small: true, data: { downloadModel: model.model_id } }) : '';
+    return `${stateChip(msg, dl.status === 'failed' ? 'err' : '')}${retry}${button({ tip: 'Hide this download', label: 'Dismiss', small: true, data: { downloadDismiss: model.model_id } })}`;
   }
   if (!model.local && model.downloadable) {
     const peers = downloadablePeersCount(model);
@@ -124,10 +123,10 @@ function downloadControl(model) {
       : model.fingerprint?.kind === 'sha256-parts'
         ? (model.format === 'gguf' ? 'Split GGUF shards over iroh QUIC' : 'Local safetensors / LoRA folder over iroh QUIC')
         : 'Direct over iroh QUIC';
-    return `${button({ label: `Download P2P${size}`, html: icon('download'), small: true, kind: 'primary', data: { downloadModel: model.model_id } })}<span class="muted">${kindNote} from ${plural(peers || 1, 'peer')}, verified by SHA-256.</span>`;
+    return `${button({ tip: 'Download its file from peers, checked against its fingerprint', label: `Download P2P${size}`, html: icon('download'), small: true, kind: 'primary', data: { downloadModel: model.model_id } })}<span class="muted">${kindNote} from ${plural(peers || 1, 'peer')}, verified by SHA-256.</span>`;
   }
   if (!model.local && (model.fingerprint?.kind === 'hf-revision' || model.repository)) {
-    return `${button({ label: 'Pull from HF & seed P2P', html: icon('download'), small: true, data: { downloadHf: model.model_id } })}<span class="muted">No peer is sharing this file yet — pull over HTTPS from Hugging Face and seed it to the swarm.</span>`;
+    return `${button({ tip: 'Download it from Hugging Face, then seed it to peers', label: 'Pull from Hugging Face & seed', html: icon('download'), small: true, data: { downloadHf: model.model_id } })}<span class="muted">No peer is sharing this file yet — pull over HTTPS from Hugging Face and seed it to the swarm.</span>`;
   }
   if (!model.local && model.verified) {
     return '<span class="muted">None of its providers currently shares this model for P2P download.</span>';
@@ -205,9 +204,9 @@ function modelApiPanel(row) {
   const target = row.listing ? row.listing.listing_id : row.model_id;
   const caps = capabilitiesOfRow(row);
   const code = apiSnippet({ baseUrl: location.origin, model: target, kind: apiKindOf(caps.length ? caps : ['chat']), sort: row.local ? null : getState().apiRoute });
-  const routes = ['<option value="">Balanced</option>', ...getState().node.route_sorts.map(sort => `<option value="${esc(sort)}"${sort === getState().apiRoute ? ' selected' : ''}>${esc(ROUTE_NAMES[sort] ?? sort)}</option>`)].join('');
+  const routes = selectInput({ id: 'model-api-route', ariaLabel: 'How the peer that answers is chosen', options: [{ value: '', label: 'Balanced' }, ...getState().node.route_sorts.map(sort => ({ value: sort, label: ROUTE_NAMES[sort] ?? sort, selected: sort === getState().apiRoute }))] });
   return `<div class="strip">
-      ${row.local ? '' : `<label class="field"><span>Route</span><select id="model-api-route" aria-label="How the peer that answers is chosen">${routes}</select></label>`}
+      ${row.local ? '' : `<label class="field"><span>Route</span>${routes}</label>`}
       <span class="mono muted" title="${esc(target)}">model = "${esc(target)}"</span>
       <span class="spacer"></span>
       ${copyButton(target, { label: 'Copy API ID' })}
@@ -223,7 +222,7 @@ export function transfersPanel(row) {
   if (!active.length && !downloads.length) {
     return emptyState('No active peer transfers or model downloads right now.');
   }
-  const inferenceTable = active.length ? dataTable({ head: plainHeaderCells([{ label: 'Direction', head: 'fit' }, { label: 'Peer' }, { label: 'Model' }, { label: 'Speed', head: 'fit num' }, { label: 'Started', head: 'fit' }]), body: active.map(item => {
+  const inferenceTable = active.length ? dataTable({ className: 'table--stack', head: plainHeaderCells([{ label: 'Direction', head: 'fit' }, { label: 'Peer' }, { label: 'Model' }, { label: 'Speed', head: 'fit num' }, { label: 'Started', head: 'fit' }]), body: active.map(item => {
     const dir = item.direction === 'serving' ? stateChip('Serving', 'ok') : stateChip('Asking', 'peer');
     return `<tr>
       <td class="fit">${dir}</td>
@@ -233,7 +232,7 @@ export function transfersPanel(row) {
       <td class="fit">${esc(new Date(item.started_at).toLocaleTimeString())}</td>
     </tr>`;
   }).join('') }) : '';
-  const downloadsTable = downloads.length ? dataTable({ head: plainHeaderCells([{ label: 'Model download' }, { label: 'Source', head: 'fit' }, { label: 'Progress', head: 'fit' }, { label: 'Speed', head: 'fit num' }, { label: 'Seeds', head: 'fit num' }, { label: 'Leechers', head: 'fit num' }, { label: 'Action', head: 'fit' }]), body: downloads.map(dl => {
+  const downloadsTable = downloads.length ? dataTable({ className: 'table--stack', head: plainHeaderCells([{ label: 'Model download' }, { label: 'Source', head: 'fit' }, { label: 'Progress', head: 'fit' }, { label: 'Speed', head: 'fit num' }, { label: 'Seeds', head: 'fit num' }, { label: 'Leechers', head: 'fit num' }, { label: 'Action', head: 'fit' }]), body: downloads.map(dl => {
     const pct = dl.total_bytes ? Math.min(100, Math.round(100 * dl.downloaded_bytes / dl.total_bytes)) : 0;
     const sourceBadge = dl.source === 'huggingface'
       ? tag('HF HTTPS', { title: 'Verified HTTPS pull from Hugging Face (auto-seeds to P2P swarm)' })
@@ -245,12 +244,12 @@ export function transfersPanel(row) {
     const dlKey = dl.repo || dl.name || '';
     const capText = dl.source === 'pirateface' ? fmtCapTag(dl.download_limit_bps, dl.upload_limit_bps) : '';
     const limitBtn = dl.source === 'pirateface' && dlKey
-      ? `${button({ label: capText || 'Speed cap', small: true, title: 'Set per-torrent download & upload speed limits', data: { dlSpeedLimit: dlKey, dlCurDl: dl.download_limit_bps || '', dlCurUl: dl.upload_limit_bps || '' } })} `
+      ? `${button({ label: capText || 'Speed cap', small: true, tip: 'Set per-torrent download & upload speed limits', data: { dlSpeedLimit: dlKey, dlCurDl: dl.download_limit_bps || '', dlCurUl: dl.upload_limit_bps || '' } })} `
       : '';
     if (isActiveDownload(dl)) {
       const label = dl.status === 'verifying' ? 'Verifying…' : `${pct}%`;
       progress = progressBar({ value: dl.status === 'verifying' ? 100 : pct, label, tone: dl.status === 'verifying' ? 'warn' : undefined });
-      action = `${limitBtn}${button({ label: 'Cancel', small: true, data: { downloadCancel: dl.model_id } })}`;
+      action = `${limitBtn}${button({ tip: 'Stop this download', label: 'Cancel', small: true, data: { downloadCancel: dl.model_id } })}`;
     } else if (dl.status === 'completed') {
       const canLoad = typeof dl.path === 'string' && dl.path.toLowerCase().endsWith('.gguf');
       const unseededList = (getState().node?.settings?.unseeded_models ?? []).map(v => String(v).toLowerCase());
@@ -258,13 +257,13 @@ export function transfersPanel(row) {
       const globalOff = !getState().node?.settings?.share_model_files;
       const seedLabel = dlPaused ? 'Paused 100%' : globalOff ? 'Saved 100%' : 'Seeding 100%';
       progress = progressBar({ value: 100, label: seedLabel, tone: dlPaused ? 'warn' : undefined });
-      const loadBtn = canLoad ? `${button({ label: 'Load', html: icon('play'), small: true, kind: 'primary', data: { managedStart: dl.path } })} ` : '';
-      const seedToggleBtn = dlKey ? `${button({ label: dlPaused ? 'Resume seed' : 'Pause seed', small: true, title: dlPaused ? 'Resume BitTorrent & P2P seeding for this model' : 'Pause BitTorrent & P2P seeding for this model', data: { dlToggleSeed: dlKey, dlSeedEnable: dlPaused ? '1' : '0' } })} ` : '';
-      const delBtn = dl.path ? ` ${button({ label: 'Delete', small: true, kind: 'danger', title: 'Delete model files from disk', data: { deleteModelPath: dl.path, deleteModelId: dl.model_id, deleteModelLabel: dl.name, deleteModelSize: dl.total_bytes || 0 } })}` : '';
-      action = `${loadBtn}${seedToggleBtn}${limitBtn}${copyButton(dl.path, { label: 'Copy path' })}${delBtn} ${button({ label: 'Dismiss', small: true, data: { downloadDismiss: dl.model_id } })}`;
+      const loadBtn = canLoad ? `${button({ tip: 'Load this file in the built-in engine', label: 'Load', html: icon('play'), small: true, kind: 'primary', data: { managedStart: dl.path } })} ` : '';
+      const seedToggleBtn = dlKey ? `${button({ label: dlPaused ? 'Resume seed' : 'Pause seed', small: true, tip: dlPaused ? 'Resume BitTorrent & P2P seeding for this model' : 'Pause BitTorrent & P2P seeding for this model', data: { dlToggleSeed: dlKey, dlSeedEnable: dlPaused ? '1' : '0' } })} ` : '';
+      const delBtn = dl.path ? ` ${button({ label: 'Delete', small: true, kind: 'danger', tip: 'Delete model files from disk', data: { deleteModelPath: dl.path, deleteModelId: dl.model_id, deleteModelLabel: dl.name, deleteModelSize: dl.total_bytes || 0 } })}` : '';
+      action = `${loadBtn}${seedToggleBtn}${limitBtn}${copyButton(dl.path, { label: 'Copy path' })}${delBtn} ${button({ tip: 'Hide this finished download', label: 'Dismiss', small: true, data: { downloadDismiss: dl.model_id } })}`;
     } else {
       progress = stateChip(dl.status === 'failed' ? dl.error ?? 'Failed' : 'Canceled', dl.status === 'failed' ? 'err' : '');
-      action = button({ label: 'Dismiss', small: true, data: { downloadDismiss: dl.model_id } });
+      action = button({ tip: 'Hide this download', label: 'Dismiss', small: true, data: { downloadDismiss: dl.model_id } });
     }
     const seedVal = dl.source === 'huggingface'
       ? '<span class="muted">HF</span>'
@@ -280,9 +279,9 @@ export function transfersPanel(row) {
       <td title="${esc(dl.model_id)}">${esc(dl.name)}</td>
       <td class="fit">${sourceBadge}</td>
       <td class="fit">${progress}</td>
-      <td class="fit num">${dl.bytes_per_second ? `${fmtSize(dl.bytes_per_second)}/s` : '—'}</td>
-      <td class="fit num">${seedVal}</td>
-      <td class="fit num">${leechVal}</td>
+      <td class="fit num"${dl.bytes_per_second ? '' : ' data-empty'}>${dl.bytes_per_second ? `${fmtSize(dl.bytes_per_second)}/s` : '—'}</td>
+      <td class="fit num"${seedVal.includes('>—<') ? ' data-empty' : ''}>${seedVal}</td>
+      <td class="fit num"${leechVal.includes('>—<') ? ' data-empty' : ''}>${leechVal}</td>
       <td class="fit">${action}</td>
     </tr>`;
   }).join('') }) : '';
@@ -296,7 +295,7 @@ export const MODEL_TABS = {
     if (model.listing) return listingFacts(model);
     let sharing = '';
     const deleteBtn = model.deletable
-      ? button({ label: `Delete files${model.file_bytes ? ` (${fmtSize(model.file_bytes)})` : ''}`, small: true, kind: 'danger', title: 'Permanently delete this model\'s files from µSwarm\'s models folder', data: { deleteModelId: model.model_id, deleteModelPath: model.local_path ?? '', deleteModelLabel: modelName(model).full || model.name, deleteModelSize: model.file_bytes || 0 } })
+      ? button({ label: `Delete files${model.file_bytes ? ` (${fmtSize(model.file_bytes)})` : ''}`, small: true, kind: 'danger', tip: 'Delete this model\'s files from this device (asks first)', data: { deleteModelId: model.model_id, deleteModelPath: model.local_path ?? '', deleteModelLabel: modelName(model).full || model.name, deleteModelSize: model.file_bytes || 0 } })
       : '';
     if (model.seeded_only) {
       const seedNote = !model.shareable
@@ -313,13 +312,13 @@ export const MODEL_TABS = {
                   ? 'Seeding from your models folder to your private groups only.'
                   : 'Stored in your models folder, not seeded publicly yet because its license does not clearly allow public sharing.';
       const overrideBox = model.shareable && model.license.sharing === 'unknown'
-        ? checkboxChoice({ label: 'Seed on the public network anyway', description: 'Its license doesn’t clearly allow public sharing. Turn this on only if you know you have the right to seed these weights.', checked: Boolean(model.public_override), data: { publicOverride: model.name } })
+        ? checkboxChoice({ tip: 'Seed it to strangers although its license is unclear', label: 'Seed on the public network anyway', description: 'Its license doesn’t clearly allow public sharing. Turn this on only if you know you have the right to seed these weights.', checked: Boolean(model.public_override), data: { publicOverride: model.name } })
         : '';
       sharing = `<div class="strip"><span>${seedNote}</span><span class="spacer"></span>${deleteBtn}</div>${torrentSeedingControl(model)}${torrentLimitControl(model)}${overrideBox}`;
     } else if (model.local) {
       // A model its owner shares that cannot be shared leaves nothing to tick in the list: taking the request back is offered here.
       const keep = model.share_requested && shareState(model).box === null
-        ? button({ label: 'Keep it private', data: { unshare: model.name } }) : '';
+        ? button({ tip: 'Stop sharing this model with peers', label: 'Keep it private', data: { unshare: model.name } }) : '';
       sharing = `<div class="strip"><span>${sharingNote(model)}</span>${keep}${deleteBtn ? `<span class="spacer"></span>${deleteBtn}` : ''}</div>${torrentSeedingControl(model)}${torrentLimitControl(model)}${publicOverrideControl(model)}${copyNote(model)}`;
     }
     const dlHtml = !model.local ? downloadControl(model) : '';
@@ -391,7 +390,7 @@ export const MODEL_TABS = {
         <td class="mono" title="${esc(engine.error ?? '')}">${esc(engine.url)}</td>
         <td class="fit">${stateChip(engine.error ? engine.error : 'Connected', engine.error ? 'err' : 'ok')}</td>
         <td class="fit num">${engine.models.length}</td>
-        <td class="fit">${button({ label: 'Share all', disabled: !engine.models.some(model => model.shareable && !model.share_requested), data: { shareAll: engine.url } })}</td>
+        <td class="fit">${button({ tip: 'Share every model this engine serves', label: 'Share all', disabled: !engine.models.some(model => model.shareable && !model.share_requested), data: { shareAll: engine.url } })}</td>
       </tr>`).join('') });
   },
 };

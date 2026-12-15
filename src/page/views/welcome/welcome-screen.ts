@@ -26,11 +26,11 @@ const FIRST_MODEL = {
 };
 // The settings the last step offers, each shown only where it applies, in the words Settings uses.
 const WELCOME_TOGGLES = [
-  { id: 'w-privacy-relay', setting: 'privacy_relay_only', title: 'Hide IP address & nickname (relay-only mode)', hint: 'Routes all peer traffic through relays instead of direct IP connections, disables BitTorrent DHT/swarm traffic, and hides your nickname.', shown: () => true },
-  { id: 'w-share-new', setting: 'share_new_models', title: 'Share new open-license models automatically', hint: 'Offers each new model whose license allows sharing to peers once it can answer.', shown: () => true },
-  { id: 'w-seed-files', setting: 'share_model_files', title: 'Let peers download shared model files', hint: 'Connected peers can pull verified weights you share directly from your device.', shown: () => true },
-  { id: 'w-start-login', setting: 'start_at_login', title: 'Start at login', hint: 'In the menu bar or tray, without a window.', shown: () => Boolean(getState().node.shell?.can_start_at_login) },
-  { id: 'w-auto-update', setting: 'auto_update', title: 'Check and download updates automatically', hint: 'Checks GitHub Releases on launch and periodically, and prepares updates to install on restart.', shown: () => Boolean(getState().node.shell) },
+  { id: 'w-privacy-relay', setting: 'privacy_relay_only', title: 'Hide IP address & nickname (relay-only mode)', tip: 'Peers reach you only through relays', hint: 'Routes all peer traffic through relays instead of direct IP connections, disables BitTorrent DHT/swarm traffic, and hides your nickname.', shown: () => true },
+  { id: 'w-share-new', setting: 'share_new_models', title: 'Share new open-license models automatically', tip: 'Offer each new model whose license allows it to peers', hint: 'Offers each new model whose license allows sharing to peers once it can answer.', shown: () => true },
+  { id: 'w-seed-files', setting: 'share_model_files', title: 'Let peers download shared model files', tip: 'Peers can download the files of the models you share', hint: 'Connected peers can pull verified weights you share directly from your device.', shown: () => true },
+  { id: 'w-start-login', setting: 'start_at_login', title: 'Start at login', tip: 'Start µSwarm when you log in to this computer', hint: 'In the menu bar or tray, without a window.', shown: () => Boolean(getState().node.shell?.can_start_at_login) },
+  { id: 'w-auto-update', setting: 'auto_update', title: 'Check and download updates automatically', tip: 'Download new versions of µSwarm by itself', hint: 'Checks GitHub Releases on launch and periodically, and prepares updates to install on restart.', shown: () => Boolean(getState().node.shell) },
 ];
 
 // The last step's checklist: what this node can already do, from the state it pushes. Nothing
@@ -182,7 +182,7 @@ export function mountWelcomeScreen() {
   $('welcome-model-publisher').textContent = FIRST_MODEL.publisher;
   $('welcome-model-name').textContent = FIRST_MODEL.name;
   into($('welcome-model-tags')).html = FIRST_MODEL.tags.map(tag => `<span>${esc(tag)}</span>`).join('');
-  into($('welcome-toggles')).html = WELCOME_TOGGLES.map(t => trailingSwitch({ label: t.title, description: t.hint, id: t.id, className: 'welcome-toggle' })).join('');
+  into($('welcome-toggles')).html = WELCOME_TOGGLES.map(t => trailingSwitch({ tip: t.tip, label: t.title, description: t.hint, id: t.id, className: 'welcome-toggle' })).join('');
 
   $('disclaimer-accept-btn').addEventListener('click', () => {
     storage.write(DISCLAIMER_KEY, 1);

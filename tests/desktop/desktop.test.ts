@@ -70,6 +70,8 @@ async function acceptNotice(page) {
   if (await skip.isVisible()) await skip.click();
 }
 
+// A value as a CSS attribute selector reads it: a Windows path's backslashes would otherwise escape.
+const cssValue = (value: string) => value.replace(/[\\"]/g, '\\$&');
 // Opens one section of the Settings view.
 const settingsSection = (page, section) => page.locator(`#settings-tabs [data-section="${section}"]`).click();
 async function setChatMaxTokens(page, value) {
@@ -767,14 +769,14 @@ test('a shared model whose license does not clearly allow public sharing stays o
 
   await page.locator('#nav [data-filter="local"]').click();
   await page.locator('#models-tbody tr[data-model-id]').click();
-  const control = page.locator(`#model-pane [data-public-override="${engine.model}"]`);
+  const control = page.locator(`#model-pane [data-public-override="${cssValue(engine.model)}"]`);
   assert.equal(await control.isChecked(), false);
   await answered(page, control.check());
   assert.deepEqual(await overridden(), [engine.model]);
   await pushedStateWhen(node, state => ownModel(state).shared_publicly);
 
   // Taken back, it leaves the public network, and the model stays shared with whoever else it was.
-  await answered(page, page.locator(`#model-pane [data-public-override="${engine.model}"]`).uncheck());
+  await answered(page, page.locator(`#model-pane [data-public-override="${cssValue(engine.model)}"]`).uncheck());
   assert.deepEqual(await overridden(), []);
   const after = await pushedStateWhen(node, state => !ownModel(state).shared_publicly);
   assert.equal(ownModel(after).share_requested, true);
@@ -1233,7 +1235,7 @@ test('an owner makes a private group in the page, invites a peer, shares a model
   await page.locator('#g-create').click();
   const [group] = (await pushedStateWhen(node, state => state.groups.length === 1)).groups;
   await page.locator('#swarms-pane-tabs [data-swarms-pane="models"]').click();
-  await page.locator(`[data-group="${group.group_id}"] [data-group-model="${engine.model}"]`).check();
+  await page.locator(`[data-group="${group.group_id}"] [data-group-model="${cssValue(engine.model)}"]`).check();
   await pushedStateWhen(node, state => state.groups[0].shared_models.includes(engine.model));
   await page.locator('#swarms-pane-tabs [data-swarms-pane="overview"]').click();
   await page.locator(`[data-group="${group.group_id}"] [data-group-invite-toggle]`).click();

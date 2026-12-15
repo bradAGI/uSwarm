@@ -10,6 +10,8 @@
   .state[data-tone="unverified"]::before { background: var(--amber); }
   .state[data-tone="err"]::before { background: var(--red); }
   .state[data-tone="err"] { color: var(--red); }
+  /* On a selected row's accent fill, a dot keeps its colour inside a ring of the row's text colour. */
+  tbody tr[aria-selected="true"] .state:not([data-tone="kept"]):not([data-tone="cold"])::before { box-shadow: 0 0 0 1.5px var(--on-accent); }
   .privacy-pill { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px; font-size: var(--text-11); font-weight: 600; background: color-mix(in srgb, var(--green) 14%, transparent); color: var(--green); border: 1px solid color-mix(in srgb, var(--green) 32%, transparent); white-space: nowrap; }
   .nav-alert { margin-left: 4px; padding: 0 5px; border-radius: 3px; background: var(--red); color: var(--on-accent); font: 700 var(--text-10)/15px var(--mono); }
   .verified { color: var(--green); font-weight: 600; }

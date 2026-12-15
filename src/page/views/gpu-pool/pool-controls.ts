@@ -15,6 +15,7 @@ import { closeAllMenus } from '../models/model-table.ts';
 import { switchView } from '../shell/sidebar.ts';
 import { savingCluster } from './pool-models.ts';
 import { renderGpuPool } from './gpu-pool-view.ts';
+import { confirmDialog } from '../../components/confirm-dialog.ts';
 
 export function showStatusMessage(message, tone) {
   const targetId = getState().currentView === 'pool' ? 'pool-status' : 'swarms-status';
@@ -71,13 +72,13 @@ function showPoolRowMenu(x, y, repo) {
   const isActive = repo === activeRepo && (pipeline?.status === 'running' || pipeline?.status === 'starting' || pipeline?.status === 'waiting');
   const isRunning = repo === activeRepo && pipeline?.status === 'running';
   const items = [
-    menuItem({ label: 'Chat with this model', html: icon('chat'), tone: isRunning ? 'primary' : undefined, data: { poolAct: 'chat' } }),
+    menuItem({ tip: 'Open a chat with this model', label: 'Chat with this model', html: icon('chat'), tone: isRunning ? 'primary' : undefined, data: { poolAct: 'chat' } }),
     isActive
-      ? menuItem({ label: 'Stop', html: icon('stop'), data: { poolAct: 'stop' } })
-      : menuItem({ label: 'Start', html: icon('play'), tone: 'primary', data: { poolAct: 'start' } }),
-    menuItem({ label: 'Copy model ID', data: { poolAct: 'copy' } }),
+      ? menuItem({ tip: 'Stop running this model across the pool', label: 'Stop', html: icon('stop'), data: { poolAct: 'stop' } })
+      : menuItem({ tip: 'Run this model across the pooled GPUs', label: 'Start', html: icon('play'), tone: 'primary', data: { poolAct: 'start' } }),
+    menuItem({ tip: 'Copy the id the API asks for it by', label: 'Copy model ID', data: { poolAct: 'copy' } }),
     menuSeparator(),
-    menuItem({ label: 'Remove from GPU Pool', shortcut: '⌫', tone: 'danger', data: { poolAct: 'remove' }, disabled: isActive, title: isActive ? 'Stop this model before removing' : undefined }),
+    menuItem({ label: 'Remove from GPU Pool', shortcut: '⌫', tone: 'danger', data: { poolAct: 'remove' }, disabled: isActive, tip: isActive ? 'Stop this model before removing it' : 'Take this model out of the GPU Pool' }),
   ];
   menu.dataset.repo = repo;
   openContextMenu(menu, items.join(''), x, y, 8);
@@ -135,7 +136,9 @@ export function mountPoolControls() {
   $('pipeline-stop').addEventListener('click', () => clusterAction(stopPipeline, {}, 'GPU Pool stopped'));
   $('pipeline-env-install').addEventListener('click', () => clusterAction(installPipelineEnv, {}, 'GPU worker runtime ready'));
   $('pipeline-env-retry').addEventListener('click', () => clusterAction(installPipelineEnv, {}, 'GPU worker runtime ready'));
-  $('pipeline-env-uninstall').addEventListener('click', () => clusterAction(uninstallPipelineEnv, {}, 'GPU worker runtime uninstalled'));
+  $('pipeline-env-uninstall').addEventListener('click', async () => {
+    if (await confirmDialog({ title: 'Uninstall the pool\'s runtime?', message: 'Its files are removed from this device. The pool downloads them again the next time it needs them.', confirmLabel: 'Uninstall', danger: true })) clusterAction(uninstallPipelineEnv, {}, 'GPU worker runtime uninstalled');
+  });
   $('view-pool').addEventListener('change', e => {
     const field = e.target as HTMLInputElement;
     const key = field.dataset.clusterSetting;
@@ -244,9 +247,10 @@ export function mountPoolControls() {
     update({ selectedPoolRepo: rows[next].dataset.poolRepo });
     renderGpuPool();
   });
-  $('pool-gpu-list').addEventListener('click', e => {
+  $('pool-gpu-list').addEventListener('click', async e => {
     const peerId = (e.target as HTMLElement).closest<HTMLElement>('[data-forget]')?.dataset.forget;
     if (!peerId) return;
+    if (!await confirmDialog({ title: 'Forget this machine?', message: 'It leaves the pool and is no longer one of your own machines. Pair it again with a new code to undo this.', confirmLabel: 'Forget machine', danger: true })) return;
     const without = list => list.filter(id => id !== peerId);
     saveCluster({ own_machines: without(getState().node.settings.own_machines), cluster_helpers: without(getState().node.settings.cluster_helpers), pipeline_helpers: without(getState().node.settings.pipeline_helpers ?? []) });
   });

@@ -85,7 +85,7 @@ export function renderPoolGeneral(view: PoolSnapshot) {
         ? `${totalAvailGb} / ${neededGb} GB (${gpuLabel} online)`
         : `${totalAvailGb} GB (${gpuLabel} online)`;
       const statusFact = `${stateChip(pLabel, pTone)} <span class="muted">${esc(statusNote)}</span>`
-        + (privacyDrift ? ` ${button({ label: 'Restart to apply', kind: 'bare', className: 'link-btn', data: { poolRestart: true } })}` : '');
+        + (privacyDrift ? ` ${button({ tip: 'Restart the pool so the new privacy setting takes effect', label: 'Restart to apply', kind: 'bare', className: 'link-btn', data: { poolRestart: true } })}` : '');
       const privFact = allCloudOn
         ? `<span class="muted">All Cloud (0 local layers · ${selectedEntry.swarm === 'public' ? 'Public Swarm GPUs' : 'remote cloud GPUs'})</span>`
         : shieldedOn

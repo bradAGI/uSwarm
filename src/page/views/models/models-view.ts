@@ -29,7 +29,7 @@ const GET_MODELS_ICON = icon('download');
 export function renderModelsAlert() {
   const modErr = getState().node.moderation.error && (getState().modelFilter === 'attention' || getState().modelFilter === 'all' || getState().modelFilter === 'local');
   const html = [
-    modErr ? alertContent([alertMessage(`Serving paused by content check: ${getState().node.moderation.error}`)], button({ label: 'Fix in Sharing settings', small: true, data: { fixModeration: true } })) : '',
+    modErr ? alertContent([alertMessage(`Serving paused by content check: ${getState().node.moderation.error}`)], button({ tip: 'Open the Privacy settings to see what the content check needs', label: 'Fix in Sharing settings', small: true, data: { fixModeration: true } })) : '',
     getState().modelsError ? alertMessage(getState().modelsError) : '',
     getState().modelsNotice ? alertMessage(getState().modelsNotice, 'peer') : '',
   ].filter(Boolean).join('');
@@ -46,7 +46,7 @@ function renderModelsNote() {
 // What the list says when no model is in it, by the filter chosen.
 function noModels() {
   if (getState().modelFilter === 'network' && getState().catalog.length) return '<p><strong>No network models match these filters.</strong></p><p>Try resetting a filter above to see all available models from peers.</p>';
-  if (getState().modelsQuery.trim()) return `<p><strong>No models match this search.</strong></p><p>Clear the search box or pull a new model from ${button({ label: 'Get Models', html: GET_MODELS_ICON, small: true, id: 'starter-pull-hf' })}.</p>`;
+  if (getState().modelsQuery.trim()) return `<p><strong>No models match this search.</strong></p><p>Clear the search box or pull a new model from ${button({ tip: 'Find a model to download', label: 'Get Models', html: GET_MODELS_ICON, small: true, id: 'starter-pull-hf' })}.</p>`;
   if (needsStarter()) return starterPanel();
   if (getState().modelFilter === 'attention') return '<p><strong>Nothing needs your attention.</strong></p>';
   if (getState().modelFilter === 'network') {
@@ -54,9 +54,9 @@ function noModels() {
     const local = new Set(getState().node.engines.flatMap(engine => engine.models.map(model => model.name)));
     const servedHere = new Set(getState().node.peers.flatMap(peer => peer.models ?? []).filter(name => local.has(name)));
     if (getState().node.peers.length && servedHere.size) return `<p><strong>Peers serve only models you already have (${esc(servedHere.size)}).</strong></p><p>Those are under On this device, with the peers that serve them. Models you don't have appear here once a peer shares one.</p>`;
-    return `<p><strong>No peers are serving models on the network yet.</strong></p><p>Models shared by connected peers appear here automatically — or find one in ${button({ label: 'Get Models', html: GET_MODELS_ICON, small: true, id: 'starter-pull-hf' })}.</p>`;
+    return `<p><strong>No peers are serving models on the network yet.</strong></p><p>Models shared by connected peers appear here automatically — or find one in ${button({ tip: 'Find a model to download', label: 'Get Models', html: GET_MODELS_ICON, small: true, id: 'starter-pull-hf' })}.</p>`;
   }
-  return `<p><strong>No models on this device yet.</strong></p><p>Download a verified model from ${button({ label: 'Get Models', html: GET_MODELS_ICON, small: true, id: 'starter-pull-hf' })} or connect a local engine in Settings.</p>`;
+  return `<p><strong>No models on this device yet.</strong></p><p>Download a verified model from ${button({ tip: 'Find a model to download', label: 'Get Models', html: GET_MODELS_ICON, small: true, id: 'starter-pull-hf' })} or connect a local engine in Settings.</p>`;
 }
 
 function matchesModelsQuery(row, q) {

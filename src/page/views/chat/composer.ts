@@ -201,8 +201,8 @@ export function mountComposer() {
           await startPipeline({ model_dir: repo, swarm });
         } catch (err) {
           quickStartBtn.disabled = false;
-          quickStartBtn.textContent = 'Start & Chat';
-          openDialog({ title: 'Could not start model', body: `<p class="hint">${esc(err.message)}</p><div class="modal-actions">${button({ label: 'OK', kind: 'primary', data: { close: true } })}</div>`, dismissable: false });
+          quickStartBtn.textContent = 'Start and chat';
+          openDialog({ title: 'Could not start model', body: `<p class="hint">${esc(err.message)}</p><div class="modal-actions">${button({ tip: 'Close this message', label: 'OK', kind: 'primary', data: { close: true } })}</div>`, dismissable: false });
         }
       })();
       return;

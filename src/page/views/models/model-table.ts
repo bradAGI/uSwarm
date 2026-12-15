@@ -26,6 +26,7 @@ import { formatOf, licenseName, LOADED_NOTES, loadedOf, quantText, runsOn, state
 import { rangeText, rowTransferTag } from './model-pane.ts';
 import { renderModels } from './models-view.ts';
 import { hideRowMenu } from './row-menu.ts';
+import { checkbox } from '../../components/switch.ts';
 
 // The control that offers a local model to peers or takes it back: a single 3-way inline switch
 // (Off | Swarms | Public) as the one source of truth for per-model sharing.
@@ -50,8 +51,8 @@ function shareCell(model) {
         : 'Seed this model over BitTorrent & P2P';
     const onLabel = seedOn && (model.bt_seed?.active || model.seeding_publicly) ? 'Seeding' : 'Seed';
     return `<span class="share-seg" data-seed-model="${esc(model.name)}" role="group" aria-label="Torrent seeding for ${esc(model.name)}">
-      ${button({ label: 'Off', kind: 'bare', pressed: !seedOn, title: 'Stop seeding this model', data: { seedMode: 'off' } })}
-      ${button({ label: onLabel, kind: 'bare', pressed: seedOn, title: onTitle, data: { seedMode: 'on', tone: seedOn && !globalOff ? 'ok' : '' } })}
+      ${button({ label: 'Off', kind: 'bare', pressed: !seedOn, tip: 'Stop seeding this model', data: { seedMode: 'off' } })}
+      ${button({ label: onLabel, kind: 'bare', pressed: seedOn, tip: onTitle, data: { seedMode: 'on', tone: seedOn && !globalOff ? 'ok' : '' } })}
     </span>`;
   }
   const sharing = shareState(model);
@@ -67,9 +68,9 @@ function shareCell(model) {
     ? 'License not declared — click to explicitly allow sharing on the public swarm'
     : 'Share on the public swarm and with your private swarms';
   return `<span class="share-seg" data-share-model="${esc(model.name)}" role="group" aria-label="Sharing for ${esc(model.name)}">
-    ${button({ label: 'Off', kind: 'bare', pressed: mode === 'off', data: { shareMode: 'off' } })}
-    ${button({ label: 'Swarms', kind: 'bare', pressed: mode === 'swarms', title: swarmsTitle, disabled: !canSwarms, data: { shareMode: 'swarms', tone: 'peer' } })}
-    ${button({ label: 'Public', kind: 'bare', pressed: mode === 'public', title: pubTitle, data: { shareMode: 'public', tone: 'ok' } })}
+    ${button({ tip: 'Keep this model to yourself', label: 'Off', kind: 'bare', pressed: mode === 'off', data: { shareMode: 'off' } })}
+    ${button({ label: 'Swarms', kind: 'bare', pressed: mode === 'swarms', tip: swarmsTitle, disabled: !canSwarms, data: { shareMode: 'swarms', tone: 'peer' } })}
+    ${button({ label: 'Public', kind: 'bare', pressed: mode === 'public', tip: pubTitle, data: { shareMode: 'public', tone: 'ok' } })}
   </span>`;
 }
 
@@ -85,7 +86,7 @@ function shareAllCell(row) {
   const requested = copies.filter(copy => copy.share_requested).length;
   const text = requested === copies.length ? 'All shared' : requested ? `${requested} of ${copies.length} shared` : 'Private';
   const tone = row.copies.some(copy => copy.shared) ? 'ok' : '';
-  return `<label class="share"><input type="checkbox" data-share-group="${esc(row.key)}" aria-label="Share every copy of ${esc(row.listing.name)} with peers"${requested === copies.length ? ' checked' : ''}${requested && requested < copies.length ? ' data-mixed' : ''}>${stateChip(text, tone, { wide: true })}</label>`;
+  return checkbox({ className: 'share', tip: requested === copies.length ? 'Stop sharing every copy' : 'Share every copy with peers', ariaLabel: `Share every copy of ${row.listing.name} with peers`, checked: requested === copies.length, mixed: Boolean(requested && requested < copies.length), data: { shareGroup: row.key }, after: stateChip(text, tone, { wide: true }) });
 }
 
 // A listing of several copies is named by the repository they declare, as a model is by src/shared/models/model-name.ts.
@@ -287,16 +288,16 @@ export function renderModelFilters() {
   const attn = attentionTotal();
   const strip = $('model-filters')?.closest<HTMLElement>('.model-filters');
   if (strip) strip.hidden = attn === 0 && getState().modelFilter !== 'attention';
-  const filters: { filter: string; label: string; count: number; alert?: boolean }[] = [
-    { filter: 'all', label: 'All', count: modelRows().length },
-    { filter: 'local', label: 'On this device', count: modelRows().filter(MODEL_FILTERS.local).length },
-    { filter: 'network', label: 'On the network', count: modelRows().filter(MODEL_FILTERS.network).length },
+  const filters: { filter: string; label: string; tip: string; count: number; alert?: boolean }[] = [
+    { filter: 'all', label: 'All', tip: 'Show every model, here and on the network', count: modelRows().length },
+    { filter: 'local', label: 'On this device', tip: 'Show only the models this device serves', count: modelRows().filter(MODEL_FILTERS.local).length },
+    { filter: 'network', label: 'On the network', tip: 'Show only the models peers serve', count: modelRows().filter(MODEL_FILTERS.network).length },
   ];
   if (attn > 0 || getState().modelFilter === 'attention') {
-    filters.push({ filter: 'attention', label: 'Needs attention', count: attn, alert: true });
+    filters.push({ filter: 'attention', label: 'Needs attention', tip: 'Show the models that need you to do something', count: attn, alert: true });
   }
   part('model-filters').html = filters.map(item =>
-    button({ label: item.label, after: ` <span class="muted">${esc(item.count)}</span>`, kind: 'bare', pressed: item.filter === getState().modelFilter, data: { filter: item.filter, alert: item.alert ? 'true' : null } })).join('');
+    button({ tip: item.tip, label: item.label, after: ` <span class="muted">${esc(item.count)}</span>`, kind: 'bare', pressed: item.filter === getState().modelFilter, data: { filter: item.filter, alert: item.alert ? 'true' : null } })).join('');
 }
 
 // Wires this view's controls; app.ts calls it once, in page order.

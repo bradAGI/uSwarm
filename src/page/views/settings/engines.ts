@@ -16,6 +16,9 @@ import { openDiscover } from '../discover/discover-list.ts';
 import { renderModels } from '../models/models-view.ts';
 import { deleteLocalModelAction } from '../models/row-menu.ts';
 import { showSettingsStatus } from './settings-form.ts';
+import { checkbox } from '../../components/switch.ts';
+import { selectInput } from '../../components/form-field.ts';
+import { confirmDialog } from '../../components/confirm-dialog.ts';
 
 // Engines are chosen from what is running, not typed: a tick takes effect at once.
 
@@ -29,32 +32,32 @@ export function renderManagedEngine() {
   const models = m.available_models ?? [];
   const prevSelect = $<HTMLSelectElement>('managed-model-select')?.value ?? '';
   const uninstallBtn = m.source === 'managed'
-    ? ` ${button({ label: 'Uninstall', title: 'Stop and remove the µSwarm-installed llama-server binary', data: { managedUninstall: true } })}`
+    ? ` ${button({ label: 'Uninstall', tip: 'Stop and remove the µSwarm-installed llama-server binary', data: { managedUninstall: true } })}`
     : '';
   let statusBadge;
   let primaryAction;
   if (m.status === 'installing') {
     const pct = typeof m.progress === 'number' ? m.progress : 0;
     statusBadge = stateChip(pct >= 99 ? 'Verifying…' : `Downloading ${pct}%`, 'busy');
-    primaryAction = button({ label: 'Cancel', data: { managedCancel: true } });
+    primaryAction = button({ tip: 'Stop installing llama-server', label: 'Cancel', data: { managedCancel: true } });
   } else if (m.status === 'starting') {
     statusBadge = stateChip('Starting…', 'unverified');
-    primaryAction = button({ label: 'Stop', kind: 'warn', data: { managedStop: true } });
+    primaryAction = button({ tip: 'Stop the built-in engine', label: 'Stop', kind: 'warn', data: { managedStop: true } });
   } else if (m.status === 'running') {
     statusBadge = stateChip(`Running${m.model_name ? ` · ${m.model_name}` : ''}`, 'ok');
-    primaryAction = `${button({ label: 'Stop', kind: 'warn', data: { managedStop: true } })}${uninstallBtn}`;
+    primaryAction = `${button({ tip: 'Stop the built-in engine', label: 'Stop', kind: 'warn', data: { managedStop: true } })}${uninstallBtn}`;
   } else if (m.status === 'error') {
     statusBadge = stateChip(m.error ?? 'Error', 'err');
     primaryAction = m.installed
-      ? `${button({ label: 'Retry', kind: 'primary', disabled: !models.length, data: { managedStart: models[0]?.path ?? '' } })}${uninstallBtn}`
-      : button({ label: 'Retry install', kind: 'primary', data: { managedInstall: true } });
+      ? `${button({ tip: 'Start the built-in engine again', label: 'Retry', kind: 'primary', disabled: !models.length, data: { managedStart: models[0]?.path ?? '' } })}${uninstallBtn}`
+      : button({ tip: 'Try installing llama-server again', label: 'Retry install', kind: 'primary', data: { managedInstall: true } });
   } else if (m.installed) {
     const src = m.source === 'managed' && m.version ? `Installed · ${m.version}` : `Installed (${m.source_label ?? 'system'})`;
     statusBadge = stateChip(src, 'ok');
-    primaryAction = `${button({ label: 'Start', kind: 'primary', disabled: !models.length, title: models.length ? undefined : 'Download a GGUF model first', data: { managedStart: models[0]?.path ?? '' } })}${uninstallBtn}`;
+    primaryAction = `${button({ label: 'Start', kind: 'primary', disabled: !models.length, tip: models.length ? 'Start the built-in engine with the model chosen below' : 'Download a GGUF model first', data: { managedStart: models[0]?.path ?? '' } })}${uninstallBtn}`;
   } else {
     statusBadge = stateChip('Not installed');
-    primaryAction = button({ label: 'Install llama-server', kind: 'primary', data: { managedInstall: true } });
+    primaryAction = button({ tip: 'Download and install llama-server, the built-in engine', label: 'Install llama-server', kind: 'primary', data: { managedInstall: true } });
   }
 
   const selectedModelPath = (m.model_path && models.some(x => x.path === m.model_path))
@@ -63,16 +66,15 @@ export function renderManagedEngine() {
   const selectedModelInfo = models.find(x => x.path === selectedModelPath) ?? models[0] ?? null;
   const modelRow = m.installed && models.length
     ? `<div class="inline inline--wrap inline--center">
-        <select id="managed-model-select" aria-label="GGUF model to load">${models.map(item =>
-          `<option value="${esc(item.path)}"${selectedModelPath === item.path ? ' selected' : ''}>${esc(item.name)} (${fmtSize(item.size_bytes)})</option>`).join('')}</select>
-        ${m.status === 'running' ? button({ label: 'Switch model', data: { managedSwitch: true } }) : ''}
+        ${selectInput({ id: 'managed-model-select', ariaLabel: 'GGUF model to load', options: models.map(item => ({ value: item.path, label: `${item.name} (${fmtSize(item.size_bytes)})`, selected: selectedModelPath === item.path })) })}
+        ${m.status === 'running' ? button({ tip: 'Load the model chosen above instead', label: 'Switch model', data: { managedSwitch: true } }) : ''}
         ${primaryAction}
-        ${selectedModelInfo ? button({ label: 'Delete model', kind: 'danger', id: 'managed-delete-model-btn', title: 'Permanently delete the selected model file from disk' }) : ''}
-        ${button({ label: 'Get Models', html: icon('download'), id: 'managed-discover-btn' })}
+        ${selectedModelInfo ? button({ label: 'Delete model', kind: 'danger', id: 'managed-delete-model-btn', tip: 'Permanently delete the selected model file from disk' }) : ''}
+        ${button({ tip: 'Find a model to download', label: 'Get Models', html: icon('download'), id: 'managed-discover-btn' })}
       </div>`
     : `<div class="inline inline--wrap inline--center">
         ${primaryAction}
-        ${button({ label: 'Get Models', html: icon('download'), id: 'managed-discover-btn' })}
+        ${button({ tip: 'Find a model to download', label: 'Get Models', html: icon('download'), id: 'managed-discover-btn' })}
         ${m.installed && !models.length ? '<span class="muted text-12">Download a GGUF model first (e.g. Qwen3-4B) to start chatting.</span>' : ''}
       </div>`;
 
@@ -143,12 +145,12 @@ export function renderEngineChoices() {
     try { return new URL(url).host; } catch { return 'Engine'; }
   };
   part('engine-choices').html = rows.length ? dataTable({ head: plainHeaderCells([{ label: 'Use', head: 'fit' }, { label: 'Engine' }, { label: 'Address' }, { label: 'Status', head: 'fit' }]), body: rows.map(row => `<tr>
-      <td class="fit"><input type="checkbox" data-engine-url="${esc(row.url)}" aria-label="${esc(`Use ${labelFor(row.url)} at ${row.url}`)}"${row.on ? ' checked' : ''}></td>
+      <td class="fit">${checkbox({ ariaLabel: `Use ${labelFor(row.url)} at ${row.url}`, tip: row.on ? 'Stop using this engine' : 'Use this engine', checked: row.on, data: { engineUrl: row.url } })}</td>
       <td><strong>${esc(labelFor(row.url))}</strong></td>
       <td class="mono" title="${esc(row.url)}">${esc(row.url)}</td>
       <td class="fit">${stateChip(row.status, row.tone)}</td>
     </tr>`).join('') })
-    : emptyState('No other local engine detected. Start LM Studio, Ollama, mlx_lm, or vLLM and click Scan local.', { compact: true });
+    : emptyState('No other local engine detected. Start LM Studio, Ollama, mlx_lm, or vLLM and click Find local engines.', { compact: true });
 }
 
 export async function scanEngines() {
@@ -178,7 +180,7 @@ export function renderEngineFolders() {
   const mapped = Object.entries(getState().node.settings.engine_paths).flatMap(([url, folders]) => Object.entries(folders).map(([from, to]) => ({ url, from, to })));
   part('engine-folders').html = mapped.map(({ url, from, to }) => `<div class="choice">
       <span class="choice-main"><strong class="mono">${esc(from)} → ${esc(to)}</strong><span class="mono">${esc(url)}</span></span>
-      ${button({ label: 'Remove', data: { unmapEngine: url, unmapFolder: from } })}
+      ${button({ tip: 'Forget this folder mapping', label: 'Remove', data: { unmapEngine: url, unmapFolder: from } })}
     </div>`).join('') || emptyState('No folder mapped.');
   part('engine-folder-engine').html = chosenEngines().map(engine => `<option value="${esc(engine.url)}">${esc(engine.url)}</option>`).join('');
   // Most engines run directly on the machine and never need this: it stays folded until opened or
@@ -209,12 +211,13 @@ async function saveEngineFolders(url, folders) {
 
 // Wires this view's controls; app.ts calls it once, in page order.
 export function mountEngines() {
-  $('managed-engine-box').addEventListener('click', e => {
+  $('managed-engine-box').addEventListener('click', async e => {
     if ((e.target as HTMLElement).closest<HTMLElement>('[data-managed-install]')) {
       managedEngineAction(installManagedEngine, {}, (e.target as HTMLElement).closest<HTMLElement>('[data-managed-install]'));
     } else if ((e.target as HTMLElement).closest<HTMLElement>('[data-managed-cancel]')) {
       managedEngineAction(cancelManagedEngine, {}, (e.target as HTMLElement).closest<HTMLElement>('[data-managed-cancel]'));
     } else if ((e.target as HTMLElement).closest<HTMLElement>('[data-managed-uninstall]')) {
+      if (!await confirmDialog({ title: 'Uninstall llama-server?', message: 'The built-in engine is stopped and its program removed from this device. Install it again from here at any time.', confirmLabel: 'Uninstall', danger: true })) return;
       managedEngineAction(uninstallManagedEngine, {}, (e.target as HTMLElement).closest<HTMLElement>('[data-managed-uninstall]'));
     } else if ((e.target as HTMLElement).closest<HTMLElement>('[data-managed-start]') || (e.target as HTMLElement).closest<HTMLElement>('[data-managed-switch]')) {
       const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-managed-start],[data-managed-switch]');

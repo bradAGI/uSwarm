@@ -217,13 +217,13 @@ export async function refreshWallet() {
       <td class="fit">${esc(PAYMENT_STATUS[entry.status] ?? entry.status)}</td>
     </tr>`).join('');
   part('wallet-panel').html = `<label for="wallet-balance">Balance</label>
-    <div class="inline"><input type="text" id="wallet-balance" readonly value="${esc(balance)}">${button({ label: 'Withdraw USDC', kind: 'primary', id: 'wallet-withdraw' })}</div>
+    <div class="inline">${textInput({ id: 'wallet-balance', readOnly: true, value: balance, ariaLabel: 'Wallet balance' })}${button({ tip: 'Send USDC from this wallet to another address', label: 'Withdraw USDC', kind: 'primary', id: 'wallet-withdraw' })}</div>
     <label for="wallet-address">Address (${esc(networkName)})</label>
-    <div class="inline"><input type="text" id="wallet-address" readonly value="${esc(wallet.address)}">${button({ label: 'Copy', id: 'wallet-copy' })}</div>
+    <div class="inline">${textInput({ id: 'wallet-address', readOnly: true, code: true, value: wallet.address, ariaLabel: 'Wallet address' })}${button({ tip: 'Copy the wallet address', label: 'Copy', id: 'wallet-copy' })}</div>
     <p class="hint">Send USDC on ${esc(networkName)} to top up (${usd(wallet.earned_usd)} earned · ${usd(wallet.spent_usd)} spent). Tokens sent on any other network are lost.</p>
     <label>Recent payments</label>
     <div class="recent-payments">${rows ? dataTable({ head: plainHeaderCells([{ label: 'When', head: 'fit' }, { label: '', head: 'fit' }, { label: 'Peer' }, { label: 'Amount', head: 'fit num', title: 'In USDC. A payment buys one credit for each 0.01 USDC with the peer paid' }, { label: 'Status', head: 'fit' }]), body: rows }) : '<p class="hint">No USDC payments yet.</p>'}</div>
-    <div class="payment-actions">${button({ label: 'Export CSV', id: 'payments-export', href: paymentsExportUrl, attributes: { download: true } })}${button({ label: 'Show recovery key', id: 'wallet-recovery' })}</div>`;
+    <div class="payment-actions">${button({ tip: 'Save every payment as a spreadsheet file', label: 'Export CSV', id: 'payments-export', href: paymentsExportUrl, attributes: { download: true } })}${button({ tip: 'Show the key that restores this wallet (asks first)', label: 'Show recovery key', id: 'wallet-recovery' })}</div>`;
 }
 
 function showWithdrawModal() {
@@ -241,11 +241,11 @@ function showWithdrawModal() {
     <div class="form withdraw__form">
       ${formField({ id: 'withdraw-to', label: 'Destination address (0x…)', control: textInput({ id: 'withdraw-to', placeholder: '0x…', code: true }) })}
       <label for="withdraw-amount">Amount (USDC)</label>
-      <div class="inline"><input type="text" inputmode="decimal" id="withdraw-amount" placeholder="${esc(balStr)}" spellcheck="false">${button({ label: 'Max', id: 'withdraw-max', data: { action: 'max' } })}</div>
+      <div class="inline">${textInput({ id: 'withdraw-amount', inputMode: 'decimal', placeholder: balStr, code: true })}${button({ tip: 'Withdraw the whole balance', label: 'Max', id: 'withdraw-max', data: { action: 'max' } })}</div>
     </div>
     ${statusLine({ id: 'withdraw-error' })}
     ${statusLine({ id: 'withdraw-ok', tone: 'ok' })}
-    <div class="inline withdraw__actions">${button({ label: 'Send withdrawal', kind: 'primary', id: 'withdraw-confirm', data: { action: 'send' } })}${button({ label: 'Close', id: 'withdraw-close', data: { close: true } })}</div>`, actions: {
+    <div class="inline withdraw__actions">${button({ tip: 'Send the USDC now', label: 'Send withdrawal', kind: 'primary', id: 'withdraw-confirm', data: { action: 'send' } })}${button({ tip: 'Close without sending', label: 'Close', id: 'withdraw-close', data: { close: true } })}</div>`, actions: {
     max: () => { $<HTMLInputElement>('withdraw-amount').value = balStr; },
     send: sendWithdrawal,
   } });
@@ -314,7 +314,7 @@ function showRecoveryKey() {
     </div>
     <textarea id="recovery-key" rows="3" readonly hidden></textarea>
     ${statusLine({ id: 'recovery-error' })}
-    <div class="inline">${button({ label: 'Show the key', id: 'recovery-confirm', data: { action: 'show' } })}${button({ label: 'Close', kind: 'primary', id: 'recovery-close', data: { close: true } })}</div>`, actions: { show: revealRecoveryKey } });
+    <div class="inline">${button({ tip: 'Show the recovery key on screen', label: 'Show the key', id: 'recovery-confirm', data: { action: 'show' } })}${button({ tip: 'Close without showing the key', label: 'Close', kind: 'primary', id: 'recovery-close', data: { close: true } })}</div>`, actions: { show: revealRecoveryKey } });
 }
 
 async function revealRecoveryKey() {

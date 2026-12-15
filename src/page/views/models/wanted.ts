@@ -36,9 +36,9 @@ export function renderWanted() {
     const totalWanted = (model.peers ?? 0) + (model.asked_here ? 1 : 0);
     const wantedBy = `${esc(totalWanted)}${model.asked_here ? tag('you') : ''}`;
     const repoHint = model.fetch?.repo ?? (typeof model.name === 'string' && /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(model.name) ? model.name : null);
-    const findBtn = button({ label: 'Find on DHT', small: true, title: 'Query Mainline DHT and Nostr swarm for seeders', data: { findDht: model.model_id } });
+    const findBtn = button({ label: 'Find on DHT', small: true, tip: 'Query Mainline DHT and Nostr swarm for seeders', data: { findDht: model.model_id } });
     const pullBtn = repoHint
-      ? ` ${button({ label: 'Open in Get Models', small: true, title: 'Open in Get Models to pull from the µSwarm network or Hugging Face and seed P2P', data: { pullHfRepo: repoHint, pullHfRev: model.fetch?.revision ?? 'main' } })}`
+      ? ` ${button({ label: 'Open in Get Models', small: true, tip: 'Open in Get Models to pull from the µSwarm network or Hugging Face and seed P2P', data: { pullHfRepo: repoHint, pullHfRev: model.fetch?.revision ?? 'main' } })}`
       : '';
     const askedExact = model.last_asked ? new Date(model.last_asked).toLocaleString() : '';
     return `<tr data-wanted-id="${esc(model.model_id)}">

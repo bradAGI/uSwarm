@@ -119,7 +119,7 @@ writes, and has its own stylesheet and tests.
 | `empty-state.ts` | Empty state | 23 `<p class="empty">` blocks |
 | `download-strip.ts` | Progress (`role=progressbar`) | The copies in `discover-detail.ts` and `model-pane.ts` |
 | `copy-button.ts` | Button | `components/clipboard.ts`, 19 `data-copy` uses |
-| `tooltip.ts` | [Tooltip](https://www.w3.org/WAI/ARIA/apg/patterns/tooltip/) | `title` attributes that carry the only label |
+| `tooltip.ts` | [Tooltip](https://www.w3.org/WAI/ARIA/apg/patterns/tooltip/) | the browser's `title` on controls: every control's `data-tip`, one shared bubble |
 | `form-field.ts` | Labeled input | Inputs whose labels are written by hand in each settings view |
 | `dom.ts` | Render helpers | Already here |
 

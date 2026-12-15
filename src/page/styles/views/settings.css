@@ -45,6 +45,11 @@
   .setting-row__control input.input--number:not([type="checkbox"]):not([type="radio"]) { flex: none; width: 120px; }
   .setting-row__control .unit { flex: none; min-width: 9ch; color: var(--text-secondary); font-size: var(--text-12); }
   .setting-row__control .folder-pill { flex: 1 1 auto; }
+  /* In a narrow window a folder's path takes its own line, its buttons under it, so none of it is cut. */
+  @media (max-width: 600px) {
+    .setting-row__control--wide:has(> .folder-pill) { flex-wrap: wrap; }
+    .setting-row__control--wide > .folder-pill { flex: 1 1 100%; }
+  }
   .setting-row__control .btn { flex: none; }
   .setting-row__control .choices { flex: 1; }
   .setting-row [aria-invalid="true"] { border-color: var(--red) !important; }

@@ -19,7 +19,7 @@ export function renderLegacyRpc() {
   $('cluster-helping').textContent = cluster.helping
     ? `Lending to ${machineName(cluster.helping.main)}, reached at ${cluster.helping.address}`
     : settings.cluster_helper ? 'Ready for your paired machines' : 'Off';
-  part('cluster-helpers').html = cluster.machines.map(machine => checkboxChoice({ label: machineName(machine.peer_id), checked: settings.cluster_helpers.includes(machine.peer_id), data: { clusterHelper: machine.peer_id } })).join('') || emptyState('Pair a machine first.');
+  part('cluster-helpers').html = cluster.machines.map(machine => checkboxChoice({ tip: 'Let this machine lend its GPU to the cluster', label: machineName(machine.peer_id), checked: settings.cluster_helpers.includes(machine.peer_id), data: { clusterHelper: machine.peer_id } })).join('') || emptyState('Pair a machine first.');
   const { engine } = cluster;
   const [tone, label] = ENGINE_STATES[engine.status];
   $('cluster-engine-state').dataset.tone = tone;

@@ -1,4 +1,4 @@
-// GPU Pool › Memory & Privacy: the network the selected model runs on, how much memory this
+// GPU Pool › Memory & privacy: the network the selected model runs on, how much memory this
 // device gives, how private prompts stay, and what this GPU lends.
 import { esc } from '../../shared/ui/escape-html.ts';
 import { button } from '../../components/button.ts';
@@ -67,8 +67,8 @@ export function renderPoolMemory(view: PoolSnapshot) {
       ? [...new Set([Math.max(4, Math.floor(sysGb * 0.25)), Math.max(8, Math.floor(sysGb * 0.5)), Math.max(12, Math.floor(sysGb * 0.75))].filter(g => g < sysGb))]
       : [8, 16, 24];
     const buttons = [
-      button({ label: autoLabel, kind: 'bare', pressed: capGb === 0, data: { memCap: 0 } }),
-      ...candidates.map(gb => button({ label: `${gb} GB`, kind: 'bare', pressed: capGb === gb, data: { memCap: gb } })),
+      button({ tip: 'Let the pool decide how much memory to use', label: autoLabel, kind: 'bare', pressed: capGb === 0, data: { memCap: 0 } }),
+      ...candidates.map(gb => button({ tip: `Use at most ${gb} GB of memory`, label: `${gb} GB`, kind: 'bare', pressed: capGb === gb, data: { memCap: gb } })),
     ];
     part('pool-mem-presets').html = buttons.join('');
   }

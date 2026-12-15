@@ -10,6 +10,7 @@ import { button } from '../../components/button.ts';
 import { $, part } from '../../components/dom.ts';
 import { AS_SOME_CREDITS, lines } from './setting-readers.ts';
 import { showSettingsStatus } from './settings-form.ts';
+import { confirmDialog } from '../../components/confirm-dialog.ts';
 
 // How each limit typed as a number is read, and what its owner is told when it cannot be; an empty field is no limit.
 const AS_COUNT = { read: typedCount, invalid: 'Enter a whole number, such as 2,000 or 200k' };
@@ -31,7 +32,7 @@ function keyLimitsText({ requests_per_minute: perMinute, tokens_per_day: perDay,
 }
 
 function keyCard(key) {
-  const action = key.revoked ? '<span class="muted">Revoked</span>' : button({ label: 'Revoke', data: { keyRevoke: key.id } });
+  const action = key.revoked ? '<span class="muted">Revoked</span>' : button({ tip: 'Stop this key working (asks first)', label: 'Revoke', data: { keyRevoke: key.id } });
   return `<section class="group-card" data-key="${esc(key.id)}">
       <div class="group-head"><strong>${esc(key.name)}</strong><span class="muted mono">${esc(key.prefix)}</span><span class="spacer"></span>${action}</div>
       <p class="hint">${esc(keyLimitsText(key.limits))}</p>
@@ -87,9 +88,11 @@ export function mountApiKeys() {
   $('k-copy').addEventListener('click', e => copyText(e.currentTarget as HTMLElement, $<HTMLInputElement>('k-secret').value));
   $('k-copy-openai').addEventListener('click', e => copyText(e.currentTarget as HTMLElement, $<HTMLInputElement>('k-local-openai').value));
   $('k-copy-anthropic').addEventListener('click', e => copyText(e.currentTarget as HTMLElement, $<HTMLInputElement>('k-local-anthropic').value));
-  $('k-list').addEventListener('click', e => {
+  $('k-list').addEventListener('click', async e => {
     const id = (e.target as HTMLElement).closest<HTMLElement>('[data-key-revoke]')?.dataset.keyRevoke;
-    if (id) keyAction(revokeApiKey, { id }, 'Key revoked: it opens nothing from now on');
+    if (!id) return;
+    const sure = await confirmDialog({ title: 'Revoke this key?', message: 'Every program that uses it is refused from now on. A revoked key cannot be turned back on; make a new one instead.', confirmLabel: 'Revoke key', danger: true });
+    if (sure) keyAction(revokeApiKey, { id }, 'Key revoked: it opens nothing from now on');
   });
   // Enter in these fields must not save the rest of the settings form.
   $('settings-form').querySelector<HTMLElement>('[data-section="keys"]').addEventListener('keydown', e => {

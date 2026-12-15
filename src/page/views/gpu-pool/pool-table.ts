@@ -74,7 +74,7 @@ export function renderPoolTable(view: PoolSnapshot) {
       : `${fmtSize(done)}${total > 0 ? `/${fmtSize(total)}` : ''}`;
     const vramText = isRowDownloading
       ? `${dlPct}% · ${compactDlSize(spRow.bytes_done || 0, spRow.bytes_total || 0)}`
-      : (neededGb > 0 ? `${pct}% · ${availGb}/${neededGb} GB` : `${availGb} GB ready`);
+      : (neededGb > 0 ? `${pct}% · needs ${neededGb} of ${availGb} GB` : `${availGb} GB ready`);
     const gpuCount = isRunning
       ? Math.max(1, (rowAllCloud ? 0 : 1) + activeRemoteStages.length)
       : (rowAllCloud ? freePeers.length : 1 + freePeers.length);
@@ -101,7 +101,7 @@ export function renderPoolTable(view: PoolSnapshot) {
     }
     else if (isWaiting) { statusTone = 'unverified'; statusLabel = 'Waiting for GPUs'; }
     else if (entry.helping) { statusTone = 'ok'; statusLabel = 'Seeding layers'; }
-    else if (readyEnough) { statusTone = 'ok'; statusLabel = 'Ready'; }
+    else if (readyEnough) { statusTone = 'ok'; statusLabel = 'Ready to start'; }
     else { statusTone = 'kept'; statusLabel = `Needs +${Math.max(1, neededGb - availGb)} GB`; }
 
     const warmBadge = entry.warmPeers > 0 ? ` ${badge('Warm', { ok: true, title: `${plural(entry.warmPeers, 'peer')} already cached shards for this model` })}` : '';

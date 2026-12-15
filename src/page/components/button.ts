@@ -4,6 +4,7 @@
 // Looks: styles/components/buttons.css.
 import { esc } from '../shared/ui/escape-html.ts';
 import { attrs, classes, dataAttrs } from './dom.ts';
+import { tipAttr } from './tooltip.ts';
 
 // `inline` is the text-like action beside facts and messages (`.chat-action`); `bare` draws no
 // button look of its own, for a button another pattern styles by its own class (a segmented
@@ -21,7 +22,9 @@ export interface ButtonOptions {
   type?: 'button' | 'submit';
   id?: string;
   className?: string;
-  title?: string;
+  // What pressing it does, in a few plain words: its tooltip (components/tooltip.ts). Every
+  // button has one; it says what happens rather than repeating the label.
+  tip: string;
   // The accessible name, where the visible label is not enough.
   ariaLabel?: string;
   disabled?: boolean;
@@ -46,8 +49,8 @@ export function buttonClass({ kind = 'default', small = false, className = '' }:
 }
 
 export function button(options: ButtonOptions): string {
-  const { label = '', html = '', after = '', type = 'button', id, title, ariaLabel, disabled, hidden, pressed, expanded, controls, data, href, newTab, attributes } = options;
-  const common = attrs({ id, class: buttonClass(options) || null, title, 'aria-label': ariaLabel, hidden }) + dataAttrs(data) + attrs(attributes);
+  const { label = '', html = '', after = '', type = 'button', id, tip, ariaLabel, disabled, hidden, pressed, expanded, controls, data, href, newTab, attributes } = options;
+  const common = attrs({ id, class: buttonClass(options) || null, 'aria-label': ariaLabel, hidden }) + tipAttr(tip) + dataAttrs(data) + attrs(attributes);
   const content = `${html}${html && label ? ' ' : ''}${esc(label)}${after}`;
   if (href !== undefined) {
     return `<a${common}${attrs({ href, target: newTab ? '_blank' : null, rel: newTab ? 'noopener noreferrer' : null })}>${content}</a>`;

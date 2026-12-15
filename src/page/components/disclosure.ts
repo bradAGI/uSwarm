@@ -4,6 +4,7 @@
 // Looks: styles/components/forms.css (`.form-disclosure`) and tables.css (`.disclosure`).
 import { esc } from '../shared/ui/escape-html.ts';
 import { attrs, classes, dataAttrs } from './dom.ts';
+import { tipAttr } from './tooltip.ts';
 
 export interface DisclosureOptions {
   summary: string;
@@ -16,7 +17,7 @@ export interface DisclosureOptions {
 }
 
 export const disclosure = ({ summary, body, id, open, spaced }: DisclosureOptions) =>
-  `<details${attrs({ class: classes('form-disclosure', spaced && 'form-disclosure--spaced'), id, open })}><summary class="form-disclosure__summary">${esc(summary)}</summary><div class="form-disclosure__body">${body}</div></details>`;
+  `<details${attrs({ class: classes('form-disclosure', spaced && 'form-disclosure--spaced'), id, open })}><summary class="form-disclosure__summary"${tipAttr('Show or hide the details')}>${esc(summary)}</summary><div class="form-disclosure__body">${body}</div></details>`;
 
 export interface DisclosureButtonOptions {
   expanded: boolean;
@@ -28,4 +29,4 @@ export interface DisclosureButtonOptions {
 
 // A small triangle button: ▸ when closed, ▾ when open (drawn by its stylesheet).
 export const disclosureButton = ({ expanded, what, controls, data }: DisclosureButtonOptions) =>
-  `<button type="button" class="disclosure"${dataAttrs(data)}${attrs({ 'aria-expanded': String(expanded), 'aria-controls': controls, 'aria-label': `${expanded ? 'Hide' : 'Show'} ${what}` })}></button>`;
+  `<button type="button" class="disclosure"${dataAttrs(data)}${attrs({ 'aria-expanded': String(expanded), 'aria-controls': controls, 'aria-label': `${expanded ? 'Hide' : 'Show'} ${what}` })}${tipAttr(`${expanded ? 'Hide' : 'Show'} ${what}`)}></button>`;

@@ -63,6 +63,17 @@ function replyNotes({ answered_by: answer, model_name: model, truncated, stopped
 
 const MESSAGE_LABELS = { user: 'You', assistant: 'Reply', error: 'Notice' };
 
+// What each action under a message does, for its tooltip.
+const MESSAGE_ACTION_TIPS: Record<string, string> = {
+  copy: 'Copy this reply to the clipboard',
+  'retry-longer': 'Ask again, with room for a longer reply',
+  'retry-without-thinking': 'Ask again, and have the model answer without thinking first',
+  'retry-shorter': 'Ask again for a reply short enough for the credit you have',
+  'earn-credit': 'See how sharing a model earns credit',
+  regenerate: 'Ask the model for another reply',
+  edit: 'Change your message and send it again',
+};
+
 function messageHtml(conversation, message, index) {
   const idle = !inFlight.has(conversation.id);
   const lastUser = lastUserIndex(conversation);
@@ -75,9 +86,9 @@ function messageHtml(conversation, message, index) {
     closes && idle && message.short_of_credit && ['earn-credit', 'How to earn credit'],
     closes && idle && !message.retry_max_tokens && ['regenerate', message.role === 'error' ? 'Try again' : 'Regenerate'],
     index === lastUser && idle && ['edit', 'Edit'],
-  ].filter(Boolean).map(([act, label]) => button({ label, kind: 'inline', data: { act } })).join('');
+  ].filter(Boolean).map(([act, label]) => button({ tip: MESSAGE_ACTION_TIPS[act] ?? label, label, kind: 'inline', data: { act } })).join('');
   const bubble = message.role === 'assistant'
-    ? '<details class="chat-thinking" hidden><summary>Thinking</summary><div class="chat-thinking-text"></div></details><div class="chat-bubble assistant md"></div>'
+    ? '<details class="chat-thinking" hidden><summary data-tip="Show or hide how the model reasoned">Thinking</summary><div class="chat-thinking-text"></div></details><div class="chat-bubble assistant md"></div>'
     : `<div class="chat-bubble ${message.role}">${esc(message.content)}</div>`;
   const liveNote = message.role === 'assistant' && message.pending && message.live_tokens > 0
     ? chatNote('peer', `${message.live_tokens.toLocaleString()} ${message.live_tokens === 1 ? 'token' : 'tokens'}${message.live_tps ? ` · ${fmtSpeed(message.live_tps)}` : ''}`)
@@ -176,7 +187,7 @@ function setupPanel(steps) {
       ${steps.map((step, index) => `<div class="setup-step" data-step="${step.key}" data-state="${step.state}">
         <span class="step-mark" aria-hidden="true">${step.state === 'done' ? icon('check') : index + 1}</span>
         <div><strong>${step.title}</strong><span class="hint">${esc(step.text)}</span></div>
-        ${step.action && !step.done ? button({ label: step.action[1], kind: step.state === 'now' ? 'primary' : 'default', data: { setup: step.action[0] } }) : ''}
+        ${step.action && !step.done ? button({ tip: 'Do this setup step now', label: step.action[1], kind: step.state === 'now' ? 'primary' : 'default', data: { setup: step.action[0] } }) : ''}
       </div>`).join('')}
     </div>`;
 }
@@ -186,7 +197,7 @@ function setupPanel(steps) {
 function emptyChat() {
   const models = chatModels();
   if (models.length) {
-    const prompts = `<div class="sample-prompts">${SAMPLE_PROMPTS.map(p => button({ label: p, kind: 'bare', className: 'sample-prompt' })).join('')}</div>`;
+    const prompts = `<div class="sample-prompts">${SAMPLE_PROMPTS.map(p => button({ tip: 'Send this prompt to the model', label: p, kind: 'bare', className: 'sample-prompt' })).join('')}</div>`;
     return `<div class="chat-welcome">
       <h2>What would you like to ask?</h2>
       <p>Type a message below — or pick a prompt to get started.</p>
@@ -212,7 +223,7 @@ function emptyChat() {
         <strong>Starting ${esc(poolModelDisplayName(st?.model || pipe.model || 'model'))}…</strong>
         <span>${esc(detail)}</span>
       </div>
-      ${button({ label: 'View GPU Pool', small: true, data: { setup: 'setup-pool' } })}
+      ${button({ tip: 'Open GPU Pool to see the models pooled across GPUs', label: 'View GPU Pool', small: true, data: { setup: 'setup-pool' } })}
     </div>`;
   } else if (pipe?.status === 'waiting' && pipe.waiting) {
     liveBanner = `<div class="quickstart-live">
@@ -220,7 +231,7 @@ function emptyChat() {
         <strong>Waiting for swarm GPUs for ${esc(poolModelDisplayName(pipe.waiting.model))}</strong>
         <span>Holding ${pipe.waiting.local_gb}/${pipe.waiting.needed_gb} GB locally. Starts automatically when a peer joins — or start a local model below right now.</span>
       </div>
-      ${button({ label: 'View GPU Pool', small: true, data: { setup: 'setup-pool' } })}
+      ${button({ tip: 'Open GPU Pool to see the models pooled across GPUs', label: 'View GPU Pool', small: true, data: { setup: 'setup-pool' } })}
     </div>`;
   }
   return `<div class="quickstart-wrap">
@@ -234,21 +245,21 @@ function emptyChat() {
         <span class="quickstart-tag">Runs on this device</span>
         <strong>${esc(fastLabel)}</strong>
         <p>${esc(fastHint)}</p>
-        ${button({ label: 'Start & Chat', html: icon('play'), small: true, kind: 'primary', data: { quickStart: fastRepo, quickSwarm: 'auto' } })}
+        ${button({ tip: 'Start this model and open a chat with it', label: 'Start and chat', html: icon('play'), small: true, kind: 'primary', data: { quickStart: fastRepo, quickSwarm: 'auto' } })}
       </div>
       <div class="quickstart-card">
         <span class="quickstart-tag">Shared GPU Pool · Prompts local</span>
         <strong>Qwen4 35B MoE</strong>
         <p>Flagship coding &amp; reasoning model. Keeps first &amp; last layers on your device while pooling idle swarm GPUs.</p>
-        ${button({ label: 'Start on the network', html: icon('play'), small: true, data: { quickStart: 'Qwen/Qwen4-35B-A3B-FP8', quickSwarm: 'auto' } })}
+        ${button({ tip: 'Run this model across GPUs on the network and chat with it', label: 'Start on the network', html: icon('play'), small: true, data: { quickStart: 'Qwen/Qwen4-35B-A3B-FP8', quickSwarm: 'auto' } })}
       </div>
       <div class="quickstart-card">
         <span class="quickstart-tag">BitTorrent &amp; Hugging Face</span>
         <strong>Browse or Open Magnet</strong>
         <p>Search 139,000+ open-weight models or paste any <code>magnet:?</code> link to download verified weights P2P.</p>
         <div class="inline">
-          ${button({ label: 'Browse Models', small: true, data: { setup: 'setup-discover' } })}
-          ${button({ label: 'Paste Magnet…', small: true, data: { quickMagnet: '1' } })}
+          ${button({ tip: 'Open Get Models to find a model', label: 'Browse models', small: true, data: { setup: 'setup-discover' } })}
+          ${button({ tip: 'Download a model from a magnet link', label: 'Paste magnet…', small: true, data: { quickMagnet: '1' } })}
         </div>
       </div>
     </div>

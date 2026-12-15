@@ -1,4 +1,4 @@
-// GPU Pool › GPUs & Layers: each GPU of the selected model's swarm with the layers it holds, as
+// GPU Pool › GPUs & layers: each GPU of the selected model's swarm with the layers it holds, as
 // a piece map, and the foot that says how its engine is doing.
 import { esc } from '../../shared/ui/escape-html.ts';
 import { badge } from '../../components/badge.ts';
@@ -86,7 +86,7 @@ export function renderPoolGpus(view: PoolSnapshot) {
       const meta = [
         st?.share_pct ? `${Math.round(st.share_pct)}% share` : '',
         peerObj && isWarmPeer(peerObj) ? badge('Warm', { ok: true }) : '',
-        button({ label: 'Forget', small: true, data: { forget: m.peer_id } }),
+        button({ tip: 'Stop using this machine in the pool', label: 'Forget', small: true, data: { forget: m.peer_id } }),
       ].filter(Boolean).join(' ');
       gpuRows.push(`<div class="pool-gpu-row">
         <span class="pool-gpu-role">${isCloudHead ? 'Head' : 'Helper'}</span>
