@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { DEFAULT_PORT, readStartOptions, START_USAGE as USAGE } from '../../../src/server/cli/start-options.ts';
 import { InvalidSettingsError } from '../../../src/server/config/settings-store.ts';
 
@@ -7,9 +9,11 @@ const read = (args, env = {}) => readStartOptions({ args, env });
 const settingsOf = (args, env = {}) => (read(args, env) as { settings: Record<string, unknown> }).settings;
 
 test('with nothing given, nothing is saved and the defaults are used', () => {
-  const options = read([]);
-  assert.equal(options.help, false);
-  assert.deepEqual(options, { help: false, dataDir: (options as any).dataDir, port: DEFAULT_PORT, host: '127.0.0.1', settings: {} });
+  assert.deepEqual(read([]), { help: false, dataDir: join(homedir(), '.sidecar'), port: DEFAULT_PORT, host: '127.0.0.1', settings: {} });
+});
+
+test('where the node keeps its data and listens are taken as given', () => {
+  assert.deepEqual(read(['--data-dir', '/srv/node', '--host', '0.0.0.0', '--port', '9000']), { help: false, dataDir: '/srv/node', port: 9000, host: '0.0.0.0', settings: {} });
 });
 
 test('--help asks for the usage of start', () => {

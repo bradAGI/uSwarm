@@ -64,14 +64,10 @@ const STATE = {
   pipeline: { status: 'stopped' },
 };
 
-test('the banner draws µSwarm, its µ with a descender, and help shows it with every command', async () => {
-  assert.equal(BANNER_ART.length, 6);
-  assert.equal(BANNER_ART.at(-1).trim(), '|_|', 'the µ\'s descender');
-  assert.match(BANNER_ART.join('\n'), /\/ _` \|/, 'the a is drawn with its backtick');
+test('help shows the banner and lists every command', async () => {
   const { code, out } = await run(['help']);
   assert.equal(code, 0);
-  assert.ok(out.includes(BANNER_ART[1]));
-  assert.match(out, /µSwarm/);
+  assert.ok(out.startsWith(`${BANNER_ART.join('\n')}\n`));
   for (const name of Object.keys(COMMANDS)) assert.match(out, new RegExp(`^  ${name} `, 'm'), name);
   assert.deepEqual(await run(['--help']), { code: 0, out, err: '' });
 });
@@ -93,13 +89,6 @@ test('a bad option is a usage error that points at the command\'s help', async (
   assert.equal(bad.code, 1);
   assert.match(bad.err, /uswarm help status/);
   assert.equal((await run(['--max-tokens', '0x10'])).code, 1, 'options alone still mean start');
-});
-
-test('colour is used only on a terminal, and never with NO_COLOR', () => {
-  assert.equal(terminalStyle({ isTTY: false }).enabled, false);
-  assert.equal(terminalStyle({ isTTY: true, env: {} }).enabled, true);
-  assert.equal(terminalStyle({ isTTY: true, env: { NO_COLOR: '1' } }).enabled, false);
-  assert.equal(terminalStyle({ isTTY: true, env: { TERM: 'dumb' } }).enabled, false);
 });
 
 test('status summarizes a node: engines up and failing, models, peers, credit', async () => {

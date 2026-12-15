@@ -11,12 +11,12 @@ own HTTP API, the one the page and the SDKs use, so anything it shows you can al
 
 ```text
 $ uswarm help
-        ____
-  _   _/ ___|_      ____ _ _ __ _ __ ___
- | | | \___ \ \ /\ / / _` | '__| '_ ` _ \
- | |_| |___) \ V  V / (_| | |  | | | | | |
- | ._,_|____/ \_/\_/ \__,_|_|  |_| |_| |_|
- |_|
+         ____
+ _   _  / ___|  __      __   __ _   _ __   _ __ ___
+| | | | \___ \  \ \ /\ / /  / _` | | '__| | '_ ` _ \
+| |_| |  ___) |  \ V  V /  | (_| | | |    | | | | | |
+| ._,_| |____/    \_/\_/    \__,_| |_|    |_| |_| |_|
+|_|
 
 µSwarm · peer-to-peer open-weight AI, with OpenAI and Anthropic APIs on your machine  v3.2.0
 
