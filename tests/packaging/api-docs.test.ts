@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import yaml from 'js-yaml';
+import { load } from 'js-yaml';
 
 import { ROOT } from '../support/helpers.ts';
 
@@ -13,7 +13,7 @@ const METHODS = ['get', 'put', 'post', 'delete', 'patch', 'head', 'options', 'tr
 
 // Every `METHOD /path` the spec documents.
 async function specOperations() {
-  const spec = yaml.load(await readFile(join(ROOT, 'docs/openapi.yaml'), 'utf8'));
+  const spec = load(await readFile(join(ROOT, 'docs/openapi.yaml'), 'utf8')) as { paths: Record<string, Record<string, unknown>> };
   return Object.entries(spec.paths as Record<string, Record<string, unknown>>)
     .flatMap(([path, item]) => Object.keys(item).filter(key => METHODS.includes(key)).map(method => `${method.toUpperCase()} ${path}`));
 }

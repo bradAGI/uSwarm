@@ -45,7 +45,7 @@ test('every file AGENTS.md, CLAUDE.md and GEMINI.md name exists', () => {
 
 test('every npm command AGENTS.md gives is a script in package.json', () => {
   const { scripts } = JSON.parse(read('package.json'));
-  const named = [...AGENTS.matchAll(/`npm (?:run )?([a-z][\w:-]*)/g)].map(match => match[1]).filter(name => !['ci', 'install', 'link'].includes(name));
+  const named = [...AGENTS.matchAll(/`npm (?:run )?([a-z][\w:-]*)/g)].map(match => match[1]).filter(name => !['ci', 'install', 'install-scripts', 'link'].includes(name));
   assert.ok(named.length >= 8, `AGENTS.md names ${named.length} npm commands`);
   assert.deepEqual([...new Set(named)].filter(name => !Object.hasOwn(scripts, name)), []);
 });

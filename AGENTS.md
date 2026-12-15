@@ -21,6 +21,8 @@ and other agents read it directly. Change the guidance here, never in those two 
 | Desktop installers | `npm run dist` |
 | Remake the tray icons from `build/icon.png` | `npm run icons:tray` |
 
+A package that runs a script at install time must be approved by name and version in `allowScripts` in `package.json` (`npm install-scripts approve <pkg>`); `ip-set`'s, which only enforces pnpm for its own maintainers, is denied. An upgrade of an approved package needs its approval again.
+
 Many suites need real engines and services: `llama-server`, Python for the pipeline, the relay's
 `better-sqlite3`, Hardhat's binary. Without them those tests fail the same way on `main`; compare
 with `main` before calling a failure yours.

@@ -7,12 +7,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import yaml from 'js-yaml';
+import { load } from 'js-yaml';
 
 import { ALONE, ROOT, startNode } from '../../support/helpers.ts';
 import { schemaProblems } from '../../support/schema-check.ts';
 
-const spec: any = yaml.load(readFileSync(join(ROOT, 'docs/openapi.yaml'), 'utf8'));
+const spec: any = load(readFileSync(join(ROOT, 'docs/openapi.yaml'), 'utf8'));
 const resolve = node => (node?.$ref ? node.$ref.slice(2).split('/').reduce((at, key) => at?.[key], spec) : node);
 const ANTHROPIC = { 'anthropic-version': '2023-06-01' };
 const CHAT = { messages: [{ role: 'user', content: 'Hello' }], max_tokens: 8 };

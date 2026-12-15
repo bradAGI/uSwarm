@@ -12,7 +12,7 @@ import { access, mkdir, readdir, rename, rm, stat, unlink } from 'node:fs/promis
 import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 
-import yaml from 'js-yaml';
+import { JSON_SCHEMA, load } from 'js-yaml';
 import { USER_AGENT } from '../../server/system/user-agent.ts';
 
 const execFile = promisify(execFileCb);
@@ -110,9 +110,17 @@ export async function isWritableAppBundle(appPath) {
   }
 }
 
+// What `latest-mac.yml` may hold; every field is checked before it is used.
+interface MacFeedDocument {
+  version?: unknown;
+  path?: unknown;
+  sha512?: unknown;
+  files?: unknown;
+}
+
 // Parses `electron-builder`'s `latest-mac.yml` and picks the `.zip` asset matching `arch`.
 export function parseMacFeed(yamlText, arch: string = process.arch) {
-  const doc = yaml.load(yamlText, { schema: yaml.JSON_SCHEMA });
+  const doc = load(yamlText, { schema: JSON_SCHEMA }) as MacFeedDocument | null;
   if (!doc || typeof doc !== 'object' || typeof doc.version !== 'string') {
     throw new Error('Invalid latest-mac.yml feed');
   }
@@ -121,7 +129,7 @@ export function parseMacFeed(yamlText, arch: string = process.arch) {
   const archTag = arch === 'arm64' ? 'arm64' : 'x64';
   const chosen = zips.find(f => f.url.toLowerCase().includes(archTag))
     ?? zips.find(f => !f.url.toLowerCase().includes(arch === 'arm64' ? 'x64' : 'arm64'))
-    ?? (typeof doc.path === 'string' && SAFE_ZIP_NAME.test(doc.path) && BASE64_SHA512.test(doc.sha512 ?? '')
+    ?? (typeof doc.path === 'string' && SAFE_ZIP_NAME.test(doc.path) && typeof doc.sha512 === 'string' && BASE64_SHA512.test(doc.sha512)
       ? { url: doc.path, sha512: doc.sha512, size: null }
       : null);
   if (!chosen) throw new Error(`No matching macOS ${archTag} zip asset in latest-mac.yml`);

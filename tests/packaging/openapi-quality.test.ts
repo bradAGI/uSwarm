@@ -6,11 +6,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import yaml from 'js-yaml';
+import { load } from 'js-yaml';
 
 import { ROOT } from '../support/helpers.ts';
 
-const spec: any = yaml.load(readFileSync(join(ROOT, 'docs/openapi.yaml'), 'utf8'));
+const spec: any = load(readFileSync(join(ROOT, 'docs/openapi.yaml'), 'utf8'));
 
 const METHODS = ['get', 'put', 'post', 'delete', 'patch'];
 const operations = Object.entries(spec.paths).flatMap(([path, item]: [string, any]) =>

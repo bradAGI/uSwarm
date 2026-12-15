@@ -6,7 +6,7 @@ import { open, readFile, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import yaml from 'js-yaml';
+import { JSON_SCHEMA, YAMLException, load } from 'js-yaml';
 
 import { isKeyOf } from '../../shared/protocol/protocol.ts';
 import { normalizeQuantization } from '../../shared/models/quantization.ts';
@@ -105,11 +105,11 @@ export async function readCardFile(path) {
   // Guard against YAML alias-expansion ("billion laughs") bombs, including non-alphanumeric anchor names.
   if ((frontMatter.match(/(?:^|[\s,\[{])\*[^\s,\[\]{}]+/gm)?.length ?? 0) > MAX_YAML_ALIASES) return null;
   try {
-    const card = yaml.load(frontMatter, { schema: yaml.JSON_SCHEMA });
+    const card = load(frontMatter, { schema: JSON_SCHEMA });
     return isObject(card) ? card : null;
   } catch (e) {
     // Cards are written by hand, and one that is not YAML declares nothing.
-    if (e instanceof yaml.YAMLException) return null;
+    if (e instanceof YAMLException) return null;
     throw e;
   }
 }
