@@ -103,12 +103,12 @@ export function renderStatusBar() {
   const newcomerGrace = used < 50_000;
   const ratioTag = used > 0
     ? (isContributing && served < used ? `Shared ${(served / used).toFixed(2)}× used · Seeding` : `Shared ${(served / used).toFixed(2)}× used`)
-    : (served > 0 ? 'Shared, none used' : 'No credit used');
+    : (served > 0 ? 'Shared, none used' : 'No points used');
   $('ratio').textContent = ratioTag;
   $('ratio').dataset.spent = formatCredits(used);
   if (told.length) $('ratio').dataset.spendable = spendable;
   else delete $('ratio').dataset.spendable;
-  $('ratio').title = `Swarm ratio — credits shared ${formatCredits(served)} · used ${formatCredits(used)}`
+  $('ratio').title = `Swarm ratio — Swarm Points shared ${formatCredits(served)} · used ${formatCredits(used)}`
     + (told.length ? ` · priority balance ${formatCredits(spendable)}` : '')
     + '. Sharing models or lending your GPU always works at any ratio and unchokes you across the public swarm; idle peers are free for newcomers. Click to open Activity.';
   $('ratio').dataset.state = (used === 0 || served >= used || isContributing || newcomerGrace) ? 'ok' : 'low';

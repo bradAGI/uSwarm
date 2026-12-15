@@ -69,7 +69,7 @@ function messageHtml(conversation, message, index) {
     closes && idle && spentThinking(message) && ['retry-longer', `Retry with ${2 * message.max_tokens} tokens`],
     closes && idle && spentThinking(message) && ['retry-without-thinking', 'Retry without thinking'],
     closes && idle && message.retry_max_tokens && ['retry-shorter', `Retry with ${message.retry_max_tokens.toLocaleString()} tokens`],
-    closes && idle && message.short_of_credit && ['earn-credit', 'How to earn credit'],
+    closes && idle && message.short_of_credit && ['earn-credit', 'How to earn Swarm Points'],
     closes && idle && !message.retry_max_tokens && ['regenerate', message.role === 'error' ? 'Try again' : 'Regenerate'],
     index === lastUser && idle && ['edit', 'Edit'],
   ].filter(Boolean).map(([act, label]) => `<button class="chat-action" data-act="${act}">${label}</button>`).join('');

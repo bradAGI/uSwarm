@@ -30,10 +30,10 @@ interface ReplyMessage {
   truncated?: boolean;
 }
 
-// What the owner is told when every peer refused a request for lack of credit.
+// What the owner is told when every peer refused a request for lack of Swarm Points.
 const creditNotice = (maxTokens, retry) => (retry
-  ? `Not enough credit for a reply this long. A reply of up to ${maxTokens.toLocaleString()} tokens could cost more than the credit your peers extend to you; one of up to ${retry.toLocaleString()} fits.`
-  : 'Not enough credit for this request. Even a short reply could cost more than the credit your peers extend to you.');
+  ? `Not enough Swarm Points for a reply this long. A reply of up to ${maxTokens.toLocaleString()} tokens could take more points than your peers extend to you; one of up to ${retry.toLocaleString()} fits.`
+  : 'Not enough Swarm Points for this request. Even a short reply could take more points than your peers extend to you.');
 
 // TODO(framework): asking for a reply streams it (src/page/store/actions/chat.ts), writes each piece into the
 // conversation in place and redraws the messages as it goes, all in this one function. A framework

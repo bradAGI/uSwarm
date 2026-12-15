@@ -759,8 +759,8 @@ test('a price its owner types in credits on a provider\'s page is what a peer\'s
   await stateWhen(provider, state => state.totals.served === cost);
   assert.ok(cost > 0 && cost < 100, `${cost} base units of credit for a short chat`);
   assert.ok(!Object.hasOwn(reply.answered_by, 'cost_usd'));
-  // The reply line and the status bar give that figure in credits, and no amount on the page is in dollars.
-  await page.locator('#chat-messages .chat-note[data-tone="peer"]', { hasText: `${formatCredits(cost)} credit` }).waitFor();
+  // The reply line and the status bar give that figure in Swarm Points, and no amount on the page is in dollars.
+  await page.locator('#chat-messages .chat-note[data-tone="peer"]', { hasText: `${formatCredits(cost)} point` }).waitFor();
   await page.waitForFunction(spent => document.querySelector<HTMLElement>('#ratio').dataset.spent === spent, formatCredits(cost));
   assert.ok(!(await page.locator('body').innerText()).includes('$'));
 });

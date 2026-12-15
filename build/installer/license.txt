@@ -57,10 +57,10 @@ These terms explain, in plain words, what you agree to by installing and using
    engine reads it and refuses some content, but you remain responsible for
    what your computer serves.
 
-5. Credit is not money. Credit is a non-monetary unit for counting work done
-   between peers. It has no cash value, cannot be bought, transferred, refunded
-   or moved, and is never cashed out. Nothing in the app offers to turn it into
-   money.
+5. Swarm Points are not money. Swarm Points are non-monetary units for counting
+   work shared between peers (tracked as your swarm ratio). They have no cash
+   value, cannot be bought, transferred, refunded or moved, and are never
+   cashed out. Nothing in the app offers to turn them into money.
 
 6. The app connects to the internet. To find and reach peers it connects to
    other µSwarm nodes and to public discovery services: Nostr relays, the
@@ -75,9 +75,9 @@ These terms explain, in plain words, what you agree to by installing and using
 7. No usage reporting. The app sends no usage statistics, analytics or crash
    reports to the project.
 
-8. Your data stays on your computer. Your identity key, settings, credit
+8. Your data stays on your computer. Your identity key, settings, Swarm Points
    ledger, receipts and chats are kept in the app's data folder. Uninstalling
    the app leaves that folder in place, so a reinstall keeps your identity and
-   credit; delete the folder yourself to remove them.
+   Swarm Points; delete the folder yourself to remove them.
 
 9. Use it lawfully. Do not use µSwarm to break the law or to harm others.

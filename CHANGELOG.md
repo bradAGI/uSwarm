@@ -36,7 +36,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - The page serves `robots.txt` (disallow all), a web app manifest and its icons.
 
 ### Changed
-- **The page names prices and balances in credits.** Labels that said "Ratio cost", "Ratio / M" or "ratio units" now say price or credits; "swarm ratio" names only credits shared against credits used.
+- **User-facing "credits" copy renamed to Swarm Points** across the page, CLI output, installer terms, and docs (with **Swarm ratio** for `shared ÷ used`), while keeping internal API/settings/wire identifiers (`credits`, `newcomer_credit`, `credit_to_spend`, etc.) unchanged for compatibility.
 - **Downloads and update checks name the app as `uSwarm/<version>`**, and messages and the managed engine's label ("µSwarm managed") say µSwarm.
 - **Clarified GPU Pool privacy labels and operator guidance:** Standard / Enhanced / Maximum modes plainly state that helpers receive intermediate hidden-state activations rather than raw text (best-effort heuristic defense, not cryptographic encryption), while All Cloud sends full prompts to remote GPUs; `docs/13-operators.md` adds a plain-English note on serving strangers and text-only content moderation.
 

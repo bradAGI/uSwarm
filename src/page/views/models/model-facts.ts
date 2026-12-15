@@ -88,9 +88,9 @@ export const PRICE_PARTS = [['input', 'Input / M', 'to read'], ['output', 'Outpu
 export function ownPriceFact(model) {
   const set = getState().node.settings.model_base_prices[model.name] ?? {};
   const fields = PRICE_PARTS.map(([part, label, verb]) =>
-    `<span class="muted">${label}</span> <input type="text" inputmode="decimal" id="model-price-${part}" value="${set[part] === undefined ? '' : formatCredits(set[part])}" placeholder="${formatCredits(model.suggested_price[part])}" aria-label="Your base price ${verb} a million tokens, in credits">`).join(' ');
+    `<span class="muted">${label}</span> <input type="text" inputmode="decimal" id="model-price-${part}" value="${set[part] === undefined ? '' : formatCredits(set[part])}" placeholder="${formatCredits(model.suggested_price[part])}" aria-label="Your base rate ${verb} a million tokens, in Swarm Points">`).join(' ');
   return ['Your prices', `<span class="inline">${fields}<button class="btn" data-set-price="${esc(model.name)}">Set</button></span>
-    <span class="muted">Credits per million tokens, before demand moves them. Either left empty is the one its size suggests: ${priceText(model.suggested_price)}.</span>`];
+    <span class="muted">Swarm Points per million tokens, before demand moves them. Either left empty is the one its size suggests: ${priceText(model.suggested_price)}.</span>`];
 }
 
 // What peers typically ask for a model, and whether this node's own price is far above that.

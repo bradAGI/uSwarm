@@ -19,7 +19,7 @@ const CONFIG_USAGE = `Usage: uswarm config list [--url <url>] [--json]
        uswarm config set <key> - < file
 
 Reads and changes the settings of a running node, as the page does. Every setting is in
-docs/16-settings.md; amounts of credit are whole base units (10,000 to a credit), as the node
+docs/16-settings.md; amounts of Swarm Points are whole base units (10,000 per point), as the node
 keeps them.
 
   list              Every setting and its value

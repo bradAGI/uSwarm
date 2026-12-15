@@ -15,8 +15,8 @@ export function fmtRelativeTime(timestamp) {
   return `${days}d ago`;
 }
 export const peerName = ({ nickname, peer_id }) => (nickname ? `${nickname} (${peer_id.slice(0, 8)})` : peer_id.slice(0, 16));
-// Base units of credit as the credits a person reads, with their unit ("1 credit", "0.2 credits").
-export const creditsText = units => `${formatCredits(units)} credit${Math.round(units) === UNITS_PER_CREDIT ? '' : 's'}`;
+// Base units as Swarm Points a person reads, with their unit ("1 point", "0.2 points").
+export const creditsText = units => `${formatCredits(units)} point${Math.round(units) === UNITS_PER_CREDIT ? '' : 's'}`;
 // The base units of credits as typed ("2,000", "0.2" or "1.5k"). Text that is no amount of credits
 // is sent as typed, for the node to refuse.
 export const creditsTyped = text => typedCredits(text) ?? text;

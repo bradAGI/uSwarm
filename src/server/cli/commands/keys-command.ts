@@ -8,7 +8,7 @@ import type { TerminalStyle } from '../terminal-style.ts';
 
 const KEYS_USAGE = `Usage: uswarm keys list [--url <url>] [--json]
        uswarm keys create <name> [--models <a,b>] [--rpm <n>] [--tokens-per-day <n>]
-                                 [--max-price-per-million <credits>]
+                                 [--max-price-per-million <points>]
        uswarm keys revoke <id>
 
 The API keys of the node's keyed listener, which serves the OpenAI and Anthropic routes to
@@ -21,7 +21,7 @@ whoever holds a key (the api_listen setting says where it listens).
     --models <a,b>                The only models a request may name, written exactly
     --rpm <n>                     Requests let in per minute
     --tokens-per-day <n>          Tokens read and written per UTC day (e.g. 200000 or 200k)
-    --max-price-per-million <n>   Most credits per million tokens a peer may ask for this key (e.g. 200)
+    --max-price-per-million <n>   Most Swarm Points per million tokens a peer may ask for this key (e.g. 200)
   revoke <id>       Revoke a key at once, for good
 
 ${NODE_OPTIONS_USAGE}`;
@@ -31,7 +31,7 @@ export function describeLimits(limits: any = {}): string {
   const parts = [
     limits.requests_per_minute != null && `${limits.requests_per_minute} rpm`,
     limits.tokens_per_day != null && `${limits.tokens_per_day.toLocaleString('en-US')} tokens a day`,
-    limits.max_price_per_million != null && `at most ${formatCredits(limits.max_price_per_million)} credits per million`,
+    limits.max_price_per_million != null && `at most ${formatCredits(limits.max_price_per_million)} points per million`,
     limits.models != null && `only ${limits.models.join(', ')}`,
   ].filter(Boolean);
   return parts.length ? parts.join(', ') : 'none';
@@ -63,7 +63,7 @@ export function limitsFrom(values: Record<string, any>): Record<string, unknown>
   count('tokens-per-day', 'tokens_per_day');
   if (values['max-price-per-million'] !== undefined) {
     const units = typedCredits(values['max-price-per-million']);
-    if (!units) throw new CliUsageError('--max-price-per-million must be an amount of credits above 0, such as 200, 0.5 or 1.5k, of at most four decimals');
+    if (!units) throw new CliUsageError('--max-price-per-million must be an amount of Swarm Points above 0, such as 200, 0.5 or 1.5k, of at most four decimals');
     limits.max_price_per_million = units;
   }
   if (values.models !== undefined) {

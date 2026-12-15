@@ -17,13 +17,13 @@ const KEY_NUMBER_LIMITS = {
   tokens_per_day: AS_COUNT,
   max_price_per_million: { read: typedCredits, invalid: AS_SOME_CREDITS.invalid },
 };
-const usageText = used => `${plural(used.requests, 'request')}, ${plural(used.prompt_tokens + used.completion_tokens, 'token')}, ${formatCredits(used.credits)} credits at peers`;
+const usageText = used => `${plural(used.requests, 'request')}, ${plural(used.prompt_tokens + used.completion_tokens, 'token')}, ${formatCredits(used.credits)} points at peers`;
 
 function keyLimitsText({ requests_per_minute: perMinute, tokens_per_day: perDay, max_price_per_million: price, models }) {
   const limits = [
     perMinute && `${perMinute} a minute`,
     perDay && `${perDay.toLocaleString()} tokens a day`,
-    price && `peers at ${formatCredits(price)} credits per million at most`,
+    price && `peers at ${formatCredits(price)} points per million at most`,
     models && `only ${models.join(', ')}`,
   ].filter(Boolean);
   return limits.length ? limits.join(' · ') : 'No limits';

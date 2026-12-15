@@ -4,23 +4,23 @@
 
 ## Credit
 
-Credit is not a balance anyone holds for you. It is what each node concludes for itself from signed receipts: a tab between peers, settled in service.
+Swarm Points (named `credit` in the API, settings and wire protocol for compatibility) are not a balance anyone holds for you. They are what each node concludes for itself from signed receipts: a peer-to-peer work ratio, settled strictly in service.
 
-A credit is a non-monetary swarm ratio unit for counting work, made of 10,000 base units. The page and the command line show and take credits, to four decimals at most ("47", "0.1971"), or in a compact form where space is tight ("1.5k"). The ledger, receipts, `settings.json` and the API count whole base units: 470,000 there is 47 credits here. Credit is not money, has no cash value, and cannot be bought, transferred, redeemed or cashed out.
+One Swarm Point is made of 10,000 base units. The page and the command line show and take Swarm Points (`points`), to four decimals at most ("47", "0.1971"), or in a compact form where space is tight ("1.5k"), and headline your **Swarm Ratio** (`shared ÷ used`, e.g. `1.42×`). The ledger, receipts, `settings.json` and the API count whole base units: 470,000 there is 47 points here. Swarm Points are not money, have no cash value, and cannot be bought, transferred, redeemed or cashed out.
 
 Settings that this page names, with their defaults:
 
 | Setting | Default | What it does |
 |---|---|---|
-| `newcomer_credit` | 2,000 base units (0.2 credits) | How far a peer with nothing behind it may draw on you |
-| `newcomer_credit_budget` | 50,000 (5 credits) | The most all peers together may owe you with nothing behind it |
-| `receipt_credit_cap` | 10,000 (1 credit) | The most credit a peer gets from receipts you took no part in |
-| `idle_seeding` | on | Serve peers past their credit while idle ([below](#who-is-served-without-credit)) |
+| `newcomer_credit` | 2,000 base units (0.2 points) | How far a peer with nothing behind it may draw on you |
+| `newcomer_credit_budget` | 50,000 (5 points) | The most all peers together may owe you with nothing behind it |
+| `receipt_credit_cap` | 10,000 (1 point) | The most Swarm Points a peer gets from receipts you took no part in |
+| `idle_seeding` | on | Serve peers past their Swarm Points allowance while idle ([below](#who-is-served-without-credit)) |
 | `max_concurrent` | 4 | Peer requests served at once |
 | `max_tokens` | 2,048 | Most tokens one peer request may generate |
-| `price_floor`, `price_ceiling` | 1, 4 | Range demand moves your price in, as multiples of the base price |
-| `max_price` | 4 | Highest price you pay, as a multiple of the typical one |
-| `price_cap_per_million` | 20,000,000 (2,000 credits) | Highest price you pay per million tokens, whatever anyone claims |
+| `price_floor`, `price_ceiling` | 1, 4 | Range demand moves your rate in, as multiples of the base rate |
+| `max_price` | 4 | Highest rate you accept, as a multiple of the typical one |
+| `price_cap_per_million` | 20,000,000 (2,000 points) | Highest rate you accept per million tokens, whatever anyone claims |
 
 All are in [Settings](16-settings.md).
 

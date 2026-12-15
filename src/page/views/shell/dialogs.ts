@@ -195,13 +195,13 @@ export function openShareChooser() {
   });
 }
 
-// What earns credit, for an owner whose request was refused for lack of it, with the way to start.
+// What earns Swarm Points, for an owner whose request was refused for lack of them, with the way to start.
 export function showEarnCredit() {
   const models = localModels();
-  openModal(`<h3>How to earn credit</h3>
+  openModal(`<h3>How to earn Swarm Points</h3>
     <div class="prose">
-      <p>Peers extend credit to the nodes that serve them. A peer you answer lets you spend there what your answers earned, and peers that learn of your work from the receipts it signed extend you some credit too.</p>
-      <p>Until you have earned some, each peer lets a newcomer spend a small allowance. <strong>Share a model</strong> and leave your node running to earn more.</p>
+      <p>Peers extend Swarm Points to the nodes that serve them. A peer you answer lets you use there what your answers earned, and peers that learn of your work from the receipts it signed extend you some Swarm Points too.</p>
+      <p>Until you have earned some, each peer gives a newcomer a small starter allowance. <strong>Share a model</strong> and leave your node running to build your swarm ratio.</p>
     </div>
     <div class="inline">${models.length ? '<button class="btn btn-primary" id="earn-share">Choose what to share</button>' : '<button class="btn btn-primary" id="earn-engine">Connect an engine</button>'}<button class="btn" id="earn-close">Close</button></div>`, true);
   $('earn-close').onclick = closeModal;

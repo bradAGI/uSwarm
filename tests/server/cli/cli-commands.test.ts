@@ -121,7 +121,7 @@ test('chat streams the answer to stdout and says who answered on stderr', async 
     const { code, out, err } = await run(['chat', '--url', url, '--model', 'qwen3:8b', '--system', 'Be brief', '--max-tokens', '64', 'Say', 'hello']);
     assert.equal(code, 0);
     assert.equal(out, 'Hello, world\n');
-    assert.equal(err, 'answered by peer kim · m0123456… · 2.5 credits · 42 tok/s\n');
+    assert.equal(err, 'answered by peer kim · m0123456… · 2.5 points · 42 tok/s\n');
     assert.deepEqual(asked.at(-1).body, { model: 'qwen3:8b', messages: [{ role: 'system', content: 'Be brief' }, { role: 'user', content: 'Say hello' }], stream: true, max_tokens: 64 });
 
     await run(['chat', '--url', url], { stdin: ['from ', 'a pipe\n'] });

@@ -177,7 +177,7 @@
       <div class="filter-pop">
         <button type="button" class="filter-pill" data-pop="pop-price" aria-expanded="false">Price ▾</button>
         <div class="filter-pop-menu" id="pop-price" hidden>
-          <span class="hint">Most credits per M tokens written (used under load)</span>
+          <span class="hint">Most Swarm Points per M tokens written (used under load)</span>
           <input type="range" id="explore-price" min="0" step="1" aria-describedby="explore-price-value">
           <div class="explore-range"><span>0</span><output id="explore-price-value" for="explore-price"></output></div>
         </div>
@@ -700,7 +700,7 @@
         <label>Defaults</label>
         <div class="choices">
           <label class="choice"><input type="checkbox" id="s-share_new_models"><span class="choice-main"><strong>Share new open-license models automatically</strong><span>Offers each new model whose license allows sharing to peers once it can answer.</span></span></label>
-          <label class="choice"><input type="checkbox" id="s-idle_seeding"><span class="choice-main"><strong>Serve public peers freely while idle (BitTorrent ratio)</strong><span>Allows unlimited requests while your GPU is idle; enforces swarm ratio and credit limits when busy.</span></span></label>
+          <label class="choice"><input type="checkbox" id="s-idle_seeding"><span class="choice-main"><strong>Serve public peers freely while idle (BitTorrent ratio)</strong><span>Allows unlimited requests while your GPU is idle; enforces swarm ratio and point limits when busy.</span></span></label>
           <label class="choice"><input type="checkbox" id="s-share_model_files"><span class="choice-main"><strong>Let peers download shared model files</strong><span>Connected peers can pull verified weights you share directly from your device.</span></span></label>
           <label class="choice"><input type="checkbox" id="s-seed_models_dir"><span class="choice-main"><strong>Seed downloaded models folder</strong><span>Seeds verified models in your models folder to peers even when no engine has them loaded.</span></span></label>
         </div>
@@ -728,7 +728,7 @@
         <p class="hint">Best-effort heuristic defense during GPU pooling (not cryptographic encryption): helpers receive intermediate activations rather than raw text. Run the full model locally for sensitive prompts.</p>
 
         <details class="form-disclosure form-disclosure--spaced" id="settings-network-advanced">
-          <summary class="form-disclosure__summary">Advanced network &amp; credit settings (limits, prices, discovery servers)</summary>
+          <summary class="form-disclosure__summary">Advanced network &amp; Swarm Points settings (limits, rates, discovery servers)</summary>
           <div class="form form-disclosure__body">
             <h3 class="form__heading--flush">Limits</h3>
             <label for="s-max_tokens">Longest reply, in tokens</label><input type="number" id="s-max_tokens" min="1" step="1">
@@ -739,17 +739,17 @@
             <label for="s-spot_checks_per_minute">Most spot checks a minute</label><input type="number" id="s-spot_checks_per_minute" min="0" max="60" step="1">
             <label>Unsigned receipts</label><p class="muted">A peer that leaves <span id="unsigned-limit"></span> in a row unsigned is not served again until restart.</p>
 
-            <h3>Prices and credit</h3>
+            <h3>Rates and Swarm Points</h3>
             <label for="s-price_floor">When idle, drop to</label>
-            <div class="inline"><input type="number" id="s-price_floor" min="0" step="any" aria-describedby="s-price_floor-unit"><span class="unit" id="s-price_floor-unit">× base price</span></div>
+            <div class="inline"><input type="number" id="s-price_floor" min="0" step="any" aria-describedby="s-price_floor-unit"><span class="unit" id="s-price_floor-unit">× base rate</span></div>
             <label for="s-price_ceiling">When busy, rise to</label>
-            <div class="inline"><input type="number" id="s-price_ceiling" min="0" step="any" aria-describedby="s-price_ceiling-unit"><span class="unit" id="s-price_ceiling-unit">× base price</span></div>
-            <label for="s-max_price">Highest price vs. others</label>
-            <div class="inline"><input type="number" id="s-max_price" min="0" step="any" aria-describedby="s-max_price-unit"><span class="unit" id="s-max_price-unit">× typical peer price</span></div>
-            <label for="s-price_cap_per_million">Highest price per million tokens</label>
-            <div class="inline"><input type="text" inputmode="decimal" id="s-price_cap_per_million" spellcheck="false" aria-describedby="s-price_cap_per_million-unit"><span class="unit" id="s-price_cap_per_million-unit">credits / M tokens</span></div>
+            <div class="inline"><input type="number" id="s-price_ceiling" min="0" step="any" aria-describedby="s-price_ceiling-unit"><span class="unit" id="s-price_ceiling-unit">× base rate</span></div>
+            <label for="s-max_price">Highest rate vs. others</label>
+            <div class="inline"><input type="number" id="s-max_price" min="0" step="any" aria-describedby="s-max_price-unit"><span class="unit" id="s-max_price-unit">× typical peer rate</span></div>
+            <label for="s-price_cap_per_million">Highest rate per million tokens</label>
+            <div class="inline"><input type="text" inputmode="decimal" id="s-price_cap_per_million" spellcheck="false" aria-describedby="s-price_cap_per_million-unit"><span class="unit" id="s-price_cap_per_million-unit">points / M tokens</span></div>
             <label for="s-newcomer_credit">Starter allowance for a new peer</label><input type="text" inputmode="decimal" id="s-newcomer_credit" spellcheck="false">
-            <label for="s-receipt_credit_cap">Most credit from others' receipts</label><input type="text" inputmode="decimal" id="s-receipt_credit_cap" spellcheck="false">
+            <label for="s-receipt_credit_cap">Most points from others' receipts</label><input type="text" inputmode="decimal" id="s-receipt_credit_cap" spellcheck="false">
             <label for="s-newcomer_credit_budget">Max starter allowance across new peers</label><input type="text" inputmode="decimal" id="s-newcomer_credit_budget" spellcheck="false">
 
             <h3>Discovery servers</h3>
@@ -776,7 +776,7 @@
         <label for="k-name">Name</label><input type="text" id="k-name" maxlength="64" placeholder="Who it is for">
         <label for="k-requests_per_minute">Most requests a minute</label><input type="number" id="k-requests_per_minute" min="1" step="1" placeholder="No limit">
         <label for="k-tokens_per_day">Most tokens a day (UTC)</label><input type="text" inputmode="numeric" id="k-tokens_per_day" spellcheck="false" placeholder="No limit, or such as 200k">
-        <label for="k-max_price_per_million">Most credits per M tokens</label><input type="text" inputmode="decimal" id="k-max_price_per_million" spellcheck="false" placeholder="No limit, or such as 200">
+        <label for="k-max_price_per_million">Most points per M tokens</label><input type="text" inputmode="decimal" id="k-max_price_per_million" spellcheck="false" placeholder="No limit, or such as 200">
         <label for="k-models">Allowed models, one per line</label><textarea id="k-models" rows="2" placeholder="Every model" spellcheck="false"></textarea>
         <div class="inline form__value"><button type="button" class="btn" id="k-create">Create key</button></div>
         <div class="group" id="k-made" hidden>
@@ -844,7 +844,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17V5m0 0L3 9m4-4l4 4M17 7v12m0 0l4-4m-4 4l-4-4"/></svg>
       </span>
       <strong>Free swarm ratio</strong>
-      <p>Earn credit by answering requests from peers. You can chat locally without sharing anything.</p>
+      <p>Earn Swarm Points by answering requests from peers. You can chat locally without sharing anything.</p>
     </div>
     <div class="welcome-pillar">
       <span class="welcome-pillar-icon green" aria-hidden="true">

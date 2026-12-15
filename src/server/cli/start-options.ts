@@ -37,18 +37,18 @@ Serving peers
   --spot-check-every <n>        Check a peer against another copy of the model about once in this many
                                 requests to the network (0 for never); each check is billed like a request
 
-Credit and prices
-  --newcomer-credit <n>         Credits a peer gets with nothing behind it (e.g. 0.2): how far its
-                                balance may go below zero
-  --receipt-credit-cap <n>      Most extra credits a peer gets at a time for work it did for others,
+Swarm Points and rates
+  --newcomer-credit <n>         Starter Swarm Points a peer gets with nothing behind it (e.g. 0.2): how far its
+                                standing may go below zero
+  --receipt-credit-cap <n>      Most extra Swarm Points a peer gets at a time for work it did for others,
                                 which this node knows only from receipts
-  --newcomer-credit-budget <n>  Most credits all peers together may owe with nothing behind it; past
-                                it, newcomers get no credit
-  --price-floor <x>             Lowest price asked for a model, as a multiple of its base price
-  --price-ceiling <x>           Highest price demand may push a model to, as a multiple of its base price
-  --max-price <x>               Most this node pays a peer, as a multiple of what the other peers serving
-                                the same model typically ask (or of the price its size suggests)
-  --price-cap-per-million <n>   Most credits this node pays a peer per million tokens, read or written,
+  --newcomer-credit-budget <n>  Most Swarm Points all peers together may owe with nothing behind it; past
+                                it, newcomers get no starter allowance
+  --price-floor <x>             Lowest rate asked for a model, as a multiple of its base rate
+  --price-ceiling <x>           Highest rate demand may push a model to, as a multiple of its base rate
+  --max-price <x>               Most this node spends with a peer, as a multiple of what the other peers serving
+                                the same model typically ask (or of the rate its size suggests)
+  --price-cap-per-million <n>   Most Swarm Points this node spends per million tokens, read or written,
                                 whatever the model (e.g. 2000 or 2k)
 
 Network
@@ -73,8 +73,8 @@ Logging (to stderr; stdout carries only the ready line or the banner)
   --log-format <format>         text, or json for one JSON object per line (default: text)
 
 Units and secrets
-  Credit is given in credits, to four decimals at most (0.0001), with k, M, B or T for thousands and
-  up (2k), and kept in base units, 10,000 to a credit. An engine's key is given in the environment,
+  Swarm Points are given in points, to four decimals at most (0.0001), with k, M, B or T for thousands and
+  up (2k), and kept in base units, 10,000 per point. An engine's key is given in the environment,
   because a command line is visible to every user of the machine:
   SIDECAR_ENGINE_KEYS="<engine url>=<key> ..." sets the key of each engine named, which must be one
   of the engines. Each key is sent to its own engine only.`;
@@ -98,7 +98,7 @@ function engineKeysFrom(value) {
 function creditsFrom(setting, text) {
   if (text === undefined) return undefined;
   const credits = typedCredits(text);
-  if (credits === null) throw new InvalidSettingsError({ [setting]: 'Must be an amount of credits, such as 2000, 0.2 or 1.5k, of at most four decimals' });
+  if (credits === null) throw new InvalidSettingsError({ [setting]: 'Must be an amount of Swarm Points, such as 2000, 0.2 or 1.5k, of at most four decimals' });
   return credits;
 }
 

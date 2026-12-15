@@ -125,7 +125,7 @@ function priceCell(row, part) {
   if (row.seeded_only || row.swarm_only) return `<td class="fit num${part === 'input' ? ' wide' : ''}"><span class="muted">—</span></td>`;
   const range = priceRangeOf(row);
   const text = rangeText(range, part, row.local);
-  const title = row.typical_price ? ` title="Peers typically ask ${formatCredits(row.typical_price[part])} credits per million tokens"` : '';
+  const title = row.typical_price ? ` title="Peers typically ask ${formatCredits(row.typical_price[part])} Swarm Points per million tokens"` : '';
   return `<td class="fit num${part === 'input' ? ' wide' : ''}"${title}>${row.far_above_typical ? `<span class="steep">${text}</span>` : text}</td>`;
 }
 
@@ -175,11 +175,11 @@ const MODEL_COLUMNS = [
     cell: (row, child) => `<td class="fit num wide">${child ? '' : copiesOf(row).length}</td>`,
   },
   {
-    key: 'input', label: 'Input / M', head: 'fit num wide', title: 'Credits per million tokens read (used under load)', sort: row => priceRangeOf(row).input.min,
+    key: 'input', label: 'Input / M', head: 'fit num wide', title: 'Swarm Points per million tokens read (used under load)', sort: row => priceRangeOf(row).input.min,
     cell: row => priceCell(row, 'input'),
   },
   {
-    key: 'output', label: 'Output / M', head: 'fit num', title: 'Credits per million tokens written (used under load)', sort: row => priceRangeOf(row).output.min,
+    key: 'output', label: 'Output / M', head: 'fit num', title: 'Swarm Points per million tokens written (used under load)', sort: row => priceRangeOf(row).output.min,
     cell: row => priceCell(row, 'output'),
   },
   {

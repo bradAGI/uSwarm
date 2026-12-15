@@ -32,10 +32,10 @@ Open **Get Models**. It searches peers, the magnet index and Hugging Face. A dow
 ## Credit
 
 ### Is µSwarm free? Do I need crypto?
-Yes — µSwarm is 100% free and has no cryptocurrency, wallet, or payments. You earn credit by serving peers and spend it by using theirs. Credit is a non-monetary swarm ratio unit only: it is not money, has no cash value, and cannot be bought, transferred, or cashed out ([Credits & Pricing](10-economy.md)).
+Yes — µSwarm is 100% free and has no cryptocurrency, wallet, or payments. You earn **Swarm Points** by serving peers and use them by asking theirs, tracked as your **Swarm Ratio** (`shared ÷ used`). Swarm Points are non-monetary ratio units only: they are not money, have no cash value, and cannot be bought, transferred, or cashed out ([Economy](10-economy.md)).
 
-### Why was a chat refused for lack of credit?
-Every peer serving the model would have had to extend more credit than you have left there for the `max_tokens` you asked. The chat offers **Retry with N tokens**, sized to what you can spend. Share a model or lend your GPU to build your ratio, or chat with models on your own device or in a private group.
+### Why was a chat refused for lack of Swarm Points?
+Every peer serving the model would have had to extend more Swarm Points than you have left there for the `max_tokens` you asked. The chat offers **Retry with N tokens**, sized to what fits. Share a model or lend your GPU to build your swarm ratio, or chat with models on your own device or in a private group.
 
 ## Troubleshooting
 

@@ -90,15 +90,15 @@ export const WANTED_DESCENDING_FIRST = new Set(['wanted_by', 'requests', 'last_a
 export const LEADERBOARD_COLUMNS = [
   { key: 'rank', label: '#', head: 'fit num', sort: row => row.rank },
   { key: 'peer', label: 'Peer', sort: row => row.label.toLowerCase() },
-  { key: 'reached', label: 'Reached you (credits)', head: 'fit num', title: 'Service that reached you directly or through peers you used, in credits', sort: row => row.reached },
-  { key: 'served', label: 'Shared (credits)', head: 'fit num', title: 'Total credits shared with peers', sort: row => row.served },
-  { key: 'used', label: 'Used (credits)', head: 'fit num', title: 'Total credits used from peers', sort: row => row.used },
+  { key: 'reached', label: 'Reached you (points)', head: 'fit num', title: 'Service that reached you directly or through peers you used, in Swarm Points', sort: row => row.reached },
+  { key: 'served', label: 'Shared (points)', head: 'fit num', title: 'Total Swarm Points shared with peers', sort: row => row.served },
+  { key: 'used', label: 'Used (points)', head: 'fit num', title: 'Total Swarm Points used from peers', sort: row => row.used },
 ];
 export const LEADERBOARD_DESCENDING_FIRST = new Set(['reached', 'served', 'used']);
 
 export const ACTIVITY_COLUMNS = [
   { key: 'label', label: 'Item', sort: row => row.label.toLowerCase() },
-  { key: 'served', label: 'Shared (credits)', head: 'fit num', sort: row => row.served },
-  { key: 'used', label: 'Used (credits)', head: 'fit num', sort: row => row.used },
+  { key: 'served', label: 'Shared (points)', head: 'fit num', sort: row => row.served },
+  { key: 'used', label: 'Used (points)', head: 'fit num', sort: row => row.used },
 ];
 export const ACTIVITY_DESCENDING_FIRST = new Set(['served', 'used']);

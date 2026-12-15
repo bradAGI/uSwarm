@@ -29,12 +29,13 @@ info:
     - **Request ids.** Every answer, on both listeners, carries `x-request-id` (the `XRequestId` header): the client's own when it sends one of 1 to 128 letters, digits and `-_.:@/+=`, else a new UUID. The node's log lines about the request carry it too, and a Problem Details body names it as `request_id`.
     - **Errors in the route's own shape.** The `/v1/*` routes answer OpenAI's `{ "error": { "message", "type" } }`; `/v1/messages`, and any request with an `anthropic-version` header, answer Anthropic's `{ "type": "error", "error": { "type", "message" } }`. The node's own routes (`/api/*` and the rest) answer [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details as `application/problem+json` (the `Problem` schema): `type` (`https://uswarm.dev/problems/<code>`, an identifier, not a page), `title`, `status`, `detail`, `instance`, a stable `code` from `ErrorCode`, and, for clients written before, the same OpenAI-style `error` object they read then.
 
-    ## Credit
+    ## Swarm Points (credit)
 
-    A credit is a unit for counting work, **10,000 base units** to a credit. Every amount of credit the
-    API takes or gives (prices, costs, balances) is a **whole number of base units**. Prices are
-    `{ input, output }` in base units per million tokens read and written. Credit is a non-monetary
-    swarm ratio unit only: it is not money, has no cash value, and cannot be bought, transferred or cashed out.
+    One Swarm Point (named `credit` in API fields and settings for compatibility) is a unit for counting
+    work, **10,000 base units** per point. Every amount the API takes or gives (prices, costs, balances)
+    is a **whole number of base units**. Prices are `{ input, output }` in base units per million tokens
+    read and written. Swarm Points are non-monetary ratio units only: they are not money, have no cash
+    value, and cannot be bought, transferred or cashed out.
   contact:
     name: µSwarm Contributors
     url: https://github.com/bradAGI/uswarm

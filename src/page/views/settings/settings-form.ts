@@ -30,7 +30,7 @@ const SETTING_FIELDS: Record<string, SettingField> = {
   iroh_relays: AS_LINES,
   newcomer_credit: AS_SOME_CREDITS,
   receipt_credit_cap: AS_CREDITS,
-  newcomer_credit_budget: { ...AS_CREDITS, invalid: 'Enter an amount of credits, no less than the credits for a new peer' },
+  newcomer_credit_budget: { ...AS_CREDITS, invalid: 'Enter an amount of Swarm Points, no less than the starter allowance for a new peer' },
   max_tokens: AS_NUMBER,
   max_concurrent: AS_NUMBER,
   price_floor: AS_NUMBER,
