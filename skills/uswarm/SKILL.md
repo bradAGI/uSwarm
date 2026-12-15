@@ -28,6 +28,8 @@ A copy of µSwarm has the same checks as commands (`npm start -- <command>` in t
 
 From TypeScript in a copy of the repository, `ApiClient` in `src/shared/protocol/api-client.ts` (generated from the OpenAPI spec) calls every route typed, with the state as `NodeState` ([Typed client](https://github.com/bradAGI/uswarm/blob/main/docs/06-api.md#typed-client)).
 
+[Build on µSwarm](https://github.com/bradAGI/uswarm/blob/main/docs/07-build-on-uswarm.md) has a checked sample for each way to build on a node: the OpenAI and Anthropic SDKs, `ApiClient`, `startApp`, the CLI's `--json`, and `/healthz`, `/readyz`, `/metrics` and `/api/events`.
+
 ## 2. Discover Available Models (Local, Pooled & Network)
 
 ```bash

@@ -292,13 +292,13 @@ Every item of the plan and the December 2026 reviews, by area. A ticked item is 
 - [x] Old name, app file names, Ollama, the vLLM port, the CI job list and the contributor type-check rule fixed
 
 **Still to do**
-- [x] Bring `22-typescript-migration.md` up to date: lines 5, 99-100, 126, 147 and the out-of-date "Still to split" table (149-175)
-- [x] Bring `23-typescript-version.md` up to date: lines 38 and 46
+- [x] Bring `23-typescript-migration.md` up to date: lines 5, 99-100, 126, 147 and the out-of-date "Still to split" table (149-175)
+- [x] Bring `24-typescript-version.md` up to date: lines 38 and 46
 - [x] README: trim the marketing language and the tables that cannot be checked (lines 73-129); point the quickstart at `03-install.md` instead of repeating it
 - [x] Decide the copyright holder in `LICENSE` ("Sidecar Contributors" against "µSwarm Contributors" in `package.json`)
 - [x] Delete the four screenshots no page uses (`discover.png`, `discover-dark.png`, `first-model.png`, `wallet.png`), or use them
-- [ ] A "Build on µSwarm" guide (X-4), and the API reference published with the docs
-- [ ] A versioning policy for the API, the SDK and the protocol (X-6, API-9)
+- [x] A "Build on µSwarm" guide (X-4), and the API reference published with the docs: [`07-build-on-uswarm.md`](07-build-on-uswarm.md), and `.github/workflows/docs.yml` publishing `npm run docs:api` to GitHub Pages
+- [x] A versioning policy for the API, the SDK and the protocol (X-6, API-9): [Versioning](19-reference.md#versioning)
 - [ ] `src/page/README.md` lists the components and their patterns (with F3)
 - [ ] Each docs change keeps the docs test passing: numbers, index, footers, links
 
@@ -871,4 +871,4 @@ One folder per screen, named as the sidebar names it; no file at the top of the 
 
 ---
 
-← [Development](20-development.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [TypeScript migration: findings and plan](22-typescript-migration.md) →
+← [Development](21-development.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [TypeScript migration: findings and plan](23-typescript-migration.md) →

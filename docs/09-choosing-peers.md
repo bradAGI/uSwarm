@@ -8,7 +8,7 @@ Your node scores every peer that serves the model and asks the best one first. T
 
 - **Success rate** of your last 20 requests to it for this model. A peer you have never asked ranks between a proven one and a failing one, and a reply that stopped midway counts as a failure.
 - **Speed**, in billed tokens per second over those answers, timed from the first piece of each reply to its end. The wait before the first piece is left out: it grows with the length of your own prompt, so it says little about the peer. It is timed too, from the request to the first piece, and kept as the peer's **time to first token** for the model (the middle of its recent answers' waits): the balanced score does not use it, and a request that asks for the quickest start sorts by it (see [Routes](#routes)).
-- **Price** it posts for this model: cheaper is better, and a peer asking more than you are willing to pay is not asked at all (see [Prices](09-economy.md#prices)).
+- **Price** it posts for this model: cheaper is better, and a peer asking more than you are willing to pay is not asked at all (see [Prices](10-economy.md#prices)).
 - **Standing**: your credit with the peer, as far as your node can tell from the receipts it holds. A peer you served, or whose own providers you served, is the likeliest to say yes.
 
 A peer that failed its spot checks for the model (below) is not asked for it at all.
@@ -47,4 +47,4 @@ What this does not do:
 
 ---
 
-← [Finding peers, groups and identity](07-network.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Credit, prices and demand](09-economy.md) →
+← [Finding peers, groups and identity](08-network.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Credit, prices and demand](10-economy.md) →

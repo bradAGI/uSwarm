@@ -6,7 +6,7 @@
 
 Credit is not a balance anyone holds for you. It is what each node, for itself, concludes from signed receipts.
 
-**Counted in credits.** A credit is a unit for counting work, made of 10,000 base units. The page and the command line show and take credits, to four decimals at most so that nothing is rounded away ("47", "0.1971"), in a compact form where space is tight ("1.5k"). The ledger, receipts, `settings.json` and the API count whole base units: 470,000 there is 47 credits here. Credit is not money, has no cash value and is never cashed out. It is a tab between peers, settled in service; it can be bought from a provider that sells it ([Payments](10-payments.md)), and nothing turns it back into money.
+**Counted in credits.** A credit is a unit for counting work, made of 10,000 base units. The page and the command line show and take credits, to four decimals at most so that nothing is rounded away ("47", "0.1971"), in a compact form where space is tight ("1.5k"). The ledger, receipts, `settings.json` and the API count whole base units: 470,000 there is 47 credits here. Credit is not money, has no cash value and is never cashed out. It is a tab between peers, settled in service; it can be bought from a provider that sells it ([Payments](11-payments.md)), and nothing turns it back into money.
 
 **Receipts.** Every request carries a fresh nonce. When a reply that costs something ends, cut short or not, the provider signs a receipt: both peers' ids and public keys, the model, its price to read and to write, the billed prompt and reply tokens, the total, the nonce and the time. The consumer works the same receipt out from its own figures and signs it only if they agree. Both keep it (`receipts.jsonl` in the data directory) and pass it on: connected nodes tell each other which receipts they hold, ask for the ones they lack, and get them in bounded batches, each verified before it is stored. A reply that cost nothing has no receipt.
 
@@ -99,4 +99,4 @@ A node serves at most `max_concurrent` peer requests at once and refuses the res
 
 ---
 
-← [Choosing a peer and checking it](08-choosing-peers.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Optional USDC Wallet (Base / x402)](10-payments.md) →
+← [Choosing a peer and checking it](09-choosing-peers.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Optional USDC Wallet (Base / x402)](11-payments.md) →

@@ -73,6 +73,7 @@ env $(node tests/models/fetch-models.ts ~/sidecar-test-models) npm test
   - `test`: `npm run test:coverage` under Xvfb + AppImage build & startup smoke test.
   - `real-models`: runs the real-model suite against cached `tests/models/models.json` weights.
 - **[`.github/workflows/live-hub.yml`](../.github/workflows/live-hub.yml)** runs `SIDECAR_LIVE_HUB=1` checks against `huggingface.co` weekly and on demand.
+- **[`.github/workflows/docs.yml`](../.github/workflows/docs.yml)** runs on a push to `main` that changes `docs/openapi.yaml`, `package.json` or the workflow (and on demand): it lints the spec, builds the API reference with `npm run docs:api`, and publishes it with the spec to GitHub Pages, at [bradagi.github.io/uswarm](https://bradagi.github.io/uswarm/). GitHub publishes it only once the repository's owner has set **Settings → Pages → Source** to **GitHub Actions**, once; until then its deploy job fails, and nothing else depends on it.
 - **[`.github/workflows/release.yml`](../.github/workflows/release.yml)** builds every desktop installer on `macos-arm64`, `windows-x64`, `windows-arm64`, `linux-x64` and `linux-arm64`, with `SHA256SUMS.txt`, into a draft release on `v*` tags (see below).
 
 ---
@@ -107,4 +108,4 @@ With `MAC_CSC_LINK` set the workflow drops the ad-hoc identity so that electron-
 
 ---
 
-← [Frequently Asked Questions](19-faq.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Architecture and patterns](21-architecture.md) →
+← [Frequently Asked Questions](20-faq.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Architecture and patterns](22-architecture.md) →

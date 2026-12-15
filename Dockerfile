@@ -12,7 +12,7 @@ COPY src/page src/page
 COPY workers workers
 USER node
 EXPOSE 8000
-# /healthz answers whenever the process does (docs/12-server.md); the image has no curl, so Node asks.
+# /healthz answers whenever the process does (docs/13-server.md); the image has no curl, so Node asks.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
   CMD node -e "fetch('http://127.0.0.1:8000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 # Listens on every interface inside the container; the compose file publishes it on loopback only,

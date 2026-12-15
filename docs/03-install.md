@@ -93,7 +93,7 @@ docker compose up -d --build                      # UI + API on http://localhost
 
 The page asks for the control token the node printed at start: open the `/?token=…` address from `docker compose logs` once ([Authentication](06-api.md#authentication)). Reach an inference engine running on the Docker host via `http://host.docker.internal:<port>/v1`. Pass flags such as `--engine` and `--share` in `docker-compose.yml`'s `command`. Behind Docker NAT, some peers may connect through a relay rather than directly; run natively on the host for lowest latency.
 
-For unattended headless servers (`systemd` / `launchd`), see [Server Deployment](12-server.md): `scripts/install.sh` installs the node as the `uswarm` command and service, with its options in `/etc/uswarm/uswarm.env`, and moves an install made under the earlier name, `sidecar`, keeping its identity and credit.
+For unattended headless servers (`systemd` / `launchd`), see [Server Deployment](13-server.md): `scripts/install.sh` installs the node as the `uswarm` command and service, with its options in `/etc/uswarm/uswarm.env`, and moves an install made under the earlier name, `sidecar`, keeping its identity and credit.
 
 ---
 
@@ -137,7 +137,7 @@ When sharing is paused or held back by a schedule, in-flight requests finish cle
 npm run dist
 ```
 
-Builds the installers for the platform you are on into `dist/` without uploading anything: the `.dmg`, `.pkg` and `.zip` on macOS, the NSIS `.exe` and portable `.zip` on Windows, and the `.AppImage`, `.deb`, `.rpm` and `.tar.gz` on Linux (the `.rpm` needs `rpmbuild`). Signing and the release process are in [Development](20-development.md#releases-and-installers).
+Builds the installers for the platform you are on into `dist/` without uploading anything: the `.dmg`, `.pkg` and `.zip` on macOS, the NSIS `.exe` and portable `.zip` on Windows, and the `.AppImage`, `.deb`, `.rpm` and `.tar.gz` on Linux (the `.rpm` needs `rpmbuild`). Signing and the release process are in [Development](21-development.md#releases-and-installers).
 
 ### Release Workflow
 

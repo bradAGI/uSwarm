@@ -586,7 +586,7 @@ paths:
         `errors` (and `error.errors`, as before) maps each setting at fault to what is wrong with it.
 
         Amounts of credit are whole base units; payment limits are base units of the payment token.
-        `engine_keys` names only the keys it sets (`""` removes one). See `docs/16-settings.md` for every setting.
+        `engine_keys` names only the keys it sets (`""` removes one). See `docs/17-settings.md` for every setting.
       requestBody:
         required: true
         content:
@@ -2576,7 +2576,7 @@ components:
       type: object
       description: |
         Any subset of the settings; those left out stay as they are. The main ones are listed; see
-        `docs/16-settings.md` for all. An unknown setting is refused with 400. Defaults are those of a new node.
+        `docs/17-settings.md` for all. An unknown setting is refused with 400. Defaults are those of a new node.
       additionalProperties: true
       properties:
         nickname: { type: string, maxLength: 24, description: 'The name peers see beside this node''s peer id, at most 24 characters. Not unique. Default empty.' }

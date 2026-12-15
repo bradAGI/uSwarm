@@ -17,7 +17,7 @@ test('every page in docs/ is numbered, from 01 with no gap or repeat, and kebab-
 
 test('the docs index lists every page once, in order', () => {
   const index = readFileSync(join(ROOT, 'docs/README.md'), 'utf8');
-  // The numbered rows of its tables: `| 07 | [Network](07-network.md) | ...`.
+  // The numbered rows of its tables: `| 08 | [Network](08-network.md) | ...`.
   const listed = [...index.matchAll(/^\| (\d{2}) \| \[[^\]]+\]\((\d{2}-[a-z0-9-]+\.md)\)/gm)].map(([, number, name]) => {
     assert.equal(name.slice(0, 2), number, `${name} sits in the row numbered ${number}`);
     return name;

@@ -101,4 +101,4 @@ End-to-end measurements across an **Apple M5 Max** (MLX Q4) and a cloud **NVIDIA
 
 ---
 
-← [LAN RPC Clusters (`llama.cpp`)](14-cluster.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Settings](16-settings.md) →
+← [LAN RPC Clusters (`llama.cpp`)](15-cluster.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Settings](17-settings.md) →

@@ -1,0 +1,57 @@
+name: Docs
+
+# Builds the browsable API reference from docs/openapi.yaml (`npm run docs:api`) and publishes it
+# to GitHub Pages, at https://bradagi.github.io/uswarm/. The repository's owner must once set
+# Settings → Pages → Source to "GitHub Actions" (docs/21-development.md); until then the deploy
+# job fails and nothing else is affected.
+on:
+  push:
+    branches: [main]
+    paths:
+      - docs/openapi.yaml
+      - package.json
+      - .github/workflows/docs.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deployment at a time; a newer push waits for the one under way instead of cutting it short.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      # The spec must be valid before it is published.
+      - run: npm run docs:api:lint
+      - run: npm run docs:api
+      - run: |
+          mkdir -p _site
+          cp docs/api-reference.html _site/index.html
+          cp docs/openapi.yaml _site/openapi.yaml
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,5 +1,5 @@
 {
-  // Every file of the repository is TypeScript (docs/22-typescript-migration.md, docs/23-typescript-version.md).
+  // Every file of the repository is TypeScript (docs/23-typescript-migration.md, docs/24-typescript-version.md).
   // Node (22.18+) and Electron 45 run .ts files by stripping their types, so nothing is
   // emitted: `npm run typecheck` only checks. .ts files may use only syntax that strips
   // away (erasableSyntaxOnly) and import each other with their .ts extension.

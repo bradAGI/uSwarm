@@ -44,4 +44,4 @@ Each node generates an ECDSA key pair on first run and keeps it in its data dire
 
 ---
 
-← [Local API (OpenAI and Anthropic)](06-api.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Choosing a peer and checking it](08-choosing-peers.md) →
+← [Build on µSwarm](07-build-on-uswarm.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Choosing a peer and checking it](09-choosing-peers.md) →

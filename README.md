@@ -11,7 +11,7 @@
 <p align="center">
   <a href="docs/README.md">Documentation</a> ·
   <a href="docs/03-install.md">Quickstart</a> ·
-  <a href="docs/15-pipeline-cluster.md">GPU Swarms</a> ·
+  <a href="docs/16-pipeline-cluster.md">GPU Swarms</a> ·
   <a href="docs/06-api.md">API Reference</a> ·
   <a href="skills/uswarm/SKILL.md">Agent Skill</a> ·
   <a href="https://github.com/bradAGI/uswarm/releases">Releases</a>
@@ -58,17 +58,17 @@ reply = client.chat.completions.create(
 print(reply.choices[0].message.content)
 ```
 
-The node serves `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings` and Anthropic's `/v1/messages`, with streaming, reasoning, tool calls and images (images go to peers only when the peer allows them). See the [API page](docs/06-api.md) or the [µSwarm agent skill](skills/uswarm/SKILL.md).
+The node serves `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings` and Anthropic's `/v1/messages`, with streaming, reasoning, tool calls and images (images go to peers only when the peer allows them). See the [API page](docs/06-api.md), [Build on µSwarm](docs/07-build-on-uswarm.md) for samples of apps, tools and programs built on a node, or the [µSwarm agent skill](skills/uswarm/SKILL.md).
 
 ---
 
 ## What it does
 
-- **Shares models with peers.** Nodes find each other through the BitTorrent Mainline DHT, Nostr relays, peer exchange and peers remembered from earlier runs, and connect over iroh QUIC. Models are private until you share them, and you can share with invite-only private groups instead of the public network. See [Network](docs/07-network.md) and [Choosing peers](docs/08-choosing-peers.md).
-- **Keeps account in credit.** Peers earn credit by serving and spend it by asking. Each billed request ends with a receipt that both sides sign. Credit is not money. Paying for credit in USDC on Base is optional and off by default. See [Economy](docs/09-economy.md) and [Payments](docs/10-payments.md).
+- **Shares models with peers.** Nodes find each other through the BitTorrent Mainline DHT, Nostr relays, peer exchange and peers remembered from earlier runs, and connect over iroh QUIC. Models are private until you share them, and you can share with invite-only private groups instead of the public network. See [Network](docs/08-network.md) and [Choosing peers](docs/09-choosing-peers.md).
+- **Keeps account in credit.** Peers earn credit by serving and spend it by asking. Each billed request ends with a receipt that both sides sign. Credit is not money. Paying for credit in USDC on Base is optional and off by default. See [Economy](docs/10-economy.md) and [Payments](docs/11-payments.md).
 - **Downloads models.** From peers over QUIC, from Hugging Face over HTTPS, or over BitTorrent with Hugging Face as a web seed. A BitTorrent download of a named repository is checked file by file against Hugging Face's digests before it is kept. See [Getting Started](docs/03-install.md) and the [API page](docs/06-api.md#bittorrent).
-- **Splits a large model across machines.** A pipeline cluster runs contiguous layers of one model on Apple Silicon (MLX), NVIDIA (CUDA) and AMD (ROCm) machines, each downloading only its own layers. In Head-and-Tail Shielded mode, on by default, your machine keeps the first and last layers, so helpers see neither the prompt nor the reply. Measured speeds are in [Pipeline clusters](docs/15-pipeline-cluster.md#measured-benchmarks). A llama.cpp RPC cluster across your own machines is in [Clusters](docs/14-cluster.md).
-- **Checks licenses and content.** A model reaches the public network only when its license is known to allow sharing, or when you override that for a license that does not forbid it; other shared models reach only your groups. Requests from strangers pass a content check first. See [Safety and licenses](docs/11-safety-and-licenses.md).
+- **Splits a large model across machines.** A pipeline cluster runs contiguous layers of one model on Apple Silicon (MLX), NVIDIA (CUDA) and AMD (ROCm) machines, each downloading only its own layers. In Head-and-Tail Shielded mode, on by default, your machine keeps the first and last layers, so helpers see neither the prompt nor the reply. Measured speeds are in [Pipeline clusters](docs/16-pipeline-cluster.md#measured-benchmarks). A llama.cpp RPC cluster across your own machines is in [Clusters](docs/15-cluster.md).
+- **Checks licenses and content.** A model reaches the public network only when its license is known to allow sharing, or when you override that for a license that does not forbid it; other shared models reach only your groups. Requests from strangers pass a content check first. See [Safety and licenses](docs/12-safety-and-licenses.md).
 
 ---
 
@@ -76,10 +76,10 @@ The node serves `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings` and 
 
 | Section | Guides |
 |---|---|
-| **Learn** | [Getting Started](docs/03-install.md) · [Engines & Formats](docs/04-engines.md) · [How It Works](docs/01-how-it-works.md) · [FAQ](docs/19-faq.md) |
-| **Scale & Network** | [GPU Swarms & Pipelines](docs/15-pipeline-cluster.md) · [LAN RPC Clusters](docs/14-cluster.md) · [Discovery & Private Swarms](docs/07-network.md) · [Peer Routing](docs/08-choosing-peers.md) |
-| **Ratio & Safety** | [Swarm Ratio & Accounting](docs/09-economy.md) · [Optional USDC Settlement](docs/10-payments.md) · [Content Checks & Licenses](docs/11-safety-and-licenses.md) |
-| **Reference & Ops** | [API Reference](docs/06-api.md) · [Command Line](docs/05-cli.md) · [Reference](docs/18-reference.md) · [Glossary](docs/02-glossary.md) · [Agent Skill (`SKILL.md`)](skills/uswarm/SKILL.md) · [Settings](docs/16-settings.md) · [Server Deployment](docs/12-server.md) · [Operator's Guide](docs/13-operators.md) · [Development](docs/20-development.md) · [Architecture](docs/21-architecture.md) |
+| **Learn** | [Getting Started](docs/03-install.md) · [Engines & Formats](docs/04-engines.md) · [How It Works](docs/01-how-it-works.md) · [FAQ](docs/20-faq.md) |
+| **Scale & Network** | [GPU Swarms & Pipelines](docs/16-pipeline-cluster.md) · [LAN RPC Clusters](docs/15-cluster.md) · [Discovery & Private Swarms](docs/08-network.md) · [Peer Routing](docs/09-choosing-peers.md) |
+| **Ratio & Safety** | [Swarm Ratio & Accounting](docs/10-economy.md) · [Optional USDC Settlement](docs/11-payments.md) · [Content Checks & Licenses](docs/12-safety-and-licenses.md) |
+| **Reference & Ops** | [API Reference](docs/06-api.md) · [Build on µSwarm](docs/07-build-on-uswarm.md) · [Command Line](docs/05-cli.md) · [Reference](docs/19-reference.md) · [Glossary](docs/02-glossary.md) · [Agent Skill (`SKILL.md`)](skills/uswarm/SKILL.md) · [Settings](docs/17-settings.md) · [Server Deployment](docs/13-server.md) · [Operator's Guide](docs/14-operators.md) · [Development](docs/21-development.md) · [Architecture](docs/22-architecture.md) |
 
 See [docs/README.md](docs/README.md) for the complete documentation map.
 
@@ -87,7 +87,7 @@ See [docs/README.md](docs/README.md) for the complete documentation map.
 
 ## Contributing & Security
 
-- **Contributing:** See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/20-development.md](docs/20-development.md) (`npm test` runs the full suite).
+- **Contributing:** See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/21-development.md](docs/21-development.md) (`npm test` runs the full suite).
 - **Security:** Report vulnerabilities privately via [SECURITY.md](SECURITY.md).
 - **Changes:** See [CHANGELOG.md](CHANGELOG.md). Contributors follow the [code of conduct](CODE_OF_CONDUCT.md). AI tools can start from [llms.txt](llms.txt).
 

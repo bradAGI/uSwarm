@@ -63,4 +63,4 @@ with a 4-byte magic (`PeerNetwork.handleStream`), and model files on the transfe
 
 ---
 
-← [Settings](16-settings.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Reference](18-reference.md) →
+← [Settings](17-settings.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Reference](19-reference.md) →

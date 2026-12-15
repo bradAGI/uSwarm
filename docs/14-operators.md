@@ -57,7 +57,7 @@ Your node sometimes compares a provider's answer with another copy of the model 
 
 ## Model licenses
 
-µSwarm reads the license a model declares, never its name, and for a Hugging Face model without its card on your device asks huggingface.co, sending only the repository's name and revision (`--no-license-lookup` turns this off). A conversion's license is compared with its base model's, and the stricter applies. A license that forbids sharing keeps the model from peers; an unknown one reaches only your groups and is never sold. The verdict can be wrong, and you remain responsible. To state your own terms, write `licenses.json` in the data directory; see [Content check and model licenses](11-safety-and-licenses.md#model-licenses).
+µSwarm reads the license a model declares, never its name, and for a Hugging Face model without its card on your device asks huggingface.co, sending only the repository's name and revision (`--no-license-lookup` turns this off). A conversion's license is compared with its base model's, and the stricter applies. A license that forbids sharing keeps the model from peers; an unknown one reaches only your groups and is never sold. The verdict can be wrong, and you remain responsible. To state your own terms, write `licenses.json` in the data directory; see [Content check and model licenses](12-safety-and-licenses.md#model-licenses).
 
 ## Payments
 
@@ -88,4 +88,4 @@ What it does not do:
 
 ---
 
-← [Run on a server](12-server.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [LAN RPC Clusters (`llama.cpp`)](14-cluster.md) →
+← [Run on a server](13-server.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [LAN RPC Clusters (`llama.cpp`)](15-cluster.md) →

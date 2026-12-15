@@ -45,4 +45,4 @@ A license looked up decides sharing and selling exactly as a declared one does, 
 
 ---
 
-← [Optional USDC Wallet (Base / x402)](10-payments.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Run on a server](12-server.md) →
+← [Optional USDC Wallet (Base / x402)](11-payments.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Run on a server](13-server.md) →

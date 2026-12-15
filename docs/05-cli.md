@@ -55,7 +55,7 @@ fix.
 `uswarm start [options]`, or `uswarm [options]`: with no command, or options alone, uswarm starts a
 node, as it did before it had commands. `uswarm help start` lists every option, grouped as engines
 and sharing, serving peers, credit and prices, payments, network, this node's server, and logging.
-Every option but those of the server and of logging is also a setting ([Settings](16-settings.md)),
+Every option but those of the server and of logging is also a setting ([Settings](17-settings.md)),
 and every switch has a `--no-` form that turns it off again (`--no-peer-images`, `--license-lookup`).
 
 On a terminal, start prints the banner and a summary. When its output goes to a program instead,
@@ -133,7 +133,7 @@ On a terminal the progress is one line, redrawn as it changes; elsewhere it is a
 `uswarm config list | get <key> | set <key> <value> [--url <url>] [--json]`
 
 Reads and changes the node's settings, as the page does, one setting at a time. Every setting is
-in [Settings](16-settings.md); values are as the node keeps them, so amounts of credit are whole
+in [Settings](17-settings.md); values are as the node keeps them, so amounts of credit are whole
 base units (10,000 to a credit).
 
 ```text

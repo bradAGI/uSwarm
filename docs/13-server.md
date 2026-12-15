@@ -159,4 +159,4 @@ To have it start when you sign in, create a task in Task Scheduler that runs tha
 
 ---
 
-← [Content check and model licenses](11-safety-and-licenses.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Running a µSwarm node](13-operators.md) →
+← [Content check and model licenses](12-safety-and-licenses.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Running a µSwarm node](14-operators.md) →

@@ -5,7 +5,7 @@ Payments are **off by default** and completely optional. Free peer credits earne
 When enabled, the **Wallet** view lets a node that runs out of credit with a provider automatically top up credit in **USDC on Base** via [x402](https://docs.x402.org) — directly from your node's wallet to the provider's, with no fee taken by µSwarm.
 
 > [!IMPORTANT]
-> Nothing here is legal or tax advice. Read the [Operator's Guide](13-operators.md) before enabling payments.
+> Nothing here is legal or tax advice. Read the [Operator's Guide](14-operators.md) before enabling payments.
 > **Fixed rate:** `0.01 USDC` = `1 credit` (`10,000` base units; `1` smallest unit of 6-decimal USDC = `1` base unit of credit). Credit is not money, has no cash value, and is never refunded or cashed out.
 
 ---
@@ -50,4 +50,4 @@ Click **Withdraw USDC** in the Wallet screen to transfer earned USDC to any Base
 
 ---
 
-← [Credit, prices and demand](09-economy.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Content check and model licenses](11-safety-and-licenses.md) →
+← [Credit, prices and demand](10-economy.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Content check and model licenses](12-safety-and-licenses.md) →
