@@ -332,6 +332,8 @@ Around every screen (the window frame, in `views/shell/`, and the welcome screen
 
 ## File map
 
+For a plain description of every file in the repository, tests and docs included, see the [repository guide](25-repository-guide.md).
+
 Every file under `src/` (images aside), by folder: its layer, the pattern it follows, and what
 the plan still changes. "Keep" means it already fits.
 

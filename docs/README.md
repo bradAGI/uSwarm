@@ -84,3 +84,4 @@ Work on µSwarm itself.
 | 22 | [Architecture and patterns](22-architecture.md) | The patterns the code follows, the plan that completes them, checklists for the front end, back end and docs, the site map of the page's screens, and every file mapped to its layer and pattern |
 | 23 | [TypeScript migration: findings and plan](23-typescript-migration.md) | How the code moved to TypeScript and to its folders, and why |
 | 24 | [TypeScript version and references](24-typescript-version.md) | Which TypeScript the project uses, and the reference documents behind the choice |
+| 25 | [Repository guide](25-repository-guide.md) | Every file in the repository, by folder, with what it is for, and where to start for common changes |
