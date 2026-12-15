@@ -1,0 +1,117 @@
+// What a model folder holds (layer count, size, repository and revision), how many bytes its weights
+// take at a given quantization, and where a helper finds the snapshot a head asked for.
+
+import { readdir, readFile, realpath, stat } from 'node:fs/promises';
+import { basename, join } from 'node:path';
+
+import { ClusterError } from '../../cluster/cluster-error.ts';
+
+// Extracts `{ repo, revision }` if `dirPath` is inside a standard Hugging Face cache snapshot
+// (`.../models--org--repo/snapshots/<rev>`), else derives a clean local repo id + dir name.
+export async function describeModelDir(dirPath) {
+  const real = await realpath(dirPath);
+  const configPath = join(real, 'config.json');
+  const rawConfig = JSON.parse(await readFile(configPath, 'utf8'));
+  const config = rawConfig.text_config && typeof rawConfig.text_config === 'object' ? rawConfig.text_config : rawConfig;
+  const numLayers = Number(config.num_hidden_layers ?? config.n_layer ?? config.num_layers);
+  if (!Number.isInteger(numLayers) || numLayers < 1) {
+    throw new ClusterError(400, `Model config at ${dirPath} is missing a valid layer count (num_hidden_layers / n_layer)`);
+  }
+  let repo = null;
+  let revision = null;
+  const parts = real.split(/[\\/]/);
+  const snapIdx = parts.lastIndexOf('snapshots');
+  if (snapIdx >= 1 && snapIdx + 1 < parts.length && parts[snapIdx - 1].startsWith('models--')) {
+    repo = parts[snapIdx - 1].slice('models--'.length).replace(/--/g, '/');
+    revision = parts[snapIdx + 1];
+  }
+  let totalBytes = 0;
+  try {
+    const idx = JSON.parse(await readFile(join(real, 'model.safetensors.index.json'), 'utf8'));
+    if (Number(idx?.metadata?.total_size) > 0) totalBytes = Number(idx.metadata.total_size);
+  } catch {}
+  if (!totalBytes) {
+    try {
+      const files = await readdir(real);
+      for (const f of files) {
+        if (f.endsWith('.safetensors')) totalBytes += (await stat(join(real, f))).size;
+      }
+    } catch {}
+  }
+  const modelName = repo || basename(real);
+  const onDiskBits = diskWeightBits(config, rawConfig);
+  const pleVocab = Number(config.ngram_vocab_size_base || 0);
+  const pleDim = Number(config.ple_embed_dim || 0);
+  // Qwen4 / Gemma-style sharded PLE n-gram tables are CPU-offloaded by default (0 GB VRAM).
+  const rawPleBytes = pleVocab > 0 && pleDim > 0 ? Math.round(pleVocab * pleDim * (onDiskBits / 8)) : 0;
+  const offloadedBytes = totalBytes > 0 && rawPleBytes > 0 ? Math.min(rawPleBytes, Math.floor(totalBytes * 0.6)) : 0;
+  const gpuBytes = Math.max(0, totalBytes - offloadedBytes);
+  return { dir: real, repo, revision, modelName, numLayers, hiddenSize: Number(config.hidden_size) || 0, totalBytes, gpuBytes, offloadedBytes, onDiskBits, config, rawConfig };
+}
+
+export function diskWeightBits(config, rawConfig) {
+  const mlxBits = Number(rawConfig?.quantization?.bits || config?.quantization?.bits);
+  if (mlxBits > 0 && mlxBits <= 8) return mlxBits;
+  const qcfg = rawConfig?.quantization_config || config?.quantization_config;
+  if (qcfg && typeof qcfg === 'object') {
+    const method = String(qcfg.quant_method || '').toLowerCase();
+    if (method === 'fp8') return 8;
+    if (method === 'compressed-tensors') {
+      const g0 = qcfg.config_groups && (Object.values(qcfg.config_groups)[0] as any);
+      const bits = Number(g0?.weights?.num_bits);
+      return bits > 0 ? bits : 4;
+    }
+    const bits = Number(qcfg.bits);
+    if (bits > 0 && bits <= 8) return bits;
+  }
+  return 16;
+}
+
+export function effectiveModelBytes(modelInfo, quantizeBits) {
+  // Use GPU-resident weight bytes when available (excludes CPU-offloaded PLE tables that take 0 GB VRAM).
+  const gpuBase = Number(modelInfo?.gpuBytes) > 0 ? Number(modelInfo.gpuBytes) : (Number(modelInfo?.totalBytes) || 0);
+  if (!gpuBase) return 0;
+  const onDisk = diskWeightBits(modelInfo.config, modelInfo.rawConfig);
+  const target = Number(quantizeBits) || 0;
+  if (target > 0 && target < onDisk) {
+    return Math.round(gpuBase * (target / onDisk) * 1.08);
+  }
+  return gpuBase;
+}
+
+// Safely resolves a remote helper's local model directory for `{ repo, revision }`.
+// Never accepts arbitrary paths from a peer: checks only explicitly allowed local roots.
+export async function resolveHelperModelDir({ repo, revision, configuredDir, modelsDir, hfCacheDir }) {
+  const candidates = [];
+  if (configuredDir) candidates.push(configuredDir);
+  if (repo && revision && /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(repo) && /^[A-Za-z0-9._-]+$/.test(revision)) {
+    const safeRepoDir = `models--${repo.replace('/', '--')}`;
+    const flatRepo = repo.replace('/', '--');
+    const resolveRef = async base => {
+      try {
+        const ref = (await readFile(join(base, safeRepoDir, 'refs', revision), 'utf8')).trim();
+        if (/^[A-Za-z0-9._-]+$/.test(ref)) candidates.push(join(base, safeRepoDir, 'snapshots', ref));
+      } catch {}
+    };
+    if (hfCacheDir) {
+      candidates.push(join(hfCacheDir, safeRepoDir, 'snapshots', revision));
+      await resolveRef(hfCacheDir);
+    }
+    if (modelsDir) {
+      candidates.push(join(modelsDir, 'pipeline-shards', flatRepo, revision));
+      candidates.push(join(modelsDir, safeRepoDir, 'snapshots', revision));
+      await resolveRef(modelsDir);
+      candidates.push(join(modelsDir, flatRepo));
+      candidates.push(join(modelsDir, basename(repo)));
+    }
+  }
+  for (const cand of candidates) {
+    try {
+      const info = await describeModelDir(cand);
+      if (repo && info.repo && info.repo !== repo) continue;
+      if (revision && revision !== 'main' && info.revision && info.revision !== revision) continue;
+      return info;
+    } catch {}
+  }
+  throw new ClusterError(404, `Matching model snapshot (${repo ?? 'local'}${revision ? `@${revision.slice(0, 8)}` : ''}) not found on this helper`);
+}

@@ -1,4 +1,3 @@
-.ralph/
 .claude/
 node_modules/
 dist/
@@ -8,3 +7,11 @@ __pycache__/
 *.pyc
 .DS_Store
 docs/api-reference.html
+.venv/
+
+# Loupe's local design workspace: the brief, its references (third-party screenshots) and runs
+.loupe/
+.claude/loupe.json
+
+# The llama.cpp build npm run test:setup downloads for the tests
+.test-engines/

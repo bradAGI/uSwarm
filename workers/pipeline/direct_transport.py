@@ -3,13 +3,13 @@
 Eliminates Node.js IPC and @number0/iroh JS Array<number> serialization overhead on LAN,
 Thunderbolt, and direct-IP WAN links while maintaining full end-to-end encryption:
   - Each stage generates a fresh ephemeral ECDSA P-256 X.509 certificate and 256-bit
-    authentication token, returning `(port, cert_sha256, auth_token)` over Sidecar's
+    authentication token, returning `(port, cert_sha256, auth_token)` over µSwarm's
     already-authenticated P-256 iroh QUIC control channel.
   - Upstream stage connects directly over TCP (`TCP_NODELAY`, 4 MB buffers) wrapped in
     OpenSSL TLS 1.3 / 1.2, strictly pins the peer's exact DER SHA-256 fingerprint, and
     verifies the constant-time HMAC auth token before forwarding any binary frames.
   - If direct TCP is blocked (NAT / relay / missing openssl), connection fails fast
-    (400 ms) and Sidecar transparently falls back to its iroh QUIC tensor stream.
+    (400 ms) and µSwarm transparently falls back to its iroh QUIC tensor stream.
 """
 
 from __future__ import annotations

@@ -1,57 +1,68 @@
 # Changelog
 
-All notable changes to µSwarm (formerly Sidecar) are recorded here.
+All notable changes to µSwarm are recorded here.
 
 The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Wire-protocol versions (`sidecar_v9`), receipt versions and disclosure versions change on their own schedule and are noted where they change.
 
 ## [Unreleased]
 
-### Changed
-- **Node.js 22.18 or newer is required** (was 22). Node 22.18+ and Electron 45 run TypeScript files by stripping their types, so there is still no build step. `scripts/install.sh` now checks the minor version too.
-- **The code is organized in folders by domain:**
-  - `server/` has `config`, `facade`, `http`, `engines`, `models`, `network`, `economy`, `payments`, `safety`, `transfer`, `cluster`, `pipeline` and `system`.
-  - `lib/` has `protocol`, `economy`, `models` and `ui`.
-  - `desktop/` has `lifecycle`, `window`, `system`, `menus` and `updates`.
-- **Each file is named after what it holds**, and every error class ends in `Error`. The conventions are in `docs/typescript-migration.md` and `AGENTS.md`.
-- **Entry points and names:**
-  - The command-line entry point is `server/cli.ts` (was `server/node.js`). The installer still runs the `server/node.js` of older releases.
-  - The facade class `Sidecar` is now `NodeFacade`, `startSidecar` is `startApp`, and `PirateFaceManager` is `TorrentIndex`.
-  - The package is named `uswarm`.
-  - The desktop app keeps using an existing `sidecar` data folder (run from source, and packaged builds whose app.asar still named the package `sidecar`) unless the new folder already holds an identity, so no identity, ledger or chat is lost.
-- **Page files moved, and their URLs with them:**
-  - The `lib/` files the page loads are served at their new paths (for example `/lib/ui/markdown.ts`).
-  - The page's images moved to `/images/`.
-- **The desktop shell is split by concern.** `desktop/main.ts` is now only the composition root.
+### Upgrading
+- **Node.js 22.18 or newer** is required (was 22): the code is TypeScript, run by stripping types with no build step. `scripts/install.sh` checks the minor version.
+- **The headless installer installs as `uswarm`.** Run the new installer as you ran the old one: it installs the `uswarm` command, `uswarm.service` (or the launchd agent `app.uswarm.node`), `/opt/uswarm` or `~/.local/share/uswarm` and `/etc/uswarm/uswarm.env` or `~/.config/uswarm/uswarm.env`, then stops `sidecar`, moves its options file unchanged and removes the old files through their manifest. `sidecar` stays as a command that runs `uswarm`, and `--uninstall` removes both ([Moving an install from the name sidecar](docs/13-server.md#moving-an-install-from-the-name-sidecar)).
+- **The data directory keeps its name** (`/var/lib/sidecar`, `~/.sidecar`, and the `sidecar` account of a machine-wide install), since it holds the identity and the credit ledger.
+- **Environment variables keep their `SIDECAR_` names.** The installer's launcher also reads each one spelled `USWARM_`, which wins where both are set.
+- **The desktop app keeps an existing `sidecar` data folder** unless the new folder already holds an identity, so no identity, ledger or chat is lost; a profile given with `--user-data-dir` always wins.
+- **Errors of `/api/*` are Problem Details** (`application/problem+json`, RFC 9457) with a stable `code`. The OpenAI-style `error` object is still in the body, with the same message, so existing clients keep working; `/v1/*` and the keyed listener are unchanged ([Errors](docs/06-api.md#errors)).
+- **`startApp()` resolves to `{ facade, url, close }`.** `sidecar` is a deprecated alias of `facade`.
+- **From source, the entry point is `src/server/cli.ts`** (was `server/node.js`); `npm start` runs it.
+- **The payments disclosure changed** (version `2026-12-14.1`): an owner who accepted the earlier text accepts it again before payments can be switched on.
 
 ### Added
-- **The whole codebase is TypeScript**:
-  - Covers the node, the desktop app, the shared `lib/`, the page and the tests.
-  - Uses TypeScript 7.0.
-  - `npm run typecheck` reports zero errors, and CI runs it.
-  - Still no build step: Node 22.18+ and Electron strip types, and the node serves the page's `.ts` files with their types stripped.
-  - `docs/typescript-migration.md` and `docs/typescript-version.md` record how it was done.
-- **The page is split into layers** a front-end framework can take over one at a time: `node-api/`, `store/` and `views/` (`public/README.md`).
-- **Repository housekeeping:**
-  - `.editorconfig`, `.gitattributes` (LF everywhere) and `.nvmrc`.
-  - Issue and pull request templates, and Dependabot.
-  - `CODE_OF_CONDUCT.md` and this changelog.
-  - `llms.txt` for AI tools.
-- **Page assets:** the node serves `robots.txt` (disallow all), a web app manifest, `favicon.ico`, `apple-touch-icon.png` and 192/512 px icons.
+- **`npm test` passes on any machine, and `npm run test:doctor` says what it skips.** A test that needs a piece the machine lacks (llama.cpp's programs, Python with numpy, Hardhat's EDR binary, Playwright's Chromium, symbolic links, a POSIX system) is skipped with the reason instead of failing (`tests/support/requirements.ts`). Tests that only need an engine serving the fixture run against `tests/support/engines/gguf-engine.ts` where `llama-server` is missing, and the tests' Nostr relay keeps its events in memory where `better-sqlite3` has no build. Tests that assumed POSIX paths, `sh`, or the developer's own LM Studio folder now run on Windows too ([Development](docs/21-development.md#optional-pieces-and-skipped-tests)).
+- **Desktop installers for every platform**, each showing the MIT license and terms of use first ([Getting Started](docs/03-install.md#desktop-app-recommended)):
+  - Windows x64 and arm64: an assisted installer, for you alone or (with an administrator) for everyone, with a choice of folder and µSwarm shortcuts; and a portable `.zip`. Uninstalling keeps your data folder.
+  - macOS (Apple Silicon): a `.dmg` and a `.pkg`.
+  - Linux x64 and arm64: `.deb`, `.rpm` and `.tar.gz` beside the AppImage, with a menu entry, the `uswarm://` and `magnet:` link handlers and the `uswarm-desktop` command.
+  - Builds are signed, and Mac builds notarized, when the repository holds the signing secrets; otherwise Getting Started says how to get past the SmartScreen and Gatekeeper warnings.
+- **Commands for the `uswarm` CLI** ([docs/05-cli.md](docs/05-cli.md)): `start`, `status`, `models` (`share`, `unshare`, `pull`, `delete`), `chat`, `config` (`list`, `get`, `set`), `keys` (`list`, `create`, `revoke`), `doctor`, `version` and `help`. They reach a running node over its HTTP API (`--url`, `--json`, `USWARM_CONTROL_TOKEN`); secrets are read from stdin and shown masked. On a terminal `start` prints a banner and where the page and APIs are; for programs its first line is still the JSON `ready` object.
+- **`GET /healthz` and `GET /readyz`** for load balancers and containers, which need no control token and name nothing private; the container image's health check calls `/healthz` ([Health checks](docs/13-server.md#health-checks)).
+- **`GET /metrics`**, Prometheus text named by OpenTelemetry's conventions (requests, durations, tokens, credit in base units, peers, engines, readiness), and **named events on `/api/events`** (`peer.connected`, `engine.up`, `download.finished`, `request.served` and others) beside the state ([Metrics](docs/06-api.md#metrics)).
+- **Logs with levels and JSON lines** (`--log-level`, `--log-format`, `startApp({ logger })`), all to stderr, and an `x-request-id` on every HTTP answer that errors and log lines name ([Logs](docs/13-server.md#logs)).
+- **A typed client for the HTTP API**, `src/shared/protocol/api-client.ts`, generated from `docs/openapi.yaml` (`npm run api:client`), and the node's state typed once as `NodeState`; the CLI and the page call the node through it ([Typed client](docs/06-api.md#typed-client)).
+- **Documentation:** numbered pages in reading order with a glossary ([docs/02-glossary.md](docs/02-glossary.md)), a reference page listing every environment variable, port and versioning rule ([docs/19-reference.md](docs/19-reference.md)), a [Build on µSwarm](docs/07-build-on-uswarm.md) guide, the [peer protocol](docs/18-protocol.md), a [repository guide](docs/25-repository-guide.md), an OpenAPI spec that describes every operation and field, the API reference published on GitHub Pages, `llms.txt` for AI tools, and `AGENTS.md`, the one guide for coding agents. Tests keep the docs, the spec and the server in step.
+- **`npm run test:setup`** downloads the llama.cpp build the tests run, pinned by release and SHA-256, so the tests need no `llama-server` installed; CI uses the same pin ([Running tests](docs/21-development.md#running-tests)).
+- The page serves `robots.txt` (disallow all), a web app manifest and its icons.
+
+### Changed
+- **The page names prices and balances in credits.** Labels that said "Ratio cost", "Ratio / M" or "ratio units" now say price or credits; "swarm ratio" names only credits shared against credits used.
+- **Downloads and update checks name the app as `uSwarm/<version>`**, and messages, the managed engine's label ("µSwarm managed") and the payments disclosure say µSwarm.
+- **The page's files are served from new paths**: the shared modules under `/shared/` and images under `/images/`. Nothing on the wire, on disk or in `localStorage` changed.
+- **Dependencies:** js-yaml 5, viem 2.58.13, x402 2.34, ws 8.23.2, Electron 45.7, Playwright 1.66. Packages that run install scripts are approved by name and version in `allowScripts`.
+- **Internal:** the codebase is TypeScript with `npm run typecheck` at zero errors in CI; code is in `src/` in folders by domain, files are named after what they hold, the page is split into layers and its styles into layered stylesheets, the HTTP routes are split by tag, and the test suite has one file per module with real waits instead of sleeps. Nothing a client sees changed beyond what is listed here.
 
 ### Removed
 - The stale `skills/sidecar/` copy of the agent skill (use `skills/uswarm/`).
+- Dead code, including the unused hybrid topology planner.
 
 ### Fixed
-- The desktop app's legacy-data-folder fallback no longer overrides a profile given with `--user-data-dir`.
+- **Installing `llama-server` from the app works again.** llama.cpp's "latest" release carries no binaries; the managed engine now takes the newest numbered release with a build for this machine, still checked against GitHub's SHA-256.
+- **GPU Pool:** AMD ROCm GPUs are detected without `rocminfo` (from `/dev/kfd` and sysfs), several AMD or NVIDIA GPUs in one machine are counted with their VRAM, FP8 is used only on GPUs that support it (gfx94x, gfx95x, gfx12xx), and helpers no longer stay busy after a model is switched or stopped.
+- **Desktop icons:** Windows shows µSwarm's name and icon in the taskbar and notifications (the app id is `io.uswarm.desktop`), the Windows tray icon is sharp at every scale, and Linux gets a high-density tray icon.
+- **The desktop app launches on Windows** from a repository path with a trailing backslash.
+- **The command line:** every switch can undo a saved choice (`--no-share-new-models`, `--license-lookup`, `--no-peer-images`, `--public-network`); numbers must be plain decimals (`0x10`, `1e3` and empty values are refused); an empty `SIDECAR_ENGINE_KEYS` no longer stops the node; Ctrl-C during start-up shuts down cleanly, and twice exits at once.
+- **Errors:** Anthropic-style errors carry `code` and `retry_max_tokens` when credit runs out, as OpenAI-style ones did; a failure to set up the pipeline environment keeps its status instead of becoming a 500.
+- **The container image includes `workers/`**, which the GPU Pool needs.
+- **Large downloads no longer leak listeners** when the disk falls behind.
+- **The pairing controls name the code's real format** (8 characters, `XXXX-XXXX`), not "6-digit".
+- **Docs that disagreed with the code**, including 23 settings missing from the settings page and three wrong defaults, routes missing from the API page, the agent skill's routing order, and the spec's types for the disclosure version and discover sorts.
+- **A node whose DHT port Windows keeps for itself starts.** A node's DHT port is derived from its identity, and one that fell in a range Windows reserves (`netsh int ipv4 show excludedportrange protocol=udp`) stopped the node with `bind EACCES`; it now takes another port, as it already did for a port in use.
 
 ### Security
-- **BitTorrent downloads were never checked by SHA-256.** The list of expected digests was created empty and never filled, so any torrent the magnet index pointed at was accepted, despite what the docs said.
-- **A download that names a repository is now checked file by file** against Hugging Face's own digests, at the commit the index pins for that torrent:
-  - files kept in LFS by their SHA-256;
-  - configs and tokenizers by their git blob id.
-- **What is refused:** a file that differs, or that the repository does not hold, stops the download before anything reaches `models_dir`.
-- **When the hub can't be asked,** the repository is not downloaded at all.
-- **A pasted magnet that names no repository** can only be checked by BitTorrent's piece hashes. Downloads now report this as `verified: null`, against `"huggingface"` for verified ones.
+- **The control API needs a token from other machines.** With `--host 0.0.0.0`, as in the container image, anyone who reached the port could claim `Host: localhost` and take the wallet's recovery key or withdraw. A request from another machine now needs the control token (`control-token` in the data directory, printed at start), as a bearer token or through `/?token=<token>`; requests from this machine work as before.
+- **BitTorrent downloads are verified.** The list of expected digests was never filled, so any torrent was accepted. A download that names a repository is now checked file by file against Hugging Face's digests at the pinned commit (LFS files by SHA-256, others by git blob id), and a file that differs or that the repository does not hold stops it before anything reaches `models_dir`; a repository the hub cannot answer for is not downloaded. A pasted magnet with no repository is checked only by BitTorrent's piece hashes and reported `verified: null`.
+- **One loopback check.** Three copies disagreed (one took `127.0.0.1.evil` as loopback); the control listener, the swarm, the release downloads and the desktop updater now share `isLoopbackAddress`.
+- **Release downloads** of the managed `llama-server` and the pipeline's `uv` follow redirects only to GitHub's own hosts and keep a file only when it matches the release's SHA-256.
+- **The RPC URL no longer leaks** in a failed withdrawal's error; it often holds the provider's key.
 
 ## [3.2.0] - 2026-12-14
 
@@ -101,7 +112,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - **Model formats:** Kimi K2 block-FP8 and K2.5 INT4 checkpoint loading.
 
 ### Changed
-- The project is renamed from Sidecar to µSwarm, and the repository URLs point to `bradAGI/uswarm`.
+- The repository URLs point to `bradAGI/uswarm`.
 - The crypto wallet is hidden by default; usage is governed by a free swarm ratio.
 
 ### Fixed

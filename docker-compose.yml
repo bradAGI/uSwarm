@@ -2,7 +2,8 @@ services:
   sidecar:
     build: .
     ports:
-      # Published on loopback only: the API has no authentication.
+      # Published on loopback only. Requests through Docker's gateway need the control token
+      # that the node prints at start (`docker compose logs`): open the /?token=... address once.
       - "127.0.0.1:${PORT:-8001}:8000"
     volumes:
       # The identity key, settings and ledger outlive the container.
@@ -17,8 +18,9 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-    # Options of `node server/cli.ts --help`, added to the image's own, for example:
+    # Options of `node src/server/cli.ts --help`, added to the image's own, for example:
     # command: ["--engine", "http://host.docker.internal:11434/v1", "--share", "qwen2.5:0.5b"]
+    # The image's HEALTHCHECK asks GET /healthz; GET /readyz says whether the node can serve (docs/13-server.md).
     restart: unless-stopped
 
 volumes:

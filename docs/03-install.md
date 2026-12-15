@@ -1,0 +1,146 @@
+# Install
+
+µSwarm runs on macOS (Apple Silicon), Linux (x64, arm64) and Windows (x64, arm64). Intel Macs are
+not supported: the transport, [iroh](https://www.iroh.computer), ships no `x86_64` macOS build.
+
+Some names are spelled `sidecar` because they name data or cross the wire, and they never change: the
+`~/.sidecar` data directory, the `SIDECAR_*` environment variables, the Docker volume
+`sidecar-data`. File and app names are spelled `uSwarm` (`uSwarm.app`, `uSwarm-<version>-...`).
+
+## Desktop app (recommended)
+
+Download the file for your platform from
+[GitHub Releases](https://github.com/bradAGI/uswarm/releases). `SHA256SUMS.txt` beside the files
+checks a download: `sha256sum -c SHA256SUMS.txt --ignore-missing`. The Windows installer, the
+`.dmg` and the `.pkg` show the license and terms of use first.
+
+| Platform | File | Installs to |
+|---|---|---|
+| Windows (x64, arm64) | `uSwarm-<version>-win-<arch>.exe` (installer) or `.zip` (portable) | Your user folder, or Program Files for every user |
+| macOS (Apple Silicon) | `uSwarm-<version>-mac-arm64.dmg`, `.pkg` or `.zip` | `/Applications` |
+| Linux (x64, arm64) | `.deb`, `.rpm`, `.AppImage` or `.tar.gz` | `/opt/uSwarm` for the packages; anywhere for the others |
+
+Releases are unsigned unless the project has added signing certificates (the Mac app is ad-hoc
+signed), so Windows and macOS warn on first launch.
+
+**Windows.** Run the `.exe`. If SmartScreen says *Windows protected your PC*, choose **More info →
+Run anyway**. **Only for me** installs into your user folder; **Anyone who uses this computer**
+installs into Program Files and asks for administrator approval. The installer adds a desktop
+shortcut and a Start Menu entry. The portable `.zip` installs nothing: unpack it and run
+`uSwarm.exe`. Uninstall from Settings → Apps → Installed apps → **µSwarm**.
+
+**macOS.** Drag **uSwarm** from the `.dmg` onto **Applications**, or run the `.pkg`. The first launch
+is blocked ("Apple cannot check it" or "is damaged"). Control-click **uSwarm** in Applications and
+choose **Open**, or choose **Open Anyway** in System Settings → Privacy & Security, or run
+`xattr -dr com.apple.quarantine /Applications/uSwarm.app`. Uninstall by quitting µSwarm and moving
+the app to the Bin.
+
+**Linux.** `sudo apt install ./uSwarm-<version>-linux-<arch>.deb`, or
+`sudo dnf install ./uSwarm-<version>-linux-<arch>.rpm`, or `chmod +x` the AppImage and run it, or
+unpack the `.tar.gz` and run `uswarm-desktop`. The packages add the `uswarm-desktop` command
+(named so it never shadows a headless node's `uswarm`) and the `uswarm://` and `magnet:` link
+handlers. Uninstall with `sudo apt remove uswarm` or `sudo dnf remove uswarm`.
+
+### Data folder
+
+The app keeps the node's identity key, settings, credit ledger, receipts and wallet in its data
+folder, never in the install folder. Uninstalling never removes it; delete it yourself to start
+over. The files in it are listed in [Settings](17-settings.md).
+
+| Platform | Data folder |
+|---|---|
+| Windows | `%APPDATA%\uswarm` |
+| macOS | `~/Library/Application Support/uswarm` |
+| Linux | `~/.config/uswarm` |
+
+An app upgraded from an earlier version keeps using its `sidecar` folder beside it, as long as the `uswarm`
+folder holds no identity. A headless node keeps its data in `~/.sidecar`, or `/var/lib/sidecar` for
+a system-wide server install.
+
+## From source
+
+Node.js 22.18 or newer runs the `.ts` files directly; there is no build step.
+
+```bash
+git clone https://github.com/bradAGI/uswarm.git
+cd uswarm
+npm ci
+npm run desktop                                   # the desktop app, on http://127.0.0.1:47600
+npm start -- --engine http://localhost:8080/v1    # a headless node, on http://127.0.0.1:8000
+```
+
+The `uswarm` commands are in [The command line](05-cli.md).
+
+## Docker
+
+```bash
+docker compose up -d --build                      # the page and API on http://localhost:8001
+```
+
+- The port is published on loopback only; set another with `PORT=8002 docker compose up -d`.
+- Open the `/?token=…` address from `docker compose logs` once: requests through Docker's gateway
+  need the control token ([Authentication](06-api.md#authentication)).
+- The identity, settings and ledger live in the `sidecar-data` volume. Keep it.
+- The container is read-only, with every capability dropped.
+- Reach an engine on the host at `http://host.docker.internal:<port>/v1`. Pass options such as
+  `--engine` and `--share` in `command` in `docker-compose.yml`.
+
+## Server
+
+`scripts/install.sh` installs a headless node on Linux or macOS as the `uswarm` command and service
+([Run on a server](13-server.md)). Until the next release is tagged, its default is v3.2.0, which
+installs the `sidecar` command; `--ref main` installs the current code as `uswarm`.
+
+## First engine and model
+
+On first launch the chat lists three steps: **Connect an engine** (or **Download a model** when the
+managed llama-server is installed), **Choose what to share** and **Meet peers**.
+
+1. **An engine.** Settings → Engines lists engines found running on this machine, installs a managed
+   llama-server, and takes any OpenAI-compatible URL with an optional key
+   ([Engines](04-engines.md)). A device with no model at all is offered a starter: the Models view
+   starts Ollama if it is installed and pulls a small model under a permissive license.
+2. **A model.** **Get Models** searches peers, the magnet index and Hugging Face, filtered by source
+   and format. A download comes from peers over QUIC, over BitTorrent, or from Hugging Face over
+   HTTPS, and is saved to `models_dir` (`<data folder>/models` by default). What is checked on the
+   way is in [Safety and licenses](12-safety-and-licenses.md).
+3. **Sharing.** Every model starts private. Tick **Sharing** on its row to offer it to peers
+   ([How it works](01-how-it-works.md#sharing-and-credit)).
+
+## Background and tray
+
+Closing the window keeps the node running in the menu bar (macOS) or tray (Windows, Linux). The tray
+menu shows the peer count and sharing status, and offers **Open µSwarm**, **Pause sharing** (or
+**Share now**, **Resume sharing**, **Follow the sharing rules again**), **Check for updates** and
+**Quit**. Linux desktops without a tray have the same items under the **Node** menu.
+
+Settings → Network & sharing holds two rules:
+
+- **Only while I am away:** serve peers only after `idle_minutes` (10 by default) without keyboard or
+  mouse input, or while the screen is locked.
+- **Only on AC power:** never serve peers on battery.
+
+While sharing is paused or held by a rule, requests under way finish, new peer requests are refused
+as busy so the asker moves on, and your own chats are unaffected. Settings → General has **Start at
+login**, which opens µSwarm in the menu bar or tray without a window.
+
+## Updates
+
+**Check and download updates automatically** (Settings → General, `auto_update`) is off by default,
+until release builds are signed. When it is on, an installed app checks GitHub Releases at launch
+and every four hours; **Check for updates** in the tray checks at once either way.
+
+- **Windows x64 and the Linux AppImage:** electron-updater downloads the update in the background and installs it
+  on quit or **Restart to update**.
+- **macOS:** the app checks the download's SHA-512 against `latest-mac.yml`, then replaces itself on
+  restart.
+- **Windows arm64:** install new releases by hand; the published update feed is the x64 build's.
+- **Portable `.zip`, `.tar.gz`, from source, Docker:** update by hand (`git pull`, a rebuilt image).
+
+Building installers and releases is in [Development](21-development.md#releases-and-installers).
+
+<!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
+
+---
+
+← [Glossary](02-glossary.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Engines and model formats](04-engines.md) →

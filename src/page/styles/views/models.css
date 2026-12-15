@@ -1,0 +1,38 @@
+/* The Library view (Models): its filters, the first-model panels, the engines table and the
+   torrent speed caps. */
+@layer views {
+  /* Full-width 2-panel onboarding when no local model is running yet. */
+  #models-empty { max-width: none; padding: 24px 16px; }
+  #models-empty[data-starter="true"] { display: flex; flex-direction: column; padding: 0; }
+  .setup-workspace { display: flex; flex-direction: column; width: 100%; }
+  .setup-panel { display: flex; flex-direction: column; border-bottom: 1px solid var(--border); background: var(--bg-surface); }
+  .panel-strip { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 3px 10px; background: var(--bg-raised); border-bottom: 1px solid var(--border); font-size: var(--text-12); }
+  .panel-strip strong { font: 600 var(--text-11) var(--sans); letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-primary); }
+  .panel-strip .muted { font-size: var(--text-12); }
+  .form .panel-strip select, .panel-strip select { width: auto; height: 22px; padding: 0 22px 0 6px; border: 1px solid var(--border-active); border-radius: 2px; background: var(--bg-surface); color: var(--text-primary); font-size: var(--text-11-5); line-height: 20px; max-width: 280px; }
+  .panel-num { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 2px; background: var(--select); color: var(--on-accent); font: 700 var(--text-11)/1 var(--mono); flex: none; }
+  .panel-num[data-done="true"] { background: var(--green); }
+  .panel-empty { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 12px; color: var(--text-secondary); font-size: var(--text-12-5); }
+  .panel-empty-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .engine-table th.col-action, .engine-table td.col-action { width: 176px; max-width: none; text-align: right; }
+  .engine-table td.col-action .btn { min-width: 74px; justify-content: center; }
+  .engine-table td.col-status { width: 220px; max-width: 240px; }
+  .engine-table td.col-models { width: 72px; }
+  .engine-table td.col-addr { width: 190px; }
+  .engine-table .engine-name { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--text-primary); }
+  .engine-table .engine-sub { margin-left: 6px; font-size: var(--text-11-5); font-weight: 400; color: var(--text-muted); }
+  .engine-card-wrap { grid-column: 1 / -1; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--bg-surface); }
+  .starter-action { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+  /* Library filter strip at the top of the Library view. */
+  .strip.model-filters { display: flex; align-items: center; gap: 8px; background: var(--bg-raised); padding: 5px 10px; }
+  @media (max-width: 700px) {
+    .strip.model-filters { display: flex; }
+  }
+  /* The torrent speed caps in a model's details, and their dialog. */
+  #torrent-dl-limit, #torrent-ul-limit { width: 88px; }
+  .torrent-limits__intro { margin: 0 0 var(--space-6); }
+  .torrent-limits__fields { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-6); margin-bottom: var(--space-7); }
+  #m-tor-err { margin: 0 0 var(--space-5); }
+  /* The starter's error, under its panels. */
+  .starter-error { padding: var(--space-3) var(--space-6); }
+}

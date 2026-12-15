@@ -9,7 +9,8 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
     ignore:
-      # @types/node must track the minimum Node major in package.json engines (>=22.18).
+      # Node's types stay at the oldest Node the node supports (engines.node, 22.18), so they never
+      # offer an API it lacks: see docs/24-typescript-version.md.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
       # solc 0.9+ breaks pragma solidity ^0.8.20 in tests/fixtures/UsdcLikeToken.sol.

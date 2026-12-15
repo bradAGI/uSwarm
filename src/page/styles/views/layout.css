@@ -1,0 +1,13 @@
+/* How the views sit in the window: per-view overrides of the shell, and the narrow-window
+   layout, which comes last so that it wins. */
+@layer views {
+  #view-models > .scroll, #view-swarms > .scroll, #view-pool > .scroll, #view-peers .scroll, #view-discover > .scroll { background: var(--bg-surface); }
+  @media (max-width: 700px) {
+    #toolbar .btn:not(.labeled) span, #nav h3, #nav button.sub, #nav .long, .wide { display: none; }
+    /* The list and its details scroll as one, the details under the list, so names get the whole width. */
+    #view-models, #view-peers { overflow-y: auto; }
+    #view-models > .scroll, #view-models .pane .scroll, #view-peers > .scroll, #view-peers .pane .scroll { flex: none; overflow: visible; }
+    #view-models .pane, #view-peers .pane { height: auto !important; min-height: 0; }
+    td.name { white-space: normal; overflow-wrap: anywhere; }
+  }
+}

@@ -1,0 +1,26 @@
+/* Segmented controls: the share box and the inline segmented choices. */
+@layer components {
+  /* A share box and inline 3-way segmented control (Off / Swarms / Public, Off / My machines / Public swarm). */
+  .share { display: flex; align-items: center; gap: 8px; }
+  .share input { flex: none; width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
+  .share-seg { display: inline-flex; border: 1px solid var(--border-active); border-radius: 3px; overflow: hidden; background: var(--bg-raised); vertical-align: middle; }
+  .share-seg button { height: 21px; padding: 0 7px; border: 0; border-right: 1px solid var(--border); background: transparent; color: var(--text-secondary); font: 500 var(--text-11)/1 var(--sans); cursor: pointer; white-space: nowrap; }
+  .share-seg button:last-child { border-right: 0; }
+  .share-seg button:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
+  .share-seg button:disabled { opacity: 0.4; cursor: default; }
+  .share-seg button[aria-pressed="true"] { background: var(--bg-surface); color: var(--text-primary); font-weight: 600; }
+  .share-seg button[aria-pressed="true"][data-tone="ok"] { background: var(--green-soft); color: var(--green); font-weight: 650; }
+  .share-seg button[aria-pressed="true"][data-tone="peer"] { background: var(--accent-glow); color: var(--accent); font-weight: 650; }
+  .share-seg button[aria-pressed="true"][data-tone="warn"] { background: var(--orange-soft); color: var(--orange); font-weight: 650; }
+  tbody tr[aria-selected="true"] .share-seg { border-color: color-mix(in srgb, var(--on-accent) 45%, transparent); background: color-mix(in srgb, var(--on-accent) 12%, transparent); }
+  tbody tr[aria-selected="true"] .share-seg button { color: color-mix(in srgb, var(--on-accent) 85%, transparent); border-right-color: color-mix(in srgb, var(--on-accent) 30%, transparent); }
+  tbody tr[aria-selected="true"] .share-seg button[aria-pressed="true"] { background: var(--on-accent); color: var(--select); }
+  .strip.model-filters .segmented button[data-alert="true"] { color: var(--red); }
+  .strip.model-filters .segmented button[data-alert="true"][aria-pressed="true"] { background: var(--red-soft); color: var(--red); }
+  .segmented { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+  .segmented button { height: 26px; padding: 0 10px; border: 0; border-right: 1px solid var(--border); background: var(--bg-surface); color: var(--text-secondary); font-weight: 500; cursor: pointer; }
+  .segmented button:last-child { border-right: 0; }
+  .segmented button[aria-pressed="true"], .segmented button[aria-selected="true"] { background: var(--accent-glow); color: var(--accent); font-weight: 600; }
+  #toolbar .segmented { height: 26px; border-color: var(--border-active); }
+  #toolbar .segmented button { height: 24px; padding: 0 10px; font-size: var(--text-12); }
+}

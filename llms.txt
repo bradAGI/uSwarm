@@ -1,47 +1,56 @@
 # µSwarm
 
-> µSwarm (formerly Sidecar) is an open-source peer-to-peer client for open-weight AI models. A node runs no model itself: it connects the inference engines you already run (llama-server, Ollama, MLX, vLLM, LM Studio, radiance), joins a peer network over iroh QUIC, and answers OpenAI- and Anthropic-compatible APIs on localhost. A request is answered by a local engine when it holds the model, otherwise by the best peer, with usage counted in credits backed by signed receipts. It also distributes models over BitTorrent and pools GPUs across machines (Apple MLX, NVIDIA CUDA, AMD ROCm) for pipeline-parallel inference.
+> µSwarm is an open-source peer-to-peer client for open-weight AI models. It is not an inference engine: a node drives the engines you run (llama-server, Ollama, MLX, vLLM, LM Studio, radiance), and can start llama-server, Ollama or GPU Pool workers for you. It joins a peer network over iroh QUIC and answers OpenAI- and Anthropic-compatible APIs on localhost. A request is answered by a local engine when it holds the model, otherwise by the best peer, with usage counted in credits backed by signed receipts. It also downloads models over BitTorrent and splits one model by layers across machines' GPUs (GPU Pool).
 
 Key facts for working with this repository:
 
-- Node.js 22.18+, ES modules, no build step: `.ts` files run by type stripping (TypeScript 7, `npm run typecheck`). `npm start` runs the CLI node (UI and API on :8000); `npm run desktop` runs the Electron app (:47600).
-- Layout: `server/` (the node, in domain folders), `lib/` (pure logic shared with the page: `protocol/`, `economy/`, `models/`, `ui/`), `public/` (the page), `desktop/` (Electron shell), `workers/pipeline/` (Python GPU workers), `tests/js/` (node:test suites).
+- Node.js 22.18+, ES modules, no build step: `.ts` files run by type stripping (TypeScript 7, `npm run typecheck`). `npm start` runs the CLI node (page and API on :8000); `npm run desktop` runs the Electron app (:47600). `npm run test:setup` fetches the engines the tests use.
+- Layout: `src/server/` (the node, in domain folders), `src/shared/` (pure logic shared with the page: `protocol/`, `economy/`, `models/`, `ui/`), `src/page/` (the page), `src/desktop/` (Electron shell), `workers/pipeline/` (Python GPU workers), `tests/` (node:test suites laid out like `src/`).
 - Conventions: a file is named after its main export in kebab-case, error classes end in `Error`, exports are named. Strings that cross the wire or derive keys (`sidecar_v9`, `'sidecar iroh key'`) never change.
-- `AGENTS.md` holds the invariants every change must keep (billing, receipts, routing, licenses, privacy). Read it before changing behaviour.
+- One typed client for the HTTP API, `src/shared/protocol/api-client.ts` (`ApiClient`, a method per `operationId`), is generated from `docs/openapi.yaml` by `npm run api:client` and committed; the state it and the node share is `NodeState` in `src/shared/protocol/node-state.ts`.
+- To let others use a node, give them API keys on the keyed listener (`api_listen`), never the control token.
 
 ## Docs
 
-- [README](https://github.com/bradAGI/uswarm/blob/main/README.md): what µSwarm is, quickstart, capabilities and benchmarks
-- [How it works](https://github.com/bradAGI/uswarm/blob/main/docs/how-it-works.md): model identity by exact weights, listings, routing, billing
-- [API reference](https://github.com/bradAGI/uswarm/blob/main/docs/api.md): the OpenAI and Anthropic routes, routing fields, errors, API keys, the node's own `/api/*` routes
-- [Install](https://github.com/bradAGI/uswarm/blob/main/docs/install.md): desktop app and running from source
-- [Engines](https://github.com/bradAGI/uswarm/blob/main/docs/engines.md): supported inference engines and formats
-- [Settings](https://github.com/bradAGI/uswarm/blob/main/docs/settings.md): every setting, its flag and default
+- [README](https://github.com/bradAGI/uswarm/blob/main/README.md): what µSwarm is, quickstart
+- [How it works](https://github.com/bradAGI/uswarm/blob/main/docs/01-how-it-works.md): model identity by exact weights, listings, sharing and credit
+- [API](https://github.com/bradAGI/uswarm/blob/main/docs/06-api.md): the OpenAI and Anthropic routes, routing fields, errors, API keys, the node's own `/api/*` routes
+- [Build on µSwarm](https://github.com/bradAGI/uswarm/blob/main/docs/07-build-on-uswarm.md): an app, a tool, an embedded node, a script or monitoring on a node, with a checked sample for each
+- [Install](https://github.com/bradAGI/uswarm/blob/main/docs/03-install.md): desktop installers, source, Docker
+- [Engines](https://github.com/bradAGI/uswarm/blob/main/docs/04-engines.md): supported engines, detection, keys
+- [Command line](https://github.com/bradAGI/uswarm/blob/main/docs/05-cli.md): the `uswarm` commands (start, status, models, config, keys, chat, doctor, version, help)
+- [Settings](https://github.com/bradAGI/uswarm/blob/main/docs/17-settings.md): every setting, its flag and default
+- [Peer protocol](https://github.com/bradAGI/uswarm/blob/main/docs/18-protocol.md): the frames and message types nodes exchange
+- [Reference](https://github.com/bradAGI/uswarm/blob/main/docs/19-reference.md): environment variables, ports, versioning
+- [Glossary](https://github.com/bradAGI/uswarm/blob/main/docs/02-glossary.md): every term, with the page that explains it
 - [Agent skill](https://github.com/bradAGI/uswarm/blob/main/skills/uswarm/SKILL.md): how a coding agent uses a running node
 
 ## Network and economy
 
-- [Network](https://github.com/bradAGI/uswarm/blob/main/docs/network.md): discovery (Nostr, DHT, peer exchange) and private groups
-- [Choosing peers](https://github.com/bradAGI/uswarm/blob/main/docs/choosing-peers.md): how providers are ranked
-- [Economy](https://github.com/bradAGI/uswarm/blob/main/docs/economy.md): credits, prices, receipts, standing
-- [Payments](https://github.com/bradAGI/uswarm/blob/main/docs/payments.md): optional x402 USDC settlement
-- [Safety and licenses](https://github.com/bradAGI/uswarm/blob/main/docs/safety-and-licenses.md): content checks and license rules
+- [Network](https://github.com/bradAGI/uswarm/blob/main/docs/08-network.md): discovery and private groups
+- [Choosing peers](https://github.com/bradAGI/uswarm/blob/main/docs/09-choosing-peers.md): how providers are ranked and spot-checked
+- [Economy](https://github.com/bradAGI/uswarm/blob/main/docs/10-economy.md): credits, prices, receipts, standing
+- [Payments](https://github.com/bradAGI/uswarm/blob/main/docs/11-payments.md): optional USDC payments for credit over x402
+- [Safety and licenses](https://github.com/bradAGI/uswarm/blob/main/docs/12-safety-and-licenses.md): content checks and license rules
 
-## Scaling
+## Scaling and operations
 
-- [GPU swarms](https://github.com/bradAGI/uswarm/blob/main/docs/pipeline-cluster.md): pipeline-parallel inference across machines
-- [LAN clusters](https://github.com/bradAGI/uswarm/blob/main/docs/cluster.md): llama.cpp RPC across your own machines
-- [Server deployment](https://github.com/bradAGI/uswarm/blob/main/docs/server.md) and [Operator's guide](https://github.com/bradAGI/uswarm/blob/main/docs/OPERATORS.md)
+- [GPU Pool](https://github.com/bradAGI/uswarm/blob/main/docs/16-pipeline-cluster.md): one model split by layers across machines, with its benchmarks
+- [Cluster](https://github.com/bradAGI/uswarm/blob/main/docs/15-cluster.md): llama.cpp RPC across your own machines
+- [Run on a server](https://github.com/bradAGI/uswarm/blob/main/docs/13-server.md): `scripts/install.sh`, the `uswarm` service
+- [Operator's guide](https://github.com/bradAGI/uswarm/blob/main/docs/14-operators.md): what a node exposes and how to run it responsibly
 
 ## Development
 
-- [AGENTS.md](https://github.com/bradAGI/uswarm/blob/main/AGENTS.md): invariants and codebase notes for anyone changing the code
-- [Development](https://github.com/bradAGI/uswarm/blob/main/docs/development.md): project structure and test suites
+- [AGENTS.md](https://github.com/bradAGI/uswarm/blob/main/AGENTS.md): the guide for coding agents and contributors: commands, what to keep in step with every change, structure and naming, invariants (billing, receipts, routing, licenses, privacy) and codebase notes; `CLAUDE.md` and `GEMINI.md` only load it. Read it before changing behaviour
+- [Development](https://github.com/bradAGI/uswarm/blob/main/docs/21-development.md): project structure, test suites, CI
+- [Repository guide](https://github.com/bradAGI/uswarm/blob/main/docs/25-repository-guide.md): every file by folder, and where to start for common changes
 - [Contributing](https://github.com/bradAGI/uswarm/blob/main/CONTRIBUTING.md) and [Security policy](https://github.com/bradAGI/uswarm/blob/main/SECURITY.md)
 
 ## Optional
 
-- [TypeScript migration](https://github.com/bradAGI/uswarm/blob/main/docs/typescript-migration.md): findings, naming conventions, layout, plan
-- [TypeScript version](https://github.com/bradAGI/uswarm/blob/main/docs/typescript-version.md): why TypeScript 7 and the references followed
+- [FAQ](https://github.com/bradAGI/uswarm/blob/main/docs/20-faq.md)
+- [Architecture](https://github.com/bradAGI/uswarm/blob/main/docs/22-architecture.md): the patterns the code follows and every source file mapped to its layer
 - [Changelog](https://github.com/bradAGI/uswarm/blob/main/CHANGELOG.md)
-- [FAQ](https://github.com/bradAGI/uswarm/blob/main/docs/faq.md)
+- [TypeScript migration](https://github.com/bradAGI/uswarm/blob/main/docs/23-typescript-migration.md): how the code moved to TypeScript and its folders
+- [TypeScript version](https://github.com/bradAGI/uswarm/blob/main/docs/24-typescript-version.md): why TypeScript 7

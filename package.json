@@ -29,31 +29,35 @@
     "url": "https://github.com/bradAGI/uswarm.git"
   },
   "type": "module",
-  "main": "desktop/main.ts",
+  "main": "src/desktop/main.ts",
+  "bin": {
+    "uswarm": "src/server/cli.ts"
+  },
   "scripts": {
-    "start": "node server/cli.ts",
+    "start": "node src/server/cli.ts",
     "desktop": "electron .",
-    "test": "node --test tests/js/*.test.ts",
-    "test:coverage": "mkdir -p coverage && node --test --experimental-test-coverage --test-coverage-include='lib/**' --test-coverage-include='server/**' --test-coverage-include='desktop/**' --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info tests/js/*.test.ts",
-    "test:install": "node --test tests/install/*.test.ts",
-    "test:starter": "node --test tests/starter/*.test.ts",
+    "test": "node --test \"tests/shared/**/*.test.ts\" \"tests/server/**/*.test.ts\" \"tests/desktop/*.test.ts\" \"tests/regressions/*.test.ts\" \"tests/fuzz/*.test.ts\" \"tests/packaging/*.test.ts\"",
+    "test:coverage": "node -e \"require('node:fs').mkdirSync('coverage',{recursive:true})\" && node --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info \"tests/shared/**/*.test.ts\" \"tests/server/**/*.test.ts\" \"tests/desktop/*.test.ts\" \"tests/regressions/*.test.ts\" \"tests/fuzz/*.test.ts\" \"tests/packaging/*.test.ts\"",
+    "test:setup": "node tests/engines/fetch-engines.ts",
+    "test:doctor": "node scripts/test-doctor.ts",
+    "test:install": "node --test \"tests/docker/install/*.test.ts\"",
+    "test:starter": "node --test \"tests/docker/starter/*.test.ts\"",
     "docs:api:lint": "npx -y @redocly/cli@2.92.0 lint docs/openapi.yaml",
     "docs:api": "npx -y @redocly/cli@2.92.0 build-docs docs/openapi.yaml -o docs/api-reference.html",
+    "api:client": "node scripts/generate-api-client.ts",
     "typecheck": "tsc -p .",
-    "dist": "electron-builder --publish never"
+    "dist": "electron-builder --publish never",
+    "icons:tray": "electron scripts/make-tray-icons.ts"
   },
   "build": {
     "appId": "io.uswarm.desktop",
     "productName": "uSwarm",
     "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
     "files": [
-      "public/**",
-      "lib/**",
-      "server/**",
-      "desktop/**",
+      "src/**",
       "workers/**",
       "build/icon.png",
-      "build/tray*.png"
+      "build/tray*"
     ],
     "asarUnpack": [
       "workers/**"
@@ -78,60 +82,128 @@
     "mac": {
       "target": [
         "dmg",
+        "pkg",
         "zip"
       ],
       "category": "public.app-category.developer-tools",
       "identity": "-",
       "hardenedRuntime": true,
       "entitlements": "build/entitlements.mac.plist",
-      "entitlementsInherit": "build/entitlements.mac.plist"
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "icon": "build/icon.png"
     },
     "win": {
       "target": [
-        "nsis"
-      ]
+        "nsis",
+        "zip"
+      ],
+      "icon": "build/icon.png"
     },
     "linux": {
       "target": [
-        "AppImage"
+        "AppImage",
+        "deb",
+        "rpm",
+        "tar.gz"
       ],
-      "category": "Development"
+      "category": "Development",
+      "icon": "build/icon.png",
+      "executableName": "uswarm-desktop",
+      "maintainer": "µSwarm Contributors",
+      "vendor": "µSwarm Contributors",
+      "synopsis": "Peer-to-peer client for open-weight AI models",
+      "description": "µSwarm connects the AI models you run on your own machines with other people's, peer to peer. It talks to OpenAI-compatible inference engines (llama.cpp, Ollama, MLX, vLLM, LM Studio), shares the models you choose with peers, and serves an OpenAI- and Anthropic-compatible API on this machine.",
+      "desktop": {
+        "entry": {
+          "Name": "µSwarm",
+          "GenericName": "Peer-to-peer AI client",
+          "Keywords": "AI;LLM;P2P;inference;"
+        }
+      }
     },
     "publish": {
       "provider": "github"
+    },
+    "copyright": "Copyright (c) 2024-2026 µSwarm Contributors",
+    "dmg": {
+      "license": "build/installer/license.txt",
+      "title": "µSwarm ${version}"
+    },
+    "pkg": {
+      "license": "build/installer/license.txt",
+      "installLocation": "/Applications",
+      "allowAnywhere": false,
+      "allowCurrentUserHome": false,
+      "allowRootDirectory": true,
+      "isRelocatable": false,
+      "mustClose": [
+        "io.uswarm.desktop"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "license": "build/installer/license.txt",
+      "include": "build/installer/installer.nsh",
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "µSwarm",
+      "uninstallDisplayName": "µSwarm ${version}",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
+    },
+    "deb": {
+      "packageCategory": "net",
+      "priority": "optional"
+    },
+    "rpm": {
+      "packageCategory": "Applications/Internet"
     }
   },
   "devDependencies": {
-    "@anthropic-ai/sdk": "^1.11.0",
+    "@anthropic-ai/sdk": "^1.21.0",
     "@nostr-relay/common": "^0.0.41",
     "@nostr-relay/core": "^0.0.41",
     "@nostr-relay/event-repository-sqlite": "^0.0.41",
     "@nostr-relay/validator": "^0.0.41",
     "@types/node": "^22.20.8",
-    "electron": "^45.4.1",
+    "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
     "hardhat": "^3.22.0",
-    "openai": "^7.61.0",
-    "playwright": "^1.65.1",
+    "openai": "^7.74.1",
+    "playwright": "^1.66.0",
     "solc": "^0.8.39",
     "typescript": "~7.0.2"
   },
   "dependencies": {
     "@number0/iroh": "^1.2.0",
-    "@x402/core": "^2.31.0",
-    "@x402/evm": "^2.31.0",
+    "@x402/core": "^2.34.0",
+    "@x402/evm": "^2.34.0",
     "bittorrent-dht": "^11.0.12",
     "electron-updater": "^6.8.11",
-    "js-yaml": "^4.3.2",
+    "js-yaml": "^5.6.0",
     "k-rpc": "^5.1.0",
     "nostr-tools": "^2.26.1",
-    "viem": "^2.58.1",
+    "viem": "^2.58.13",
     "webtorrent": "^3.0.21",
-    "ws": "^8.23.0"
+    "ws": "^8.23.2"
   },
   "overrides": {
     "abitype": {
       "zod": "^4.6.6"
     }
+  },
+  "allowScripts": {
+    "better-sqlite3@11.10.0": true,
+    "bufferutil@4.2.0": true,
+    "electron@45.7.0": true,
+    "electron-winstaller@5.4.0": true,
+    "esbuild@0.28.2": true,
+    "node-datachannel@0.32.3": true,
+    "utf-8-validate@6.1.0": true,
+    "utp-native@2.5.3": true,
+    "ip-set": false
   }
 }

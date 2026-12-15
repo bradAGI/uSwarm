@@ -1,0 +1,983 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#f1f4f4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0e1618" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<title>µSwarm</title>
+<link rel="stylesheet" href="/styles/tokens.css">
+<link rel="stylesheet" href="/styles/base.css">
+<link rel="stylesheet" href="/styles/components/utilities.css">
+<link rel="stylesheet" href="/styles/components/buttons.css">
+<link rel="stylesheet" href="/styles/components/toolbar.css">
+<link rel="stylesheet" href="/styles/components/sidebar.css">
+<link rel="stylesheet" href="/styles/components/tables.css">
+<link rel="stylesheet" href="/styles/components/strips.css">
+<link rel="stylesheet" href="/styles/components/menus.css">
+<link rel="stylesheet" href="/styles/components/chips.css">
+<link rel="stylesheet" href="/styles/components/segmented.css">
+<link rel="stylesheet" href="/styles/components/bars.css">
+<link rel="stylesheet" href="/styles/components/tabs.css">
+<link rel="stylesheet" href="/styles/components/splitter.css">
+<link rel="stylesheet" href="/styles/components/facts.css">
+<link rel="stylesheet" href="/styles/components/forms.css">
+<link rel="stylesheet" href="/styles/components/empty-state.css">
+<link rel="stylesheet" href="/styles/components/code.css">
+<link rel="stylesheet" href="/styles/components/markdown.css">
+<link rel="stylesheet" href="/styles/components/dialogs.css">
+<link rel="stylesheet" href="/styles/components/update-banner.css">
+<link rel="stylesheet" href="/styles/components/status-bar.css">
+<link rel="stylesheet" href="/styles/views/chat.css">
+<link rel="stylesheet" href="/styles/views/models.css">
+<link rel="stylesheet" href="/styles/views/discover.css">
+<link rel="stylesheet" href="/styles/views/gpu-pool.css">
+<link rel="stylesheet" href="/styles/views/groups.css">
+<link rel="stylesheet" href="/styles/views/peers.css">
+<link rel="stylesheet" href="/styles/views/activity.css">
+<link rel="stylesheet" href="/styles/views/settings.css">
+<link rel="stylesheet" href="/styles/views/welcome.css">
+<link rel="stylesheet" href="/styles/views/layout.css">
+</head>
+<body>
+
+<svg hidden><symbol id="mark" viewBox="0 0 24 24">
+  <rect x="1" y="1" width="22" height="22" rx="5.2" fill="#131a25"/>
+  <rect x="1.5" y="1.5" width="21" height="21" rx="4.7" fill="none" stroke="#ffffff" stroke-opacity="0.16" stroke-width="0.9"/>
+  <polygon points="12,13.6 18.6,16.5 12,19.4 5.4,16.5" fill="#cbd5e1" opacity="0.9"/>
+  <polygon points="12,9.2 18.6,12.1 12,15.0 5.4,12.1" fill="#38bdf8"/>
+  <polygon points="12,4.8 18.6,7.7 12,10.6 5.4,7.7" fill="#2dd4bf"/>
+  <circle cx="12" cy="4.8" r="1.05" fill="#ffffff"/>
+  <circle cx="18.6" cy="12.1" r="1.05" fill="#5eead4"/>
+  <circle cx="5.4" cy="16.5" r="1.05" fill="#38bdf8"/>
+</symbol></svg>
+
+<script src="/boot.ts"></script>
+
+<aside id="sidebar">
+  <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#mark"/></svg><span>µSwarm</span></div>
+  <nav id="nav" aria-label="Sections"></nav>
+</aside>
+
+<header id="toolbar">
+  <button class="btn btn-primary" id="chat-selected" data-views="models" aria-label="Chat with model" title="Chat with selected model" disabled>▶ <span>Chat with model</span></button>
+  <button class="btn" id="models-get-btn" data-views="models" aria-label="Get Models" title="Get Models">↓ <span>Get Models</span></button>
+  <button class="btn btn-primary" id="swarms-tb-create" data-views="swarms" aria-label="New private swarm" title="Create a new private swarm">＋ <span>New private swarm</span></button>
+  <button class="btn" id="swarms-tb-connect" data-views="swarms" aria-label="Connect device or join invite" title="Pair a device or join an invite">＋ <span>Connect / Join</span></button>
+  <div class="segmented" id="peers-top-tabs" data-views="peers" role="tablist" aria-label="Peers views">
+    <button type="button" role="tab" data-peers-view="list" aria-selected="true">Connected peers</button>
+    <button type="button" role="tab" data-peers-view="leaderboard">Leaderboard</button>
+  </div>
+  <button class="btn" id="peers-tb-connect" data-views="peers" aria-label="Connect device or join invite" title="Pair a device or join an invite">＋ <span>Connect / Join</span></button>
+  <button class="btn btn-primary" id="pool-add-btn" data-views="pool" aria-label="Add model to GPU Pool" title="Add a model to GPU Pool">＋ <span>Add model</span></button>
+  <button class="btn" id="pipeline-start" data-views="pool" aria-label="Start selected model" title="Start selected model">▶ <span>Start</span></button>
+  <button class="btn" id="pipeline-stop" data-views="pool" aria-label="Stop running model" title="Stop running model">■ <span>Stop</span></button>
+  <button class="btn btn-primary" id="pipeline-chat-btn" data-views="pool" aria-label="Chat with pooled model" title="Open Chat with this running model" hidden>💬 <span>Chat</span></button>
+  <button class="btn labeled" id="chat-clear" data-views="chat" title="Remove every message of this conversation">✕ <span>Clear chat</span></button>
+  <span class="spacer"></span>
+  <label class="pool-lend-wrap" data-views="pool" title="Keep prompts &amp; replies on this device while cloud or swarm GPUs run middle layers">
+    <span>🔒 Privacy</span>
+    <select class="pool-lend-pill" id="pool-privacy-select" data-mode="shield" aria-label="GPU Pool privacy shield">
+      <option value="standard">Standard</option>
+      <option value="enhanced">Enhanced</option>
+      <option value="maximum">Maximum</option>
+      <option value="off">Off (1 local)</option>
+      <option value="all_cloud">All Cloud (0 local)</option>
+    </select>
+  </label>
+  <label class="pool-lend-wrap" data-views="pool">
+    <span>Lend GPU</span>
+    <select class="pool-lend-pill" id="pool-lend-select" data-mode="off" aria-label="Lend this GPU to peers">
+      <option value="off">Off</option>
+      <option value="private">Friends</option>
+      <option value="public">Public</option>
+    </select>
+  </label>
+  <input type="search" id="list-search" data-views="models peers swarms" placeholder="Filter… (/)" aria-label="Filter models, swarms or peers" aria-keyshortcuts="/" spellcheck="false" autocomplete="off">
+  <button class="btn btn-primary" id="toolbar-update" hidden></button>
+  <button class="btn" id="toggle-sharing" aria-label="Pause or resume sharing" title="Pause or resume serving peers">⏸ <span id="toggle-sharing-label">Pause sharing</span></button>
+  <button class="btn" id="theme-toggle" title="Switch between light, dark and the system's theme">◐ <span id="theme-name"></span></button>
+</header>
+
+<main id="main">
+  <div id="update-banner" role="region" aria-label="App update" hidden>
+    <span class="update-dot" aria-hidden="true"></span>
+    <div class="update-copy">
+      <strong id="update-banner-title">Update ready</strong>
+      <span id="update-banner-desc">Verified from GitHub Releases — restart now for the latest fixes, or it installs when you quit.</span>
+    </div>
+    <div class="update-actions">
+      <button type="button" class="btn btn-primary btn-sm" id="update-banner-install">Restart &amp; update</button>
+      <a class="btn btn-sm" id="update-banner-notes" target="_blank" rel="noopener">Release notes ↗</a>
+      <button type="button" class="btn btn-sm" id="update-banner-later">Later</button>
+    </div>
+  </div>
+  <section class="view" id="view-chat">
+    <aside class="chat-list" id="chat-list" aria-label="Conversations">
+      <div class="chat-list-head"><h3>Conversations</h3><button class="btn" id="chat-new">＋ New</button></div>
+      <ul id="conversations"></ul>
+    </aside>
+    <div class="chat-main">
+      <div class="strip">
+        <button class="btn chat-list-toggle" id="chat-list-toggle" aria-label="Conversations" aria-expanded="false" aria-controls="chat-list">☰</button>
+        <div class="picker">
+          <button class="picker-button" id="chat-model" aria-label="Model" aria-haspopup="listbox" aria-expanded="false" aria-controls="model-menu"><span id="chat-model-name"></span></button>
+          <div class="picker-menu" id="model-menu" role="listbox" aria-label="Model" hidden></div>
+        </div>
+        <span class="state" id="chat-status"></span>
+        <label class="field"><span>Route</span><select id="chat-route" aria-label="How peers are chosen to answer"></select></label>
+        <span class="spacer"></span>
+        <button class="btn" id="chat-system-toggle" aria-expanded="false" aria-controls="chat-system-row">System prompt</button>
+      </div>
+      <div class="chat-system" id="chat-system-row" hidden>
+        <textarea id="chat-system" rows="2" maxlength="8000" aria-label="System prompt for this conversation" placeholder="Optional. Instructions the model is given before this conversation, such as a role or a tone."></textarea>
+      </div>
+      <div class="chat-messages" id="chat-messages" role="log" aria-live="off" aria-label="Messages" tabindex="0"></div>
+      <div class="chat-announce" id="chat-announce" role="status" aria-live="polite"></div>
+      <div class="chat-editing" id="chat-editing" hidden><span>Editing your last message. Sending replaces it and the reply.</span><button type="button" class="chat-action" id="chat-edit-cancel">Cancel</button></div>
+      <form class="composer" id="composer" novalidate>
+        <textarea id="chat-prompt" aria-label="Message" placeholder="Message the model. Enter sends, Shift+Enter adds a line." rows="1"></textarea>
+        <div class="composer-opt-wrap">
+          <button type="button" class="btn btn-sm" id="chat-options-btn" aria-haspopup="true" aria-expanded="false" aria-controls="chat-options-pop" title="Thinking and reply length">⚙ Options</button>
+          <div class="composer-pop" id="chat-options-pop" hidden>
+            <label for="chat-thinking"><span>Thinking</span><input type="checkbox" id="chat-thinking" checked aria-label="Let a thinking model think before it answers"></label>
+            <label for="chat-max-tokens"><span>Max tokens</span><input type="number" id="chat-max-tokens" value="2048" min="1" aria-label="Longest reply, in tokens"></label>
+          </div>
+        </div>
+        <button class="btn btn-primary" id="chat-send">Send</button>
+        <button type="button" class="btn" id="chat-stop" hidden>■ Stop</button>
+      </form>
+    </div>
+  </section>
+
+  <section class="view" id="view-models" hidden>
+    <div class="strip model-filters">
+      <div class="segmented" id="model-filters" role="group" aria-label="Which models"></div>
+      <span class="spacer"></span>
+      <span class="muted text-11-5">Set per-model sharing below · pause all from the toolbar</span>
+    </div>
+    <div class="filter-bar" id="network-filters" hidden>
+      <div class="filter-pop">
+        <button type="button" class="filter-pill" data-pop="pop-capabilities" aria-expanded="false">Capabilities ▾</button>
+        <div class="filter-pop-menu" id="pop-capabilities" hidden><div id="explore-capabilities"></div></div>
+      </div>
+      <div class="filter-pop">
+        <button type="button" class="filter-pill" data-pop="pop-quant" aria-expanded="false">Quant ▾</button>
+        <div class="filter-pop-menu" id="pop-quant" hidden><div id="explore-quantizations"></div></div>
+      </div>
+      <div class="filter-pop">
+        <button type="button" class="filter-pill" data-pop="pop-price" aria-expanded="false">Price ▾</button>
+        <div class="filter-pop-menu" id="pop-price" hidden>
+          <span class="hint">Most credits per M tokens written (used under load)</span>
+          <input type="range" id="explore-price" min="0" step="1" aria-describedby="explore-price-value">
+          <div class="explore-range"><span>0</span><output id="explore-price-value" for="explore-price"></output></div>
+        </div>
+      </div>
+      <div class="filter-pop">
+        <button type="button" class="filter-pill" data-pop="pop-size" aria-expanded="false">Size ▾</button>
+        <div class="filter-pop-menu" id="pop-size" hidden><div id="explore-sizes"></div></div>
+      </div>
+      <div class="filter-pop">
+        <button type="button" class="filter-pill" data-pop="pop-license" aria-expanded="false">License ▾</button>
+        <div class="filter-pop-menu" id="pop-license" hidden>
+          <label><input type="checkbox" id="explore-sharing" data-flag="sharing">Allows sharing</label>
+          <label><input type="checkbox" id="explore-paid" data-flag="paidServing">Allows paid serving</label>
+          <label title="A license no provider names, or one your node has not read"><input type="checkbox" id="explore-unknown" data-flag="unknownLicense">Include unknown</label>
+        </div>
+      </div>
+      <label class="filter-pill" title="Known by the exact weights, not only by a name"><input type="checkbox" id="explore-verified" data-flag="verifiedOnly">Verified</label>
+      <label class="filter-pill"><input type="checkbox" id="explore-several" data-flag="severalProviders">2+ peers</label>
+      <button type="button" class="btn btn-sm" id="explore-clear">Reset</button>
+      <span class="spacer"></span>
+      <span class="muted" id="explore-count" role="status" aria-live="polite"></span>
+      <div class="segmented" id="explore-sorts" role="group" aria-label="Sort by"></div>
+    </div>
+    <div class="scroll">
+      <div class="strip strip-alert" id="models-alert" hidden></div>
+      <div class="strip" id="models-note" hidden></div>
+      <table id="models-table">
+        <thead id="models-head"><tr id="models-columns"></tr></thead>
+        <tbody id="models-tbody" tabindex="0" aria-label="Models"></tbody>
+      </table>
+      <div class="context-menu" id="column-menu" role="group" aria-label="Columns to show" hidden></div>
+      <div class="context-menu" id="row-menu" role="menu" aria-label="Model actions" hidden></div>
+      <div class="empty" id="models-empty" hidden></div>
+    </div>
+    <div class="splitter" id="models-splitter" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize model details pane" title="Drag or use ↑/↓ to resize details pane"></div>
+    <div class="pane" id="models-pane">
+      <div class="tabs" id="model-tabs" role="tablist" aria-label="Model details">
+        <button type="button" role="tab" data-tab="general">General</button>
+        <button type="button" role="tab" data-tab="pricing">Price</button>
+        <button type="button" role="tab" data-tab="providers">Providers</button>
+        <button type="button" role="tab" data-tab="api">API</button>
+        <button type="button" class="pane-toggle" id="models-pane-toggle" title="Hide or show details pane (Ctrl/Cmd+J)">▾ Hide</button>
+      </div>
+      <div class="scroll" id="model-pane"></div>
+    </div>
+  </section>
+
+  <section class="view" id="view-discover" hidden>
+    <div class="filter-bar">
+      <input type="search" id="discover-search" class="search" placeholder="Search models, org/repo, or magnet:?… (/)" aria-label="Search available models or paste magnet link" aria-keyshortcuts="/" spellcheck="false" autocomplete="off">
+      <button type="button" class="btn btn-sm btn-primary" id="discover-go">Search</button>
+      <select id="discover-source" class="select-sm" aria-label="Model source">
+        <option value="all">All sources</option>
+        <option value="swarm">Peers only</option>
+        <option value="bt_index">BitTorrent Index</option>
+        <option value="hf">Hugging Face</option>
+      </select>
+      <select id="discover-format" class="select-sm" aria-label="Model format">
+        <option value="all">All formats</option>
+        <option value="gguf">GGUF</option>
+        <option value="mlx">MLX</option>
+        <option value="safetensors">Safetensors</option>
+        <option value="lora">LoRA</option>
+      </select>
+      <button type="button" class="filter-pill" id="discover-wanted-toggle" aria-pressed="false" title="Models requested by you or your peers" hidden>Requested by peers <span class="muted" id="discover-wanted-count">0</span></button>
+      <button type="button" class="filter-pill" id="discover-pf-sync" title="Sync the open-weight BitTorrent magnet index"><svg class="bt-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3v5a4 4 0 0 0 8 0V3M2.5 5.5h3M10.5 5.5h3"/></svg> <span>Sync magnets</span></button>
+      <button type="button" class="filter-pill" id="discover-paste-magnet" title="Download an open-weight model from a magnet:? link">🧲 Paste magnet</button>
+      <span class="spacer"></span>
+      <span class="muted" id="discover-count" role="status" aria-live="polite"></span>
+      <label class="field"><span>Sort</span>
+        <select id="discover-sort" class="select-sm" aria-label="Sort results">
+          <option value="downloads">Downloads</option>
+          <option value="seeders">Seeds</option>
+          <option value="leechers">Leechers</option>
+          <option value="likes">Likes</option>
+          <option value="lastModified">Updated</option>
+        </select>
+      </label>
+    </div>
+    <div class="strip strip-info" id="discover-alert" hidden></div>
+    <div class="scroll" id="discover-scroll">
+      <table id="discover-table">
+        <thead id="discover-head"><tr id="discover-columns"></tr></thead>
+        <tbody id="discover-tbody" tabindex="0" aria-label="Available models"></tbody>
+      </table>
+      <div class="strip" id="discover-more" hidden></div>
+      <div class="empty" id="discover-empty" hidden></div>
+      <table id="wanted-table" hidden>
+        <thead id="wanted-head"><tr id="wanted-columns"></tr></thead>
+        <tbody id="wanted-tbody"></tbody>
+      </table>
+      <div class="empty" id="wanted-empty" hidden><p>Nothing is requested that you do not serve. Models appear here when you or your peers ask for one nobody serves.</p></div>
+    </div>
+    <div class="splitter" id="discover-splitter" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize discover details pane" title="Drag or use ↑/↓ to resize details pane"></div>
+    <div class="pane" id="discover-pane">
+      <div class="tabs" id="discover-tabs" role="tablist" aria-label="Model files and downloads">
+        <button type="button" role="tab" data-dtab="files">Files</button>
+        <button type="button" role="tab" data-dtab="transfers" id="discover-transfers-tab">Downloads</button>
+        <button type="button" class="pane-toggle" id="discover-pane-toggle" title="Hide or show details pane (Ctrl/Cmd+J)">▾ Hide</button>
+      </div>
+      <div class="scroll" id="discover-detail"></div>
+    </div>
+  </section>
+
+  <section class="view" id="view-swarms" hidden>
+    <div class="strip" id="swarms-create-bar" hidden>
+      <input type="text" id="g-new-name" maxlength="48" placeholder="Swarm name (e.g. Friends or Team)">
+      <button type="button" class="btn btn-sm btn-primary" id="g-create">Create</button>
+      <span class="starter-chips" id="g-starter-chips">
+        <span class="muted text-11-5">Quick start:</span>
+        <button type="button" class="btn btn-sm" data-starter-swarm="My Devices">My Devices</button>
+        <button type="button" class="btn btn-sm" data-starter-swarm="Friends">Friends</button>
+        <button type="button" class="btn btn-sm" data-starter-swarm="Team">Team</button>
+      </span>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-sm" id="swarms-create-close">Cancel</button>
+    </div>
+    <div class="strip" id="swarms-connect-bar" hidden>
+      <span class="share-seg" id="swarms-connect-mode" role="group" aria-label="Connect method">
+        <button type="button" data-connect-mode="pair" aria-pressed="true">Pair my device</button>
+        <button type="button" data-connect-mode="invite" aria-pressed="false">Paste invite</button>
+      </span>
+      <span class="inline" id="cluster-pair-drawer">
+        <button type="button" class="btn btn-sm" id="cluster-show-code">Show pairing code</button>
+        <strong class="mono" id="cluster-code"></strong>
+        <span class="toolbar-sep"></span>
+        <select id="cluster-pair-peer" class="select-sm" aria-label="Connected machine"></select>
+        <input type="text" id="cluster-pair-code" placeholder="XXXX-XXXX" spellcheck="false" autocomplete="off">
+        <button type="button" class="btn btn-sm btn-primary" id="cluster-pair">Pair</button>
+      </span>
+      <span class="inline" id="swarms-join-bar" hidden>
+        <input type="text" id="g-invite-in" placeholder="Paste an invite code" spellcheck="false" autocomplete="off">
+        <button type="button" class="btn btn-sm btn-primary" id="g-join">Join swarm</button>
+      </span>
+      <span class="peer-id-pill" id="g-own-id-wrap" title="Your permanent Peer ID">
+        <span>Peer ID</span>
+        <code id="g-own-id-short"></code>
+        <button type="button" class="btn btn-sm" id="g-copy-id">Copy</button>
+      </span>
+      <button type="button" class="btn btn-sm" id="cluster-pair-close">Done</button>
+    </div>
+    <div class="scroll">
+      <table id="swarms-table">
+        <thead>
+          <tr>
+            <th>Swarm</th>
+            <th class="fit">Access</th>
+            <th class="fit">Joined</th>
+            <th class="fit num">Online</th>
+            <th class="fit num">Models</th>
+            <th class="fit">Status</th>
+            <th class="fit">Action</th>
+          </tr>
+        </thead>
+        <tbody id="swarms-tbody" tabindex="0" aria-label="Swarms"></tbody>
+      </table>
+      <div class="empty" id="swarms-empty" hidden>No swarms match this filter.</div>
+    </div>
+    <div class="splitter" id="swarms-splitter" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize swarm details pane" title="Drag or use ↑/↓ to resize details pane"></div>
+    <div class="pane" id="swarms-pane">
+      <div class="tabs" id="swarms-pane-tabs" role="tablist" aria-label="Swarm details">
+        <button type="button" role="tab" data-swarms-pane="overview" aria-selected="true">Overview &amp; Members</button>
+        <button type="button" role="tab" data-swarms-pane="models" id="swarms-pane-models-tab">Shared models</button>
+        <span class="spacer"></span>
+        <span class="status-msg" id="swarms-status" role="status"></span>
+        <button type="button" class="pane-toggle" id="swarms-pane-toggle" title="Hide or show details pane">▾ Hide</button>
+      </div>
+      <div class="scroll" id="swarms-detail"></div>
+    </div>
+  </section>
+
+  <section class="view" id="view-pool" hidden>
+    <input type="hidden" id="c-pipeline_model_dir" data-cluster-setting="pipeline_model_dir">
+    <div class="strip" id="pool-add-bar" hidden>
+      <select id="c-pipeline_model_select" class="select-sm" aria-label="Choose a model to add"></select>
+      <input type="text" id="pool-inline-repo" class="strip-input" placeholder="or paste org/repo (e.g. Qwen/Qwen4-35B-A3B-FP8)" spellcheck="false" autocomplete="off">
+      <button type="button" class="btn btn-sm" data-pick-target="c-pipeline_model_dir" data-pick-kind="directory" data-pick-title="Choose model snapshot folder">Folder…</button>
+      <select id="pool-add-swarm" class="select-sm" aria-label="Network for this model"></select>
+      <button type="button" class="btn btn-sm btn-primary" id="pool-add-confirm">Add</button>
+      <button type="button" class="btn btn-sm" id="pool-add-cancel">Cancel</button>
+    </div>
+    <div class="strip strip-info" id="pipeline-env-banner" hidden>
+      <span class="state" id="pipeline-env-live-state"></span>
+      <span id="pipeline-env-live-note"></span>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-sm btn-primary" id="pipeline-env-retry" hidden>Retry setup</button>
+    </div>
+    <div class="scroll">
+      <table id="pool-table">
+        <thead>
+          <tr>
+            <th>Model</th>
+            <th class="fit pool-col-network">Network</th>
+            <th class="pool-col-vram">VRAM Ready</th>
+            <th class="fit pool-col-status">Status</th>
+            <th class="fit num pool-col-gpus">GPUs</th>
+            <th class="fit num pool-col-speed">Speed</th>
+            <th class="fit num pool-col-eta">Time left</th>
+          </tr>
+        </thead>
+        <tbody id="pool-tbody" tabindex="0" aria-label="Model swarms"></tbody>
+      </table>
+      <div class="context-menu" id="pool-row-menu" role="menu" aria-label="GPU Pool model actions" hidden></div>
+      <div class="empty" id="pool-empty" hidden>
+        <p><strong>No active model swarms yet.</strong></p>
+        <p>Click <strong>＋ Add model</strong> above to pool GPUs for a model too big for one machine, or leave <strong>Lend GPU</strong> on to automatically help peers.</p>
+        <div class="starter-chips">
+          <span class="muted text-11-5">Quick add a big model:</span>
+          <button type="button" class="btn btn-sm" data-quick-pool="Qwen/Qwen3-32B">＋ Qwen/Qwen3-32B (62 GB)</button>
+          <button type="button" class="btn btn-sm" data-quick-pool="Qwen/Qwen4-35B-A3B-FP8">＋ Qwen/Qwen4-35B-A3B-FP8 (56 GB)</button>
+          <button type="button" class="btn btn-sm" data-quick-pool="moonshotai/Kimi-K2.5">＋ moonshotai/Kimi-K2.5 (620 GB)</button>
+        </div>
+      </div>
+    </div>
+    <div class="splitter" id="pool-splitter" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize GPU Pool details pane" title="Drag or use ↑/↓ to resize details pane"></div>
+    <div class="pane" id="pool-pane">
+      <div class="tabs" id="pool-tabs" role="tablist" aria-label="GPU Pool details">
+        <button type="button" role="tab" data-pool-tab="general" aria-selected="true">General</button>
+        <button type="button" role="tab" data-pool-tab="details">GPUs &amp; Layers</button>
+        <button type="button" role="tab" data-pool-tab="memory">Memory &amp; Privacy</button>
+        <button type="button" role="tab" data-pool-tab="advanced">Tuning</button>
+        <button type="button" role="tab" data-pool-tab="logger">Logger</button>
+        <span class="spacer"></span>
+        <span class="status-msg" id="pool-status" role="status"></span>
+        <button type="button" class="pane-toggle" id="pool-pane-toggle" title="Hide or show details pane">▾ Hide</button>
+      </div>
+      <div class="scroll" id="pool-general-panel">
+        <div class="pool-general-pieces" id="pool-general-pieces"></div>
+        <div id="pool-general-facts"></div>
+      </div>
+      <div class="scroll" id="pool-detail-panel" hidden>
+        <div class="pool-gpu-list" id="pool-gpu-list"></div>
+        <div class="pool-pane-foot">
+          <span class="state" id="pipeline-engine-state"></span>
+          <span id="pipeline-engine-note"></span>
+          <button type="button" class="btn btn-sm btn-primary" id="pool-restart-apply" hidden>Restart to apply</button>
+          <button type="button" class="btn btn-sm" id="pool-remove-model" hidden>Remove</button>
+        </div>
+      </div>
+      <div class="scroll form" id="pool-memory-panel" hidden>
+        <label for="c-pipeline_swarm">Network for selected model</label>
+        <select id="c-pipeline_swarm" data-cluster-setting="pipeline_swarm" aria-label="Network for this model"></select>
+
+        <label for="c-pipeline_max_vram_gb">Memory cap</label>
+        <div class="inline inline--wrap inline--center">
+          <span class="share-seg" id="pool-mem-presets" role="group" aria-label="GPU memory cap presets"></span>
+          <input type="number" id="c-pipeline_max_vram_gb" data-cluster-setting="pipeline_max_vram_gb" min="0" max="4096" step="1" placeholder="Auto" aria-label="Memory cap in GB (0 for Auto)">
+          <span class="muted">GB</span>
+        </div>
+        <p class="hint" id="pool-mem-cap-hint"></p>
+
+        <label>Privacy &amp; access</label>
+        <div class="choices">
+          <label class="choice"><input type="checkbox" id="c-pipeline_shielded" data-cluster-setting="pipeline_shielded"><span class="choice-main"><strong>Keep prompts and replies on this device</strong><span>Runs input and output layers locally so cloud, public, or paired helper GPUs only process middle layers and never see raw text.</span></span></label>
+          <label class="choice"><input type="checkbox" id="c-pipeline_all_cloud" data-cluster-setting="pipeline_all_cloud"><span class="choice-main"><strong>All Cloud — run 100% of layers on remote GPUs (0 local layers)</strong><span>Uses zero local RAM/VRAM and downloads zero shards on this device. Works on Public Swarm, Groups, or paired cloud GPUs (prompts are processed on remote GPUs).</span></span></label>
+          <label class="choice"><input type="checkbox" id="c-pipeline_symmetric_access" data-cluster-setting="pipeline_symmetric_access"><span class="choice-main"><strong>Give contributing machines access to the pooled model</strong><span>Every helper serving layers automatically sees the pooled model in its own Chat and API.</span></span></label>
+        </div>
+        <p class="hint" id="pool-shielded-note"></p>
+
+        <label for="c-pipeline_privacy_shield">Prompt &amp; output shield</label>
+        <select id="c-pipeline_privacy_shield" data-cluster-setting="pipeline_privacy_shield" aria-label="Prompt and output activation shield">
+          <option value="standard">Standard — Local input &amp; output layers (fastest, bit-exact)</option>
+          <option value="enhanced">Enhanced — Deeper local layers (4+2), 32-tok decoy padding, subtle noise</option>
+          <option value="maximum">Maximum — Deepest local layers (6+3), decoy padding, stronger noise &amp; relay-only</option>
+        </select>
+        <p class="hint">Defends against activation-inversion attacks by running deeper opening/closing layers locally, padding prompt lengths to 32-token buckets (zero accuracy loss), and adding subtle Stage-0 activation noise.</p>
+
+        <label for="c-pipeline_max_shard_cache_gb">Shard disk cache cap</label>
+        <div class="inline inline--center">
+          <input type="number" id="c-pipeline_max_shard_cache_gb" data-cluster-setting="pipeline_max_shard_cache_gb" min="0" max="10000" step="5">
+          <span class="muted">GB (0 = unlimited · auto-evicts oldest downloaded shards)</span>
+        </div>
+
+        <label>GPU lending</label>
+        <div class="muted" id="pool-lending-summary"></div>
+      </div>
+      <div class="scroll form" id="pool-advanced-panel" hidden>
+        <label for="c-pipeline_draft_select">Speculative draft model</label>
+        <div class="path-field">
+          <div class="inline">
+            <select id="c-pipeline_draft_select" aria-label="Detected local draft models"></select>
+            <button type="button" class="btn" data-pick-target="c-pipeline_draft_dir" data-pick-kind="directory" data-pick-title="Choose draft model snapshot folder">Choose folder…</button>
+            <button type="button" class="btn" data-clear-target="c-pipeline_draft_dir">Clear</button>
+          </div>
+          <div class="folder-pill" id="c-pipeline_draft_display" data-empty="true">Auto — uses Native MTP, EAGLE-3, or a tiny matching draft model automatically</div>
+          <input type="hidden" id="c-pipeline_draft_dir" data-cluster-setting="pipeline_draft_dir">
+        </div>
+
+        <label for="c-pipeline_backend">GPU backend</label>
+        <select id="c-pipeline_backend" data-cluster-setting="pipeline_backend">
+          <option value="auto">Auto (Apple MLX on Mac, PyTorch CUDA/ROCm elsewhere)</option>
+          <option value="mlx">Apple Silicon (MLX Metal)</option>
+          <option value="torch">PyTorch (NVIDIA CUDA / AMD ROCm / MPS / CPU)</option>
+        </select>
+
+        <label for="c-pipeline_wire_dtype">Activation wire format</label>
+        <select id="c-pipeline_wire_dtype" data-cluster-setting="pipeline_wire_dtype">
+          <option value="auto">Auto (lossless BF16 decode + fast 8-bit prefill/batch)</option>
+          <option value="bf16">Lossless BF16 everywhere</option>
+          <option value="int8">Fast GPU INT8 everywhere</option>
+          <option value="int4">Ultra-compact INT4 everywhere (slow WAN uploads)</option>
+          <option value="mxfp8">Compact MXFP8 everywhere</option>
+        </select>
+
+        <label>Worker runtime</label>
+        <div class="inline">
+          <span class="state" id="pipeline-env-state"></span>
+          <button type="button" class="btn" id="pipeline-env-install">Pre-install runtime</button>
+          <button type="button" class="btn" id="pipeline-env-uninstall" hidden>Uninstall</button>
+        </div>
+        <p class="hint" id="pipeline-env-note"></p>
+
+        <label>Custom Python worker</label>
+        <div class="inline">
+          <div class="folder-pill" id="c-pipeline_python_display" data-empty="true">Auto-managed by µSwarm</div>
+          <button type="button" class="btn" data-pick-target="c-pipeline_python" data-pick-kind="file" data-pick-title="Choose Python executable">Choose file…</button>
+          <button type="button" class="btn" data-clear-target="c-pipeline_python">Auto</button>
+          <input type="hidden" id="c-pipeline_python" data-cluster-setting="pipeline_python">
+        </div>
+
+        <details class="form-disclosure" id="legacy-rpc-details">
+          <summary class="form-disclosure__summary">Legacy LAN llama.cpp RPC cluster (GGUF, unencrypted)</summary>
+          <div class="form form-disclosure__body">
+            <p class="banner" id="cluster-warning"><span>llama.cpp's <code>rpc-server</code> has no password of its own. µSwarm starts it only for machines you paired, and only an authenticated tunnel reaches it, but the model's data crosses your network unencrypted. Use on a trusted home or office LAN only, never on public Wi-Fi.</span></p>
+            <label>Network</label>
+            <div class="choices"><label class="choice"><input type="checkbox" id="c-cluster_network_trusted" data-cluster-setting="cluster_network_trusted"><span class="choice-main"><strong>My machines share a network I trust</strong><span>Needed to help or to start a legacy LAN RPC cluster.</span></span></label></div>
+            <label>Help my other machines</label>
+            <div class="choices"><label class="choice"><input type="checkbox" id="c-cluster_helper" data-cluster-setting="cluster_helper"><span class="choice-main"><strong>Lend this machine's memory</strong><span id="cluster-helping"></span></span></label></div>
+            <label for="c-cluster_interface">Listen on</label><select id="c-cluster_interface" data-cluster-setting="cluster_interface"></select>
+            <p class="hint">The LAN interface your other machines reach this one on. rpc-server itself listens on loopback alone.</p>
+            <label>Helpers for this machine</label><div class="choices" id="cluster-helpers"></div>
+            <label for="c-cluster_model_select">GGUF model file</label>
+            <div class="path-field">
+              <div class="inline">
+                <select id="c-cluster_model_select" aria-label="Detected local GGUF models"></select>
+                <button type="button" class="btn" data-pick-target="c-cluster_model" data-pick-kind="file" data-pick-ext="gguf" data-pick-title="Choose GGUF model file">Choose .gguf…</button>
+                <button type="button" class="btn" data-clear-target="c-cluster_model">Clear</button>
+              </div>
+              <div class="folder-pill" id="c-cluster_model_display" data-empty="true">No GGUF file selected</div>
+              <input type="hidden" id="c-cluster_model" data-cluster-setting="cluster_model">
+            </div>
+            <label>Legacy RPC engine</label>
+            <div class="inline"><span class="state" id="cluster-engine-state"></span><button type="button" class="btn" id="cluster-start">Start</button><button type="button" class="btn" id="cluster-stop">Stop</button></div>
+            <p class="hint" id="cluster-engine-note"></p>
+          </div>
+        </details>
+      </div>
+      <div class="scroll" id="pool-logger-panel" hidden>
+        <table id="pool-logger-table">
+          <thead>
+            <tr>
+              <th class="fit">Time</th>
+              <th>Event</th>
+            </tr>
+          </thead>
+          <tbody id="pool-logger-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="view" id="view-peers" hidden>
+    <div class="panel-box" id="peers-list-panel">
+      <div class="strip strip-alert" id="peers-alert" hidden></div>
+      <div class="scroll">
+        <table id="peers-table">
+          <thead id="peers-head" title="Click a column to sort by it; right-click or press ⚙ to choose columns"><tr id="peers-columns"></tr></thead>
+          <tbody id="peers-tbody" tabindex="0" aria-label="Peers"></tbody>
+        </table>
+        <div class="context-menu" id="peer-column-menu" role="group" aria-label="Peer columns to show" hidden></div>
+        <div class="empty" id="peers-empty" hidden>No peers yet. They appear here as your node finds them.</div>
+        <p class="empty" id="moderation-note" hidden></p>
+      </div>
+      <div class="splitter" id="peers-splitter" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize peer details pane" title="Drag or use ↑/↓ to resize peer details pane"></div>
+      <div class="pane" id="peers-pane">
+        <div class="tabs" id="peer-tabs" role="tablist" aria-label="Peer details">
+          <button type="button" role="tab" data-tab="general">General</button>
+          <button type="button" role="tab" data-tab="models" id="peer-models-tab">Models offered</button>
+          <button type="button" role="tab" data-tab="checks">Spot checks</button>
+          <button type="button" role="tab" data-tab="exchanges">Exchanges</button>
+          <button type="button" class="pane-toggle" id="peers-pane-toggle" title="Hide or show peer details pane (Ctrl/Cmd+J)">▾ Hide</button>
+        </div>
+        <div class="scroll" id="peer-pane"></div>
+        <div class="pool-pane-foot" id="standing-note">Standing comes from signed receipts between you and each peer; share models or GPU layers to grow your ratio.</div>
+      </div>
+    </div>
+    <div class="panel-box" id="peers-leaderboard-panel" hidden>
+      <div class="scroll">
+        <table>
+          <thead id="leaderboard-head"><tr id="leaderboard-columns"></tr></thead>
+          <tbody id="leaderboard-tbody"></tbody>
+        </table>
+        <p class="note" id="leaderboard-note"></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="view" id="view-credits" hidden>
+    <div class="kpi-strip" id="credits-kpi-strip">
+      <div class="kpi"><small>Swarm ratio</small><strong id="credits-kpi-ratio">—</strong></div>
+      <div class="kpi"><small>Priority balance</small><strong id="credits-kpi-spend">—</strong></div>
+      <div class="kpi"><small>Shared</small><strong id="credits-kpi-earned">0</strong></div>
+      <div class="kpi"><small>Used</small><strong id="credits-kpi-spent">0</strong></div>
+    </div>
+    <div class="tabs" id="credits-tabs" role="tablist" aria-label="Activity sections">
+      <button type="button" role="tab" data-credits-tab="activity" aria-selected="true">Swarm Activity</button>
+      <button type="button" role="tab" data-credits-tab="wallet" id="credits-wallet-tab" hidden>USDC Settlement (optional)</button>
+    </div>
+    <div class="panel-box" id="credits-activity-panel">
+      <div class="strip">
+        <div class="segmented" id="activity-periods" role="group" aria-label="Period"></div>
+        <span class="spacer"></span>
+        <a class="btn" id="activity-export" download>Export CSV</a>
+      </div>
+      <div class="scroll">
+        <div class="tiles" id="activity-totals"></div>
+        <div class="chart" id="activity-chart"></div>
+        <div class="tabs" id="activity-tabs" role="tablist" aria-label="Group by">
+          <button type="button" role="tab" data-group="model">By model</button>
+          <button type="button" role="tab" data-group="peer">By peer</button>
+          <button type="button" role="tab" data-group="day">By day</button>
+        </div>
+        <table id="activity-table"></table>
+        <p class="note" id="activity-note"></p>
+      </div>
+    </div>
+    <div class="panel-box" id="credits-wallet-panel" hidden>
+      <form id="wallet-form" class="form scroll" novalidate>
+        <div class="group">
+          <div class="banner" id="payments-banner"></div>
+
+          <h3>Balance &amp; Address</h3>
+          <div id="wallet-panel"></div>
+
+          <h3>USDC Settlement</h3>
+          <label>What your node may do</label>
+          <div class="choices">
+            <label class="choice"><input type="checkbox" id="p-accept_payments"><span class="choice-main"><strong>Accept USDC for credit tabs</strong><span>Sell credit to peers that run out, for models whose license allows paid serving. Uses the default Base facilitator automatically.</span></span></label>
+            <label class="choice"><input type="checkbox" id="p-pay_automatically"><span class="choice-main"><strong>Auto-top-up when out of credits</strong><span>Automatically buy credits from a peer in USDC when you run out, within your daily cap.</span></span></label>
+          </div>
+          <div id="payment-disclosure-inline" hidden></div>
+          <label for="p-payment_max_per_day">Daily spend cap (USDC)</label>
+          <div class="inline"><input type="text" inputmode="decimal" id="p-payment_max_per_day" spellcheck="false"><span class="hint" id="p-daily-cap-hint">Per-payment cap auto-scales unless set in Advanced.</span></div>
+
+          <details class="wallet-advanced" id="wallet-advanced">
+            <summary>Advanced settlement settings</summary>
+            <div class="wallet-advanced-body">
+              <h3>Spending &amp; Receiving Limits</h3>
+              <label for="p-payment_max_per_payment">Most in one payment (USDC)</label><input type="text" inputmode="decimal" id="p-payment_max_per_payment" spellcheck="false">
+              <label for="p-payment_min_sale">Smallest sale to ask for (USDC)</label><input type="text" inputmode="decimal" id="p-payment_min_sale" spellcheck="false">
+              <p class="hint">A payment buys one credit for each 0.01 USDC with the peer paid, and is final.</p>
+
+              <h3>Settlement &amp; Network</h3>
+              <label for="p-payment_network">Network &amp; token</label><select id="p-payment_network"></select>
+              <label>Who settles received payments</label>
+              <div class="choices">
+                <label class="choice"><input type="radio" name="p-settler" value="facilitator"><span class="choice-main"><strong>Facilitator (gas-sponsored)</strong><span>Checks, submits, and pays Base gas for each payment.</span></span></label>
+                <label class="choice"><input type="radio" name="p-settler" value="self"><span class="choice-main"><strong>This node itself</strong><span>Submits directly via your RPC server; requires Base ETH for gas.</span></span></label>
+              </div>
+              <label for="p-payment_facilitator">Facilitator URL</label><input type="url" id="p-payment_facilitator" placeholder="https://x402.org/facilitator" spellcheck="false">
+              <label for="p-payment_rpc_url">Custom RPC server</label>
+              <div class="inline"><input type="url" id="p-payment_rpc_url" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="p-rpc-remove">Reset to default</button></div>
+              <p class="hint" id="p-rpc-note"></p>
+
+              <h3>Sanctions &amp; External Payout</h3>
+              <label for="p-sanctions_list_url">Sanctions list URL</label><input type="url" id="p-sanctions_list_url" placeholder="Empty: bundled snapshot only" spellcheck="false">
+              <p class="hint" id="p-sanctions-note"></p>
+              <label for="p-payment_pay_to">Receive at another address (optional)</label><input type="text" id="p-payment_pay_to" placeholder="Empty: receive into this node's wallet (recommended)" spellcheck="false">
+              <div class="group" id="p-binding" hidden>
+                <label for="p-binding-statement">Text to sign with that wallet</label><textarea id="p-binding-statement" rows="3" readonly></textarea>
+                <label for="p-payment_pay_to_signature">Its signature</label><input type="text" id="p-payment_pay_to_signature" placeholder="0x…" spellcheck="false">
+                <p class="hint">Sign once with that wallet; your node never sees its private key.</p>
+              </div>
+              <div class="inline wallet-advanced__actions"><button type="submit" form="wallet-form" class="btn btn-primary" id="payments-save">Save advanced settings</button></div>
+            </div>
+          </details>
+        </div>
+      </form>
+      <div class="form-actions"><span class="hint" id="payments-instant-note">Switches and daily cap apply immediately.</span><span class="status-msg" id="payments-status" role="status"></span></div>
+    </div>
+  </section>
+
+  <section class="view" id="view-settings" hidden>
+    <div class="tabs" id="settings-tabs" role="tablist" aria-label="Settings sections">
+      <button type="button" role="tab" data-section="general">General</button>
+      <button type="button" role="tab" data-section="engines">Engines</button>
+      <button type="button" role="tab" data-section="sharing">Network &amp; sharing</button>
+      <button type="button" role="tab" data-section="keys">API</button>
+    </div>
+    <form id="settings-form" class="form scroll" novalidate>
+      <div class="group" data-section="general" role="tabpanel">
+        <label for="s-nickname">Nickname</label><input type="text" id="s-nickname" maxlength="24" placeholder="Pick a nickname">
+        <p class="hint" id="s-nickname-hint">Peers see it next to your peer ID.</p>
+        <label for="s-peer-id">Peer ID</label>
+        <div class="inline"><input type="text" id="s-peer-id" readonly><button type="button" class="btn" id="s-copy-id">Copy</button></div>
+        <p class="hint">Permanent for this device — kept across restarts and app updates.</p>
+        <label>Downloaded models folder</label>
+        <div class="inline">
+          <div class="folder-pill" id="s-models_dir-display" data-empty="true">Default folder</div>
+          <button type="button" class="btn" data-pick-target="s-models_dir" data-pick-kind="directory" data-pick-title="Choose downloaded models folder">Choose folder…</button>
+          <button type="button" class="btn" data-clear-target="s-models_dir" title="Use default folder">Default</button>
+          <input type="hidden" id="s-models_dir">
+        </div>
+        <p class="hint">Where verified downloaded model files are saved. Leave default unless you want them on another drive.</p>
+        <label>Model licenses</label>
+        <div class="choices">
+          <label class="choice"><input type="checkbox" id="s-license_lookup"><span class="choice-main"><strong>Look up licenses on Hugging Face</strong><span>Sends only a cached model's repository name and revision, never anything about you.</span></span></label>
+        </div>
+        <div class="group shell-only" hidden>
+          <label>Desktop app</label>
+          <div class="choices">
+            <label class="choice"><input type="checkbox" id="d-start_at_login"><span class="choice-main"><strong>Start at login</strong><span>In the menu bar or tray, without a window.</span></span></label>
+            <label class="choice"><input type="checkbox" id="d-auto_update"><span class="choice-main"><strong>Check and download updates automatically</strong><span>Checks GitHub Releases on launch and periodically, and prepares updates to install on restart.</span></span></label>
+          </div>
+          <p class="hint" id="app-version"></p>
+          <div class="inline" id="update-actions">
+            <button type="button" class="btn" id="update-check-btn">Check for updates</button>
+            <button type="button" class="btn btn-primary" id="update-install-btn" hidden>Restart to update</button>
+            <button type="button" class="btn" id="show-welcome-btn">Welcome screen</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="group" data-section="engines" role="tabpanel" hidden>
+        <div class="engine-card-wrap" id="managed-engine-box"></div>
+        <label for="s-pipeline_backend">GPU Pool &amp; Safetensors backend</label>
+        <div class="path-field">
+          <div class="inline">
+            <select id="s-pipeline_backend" aria-label="GPU Pool and Safetensors inference backend">
+              <option value="auto">Auto (Apple MLX + PyTorch MPS on Mac, CUDA/ROCm elsewhere)</option>
+              <option value="mlx">Apple MLX (fastest on Apple Silicon)</option>
+              <option value="torch">PyTorch (CUDA / Apple MPS / ROCm — supports Qwen4 &amp; all HF architectures)</option>
+            </select>
+            <button type="button" class="btn" id="settings-open-pool-btn">Open GPU Pool →</button>
+          </div>
+          <p class="hint hint--flush" id="s-pipeline-backend-hint">Used for single-device and multi-GPU Safetensors models in GPU Pool.</p>
+        </div>
+
+        <label>Other local or remote engines</label>
+        <div class="path-field">
+          <div class="choices" id="engine-choices"></div>
+          <div class="inline inline--wrap inline--tight">
+            <button type="button" class="btn btn-sm" data-quick-engine="http://127.0.0.1:11434/v1">+ Ollama (:11434)</button>
+            <button type="button" class="btn btn-sm" data-quick-engine="http://127.0.0.1:1234/v1">+ LM Studio (:1234)</button>
+            <button type="button" class="btn btn-sm" data-quick-engine="http://127.0.0.1:8080/v1">+ mlx_lm (:8080)</button>
+            <button type="button" class="btn btn-sm" data-quick-engine="http://127.0.0.1:8000/v1">+ vLLM (:8000)</button>
+          </div>
+          <div class="inline">
+            <input type="url" id="engine-address" placeholder="http://192.168.1.20:8000/v1" spellcheck="false">
+            <input type="password" id="engine-key" placeholder="API key (optional)" aria-label="API key" spellcheck="false" autocomplete="off">
+            <button type="button" class="btn" id="engine-add">Add</button>
+            <button type="button" class="btn" id="engines-scan-btn">↻ Scan local</button>
+          </div>
+          <p class="hint hint--flush">Click a preset above, click Scan local, or add any custom OpenAI-compatible server.</p>
+        </div>
+
+        <div class="group" id="engine-folders-folded">
+          <label>Advanced</label>
+          <div class="inline"><button type="button" class="btn" id="engine-folders-open">Map Docker model folder…</button></div>
+          <p class="hint">Only needed if an external engine runs inside Docker or another container.</p>
+        </div>
+        <div class="group" id="engine-folders-unfolded" hidden>
+          <label>Docker folders</label><div class="choices" id="engine-folders"></div>
+          <label for="engine-folder-engine">Engine</label><select id="engine-folder-engine"></select>
+          <label for="engine-folder-from">Folder inside the container</label><input type="text" id="engine-folder-from" placeholder="/models" spellcheck="false" autocomplete="off">
+          <label for="engine-folder-to">Same folder on this machine</label>
+          <div class="inline"><input type="text" id="engine-folder-to" placeholder="Click Choose folder…" spellcheck="false" autocomplete="off"><button type="button" class="btn" data-pick-target="engine-folder-to" data-pick-kind="directory" data-pick-title="Choose model folder on this machine">Choose folder…</button><button type="button" class="btn" id="engine-folder-add">Map</button></div>
+          <p class="hint">Maps a container's model path to the same folder on this machine so µSwarm can verify its weights and license.</p>
+        </div>
+      </div>
+
+      <div class="group" data-section="sharing" role="tabpanel" hidden>
+        <h3 class="form__heading--flush">Sharing &amp; seeding</h3>
+        <label>Defaults</label>
+        <div class="choices">
+          <label class="choice"><input type="checkbox" id="s-share_new_models"><span class="choice-main"><strong>Share new open-license models automatically</strong><span>Offers each new model whose license allows sharing to peers once it can answer.</span></span></label>
+          <label class="choice"><input type="checkbox" id="s-idle_seeding"><span class="choice-main"><strong>Serve public peers freely while idle (BitTorrent ratio)</strong><span>Allows unlimited requests while your GPU is idle; enforces swarm ratio and credit limits when busy.</span></span></label>
+          <label class="choice"><input type="checkbox" id="s-share_model_files"><span class="choice-main"><strong>Let peers download shared model files</strong><span>Connected peers can pull verified weights you share directly from your device.</span></span></label>
+          <label class="choice"><input type="checkbox" id="s-seed_models_dir"><span class="choice-main"><strong>Seed downloaded models folder</strong><span>Seeds verified models in your models folder to peers even when no engine has them loaded.</span></span></label>
+        </div>
+        <div class="group shell-only" hidden>
+          <label>When to share</label>
+          <div class="choices">
+            <label class="choice"><input type="checkbox" id="d-share_when_idle"><span class="choice-main"><strong>Only while I am away</strong><span>Once keyboard and mouse have been idle.</span></span></label>
+            <label class="choice"><input type="checkbox" id="d-share_on_ac_only"><span class="choice-main"><strong>Only on AC power</strong><span>Never on battery.</span></span></label>
+          </div>
+          <label for="d-idle_minutes">Minutes away before sharing</label><input type="number" id="d-idle_minutes" min="0" step="1">
+          <p class="hint">Your own chats are never held back, and Pause sharing in the toolbar overrides these.</p>
+        </div>
+
+        <h3>Network privacy</h3>
+        <label>Relay-only mode</label>
+        <div class="choices">
+          <label class="choice"><input type="checkbox" id="s-privacy_relay_only"><span class="choice-main"><strong>Hide IP address &amp; nickname (relay-only mode)</strong><span>Routes all peer traffic through relays instead of direct IP connections, disables BitTorrent DHT/swarm traffic, and hides your nickname.</span></span></label>
+        </div>
+        <label for="s-pipeline_privacy_shield">Prompt &amp; output shield</label>
+        <select id="s-pipeline_privacy_shield">
+          <option value="standard">Standard — Local input &amp; output layers (fastest)</option>
+          <option value="enhanced">Enhanced — Deeper local layers (4+2), 32-tok decoy padding, subtle noise</option>
+          <option value="maximum">Maximum — Deepest local layers (6+3), decoy padding, stronger noise &amp; relay-only</option>
+        </select>
+        <p class="hint">Makes prompts and outputs much harder to reconstruct from middle-layer activations during GPU pooling.</p>
+
+        <details class="form-disclosure form-disclosure--spaced" id="settings-network-advanced">
+          <summary class="form-disclosure__summary">Advanced network &amp; credit settings (limits, prices, discovery servers)</summary>
+          <div class="form form-disclosure__body">
+            <h3 class="form__heading--flush">Limits</h3>
+            <label for="s-max_tokens">Longest reply, in tokens</label><input type="number" id="s-max_tokens" min="1" step="1">
+            <label for="s-max_concurrent">Requests at once</label><input type="number" id="s-max_concurrent" min="1" step="1">
+            <label for="s-moderation_model">Safety model for peer requests</label><input type="text" id="s-moderation_model" maxlength="256" placeholder="None, for example llama-guard-3-1b" spellcheck="false">
+            <label for="s-spot_check_every">Spot-check providers every</label>
+            <div class="inline"><input type="number" id="s-spot_check_every" min="0" step="1" aria-describedby="s-spot_check_every-unit"><span class="unit" id="s-spot_check_every-unit">requests (0 turns off)</span></div>
+            <label for="s-spot_checks_per_minute">Most spot checks a minute</label><input type="number" id="s-spot_checks_per_minute" min="0" max="60" step="1">
+            <label>Unsigned receipts</label><p class="muted">A peer that leaves <span id="unsigned-limit"></span> in a row unsigned is not served again until restart.</p>
+
+            <h3>Prices and credit</h3>
+            <label for="s-price_floor">When idle, drop to</label>
+            <div class="inline"><input type="number" id="s-price_floor" min="0" step="any" aria-describedby="s-price_floor-unit"><span class="unit" id="s-price_floor-unit">× base price</span></div>
+            <label for="s-price_ceiling">When busy, rise to</label>
+            <div class="inline"><input type="number" id="s-price_ceiling" min="0" step="any" aria-describedby="s-price_ceiling-unit"><span class="unit" id="s-price_ceiling-unit">× base price</span></div>
+            <label for="s-max_price">Highest price vs. others</label>
+            <div class="inline"><input type="number" id="s-max_price" min="0" step="any" aria-describedby="s-max_price-unit"><span class="unit" id="s-max_price-unit">× typical peer price</span></div>
+            <label for="s-price_cap_per_million">Highest price per million tokens</label>
+            <div class="inline"><input type="text" inputmode="decimal" id="s-price_cap_per_million" spellcheck="false" aria-describedby="s-price_cap_per_million-unit"><span class="unit" id="s-price_cap_per_million-unit">credits / M tokens</span></div>
+            <label for="s-newcomer_credit">Starter allowance for a new peer</label><input type="text" inputmode="decimal" id="s-newcomer_credit" spellcheck="false">
+            <label for="s-receipt_credit_cap">Most credit from others' receipts</label><input type="text" inputmode="decimal" id="s-receipt_credit_cap" spellcheck="false">
+            <label for="s-newcomer_credit_budget">Max starter allowance across new peers</label><input type="text" inputmode="decimal" id="s-newcomer_credit_budget" spellcheck="false">
+
+            <h3>Discovery servers</h3>
+            <label for="s-nostr_relays">Nostr relays, one per line</label><textarea id="s-nostr_relays" rows="3" spellcheck="false"></textarea>
+            <label for="s-dht_bootstrap">DHT entry points, one per line</label><textarea id="s-dht_bootstrap" rows="3" spellcheck="false"></textarea>
+            <label for="s-iroh_relays">Relay servers, one per line</label><textarea id="s-iroh_relays" rows="4" spellcheck="false"></textarea>
+          </div>
+        </details>
+        <details class="form-disclosure" id="settings-optional-usdc">
+          <summary class="form-disclosure__summary">Optional USDC settlement (off by default)</summary>
+          <div class="inline"><button type="button" class="btn btn-sm" id="open-optional-usdc">Configure optional USDC settlement…</button><span class="hint">µSwarm uses free BitTorrent-style swarm ratio; USDC is strictly optional.</span></div>
+        </details>
+      </div>
+
+      <div class="group" data-section="keys" role="tabpanel" hidden>
+        <h3 class="form__heading--flush">Local API (always on)</h3>
+        <label for="k-local-openai">OpenAI endpoint</label>
+        <div class="inline"><input type="text" id="k-local-openai" readonly><button type="button" class="btn" id="k-copy-openai">Copy</button></div>
+        <label for="k-local-anthropic">Anthropic endpoint</label>
+        <div class="inline"><input type="text" id="k-local-anthropic" readonly><button type="button" class="btn" id="k-copy-anthropic">Copy</button></div>
+        <p class="hint">Works with OpenAI SDKs, Cursor, Open WebUI, Anthropic SDKs, and Claude Code (<code>ANTHROPIC_BASE_URL</code>). Routes to local models first, then peers. Use any non-empty API key.</p>
+        <h3>Shared API keys (for other machines)</h3>
+        <p class="banner"><span>A key lets another machine use this node's API within its limits. Put TLS (a reverse proxy or tunnel) in front when reaching it beyond this machine.</span></p>
+        <label for="k-listen">Listen on</label>
+        <div class="inline"><input type="text" id="k-listen" placeholder="127.0.0.1:8090" spellcheck="false" autocomplete="off"><button type="button" class="btn" id="k-listen-save">Apply</button></div>
+        <p class="hint" id="k-listening"></p>
+        <h3>New key</h3>
+        <label for="k-name">Name</label><input type="text" id="k-name" maxlength="64" placeholder="Who it is for">
+        <label for="k-requests_per_minute">Most requests a minute</label><input type="number" id="k-requests_per_minute" min="1" step="1" placeholder="No limit">
+        <label for="k-tokens_per_day">Most tokens a day (UTC)</label><input type="text" inputmode="numeric" id="k-tokens_per_day" spellcheck="false" placeholder="No limit, or such as 200k">
+        <label for="k-max_price_per_million">Most credits per M tokens</label><input type="text" inputmode="decimal" id="k-max_price_per_million" spellcheck="false" placeholder="No limit, or such as 200">
+        <label for="k-models">Allowed models, one per line</label><textarea id="k-models" rows="2" placeholder="Every model" spellcheck="false"></textarea>
+        <div class="inline form__value"><button type="button" class="btn" id="k-create">Create key</button></div>
+        <div class="group" id="k-made" hidden>
+          <label for="k-secret">The new key</label>
+          <div class="inline"><input type="text" id="k-secret" readonly><button type="button" class="btn" id="k-copy">Copy</button></div>
+          <p class="hint">Copy it now: it is not shown again.</p>
+        </div>
+        <div class="groups-list" id="k-list"></div>
+      </div>
+    </form>
+    <div class="form-actions"><span class="hint" id="settings-instant-note">All changes apply immediately.</span><span class="status-msg" id="settings-status" role="status"></span></div>
+  </section>
+</main>
+
+<footer id="statusbar">
+  <button type="button" id="peer-count" data-state="idle" title="Open Peers">Connecting</button>
+  <button type="button" id="live-transfers" title="Active peer transfers" hidden></button>
+  <button type="button" id="privacy-state" title="Relay-only privacy mode is active — hides your IP and nickname from peers. Click to open Privacy settings." hidden><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.5l5.5 2.2v4.5c0 3.2-2.3 5.4-5.5 6.3-3.2-.9-5.5-3.1-5.5-6.3V3.7z"/></svg>Relay only</button>
+  <button type="button" id="ratio" title="Your swarm ratio from work shared vs. used with peers. Click to open Activity."></button>
+  <button type="button" id="sharing-state" title="Sharing and seeding status. Click to open Network &amp; sharing settings."></button>
+  <button type="button" id="payments-state" title="Optional USDC settlement status. Click to open Activity." hidden></button>
+  <button type="button" id="engine-count" title="Connected inference engines. Click to open Engines settings."></button>
+  <span class="spacer"></span>
+  <button type="button" id="update-status" hidden></button>
+  <button type="button" id="self-id" title="Your peer ID. Click to copy."></button>
+</footer>
+
+<div id="welcome-screen" role="dialog" aria-modal="true" aria-labelledby="welcome-heading" hidden>
+  <div class="welcome-step" data-welcome-step="1" tabindex="-1">
+  <div class="welcome-brand">
+    <img src="icon.svg" alt="" aria-hidden="true">
+    <span>µSwarm</span>
+  </div>
+  <div class="welcome-main">
+  <img class="welcome-art art-dark" src="images/splash-hero.jpg" alt="" aria-hidden="true">
+  <img class="welcome-art art-light" src="images/splash-hero-light.jpg" alt="" aria-hidden="true">
+  <h1 class="welcome-title" id="welcome-heading">Peer-to-peer AI<br>on your computer.</h1>
+  <p class="welcome-lede">Run models on this device, or share encrypted inference with peers.</p>
+  <button type="button" class="welcome-cta" id="disclaimer-accept-btn">Get Started →</button>
+  </div>
+  <div class="welcome-foot">
+  <div class="welcome-details" id="welcome-details" hidden>
+    <p><strong>Neutral local software.</strong> The µSwarm project trains no models, hosts no weights, and runs no central servers; your device seeds only what you choose to share.</p>
+    <p><strong>Model licenses &amp; laws are yours to follow.</strong> Only download, seed, or serve open-weight models whose licenses and applicable laws permit it. Models stay private on this device until you choose to share them.</p>
+    <p><strong>Privacy &amp; network visibility.</strong> A prompt answered by a single remote peer is seen by that peer; use local execution or Shielded GPU Pool mode (which runs input and output layers locally) to keep prompts on your device. Peers see your IP address unless Relay-only privacy mode is enabled.</p>
+    <p><strong>No warranty.</strong> µSwarm is provided as is, and model answers may be wrong.</p>
+  </div>
+  <p class="welcome-terms">By continuing you agree to the <button type="button" class="link-btn" id="welcome-terms-toggle">Terms &amp; Privacy Notice</button>.</p>
+  <p class="welcome-version" id="welcome-version">Version 3.2.0</p>
+  </div>
+  </div>
+  <div class="welcome-step" data-welcome-step="2" tabindex="-1" hidden>
+  <div class="welcome-bar">
+    <button type="button" id="welcome-back-btn">← Back</button>
+    <span class="welcome-dots" role="img" aria-label="Step 2 of 4"><i></i><i class="on"></i><i></i><i></i></span>
+    <button type="button" id="welcome-skip-btn">Skip →</button>
+  </div>
+  <div class="welcome-main">
+  <img class="welcome-emblem art-dark" src="images/splash-how.jpg" alt="" aria-hidden="true">
+  <img class="welcome-emblem art-light" src="images/splash-how-light.jpg" alt="" aria-hidden="true">
+  <h1 class="welcome-title">How µSwarm works</h1>
+  <p class="welcome-lede">Run open-weight models locally, seed verified files over BitTorrent, and pool GPUs privately across your devices or the swarm.</p>
+  <div class="welcome-pillars" id="welcome-how-pillars">
+    <div class="welcome-pillar">
+      <span class="welcome-pillar-icon gold" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17V5m0 0L3 9m4-4l4 4M17 7v12m0 0l4-4m-4 4l-4-4"/></svg>
+      </span>
+      <strong>Free swarm ratio</strong>
+      <p>Share permissively licensed models or lend idle GPU layers to build your swarm ratio. No central billing or wallet required.</p>
+    </div>
+    <div class="welcome-pillar">
+      <span class="welcome-pillar-icon green" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>
+      </span>
+      <strong>Verified open-weight seeding</strong>
+      <p>Downloaded open-weight files are verified by SHA-256 (never running remote code) and seeded over standard BitTorrent.</p>
+    </div>
+    <div class="welcome-pillar">
+      <span class="welcome-pillar-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.7 10.7l6.6-3.4M8.7 13.3l6.6 3.4"/></svg>
+      </span>
+      <strong>Shielded GPU pooling</strong>
+      <p>Split large open-weight models across Macs, Linux, and Windows GPUs while keeping prompts and outputs on your own device.</p>
+    </div>
+  </div>
+  <button type="button" class="welcome-cta" id="welcome-how-next-btn">Continue →</button>
+  </div>
+  <div></div>
+  </div>
+  <div class="welcome-step" data-welcome-step="3" tabindex="-1" hidden>
+  <div class="welcome-bar">
+    <button type="button" id="welcome-back-3">← Back</button>
+    <span class="welcome-dots" role="img" aria-label="Step 3 of 4"><i></i><i></i><i class="on"></i><i></i></span>
+    <button type="button" id="welcome-skip-btn-3">Skip →</button>
+  </div>
+  <div class="welcome-main">
+  <img class="welcome-emblem art-dark" src="images/splash-step2.jpg" alt="" aria-hidden="true">
+  <img class="welcome-emblem art-light" src="images/splash-step2-light.jpg" alt="" aria-hidden="true">
+  <h1 class="welcome-title">Engine &amp; first model</h1>
+  <p class="welcome-lede">µSwarm needs a local engine and a model to run on this device or share with peers.</p>
+  <div class="welcome-card">
+    <div class="welcome-card-section" id="welcome-engine"></div>
+    <div class="welcome-card-section">
+      <div class="welcome-card-head">
+        <span class="welcome-card-name"><span><span id="welcome-model-publisher"></span> / <strong id="welcome-model-name"></strong></span>
+          <svg viewBox="0 0 16 16" role="img" aria-label="Published by the model's own maker"><circle cx="8" cy="8" r="8" fill="var(--welcome-tank)"/><path d="M4.6 8.3L7 10.6L11.4 5.8" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <span class="welcome-card-tags" id="welcome-model-tags"></span>
+      </div>
+      <p>Fast 4B reasoning and tool-calling model. Downloads from the swarm when peers seed it, or from Hugging Face.</p>
+    </div>
+  </div>
+  <button type="button" class="welcome-cta" id="welcome-download-btn"></button>
+  <p class="welcome-error status-msg err" id="welcome-error" role="alert" hidden></p>
+  <button type="button" class="welcome-skip" id="welcome-next-btn">Continue without downloading →</button>
+  </div>
+  <div></div>
+  </div>
+  <div class="welcome-step" data-welcome-step="4" tabindex="-1" hidden>
+  <div class="welcome-bar">
+    <button type="button" id="welcome-back-4">← Back</button>
+    <span class="welcome-dots" role="img" aria-label="Step 4 of 4"><i></i><i></i><i></i><i class="on"></i></span>
+    <button type="button" id="welcome-skip-btn-4">Skip →</button>
+  </div>
+  <div class="welcome-main">
+  <img class="welcome-emblem art-dark" src="images/splash-step3.jpg" alt="" aria-hidden="true">
+  <img class="welcome-emblem art-light" src="images/splash-step3-light.jpg" alt="" aria-hidden="true">
+  <h1 class="welcome-title">Preferences &amp; privacy</h1>
+  <p class="welcome-lede">Choose how µSwarm connects to peers and runs on this device.</p>
+  <div class="welcome-card" id="welcome-toggles"></div>
+  <p class="welcome-status" id="welcome-downloading" data-tone="ok" hidden></p>
+  <button type="button" class="welcome-cta" id="welcome-finish-btn">Continue to µSwarm →</button>
+  <p class="welcome-error status-msg err" id="welcome-error-3" role="alert" hidden></p>
+  </div>
+  <div></div>
+  </div>
+</div>
+
+<div id="loading-overlay">
+  <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#mark"/></svg>µSwarm</div>
+  <div class="hint">Starting up…</div>
+  <div class="status-msg err" id="startup-error" hidden></div>
+</div>
+
+
+<div class="modal-backdrop" id="modal-backdrop">
+  <div class="modal" id="modal" role="dialog" aria-modal="true" tabindex="-1"></div>
+</div>
+
+<script type="module" src="/app.ts"></script>
+</body>
+</html>

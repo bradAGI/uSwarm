@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Deterministic zero-dependency mock stage worker for fast CI testing of Sidecar's
+// Deterministic zero-dependency mock stage worker for fast CI testing of µSwarm's
 // multi-peer pipeline cluster (binary UDS framing, proportional layer splitting,
 // speculative draft verification, piggybacked truncate_to, and iroh QUIC transport).
 
@@ -9,7 +9,6 @@ import { createServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import {
-  FRAME_HEADER_BYTES,
   OP_CLOSE,
   OP_ERROR,
   OP_FORWARD,
@@ -19,8 +18,10 @@ import {
   OP_OPEN,
   OP_TRUNCATE,
   encodeFrame,
-} from '../../server/pipeline/pipeline-wire.ts';
+} from '../../src/server/pipeline/pipeline-wire.ts';
 
+// A frame's header, read here as the Python workers read it: 1 op + 1 flags + 4 meta_len + 4 payload_len.
+const FRAME_HEADER_BYTES = 10;
 const argv = process.argv.slice(2);
 const arg = name => {
   const i = argv.indexOf(name);
@@ -37,7 +38,7 @@ const bandwidthGbps = Number(process.env.MOCK_STAGE_BANDWIDTH_GBPS || 400);
 const vramMb = Number(process.env.MOCK_STAGE_VRAM_MB || 16384);
 
 // Tiny vocabulary for deterministic token-by-token verification.
-const VOCAB = ['<eos>', 'Sidecar', ' runs', ' fast', ' across', ' GPUs', '!'];
+const VOCAB = ['<eos>', 'µSwarm', ' runs', ' fast', ' across', ' GPUs', '!'];
 const EOS = 0;
 
 let state = {

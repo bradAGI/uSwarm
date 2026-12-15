@@ -1,0 +1,33 @@
+{
+  "$comment": "The llama.cpp build the tests run, pinned by release and SHA-256. npm run test:setup downloads the one for this machine into .test-engines/ (git-ignored); tests/support/test-engines.ts puts it on PATH. To move to a newer build, change tag and every asset with its digest from the GitHub release.",
+  "repository": "ggml-org/llama.cpp",
+  "tag": "b13304",
+  "published": "2026-12-15",
+  "builds": {
+    "darwin-arm64": {
+      "asset": "llama-b13304-bin-macos-arm64.tar.gz",
+      "size": 17586324,
+      "sha256": "6c4d5ed3789979c6fc1849fea865f81e1bb3cc076eda7c2dfeb5b8a00e27f769"
+    },
+    "linux-x64": {
+      "asset": "llama-b13304-bin-ubuntu-x64.tar.gz",
+      "size": 24341592,
+      "sha256": "d7de277f65d7238fd8751d9e784e20a87e6db1b2c89204f0d042378ad310c805"
+    },
+    "linux-arm64": {
+      "asset": "llama-b13304-bin-ubuntu-arm64.tar.gz",
+      "size": 19809353,
+      "sha256": "4b7fc8c3cc08d5d9afbdc7036ad7e79e1dce1c2cfd4e0717d083b8bc7ca5a882"
+    },
+    "win32-x64": {
+      "asset": "llama-b13304-bin-win-cpu-x64.zip",
+      "size": 27307322,
+      "sha256": "8faafd3b3c02daf102bfcfba21714a6299b1d71511fea34f28cf6c262e90dead"
+    },
+    "win32-arm64": {
+      "asset": "llama-b13304-bin-win-cpu-arm64.zip",
+      "size": 15245992,
+      "sha256": "9894bfa902cc1a5b773735b380eb80f76643c98ef4760b6200a26233ef5cc12d"
+    }
+  }
+}

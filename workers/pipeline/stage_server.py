@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Unified Sidecar Pipeline Stage Worker Server (Apple MLX / NVIDIA CUDA / AMD ROCm / CPU).
+"""Unified µSwarm Pipeline Stage Worker Server (Apple MLX / NVIDIA CUDA / AMD ROCm / CPU).
 
-Listens on a private Unix domain socket and speaks Sidecar's binary pipeline frame protocol
-(`wire.py` / `server/pipeline-wire.js`). Also handles tokenizer chat-template encoding/decoding
+Listens on a private Unix domain socket and speaks µSwarm's binary pipeline frame protocol
+(`wire.py` / `src/server/pipeline/pipeline-wire.ts`). Also handles tokenizer chat-template encoding/decoding
 on Stage 0 (and optional local draft-model speculation) so Node.js requires zero tokenizer deps.
 """
 
@@ -1039,7 +1039,7 @@ def serve(sock_path: Optional[str], backend_name: str, device: str, tcp_port: Op
     signal.signal(signal.SIGTERM, _on_signal)
     signal.signal(signal.SIGINT, _on_signal)
 
-    # Announce readiness on stdout as one JSON line (matches OwnedProgram contract in Sidecar).
+    # Announce readiness on stdout as one JSON line (matches OwnedProgram contract in µSwarm).
     banner: dict[str, Any] = {"ready": True, **server.backend.info()}
     if use_tcp:
         banner["tcp_port"] = actual_tcp_port
@@ -1160,7 +1160,7 @@ def serve(sock_path: Optional[str], backend_name: str, device: str, tcp_port: Op
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Sidecar Pipeline Stage Worker")
+    parser = argparse.ArgumentParser(description="µSwarm Pipeline Stage Worker")
     parser.add_argument("--socket", default=None, help="Unix domain socket path (POSIX)")
     parser.add_argument("--tcp-port", type=int, default=None, help="Loopback 127.0.0.1 TCP port (0 = ephemeral, used on Windows)")
     parser.add_argument("--backend", default="auto", choices=["auto", "mlx", "torch"])

@@ -1,0 +1,108 @@
+/* Design tokens: every color the page uses (light and dark, with light-dark()), the spacing
+   and type scales, fonts, radii and shadows. No other stylesheet writes a color; they use these.
+   The order of the cascade layers is declared here, once. */
+@layer tokens, base, components, views;
+
+@layer tokens {
+  :root {
+    color-scheme: light dark;
+    --bg-base: light-dark(#f0f0f0, #1f2225);
+    --bg-surface: light-dark(#ffffff, #17191b);
+    --bg-raised: light-dark(#e4e6e8, #292d31);
+    --bg-zebra: light-dark(#f5f7f9, #1c1f22);
+    --bg-hover: light-dark(#e6eef7, #2a3138);
+    --border: light-dark(#c5cacf, #363c42);
+    --border-active: light-dark(#868e96, #68727c);
+    --text-primary: light-dark(#1a1d20, #e6e8ea);
+    --text-secondary: light-dark(#474e55, #aab2b9);
+    --text-muted: light-dark(#5f666d, #8f98a0);
+    --accent: light-dark(#1f62ad, #6cb2f2);
+    --accent-hover: light-dark(#184e8b, #8ac5f8);
+    --accent-glow: light-dark(rgba(31,98,173,0.11), rgba(108,178,242,0.16));
+    --select: #2468b4;
+    --on-accent: #ffffff;
+    --amber: light-dark(#d98a00, #f5b63f);
+    --amber-text: light-dark(#955200, #f5b63f);
+    --green: light-dark(#1e7a34, #6fd07a);
+    --green-soft: light-dark(rgba(30,122,52,0.11), rgba(111,208,122,0.14));
+    --bar-fill: light-dark(#8fd18a, #256a31);
+    --bar-track: light-dark(#e1e4e7, #30353a);
+    --bar-warn: light-dark(#f0c36a, #7a5a12);
+    --red: light-dark(#b3261e, #f58279);
+    --red-soft: light-dark(rgba(179,38,30,0.09), rgba(245,130,121,0.14));
+    --orange: light-dark(#955200, #f5b63f);
+    --orange-soft: light-dark(rgba(217,138,0,0.13), rgba(245,182,63,0.13));
+    --scrim: light-dark(rgba(17,28,31,0.38), rgba(3,8,9,0.68));
+    --shadow: none;
+    --shadow-lift: light-dark(0 8px 24px -8px rgba(17,28,31,0.22), 0 12px 32px -8px rgba(0,0,0,0.6));
+    --display: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', system-ui, sans-serif;
+    --sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif;
+    --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+    --radius: 3px;
+    --row: 26px;
+
+    /* A caution that is not an error: the gas note in the withdraw dialog. */
+    --warn: light-dark(#d29922, #d29922);
+    /* A faint wash of the accent behind a box that asks for a decision. */
+    --accent-wash: light-dark(rgba(36,104,180,0.06), rgba(61,134,220,0.10));
+    /* What a mask shows in full: only its alpha counts. */
+    --mask-opaque: #000;
+
+    /* The welcome screen's own palette: its backdrop, call to action, cards and switch. */
+    --welcome-backdrop:
+      radial-gradient(60% 46% at 50% 36%, light-dark(rgba(31,98,173,0.13), rgba(46,118,214,0.09)), transparent 72%),
+      radial-gradient(120% 90% at 50% 50%, transparent 55%, light-dark(rgba(27,37,52,0.06), rgba(0,0,0,0.34))),
+      light-dark(#fbfcfd, #13161a);
+    --welcome-tank: light-dark(#1f62ad, #3d86dc);
+    --welcome-cta-border: light-dark(#184e8b, #2f76cc);
+    --welcome-cta-fill: linear-gradient(180deg, #2f7bd2, #2468b4);
+    --welcome-cta-shadow: inset 0 1px 0 rgba(255,255,255,0.22), 0 1px 2px rgba(0,0,0,0.25), 0 8px 22px -8px rgba(36,104,180,0.65);
+    --welcome-cta-shadow-hover: inset 0 1px 0 rgba(255,255,255,0.26), 0 1px 2px rgba(0,0,0,0.25), 0 12px 26px -8px rgba(36,104,180,0.8);
+    --welcome-details-bg: light-dark(rgba(255,255,255,0.85), rgba(255,255,255,0.045));
+    --welcome-card-bg: light-dark(rgba(255,255,255,0.75), rgba(255,255,255,0.045));
+    --welcome-pillar-bg: light-dark(rgba(255,255,255,0.78), rgba(255,255,255,0.045));
+    --welcome-card-shadow: 0 1px 2px light-dark(rgba(27,37,52,0.05), rgba(0,0,0,0.3));
+    --welcome-icon-bg: light-dark(rgba(31,98,173,0.10), rgba(61,134,220,0.16));
+    --welcome-icon-green-bg: light-dark(rgba(22,163,74,0.10), rgba(46,204,113,0.15));
+    --welcome-icon-gold-bg: light-dark(rgba(217,119,6,0.11), rgba(245,158,11,0.16));
+    --welcome-icon-gold: light-dark(#b45309, #fbbf24);
+    --welcome-toggle-track: light-dark(#c3c9d0, #4a525b);
+    --welcome-knob-shadow: 0 1px 2px rgba(0,0,0,0.3);
+
+    /* Spacing scale. */
+    --space-1: 2px;
+    --space-2: 4px;
+    --space-3: 6px;
+    --space-4: 8px;
+    --space-5: 10px;
+    --space-6: 12px;
+    --space-7: 14px;
+    --space-8: 16px;
+    --space-9: 18px;
+    --space-10: 20px;
+    --space-11: 24px;
+    --space-12: 28px;
+
+    /* Type scale: every font size the page uses, named by its size in pixels. */
+    --text-10: 10px;
+    --text-11: 11px;
+    --text-11-5: 11.5px;
+    --text-12: 12px;
+    --text-12-5: 12.5px;
+    --text-13: 13px;
+    --text-13-5: 13.5px;
+    --text-14: 14px;
+    --text-15: 15px;
+    --text-15-5: 15.5px;
+    --text-16: 16px;
+    --text-18: 18px;
+    --text-20: 20px;
+    --text-21: 21px;
+    --text-24: 24px;
+    --text-26: 26px;
+    --text-36: 36px;
+    --text-46: 46px;
+  }
+  :root[data-theme="light"] { color-scheme: light; }
+  :root[data-theme="dark"] { color-scheme: dark; }
+}

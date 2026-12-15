@@ -1,10 +1,10 @@
 {
-  // Every file of the repository is TypeScript (docs/typescript-migration.md, docs/typescript-version.md).
+  // Every file of the repository is TypeScript (docs/23-typescript-migration.md, docs/24-typescript-version.md).
   // Node (22.18+) and Electron 45 run .ts files by stripping their types, so nothing is
   // emitted: `npm run typecheck` only checks. .ts files may use only syntax that strips
   // away (erasableSyntaxOnly) and import each other with their .ts extension.
-  // The page (public/) and the lib/ files it loads are TypeScript too: the node strips their types
-  // as it serves them (server/http/page-files.ts).
+  // The page (src/page) and the shared files it loads are TypeScript too: the node strips their types
+  // as it serves them (src/server/http/read-page-file.ts).
   "compilerOptions": {
     "target": "es2023",
     "lib": ["es2023", "dom"],
@@ -19,9 +19,9 @@
     "skipLibCheck": true,
     "resolveJsonModule": true,
     "types": ["node"],
-    // The page imports lib/ by its URL (/lib/...), which the node serves from the repository root:
-    // public/ and the root are one URL space.
-    "rootDirs": ["public", "."]
+    // The page (src/page) imports shared code at its URL (/shared/...), which the node serves from
+    // src/shared: src/page and src are one URL space.
+    "rootDirs": ["src/page", "src"]
   },
-  "include": ["lib/**/*", "server/**/*", "desktop/**/*", "public/**/*.ts", "tests/**/*.ts", "tests/**/*.mts"]
+  "include": ["src/**/*.ts", "tests/**/*.ts", "tests/**/*.mts", "scripts/**/*.ts"]
 }

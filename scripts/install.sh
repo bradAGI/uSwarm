@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs a Sidecar node on Linux or macOS, with a service that keeps it running.
+# Installs a µSwarm node on Linux or macOS, with a service that keeps it running.
 #
 # What you trust when you run this straight from the network:
 #   - whoever serves this script, and the TLS connection it came over: nothing checks the
@@ -15,16 +15,30 @@
 set -eu
 
 # The release installed when neither --version nor --ref is given.
-DEFAULT_VERSION="v3.1.0"
+DEFAULT_VERSION="v3.2.0"
 DEFAULT_REPO="https://github.com/bradAGI/uswarm.git"
 # The oldest Node.js that runs the node: from 22.18 it strips the types from its .ts files.
 MIN_NODE_MAJOR=22
 MIN_NODE_MINOR=18
-# What a node needs at run time; tests, docs and the desktop shell stay behind.
-APP_FILES="package.json package-lock.json public lib server workers"
-SERVICE_USER="sidecar"
-SYSTEMD_UNIT="sidecar.service"
-LAUNCHD_LABEL="app.sidecar.node"
+# What a node needs at run time, in the tree in $1; tests, docs and the desktop shell stay behind.
+# Since the code moved under src/, that is three folders of it; earlier releases kept them at the top.
+app_files() {
+  if [ -d "$1/src/server" ]; then
+    say "package.json package-lock.json src/server src/shared src/page workers"
+  else
+    say "package.json package-lock.json public lib server workers"
+  fi
+}
+NAME="uswarm"
+SERVICE_USER="uswarm"
+SYSTEMD_UNIT="uswarm.service"
+LAUNCHD_LABEL="app.uswarm.node"
+# Until µSwarm took its name this script installed under the name sidecar. An install of that
+# kind is moved to the names above when this script runs (migrate_previous), and the command
+# sidecar is kept as a small launcher that runs uswarm.
+OLD_NAME="sidecar"
+OLD_SYSTEMD_UNIT="sidecar.service"
+OLD_LAUNCHD_LABEL="app.sidecar.node"
 
 usage() {
   cat <<EOF
@@ -34,7 +48,7 @@ Usage: install.sh [options]
   --ref <ref>       Any tag, branch or commit id instead; a full commit id is verified by git
   --repo <url>      Repository to fetch from (default: $DEFAULT_REPO)
   --source <path>   Install from a local directory or tarball instead of fetching
-  --prefix <dir>    Where to install (default: /opt/sidecar as root, ~/.local/share/sidecar otherwise)
+  --prefix <dir>    Where to install (default: /opt/uswarm as root, ~/.local/share/uswarm otherwise)
   --no-start        Write the service but do not enable or start it
   --uninstall       Remove what this script installed; the data directory is kept
   --purge           With --uninstall, remove the data directory too
@@ -42,6 +56,7 @@ Usage: install.sh [options]
 
 Run as root for a system-wide install with its own user and a systemd unit.
 Run as yourself for an install in your home with a user unit (Linux) or a launchd agent (macOS).
+An install made under the earlier name, sidecar, is moved to uswarm; its data stays where it is.
 EOF
 }
 
@@ -54,45 +69,57 @@ is_commit_id() {
 }
 
 # Sets every path the install uses. Uninstall calls it too, so both agree on where things are.
+# The data directory keeps the name it had before µSwarm was renamed, for new installs too: it
+# holds the node's identity key and its credit, which must never be lost in a move, and the
+# node's own default (--data-dir) is still ~/.sidecar.
 layout() {
   os=$(uname -s)
   case "$os" in
     Linux|Darwin) ;;
-    *) die "$os is not supported; see docs/server.md for Windows" ;;
+    *) die "$os is not supported; see docs/13-server.md for Windows" ;;
   esac
   if [ "$(id -u)" -eq 0 ]; then
     # A machine-wide service on macOS needs a daemon and a hidden account; the per-user agent covers a Mac.
     [ "$os" = Linux ] || die "on macOS, run this as yourself, not as root"
     scope=system
-    prefix=${opt_prefix:-/opt/sidecar}
+    prefix=${opt_prefix:-/opt/$NAME}
     bin_dir=/usr/local/bin
-    config_dir=/etc/sidecar
-    data_dir=/var/lib/sidecar
+    config_dir=/etc/$NAME
+    data_dir=/var/lib/$OLD_NAME
     service_kind=systemd-system
     service_file=/etc/systemd/system/$SYSTEMD_UNIT
+    old_prefix=/opt/$OLD_NAME
+    old_config_file=/etc/$OLD_NAME/$OLD_NAME.env
+    old_service_file=/etc/systemd/system/$OLD_SYSTEMD_UNIT
   else
     scope=user
-    prefix=${opt_prefix:-${XDG_DATA_HOME:-$HOME/.local/share}/sidecar}
+    prefix=${opt_prefix:-${XDG_DATA_HOME:-$HOME/.local/share}/$NAME}
     bin_dir=$HOME/.local/bin
-    config_dir=${XDG_CONFIG_HOME:-$HOME/.config}/sidecar
-    data_dir=$HOME/.sidecar
+    config_dir=${XDG_CONFIG_HOME:-$HOME/.config}/$NAME
+    data_dir=$HOME/.$OLD_NAME
+    old_prefix=${XDG_DATA_HOME:-$HOME/.local/share}/$OLD_NAME
+    old_config_file=${XDG_CONFIG_HOME:-$HOME/.config}/$OLD_NAME/$OLD_NAME.env
     if [ "$os" = Darwin ]; then
       service_kind=launchd
       service_file=$HOME/Library/LaunchAgents/$LAUNCHD_LABEL.plist
-      log_file=$HOME/Library/Logs/sidecar.log
+      log_file=$HOME/Library/Logs/$NAME.log
+      old_service_file=$HOME/Library/LaunchAgents/$OLD_LAUNCHD_LABEL.plist
     else
       service_kind=systemd-user
       service_file=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$SYSTEMD_UNIT
+      old_service_file=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$OLD_SYSTEMD_UNIT
     fi
   fi
-  launcher=$bin_dir/sidecar
-  config_file=$config_dir/sidecar.env
+  launcher=$bin_dir/$NAME
+  # The command under the earlier name: the launcher of such an install, or one that runs uswarm.
+  compat_launcher=$bin_dir/$OLD_NAME
+  config_file=$config_dir/$NAME.env
   manifest=$prefix/manifest
   # These paths are written into generated shell, systemd and XML plist files.
   nl='
 '
   case "$prefix$bin_dir$config_dir$data_dir" in
-    *[\"\'\$\`\\\<\&\>\%\ \	"$nl"]*) die "paths containing whitespace, quotes, %, dollar signs, backslashes, XML metacharacters or newlines are not supported" ;;
+    *[\"\'\$\`\\\<\&\>%\ \	"$nl"]*) die "paths containing whitespace, quotes, %, dollar signs, backslashes, XML metacharacters or newlines are not supported" ;;
   esac
 }
 
@@ -106,13 +133,14 @@ service_manager_running() {
 }
 
 launchd_domain() { printf 'gui/%s' "$(id -u)"; }
-launchd_loaded() { launchctl print "$(launchd_domain)/$LAUNCHD_LABEL" >/dev/null 2>&1; }
+# True when the agent labeled $1 is loaded.
+launchd_loaded() { launchctl print "$(launchd_domain)/$1" >/dev/null 2>&1; }
 
 find_node() {
   node_path=$(command -v node) || die "Node.js $MIN_NODE_MAJOR.$MIN_NODE_MINOR or newer is needed and none was found.
 $(node_hint)"
   case "$node_path" in
-    *[\"\'\$\`\\\<\&\>\%\ \	"$nl"]*) die "unsupported characters in node path: $node_path" ;;
+    *[\"\'\$\`\\\<\&\>%\ \	"$nl"]*) die "unsupported characters in node path: $node_path" ;;
   esac
   node_major=$("$node_path" -p 'process.versions.node.split(".")[0]')
   node_minor=$("$node_path" -p 'process.versions.node.split(".")[1]')
@@ -185,12 +213,13 @@ local_source() {
 }
 
 install_app() {
-  [ -f "$1/package.json" ] && { [ -f "$1/server/cli.ts" ] || [ -f "$1/server/cli.js" ] || [ -f "$1/server/node.js" ]; } && [ -f "$1/scripts/install.sh" ] \
-    || die "$1 does not hold a Sidecar tree"
+  [ -f "$1/package.json" ] && [ -f "$1/$(app_entry "$1")" ] && [ -f "$1/scripts/install.sh" ] \
+    || die "$1 does not hold a µSwarm tree"
   rm -rf "$prefix/app.new"
   mkdir -p "$prefix/app.new"
-  for item in $APP_FILES; do
-    cp -R "$1/$item" "$prefix/app.new/"
+  for item in $(app_files "$1"); do
+    mkdir -p "$prefix/app.new/$(dirname "$item")"
+    cp -R "$1/$item" "$prefix/app.new/$item"
   done
   say "Installing dependencies"
   (cd "$prefix/app.new" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund)
@@ -204,29 +233,30 @@ install_app() {
 }
 
 create_service_user() {
-  if id "$SERVICE_USER" >/dev/null 2>&1; then return; fi
+  if id "$service_user" >/dev/null 2>&1; then return; fi
   if command -v useradd >/dev/null; then
-    useradd --system --user-group --home-dir "$data_dir" --no-create-home --shell /usr/sbin/nologin "$SERVICE_USER"
+    useradd --system --user-group --home-dir "$data_dir" --no-create-home --shell /usr/sbin/nologin "$service_user"
   else
     # BusyBox, as on Alpine.
-    addgroup -S "$SERVICE_USER"
-    adduser -S -D -H -h "$data_dir" -s /sbin/nologin -G "$SERVICE_USER" "$SERVICE_USER"
+    addgroup -S "$service_user"
+    adduser -S -D -H -h "$data_dir" -s /sbin/nologin -G "$service_user" "$service_user"
   fi
   created_user=1
 }
 
+# Removes the account named $1.
 remove_service_user() {
   if command -v userdel >/dev/null; then
-    userdel "$SERVICE_USER"
+    userdel "$1"
   else
-    deluser "$SERVICE_USER"
+    deluser "$1"
   fi
 }
 
-# The command-line entry point of the tree in $1: server/cli.ts, or server/cli.js and then
-# server/node.js in earlier releases.
+# The command-line entry point of the tree in $1: src/server/cli.ts, or in earlier releases
+# server/cli.ts, server/cli.js and then server/node.js.
 app_entry() {
-  for entry in server/cli.ts server/cli.js server/node.js; do
+  for entry in src/server/cli.ts server/cli.ts server/cli.js server/node.js; do
     if [ -f "$1/$entry" ]; then say "$entry"; return; fi
   done
   say server/node.js
@@ -237,7 +267,7 @@ write_launcher() {
   entry=$(app_entry "$prefix/app")
   cat > "$launcher" <<EOF
 #!/bin/sh
-# Starts the Sidecar node installed in $prefix with the options in $config_file.
+# Starts the µSwarm node installed in $prefix with the options in $config_file.
 set -eu
 CONFIG="$config_file"
 if [ -r "\$CONFIG" ]; then
@@ -245,6 +275,20 @@ if [ -r "\$CONFIG" ]; then
   . "\$CONFIG"
   set +a
 fi
+# Each SIDECAR_<NAME> option may also be spelled USWARM_<NAME>; where both are set, that spelling wins.
+for name in \$(env | sed -n 's/^USWARM_\([A-Z][A-Z0-9_]*\)=.*/\1/p'); do
+  eval "SIDECAR_\$name=\\\${USWARM_\$name}; export SIDECAR_\$name"
+done
+# A command that talks to the running node (uswarm status, models, config, keys, chat, doctor) gets
+# none of the node's options, only the address of its page; a --url given here still wins.
+case "\${1-}" in
+  status|models|config|keys|chat|doctor)
+    cmd=\$1; shift
+    set -- "\$cmd" --url "http://127.0.0.1:\${SIDECAR_PORT:-8000}" "\$@"
+    exec "$node_path" "$prefix/app/$entry" "\$@" ;;
+  version|help|--help|-h|--version|-v)
+    exec "$node_path" "$prefix/app/$entry" "\$@" ;;
+esac
 # Options given on the command line come last, so they win over the file.
 if [ "\${SIDECAR_IROH_RELAYS+set}" = set ]; then set -- --iroh-relays "\$SIDECAR_IROH_RELAYS" "\$@"; fi
 if [ "\${SIDECAR_NOSTR_RELAYS+set}" = set ]; then set -- --nostr-relays "\$SIDECAR_NOSTR_RELAYS" "\$@"; fi
@@ -259,6 +303,17 @@ EOF
   chmod 755 "$launcher"
 }
 
+# Keeps the command named sidecar working for an install moved from that name.
+write_compat_launcher() {
+  cat > "$compat_launcher" <<EOF
+#!/bin/sh
+# µSwarm's command was named $OLD_NAME before; this keeps that name working. Use $NAME.
+echo "$OLD_NAME is now named $NAME; this name still works but will be removed." >&2
+exec "$launcher" "\$@"
+EOF
+  chmod 755 "$compat_launcher"
+}
+
 # Created once: an existing file is the owner's and is left as it is.
 write_config() {
   mkdir -p "$config_dir"
@@ -268,8 +323,9 @@ write_config() {
     # May hold the engines' keys.
     umask 077
     cat > "$config_file" <<EOF
-# Options for the Sidecar node, read by $launcher each time it starts.
-# Shell syntax: NAME="value". Restart the service after a change.
+# Options for the µSwarm node, read by $launcher each time it starts.
+# Shell syntax: NAME="value". Restart the service after a change. Each SIDECAR_<NAME> below
+# may also be spelled USWARM_<NAME>; where both are set, the USWARM_ one wins.
 #
 # A value set here is applied at every start and replaces what the Settings page saved.
 # Leave a line commented out to manage that setting from the page.
@@ -301,7 +357,7 @@ write_config() {
 EOF
   )
   if [ "$scope" = system ]; then
-    chgrp "$SERVICE_USER" "$config_file"
+    chgrp "$service_user" "$config_file"
     chmod 640 "$config_file"
   fi
 }
@@ -309,20 +365,21 @@ EOF
 write_systemd_system_unit() {
   cat > "$service_file" <<EOF
 [Unit]
-Description=Sidecar node
+Description=µSwarm node
 Documentation=https://github.com/bradAGI/uswarm
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-User=$SERVICE_USER
-Group=$SERVICE_USER
+User=$service_user
+Group=$service_user
 ExecStart="$launcher"
 Restart=on-failure
 RestartSec=5
 # Creates $data_dir for the service user; with the rest of the file system
-# read-only it is the one place the node can write.
-StateDirectory=sidecar
+# read-only it is the one place the node can write. It keeps its earlier name
+# because it holds the node's identity and credit.
+StateDirectory=$OLD_NAME
 StateDirectoryMode=0700
 NoNewPrivileges=true
 ProtectSystem=strict
@@ -345,7 +402,7 @@ write_systemd_user_unit() {
   mkdir -p "$(dirname "$service_file")"
   cat > "$service_file" <<EOF
 [Unit]
-Description=Sidecar node
+Description=µSwarm node
 Documentation=https://github.com/bradAGI/uswarm
 
 [Service]
@@ -426,31 +483,107 @@ install_service() {
         say "Load it with: launchctl bootstrap $(launchd_domain) $service_file"
         return
       fi
-      if launchd_loaded; then launchctl bootout "$(launchd_domain)/$LAUNCHD_LABEL"; fi
+      if launchd_loaded "$LAUNCHD_LABEL"; then launchctl bootout "$(launchd_domain)/$LAUNCHD_LABEL"; fi
       launchctl bootstrap "$(launchd_domain)" "$service_file"
       say "The agent is loaded and starts at login; its log is $log_file"
       ;;
   esac
 }
 
+# Stops and disables the service of kind $1, named $2 (systemd) or labeled $3 (launchd).
 stop_service() {
   case "$1" in
     systemd-system)
-      if service_manager_running; then systemctl disable --now "$SYSTEMD_UNIT"; fi
+      if service_manager_running; then systemctl disable --now "$2"; fi
       ;;
     systemd-user)
-      if service_manager_running; then systemctl --user disable --now "$SYSTEMD_UNIT"; fi
+      if service_manager_running; then systemctl --user disable --now "$2"; fi
       ;;
     launchd)
-      if launchd_loaded; then launchctl bootout "$(launchd_domain)/$LAUNCHD_LABEL"; fi
+      if launchd_loaded "$3"; then launchctl bootout "$(launchd_domain)/$3"; fi
       ;;
   esac
+}
+
+# Has systemd forget the removed units of the kind $1.
+reload_units() {
+  case "$1" in
+    systemd-system) if service_manager_running; then systemctl daemon-reload; fi ;;
+    systemd-user) if service_manager_running; then systemctl --user daemon-reload; fi ;;
+  esac
+}
+
+# Sets previous to the manifest of an install made under the earlier name, sidecar, if there is
+# one. Its launcher names the prefix it was installed in, which may not have been the default.
+find_previous() {
+  previous=""
+  previous_prefix=$old_prefix
+  old_launcher=0
+  if [ -f "$compat_launcher" ] && grep -q '^# Starts the .* node installed in /' "$compat_launcher"; then
+    old_launcher=1
+    named=$(sed -n 's|^# Starts the .* node installed in \(/.*\) with the options in .*$|\1|p' "$compat_launcher")
+    if [ -n "$named" ]; then previous_prefix=$named; fi
+  fi
+  if [ -f "$previous_prefix/manifest" ] && ! grep -Fxq "name $NAME" "$previous_prefix/manifest"; then
+    previous=$previous_prefix/manifest
+  elif [ "$old_launcher" -eq 1 ] || [ -e "$old_service_file" ]; then
+    die "an install under the name $OLD_NAME was found ($compat_launcher or $old_service_file),
+but not the manifest in $previous_prefix that lists its files. Remove it with its own
+install.sh --uninstall, which keeps your data in $data_dir, then run this script again."
+  fi
+}
+
+# Moves the install find_previous found to this one: its service stops, its options file moves
+# here unchanged, the account it ran as keeps running the node, and the rest of what its manifest
+# lists is removed, as its own uninstall would. The data directory stays where it is.
+migrate_previous() {
+  old_manifest=$work/previous-manifest
+  cp "$previous" "$old_manifest"
+  say "Moving the install in $previous_prefix from the name $OLD_NAME to $NAME"
+  # Its service goes first, so that two nodes never run on one data directory.
+  while read -r kind value; do
+    if [ "$kind" = service ]; then
+      stop_service "$value" "$OLD_SYSTEMD_UNIT" "$OLD_LAUNCHD_LABEL" || say "Could not stop the $OLD_NAME service; its unit is removed all the same"
+    fi
+  done < "$old_manifest"
+  # The account that owns the data directory keeps running the node, so nothing changes owner
+  # and the identity and credit stay the very files they were.
+  if [ "$scope" = system ] && id "$OLD_NAME" >/dev/null 2>&1; then
+    service_user=$OLD_NAME
+    if grep -Fxq "user $OLD_NAME" "$old_manifest"; then created_user=1; fi
+  fi
+  if [ -f "$old_config_file" ] && [ ! -e "$config_file" ]; then
+    mkdir -p "$config_dir"
+    mv "$old_config_file" "$config_file"
+    moved_config=1
+    if grep -Fxq "file $old_config_file" "$old_manifest"; then created_config=1; fi
+    say "Moved the options in $old_config_file to $config_file"
+  fi
+  while read -r kind value; do
+    case "$kind" in
+      file)
+        # An options file that was not moved is the owner's, and stays.
+        if [ "$value" = "$old_config_file" ] && [ "$moved_config" -eq 0 ]; then continue; fi
+        rm -f -- "$value" ;;
+      dir) if [ -d "$value" ] && [ -z "$(ls -A -- "$value")" ]; then rmdir -- "$value"; fi ;;
+    esac
+  done < "$old_manifest"
+  if [ -f "$old_config_file" ]; then say "$old_config_file was left in place, since $config_file already exists"; fi
+  while read -r kind value; do
+    if [ "$kind" = service ]; then reload_units "$value"; fi
+  done < "$old_manifest"
+  if [ "$previous_prefix" != "$prefix" ]; then rm -rf -- "$previous_prefix"; fi
+  compat=1
 }
 
 # One line per thing this script created, which is all that uninstall removes.
 write_manifest() {
   {
+    # Tells this install from one made under the earlier name.
+    say "name $NAME"
+    if [ "$scope" = system ]; then say "account $service_user"; fi
     say "file $launcher"
+    if [ "$compat" -eq 1 ]; then say "file $compat_launcher"; fi
     if [ "$created_config" -eq 1 ]; then
       say "file $config_file"
       say "dir $config_dir"
@@ -460,7 +593,7 @@ write_manifest() {
       say "file $service_file"
     fi
     if [ "$service_kind" = launchd ]; then say "file $log_file"; fi
-    if [ "$created_user" -eq 1 ]; then say "user $SERVICE_USER"; fi
+    if [ "$created_user" -eq 1 ]; then say "user $service_user"; fi
   } > "$manifest"
 }
 
@@ -478,36 +611,49 @@ run_install() {
     fetch_release "$source_dir"
   fi
 
-  # What this script created on an earlier run is still this script's to remove.
+  # What this script created on an earlier run is still this script's to remove, and the
+  # account it chose then still runs the node.
   created_user=0
   created_config=0
-  if [ -f "$manifest" ]; then
-    if grep -Fxq "user $SERVICE_USER" "$manifest"; then created_user=1; fi
+  compat=0
+  moved_config=0
+  service_user=$SERVICE_USER
+  find_previous
+  if [ -z "$previous" ] && [ -f "$manifest" ]; then
+    account=$(sed -n 's/^account //p' "$manifest")
+    if [ -n "$account" ]; then service_user=$account; fi
+    if grep -Fxq "user $service_user" "$manifest"; then created_user=1; fi
     if grep -Fxq "file $config_file" "$manifest"; then created_config=1; fi
+    if grep -Fxq "file $compat_launcher" "$manifest"; then compat=1; fi
   fi
 
   mkdir -p "$prefix"
+  # The new files are complete before anything of an earlier install is touched.
   install_app "$source_dir"
+  if [ -n "$previous" ]; then migrate_previous; fi
   if [ "$scope" = system ]; then
     create_service_user
+    # A moved options file is readable by the account that runs the node, as a new one is.
+    if [ "$moved_config" -eq 1 ]; then chgrp "$service_user" "$config_file"; fi
     mkdir -p "$data_dir"
-    chown -R "$SERVICE_USER:$SERVICE_USER" "$data_dir"
+    chown -R "$service_user:$service_user" "$data_dir"
     chmod 700 "$data_dir"
   fi
   write_launcher
+  if [ "$compat" -eq 1 ]; then write_compat_launcher; fi
   write_config
   install_service
   write_manifest
 
   say ""
-  say "Sidecar is installed in $prefix"
+  say "µSwarm is installed in $prefix"
   say "  Start by hand:  $launcher"
   say "  Options:        $config_file"
   say "  Data:           $data_dir"
   say "  Remove:         sh $prefix/install.sh --uninstall"
   case ":$PATH:" in
     *":$bin_dir:"*) ;;
-    *) say "$bin_dir is not on your PATH; add it to run 'sidecar' by name." ;;
+    *) say "$bin_dir is not on your PATH; add it to run '$NAME' by name." ;;
   esac
   say "The page and API answer on http://localhost:8000 of this machine only. From elsewhere,"
   say "use an SSH tunnel: ssh -L 8000:localhost:8000 <this machine>"
@@ -515,22 +661,28 @@ run_install() {
 
 run_uninstall() {
   if [ -f "$manifest" ]; then
+    # A manifest without this install's name was written under the earlier one, with its names.
+    if grep -Fxq "name $NAME" "$manifest"; then
+      unit=$SYSTEMD_UNIT label=$LAUNCHD_LABEL
+    else
+      unit=$OLD_SYSTEMD_UNIT label=$OLD_LAUNCHD_LABEL
+    fi
     # The service goes first, so nothing is running from the files while they are removed.
     while read -r kind value; do
-      if [ "$kind" = service ]; then stop_service "$value"; fi
+      if [ "$kind" = service ]; then stop_service "$value" "$unit" "$label"; fi
     done < "$manifest"
     while read -r kind value; do
       case "$kind" in
         file) rm -f -- "$value" ;;
         dir) if [ -d "$value" ] && [ -z "$(ls -A -- "$value")" ]; then rmdir -- "$value"; fi ;;
-        user) remove_service_user ;;
+        user) remove_service_user "$value" ;;
       esac
     done < "$manifest"
     if grep -Fxq 'service systemd-system' "$manifest" && service_manager_running; then systemctl daemon-reload; fi
     rm -rf -- "$prefix"
-    say "Sidecar was removed from $prefix"
+    say "µSwarm was removed from $prefix"
   else
-    say "Sidecar is not installed in $prefix"
+    say "µSwarm is not installed in $prefix"
   fi
   if [ "$opt_purge" -eq 1 ]; then
     rm -rf -- "$data_dir"

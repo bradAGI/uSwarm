@@ -1,0 +1,6 @@
+/* The Peers view. */
+@layer views {
+  #swarms-tbody td:first-child, #peers-tbody td:first-child { font-weight: 500; }
+  /* The leaderboard with no rows. */
+  .leaderboard-empty { text-align: center; padding: var(--space-9); }
+}

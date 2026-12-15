@@ -1,0 +1,171 @@
+# How it works
+
+![A chat answered by a peer, with what it cost](screenshots/chat-peer.png)
+
+µSwarm is not an inference engine. A node drives the engines you run (llama-server, Ollama, MLX,
+vLLM, LM Studio, radiance), and can start llama-server, Ollama or the GPU Pool's workers for you.
+
+1. Each node asks its engines which models they serve, works out which exact weights each one is, and offers its peers the models its owner has chosen to share.
+2. Nodes find each other from memory, through each other, on public Nostr relays and in the BitTorrent DHT, and talk over QUIC, directly wherever the network allows it.
+3. A chat for a model one of your engines serves is answered there. Otherwise it goes to the best peer that serves it, and on to the next if that peer is busy, refuses, has changed its price or drops out before sending any text. Before a node answers a peer, it checks the conversation; one the check declines never reaches an engine.
+4. The reply is passed on piece by piece as the engine writes it. A peer that stops midway leaves the reply cut short: another peer's text is never joined onto it.
+5. Both sides book the exchange at the price the provider posted: the provider's `served` and the asker's `used` grow by the same number of credits.
+6. The provider signs a receipt for it, the asker checks it against its own figures and signs it too, and both pass it on to their peers.
+7. Every node works out, from its own ledger and the receipts it holds, how much credit each peer has with it, and ranks the peers it knows of.
+
+## What counts as the same model
+
+**A model is its exact weights.** Two peers serve the same model only when they hold the same
+file. Every model has a fingerprint, and its id on the network follows from the fingerprint alone.
+The same file under two names is one model; two files under one name are two. Another format or
+quantization answers differently, so it is a separate model.
+
+| Engine | Fingerprint |
+|---|---|
+| llama-server | SHA-256 of the GGUF file it loaded (for a split model, of the parts' SHA-256s) |
+| radiance | SHA-256 of the `.rad` container it lists (`root`); a hash a `files.txt` states is not taken |
+| Ollama | SHA-256 of the weights file, which Ollama states. The same GGUF in llama-server has the same fingerprint. The tag's manifest digest is shown beside it and is not part of the identity |
+| MLX, vLLM | The Hugging Face repository and the exact revision in the local cache |
+| LM Studio, an engine on another machine | None: the engine states nothing to tell the weights by |
+
+An engine in a container names its files by paths inside the container; map its folder to this
+machine's to have them read ([Engines in a container](04-engines.md#engines-in-a-container)).
+
+A model with no fingerprint goes by its name and is marked **not verified**. Peers that give the
+same name for such a model are taken to serve the same one; it never counts as the same model as a
+fingerprinted one. A fingerprint a peer advertises is that peer's claim: spot checks test it
+([Choosing a peer](09-choosing-peers.md)).
+
+Hashing a large file takes a while. Until it is done the model is offered under its name, marked
+not verified; its id then changes once, to the one its fingerprint gives. Requests on their way are
+still served, and the hash is kept in `model-facts.json` so the file is read once.
+
+## Listings and copies
+
+Several files can hold the same weights at different precisions: a full-precision upload and its
+8-bit and 4-bit quantizations. Each file is its own model, billed, receipted and spot-checked as
+itself. A **listing** gathers them, by what each file declares and never by name:
+
+- a GGUF file's `general.source.repo_url`, the repository llama.cpp's converter read;
+- a `.rad` container's `created_by`, when it names one Hugging Face repository;
+- a model card with one `base_model` and `base_model_relation: quantized`;
+- for a model served straight from a Hugging Face repository (MLX, vLLM), that repository;
+- for a model that declares nothing, the repository its owner states in its General tab (`model_sources`).
+
+A fine-tune's or merge's base models (`general.base_model.*`, other card bases) name other weights
+and never group. A model that declares nothing, and has no stated source, is a listing of its own.
+What a peer declares, and what an owner states, is a claim nothing checks
+([Safety and licenses](12-safety-and-licenses.md)). A request for `hf:<repository>` asks for any
+copy in the listing ([Listings](06-api.md#listings)).
+
+When more peers serve a different copy under the same name as one of yours, the model's details
+name that copy. Peers are counted by their standing with you, so new identities cannot make a copy
+look popular. It is a hint only: nothing is downloaded or replaced.
+
+## Quantization and context
+
+How each copy's weights are stored is read from the weights, never from a name:
+
+| Source | Field | Example |
+|---|---|---|
+| GGUF header | `general.file_type`, else the type llama.cpp infers from its tensors | `Q4_K_M`, `Q8_0`, `BF16` |
+| Ollama | Its report of that header | `Q4_K_M` |
+| `.rad` container | Each encoding's width | `INT8`, `4-bit`, `Mixed 4+8-bit` |
+| MLX or transformers config | The quantization block | `4-bit (g64)`, `AWQ 4-bit`, `FP8` |
+| Plain safetensors | The type most bytes have | `BF16` |
+| Owner (`model_quantizations`) | Stated in the General tab, only where nothing was read | `Q4_K_M` |
+
+The trained context length is read the same way (GGUF header, container, config). A request may
+name OpenRouter's quantization levels (`provider.quantizations`), and only copies in them are asked
+([Routing](06-api.md#routing)).
+
+## Can it chat?
+
+Engines also list speech, embedding and other models. When you share a model, the node asks it for
+one token each way: a chat, a completion and an embedding, and, for a model that chats, a tool call
+and an image. A model that answers none of the first three is not offered, and its row says
+**Can't share: can't chat**. Only shared models are asked, because an engine loads a model to
+answer. The answer is kept per fingerprint.
+
+## Sharing and credit
+
+Every model is private until you share it. A shared model reaches the public network only when its
+license is known to allow sharing, or when you override a license that neither allows nor forbids
+it; otherwise only your private groups get it. A license that forbids sharing blocks it everywhere.
+
+Peers pay for answers in credits. A peer may run below zero up to its credit line: what its
+standing with you allows, plus a small allowance for newcomers ([Economy](10-economy.md)). Three
+cases are served without that limit:
+
+- **Your own machines and members of your private groups** are served with no credit limit.
+- **Idle seeding** (`idle_seeding`, on by default): while your node serves no other peer request, it
+  answers any peer that has run out of credit, and it always does so for a peer that shares models
+  or lends a public GPU. The reply is still booked and receipted, so that peer's balance goes
+  further below zero. This does not apply to a model for sale while you accept payments
+  ([Payments](11-payments.md)).
+- **Pausing** stops all of it: the tray's **Pause sharing**, or the rules "only while I am away" and
+  "only on AC power" ([Install](03-install.md#background-and-tray)).
+
+Verified model files are also served to peers as files: files of models you share
+(`share_model_files`) and files in your models folder (`seed_models_dir`), both on by default.
+
+## The Models list
+
+![The Models list](screenshots/models.png)
+
+**Library** in the sidebar lists every model, with **On this device** and **On the network** under
+it. A listing of several copies is one row; on this device it opens to a row per copy.
+
+| Column | Shows |
+|---|---|
+| Model | The name, then the publisher |
+| Size | The file's size |
+| Runs on | **This device**, the host of an engine on another machine of yours, or how many peers serve it |
+| Status | **Warm** (in an engine's memory) or **Cold** (the first answer waits for a load); for a network model, how many providers have it warm |
+| Sharing | **Shared**, **Public (your override)**, **Checking**, **Private**, **Groups only** or **Out of the public network** with the reason, or **Can't share** with the reason |
+| Output / M | The price in credits per million tokens written |
+
+Those are the defaults. Quant, Providers, Best speed, Format, Verified, Copies, Input / M and
+License can be added; the choice is kept in this browser. **⚠ Needs attention**, a filter beside
+All, lists shared models whose license does not clearly allow public sharing, shared models that
+cannot be shared, and engines that cannot be reached.
+
+The details pane under the list has four tabs: **General** (names, source repository, format,
+size, license, fingerprint; for a listing, its copies and its `hf:` id), **Price** (your prices
+for reading and writing, the suggested and typical prices), **Providers** (each provider of each
+copy, with its price, speed, reliability and spot checks; **Minimum quality** leaves out copies
+below a bits-per-weight floor) and **API** (a snippet for the model). The row menu also offers
+**Download P2P**, torrent seeding controls, and deleting a downloaded model's files.
+
+**On the network** filters by capability, quantization, price, size, license, verified copies and
+provider count, and sorts by **Popular** (answers on the receipts your node holds), **Cheapest** or
+**Fastest** (as measured by your node). **Get Models** searches peers, the magnet index and Hugging
+Face for models to download ([Install](03-install.md#first-engine-and-model)).
+
+## The chat
+
+![A thinking model's reasoning folded above its answer](screenshots/chat-thinking.png)
+
+Each conversation keeps its own messages, model, route and system prompt. A reply can be stopped,
+which cancels it at the engine, and the last one regenerated. A thinking model's reasoning is folded
+above its answer and never sent back. **⚙ Options** holds **Thinking** and **Max tokens** (2048 by
+default); a reply that hit the limit while thinking offers a retry with twice the tokens or without
+thinking. Replies are drawn as Markdown that cannot become markup or script.
+
+The model picker lists listings under **Any copy**, then exact files. **Route** picks the peer:
+**Balanced**, **Cheapest**, **Fastest** or **Quickest first token**
+([Choosing a peer](09-choosing-peers.md#choosing-a-peer)). The line under a reply says who answered,
+its speed, its first-token time and its cost in credits.
+
+When every peer refuses for lack of credit, the chat offers **Retry with N tokens**, the longest
+reply the credit those peers last reported allows. A new node's empty chat lists three steps:
+**Connect an engine** (or **Download a model**), **Choose what to share** and **Meet peers**.
+
+Conversations live in the browser profile's `localStorage`, never on the node: at most 50
+conversations of 200 messages, about four million characters in all, oldest dropped first.
+
+<!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
+
+---
+
+[Contents](README.md) · [Glossary](02-glossary.md) · [Glossary](02-glossary.md) →
