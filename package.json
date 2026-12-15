@@ -37,7 +37,7 @@
     "start": "node src/server/cli.ts",
     "desktop": "electron .",
     "test": "node --test \"tests/shared/**/*.test.ts\" \"tests/server/**/*.test.ts\" \"tests/desktop/*.test.ts\" \"tests/regressions/*.test.ts\" \"tests/fuzz/*.test.ts\" \"tests/packaging/*.test.ts\"",
-    "test:coverage": "mkdir -p coverage && node --test --experimental-test-coverage --test-coverage-include='src/**' --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info \"tests/shared/**/*.test.ts\" \"tests/server/**/*.test.ts\" \"tests/desktop/*.test.ts\" \"tests/regressions/*.test.ts\" \"tests/fuzz/*.test.ts\" \"tests/packaging/*.test.ts\"",
+    "test:coverage": "node -e \"require('node:fs').mkdirSync('coverage',{recursive:true})\" && node --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info \"tests/shared/**/*.test.ts\" \"tests/server/**/*.test.ts\" \"tests/desktop/*.test.ts\" \"tests/regressions/*.test.ts\" \"tests/fuzz/*.test.ts\" \"tests/packaging/*.test.ts\"",
     "test:install": "node --test \"tests/docker/install/*.test.ts\"",
     "test:starter": "node --test \"tests/docker/starter/*.test.ts\"",
     "docs:api:lint": "npx -y @redocly/cli@2.92.0 lint docs/openapi.yaml",

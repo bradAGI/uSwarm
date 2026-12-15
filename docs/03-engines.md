@@ -14,7 +14,8 @@ Under **Settings → Engines**, you can install/manage `llama-server` in one cli
 |---|---|---|---|---|
 | **[llama-server](https://github.com/ggml-org/llama.cpp)** *(1-click managed or system)* | GGUF (single & split) | macOS, Windows, Linux | `llama-server -m model.gguf --port 8080` | `http://localhost:8080/v1` |
 | **[MLX (`mlx_lm.server`)](https://github.com/ml-explore/mlx-lm)** | MLX / HF Safetensors | macOS (Apple Silicon) | `mlx_lm.server --model <repo>` | `http://localhost:8080/v1` |
-| **[vLLM](https://docs.vllm.ai)** | Safetensors, FP8, AWQ, GPTQ | Linux (CUDA / ROCm) | `vllm serve <model> --port 8001` | `http://localhost:8000/v1` |
+| **[vLLM](https://docs.vllm.ai)** | Safetensors, FP8, AWQ, GPTQ | Linux (CUDA / ROCm) | `vllm serve <model> --port 8001` | `http://localhost:8001/v1` (its own default, 8000, is the CLI node's port) |
+| **[Ollama](https://ollama.com)** | GGUF (its own library) | macOS, Windows, Linux | `ollama serve` (or the Ollama app) | `http://localhost:11434/v1` |
 | **[LM Studio](https://lmstudio.ai)** | GGUF, MLX | macOS, Windows, Linux | Start local server in app | `http://localhost:1234/v1` |
 | **radiance** | `.rad` containers | Linux (AMD ROCm) | `radiance --model <file>.rad` | Configured port |
 | **Any OpenAI-compatible server** | Engine-defined | Any | Any `/v1` OpenAI server | Custom URL |

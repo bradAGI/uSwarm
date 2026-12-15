@@ -1,0 +1,643 @@
+# Architecture and patterns
+
+This page names the patterns µSwarm follows, so that each part of the code can be looked up
+against a well-known description. It also gives the plan that brings the code the rest of the
+way, maps the page's screens, and maps every file under `src/` to its layer, its pattern and the
+change it still needs.
+IDs such as SDK-2 or API-8 refer to the gap report of December 2026; F1 to B5 are the phases
+below.
+
+## Pattern catalogue
+
+Status: **In use** (the code follows it), **Partly** (some of the code does), **Planned** (a phase
+below adopts it).
+
+### How the code is put together
+
+| Pattern | Where it applies here | Status |
+|---|---|---|
+| [Hexagonal architecture (ports and adapters)](https://alistair.cockburn.us/hexagonal-architecture/) | The core (`facade/`, the domain folders, `src/shared/`) knows nothing of HTTP, the terminal or Electron; `http/`, `cli/` and `src/desktop/` drive it, and `engines/`, `network/`, `payments/` adapters are driven by it | In use |
+| [Composition root](https://blog.ploeh.dk/2011/07/28/CompositionRoot/) | Objects are wired in one place: `src/server/app.ts`, `src/desktop/main.ts`, `src/page/app.ts` | In use |
+| [Functional core, imperative shell](https://www.destroyallsoftware.com/screencasts/catalog/functional-core-imperative-shell) | Billing, pricing, standing, listings and the protocol's checks are pure functions in `src/shared/`; I/O lives around them | In use |
+| [Facade](https://refactoring.guru/design-patterns/facade) | `NodeFacade` is the one door every adapter uses | In use |
+| [Anti-corruption layer](https://learn.microsoft.com/en-us/azure/architecture/patterns/anti-corruption-layer) | `openai-api.ts` and `anthropic-api.ts` translate each vendor's shape into the node's one request shape and back | In use |
+| [Mediator](https://refactoring.guru/design-patterns/mediator) | `PeerNetwork` coordinates sessions, offers, requests, payments and gossip | In use |
+| [Repository](https://martinfowler.com/eaaCatalog/repository.html) | `SettingsStore`, `Ledger`, `ReceiptStore`, `ApiKeys`, `NetworkMemory`, `Groups`; the page's `storage.ts` | In use |
+| [Adapter](https://refactoring.guru/design-patterns/adapter) and [Gateway](https://martinfowler.com/articles/gateway-pattern.html) | Engines, Hugging Face, iroh, the DHT, Nostr, x402, the OS keychain | In use |
+| [Policy / Strategy](https://refactoring.guru/design-patterns/strategy) | `licenses.ts`, `sharing-gate.ts`, `moderation.ts`, `sanctions.ts`, the provider ranking | In use |
+| [Command](https://refactoring.guru/design-patterns/command) | CLI commands (`cli-commands.ts`), desktop menu items | In use |
+| [Observer](https://refactoring.guru/design-patterns/observer) | `changed` events from the stores up to `NodeFacade` and the page | In use; typed events are planned (B5) |
+| [Registry](https://martinfowler.com/eaaCatalog/registry.html) | `EngineRegistry` | In use |
+
+### Data, contracts and errors
+
+| Pattern | Where it applies here | Status |
+|---|---|---|
+| [Parse, don't validate](https://lexi-lambda.github.io/blog/2019/11/05/parse-don-t-validate/) | Every message, request and receipt from outside is normalized into a typed value at the boundary (`protocol.ts`, `PeerMessage`) | In use |
+| [Contract-first API](https://learn.openapis.org/) with [contract tests](https://martinfowler.com/bliki/ContractTest.html) | `docs/openapi.yaml`, its lint and quality tests, and `api-contract.test.ts` holding real answers to it | In use |
+| [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457) | One error body for the node's own `/api/*` routes, with a stable `code`; `/v1/*` keeps OpenAI's and Anthropic's shapes | Planned (B2) |
+| Typed error hierarchy | One `UswarmError` base with `status`, `code` and `details`, which every error class extends | Planned (B2) |
+| [Idempotent receiver](https://www.enterpriseintegrationpatterns.com/patterns/messaging/IdempotentReceiver.html) | A repeated payment or payment query is answered from the journal, so settlement is credited once | In use |
+| Append-only log | `receipts.jsonl` and the payment journal | In use |
+| Atomic write (write, then rename) | `NetworkMemory` and the stores that save through a rename | Partly |
+| [Optimistic concurrency](https://martinfowler.com/eaaCatalog/optimisticOfflineLock.html) | `If-Match` on `PUT /api/settings` (API-10) | Planned |
+
+### Resilience
+
+| Pattern | Where it applies here | Status |
+|---|---|---|
+| [Retry with exponential backoff](https://learn.microsoft.com/en-us/azure/architecture/patterns/retry) | Hugging Face lookups, asking engines their capabilities again (`ASK_AGAIN_MS` doubling) | In use |
+| [Circuit breaker](https://martinfowler.com/bliki/CircuitBreaker.html) | A provider that failed cools down before it is asked again (`afterFailure`) | In use |
+| [Rate limiting (token bucket)](https://en.wikipedia.org/wiki/Token_bucket) | API keys per minute and per day, receipt gossip | In use |
+| [Bulkhead](https://learn.microsoft.com/en-us/azure/architecture/patterns/bulkhead) | `max_concurrent` caps the peer requests served at once | In use |
+| Timeouts on every outside call | Engines, peers, Hugging Face, the chain | In use |
+| Graceful shutdown | SIGINT and SIGTERM close the node, its children and its files | In use |
+| [Health endpoints](https://microservices.io/patterns/observability/health-check-api.html) | `GET /healthz` (alive) and `GET /readyz` (ready to serve) | Planned (B3) |
+
+### Security
+
+| Pattern | Where it applies here | Status |
+|---|---|---|
+| [Defense in depth](https://csrc.nist.gov/glossary/term/defense_in_depth) | Host check, origin check, JSON-only bodies, the control token, CSP | In use |
+| [Output encoding](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html) | `esc()` on every value written into HTML | In use; numbers and labels too (F3) |
+| [Content Security Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP) | The page's CSP allows only its own scripts | In use |
+| [Trusted Types](https://developer.mozilla.org/en-US/docs/Web/API/Trusted_Types_API) | The browser refuses any HTML string that did not pass the one escaping policy | Planned (F6) |
+| Secrets never on a command line | Engine keys and the control token come from the environment | In use |
+| Constant-time comparison | API keys and the control token | In use |
+
+### Observability
+
+| Pattern | Where it applies here | Status |
+|---|---|---|
+| [Structured logging](https://12factor.net/logs) | Levels and JSON lines instead of `console` text | Planned (B4) |
+| [Correlation id](https://microservices.io/patterns/observability/distributed-tracing.html) | `x-request-id` in replies, errors and logs | Planned (B4) |
+| [OpenTelemetry semantic conventions](https://opentelemetry.io/docs/specs/semconv/) | Names for `/metrics` and later traces | Planned (B5) |
+
+### Front end
+
+| Pattern | Where it applies here | Status |
+|---|---|---|
+| [Unidirectional data flow (Flux)](https://facebookarchive.github.io/flux/docs/in-depth-overview) | node-api → store → views; views never fetch (`src/page/README.md`) | In use |
+| [Feature-Sliced Design](https://feature-sliced.design/) | Layers that import only downward; `src/page/components/` is its `shared/ui` | Partly; completed by F3 |
+| [WAI-ARIA Authoring Practices](https://www.w3.org/WAI/ARIA/apg/patterns/) | One component per widget pattern (below) | Planned (F3) |
+| [Container and presentational split](https://www.patterns.dev/react/presentational-container-pattern/) | A component renders HTML from its inputs; wiring events and state lives in the view | Planned (F3, F4) |
+| [Design tokens](https://design-tokens.github.io/community-group/format/) | Every color, size and space is a CSS custom property in `styles/tokens.css` | Partly; completed by F2 |
+| [CSS cascade layers](https://developer.mozilla.org/en-US/docs/Web/CSS/@layer) | `@layer tokens, base, components, views` decides which rule wins | Planned (F2) |
+| [BEM naming](https://getbem.com/naming/) | `block__element--modifier` classes for every component | Planned (F3) |
+| [Event delegation](https://javascript.info/event-delegation) | One listener per view root instead of rebinding `onclick` after each render | Partly; completed by F4 |
+
+### Tests
+
+| Pattern | Where it applies here | Status |
+|---|---|---|
+| [Testing trophy](https://kentcdodds.com/blog/the-testing-trophy-and-testing-classifications) | Most tests run real nodes and engines; fast unit tests for pure functions and components | In use |
+| [Fakes at the boundary](https://martinfowler.com/articles/mocksArentStubs.html) | Real HTTP fake engines (`tests/support/engines/`), a hub replay server | In use; a fake relay is planned (X-2) |
+| [Fuzz and property testing](https://en.wikipedia.org/wiki/Fuzzing) | `tests/fuzz/` feeds every boundary random and mutated input | In use |
+| Contract tests | `api-contract.test.ts`, `openapi-quality.test.ts`, `protocol-docs.test.ts` | In use |
+
+## Target structure for the page
+
+### Components (`src/page/components/`)
+
+Each file implements one documented pattern, links it in its header, escapes every value it
+writes, and has its own stylesheet and tests.
+
+| Component | Pattern | Replaces |
+|---|---|---|
+| `button.ts` | [Button](https://www.w3.org/WAI/ARIA/apg/patterns/button/) | 143 hand-written `.btn` uses in 18 views |
+| `dialog.ts`, `confirm-dialog.ts` | [Dialog (modal)](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/), [Alert dialog](https://www.w3.org/WAI/ARIA/apg/patterns/alertdialog/) | `views/dialogs.ts`, `confirm()` in `row-menu.ts`, the confirmation in `settings/payments.ts` |
+| `context-menu.ts` | [Menu button](https://www.w3.org/WAI/ARIA/apg/patterns/menu-button/) | 5 copies of menu positioning: `row-menu.ts`, `pool-controls.ts`, `model-table.ts`, `peers.ts`, `network-filters.ts` |
+| `tabs.ts` | [Tabs](https://www.w3.org/WAI/ARIA/apg/patterns/tabs/) | The tab half of `components/controls.ts`; 7 tab lists, 3 without `tabpanel` roles |
+| `splitter.ts` | [Window splitter](https://www.w3.org/WAI/ARIA/apg/patterns/windowsplitter/) | The splitter half of `components/controls.ts` |
+| `data-table.ts` | [Table](https://www.w3.org/WAI/ARIA/apg/patterns/table/), [sortable](https://www.w3.org/WAI/ARIA/apg/patterns/table/examples/sortable-table/) | `components/tables.ts`, `resizable-tables.ts`, and the header copies in `model-table.ts` and `peers.ts` |
+| `switch.ts` | [Switch](https://www.w3.org/WAI/ARIA/apg/patterns/switch/) | On/off settings written as checkboxes |
+| `disclosure.ts` | [Disclosure](https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/) | The styled `<details>` blocks in `index.html` |
+| `state-chip.ts`, `badge.ts` | Status chip, badge | 62 inline `.state[data-tone]` chips; `.badge`, which has no CSS today |
+| `alert-strip.ts`, `toast.ts` | [Alert](https://www.w3.org/WAI/ARIA/apg/patterns/alert/) | The alert strips of `models-view.ts`, `discover-list.ts`, `peers.ts`; status messages |
+| `empty-state.ts` | Empty state | 23 `<p class="empty">` blocks |
+| `download-strip.ts` | Progress (`role=progressbar`) | The copies in `discover-detail.ts` and `model-pane.ts` |
+| `copy-button.ts` | Button | `components/clipboard.ts`, 19 `data-copy` uses |
+| `tooltip.ts` | [Tooltip](https://www.w3.org/WAI/ARIA/apg/patterns/tooltip/) | `title` attributes that carry the only label |
+| `form-field.ts` | Labeled input | Inputs whose labels are written by hand in each settings view |
+| `dom.ts` | Render helpers | `views/components/dom.ts` |
+
+### Styles (`src/page/styles/`)
+
+| File | Holds |
+|---|---|
+| `tokens.css` | Every color (light and dark, with `light-dark()`), a spacing scale and a type scale; the missing `--warn` |
+| `base.css` | Element defaults, layout, the page shell |
+| `components/<name>.css` | One stylesheet per component, in `@layer components` |
+| `views/<name>.css` | What a single view still needs, in `@layer views` (the welcome screen first) |
+
+The `<style>` block in `index.html` (lines 13 to 832) and its 43 inline `style` attributes, plus
+42 more in the views, move into these files. Each stylesheet gets its line in `STATIC_FILES`.
+
+## The plan
+
+Each phase is its own commit, or a few. Every phase ends with the type check at 0 errors, its
+tests passing or failing as on `main`, and the docs updated in the same commit (AGENTS.md).
+The page phases end with one short check in the running app.
+
+| Phase | What | Done when |
+|---|---|---|
+| F1 | This page; the binding rules in AGENTS.md (a new widget starts from a component; every value is escaped; no inline styles, no hard-coded colors) | `tests/packaging/docs.test.ts` passes with page 23 listed |
+| F2 | Styles out of `index.html` into `styles/`, with layers and tokens; `--warn` and `.badge` defined; the 13 selectors nothing uses removed (`disclosure-row`, `group-invite-drawer`, `group-member`, `managed-actions`, `managed-card`, `managed-head`, `managed-head-title`, `mode-badge`, `mode-badges`, `privacy-facts`, `quickstart-foot`, `tab-badge`, `w-pulse`) | No `<style>` in `index.html`; no hex color outside `tokens.css`; the page looks the same |
+| F3 | The components above, each with tests of its markup and roles; numbers and labels escaped | Every component has a test file; the five context menus, two table headers and two download strips are one each |
+| F4 | Views use the components; event delegation per view root; `render-cluster.ts` and `models-view.ts` split by pane | No view writes `.btn`, `.state` or a menu by hand |
+| F5 | Accessibility gaps: `aria-labelledby` on dialogs, keyboard column resize, `tabpanel` roles, text labels in the status bar | Every interactive element has a name and a keyboard path |
+| F6 | Trusted Types in the page's CSP, with `html.ts` as the one policy | The page runs with `require-trusted-types-for 'script'` |
+| B0 | Server cleanup from the review: one shared loopback check (three disagree today, and they guard access); one GitHub-release download with its SHA-256 check; `payments.ts` split into journal, provider, buyer and chain; layer maths out of `pipeline-wire.ts`; the model scan out of `path-picker.ts`; files renamed after their exports; dead code removed; the old name out of user-facing messages and stale headers | One `isLoopbackAddress`, tested; every file named after its main export |
+| B1 | Backend rules written into AGENTS.md (core imports no adapter; errors extend `UswarmError`) | — |
+| B2 | `UswarmError`, and RFC 9457 Problem Details for `/api/*` errors with stable codes (API-8, SDK-7) | Every `/api/*` error has a `code` listed in `openapi.yaml` |
+| B3 | `/healthz` and `/readyz` (API-1); the Docker health check uses `/healthz` | Both in the spec and the contract test |
+| B4 | An injectable logger with levels and JSON output, and request ids (CLI-6, SDK-5, API-7) | No bare `console` call outside the logger |
+| B5 | Typed events, `/metrics` named by OpenTelemetry's conventions (API-2, API-5, SDK-4) | The page no longer needs the full-state stream |
+
+## Site map
+
+The node's page is one document (`src/page/index.html`) whose sidebar switches between screens;
+there are no URLs per screen. `robots.txt` disallows everything, because the page is for its
+owner on localhost, so no crawler sitemap (`sitemap.xml`) is published. This is the map of the
+screens, what each holds, the files that draw it, and the components the plan gives it.
+
+| Screen (sidebar label) | Root element | Parts | View files | Components it will use |
+|---|---|---|---|---|
+| Chat | `#view-chat` | Conversation list, messages, composer, model picker | `views/chat/conversation-list.ts`, `messages.ts`, `composer.ts`, `model-picker.ts`; `store/actions/chat.ts`, `store/conversations.ts` | `button`, `empty-state`, `alert-strip`, `context-menu` (conversation actions) |
+| Library, with On this device and On the network | `#view-models` (filter `all`, `local`, `network`) | Models table, row menu, column menu, model pane with tabs (General, Ratio cost, Providers, Spot checks, Exchanges, API), wanted list, first-model starter | `views/models/models-view.ts`, `model-table.ts`, `row-menu.ts`, `model-pane.ts`, `model-facts.ts`, `wanted.ts`, `starter.ts`; `views/network-filters.ts` | `data-table`, `context-menu`, `tabs`, `state-chip`, `download-strip`, `alert-strip`, `empty-state`, `confirm-dialog` |
+| Get Models | `#view-discover` | Search and filters, results list, detail pane, downloads | `views/discover/discover-controls.ts`, `discover-list.ts`, `discover-detail.ts` | `data-table`, `badge`, `download-strip`, `alert-strip` |
+| GPU Pool | `#view-pool` | Pool models, controls, helpers and memory, pairing | `views/cluster/render-cluster.ts`, `pool-controls.ts`, `pool-models.ts`, `pairing.ts` | `context-menu`, `badge`, `switch`, `empty-state`, `disclosure` |
+| Friends & Devices | `#view-swarms` | Overview, models shared with each swarm, invites | `views/swarms.ts` | `tabs`, `state-chip`, `copy-button`, `empty-state` |
+| Peers | `#view-peers` | Peers table with connection, credit and speed; column menu | `views/peers.ts`, `views/network-filters.ts` | `data-table`, `context-menu`, `state-chip`, `alert-strip` |
+| Activity | `#view-credits` | Totals, Activity tab (periods, export), Wallet tab (payments, withdrawal) | `views/activity.ts`, `views/settings/payments.ts` | `tabs`, `data-table`, `confirm-dialog`, `form-field` |
+| Settings | `#view-settings` | General, Engines, Network & sharing, API (keys and listener); the desktop app's own settings | `views/settings/settings-form.ts`, `setting-readers.ts`, `engines.ts`, `path-pickers.ts`, `api-keys.ts`, `desktop.ts` | `tabs`, `form-field`, `switch`, `copy-button`, `empty-state` |
+
+Around every screen:
+
+| Element | Root element | File | Component |
+|---|---|---|---|
+| Sidebar (navigation) | `nav` in `index.html` | `views/sidebar.ts` | Navigation landmark |
+| Status bar | the footer in `index.html` | `views/status-bar.ts` | Status (live region), `button` |
+| Welcome screens (first run) | `#welcome-screen` | `views/first-run.ts` | `dialog` |
+| Dialogs | `#modal` | `views/dialogs.ts` | `dialog`, `confirm-dialog` |
+| Theme | `<html data-theme>` | `views/theme.ts` | `styles/tokens.css` |
+
+## File map
+
+Every file under `src/` (images aside), by folder: its layer, the pattern it follows, and what
+the plan still changes. "Keep" means it already fits.
+
+### `src/desktop/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `main.ts` | Desktop | Composition root | Keep |
+
+### `src/desktop/lifecycle/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `environment.ts` | Desktop | Application lifecycle | Keep |
+| `process-setup.ts` | Desktop | Application lifecycle | Keep |
+| `shutdown.ts` | Desktop | Application lifecycle | Keep |
+
+### `src/desktop/menus/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `app-menus.ts` | Desktop | Command (menu items as commands) | Keep |
+
+### `src/desktop/system/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `external-links.ts` | Desktop: adapter | Adapter (operating system) | Keep |
+| `shell-bridge.ts` | Desktop: adapter | Adapter (operating system) | Keep |
+
+### `src/desktop/updates/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `app-updates.ts` | Desktop: adapter | Adapter (auto-update) | Keep |
+| `mac-updater.ts` | Desktop: adapter | Adapter (macOS updates) + verifier | Keep |
+
+### `src/desktop/window/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `main-window.ts` | Desktop | View controller | Keep |
+| `window-security.ts` | Desktop | Guard (navigation and permissions) | Keep |
+
+### `src/page/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `README.md` | Page | Documentation | Lists the components and their patterns (F1) |
+| `app.ts` | Page | Composition root | Keep |
+| `boot.ts` | Page | Bootstrap | Keep |
+| `icon.svg` | Page: assets | Static asset (the mark) | Keep |
+| `index.html` | Page | Page shell | Styles move to `src/page/styles/`; inline styles become classes; `#modal` gets `aria-labelledby` (F2, F5) |
+| `manifest.webmanifest` | Page: assets | Web app manifest | Keep |
+| `robots.txt` | Page: assets | Static asset | Keep |
+
+### `src/page/node-api/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `client.ts` | Page: gateway | Gateway (API client) | Becomes the shared typed client (SDK-2) |
+| `events.ts` | Page: gateway | Subscription (server-sent events) | Typed events (API-2) |
+
+### `src/page/shared/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `format.ts` | Page: shared | Pure view helpers | Keep |
+
+### `src/page/store/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `conversations.ts` | Page: store | Repository (localStorage) | Keep |
+| `pool-models.ts` | Page: store | Repository (localStorage) | Keep |
+| `selectors.ts` | Page: store | Selectors (derived state) | Keep |
+| `storage.ts` | Page: store | Repository (localStorage) | Keep |
+| `store.ts` | Page: store | Flux store | Keep |
+
+### `src/page/store/actions/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `chat.ts` | Page: store | Action creators (async actions) | Keep |
+| `cluster.ts` | Page: store | Action creators (async actions) | Keep |
+| `models.ts` | Page: store | Action creators (async actions) | Keep |
+| `node.ts` | Page: store | Action creators (async actions) | Keep |
+| `payments.ts` | Page: store | Action creators (async actions) | Keep |
+| `pool-models.ts` | Page: store | Action creators (async actions) | Keep |
+| `settings.ts` | Page: store | Action creators (async actions) | Keep |
+
+### `src/page/views/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `activity.ts` | Page: views | Feature view | Inline styles to classes; first candidate for a framework trial |
+| `dialogs.ts` | Page: views | Dialog (modal) | Becomes `components/dialog.ts` + `confirm-dialog.ts` (APG Dialog); `aria-labelledby` |
+| `first-run.ts` | Page: views | Feature view (onboarding) | Welcome palette moves into the tokens (F2) |
+| `network-filters.ts` | Page: views | Feature view | Use `context-menu` |
+| `page.ts` | Page: views | Page renderer (composes the views) | Keep |
+| `peers.ts` | Page: views | Feature view | Use `data-table` sort header, `context-menu`, `state-chip`, `alert-strip`; escape all numbers |
+| `sidebar.ts` | Page: views | Navigation landmark | Escape nav labels |
+| `status-bar.ts` | Page: views | Status bar (live region) | Text labels, not only `title` (F5) |
+| `swarms.ts` | Page: views | Feature view | Use `state-chip`, `empty-state` |
+| `theme.ts` | Page: views | Theme switch | Uses `styles/tokens.css` (F2) |
+
+### `src/page/views/chat/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `composer.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
+| `conversation-list.ts` | Page: views | Feature view | First candidate for a framework trial |
+| `messages.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
+| `model-picker.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
+
+### `src/page/views/cluster/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `pairing.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
+| `pool-controls.ts` | Page: views | Feature view | Use `context-menu` |
+| `pool-models.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
+| `render-cluster.ts` | Page: views | Feature view | Use `badge`, `empty-state`; split by pane (748 lines) |
+
+### `src/page/views/components/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `clipboard.ts` | Page: components | Copy button | Becomes `components/copy-button.ts` |
+| `controls.ts` | Page: components | Tabs + Window splitter (APG) | Splits into `components/tabs.ts` and `components/splitter.ts`; every tab panel gets `role=tabpanel` |
+| `dom.ts` | Page: components | Render helpers (`$`, `part`) | Moves to `components/dom.ts` |
+| `resizable-tables.ts` | Page: components | Table column resize | Part of `data-table`; resizable from the keyboard |
+| `tables.ts` | Page: components | Table (APG sortable table) | Becomes `components/data-table.ts` |
+
+### `src/page/views/discover/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `discover-controls.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
+| `discover-detail.ts` | Page: views | Feature view | Use `download-strip`; escape sizes |
+| `discover-list.ts` | Page: views | Feature view | Use `badge`, `alert-strip`, `data-table` |
+
+### `src/page/views/models/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `model-facts.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
+| `model-pane.ts` | Page: views | Feature view | Use `download-strip`, `tabs` |
+| `model-table.ts` | Page: views | Feature view | Use the `data-table` sort header (drop its copy), `context-menu` for columns; escape labels and numbers |
+| `models-view.ts` | Page: views | Feature view | Use `alert-strip`; split it (largest after `render-cluster`) |
+| `row-menu.ts` | Page: views | Feature view | Use `context-menu`; replace `confirm()` with `confirm-dialog` |
+| `starter.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
+| `wanted.ts` | Page: views | Feature view | Escape numbers; first candidate for a framework trial |
+
+### `src/page/views/settings/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `api-keys.ts` | Page: views | Feature view | Use `empty-state`; first candidate for a framework trial |
+| `desktop.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
+| `engines.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
+| `path-pickers.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
+| `payments.ts` | Page: views | Feature view | Use `confirm-dialog`; define `--warn` in the tokens |
+| `setting-readers.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
+| `settings-form.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
+
+### `src/server/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `app.ts` | Composition root | Composition root | Takes an injectable logger (B4) |
+| `cli.ts` | Driving adapter | Entry point | Keep |
+
+### `src/server/cli/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `banner.ts` | Driving adapter | Presentation helper | Keep |
+| `cli-commands.ts` | Driving adapter | Command (one object per CLI command) | Keep |
+| `node-client.ts` | Driving adapter | Gateway (API client) | Replaced by the shared typed client (SDK-2) |
+| `start-options.ts` | Driving adapter | Command (one object per CLI command) | Keep |
+| `terminal-style.ts` | Driving adapter | Presentation helper | Keep |
+
+### `src/server/cluster/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `cluster-engine.ts` | Driven adapter | Adapter (llama.cpp RPC) / Process supervisor | Keep |
+| `cluster-lending.ts` | Driven adapter | Adapter (llama.cpp RPC) / Process supervisor | Keep |
+| `cluster-programs.ts` | Driven adapter | Program lookup | `ClusterError` moves to `cluster-error.ts` (B0) |
+| `cluster-tunnel.ts` | Driven adapter | Adapter (llama.cpp RPC) / Process supervisor | Keep |
+| `cluster.ts` | Driven adapter | Adapter (llama.cpp RPC) / Process supervisor | Keep |
+
+### `src/server/config/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `secret-box.ts` | Driven adapter | Adapter (OS keychain) | Keep |
+| `settings-store.ts` | Driven adapter | Repository | Keep |
+
+### `src/server/economy/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `accounting.ts` | Domain | Domain service | Keep |
+| `ledger.ts` | Domain + driven adapter | Repository | Keep |
+| `receipt-gossip.ts` | Driven adapter | Protocol handler with a rate limiter | Keep |
+| `receipt-store.ts` | Driven adapter | Repository (append-only log) | Keep |
+| `spot-checks.ts` | Domain | Domain service / Repository | Keep |
+
+### `src/server/engines/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `engine-detection.ts` | Driven adapter | Adapter (to inference servers) | Keep |
+| `engine-paths.ts` | Driven adapter | Adapter (to inference servers) | Keep |
+| `engine-registry.ts` | Driven adapter | Registry + Adapter | The 190-line `Engine` class moves to `engine.ts` (B0) |
+| `loaded-models.ts` | Driven adapter | Adapter (to inference servers) | Keep |
+| `managed-engine.ts` | Driven adapter | Adapter (managed llama-server) / Process supervisor | Shared loopback check and release download (B0); user-facing "Sidecar managed" to µSwarm |
+| `starter-data.ts` | Driven adapter | Configuration data | Keep |
+| `starter.ts` | Driven adapter | Adapter (Ollama) | `findBinary` moves to `system/` (B0) |
+
+### `src/server/facade/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `chat-error.ts` | Application layer | Typed error | Extends `UswarmError` (B2) |
+| `feature-unavailable-error.ts` | Application layer | Typed error | Extends `UswarmError` (B2) |
+| `model-id.ts` | Application layer | Value object helper | Keep |
+| `node-facade.ts` | Application layer | Facade (the core's one door) | Errors extend a shared `UswarmError` (B2) |
+
+### `src/server/facade/services/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `activity-service.ts` | Application layer | Application service (one use case group each) | Typed parameters (SDK-3); no HTTP types |
+| `allows-live-dht.ts` | Domain | Policy | Moves beside the torrent code (B0) |
+| `api-key-service.ts` | Application layer | Application service (one use case group each) | Typed parameters (SDK-3); no HTTP types |
+| `cluster-service.ts` | Application layer | Application service (one use case group each) | Typed parameters (SDK-3); no HTTP types |
+| `desktop-shell-service.ts` | Application layer | Application service (one use case group each) | Typed parameters (SDK-3); no HTTP types |
+| `engine-service.ts` | Application layer | Application service (one use case group each) | Typed parameters (SDK-3); no HTTP types |
+| `external-link-service.ts` | Application layer | Application service (one use case group each) | Typed parameters (SDK-3); no HTTP types |
+| `inference-service.ts` | Application layer | Application service (one use case group each) | Typed parameters (SDK-3); no HTTP types |
+| `managed-engine-service.ts` | Application layer | Application service (one use case group each) | Typed parameters (SDK-3); no HTTP types |
+| `model-discovery-service.ts` | Application layer | Application service (one use case group each) | Typed parameters (SDK-3); no HTTP types |
+| `model-library-service.ts` | Application layer | Application service | User-facing "Sidecar" in two errors (B0) |
+| `seeding-service.ts` | Application layer | Application service (one use case group each) | Typed parameters (SDK-3); no HTTP types |
+| `settings-service.ts` | Application layer | Application service (one use case group each) | Typed parameters (SDK-3); no HTTP types |
+| `starter-service.ts` | Application layer | Application service (one use case group each) | Typed parameters (SDK-3); no HTTP types |
+| `state-assembler.ts` | Application layer | Application service (one use case group each) | Typed parameters (SDK-3); no HTTP types |
+
+### `src/server/http/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `anthropic-api.ts` | Driving adapter | Translator (anti-corruption layer) | Keep |
+| `api-keys.ts` | Driving adapter | Repository + rate limiter (token bucket) | Keep |
+| `control-access.ts` | Driving adapter | Guard (authentication) | Home of the one shared `isLoopbackAddress` (B0) |
+| `http-server.ts` | Driving adapter | HTTP adapter: router + error mapper | Errors as Problem Details for `/api/*` (B2); `/healthz`, `/readyz` (B3); request ids (B4) |
+| `key-listener.ts` | Driving adapter | Adapter (second listener) | Keep |
+| `openai-api.ts` | Driving adapter | Translator (anti-corruption layer) | Keep |
+| `page-files.ts` | Driving adapter | Static file server | Rename after its export; serves `src/page/styles/` too (B0, F2) |
+
+### `src/server/models/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `gguf-header.ts` | Domain | Parser | Keep |
+| `hf-download.ts` | Driven adapter | Gateway (Hugging Face) | Header names the old product and claims seeding it does not do (B0) |
+| `hf-hub.ts` | Driven adapter | Gateway (Hugging Face) | Keep |
+| `hf-snapshot.ts` | Domain + driven adapter | Parser / Repository | Keep |
+| `license-terms.ts` | Domain | Reference data | Keep |
+| `licenses.ts` | Domain | Policy | Keep |
+| `model-facts.ts` | Domain + driven adapter | Repository + cache | Keep |
+| `model-library.ts` | Domain + driven adapter | Parser / Repository | Keep |
+| `rad-header.ts` | Domain | Parser | Keep |
+| `unseeded-models.ts` | Domain | Policy | Rename after its export (B0) |
+
+### `src/server/network/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `dht.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
+| `discovery.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
+| `groups.ts` | Domain + driven adapter | Repository + domain rules | Keep |
+| `identity-store.ts` | Driven adapter | Repository | Rename after its export (B0) |
+| `model-offers.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
+| `network-catalog.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
+| `network-memory.ts` | Driven adapter | Repository | Keep |
+| `party-of.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
+| `peer-asker.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
+| `peer-errors.ts` | Domain | Typed errors | Extend `UswarmError` (B2) |
+| `peer-network.ts` | Application layer | Mediator (peers, offers, requests) | Drop the unread `#registry` (B0) |
+| `peer-payments.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
+| `peer-requests.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
+| `peer-server.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
+| `peer-session.ts` | Domain | Interface (port) | Keep |
+| `remembered-peers.ts` | Driven adapter | Repository | Keep |
+| `sharing-gate.ts` | Domain | Policy | Keep |
+| `swarm-seeds.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
+| `swarm.ts` | Driven adapter | Transport adapter (iroh) | Use the one shared loopback check (B0) |
+| `wanted-list.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
+
+### `src/server/payments/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `cashier.ts` | Application layer | Application service | Keep |
+| `ofac-snapshot.txt` | Domain | Reference data | Keep |
+| `payment-disclosure.ts` | Domain | Reference data | Old name in a statement: change with a `version` bump (B0) |
+| `payment-networks.ts` | Domain + driven adapter | Adapter (x402, chain) / Policy | Keep |
+| `payments.ts` | Domain + driven adapter | Adapter (x402) / Repository (journal) | Split into `payment-journal.ts`, `payment-provider.ts`, `payment-buyer.ts`, `chain.ts` (B0); "Sidecar credits" to µSwarm |
+| `sanctions.ts` | Domain + driven adapter | Policy + Gateway | Rename after its export, `denylist.ts` (B0) |
+| `wallet.ts` | Domain + driven adapter | Adapter (x402, chain) / Policy | Keep |
+
+### `src/server/pipeline/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `pipeline-cluster.ts` | Driven adapter | Orchestrator | Header says "own machines only", which is no longer true (B0) |
+| `pipeline-env.ts` | Driven adapter | Adapter (Python runtime installer) | Shares the release download with `managed-engine` (B0) |
+| `pipeline-shards.ts` | Driven adapter | Adapter (GPU workers) / Orchestrator | Keep |
+| `pipeline-tuner.ts` | Driven adapter | Planner | Header names functions that do not exist; `planHybridTopology` is test-only (B0) |
+| `pipeline-wire.ts` | Driven adapter | Wire format (binary frames) | Layer and payout maths move to `cluster/layer-plan.ts`; drop the unused `FRAME_HEADER_BYTES` export (B0) |
+
+### `src/server/pipeline/cluster/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `coop-access.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
+| `decode-batcher.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
+| `decode-loop.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
+| `direct-hosts.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
+| `failover.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
+| `generation-state.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
+| `head-coordinator.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
+| `helper-host.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
+| `layer-plan.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
+| `model-dir.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
+| `openai-bridge.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
+| `pipeline-replica.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
+| `prefill.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
+| `prefix-cache.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
+| `privacy-shield.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
+| `remote-shard-paths.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
+| `remote-stage-client.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
+| `remote-stage-opener.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
+| `speculative-decoding.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
+| `stage-assembly.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
+| `stage-forwarder.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
+| `stage-worker.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
+| `start-options.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
+| `start-progress.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
+| `swarm-helpers.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
+| `thinking-stream-parser.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
+
+### `src/server/safety/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `moderation-terms.ts` | Domain | Reference data | Keep |
+| `moderation.ts` | Domain | Policy / Strategy | Keep |
+
+### `src/server/system/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `app-version.ts` | Infrastructure | Configuration | Keep |
+| `node-shell.ts` | Domain | Interface (port) for the desktop shell | Keep |
+| `owned-program.ts` | Infrastructure | Process supervisor | Keep |
+| `path-picker.ts` | Infrastructure | Adapter (native file picker) | `discoverLocalModels` moves to `models/`; use `hubCacheDir`; fix header and user-facing "Sidecar" (B0) |
+| `user-agent.ts` | Infrastructure | Configuration | Keep |
+
+### `src/server/transfer/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `file-safety.ts` | Driven adapter | Adapter (file transfer) | Keep |
+| `model-transfers.ts` | Driven adapter | Adapter (file transfer) | Keep |
+| `torrent-index.ts` | Driven adapter | Facade over `torrent/` | Moves into `torrent/` (B0) |
+| `transfer-error.ts` | Domain | Typed error | Extends `UswarmError` (B2) |
+
+### `src/server/transfer/peer/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `disk-access.ts` | Driven adapter | Adapter (iroh transfer streams) | Keep |
+| `download-verification.ts` | Driven adapter | Adapter (iroh transfer streams) | Keep |
+| `file-download.ts` | Driven adapter | Adapter (iroh transfer streams) | Keep |
+| `manifest-builder.ts` | Driven adapter | Adapter (iroh transfer streams) | Keep |
+| `peer-workers.ts` | Driven adapter | Adapter (iroh transfer streams) | Keep |
+| `snapshot-transfer.ts` | Driven adapter | Adapter (iroh transfer streams) | Keep |
+| `transfer-client.ts` | Driven adapter | Adapter (iroh transfer streams) | Keep |
+| `transfer-manifests.ts` | Driven adapter | Adapter (iroh transfer streams) | Keep |
+| `transfer-protocol.ts` | Driven adapter | Adapter (iroh transfer streams) | Keep |
+| `transfer-server.ts` | Driven adapter | Adapter (iroh transfer streams) | Keep |
+
+### `src/server/transfer/torrent/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `bep33-bloom.ts` | Driven adapter | Adapter (BitTorrent) | Keep |
+| `hub-verification.ts` | Driven adapter | Adapter (BitTorrent) | Keep |
+| `magnet-index.ts` | Driven adapter | Adapter (BitTorrent) | Keep |
+| `magnet-links.ts` | Driven adapter | Adapter (BitTorrent) | Keep |
+| `swarm-scrape.ts` | Driven adapter | Adapter (BitTorrent) | Keep |
+| `torrent-client.ts` | Driven adapter | Adapter (BitTorrent) | Keep |
+| `torrent-downloads.ts` | Driven adapter | Adapter (BitTorrent) | Keep |
+| `torrent-seeds.ts` | Driven adapter | Adapter (BitTorrent) | Keep |
+| `torrent-throttles.ts` | Driven adapter | Adapter (BitTorrent) | Keep |
+| `udp-tracker-scraper.ts` | Driven adapter | Adapter (BitTorrent) | Keep |
+| `web-seed.ts` | Driven adapter | Adapter (BitTorrent) | Keep |
+
+### `src/shared/economy/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `activity.ts` | Shared domain | Functional core (pure functions) | Keep |
+| `credits.ts` | Shared domain | Functional core (pure functions) | Keep |
+| `money.ts` | Shared domain | Functional core (pure functions) | Keep |
+| `pricing.ts` | Shared domain | Functional core (pure functions) | Keep |
+| `provider-score.ts` | Shared domain | Functional core (pure functions) | Keep |
+| `receipts.ts` | Shared domain | Functional core (pure functions) | Keep |
+| `spot-check.ts` | Shared domain | Functional core (pure functions) | Keep |
+| `standing.ts` | Shared domain | Functional core (pure functions) | Keep |
+
+### `src/shared/models/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `listings.ts` | Shared domain | Functional core (pure functions) | Keep |
+| `model-name.ts` | Shared domain | Functional core (pure functions) | Keep |
+| `model-status.ts` | Shared domain | Functional core (pure functions) | Keep |
+| `quantization.ts` | Shared domain | Functional core (pure functions) | Keep |
+| `standard-copy.ts` | Shared domain | Functional core (pure functions) | Keep |
+
+### `src/shared/protocol/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `ephemeral-tls.ts` | Shared contract | Wire contract: DTOs + validators ("parse, don't validate") | Keep |
+| `identity.ts` | Shared contract | Cryptographic identity | Keep |
+| `payment-wire.ts` | Shared contract | Wire contract: DTOs + validators ("parse, don't validate") | Keep |
+| `peer-wire.ts` | Shared contract | Session protocol (signed frames) | Keep |
+| `protocol.ts` | Shared contract | Wire contract: DTOs + validators ("parse, don't validate") | Keep |
+| `sse.ts` | Shared contract | Stream parser | Keep |
+
+### `src/shared/ui/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `conversations.ts` | Shared presentation | Pure view helpers | Keep |
+| `explore.ts` | Shared presentation | Pure view helpers | Keep |
+| `html.ts` | Shared presentation | Output encoding (escaping) | Becomes the Trusted Types policy (F6) |
+| `markdown.ts` | Shared presentation | Sanitizing renderer | Keep |
+| `model-view.ts` | Shared presentation | Pure view helpers | Keep |
+| `table-sort.ts` | Shared presentation | Pure view helpers | Keep |

@@ -17,9 +17,9 @@ Because releases are currently unsigned (ad-hoc signed on macOS), the first laun
 
 | Platform | First-launch step |
 |---|---|
-| **macOS** | Run `xattr -cr /Applications/µSwarm.app` (or open **System Settings → Privacy & Security → Open Anyway**) |
+| **macOS** | Run `xattr -cr /Applications/uSwarm.app` (or open **System Settings → Privacy & Security → Open Anyway**) |
 | **Windows** | In SmartScreen, choose **More info → Run anyway** |
-| **Linux** | Make the AppImage executable (`chmod +x µSwarm-*.AppImage`) and run it |
+| **Linux** | Make the AppImage executable (`chmod +x uSwarm-*.AppImage`) and run it |
 
 ### From Source
 

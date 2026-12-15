@@ -1,4 +1,4 @@
-"""Fused hardware FP8 (`torch._scaled_mm`) & Triton W4A16 INT4 GEMV/GEMM kernels for Sidecar's PyTorch workers.
+"""Fused hardware FP8 (`torch._scaled_mm`) & Triton W4A16 INT4 GEMV/GEMM kernels for ÂµSwarm's PyTorch workers.
 
 Eliminates full-matrix HBM dequantization overhead on NVIDIA CUDA (T4 sm_75, RTX 3090 sm_86,
 L4/4090 sm_89, H100/B200 sm_90+) and AMD ROCm with ZERO extra pip dependencies beyond PyTorch's

@@ -28,8 +28,11 @@ import { MainWindow } from './window/main-window.ts';
 guardBrokenStdio();
 keepRendererAwake(app);
 keepLegacyDataFolder(app);
-// Before any window: Windows groups the taskbar button and names the notifications by it.
-if (process.platform === 'win32') app.setAppUserModelId(APP_USER_MODEL_ID);
+// Before any window: Windows groups the taskbar button and names the notifications by it. The
+// app's own id resolves to its icon only through the shortcut its installer makes; run from source
+// there is none, and Windows would draw a blank icon, so the window keeps Electron's id and shows
+// its own icon.
+if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? APP_USER_MODEL_ID : process.execPath);
 
 // Listening from the start: macOS sends the link that launched the app before it is ready.
 const links = new ExternalLinks(process.argv);

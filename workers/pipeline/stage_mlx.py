@@ -3,7 +3,7 @@
 Works across virtually ALL `mlx-lm` model families (Qwen3.5/3.6/3/MoE, Qwen2/2.5, Llama 3/4,
 Mistral, Mixtral, Gemma 2/3/4, DeepSeek-V3/R1, Kimi-K2.5, Phi-3/4, Mamba/Jamba, Cohere, Olmo2,
 Granite, etc.) and interoperates seamlessly across vendors (Apple Metal MLX <-> NVIDIA mlx-cuda
-<-> PyTorch CUDA/ROCm stages) over Sidecar's vendor-neutral binary wire format:
+<-> PyTorch CUDA/ROCm stages) over ÂµSwarm's vendor-neutral binary wire format:
   - Instantiates `model_cls(args)` lazily, prunes `.layers` to ONLY `[start_layer, end_layer)`,
     and loads ONLY owned keys from `.safetensors` shards with per-layer streaming `mx.eval()` +
     `mx.clear_cache()` (peak memory == active memory).

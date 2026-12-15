@@ -20,8 +20,8 @@ rules:
   tag-description: error
   parameter-description: error
   no-unused-components: error
-  no-server-example.com: off
   # Local routes answer on localhost by design.
+  no-server-example.com: off
   no-server-trailing-slash: error
 
 openapi:

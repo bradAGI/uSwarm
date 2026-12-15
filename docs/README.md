@@ -63,3 +63,4 @@ The pages are numbered in reading order. Words used throughout are defined in th
 | 20 | [Development](20-development.md) | The repository's layout, the test suites, the payment tests and CI. Agents and contributors also read [`AGENTS.md`](../AGENTS.md) |
 | 21 | [TypeScript migration](21-typescript-migration.md) | How the code moved to TypeScript and to its folders, and why |
 | 22 | [TypeScript version](22-typescript-version.md) | Which TypeScript the project uses, and the reference documents behind the choice |
+| 23 | [Architecture and patterns](23-architecture.md) | The patterns the code follows, the plan that completes them, the site map of the page's screens, and every file mapped to its layer and pattern |

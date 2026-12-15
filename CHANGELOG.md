@@ -6,29 +6,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
-### Changed
-- **The OpenAPI spec is written for people and for agents.** Every operation, parameter, tag, schema and field is described, with units, limits, defaults, side effects and the statuses the code really returns. It also gains statuses it lacked, and seven wrong facts are corrected (limits, nullable fields, where the disclosure version is). The lint now fails on any missing description or error response. `openapi-quality.test.ts` checks schema and field descriptions, and `api-contract.test.ts` checks real answers from a node against the spec: status and body.
-- **No module exports what nothing else uses.** 39 constants and functions that only their own file used are no longer exported, and `PROBE_TOKENS`, which nothing read since probes pick a random budget, is gone. Exported types stay, since they describe the parameters and results of exported functions. Exports that only tests import stay too: their own module uses them, and the tests check them.
-- **Downloads and update checks name the app as `uSwarm/<version>`** instead of `Sidecar/3.1` and similar fixed strings. License lookups still send only a bare name, which says as little as possible.
-- **`startApp` is typed.** It takes a `NodeShell` (`src/server/system/node-shell.ts`) instead of `any`, and resolves to a `StartedApp`: `{ facade, url, close }`. `sidecar` stays as a deprecated alias of `facade`.
-- **The page talks to the node only through `node-api/client.ts`.** No view passes a route string any more.
-- **Node.js 22.18 or newer is required** (was 22). Node 22.18+ and Electron 45 run TypeScript files by stripping their types, so there is still no build step. `scripts/install.sh` now checks the minor version too.
-- **The code is organized in folders by domain:**
-  - `server/` has `config`, `facade`, `http`, `engines`, `models`, `network`, `economy`, `payments`, `safety`, `transfer`, `cluster`, `pipeline` and `system`.
-  - `lib/` has `protocol`, `economy`, `models` and `ui`.
-  - `desktop/` has `lifecycle`, `window`, `system`, `menus` and `updates`.
-- **Each file is named after what it holds**, and every error class ends in `Error`. The conventions are in `docs/21-typescript-migration.md` and `AGENTS.md`.
-- **Entry points and names:**
-  - The command-line entry point is `server/cli.ts` (was `server/node.js`). The installer still runs the `server/node.js` of older releases.
-  - The facade class `Sidecar` is now `NodeFacade`, `startSidecar` is `startApp`, and `PirateFaceManager` is `TorrentIndex`.
-  - The package is named `uswarm`.
-  - The desktop app keeps using an existing `sidecar` data folder (run from source, and packaged builds whose app.asar still named the package `sidecar`) unless the new folder already holds an identity, so no identity, ledger or chat is lost.
-- **Page files moved, and their URLs with them:**
-  - The `lib/` files the page loads are served at their new paths (for example `/lib/ui/markdown.ts`).
-  - The page's images moved to `/images/`.
-- **The desktop shell is split by concern.** `desktop/main.ts` is now only the composition root.
-
 ### Added
+- **`docs/23-architecture.md`: the patterns the code follows and the plan that completes them.** It catalogues the patterns in use, partly in use and planned (architecture, contracts and errors, resilience, security, observability, front end, tests), each with a link. It sets out the page's target components (one per WAI-ARIA pattern) and stylesheets, a phased plan with a done condition for each phase, a site map of the page's screens, and every file under `src/` mapped to its layer, pattern and remaining change.
 - **A glossary and a reference page, and numbered docs.** `docs/18-glossary.md` defines every term, each linked to the page that explains it. `docs/17-reference.md` lists where each fact is documented, every environment variable and every port, none of which were collected before. The pages in `docs/` are numbered in reading order (`01-how-it-works.md` to `22-typescript-version.md`); the index follows that order, and `OPERATORS.md` is `06-operators.md`. Six pages that still called the product Sidecar now say µSwarm. `tests/packaging/docs.test.ts` checks the numbering, the index and every link and heading anchor in the repository's Markdown.
 - **`GEMINI.md`, and one guide for every coding agent.** `AGENTS.md` now holds all the guidance: commands, what to keep in step with each change, structure and naming, the checklist for a finished change, and the codebase notes. `CLAUDE.md` and `GEMINI.md` load it with the same import. `tests/packaging/agent-docs.test.ts` keeps the three in parity, and checks that every file AGENTS.md names exists and every command it gives is a real script.
 - **Typed peer messages and a protocol reference.** Each of the 23 message types is typed as `PeerMessage<'type'>`, derived from the normalizer that checks it on arrival. Sending a message the protocol does not define, or with a field it does not have, is now a type error. `docs/16-protocol.md` lists every frame and message, and a test keeps it complete. Nothing on the wire changed.
@@ -38,12 +17,12 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
   - `version` and `help`, and grouped help for every command.
   - `package.json` names the command (`bin`), and the installer's `sidecar` command passes these commands through to the configured port.
 - **The whole codebase is TypeScript**:
-  - Covers the node, the desktop app, the shared `lib/`, the page and the tests.
+  - Covers the node, the desktop app, the shared code (`src/shared/`), the page and the tests.
   - Uses TypeScript 7.0.
   - `npm run typecheck` reports zero errors, and CI runs it.
   - Still no build step: Node 22.18+ and Electron strip types, and the node serves the page's `.ts` files with their types stripped.
   - `docs/21-typescript-migration.md` and `docs/22-typescript-version.md` record how it was done.
-- **The page is split into layers** a front-end framework can take over one at a time: `node-api/`, `store/` and `views/` (`public/README.md`).
+- **The page is split into layers** a front-end framework can take over one at a time: `node-api/`, `store/` and `views/` (`src/page/README.md`).
 - **Repository housekeeping:**
   - `.editorconfig`, `.gitattributes` (LF everywhere) and `.nvmrc`.
   - Issue and pull request templates, and Dependabot.
@@ -51,10 +30,33 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
   - `llms.txt` for AI tools.
 - **Page assets:** the node serves `robots.txt` (disallow all), a web app manifest, `favicon.ico`, `apple-touch-icon.png` and 192/512 px icons.
 
+### Changed
+- **The OpenAPI spec is written for people and for agents.** Every operation, parameter, tag, schema and field is described, with units, limits, defaults, side effects and the statuses the code really returns. It also gains statuses it lacked, and seven wrong facts are corrected (limits, nullable fields, where the disclosure version is). The lint now fails on any missing description or error response. `openapi-quality.test.ts` checks schema and field descriptions, and `api-contract.test.ts` checks real answers from a node against the spec: status and body.
+- **No module exports what nothing else uses.** 39 constants and functions that only their own file used are no longer exported, and `PROBE_TOKENS`, which nothing read since probes pick a random budget, is gone. Exported types stay, since they describe the parameters and results of exported functions. Exports that only tests import stay too: their own module uses them, and the tests check them.
+- **Downloads and update checks name the app as `uSwarm/<version>`** instead of `Sidecar/3.1` and similar fixed strings. License lookups still send only a bare name, which says as little as possible.
+- **`startApp` is typed.** It takes a `NodeShell` (`src/server/system/node-shell.ts`) instead of `any`, and resolves to a `StartedApp`: `{ facade, url, close }`. `sidecar` stays as a deprecated alias of `facade`.
+- **The page talks to the node only through `node-api/client.ts`.** No view passes a route string any more.
+- **Node.js 22.18 or newer is required** (was 22). Node 22.18+ and Electron 45 run TypeScript files by stripping their types, so there is still no build step. `scripts/install.sh` now checks the minor version too.
+- **The code is organized in folders by domain:**
+  - `server/` has `config`, `facade`, `http`, `engines`, `models`, `network`, `economy`, `payments`, `safety`, `transfer`, `cluster`, `pipeline` and `system`.
+  - `src/shared/` (was `lib/`) has `protocol`, `economy`, `models` and `ui`.
+  - `desktop/` has `lifecycle`, `window`, `system`, `menus` and `updates`.
+- **Each file is named after what it holds**, and every error class ends in `Error`. The conventions are in `docs/21-typescript-migration.md` and `AGENTS.md`.
+- **Entry points and names:**
+  - The command-line entry point is `server/cli.ts` (was `server/node.js`). The installer still runs the `server/node.js` of older releases.
+  - The facade class `Sidecar` is now `NodeFacade`, `startSidecar` is `startApp`, and `PirateFaceManager` is `TorrentIndex`.
+  - The package is named `uswarm`.
+  - The desktop app keeps using an existing `sidecar` data folder (run from source, and packaged builds whose app.asar still named the package `sidecar`) unless the new folder already holds an identity, so no identity, ledger or chat is lost.
+- **Page files moved, and their URLs with them:**
+  - The shared files the page loads are served under `/shared/` (for example `/shared/ui/markdown.ts`).
+  - The page's images moved to `/images/`.
+- **The desktop shell is split by concern.** `desktop/main.ts` is now only the composition root.
+
 ### Removed
 - The stale `skills/sidecar/` copy of the agent skill (use `skills/uswarm/`).
 
 ### Fixed
+- **Docs and messages that disagreed with the code:** the app is `uSwarm.app` and `uSwarm-*.AppImage` in the install and development pages; Ollama is in the engines table and the vLLM row gives the port its command uses; the CI list names the `typecheck` job, and CONTRIBUTING asks for 0 type errors as CI does; `npm run test:coverage` runs on Windows; the installer's messages, the GPU workers' docstrings and their User-Agent say µSwarm, and the workers' docstrings point at `pipeline-wire.ts`.
 - **Desktop icons on every platform:**
   - Windows now knows the app by its id (`io.uswarm.desktop`), so the taskbar and notifications show µSwarm's name and icon instead of Electron's.
   - Its tray icon is an `.ico` holding 16 to 256 px, sharp at every display scale.

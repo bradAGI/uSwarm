@@ -50,7 +50,7 @@ npm run test:starter   # Starter flow inside containers
 - **Inference engine:** `llama-server` and `llama-gguf-split` on `PATH` (from `llama.cpp`).
 - **Zero external network:** Tests spin up a local Nostr relay, local DHT, and in-process Hardhat EVM chain (`tests/fixtures/UsdcLikeToken.sol`) with zero public servers or funds needed.
 - **Apple Silicon:** Also exercises MLX stages via `uvx` (downloads a 135M fixture model on first run).
-- **Built desktop smoke test:** Build with `npm run dist -- --dir` and pass `SIDECAR_BUILT_APP=dist/mac-arm64/µSwarm.app/Contents/MacOS/µSwarm npm test`.
+- **Built desktop smoke test:** Build with `npm run dist -- --dir` and pass `SIDECAR_BUILT_APP=dist/mac-arm64/uSwarm.app/Contents/MacOS/uSwarm npm test`.
 
 ### Real-Model Tests
 
@@ -65,6 +65,7 @@ env $(node tests/models/fetch-models.ts ~/sidecar-test-models) npm test
 ## Continuous Integration
 
 - **[`.github/workflows/test.yml`](../.github/workflows/test.yml)** runs on every push to `main` and PR on Ubuntu 24.04:
+  - `typecheck`: `npm run typecheck` (0 errors) and `npm run docs:api:lint`.
   - `test`: `npm run test:coverage` under Xvfb + AppImage build & startup smoke test.
   - `real-models`: runs the real-model suite against cached `tests/models/models.json` weights.
 - **[`.github/workflows/live-hub.yml`](../.github/workflows/live-hub.yml)** runs `SIDECAR_LIVE_HUB=1` checks against `huggingface.co` weekly and on demand.

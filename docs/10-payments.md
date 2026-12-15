@@ -2,7 +2,7 @@
 
 Payments are **off by default** and completely optional. Free peer credits earned by serving remain the primary way µSwarm peers trade.
 
-When enabled, the **Wallet** view lets a node that runs out of credit with a provider automatically top up credit in **USDC on Base** via [x402](https://docs.x402.org) — directly from your node's wallet to the provider's, with zero fees taken by Sidecar.
+When enabled, the **Wallet** view lets a node that runs out of credit with a provider automatically top up credit in **USDC on Base** via [x402](https://docs.x402.org) — directly from your node's wallet to the provider's, with no fee taken by µSwarm.
 
 > [!IMPORTANT]
 > Nothing here is legal or tax advice. Read the [Operator's Guide](06-operators.md) before enabling payments.

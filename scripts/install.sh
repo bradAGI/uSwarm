@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs a Sidecar node on Linux or macOS, with a service that keeps it running.
+# Installs a µSwarm node on Linux or macOS, with a service that keeps it running.
 #
 # What you trust when you run this straight from the network:
 #   - whoever serves this script, and the TLS connection it came over: nothing checks the
@@ -193,7 +193,7 @@ local_source() {
 
 install_app() {
   [ -f "$1/package.json" ] && [ -f "$1/$(app_entry "$1")" ] && [ -f "$1/scripts/install.sh" ] \
-    || die "$1 does not hold a Sidecar tree"
+    || die "$1 does not hold a µSwarm tree"
   rm -rf "$prefix/app.new"
   mkdir -p "$prefix/app.new"
   for item in $(app_files "$1"); do
@@ -245,7 +245,7 @@ write_launcher() {
   entry=$(app_entry "$prefix/app")
   cat > "$launcher" <<EOF
 #!/bin/sh
-# Starts the Sidecar node installed in $prefix with the options in $config_file.
+# Starts the µSwarm node installed in $prefix with the options in $config_file.
 set -eu
 CONFIG="$config_file"
 if [ -r "\$CONFIG" ]; then
@@ -286,7 +286,7 @@ write_config() {
     # May hold the engines' keys.
     umask 077
     cat > "$config_file" <<EOF
-# Options for the Sidecar node, read by $launcher each time it starts.
+# Options for the µSwarm node, read by $launcher each time it starts.
 # Shell syntax: NAME="value". Restart the service after a change.
 #
 # A value set here is applied at every start and replaces what the Settings page saved.
@@ -327,7 +327,7 @@ EOF
 write_systemd_system_unit() {
   cat > "$service_file" <<EOF
 [Unit]
-Description=Sidecar node
+Description=µSwarm node
 Documentation=https://github.com/bradAGI/uswarm
 After=network-online.target
 Wants=network-online.target
@@ -363,7 +363,7 @@ write_systemd_user_unit() {
   mkdir -p "$(dirname "$service_file")"
   cat > "$service_file" <<EOF
 [Unit]
-Description=Sidecar node
+Description=µSwarm node
 Documentation=https://github.com/bradAGI/uswarm
 
 [Service]
@@ -518,7 +518,7 @@ run_install() {
   write_manifest
 
   say ""
-  say "Sidecar is installed in $prefix"
+  say "µSwarm is installed in $prefix"
   say "  Start by hand:  $launcher"
   say "  Options:        $config_file"
   say "  Data:           $data_dir"
@@ -546,9 +546,9 @@ run_uninstall() {
     done < "$manifest"
     if grep -Fxq 'service systemd-system' "$manifest" && service_manager_running; then systemctl daemon-reload; fi
     rm -rf -- "$prefix"
-    say "Sidecar was removed from $prefix"
+    say "µSwarm was removed from $prefix"
   else
-    say "Sidecar is not installed in $prefix"
+    say "µSwarm is not installed in $prefix"
   fi
   if [ "$opt_purge" -eq 1 ]; then
     rm -rf -- "$data_dir"

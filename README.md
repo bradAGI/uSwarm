@@ -28,7 +28,7 @@
 
 ### 1. Install
 
-Download **µSwarm** for **macOS (Apple Silicon)**, **Windows (x64)**, or **Linux (AppImage)** from [GitHub Releases](https://github.com/bradAGI/uswarm/releases), or run from source (**Node.js 22.18+**):
+Download **µSwarm** for **macOS (Apple Silicon)**, **Windows (x64, arm64)**, or **Linux (AppImage, x64 and arm64)** from [GitHub Releases](https://github.com/bradAGI/uswarm/releases), or run from source (**Node.js 22.18+**):
 
 ```bash
 git clone https://github.com/bradAGI/uswarm.git
