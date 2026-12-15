@@ -137,7 +137,7 @@ Measured apples-to-apples on the exact same **`2× NVIDIA L4` (`$1.60/hr`, 2 iso
 | **Learn** | [Getting Started](docs/03-install.md) · [Engines & Formats](docs/04-engines.md) · [How It Works](docs/01-how-it-works.md) · [FAQ](docs/19-faq.md) |
 | **Scale & Network** | [GPU Swarms & Pipelines](docs/15-pipeline-cluster.md) · [LAN RPC Clusters](docs/14-cluster.md) · [Discovery & Private Swarms](docs/07-network.md) · [Peer Routing](docs/08-choosing-peers.md) |
 | **Ratio & Safety** | [Swarm Ratio & Accounting](docs/09-economy.md) · [Optional USDC Settlement](docs/10-payments.md) · [Content Checks & Licenses](docs/11-safety-and-licenses.md) |
-| **Reference & Ops** | [API Reference](docs/06-api.md) · [Command Line](docs/05-cli.md) · [Reference](docs/18-reference.md) · [Glossary](docs/02-glossary.md) · [Agent Skill (`SKILL.md`)](skills/uswarm/SKILL.md) · [Settings](docs/16-settings.md) · [Server Deployment](docs/12-server.md) · [Operator's Guide](docs/13-operators.md) · [Development](docs/20-development.md) |
+| **Reference & Ops** | [API Reference](docs/06-api.md) · [Command Line](docs/05-cli.md) · [Reference](docs/18-reference.md) · [Glossary](docs/02-glossary.md) · [Agent Skill (`SKILL.md`)](skills/uswarm/SKILL.md) · [Settings](docs/16-settings.md) · [Server Deployment](docs/12-server.md) · [Operator's Guide](docs/13-operators.md) · [Development](docs/20-development.md) · [Architecture](docs/21-architecture.md) |
 
 See [docs/README.md](docs/README.md) for the complete documentation map.
 

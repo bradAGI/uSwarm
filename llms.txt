@@ -46,6 +46,7 @@ Key facts for working with this repository:
 ## Optional
 
 - [TypeScript migration](https://github.com/bradAGI/uswarm/blob/main/docs/22-typescript-migration.md): findings, naming conventions, layout, plan
+- [Architecture](https://github.com/bradAGI/uswarm/blob/main/docs/21-architecture.md): the patterns the code follows, the plan and checklists that complete them, the page's site map, and every source file mapped to its layer and pattern
 - [TypeScript version](https://github.com/bradAGI/uswarm/blob/main/docs/23-typescript-version.md): why TypeScript 7 and the references followed
 - [Changelog](https://github.com/bradAGI/uswarm/blob/main/CHANGELOG.md)
 - [FAQ](https://github.com/bradAGI/uswarm/blob/main/docs/19-faq.md)
