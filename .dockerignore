@@ -3,7 +3,7 @@ tests
 docs
 dist
 coverage
-desktop
+src/desktop
 scripts
 build
 .claude

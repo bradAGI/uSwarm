@@ -28,7 +28,7 @@ Same `tsconfig.json` as phase 1 of the migration (`allowJs`, `checkJs`, `noEmit`
 
 What changed between the two:
 - **20 fewer errors**, mostly TS2339 (property does not exist on the inferred type). 7.0's rewritten JavaScript checker infers more of these objects correctly.
-- **18 new TS2810 errors**, in 10 files (6 in `server/pirateface.js`). An untyped `new Promise(...)` whose `resolve` is called with no argument now needs a hint: `/** @type {Promise<void>} */`. This is one of 7.0's documented JavaScript-checking changes, and the fix is a one-line comment each.
+- **18 new TS2810 errors**, in 10 files (6 in `src/server/pirateface.js`). An untyped `new Promise(...)` whose `resolve` is called with no argument now needs a hint: `/** @type {Promise<void>} */`. This is one of 7.0's documented JavaScript-checking changes, and the fix is a one-line comment each.
 - **Our `tsconfig.json` sets every option it relies on explicitly** (`strict`, `types`, `module`, `target`), so the new defaults 7.0 inherits from 6.0 change nothing for us. None of 6.0's deprecated flags are used.
 
 ## Runtimes the migration targets
@@ -43,7 +43,7 @@ So `.ts` files can run with **no build step** in both, if we:
 - write only erasable syntax, enforced by `erasableSyntaxOnly: true` (no `enum`, no `namespace`, no constructor parameter properties);
 - import with `.ts` extensions (`allowImportingTsExtensions` or `rewriteRelativeImportExtensions`).
 
-The page (`public/`, and the `lib/` files it loads) needs no build either: the node strips the types of the `.ts` files it serves to the browser, with Node's `stripTypeScriptTypes` (`server/http/page-files.ts`).
+The page (`public/`, and the `lib/` files it loads) needs no build either: the node strips the types of the `.ts` files it serves to the browser, with Node's `stripTypeScriptTypes` (`src/server/http/page-files.ts`).
 
 ## Caveats
 

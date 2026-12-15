@@ -8,10 +8,10 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
-import { sseEvents } from '../../lib/protocol/sse.ts';
-import { startApp } from '../../server/app.ts';
-import { OLLAMA_URL } from '../../server/engines/engine-detection.ts';
-import { STARTER_MODELS } from '../../server/engines/starter-data.ts';
+import { sseEvents } from '../../src/shared/protocol/sse.ts';
+import { startApp } from '../../src/server/app.ts';
+import { OLLAMA_URL } from '../../src/server/engines/engine-detection.ts';
+import { STARTER_MODELS } from '../../src/server/engines/starter-data.ts';
 import { ROOT, request, scratchDir } from '../js/helpers.ts';
 
 const ALONE = { nostr_relays: [], iroh_relays: [] };
@@ -67,7 +67,7 @@ async function nodeStartsOllamaAndServesAStarterModel() {
 
 // The node as the launcher and the service run it: ended with a signal, it stops the Ollama it started.
 async function signaledNodeStopsItsOllama() {
-  const child = spawn('node', [join(ROOT, 'server/cli.ts'), '--port', '0', '--data-dir', await scratchDir(), '--nostr-relays', '', '--iroh-relays', ''],
+  const child = spawn('node', [join(ROOT, 'src/server/cli.ts'), '--port', '0', '--data-dir', await scratchDir(), '--nostr-relays', '', '--iroh-relays', ''],
     { stdio: ['ignore', 'pipe', 'inherit'] });
   const lines = createInterface({ input: child.stdout });
   const [first] = await once(lines, 'line');

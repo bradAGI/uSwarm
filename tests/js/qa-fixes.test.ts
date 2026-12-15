@@ -5,8 +5,8 @@ import test from 'node:test';
 
 import { _electron as electron } from 'playwright-core';
 
-import { parseMessage } from '../../lib/protocol/protocol.ts';
-import { ThinkingStreamParser, aggregateStartProgress } from '../../server/pipeline/pipeline-cluster.ts';
+import { parseMessage } from '../../src/shared/protocol/protocol.ts';
+import { ThinkingStreamParser, aggregateStartProgress } from '../../src/server/pipeline/pipeline-cluster.ts';
 import { ALONE, MODEL, ROOT, request, startKeyedEngine, startNode } from './helpers.ts';
 
 const PKG_VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;

@@ -1,4 +1,4 @@
-// Where on this machine a file an engine names lies (server/engine-paths.js): an engine in a
+// Where on this machine a file an engine names lies (src/server/engine-paths.js): an engine in a
 // container names its files by paths inside it, which the owner maps to folders here. Real
 // folders, files and links; nothing outside a mapped folder is ever handed out.
 import { test } from 'node:test';
@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { mkdir, realpath, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { hostFileAllowed, hostPathOf, isEngineFolders } from '../../server/engines/engine-paths.ts';
+import { hostFileAllowed, hostPathOf, isEngineFolders } from '../../src/server/engines/engine-paths.ts';
 import { scratchDir } from './helpers.ts';
 
 // A host folder of models, a file beside it that no mapping covers, and a link inside it to that file.

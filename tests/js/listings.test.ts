@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { groupedByListing, isListingId, listingIdOf, listingOf,localListings, meetsBits, networkListings, priceRange } from '../../lib/models/listings.ts';
+import { groupedByListing, isListingId, listingIdOf, listingOf,localListings, meetsBits, networkListings, priceRange } from '../../src/shared/models/listings.ts';
 import { generator } from './receipt-fixtures.ts';
 
 const file = fill => ({ kind: 'sha256', value: fill.repeat(64) });

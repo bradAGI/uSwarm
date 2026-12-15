@@ -10,10 +10,10 @@ import { crc32, deflateSync } from 'node:zlib';
 import Anthropic from '@anthropic-ai/sdk';
 import OpenAI from 'openai';
 
-import { IMAGE_PROMPT_TOKENS, billedRequest } from '../../lib/economy/credits.ts';
-import { TOKEN_DECIMALS, fromBaseUnits } from '../../lib/economy/money.ts';
-import { cost } from '../../lib/economy/pricing.ts';
-import { CAPABILITY_REFUSAL, IMAGES_REFUSAL, MAX_IMAGES, MAX_IMAGE_BYTES, Reply, inferenceRequest } from '../../lib/protocol/protocol.ts';
+import { IMAGE_PROMPT_TOKENS, billedRequest } from '../../src/shared/economy/credits.ts';
+import { TOKEN_DECIMALS, fromBaseUnits } from '../../src/shared/economy/money.ts';
+import { cost } from '../../src/shared/economy/pricing.ts';
+import { CAPABILITY_REFUSAL, IMAGES_REFUSAL, MAX_IMAGES, MAX_IMAGE_BYTES, Reply, inferenceRequest } from '../../src/shared/protocol/protocol.ts';
 import { ALONE, ENGINES, MODEL, MODEL_ID, ON_APPLE_SILICON, joinAsPeer, request, scratchDir, sharing, startNode, startRelay, stateWhen } from './helpers.ts';
 
 const TIMEOUT_MS = 600_000;

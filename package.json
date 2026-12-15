@@ -29,12 +29,12 @@
     "url": "https://github.com/bradAGI/uswarm.git"
   },
   "type": "module",
-  "main": "desktop/main.ts",
+  "main": "src/desktop/main.ts",
   "scripts": {
-    "start": "node server/cli.ts",
+    "start": "node src/server/cli.ts",
     "desktop": "electron .",
     "test": "node --test tests/js/*.test.ts",
-    "test:coverage": "mkdir -p coverage && node --test --experimental-test-coverage --test-coverage-include='lib/**' --test-coverage-include='server/**' --test-coverage-include='desktop/**' --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info tests/js/*.test.ts",
+    "test:coverage": "mkdir -p coverage && node --test --experimental-test-coverage --test-coverage-include='src/**' --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info tests/js/*.test.ts",
     "test:install": "node --test tests/install/*.test.ts",
     "test:starter": "node --test tests/starter/*.test.ts",
     "docs:api:lint": "npx -y @redocly/cli@2.92.0 lint docs/openapi.yaml",
@@ -47,10 +47,7 @@
     "productName": "uSwarm",
     "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
     "files": [
-      "public/**",
-      "lib/**",
-      "server/**",
-      "desktop/**",
+      "src/**",
       "workers/**",
       "build/icon.png",
       "build/tray*.png"

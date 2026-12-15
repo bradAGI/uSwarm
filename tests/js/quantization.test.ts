@@ -1,4 +1,4 @@
-// A model's quantization, one shape wherever it was read, stated or claimed (lib/quantization.js),
+// A model's quantization, one shape wherever it was read, stated or claimed (src/shared/quantization.js),
 // and the levels OpenRouter's `provider.quantizations` names, which a request routes by.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {
   GGUF_FILE_TYPES, MAX_QUANT_LABEL_LENGTH, QUANTIZATION_LEVELS, QUANT_SCHEMES, STATED_QUANTIZATIONS, UNKNOWN_LEVEL,
   ggufQuantization, meetsQuantizations, normalizeQuantization, quantizationLevel, quantizationOfParts, statedQuantization,
-} from '../../lib/models/quantization.ts';
+} from '../../src/shared/models/quantization.ts';
 
 // LLAMA_FTYPE_* in llama.cpp's include/llama.h, and GGML_TYPE_* (GGMLQuantizationType in gguf-py/gguf/constants.py).
 const FTYPE = { ALL_F32: 0, MOSTLY_F16: 1, MOSTLY_Q8_0: 7, MOSTLY_Q4_K_M: 15, MOSTLY_IQ4_XS: 30, MOSTLY_BF16: 32, MOSTLY_MXFP4_MOE: 38 };

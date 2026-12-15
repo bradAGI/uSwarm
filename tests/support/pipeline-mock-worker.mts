@@ -19,7 +19,7 @@ import {
   OP_OPEN,
   OP_TRUNCATE,
   encodeFrame,
-} from '../../server/pipeline/pipeline-wire.ts';
+} from '../../src/server/pipeline/pipeline-wire.ts';
 
 const argv = process.argv.slice(2);
 const arg = name => {

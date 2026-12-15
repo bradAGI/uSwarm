@@ -15,7 +15,7 @@ import {
   compareVersions,
   isAllowedReleaseUrl,
   parseMacFeed,
-} from '../../desktop/updates/mac-updater.ts';
+} from '../../src/desktop/updates/mac-updater.ts';
 import { ALONE, scratchDir, startNode } from './helpers.ts';
 
 const sha512Base64 = buf => createHash('sha512').update(buf).digest('base64');

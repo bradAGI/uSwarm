@@ -1,13 +1,13 @@
 import { before, test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { newNonce } from '../../lib/protocol/identity.ts';
+import { newNonce } from '../../src/shared/protocol/identity.ts';
 import {
   MAX_CLOCK_SKEW_MS, MAX_RECEIPT_CREDITS, MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE,
   bodyMismatch, canonicalBytes, countersign, normalizeOffer, normalizeReceipt, normalizeReceiptIds, normalizeReceipts,
   receiptBody, receiptId, signAsProvider, verifyReceipt,
-} from '../../lib/economy/receipts.ts';
-import { cost } from '../../lib/economy/pricing.ts';
+} from '../../src/shared/economy/receipts.ts';
+import { cost } from '../../src/shared/economy/pricing.ts';
 import { NOW, bodyFor, generator, newIdentities, perToken, signedReceipt } from './receipt-fixtures.ts';
 
 let provider;

@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { copyFile, mkdir, readdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { isSafeBundleFileName, ModelTransfers, TransferError, pieceSizeFor, safeModelDirName, safeModelFileName } from '../../server/transfer/model-transfers.ts';
+import { isSafeBundleFileName, ModelTransfers, TransferError, pieceSizeFor, safeModelDirName, safeModelFileName } from '../../src/server/transfer/model-transfers.ts';
 import {
   ALONE, MODEL, MODEL_FINGERPRINT, MODEL_ID,
   pinned, publicly, scratchDir, sha256OfFile, startDht, startKeyedEngine, startNode, startRelay, stateWhen, writtenGguf,

@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { LICENSE_TERMS, PERMISSIONS, termsOf } from '../../server/models/license-terms.ts';
-import { CHECK_STATUSES, InvalidLicenseOverridesError, LICENSE_SOURCES, NOT_LOOKED_UP_REASONS, allowsSharing, licenseOf, loadLicenseOverrides, maySell, mayShare, maySharePublicly } from '../../server/models/licenses.ts';
+import { LICENSE_TERMS, PERMISSIONS, termsOf } from '../../src/server/models/license-terms.ts';
+import { CHECK_STATUSES, InvalidLicenseOverridesError, LICENSE_SOURCES, NOT_LOOKED_UP_REASONS, allowsSharing, licenseOf, loadLicenseOverrides, maySell, mayShare, maySharePublicly } from '../../src/server/models/licenses.ts';
 import { scratchDir } from './helpers.ts';
 
 const UNKNOWN = { license: 'unknown', paid_serving: 'unknown', sharing: 'unknown', conditions: [], source_url: null };

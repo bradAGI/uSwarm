@@ -8,18 +8,18 @@ import { request as httpRequest } from 'node:http';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { basename, dirname, join, relative } from 'node:path';
 
-import { DEFAULT_NEWCOMER_CREDIT, billedRequest, longestReplyWithin, worstCaseTokens } from '../../lib/economy/credits.ts';
-import { TOKENS_PER_PRICE, cost, median, postedPrice, suggestedPrice } from '../../lib/economy/pricing.ts';
-import { COUNTERSIGN_REFUSAL, CREDIT_REFUSAL } from '../../lib/protocol/protocol.ts';
-import { RECENT_REQUESTS } from '../../lib/economy/provider-score.ts';
-import { MIN_SUPPORT } from '../../lib/models/standard-copy.ts';
-import { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, countersign, receiptBody, receiptId, signAsProvider, verifyReceipt } from '../../lib/economy/receipts.ts';
-import { MAX_UNSIGNED_IN_A_ROW } from '../../server/economy/accounting.ts';
-import { KNOWN_ENGINES, detectEngines } from '../../server/engines/engine-detection.ts';
-import { modelIdOf } from '../../server/engines/engine-registry.ts';
-import { startApp } from '../../server/app.ts';
-import { loadOrCreateIdentity } from '../../server/network/identity-store.ts';
-import { DEFAULT_SETTINGS, MAX_SHARED_MODELS } from '../../server/config/settings-store.ts';
+import { DEFAULT_NEWCOMER_CREDIT, billedRequest, longestReplyWithin, worstCaseTokens } from '../../src/shared/economy/credits.ts';
+import { TOKENS_PER_PRICE, cost, median, postedPrice, suggestedPrice } from '../../src/shared/economy/pricing.ts';
+import { COUNTERSIGN_REFUSAL, CREDIT_REFUSAL } from '../../src/shared/protocol/protocol.ts';
+import { RECENT_REQUESTS } from '../../src/shared/economy/provider-score.ts';
+import { MIN_SUPPORT } from '../../src/shared/models/standard-copy.ts';
+import { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, countersign, receiptBody, receiptId, signAsProvider, verifyReceipt } from '../../src/shared/economy/receipts.ts';
+import { MAX_UNSIGNED_IN_A_ROW } from '../../src/server/economy/accounting.ts';
+import { KNOWN_ENGINES, detectEngines } from '../../src/server/engines/engine-detection.ts';
+import { modelIdOf } from '../../src/server/engines/engine-registry.ts';
+import { startApp } from '../../src/server/app.ts';
+import { loadOrCreateIdentity } from '../../src/server/network/identity-store.ts';
+import { DEFAULT_SETTINGS, MAX_SHARED_MODELS } from '../../src/server/config/settings-store.ts';
 import { ALONE, CHAT, untimed, ENGINES, chatRequest, idOf, offering, pinned, promptTokensRead, publicly, replyOf, MODEL, MODEL_FINGERPRINT, MODEL_ID, ON_APPLE_SILICON, ROOT, joinAsPeer, openStream, request, pushedStateWhen, rewrittenGguf, scratchDir, settled, sha256OfFile, sharing, startChatlessEngine, startDht, startKeyedEngine, startOneAtATimeEngine, startNode, startNodeProcess, startRelay, startUnsteadyEngine, startUntil, startUsagelessEngine, stateWhen, tokenPriced, TOKEN_MAX_PRICE, TOKEN_PRICE, writtenGguf } from './helpers.ts';
 import { newIdentity, signedReceipt } from './receipt-fixtures.ts';
 
@@ -596,7 +596,7 @@ test('options given on the command line are saved as settings, credit in base un
   const dataDir = await scratchDir();
   const options = ['--port', '0', '--data-dir', dataDir, '--nostr-relays', '', '--dht-bootstrap', '127.0.0.1:9,localhost:10', '--iroh-relays', 'http://127.0.0.1:9', '--max-tokens', '64', '--max-concurrent', '3',
     '--price-floor', '1.5', '--price-ceiling', '6', '--max-price', '2.5', '--price-cap-per-million', '2000', '--share', 'one-model', '--share', 'another/model', '--share-new-models', '--moderation-model', 'llama-guard3:1b', '--newcomer-credit', '0.05', '--receipt-credit-cap', '0.03k', '--newcomer-credit-budget', '0.09', '--payment-max-per-payment', '0.25', '--payment-max-per-day', '2.5', '--no-license-lookup', '--spot-check-every', '20', '--no-public-network'];
-  await startUntil(t, process.execPath, [join(ROOT, 'server/cli.ts'), ...options], 'stdout', '"ready"');
+  await startUntil(t, process.execPath, [join(ROOT, 'src/server/cli.ts'), ...options], 'stdout', '"ready"');
   const saved = await readJson(join(dataDir, 'settings.json'));
   const expected = { max_tokens: 64, max_concurrent: 3, price_floor: 1.5, price_ceiling: 6, max_price: 2.5, price_cap_per_million: 20_000_000, shared_models: ['one-model', 'another/model'], share_new_models: true, moderation_model: 'llama-guard3:1b', newcomer_credit: 500, receipt_credit_cap: 300_000, newcomer_credit_budget: 900, payment_max_per_payment: 250_000, payment_max_per_day: 2_500_000, license_lookup: false, spot_check_every: 20, public_network: false, nostr_relays: [], dht_bootstrap: ['127.0.0.1:9', 'localhost:10'], iroh_relays: ['http://127.0.0.1:9'] };
   assert.deepEqual(Object.fromEntries(Object.keys(expected).map(key => [key, saved[key]])), expected);
@@ -605,7 +605,7 @@ test('options given on the command line are saved as settings, credit in base un
 test('an amount of credits the command line cannot read, or finer than a base unit, stops the node', { timeout: TIMEOUT_MS }, async () => {
   for (const amount of ['0.00001', '0,2', 'lots']) {
     const options = ['--port', '0', '--data-dir', await scratchDir(), '--nostr-relays', '', '--dht-bootstrap', '', '--iroh-relays', '', '--newcomer-credit', amount];
-    await assert.rejects(run(process.execPath, [join(ROOT, 'server/cli.ts'), ...options]), (e: any) => e.code === 1 && e.stderr.includes('newcomer_credit'), amount);
+    await assert.rejects(run(process.execPath, [join(ROOT, 'src/server/cli.ts'), ...options]), (e: any) => e.code === 1 && e.stderr.includes('newcomer_credit'), amount);
   }
 });
 
@@ -698,7 +698,7 @@ test('a node run from the command line takes each engine\'s key from its environ
 
   // An entry that names no engine stops the node before it starts, and what it was given is not repeated.
   const given = `${a.url}=key-of-a stray-secret`;
-  const refused = await run(process.execPath, [join(ROOT, 'server/cli.ts'), '--port', '0', '--data-dir', dataDir], { env: { ...process.env, SIDECAR_ENGINE_KEYS: given } }).then(() => null, e => e);
+  const refused = await run(process.execPath, [join(ROOT, 'src/server/cli.ts'), '--port', '0', '--data-dir', dataDir], { env: { ...process.env, SIDECAR_ENGINE_KEYS: given } }).then(() => null, e => e);
   assert.equal(refused?.code, 1);
   assert.ok(refused.stderr.includes('SIDECAR_ENGINE_KEYS') && !refused.stderr.includes('stray-secret') && !refused.stderr.includes('key-of-a'), refused.stderr);
 });
@@ -1376,7 +1376,7 @@ test('the local server answers only local, well-formed requests for what it publ
   assert.equal(rebound.statusCode, 403);
   assert.equal(await status('POST', '/v1/chat/completions', CHAT, { 'Content-Type': 'text/plain' }), 415);
   assert.equal(await status('PUT', '/api/settings', { nickname: 'x' }, { 'Content-Type': 'text/plain' }), 415);
-  for (const hidden of ['/server/cli.ts', '/package.json', '/lib/protocol/protocol.ts', '/lib/../package.json', '/%2e%2e/package.json', '/settings.json']) {
+  for (const hidden of ['/src/server/cli.ts', '/package.json', '/shared/protocol/protocol.ts', '/shared/../package.json', '/%2e%2e/package.json', '/settings.json']) {
     assert.equal(await status('GET', hidden), 404, hidden);
   }
   for (const bad of [{}, { messages: [] }, { messages: [{ role: 'root', content: 'x' }] }, { ...CHAT, max_tokens: -1 }, { ...CHAT, mode: 'fast' }, { ...CHAT, stream: 'yes' }, { ...CHAT, model: 7 }]) {

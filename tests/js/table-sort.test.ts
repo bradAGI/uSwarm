@@ -6,7 +6,7 @@ import {
   FILES_COLUMNS, FILES_DESCENDING_FIRST,
   LEADERBOARD_COLUMNS, WANTED_COLUMNS,
   compareValues, nextSort, sortedBy,
-} from '../../lib/ui/table-sort.ts';
+} from '../../src/shared/ui/table-sort.ts';
 
 test('sortedBy keeps null/undefined values last in both ascending and descending orders', () => {
   const rows = [

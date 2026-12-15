@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { appendFile, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { MAX_CLOCK_SKEW_MS, MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, RECEIPT_VERSION, normalizeReceiptIds, normalizeReceipts, receiptId } from '../../lib/economy/receipts.ts';
-import { TOKENS_PER_PRICE } from '../../lib/economy/pricing.ts';
-import { ServedGraph, creditLine, standing, unbacked } from '../../lib/economy/standing.ts';
-import { ReceiptStore } from '../../server/economy/receipt-store.ts';
+import { MAX_CLOCK_SKEW_MS, MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, RECEIPT_VERSION, normalizeReceiptIds, normalizeReceipts, receiptId } from '../../src/shared/economy/receipts.ts';
+import { TOKENS_PER_PRICE } from '../../src/shared/economy/pricing.ts';
+import { ServedGraph, creditLine, standing, unbacked } from '../../src/shared/economy/standing.ts';
+import { ReceiptStore } from '../../src/server/economy/receipt-store.ts';
 import { scratchDir } from './helpers.ts';
 import { NOW, generator, newIdentities, signedReceipt } from './receipt-fixtures.ts';
 

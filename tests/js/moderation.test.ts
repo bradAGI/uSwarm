@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { Reply } from '../../lib/protocol/protocol.ts';
-import { Engine } from '../../server/engines/engine-registry.ts';
-import { CATEGORIES, createModerator, loadBlockedTerms, parseVerdict } from '../../server/safety/moderation.ts';
+import { Reply } from '../../src/shared/protocol/protocol.ts';
+import { Engine } from '../../src/server/engines/engine-registry.ts';
+import { CATEGORIES, createModerator, loadBlockedTerms, parseVerdict } from '../../src/server/safety/moderation.ts';
 import { ENGINES, scratchDir } from './helpers.ts';
 
 type Verdict = { allowed: boolean; category?: string; reason?: string };

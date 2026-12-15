@@ -15,18 +15,18 @@ import OpenAI from 'openai';
 import { formatUnits, toHex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 
-import { ACTIVITY_PERIODS, dayOf, summarize } from '../../lib/economy/activity.ts';
-import { worstCaseTokens } from '../../lib/economy/credits.ts';
-import { generateKeyPair, identityFrom } from '../../lib/protocol/identity.ts';
-import { CREDIT_DECIMALS, fromBaseUnits } from '../../lib/economy/money.ts';
-import { cost, suggestedPrice } from '../../lib/economy/pricing.ts';
-import { CREDIT_REFUSAL } from '../../lib/protocol/protocol.ts';
-import { TOP_UP_REQUESTS } from '../../server/economy/accounting.ts';
-import { startApp } from '../../server/app.ts';
-import { SANCTIONED_REFUSAL, UNSERVED_REFUSAL } from '../../server/payments/cashier.ts';
-import { modelIdOf } from '../../server/engines/engine-registry.ts';
-import { InvalidSettingsError } from '../../server/config/settings-store.ts';
-import { chainIdOf, loadOrCreateWallet } from '../../server/payments/wallet.ts';
+import { ACTIVITY_PERIODS, dayOf, summarize } from '../../src/shared/economy/activity.ts';
+import { worstCaseTokens } from '../../src/shared/economy/credits.ts';
+import { generateKeyPair, identityFrom } from '../../src/shared/protocol/identity.ts';
+import { CREDIT_DECIMALS, fromBaseUnits } from '../../src/shared/economy/money.ts';
+import { cost, suggestedPrice } from '../../src/shared/economy/pricing.ts';
+import { CREDIT_REFUSAL } from '../../src/shared/protocol/protocol.ts';
+import { TOP_UP_REQUESTS } from '../../src/server/economy/accounting.ts';
+import { startApp } from '../../src/server/app.ts';
+import { SANCTIONED_REFUSAL, UNSERVED_REFUSAL } from '../../src/server/payments/cashier.ts';
+import { modelIdOf } from '../../src/server/engines/engine-registry.ts';
+import { InvalidSettingsError } from '../../src/server/config/settings-store.ts';
+import { chainIdOf, loadOrCreateWallet } from '../../src/server/payments/wallet.ts';
 import { startChain } from './chain.ts';
 import { CHAT, ENGINES, MODEL_ID, ROOT, freePort, TOKEN_PRICE, tokenPriced, chatRequest, joinAsPeer, request, scratchDir, startNode, sharing, startNodeProcess, startRelay, startUntil, startUsagelessEngine, stateWhen } from './helpers.ts';
 
@@ -847,7 +847,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
     const dataDir = await scratchDir();
     const options = ['--port', '0', '--data-dir', dataDir, '--nostr-relays', '', '--dht-bootstrap', '', '--iroh-relays', '',
       '--payment-facilitator', 'https://facilitator.example', '--payment-max-per-payment', '0.005', '--payment-max-per-day', '0.006'];
-    await startUntil(t, process.execPath, [join(ROOT, 'server/cli.ts'), ...options], 'stdout', '"ready"');
+    await startUntil(t, process.execPath, [join(ROOT, 'src/server/cli.ts'), ...options], 'stdout', '"ready"');
     const saved = JSON.parse(await readFile(join(dataDir, 'settings.json'), 'utf8'));
     const expected = { payment_facilitator: 'https://facilitator.example', payment_max_per_payment: 5000, payment_max_per_day: 6000, accept_payments: false, pay_automatically: false };
     assert.deepEqual(Object.fromEntries(Object.keys(expected).map(key => [key, saved[key]])), expected);

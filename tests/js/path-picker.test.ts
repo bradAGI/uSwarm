@@ -6,7 +6,7 @@ import test from 'node:test';
 
 import { _electron as electron } from 'playwright-core';
 
-import { discoverLocalModels, pickNativePath } from '../../server/system/path-picker.ts';
+import { discoverLocalModels, pickNativePath } from '../../src/server/system/path-picker.ts';
 import { ALONE, ROOT, request, startNode, stateWhen } from './helpers.ts';
 
 type PickExec = Parameters<typeof pickNativePath>[0]['exec'];

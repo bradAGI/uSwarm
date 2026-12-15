@@ -4,12 +4,12 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { join } from 'node:path';
 
-import { generateKeyPair, identityFrom } from '../../lib/protocol/identity.ts';
-import { receiptId, verifyReceipt } from '../../lib/economy/receipts.ts';
-import { Accounting, LEADERBOARD_ROWS, MAX_UNSIGNED_IN_A_ROW, TOP_UP_REQUESTS } from '../../server/economy/accounting.ts';
-import { Ledger } from '../../server/economy/ledger.ts';
-import { ReceiptStore } from '../../server/economy/receipt-store.ts';
-import { SettingsStore } from '../../server/config/settings-store.ts';
+import { generateKeyPair, identityFrom } from '../../src/shared/protocol/identity.ts';
+import { receiptId, verifyReceipt } from '../../src/shared/economy/receipts.ts';
+import { Accounting, LEADERBOARD_ROWS, MAX_UNSIGNED_IN_A_ROW, TOP_UP_REQUESTS } from '../../src/server/economy/accounting.ts';
+import { Ledger } from '../../src/server/economy/ledger.ts';
+import { ReceiptStore } from '../../src/server/economy/receipt-store.ts';
+import { SettingsStore } from '../../src/server/config/settings-store.ts';
 import { scratchDir } from './helpers.ts';
 import { generator, newIdentities, perToken, signedReceipt } from './receipt-fixtures.ts';
 

@@ -13,15 +13,15 @@ import { appendFile, copyFile, mkdir, readFile, readdir, realpath, stat, symlink
 import { dirname, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 
-import { normalizeFingerprint } from '../../lib/protocol/protocol.ts';
-import { normalizeQuantization } from '../../lib/models/quantization.ts';
-import { Engine, modelIdOf, publicName } from '../../server/engines/engine-registry.ts';
-import { readGguf } from '../../server/models/gguf-header.ts';
-import { countWeights, findSnapshot, hubCacheDir, readConfig } from '../../server/models/hf-snapshot.ts';
-import { LICENSE_TERMS, PERMISSIONS, UNKNOWN_TERMS, licenseKey, termsOf } from '../../server/models/license-terms.ts';
-import { CHECK_STATUSES, LICENSE_SOURCES, licenseOf } from '../../server/models/licenses.ts';
-import { ModelFacts, SOURCES } from '../../server/models/model-facts.ts';
-import { readRad } from '../../server/models/rad-header.ts';
+import { normalizeFingerprint } from '../../src/shared/protocol/protocol.ts';
+import { normalizeQuantization } from '../../src/shared/models/quantization.ts';
+import { Engine, modelIdOf, publicName } from '../../src/server/engines/engine-registry.ts';
+import { readGguf } from '../../src/server/models/gguf-header.ts';
+import { countWeights, findSnapshot, hubCacheDir, readConfig } from '../../src/server/models/hf-snapshot.ts';
+import { LICENSE_TERMS, PERMISSIONS, UNKNOWN_TERMS, licenseKey, termsOf } from '../../src/server/models/license-terms.ts';
+import { CHECK_STATUSES, LICENSE_SOURCES, licenseOf } from '../../src/server/models/licenses.ts';
+import { ModelFacts, SOURCES } from '../../src/server/models/model-facts.ts';
+import { readRad } from '../../src/server/models/rad-header.ts';
 import { BIG_ENDIAN_MODEL, ENGINES, MLX_MODEL, MODEL, MODEL_FINGERPRINT, MODEL_PARAMETERS, ON_APPLE_SILICON, ROOT, freePort, rewrittenGguf, scratchDir, sha256OfFile, startKeyedEngine, startNode, startUntil, writtenGguf } from './helpers.ts';
 import { MOE_RAD, writtenRad } from './rad-file.ts';
 

@@ -1,6 +1,6 @@
 # TypeScript migration: findings and plan
 
-Status: **complete. Every file of the repository is TypeScript** (306 `.ts`/`.mts` files: `server/`, `desktop/`, `lib/`, `public/` and `tests/`), and `npm run typecheck` reports **zero errors** over all of them; CI runs it on every push and pull request. There is no build step: Node and Electron strip types at run time, and the node strips them from the page's files as it serves them (`server/http/page-files.ts`). The only JavaScript left is the two three-line launchers in `tests/cluster/bin/` (programs found by name on PATH must be extensionless, and Node strips types only from `.ts`); their code is in `tests/cluster/stand-ins/`.
+Status: **complete. Every file of the repository is TypeScript** (306 `.ts`/`.mts` files: `server/`, `desktop/`, `lib/`, `public/` and `tests/`), and `npm run typecheck` reports **zero errors** over all of them; CI runs it on every push and pull request. There is no build step: Node and Electron strip types at run time, and the node strips them from the page's files as it serves them (`src/server/http/page-files.ts`). The only JavaScript left is the two three-line launchers in `tests/cluster/bin/` (programs found by name on PATH must be extensionless, and Node strips types only from `.ts`); their code is in `tests/cluster/stand-ins/`.
 
 `npm run typecheck` runs `tsc` (TypeScript 7.0, see [typescript-version.md](typescript-version.md)) over `lib/`, `server/` and `desktop/`, emitting nothing: `.ts` files directly, and JavaScript through `allowJs` and `checkJs`. It is not yet a CI gate.
 
@@ -10,7 +10,7 @@ Status: **complete. Every file of the repository is TypeScript** (306 `.ts`/`.mt
 |---|---|---|
 | Phase 1, TypeScript 5.9 | 210 | 0 |
 | TypeScript 7.0 | 190 | 0 |
-| 18 `new Promise()` hints added (TS2810) | 172 | 1: `server/network/sharing-gate.ts` |
+| 18 `new Promise()` hints added (TS2810) | 172 | 1: `src/server/network/sharing-gate.ts` |
 | Batch 1: small standalone server modules | 172 | 11, all passing `--strict`: `sharing`, `payment-disclosure`, `payment-networks`, `moderation-terms`, `cluster-programs`, `identity-store`, `secret-box`, `remembered-peers`, `engine-paths`, `key-listener`, `loaded-models` |
 | Oversized files split (transfer, facade, peer network, pipeline) | 124 | 11 |
 | Every file of `server/`, `desktop/`, `lib/` renamed to `.ts` (164 files) | 421 | 175 |
@@ -26,7 +26,7 @@ Batch 1 had no errors of its own, so the count holds; it adds types other module
 
 The count rose when the files became TypeScript: a `.ts` file must declare the fields a class assigns and the shape of an object built up property by property, which JavaScript checking let pass. Most of the 404 are those two kinds (TS2339).
 
-**How a module is converted.** `server/network/sharing-gate.ts` is the pattern:
+**How a module is converted.** `src/server/network/sharing-gate.ts` is the pattern:
 1. `git mv` the file to `.ts`, so its history follows it.
 2. Type its exports, its constructor's inputs as small interfaces (`SharingSettings`, `SharingHost`), and its constants `as const` with a union type derived from them (`SharingStatus`).
 3. Import it everywhere by its `.ts` name: code, tests, and the paths `AGENTS.md` and `docs/` give.
@@ -39,7 +39,7 @@ The count rose when the files became TypeScript: a `.ts` file must declare the f
 
 | Mode | Errors | Notes |
 |---|---|---|
-| Default (`strict: false`), this PR | **210** | 76 of them in `server/pipeline/pipeline-cluster.ts` |
+| Default (`strict: false`), this PR | **210** | 76 of them in `src/server/pipeline/pipeline-cluster.ts` |
 | `--strict` | **4,683** | 2,740 are TS7006 (parameter has implicit `any`) and 634 TS7031 (destructured binding implicit `any`): annotations, not defects |
 
 Default-mode errors by kind:
@@ -55,7 +55,7 @@ Default-mode errors by kind:
 
 **No real bug found among the likeliest candidates.** Every TS2554, TS2551, TS2349 and TS2722 was checked by hand. All are inference artefacts. The suspicious `next_tree_parents` is in fact sent by `workers/pipeline/stage_mlx.py:1542`, so it is a gap in the type the checker guessed, not a typo. Typing the wire replies (phase 2) removes this whole class of error.
 
-Hot spots, in order: `server/pipeline/pipeline-cluster.ts` (76), `server/payments/payments.ts` (18), `server/network/peer-network.ts` (12), `lib/protocol/protocol.ts` (10), `server/economy/accounting.ts` (8).
+Hot spots, in order: `src/server/pipeline/pipeline-cluster.ts` (76), `src/server/payments/payments.ts` (18), `src/server/network/peer-network.ts` (12), `src/shared/protocol/protocol.ts` (10), `src/server/economy/accounting.ts` (8).
 
 ## 2. Names
 
@@ -72,7 +72,7 @@ These names fall into **four kinds, and they cannot all be renamed the same way:
 1. **Cryptographic domain separators and wire identifiers. Never rename in place.** `'sidecar iroh key'`, `'sidecar nostr key'`, `'sidecar iroh port'`, `'sidecar dht port'`, `'sidecar group tag'`, `'sidecar group announcement key'`, `'sidecar-receipt-v3'`, `'sidecar-wallet-binding-v1'`, `'sidecar-group-roster-v1'`, `'sidecar-wire-v3'`, `'sidecar_v9'`, `'sidecar_announcement'`, `'sidecar-pipeline'`, `'sidecar-tensor'`.
    - The iroh key, Nostr key and UDP ports are **derived from these strings**. Changing one gives every node a new network identity and new ports, invalidates every remembered address and every signed receipt, and splits the network.
    - They can only change together with a protocol version bump, as `sidecar_v9` → `v10` would.
-   - Recommendation: keep them, and gather them into one `lib/domains.ts` with a comment that says why.
+   - Recommendation: keep them, and gather them into one `src/shared/domains.ts` with a comment that says why.
 2. **Public API contract. Keep, or alias with deprecation.**
    - The `sidecar` object on every inference response.
    - The `sidecar` routing field (`sidecar.min_bits_per_weight`).
@@ -83,9 +83,9 @@ These names fall into **four kinds, and they cannot all be renamed the same way:
    - `ledger.json`'s `unit: "microdollar"` is already handled this way.
    - Read the old key once, write the new one, and delete the old.
 4. **Internal identifiers. Renamed (done).**
-   - The facade class `Sidecar` is now `NodeFacade` (`server/facade/node-facade.ts`), and `startSidecar` is `startApp` (`server/app.ts`).
-   - `PirateFaceManager` is `TorrentIndex` (`server/transfer/torrent-index.ts`). Its routes keep the alias `/api/bt-index/*` beside the deprecated `/api/pirateface/*`.
-   - The package `name` is `uswarm`. The desktop app keeps using `%APPDATA%/sidecar` (or the platform's equivalent) when that folder exists and the new one holds no identity, so no identity, ledger or chat is lost. This covers running from source and packaged builds whose `app.asar` still named the package `sidecar` (`keepLegacyDataFolder`, `desktop/lifecycle/process-setup.ts`).
+   - The facade class `Sidecar` is now `NodeFacade` (`src/server/facade/node-facade.ts`), and `startSidecar` is `startApp` (`src/server/app.ts`).
+   - `PirateFaceManager` is `TorrentIndex` (`src/server/transfer/torrent-index.ts`). Its routes keep the alias `/api/bt-index/*` beside the deprecated `/api/pirateface/*`.
+   - The package `name` is `uswarm`. The desktop app keeps using `%APPDATA%/sidecar` (or the platform's equivalent) when that folder exists and the new one holds no identity, so no identity, ledger or chat is lost. This covers running from source and packaged builds whose `app.asar` still named the package `sidecar` (`keepLegacyDataFolder`, `src/desktop/lifecycle/process-setup.ts`).
    - Product text that still says Sidecar (user agents, messages, the payment disclosure) is left for a branding change: the disclosure is versioned, and changing its text asks every owner to accept it again.
 
 Other naming observations:
@@ -136,22 +136,22 @@ tests/
   install/, starter/, cluster/, fixtures/
 workers/pipeline/  Python GPU stage workers (out of scope)
 ```
-`*` = served to the browser (`STATIC_FILES` in `server/http/http-server.ts`), at the URL of its path: `/lib/ui/markdown.ts`. Those stay JavaScript.
+`*` = served to the browser (`STATIC_FILES` in `src/server/http/http-server.ts`), at the URL of its path: `/shared/ui/markdown.ts`. Those stay JavaScript.
 
 ### Still to split
 
 | File | Lines | Holds |
 |---|---|---|
-| `public/app.js` | 8,735 | Every view of the page: state, sidebar, models, discover, explore filters, peers, activity, chat, settings, cluster, swarms, API keys |
-| `server/pipeline/pipeline-cluster.ts` | 4,031 | Pipeline helper and head, layer splitting, speculative decoding loop, failover, and an unrelated `ThinkingStreamParser` |
-| `server/transfer/torrent-index.ts` | 2,032 | Magnet index sync, DHT scrape, WebTorrent download and seed |
-| `server/facade/node-facade.ts` | 1,720 | About 60 public methods across every feature; to split by feature (inference, settings, models, groups, payments, clusters) |
-| `server/network/peer-network.ts` | 1,465 | Catalog, offers, serving, routing, payments flow |
-| `server/transfer/model-transfers.ts` | 1,351 | P2P file transfer |
+| `src/page/app.js` | 8,735 | Every view of the page: state, sidebar, models, discover, explore filters, peers, activity, chat, settings, cluster, swarms, API keys |
+| `src/server/pipeline/pipeline-cluster.ts` | 4,031 | Pipeline helper and head, layer splitting, speculative decoding loop, failover, and an unrelated `ThinkingStreamParser` |
+| `src/server/transfer/torrent-index.ts` | 2,032 | Magnet index sync, DHT scrape, WebTorrent download and seed |
+| `src/server/facade/node-facade.ts` | 1,720 | About 60 public methods across every feature; to split by feature (inference, settings, models, groups, payments, clusters) |
+| `src/server/network/peer-network.ts` | 1,465 | Catalog, offers, serving, routing, payments flow |
+| `src/server/transfer/model-transfers.ts` | 1,351 | P2P file transfer |
 
 ## 4. Decisions
 
-1. **Build step for the page: open.** The page and the served `lib/` files run in the browser with no build. Either they stay JavaScript with JSDoc types, checked by `tsc` (no build), or esbuild bundles the page, which `public/app.js` needs before it can become typed modules.
+1. **Build step for the page: open.** The page and the served `lib/` files run in the browser with no build. Either they stay JavaScript with JSDoc types, checked by `tsc` (no build), or esbuild bundles the page, which `src/page/app.js` needs before it can become typed modules.
 2. **How the node runs TypeScript: decided.** Node 22.18+ and Electron 45 strip types; there is no build for `server/` or `desktop/` ([typescript-version.md](typescript-version.md)).
 3. **Renames: decided and done** (section 2).
 4. **CI gate: open.** Once the default-mode errors are fixed, make `npm run typecheck` a required check, then raise strictness one folder at a time.
@@ -161,7 +161,7 @@ workers/pipeline/  Python GPU stage workers (out of scope)
 | Phase | Work | Estimate |
 |---|---|---|
 | 1 ✅ | `tsconfig`, `checkJs`, `npm run typecheck`, this survey | done |
-| 2 | Type `lib/protocol`, wire messages, receipts and credits (`.d.ts` or `.ts`), then fix the 210 errors and add the CI gate | ~1–1.5 weeks |
+| 2 | Type `src/shared/protocol`, wire messages, receipts and credits (`.d.ts` or `.ts`), then fix the 210 errors and add the CI gate | ~1–1.5 weeks |
 | 3 | Convert `server/` domain by domain into the new layout, smallest first, ending with `peers`, the `sidecar` facade and `pipeline-cluster` | 2–4 weeks |
-| 4 | `desktop/`, then split and type `public/app.js` (needs the build-step decision) | ~1–1.5 weeks |
+| 4 | `desktop/`, then split and type `src/page/app.js` (needs the build-step decision) | ~1–1.5 weeks |
 | 5 | Tests to TypeScript (optional; they can stay JavaScript) | 1–2 weeks |

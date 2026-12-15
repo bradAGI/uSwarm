@@ -1,12 +1,12 @@
-// The owner's API keys (server/api-keys.js): how they are kept, checked and limited, and what is counted against each.
+// The owner's API keys (src/server/api-keys.js): how they are kept, checked and limited, and what is counted against each.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { dayOf } from '../../lib/economy/activity.ts';
-import { ApiKeyError, ApiKeys, MAX_KEYS, USAGE_DAYS } from '../../server/http/api-keys.ts';
-import { InvalidSettingsError, SettingsStore } from '../../server/config/settings-store.ts';
+import { dayOf } from '../../src/shared/economy/activity.ts';
+import { ApiKeyError, ApiKeys, MAX_KEYS, USAGE_DAYS } from '../../src/server/http/api-keys.ts';
+import { InvalidSettingsError, SettingsStore } from '../../src/server/config/settings-store.ts';
 import { scratchDir } from './helpers.ts';
 
 const DAY_MS = 86_400_000;

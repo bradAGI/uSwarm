@@ -10,10 +10,10 @@ import { promisify } from 'node:util';
 
 import { _electron as electron } from 'playwright';
 
-import { termsOf } from '../../server/models/license-terms.ts';
-import { OLLAMA, PERMISSIVE_LICENSES, STARTER_MODELS } from '../../server/engines/starter-data.ts';
-import { findBinary, offeredModels } from '../../server/engines/starter.ts';
-import { startApp } from '../../server/app.ts';
+import { termsOf } from '../../src/server/models/license-terms.ts';
+import { OLLAMA, PERMISSIVE_LICENSES, STARTER_MODELS } from '../../src/server/engines/starter-data.ts';
+import { findBinary, offeredModels } from '../../src/server/engines/starter.ts';
+import { startApp } from '../../src/server/app.ts';
 import { ROOT, freePort, request, scratchDir } from './helpers.ts';
 
 const TIMEOUT_MS = 120_000;

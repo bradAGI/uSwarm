@@ -10,13 +10,13 @@ import { once } from 'node:events';
 import { copyFile, mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { startApp } from '../../server/app.ts';
-import { CURRENT_REVISION, HUB_URL, HubCards, MAX_CONCURRENT, RETRY_BASE_MS, RETRY_MAX_MS, cardFromModelInfo } from '../../server/models/hf-hub.ts';
-import { MAX_BASE_MODELS, baseModelsOf, findSnapshot, hubCacheDir } from '../../server/models/hf-snapshot.ts';
-import { LICENSE_TERMS, termsOf } from '../../server/models/license-terms.ts';
-import { licenseOf } from '../../server/models/licenses.ts';
-import { ModelFacts } from '../../server/models/model-facts.ts';
-import { InvalidSettingsError, SettingsStore } from '../../server/config/settings-store.ts';
+import { startApp } from '../../src/server/app.ts';
+import { CURRENT_REVISION, HUB_URL, HubCards, MAX_CONCURRENT, RETRY_BASE_MS, RETRY_MAX_MS, cardFromModelInfo } from '../../src/server/models/hf-hub.ts';
+import { MAX_BASE_MODELS, baseModelsOf, findSnapshot, hubCacheDir } from '../../src/server/models/hf-snapshot.ts';
+import { LICENSE_TERMS, termsOf } from '../../src/server/models/license-terms.ts';
+import { licenseOf } from '../../src/server/models/licenses.ts';
+import { ModelFacts } from '../../src/server/models/model-facts.ts';
+import { InvalidSettingsError, SettingsStore } from '../../src/server/config/settings-store.ts';
 import { ENGINES, MLX_MODEL, MODEL, ON_APPLE_SILICON, freePort, scratchDir, settled, startChatlessEngine, startKeyedEngine, stateWhen } from './helpers.ts';
 import { HUB_ANSWERS, startHubReplay, targetOf } from './hub-replay.ts';
 

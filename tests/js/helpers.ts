@@ -14,15 +14,15 @@ import { fileURLToPath } from 'node:url';
 
 import DHT from 'bittorrent-dht';
 
-import { generateKeyPair, identityFrom } from '../../lib/protocol/identity.ts';
-import { suggestedPrice } from '../../lib/economy/pricing.ts';
-import { Reply } from '../../lib/protocol/protocol.ts';
-import { sseEvents } from '../../lib/protocol/sse.ts';
-import { startApp } from '../../server/app.ts';
-import { modelIdOf } from '../../server/engines/engine-registry.ts';
-import { RememberedPeers } from '../../server/network/remembered-peers.ts';
-import { DEFAULT_SETTINGS } from '../../server/config/settings-store.ts';
-import { joinSwarm } from '../../server/network/swarm.ts';
+import { generateKeyPair, identityFrom } from '../../src/shared/protocol/identity.ts';
+import { suggestedPrice } from '../../src/shared/economy/pricing.ts';
+import { Reply } from '../../src/shared/protocol/protocol.ts';
+import { sseEvents } from '../../src/shared/protocol/sse.ts';
+import { startApp } from '../../src/server/app.ts';
+import { modelIdOf } from '../../src/server/engines/engine-registry.ts';
+import { RememberedPeers } from '../../src/server/network/remembered-peers.ts';
+import { DEFAULT_SETTINGS } from '../../src/server/config/settings-store.ts';
+import { joinSwarm } from '../../src/server/network/swarm.ts';
 import { perToken } from './receipt-fixtures.ts';
 
 export const ROOT = fileURLToPath(new URL('../..', import.meta.url));
@@ -43,7 +43,7 @@ export const MLX_MODEL = 'mlx-community/SmolLM-135M-Instruct-4bit';
 export const ON_APPLE_SILICON = process.platform === 'darwin' && process.arch === 'arm64';
 // At temperature 0, so the same request gets the same reply.
 export const CHAT = { messages: [{ role: 'user', content: 'Once upon a time' }], max_tokens: 12, temperature: 0 };
-// CHAT as the node reads it (lib/protocol.js), at another length when given one.
+// CHAT as the node reads it (src/shared/protocol.js), at another length when given one.
 export const chatRequest = (maxTokens = CHAT.max_tokens) => ({ kind: 'chat', messages: CHAT.messages, max_tokens: maxTokens });
 // A reply of nothing but `text`, as either side holds it after delivery.
 export function replyOf(text) {
@@ -338,7 +338,7 @@ export async function startNode(t, settings?, dataDir?, timeouts?) {
 // with the environment `env`. Resolves to { url, peerId, pid, stop(), kill() }; a stopped node has
 // left its peers and saved what it knows, and a killed one was given no chance to do either.
 export async function startNodeProcess(t, dataDir, options?, env?) {
-  const { line, child } = await startUntil(t, process.execPath, [join(ROOT, 'server/cli.ts'), '--port', '0', '--data-dir', dataDir, ...options], 'stdout', '"ready"', env);
+  const { line, child } = await startUntil(t, process.execPath, [join(ROOT, 'src/server/cli.ts'), '--port', '0', '--data-dir', dataDir, ...options], 'stdout', '"ready"', env);
   const { url, peer_id: peerId } = JSON.parse(line);
   return {
     url,

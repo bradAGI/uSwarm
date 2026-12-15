@@ -6,9 +6,9 @@ import { promisify } from 'node:util';
 import {
   DEFAULT_FILTERS, EXPLORE_SORTS, OTHER_LEVEL, SIZE_BUCKETS, apiKindOf, apiSnippet, catalogCapabilities, catalogEntries, catalogQuantizations, filteredCatalog, highestOutputPrice,
   sortedCatalog,
-} from '../../lib/ui/explore.ts';
-import { STATED_QUANTIZATIONS, statedQuantization } from '../../lib/models/quantization.ts';
-import { networkListings } from '../../lib/models/listings.ts';
+} from '../../src/shared/ui/explore.ts';
+import { STATED_QUANTIZATIONS, statedQuantization } from '../../src/shared/models/quantization.ts';
+import { networkListings } from '../../src/shared/models/listings.ts';
 import { generator } from './receipt-fixtures.ts';
 
 const UNKNOWN = { license: 'unknown', sharing: 'unknown', paid_serving: 'unknown' };

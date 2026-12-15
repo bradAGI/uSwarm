@@ -6,7 +6,7 @@ import { once } from 'node:events';
 import { connect, createServer } from 'node:net';
 import type { AddressInfo, Socket } from 'node:net';
 
-import { CHALLENGE_BYTES, listenTunnel, openTunnel } from '../../server/cluster/cluster-tunnel.ts';
+import { CHALLENGE_BYTES, listenTunnel, openTunnel } from '../../src/server/cluster/cluster-tunnel.ts';
 
 const TOKEN = randomBytes(32).toString('hex');
 

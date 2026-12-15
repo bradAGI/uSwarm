@@ -11,8 +11,8 @@ import { join } from 'node:path';
 import Anthropic from '@anthropic-ai/sdk';
 import OpenAI from 'openai';
 
-import { billedRequest } from '../../lib/economy/credits.ts';
-import { Reply, inferenceRequest } from '../../lib/protocol/protocol.ts';
+import { billedRequest } from '../../src/shared/economy/credits.ts';
+import { Reply, inferenceRequest } from '../../src/shared/protocol/protocol.ts';
 import { CHAT, ENGINES, MODEL_ID, freePort, pinned, promptTokensRead, request, scratchDir, sharing, startNode, startNodeProcess, startRelay, stateWhen, TOKEN_PRICE, ALONE } from './helpers.ts';
 
 const TIMEOUT_MS = 300_000;
@@ -78,7 +78,7 @@ test('a key opens the inference routes to both SDKs and is counted; no key, a wr
 
   // With the key, the page, its API, the wallet and the payments are not there at all.
   const bearer = { Authorization: `Bearer ${key}` };
-  for (const path of ['/', '/index.html', '/api/state', '/api/events', '/api/wallet', '/api/payments', '/api/payments/export', '/lib/protocol/sse.ts']) {
+  for (const path of ['/', '/index.html', '/api/state', '/api/events', '/api/wallet', '/api/payments', '/api/payments/export', '/shared/protocol/sse.ts']) {
     assert.equal((await fetched(path, bearer)).status, 404, path);
   }
   for (const [method, path] of [['PUT', '/api/settings'], ['POST', '/api/keys'], ['POST', '/api/wallet/recovery-key'], ['POST', '/api/refresh']]) {

@@ -5,10 +5,10 @@ import { randomBytes } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import { join } from 'node:path';
 
-import { WireSession } from '../../lib/protocol/peer-wire.ts';
-import { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, receiptId } from '../../lib/economy/receipts.ts';
-import { RECEIPT_BURST, ReceiptGossip } from '../../server/economy/receipt-gossip.ts';
-import { ReceiptStore } from '../../server/economy/receipt-store.ts';
+import { WireSession } from '../../src/shared/protocol/peer-wire.ts';
+import { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, receiptId } from '../../src/shared/economy/receipts.ts';
+import { RECEIPT_BURST, ReceiptGossip } from '../../src/server/economy/receipt-gossip.ts';
+import { ReceiptStore } from '../../src/server/economy/receipt-store.ts';
 import { scratchDir } from './helpers.ts';
 import { newIdentities, newIdentity, signedReceipt } from './receipt-fixtures.ts';
 

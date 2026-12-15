@@ -20,8 +20,15 @@ DEFAULT_REPO="https://github.com/bradAGI/uswarm.git"
 # The oldest Node.js that runs the node: from 22.18 it strips the types from its .ts files.
 MIN_NODE_MAJOR=22
 MIN_NODE_MINOR=18
-# What a node needs at run time; tests, docs and the desktop shell stay behind.
-APP_FILES="package.json package-lock.json public lib server workers"
+# What a node needs at run time, in the tree in $1; tests, docs and the desktop shell stay behind.
+# Since the code moved under src/, that is three folders of it; earlier releases kept them at the top.
+app_files() {
+  if [ -d "$1/src/server" ]; then
+    say "package.json package-lock.json src/server src/shared src/page workers"
+  else
+    say "package.json package-lock.json public lib server workers"
+  fi
+}
 SERVICE_USER="sidecar"
 SYSTEMD_UNIT="sidecar.service"
 LAUNCHD_LABEL="app.sidecar.node"
@@ -185,12 +192,13 @@ local_source() {
 }
 
 install_app() {
-  [ -f "$1/package.json" ] && { [ -f "$1/server/cli.ts" ] || [ -f "$1/server/cli.js" ] || [ -f "$1/server/node.js" ]; } && [ -f "$1/scripts/install.sh" ] \
+  [ -f "$1/package.json" ] && [ -f "$1/$(app_entry "$1")" ] && [ -f "$1/scripts/install.sh" ] \
     || die "$1 does not hold a Sidecar tree"
   rm -rf "$prefix/app.new"
   mkdir -p "$prefix/app.new"
-  for item in $APP_FILES; do
-    cp -R "$1/$item" "$prefix/app.new/"
+  for item in $(app_files "$1"); do
+    mkdir -p "$prefix/app.new/$(dirname "$item")"
+    cp -R "$1/$item" "$prefix/app.new/$item"
   done
   say "Installing dependencies"
   (cd "$prefix/app.new" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund)
@@ -223,10 +231,10 @@ remove_service_user() {
   fi
 }
 
-# The command-line entry point of the tree in $1: server/cli.ts, or server/cli.js and then
-# server/node.js in earlier releases.
+# The command-line entry point of the tree in $1: src/server/cli.ts, or in earlier releases
+# server/cli.ts, server/cli.js and then server/node.js.
 app_entry() {
-  for entry in server/cli.ts server/cli.js server/node.js; do
+  for entry in src/server/cli.ts server/cli.ts server/cli.js server/node.js; do
     if [ -f "$1/$entry" ]; then say "$entry"; return; fi
   done
   say server/node.js

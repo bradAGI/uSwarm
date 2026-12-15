@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { SERVICES, engineHost, needsAttention, shareChoice, shareState } from '../../lib/models/model-status.ts';
+import { SERVICES, engineHost, needsAttention, shareChoice, shareState } from '../../src/shared/models/model-status.ts';
 
 const PERMISSIONS = ['allowed', 'unknown', 'forbidden'];
 const CAPABILITIES = [

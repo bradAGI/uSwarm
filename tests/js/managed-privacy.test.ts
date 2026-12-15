@@ -15,9 +15,9 @@ import {
   ManagedEngine,
   isAllowedEngineUrl,
   pickLlamaCppAsset,
-} from '../../server/engines/managed-engine.ts';
-import { InvalidSettingsError, SettingsStore } from '../../server/config/settings-store.ts';
-import { stripDirectFromAddr } from '../../server/network/swarm.ts';
+} from '../../src/server/engines/managed-engine.ts';
+import { InvalidSettingsError, SettingsStore } from '../../src/server/config/settings-store.ts';
+import { stripDirectFromAddr } from '../../src/server/network/swarm.ts';
 import { ALONE, scratchDir, startNode } from './helpers.ts';
 
 const execFile = promisify(execFileCb);

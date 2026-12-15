@@ -11,20 +11,20 @@ import { join } from 'node:path';
 
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure';
 
-import { newNonce } from '../../lib/protocol/identity.ts';
-import * as paymentWire from '../../lib/protocol/payment-wire.ts';
-import { WireSession } from '../../lib/protocol/peer-wire.ts';
-import { suggestedPrice } from '../../lib/economy/pricing.ts';
-import { ROUTE_SORTS } from '../../lib/economy/provider-score.ts';
-import * as protocol from '../../lib/protocol/protocol.ts';
-import { MAX_QUANT_LABEL_LENGTH, QUANTIZATION_LEVELS, QUANT_SCHEMES } from '../../lib/models/quantization.ts';
-import * as receipts from '../../lib/economy/receipts.ts';
-import * as anthropic from '../../server/http/anthropic-api.ts';
-import { PUBLIC_CHANNEL, announcedAddress, announcer } from '../../server/network/discovery.ts';
-import { modelIdOf } from '../../server/engines/engine-registry.ts';
-import { GroupError, Groups, groupChannel } from '../../server/network/groups.ts';
-import { MAX_BODY_BYTES } from '../../server/http/http-server.ts';
-import * as openai from '../../server/http/openai-api.ts';
+import { newNonce } from '../../src/shared/protocol/identity.ts';
+import * as paymentWire from '../../src/shared/protocol/payment-wire.ts';
+import { WireSession } from '../../src/shared/protocol/peer-wire.ts';
+import { suggestedPrice } from '../../src/shared/economy/pricing.ts';
+import { ROUTE_SORTS } from '../../src/shared/economy/provider-score.ts';
+import * as protocol from '../../src/shared/protocol/protocol.ts';
+import { MAX_QUANT_LABEL_LENGTH, QUANTIZATION_LEVELS, QUANT_SCHEMES } from '../../src/shared/models/quantization.ts';
+import * as receipts from '../../src/shared/economy/receipts.ts';
+import * as anthropic from '../../src/server/http/anthropic-api.ts';
+import { PUBLIC_CHANNEL, announcedAddress, announcer } from '../../src/server/network/discovery.ts';
+import { modelIdOf } from '../../src/server/engines/engine-registry.ts';
+import { GroupError, Groups, groupChannel } from '../../src/server/network/groups.ts';
+import { MAX_BODY_BYTES } from '../../src/server/http/http-server.ts';
+import * as openai from '../../src/server/http/openai-api.ts';
 import { NOW, newIdentities, signedReceipt } from './receipt-fixtures.ts';
 import { FUZZ_RUNS, assertPlain, assertUntouched, fuzz, garble, limitsOf, mutate, plant, prototypeKeys, toJson, values, vocabularyOf } from './fuzz.ts';
 import { startNode } from './helpers.ts';
@@ -37,8 +37,8 @@ const {
 const { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE } = receipts;
 
 const VOCABULARY = vocabularyOf(
-  '../../lib/protocol/protocol.ts', '../../lib/protocol/payment-wire.ts', '../../lib/economy/receipts.ts',
-  '../../server/http/openai-api.ts', '../../server/http/anthropic-api.ts', '../../server/network/groups.ts', '../../server/network/discovery.ts',
+  '../../src/shared/protocol/protocol.ts', '../../src/shared/protocol/payment-wire.ts', '../../src/shared/economy/receipts.ts',
+  '../../src/server/http/openai-api.ts', '../../src/server/http/anthropic-api.ts', '../../src/server/network/groups.ts', '../../src/server/network/discovery.ts',
 );
 // Limits a list may be grown to: those of strings are reached by the generator's long strings instead.
 const LIST_LIMITS = [MAX_EXCHANGED_PEERS, MAX_WANTED_MODELS, MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, MAX_IMAGES, MAX_TOOLS,
@@ -307,7 +307,7 @@ test('a local client\'s body is refused with InvalidRequestError or becomes a re
   });
 });
 
-// A piece of a reply as Engine.infer hands it over (server/engines.js): text and reasoning are
+// A piece of a reply as Engine.infer hands it over (src/server/engines.js): text and reasoning are
 // text it found, and the rest is whatever the engine, another program, put in its JSON.
 function engineDelta(rng, generate) {
   const long = () => (rng.chance(0.3) ? 'x\u{1F642}"'.repeat(1 + rng.int(3 * MAX_FRAGMENT_LENGTH)) : `${generate.string()}.`);
