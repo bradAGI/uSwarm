@@ -1,48 +1,41 @@
-# LAN RPC Clusters (`llama.cpp`)
+# Cluster (llama.cpp RPC)
 
-> [!TIP]
-> Looking to pool **Apple MLX + NVIDIA CUDA + AMD ROCm** machines over encrypted TLS 1.3 or the internet with Shielded privacy? Use [Encrypted Cross-Vendor Pipeline Clusters](16-pipeline-cluster.md) instead.
+A cluster runs one GGUF model across your own machines on a trusted local network. Each helper runs llama.cpp's `rpc-server` to lend its memory; the main machine runs `llama-server --rpc`, which spreads the layers across them, and lists the result as a local engine. For safetensors models, other GPU vendors or helpers beyond your LAN, see [GPU Pool](16-pipeline-cluster.md), which compares the two.
 
-For **GGUF** models across your own machines on a fast, trusted local network, µSwarm also supports `llama.cpp` RPC clusters: `rpc-server` on each helper lends its memory, and `llama-server --rpc` on the main machine spreads layers across them and registers the result as a standard local engine.
+![The cluster controls](screenshots/cluster.png)
 
-![Cluster settings under Settings → Cluster](screenshots/cluster.png)
+## Requirements
 
----
-
-## Prerequisites
-
-Install a `llama.cpp` build compiled with RPC support (`-DGGML_RPC=ON`) on every participating machine (`rpc-server` / `ggml-rpc-server` on helpers, `llama-server` on the main machine).
-
-Check whether your build includes RPC:
+Every machine needs a llama.cpp build with RPC (`-DGGML_RPC=ON`): `rpc-server` (or `ggml-rpc-server`) on helpers, `llama-server` on the main machine. µSwarm looks for them on `PATH`, then in `/opt/homebrew/bin` and `/usr/local/bin` on macOS, or `/usr/local/bin` and `/usr/bin` on Linux. Check a build with:
 
 ```bash
 llama-server --rpc 127.0.0.1:1 --version
 ```
 
-If it prints `"RPC not supported in this build"`, rebuild `llama.cpp` with `-DGGML_RPC=ON`.
+If it prints `RPC not supported in this build`, rebuild llama.cpp with `-DGGML_RPC=ON`.
 
----
+## Pair your machines
 
-## Setup
+Pairing adds a machine to `own_machines`. Only paired machines can help each other. Pairing also gives that machine free service from this one with no credit limit, and lets it be a GPU Pool helper.
 
-In **Settings → Cluster** on each machine:
+In **Friends & Devices → Connect / Join → Pair my device**, show a code on one machine, then pick that machine on the other and enter the code. A code is eight characters (`XXXX-XXXX`) and lasts five minutes. Five wrong attempts, or two from one peer, close it.
 
-1. Check **My machines share a network I trust** after reviewing the security boundary below.
-2. **Pair machines:** Click **Show a code** on one node, then select it under **Pair a machine** on the other and enter the one-time code (valid for 5 minutes).
-3. **Helpers:** Pick the LAN interface under **Listen on**, then enable **Lend this machine's memory**.
-4. **Main machine:** Select the helpers, enter the full path to the GGUF file under **Model file**, and click **Start**.
+## Lend and run
 
-The pooled model appears under **Models** by its exact file fingerprint. Clicking **Stop** or exiting either node shuts down `llama-server` and every helper's `rpc-server`.
+The controls are in **GPU Pool → Tuning → Legacy LAN llama.cpp RPC cluster**.
 
----
+1. On every machine, tick **My machines share a network I trust** (`cluster_network_trusted`) once you have read the boundary below.
+2. On each helper, choose the interface under **Listen on** (`cluster_interface`), then tick **Lend this machine's memory** (`cluster_helper`). The interface must be one address, never `0.0.0.0` or `::`.
+3. On the main machine, pick the helpers, choose the file under **GGUF model file**, and click **Start**.
 
-## Security Boundary
+The model appears in the Library under its file's fingerprint. **Stop**, or closing either node, stops `llama-server` and every helper's `rpc-server`.
 
-- `rpc-server` itself has no authentication. µSwarm binds it strictly to `127.0.0.1`, launches it only on demand from a paired main machine, and proxies traffic through a challenge-response authenticated tunnel keyed over the signed µSwarm link.
-- **Plaintext transport:** The `rpc-server` tunnel authenticates connections but **does not encrypt** weights or activations on the LAN. Use `llama.cpp` RPC clusters **only on a trusted home or office LAN**, never on public or shared Wi-Fi. For encrypted multi-machine splitting, use [Pipeline Clusters](16-pipeline-cluster.md).
+## Security boundary
+
+`rpc-server` has no authentication. µSwarm binds it to `127.0.0.1`, starts it only when a paired main machine asks, and lets traffic in only through a tunnel on `cluster_interface` that admits a connection after it answers a challenge keyed over the signed peer link. The tunnel does not encrypt: weights and activations cross your network in the clear. Use a cluster only on a home or office network you trust, never on public or shared Wi-Fi.
 
 <!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
 
 ---
 
-← [Running a µSwarm node](14-operators.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Encrypted Cross-Vendor Pipeline Clusters](16-pipeline-cluster.md) →
+← [Running a µSwarm node](14-operators.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [GPU Pool](16-pipeline-cluster.md) →
