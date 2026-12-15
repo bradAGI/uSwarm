@@ -3,7 +3,8 @@
 // sets the pane's height; a double click or the pane's toggle collapses it. Its height and
 // whether it is collapsed are kept per view. Looks: styles/components/splitter.css.
 import { storage } from '../store/storage.ts';
-import { $ } from './dom.ts';
+import { $, setHtml } from './dom.ts';
+import { icon } from './icon.ts';
 
 export const MIN_PANE_HEIGHT = 120;
 export const PANE_STEP = 24;
@@ -36,14 +37,15 @@ export function wirePaneSplitter(splitterId: string, paneId: string, toggleId: s
     splitter.setAttribute('aria-valuenow', String(share));
   };
   const setHeight = (height: number) => {
-    pane.style.height = `${height}px`;
+    pane.style.setProperty('height', `${height}px`);
   };
   if (lastHeight) setHeight(lastHeight);
   const applyCollapsed = (collapsed: boolean) => {
     pane.dataset.collapsed = String(collapsed);
-    toggle.textContent = collapsed ? '▴ Show' : '▾ Hide';
+    setHtml(toggle, `${icon(collapsed ? 'chevronUp' : 'chevronDown')}<span>${collapsed ? 'Show' : 'Hide'}</span>`);
     toggle.setAttribute('aria-expanded', String(!collapsed));
-    toggle.setAttribute('aria-controls', paneId);
+    // The toggle shows and hides the pane's content; its tabs stay.
+    toggle.setAttribute('aria-controls', pane.querySelector<HTMLElement>('.scroll[id]:not([hidden])')?.id ?? paneId);
     if (!collapsed && lastHeight) setHeight(lastHeight);
     tellValue();
   };

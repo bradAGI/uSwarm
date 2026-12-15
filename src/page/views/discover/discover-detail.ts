@@ -4,6 +4,7 @@ import { downloadStrip } from '../../components/download-strip.ts';
 import { FILES_COLUMNS, FORMAT_LABELS, sortedBy } from '../../shared/ui/table-sort.ts';
 import { fmtSize, plural } from '../../lib/format.ts';
 import { getState } from '../../store/store.ts';
+import { icon } from '../../components/icon.ts';
 import { $, part } from '../../components/dom.ts';
 import { headerCells } from '../../components/data-table.ts';
 import { facts } from '../models/model-facts.ts';
@@ -36,10 +37,10 @@ export function renderDiscoverDetail() {
     ? (seedBadge || `<span class="state" data-tone="ok">Available from ${plural(item.swarm_peers || 1, 'peer')}</span>`)
     : (seedBadge || '<span class="muted">Downloads verified files and seeds to peers once saved.</span>');
   const hfLink = item.repo
-    ? `<a class="btn btn-sm" href="https://huggingface.co/${encodeURI(item.repo)}" target="_blank" rel="noopener noreferrer">Hugging Face ↗</a>`
+    ? `<a class="btn btn-sm" href="https://huggingface.co/${encodeURI(item.repo)}" target="_blank" rel="noopener noreferrer">Hugging Face${icon('external')}</a>`
     : '';
   const poolBtn = item.repo && item.format !== 'gguf'
-    ? `<button type="button" class="btn btn-sm" data-discover-pool="${esc(item.repo)}" title="Run this model across multiple GPUs with shard-only downloads">⚡ Pool GPUs</button>`
+    ? `<button type="button" class="btn btn-sm" data-discover-pool="${esc(item.repo)}" title="Run this model across multiple GPUs with shard-only downloads">${icon('pool')}Pool GPUs</button>`
     : '';
   const label = item.repo ?? item.name;
   const header = `<div class="strip">
@@ -70,9 +71,9 @@ export function renderDiscoverDetail() {
 
   if (item.swarm_downloadable && !entry) {
     const sizeText = item.file_bytes ? fmtSize(item.file_bytes) : 'verified';
-    const p2pStrip = !isActiveDownload(dl) && dl?.status !== 'completed'
+    const p2pStrip = !item.local && !isActiveDownload(dl) && dl?.status !== 'completed'
       ? `<div class="strip">
-          <button type="button" class="btn btn-sm btn-primary" data-discover-p2p="${esc(item.swarm_model_id)}" data-discover-repo="${esc(item.repo ?? '')}">↓ Download (${esc(sizeText)}) from ${plural(item.swarm_peers || 1, 'peer')}</button>
+          <button type="button" class="btn btn-sm btn-primary" data-discover-p2p="${esc(item.swarm_model_id)}" data-discover-repo="${esc(item.repo ?? '')}">${icon('download')}Download (${esc(sizeText)}) from ${plural(item.swarm_peers || 1, 'peer')}</button>
           ${item.repo ? `<button type="button" class="btn btn-sm" data-discover-inspect-hf="${esc(item.repo)}">Inspect Hugging Face files</button>` : ''}
         </div>`
       : '';
@@ -92,7 +93,7 @@ export function renderDiscoverDetail() {
     if (item.pirateface?.raw_magnet) {
       const magStrip = !isActiveDownload(dl)
         ? `<div class="strip">
-            <button type="button" class="btn btn-sm btn-primary" data-discover-pf-magnet="${esc(item.pirateface.magnet)}">${MAGNET_ICO} Download via BitTorrent</button>
+            <button type="button" class="btn btn-sm btn-primary" data-discover-pf-magnet="${esc(item.pirateface.magnet)}">${MAGNET_ICO}Download via BitTorrent</button>
             <button type="button" class="btn btn-sm" data-copy="${esc(item.pirateface.magnet)}">Copy magnet</button>
             <span class="muted">Static model files only (.gguf, .safetensors, .rad, configs) · scripts excluded.</span>
           </div>`
@@ -108,16 +109,16 @@ export function renderDiscoverDetail() {
   }
   if (!entry || entry.loading) {
     const quickPf = item.pirateface && !isActiveDownload(dl)
-      ? `<div class="strip"><button type="button" class="btn btn-sm btn-primary" data-discover-pf-repo="${esc(item.repo)}">${MAGNET_ICO} Download via BitTorrent</button><button type="button" class="btn btn-sm" data-copy="${esc(item.pirateface.magnet)}">Copy magnet</button></div>`
+      ? `<div class="strip"><button type="button" class="btn btn-sm btn-primary" data-discover-pf-repo="${esc(item.repo)}">${MAGNET_ICO}Download via BitTorrent</button><button type="button" class="btn btn-sm" data-copy="${esc(item.pirateface.magnet)}">Copy magnet</button></div>`
       : '';
     part('discover-detail').html = `${header}${dlStrip}${quickPf}<p class="empty">Loading verified files for ${esc(item.repo)}…</p>`;
     return;
   }
   if (entry.error) {
     const fallbackPf = item.pirateface && !isActiveDownload(dl)
-      ? `<div class="strip"><button type="button" class="btn btn-sm btn-primary" data-discover-pf-repo="${esc(item.repo)}">${MAGNET_ICO} Download via BitTorrent</button><span class="muted">Works even when Hugging Face is down (${esc(entry.error)}).</span></div>`
+      ? `<div class="strip"><button type="button" class="btn btn-sm btn-primary" data-discover-pf-repo="${esc(item.repo)}">${MAGNET_ICO}Download via BitTorrent</button><span class="muted">Works even when Hugging Face is down (${esc(entry.error)}).</span></div>`
       : item.swarm_downloadable && !isActiveDownload(dl)
-        ? `<div class="strip"><button type="button" class="btn btn-sm btn-primary" data-discover-p2p="${esc(item.swarm_model_id)}">↓ Download P2P (${esc(fmtSize(item.file_bytes) || 'verified')})</button><span class="muted">Hugging Face lookup unavailable (${esc(entry.error)}).</span></div>`
+        ? `<div class="strip"><button type="button" class="btn btn-sm btn-primary" data-discover-p2p="${esc(item.swarm_model_id)}">${icon('download')}Download P2P (${esc(fmtSize(item.file_bytes) || 'verified')})</button><span class="muted">Hugging Face lookup unavailable (${esc(entry.error)}).</span></div>`
         : `<p class="empty"><span class="state" data-tone="err">${esc(entry.error)}</span> <button type="button" class="btn btn-sm" data-discover-retry="${esc(item.repo)}">Retry</button></p>`;
     part('discover-detail').html = header + dlStrip + fallbackPf;
     return;
@@ -126,7 +127,7 @@ export function renderDiscoverDetail() {
   const pfLive = data.pirateface || item.pirateface || null;
   const pfSeedLabel = pfLive && typeof pfLive.seeders === 'number' ? ` (${plural(pfLive.seeders, 'seeder')})` : '';
   const pfActionBtn = pfLive && !isActiveDownload(dl)
-    ? `<button type="button" class="btn btn-sm" data-discover-pf-repo="${esc(item.repo)}" title="Download over BitTorrent from P2P seeders + verified web-seed">${MAGNET_ICO} BitTorrent${esc(pfSeedLabel)}</button>`
+    ? `<button type="button" class="btn btn-sm" data-discover-pf-repo="${esc(item.repo)}" title="Download over BitTorrent from P2P seeders + verified web-seed">${MAGNET_ICO}BitTorrent${esc(pfSeedLabel)}</button>`
       + (pfLive.magnet ? ` <button type="button" class="btn btn-sm" data-copy="${esc(pfLive.magnet)}">Copy magnet</button>` : '')
     : '';
   const totalBytes = data.files.reduce((sum, f) => sum + (f.size || 0), 0);
@@ -138,7 +139,7 @@ export function renderDiscoverDetail() {
 
   const bundleAction = !multiPick && !item.gated
     ? `<div class="strip">
-        <button type="button" class="btn btn-sm btn-primary" data-discover-pull="${esc(item.repo)}" data-discover-rev="${esc(data.commit ?? getState().discoverRevision)}">↓ Download (${esc(fmtSize(totalBytes) || '—')})</button>
+        <button type="button" class="btn btn-sm btn-primary" data-discover-pull="${esc(item.repo)}" data-discover-rev="${esc(data.commit ?? getState().discoverRevision)}">${icon('download')}Download (${esc(fmtSize(totalBytes) || '—')})</button>
         ${pfActionBtn}
         <span class="muted">${plural(data.files.length, 'safe static file')} · verified by SHA-256.</span>
       </div>`
@@ -160,10 +161,10 @@ export function renderDiscoverDetail() {
         const runningThis = isGguf && getState().node?.managed_engine?.status === 'running' && getState().node?.managed_engine?.model_path === localPath;
         const delFileBtn = localPath ? ` <button type="button" class="btn btn-sm btn-danger" data-delete-model-path="${esc(localPath)}" data-delete-model-label="${esc(f.name)}" data-delete-model-size="${esc(f.size || 0)}" title="Delete model file from disk">Delete</button>` : '';
         fileAct = isGguf
-          ? `<td class="fit">${runningThis ? '<span class="state" data-tone="ok">Running</span>' : `<button type="button" class="btn btn-sm btn-primary" data-discover-run="${esc(localPath)}">▶ Run</button>`}${delFileBtn}</td>`
+          ? `<td class="fit">${runningThis ? '<span class="state" data-tone="ok">Running</span>' : `<button type="button" class="btn btn-sm btn-primary" data-discover-run="${esc(localPath)}">${icon('play')}Run</button>`}${delFileBtn}</td>`
           : `<td class="fit"><span class="state" data-tone="ok">Saved</span>${delFileBtn}</td>`;
       } else {
-        const btnLabel = f.name.toLowerCase().endsWith('.gguf') ? '↓ Download &amp; Run' : '↓ Download';
+        const btnLabel = f.name.toLowerCase().endsWith('.gguf') ? `${icon('download')}Download &amp; Run` : `${icon('download')}Download`;
         fileAct = `<td class="fit"><button type="button" class="btn btn-sm btn-primary" data-discover-pull-file="${esc(f.name)}" data-discover-repo="${esc(item.repo)}" data-discover-rev="${esc(data.commit ?? getState().discoverRevision)}">${btnLabel}</button></td>`;
       }
     }

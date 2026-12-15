@@ -10,7 +10,7 @@ import { copyText } from '../../components/copy-button.ts';
 import { button } from '../../components/button.ts';
 import { confirmDialog } from '../../components/confirm-dialog.ts';
 import { closeDialog, openDialog } from '../../components/dialog.ts';
-import { $, part } from '../../components/dom.ts';
+import { $, into, part } from '../../components/dom.ts';
 import { statusLine } from '../../components/toast.ts';
 import { formField, textInput } from '../../components/form-field.ts';
 import { clearRefusal, explainRefusal, nameOf } from './settings-form.ts';
@@ -55,7 +55,7 @@ export function fillPayments() {
   for (const key of AMOUNT_FIELDS) $<HTMLInputElement>(`p-${key}`).value = fromBaseUnits(settings[key], TOKEN_DECIMALS);
   const known = Object.entries(payments.networks as Record<string, any>).map(([id, network]) => [id, `${network.name}, USDC`]);
   const options = Object.hasOwn(payments.networks, settings.payment_network) ? known : [...known, [settings.payment_network, `${settings.payment_network}, ${settings.payment_asset.name}`]];
-  $('p-payment_network').innerHTML = options.map(([id, label]) => `<option value="${esc(id)}">${esc(label)}</option>`).join('');
+  into($('p-payment_network')).html = options.map(([id, label]) => `<option value="${esc(id)}">${esc(label)}</option>`).join('');
   $<HTMLSelectElement>('p-payment_network').value = settings.payment_network;
   const defaults = networkDefaults(settings.payment_network);
   $<HTMLInputElement>('p-payment_rpc_url').value = '';
@@ -297,7 +297,7 @@ export function renderPayments() {
   $('p-sanctions-note').textContent = `${addresses.toLocaleString()} addresses listed here, ${refreshedAt ? `last fetched ${new Date(refreshedAt).toLocaleString()}` : 'not fetched since the node started'}.`
     + (error ? ` The last fetch failed: ${error}` : '');
   const seen = JSON.stringify([payments.wallet, payments.awaiting, totals]);
-  if (seen !== walletSeen && getState().currentView === 'credits' && getState().creditsTab === 'wallet') refreshWallet();
+  if (seen !== walletSeen && getState().currentView === 'settings' && getState().settingsSection === 'payments') refreshWallet();
   walletSeen = seen;
 }
 

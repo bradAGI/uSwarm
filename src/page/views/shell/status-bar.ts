@@ -4,11 +4,13 @@ import { fmtSize, peerName, plural } from '../../lib/format.ts';
 import { toggleNodeSharing } from '../../store/actions/node.ts';
 import { getState, update } from '../../store/store.ts';
 import { copyText } from '../../components/copy-button.ts';
-import { $ } from '../../components/dom.ts';
+import { $, part } from '../../components/dom.ts';
+import { icon } from '../../components/icon.ts';
+import type { IconName } from '../../components/icon.ts';
 import { renderDiscoverDetail } from '../discover/discover-detail.ts';
 import { triggerInstallUpdate } from '../settings/desktop.ts';
 import { showSettingsSection } from '../settings/settings-form.ts';
-import { discoverPaneControl, showCreditsTab, switchView } from './sidebar.ts';
+import { discoverPaneControl, switchView } from './sidebar.ts';
 
 const SHARING_LABELS = {
   active: 'Sharing',
@@ -20,36 +22,38 @@ const SHARING_LABELS = {
 export function renderSharingControl() {
   const button = $('toggle-sharing') as HTMLButtonElement;
   const label = $('toggle-sharing-label');
+  const setIcon = (name: IconName) => part('toggle-sharing-icon').html = icon(name);
+  const tip = (text: string) => { $('toggle-sharing-tip').textContent = text; };
   if (getState().node.moderation.error) {
     button.className = 'btn btn-warn';
-    button.firstChild.textContent = '⚠ ';
+    setIcon('alert');
     label.textContent = 'Serving halted';
     button.setAttribute('aria-label', 'Serving halted — open sharing settings');
-    button.title = getState().node.moderation.error;
+    tip(getState().node.moderation.error);
     return;
   }
   button.className = 'btn';
   const { status, override } = getState().node.sharing;
   if (override === 'paused') {
-    button.firstChild.textContent = '▶ ';
+    setIcon('play');
     label.textContent = 'Resume sharing';
     button.setAttribute('aria-label', 'Resume sharing');
-    button.title = 'Resume serving peers';
+    tip('Resume serving peers');
   } else if (override === 'active') {
-    button.firstChild.textContent = '⏸ ';
+    setIcon('pause');
     label.textContent = 'Follow rules';
     button.setAttribute('aria-label', 'Follow sharing rules');
-    button.title = 'Follow the sharing rules again';
+    tip('Follow the sharing rules again');
   } else if (status === 'active') {
-    button.firstChild.textContent = '⏸ ';
+    setIcon('pause');
     label.textContent = 'Pause sharing';
     button.setAttribute('aria-label', 'Pause sharing');
-    button.title = 'Pause serving peers (your own chats keep working)';
+    tip('Pause serving peers (your own chats keep working)');
   } else {
-    button.firstChild.textContent = '▶ ';
+    setIcon('play');
     label.textContent = 'Share now';
     button.setAttribute('aria-label', 'Share now');
-    button.title = 'Serve peers now, overriding the sharing rules';
+    tip('Serve peers now, overriding the sharing rules');
   }
 }
 
@@ -57,7 +61,7 @@ async function toggleSharingAction() {
   if (!getState().node) return;
   if (getState().node.moderation.error) {
     switchView('settings');
-    showSettingsSection('sharing');
+    showSettingsSection('limits');
     $('s-moderation_model').focus();
     return;
   }
@@ -86,9 +90,9 @@ export function renderStatusBar() {
   const activeDownloads = (getState().node.downloads ?? []).filter(d => d.status === 'downloading' || d.status === 'verifying');
   const dlRate = activeDownloads.reduce((sum, d) => sum + (d.bytes_per_second ?? 0), 0);
   const liveParts = [
-    serving.length && `↑ ${serving.length} serving${rateText(serving)}`,
-    asking.length && `↓ ${asking.length} asking${rateText(asking)}`,
-    activeDownloads.length && `↓ ${plural(activeDownloads.length, 'file')}${dlRate ? ` · ${fmtSize(dlRate)}/s` : ''}`,
+    serving.length && `${serving.length} serving${rateText(serving)}`,
+    asking.length && `${asking.length} asking${rateText(asking)}`,
+    activeDownloads.length && `${plural(activeDownloads.length, 'file')} downloading${dlRate ? ` · ${fmtSize(dlRate)}/s` : ''}`,
   ].filter(Boolean);
   $('live-transfers').hidden = !liveParts.length;
   $('live-transfers').textContent = liveParts.join(' · ');
@@ -106,7 +110,7 @@ export function renderStatusBar() {
     : (served > 0 ? 'Shared, none used' : 'No credit used');
   $('ratio').textContent = ratioTag;
   $('ratio').dataset.spent = formatCredits(used);
-  if (told.length) $('ratio').dataset.spendable = spendable;
+  if (told.length) $('ratio').dataset.spendable = String(spendable);
   else delete $('ratio').dataset.spendable;
   $('ratio').title = `Swarm ratio — credits shared ${formatCredits(served)} · used ${formatCredits(used)}`
     + (told.length ? ` · priority balance ${formatCredits(spendable)}` : '')
@@ -140,7 +144,7 @@ export function renderStatusBar() {
   const selfLabel = getState().node.settings.nickname
     ? peerName({ nickname: getState().node.settings.nickname, peer_id: getState().node.peer_id })
     : `You: ${getState().node.peer_id.slice(0, 8)}`;
-  if (!$('self-id').dataset.copying) $('self-id').textContent = `${selfLabel} ⧉`;
+  if (!$('self-id-label').dataset.copying) $('self-id-label').textContent = selfLabel;
 }
 
 // Wires this view's controls; app.ts calls it once, in page order.
@@ -151,7 +155,7 @@ export function mountStatusBar() {
   $('peer-count').addEventListener('click', () => switchView('peers'));
   $('privacy-state').addEventListener('click', () => {
     switchView('settings');
-    showSettingsSection('sharing');
+    showSettingsSection('privacy');
   });
   $('live-transfers').addEventListener('click', () => {
     update({ discoverTab: 'transfers' });
@@ -159,26 +163,12 @@ export function mountStatusBar() {
     discoverPaneControl.expand();
     renderDiscoverDetail();
   });
-  $('ratio').addEventListener('click', () => {
-    showCreditsTab('activity');
-    switchView('credits');
-  });
+  $('ratio').addEventListener('click', () => switchView('credits'));
   $('sharing-state').addEventListener('click', () => {
     switchView('settings');
     showSettingsSection('sharing');
   });
-  $('payments-state').addEventListener('click', () => {
-    const walletTab = $('credits-wallet-tab');
-    if (walletTab) walletTab.hidden = false;
-    showCreditsTab('wallet');
-    switchView('credits');
-  });
-  $('open-optional-usdc')?.addEventListener('click', () => {
-    const walletTab = $('credits-wallet-tab');
-    if (walletTab) walletTab.hidden = false;
-    showCreditsTab('wallet');
-    switchView('credits');
-  });
+  $('payments-state').addEventListener('click', () => switchView('wallet'));
   $('engine-count').addEventListener('click', () => {
     switchView('settings');
     showSettingsSection('engines');
@@ -194,11 +184,11 @@ export function mountStatusBar() {
     showSettingsSection('general');
   });
   // The button keeps this node's name while it says the id was copied, and the status bar draws it again after.
-  $('self-id').addEventListener('click', e => {
-    const button = e.currentTarget as HTMLElement;
+  $('self-id').addEventListener('click', () => {
+    const label = $('self-id-label');
     if (!getState().node) return;
-    copyText(button, getState().node.peer_id, {
-      copiedLabel: `${button.textContent.replace(/\s*⧉$/, '')} ✓`,
+    copyText(label, getState().node.peer_id, {
+      copiedLabel: 'Peer ID copied',
       onRestored: () => getState().node && renderStatusBar(),
     });
   });

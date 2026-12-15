@@ -10,6 +10,7 @@ import { getState, update } from '../../store/store.ts';
 import { localModels, renderSetup } from '../chat/messages.ts';
 import { button } from '../../components/button.ts';
 import { closeDialog, mountDialog, openDialog } from '../../components/dialog.ts';
+import { icon } from '../../components/icon.ts';
 import { $ } from '../../components/dom.ts';
 import { checkboxChoice } from '../../components/switch.ts';
 import { statusLine } from '../../components/toast.ts';
@@ -108,7 +109,7 @@ export function handlePendingLink() {
       ${statusLine({ id: 'ext-link-err' })}
       <div class="modal-actions">
         ${button({ label: 'Cancel', id: 'ext-link-cancel' })}
-        ${button({ label: '▶ Start & Chat', kind: 'primary', id: 'ext-link-accept' })}
+        ${button({ label: 'Start & Chat', html: icon('play'), kind: 'primary', id: 'ext-link-accept' })}
       </div>
     ` });
     $('ext-link-cancel').addEventListener('click', () => { clearLink(); closeDialog(); });
@@ -126,7 +127,7 @@ export function handlePendingLink() {
         switchView('chat');
       } catch (err) {
         btn.disabled = false;
-        btn.textContent = '▶ Start & Chat';
+        btn.textContent = 'Start & Chat';
         const errEl = $('ext-link-err');
         errEl.textContent = err.message;
         errEl.hidden = false;
@@ -174,7 +175,7 @@ export function showEarnCredit() {
       <p>Peers extend credit to the nodes that serve them. A peer you answer lets you spend there what your answers earned, and peers that learn of your work from the receipts it signed extend you some credit too.</p>
       <p>Until you have earned some, each peer lets a newcomer spend a small allowance. <strong>Share a model</strong> and leave your node running to earn more.</p>
     </div>
-    <div class="inline">${models.length ? button({ label: 'Choose what to share', kind: 'primary', id: 'earn-share' }) : button({ label: 'Connect an engine', kind: 'primary', id: 'earn-engine' })}${button({ label: 'Close', id: 'earn-close' })}</div>` });
+    <div class="modal-actions">${button({ label: 'Close', id: 'earn-close' })}${models.length ? button({ label: 'Choose what to share', kind: 'primary', id: 'earn-share' }) : button({ label: 'Connect an engine', kind: 'primary', id: 'earn-engine' })}</div>` });
   $('earn-close').onclick = closeDialog;
   if (models.length) {
     $('earn-share').onclick = () => {

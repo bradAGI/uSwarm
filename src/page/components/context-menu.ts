@@ -31,8 +31,8 @@ export function menuItem({ label, html = '', shortcut, tone, data, href, disable
 export const menuSeparator = () => '<div class="ctx-sep" role="separator"></div>';
 
 // A ticked or unticked choice in a menu that is a group of checkboxes (the columns to show).
-export const menuCheckbox = ({ label, checked, disabled, data }: { label: string; checked: boolean; disabled?: boolean; data?: Record<string, unknown> }) =>
-  `<label><input type="checkbox"${dataAttrs(data)}${attrs({ checked, disabled })}><span>${esc(label)}</span></label>`;
+export const menuCheckbox = ({ label, checked, disabled, data, id }: { label: string; checked: boolean; disabled?: boolean; data?: Record<string, unknown>; id?: string }) =>
+  `<label><input type="checkbox" role="menuitemcheckbox"${attrs({ id })}${dataAttrs(data)}${attrs({ checked, disabled, 'aria-label': label })}><span aria-hidden="true">${esc(label)}</span></label>`;
 
 // Where a menu of `size` opened at `point` goes so that all of it stays inside `viewport`, at
 // least `margin` from each edge.
@@ -47,15 +47,15 @@ export function menuPosition(point: { x: number; y: number }, size: { width: num
 export function placeMenu(menu: HTMLElement, x: number, y: number, margin = 4) {
   menu.hidden = false;
   const { left, top } = menuPosition({ x, y }, { width: menu.offsetWidth, height: menu.offsetHeight }, { width: innerWidth, height: innerHeight }, margin);
-  menu.style.left = `${left}px`;
-  menu.style.top = `${top}px`;
+  menu.style.setProperty('left', `${left}px`);
+  menu.style.setProperty('top', `${top}px`);
 }
 
 // Draws `html` into `menu`, shows it at (x, y) and puts the keyboard on its first item.
 export function openContextMenu(menu: HTMLElement, html: string, x: number, y: number, margin = 4) {
   setHtml(menu, html);
   placeMenu(menu, x, y, margin);
-  menu.querySelector<HTMLElement>('[role="menuitem"]:not([disabled]), input:not([disabled])')?.focus();
+  menu.querySelector<HTMLElement>('[role="menuitem"]:not([disabled]), [role="menuitemcheckbox"]:not([disabled])')?.focus();
 }
 
 // Which item the arrow keys, Home and End move to from `at` (-1 when none has the keyboard).
@@ -67,7 +67,7 @@ export function nextMenuIndex(at: number, count: number, key: string): number | 
 // Arrow keys, Home and End move between the menu's items.
 export function wireMenuKeys(menu: HTMLElement) {
   menu.addEventListener('keydown', e => {
-    const items = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])')];
+    const items = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled]), [role="menuitemcheckbox"]:not([disabled])')];
     const next = nextMenuIndex(items.indexOf(document.activeElement as HTMLElement), items.length, e.key);
     if (next === null) return;
     e.preventDefault();

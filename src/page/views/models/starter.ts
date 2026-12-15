@@ -1,4 +1,5 @@
 // A first model through Ollama, for a device with none, and the engines the owner can install.
+import { icon } from '../../components/icon.ts';
 import { esc } from '../../shared/ui/escape-html.ts';
 import { progressBar } from '../../components/download-strip.ts';
 import { fmtSize } from '../../lib/format.ts';
@@ -158,7 +159,7 @@ export function starterPanel() {
         <div class="panel-empty">
           <span><strong>Built-in engine ready</strong> — llama-server is installed on this device. Download a GGUF model to start chatting and seeding.</span>
           <div class="panel-empty-actions">
-            <button type="button" class="btn btn-primary" id="starter-pull-hf">↓ Get Models</button>
+            <button type="button" class="btn btn-primary" id="starter-pull-hf">${icon('download')}Get Models</button>
             <button type="button" class="btn" id="starter-manage-engines">Manage engines…</button>
           </div>
         </div>
@@ -172,13 +173,13 @@ export function starterPanel() {
         <tbody>${availableModels.map(item => `<tr>
           <td><span class="mono">${esc(item.name)}</span></td>
           <td class="num fit">${fmtSize(item.size_bytes)}</td>
-          <td class="col-action"><button type="button" class="btn btn-sm btn-primary" data-managed-start="${esc(item.path)}"${m?.installed ? '' : ' disabled title="Install llama-server first"'}>▶ Run</button> <button type="button" class="btn btn-sm btn-danger" data-delete-model-path="${esc(item.path)}" data-delete-model-label="${esc(item.name)}" data-delete-model-size="${item.size_bytes || 0}" title="Delete model file from disk">Delete</button></td>
+          <td class="col-action"><button type="button" class="btn btn-sm btn-primary" data-managed-start="${esc(item.path)}"${m?.installed ? '' : ' disabled title="Install llama-server first"'}>${icon('play')}Run</button> <button type="button" class="btn btn-sm btn-danger" data-delete-model-path="${esc(item.path)}" data-delete-model-label="${esc(item.name)}" data-delete-model-size="${item.size_bytes || 0}" title="Delete model file from disk">Delete</button></td>
         </tr>`).join('')}</tbody>
       </table>`
     : `<div class="panel-empty">
         <span>No model file yet. Download a verified GGUF, MLX, or LoRA model from the swarm or Hugging Face.</span>
         <div class="panel-empty-actions">
-          <button type="button" class="btn btn-primary" id="starter-pull-hf">↓ Get Models</button>
+          <button type="button" class="btn btn-primary" id="starter-pull-hf">${icon('download')}Get Models</button>
           <button type="button" class="btn" id="starter-manage-engines">Manage engines…</button>
         </div>
       </div>`;
@@ -187,12 +188,12 @@ export function starterPanel() {
     ${error}
     <div class="setup-panel">
       <div class="panel-strip">
-        <span class="panel-num" data-done="${enginesRunning || Boolean(m?.installed)}">${enginesRunning || m?.installed ? '✓' : '1'}</span>
+        <span class="panel-num" data-done="${enginesRunning || Boolean(m?.installed)}">${enginesRunning || m?.installed ? icon('check') : '1'}</span>
         <strong>Models on this device</strong>
         <span class="muted">${m?.installed ? 'llama-server installed' : 'Install or connect an engine in Settings → Engines'}</span>
         <span class="spacer"></span>
         <button type="button" class="btn btn-sm" id="starter-manage-engines">Manage engines…</button>
-        ${availableModels.length ? '<button type="button" class="btn btn-sm btn-primary" id="starter-pull-hf">↓ Get Models</button>' : ''}
+        ${availableModels.length ? `<button type="button" class="btn btn-sm btn-primary" id="starter-pull-hf">${icon('download')}Get Models</button>` : ''}
       </div>
       ${modelRows}
     </div>

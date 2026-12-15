@@ -8,7 +8,8 @@ import { allModels, chatModels } from '../../store/selectors.ts';
 import { SHARE_CHOSEN_KEY, storage } from '../../store/storage.ts';
 import { getState } from '../../store/store.ts';
 import { poolModelDisplayName } from '../gpu-pool/pool-models.ts';
-import { $, drawnParts, part } from '../../components/dom.ts';
+import { icon } from '../../components/icon.ts';
+import { $, drawnParts, into, part } from '../../components/dom.ts';
 import { placeOf } from '../models/model-facts.ts';
 import { fmtSeconds, fmtSpeed } from '../peers/peers-view.ts';
 import { inFlight, renderConversations, SAMPLE_PROMPTS } from './conversation-list.ts';
@@ -109,7 +110,7 @@ export function drawReply(article, message) {
   blocks.forEach((html, index) => {
     if (drawn[index] === html) return;
     const holder = document.createElement('template');
-    holder.innerHTML = html;
+    into(holder).html = html;
     if (bubble.children[index]) bubble.children[index].replaceWith(holder.content);
     else bubble.append(holder.content);
   });
@@ -119,7 +120,7 @@ export function drawReply(article, message) {
     const metaEl = article.querySelector('.chat-meta');
     if (metaEl) {
       metaEl.hidden = false;
-      metaEl.innerHTML = chatNote('peer', `${message.live_tokens.toLocaleString()} ${message.live_tokens === 1 ? 'token' : 'tokens'}${message.live_tps ? ` · ${fmtSpeed(message.live_tps)}` : ''}`);
+      into(metaEl).html = chatNote('peer', `${message.live_tokens.toLocaleString()} ${message.live_tokens === 1 ? 'token' : 'tokens'}${message.live_tps ? ` · ${fmtSpeed(message.live_tps)}` : ''}`);
     }
   }
 }
@@ -171,7 +172,7 @@ function setupPanel(steps) {
   return `<div class="setup" id="setup">
       <div class="setup-head"><h2>Set up your node</h2><p class="hint">${intro}</p></div>
       ${steps.map((step, index) => `<div class="setup-step" data-step="${step.key}" data-state="${step.state}">
-        <span class="step-mark" aria-hidden="true">${step.state === 'done' ? '✓' : index + 1}</span>
+        <span class="step-mark" aria-hidden="true">${step.state === 'done' ? icon('check') : index + 1}</span>
         <div><strong>${step.title}</strong><span class="hint">${esc(step.text)}</span></div>
         ${step.action && !step.done ? `<button class="btn${step.state === 'now' ? ' btn-primary' : ''}" data-setup="${step.action[0]}">${step.action[1]}</button>` : ''}
       </div>`).join('')}
@@ -231,13 +232,13 @@ function emptyChat() {
         <span class="quickstart-tag">Runs on this device</span>
         <strong>${esc(fastLabel)}</strong>
         <p>${esc(fastHint)}</p>
-        <button type="button" class="btn btn-primary btn-sm" data-quick-start="${esc(fastRepo)}" data-quick-swarm="auto">▶ Start &amp; Chat</button>
+        <button type="button" class="btn btn-primary btn-sm" data-quick-start="${esc(fastRepo)}" data-quick-swarm="auto">${icon('play')}Start &amp; Chat</button>
       </div>
       <div class="quickstart-card">
         <span class="quickstart-tag">Shared GPU Pool · Prompts local</span>
         <strong>Qwen4 35B MoE</strong>
         <p>Flagship coding &amp; reasoning model. Keeps first &amp; last layers on your device while pooling idle swarm GPUs.</p>
-        <button type="button" class="btn btn-sm" data-quick-start="Qwen/Qwen4-35B-A3B-FP8" data-quick-swarm="auto">▶ Start on Swarm</button>
+        <button type="button" class="btn btn-sm" data-quick-start="Qwen/Qwen4-35B-A3B-FP8" data-quick-swarm="auto">${icon('play')}Start on the network</button>
       </div>
       <div class="quickstart-card">
         <span class="quickstart-tag">BitTorrent &amp; Hugging Face</span>
@@ -265,7 +266,7 @@ function renderChatMessages() {
     return;
   }
   drawnParts.delete('chat-messages');
-  container.innerHTML = conversation.messages.map((message, index) => messageHtml(conversation, message, index)).join('');
+  into(container).html = conversation.messages.map((message, index) => messageHtml(conversation, message, index)).join('');
   for (const article of container.querySelectorAll<HTMLElement>('.chat-message.assistant')) drawReply(article, conversation.messages[article.dataset.index]);
   followNewText();
 }

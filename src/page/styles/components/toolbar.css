@@ -11,4 +11,15 @@
   .select-sm:focus { border-color: var(--accent); outline: none; }
   #list-search { flex: 1 1 140px; max-width: 220px; min-width: 110px; height: 26px; padding: 0 8px; border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-surface); }
   #list-search:focus { border-color: var(--accent); outline: none; }
+  /* A button's tooltip shows only where its label is hidden (narrow windows); a wrapper whose
+     button is hidden takes no room. */
+  #toolbar .toolbar-tip .tooltip__bubble { display: none; }
+  #toolbar .toolbar-tip:not(:has(> button:not([hidden]))) { display: none; }
+  #toolbar .tooltip__bubble { top: calc(100% + var(--space-2)); }
+  #toolbar .toolbar-tip:last-child .tooltip__bubble, #toolbar .spacer ~ .toolbar-tip .tooltip__bubble { left: auto; right: 0; }
+  @media (max-width: 1023px) {
+    #toolbar .btn__label { display: none; }
+    #toolbar .toolbar-tip:hover .tooltip__bubble, #toolbar .toolbar-tip:focus-within .tooltip__bubble { display: block; }
+    #toolbar .btn { min-width: 30px; justify-content: center; }
+  }
 }

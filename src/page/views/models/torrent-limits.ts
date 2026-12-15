@@ -57,8 +57,8 @@ export function parseMbpsToBps(raw) {
 }
 export function fmtCapTag(dlBps, ulBps) {
   const parts = [];
-  if (dlBps) parts.push(`↓${mbpsInputVal(dlBps)} MB/s`);
-  if (ulBps) parts.push(`↑${mbpsInputVal(ulBps)} MB/s`);
+  if (dlBps) parts.push(`down ${mbpsInputVal(dlBps)} MB/s`);
+  if (ulBps) parts.push(`up ${mbpsInputVal(ulBps)} MB/s`);
   return parts.join(' · ');
 }
 export function torrentLimitControl(model) {
@@ -68,8 +68,8 @@ export function torrentLimitControl(model) {
   const hasCap = Boolean(lim.download_bps || lim.upload_bps);
   return `<div class="strip">
     <span class="muted">Torrent speed caps (MB/s):</span>
-    <label class="field"><span>↓ Max DL</span><input id="torrent-dl-limit" type="number" step="0.1" min="0" placeholder="Unlimited" value="${esc(mbpsInputVal(lim.download_bps))}"></label>
-    <label class="field"><span>↑ Max UL</span><input id="torrent-ul-limit" type="number" step="0.1" min="0" placeholder="Unlimited" value="${esc(mbpsInputVal(lim.upload_bps))}"></label>
+    <label class="field"><span>Max download</span><input id="torrent-dl-limit" type="number" step="0.1" min="0" placeholder="Unlimited" value="${esc(mbpsInputVal(lim.download_bps))}"></label>
+    <label class="field"><span>Max upload</span><input id="torrent-ul-limit" type="number" step="0.1" min="0" placeholder="Unlimited" value="${esc(mbpsInputVal(lim.upload_bps))}"></label>
     <button type="button" class="btn btn-sm" data-set-torrent-limit="${esc(model.name)}">Save caps</button>
     ${hasCap ? `<button type="button" class="btn btn-sm" data-clear-torrent-limit="${esc(model.name)}">Unlimited</button>` : ''}
   </div>`;
@@ -94,8 +94,8 @@ export function promptTorrentLimits(_control, key, curDlBps = null, curUlBps = n
   openDialog({ title: 'Torrent speed limits', body: `
     <p class="muted torrent-limits__intro">Set per-torrent bandwidth caps for <code>${esc(key)}</code>. Leave a field blank or <code>0</code> for unlimited speed.</p>
     <div class="torrent-limits__fields">
-      <label class="field"><span>↓ Max download (MB/s)</span><input id="m-tor-dl" type="number" step="0.1" min="0" placeholder="Unlimited" value="${esc(mbpsInputVal(curDlBps))}"></label>
-      <label class="field"><span>↑ Max upload (MB/s)</span><input id="m-tor-ul" type="number" step="0.1" min="0" placeholder="Unlimited" value="${esc(mbpsInputVal(curUlBps))}"></label>
+      <label class="field"><span>Max download (MB/s)</span><input id="m-tor-dl" type="number" step="0.1" min="0" placeholder="Unlimited" value="${esc(mbpsInputVal(curDlBps))}"></label>
+      <label class="field"><span>Max upload (MB/s)</span><input id="m-tor-ul" type="number" step="0.1" min="0" placeholder="Unlimited" value="${esc(mbpsInputVal(curUlBps))}"></label>
     </div>
     <p id="m-tor-err" class="state" data-tone="err" hidden></p>
     <div class="modal-actions">

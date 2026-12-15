@@ -11,7 +11,7 @@ import { MODEL_VIEW_KEY, storage } from '../../store/storage.ts';
 import { getState, update } from '../../store/store.ts';
 import { showModelMenu } from '../chat/model-picker.ts';
 import { hidePoolRowMenu } from '../gpu-pool/pool-controls.ts';
-import { openContextMenu } from '../../components/context-menu.ts';
+import { openContextMenu, wireMenuKeys } from '../../components/context-menu.ts';
 import { columnMenuHtml, columnsGearCell, headerCells } from '../../components/data-table.ts';
 import { tag } from '../../components/badge.ts';
 import { stateChip } from '../../components/state-chip.ts';
@@ -246,13 +246,15 @@ export function sortedModels(models) {
 }
 
 export function renderModelColumns() {
-  part('models-columns').html = headerCells(shownColumns(), getState().modelView) + columnsGearCell('models-col-gear');
+  part('models-columns').html = headerCells(shownColumns(), getState().modelView) + columnsGearCell('models-col-gear', 'Choose columns', 'column-menu');
 }
 
-// The header's menu of columns, opened by a right-click, ⚙ button, or from the keyboard at `x`, `y` in the
+// The header's menu of columns, opened by a right-click, the gear button, or from the keyboard at `x`, `y` in the
 // window. The keyboard goes back to the header it came from when the menu closes; that header is
 // found again by its column, since choosing columns draws the header afresh.
 let columnMenuOpener = '';
+// The opener when the gear opened the menu: the keyboard goes back to the gear.
+const GEAR = '\u0000gear';
 
 export function closeAllMenus() {
   showModelMenu(false);
@@ -267,12 +269,15 @@ function showColumnMenu(x, y, column) {
   closeAllMenus();
   columnMenuOpener = column;
   openContextMenu($('column-menu'), columnMenuHtml(MODEL_COLUMNS, shownColumns(), 'column', 'data-reset-columns'), x, y);
+  $('models-col-gear')?.setAttribute('aria-expanded', 'true');
 }
 
 export function hideColumnMenu(restoreFocus = false) {
   if ($('column-menu').hidden) return;
   $('column-menu').hidden = true;
-  if (restoreFocus) ($('models-head').querySelector<HTMLElement>(`[data-sort="${columnMenuOpener}"]`) ?? $('models-head').querySelector<HTMLElement>('[data-sort]'))?.focus();
+  $('models-col-gear')?.setAttribute('aria-expanded', 'false');
+  if (restoreFocus && columnMenuOpener === GEAR) $('models-col-gear')?.focus();
+  else if (restoreFocus) ($('models-head').querySelector<HTMLElement>(`[data-sort="${columnMenuOpener}"]`) ?? $('models-head').querySelector<HTMLElement>('[data-sort]'))?.focus();
 }
 
 // Library filter bar above the model table (All, On this device, On the network, and Needs attention when > 0).
@@ -286,7 +291,7 @@ export function renderModelFilters() {
     { filter: 'network', label: 'On the network', count: modelRows().filter(MODEL_FILTERS.network).length },
   ];
   if (attn > 0 || getState().modelFilter === 'attention') {
-    filters.push({ filter: 'attention', label: '⚠ Needs attention', count: attn, alert: true });
+    filters.push({ filter: 'attention', label: 'Needs attention', count: attn, alert: true });
   }
   part('model-filters').html = filters.map(item =>
     `<button type="button" data-filter="${esc(item.filter)}" aria-pressed="${item.filter === getState().modelFilter}"${item.alert ? ' data-alert="true"' : ''}>${esc(item.label)} <span class="muted">${esc(item.count)}</span></button>`).join('');
@@ -299,7 +304,7 @@ export function mountModelTable() {
   $('models-head').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     if (e.target.closest('#models-col-gear')) {
       const { right, bottom } = e.target.closest('#models-col-gear').getBoundingClientRect();
-      return showColumnMenu(right - 180, bottom + 2, 'name');
+      return showColumnMenu(right - 180, bottom + 2, GEAR);
     }
     const key = e.target.closest<HTMLElement>('[data-sort]')?.dataset.sort;
     if (!key) return;
@@ -317,6 +322,7 @@ export function mountModelTable() {
     const { left, bottom } = e.target.getBoundingClientRect();
     showColumnMenu(left, bottom, e.target.dataset.sort);
   });
+  wireMenuKeys($('column-menu'));
   $('column-menu').addEventListener('change', (e: Event & { target: HTMLInputElement }) => {
     const key = e.target.dataset.column;
     if (!key) return;

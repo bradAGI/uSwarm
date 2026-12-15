@@ -10,7 +10,7 @@ import { getState, update } from '../../store/store.ts';
 import { saveCluster } from '../gpu-pool/pool-controls.ts';
 import { copyText } from '../../components/copy-button.ts';
 import { wireTablistKeys } from '../../components/tabs.ts';
-import { $ } from '../../components/dom.ts';
+import { $, into } from '../../components/dom.ts';
 import { openPasteMagnetDialog } from '../shell/dialogs.ts';
 import { promptTorrentLimits, setModelSeeding } from '../models/torrent-limits.ts';
 import { modelDownloadAction } from '../models/models-view.ts';
@@ -110,7 +110,7 @@ export function mountDiscoverControls() {
   $('discover-pf-sync').addEventListener('click', async () => {
     const btn = $('discover-pf-sync') as HTMLButtonElement;
     btn.disabled = true;
-    btn.innerHTML = `${MAGNET_ICO} <span>Syncing magnets…</span>`;
+    into(btn).html = `${MAGNET_ICO} <span>Syncing magnets…</span>`;
     update({ discoverError: null });
     try {
       const res = await btIndexSync({ force: true });
@@ -131,6 +131,8 @@ export function mountDiscoverControls() {
   $('discover-tbody').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     const cancel = e.target.closest<HTMLElement>('[data-download-cancel]');
     if (cancel) return modelDownloadAction(client.cancelModelDownload, cancel.dataset.downloadCancel, cancel);
+    // A model already on this device is opened in the Library, not downloaded again.
+    if (e.target.closest('[data-discover-library]')) return switchView('models', 'local');
     const pfMag = e.target.closest<HTMLButtonElement>('[data-discover-pf-magnet]');
     if (pfMag) return startPirateFaceDownload({ magnet: pfMag.dataset.discoverPfMagnet, button: pfMag });
     const pfRepo = e.target.closest<HTMLButtonElement>('[data-discover-pf-repo]');

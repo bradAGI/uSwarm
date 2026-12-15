@@ -6,13 +6,15 @@ import { restoredColumns } from '../../shared/ui/model-view.ts';
 import { compareValues, LEADERBOARD_COLUMNS, LEADERBOARD_DESCENDING_FIRST, nextSort, sortedBy } from '../../shared/ui/table-sort.ts';
 import { creditsText, peerName, plural } from '../../lib/format.ts';
 import { PEER_VIEW_KEY, storage } from '../../store/storage.ts';
+import { allModels } from '../../store/selectors.ts';
 import { getState, update } from '../../store/store.ts';
 import { modelLabel } from '../activity/activity-view.ts';
 import { renderGpuPool } from '../gpu-pool/gpu-pool-view.ts';
 import { copyText } from '../../components/copy-button.ts';
 import { wireTablistKeys } from '../../components/tabs.ts';
+import { icon } from '../../components/icon.ts';
 import { $, part } from '../../components/dom.ts';
-import { openContextMenu } from '../../components/context-menu.ts';
+import { openContextMenu, wireMenuKeys } from '../../components/context-menu.ts';
 import { alertContent, alertMessage, showAlertStrip } from '../../components/alert-strip.ts';
 import { button } from '../../components/button.ts';
 import { emptyState } from '../../components/empty-state.ts';
@@ -55,13 +57,21 @@ function peerTags(peer) {
 
 // The network models a peer serves.
 const servedBy = peer => getState().node.network_models.filter(model => model.offers.some(offer => offer.peer_id === peer.peer_id));
+// The models a peer serves that this device holds too: they are listed as this device's, not as
+// network models, so they are found by the names the peer offers.
+const heldAlsoBy = peer => {
+  const offered = new Set(peer.models ?? []);
+  return allModels().filter(model => model.local && offered.has(model.name));
+};
+// Everything a peer offers: network models, and those this device holds too.
+const offeredCount = peer => servedBy(peer).length + heldAlsoBy(peer).length;
 
 function peerTransferTag(peer) {
   const active = (getState().node?.transfers ?? []).filter(item => item.peer_id === peer.peer_id);
   if (!active.length) return '';
   const serving = active.some(item => item.direction === 'serving');
   const asking = active.some(item => item.direction === 'asking');
-  const label = [serving && '↑ serving', asking && '↓ asking'].filter(Boolean).join(' · ');
+  const label = [serving && 'serving', asking && 'asking'].filter(Boolean).join(' · ');
   return ` <span class="tag" data-tone="live">${label}</span>`;
 }
 
@@ -79,7 +89,7 @@ function peerHardwareText(peer) {
 const PEER_COLUMNS = [
   {
     key: 'peer', label: 'Peer', always: true, sort: peer => peerName(peer),
-    cell: peer => `<td>${esc(peerName(peer))}${peerTags(peer)}${peerTransferTag(peer)}</td>`,
+    cell: peer => `<td class="name" title="${esc(`${peerName(peer)} · ${peer.peer_id}`)}">${esc(peerName(peer))}${peerTags(peer)}${peerTransferTag(peer)}</td>`,
   },
   {
     key: 'hardware', label: 'Hardware', head: 'fit', title: 'GPU hardware and VRAM advertised by this peer',
@@ -92,9 +102,9 @@ const PEER_COLUMNS = [
     },
   },
   {
-    key: 'models', label: 'Models', head: 'wide', sort: peer => servedBy(peer).length,
+    key: 'models', label: 'Models', head: 'wide', sort: offeredCount,
     cell: peer => {
-      const list = servedBy(peer);
+      const list = [...servedBy(peer), ...heldAlsoBy(peer)];
       const preview = list.length > 2 ? `${list.slice(0, 2).map(m => modelName(m).title).join(', ')}, +${list.length - 2} more` : list.map(m => modelName(m).full).join(', ');
       return `<td class="wide" title="${esc(list.map(nameText).join('; '))}">${esc(preview || '—')}</td>`;
     },
@@ -155,21 +165,26 @@ function sortedPeers(peers) {
 }
 
 function renderPeerColumns() {
-  part('peers-columns').html = headerCells(shownPeerColumns(), peerView, 'data-peer-sort') + columnsGearCell('peers-col-gear', 'Choose peer columns');
+  part('peers-columns').html = headerCells(shownPeerColumns(), peerView, 'data-peer-sort') + columnsGearCell('peers-col-gear', 'Choose peer columns', 'peer-column-menu');
 }
 
 let peerColumnMenuOpener = '';
+// The opener when the gear opened the menu: the keyboard goes back to the gear.
+const PEER_GEAR = '\u0000gear';
 
 function showPeerColumnMenu(x, y, column = '') {
   closeAllMenus();
   peerColumnMenuOpener = column;
   openContextMenu($('peer-column-menu'), columnMenuHtml(PEER_COLUMNS, shownPeerColumns(), 'peer-column', 'data-reset-peer-columns'), x, y);
+  $('peers-col-gear')?.setAttribute('aria-expanded', 'true');
 }
 
 export function hidePeerColumnMenu(restoreFocus = false) {
   if ($('peer-column-menu').hidden) return;
   $('peer-column-menu').hidden = true;
-  if (restoreFocus) ($('peers-head').querySelector<HTMLElement>(`[data-peer-sort="${peerColumnMenuOpener}"]`) ?? $('peers-head').querySelector<HTMLElement>('[data-peer-sort]'))?.focus();
+  $('peers-col-gear')?.setAttribute('aria-expanded', 'false');
+  if (restoreFocus && peerColumnMenuOpener === PEER_GEAR) $('peers-col-gear')?.focus();
+  else if (restoreFocus) ($('peers-head').querySelector<HTMLElement>(`[data-peer-sort="${peerColumnMenuOpener}"]`) ?? $('peers-head').querySelector<HTMLElement>('[data-peer-sort]'))?.focus();
 }
 
 const selectedPeer = () => getState().node?.peers.find(peer => peer.peer_id === selectedPeerId) ?? null;
@@ -210,10 +225,18 @@ const PEER_TABS = {
     const peer = selectedPeer();
     if (!peer) return NO_PEER_SELECTION;
     const models = servedBy(peer);
-    if (!models.length) return '<p class="empty">This peer is not offering any models right now.</p>';
+    const held = heldAlsoBy(peer);
+    if (!models.length && !held.length) return '<p class="empty">This peer is not offering any models right now.</p>';
+    const heldRows = held.map(model => `<tr>
+        <td title="${esc(nameText(model))}">${nameHtml(model)} <span class="tag">you have this</span></td>
+        <td class="fit">${esc(quantText(model)) || '—'}</td>
+        <td class="fit num muted">—</td><td class="fit num muted">—</td><td class="fit num wide muted">—</td><td class="fit num wide muted">—</td>
+        <td class="fit wide muted">Answered here first</td><td class="fit"></td>
+      </tr>`).join('');
     return `<table><thead><tr><th>Model</th><th class="fit">Quant</th><th class="fit num">Input / M</th><th class="fit num">Output / M</th><th class="fit num wide">Speed</th><th class="fit num wide">First token</th><th class="fit wide">Spot checks</th><th class="fit"></th></tr></thead><tbody>${models.map(model => {
       const offer = model.offers.find(o => o.peer_id === peer.peer_id);
-      const canChat = Array.isArray(model.capabilities) ? model.capabilities.includes('chat') : model.capabilities?.chat !== false;
+      const capabilities: any = model.capabilities;
+      const canChat = Array.isArray(capabilities) ? capabilities.includes('chat') : capabilities?.chat !== false;
       return `<tr>
         <td title="${esc(nameText(model))}">${nameHtml(model)}</td>
         <td class="fit">${esc(quantText(model)) || '—'}</td>
@@ -222,9 +245,9 @@ const PEER_TABS = {
         <td class="fit num wide">${fmtSpeed(offer.tokens_per_second)}</td>
         <td class="fit num wide">${fmtSeconds(offer.first_token_ms)}</td>
         <td class="fit wide">${offer.checks ? offerChecks(offer) : '<span class="muted">not checked</span>'}</td>
-        <td class="fit">${canChat ? `<button type="button" class="btn btn-sm" data-peer-chat="${esc(model.model_id)}">▶ Chat</button>` : ''}</td>
+        <td class="fit">${canChat ? `<button type="button" class="btn btn-sm" data-peer-chat="${esc(model.model_id)}">${icon('chat')}Chat</button>` : ''}</td>
       </tr>`;
-    }).join('')}</tbody></table>`;
+    }).join('')}${heldRows}</tbody></table>`;
   },
   checks() {
     const peer = selectedPeer();
@@ -242,7 +265,7 @@ const PEER_TABS = {
     if (!peer) return NO_PEER_SELECTION;
     const rows = (getState().node.activity?.rows ?? []).filter(row => row.peer_id === peer.peer_id).slice().reverse();
     if (!rows.length) return '<p class="empty">No receipted exchanges with this peer in the last 90 days.</p>';
-    return `<table><thead><tr><th class="fit">Day (UTC)</th><th>Model</th><th class="fit num">Served ↑</th><th class="fit num">Used ↓</th></tr></thead><tbody>${rows.map(row => `<tr>
+    return `<table><thead><tr><th class="fit">Day (UTC)</th><th>Model</th><th class="fit num">Served</th><th class="fit num">Used</th></tr></thead><tbody>${rows.map(row => `<tr>
       <td class="fit">${esc(row.day)}</td>
       <td>${modelLabel(row.model_id)}</td>
       <td class="fit num">${formatCredits(row.served)}</td>
@@ -254,7 +277,7 @@ const PEER_TABS = {
 function renderPeerSelection() {
   for (const row of $('peers-tbody').children as HTMLCollectionOf<HTMLElement>) row.setAttribute('aria-selected', String(row.dataset.peerId === selectedPeerId));
   const peer = selectedPeer();
-  const offered = peer ? servedBy(peer).length : 0;
+  const offered = peer ? offeredCount(peer) : 0;
   $('peer-models-tab').textContent = peer ? `Models offered (${offered})` : 'Models offered';
   for (const tab of $('peer-tabs').querySelectorAll<HTMLElement>('[role="tab"]')) {
     const selected = tab.dataset.tab === peerTab;
@@ -341,7 +364,7 @@ export function mountPeers() {
   $('peers-head').addEventListener('click', e => {
     if ((e.target as HTMLElement).closest<HTMLElement>('#peers-col-gear')) {
       const { right, bottom } = (e.target as HTMLElement).closest<HTMLElement>('#peers-col-gear').getBoundingClientRect();
-      return showPeerColumnMenu(right - 180, bottom + 2, 'peer');
+      return showPeerColumnMenu(right - 180, bottom + 2, PEER_GEAR);
     }
     const key = (e.target as HTMLElement).closest<HTMLElement>('[data-peer-sort]')?.dataset.peerSort;
     if (!key) return;
@@ -358,6 +381,7 @@ export function mountPeers() {
     const { left, bottom } = (e.target as HTMLElement).getBoundingClientRect();
     showPeerColumnMenu(left, bottom, (e.target as HTMLElement).dataset.peerSort ?? '');
   });
+  wireMenuKeys($('peer-column-menu'));
   $('peer-column-menu').addEventListener('change', e => {
     const key = (e.target as HTMLInputElement).dataset.peerColumn;
     if (!key) return;

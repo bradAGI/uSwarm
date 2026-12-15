@@ -3,7 +3,9 @@ import { conversationTitle, newConversation } from '../../shared/ui/conversation
 import { esc } from '../../shared/ui/escape-html.ts';
 import { chats, currentChat, dropLegacyHistory, saveChats } from '../../store/conversations.ts';
 import { getState, update } from '../../store/store.ts';
-import { $ } from '../../components/dom.ts';
+import { $, into } from '../../components/dom.ts';
+import { icon } from '../../components/icon.ts';
+import { tooltip } from '../../components/tooltip.ts';
 import { renderChat } from './messages.ts';
 
 export const NO_MODEL_NOTICE = 'No model can answer yet. Add an engine, or wait for a peer that serves one.';
@@ -18,14 +20,14 @@ export const inFlight = new Map();
 
 // --- The list of conversations ---
 export function renderConversations() {
-  $('conversations').innerHTML = chats.conversations.map(conversation => {
+  into($('conversations')).html = chats.conversations.map(conversation => {
     const title = esc(conversationTitle(conversation));
     const current = conversation.id === chats.current;
     const edit = getState().rowEdit?.id === conversation.id ? getState().rowEdit.mode : 'none';
     const row = {
-      none: `<button class="conversation-open" data-act="open" aria-current="${current}">${title}</button>
-        <button class="chat-icon" data-act="rename" title="Rename" aria-label="Rename ${title}">✎</button>
-        <button class="chat-icon" data-act="confirm" title="Delete" aria-label="Delete ${title}">✕</button>`,
+      none: `<button type="button" class="conversation-open" data-act="open" aria-current="${current}" title="${title}">${title}</button>
+        ${tooltip({ trigger: `<button type="button" class="chat-icon" data-act="rename" aria-label="Rename ${title}" aria-describedby="${esc(`tip-rename-${conversation.id}`)}">${icon('edit')}</button>`, text: 'Rename', id: `tip-rename-${conversation.id}` })}
+        ${tooltip({ trigger: `<button type="button" class="chat-icon" data-act="confirm" aria-label="Delete ${title}" aria-describedby="${esc(`tip-delete-${conversation.id}`)}">${icon('trash')}</button>`, text: 'Delete', id: `tip-delete-${conversation.id}` })}`,
       rename: `<input value="${title}" maxlength="80" aria-label="Name of this conversation">`,
       delete: `<span>Delete?</span>
         <button class="btn chat-danger" data-act="delete" aria-label="Delete ${title} for good">Delete</button>
@@ -119,7 +121,7 @@ export function mountConversationList() {
     $('chat-prompt').focus();
   });
   $('chat-list-toggle').addEventListener('click', () => {
-    if (matchMedia('(max-width: 700px)').matches) showConversationList(!$('chat-list').classList.contains('open'));
+    if (matchMedia('(max-width: 1023px)').matches) showConversationList(!$('chat-list').classList.contains('open'));
     else {
       const collapsed = $('chat-list').classList.toggle('collapsed');
       $('chat-list-toggle').setAttribute('aria-expanded', String(!collapsed));

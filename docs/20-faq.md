@@ -32,10 +32,10 @@ Open **Get Models**. It searches peers, the magnet index and Hugging Face. A dow
 ## Credit
 
 ### Is µSwarm free? Do I need crypto?
-It is free, and no wallet is needed. You earn credit by serving peers and spend it by using theirs. Credit is not money and has no cash value ([Credits & Pricing](10-economy.md)). Buying credit with USDC is optional and off: it is under **Activity → USDC Settlement (optional)**, opened from Settings ([Optional USDC Wallet](11-payments.md)).
+It is free, and no wallet is needed. You earn credit by serving peers and spend it by using theirs. Credit is not money and has no cash value ([Credits & Pricing](10-economy.md)). Buying credit with USDC is optional and off: it is under **Settings → Payments (optional)** ([Optional USDC Wallet](11-payments.md)).
 
 ### Why was a chat refused for lack of credit?
-Every peer serving the model would have had to extend more credit than you have left there for the `max_tokens` you asked. The chat offers **Retry with N tokens**, sized to what you can spend. Share a model and leave your node running to earn more, or turn on **Auto-top-up when out of credits** in USDC Settlement.
+Every peer serving the model would have had to extend more credit than you have left there for the `max_tokens` you asked. The chat offers **Retry with N tokens**, sized to what you can spend. Share a model and leave your node running to earn more, or turn on **Auto-top-up when out of credits** in Settings → Payments (optional).
 
 ## Troubleshooting
 

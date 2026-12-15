@@ -6,7 +6,7 @@ import { fmtRelativeTime, plural } from '../../lib/format.ts';
 import { findModels } from '../../store/actions/models.ts';
 import { receiveNodeState } from '../../store/actions/node.ts';
 import { getState, update } from '../../store/store.ts';
-import { $, part } from '../../components/dom.ts';
+import { $, into, part } from '../../components/dom.ts';
 import { headerCells } from '../../components/data-table.ts';
 import { fullFingerprint, shortFingerprint } from './model-facts.ts';
 import { renderModelsAlert } from './models-view.ts';
@@ -51,7 +51,7 @@ export function renderWanted() {
   }).join('');
   $('wanted-empty').hidden = list.length > 0;
   if (!list.length) {
-    $('wanted-empty').innerHTML = q && getState().node.wanted.length
+    into($('wanted-empty')).html = q && getState().node.wanted.length
       ? '<p>No wanted models match this filter.</p>'
       : '<p>Nothing is wanted that you do not serve. Models appear here when you or your peers ask for one nobody serves.</p>';
   }

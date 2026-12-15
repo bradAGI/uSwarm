@@ -61,9 +61,9 @@ below adopts it).
 | Pattern | Where it applies here | Status |
 |---|---|---|
 | [Defense in depth](https://csrc.nist.gov/glossary/term/defense_in_depth) | Host check, origin check, JSON-only bodies, the control token, CSP | In use |
-| [Output encoding](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html) | `esc()` on every value written into HTML | In use; numbers and labels too (F3) |
+| [Output encoding](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html) | `esc()` on every value written into HTML | In use; numbers and labels too |
 | [Content Security Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP) | The page's CSP allows only its own scripts | In use |
-| [Trusted Types](https://developer.mozilla.org/en-US/docs/Web/API/Trusted_Types_API) | The browser refuses any HTML string that did not pass the one escaping policy | Planned (F6) |
+| [Trusted Types](https://developer.mozilla.org/en-US/docs/Web/API/Trusted_Types_API) | The browser refuses any HTML string that did not pass the one escaping policy | In use (F6): `require-trusted-types-for 'script'; trusted-types uswarm`, the policy in `components/dom.ts` |
 | Secrets never on a command line | Engine keys and the control token come from the environment | In use |
 | Constant-time comparison | API keys and the control token | In use |
 
@@ -80,12 +80,12 @@ below adopts it).
 | Pattern | Where it applies here | Status |
 |---|---|---|
 | [Unidirectional data flow (Flux)](https://facebookarchive.github.io/flux/docs/in-depth-overview) | node-api → store → views; views never fetch (`src/page/README.md`) | In use |
-| [Feature-Sliced Design](https://feature-sliced.design/) | Layers that import only downward; `src/page/components/` is its `shared/ui` | Partly; completed by F3 |
-| [WAI-ARIA Authoring Practices](https://www.w3.org/WAI/ARIA/apg/patterns/) | One component per widget pattern (below) | Planned (F3) |
-| [Container and presentational split](https://www.patterns.dev/react/presentational-container-pattern/) | A component renders HTML from its inputs; wiring events and state lives in the view | Planned (F3, F4) |
+| [Feature-Sliced Design](https://feature-sliced.design/) | Layers that import only downward; `src/page/components/` is its `shared/ui` | In use |
+| [WAI-ARIA Authoring Practices](https://www.w3.org/WAI/ARIA/apg/patterns/) | One component per widget pattern (below) | In use (F3) |
+| [Container and presentational split](https://www.patterns.dev/react/presentational-container-pattern/) | A component renders HTML from its inputs; wiring events and state lives in the view | In use for the components; some views still write buttons by hand (F4) |
 | [Design tokens](https://design-tokens.github.io/community-group/format/) | Every color, size and space is a CSS custom property in `styles/tokens.css` | In use (colors and font sizes; spacing used by new rules) |
 | [CSS cascade layers](https://developer.mozilla.org/en-US/docs/Web/CSS/@layer) | `@layer tokens, base, components, views` decides which rule wins | In use |
-| [BEM naming](https://getbem.com/naming/) | `block__element--modifier` classes for every component | Planned (F3) |
+| [BEM naming](https://getbem.com/naming/) | `block__element--modifier` classes for every component | In use for new classes (`settings-card__title`, `setting-row--stacked`, `btn-row`); older names change with their component |
 | [Event delegation](https://javascript.info/event-delegation) | One listener per view root instead of rebinding `onclick` after each render | Partly; completed by F4 |
 
 ### Tests
@@ -134,9 +134,9 @@ writes, and has its own stylesheet and tests.
 
 The `<style>` block that was in `index.html` and its 43 inline `style` attributes, plus the fixed
 ones in the views, are in these files, each with its line in `STATIC_FILES` and its `<link>` in
-`index.html` (`src/page/README.md` lists them). Ten `style` attributes remain in the views, each a
-width or offset computed from data (progress bars, piece maps), so the CSP keeps `'unsafe-inline'`
-in `style-src` until F6 sets those through the CSSOM.
+`index.html` (`src/page/README.md` lists them). No `style` attribute remains: a width or offset
+computed from data (progress bars, piece maps, column widths) is set through the CSSOM
+(`style.setProperty`, `components/computed-styles.ts`), so `style-src` is `'self'` alone (F6).
 
 ## Target structure for the server
 
@@ -209,37 +209,45 @@ Every item of the plan and the December 2026 reviews, by area. A ticked item is 
 - [x] Use `--on-accent` for the 97 hard-coded colors; the welcome screen's palette moves into the tokens
 - [x] Remove the 13 unused selectors listed in phase F2
 - [x] A spacing and type scale replaces sizes like 11.5px, 12px, 12.5px (the type scale holds every size in use, so nothing moved; merging the half steps is a visual change for later)
-- [ ] Look at the running app: the page looks the same
+- [x] Look at the running app (the design pass that followed changed its looks on purpose; Loupe run `20261215-0242-polish-everything`)
 
 **F3 Components** (`src/page/components/`, each with its pattern link, stylesheet and tests)
-- [ ] `button`, `copy-button`
-- [ ] `dialog`, `confirm-dialog` (replaces `confirm()` in `row-menu.ts:91` and the confirmation in `settings/payments.ts:151`)
-- [ ] `context-menu` (replaces the 5 copies of menu positioning)
-- [ ] `tabs`, `splitter` (from `components/controls.ts`)
-- [ ] `data-table` with sortable headers and keyboard column resize (from `tables.ts`, `resizable-tables.ts`, and the copies in `model-table.ts` and `peers-view.ts`)
-- [ ] `switch`, `disclosure`, `tooltip`, `form-field`
-- [ ] `state-chip`, `badge`, `alert-strip`, `toast`, `empty-state`, `download-strip`
-- [ ] Escape every interpolated number and label (`model-table.ts:159,258,280`, `discover-detail.ts:164`, `wanted.ts:42,44`, `peers-view.ts:157,167,243`, `sidebar.ts:93,102`)
-- [ ] `components/clipboard.ts` stops importing the status bar view
-- [ ] Look at the running app
+- [x] `button`, `copy-button`
+- [x] `dialog`, `confirm-dialog` (replaces `confirm()` in `row-menu.ts` and the confirmation in `settings/payments.ts`; Clear chat asks through it too)
+- [x] `context-menu` (replaces the 5 copies of menu positioning)
+- [x] `tabs` (horizontal and vertical), `splitter` (from `components/controls.ts`)
+- [x] `data-table` with sortable headers and keyboard column resize (from `tables.ts`, `resizable-tables.ts`, and the copies in `model-table.ts` and `peers-view.ts`)
+- [x] `switch`, `disclosure`, `tooltip`, `form-field`, and `icon` (the one line-icon set)
+- [x] `state-chip`, `badge`, `alert-strip`, `toast`, `empty-state`, `download-strip`; each component has its tests in `tests/page/components/`
+- [x] Escape every interpolated number and label (`model-table.ts`, `discover-detail.ts`, `wanted.ts`, `peers-view.ts`, `sidebar.ts`)
+- [x] `components/clipboard.ts` stops importing the status bar view (replaced by `copy-button.ts`)
+- [x] Look at the running app
 
 **F4 Views**
-- [ ] Every view builds its buttons, chips, menus, tables and dialogs from the components
-- [ ] One delegated listener per view root, instead of rebinding `onclick` after each render
-- [ ] Split `views/gpu-pool/gpu-pool-view.ts` (748 lines) and `views/models/models-view.ts` by pane
+- [ ] Every view builds its buttons, chips, menus, tables and dialogs from the components (menus, tables, dialogs, tabs, switches, icons and chips are; about 140 hand-written `.btn` buttons remain in view templates, most in `starter.ts`, `discover-detail.ts`, `model-pane.ts`, `engines.ts` and `groups-view.ts`)
+- [ ] One delegated listener per view root, instead of rebinding `onclick` after each render (lists and panes are delegated; the withdraw, recovery-key, share and earn-credit dialogs still set `onclick` on the buttons they draw)
+- [ ] Split `views/gpu-pool/gpu-pool-view.ts` (748 lines) and `views/models/models-view.ts` by pane (begun: `cluster/pairing.ts` draws the pairing bar, `gpu-pool/legacy-rpc.ts` the Tuning tab's RPC cluster, `models/model-entries.ts` the details pane's stated facts; `renderGpuPool` still draws the table and the General and GPUs tabs in one function)
 - [ ] The nine views that call `node-api/client.ts` directly go through actions, or the README says that is allowed
 - [ ] Port one small view (`wanted`, `activity`, `api-keys` or `conversation-list`) as the framework trial
 - [ ] Look at the running app
 
 **F5 Accessibility**
-- [ ] `#modal` gets `aria-labelledby`
-- [ ] Every tab list has `role=tabpanel` and `aria-controls`
-- [ ] Column resize works from the keyboard
-- [ ] Status bar buttons have text labels, not only `title`
-- [ ] Status dots carry text, not only color; emoji icons have text alternatives
+- [x] `#modal` gets `aria-labelledby`
+- [x] Every tab list has `role=tabpanel` and `aria-controls` (`views/shell/page-tabs.ts`)
+- [x] Column resize works from the keyboard
+- [x] Status bar buttons have text labels, not only `title`
+- [x] Status dots carry text, not only color; emoji icons are replaced by line icons beside text labels
+
+**Design pass** (Loupe run `20261215-0242-polish-everything`: a classic desktop client with LM Studio's chat composer and settings cards)
+- [x] Settings as a section list with grouped cards, stacking under 1,024 pixels; payments moved there from Activity
+- [x] Chat composer card with the model chip inside it; keyboard model list; Options closes on Escape; Clear chat confirms
+- [x] One line-icon set; the selected view tinted, not solid; light and dark checked
+- [x] Every size from 390x844 to 2560x1440 fits: sidebar drawer, icon toolbar with tooltips, two-line rows on a phone, status bar without sideways scroll
+- [x] The window says when the node is gone (strip, dimmed and inert views)
+- [x] Desktop: Help menu with About on Windows and Linux; window background from the theme
 
 **F6 Trusted Types**
-- [ ] The page's CSP requires Trusted Types, with `shared/ui/escape-html.ts` as the one policy
+- [x] The page's CSP requires Trusted Types, with one policy (`uswarm`, in `components/dom.ts`) passing the markup `esc()` built; `tests/packaging/page-icons.test.ts` holds that no other module writes HTML
 
 ### Back end
 
@@ -301,7 +309,7 @@ Every item of the plan and the December 2026 reviews, by area. A ticked item is 
 - [x] Delete the four screenshots no page uses (`discover.png`, `discover-dark.png`, `first-model.png`, `wallet.png`), or use them
 - [x] A "Build on µSwarm" guide (X-4), and the API reference published with the docs: [`07-build-on-uswarm.md`](07-build-on-uswarm.md), and `.github/workflows/docs.yml` publishing `npm run docs:api` to GitHub Pages
 - [x] A versioning policy for the API, the SDK and the protocol (X-6, API-9): [Versioning](19-reference.md#versioning)
-- [ ] `src/page/README.md` lists the components and their patterns (with F3)
+- [x] `src/page/README.md` lists the components and their patterns (with F3)
 - [ ] Each docs change keeps the docs test passing: numbers, index, footers, links
 
 ## Site map

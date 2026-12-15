@@ -4,8 +4,10 @@ import { percent } from '../../components/download-strip.ts';
 import { fmtSize, peerName, plural } from '../../lib/format.ts';
 import { loadPoolModels } from '../../store/gpu-pool-models.ts';
 import { getState, update } from '../../store/store.ts';
-import { $, part } from '../../components/dom.ts';
+import { $, into, part } from '../../components/dom.ts';
 import { facts } from '../models/model-facts.ts';
+import { renderPairingBar } from '../cluster/pairing.ts';
+import { renderLegacyRpc } from './legacy-rpc.ts';
 import {
   ENGINE_STATES, estimateModelGb, machineName, MEBIBYTE, poolModelDisplayName,
   renderLocalModelSelects, savingCluster, setFolderPill, SHARD_ONLY_POOL_PRESETS, swarmDisplayName,
@@ -17,28 +19,7 @@ import {
 export function renderGpuPool() {
   const { cluster, settings, pipeline } = getState().node;
 
-  // Pairing bar
-  const strangers = getState().node.peers.filter(peer => !settings.own_machines.includes(peer.peer_id));
-  const selectedPeer = $<HTMLSelectElement>('cluster-pair-peer').value;
-  part('cluster-pair-peer').html = strangers.length
-    ? `<option value="">Choose a connected machine</option>${strangers.map(peer => `<option value="${esc(peer.peer_id)}">${esc(peer.nickname ? `${peer.nickname} (${peer.peer_id.slice(0, 12)})` : peer.peer_id.slice(0, 16))}</option>`).join('')}`
-    : '<option value="">No other machine is connected</option>';
-  if (selectedPeer && strangers.some(peer => peer.peer_id === selectedPeer)) $<HTMLSelectElement>('cluster-pair-peer').value = selectedPeer;
-  $('cluster-code').textContent = cluster.pairing ? `${cluster.pairing.code} (expires ${new Date(cluster.pairing.expires_at).toLocaleTimeString()})` : '';
-  if (!cluster.pairing) update({ pairDismissedCode: null });
-  const activePairing = Boolean(cluster.pairing && cluster.pairing.code !== getState().pairDismissedCode);
-  const showPair = getState().pairDrawerOpen || activePairing;
-  const connectBar = $('swarms-connect-bar');
-  if (connectBar && showPair) {
-    connectBar.hidden = false;
-    $('cluster-pair-drawer').hidden = false;
-    $('swarms-join-bar').hidden = true;
-    for (const b of $('swarms-connect-mode').querySelectorAll<HTMLElement>('[data-connect-mode]')) {
-      b.setAttribute('aria-pressed', String(b.dataset.connectMode === 'pair'));
-    }
-  } else if (connectBar && $('swarms-join-bar').hidden) {
-    connectBar.hidden = true;
-  }
+  renderPairingBar();
 
   // Swarm dropdowns (Add bar + Memory & Privacy tab)
   const groups = getState().node.groups ?? [];
@@ -232,7 +213,7 @@ export function renderGpuPool() {
     else if (readyEnough) { statusTone = 'ok'; statusLabel = 'Ready'; }
     else { statusTone = 'kept'; statusLabel = `Needs +${Math.max(1, neededGb - availGb)} GB`; }
 
-    const warmBadge = entry.warmPeers > 0 ? ` <span class="badge badge-ok" title="${esc(plural(entry.warmPeers, 'peer'))} already cached shards for this model">⚡ Warm</span>` : '';
+    const warmBadge = entry.warmPeers > 0 ? ` <span class="badge badge-ok" title="${esc(plural(entry.warmPeers, 'peer'))} already cached shards for this model">Warm</span>` : '';
     const speedText = isRunning && pipeline?.metrics?.tokens_per_second
       ? `${pipeline.metrics.tokens_per_second} tok/s`
       : isRowDownloading && spRow.bps > 0
@@ -251,6 +232,10 @@ export function renderGpuPool() {
   });
   part('pool-tbody').html = modelRows.join('');
   $('pool-empty').hidden = poolModels.length > 0;
+  // The empty list's advice follows whether this GPU is lent already.
+  part('pool-empty-lend').html = lendMode === 'off'
+    ? 'or turn on <strong>Lend GPU</strong> in the toolbar to help peers automatically.'
+    : 'or leave <strong>Lend GPU</strong> on to help peers automatically.';
 
   // Render Bottom Inspector: GPUs & Layers (piece-map bars)
   const isPipelineLive = ['running', 'starting', 'waiting'].includes(pipeline?.status);
@@ -290,9 +275,9 @@ export function renderGpuPool() {
   const allCloudOn = selRunning ? Boolean(pipeline?.all_cloud) : (selStarting && plannedStages.length ? plannedStages.every(s => s.role === 'remote' || s.role === 'remote-head') : desiredAllCloud);
   const shieldedOn = selRunning ? Boolean(pipeline?.shielded) : desiredShielded;
   const shieldPillLabel = !shieldedOn ? ''
-    : desiredShieldTier === 'maximum' ? '🔒 Shield: Maximum'
-      : desiredShieldTier === 'enhanced' ? '🔒 Shield: Enhanced'
-        : '🔒 Prompts local';
+    : desiredShieldTier === 'maximum' ? 'Shield: Maximum'
+      : desiredShieldTier === 'enhanced' ? 'Shield: Enhanced'
+        : 'Prompts local';
   const previewHeadEnd = Math.max(2, Math.round(totalLayers * 0.16));
   const previewTailStart = Math.max(previewHeadEnd + 1, totalLayers - previewHeadEnd);
   const headSlices = allCloudOn
@@ -366,7 +351,7 @@ export function renderGpuPool() {
                 : 'Offline';
       const meta = [
         st?.share_pct ? `${Math.round(st.share_pct)}% share` : '',
-        peerObj && isWarmPeer(peerObj) ? '<span class="badge badge-ok">⚡ Warm</span>' : '',
+        peerObj && isWarmPeer(peerObj) ? '<span class="badge badge-ok">Warm</span>' : '',
         `<button type="button" class="btn btn-sm" data-forget="${esc(m.peer_id)}">Forget</button>`,
       ].filter(Boolean).join(' ');
       gpuRows.push(`<div class="pool-gpu-row">
@@ -398,7 +383,7 @@ export function renderGpuPool() {
             : 'Auto-assigned';
     const meta = [
       st?.share_pct ? `${Math.round(st.share_pct)}% share` : esc(p.group),
-      isWarmPeer(p) ? '<span class="badge badge-ok">⚡ Warm</span>' : '',
+      isWarmPeer(p) ? '<span class="badge badge-ok">Warm</span>' : '',
     ].filter(Boolean).join(' ');
     gpuRows.push(`<div class="pool-gpu-row">
       <span class="pool-gpu-role">Helper</span>
@@ -433,30 +418,7 @@ export function renderGpuPool() {
     removeBtn.hidden = !selectedEntry || selRunning || selWaiting || (isSelActive && pipeline?.status === 'starting');
   }
 
-  // Legacy LAN RPC controls in Tuning tab
-  const choices = [...cluster.interfaces];
-  if (settings.cluster_interface && !choices.some(choice => choice.address === settings.cluster_interface)) choices.push({ name: 'gone', address: settings.cluster_interface, internal: false });
-  part('c-cluster_interface').html = `<option value="">Choose an interface</option>${choices.map(choice =>
-    `<option value="${esc(choice.address)}">${esc(choice.name)} ${esc(choice.address)}${choice.internal ? ' (this machine only)' : ''}</option>`).join('')}`;
-  for (const key of ['cluster_network_trusted', 'cluster_helper']) if (!savingCluster.has(key)) $<HTMLInputElement>(`c-${key}`).checked = settings[key];
-  for (const key of ['cluster_interface', 'cluster_model']) if (!savingCluster.has(key) && document.activeElement !== $(`c-${key}`)) $<HTMLSelectElement | HTMLInputElement>(`c-${key}`).value = settings[key];
-  $('cluster-helping').textContent = cluster.helping
-    ? `Lending to ${machineName(cluster.helping.main)}, reached at ${cluster.helping.address}`
-    : settings.cluster_helper ? 'Ready for your paired machines' : 'Off';
-  part('cluster-helpers').html = cluster.machines.map(machine => `<label class="choice">
-      <input type="checkbox" data-cluster-helper="${esc(machine.peer_id)}"${settings.cluster_helpers.includes(machine.peer_id) ? ' checked' : ''}>
-      <span class="choice-main"><strong>${esc(machineName(machine.peer_id))}</strong></span>
-    </label>`).join('') || '<p class="empty">Pair a machine first.</p>';
-  const { engine } = cluster;
-  const [tone, label] = ENGINE_STATES[engine.status];
-  $('cluster-engine-state').dataset.tone = tone;
-  $('cluster-engine-state').textContent = label;
-  $<HTMLButtonElement>('cluster-start').disabled = engine.status === 'running' || engine.status === 'starting';
-  $<HTMLButtonElement>('cluster-stop').disabled = engine.status === 'stopped' || engine.status === 'failed';
-  const lenders = engine.helpers.map(helper => `${machineName(helper.peer_id)} (${fmtSize(helper.memory?.total_mib * MEBIBYTE) || 'memory not known'})`).join(', ');
-  $('cluster-engine-note').textContent = engine.status === 'running' ? `Serving ${engine.model} across this machine and ${lenders}. Listed in Library.`
-    : engine.error ?? 'Runs a GGUF file across paired machines on a trusted LAN.';
-
+  renderLegacyRpc();
   if (pipeline) {
     for (const key of ['pipeline_shielded', 'pipeline_all_cloud', 'pipeline_symmetric_access']) {
       if (!savingCluster.has(key) && $(`c-${key}`)) {
@@ -516,7 +478,7 @@ export function renderGpuPool() {
         ? `${sysGb} GB unified memory — caps RAM used for both running & lending layers`
         : '0 / blank = Auto (full GPU VRAM). Limits memory used for running & lending layers.';
     }
-    $('pool-lending-summary').innerHTML = pipeline.helping.length
+    into($('pool-lending-summary')).html = pipeline.helping.length
       ? `<strong>Currently lending:</strong> ${esc(pipeline.helping.map(h => `layers ${h.start_layer ?? '?'}–${h.end_layer ?? '?'} of ${h.model ?? 'model'} for ${machineName(h.peer_id)}`).join('; '))}`
       : lendMode === 'public'
         ? 'Advertising this GPU to the Public Swarm (max 1 public session; prompts never leave the requester).'
@@ -614,8 +576,8 @@ export function renderGpuPool() {
           : isSelFailed && pipeline.error
             ? pipeline.error
             : selectedEntry
-              ? `Click ▶ Start to run ${poolModelDisplayName(selectedEntry.repo)} on ${swarmDisplayName(selectedEntry.swarm)}.`
-              : 'Click ＋ Add model above to add a model to GPU Pool.';
+              ? `Click Start to run ${poolModelDisplayName(selectedEntry.repo)} on ${swarmDisplayName(selectedEntry.swarm)}.`
+              : 'Click Add model above to add a model to GPU Pool.';
     $('pipeline-engine-note').textContent = statusNote;
 
     // 1) Classic µTorrent General tab: full-width Layers piece-map bar + native 2-col .facts grid

@@ -19,7 +19,7 @@ export interface SwitchOptions {
 }
 
 export const switchControl = ({ label, description, checked, id, disabled, data, mixed }: SwitchOptions) =>
-  `<label class="choice"><input type="checkbox" role="switch"${attrs({ id, checked, disabled, 'aria-checked': mixed ? 'mixed' : null })}${dataAttrs(data)}><span class="choice-main"><strong>${esc(label)}</strong>${description ? `<span>${esc(description)}</span>` : ''}</span></label>`;
+  `<label class="choice"><input type="checkbox" role="switch" class="switch"${attrs({ id, checked, disabled, 'aria-checked': mixed ? 'mixed' : null })}${dataAttrs(data)}><span class="choice-main"><strong>${esc(label)}</strong>${description ? `<span>${esc(description)}</span>` : ''}</span></label>`;
 
 // A plain checkbox row, for a choice among several (the models to share) rather than an on/off setting.
 export const checkboxChoice = ({ label, description, checked, id, disabled, data }: SwitchOptions) =>

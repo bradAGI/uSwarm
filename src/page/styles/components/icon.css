@@ -1,0 +1,7 @@
+/* Line icons (components/icon.ts): one size, the text's color, beside or instead of a label. */
+@layer components {
+  .icon { flex: none; width: 14px; height: 14px; vertical-align: -2px; }
+  [data-icon] { display: inline-flex; align-items: center; justify-content: center; flex: none; }
+  .icon--sm { width: 12px; height: 12px; }
+  .icon--lg { width: 16px; height: 16px; }
+}

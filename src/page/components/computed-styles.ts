@@ -16,8 +16,8 @@ export function applyComputedStyles(root: ParentNode) {
   for (const element of elements) {
     const width = percentValue(element.dataset.fill);
     const left = percentValue(element.dataset.left);
-    if (width !== null) element.style.width = width;
-    if (left !== null) element.style.left = left;
+    if (width !== null) element.style.setProperty('width', width);
+    if (left !== null) element.style.setProperty('left', left);
   }
 }
 

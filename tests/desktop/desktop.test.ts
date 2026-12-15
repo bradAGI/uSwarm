@@ -120,8 +120,7 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   // Fields across General and Network & sharing save immediately on change.
   await settingsSection(page, 'general');
   await answered(page, page.locator('#s-nickname').fill('ada').then(() => page.locator('#s-nickname').blur()));
-  await settingsSection(page, 'sharing');
-  await page.locator('#settings-network-advanced > summary').click();
+  await settingsSection(page, 'limits');
   await answered(page, page.locator('#s-max_concurrent').fill('2').then(() => page.locator('#s-max_concurrent').blur()));
   await answered(page, page.locator('#s-price_floor').fill('1.5').then(() => page.locator('#s-price_floor').blur()));
   await answered(page, page.locator('#s-price_ceiling').fill('6').then(() => page.locator('#s-price_ceiling').blur()));
@@ -144,7 +143,7 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   // What was stored is what the fields show once drawn again from the node.
   await page.locator('#nav [data-view="chat"]').click();
   await page.locator('#nav [data-view="settings"]').click();
-  await settingsSection(page, 'sharing');
+  await settingsSection(page, 'limits');
   assert.equal(typedCredits(await page.locator('#s-newcomer_credit').inputValue()), 1000);
   // Looking licenses up on Hugging Face is on until its owner turns it off, which holds at once.
   assert.equal(stored.license_lookup, true);
@@ -230,9 +229,7 @@ test('the desktop app chats through an engine added in its settings, and keeps t
   // Bad settings are refused and leave the stored ones alone.
   const beforeRefusal = await readJson(join(profile, 'settings.json'));
   await page.locator('#nav [data-view="settings"]').click();
-  await settingsSection(page, 'sharing');
-  const adv = page.locator('#settings-network-advanced');
-  if (!(await adv.evaluate((el: HTMLDetailsElement) => el.open))) await adv.locator('> summary').click();
+  await settingsSection(page, 'limits');
   await page.locator('#s-newcomer_credit').fill('0');
   await page.locator('#s-newcomer_credit').blur();
   await page.locator('#settings-status.err').waitFor();
@@ -1097,9 +1094,7 @@ test('payments are switched on in the page only through the disclosure, the page
   const { page, profile, node } = await launchApp(t, { ...swarm, max_price: TOKEN_MAX_PRICE });
   await acceptNotice(page);
   await page.locator('#nav [data-view="settings"]').click();
-  await page.locator('#settings-tabs [data-section="sharing"]').click();
-  await page.locator('#settings-optional-usdc > summary').click();
-  await page.locator('#open-optional-usdc').click();
+  await page.locator('#settings-tabs [data-section="payments"]').click();
   await page.locator('#wallet-advanced > summary').click();
   await page.locator('#p-payment_max_per_payment').fill('0.05');
   await page.locator('#wallet-advanced > summary').click();
@@ -1182,7 +1177,6 @@ test('payments are switched on in the page only through the disclosure, the page
   // its export is the node's rows for that period.
   const signed = await pushedStateWhen(node, ({ activity: { ledger, receipted } }) => ledger.used > 0 && receipted.used === ledger.used);
   await page.locator('#ratio').click();
-  await page.locator('#credits-tabs [data-credits-tab="activity"]').click();
   await page.locator('#activity-periods [data-days="7"]').click();
   // Credit used is shown in credits, and money paid in the token it was paid in, exactly.
   const shownTotal = key => page.locator(`#activity-totals [data-total="${key}"] strong`).textContent();
@@ -1311,7 +1305,7 @@ test('copy buttons write to the clipboard inside Electron and keep Peer ID visib
   await app.evaluate(({ clipboard }) => clipboard.writeText(''));
   await acceptNotice(page);
   await page.locator('#self-id').click();
-  await page.locator('#self-id').filter({ hasText: `Tester (${peerId.slice(0, 8)}) ✓` }).waitFor();
+  await page.locator('#self-id').filter({ hasText: 'Peer ID copied' }).waitFor();
   assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), peerId);
 
   await app.evaluate(({ clipboard }) => clipboard.writeText(''));

@@ -5,7 +5,8 @@ import { catalogCapabilities, catalogQuantizations, DEFAULT_FILTERS, EXPLORE_SOR
 import { esc } from '../../shared/ui/escape-html.ts';
 import { getState, update } from '../../store/store.ts';
 import { placeMenu } from '../../components/context-menu.ts';
-import { $, part } from '../../components/dom.ts';
+import { icon } from '../../components/icon.ts';
+import { $, part, setHtml } from '../../components/dom.ts';
 import { BYTES_PER_GB } from './model-facts.ts';
 import { changeModelView, closeAllMenus } from './model-table.ts';
 import { renderModels } from './models-view.ts';
@@ -55,7 +56,7 @@ export function renderNetworkFilters() {
     const btn = $('network-filters').querySelector<HTMLElement>(`[data-pop="${id}"]`);
     if (!btn) return;
     btn.dataset.active = String(Boolean(active));
-    btn.textContent = active ? `${base}: ${active} ▾` : `${base} ▾`;
+    setHtml(btn, `${esc(active ? `${base}: ${active}` : base)}${icon('chevronDown')}`);
   };
   setPopLabel('pop-capabilities', 'Capabilities', getState().exploreFilters.capabilities.length ? getState().exploreFilters.capabilities.length : '');
   setPopLabel('pop-quant', 'Quant', getState().exploreFilters.quantizations.length ? getState().exploreFilters.quantizations.map(levelName).join(', ') : '');
@@ -63,6 +64,9 @@ export function renderNetworkFilters() {
   setPopLabel('pop-size', 'Size', getState().exploreFilters.sizes.length ? getState().exploreFilters.sizes.length : '');
   const licActive = getState().exploreFilters.sharing || getState().exploreFilters.paidServing || !getState().exploreFilters.unknownLicense;
   setPopLabel('pop-license', 'License', licActive ? 'Filtered' : '');
+  // A phone-sized window folds the filters behind one button that counts those in use.
+  const inUse = $('network-filter-pills').querySelectorAll('[data-active="true"]').length;
+  $('network-filters-count').textContent = inUse ? `Filters (${inUse})` : 'Filters';
   part('explore-sorts').html = EXPLORE_SORTS.map(sort =>
     `<button type="button" data-sort="${sort}" aria-pressed="${!getState().modelView.sort && sort === getState().exploreSort}" title="${EXPLORE_SORT_NAMES[sort][1]}">${EXPLORE_SORT_NAMES[sort][0]}</button>`).join('');
 }
@@ -74,6 +78,10 @@ export function changeExploreFilters(change) {
 
 // Wires this view's controls; app.ts calls it once, in page order.
 export function mountNetworkFilters() {
+  $('network-filters-toggle').addEventListener('click', e => {
+    const open = $('network-filters').classList.toggle('filter-bar--open');
+    (e.currentTarget as HTMLElement).setAttribute('aria-expanded', String(open));
+  });
   $('network-filters').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     const pop = e.target.closest<HTMLElement>('[data-pop]');
     if (pop) {

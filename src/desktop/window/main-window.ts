@@ -1,11 +1,15 @@
 // The app's one window. Closing it only hides it, so the node keeps serving peers and the page
 // stays loaded for next time, until the app is on its way out (`allowClose`).
 
-import { BrowserWindow, shell } from 'electron';
+import { BrowserWindow, nativeTheme, shell } from 'electron';
 
 import { restrictToApp } from './window-security.ts';
 
 const WINDOW_SIZE = { width: 1240, height: 860, minWidth: 380, minHeight: 560 };
+// The page's base background in each theme (`--bg-base` in src/page/styles/tokens.css), painted
+// before the page loads so that a window opened in the dark does not flash white.
+const WINDOW_BACKGROUND = { dark: '#1f2225', light: '#f0f0f0' };
+const windowBackground = (dark: boolean) => (dark ? WINDOW_BACKGROUND.dark : WINDOW_BACKGROUND.light);
 
 export class MainWindow {
   #icon;
@@ -48,9 +52,13 @@ export class MainWindow {
       show: !this.#inBackground,
       title: 'µSwarm',
       icon: this.#icon,
+      backgroundColor: windowBackground(nativeTheme.shouldUseDarkColors),
       webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
     });
     this.#window = window;
+    const repaint = () => window.setBackgroundColor(windowBackground(nativeTheme.shouldUseDarkColors));
+    nativeTheme.on('updated', repaint);
+    window.on('closed', () => nativeTheme.off('updated', repaint));
     restrictToApp(window.webContents, appUrl, url => shell.openExternal(url));
     window.on('close', event => {
       if (this.#quitting) return;

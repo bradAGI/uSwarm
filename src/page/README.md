@@ -16,13 +16,47 @@ owner does goes back to the node through actions.
 | 0 | `src/page/boot.ts` | A classic script `index.html` loads before first paint: it applies the saved theme and reports a crash at start. Imports nothing. | nothing |
 | 2 | `src/page/node-api/` | The only code that talks to the node. `client.ts`: one function per HTTP call, each through the generated `ApiClient` (`src/shared/protocol/api-client.ts`). `events.ts`: the streams (`/api/events`, a starter download, a chat reply). No DOM. | layer 1 |
 | 3 | `src/page/store/` | The page's state. `store.ts` (`getState`, `subscribe`, `update`), `selectors.ts` (data derived from the state), `actions/` (call `node-api/`, then update the store), and what is kept in `localStorage` (`storage.ts`, `conversations.ts`, `gpu-pool-models.ts`). No DOM. | layers 1 and 2 |
-| 4 | `src/page/components/` | Pieces several views use: `dom.ts`, `controls.ts`, `tables.ts`, `resizable-tables.ts`, `clipboard.ts`. | layers 1 to 3 |
+| 4 | `src/page/components/` | One module per widget pattern several views use (below), each with its stylesheet and its tests in `tests/page/components/`. | layers 1 to 3 |
 | 4 | `src/page/views/` | One folder per screen (below), `shell/` for the window frame (sidebar, status bar, dialogs, theme, `node-state.ts`), `cluster/` for pairing the owner's machines and `welcome/` for the first screen. Views draw from the store and wire the page's controls to actions. Their looks are in `src/page/styles/`. | layers 1 to 3 |
 | 5 | `src/page/app.ts` | The composition root: subscribes the drawing to the store, mounts the views, connects the node's events, starts on the chat. | everything |
 
 The rule is that a layer imports only layers below it: `node-api/` and `store/` never import `views/`,
 and never touch the DOM (they use only `fetch`, `EventSource` and `localStorage`). Views never call
 `fetch`, and change the store only through `update()` or an action.
+
+## Components
+
+Every button, chip, menu, table header, dialog, tab list, switch and icon starts from one of these;
+a missing one is added here with its stylesheet and tests, never written by hand in a view. Each
+escapes every value it writes.
+
+| Module | What it draws | Pattern |
+|---|---|---|
+| `button.ts` | Buttons and links drawn as buttons | [Button](https://www.w3.org/WAI/ARIA/apg/patterns/button/) |
+| `copy-button.ts` | A button that copies a text | [Button](https://www.w3.org/WAI/ARIA/apg/patterns/button/) |
+| `icon.ts` | The one set of line icons, decorative inline SVG | [Non-text content](https://www.w3.org/WAI/WCAG22/Understanding/non-text-content) |
+| `dialog.ts` | The one modal dialog | [Dialog (modal)](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/) |
+| `confirm-dialog.ts` | A question before something is destroyed, instead of `confirm()` | [Alert dialog](https://www.w3.org/WAI/ARIA/apg/patterns/alertdialog/) |
+| `context-menu.ts` | Row menus, column menus and filter popovers | [Menu button](https://www.w3.org/WAI/ARIA/apg/patterns/menu-button/) |
+| `tabs.ts` | Tab lists tied to their panels, horizontal and vertical (Settings' section list) | [Tabs](https://www.w3.org/WAI/ARIA/apg/patterns/tabs/) |
+| `splitter.ts` | The bar between a list and its detail pane | [Window splitter](https://www.w3.org/WAI/ARIA/apg/patterns/windowsplitter/) |
+| `data-table.ts` | Sortable headers, the columns menu, column widths by drag or keyboard | [Table](https://www.w3.org/WAI/ARIA/apg/patterns/table/), [sortable](https://www.w3.org/WAI/ARIA/apg/patterns/table/examples/sortable-table/) |
+| `switch.ts` | On/off settings | [Switch](https://www.w3.org/WAI/ARIA/apg/patterns/switch/) |
+| `disclosure.ts` | Details blocks and show/hide toggles | [Disclosure](https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/) |
+| `tooltip.ts` | A control's description on hover and focus | [Tooltip](https://www.w3.org/WAI/ARIA/apg/patterns/tooltip/) |
+| `form-field.ts` | Labelled inputs with hints | [Labels](https://www.w3.org/WAI/tutorials/forms/labels/) |
+| `state-chip.ts`, `badge.ts` | Statuses, badges, tags and chips, in words | [Use of color](https://www.w3.org/WAI/WCAG22/Understanding/use-of-color) |
+| `alert-strip.ts`, `toast.ts` | Failure and notice strips, status lines | [Alert](https://www.w3.org/WAI/ARIA/apg/patterns/alert/) |
+| `empty-state.ts` | What an empty list says | — |
+| `download-strip.ts` | Progress bars and a running download | [progressbar](https://www.w3.org/TR/wai-aria-1.2/#progressbar) |
+| `computed-styles.ts` | Sizes from data, set through the CSSOM | — |
+| `dom.ts` | Finding elements, escaped attributes, and the page's one HTML sink | [Trusted Types](https://developer.mozilla.org/en-US/docs/Web/API/Trusted_Types_API) |
+
+**Trusted Types.** The page's Content Security Policy is `require-trusted-types-for 'script';
+trusted-types uswarm`: the browser refuses any string written into `innerHTML` that did not pass the
+one policy `dom.ts` creates, so every write goes through `setHtml` (or `into(element).html`, or
+`part(id).html`). `style-src` is `'self'` only: a size computed from data is set with
+`style.setProperty`, never written as an attribute.
 
 ## Screens
 

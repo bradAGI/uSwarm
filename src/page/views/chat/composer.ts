@@ -9,6 +9,7 @@ import { chats, currentChat, lastUserIndex, saveChats } from '../../store/conver
 import { getState, update } from '../../store/store.ts';
 import { copyText } from '../../components/copy-button.ts';
 import { button } from '../../components/button.ts';
+import { confirmDialog } from '../../components/confirm-dialog.ts';
 import { openDialog } from '../../components/dialog.ts';
 import { $ } from '../../components/dom.ts';
 import { openPasteMagnetDialog, openShareChooser, showEarnCredit } from '../shell/dialogs.ts';
@@ -160,8 +161,17 @@ export function mountComposer() {
     inFlight.get(chats.current)?.abort();
     $('chat-prompt').focus();
   });
-  $('chat-clear').addEventListener('click', () => {
+  // Clearing deletes every message for good, so it asks first, in the page's own dialog.
+  $('chat-clear').addEventListener('click', async () => {
     const conversation = currentChat();
+    if (!conversation.messages.length) return;
+    const sure = await confirmDialog({
+      title: 'Clear this conversation?',
+      message: 'Its messages are deleted from this browser. This cannot be undone.',
+      confirmLabel: 'Clear chat',
+      danger: true,
+    });
+    if (!sure) return;
     inFlight.get(conversation.id)?.abort();
     conversation.messages = [];
     update({ editingLastMessage: false });
@@ -191,7 +201,7 @@ export function mountComposer() {
           await startPipeline({ model_dir: repo, swarm });
         } catch (err) {
           quickStartBtn.disabled = false;
-          quickStartBtn.textContent = '▶ Start & Chat';
+          quickStartBtn.textContent = 'Start & Chat';
           openDialog({ title: 'Could not start model', body: `<p class="hint">${esc(err.message)}</p><div class="modal-actions">${button({ label: 'OK', kind: 'primary', data: { close: true } })}</div>`, dismissable: false });
         }
       })();

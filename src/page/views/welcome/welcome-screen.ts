@@ -6,7 +6,8 @@ import { receiveNodeState } from '../../store/actions/node.ts';
 import { installManagedEngine, saveSettings } from '../../store/actions/settings.ts';
 import { DISCLAIMER_KEY, storage } from '../../store/storage.ts';
 import { getState, update } from '../../store/store.ts';
-import { $ } from '../../components/dom.ts';
+import { icon } from '../../components/icon.ts';
+import { $, into } from '../../components/dom.ts';
 import { renderDiscover } from '../discover/discover-list.ts';
 import { isActiveDownload } from '../models/model-pane.ts';
 import { fillSettings } from '../settings/settings-form.ts';
@@ -22,14 +23,38 @@ const FIRST_MODEL = {
   bytes: 2_497_280_256,
   tags: ['Q4_K_M', '4B', 'Apache-2.0'],
 };
-// The settings the third step offers, each shown only where it applies.
+// The settings the last step offers, each shown only where it applies, in the words Settings uses.
 const WELCOME_TOGGLES = [
-  { id: 'w-privacy-relay', setting: 'privacy_relay_only', title: 'Relay-only privacy mode', hint: 'Route peer traffic through relays to hide your IP address and nickname.', shown: () => true },
-  { id: 'w-share-new', setting: 'share_new_models', title: 'Share open-license models automatically', hint: 'Offer each new open-license model to peers and build your swarm ratio.', shown: () => true },
-  { id: 'w-seed-files', setting: 'share_model_files', title: 'Seed downloaded model files', hint: 'Let connected peers download the verified model files you share.', shown: () => true },
-  { id: 'w-start-login', setting: 'start_at_login', title: 'Start µSwarm at login', hint: 'Launch quietly in the menu bar when you log in.', shown: () => Boolean(getState().node.shell?.can_start_at_login) },
-  { id: 'w-auto-update', setting: 'auto_update', title: 'Check for updates automatically', hint: 'Download verified GitHub Releases in the background and install on restart.', shown: () => Boolean(getState().node.shell) },
+  { id: 'w-privacy-relay', setting: 'privacy_relay_only', title: 'Hide IP address & nickname (relay-only mode)', hint: 'Routes all peer traffic through relays instead of direct IP connections, disables BitTorrent DHT/swarm traffic, and hides your nickname.', shown: () => true },
+  { id: 'w-share-new', setting: 'share_new_models', title: 'Share new open-license models automatically', hint: 'Offers each new model whose license allows sharing to peers once it can answer.', shown: () => true },
+  { id: 'w-seed-files', setting: 'share_model_files', title: 'Let peers download shared model files', hint: 'Connected peers can pull verified weights you share directly from your device.', shown: () => true },
+  { id: 'w-start-login', setting: 'start_at_login', title: 'Start at login', hint: 'In the menu bar or tray, without a window.', shown: () => Boolean(getState().node.shell?.can_start_at_login) },
+  { id: 'w-auto-update', setting: 'auto_update', title: 'Check and download updates automatically', hint: 'Checks GitHub Releases on launch and periodically, and prepares updates to install on restart.', shown: () => Boolean(getState().node.shell) },
 ];
+
+// The last step's checklist: what this node can already do, from the state it pushes. Nothing
+// here is asked for; each line says what is true now and where to change it.
+export function renderWelcomeChecks() {
+  const node = getState().node;
+  if (!node) return;
+  const reachable = node.engines.filter(engine => !engine.error);
+  const managed = node.managed_engine;
+  const relays = node.settings.nostr_relays?.length ?? 0;
+  const dht = (node.settings.dht_bootstrap?.length ?? 0) > 0;
+  const checks = [
+    reachable.length || managed?.status === 'running'
+      ? ['ok', 'Engine', `${reachable.length ? `${reachable.length === 1 ? 'An engine answers' : `${reachable.length} engines answer`}` : 'llama-server is running'}, so models run on this device.`]
+      : ['wait', 'Engine', 'No engine answers yet. Add one later under Settings › Engines.'],
+    node.peers.length
+      ? ['ok', 'Peers', `Connected to ${node.peers.length === 1 ? '1 peer' : `${node.peers.length} peers`}.`]
+      : ['wait', 'Peers', 'No peers yet. They appear as your node finds them.'],
+    relays || dht
+      ? ['ok', 'Discovery', `Finding peers through ${[relays && `${relays} Nostr ${relays === 1 ? 'relay' : 'relays'}`, dht && 'the BitTorrent DHT'].filter(Boolean).join(' and ')}.`]
+      : ['wait', 'Discovery', 'No relay or DHT entry point is set, so peers find you only by address.'],
+  ];
+  into($('welcome-checks')).html = checks.map(([tone, title, text]) =>
+    `<li class="welcome-check" data-tone="${esc(tone)}">${icon(tone === 'ok' ? 'check' : 'info')}<span><strong>${esc(title)}</strong> ${esc(text)}</span></li>`).join('');
+}
 
 let welcomeStartedDownload = false;
 
@@ -63,7 +88,7 @@ function welcomeFirstModelState() {
   const inSeeded = (getState().node.seeded_models ?? []).some(m => matchesText(m.path) || matchesText(m.name) || matchesText(m.repository) || matchesText(m.converted_from));
   if (inSeeded) return { status: 'ready', pct: 100 };
 
-  const inLocal = (getState().node.local_models ?? []).some(m => matchesText(m.name) || matchesText(m.repository) || matchesText(m.converted_from) || matchesText(m.declared_name));
+  const inLocal = (getState().node.engines ?? []).flatMap(engine => engine.models).some(m => matchesText(m.name) || matchesText(m.repository) || matchesText(m.converted_from) || matchesText(m.declared_name));
   if (inLocal) return { status: 'ready', pct: 100 };
 
   const inManaged = (getState().node.managed_engine?.available_models ?? []).some(m => matchesText(m.path) || matchesText(m.name));
@@ -76,10 +101,9 @@ function welcomeFirstModelState() {
 export function renderWelcomeEngine() {
   const m = getState().node?.managed_engine;
   const [tone, text] = welcomeEngineStatus(m);
-  const action = m?.installed || m?.status === 'running'
-    ? '<span class="welcome-ready">✓ Ready</span>'
-    : engineToInstall() ? '<button type="button" class="btn btn-sm" id="welcome-install-engine-btn">Install</button>' : '';
-  $('welcome-engine').innerHTML = `<div class="welcome-card-head">
+  // The button below installs the engine with the model, so the row only says how it stands.
+  const action = m?.installed || m?.status === 'running' ? `<span class="welcome-ready">${icon('check')}Ready</span>` : '';
+  into($('welcome-engine')).html = `<div class="welcome-card-head">
     <span class="welcome-card-name"><strong>llama-server</strong><span class="welcome-pill">Managed</span></span>
     <span class="welcome-card-tags"><span>GGUF</span>${action}</span>
   </div>
@@ -87,22 +111,22 @@ export function renderWelcomeEngine() {
 
   const fm = welcomeFirstModelState();
   const extraTag = fm.status === 'ready'
-    ? '<span class="welcome-ready">✓ Downloaded</span>'
+    ? `<span class="welcome-ready">${icon('check')}Downloaded</span>`
     : fm.status === 'downloading'
       ? `<span class="welcome-pill">${fm.verifying ? 'Verifying…' : `Downloading ${fm.pct}%`}</span>`
       : '';
-  $('welcome-model-tags').innerHTML = FIRST_MODEL.tags.map(tag => `<span>${esc(tag)}</span>`).join('') + extraTag;
+  into($('welcome-model-tags')).html = FIRST_MODEL.tags.map(tag => `<span>${esc(tag)}</span>`).join('') + extraTag;
 
   const btn = $('welcome-download-btn');
   const skipLink = $('welcome-next-btn');
   if (fm.status === 'ready') {
-    btn.innerHTML = engineToInstall() ? 'Install engine &amp; continue →' : 'Continue →';
+    into(btn).html = `${engineToInstall() ? 'Install engine &amp; continue' : 'Continue'}${icon('arrowRight')}`;
     skipLink.hidden = true;
   } else if (fm.status === 'downloading') {
-    btn.innerHTML = 'Continue while downloading →';
+    into(btn).html = `Continue while downloading${icon('arrowRight')}`;
     skipLink.hidden = true;
   } else {
-    btn.innerHTML = `↓ ${engineToInstall() ? 'Install engine &amp; download' : 'Download'} ${esc(FIRST_MODEL.name)}<span class="welcome-cta-size">${fmtSize(FIRST_MODEL.bytes)}</span>`;
+    into(btn).html = `<span class="welcome-cta__label">${icon('download')}${engineToInstall() ? 'Install engine &amp; download' : 'Download'} ${esc(FIRST_MODEL.name)}</span><span class="welcome-cta-size">${esc(fmtSize(FIRST_MODEL.bytes))}</span>`;
     skipLink.hidden = false;
   }
 }
@@ -112,6 +136,7 @@ export function fillWelcomeToggles() {
     $(t.id).closest<HTMLElement>('.welcome-toggle').hidden = !getState().node || !t.shown();
     $<HTMLInputElement>(t.id).checked = Boolean(getState().node?.settings[t.setting]);
   }
+  renderWelcomeChecks();
   $('welcome-downloading').hidden = !welcomeStartedDownload;
   $('welcome-downloading').textContent = `Downloading ${FIRST_MODEL.name} in the background — Transfers will open next.`;
 }
@@ -155,8 +180,8 @@ function installWelcomeEngine() {
 export function mountWelcomeScreen() {
   $('welcome-model-publisher').textContent = FIRST_MODEL.publisher;
   $('welcome-model-name').textContent = FIRST_MODEL.name;
-  $('welcome-model-tags').innerHTML = FIRST_MODEL.tags.map(tag => `<span>${esc(tag)}</span>`).join('');
-  $('welcome-toggles').innerHTML = WELCOME_TOGGLES.map(t => `<label class="welcome-toggle" for="${t.id}"><span><strong>${esc(t.title)}</strong><small>${esc(t.hint)}</small></span><input type="checkbox" id="${t.id}"></label>`).join('');
+  into($('welcome-model-tags')).html = FIRST_MODEL.tags.map(tag => `<span>${esc(tag)}</span>`).join('');
+  into($('welcome-toggles')).html = WELCOME_TOGGLES.map(t => `<label class="welcome-toggle" for="${esc(t.id)}"><span><strong>${esc(t.title)}</strong><small id="${esc(t.id)}-hint">${esc(t.hint)}</small></span><input type="checkbox" role="switch" id="${esc(t.id)}" aria-describedby="${esc(t.id)}-hint"></label>`).join('');
 
   $('disclaimer-accept-btn').addEventListener('click', () => {
     storage.write(DISCLAIMER_KEY, 1);
@@ -175,9 +200,6 @@ export function mountWelcomeScreen() {
   $('welcome-skip-btn-3').addEventListener('click', closeWelcomeScreen);
   $('welcome-skip-btn-4').addEventListener('click', closeWelcomeScreen);
   $('welcome-next-btn').addEventListener('click', () => showWelcomeStep(4));
-  $('welcome-engine').addEventListener('click', e => {
-    if ((e.target as HTMLElement).closest<HTMLElement>('#welcome-install-engine-btn')) installWelcomeEngine();
-  });
   $('welcome-download-btn').addEventListener('click', async e => {
     const button = e.currentTarget as HTMLButtonElement;
     button.disabled = true;

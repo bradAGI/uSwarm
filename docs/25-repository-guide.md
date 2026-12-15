@@ -435,11 +435,27 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 
 | File | What it is |
 |---|---|
-| `src/page/components/clipboard.ts` | Copying text, with a brief "Copied" on the button |
-| `src/page/components/controls.ts` | Keyboard handling for tab lists, and draggable pane splitters |
-| `src/page/components/dom.ts` | Finding elements, and redrawing a part only when its content changed |
-| `src/page/components/resizable-tables.ts` | Drag-to-resize table columns, remembered per table |
-| `src/page/components/tables.ts` | Sortable table headers |
+| `src/page/components/alert-strip.ts` | The strip above a list that tells of a failure (an alert) or a notice (a status) |
+| `src/page/components/badge.ts` | Badges, tags and chips: short labels beside a name, in words |
+| `src/page/components/button.ts` | Buttons and links drawn as buttons, with the page's kinds and sizes (Button pattern) |
+| `src/page/components/computed-styles.ts` | Sizes computed from data (a bar's fill) set through the CSSOM instead of style attributes |
+| `src/page/components/confirm-dialog.ts` | Asking one question in the page's own dialog instead of `confirm()` (Alert dialog pattern) |
+| `src/page/components/context-menu.ts` | Menus that float over the page: items, keeping them inside the window, arrow keys (Menu button pattern) |
+| `src/page/components/copy-button.ts` | A button that copies a text and says "Copied" on itself for a moment |
+| `src/page/components/data-table.ts` | Sortable table headers, the columns menu, and column widths by drag or keyboard (Table pattern) |
+| `src/page/components/dialog.ts` | The one modal dialog: its title, focus kept inside, Escape (Dialog pattern) |
+| `src/page/components/disclosure.ts` | Details blocks and show/hide toggle buttons (Disclosure pattern) |
+| `src/page/components/dom.ts` | Finding elements, escaped attributes, the page's one HTML sink behind the Trusted Types policy, and redrawing a part only when it changed |
+| `src/page/components/download-strip.ts` | Progress bars and a running download's bar, words and Cancel |
+| `src/page/components/empty-state.ts` | What a list or pane says when it has nothing to show |
+| `src/page/components/form-field.ts` | Labelled inputs with their hints |
+| `src/page/components/icon.ts` | The page's one set of line icons, as inline SVG hidden from assistive technology |
+| `src/page/components/splitter.ts` | The bar between a list and its detail pane, by drag or keyboard (Window splitter pattern) |
+| `src/page/components/state-chip.ts` | A status as a word with a colored dot that only repeats it |
+| `src/page/components/switch.ts` | On/off settings as switches, and checkbox rows for a choice among several (Switch pattern) |
+| `src/page/components/tabs.ts` | Tab lists tied to their panels, horizontal or vertical, with arrow keys (Tabs pattern) |
+| `src/page/components/toast.ts` | Status lines that say how an action went |
+| `src/page/components/tooltip.ts` | Tooltips tied to their control, shown on hover and focus (Tooltip pattern) |
 
 ### Views, one folder per screen
 
@@ -455,10 +471,12 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/views/discover/discover-detail.ts` | Get Models: the selected repository's files, downloads and transfers |
 | `src/page/views/discover/discover-list.ts` | Get Models: the swarm and Hugging Face catalog and its list |
 | `src/page/views/gpu-pool/gpu-pool-view.ts` | GPU Pool: drawing one model across the owner's machines |
+| `src/page/views/gpu-pool/legacy-rpc.ts` | GPU Pool › Tuning: the legacy LAN llama.cpp RPC cluster's controls |
 | `src/page/views/gpu-pool/pool-controls.ts` | GPU Pool: saving, starting, stopping, presets and adding models |
 | `src/page/views/gpu-pool/pool-models.ts` | GPU Pool: tabs, its model list and local models that can join |
 | `src/page/views/groups/groups-view.ts` | Friends & Devices: the public network and private groups with their detail pane |
 | `src/page/views/models/model-facts.ts` | Models: what is said about a model (where it runs, size, format, license, source, price) |
+| `src/page/views/models/model-entries.ts` | Models: what the owner states about a model in its details pane (size, source, quantization, price), saved per model |
 | `src/page/views/models/model-pane.ts` | Models: the side pane of a selected model (providers, downloads, API snippet) |
 | `src/page/views/models/model-table.ts` | Models: `MODEL_COLUMNS`, sorting, the column menu and sharing cells |
 | `src/page/views/models/models-view.ts` | Models: alerts, rows, selection and controls |
@@ -477,6 +495,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/views/settings/settings-form.ts` | Settings: sections, the form's fields and saving them |
 | `src/page/views/shell/dialogs.ts` | The window's dialogs, one at a time, and links handed over from outside |
 | `src/page/views/shell/node-state.ts` | What is redrawn on every state push, and what shows while the node is gone |
+| `src/page/views/shell/page-tabs.ts` | Ties every tab list of the page to the panels it controls |
 | `src/page/views/shell/sidebar.ts` | The sidebar, switching views, the toolbar search and resizable panes |
 | `src/page/views/shell/status-bar.ts` | The status bar: sharing switch, peers, privacy, transfers, credit, engines, updates |
 | `src/page/views/shell/theme.ts` | The light, dark or system theme switch |
@@ -496,6 +515,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/styles/components/empty-state.css` | What an empty list or pane shows |
 | `src/page/styles/components/facts.css` | Fact lists in detail panes |
 | `src/page/styles/components/forms.css` | Form layout, fields and choices |
+| `src/page/styles/components/icon.css` | The line icons' size beside or instead of a label |
 | `src/page/styles/components/markdown.css` | A reply's rendered Markdown |
 | `src/page/styles/components/menus.css` | Context menus and filter popovers |
 | `src/page/styles/components/segmented.css` | Segmented controls, including the share box |
@@ -505,7 +525,9 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `src/page/styles/components/strips.css` | Bars of controls and messages above lists, filter bars |
 | `src/page/styles/components/tables.css` | Dense sortable, resizable tables |
 | `src/page/styles/components/tabs.css` | Tab lists and the detail pane's collapse toggle |
+| `src/page/styles/components/toast.css` | Status lines and their tones |
 | `src/page/styles/components/toolbar.css` | The toolbar and its search and select controls |
+| `src/page/styles/components/tooltip.css` | Tooltips shown on hover and focus |
 | `src/page/styles/components/update-banner.css` | The banner offering an app update |
 | `src/page/styles/components/utilities.css` | Small shared utilities (monospace numbers, muted text) |
 | `src/page/styles/views/activity.css` | The Activity view |
@@ -624,6 +646,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/support/helpers.ts` | Real pieces for tests: nodes on scratch directories, engines, relays, a private DHT, the fixture model's ids |
 | `tests/support/hub-replay.ts` | A local server that replays saved Hugging Face answers |
 | `tests/support/page-window.ts` | Opens a test node's page in an Electron window |
+| `tests/support/page-imports.ts` | Lets a test import the page's modules as Node files, resolving `/shared/` as the node serves it |
 | `tests/support/pipeline-mock-worker.mts` | A deterministic stand-in stage worker for fast pipeline tests |
 | `tests/support/protocol-fixtures.ts` | Sample requests, replies and prices, and the peer parser as tests probe it |
 | `tests/support/rad-file.ts` | Writes real `.rad` containers laid out as radiance reads them |
@@ -663,6 +686,32 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/shared/ui/markdown.test.ts` | Markdown renders the expected tags and a reply can add no markup |
 | `tests/shared/ui/model-view.test.ts` | Restored Models columns, with columns added later |
 | `tests/shared/ui/table-sort.test.ts` | Sorting of the page's tables |
+
+### tests/page
+
+| File | What it is |
+|---|---|
+| `tests/page/components/alert-strip.test.ts` | Alert strips are read out by their tone and escape their messages |
+| `tests/page/components/badge.test.ts` | Badges, tags and chips escape their text |
+| `tests/page/components/button.test.ts` | Buttons: kinds, states, escaped labels, links that open safely |
+| `tests/page/components/computed-styles.test.ts` | Only a percentage from 0 to 100 is set through the CSSOM |
+| `tests/page/components/confirm-dialog.test.ts` | The question is escaped and the safe answer comes first |
+| `tests/page/components/context-menu.test.ts` | Menu items, menus kept inside the window, and arrow keys |
+| `tests/page/components/copy-button.test.ts` | A copy button carries its text escaped |
+| `tests/page/components/data-table.test.ts` | Sortable headers, the columns button and keyboard column widths |
+| `tests/page/components/dialog.test.ts` | Dialogs are titled and keep Tab inside |
+| `tests/page/components/disclosure.test.ts` | Details blocks and show/hide toggles say what they hide |
+| `tests/page/components/dom.test.ts` | Escaped attributes and the one HTML sink |
+| `tests/page/components/download-strip.test.ts` | Progress bars are progressbars filled through data, never style attributes |
+| `tests/page/components/empty-state.test.ts` | Empty states are escaped paragraphs |
+| `tests/page/components/form-field.test.ts` | Fields are named by their labels and described by their hints |
+| `tests/page/components/icon.test.ts` | Icons are decorative SVG from one set, in the text color |
+| `tests/page/components/splitter.test.ts` | Detail panes keep between their smallest height and room for the list |
+| `tests/page/components/state-chip.test.ts` | A status is carried by its word |
+| `tests/page/components/switch.test.ts` | Switches are role=switch checkboxes inside their labels |
+| `tests/page/components/tabs.test.ts` | Tab lists move with the arrow keys and name their panels |
+| `tests/page/components/toast.test.ts` | Status lines write text, never markup |
+| `tests/page/components/tooltip.test.ts` | Tooltips are tied to their control and escaped |
 
 ### tests/server
 
@@ -747,6 +796,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/packaging/node-state.test.ts` | `NodeState` and the spec's `State` schema name the same properties |
 | `tests/packaging/openapi-quality.test.ts` | Everything in the OpenAPI spec has a description |
 | `tests/packaging/page-modules.test.ts` | Every module the page imports is in `STATIC_FILES` |
+| `tests/packaging/page-icons.test.ts` | No emoji or text glyph stands in for an icon, and only `dom.ts` writes HTML |
 | `tests/packaging/page-styles.test.ts` | Stylesheets are linked, layered, served, and colors stay in `tokens.css` |
 | `tests/packaging/protocol-docs.test.ts` | `docs/18-protocol.md` lists every frame and message |
 | `tests/packaging/repository-guide.test.ts` | This page has exactly one row for every tracked file |

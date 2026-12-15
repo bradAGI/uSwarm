@@ -1,4 +1,5 @@
 // What the Models view says about a model: where it runs, its size, format, license, source and the rest.
+import { icon } from '../../components/icon.ts';
 import { formatCredits } from '../../shared/economy/money.ts';
 import { modelName } from '../../shared/models/model-name.ts';
 import { engineHost, servesNothing, shareState } from '../../shared/models/model-status.ts';
@@ -23,6 +24,11 @@ export function runsOn(model) {
 
 // Values are HTML: anything an engine, a peer or a file named goes through esc first.
 export const facts = pairs => `<dl class="facts">${pairs.map(([term, value]) => `<dt>${term}</dt><dd>${value}</dd>`).join('')}</dl>`;
+
+// Facts in titled bands side by side (uTorrent's Info tab): each band a heading and its pairs.
+// Bands with no pairs are left out.
+export const factBands = (bands: [string, [string, string][]][]) =>
+  `<div class="fact-bands">${bands.filter(([, pairs]) => pairs.length).map(([title, pairs]) => `<section class="fact-band"><h3>${esc(title)}</h3>${facts(pairs)}</section>`).join('')}</div>`;
 
 // What spot checks found of one peer's offer of a model.
 export function offerChecks({ checks }) {
@@ -192,7 +198,7 @@ export function servedAsFact(model) {
 }
 
 export function verifiedCell(model) {
-  if (model.verified) return '<span class="verified" title="Known by its exact weights" aria-label="Verified">✓</span>';
+  if (model.verified) return `<span class="verified" title="Known by its exact weights">${icon('check')}<span class="visually-hidden">Verified</span></span>`;
   return model.hashing
     ? '<span class="muted" title="Reading the file to work out its fingerprint">…</span>'
     : '<span class="muted" title="Nothing states which weights this is, so it goes by its name" aria-label="Not verified">—</span>';

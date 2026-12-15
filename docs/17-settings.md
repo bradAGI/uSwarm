@@ -7,13 +7,16 @@ The page puts them in these places:
 | Place | What is there |
 |---|---|
 | Settings → General | nickname, models folder, license lookup, desktop start and updates |
-| Settings → Engines | engines, their keys and folders, the GPU Pool backend |
-| Settings → Network & sharing | sharing switches, relay-only mode, desktop sharing rules; under **Advanced**, limits, prices and credit, spot checks, discovery servers |
+| Settings → Engines | engines, their keys and folders, the built-in engine, the GPU Pool backend |
+| Settings → Sharing & seeding | sharing switches, desktop sharing rules |
+| Settings → Privacy | relay-only mode, the prompt and output shield |
+| Settings → Limits & prices | limits, spot checks, prices and credit |
+| Settings → Discovery | Nostr relays, DHT entry points, relay servers |
 | Settings → API | the keyed listener and API keys |
+| Settings → Payments (optional) | payment settings and the wallet |
 | Library, a model's details | sharing, prices, stated facts, seeding |
 | Friends & Devices | the public network switch, groups, pairing |
 | GPU Pool | pool, lending and cluster settings (cluster under **Tuning**) |
-| Activity → USDC Settlement | payment settings, shown once payments are configured |
 
 **Units.** Credit is not money. The page, the CLI and `uswarm start` take credit in credits, to four decimals (`--newcomer-credit 0.2`, `--price-cap-per-million 2k`); `settings.json` and `PUT /api/settings` hold whole base units, 10,000 to a credit ([Economy](10-economy.md)). Payment limits are in USDC: the page and the CLI take them in USDC, and `settings.json` holds the token's smallest unit (`1000000` is 1 USDC). The defaults below are in stored units, with credits or USDC in parentheses.
 
@@ -88,7 +91,7 @@ The page puts them in these places:
 
 ## Payments
 
-All are in Activity → USDC Settlement. Neither switch works until the disclosure is accepted ([Payments](11-payments.md)).
+All are in Settings → Payments (optional). Neither switch works until the disclosure is accepted ([Payments](11-payments.md)).
 
 | Setting | Flag | Default | Description |
 |---|---|---|---|
@@ -127,7 +130,7 @@ In GPU Pool → Tuning → Legacy LAN llama.cpp RPC cluster ([Cluster](15-cluste
 
 ## GPU Pool
 
-In the GPU Pool view ([GPU Pool](16-pipeline-cluster.md)). `pipeline_backend` is also in Settings → Engines, and `pipeline_privacy_shield` in Settings → Network & sharing.
+In the GPU Pool view ([GPU Pool](16-pipeline-cluster.md)). `pipeline_backend` is also in Settings → Engines, and `pipeline_privacy_shield` in Settings → Privacy.
 
 | Setting | Default | Description |
 |---|---|---|

@@ -51,8 +51,8 @@ export function renderModelPicker() {
   const isPooledModel = m => Boolean(getState().node?.pipeline?.status === 'running' && m.local && (m.engine_url === getState().node.pipeline.url || (getState().node.pipeline.model && m.name === getState().node.pipeline.model)));
   const privacyBadge = m => {
     if (!m) return '';
-    if (isPooledModel(m)) return getState().node.pipeline?.shielded ? '⚡ Pooled · Prompts local' : '⚡ Pooled';
-    return m.local ? '🔒 Local' : '🌐 Peer';
+    if (isPooledModel(m)) return getState().node.pipeline?.shielded ? 'Pooled · Prompts local' : 'Pooled';
+    return m.local ? 'Local' : 'Peer';
   };
   const fileMeta = m => [privacyBadge(m), formatOf(m), fmtSize(m.file_bytes), !m.verified && 'not verified', ...(m.local ? [shareState(m).text] : [m.source, `${priceText(m.price)} per M`])].filter(Boolean).join(' · ');
   const group = (title, list, meta) => (list.length ? `<h3>${esc(title)}</h3>${list.map(m => option(m, meta(m))).join('')}` : '');
@@ -63,7 +63,7 @@ export function renderModelPicker() {
 
   const where = !selected
     ? (getState().node.managed_engine?.installed ? 'llama-server installed · no model running yet' : 'No engine or peer serves a model')
-    : selected.local ? `${privacyBadge(selected)} · ${selected.listing ? 'your machines' : placeOf(selected)}` : `🌐 Through ${selected.listing ? plural(selected.providers, 'peer') : selected.source}`;
+    : selected.local ? `${privacyBadge(selected)} · ${selected.listing ? 'your machines' : placeOf(selected)}` : `Through ${selected.listing ? plural(selected.providers, 'peer') : selected.source}`;
   const servedAs = selected && shownName(selected).served_as;
   $('chat-status').textContent = [where, servedAs && !isFsPath(servedAs) && servedAs, selected?.listing && conversation.min_bits_per_weight !== undefined && bitsText(conversation.min_bits_per_weight)].filter(Boolean).join(' · ');
   $('chat-status').dataset.tone = selected ? (selected.local ? 'ok' : 'peer') : '';
@@ -93,9 +93,27 @@ export function selectChatModel(target) {
   renderModelPicker();
 }
 
-export function showModelMenu(open) {
+// The model menu is a listbox (https://www.w3.org/WAI/ARIA/apg/patterns/listbox/): opening it puts
+// the keyboard on the chosen model, the arrow keys, Home and End move between models, Enter or a
+// click picks one, and Escape closes it and gives the keyboard back to the chip.
+const menuOptions = () => [...$('model-menu').querySelectorAll<HTMLElement>('[role="option"]')];
+export function showModelMenu(open, { focus = false } = {}) {
+  const wasOpen = !$('model-menu').hidden;
   $('model-menu').hidden = !open;
   $('chat-model').setAttribute('aria-expanded', String(open));
+  if (open && focus) (menuOptions().find(option => option.getAttribute('aria-selected') === 'true') ?? menuOptions()[0])?.focus();
+  if (!open && wasOpen && focus) $('chat-model').focus();
+}
+
+// The Options popover, a non-modal dialog: Escape or a click outside closes it.
+function showOptions(open, { focus = false } = {}) {
+  const pop = $('chat-options-pop');
+  if (pop.hidden === !open) return;
+  if (!open) sanitizeMaxTokens();
+  pop.hidden = !open;
+  $('chat-options-btn').setAttribute('aria-expanded', String(open));
+  if (open && focus) $('chat-thinking').focus();
+  if (!open && focus) $('chat-options-btn').focus();
 }
 
 export function sanitizeMaxTokens() {
@@ -109,16 +127,34 @@ export function sanitizeMaxTokens() {
 
 // Wires this view's controls; app.ts calls it once, in page order.
 export function mountModelPicker() {
-  $('chat-model').addEventListener('click', () => showModelMenu($('model-menu').hidden));
+  $('chat-model').addEventListener('click', e => showModelMenu($('model-menu').hidden, { focus: e.detail === 0 }));
+  $('chat-model').addEventListener('keydown', e => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    showModelMenu(true, { focus: true });
+  });
+  $('model-menu').addEventListener('keydown', e => {
+    const options = menuOptions();
+    const at = options.indexOf(document.activeElement as HTMLElement);
+    const next = ({ ArrowDown: Math.min(options.length - 1, at + 1), ArrowUp: Math.max(0, at - 1), Home: 0, End: options.length - 1 })[e.key];
+    if (next !== undefined) {
+      e.preventDefault();
+      options[next]?.focus();
+    } else if (e.key === 'Escape') {
+      e.stopPropagation();
+      showModelMenu(false, { focus: true });
+    } else if (e.key === 'Tab') showModelMenu(false);
+  });
   $('chat-max-tokens').addEventListener('change', sanitizeMaxTokens);
   $('chat-max-tokens').addEventListener('blur', sanitizeMaxTokens);
   $('chat-options-btn').addEventListener('click', e => {
     e.stopPropagation();
-    const pop = $('chat-options-pop');
-    const nextHidden = !pop.hidden;
-    if (nextHidden) sanitizeMaxTokens();
-    pop.hidden = nextHidden;
-    $('chat-options-btn').setAttribute('aria-expanded', String(!pop.hidden));
+    showOptions($('chat-options-pop').hidden, { focus: e.detail === 0 });
+  });
+  $('chat-options-pop').addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    e.stopPropagation();
+    showOptions(false, { focus: true });
   });
   $('model-menu').addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     const option = e.target.closest<HTMLElement>('[data-model-id]');
@@ -129,11 +165,7 @@ export function mountModelPicker() {
   // The path is read as the click was made: a row that redrew itself has left the page by now.
   document.addEventListener('click', (e: MouseEvent & { target: HTMLElement }) => {
     if (!e.target.closest('.picker')) showModelMenu(false);
-    if (!e.target.closest('.composer-opt-wrap')) {
-      if (!$('chat-options-pop').hidden) sanitizeMaxTokens();
-      $('chat-options-pop').hidden = true;
-      $('chat-options-btn').setAttribute('aria-expanded', 'false');
-    }
+    if (!e.target.closest('.composer-opt-wrap')) showOptions(false);
     if (!e.target.closest('#column-menu, #models-col-gear')) hideColumnMenu(false);
     if (!e.target.closest('#peer-column-menu, #peers-col-gear')) hidePeerColumnMenu(false);
     if (!e.target.closest('#row-menu')) hideRowMenu(false);
@@ -164,7 +196,8 @@ export function mountModelPicker() {
       $('chat-new').click();
     }
     if (e.key !== 'Escape') return;
-    showModelMenu(false);
+    showModelMenu(false, { focus: !$('model-menu').hidden });
+    showOptions(false, { focus: !$('chat-options-pop').hidden });
     showConversationList(false);
     hideColumnMenu(true);
     hidePeerColumnMenu(true);

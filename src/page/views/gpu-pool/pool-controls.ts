@@ -8,6 +8,7 @@ import { chatModels } from '../../store/selectors.ts';
 import { getState, update } from '../../store/store.ts';
 import { selectChatModel } from '../chat/model-picker.ts';
 import { menuItem, menuSeparator, openContextMenu } from '../../components/context-menu.ts';
+import { icon } from '../../components/icon.ts';
 import { $, drawnParts } from '../../components/dom.ts';
 import { showStatus } from '../../components/toast.ts';
 import { closeAllMenus } from '../models/model-table.ts';
@@ -70,10 +71,10 @@ function showPoolRowMenu(x, y, repo) {
   const isActive = repo === activeRepo && (pipeline?.status === 'running' || pipeline?.status === 'starting' || pipeline?.status === 'waiting');
   const isRunning = repo === activeRepo && pipeline?.status === 'running';
   const items = [
-    menuItem({ label: '💬 Chat with this model', tone: isRunning ? 'primary' : undefined, data: { poolAct: 'chat' } }),
+    menuItem({ label: 'Chat with this model', html: icon('chat'), tone: isRunning ? 'primary' : undefined, data: { poolAct: 'chat' } }),
     isActive
-      ? menuItem({ label: '■ Stop', data: { poolAct: 'stop' } })
-      : menuItem({ label: '▶ Start', tone: 'primary', data: { poolAct: 'start' } }),
+      ? menuItem({ label: 'Stop', html: icon('stop'), data: { poolAct: 'stop' } })
+      : menuItem({ label: 'Start', html: icon('play'), tone: 'primary', data: { poolAct: 'start' } }),
     menuItem({ label: 'Copy model ID', data: { poolAct: 'copy' } }),
     menuSeparator(),
     menuItem({ label: 'Remove from GPU Pool', shortcut: '⌫', tone: 'danger', data: { poolAct: 'remove' }, disabled: isActive, title: isActive ? 'Stop this model before removing' : undefined }),

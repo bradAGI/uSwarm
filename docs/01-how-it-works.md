@@ -148,11 +148,13 @@ Face for models to download ([Install](03-install.md#first-engine-and-model)).
 
 Each conversation keeps its own messages, model, route and system prompt. A reply can be stopped,
 which cancels it at the engine, and the last one regenerated. A thinking model's reasoning is folded
-above its answer and never sent back. **⚙ Options** holds **Thinking** and **Max tokens** (2048 by
+above its answer and never sent back. **Options**, in the message box, holds **Thinking** and **Max tokens** (2048 by
 default); a reply that hit the limit while thinking offers a retry with twice the tokens or without
-thinking. Replies are drawn as Markdown that cannot become markup or script.
+thinking. Replies are drawn as Markdown that cannot become markup or script. **Clear chat** asks
+before it deletes a conversation's messages.
 
-The model picker lists listings under **Any copy**, then exact files. **Route** picks the peer:
+The model chip at the bottom left of the message box opens the model picker, which lists listings
+under **Any copy**, then exact files. **Route**, beside it, picks the peer:
 **Balanced**, **Cheapest**, **Fastest** or **Quickest first token**
 ([Choosing a peer](09-choosing-peers.md#choosing-a-peer)). The line under a reply says who answered,
 its speed, its first-token time and its cost in credits.

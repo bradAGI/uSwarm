@@ -26,6 +26,7 @@ export const STATIC_FILES = {
   '/components/download-strip.ts': ['src/page/components/download-strip.ts', 'text/javascript; charset=utf-8'],
   '/components/empty-state.ts': ['src/page/components/empty-state.ts', 'text/javascript; charset=utf-8'],
   '/components/form-field.ts': ['src/page/components/form-field.ts', 'text/javascript; charset=utf-8'],
+  '/components/icon.ts': ['src/page/components/icon.ts', 'text/javascript; charset=utf-8'],
   '/components/splitter.ts': ['src/page/components/splitter.ts', 'text/javascript; charset=utf-8'],
   '/components/state-chip.ts': ['src/page/components/state-chip.ts', 'text/javascript; charset=utf-8'],
   '/components/switch.ts': ['src/page/components/switch.ts', 'text/javascript; charset=utf-8'],
@@ -34,6 +35,7 @@ export const STATIC_FILES = {
   '/components/tooltip.ts': ['src/page/components/tooltip.ts', 'text/javascript; charset=utf-8'],
   '/styles/components/toast.css': ['src/page/styles/components/toast.css', 'text/css; charset=utf-8'],
   '/styles/components/tooltip.css': ['src/page/styles/components/tooltip.css', 'text/css; charset=utf-8'],
+  '/styles/components/icon.css': ['src/page/styles/components/icon.css', 'text/css; charset=utf-8'],
   '/components/dom.ts': ['src/page/components/dom.ts', 'text/javascript; charset=utf-8'],
   '/lib/format.ts': ['src/page/lib/format.ts', 'text/javascript; charset=utf-8'],
   '/node-api/client.ts': ['src/page/node-api/client.ts', 'text/javascript; charset=utf-8'],
@@ -60,9 +62,11 @@ export const STATIC_FILES = {
   '/views/discover/discover-detail.ts': ['src/page/views/discover/discover-detail.ts', 'text/javascript; charset=utf-8'],
   '/views/discover/discover-list.ts': ['src/page/views/discover/discover-list.ts', 'text/javascript; charset=utf-8'],
   '/views/gpu-pool/gpu-pool-view.ts': ['src/page/views/gpu-pool/gpu-pool-view.ts', 'text/javascript; charset=utf-8'],
+  '/views/gpu-pool/legacy-rpc.ts': ['src/page/views/gpu-pool/legacy-rpc.ts', 'text/javascript; charset=utf-8'],
   '/views/gpu-pool/pool-controls.ts': ['src/page/views/gpu-pool/pool-controls.ts', 'text/javascript; charset=utf-8'],
   '/views/gpu-pool/pool-models.ts': ['src/page/views/gpu-pool/pool-models.ts', 'text/javascript; charset=utf-8'],
   '/views/groups/groups-view.ts': ['src/page/views/groups/groups-view.ts', 'text/javascript; charset=utf-8'],
+  '/views/models/model-entries.ts': ['src/page/views/models/model-entries.ts', 'text/javascript; charset=utf-8'],
   '/views/models/model-facts.ts': ['src/page/views/models/model-facts.ts', 'text/javascript; charset=utf-8'],
   '/views/models/model-pane.ts': ['src/page/views/models/model-pane.ts', 'text/javascript; charset=utf-8'],
   '/views/models/model-table.ts': ['src/page/views/models/model-table.ts', 'text/javascript; charset=utf-8'],
@@ -82,6 +86,7 @@ export const STATIC_FILES = {
   '/views/settings/settings-form.ts': ['src/page/views/settings/settings-form.ts', 'text/javascript; charset=utf-8'],
   '/views/shell/dialogs.ts': ['src/page/views/shell/dialogs.ts', 'text/javascript; charset=utf-8'],
   '/views/shell/node-state.ts': ['src/page/views/shell/node-state.ts', 'text/javascript; charset=utf-8'],
+  '/views/shell/page-tabs.ts': ['src/page/views/shell/page-tabs.ts', 'text/javascript; charset=utf-8'],
   '/views/shell/sidebar.ts': ['src/page/views/shell/sidebar.ts', 'text/javascript; charset=utf-8'],
   '/views/shell/status-bar.ts': ['src/page/views/shell/status-bar.ts', 'text/javascript; charset=utf-8'],
   '/views/shell/theme.ts': ['src/page/views/shell/theme.ts', 'text/javascript; charset=utf-8'],
@@ -150,7 +155,7 @@ export const STATIC_FILES = {
   '/shared/protocol/sse-events.ts': ['src/shared/protocol/sse-events.ts', 'text/javascript; charset=utf-8'],
   '/shared/ui/table-sort.ts': ['src/shared/ui/table-sort.ts', 'text/javascript; charset=utf-8'],
 };
-const PAGE_POLICY = "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+const PAGE_POLICY = "default-src 'self'; style-src 'self'; script-src 'self'; object-src 'none'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types uswarm";
 
 export const isStaticFile = (pathname: string) => Object.hasOwn(STATIC_FILES, pathname);
 

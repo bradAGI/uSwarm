@@ -6,7 +6,7 @@ Payments are optional and off by default. Credit earned by serving stays the mai
 
 ## Turning them on
 
-The controls are in the Activity view, on the **USDC Settlement (optional)** tab, which shows once a switch is on. There are two independent switches:
+The controls are in Settings → **Payments (optional)**. There are two independent switches:
 
 - **Accept USDC for credit tabs** (`accept_payments`): sell credit to peers that ran out of it, for models whose license allows paid serving.
 - **Auto-top-up when out of credits** (`pay_automatically`): buy credit when no other provider would serve you.

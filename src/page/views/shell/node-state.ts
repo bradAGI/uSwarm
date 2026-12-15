@@ -8,7 +8,7 @@ import { renderGpuPool } from '../gpu-pool/gpu-pool-view.ts';
 import { $ } from '../../components/dom.ts';
 import { handlePendingLink } from './dialogs.ts';
 import { renderDiscover } from '../discover/discover-list.ts';
-import { fillWelcomeToggles, renderWelcomeEngine } from '../welcome/welcome-screen.ts';
+import { fillWelcomeToggles, renderWelcomeChecks, renderWelcomeEngine } from '../welcome/welcome-screen.ts';
 import { renderModels } from '../models/models-view.ts';
 import { renderLeaderboard, renderModeration, renderPeers } from '../peers/peers-view.ts';
 import { renderApiKeys } from '../settings/api-keys.ts';
@@ -22,6 +22,7 @@ import { renderGroups } from '../groups/groups-view.ts';
 
 // Draws what the node pushed (src/page/store/actions/node.ts), `first` the first time.
 export function renderNodeState(first) {
+  setNodeOffline(false);
   renderNav();
   renderStatusBar();
   renderSharingControl();
@@ -57,8 +58,8 @@ export function renderNodeState(first) {
   } else if (getState().currentView === 'credits') {
     renderCreditsKpi();
     renderActivity();
-    renderPayments();
   } else if (getState().currentView === 'settings') {
+    if (getState().settingsSection === 'payments') renderPayments();
     renderManagedEngine();
     renderEngineChoices();
     renderEngineFolders();
@@ -69,6 +70,7 @@ export function renderNodeState(first) {
   renderPaymentsStatus();
   if (!$('welcome-screen').hidden && getState().welcomeStep === 3) renderWelcomeEngine();
   if (first && !$('welcome-screen').hidden && getState().welcomeStep === 4) fillWelcomeToggles();
+  else if (!$('welcome-screen').hidden && getState().welcomeStep === 4) renderWelcomeChecks();
   if (first) {
     renderModelPicker();
     renderManagedEngine();
@@ -81,8 +83,20 @@ export function renderNodeState(first) {
   }
 }
 
-// The browser reconnects on its own; until then the status bar says the node is gone.
+// While the node is gone the whole window says so: a strip across the top of the content, the
+// status bar's first cell, and the views and the node's actions dimmed and out of reach (`inert`),
+// so nothing seems to work that cannot. Reading the page, the sections and the theme still work.
+function setNodeOffline(offline: boolean) {
+  if (document.body.classList.contains('node-is-offline') === offline) return;
+  document.body.classList.toggle('node-is-offline', offline);
+  $('node-offline').hidden = !offline;
+  for (const element of document.querySelectorAll<HTMLElement>('#main > .view, #toolbar [data-views], #toggle-sharing')) element.inert = offline;
+}
+
+// The browser reconnects on its own; until then the page says the node is gone.
 export function showNodeOffline() {
+  if (!getState().node) return;
+  setNodeOffline(true);
   $('peer-count').textContent = 'Node not running';
   $('peer-count').dataset.state = 'offline';
 }

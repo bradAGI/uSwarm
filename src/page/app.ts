@@ -17,6 +17,8 @@ import { mountPairing } from './views/cluster/pairing.ts';
 import { mountPoolControls } from './views/gpu-pool/pool-controls.ts';
 import { mountPoolModels } from './views/gpu-pool/pool-models.ts';
 import { watchComputedStyles } from './components/computed-styles.ts';
+import { hydrateIcons } from './components/icon.ts';
+import { linkPageTabs } from './views/shell/page-tabs.ts';
 import { initResizableTables } from './components/data-table.ts';
 import { mountDialogs } from './views/shell/dialogs.ts';
 import { mountDiscoverControls } from './views/discover/discover-controls.ts';
@@ -41,6 +43,9 @@ import { mountTheme } from './views/shell/theme.ts';
 
 // Sizes computed from data are set through the CSSOM (components/computed-styles.ts) from the first draw on.
 watchComputedStyles();
+// The static page's icons, and every tab list tied to its panels, before anything is wired.
+hydrateIcons();
+linkPageTabs();
 
 // Every state the node pushes is drawn, the first one in full.
 let firstNodeState = true;

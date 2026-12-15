@@ -20,6 +20,7 @@
   .segmented { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
   .segmented button { height: 26px; padding: 0 10px; border: 0; border-right: 1px solid var(--border); background: var(--bg-surface); color: var(--text-secondary); font-weight: 500; cursor: pointer; }
   .segmented button:last-child { border-right: 0; }
+  .segmented button:hover:not([aria-pressed="true"]):not([aria-selected="true"]) { background: var(--bg-hover); color: var(--text-primary); }
   .segmented button[aria-pressed="true"], .segmented button[aria-selected="true"] { background: var(--accent-glow); color: var(--accent); font-weight: 600; }
   #toolbar .segmented { height: 26px; border-color: var(--border-active); }
   #toolbar .segmented button { height: 24px; padding: 0 10px; font-size: var(--text-12); }

@@ -6,10 +6,10 @@ import { refreshNode, sendCommand } from '../../store/actions/node.ts';
 import { detectEngines, saveSettings } from '../../store/actions/settings.ts';
 import { getState, update } from '../../store/store.ts';
 import { $, drawnParts, part } from '../../components/dom.ts';
+import { icon } from '../../components/icon.ts';
 import { openDiscover } from '../discover/discover-list.ts';
 import { renderModels } from '../models/models-view.ts';
 import { deleteLocalModelAction } from '../models/row-menu.ts';
-import { switchView } from '../shell/sidebar.ts';
 import { showSettingsStatus } from './settings-form.ts';
 
 // Engines are chosen from what is running, not typed: a tick takes effect at once.
@@ -63,26 +63,30 @@ export function renderManagedEngine() {
         ${m.status === 'running' ? '<button type="button" class="btn" data-managed-switch>Switch model</button>' : ''}
         ${primaryAction}
         ${selectedModelInfo ? `<button type="button" class="btn btn-danger" id="managed-delete-model-btn" title="Permanently delete the selected model file from disk">Delete model</button>` : ''}
-        <button type="button" class="btn" id="managed-discover-btn">↓ Get Models</button>
+        <button type="button" class="btn" id="managed-discover-btn">${icon('download')}Get Models</button>
       </div>`
     : `<div class="inline inline--wrap inline--center">
         ${primaryAction}
-        <button type="button" class="btn" id="managed-discover-btn">↓ Get Models</button>
+        <button type="button" class="btn" id="managed-discover-btn">${icon('download')}Get Models</button>
         ${m.installed && !models.length ? '<span class="muted text-12">Download a GGUF model first (e.g. Qwen3-4B) to start chatting.</span>' : ''}
       </div>`;
 
-  box.innerHTML = `<div class="engine-hero">
+  // While another engine answers and this one is not installed, it is one line: what it is and Install.
+  const anotherWorks = chosenEngines().some(engine => !engine.error);
+  if (anotherWorks && !m.installed && m.status !== 'installing' && m.status !== 'error') {
+    part('managed-engine-box').html = `<div class="setting-row">
+      <div class="setting-row__text"><span class="setting-row__label">llama-server</span><p class="setting-row__hint">Not installed. µSwarm can install and run it to serve local GGUF models.</p></div>
+      <div class="setting-row__control">${primaryAction}</div>
+    </div>`;
+    return;
+  }
+  part('managed-engine-box').html = `<div class="engine-hero">
     <div class="engine-hero-head">
-      <strong>Built-in Engine · llama-server</strong>
-      <span class="chip">Recommended</span>
+      <strong>llama-server</strong>
       ${statusBadge}
     </div>
-    <p class="engine-hero-sub">This is the only engine you need to run local GGUF models on this machine.</p>
+    <p class="engine-hero-sub">The only engine you need to run local GGUF models on this machine.</p>
     ${modelRow}
-    <div class="engine-hero-foot">
-      <span>Pooling GPUs across multiple machines (e.g. Mac + RTX 3090)? µSwarm sets up its multi-GPU worker automatically in <strong>GPU Pool</strong>.</span>
-      <button type="button" class="btn btn-sm" id="open-gpu-pool-btn">Open GPU Pool →</button>
-    </div>
   </div>`;
 }
 
@@ -136,9 +140,9 @@ export function renderEngineChoices() {
   part('engine-choices').html = rows.length ? `<table>
     <thead><tr><th class="fit">Use</th><th>Engine</th><th>Address</th><th class="fit">Status</th></tr></thead>
     <tbody>${rows.map(row => `<tr>
-      <td class="fit"><input type="checkbox" data-engine-url="${esc(row.url)}" title="Use this engine"${row.on ? ' checked' : ''}></td>
+      <td class="fit"><input type="checkbox" data-engine-url="${esc(row.url)}" aria-label="${esc(`Use ${labelFor(row.url)} at ${row.url}`)}"${row.on ? ' checked' : ''}></td>
       <td><strong>${esc(labelFor(row.url))}</strong></td>
-      <td class="mono">${esc(row.url)}</td>
+      <td class="mono" title="${esc(row.url)}">${esc(row.url)}</td>
       <td class="fit"><span class="state" data-tone="${row.tone}">${esc(row.status)}</span></td>
     </tr>`).join('')}</tbody></table>`
     : '<p class="empty empty--compact">No other local engine detected. Start LM Studio, Ollama, mlx_lm, or vLLM and click Scan local.</p>';
@@ -236,8 +240,6 @@ export function mountEngines() {
       }
     } else if ((e.target as HTMLElement).closest<HTMLElement>('#managed-discover-btn')) {
       openDiscover();
-    } else if ((e.target as HTMLElement).closest<HTMLElement>('#open-gpu-pool-btn')) {
-      switchView('pool');
     }
   });
   $('engines-scan-btn').addEventListener('click', async e => {

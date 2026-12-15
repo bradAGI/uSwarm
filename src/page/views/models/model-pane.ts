@@ -1,4 +1,5 @@
 // The Models view's side pane: a selected model's providers, downloads, transfers, API snippet and tabs.
+import { icon } from '../../components/icon.ts';
 import { compactCredits, formatCredits } from '../../shared/economy/money.ts';
 import { meetsBits } from '../../shared/models/listings.ts';
 import { modelName } from '../../shared/models/model-name.ts';
@@ -16,7 +17,7 @@ import { fmtCompact } from '../discover/discover-list.ts';
 import { connectionsKnown } from './network-filters.ts';
 import { connectionCell, fmtRate, fmtSeconds, fmtSpeed } from '../peers/peers-view.ts';
 import {
-  capitalized, contextText, copyNote, facts, formatFact, formatOf, hubLink,
+  capitalized, contextText, copyNote, factBands, facts, formatFact, formatOf, hubLink,
   identityFacts, licenseFacts, licenseName, loadedFact, nameFact, networkLicenseText, offerChecks,
   ownPriceFact, placeOf, publicOverrideControl, quantizationFact, quantizationStatable, quantText,
   servedAsFact, sharingNote, sizeFact, sizeText, sourceFact, typicalFact,
@@ -105,10 +106,10 @@ function downloadControl(model) {
       : model.fingerprint?.kind === 'sha256-parts'
         ? (model.format === 'gguf' ? 'Split GGUF shards over iroh QUIC' : 'Local safetensors / LoRA folder over iroh QUIC')
         : 'Direct over iroh QUIC';
-    return `<button type="button" class="btn btn-sm btn-primary" data-download-model="${esc(model.model_id)}">↓ Download P2P${esc(size)}</button><span class="muted">${kindNote} from ${plural(peers || 1, 'peer')}, verified by SHA-256.</span>`;
+    return `<button type="button" class="btn btn-sm btn-primary" data-download-model="${esc(model.model_id)}">${icon('download')}Download P2P${esc(size)}</button><span class="muted">${kindNote} from ${plural(peers || 1, 'peer')}, verified by SHA-256.</span>`;
   }
   if (!model.local && (model.fingerprint?.kind === 'hf-revision' || model.repository)) {
-    return `<button type="button" class="btn btn-sm" data-download-hf="${esc(model.model_id)}">↓ Pull from HF &amp; seed P2P</button><span class="muted">No peer is sharing this file yet — pull over HTTPS from Hugging Face and seed it to the swarm.</span>`;
+    return `<button type="button" class="btn btn-sm" data-download-hf="${esc(model.model_id)}">${icon('download')}Pull from HF &amp; seed P2P</button><span class="muted">No peer is sharing this file yet — pull over HTTPS from Hugging Face and seed it to the swarm.</span>`;
   }
   if (!model.local && model.verified) {
     return '<span class="muted">None of its providers currently shares this model for P2P download.</span>';
@@ -155,8 +156,8 @@ export function rowTransferTag(row) {
     const asking = active.filter(item => item.direction === 'asking');
     const rate = active.reduce((sum, item) => sum + (item.tokens_per_second ?? 0), 0);
     const parts = [
-      serving.length && `↑ ${serving.length}`,
-      asking.length && `↓ ${asking.length}`,
+      serving.length && `${serving.length} serving`,
+      asking.length && `${asking.length} asking`,
       rate && `${rate} tok/s`,
     ].filter(Boolean);
     tags.push(`<span class="tag" data-tone="live">${parts.join(' · ')}</span>`);
@@ -165,9 +166,9 @@ export function rowTransferTag(row) {
   const running = dls.find(isActiveDownload);
   if (running) {
     const pct = running.total_bytes ? Math.min(100, Math.round(100 * running.downloaded_bytes / running.total_bytes)) : 0;
-    tags.push(`<span class="tag" data-tone="live">${running.status === 'verifying' ? 'Verifying…' : `↓ ${pct}%`}</span>`);
+    tags.push(`<span class="tag" data-tone="live">${running.status === 'verifying' ? 'Verifying…' : `${pct}%`}</span>`);
   } else if (dls.some(d => d.status === 'completed')) {
-    tags.push('<span class="tag" data-tone="ok">✓ Saved</span>');
+    tags.push('<span class="tag" data-tone="ok">Saved</span>');
   }
   return tags.length ? ` ${tags.join(' ')}` : '';
 }
@@ -205,7 +206,7 @@ export function transfersPanel(row) {
     return `<p class="empty">${row ? 'No active peer transfers or model downloads right now.' : 'No active peer transfers or model downloads right now.'}</p>`;
   }
   const inferenceTable = active.length ? `<table><thead><tr><th class="fit">Direction</th><th>Peer</th><th>Model</th><th class="fit num">Speed</th><th class="fit">Started</th></tr></thead><tbody>${active.map(item => {
-    const dir = item.direction === 'serving' ? '<span class="state" data-tone="ok">↑ Serving</span>' : '<span class="state" data-tone="peer">↓ Asking</span>';
+    const dir = item.direction === 'serving' ? '<span class="state" data-tone="ok">Serving</span>' : '<span class="state" data-tone="peer">Asking</span>';
     return `<tr>
       <td class="fit">${dir}</td>
       <td>${esc(peerName(item))}</td>
@@ -239,7 +240,7 @@ export function transfersPanel(row) {
       const globalOff = !getState().node?.settings?.share_model_files;
       const seedLabel = dlPaused ? 'Paused 100%' : globalOff ? 'Saved 100%' : 'Seeding 100%';
       progress = `<span class="bar"${dlPaused ? ' data-tone="warn"' : ''}><i class="bar__fill--full"></i><span>${seedLabel}</span></span>`;
-      const loadBtn = canLoad ? `<button type="button" class="btn btn-sm btn-primary" data-managed-start="${esc(dl.path)}">▶ Load</button> ` : '';
+      const loadBtn = canLoad ? `<button type="button" class="btn btn-sm btn-primary" data-managed-start="${esc(dl.path)}">${icon('play')}Load</button> ` : '';
       const seedToggleBtn = dlKey ? `<button type="button" class="btn btn-sm" data-dl-toggle-seed="${esc(dlKey)}" data-dl-seed-enable="${dlPaused ? '1' : '0'}" title="${dlPaused ? 'Resume BitTorrent & P2P seeding for this model' : 'Pause BitTorrent & P2P seeding for this model'}">${dlPaused ? 'Resume seed' : 'Pause seed'}</button> ` : '';
       const delBtn = dl.path ? ` <button type="button" class="btn btn-sm btn-danger" data-delete-model-path="${esc(dl.path)}" data-delete-model-id="${esc(dl.model_id)}" data-delete-model-label="${esc(dl.name)}" data-delete-model-size="${dl.total_bytes || 0}" title="Delete model files from disk">Delete</button>` : '';
       action = `${loadBtn}${seedToggleBtn}${limitBtn}<button type="button" class="btn btn-sm" data-copy="${esc(dl.path)}">Copy path</button>${delBtn} <button type="button" class="btn btn-sm" data-download-dismiss="${esc(dl.model_id)}">Dismiss</button>`;
@@ -310,23 +311,27 @@ export const MODEL_TABS = {
       : model.swarm_only
         ? `Discovered on the µSwarm network (${plural(model.seeders, 'seeder')}); clicking Download P2P connects and fetches directly over iroh QUIC`
         : model.local ? `${capitalized(placeOf(model))}, through ${model.source}` : `${model.source} on the network, by their account of it`;
-    return sharing + downloadBanner + facts([
-      nameFact(model),
-      ...servedAsFact(model),
-      ...(model.declared_name && model.declared_name !== modelName(model).full ? [['Declared name', esc(model.declared_name)]] : []),
-      ...sourceFact(model),
-      ['Runs on', esc(runsDesc)],
-      ...(model.cluster ? [['Spread across', `This device and ${model.cluster.helpers.map(helper => esc(machineName(helper.peer_id))).join(', ')}, your own machines`]] : []),
-      formatFact(model),
-      ...(quantizationStatable(model) && !model.seeded_only ? [quantizationFact(model)] : []),
-      ['Parameters', model.parameters ? model.parameters.toLocaleString() : 'Not known'],
-      ...(model.context_length ? [['Context', `${contextText(model.context_length)} tokens, as trained${model.local ? '' : ', as its providers claim'}`]] : []),
-      ['Size', sizeText(model)],
-      ['Peers', `${model.peers.toLocaleString()} ${model.swarm_only ? 'seed' : 'serve'}${model.peers === 1 ? 's' : ''} this exact model${model.local ? ' besides you' : ''}`],
-      ...(model.seeded_only || model.swarm_only ? [] : [loadedFact(model)]),
-      ...(model.local ? licenseFacts(model) : [['License', networkLicenseText(model)]]),
-      ...identityFacts(model),
-    ]);
+    return sharing + downloadBanner + factBands([
+      ['Model', [
+        nameFact(model),
+        ...servedAsFact(model),
+        ...(model.declared_name && model.declared_name !== modelName(model).full ? [['Declared name', esc(model.declared_name)]] : []),
+        ...sourceFact(model),
+        formatFact(model),
+        ...(quantizationStatable(model) && !model.seeded_only ? [quantizationFact(model)] : []),
+        ['Parameters', model.parameters ? model.parameters.toLocaleString() : 'Not known'],
+        ...(model.context_length ? [['Context', `${contextText(model.context_length)} tokens, as trained${model.local ? '' : ', as its providers claim'}`]] : []),
+        ['Size', sizeText(model)],
+      ]],
+      ['Where it runs', [
+        ['Runs on', esc(runsDesc)],
+        ...(model.cluster ? [['Spread across', `This device and ${model.cluster.helpers.map(helper => esc(machineName(helper.peer_id))).join(', ')}, your own machines`]] : []),
+        ['Peers', `${model.peers.toLocaleString()} ${model.swarm_only ? 'seed' : 'serve'}${model.peers === 1 ? 's' : ''} this exact model${model.local ? ' besides you' : ''}`],
+        ...(model.seeded_only || model.swarm_only ? [] : [loadedFact(model)]),
+      ]],
+      ['License', model.local ? licenseFacts(model) : [['License', networkLicenseText(model)]]],
+      ['Identity', identityFacts(model)],
+    ] as [string, [string, string][]][]);
   },
   pricing() {
     const model = selectedRow();

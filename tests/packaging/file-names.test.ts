@@ -57,7 +57,7 @@ test('src/page/views/ holds one folder per screen and no loose file', () => {
 test('a test named after a module of its area sits where that module sits', () => {
   const offenders = [];
   for (const path of FILES) {
-    const match = path.match(/^tests\/(shared|server|desktop)\/(.+)\.test\.ts$/);
+    const match = path.match(/^tests\/(shared|server|desktop|page)\/(.+)\.test\.ts$/);
     if (!match || NOT_YET_MOVED.has(path)) continue;
     const [, area, rest] = match;
     if (existsSync(join(ROOT, `src/${area}/${rest}.ts`))) continue;

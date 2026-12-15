@@ -1,6 +1,6 @@
 // Data table: https://www.w3.org/WAI/ARIA/apg/patterns/table/ with sortable headers
 // (https://www.w3.org/WAI/ARIA/apg/patterns/table/examples/sortable-table/).
-// The header cells of a sortable table (a button per column, `aria-sort` on its cell), the ⚙ cell
+// The header cells of a sortable table (a button per column, `aria-sort` on its cell), the gear cell
 // and menu that choose the columns to show, and column widths: each header's edge is a vertical
 // separator that a drag, or the arrow keys once it has the keyboard, makes wider or narrower,
 // kept per table in localStorage. Looks: styles/components/tables.css.
@@ -8,6 +8,8 @@ import { esc } from '../shared/ui/escape-html.ts';
 import { COL_WIDTHS_KEY, storage } from '../store/storage.ts';
 import { menuCheckbox, menuSeparator } from './context-menu.ts';
 import { attrs } from './dom.ts';
+import { icon } from './icon.ts';
+import { tooltip } from './tooltip.ts';
 
 export interface TableColumn {
   key: string;
@@ -30,14 +32,15 @@ export function headerCells(columns: TableColumn[], view: SortView, attribute = 
     `<th${attrs({ class: column.head ?? '', 'aria-sort': sortOrder(view, column.key), title: column.title })}><button type="button" class="sort"${attrs({ [attribute]: column.key })}>${esc(column.label)}</button></th>`).join('');
 }
 
-// The last header cell: the ⚙ button that opens the menu of columns.
-export const columnsGearCell = (id: string, ariaLabel = 'Choose columns') =>
-  `<th class="col-gear"><button type="button"${attrs({ id, title: 'Choose columns', 'aria-label': ariaLabel })}>⚙</button></th>`;
+// The last header cell: the gear button that opens the menu of columns.
+// `menu` is the id of the menu it opens, which it says is open in `aria-expanded`.
+export const columnsGearCell = (id: string, ariaLabel = 'Choose columns', menu?: string) =>
+  `<th class="col-gear">${tooltip({ trigger: `<button type="button"${attrs({ id, 'aria-label': ariaLabel, 'aria-haspopup': 'true', 'aria-expanded': 'false', 'aria-controls': menu, 'aria-describedby': `${id}-tip` })}>${icon('gear')}</button>`, text: 'Choose columns', id: `${id}-tip` })}</th>`;
 
 // The menu of columns: a box per column (those always shown ticked and fixed), then a reset.
 export function columnMenuHtml(columns: TableColumn[], shown: TableColumn[], attribute: string, resetAttribute: string) {
-  return columns.map(column => menuCheckbox({ label: column.label, checked: shown.includes(column), disabled: column.always, data: { [attribute]: column.key } })).join('')
-    + `${menuSeparator()}<button type="button" class="ctx-item"${attrs({ [resetAttribute]: true })}>Reset to default columns</button>`;
+  return columns.map(column => menuCheckbox({ label: column.label, checked: shown.includes(column), disabled: column.always, data: { [attribute]: column.key }, id: `${attribute}-${column.key}` })).join('')
+    + `${menuSeparator()}<button type="button" class="ctx-item" role="menuitem"${attrs({ [resetAttribute]: true })}>Reset to default columns</button>`;
 }
 
 // Column widths.
@@ -79,8 +82,8 @@ function decorateResizableTable(table: HTMLTableElement) {
     const key = colKeyOf(th, idx);
     th.dataset.colKey = key;
     if (Number.isFinite(widths[key]) && widths[key] >= MIN_COLUMN_WIDTH) {
-      th.style.width = `${widths[key]}px`;
-      th.style.maxWidth = 'none';
+      th.style.setProperty('width', `${widths[key]}px`);
+      th.style.setProperty('max-width', 'none');
       hasCustom = true;
     }
     if (!th.querySelector('.col-resizer')) {
@@ -95,15 +98,15 @@ function decorateResizableTable(table: HTMLTableElement) {
     }
   });
   table.classList.toggle('cols-resized', hasCustom);
-  if (!hasCustom) table.style.tableLayout = '';
+  if (!hasCustom) table.style.setProperty('table-layout', '');
 }
 
 // Every header gets a width of its own before one changes, so that nothing else jumps.
 function freezeWidths(table: HTMLTableElement) {
   for (const col of headersOf(table)) {
     if (col.classList.contains('col-gear') || col.style.width) continue;
-    col.style.width = `${Math.max(48, Math.round(col.getBoundingClientRect().width))}px`;
-    col.style.maxWidth = 'none';
+    col.style.setProperty('width', `${Math.max(48, Math.round(col.getBoundingClientRect().width))}px`);
+    col.style.setProperty('max-width', 'none');
   }
   table.classList.add('cols-resized');
 }
@@ -115,14 +118,14 @@ function saveWidth(table: HTMLTableElement, key: string, width: number) {
 
 function resetWidth(th: HTMLTableCellElement, table: HTMLTableElement) {
   const key = th.dataset.colKey;
-  th.style.width = '';
-  th.style.maxWidth = '';
+  th.style.setProperty('width', '');
+  th.style.setProperty('max-width', '');
   if (savedColWidths[table.id] && key) {
     delete savedColWidths[table.id][key];
     if (!Object.keys(savedColWidths[table.id]).length) {
       delete savedColWidths[table.id];
       table.classList.remove('cols-resized');
-      table.style.tableLayout = '';
+      table.style.setProperty('table-layout', '');
     }
     storage.write(COL_WIDTHS_KEY, savedColWidths);
   }
@@ -171,8 +174,8 @@ export function initResizableTables() {
     e.preventDefault();
     e.stopPropagation();
     freezeWidths(table);
-    th.style.width = `${width}px`;
-    th.style.maxWidth = 'none';
+    th.style.setProperty('width', `${width}px`);
+    th.style.setProperty('max-width', 'none');
     saveWidth(table, th.dataset.colKey || colKeyOf(th, headersOf(table).indexOf(th)), width);
   });
 
@@ -193,8 +196,8 @@ export function initResizableTables() {
     handle.setPointerCapture?.(e.pointerId);
 
     const onMove = (ev: PointerEvent) => {
-      th.style.width = `${clampColumnWidth(startW + (ev.clientX - startX))}px`;
-      th.style.maxWidth = 'none';
+      th.style.setProperty('width', `${clampColumnWidth(startW + (ev.clientX - startX))}px`);
+      th.style.setProperty('max-width', 'none');
     };
     const onUp = () => {
       handle.classList.remove('dragging');

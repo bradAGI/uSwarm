@@ -17,6 +17,11 @@
   .facts .inline select { width: auto; }
   .facts .inline [aria-invalid="true"] { border-color: var(--red); }
   .facts .chat-action { margin-left: 4px; }
+  /* Facts in titled bands side by side: three across on a wide pane, two on a middling one, one on a phone. */
+  .fact-bands { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 0 var(--space-4); padding: 0 0 var(--space-8); }
+  .fact-band { min-width: 0; }
+  .fact-band > h3 { margin: var(--space-6) var(--space-7) 0; padding: var(--space-2) var(--space-4); border-radius: 4px; background: var(--bg-raised); }
+  .fact-band .facts { grid-template-columns: max-content minmax(0, 1fr); padding: var(--space-4) var(--space-7) 0; }
   .saved-pill { color: var(--green); font-size: var(--text-12); font-weight: 500; }
   .inline-err { display: block; margin-top: 4px; color: var(--red); font-size: var(--text-12); }
 }

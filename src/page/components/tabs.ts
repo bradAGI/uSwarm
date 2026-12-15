@@ -12,6 +12,12 @@ export function nextTabIndex(at: number, count: number, key: string): number | n
   return ({ ArrowLeft: at <= 0 ? count - 1 : at - 1, ArrowRight: (at + 1) % count, Home: 0, End: count - 1 })[key] ?? null;
 }
 
+// The same for a vertical tab list (`aria-orientation="vertical"`), such as Settings' section
+// list: Up and Down move between tabs, as do Home and End.
+export function nextVerticalTabIndex(at: number, count: number, key: string): number | null {
+  return nextTabIndex(at, count, ({ ArrowUp: 'ArrowLeft', ArrowDown: 'ArrowRight' })[key] ?? key);
+}
+
 // A tab button, for tab lists drawn from data.
 export const tab = ({ id, label, selected, controls, data }: { id?: string; label: string; selected: boolean; controls?: string; data?: Record<string, unknown> }) =>
   `<button type="button" role="tab"${attrs({ id, 'aria-selected': String(selected), 'aria-controls': controls, tabindex: selected ? null : '-1' })}${dataAttrs(data)}>${esc(label)}</button>`;
@@ -23,6 +29,20 @@ export function wireTablistKeys(list: HTMLElement, onSelect: (tab: HTMLElement) 
     if (!target.matches('[role="tab"]')) return;
     const tabs = [...list.querySelectorAll<HTMLElement>('[role="tab"]:not([hidden])')];
     const next = nextTabIndex(tabs.indexOf(target), tabs.length, e.key);
+    if (next === null) return;
+    e.preventDefault();
+    onSelect(tabs[next]);
+    tabs[next].focus();
+  });
+}
+
+// Wire Up, Down, Home and End onto a vertical tab list: `onSelect` gets the tab moved to.
+export function wireVerticalTablistKeys(list: HTMLElement, onSelect: (tab: HTMLElement) => void) {
+  list.addEventListener('keydown', e => {
+    const target = e.target as HTMLElement;
+    if (!target.matches('[role="tab"]') || e.key === 'ArrowLeft' || e.key === 'ArrowRight') return;
+    const tabs = [...list.querySelectorAll<HTMLElement>('[role="tab"]:not([hidden])')];
+    const next = nextVerticalTabIndex(tabs.indexOf(target), tabs.length, e.key);
     if (next === null) return;
     e.preventDefault();
     onSelect(tabs[next]);

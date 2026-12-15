@@ -1,0 +1,14 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { pageModule } from '../../support/page-imports.ts';
+
+// components/badge.ts: badges, tags and chips are text, never color alone.
+const { badge, tag, chip } = await pageModule('components/badge.ts');
+
+test('badges, tags and chips escape their text and carry their tone as data', () => {
+  assert.equal(badge('3', { ok: true }), '<span class="badge badge-ok">3</span>');
+  assert.match(tag('you', { tone: 'ok' }), /data-tone="ok">you</);
+  assert.match(chip('GGUF'), /^<span class="chip">GGUF<\/span>$/);
+  assert.doesNotMatch(badge('"><img src=x onerror=alert(1)>') + tag('"><img src=x onerror=alert(1)>') + chip('"><img src=x onerror=alert(1)>'), /<img/);
+});

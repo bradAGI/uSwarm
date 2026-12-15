@@ -48,7 +48,7 @@ export async function copyText(button: HTMLButtonElement | HTMLElement, text: st
   const label = button.textContent;
   const width = button.offsetWidth;
   button.dataset.copying = '1';
-  if (width) button.style.minWidth = `${width}px`;
+  if (width) button.style.setProperty('min-width', `${width}px`);
   (button as HTMLButtonElement).disabled = true;
   try {
     const ok = await writeClipboard(text);
@@ -60,7 +60,7 @@ export async function copyText(button: HTMLButtonElement | HTMLElement, text: st
   }
   setTimeout(() => {
     delete button.dataset.copying;
-    button.style.minWidth = '';
+    button.style.setProperty('min-width', '');
     button.textContent = label;
     (button as HTMLButtonElement).disabled = false;
     onRestored?.();

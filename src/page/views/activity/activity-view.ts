@@ -17,7 +17,6 @@ let activityDays = DEFAULT_PERIOD;
 let activityGroup = 'model';
 
 const CHART_HEIGHT = 100;
-const BAR_GAP = 0.2;
 
 const hasMoney = sums => sums.received_usd !== '0' || sums.paid_usd !== '0';
 // A model as the page names it, with its exact id on hover; one no longer listed by the name it
@@ -30,24 +29,26 @@ export function modelLabel(modelId) {
   if (wanted?.name) return `<span title="${esc(modelId)}">${esc(wanted.name)}</span> <span class="mono muted text-11">${esc(shortId)}</span>`;
   return `<span class="mono muted" title="Historical model ID: ${esc(modelId)}">${esc(modelId.slice(0, 12))}…</span>`;
 }
-const peerLabel = peerId => peerName(getState().node.peers.find(peer => peer.peer_id === peerId) ?? { peer_id: peerId });
+const peerLabel = peerId => peerName(getState().node.peers.find(peer => peer.peer_id === peerId) ?? { nickname: '', peer_id: peerId });
 
-// Served above the line and used below it, one bar each per day. The bars stretch to the
-// width; the scale is the busiest day, so a quiet period still shows its shape.
+// Credits shared and used per day as two thin lines over a dashed grid (uTorrent's rate graph),
+// with the scale on the left and the legend above. The scale is the busiest day, so a quiet
+// period still shows its shape; each day can be pointed at for its figures.
 function activityChart(days) {
   const busiest = Math.max(...days.map(day => Math.max(day.served, day.used)));
   if (!busiest) {
-    return `<p class="hint">No peer activity between ${days[0].day} and ${days.at(-1).day} (UTC). Credits served and used will appear here.</p>`;
+    return `<p class="hint">No peer activity between ${esc(days[0].day)} and ${esc(days.at(-1).day)} (UTC). Credits served and used will appear here.</p>`;
   }
-  const half = CHART_HEIGHT / 2;
-  const bar = (i, value, up, kind, day) => {
-    const height = (value / busiest) * half;
-    return value ? `<rect class="${kind}" x="${i + BAR_GAP / 2}" y="${up ? half - height : half}" width="${1 - BAR_GAP}" height="${height}"><title>${day}: ${creditsText(value)} ${kind}</title></rect>` : '';
-  };
-  const bars = days.map((day, i) => bar(i, day.served, true, 'served', day.day) + bar(i, day.used, false, 'used', day.day)).join('');
-  return `<svg viewBox="0 0 ${days.length} ${CHART_HEIGHT}" preserveAspectRatio="none" role="img" aria-label="Credits shared and used per day">
-      <line class="axis" x1="0" x2="${days.length}" y1="${half}" y2="${half}"/>${bars}</svg>
-    <div class="chart-legend"><span class="key served">Shared</span><span class="key used">Used</span><span class="spacer"></span><span>${days[0].day} to ${days.at(-1).day} (UTC) · busiest day ${formatCredits(busiest)}</span></div>`;
+  const y = value => CHART_HEIGHT - 2 - (value / busiest) * (CHART_HEIGHT - 4);
+  // A period of one day still draws a line, across that day.
+  const points = key => (days.length === 1 ? [0, 1] : days.map((_, i) => i + 0.5)).map((x, i) => `${x},${y(days[Math.min(i, days.length - 1)][key])}`).join(' ');
+  const grid = [0, 0.5, 1].map(share => `<line class="grid" x1="0" x2="${days.length}" y1="${y(busiest * share)}" y2="${y(busiest * share)}"/>`).join('');
+  const hits = days.map((day, i) => `<rect class="hit" x="${i}" y="0" width="1" height="${CHART_HEIGHT}"><title>${esc(day.day)}: ${esc(creditsText(day.served))} shared · ${esc(creditsText(day.used))} used</title></rect>`).join('');
+  return `<div class="chart-legend"><span class="key served">Shared</span><span class="key used">Used</span><span class="muted">credits per day</span><span class="spacer"></span><span>${esc(days[0].day)} to ${esc(days.at(-1).day)} (UTC)</span></div>
+    <div class="chart__plot">
+      <div class="chart__axis" aria-hidden="true"><span>${esc(formatCredits(busiest))}</span><span>${esc(formatCredits(busiest / 2))}</span><span>0</span></div>
+      <svg viewBox="0 0 ${days.length} ${CHART_HEIGHT}" preserveAspectRatio="none" role="img" aria-label="${esc(`Credits shared and used per day; the busiest day was ${formatCredits(busiest)}`)}">${grid}<polyline class="served" points="${points('served')}"/><polyline class="used" points="${points('used')}"/>${hits}</svg>
+    </div>`;
 }
 
 const ACTIVITY_GROUPS = {

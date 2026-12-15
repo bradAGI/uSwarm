@@ -10,6 +10,7 @@ import { getState, update } from '../../store/store.ts';
 import { confirmDialog } from '../../components/confirm-dialog.ts';
 import { menuItem, menuSeparator, openContextMenu, wireMenuKeys } from '../../components/context-menu.ts';
 import { writeClipboard } from '../../components/copy-button.ts';
+import { icon } from '../../components/icon.ts';
 import { $ } from '../../components/dom.ts';
 import { renderDiscover, renderDiscoverAlert } from '../discover/discover-list.ts';
 import { modelsPaneControl } from '../shell/sidebar.ts';
@@ -43,7 +44,7 @@ export function toggleRowSharing(row, control = null) {
   return true;
 }
 
-export const MAGNET_ICO = '<svg class="bt-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3v5a4 4 0 0 0 8 0V3M2.5 5.5h3M10.5 5.5h3"/></svg>';
+export const MAGNET_ICO = icon('magnet');
 // Right-click context menu on model rows.
 export function hideRowMenu(restoreFocus = false) {
   if ($('row-menu').hidden) return;
@@ -65,8 +66,8 @@ export function showRowMenu(x, y, row) {
   const canDownload = !row.local && !row.listing && row.downloadable && !isActiveDownload(downloadOf(row.model_id));
   const size = row.file_bytes ? ` (${fmtSize(row.file_bytes)})` : '';
   const items = [
-    chatable ? menuItem({ label: '▶ Chat with model', shortcut: '↵', tone: 'primary', data: { rowAct: 'chat' } }) : '',
-    canDownload ? menuItem({ label: `↓ Download P2P${size}`, data: { rowAct: 'download' } }) : '',
+    chatable ? menuItem({ label: 'Chat with model', html: icon('play'), shortcut: 'Enter', tone: 'primary', data: { rowAct: 'chat' } }) : '',
+    canDownload ? menuItem({ label: `Download P2P${size}`, html: icon('download'), data: { rowAct: 'download' } }) : '',
     canShare ? menuItem({ label: isShared ? 'Make private' : 'Share with peers', shortcut: 'Space', data: { rowAct: 'toggle-share' } }) : '',
     canSeedToggle ? menuItem({ label: isSeedEnabled ? 'Pause torrent seeding' : 'Enable torrent seeding', data: { rowAct: 'toggle-seed' } }) : '',
     canSeedToggle ? menuItem({ label: 'Set torrent speed limits…', data: { rowAct: 'torrent-limits' } }) : '',
@@ -76,7 +77,7 @@ export function showRowMenu(x, y, row) {
     menuItem({ label: 'Show API snippet', data: { rowAct: 'api' } }),
     row.local && !row.listing ? menuItem({ label: 'Edit price…', data: { rowAct: 'price' } }) : '',
     !row.local ? menuItem({ label: 'Inspect providers', data: { rowAct: 'providers' } }) : '',
-    hubRepo ? `${menuSeparator()}${menuItem({ label: 'Open on Hugging Face ↗', href: `${HUGGING_FACE}/${hubRepo}` })}` : '',
+    hubRepo ? `${menuSeparator()}${menuItem({ label: 'Open on Hugging Face', html: icon('external'), href: `${HUGGING_FACE}/${hubRepo}` })}` : '',
     row.local && !row.listing && row.deletable ? `${menuSeparator()}${menuItem({ label: `Delete model files…${size}`, tone: 'danger', data: { rowAct: 'delete' } })}` : '',
   ].filter(Boolean);
   openContextMenu(menu, items.join(''), x, y);

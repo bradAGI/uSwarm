@@ -24,10 +24,27 @@ export const dataAttrs = (data: Record<string, unknown> = {}) =>
 // Class names joined, the empty ones left out.
 export const classes = (...names: unknown[]) => names.filter(Boolean).join(' ');
 
+// The page's one HTML sink. The page's Content Security Policy requires Trusted Types
+// (`require-trusted-types-for 'script'; trusted-types uswarm`), so the browser refuses any string
+// written into `innerHTML` that did not pass this one policy. Its markup is built by the
+// components and views with esc() on every value (src/shared/ui/escape-html.ts), which is the
+// policy's contract: it passes such markup through, and nothing else may create a policy.
+interface HtmlPolicy { createHTML(html: string): unknown }
+const trustedTypes = (globalThis as { trustedTypes?: { createPolicy(name: string, rules: { createHTML(html: string): string }): HtmlPolicy } }).trustedTypes;
+export const HTML_POLICY_NAME = 'uswarm';
+const policy: HtmlPolicy | null = trustedTypes?.createPolicy(HTML_POLICY_NAME, { createHTML: (html: string) => html }) ?? null;
+
 // The page's one way to write HTML into an element: every string written goes through here.
 export function setHtml(element: Element, html: string) {
-  element.innerHTML = html;
+  element.innerHTML = (policy ? policy.createHTML(html) : html) as string;
 }
+
+// `into(element).html = markup` writes through setHtml, for a statement that reads as an assignment.
+export const into = (element: Element) => ({
+  set html(value: string) {
+    setHtml(element, value);
+  },
+});
 
 // The node pushes its state often, and most pushes leave most of the page as it was. A part
 // is rebuilt only when what it shows has changed: rebuilding it anyway would replace the

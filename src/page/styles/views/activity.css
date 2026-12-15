@@ -7,11 +7,16 @@
   .tile[data-total="served"] strong { color: var(--accent); }
   .tile[data-total="used"] strong { color: var(--amber-text); }
   .chart { padding: 12px 14px 6px; background: var(--bg-surface); border-bottom: 1px solid var(--border); }
-  .chart svg { display: block; width: 100%; height: 120px; }
-  .chart .served { fill: var(--accent); }
-  .chart .used { fill: var(--amber); }
-  .chart .axis { stroke: var(--border-active); stroke-width: 1; vector-effect: non-scaling-stroke; }
-  .chart-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font: 500 var(--text-11) var(--mono); color: var(--text-muted); }
+  .chart__plot { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-4); }
+  .chart__axis { display: flex; flex-direction: column; justify-content: space-between; height: 120px; font: 500 var(--text-11) var(--mono); color: var(--text-muted); text-align: right; }
+  .chart svg { display: block; width: 100%; height: 120px; overflow: visible; }
+  .chart polyline { fill: none; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+  .chart polyline.served { stroke: var(--accent); }
+  .chart polyline.used { stroke: var(--amber); }
+  .chart .grid { stroke: var(--border); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+  .chart .hit { fill: transparent; }
+  .chart .hit:hover { fill: color-mix(in srgb, var(--accent) 8%, transparent); }
+  .chart-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: var(--space-4); font: 500 var(--text-11) var(--mono); color: var(--text-muted); }
   .chart-legend .spacer { min-width: 8px; }
   .key::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 2px; background: currentColor; }
   .key.served { color: var(--accent); }

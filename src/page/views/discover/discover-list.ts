@@ -6,7 +6,8 @@ import { discoverModels, downloadSwarmModel, fetchHfFiles, findModels, pullHf } 
 import { receiveNodeState } from '../../store/actions/node.ts';
 import { allModels } from '../../store/selectors.ts';
 import { getState, update } from '../../store/store.ts';
-import { $, part } from '../../components/dom.ts';
+import { icon } from '../../components/icon.ts';
+import { $, into, part } from '../../components/dom.ts';
 import { headerCells } from '../../components/data-table.ts';
 import { isActiveDownload } from '../models/model-pane.ts';
 import { MAGNET_ICO } from '../models/row-menu.ts';
@@ -302,7 +303,7 @@ function mergeLiveSwarmIntoDiscover() {
   if (!getState().node) return;
   const swarmByRepo = new Map();
   const swarmById = new Map();
-  for (const m of [...(getState().node.network_models ?? []), ...(getState().node.swarm_models ?? [])]) {
+  for (const m of [...(getState().node.network_models ?? []), ...(getState().node.swarm_models ?? [])] as Record<string, any>[]) {
     if (!m.downloadable && !m.seeders) continue;
     const peers = Math.max(1, (m.offers ?? []).filter(o => o.downloadable).length || (m.seeders ?? 0) || 1);
     const info = { model_id: m.model_id, peers, file_bytes: m.file_bytes ?? null };
@@ -373,7 +374,7 @@ export function renderDiscover() {
       : pf.count > 0
         ? `${fmtCompact(pf.count)} magnets`
         : 'Sync magnets';
-    pfBtn.innerHTML = `${MAGNET_ICO} <span>${esc(pfText)}</span>`;
+    into(pfBtn).html = `${MAGNET_ICO} <span>${esc(pfText)}</span>`;
     pfBtn.title = pf.count > 0
       ? `BitTorrent magnet index (${pf.count.toLocaleString()} magnets · ${(pf.dht_indexed_count || 0).toLocaleString()} P2P DHT swarms indexed · build ${pf.build || 'cached'}). Click to refresh.`
       : (pf.error ? `Last sync error: ${pf.error}. Click to retry.` : 'Sync BitTorrent magnet index over Mainline DHT');
@@ -405,26 +406,26 @@ export function renderDiscover() {
         : item.gated
           ? '<span class="muted" title="Requires approval on Hugging Face">Gated</span>'
           : '<span class="muted" title="Downloads from Hugging Face and seeds to peers once saved">Hugging Face</span>';
-    const formatBadge = `<span class="chip">${esc(FORMAT_LABELS[item.format] ?? item.format ?? 'Other')}</span>`;
+    const formatBadge = `<span class="chip chip--format">${esc(FORMAT_LABELS[item.format] ?? item.format ?? 'Other')}</span>`;
     let action;
     if (isActiveDownload(dl)) {
       const pct = dl.total_bytes ? Math.min(100, Math.round(100 * dl.downloaded_bytes / dl.total_bytes)) : 0;
       const lbl = dl.status === 'verifying' ? 'Verifying…' : dl.phase === 'metadata' ? 'Finding peers…' : `${pct}%`;
       action = `<span class="mono">${esc(lbl)}</span> <button type="button" class="btn btn-sm" data-download-cancel="${esc(dl.model_id)}">Cancel</button>`;
     } else if (item.local || dl?.status === 'completed') {
-      action = '<span class="state" data-tone="ok">Saved</span>';
+      action = `<button type="button" class="btn btn-sm btn-row" data-discover-library="${esc(item.repo ?? item.name ?? '')}">${icon('library')}Open in Library</button>`;
     } else if (item.pirateface?.raw_magnet) {
-      action = `<button type="button" class="btn btn-sm btn-primary" data-discover-pf-magnet="${esc(item.pirateface.magnet)}">${MAGNET_ICO} Download</button>`;
+      action = `<button type="button" class="btn btn-sm btn-row" data-discover-pf-magnet="${esc(item.pirateface.magnet)}">${MAGNET_ICO}Download</button>`;
     } else if (item.swarm_downloadable) {
-      action = `<button type="button" class="btn btn-sm btn-primary" data-discover-p2p="${esc(item.swarm_model_id)}" data-discover-repo="${esc(item.repo ?? '')}">↓ Download</button>`;
+      action = `<button type="button" class="btn btn-sm btn-row" data-discover-p2p="${esc(item.swarm_model_id)}" data-discover-repo="${esc(item.repo ?? '')}">${icon('download')}Download</button>`;
     } else if (item.gated) {
       action = '<span class="muted">Gated</span>';
     } else if ((getState().discoverSource === 'bt_index' || getState().discoverSource === 'pirateface') && item.repo && item.pirateface) {
-      action = `<button type="button" class="btn btn-sm btn-primary" data-discover-pf-repo="${esc(item.repo)}">${MAGNET_ICO} Download</button>`;
+      action = `<button type="button" class="btn btn-sm btn-row" data-discover-pf-repo="${esc(item.repo)}">${MAGNET_ICO}Download</button>`;
     } else if (item.format === 'gguf') {
-      action = `<button type="button" class="btn btn-sm" data-discover-inspect="${esc(item.repo)}">Files…</button>`;
+      action = `<button type="button" class="btn btn-sm btn-row" data-discover-inspect="${esc(item.repo)}">Files…</button>`;
     } else if (item.repo) {
-      action = `<button type="button" class="btn btn-sm btn-primary" data-discover-pull="${esc(item.repo)}">↓ Download</button>`;
+      action = `<button type="button" class="btn btn-sm btn-row" data-discover-pull="${esc(item.repo)}">${icon('download')}Download</button>`;
     } else {
       action = '—';
     }
@@ -475,7 +476,7 @@ export function renderDiscover() {
 
   $('discover-empty').hidden = rows.length > 0;
   if (!rows.length) {
-    $('discover-empty').innerHTML = getState().discoverLoading
+    into($('discover-empty')).html = getState().discoverLoading
       ? '<p>Loading available models…</p>'
       : '<p>No models found. Try another search term, change filters, or paste any Hugging Face <code>org/repo</code> id.</p>';
   }

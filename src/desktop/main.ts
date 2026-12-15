@@ -13,7 +13,7 @@
 //
 // No top-level await here: Playwright's Electron loader deadlocks on it.
 
-import { app, powerMonitor, powerSaveBlocker } from 'electron';
+import { app, powerMonitor, powerSaveBlocker, shell } from 'electron';
 
 import { startApp } from '../server/app.ts';
 import { APP_USER_MODEL_ID, ICON, IN_BACKGROUND, PORT, POWER_EVENTS, startsHidden } from './lifecycle/environment.ts';
@@ -25,6 +25,9 @@ import { createShellBridge } from './system/shell-bridge.ts';
 import { AppUpdates } from './updates/app-updates.ts';
 import { MainWindow } from './window/main-window.ts';
 import { log } from '../server/core/logger.ts';
+
+// Where Help › Documentation and the About panel point: the project's front page.
+const DOCS_URL = 'https://github.com/bradAGI/uswarm#readme';
 
 guardBrokenStdio();
 keepRendererAwake(app);
@@ -81,12 +84,15 @@ async function run() {
     openWindow();
   });
 
+  app.setAboutPanelOptions({ applicationName: 'µSwarm', applicationVersion: app.getVersion(), website: DOCS_URL, iconPath: ICON });
   tray = createAppMenus(facade, {
     openWindow,
     toggleSharing: () => facade.toggleSharing(),
     checkForUpdates: () => updates.check(),
     restartToUpdate: () => shutdown.installUpdate(),
     quit: () => app.quit(),
+    openDocs: () => shell.openExternal(DOCS_URL),
+    showAbout: () => app.showAboutPanel(),
   });
   // A packaged app carries its icon; run from source, macOS would show Electron's.
   if (process.platform === 'darwin' && IN_BACKGROUND) app.setActivationPolicy('accessory');

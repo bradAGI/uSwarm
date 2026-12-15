@@ -14,6 +14,7 @@ import { getState, update } from '../../store/store.ts';
 import { selectChatModel } from '../chat/model-picker.ts';
 import { copyText } from '../../components/copy-button.ts';
 import { wireTablistKeys } from '../../components/tabs.ts';
+import { icon } from '../../components/icon.ts';
 import { $, drawnParts, part } from '../../components/dom.ts';
 import { openDiscover } from '../discover/discover-list.ts';
 import { renderNetworkFilters } from './network-filters.ts';
@@ -22,6 +23,7 @@ import { AS_SOME_CREDITS } from '../settings/setting-readers.ts';
 import { showSettingsSection } from '../settings/settings-form.ts';
 import { MODEL_FILTERS, modelsPaneControl, switchView } from '../shell/sidebar.ts';
 import { BYTES_PER_GB, licenseName, PRICE_PARTS, quantText } from './model-facts.ts';
+import { numberIn, setPerModel, typedPrice } from './model-entries.ts';
 import { leastBits, MODEL_TABS, selectedRow } from './model-pane.ts';
 import {
   commonText, nameText, openListings, renderModelColumns, renderModelFilters, rowRunsOn,
@@ -30,6 +32,8 @@ import {
 import { canChatRow, showRowMenu, toggleRowSharing } from './row-menu.ts';
 import { loadStarter, needsStarter, pullStarterModel, starterAction, starterPanel } from './starter.ts';
 import { parseMbpsToBps, promptTorrentLimits, saveTorrentLimit, setModelSeeding } from './torrent-limits.ts';
+
+const GET_MODELS_ICON = icon('download');
 
 export function renderModelsAlert() {
   const modErr = getState().node.moderation.error && (getState().modelFilter === 'attention' || getState().modelFilter === 'all' || getState().modelFilter === 'local');
@@ -51,11 +55,17 @@ function renderModelsNote() {
 // What the list says when no model is in it, by the filter chosen.
 function noModels() {
   if (getState().modelFilter === 'network' && getState().catalog.length) return '<p><strong>No network models match these filters.</strong></p><p>Try resetting a filter above to see all available models from peers.</p>';
-  if (getState().modelsQuery.trim()) return '<p><strong>No models match this search.</strong></p><p>Clear the search box or pull a new model from <button type="button" class="btn btn-sm" id="starter-pull-hf">↓ Get Models</button>.</p>';
+  if (getState().modelsQuery.trim()) return `<p><strong>No models match this search.</strong></p><p>Clear the search box or pull a new model from <button type="button" class="btn btn-sm" id="starter-pull-hf">${GET_MODELS_ICON}Get Models</button>.</p>`;
   if (needsStarter()) return starterPanel();
   if (getState().modelFilter === 'attention') return '<p><strong>Nothing needs your attention.</strong></p>';
-  if (getState().modelFilter === 'network') return '<p><strong>No peers are serving models on the network yet.</strong></p><p>Models shared by connected peers appear here automatically — or pull models directly from <button type="button" class="btn btn-sm" id="starter-pull-hf">↓ Get Models</button>.</p>';
-  return '<p><strong>No models on this device yet.</strong></p><p>Download a verified model from <button type="button" class="btn btn-sm" id="starter-pull-hf">↓ Get Models</button> or connect a local engine in Settings.</p>';
+  if (getState().modelFilter === 'network') {
+    // Peers that serve only models this device holds already are listed under On this device.
+    const local = new Set(getState().node.engines.flatMap(engine => engine.models.map(model => model.name)));
+    const servedHere = new Set(getState().node.peers.flatMap(peer => peer.models ?? []).filter(name => local.has(name)));
+    if (getState().node.peers.length && servedHere.size) return `<p><strong>Peers serve only models you already have (${esc(servedHere.size)}).</strong></p><p>Those are under On this device, with the peers that serve them. Models you don't have appear here once a peer shares one.</p>`;
+    return `<p><strong>No peers are serving models on the network yet.</strong></p><p>Models shared by connected peers appear here automatically — or find one in <button type="button" class="btn btn-sm" id="starter-pull-hf">${GET_MODELS_ICON}Get Models</button>.</p>`;
+  }
+  return `<p><strong>No models on this device yet.</strong></p><p>Download a verified model from <button type="button" class="btn btn-sm" id="starter-pull-hf">${GET_MODELS_ICON}Get Models</button> or connect a local engine in Settings.</p>`;
 }
 
 function matchesModelsQuery(row, q) {
@@ -116,8 +126,9 @@ export function renderModels() {
   // Keep the unified table header, toolbar, and bottom inspector consistent across
   // Library / On this device / On the network even when empty — only hide them for full-width first-run setup.
   $('models-table').hidden = isStarter;
-  $('models-splitter').hidden = isStarter;
-  $('models-pane').hidden = isStarter;
+  // The detail pane waits until there is a model to show.
+  $('models-splitter').hidden = isStarter || rows.length === 0;
+  $('models-pane').hidden = isStarter || rows.length === 0;
   $('chat-selected').hidden = isStarter;
   renderModelSelection();
 }
@@ -160,48 +171,6 @@ export async function saveSharing(control, patch) {
   }
 }
 export const shareModels = (control, names) => saveSharing(control, { shared_models: names });
-// Saves one model's entry in a per-model setting from its fields in the details pane: `entry`
-// is what the fields say, or undefined when they are empty, which removes the entry.
-async function setPerModel(button, setting, fields, name, entry, invalid?: string) {
-  const values = { ...getState().node.settings[setting] };
-  if (entry === undefined) delete values[name];
-  else values[name] = entry;
-  const container = button.closest('dd');
-  container?.querySelectorAll('.saved-pill, .inline-err').forEach(el => el.remove());
-  button.disabled = true;
-  try {
-    await saveSettings({ [setting]: values });
-    for (const field of fields) field.removeAttribute('aria-invalid');
-    const freshBtn = $('model-pane').querySelector(`[data-set-${setting === 'model_base_prices' ? 'price' : setting === 'model_sizes' ? 'size' : setting === 'model_sources' ? 'source' : 'quantization'}]`);
-    const pill = document.createElement('span');
-    pill.className = 'saved-pill';
-    pill.textContent = '✓ Saved';
-    freshBtn?.insertAdjacentElement('afterend', pill);
-    setTimeout(() => pill.remove(), 2200);
-  } catch (err) {
-    const message = (err.errors && invalid) || Object.values(err.errors ?? {}).join('; ') || err.message;
-    for (const field of fields) {
-      field.setAttribute('aria-invalid', 'true');
-      field.title = message;
-    }
-    const note = document.createElement('span');
-    note.className = 'inline-err';
-    note.textContent = message;
-    button.closest('.inline')?.insertAdjacentElement('afterend', note);
-  } finally {
-    button.disabled = false;
-  }
-}
-// The number in a field, or undefined for an empty one. Thousands separators are read past.
-const numberIn = field => (field.value.trim() ? Number(field.value.replace(/[,\s_]/g, '')) : undefined);
-
-// The price the owner typed for a model, each part in credits per million tokens and read as base
-// units: the parts filled in, or undefined when neither is. A part that is no amount of credits is
-// sent as typed, for the node to refuse.
-function typedPrice(fields) {
-  const parts = PRICE_PARTS.map(([part], i) => [part, fields[i].value.trim()]).filter(([, text]) => text).map(([part, text]) => [part, creditsTyped(text)]);
-  return parts.length ? Object.fromEntries(parts) : undefined;
-}
 export async function modelDownloadAction(endpoint, modelId, button, extra = {}) {
   update({ modelsError: '' });
   if (button) button.disabled = true;

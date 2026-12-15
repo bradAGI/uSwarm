@@ -1,6 +1,6 @@
-/* The status bar along the bottom of the window (22px desktop chrome). */
+/* The status bar along the bottom of the window: one line of 24-pixel cells. */
 @layer components {
-  #statusbar { grid-column: 1 / -1; display: flex; align-items: center; height: 22px; background: var(--bg-base); border-top: 1px solid var(--border); font: 500 var(--text-11) var(--mono); color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+  #statusbar { grid-column: 1 / -1; display: flex; align-items: center; height: 25px; background: var(--bg-base); border-top: 1px solid var(--border); font: 500 var(--text-11) var(--mono); color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
   #statusbar::-webkit-scrollbar { display: none; }
   #statusbar > span, #statusbar > button { display: flex; align-items: center; gap: 5px; height: 100%; padding: 0 9px; border: 0; border-right: 1px solid var(--border); background: none; font: inherit; color: inherit; white-space: nowrap; }
   #statusbar > button { cursor: pointer; }
@@ -19,4 +19,13 @@
   #sharing-state:not([data-state="active"]) { color: var(--orange); }
   #sharing-state[data-state="halted"] { color: var(--red); font-weight: 600; }
   .standing[data-tone="err"] { color: var(--red); }
+  #self-id { min-width: 0; flex: 0 1 auto; }
+  #self-id-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  /* A phone-sized window keeps the peers, sharing and this node's id; the ratio, engines and
+     payments are a click away in Activity and Settings. Nothing scrolls sideways. */
+  @media (max-width: 600px) {
+    #statusbar { overflow: hidden; }
+    #statusbar > :is(#ratio, #engine-count, #payments-state, #live-transfers) { display: none; }
+    #statusbar > #sharing-state { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+  }
 }

@@ -1,11 +1,11 @@
 /* The Get Models view (Discover). */
 @layer views {
-  #discover-search { flex: 1 1 140px; min-width: 110px; max-width: 210px; }
-  #discover-table th.col-action, #discover-table td.col-action { width: 120px; }
-  #discover-table td.col-action .btn { width: 100%; justify-content: center; }
-  #discover-table tbody tr:not([aria-selected="true"]) td.col-action .btn:not(.btn-primary) { border-color: var(--border-active); color: var(--text-primary); }
-  #discover-table tbody tr:not([aria-selected="true"]) .btn-primary { background: none; border-color: var(--accent); color: var(--accent); }
-  #discover-table tbody tr:not([aria-selected="true"]) .btn-primary:hover { background: var(--accent-glow); border-color: var(--accent); }
+  .toolbar-search { display: inline-flex; align-items: center; gap: var(--space-2); flex: 1 1 200px; max-width: 360px; min-width: 0; }
+  #discover-search { flex: 1 1 auto; min-width: 0; height: 28px; }
+  #discover-table th.col-action, #discover-table td.col-action { width: 1%; }
+  /* The sort select stands in for the column headers only where they are hidden (a phone-sized window). */
+  .discover-sort { display: none; }
+  @media (max-width: 600px) { .discover-sort { display: inline-flex; } }
   #discover-detail td .btn-primary { background: none; border-color: var(--accent); color: var(--accent); }
   #discover-detail td .btn-primary:hover { background: var(--select); border-color: var(--select); color: var(--on-accent); }
 }

@@ -173,8 +173,8 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
 
   // Bug 3: Copy Peer ID in status bar and wait until the copied notice is over and the label drawn again — zero ReferenceError!
   await page.locator('#self-id').click();
-  await page.waitForFunction(() => document.getElementById('self-id').dataset.copying === '1');
-  await page.waitForFunction(() => !document.getElementById('self-id').dataset.copying);
+  await page.waitForFunction(() => document.getElementById('self-id-label').dataset.copying === '1');
+  await page.waitForFunction(() => !document.getElementById('self-id-label').dataset.copying);
   assert.deepEqual(pageErrors, [], `unexpected pageerrors after peer ID copy: ${pageErrors.join('; ')}`);
 
   // Bug 5 (Pass 1 + Pass 2): Negative Max tokens clamps immediately when closing Options and never blocks Send.

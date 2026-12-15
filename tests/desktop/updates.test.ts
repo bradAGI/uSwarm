@@ -288,7 +288,7 @@ test('UI prominently surfaces ready updates via top banner, toolbar CTA, and sta
   assert.equal(await page.locator('#update-banner-title').textContent(), 'µSwarm v3.2.0 is ready to install');
   assert.equal(await page.locator('#update-banner-notes').getAttribute('href'), 'https://github.com/bradAGI/uswarm/releases/tag/v3.2.0');
   assert.equal(await page.locator('#toolbar-update').isVisible(), true);
-  assert.equal(await page.locator('#toolbar-update').textContent(), '↻ Update to v3.2.0');
+  assert.equal(await page.locator('#toolbar-update').textContent(), 'Update to v3.2.0');
   assert.equal(await page.locator('#update-status').isVisible(), true);
   assert.equal(await page.locator('#update-status').textContent(), '↻ Update ready: v3.2.0');
 
