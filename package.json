@@ -42,6 +42,7 @@
     "test:starter": "node --test \"tests/docker/starter/*.test.ts\"",
     "docs:api:lint": "npx -y @redocly/cli@2.92.0 lint docs/openapi.yaml",
     "docs:api": "npx -y @redocly/cli@2.92.0 build-docs docs/openapi.yaml -o docs/api-reference.html",
+    "api:client": "node scripts/generate-api-client.ts",
     "typecheck": "tsc -p .",
     "dist": "electron-builder --publish never",
     "icons:tray": "electron scripts/make-tray-icons.ts"

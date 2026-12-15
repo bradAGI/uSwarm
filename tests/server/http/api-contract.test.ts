@@ -82,3 +82,11 @@ test('the node answers as its OpenAPI spec says, status and body', async t => {
   }
   assert.deepEqual(problems, []);
 });
+
+// The State schema, and NodeState with it (tests/packaging/node-state.test.ts), names every
+// property a real node's state has, and no other.
+test('the state has exactly the properties the State schema names', async t => {
+  const node = await startNode(t, ALONE);
+  const state = await (await fetch(`${node.url}/api/state`)).json();
+  assert.deepEqual(Object.keys(state).sort(), Object.keys(spec.components.schemas.State.properties).sort());
+});

@@ -1,93 +1,87 @@
-// The only code that asks the node for anything over plain HTTP. Every function sends one
-// request and resolves to the parsed JSON answer, or throws with the node's own message. No DOM.
-// Streams (the state the node pushes, a starter download, a chat reply) are in events.ts.
+// The only code that asks the node for anything over plain HTTP, through the typed client generated
+// from docs/openapi.yaml (src/shared/protocol/api-client.ts), at the page's own origin. Every
+// function sends one request and resolves to the parsed JSON answer, or throws ApiError with the
+// node's own message (and `errors`, the settings at fault in a refused change). No DOM. Streams
+// (the state the node pushes, a starter download, a chat reply) are in events.ts.
+import { ApiClient } from '../shared/protocol/api-client.ts';
+import type {
+  AcceptPaymentDisclosureBody, CancelModelDownloadBody, CreateApiKeyBody, CreateGroupBody, DeleteLocalModelBody, DismissModelDownloadBody,
+  DownloadModelBody, DownloadTorrentBody, DownloadTorrentLegacyBody, FindModelBody, GetWalletRecoveryKeyBody, InviteToGroupBody, JoinGroupBody,
+  LeaveGroupBody, PairClusterMachineBody, PickPathBody, PullFromHuggingFaceBody, RemoveFromGroupBody, RevokeApiKeyBody, ShareWithGroupBody,
+  StartManagedEngineBody, StartPipelineBody, SyncTorrentIndexBody, UpdateSettingsBody, WithdrawFromWalletBody,
+} from '../shared/protocol/api-client.ts';
 
-// One request to the node; the endpoint functions below are this with their method and path.
-export async function request(method: string, path: string, body?: unknown): Promise<any> {
-  const response = await fetch(path, {
-    method,
-    headers: body ? { 'Content-Type': 'application/json' } : {},
-    body: body && JSON.stringify(body),
-  });
-  let result = null;
-  try {
-    result = await response.json();
-  } catch {
-    if (!response.ok) throw new Error(`Request failed (${response.status})`);
-    return null;
-  }
-  if (!response.ok) throw Object.assign(new Error(result?.error?.message ?? `Request failed (${response.status})`), { errors: result?.error?.errors });
-  return result;
-}
+const api = new ApiClient();
 
 // --- The node, its settings and its engines ---
-export const fetchState = () => request('GET', '/api/state');
-export const refresh = () => request('POST', '/api/refresh', {});
-export const toggleSharing = () => request('POST', '/api/sharing/toggle', {});
-export const putSettings = patch => request('PUT', '/api/settings', patch);
-export const fetchEngines = () => request('GET', '/api/engines');
-export const installManagedEngine = () => request('POST', '/api/managed-engine/install', {});
-export const startManagedEngine = body => request('POST', '/api/managed-engine/start', body);
-export const stopManagedEngine = () => request('POST', '/api/managed-engine/stop', {});
-export const cancelManagedEngine = () => request('POST', '/api/managed-engine/cancel', {});
-export const uninstallManagedEngine = () => request('POST', '/api/managed-engine/uninstall', {});
-export const pickPath = body => request('POST', '/api/dialog/pick', body);
-export const checkUpdates = () => request('POST', '/api/updates/check', {});
-export const installUpdate = () => request('POST', '/api/updates/install', {});
-export const deleteExternalLink = id => request('DELETE', `/api/external-link?id=${encodeURIComponent(id)}`);
+export const fetchState = () => api.getState();
+export const refresh = () => api.refreshEngines();
+export const toggleSharing = () => api.toggleSharing();
+export const putSettings = (patch: UpdateSettingsBody) => api.updateSettings(patch);
+export const fetchEngines = () => api.detectEngines();
+export const installManagedEngine = () => api.installManagedEngine();
+export const startManagedEngine = (body: StartManagedEngineBody) => api.startManagedEngine(body);
+export const stopManagedEngine = () => api.stopManagedEngine();
+export const cancelManagedEngine = () => api.cancelManagedEngineInstall();
+export const uninstallManagedEngine = () => api.uninstallManagedEngine();
+// `kind` as a picker button names it in its data; the node reads any but `file` as `directory`.
+export const pickPath = (body: Omit<PickPathBody, 'kind'> & { kind?: string }) => api.pickPath(body as PickPathBody);
+export const checkUpdates = () => api.checkForUpdates();
+export const installUpdate = () => api.installUpdate();
+export const deleteExternalLink = (id: string) => api.clearExternalLink({ id });
 
 // --- A first model through Ollama (the pull itself streams: events.ts) ---
-export const fetchStarter = () => request('GET', '/api/starter');
-export const startStarter = () => request('POST', '/api/starter/start', {});
-export const cancelStarter = () => request('POST', '/api/starter/cancel', {});
+export const fetchStarter = () => api.getStarterStatus();
+export const startStarter = () => api.startStarterEngine();
+export const cancelStarter = () => api.cancelStarterPull();
 
 // --- Models ---
-export const deleteModel = body => request('POST', '/api/models/delete', body);
-export const findModels = body => request('POST', '/api/models/find', body);
-export const discoverModels = query => request('GET', `/api/models/discover?${query.toString()}`);
-export const fetchHfFiles = (repo, revision) => request('GET', `/api/models/hf-files?repo=${encodeURIComponent(repo)}&revision=${encodeURIComponent(revision)}`);
-export const downloadModel = body => request('POST', '/api/models/download', body);
-export const cancelModelDownload = body => request('POST', '/api/models/download/cancel', body);
-export const dismissModelDownload = body => request('POST', '/api/models/download/dismiss', body);
-export const pullHf = body => request('POST', '/api/models/pull-hf', body);
-export const fetchLocalModels = () => request('GET', '/api/local-models');
-export const btIndexDownload = body => request('POST', '/api/bt-index/download', body);
-export const btIndexSync = body => request('POST', '/api/bt-index/sync', body);
-export const pirateFaceDownload = body => request('POST', '/api/pirateface/download', body);
+export const deleteModel = (body: DeleteLocalModelBody) => api.deleteLocalModel(body);
+export const findModels = (body: FindModelBody) => api.findModel(body);
+export const discoverModels = (query: URLSearchParams) => api.discoverModels(Object.fromEntries(query));
+export const fetchHfFiles = (repo: string, revision: string) => api.listHuggingFaceFiles({ repo, revision });
+export const downloadModel = (body: DownloadModelBody) => api.downloadModel(body);
+export const cancelModelDownload = (body: CancelModelDownloadBody) => api.cancelModelDownload(body);
+export const dismissModelDownload = (body: DismissModelDownloadBody) => api.dismissModelDownload(body);
+export const pullHf = (body: PullFromHuggingFaceBody) => api.pullFromHuggingFace(body);
+export const fetchLocalModels = () => api.listLocalModelFiles();
+export const btIndexDownload = (body: DownloadTorrentBody) => api.downloadTorrent(body);
+export const btIndexSync = (body: SyncTorrentIndexBody) => api.syncTorrentIndex(body);
+export const pirateFaceDownload = (body: DownloadTorrentLegacyBody) => api.downloadTorrentLegacy(body);
 
 // --- Private groups (swarms) ---
-export const createGroup = body => request('POST', '/api/groups', body);
-export const joinGroup = body => request('POST', '/api/groups/join', body);
-export const inviteToGroup = body => request('POST', '/api/groups/invite', body);
-export const removeGroupMember = body => request('POST', '/api/groups/remove', body);
-export const leaveGroup = body => request('POST', '/api/groups/leave', body);
-export const putGroupModels = body => request('PUT', '/api/groups/models', body);
+export const createGroup = (body: CreateGroupBody) => api.createGroup(body);
+export const joinGroup = (body: JoinGroupBody) => api.joinGroup(body);
+export const inviteToGroup = (body: InviteToGroupBody) => api.inviteToGroup(body);
+export const removeGroupMember = (body: RemoveFromGroupBody) => api.removeFromGroup(body);
+export const leaveGroup = (body: LeaveGroupBody) => api.leaveGroup(body);
+export const putGroupModels = (body: ShareWithGroupBody) => api.shareWithGroup(body);
 
 // --- API keys for the keyed listener ---
-export const createApiKey = body => request('POST', '/api/keys', body);
-export const revokeApiKey = body => request('POST', '/api/keys/revoke', body);
+export const createApiKey = (body: CreateApiKeyBody) => api.createApiKey(body);
+export const revokeApiKey = (body: RevokeApiKeyBody) => api.revokeApiKey(body);
 
 // --- Activity ---
-// Where the activity of the last \`days\` days is offered as a CSV file to keep; a link, not a request.
-export const activityExportUrl = days => `/api/activity/export?days=${encodeURIComponent(days)}`;
+// Where the activity of the last `days` days is offered as a CSV file to keep; a link, not a request.
+export const activityExportUrl = (days: number) => api.url('exportActivity', { days });
 
 // --- The pipeline across the owner's machines ---
-export const startPipeline = body => request('POST', '/api/pipeline/start', body);
-export const stopPipeline = () => request('POST', '/api/pipeline/stop', {});
-export const installPipelineEnv = () => request('POST', '/api/pipeline/env/install', {});
-export const uninstallPipelineEnv = () => request('POST', '/api/pipeline/env/uninstall', {});
+export const startPipeline = (body: StartPipelineBody) => api.startPipeline(body);
+export const stopPipeline = () => api.stopPipeline();
+export const installPipelineEnv = () => api.installPipelineEnv();
+export const uninstallPipelineEnv = () => api.uninstallPipelineEnv();
 
 // --- A cluster of the owner's own machines ---
-export const startClusterPairing = () => request('POST', '/api/cluster/pairing', {});
-export const pairCluster = body => request('POST', '/api/cluster/pair', body);
-export const startCluster = () => request('POST', '/api/cluster/start', {});
-export const stopCluster = () => request('POST', '/api/cluster/stop', {});
+export const startClusterPairing = () => api.openClusterPairing();
+export const pairCluster = (body: PairClusterMachineBody) => api.pairClusterMachine(body);
+export const startCluster = () => api.startClusterEngine();
+export const stopCluster = () => api.stopClusterEngine();
 
 // --- Payments ---
-export const acceptPaymentDisclosure = body => request('POST', '/api/payments/disclosure', body);
-export const fetchWallet = () => request('GET', '/api/wallet');
-export const fetchBindingStatement = address => request('GET', `/api/wallet/binding-statement?address=${encodeURIComponent(address)}`);
-export const withdraw = body => request('POST', '/api/wallet/withdraw', body);
-export const fetchRecoveryKey = body => request('POST', '/api/wallet/recovery-key', body);
+export const acceptPaymentDisclosure = (body: AcceptPaymentDisclosureBody) => api.acceptPaymentDisclosure(body);
+export const fetchWallet = () => api.getWallet();
+export const fetchBindingStatement = (address: string) => api.getWalletBindingStatement({ address });
+export const withdraw = (body: WithdrawFromWalletBody) => api.withdrawFromWallet(body);
+export const fetchRecoveryKey = (body: GetWalletRecoveryKeyBody) => api.getWalletRecoveryKey(body);
 // The payments CSV, downloaded by a link rather than fetched.
-export const paymentsExportUrl = '/api/payments/export';
+export const paymentsExportUrl = api.url('exportPayments');

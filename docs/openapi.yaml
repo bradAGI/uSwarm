@@ -2627,12 +2627,17 @@ components:
     State:
       type: object
       description: |
-        Everything the page draws. Large and still growing; the main properties are listed and the
-        rest are allowed. Amounts of credit are base units.
+        Everything the page draws, as one object: the node's own engines and models, what peers
+        serve, peers and groups, credit, downloads, settings and the rest. Every property is
+        listed here and in `NodeState` (`src/shared/protocol/node-state.ts`), the type the node,
+        the page and the typed client share; each part may carry more fields than are named.
+        Amounts of credit are base units.
+      required: [peer_id, settings, engines, network_models, peers, totals, version]
       additionalProperties: true
       properties:
         peer_id: { $ref: '#/components/schemas/PeerId' }
         settings: { type: object, additionalProperties: true, description: 'The settings in force. `engine_keys` is left out and `payment_rpc_url` masked.' }
+        payments: { type: object, additionalProperties: true, description: 'Whether payments are accepted and made, the wallet''s address, payments awaiting an answer, the sanctions list and the payments disclosure.' }
         engines:
           type: array
           description: Each engine and its models, with `shared`, `shared_publicly`, `capabilities`, `license`, `price` and more.
@@ -2641,11 +2646,28 @@ components:
         network_listings: { type: array, items: { type: object, additionalProperties: true }, description: 'Copies of one model gathered by repository, with `listing_id`, `copies`, `price_range`.' }
         local_listings: { type: array, items: { type: object, additionalProperties: true }, description: 'The models on this device, gathered into listings by repository like `network_listings`.' }
         peers: { type: array, items: { type: object, additionalProperties: true }, description: 'Connected peers with `standing`, `credit`, `connection`, `found_by`.' }
-        route_sorts: { type: array, items: { type: string }, description: 'The values a request''s `provider.sort` can take.' }
+        groups: { type: array, items: { type: object, additionalProperties: true }, description: 'The private groups this node is in, each with its members (`peer_id`, `nickname`, `connected`, `is_self`) and the models it shares with them.' }
+        refused_peers: { type: integer, description: 'Connections refused from peers in none of this node''s groups while it is out of the public network.' }
+        totals: { type: object, additionalProperties: true, description: 'Credit served to peers and used from them over the ledger''s life (`served`, `used`), in base units.' }
         receipts_held: { type: integer, description: 'How many signed receipts this node holds.' }
+        unsigned_receipt_limit: { type: integer, description: 'How many receipts in a row a peer may leave unsigned before this node stops serving it.' }
+        route_sorts: { type: array, items: { type: string }, description: 'The values a request''s `provider.sort` can take.' }
+        leaderboard: { type: array, items: { type: object, additionalProperties: true }, description: 'Peers ranked by standing as this node sees it, this node included (`is_self`).' }
         activity: { type: object, additionalProperties: true, description: 'Activity rows by UTC day, peer and model over the last 90 days, and credit totals, for the Activity view.' }
-        downloads: { type: array, items: { type: object, additionalProperties: true }, description: 'Model downloads, peer-to-peer, Hugging Face and BitTorrent, running or finished.' }
-        api_keys: { type: object, additionalProperties: true, description: 'The keyed listener (`listener`) and every API key with its limits and usage (`keys`); never a key itself.' }
-        moderation: { type: object, additionalProperties: true, description: 'The content check: why the moderation model cannot be asked (`error`, or null), and refusals by category (`refusals`).' }
         wanted: { type: array, items: { type: object, additionalProperties: true }, description: 'Models asked for that nobody served, with where each could be fetched (`fetch`).' }
+        moderation: { type: object, additionalProperties: true, description: 'The content check: why the moderation model cannot be asked (`error`, or null), and refusals by category (`refusals`).' }
+        sharing: { type: object, additionalProperties: true, description: 'Whether peers are served now (`status`) and the owner''s override of the sharing rules (`override`, or null).' }
+        transfers: { type: array, items: { type: object, additionalProperties: true }, description: 'Requests in flight: those served for peers (`serving`) and those asked of peers (`asking`), with their speed.' }
+        downloads: { type: array, items: { type: object, additionalProperties: true }, description: 'Model downloads, peer-to-peer, Hugging Face and BitTorrent, running or finished.' }
+        pirateface: { type: [object, 'null'], additionalProperties: true, description: 'The BitTorrent magnet index: its status, size and seeding; null without the BitTorrent engine.' }
+        pirateface_counts: { type: [object, 'null'], additionalProperties: true, description: 'Live seeder and leecher counts from the DHT for the index''s torrents; null without the BitTorrent engine.' }
+        pending_link: { type: [object, 'null'], additionalProperties: true, description: 'A link the operating system handed over (`receiveExternalLink`) waiting for the owner, or null.' }
+        models_dir: { type: [string, 'null'], description: 'The folder downloads go to and the library is read from; null when downloads are off.' }
+        seeded_models: { type: array, items: { type: object, additionalProperties: true }, description: 'Model files in the library that no engine serves, with whether and how each is seeded.' }
+        swarm_models: { type: array, items: { type: object, additionalProperties: true }, description: 'Models seeders announce on the DHT or Nostr that no connected peer offers for download.' }
+        managed_engine: { type: [object, 'null'], additionalProperties: true, description: 'The managed `llama-server`: whether it is installed and running, on which model, and its progress; null without it.' }
+        cluster: { type: object, additionalProperties: true, description: 'The llama.cpp RPC cluster of the owner''s machines: interfaces, paired machines, helpers and the engine''s status.' }
+        pipeline: { type: [object, 'null'], additionalProperties: true, description: 'The pipeline-parallel GPU swarm: its status, model, helpers and runtime; null without it.' }
+        api_keys: { type: object, additionalProperties: true, description: 'The keyed listener (`listener`) and every API key with its limits and usage (`keys`); never a key itself.' }
+        version: { type: string, description: 'The version of µSwarm this node runs.' }
         shell: { type: [object, 'null'], additionalProperties: true, description: 'Desktop app details; `null` for a CLI node.' }

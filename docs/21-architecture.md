@@ -35,6 +35,7 @@ below adopts it).
 |---|---|---|
 | [Parse, don't validate](https://lexi-lambda.github.io/blog/2019/11/05/parse-don-t-validate/) | Every message, request and receipt from outside is normalized into a typed value at the boundary (`protocol.ts`, `PeerMessage`) | In use |
 | [Contract-first API](https://learn.openapis.org/) with [contract tests](https://martinfowler.com/bliki/ContractTest.html) | `docs/openapi.yaml`, its lint and quality tests, and `api-contract.test.ts` holding real answers to it | In use |
+| Generated client | `src/shared/protocol/api-client.ts`, written from `openapi.yaml` by `scripts/generate-api-client.ts` and committed; a test fails while the two differ | In use |
 | [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457) | One error body for the node's own `/api/*` routes, with a stable `code`; `/v1/*` keeps OpenAI's and Anthropic's shapes | In use |
 | Typed error hierarchy | One `UswarmError` base with `status`, `code` and `details`, which every error class extends | In use |
 | [Idempotent receiver](https://www.enterpriseintegrationpatterns.com/patterns/messaging/IdempotentReceiver.html) | A repeated payment or payment query is answered from the journal, so settlement is credited once | In use |
@@ -154,6 +155,8 @@ routes of the control listener in one 679-line file.
 | `src/server/http/problem-details.ts` | RFC 9457 bodies for `/api/*`; `/v1/*` keeps OpenAI's and Anthropic's error shapes | B2 |
 | `src/server/system/release-download.ts` | One GitHub release download with its SHA-256 check, for the managed engine and the GPU runtime | B0 |
 | `src/server/facade/node-facade.ts` | Typed events (peer, engine, download, request served) beside `changed`; typed parameters and `NodeState` | B5, SDK-3 |
+| `src/shared/protocol/node-state.ts` | `NodeState`, the state `GET /api/state` answers, typed once for the node, the page and the client | SDK-3 |
+| `src/shared/protocol/api-client.ts` | The one typed client of the HTTP API, generated from `openapi.yaml`, used by the CLI and the page | SDK-2 |
 
 ## The plan
 
@@ -271,8 +274,8 @@ Every item of the plan and the December 2026 reviews, by area. A ticked item is 
 - [x] `GET /metrics` named by OpenTelemetry's conventions (`http/node-metrics.ts`)
 
 **Also from the gap report**
-- [ ] One typed client for the HTTP API, generated from `openapi.yaml`, used by the CLI and the page (SDK-2)
-- [ ] Typed `NodeFacade` parameters and a shared `NodeState` (SDK-3)
+- [x] One typed client for the HTTP API, generated from `openapi.yaml`, used by the CLI and the page (SDK-2): `shared/protocol/api-client.ts`, written by `npm run api:client`, held to the spec by `tests/packaging/api-client.test.ts`
+- [x] Typed `NodeFacade` parameters and a shared `NodeState` (SDK-3): `shared/protocol/node-state.ts`, whose keys `tests/packaging/node-state.test.ts` holds to the spec's `State`, and the spec's to a real node's in `api-contract.test.ts`
 - [x] The CLI's `config`, `models`, `keys` and `doctor` commands (CLI-1 to CLI-4)
 - [ ] A fake engine and relay so `npm test` passes on any machine (X-2)
 - [x] The installer installs as `uswarm` and migrates `sidecar` installs (X-1)
@@ -389,7 +392,7 @@ the plan still changes. "Keep" means it already fits.
 
 | File | Layer | Pattern | Change |
 |---|---|---|---|
-| `client.ts` | Page: gateway | Gateway (API client) | Becomes the shared typed client (SDK-2) |
+| `client.ts` | Page: gateway | Gateway (API client) | Calls through the shared typed client, `shared/protocol/api-client.ts` (done, SDK-2) |
 | `events.ts` | Page: gateway | Subscription (server-sent events) | Typed events (API-2) |
 
 ### `src/page/components/`
@@ -561,7 +564,7 @@ One folder per screen, named as the sidebar names it; no file at the top of the 
 | `commands/doctor-command.ts` | Driving adapter | Command (`uswarm doctor`) | Keep |
 | `commands/keys-command.ts` | Driving adapter | Command (`uswarm keys`) | Keep |
 | `commands/models-command.ts` | Driving adapter | Command (`uswarm models`) | Keep |
-| `node-client.ts` | Driving adapter | Gateway (API client) | Replaced by the shared typed client (SDK-2) |
+| `node-client.ts` | Driving adapter | Gateway (API client) | Calls through the shared typed client and words its failures for the command line (done, SDK-2) |
 | `start-options.ts` | Driving adapter | Command (one object per CLI command) | Keep |
 | `terminal-style.ts` | Driving adapter | Presentation helper | Keep |
 
@@ -613,7 +616,7 @@ One folder per screen, named as the sidebar names it; no file at the top of the 
 | `chat-error.ts` | Application layer | Typed error | Extends `UswarmError` (done, B2) |
 | `feature-unavailable-error.ts` | Application layer | Typed error | Extends `UswarmError` (done, B2) |
 | `model-id-pattern.ts` | Application layer | Value object helper | Keep |
-| `node-facade.ts` | Application layer | Facade (the core's one door) | Errors extend a shared `UswarmError` (done, B2) |
+| `node-facade.ts` | Application layer | Facade (the core's one door) | Errors extend a shared `UswarmError` (done, B2); typed parameters, and `state()` is `NodeState` (done, SDK-3) |
 
 ### `src/server/facade/services/`
 
@@ -632,7 +635,7 @@ One folder per screen, named as the sidebar names it; no file at the top of the 
 | `seeding-service.ts` | Application layer | Application service (one use case group each) | Typed parameters (SDK-3); no HTTP types |
 | `settings-service.ts` | Application layer | Application service (one use case group each) | Typed parameters (SDK-3); no HTTP types |
 | `starter-service.ts` | Application layer | Application service (one use case group each) | Typed parameters (SDK-3); no HTTP types |
-| `state-assembler.ts` | Application layer | Application service (one use case group each) | Typed parameters (SDK-3); no HTTP types |
+| `state-assembler.ts` | Application layer | Application service (one use case group each) | `state()` builds a `NodeState` (done, SDK-3); no HTTP types |
 
 ### `src/server/http/`
 
@@ -844,8 +847,10 @@ One folder per screen, named as the sidebar names it; no file at the top of the 
 
 | File | Layer | Pattern | Change |
 |---|---|---|---|
+| `api-client.ts` | Shared contract | Generated client (Gateway), from `docs/openapi.yaml` | New (SDK-2): regenerate with `npm run api:client`, never edit |
 | `identity.ts` | Shared contract | Cryptographic identity | Keep |
 | `inference-request.ts` | Shared contract | Wire contract: the inference request and routing (DTOs + validators) | Keep |
+| `node-state.ts` | Shared contract | DTO (the node's state) | New (SDK-3) |
 | `payment-wire.ts` | Shared contract | Wire contract: DTOs + validators ("parse, don't validate") | Keep |
 | `protocol.ts` | Shared contract | Wire contract: DTOs + validators | Keep; the inference request and routing are in `inference-request.ts` (done) |
 | `sse-events.ts` | Shared contract | Stream parser | Keep |

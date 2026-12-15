@@ -128,6 +128,8 @@ export const STATIC_FILES = {
   '/shared/models/model-status.ts': ['src/shared/models/model-status.ts', 'text/javascript; charset=utf-8'],
   '/shared/ui/model-view.ts': ['src/shared/ui/model-view.ts', 'text/javascript; charset=utf-8'],
   '/shared/economy/money.ts': ['src/shared/economy/money.ts', 'text/javascript; charset=utf-8'],
+  '/shared/protocol/api-client.ts': ['src/shared/protocol/api-client.ts', 'text/javascript; charset=utf-8'],
+  '/shared/protocol/node-state.ts': ['src/shared/protocol/node-state.ts', 'text/javascript; charset=utf-8'],
   '/shared/protocol/sse-events.ts': ['src/shared/protocol/sse-events.ts', 'text/javascript; charset=utf-8'],
   '/shared/ui/table-sort.ts': ['src/shared/ui/table-sort.ts', 'text/javascript; charset=utf-8'],
 };

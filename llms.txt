@@ -7,6 +7,7 @@ Key facts for working with this repository:
 - Node.js 22.18+, ES modules, no build step: `.ts` files run by type stripping (TypeScript 7, `npm run typecheck`). `npm start` runs the CLI node (UI and API on :8000); `npm run desktop` runs the Electron app (:47600).
 - Layout: `src/server/` (the node, in domain folders), `src/shared/` (pure logic shared with the page: `protocol/`, `economy/`, `models/`, `ui/`), `src/page/` (the page: `lib/`, `node-api/`, `store/`, `components/`, `views/` with a folder per screen, and its stylesheets in `styles/`), `src/desktop/` (Electron shell), `workers/pipeline/` (Python GPU workers), `tests/` (node:test suites laid out like `src/`).
 - Conventions: a file is named after its main export in kebab-case, error classes end in `Error`, exports are named. Strings that cross the wire or derive keys (`sidecar_v9`, `'sidecar iroh key'`) never change.
+- One typed client for the HTTP API, `src/shared/protocol/api-client.ts` (`ApiClient`, a method per `operationId`), is generated from `docs/openapi.yaml` by `npm run api:client` and committed; the state it and the node share is `NodeState` in `src/shared/protocol/node-state.ts`.
 - `AGENTS.md` is the one guide for coding agents: commands, what to keep in step with each change, structure and naming, and the invariants every change must keep (billing, receipts, routing, licenses, privacy). `CLAUDE.md` and `GEMINI.md` only load it. Read it before changing behaviour.
 
 ## Docs

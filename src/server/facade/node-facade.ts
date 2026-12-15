@@ -20,9 +20,118 @@ import { StateAssembler } from './services/state-assembler.ts';
 import { downloadWatcher } from './node-events.ts';
 import type { NodeEvents } from './node-events.ts';
 import { log } from '../core/logger.ts';
+import type { NodeState } from '../../shared/protocol/node-state.ts';
+import type { InferenceRequest, Route } from '../../shared/protocol/inference-request.ts';
+import type { Accounting } from '../economy/accounting.ts';
+import type { ApiKeys } from '../http/api-keys.ts';
+import type { Cashier } from '../payments/cashier.ts';
+import type { Cluster } from '../cluster/cluster.ts';
+import type { EngineRegistry } from '../engines/engine-registry.ts';
+import type { Groups } from '../network/groups.ts';
+import type { Identity } from '../network/load-or-create-identity.ts';
+import type { KeyListener } from '../http/key-listener.ts';
+import type { LoadedModels } from '../engines/loaded-models.ts';
+import type { ManagedEngine } from '../engines/managed-engine.ts';
+import type { ModelLibrary } from '../models/model-library.ts';
+import type { ModelTransfers } from '../transfer/model-transfers.ts';
+import type { NodeShell } from '../system/node-shell.ts';
+import type { PeerNetwork } from '../network/peer-network.ts';
+import type { PipelineCluster } from '../pipeline/pipeline-cluster.ts';
+import type { SettingsStore } from '../config/settings-store.ts';
+import type { SharingGate } from '../network/sharing-gate.ts';
+import type { Starter } from '../engines/starter.ts';
+import type { TorrentIndex } from '../transfer/torrent/torrent-index.ts';
+import type { createModerator } from '../safety/moderation.ts';
 
 export { ChatError } from './chat-error.ts';
 export { CHAT_MODES, INSUFFICIENT_CREDIT } from './services/inference-service.ts';
+
+// What src/server/app.ts hands the facade: every part of the node it speaks for. Those a node can
+// run without are null; `shell` is null for a node on its own.
+interface NodeFacadeParts {
+  identity: Identity;
+  settings: SettingsStore;
+  accounting: Accounting;
+  registry: EngineRegistry;
+  network: PeerNetwork;
+  moderator: ReturnType<typeof createModerator>;
+  licenses: (model: Record<string, any>) => Record<string, any>;
+  starter: Starter;
+  sharing: SharingGate;
+  cashier: Cashier;
+  cluster: Cluster;
+  pipeline?: PipelineCluster | null;
+  groups: Groups;
+  loaded: LoadedModels;
+  apiKeys: ApiKeys;
+  keyListener: KeyListener;
+  transfers?: ModelTransfers | null;
+  library?: ModelLibrary | null;
+  managedEngine?: ManagedEngine | null;
+  torrentIndex?: TorrentIndex | null;
+  hubUrl?: string;
+  shell?: NodeShell | null;
+}
+
+// A request to answer (`infer`, `inferForKey`): the model asked for (an id, a name or `hf:<repo>`;
+// the first local model without one), the request itself, where it may go (`mode`), the client's
+// routing, and what to call with each piece of the reply. Aborting `signal` stops the reply.
+interface InferOptions {
+  model?: string;
+  request: InferenceRequest;
+  mode?: string;
+  route?: Route;
+  mayPay?: boolean;
+  onDelta?: (delta: Record<string, any>, modelName?: string) => void;
+  signal?: AbortSignal;
+}
+
+// An API key as `apiKey(secret)` finds it.
+type ApiKey = ReturnType<ApiKeys['authenticate']>;
+
+// The limits a new API key is made with, each optional (src/server/http/api-keys.ts).
+interface ApiKeyLimits {
+  requests_per_minute?: number | null;
+  tokens_per_day?: number | null;
+  max_price_per_million?: number | null;
+  models?: string[] | null;
+}
+
+// What the native file picker asks for (`pickPath`).
+interface PickPathOptions {
+  kind?: 'directory' | 'file';
+  title?: string;
+  defaultPath?: string;
+  extensions?: string[];
+}
+
+// A search of the swarm, the BitTorrent index and Hugging Face (`discoverModels`).
+interface DiscoverOptions {
+  query?: string;
+  format?: string;
+  source?: string;
+  sort?: string;
+  direction?: string;
+  limit?: number;
+  offset?: number;
+  signal?: AbortSignal | null;
+}
+
+// A pull of a Hugging Face repository (`pullFromHuggingFace`).
+interface HuggingFacePull {
+  repo?: string;
+  revision?: string;
+  file?: string | null;
+  autoStart?: boolean;
+  autoShare?: boolean;
+}
+
+// A starter model's download (`pullStarterModel`): whether to share it, and its progress.
+interface StarterPullOptions {
+  share?: boolean;
+  onProgress?: (progress: Record<string, any>) => void;
+  signal?: AbortSignal;
+}
 
 // The whole node behind one interface: engines on this device, the peer
 // network, settings and credits. Emits `changed` when its state does, and the typed events of
@@ -62,7 +171,7 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
   #shellService;
   #stateAssembler;
 
-  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, pipeline = null, groups, loaded, apiKeys, keyListener, transfers = null, library = null, managedEngine = null, torrentIndex = null, hubUrl = HUB_URL, shell }) {
+  constructor({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, pipeline = null, groups, loaded, apiKeys, keyListener, transfers = null, library = null, managedEngine = null, torrentIndex = null, hubUrl = HUB_URL, shell = null }: NodeFacadeParts) {
     super();
     this.#identity = identity;
     this.#registry = registry;
@@ -145,12 +254,12 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
   #pipelineEnginesChanged = () => this.refreshEngines().catch(e => log.error('[pipeline] could not list the engines again:', e));
   #managedEngineChanged = () => this.refreshEngines().catch(e => log.error('[managed-engine] could not list the engines again:', e));
 
-  get peerId() {
+  get peerId(): string {
     return this.#identity.peerId;
   }
 
   // Everything the page draws (src/server/facade/services/state-assembler.ts).
-  state() {
+  state(): NodeState {
     return this.#stateAssembler.state();
   }
 
@@ -189,7 +298,7 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
   }
 
   // The activity of the `days` days up to today as CSV, one row per day, peer and model.
-  activityCsv(days) {
+  activityCsv(days: number): string {
     return this.#activity.csv(days);
   }
 
@@ -213,11 +322,11 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
     return this.#shellService.installUpdate();
   }
 
-  detectEngines(ownPort) {
+  detectEngines(ownPort: number) {
     return this.#engines.detect(ownPort);
   }
 
-  pickPath(options) {
+  pickPath(options?: PickPathOptions) {
     return this.#shellService.pickPath(options);
   }
 
@@ -230,7 +339,7 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
     return this.#engines.refresh();
   }
 
-  updateSettings(patch) {
+  updateSettings(patch: Record<string, unknown>): Promise<NodeState> {
     return this.#settingsService.update(patch);
   }
 
@@ -240,68 +349,68 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
 
   // Private groups (src/server/network/groups.ts). Each change takes effect at once, for peers already
   // connected too; the page is told through `changed`, which the network passes on.
-  createGroup(name) {
+  createGroup(name: string) {
     return this.#groups.create(name);
   }
 
   // The invite that lets `peerId` join, which adds it to the group first.
-  inviteToGroup(groupId, peerId) {
+  inviteToGroup(groupId: string, peerId: string) {
     return this.#groups.invite(groupId, peerId);
   }
 
-  removeFromGroup(groupId, peerId) {
+  removeFromGroup(groupId: string, peerId: string) {
     return this.#groups.remove(groupId, peerId);
   }
 
-  joinGroup(invite) {
+  joinGroup(invite: string) {
     return this.#groups.join(invite);
   }
 
-  leaveGroup(groupId) {
+  leaveGroup(groupId: string) {
     return this.#groups.leave(groupId);
   }
 
   // The models offered to the group's members, by name as the engines report them. A model newly offered is asked whether it can chat.
-  async shareWithGroup(groupId, names) {
+  async shareWithGroup(groupId: string, names: string[]): Promise<void> {
     await this.#groups.share(groupId, names);
     this.#engines.modelsChanged();
   }
 
   // Answers a request from an engine on this device or from a peer (`InferenceService.infer`).
-  infer(options) {
+  infer(options: InferOptions) {
     return this.#inference.infer(options);
   }
 
   // The owner's key `secret` is, as `ApiKeys.authenticate` gives it. Throws ApiKeyError (401) for any other.
-  apiKey(secret) {
+  apiKey(secret: string): ApiKey {
     return this.#apiKeyService.authenticate(secret);
   }
 
   // Lets one request through `key` in, within its limits, before anything of it is read. Throws ApiKeyError (429) when over one.
-  admitKey(key) {
+  admitKey(key: ApiKey): void {
     this.#apiKeyService.admit(key);
   }
 
-  admitKeyRate(key) {
+  admitKeyRate(key: ApiKey): void {
     this.#apiKeyService.admitRate(key);
   }
 
   // The models a key may use, built directly without recomputing the full UI state snapshot.
-  modelsFor(key) {
+  modelsFor(key: ApiKey) {
     return this.#apiKeyService.modelsFor(key);
   }
 
   // Answers a request through an API key, within its limits (`InferenceService.inferForKey`).
-  inferForKey(key, options) {
+  inferForKey(key: ApiKey, options: InferOptions) {
     return this.#inference.inferForKey(key, options);
   }
 
   // Makes an API key. Resolves to { id, key }: the only time the key is ever shown.
-  createApiKey(name, limits) {
+  createApiKey(name: string, limits: ApiKeyLimits) {
     return this.#apiKeyService.create(name, limits);
   }
 
-  revokeApiKey(id) {
+  revokeApiKey(id: string) {
     return this.#apiKeyService.revoke(id);
   }
 
@@ -320,13 +429,13 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
   }
 
   // Records that the owner accepted the payments disclosure of `version`.
-  async acceptPaymentDisclosure(version) {
+  async acceptPaymentDisclosure(version: string): Promise<void> {
     await this.#cashier.acceptDisclosure(version);
     this.emit('changed');
   }
 
   // What a wallet at `address` signs to be the one this node is paid at.
-  walletBindingStatement(address) {
+  walletBindingStatement(address: string) {
     return this.#cashier.bindingStatement(address);
   }
 
@@ -336,7 +445,7 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
   }
 
   // Sends USDC from this node's own wallet to `to` (amount in base units).
-  withdrawFromWallet({ to, amount }) {
+  withdrawFromWallet({ to, amount }: { to: string; amount: string | number | bigint }) {
     return this.#cashier.withdraw({ to, amount });
   }
 
@@ -349,7 +458,7 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
   }
 
   // Downloads a starter model and serves it (`StarterService.pull`). Resolves to 'ready' or 'canceled'.
-  pullStarterModel(name, options) {
+  pullStarterModel(name: string, options: StarterPullOptions) {
     return this.#starterService.pull(name, options);
   }
 
@@ -358,60 +467,60 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
   }
 
   // Starts a verified multi-peer P2P download of a network model file, or a Hugging Face fallback.
-  downloadModel(modelId, options) {
+  downloadModel(modelId: string, options?: { allowHfFallback?: boolean }) {
     return this.#modelLibrary.downloadModel(modelId, options);
   }
 
   // Lists safe downloadable files in a Hugging Face repository, with their BitTorrent availability.
-  listHfFiles(repo, revision, options) {
+  listHfFiles(repo: string, revision?: string, options?: { signal?: AbortSignal }) {
     return this.#modelLibrary.listHfFiles(repo, revision, options);
   }
 
-  receiveExternalLink(rawUrl) {
+  receiveExternalLink(rawUrl: string) {
     return this.#links.receive(rawUrl);
   }
 
-  clearExternalLink(id) {
+  clearExternalLink(id?: string | null) {
     return this.#links.clear(id);
   }
 
   // Discovers models across the swarm, the BitTorrent index and Hugging Face (`ModelDiscoveryService.discover`).
-  discoverModels(options) {
+  discoverModels(options?: DiscoverOptions) {
     return this.#discovery.discover(options);
   }
 
   // Swarm-first Hugging Face pull (`ModelLibraryService.pullFromHuggingFace`).
-  pullFromHuggingFace(options) {
+  pullFromHuggingFace(options: HuggingFacePull) {
     return this.#modelLibrary.pullFromHuggingFace(options);
   }
 
   // Called when a download finishes; starts and shares it when the owner asked for "Download & Run".
-  onDownloadCompleted(dl) {
+  onDownloadCompleted(dl: Record<string, any>) {
     return this.#modelLibrary.onDownloadCompleted(dl);
   }
 
-  findModel(query) {
+  findModel(query: string) {
     return this.#modelLibrary.findModel(query);
   }
 
   // Permanently deletes a model file or folder strictly inside `models_dir` (`ModelLibraryService.deleteLocalModel`).
-  deleteLocalModel(options) {
+  deleteLocalModel(options: { modelId?: string | null; path?: string | null }) {
     return this.#modelLibrary.deleteLocalModel(options);
   }
 
-  syncPirateFace(options) {
+  syncPirateFace(options?: { force?: boolean }) {
     return this.#modelLibrary.syncPirateFace(options);
   }
 
-  downloadPirateFace(options) {
+  downloadPirateFace(options?: { repo?: string | null; magnet?: string | null; filename?: string | null }) {
     return this.#modelLibrary.downloadPirateFace(options);
   }
 
-  cancelDownload(modelId) {
+  cancelDownload(modelId: string) {
     return this.#modelLibrary.cancelDownload(modelId);
   }
 
-  dismissDownload(modelId) {
+  dismissDownload(modelId: string) {
     return this.#modelLibrary.dismissDownload(modelId);
   }
 
@@ -421,7 +530,7 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
   }
 
   // Pairs with the connected peer `peerId` by the code its page shows.
-  pairClusterMachine(peerId, code) {
+  pairClusterMachine(peerId: string, code: string) {
     return this.#clusterService.pairClusterMachine(peerId, code);
   }
 
@@ -433,7 +542,7 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
     return this.#clusterService.stopClusterEngine();
   }
 
-  startPipeline(opts) {
+  startPipeline(opts?: Parameters<PipelineCluster['start']>[0]) {
     return this.#clusterService.startPipeline(opts);
   }
 
@@ -454,7 +563,7 @@ export class NodeFacade extends EventEmitter<NodeEvents> {
     return this.#managedEngineService.install();
   }
 
-  startManagedEngine(modelPath) {
+  startManagedEngine(modelPath?: string | null) {
     return this.#managedEngineService.start(modelPath);
   }
 
