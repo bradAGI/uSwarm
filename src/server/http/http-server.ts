@@ -1,19 +1,22 @@
+// The node's HTTP server: the page's files, the control API under `/api/`, and the OpenAI and
+// Anthropic inference routes, behind the Host, origin and token checks; and the keyed listener.
 import { createServer } from 'node:http';
 import type { ServerResponse } from 'node:http';
 import { fileURLToPath } from 'node:url';
 
 import { ACTIVITY_PERIODS } from '../../shared/economy/activity.ts';
-import { InvalidRequestError } from '../../shared/protocol/protocol.ts';
+import { InvalidRequestError } from '../../shared/protocol/inference-request.ts';
 import * as anthropic from './anthropic-api.ts';
 import { ApiKeyError } from './api-keys.ts';
-import { ClusterError } from '../cluster/cluster.ts';
+import { ClusterError } from '../cluster/cluster-error.ts';
 import { GroupError } from '../network/groups.ts';
 import { ManagedEngineError } from '../engines/managed-engine.ts';
 import { TransferError } from '../transfer/transfer-error.ts';
 import * as openai from './openai-api.ts';
-import { readPageFile } from './page-files.ts';
-import { admitsControl, controlCookie, isControlToken, isLoopbackAddress } from './control-access.ts';
-import { PaymentError } from '../payments/payments.ts';
+import { readPageFile } from './read-page-file.ts';
+import { admitsControl, controlCookie, isControlToken } from './control-access.ts';
+import { isLoopbackAddress } from '../system/loopback.ts';
+import { PaymentError } from '../payments/payment-error.ts';
 import { InvalidSettingsError } from '../config/settings-store.ts';
 import { ChatError } from '../facade/node-facade.ts';
 import { StarterError } from '../engines/starter.ts';
@@ -157,7 +160,7 @@ const LOCAL_HOST_HEADER = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i;
 const MAX_SSE_CLIENTS = 32;
 const MAX_SSE_BACKLOG_BYTES = 2 * 1024 * 1024;
 const SSE_COALESCE_MS = 50;
-// Room for a request at its largest (MAX_REQUEST_BYTES in src/shared/protocol/protocol.ts) in any client's wording.
+// Room for a request at its largest (MAX_REQUEST_BYTES in src/shared/protocol/inference-request.ts) in any client's wording.
 export const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const WALLET_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 // An export is offered as a file to keep, under a name that says what it is.

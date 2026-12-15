@@ -4,16 +4,11 @@ import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { admitsControl, CONTROL_COOKIE, isLoopbackAddress, loadOrCreateControlToken } from '../../../src/server/http/control-access.ts';
+import { admitsControl, CONTROL_COOKIE, loadOrCreateControlToken } from '../../../src/server/http/control-access.ts';
 import { createHttpServer } from '../../../src/server/http/http-server.ts';
 
 const TOKEN = 'a'.repeat(43);
 const asked = (remoteAddress, headers = {}) => ({ socket: { remoteAddress }, headers }) as any;
-
-test('isLoopbackAddress knows this machine from the rest', () => {
-  for (const address of ['127.0.0.1', '127.8.9.10', '::1', '[::1]', '::ffff:127.0.0.1', 'localhost', 'LOCALHOST']) assert.equal(isLoopbackAddress(address), true, address);
-  for (const address of ['0.0.0.0', '::', '192.168.1.5', '172.17.0.1', '::ffff:10.0.0.1', '127.0.0.1.evil', '', undefined]) assert.equal(isLoopbackAddress(address), false, String(address));
-});
 
 test('admitsControl lets in this machine, and others only with the token', () => {
   assert.equal(admitsControl(asked('10.0.0.2'), null), true, 'no token: listening on loopback alone');

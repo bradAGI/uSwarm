@@ -5,7 +5,7 @@ import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { Reply } from '../../../src/shared/protocol/protocol.ts';
-import { Engine } from '../../../src/server/engines/engine-registry.ts';
+import { Engine } from '../../../src/server/engines/engine.ts';
 import { CATEGORIES, createModerator, loadBlockedTerms, parseVerdict } from '../../../src/server/safety/moderation.ts';
 import { ENGINES, scratchDir } from '../../support/helpers.ts';
 

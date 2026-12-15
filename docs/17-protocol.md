@@ -5,6 +5,7 @@ they exchange JSON frames. Each frame is preceded by its length as 4 bytes, big-
 most `MAX_FRAME_BYTES`, so frames arrive whole and in order. Everything here is in
 `src/shared/protocol/`:
 - `protocol.ts` holds the limits and the normalizers, and types every message as `PeerMessage`.
+- `inference-request.ts` reads the inference request a `request` message carries (the same shape every API route builds), with its limits.
 - `peer-wire.ts` holds the session that signs and checks frames.
 
 Every name on this page crosses the wire: the ALPN, the frame and message `type`s, and their fields.

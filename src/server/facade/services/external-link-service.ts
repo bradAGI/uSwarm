@@ -1,7 +1,9 @@
+// The `magnet:?` or `uswarm://model/...` link the operating system last handed the node, held
+// until the page acts on it or dismisses it.
 import { isRepoId } from '../../models/hf-snapshot.ts';
 import { TransferError } from '../../transfer/model-transfers.ts';
-import { parseRawMagnet } from '../../transfer/torrent-index.ts';
-import { allowsLiveDht } from './allows-live-dht.ts';
+import { parseRawMagnet } from '../../transfer/torrent/torrent-index.ts';
+import { allowsLiveDht } from '../../transfer/torrent/allows-live-dht.ts';
 
 // The link the operating system last handed this node (a `magnet:?` or a `uswarm://model/...`),
 // held until the page acts on it or dismisses it. `state` is the node's own; `changed` tells the page.

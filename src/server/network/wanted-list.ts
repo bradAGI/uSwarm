@@ -1,3 +1,5 @@
+// Demand nobody met (`WantedList`): models asked for here or by peers that no one served,
+// remembered for a day and told to peers in `wanted` messages.
 import { EventEmitter } from 'node:events';
 
 import { MAX_WANTED_MODELS } from '../../shared/protocol/protocol.ts';

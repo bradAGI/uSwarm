@@ -2,7 +2,7 @@
 
 Status: **complete.** This page is the record of the migration: what the checker found, the decisions taken and the order the work was done in. The rules it produced are in [AGENTS.md](../AGENTS.md), under "Structure and naming".
 
-Every file of the repository is TypeScript (346 `.ts` and `.mts` files in `src/`, `tests/` and `scripts/` on 2026-12-14), except the Python workers in `workers/`, `scripts/install.sh`, and the two three-line launchers in `tests/support/cluster/bin/` (a program found by name on PATH must have no extension, and Node strips types only from `.ts`; their code is in `tests/support/cluster/stand-ins/`). There is no build step: Node and Electron strip types at run time, and the node strips them from the page's files as it serves them (`src/server/http/page-files.ts`).
+Every file of the repository is TypeScript (346 `.ts` and `.mts` files in `src/`, `tests/` and `scripts/` on 2026-12-14), except the Python workers in `workers/`, `scripts/install.sh`, and the two three-line launchers in `tests/support/cluster/bin/` (a program found by name on PATH must have no extension, and Node strips types only from `.ts`; their code is in `tests/support/cluster/stand-ins/`). There is no build step: Node and Electron strip types at run time, and the node strips them from the page's files as it serves them (`src/server/http/read-page-file.ts`).
 
 `npm run typecheck` runs `tsc -p .` (TypeScript 7.0, see [23-typescript-version.md](23-typescript-version.md)) over `src/`, `tests/` and `scripts/`, emitting nothing. It reports zero errors, and CI's `typecheck` job (`.github/workflows/test.yml`) fails on any error. `allowJs` and `checkJs` are no longer set: there is no JavaScript left for them to check.
 
@@ -15,7 +15,7 @@ Folder names in sections 0 to 2 are those of the time. `server/`, `lib/`, `deskt
 | Phase 1, TypeScript 5.9 | 210 | 0 |
 | TypeScript 7.0 | 190 | 0 |
 | 18 `new Promise()` hints added (TS2810) | 172 | 1: `src/server/network/sharing-gate.ts` |
-| Batch 1: small standalone server modules | 172 | 11, all passing `--strict`: `sharing`, `payment-disclosure`, `payment-networks`, `moderation-terms`, `cluster-programs`, `identity-store`, `secret-box`, `remembered-peers`, `engine-paths`, `key-listener`, `loaded-models` |
+| Batch 1: small standalone server modules | 172 | 11, all passing `--strict`: `sharing`, `payment-disclosure`, `payment-networks`, `moderation-terms`, `cluster-programs`, `load-or-create-identity`, `secret-box`, `remembered-peers`, `engine-paths`, `key-listener`, `loaded-models` |
 | Oversized files split (transfer, facade, peer network, pipeline) | 124 | 11 |
 | Every file of `server/`, `desktop/`, `lib/` renamed to `.ts` (164 files) | 421 | 175 |
 | `new Promise()` JSDoc hints replaced by `new Promise<void>()` | 404 | 175 |
@@ -59,7 +59,7 @@ Default-mode errors by kind:
 
 **No real bug found among the likeliest candidates.** Every TS2554, TS2551, TS2349 and TS2722 was checked by hand. All are inference artefacts. The suspicious `next_tree_parents` is in fact sent by `workers/pipeline/stage_mlx.py:1542`, so it is a gap in the type the checker guessed, not a typo. Typing the wire replies (phase 2) removes this whole class of error.
 
-Hot spots, in order: `src/server/pipeline/pipeline-cluster.ts` (76), `src/server/payments/payments.ts` (18), `src/server/network/peer-network.ts` (12), `src/shared/protocol/protocol.ts` (10), `src/server/economy/accounting.ts` (8).
+Hot spots, in order: `src/server/pipeline/pipeline-cluster.ts` (76), the payments core (18; since split into `payment-provider.ts`, `payment-buyer.ts`, `payment-journal.ts` and `chain.ts`), `src/server/network/peer-network.ts` (12), `src/shared/protocol/protocol.ts` (10), `src/server/economy/accounting.ts` (8).
 
 ## 2. Names
 
@@ -88,7 +88,7 @@ These names fall into **four kinds, and they cannot all be renamed the same way:
    - Read the old key once, write the new one, and delete the old.
 4. **Internal identifiers. Renamed (done).**
    - The facade class `Sidecar` is now `NodeFacade` (`src/server/facade/node-facade.ts`), and `startSidecar` is `startApp` (`src/server/app.ts`).
-   - `PirateFaceManager` is `TorrentIndex` (`src/server/transfer/torrent-index.ts`). Its routes keep the alias `/api/bt-index/*` beside the deprecated `/api/pirateface/*`.
+   - `PirateFaceManager` is `TorrentIndex` (`src/server/transfer/torrent/torrent-index.ts`). Its routes keep the alias `/api/bt-index/*` beside the deprecated `/api/pirateface/*`.
    - The package `name` is `uswarm`. The desktop app keeps using `%APPDATA%/sidecar` (or the platform's equivalent) when that folder exists and the new one holds no identity, so no identity, ledger or chat is lost. This covers running from source and packaged builds whose `app.asar` still named the package `sidecar` (`keepLegacyDataFolder`, `src/desktop/lifecycle/process-setup.ts`).
    - Product text that still says Sidecar (user agents, messages, the payment disclosure) is left for a branding change: the disclosure is versioned, and changing its text asks every owner to accept it again.
 
@@ -117,19 +117,19 @@ src/
     cli/             the uswarm commands (commands/: models, config, keys, doctor), their options, banner and node client
     config/          settings-store, secret-box
     facade/          node-facade (NodeFacade: what the HTTP layer calls), services/ (one per feature), chat-error, model-id
-    http/            http-server, page-files, control-access, openai-api, anthropic-api, api-keys, key-listener
-    engines/         engine-registry, engine-detection, engine-paths, loaded-models, managed-engine, starter, starter-data
-    models/          model-facts, model-library, gguf-header, rad-header, hf-download, hf-hub, hf-snapshot, licenses, license-terms
+    http/            http-server, read-page-file, control-access, openai-api, anthropic-api, api-keys, key-listener
+    engines/         engine, engine-registry, engine-detection, engine-paths, loaded-models, managed-engine, starter, starter-data
+    models/          model-facts, model-library, local-models, gguf-header, rad-header, hf-download, hf-hub, hf-snapshot, licenses, license-terms
     network/         swarm, discovery, dht, peer-network (+ peer-server, peer-asker, model-offers...), groups, sharing-gate
     economy/         accounting, ledger, receipt-store, receipt-gossip, spot-checks
-    payments/        wallet, payments, cashier, sanctions (+ ofac-snapshot.txt), payment-disclosure, payment-networks
+    payments/        wallet, payment-provider, payment-buyer, payment-journal, chain, cashier, denylist (+ ofac-snapshot.txt), payment-disclosure, payment-networks
     safety/          moderation, moderation-terms
-    transfer/        model-transfers (+ peer/), torrent-index (+ torrent/), file-safety, transfer-error
-    cluster/         cluster, cluster-engine, cluster-lending, cluster-tunnel, cluster-programs
-    pipeline/        pipeline-cluster (+ cluster/), pipeline-env, pipeline-shards, pipeline-tuner, pipeline-wire
-    system/          app-version, node-shell, owned-program, path-picker, user-agent
+    transfer/        model-transfers (+ peer/), torrent/ (torrent-index and its parts), file-safety, transfer-error
+    cluster/         cluster, cluster-engine, cluster-lending, cluster-tunnel, cluster-programs, cluster-error
+    pipeline/        pipeline-cluster (+ cluster/), pipeline-env, pipeline-shards, pipeline-tuner, pipeline-wire, ephemeral-tls
+    system/          app-version, node-shell, owned-program, path-picker, user-agent, loopback, release-download, find-binary
   shared/            used by the node and, where STATIC_FILES lists a file, the page (served at /shared/...)
-    protocol/        protocol, peer-wire, payment-wire, identity, ephemeral-tls, sse*
+    protocol/        protocol, inference-request, peer-wire, payment-wire, identity, sse*
     economy/         credits, pricing, receipts, standing, spot-check, provider-score, money*, activity*
     models/          listings*, quantization*, model-name*, standard-copy*, model-status*
     ui/              conversations*, explore*, html*, markdown*, model-view*, table-sort*
@@ -148,7 +148,7 @@ tests/               mirrors src/
   fixtures/
 workers/pipeline/    Python GPU stage workers
 ```
-`*` = served to the browser (`STATIC_FILES` in `src/server/http/http-server.ts`), at `/shared/` and the rest of its path: `/shared/ui/markdown.ts`. They are TypeScript like the rest; the node strips their types as it serves them (`src/server/http/page-files.ts`).
+`*` = served to the browser (`STATIC_FILES` in `src/server/http/http-server.ts`), at `/shared/` and the rest of its path: `/shared/ui/markdown.ts`. They are TypeScript like the rest; the node strips their types as it serves them (`src/server/http/read-page-file.ts`).
 
 ### Split (done)
 
@@ -158,14 +158,14 @@ These were the files too large to work in. Each kept its name and its exports, a
 |---|---|---|---|
 | `src/page/app.js` → `src/page/app.ts` | 8,735 | 84 | `src/page/node-api/`, `store/` and `views/` (one file or folder per screen: chat, models, discover, cluster, settings, peers, activity, swarms...) |
 | `src/server/pipeline/pipeline-cluster.ts` | 4,031 | 701 | `src/server/pipeline/cluster/` (helper host, head coordinator, layer plan, decode loop, speculative decoding, failover...); `ThinkingStreamParser` is in `cluster/thinking-stream-parser.ts` |
-| `src/server/transfer/torrent-index.ts` | 2,032 | 278 | `src/server/transfer/torrent/` (magnet index, swarm scrape, torrent client, downloads, seeds, hub verification) |
+| `src/server/transfer/torrent-index.ts` → `torrent/torrent-index.ts` | 2,032 | 278 | `src/server/transfer/torrent/` (magnet index, swarm scrape, torrent client, downloads, seeds, hub verification) |
 | `src/server/facade/node-facade.ts` | 1,720 | 441 | `src/server/facade/services/`, one service per feature (inference, settings, engines, models, API keys, clusters, activity...) |
 | `src/server/network/peer-network.ts` | 1,465 | 609 | `peer-server`, `peer-asker`, `peer-requests`, `peer-payments`, `model-offers` and `network-catalog` beside it in `src/server/network/` |
 | `src/server/transfer/model-transfers.ts` | 1,351 | 280 | `src/server/transfer/peer/` (transfer protocol, client, server, manifests, download verification) |
 
 ## 4. Decisions
 
-1. **Build step for the page: decided, none.** The page is TypeScript split into modules (`node-api/`, `store/`, `views/`), and the node strips the types of each `.ts` file it serves (`src/server/http/page-files.ts`). No bundler was needed.
+1. **Build step for the page: decided, none.** The page is TypeScript split into modules (`node-api/`, `store/`, `views/`), and the node strips the types of each `.ts` file it serves (`src/server/http/read-page-file.ts`). No bundler was needed.
 2. **How the node runs TypeScript: decided.** Node 22.18+ and Electron 45 strip types; there is no build for `src/server/` or `src/desktop/` ([23-typescript-version.md](23-typescript-version.md)).
 3. **Renames: decided and done** (section 2).
 4. **CI gate: done.** `npm run typecheck` reports zero errors and CI's `typecheck` job fails on any error. The checker still runs with `strict: false`; raising strictness one folder at a time is not started.

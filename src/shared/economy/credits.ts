@@ -3,7 +3,8 @@
 // peer's credit still pays for (`longestReplyWithin`) and the default allowances for newcomers.
 // Tokens become credits only through `cost` in pricing.ts.
 import { cost } from './pricing.ts';
-import { UNMETERED_REFUSAL, contentText, imageCount } from '../protocol/protocol.ts';
+import { UNMETERED_REFUSAL } from '../protocol/protocol.ts';
+import { contentText, imageCount } from '../protocol/inference-request.ts';
 
 // How far a peer with nothing behind it may draw on this node, in base units of credit. At the price
 // suggested for its size (src/shared/economy/pricing.ts) that is one full reply of 2,048 tokens from a 70B

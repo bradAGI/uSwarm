@@ -1,9 +1,12 @@
+// Private groups: invite-only networks of named peers, each a shared secret and a roster signed
+// by its owner, kept in `groups.json`.
 import { createHash, hkdfSync, randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 
 import { importPeerKey } from '../../shared/protocol/identity.ts';
-import { MAX_GROUP_MEMBERS, MAX_NAME_LENGTH, normalizeRoster } from '../../shared/protocol/protocol.ts';
+import { MAX_GROUP_MEMBERS, normalizeRoster } from '../../shared/protocol/protocol.ts';
+import { MAX_NAME_LENGTH } from '../../shared/protocol/inference-request.ts';
 
 // Private groups: invite-only networks of named peers that need no server.
 //

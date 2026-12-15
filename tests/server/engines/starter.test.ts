@@ -3,16 +3,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 
 import { _electron as electron } from 'playwright';
 
 import { termsOf } from '../../../src/server/models/license-terms.ts';
 import { OLLAMA, PERMISSIVE_LICENSES, STARTER_MODELS } from '../../../src/server/engines/starter-data.ts';
-import { findBinary, offeredModels } from '../../../src/server/engines/starter.ts';
+import { offeredModels } from '../../../src/server/engines/starter.ts';
+import { findBinary } from '../../../src/server/system/find-binary.ts';
 import { startApp } from '../../../src/server/app.ts';
 import { ROOT, freePort, request, scratchDir } from '../../support/helpers.ts';
 
@@ -30,32 +31,6 @@ async function startNodeWithoutOllama(t) {
   t.after(() => node.close());
   return { node, dataDir, ollamaUrl };
 }
-
-async function program(directory, name, mode = 0o755) {
-  await mkdir(directory, { recursive: true });
-  await writeFile(join(directory, name), '#!/bin/sh\n');
-  await chmod(join(directory, name), mode);
-  return join(directory, name);
-}
-
-test('an engine\'s program is found on PATH first, then where its installer puts it, and only if it can be run', async () => {
-  const root = await scratchDir();
-  const engine = { binary: 'engine', locations: { linux: ['~/apps/bin'], win32: ['%APPS%/Engine'] } };
-  const where = { platform: 'linux', env: { PATH: [join(root, 'empty'), join(root, 'path')].join(delimiter), APPS: join(root, 'apps') }, homeDir: join(root, 'home') };
-  assert.equal(await findBinary(engine, where), null);
-
-  // A file that cannot be run and a directory of that name are not the program.
-  await program(join(root, 'path'), 'engine', 0o644);
-  await mkdir(join(root, 'home/apps/bin/engine'), { recursive: true });
-  assert.equal(await findBinary(engine, where), null);
-
-  const windows = await program(join(root, 'apps/Engine'), 'engine.exe');
-  assert.equal(await findBinary(engine, { ...where, platform: 'win32' }), windows);
-  assert.equal(await findBinary(engine, { ...where, platform: 'darwin' }), null);
-
-  await chmod(join(root, 'path/engine'), 0o755);
-  assert.equal(await findBinary(engine, where), join(root, 'path/engine'));
-});
 
 test('every starter model is under a license that lets anyone serve it, and nothing else is ever offered', () => {
   assert.deepEqual(offeredModels().map(model => model.name), STARTER_MODELS.map(model => model.name));

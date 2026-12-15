@@ -1,7 +1,7 @@
 # The page
 
 The page is plain ES modules, loaded by the browser as they are: there is no build step. Every
-file is served by name from `STATIC_FILES` in `src/server/http/http-server.ts`, with its types stripped (`src/server/http/page-files.ts`; a new file needs its
+file is served by name from `STATIC_FILES` in `src/server/http/http-server.ts`, with its types stripped (`src/server/http/read-page-file.ts`; a new file needs its
 line there), and imports are relative URLs (`/app.ts`, `/views/...`, `/shared/...` for `src/shared/`).
 
 ## Layers

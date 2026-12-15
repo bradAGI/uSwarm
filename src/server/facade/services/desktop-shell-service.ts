@@ -1,3 +1,5 @@
+// What the desktop app around a node offers it (`NodeShell`): the updater, the native file
+// picker, and word that the machine changed.
 import { pickNativePath } from '../../system/path-picker.ts';
 import { FeatureUnavailableError } from '../feature-unavailable-error.ts';
 

@@ -59,6 +59,9 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
   - The shared files the page loads are served under `/shared/` (for example `/shared/ui/markdown.ts`).
   - The page's images moved to `/images/`.
 - **The desktop shell is split by concern.** `desktop/main.ts` is now only the composition root.
+- **The server is tidied by the plan's phase B0, with nothing on the wire changed.** The payments core is four files (`payment-provider.ts`, `payment-buyer.ts`, `payment-journal.ts`, `chain.ts`); the inference request and routing are `src/shared/protocol/inference-request.ts`, beside the wire contract in `protocol.ts`; the pipeline's layer and payout maths are in `cluster/layer-plan.ts`; the scan for local models is `models/local-models.ts`, and reads the Hugging Face cache where the rest of the node does (`XDG_CACHE_HOME` included); the `Engine` client, `ClusterError`, `findBinary` and the torrent index each have their own file, and five files are renamed after what they export. Dead code is gone, including the unused hybrid topology planner.
+- **Messages say µSwarm:** the managed `llama-server` is labelled "µSwarm managed", and the errors about deleting models, uninstalling the managed engine and the missing folder picker, and the description of credit sold for money, no longer say Sidecar. The payments disclosure says µSwarm too, so its version is now `2026-12-14.1` and an owner who accepted the earlier text is asked again before payments can be switched on.
+- **AGENTS.md has the backend rules:** the core imports no HTTP, CLI or Electron adapter; error classes extend `UswarmError` once it exists; no bare `console` outside the logger once it exists.
 
 ### Removed
 - The stale `skills/sidecar/` copy of the agent skill (use `skills/uswarm/`).
@@ -89,6 +92,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - The desktop app's legacy-data-folder fallback no longer overrides a profile given with `--user-data-dir`.
 
 ### Security
+- **One loopback check, and a stricter one.** Three copies disagreed about which addresses are this machine's: the swarm's took any name starting with `127.` (such as `127.0.0.1.evil`) as loopback, the managed engine's knew only `127.0.0.1`. The control listener, the swarm, the release downloads and the desktop updater now ask one `isLoopbackAddress`, tested against every spelling of loopback and the look-alikes that are not.
+- **One GitHub release download for the managed `llama-server` and the pipeline's `uv`,** which follows redirects only to GitHub's own hosts (no longer any `*.githubusercontent.com`, which includes files anyone can publish) and keeps a file only when it matches the SHA-256 the release publishes.
 - **The control API no longer trusts a request from another machine that claims `Host: localhost`.** With `--host 0.0.0.0`, as in the container image, anyone who could reach the port could take the wallet's recovery key or withdraw. A request from another machine now needs the node's control token (`control-token` in the data directory, printed at start), as a bearer token or through `/?token=<token>`, which signs a browser in with a cookie. Requests from this machine work as before.
 - **A failed withdrawal no longer shows the RPC URL**, which often holds the provider's key. The page gets viem's short message, and URLs in other errors are cut down to their host.
 - **BitTorrent downloads were never checked by SHA-256.** The list of expected digests was created empty and never filled, so any torrent the magnet index pointed at was accepted, despite what the docs said.

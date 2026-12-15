@@ -8,8 +8,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { generateEphemeralTlsCert } from '../../../shared/protocol/ephemeral-tls.ts';
-import { ClusterError } from '../../cluster/cluster-programs.ts';
+import { generateEphemeralTlsCert } from '../ephemeral-tls.ts';
+import { ClusterError } from '../../cluster/cluster-error.ts';
 import { SocketFrameClient } from '../pipeline-wire.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));

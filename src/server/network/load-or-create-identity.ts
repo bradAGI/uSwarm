@@ -1,3 +1,5 @@
+// The node's identity, the P-256 key pair its peer id is derived from, kept in a file only the
+// owner can read.
 import { readFile, writeFile } from 'node:fs/promises';
 
 import { exportKeyPair, generateKeyPair, identityFrom, importKeyPair } from '../../shared/protocol/identity.ts';

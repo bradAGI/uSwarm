@@ -1,3 +1,5 @@
+// Models seeded across the public swarm, as Nostr seed announcements tell of them, and the dials
+// and DHT lookups that reach their seeders.
 import { licenseTermsOf } from './network-catalog.ts';
 
 // The most publishers whose seed listings are kept at once; the oldest is dropped past it.

@@ -1,3 +1,5 @@
+// Receipts passed between connected peers (`receipt_summary`, `receipt_request`,
+// `receipt_batch`), metered per connection so no peer can make this node check or send without bound.
 import { MAX_RECEIPT_IDS, receiptId } from '../../shared/economy/receipts.ts';
 import type { PeerMessageSink } from '../network/peer-session.ts';
 

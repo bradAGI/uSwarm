@@ -1,3 +1,5 @@
+// The one place for the rules of credit: what is booked when a request ends, the receipt both
+// sides sign over it, and how far a peer may draw on this node (its credit line).
 import { EventEmitter } from 'node:events';
 
 import { cost } from '../../shared/economy/pricing.ts';

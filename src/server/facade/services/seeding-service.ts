@@ -1,7 +1,9 @@
+// What the owner set about seeding model files over BitTorrent: models not to seed, per-model
+// speed limits, and the list of local models seeded.
 import { join } from 'node:path';
 
 import { mayShare } from '../../models/licenses.ts';
-import { isUnseeded } from '../../models/unseeded-models.ts';
+import { isUnseeded } from '../../models/is-unseeded.ts';
 
 // What the owner set about seeding model files over BitTorrent: models not to seed, per-model
 // speed limits, and the list of local models the BitTorrent engine (`torrentIndex`) seeds.

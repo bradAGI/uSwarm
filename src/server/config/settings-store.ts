@@ -1,3 +1,5 @@
+// The owner's settings: their defaults, the checks every value must pass, and `settings.json` in
+// the data directory, which `SettingsStore` reads, carries old settings forward from and writes.
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { isIP } from 'node:net';
 
@@ -6,14 +8,15 @@ import { isAbsolute } from 'node:path';
 
 import { DEFAULT_NEWCOMER_CREDIT, DEFAULT_NEWCOMER_CREDIT_BUDGET, DEFAULT_RECEIPT_CREDIT_CAP } from '../../shared/economy/credits.ts';
 import { TOKEN_DECIMALS, UNITS_PER_CREDIT } from '../../shared/economy/money.ts';
-import { MAX_NAME_LENGTH, MAX_NICKNAME_LENGTH } from '../../shared/protocol/protocol.ts';
+import { MAX_NICKNAME_LENGTH } from '../../shared/protocol/protocol.ts';
+import { MAX_NAME_LENGTH } from '../../shared/protocol/inference-request.ts';
 import { STATED_QUANTIZATIONS, statedQuantization } from '../../shared/models/quantization.ts';
 import { DEFAULT_DHT_BOOTSTRAP } from '../network/dht.ts';
 import { MAX_FOLDERS_PER_ENGINE, MAX_PATH_LENGTH, isEngineFolders } from '../engines/engine-paths.ts';
 import { isRepoId } from '../models/hf-snapshot.ts';
 import { DEFAULT_NOSTR_RELAYS } from '../network/discovery.ts';
 import { BASE, PAYMENT_NETWORKS } from '../payments/payment-networks.ts';
-import { OFAC_SDN_URL } from '../payments/sanctions.ts';
+import { OFAC_SDN_URL } from '../payments/denylist.ts';
 import { DEFAULT_IROH_RELAYS } from '../network/swarm.ts';
 
 const MAX_URLS = 16;

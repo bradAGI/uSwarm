@@ -45,7 +45,7 @@ export const MLX_MODEL = 'mlx-community/SmolLM-135M-Instruct-4bit';
 export const ON_APPLE_SILICON = process.platform === 'darwin' && process.arch === 'arm64';
 // At temperature 0, so the same request gets the same reply.
 export const CHAT = { messages: [{ role: 'user', content: 'Once upon a time' }], max_tokens: 12, temperature: 0 };
-// CHAT as the node reads it (src/shared/protocol/protocol.ts), at another length when given one.
+// CHAT as the node reads it (src/shared/protocol/inference-request.ts), at another length when given one.
 export const chatRequest = (maxTokens = CHAT.max_tokens) => ({ kind: 'chat', messages: CHAT.messages, max_tokens: maxTokens });
 // A reply of nothing but `text`, as either side holds it after delivery.
 export function replyOf(text) {

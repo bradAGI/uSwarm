@@ -1,6 +1,5 @@
-// What both sides of a cluster share: where llama.cpp's programs are found, and how a
-// request that cannot be carried out is reported.
-import { findBinary } from '../engines/starter.ts';
+// What both sides of a cluster share: where llama.cpp's programs are found.
+import { findBinary } from '../system/find-binary.ts';
 
 export const LOOPBACK = '127.0.0.1';
 
@@ -12,16 +11,6 @@ export interface ProgramSearch {
   platform: NodeJS.Platform;
   env: NodeJS.ProcessEnv;
   homeDir: string;
-}
-
-// A cluster request that cannot be carried out, with the HTTP status that says why.
-export class ClusterError extends Error {
-  status: number;
-
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
 }
 
 // The path of the first of the programs `names` that is installed, or null.

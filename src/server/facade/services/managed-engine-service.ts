@@ -1,3 +1,5 @@
+// The owner's control of the managed `llama-server` (src/server/engines/managed-engine.ts):
+// installing, starting, stopping and removing it.
 import { FeatureUnavailableError } from '../feature-unavailable-error.ts';
 
 // The owner's control of the on-demand managed llama-server engine (src/server/engines/managed-engine.ts),

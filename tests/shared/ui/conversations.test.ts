@@ -6,7 +6,7 @@ import {
   conversationModel, conversationTitle, newConversation, requestMessages, requestRouting, restoreConversations, trimConversations,
 } from '../../../src/shared/ui/conversations.ts';
 import { ROUTE_SORTS } from '../../../src/shared/economy/provider-score.ts';
-import { DEFAULT_ROUTE, inferenceRequest, routePreferences } from '../../../src/shared/protocol/protocol.ts';
+import { DEFAULT_ROUTE, inferenceRequest, routePreferences } from '../../../src/shared/protocol/inference-request.ts';
 import { generator } from '../../support/receipt-fixtures.ts';
 
 type Restore = (saved, legacyHistory?) => ReturnType<typeof restoreConversations>;

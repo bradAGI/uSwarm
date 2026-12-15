@@ -1,3 +1,5 @@
+// Seeder and leecher counts from BitTorrent UDP trackers (BEP-15), many infohashes a packet,
+// backing off when trackers are blocked so the DHT can answer instead.
 import dgram from 'node:dgram';
 import { lookup as dnsLookup } from 'node:dns/promises';
 

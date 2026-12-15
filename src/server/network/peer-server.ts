@@ -1,9 +1,9 @@
+// The serving side of the network: admits a peer's request step by step, runs the content check,
+// serves it from a local engine, then books and receipts it.
 import { billedRequest, worstCaseTokens } from '../../shared/economy/credits.ts';
 import { cost, samePrice } from '../../shared/economy/pricing.ts';
-import {
-  BUSY_REFUSAL, CAPABILITY_REFUSAL, CONTENT_REFUSAL, COUNTERSIGN_REFUSAL, CREDIT_REFUSAL, IMAGES_REFUSAL, PRICE_REFUSAL, Reply, UNMETERED_REFUSAL,
-  capabilitiesNeeded, wireDeltas,
-} from '../../shared/protocol/protocol.ts';
+import { BUSY_REFUSAL, CAPABILITY_REFUSAL, CONTENT_REFUSAL, COUNTERSIGN_REFUSAL, CREDIT_REFUSAL, IMAGES_REFUSAL, PRICE_REFUSAL, Reply, UNMETERED_REFUSAL, wireDeltas } from '../../shared/protocol/protocol.ts';
+import { capabilitiesNeeded } from '../../shared/protocol/inference-request.ts';
 import { maySell } from '../models/licenses.ts';
 import { CANCELED } from './peer-errors.ts';
 import { partyOf } from './party-of.ts';

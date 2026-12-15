@@ -12,7 +12,8 @@ import Anthropic from '@anthropic-ai/sdk';
 import OpenAI from 'openai';
 
 import { billedRequest } from '../../../src/shared/economy/credits.ts';
-import { Reply, inferenceRequest } from '../../../src/shared/protocol/protocol.ts';
+import { Reply } from '../../../src/shared/protocol/protocol.ts';
+import { inferenceRequest } from '../../../src/shared/protocol/inference-request.ts';
 import { CHAT, ENGINES, MODEL_ID, freePort, pinned, promptTokensRead, request, scratchDir, sharing, startNode, startNodeProcess, startRelay, stateWhen, TOKEN_PRICE, ALONE } from '../../support/helpers.ts';
 
 const TIMEOUT_MS = 300_000;

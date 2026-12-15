@@ -7,7 +7,8 @@ import { createServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { freemem, totalmem } from 'node:os';
 
-import { ClusterError, LOOPBACK, findProgram } from './cluster-programs.ts';
+import { ClusterError } from './cluster-error.ts';
+import { LOOPBACK, findProgram } from './cluster-programs.ts';
 import { listenTunnel } from './cluster-tunnel.ts';
 import { OwnedProgram, ProgramFailedError, accepting } from '../system/owned-program.ts';
 

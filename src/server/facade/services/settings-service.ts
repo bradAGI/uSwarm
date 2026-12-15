@@ -1,3 +1,5 @@
+// Changing the owner's settings, one change at a time, and applying each to the parts of the
+// node it concerns.
 import { isDeepStrictEqual } from 'node:util';
 
 import { InvalidSettingsError } from '../../config/settings-store.ts';

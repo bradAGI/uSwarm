@@ -4,7 +4,7 @@
 import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
-import { ClusterError } from '../../cluster/cluster-programs.ts';
+import { ClusterError } from '../../cluster/cluster-error.ts';
 
 // Extracts `{ repo, revision }` if `dirPath` is inside a standard Hugging Face cache snapshot
 // (`.../models--org--repo/snapshots/<rev>`), else derives a clean local repo id + dir name.

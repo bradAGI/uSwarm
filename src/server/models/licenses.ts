@@ -1,3 +1,5 @@
+// What a model's license allows (`licenseOf`): sharing, public sharing and paid serving, from
+// the license the model declares, its base models' licenses and the owner's `licenses.json`.
 import { readFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 

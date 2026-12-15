@@ -9,7 +9,6 @@ import { createServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import {
-  FRAME_HEADER_BYTES,
   OP_CLOSE,
   OP_ERROR,
   OP_FORWARD,
@@ -21,6 +20,8 @@ import {
   encodeFrame,
 } from '../../src/server/pipeline/pipeline-wire.ts';
 
+// A frame's header, read here as the Python workers read it: 1 op + 1 flags + 4 meta_len + 4 payload_len.
+const FRAME_HEADER_BYTES = 10;
 const argv = process.argv.slice(2);
 const arg = name => {
   const i = argv.indexOf(name);

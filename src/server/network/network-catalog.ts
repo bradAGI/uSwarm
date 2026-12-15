@@ -1,3 +1,5 @@
+// The network's models as peers' catalogs describe them: each entry checked against its own id,
+// and a model shown by what most of its providers claim.
 import { cheaperFirst, farAboveTypical, median, typicalPrice } from '../../shared/economy/pricing.ts';
 import { CAPABILITIES } from '../../shared/protocol/protocol.ts';
 import { firstTokenMs, successRate, tokensPerSecond } from '../../shared/economy/provider-score.ts';

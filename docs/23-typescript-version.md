@@ -43,7 +43,7 @@ So `.ts` files run with **no build step** in both. To allow that, the project:
 - writes only erasable syntax, enforced by `erasableSyntaxOnly: true` (no `enum`, no `namespace`, no constructor parameter properties);
 - imports with `.ts` extensions (`tsconfig.json` sets both `allowImportingTsExtensions` and `rewriteRelativeImportExtensions`).
 
-The page (`src/page/`, and the `src/shared/` files it loads) needs no build either: the node strips the types of the `.ts` files it serves to the browser, with Node's `stripTypeScriptTypes` (`src/server/http/page-files.ts`).
+The page (`src/page/`, and the `src/shared/` files it loads) needs no build either: the node strips the types of the `.ts` files it serves to the browser, with Node's `stripTypeScriptTypes` (`src/server/http/read-page-file.ts`).
 
 ## Caveats
 

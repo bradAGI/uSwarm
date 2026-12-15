@@ -1,3 +1,4 @@
+// The errors a request to peers can end with; the HTTP layer answers each with its own status.
 import { BUSY_REFUSAL, CAPABILITY_REFUSAL, CONTENT_REFUSAL, CREDIT_REFUSAL, IMAGES_REFUSAL, PRICE_REFUSAL } from '../../shared/protocol/protocol.ts';
 
 // Sent as a response's `error` when the asking side canceled.

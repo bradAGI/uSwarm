@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
 import { _electron as electron } from 'playwright-core';
 
-import { discoverLocalModels, pickNativePath } from '../../../src/server/system/path-picker.ts';
+import { pickNativePath } from '../../../src/server/system/path-picker.ts';
 import { ALONE, ROOT, request, startNode, stateWhen } from '../../support/helpers.ts';
 
 type PickExec = Parameters<typeof pickNativePath>[0]['exec'];
@@ -83,36 +83,6 @@ test('pickNativePath prefers Electron shell.pickPath when present and falls back
     }) as PickExec,
   });
   assert.deepEqual(linuxRes, { path: '/home/user/models', canceled: false });
-});
-
-test('discoverLocalModels finds HF .safetensors snapshots (including VLM text_config) and .gguf files', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'sidecar-discover-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
-
-  const hfCache = join(root, 'hf-hub');
-  const qwenSnap = join(hfCache, 'models--Qwen--Qwen3-32B', 'snapshots', '11223344');
-  await mkdir(qwenSnap, { recursive: true });
-  await writeFile(join(qwenSnap, 'config.json'), JSON.stringify({ num_hidden_layers: 64, hidden_size: 5120 }));
-  await writeFile(join(qwenSnap, 'model.safetensors.index.json'), JSON.stringify({ metadata: { total_size: 18_400_000_000 }, weight_map: {} }));
-
-  const kimiSnap = join(hfCache, 'models--moonshotai--Kimi-K2.5', 'snapshots', 'aabbccdd');
-  await mkdir(kimiSnap, { recursive: true });
-  await writeFile(join(kimiSnap, 'config.json'), JSON.stringify({ model_type: 'kimi_k25', text_config: { num_hidden_layers: 61, hidden_size: 7168 } }));
-  await writeFile(join(kimiSnap, 'model-00001.safetensors'), Buffer.alloc(64));
-
-  const modelsDir = join(root, 'models');
-  await mkdir(modelsDir, { recursive: true });
-  await writeFile(join(modelsDir, 'Qwen3-4B-Q4_K_M.gguf'), Buffer.alloc(128));
-
-  const found = await discoverLocalModels({ modelsDir, hfCacheDir: hfCache });
-  assert.equal(found.snapshots.length, 2);
-  assert.equal(found.snapshots[0].repo, 'Qwen/Qwen3-32B');
-  assert.equal(found.snapshots[0].layers, 64);
-  assert.equal(found.snapshots[0].size_bytes, 18_400_000_000);
-  assert.equal(found.snapshots[1].repo, 'moonshotai/Kimi-K2.5');
-  assert.equal(found.snapshots[1].layers, 61);
-  assert.equal(found.ggufs.length, 1);
-  assert.equal(found.ggufs[0].label, 'Qwen3-4B-Q4_K_M.gguf');
 });
 
 test('HTTP /api/dialog/pick returns the path the shell picked, and /api/local-models lists snapshots and GGUF files', async t => {

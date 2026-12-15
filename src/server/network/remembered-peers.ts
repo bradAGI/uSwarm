@@ -1,3 +1,5 @@
+// Peers this node reached before, kept in `peers.json` so that it can dial them first on the
+// next start.
 import { readFile, rename, writeFile } from 'node:fs/promises';
 
 // Enough to find a way back into a large network, and a bound on what strangers can make us keep.

@@ -1,8 +1,12 @@
+// Answering inference requests, from a local engine or a peer, for the owner's page and API and
+// for keyed API clients, and turning what went wrong into the errors the API answers with.
 import { asCopy, isListingId, listingIdOf, listingOf, meetsPrecision } from '../../../shared/models/listings.ts';
 import { billedRequest, worstCaseTokens } from '../../../shared/economy/credits.ts';
-import { DEFAULT_ROUTE, Reply, imageCount } from '../../../shared/protocol/protocol.ts';
+import { Reply } from '../../../shared/protocol/protocol.ts';
+import { DEFAULT_ROUTE, imageCount } from '../../../shared/protocol/inference-request.ts';
 import { replySpeed } from '../../../shared/economy/provider-score.ts';
-import { EngineError, modelIdOf } from '../../engines/engine-registry.ts';
+import { EngineError } from '../../engines/engine.ts';
+import { modelIdOf } from '../../engines/engine-registry.ts';
 import {
   PeerDeclinedContentError, PeerError, PeerExcludedError, PeerIncapableError, PeerShortOfCreditError, PeerUnavailableError,
 } from '../../network/peer-errors.ts';
@@ -56,10 +60,10 @@ export class InferenceService {
     this.#changed = changed;
   }
 
-  // Answers a request (src/shared/protocol/protocol.ts) from an engine on this device when one serves the
+  // Answers a request (src/shared/protocol/inference-request.ts) from an engine on this device when one serves the
   // model, else from a peer. `model` is a model id or name; without one, the first local model
   // answers. A name that several exact models go by means the one here, else the one the most
-  // peers serve. `route` is what the client asked of its providers (src/shared/protocol/protocol.ts
+  // peers serve. `route` is what the client asked of its providers (src/shared/protocol/inference-request.ts
   // `routePreferences`): when the model finds nobody to answer, each of its `models` is tried in
   // turn, and the rest of it chooses among peers. `onDelta(delta, modelName)` is called with each
   // piece of the reply as it is generated, and aborting `signal` stops the generation. Resolves

@@ -1,9 +1,10 @@
 // The OpenAI-compatible routes, translated to and from the node's one request shape
-// (src/shared/protocol/protocol.ts). Only the formats live here: routing, billing and moderation are the node's.
+// (src/shared/protocol/inference-request.ts). Only the formats live here: routing, billing and moderation are the node's.
 import { randomUUID } from 'node:crypto';
 
-import { CAPABILITIES, InvalidRequestError, inferenceRequest, routePreferences } from '../../shared/protocol/protocol.ts';
-import type { EmbeddingRequest } from '../../shared/protocol/protocol.ts';
+import { CAPABILITIES } from '../../shared/protocol/protocol.ts';
+import { InvalidRequestError, inferenceRequest, routePreferences } from '../../shared/protocol/inference-request.ts';
+import type { EmbeddingRequest } from '../../shared/protocol/inference-request.ts';
 import { CHAT_MODES, ChatError } from '../facade/node-facade.ts';
 
 // What a chat may generate when the client sets no limit.
@@ -21,7 +22,7 @@ function refuse(message) {
 }
 
 // What every route reads beside the request itself: which model, through what (`mode`, Sidecar's
-// own field), what is asked of its providers (`route`, src/shared/protocol/protocol.ts), and whether to stream. A field that asks for what this node does not do is refused,
+// own field), what is asked of its providers (`route`, src/shared/protocol/inference-request.ts), and whether to stream. A field that asks for what this node does not do is refused,
 // so no client gets an answer to another question than the one it asked.
 function routing(body) {
   if (body === null || typeof body !== 'object' || Array.isArray(body)) refuse('The body must be a JSON object');

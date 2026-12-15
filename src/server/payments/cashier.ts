@@ -15,10 +15,12 @@ import { BaseError, formatUnits, isAddressEqual, parseUnits } from 'viem';
 import { TOKEN_DECIMALS } from '../../shared/economy/money.ts';
 import { PAYMENT_DISCLOSURE } from './payment-disclosure.ts';
 import { PAYMENT_NETWORKS } from './payment-networks.ts';
-import {
-  PaymentBuyer, PaymentError, PaymentJournal, PaymentProvider, authorizationUsed, chainHead, findSettlement, remoteFacilitator, seenOnChain, selfFacilitator,
-} from './payments.ts';
-import { BUNDLED_SNAPSHOT, Denylist, SanctionedAddressError, updateOfacList } from './sanctions.ts';
+import { authorizationUsed, chainHead, findSettlement, seenOnChain } from './chain.ts';
+import { PaymentBuyer } from './payment-buyer.ts';
+import { PaymentError } from './payment-error.ts';
+import { PaymentJournal } from './payment-journal.ts';
+import { PaymentProvider, remoteFacilitator, selfFacilitator } from './payment-provider.ts';
+import { BUNDLED_SNAPSHOT, Denylist, SanctionedAddressError, updateOfacList } from './denylist.ts';
 import { SELF_FACILITATOR } from '../config/settings-store.ts';
 import { WrongChainError, bindingFor, bindingStatement, loadOrCreateWallet, loadWallet, readWalletKey, verifyWalletBinding } from './wallet.ts';
 

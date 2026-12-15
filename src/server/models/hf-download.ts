@@ -1,10 +1,7 @@
-// Zero-dependency Hugging Face HTTPS web-seed fetcher for Sidecar's download engine.
-//
-// Used only when no Sidecar peer on the swarm is seeding a model yet (or when the owner
-// explicitly pulls a Hugging Face repo). Enforces the same strict static-file allowlist as
-// P2P transfers (never downloads .py scripts or pickle weights), checks redirect safety,
-// verifies official LFS SHA-256 checksums, and saves straight into `models_dir` so
-// ModelLibrary automatically seeds the model to the Sidecar P2P swarm over iroh QUIC.
+// Downloads from the Hugging Face hub over HTTPS, with no dependency: search, a repository's file
+// listing with its digests, and the files themselves. It takes only the static files peer
+// transfers take (never `.py` scripts or pickle weights), checks every redirect, verifies each LFS
+// file's SHA-256, and saves into `models_dir`.
 import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { mkdir, open, rename, rm, stat, unlink } from 'node:fs/promises';

@@ -15,7 +15,8 @@ import { promisify } from 'node:util';
 
 import { normalizeFingerprint } from '../../../src/shared/protocol/protocol.ts';
 import { normalizeQuantization } from '../../../src/shared/models/quantization.ts';
-import { Engine, modelIdOf, publicName } from '../../../src/server/engines/engine-registry.ts';
+import { Engine } from '../../../src/server/engines/engine.ts';
+import { modelIdOf, publicName } from '../../../src/server/engines/engine-registry.ts';
 import { readGguf } from '../../../src/server/models/gguf-header.ts';
 import { countWeights, findSnapshot, hubCacheDir, readConfig } from '../../../src/server/models/hf-snapshot.ts';
 import { LICENSE_TERMS, PERMISSIONS, UNKNOWN_TERMS, licenseKey, termsOf } from '../../../src/server/models/license-terms.ts';

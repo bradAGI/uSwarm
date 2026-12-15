@@ -1,3 +1,5 @@
+// The receipts this node holds, its own and others', kept in `receipts.jsonl` within bounds a
+// stranger cannot push its own receipts out of.
 import { EventEmitter } from 'node:events';
 import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
 

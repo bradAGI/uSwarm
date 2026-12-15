@@ -1,3 +1,5 @@
+// The node's wallet: its key, kept in a file only the owner can read, the payments it signs, and
+// its binding to the peer identity, which both keys sign.
 import { readFile, writeFile } from 'node:fs/promises';
 
 import { x402Version } from '@x402/core';

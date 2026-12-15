@@ -24,7 +24,7 @@ below adopts it).
 | [Mediator](https://refactoring.guru/design-patterns/mediator) | `PeerNetwork` coordinates sessions, offers, requests, payments and gossip | In use |
 | [Repository](https://martinfowler.com/eaaCatalog/repository.html) | `SettingsStore`, `Ledger`, `ReceiptStore`, `ApiKeys`, `NetworkMemory`, `Groups`; the page's `storage.ts` | In use |
 | [Adapter](https://refactoring.guru/design-patterns/adapter) and [Gateway](https://martinfowler.com/articles/gateway-pattern.html) | Engines, Hugging Face, iroh, the DHT, Nostr, x402, the OS keychain | In use |
-| [Policy / Strategy](https://refactoring.guru/design-patterns/strategy) | `licenses.ts`, `sharing-gate.ts`, `moderation.ts`, `sanctions.ts`, the provider ranking | In use |
+| [Policy / Strategy](https://refactoring.guru/design-patterns/strategy) | `licenses.ts`, `sharing-gate.ts`, `moderation.ts`, `denylist.ts`, the provider ranking | In use |
 | [Command](https://refactoring.guru/design-patterns/command) | CLI commands (`cli-commands.ts`), desktop menu items | In use |
 | [Observer](https://refactoring.guru/design-patterns/observer) | `changed` events from the stores up to `NodeFacade` and the page | In use; typed events are planned (B5) |
 | [Registry](https://martinfowler.com/eaaCatalog/registry.html) | `EngineRegistry` | In use |
@@ -170,7 +170,7 @@ The page phases end with one short check in the running app.
 | F4 | Views use the components; event delegation per view root; `render-cluster.ts` and `models-view.ts` split by pane | No view writes `.btn`, `.state` or a menu by hand |
 | F5 | Accessibility gaps: `aria-labelledby` on dialogs, keyboard column resize, `tabpanel` roles, text labels in the status bar | Every interactive element has a name and a keyboard path |
 | F6 | Trusted Types in the page's CSP, with `html.ts` as the one policy | The page runs with `require-trusted-types-for 'script'` |
-| B0 | Server cleanup from the review: one shared loopback check (three disagree today, and they guard access); one GitHub-release download with its SHA-256 check; `payments.ts` split into journal, provider, buyer and chain; layer maths out of `pipeline-wire.ts`; the model scan out of `path-picker.ts`; files renamed after their exports; dead code removed; the old name out of user-facing messages and stale headers | One `isLoopbackAddress`, tested; every file named after its main export |
+| B0 | Server cleanup from the review: one shared loopback check (three disagree today, and they guard access); one GitHub-release download with its SHA-256 check; the payments core split into journal, provider, buyer and chain; layer maths out of `pipeline-wire.ts`; the model scan out of `path-picker.ts`; files renamed after their exports; dead code removed; the old name out of user-facing messages and stale headers | One `isLoopbackAddress`, tested; every file named after its main export |
 | B1 | Backend rules written into AGENTS.md (core imports no adapter; errors extend `UswarmError`) | — |
 | B2 | `UswarmError`, and RFC 9457 Problem Details for `/api/*` errors with stable codes (API-8, SDK-7) | Every `/api/*` error has a `code` listed in `openapi.yaml` |
 | B3 | `/healthz` and `/readyz` (API-1); the Docker health check uses `/healthz` | Both in the spec and the contract test |
@@ -190,8 +190,8 @@ Every item of the plan and the December 2026 reviews, by area. A ticked item is 
 - [x] Delete the copy of `compareValues` in `views/models/model-table.ts:239`; use `shared/ui/table-sort.ts`
 - [x] Move seeding and torrent limits out of `views/models/model-facts.ts` (lines 342-430) into `models/torrent-limits.ts`, ending the two import cycles (with `peers.ts` and `network-filters.ts`: the helpers both sides used now live in `model-facts.ts`)
 - [x] Move `views/network-filters.ts` into `views/models/`; `usd` into `page/shared/format.ts`
-- [ ] Split `shared/protocol/protocol.ts` into the wire contract and `inference-request.ts`
-- [ ] Move `shared/protocol/ephemeral-tls.ts` to `src/server/pipeline/`
+- [x] Split `shared/protocol/protocol.ts` into the wire contract and `inference-request.ts`
+- [x] Move `ephemeral-tls.ts` out of `shared/protocol/` into `src/server/pipeline/`
 - [x] Fix stale headers: `app.ts`, `store/store.ts:10`, `peer-wire.ts`, `credits.ts`, `html.ts`, `desktop/updates/mac-updater.ts:92,353`
 
 **F1 Rules**
@@ -239,19 +239,19 @@ Every item of the plan and the December 2026 reviews, by area. A ticked item is 
 ### Back end
 
 **B0 Server cleanup**
-- [ ] One `isLoopbackAddress`, tested, replacing the three that disagree (`network/swarm.ts:41`, `engines/managed-engine.ts:55`, `http/control-access.ts:20`)
-- [ ] One GitHub release download with its SHA-256 check (`system/release-download.ts`) for `managed-engine.ts` and `pipeline/pipeline-env.ts`
-- [ ] Split `payments/payments.ts` into `payment-journal.ts`, `payment-provider.ts`, `payment-buyer.ts`, `chain.ts`
-- [ ] Move the layer and payout maths out of `pipeline/pipeline-wire.ts` into `pipeline/cluster/layer-plan.ts`
-- [ ] Move `discoverLocalModels` out of `system/path-picker.ts` into `models/`; use `hubCacheDir`
-- [ ] Move `findBinary` into `system/`, `ClusterError` into `cluster/cluster-error.ts`, the `Engine` class into `engines/engine.ts`, `torrent-index.ts` into `transfer/torrent/`, `allows-live-dht.ts` beside the torrent code
-- [ ] Rename after their exports: `page-files.ts`, `unseeded-models.ts`, `sanctions.ts`, `identity-store.ts`, `pipeline/cluster/swarm-helpers.ts`
-- [ ] Remove dead code: `#registry` in `peer-network.ts`, the `FRAME_HEADER_BYTES` export; decide on `planHybridTopology`
-- [ ] User-facing "Sidecar" to µSwarm: `managed-engine.ts:283,360`, `model-library-service.ts:298,312`, `path-picker.ts:150`, `payments.ts:393`, `payment-disclosure.ts:13` (with a `version` bump)
-- [ ] Fix stale headers: `pipeline-tuner.ts:6,8`, `pipeline-cluster.ts:4`, `hf-download.ts:1-7`, `path-picker.ts:2`; add headers to the 38 files that start with imports
+- [x] One `isLoopbackAddress` (`system/loopback.ts`), tested, replacing the three that disagree (`network/swarm.ts:41`, `engines/managed-engine.ts:55`, `http/control-access.ts:20`), and the desktop updater's copy
+- [x] One GitHub release download with its SHA-256 check (`system/release-download.ts`) for `managed-engine.ts` and `pipeline/pipeline-env.ts`
+- [x] Split the payments core into `payment-journal.ts`, `payment-provider.ts`, `payment-buyer.ts`, `chain.ts` (with `payment-error.ts` and `payment-requirements.ts`, which both sides share)
+- [x] Move the layer and payout maths out of `pipeline/pipeline-wire.ts` into `pipeline/cluster/layer-plan.ts`
+- [x] Move `discoverLocalModels` out of `system/path-picker.ts` into `models/local-models.ts`; use `hubCacheDir`
+- [x] Move `findBinary` into `system/find-binary.ts`, `ClusterError` into `cluster/cluster-error.ts`, the `Engine` class into `engines/engine.ts`, `torrent-index.ts` into `transfer/torrent/`, `allows-live-dht.ts` beside the torrent code
+- [x] Rename after their exports: `http/read-page-file.ts`, `models/is-unseeded.ts`, `payments/denylist.ts`, `network/load-or-create-identity.ts`, `pipeline/cluster/collect-auto-helpers.ts`
+- [x] Remove dead code: `#registry` in `peer-network.ts`, the `FRAME_HEADER_BYTES` export; the unused hybrid topology planner deleted with its test
+- [x] User-facing "Sidecar" to µSwarm: `managed-engine.ts`, `model-library-service.ts`, `path-picker.ts`, `payment-provider.ts`, `payment-disclosure.ts` (version `2026-12-14.1`)
+- [x] Fix stale headers: `pipeline-tuner.ts:6,8`, `pipeline-cluster.ts:4`, `hf-download.ts:1-7`, `path-picker.ts:2`; add headers to the files that started with imports
 
 **B1 Rules**
-- [ ] AGENTS.md: the core imports no adapter; errors extend `UswarmError`; no bare `console`
+- [x] AGENTS.md: the core imports no adapter; errors extend `UswarmError`; no bare `console`
 
 **B2 Errors and routes** (changes what the API answers: confirm first)
 - [ ] `core/uswarm-error.ts` and `core/error-codes.ts`; all 23 error classes extend `UswarmError`
@@ -531,7 +531,8 @@ the plan still changes. "Keep" means it already fits.
 |---|---|---|---|
 | `cluster-engine.ts` | Driven adapter | Adapter (llama.cpp RPC) / Process supervisor | Keep |
 | `cluster-lending.ts` | Driven adapter | Adapter (llama.cpp RPC) / Process supervisor | Keep |
-| `cluster-programs.ts` | Driven adapter | Program lookup | `ClusterError` moves to `cluster-error.ts` (B0) |
+| `cluster-error.ts` | Driven adapter | Typed error | Extends `UswarmError` (B2) |
+| `cluster-programs.ts` | Driven adapter | Program lookup | Keep |
 | `cluster-tunnel.ts` | Driven adapter | Adapter (llama.cpp RPC) / Process supervisor | Keep |
 | `cluster.ts` | Driven adapter | Adapter (llama.cpp RPC) / Process supervisor | Keep |
 
@@ -558,11 +559,12 @@ the plan still changes. "Keep" means it already fits.
 |---|---|---|---|
 | `engine-detection.ts` | Driven adapter | Adapter (to inference servers) | Keep |
 | `engine-paths.ts` | Driven adapter | Adapter (to inference servers) | Keep |
-| `engine-registry.ts` | Driven adapter | Registry + Adapter | The 190-line `Engine` class moves to `engine.ts` (B0) |
+| `engine-registry.ts` | Driven adapter | Registry | Keep |
+| `engine.ts` | Driven adapter | Adapter (to inference servers) | Keep |
 | `loaded-models.ts` | Driven adapter | Adapter (to inference servers) | Keep |
-| `managed-engine.ts` | Driven adapter | Adapter (managed llama-server) / Process supervisor | Shared loopback check and release download (B0); user-facing "Sidecar managed" to µSwarm |
+| `managed-engine.ts` | Driven adapter | Adapter (managed llama-server) / Process supervisor | Keep |
 | `starter-data.ts` | Driven adapter | Configuration data | Keep |
-| `starter.ts` | Driven adapter | Adapter (Ollama) | `findBinary` moves to `system/` (B0) |
+| `starter.ts` | Driven adapter | Adapter (Ollama) | Keep |
 
 ### `src/server/facade/`
 
@@ -578,7 +580,6 @@ the plan still changes. "Keep" means it already fits.
 | File | Layer | Pattern | Change |
 |---|---|---|---|
 | `activity-service.ts` | Application layer | Application service (one use case group each) | Typed parameters (SDK-3); no HTTP types |
-| `allows-live-dht.ts` | Domain | Policy | Moves beside the torrent code (B0) |
 | `api-key-service.ts` | Application layer | Application service (one use case group each) | Typed parameters (SDK-3); no HTTP types |
 | `cluster-service.ts` | Application layer | Application service (one use case group each) | Typed parameters (SDK-3); no HTTP types |
 | `desktop-shell-service.ts` | Application layer | Application service (one use case group each) | Typed parameters (SDK-3); no HTTP types |
@@ -587,7 +588,7 @@ the plan still changes. "Keep" means it already fits.
 | `inference-service.ts` | Application layer | Application service (one use case group each) | Typed parameters (SDK-3); no HTTP types |
 | `managed-engine-service.ts` | Application layer | Application service (one use case group each) | Typed parameters (SDK-3); no HTTP types |
 | `model-discovery-service.ts` | Application layer | Application service (one use case group each) | Typed parameters (SDK-3); no HTTP types |
-| `model-library-service.ts` | Application layer | Application service | User-facing "Sidecar" in two errors (B0) |
+| `model-library-service.ts` | Application layer | Application service | Typed parameters (SDK-3); no HTTP types |
 | `seeding-service.ts` | Application layer | Application service (one use case group each) | Typed parameters (SDK-3); no HTTP types |
 | `settings-service.ts` | Application layer | Application service (one use case group each) | Typed parameters (SDK-3); no HTTP types |
 | `starter-service.ts` | Application layer | Application service (one use case group each) | Typed parameters (SDK-3); no HTTP types |
@@ -599,26 +600,27 @@ the plan still changes. "Keep" means it already fits.
 |---|---|---|---|
 | `anthropic-api.ts` | Driving adapter | Translator (anti-corruption layer) | Keep |
 | `api-keys.ts` | Driving adapter | Repository + rate limiter (token bucket) | Keep |
-| `control-access.ts` | Driving adapter | Guard (authentication) | Home of the one shared `isLoopbackAddress` (B0) |
+| `control-access.ts` | Driving adapter | Guard (authentication) | Keep |
 | `http-server.ts` | Driving adapter | HTTP adapter: router + error mapper | Errors as Problem Details for `/api/*` (B2); `/healthz`, `/readyz` (B3); request ids (B4) |
 | `key-listener.ts` | Driving adapter | Adapter (second listener) | Keep |
 | `openai-api.ts` | Driving adapter | Translator (anti-corruption layer) | Keep |
-| `page-files.ts` | Driving adapter | Static file server | Rename after its export (B0); serves `src/page/styles/` as it is |
+| `read-page-file.ts` | Driving adapter | Static file server | Serves `src/page/styles/` too (F2) |
 
 ### `src/server/models/`
 
 | File | Layer | Pattern | Change |
 |---|---|---|---|
 | `gguf-header.ts` | Domain | Parser | Keep |
-| `hf-download.ts` | Driven adapter | Gateway (Hugging Face) | Header names the old product and claims seeding it does not do (B0) |
+| `hf-download.ts` | Driven adapter | Gateway (Hugging Face) | Keep |
 | `hf-hub.ts` | Driven adapter | Gateway (Hugging Face) | Keep |
 | `hf-snapshot.ts` | Domain + driven adapter | Parser / Repository | Keep |
+| `is-unseeded.ts` | Domain | Policy | Keep |
 | `license-terms.ts` | Domain | Reference data | Keep |
 | `licenses.ts` | Domain | Policy | Keep |
+| `local-models.ts` | Driven adapter | Scanner (local model files) | Keep |
 | `model-facts.ts` | Domain + driven adapter | Repository + cache | Keep |
 | `model-library.ts` | Domain + driven adapter | Parser / Repository | Keep |
 | `rad-header.ts` | Domain | Parser | Keep |
-| `unseeded-models.ts` | Domain | Policy | Rename after its export (B0) |
 
 ### `src/server/network/`
 
@@ -627,14 +629,14 @@ the plan still changes. "Keep" means it already fits.
 | `dht.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
 | `discovery.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
 | `groups.ts` | Domain + driven adapter | Repository + domain rules | Keep |
-| `identity-store.ts` | Driven adapter | Repository | Rename after its export (B0) |
+| `load-or-create-identity.ts` | Driven adapter | Repository | Keep |
 | `model-offers.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
 | `network-catalog.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
 | `network-memory.ts` | Driven adapter | Repository | Keep |
 | `party-of.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
 | `peer-asker.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
 | `peer-errors.ts` | Domain | Typed errors | Extend `UswarmError` (B2) |
-| `peer-network.ts` | Application layer | Mediator (peers, offers, requests) | Drop the unread `#registry` (B0) |
+| `peer-network.ts` | Application layer | Mediator (peers, offers, requests) | Keep |
 | `peer-payments.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
 | `peer-requests.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
 | `peer-server.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
@@ -642,7 +644,7 @@ the plan still changes. "Keep" means it already fits.
 | `remembered-peers.ts` | Driven adapter | Repository | Keep |
 | `sharing-gate.ts` | Domain | Policy | Keep |
 | `swarm-seeds.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
-| `swarm.ts` | Driven adapter | Transport adapter (iroh) | Use the one shared loopback check (B0) |
+| `swarm.ts` | Driven adapter | Transport adapter (iroh) | Keep |
 | `wanted-list.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
 
 ### `src/server/payments/`
@@ -650,27 +652,34 @@ the plan still changes. "Keep" means it already fits.
 | File | Layer | Pattern | Change |
 |---|---|---|---|
 | `cashier.ts` | Application layer | Application service | Keep |
+| `chain.ts` | Driven adapter | Gateway (chain, through an RPC server) | Keep |
+| `denylist.ts` | Domain + driven adapter | Policy + Gateway | Keep |
 | `ofac-snapshot.txt` | Domain | Reference data | Keep |
-| `payment-disclosure.ts` | Domain | Reference data | Old name in a statement: change with a `version` bump (B0) |
+| `payment-buyer.ts` | Domain + driven adapter | Adapter (x402) / Policy (the owner's limits) | Keep |
+| `payment-disclosure.ts` | Domain | Reference data | Keep |
+| `payment-error.ts` | Domain | Typed error | Extends `UswarmError` (B2) |
+| `payment-journal.ts` | Driven adapter | Repository (append-only log) | Keep |
 | `payment-networks.ts` | Domain + driven adapter | Adapter (x402, chain) / Policy | Keep |
-| `payments.ts` | Domain + driven adapter | Adapter (x402) / Repository (journal) | Split into `payment-journal.ts`, `payment-provider.ts`, `payment-buyer.ts`, `chain.ts` (B0); "Sidecar credits" to µSwarm |
-| `sanctions.ts` | Domain + driven adapter | Policy + Gateway | Rename after its export, `denylist.ts` (B0) |
+| `payment-provider.ts` | Domain + driven adapter | Adapter (x402, facilitator) | Keep |
+| `payment-requirements.ts` | Domain | Value objects (x402 requirements, resource) | Keep |
 | `wallet.ts` | Domain + driven adapter | Adapter (x402, chain) / Policy | Keep |
 
 ### `src/server/pipeline/`
 
 | File | Layer | Pattern | Change |
 |---|---|---|---|
-| `pipeline-cluster.ts` | Driven adapter | Orchestrator | Header says "own machines only", which is no longer true (B0) |
-| `pipeline-env.ts` | Driven adapter | Adapter (Python runtime installer) | Shares the release download with `managed-engine` (B0) |
+| `ephemeral-tls.ts` | Driven adapter | TLS for GPU workers | Keep |
+| `pipeline-cluster.ts` | Driven adapter | Orchestrator | Keep |
+| `pipeline-env.ts` | Driven adapter | Adapter (Python runtime installer) | Keep |
 | `pipeline-shards.ts` | Driven adapter | Adapter (GPU workers) / Orchestrator | Keep |
-| `pipeline-tuner.ts` | Driven adapter | Planner | Header names functions that do not exist; `planHybridTopology` is test-only (B0) |
-| `pipeline-wire.ts` | Driven adapter | Wire format (binary frames) | Layer and payout maths move to `cluster/layer-plan.ts`; drop the unused `FRAME_HEADER_BYTES` export (B0) |
+| `pipeline-tuner.ts` | Driven adapter | Planner | Keep |
+| `pipeline-wire.ts` | Driven adapter | Wire format (binary frames) | Keep |
 
 ### `src/server/pipeline/cluster/`
 
 | File | Layer | Pattern | Change |
 |---|---|---|---|
+| `collect-auto-helpers.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
 | `coop-access.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
 | `decode-batcher.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
 | `decode-loop.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
@@ -679,7 +688,7 @@ the plan still changes. "Keep" means it already fits.
 | `generation-state.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
 | `head-coordinator.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
 | `helper-host.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
-| `layer-plan.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
+| `layer-plan.ts` | Domain | Planner (pure layer and payout maths) | Keep |
 | `model-dir.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
 | `openai-bridge.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
 | `pipeline-replica.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
@@ -695,7 +704,6 @@ the plan still changes. "Keep" means it already fits.
 | `stage-worker.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
 | `start-options.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
 | `start-progress.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
-| `swarm-helpers.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
 | `thinking-stream-parser.ts` | Driven adapter | Orchestrator parts (pipeline stages) | Keep; split `head-coordinator` if it keeps growing |
 
 ### `src/server/safety/`
@@ -710,9 +718,12 @@ the plan still changes. "Keep" means it already fits.
 | File | Layer | Pattern | Change |
 |---|---|---|---|
 | `app-version.ts` | Infrastructure | Configuration | Keep |
+| `find-binary.ts` | Infrastructure | Program lookup | Keep |
+| `loopback.ts` | Infrastructure | Guard helper (the one loopback check) | Keep |
 | `node-shell.ts` | Domain | Interface (port) for the desktop shell | Keep |
 | `owned-program.ts` | Infrastructure | Process supervisor | Keep |
-| `path-picker.ts` | Infrastructure | Adapter (native file picker) | `discoverLocalModels` moves to `models/`; use `hubCacheDir`; fix header and user-facing "Sidecar" (B0) |
+| `path-picker.ts` | Infrastructure | Adapter (native file picker) | Keep |
+| `release-download.ts` | Infrastructure | Gateway (GitHub releases) with integrity check | Keep |
 | `user-agent.ts` | Infrastructure | Configuration | Keep |
 
 ### `src/server/transfer/`
@@ -721,7 +732,6 @@ the plan still changes. "Keep" means it already fits.
 |---|---|---|---|
 | `file-safety.ts` | Driven adapter | Adapter (file transfer) | Keep |
 | `model-transfers.ts` | Driven adapter | Adapter (file transfer) | Keep |
-| `torrent-index.ts` | Driven adapter | Facade over `torrent/` | Moves into `torrent/` (B0) |
 | `transfer-error.ts` | Domain | Typed error | Extends `UswarmError` (B2) |
 
 ### `src/server/transfer/peer/`
@@ -743,6 +753,7 @@ the plan still changes. "Keep" means it already fits.
 
 | File | Layer | Pattern | Change |
 |---|---|---|---|
+| `allows-live-dht.ts` | Domain | Policy | Keep |
 | `bep33-bloom.ts` | Driven adapter | Adapter (BitTorrent) | Keep |
 | `hub-verification.ts` | Driven adapter | Adapter (BitTorrent) | Keep |
 | `magnet-index.ts` | Driven adapter | Adapter (BitTorrent) | Keep |
@@ -750,6 +761,7 @@ the plan still changes. "Keep" means it already fits.
 | `swarm-scrape.ts` | Driven adapter | Adapter (BitTorrent) | Keep |
 | `torrent-client.ts` | Driven adapter | Adapter (BitTorrent) | Keep |
 | `torrent-downloads.ts` | Driven adapter | Adapter (BitTorrent) | Keep |
+| `torrent-index.ts` | Driven adapter | Facade over `torrent/` | Keep |
 | `torrent-seeds.ts` | Driven adapter | Adapter (BitTorrent) | Keep |
 | `torrent-throttles.ts` | Driven adapter | Adapter (BitTorrent) | Keep |
 | `udp-tracker-scraper.ts` | Driven adapter | Adapter (BitTorrent) | Keep |
@@ -782,11 +794,11 @@ the plan still changes. "Keep" means it already fits.
 
 | File | Layer | Pattern | Change |
 |---|---|---|---|
-| `ephemeral-tls.ts` | Driven adapter | TLS for GPU workers | Server-only: moves to `src/server/pipeline/` (F0) |
 | `identity.ts` | Shared contract | Cryptographic identity | Keep |
+| `inference-request.ts` | Shared contract | Wire contract: the inference request and routing (DTOs + validators) | Keep |
 | `payment-wire.ts` | Shared contract | Wire contract: DTOs + validators ("parse, don't validate") | Keep |
 | `peer-wire.ts` | Shared contract | Session protocol (signed frames) | Rename after `WireSession` |
-| `protocol.ts` | Shared contract | Wire contract: DTOs + validators | Split: the inference request and routing (lines ~256-600) move to `inference-request.ts` (F0) |
+| `protocol.ts` | Shared contract | Wire contract: DTOs + validators | Keep; the inference request and routing are in `inference-request.ts` (done) |
 | `sse.ts` | Shared contract | Stream parser | Keep |
 
 ### `src/shared/ui/`

@@ -8,7 +8,7 @@ import { join } from 'node:path';
 
 import { JSON_SCHEMA, YAMLException, load } from 'js-yaml';
 
-import { isKeyOf } from '../../shared/protocol/protocol.ts';
+import { isKeyOf } from '../../shared/protocol/inference-request.ts';
 import { normalizeQuantization } from '../../shared/models/quantization.ts';
 
 // `org/name`, or a bare name for the hub's oldest repositories: each part starts and ends

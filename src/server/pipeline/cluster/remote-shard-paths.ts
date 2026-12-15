@@ -3,7 +3,7 @@
 
 import { resolve } from 'node:path';
 
-import { ClusterError } from '../../cluster/cluster-programs.ts';
+import { ClusterError } from '../../cluster/cluster-error.ts';
 import { validateRevision } from '../../models/hf-download.ts';
 import { isRepoId } from '../../models/hf-snapshot.ts';
 

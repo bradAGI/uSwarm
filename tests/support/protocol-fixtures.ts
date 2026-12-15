@@ -40,3 +40,17 @@ const CHAT = [{ role: 'system', content: 'Be brief.' }, { role: 'user', content:
 export const CHAT_REQUEST = { kind: 'chat', messages: CHAT, max_tokens: 5 };
 export const PRICE = { input: 1, output: 4 };
 export const REQUEST = { type: 'request', job_id: 'j', model_id: 'm', price: PRICE, nonce: 'n', request: CHAT_REQUEST };
+// A request that uses every field a chat may carry, each in its own shape.
+export const FULL_CHAT = {
+  kind: 'chat',
+  messages: [
+    { role: 'system', content: [{ type: 'text', text: 'Be brief.' }] },
+    { role: 'user', content: [{ type: 'text', text: 'Weather in this city?' }, { type: 'image_url', image_url: { url: PIXEL, detail: 'low' } }] },
+    { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'get_weather', arguments: '{"city":"Paris"}' } }] },
+    { role: 'tool', content: '18 C', tool_call_id: 'call_1' },
+  ],
+  max_tokens: 64,
+  temperature: 0.7, top_p: 0.9, frequency_penalty: 0.5, presence_penalty: -0.5, seed: 42, stop: ['\n\n'],
+  tools: TOOLS, tool_choice: { type: 'function', function: { name: 'get_weather' } }, parallel_tool_calls: false,
+  response_format: { type: 'json_schema', json_schema: { name: 'weather', schema: { type: 'object' }, strict: true } },
+};

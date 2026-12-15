@@ -1,6 +1,8 @@
+// What this node earned and spent, as the Activity view and its CSV export show it, worked out
+// from its receipts and settled payments.
 import { ACTIVITY_PERIODS, activityRows, dayOf, periodStart } from '../../../shared/economy/activity.ts';
 import { CREDIT_DECIMALS, fromBaseUnits } from '../../../shared/economy/money.ts';
-import { csvField } from '../../payments/payments.ts';
+import { csvField } from '../../payments/payment-journal.ts';
 
 // The activity rows, in the order the export writes them.
 // Credit served and used is in credits, as a person reads it in a spreadsheet; what payments moved, in

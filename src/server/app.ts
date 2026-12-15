@@ -1,3 +1,5 @@
+// Wires a node together and starts it (`startApp`): settings, identity, engines, models, the
+// ledger and receipts, the peer network, payments and the HTTP server, handed to one NodeFacade.
 import type { AddressInfo } from 'node:net';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -8,18 +10,20 @@ import { Accounting } from './economy/accounting.ts';
 import { ApiKeys } from './http/api-keys.ts';
 import { Cashier } from './payments/cashier.ts';
 import { Cluster } from './cluster/cluster.ts';
-import { EngineError, EngineRegistry } from './engines/engine-registry.ts';
+import { EngineError } from './engines/engine.ts';
+import { EngineRegistry } from './engines/engine-registry.ts';
 import { Groups } from './network/groups.ts';
 import { HUB_URL } from './models/hf-hub.ts';
 import { createHttpServer, createKeyServer } from './http/http-server.ts';
-import { isLoopbackAddress, loadOrCreateControlToken } from './http/control-access.ts';
+import { loadOrCreateControlToken } from './http/control-access.ts';
+import { isLoopbackAddress } from './system/loopback.ts';
 import { KeyListener } from './http/key-listener.ts';
-import { loadOrCreateIdentity } from './network/identity-store.ts';
+import { loadOrCreateIdentity } from './network/load-or-create-identity.ts';
 import { Ledger } from './economy/ledger.ts';
 import { ModelFacts } from './models/model-facts.ts';
 import { ModelLibrary } from './models/model-library.ts';
 import { ModelTransfers } from './transfer/model-transfers.ts';
-import { TorrentIndex } from './transfer/torrent-index.ts';
+import { TorrentIndex } from './transfer/torrent/torrent-index.ts';
 import { licenseOf, loadLicenseOverrides } from './models/licenses.ts';
 import { LoadedModels } from './engines/loaded-models.ts';
 import { ManagedEngine } from './engines/managed-engine.ts';

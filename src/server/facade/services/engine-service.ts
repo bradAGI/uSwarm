@@ -1,3 +1,5 @@
+// The engines this node lists and the models they serve: listing them again, telling peers and
+// the page, and asking models about to be shared what they can do.
 import { LOOKING_UP, allowsSharing } from '../../models/licenses.ts';
 
 // The engines this node lists and the models they serve: listing them again (the owner's

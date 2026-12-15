@@ -1,3 +1,5 @@
+// Whether peers are served right now: the owner's switch first, then the idle and power rules
+// (`SharingGate`).
 import { EventEmitter } from 'node:events';
 
 // The system offers the time since the last input only as a value to read, and Linux reports no

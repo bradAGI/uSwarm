@@ -1,10 +1,13 @@
+// The asking side of the network: which peers to ask for a model and in what order, asking them
+// in turn, and booking and checking the reply.
 import { billedRequest, longestReplyWithin, worstCaseTokens } from '../../shared/economy/credits.ts';
 import { meetsPrecision } from '../../shared/models/listings.ts';
 import { cost, withinPriceLimit } from '../../shared/economy/pricing.ts';
-import { DEFAULT_ROUTE, Reply, capabilitiesNeeded } from '../../shared/protocol/protocol.ts';
-import type { Route } from '../../shared/protocol/protocol.ts';
+import { Reply } from '../../shared/protocol/protocol.ts';
+import { DEFAULT_ROUTE, capabilitiesNeeded } from '../../shared/protocol/inference-request.ts';
+import type { Route } from '../../shared/protocol/inference-request.ts';
 import { afterFailure, afterSuccess, replySpeed, routeProviders } from '../../shared/economy/provider-score.ts';
-import { PaymentError } from '../payments/payments.ts';
+import { PaymentError } from '../payments/payment-error.ts';
 import {
   CANCELED, PeerDeclinedContentError, PeerError, PeerExcludedError, PeerIncapableError, PeerRepricedError, PeerShortOfCreditError, PeerUnavailableError,
   PeerWantsPaymentError,
@@ -57,8 +60,8 @@ export class PeerAsker {
   }
 
   // Asks the peers that serve any of `modelIds` (one exact model, or the copies of one listing),
-  // and can do what `request` (src/shared/protocol/protocol.ts) needs, until one answers: in the order `route`
-  // (src/shared/protocol/protocol.ts `routePreferences`) asks for, balanced when it asks for none, and only those
+  // and can do what `request` (src/shared/protocol/inference-request.ts) needs, until one answers: in the order `route`
+  // (src/shared/protocol/inference-request.ts `routePreferences`) asks for, balanced when it asks for none, and only those
   // it allows. `onDelta` gets each piece of the reply as it arrives, and aborting `signal` cancels
   // the request at the peer. Once a peer has sent part of a reply the reply is that peer's alone:
   // if it then stops, what arrived is returned as `truncated` instead of being continued with

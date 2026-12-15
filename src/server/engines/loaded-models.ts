@@ -1,3 +1,5 @@
+// Which local models their engines hold in memory now, asked of the engines on a timer and
+// whenever their models are listed, so the catalog can say `loaded`.
 import { EventEmitter } from 'node:events';
 
 import { loadedModels } from './engine-registry.ts';

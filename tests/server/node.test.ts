@@ -19,7 +19,7 @@ import { MAX_UNSIGNED_IN_A_ROW } from '../../src/server/economy/accounting.ts';
 import { KNOWN_ENGINES, detectEngines } from '../../src/server/engines/engine-detection.ts';
 import { modelIdOf } from '../../src/server/engines/engine-registry.ts';
 import { startApp } from '../../src/server/app.ts';
-import { loadOrCreateIdentity } from '../../src/server/network/identity-store.ts';
+import { loadOrCreateIdentity } from '../../src/server/network/load-or-create-identity.ts';
 import { DEFAULT_SETTINGS, MAX_SHARED_MODELS } from '../../src/server/config/settings-store.ts';
 import { ALONE, CHAT, untimed, ENGINES, chatRequest, idOf, offering, pinned, promptTokensRead, publicly, replyOf, MODEL, MODEL_FINGERPRINT, MODEL_ID, ON_APPLE_SILICON, ROOT, joinAsPeer, openStream, request, pushedStateWhen, rewrittenGguf, scratchDir, settled, sha256OfFile, sharing, startChatlessEngine, startDht, startKeyedEngine, startOneAtATimeEngine, startNode, startNodeProcess, startRelay, startUnsteadyEngine, startUntil, startUsagelessEngine, stateWhen, tokenPriced, TOKEN_MAX_PRICE, TOKEN_PRICE, writtenGguf } from '../support/helpers.ts';
 import { newIdentity, signedReceipt } from '../support/receipt-fixtures.ts';

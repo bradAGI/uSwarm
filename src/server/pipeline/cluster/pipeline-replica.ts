@@ -12,7 +12,8 @@
 
 import { randomInt, randomUUID } from 'node:crypto';
 
-import { computePayoutShares, OP_FORWARD, OP_INFO } from '../pipeline-wire.ts';
+import { OP_FORWARD, OP_INFO } from '../pipeline-wire.ts';
+import { computePayoutShares } from './layer-plan.ts';
 import { PipelineTuner } from '../pipeline-tuner.ts';
 import { DecodeBatcher } from './decode-batcher.ts';
 import { runDecodeLoop } from './decode-loop.ts';

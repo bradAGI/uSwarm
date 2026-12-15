@@ -1326,7 +1326,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [version], properties: { version: { type: string, description: 'The version of the disclosure accepted, as the state''s `payments.disclosure.version` shows it.', examples: ['2026-12-02.3'] } } }
+            schema: { type: object, required: [version], properties: { version: { type: string, description: 'The version of the disclosure accepted, as the state''s `payments.disclosure.version` shows it.', examples: ['2026-12-14.1'] } } }
       responses:
         '200': { $ref: '#/components/responses/State' }
         '409': { $ref: '#/components/responses/Error' }

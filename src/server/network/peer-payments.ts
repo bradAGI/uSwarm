@@ -1,4 +1,6 @@
-import { PaymentError } from '../payments/payments.ts';
+// Credit bought from peers and sold to them over the wire, through the cashier: the
+// `payment_required`, `payment`, `payment_response` and `payment_query` messages.
+import { PaymentError } from '../payments/payment-error.ts';
 import { partyOf } from './party-of.ts';
 import type { PeerSession } from './peer-session.ts';
 
