@@ -1,63 +1,23 @@
-// The commands of the `uswarm` command line. `start` runs a node; `status`, `models` and `chat`
-// talk to one that is running, through the same HTTP API as the page; `version` and `help` say
-// what this copy is and how to use it. `runCli` reads the command from the first argument, and a
-// first argument that is an option (or none at all) means `start`, as before commands existed.
-import { parseArgs } from 'node:util';
-
+// The commands of the `uswarm` command line. `start` runs a node; `status`, `models`, `config`,
+// `keys`, `chat` and `doctor` talk to one that is running, through the same HTTP API as the page
+// (the larger ones are in commands/); `version` and `help` say what this copy is and how to use
+// it. `runCli` reads the command from the first argument, and a first argument that is an option
+// (or none at all) means `start`, as before commands existed.
 import { formatCredits } from '../../shared/economy/money.ts';
 import { InvalidSettingsError } from '../config/settings-store.ts';
 import { APP_VERSION } from '../system/app-version.ts';
 import { banner } from './banner.ts';
-import { CONTROL_TOKEN_VARIABLE, DEFAULT_NODE_URL, NodeClient, NodeClientError } from './node-client.ts';
+import { clientFor, CliUsageError, NODE_OPTIONS, NODE_OPTIONS_USAGE, parseOptions, println, readAll, short, styleOf } from './cli-command.ts';
+import type { CliCommand, CliIo, CliOutcome } from './cli-command.ts';
+import { configCommand } from './commands/config-command.ts';
+import { doctorCommand } from './commands/doctor-command.ts';
+import { keysCommand } from './commands/keys-command.ts';
+import { modelsCommand } from './commands/models-command.ts';
+import { DEFAULT_NODE_URL, NodeClientError } from './node-client.ts';
 import type { AnsweredBy, ChatTurn } from './node-client.ts';
 import { ENGINE_KEYS_VARIABLE, readStartOptions, START_USAGE } from './start-options.ts';
-import { columns, terminalStyle } from './terminal-style.ts';
+import { columns } from './terminal-style.ts';
 import type { TerminalStyle } from './terminal-style.ts';
-
-// Where a command writes and reads. The real process in cli.ts; plain objects in the tests.
-export interface CliOutput {
-  write(text: string): unknown;
-  isTTY?: boolean;
-}
-export interface CliIo {
-  stdout: CliOutput;
-  stderr: CliOutput;
-  stdin: AsyncIterable<Buffer | string> & { isTTY?: boolean };
-  env: Record<string, string | undefined>;
-}
-
-// What a command resolves to: an exit code, or 'running' for a node that keeps the process alive.
-export type CliOutcome = number | 'running';
-
-interface CliCommand {
-  summary: string;
-  usage: string;
-  run(args: string[], io: CliIo): Promise<CliOutcome>;
-}
-
-// The options every command that talks to a running node takes.
-const NODE_OPTIONS = {
-  url: { type: 'string', default: DEFAULT_NODE_URL },
-  json: { type: 'boolean', default: false },
-  help: { type: 'boolean', short: 'h', default: false },
-} as const;
-
-const NODE_OPTIONS_USAGE = `  --url <url>     The node to ask (default: ${DEFAULT_NODE_URL}; the desktop app's is
-                  http://127.0.0.1:47600)
-  --json          Print the node's own JSON instead of a summary, for scripts
-  A node on another machine needs its control token, in ${CONTROL_TOKEN_VARIABLE}.`;
-
-const println = (out: CliOutput, text = '') => out.write(`${text}\n`);
-const styleOf = (out: CliOutput, io: CliIo) => terminalStyle({ isTTY: Boolean(out.isTTY), env: io.env });
-const short = (id: string | null | undefined) => (id ? `${id.slice(0, 8)}…` : '');
-
-function parse(args: string[], options: Record<string, any>, allowPositionals = false) {
-  try {
-    return parseArgs({ args, options, allowPositionals, strict: true });
-  } catch (e) {
-    throw new InvalidSettingsError({ arguments: e.message });
-  }
-}
 
 // --- What the commands print, kept apart from the asking so the tests can read it ---
 
@@ -84,13 +44,6 @@ export function renderStatus(state: any, url: string, style: TerminalStyle): str
   return [`${style.accent('µSwarm')} at ${url}`, columns(rows.map(([k, v]) => [style.dim(k), v]), '  ')].join('\n');
 }
 
-// The models a node can answer with (GET /v1/models), as a table.
-export function renderModels(models: any[], style: TerminalStyle): string {
-  if (!models.length) return style.warn('No models yet: give the node an engine (uswarm start --engine <url>), or wait for peers.');
-  const rows = models.map(m => [m.id, m.owned_by === 'local' ? 'this machine' : 'peers', (m.sidecar?.capabilities ?? []).join(', ') || style.dim('not asked yet')]);
-  return columns([[style.dim('MODEL'), style.dim('FROM'), style.dim('CAN DO')], ...rows]);
-}
-
 // Who answered a chat, in one line.
 export function renderAnsweredBy(by: AnsweredBy | null, style: TerminalStyle): string {
   if (!by) return '';
@@ -100,14 +53,6 @@ export function renderAnsweredBy(by: AnsweredBy | null, style: TerminalStyle): s
 }
 
 // --- The commands ---
-
-async function readAll(stdin: CliIo['stdin']): Promise<string> {
-  let text = '';
-  for await (const chunk of stdin) text += chunk;
-  return text;
-}
-
-const clientFor = (url: string, io: CliIo) => new NodeClient(url, { token: io.env[CONTROL_TOKEN_VARIABLE] || null });
 
 export const COMMANDS: Record<string, CliCommand> = {
   start: {
@@ -173,7 +118,7 @@ export const COMMANDS: Record<string, CliCommand> = {
     summary: 'Show what a running node is doing: engines, models, peers, credit',
     usage: `Usage: uswarm status [--url <url>] [--json]\n\nShows what a running node is doing: its engines and models, its peers, its credit and its GPU Pool.\n\n${NODE_OPTIONS_USAGE}`,
     async run(args, io) {
-      const { values } = parse(args, NODE_OPTIONS);
+      const { values } = parseOptions(args, NODE_OPTIONS);
       if (values.help) {
         println(io.stdout, COMMANDS.status.usage);
         return 0;
@@ -184,20 +129,9 @@ export const COMMANDS: Record<string, CliCommand> = {
     },
   },
 
-  models: {
-    summary: 'List the models a running node can answer with, its own and its peers\'',
-    usage: `Usage: uswarm models [--url <url>] [--json]\n\nLists the models a running node can answer with: those of its own engines, and those its peers serve.\nThe names are what a client puts in "model".\n\n${NODE_OPTIONS_USAGE}`,
-    async run(args, io) {
-      const { values } = parse(args, NODE_OPTIONS);
-      if (values.help) {
-        println(io.stdout, COMMANDS.models.usage);
-        return 0;
-      }
-      const models = await clientFor(values.url as string, io).models();
-      println(io.stdout, values.json ? JSON.stringify(models, null, 2) : renderModels(models, styleOf(io.stdout, io)));
-      return 0;
-    },
-  },
+  models: modelsCommand,
+  config: configCommand,
+  keys: keysCommand,
 
   chat: {
     summary: 'Ask a running node one question and print its answer as it arrives',
@@ -212,7 +146,7 @@ this machine, or a peer, and what it cost.
   --max-tokens <n>     Most tokens the answer may have
 ${NODE_OPTIONS_USAGE.split('\n').filter(line => !line.includes('--json')).join('\n')}`,
     async run(args, io) {
-      const { values, positionals } = parse(args, { ...NODE_OPTIONS, model: { type: 'string' }, system: { type: 'string' }, 'max-tokens': { type: 'string' } }, true);
+      const { values, positionals } = parseOptions(args, { ...NODE_OPTIONS, model: { type: 'string' }, system: { type: 'string' }, 'max-tokens': { type: 'string' } }, true);
       if (values.help) {
         println(io.stdout, COMMANDS.chat.usage);
         return 0;
@@ -232,6 +166,8 @@ ${NODE_OPTIONS_USAGE.split('\n').filter(line => !line.includes('--json')).join('
       return 0;
     },
   },
+
+  doctor: doctorCommand,
 
   version: {
     summary: 'Print the version of this copy',
@@ -284,13 +220,19 @@ export async function runCli(argv: string[], io: CliIo): Promise<CliOutcome> {
     if (Object.hasOwn(COMMANDS, first)) return await COMMANDS[first].run(rest, io);
     return await COMMANDS.help.run([first], io);
   } catch (e) {
-    if (e instanceof InvalidSettingsError) {
+    if (e instanceof InvalidSettingsError || e instanceof CliUsageError) {
       println(io.stderr, e.message);
       println(io.stderr, `Run "uswarm help ${Object.hasOwn(COMMANDS, first ?? '') ? first : 'start'}" for the options.`);
       return 1;
     }
     if (e instanceof NodeClientError) {
-      println(io.stderr, e.message);
+      // A refused settings change names each setting at fault: one line each.
+      if (e.errors && Object.keys(e.errors).length) {
+        println(io.stderr, `The node refused the change (HTTP ${e.status}):`);
+        println(io.stderr, columns(Object.entries(e.errors).map(([key, message]) => [key, String(message)]), '  '));
+      } else {
+        println(io.stderr, e.message);
+      }
       return 1;
     }
     throw e;

@@ -114,7 +114,7 @@ Other naming observations:
 src/
   server/            the node
     app.ts, cli.ts   wiring (startApp) and the uswarm command's entry point
-    cli/             the uswarm commands, their options, banner and node client
+    cli/             the uswarm commands (commands/: models, config, keys, doctor), their options, banner and node client
     config/          settings-store, secret-box
     facade/          node-facade (NodeFacade: what the HTTP layer calls), services/ (one per feature), chat-error, model-id
     http/            http-server, page-files, control-access, openai-api, anthropic-api, api-keys, key-listener

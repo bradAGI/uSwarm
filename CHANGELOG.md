@@ -15,6 +15,10 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
   - `start` runs a node, as `uswarm` with only options still does. On a terminal it prints a uSwarm banner and where the page and the APIs are; for programs its first line is still the JSON `ready` object.
   - `status`, `models` and `chat` ask a running node, through its HTTP API, for its state, its models, or an answer streamed as it arrives (`--url` for another node, `--json` for scripts, `USWARM_CONTROL_TOKEN` for a node that asks for its token).
   - `version` and `help`, and grouped help for every command.
+  - `config list | get <key> | set <key> <value>` reads and changes the node's settings one at a time; a value is read as JSON when it is JSON, a refused change names each setting at fault, and `engine_keys` and `payment_rpc_url` are set only from stdin and shown masked.
+  - `models share | unshare <name>` edits `shared_models`; `models pull <org/repo> [--file] [--revision]` starts a download and follows it until it finishes or fails; `models delete <model_id>` deletes a model's files after `--yes` or a yes on a terminal.
+  - `keys list | create <name> [--models] [--rpm] [--tokens-per-day] [--max-price-per-million] | revoke <id>` manages the keyed listener's API keys; a new key is printed once, alone on stdout.
+  - `doctor` checks Node.js, the node's port and API, its engines, discovery, relay-only privacy, the control token and the node's version, as ok, warn or fail with advice, and exits with 1 when a check fails. It asks only the node.
   - `package.json` names the command (`bin`), and the installer's `sidecar` command passes these commands through to the configured port.
 - **The whole codebase is TypeScript**:
   - Covers the node, the desktop app, the shared code (`src/shared/`), the page and the tests.

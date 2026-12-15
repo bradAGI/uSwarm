@@ -5,8 +5,18 @@
 export const DEFAULT_NODE_URL = 'http://127.0.0.1:8000';
 export const CONTROL_TOKEN_VARIABLE = 'USWARM_CONTROL_TOKEN';
 
-// A node that could not be reached, or that refused or failed what it was asked.
-export class NodeClientError extends Error {}
+// A node that could not be reached, or that refused or failed what it was asked. `status` is the
+// HTTP status of a refusal (null when nothing answered), and `errors` the settings at fault in a
+// refused settings change (setting to message), as the node's 400 names them.
+export class NodeClientError extends Error {
+  readonly status: number | null;
+  readonly errors: Record<string, string> | null;
+  constructor(message: string, { status = null, errors = null }: { status?: number | null; errors?: Record<string, string> | null } = {}) {
+    super(message);
+    this.status = status;
+    this.errors = errors;
+  }
+}
 
 export interface ChatTurn {
   role: 'system' | 'user' | 'assistant';
@@ -43,6 +53,31 @@ export class NodeClient {
   // The models the node can answer with, its own and its peers' (GET /v1/models, OpenAI's list).
   async models(): Promise<any[]> {
     return (await this.#json('GET', '/v1/models')).data ?? [];
+  }
+
+  // Changes the settings named, and answers with the node's whole state (PUT /api/settings).
+  updateSettings(changes: Record<string, unknown>): Promise<any> {
+    return this.#json('PUT', '/api/settings', changes);
+  }
+
+  // Starts a download of a Hugging Face repository (POST /api/models/pull-hf): `{ source, model_id, state }`.
+  pullFromHuggingFace({ repo, file, revision }: { repo: string; file?: string; revision?: string }): Promise<any> {
+    return this.#json('POST', '/api/models/pull-hf', { repo, ...(file && { file }), ...(revision && { revision }) });
+  }
+
+  // Deletes a model's files from the models folder for good (POST /api/models/delete).
+  deleteModel(modelId: string): Promise<any> {
+    return this.#json('POST', '/api/models/delete', { model_id: modelId });
+  }
+
+  // Creates an API key (POST /api/keys): `{ id, key }`, the key shown this once.
+  createKey(name: string, limits: Record<string, unknown>): Promise<{ id: string; key: string }> {
+    return this.#json('POST', '/api/keys', { name, limits });
+  }
+
+  // Revokes an API key for good (POST /api/keys/revoke), and answers with the node's whole state.
+  revokeKey(id: string): Promise<any> {
+    return this.#json('POST', '/api/keys/revoke', { id });
   }
 
   // Asks for a chat reply and hands over its text as it arrives (POST /v1/chat/completions,
@@ -84,8 +119,10 @@ export class NodeClient {
       throw new NodeClientError(`No node answers at ${this.baseUrl}. Start one with "uswarm start", or name another with --url`);
     }
     if (response.ok) return response;
-    const message = await response.json().then(b => b?.error?.message, () => null);
-    if (response.status === 401) throw new NodeClientError(`${this.baseUrl} asks for its control token: set ${CONTROL_TOKEN_VARIABLE}`);
-    throw new NodeClientError(message ? `${message} (HTTP ${response.status})` : `${this.baseUrl}${path} answered HTTP ${response.status}`);
+    const error = await response.json().then(b => b?.error, () => null);
+    const { status } = response;
+    if (status === 401) throw new NodeClientError(`${this.baseUrl} asks for its control token: set ${CONTROL_TOKEN_VARIABLE}`, { status });
+    const errors = error?.errors && typeof error.errors === 'object' ? error.errors : null;
+    throw new NodeClientError(error?.message ? `${error.message} (HTTP ${status})` : `${this.baseUrl}${path} answered HTTP ${status}`, { status, errors });
   }
 }

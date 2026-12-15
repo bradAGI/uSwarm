@@ -269,7 +269,7 @@ Every item of the plan and the December 2026 reviews, by area. A ticked item is 
 **Also from the gap report**
 - [ ] One typed client for the HTTP API, generated from `openapi.yaml`, used by the CLI and the page (SDK-2)
 - [ ] Typed `NodeFacade` parameters and a shared `NodeState` (SDK-3)
-- [ ] The CLI's `config`, `models`, `keys` and `doctor` commands (CLI-1 to CLI-4)
+- [x] The CLI's `config`, `models`, `keys` and `doctor` commands (CLI-1 to CLI-4)
 - [ ] A fake engine and relay so `npm test` passes on any machine (X-2)
 - [ ] The installer installs as `uswarm` and migrates `sidecar` installs (X-1)
 
@@ -502,7 +502,12 @@ the plan still changes. "Keep" means it already fits.
 | File | Layer | Pattern | Change |
 |---|---|---|---|
 | `banner.ts` | Driving adapter | Presentation helper | Keep |
+| `cli-command.ts` | Driving adapter | Command (the interface every command implements, shared options) | Keep |
 | `cli-commands.ts` | Driving adapter | Command (one object per CLI command) | Keep |
+| `commands/config-command.ts` | Driving adapter | Command (`uswarm config`) | Keep |
+| `commands/doctor-command.ts` | Driving adapter | Command (`uswarm doctor`) | Keep |
+| `commands/keys-command.ts` | Driving adapter | Command (`uswarm keys`) | Keep |
+| `commands/models-command.ts` | Driving adapter | Command (`uswarm models`) | Keep |
 | `node-client.ts` | Driving adapter | Gateway (API client) | Replaced by the shared typed client (SDK-2) |
 | `start-options.ts` | Driving adapter | Command (one object per CLI command) | Keep |
 | `terminal-style.ts` | Driving adapter | Presentation helper | Keep |

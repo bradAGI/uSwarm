@@ -6,7 +6,7 @@
 src/                  # All TypeScript, no build step (Node and Electron strip types)
   server/             # The node
     app.ts  cli.ts    #   wiring (startApp) and the uswarm command's entry point
-    cli/              #   the uswarm commands (start, status, models, chat), banner, node client
+    cli/              #   the uswarm commands (start, status, chat...; commands/: models, config, keys, doctor), banner, node client
     config/           #   settings store, OS-keychain secrets
     facade/           #   NodeFacade, what the HTTP layer calls, and its feature services
     http/             #   HTTP server, OpenAI and Anthropic APIs, API keys, page files

@@ -29,7 +29,7 @@ Install the app or the node, connect an engine, and use it from the command line
 |---|---|---|
 | 03 | [Getting Started](03-install.md) | Desktop installers, running from source or Docker, a first engine and model, the tray, updates |
 | 04 | [Engines & Model Formats](04-engines.md) | The OpenAI-compatible servers a node uses (`llama-server`, `mlx_lm.server`, vLLM, LM Studio, radiance), their keys and paths |
-| 05 | [The command line](05-cli.md) | The `uswarm` commands (`start`, `status`, `models`, `chat`, `version`, `help`), their output and exit codes |
+| 05 | [The command line](05-cli.md) | The `uswarm` commands (`start`, `status`, `models`, `config`, `keys`, `chat`, `doctor`, `version`, `help`), their output and exit codes |
 
 ### Use it
 
