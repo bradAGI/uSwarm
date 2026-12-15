@@ -806,6 +806,7 @@ workers/       Python GPU stage workers for pipeline clusters (MLX, PyTorch)
 | `tests/packaging/node-state.test.ts` | `NodeState` and the spec's `State` schema name the same properties |
 | `tests/packaging/openapi-quality.test.ts` | Everything in the OpenAPI spec has a description |
 | `tests/packaging/page-modules.test.ts` | Every module the page imports is in `STATIC_FILES` |
+| `tests/packaging/page-selectors.test.ts` | Every id and class the page's code looks up exists in the page or in markup its code writes |
 | `tests/packaging/page-icons.test.ts` | No emoji or text glyph stands in for an icon, and only `dom.ts` writes HTML |
 | `tests/packaging/page-styles.test.ts` | Stylesheets are linked, layered, served, and colors stay in `tokens.css` |
 | `tests/packaging/protocol-docs.test.ts` | `docs/18-protocol.md` lists every frame and message |

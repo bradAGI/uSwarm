@@ -58,7 +58,7 @@ export function renderDesktopSettings() {
     return;
   }
   for (const key of DESKTOP_TOGGLES) if (!savingDesktop.has(`d-${key}`)) $<HTMLInputElement>(`d-${key}`).checked = getState().node.settings[key];
-  $('d-start_at_login').closest<HTMLElement>('.choice').hidden = !getState().node.shell.can_start_at_login;
+  $('d-start_at_login').closest<HTMLElement>('.setting-row').hidden = !getState().node.shell.can_start_at_login;
   // A pushed state must not overwrite a number that is being typed.
   if (document.activeElement !== $('d-idle_minutes')) $<HTMLInputElement>('d-idle_minutes').value = getState().node.settings.idle_minutes;
   if (getState().node.shell?.version) $('welcome-version').textContent = `Version ${getState().node.shell.version}`;

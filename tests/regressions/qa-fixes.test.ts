@@ -203,7 +203,7 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
   await firstRow.click({ button: 'right' });
   const menuText = await page.locator('#row-menu').textContent();
   assert.match(menuText ?? '', /Edit price…/);
-  assert.doesNotMatch(menuText ?? '', /Edit price…/);
+  assert.doesNotMatch(menuText ?? '', /ratio/i);
   await page.keyboard.press('Escape');
 
   // Bonus: Paste Magnet modal reachable from Get Models.
