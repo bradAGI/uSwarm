@@ -46,6 +46,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Fixed
 - **Docs that disagreed with the code:**
+  - `settings.md` was missing 23 of the 76 settings (seeding, `models_dir`, relay-only privacy and the GPU Pool's `pipeline_*`); it now lists every one, with where to change it.
   - `settings.md` gave wrong defaults for `receipt_credit_cap` (10000), `newcomer_credit_budget` (50000) and `auto_update` (off).
   - The spec typed the disclosure `version` as an integer (it is a string), left `seeders` and `leechers` out of the discover sort, and said `revision` takes any branch or tag (it takes `main` or a commit id).
   - The source instructions said `cd sidecar`, and the release they named was v3.0.0.

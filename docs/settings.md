@@ -56,6 +56,29 @@ Edit these in the app, or pass them when starting a node. In the app, Settings i
 | `cluster_interface` | (none; Settings, Cluster) | (empty) | The address of the interface a helper's tunnel listens on; never every interface at once |
 | `cluster_network_trusted` | (none; Settings, Cluster) | `false` | You confirm that the network between your machines is trusted |
 | `cluster_helpers`, `cluster_model` | (none; Settings, Cluster) | none | As the main machine: which of your machines help, and the full path of the GGUF file to run |
+| `idle_seeding` | (none; Settings, Sharing) | `true` | While no request is being served, serve peers without holding them to the swarm ratio or credit limits; under load, and when selling for USDC, the limits apply |
+| `unseeded_models` | (none; the Models list) | none | Names or repositories of local models whose file seeding (BitTorrent and iroh) you turned off one by one |
+| `torrent_limits` | (none; the Models list) | none | Bandwidth caps per model name or repository: `{ "upload_bps", "download_bps" }`, whole bytes per second |
+| `share_model_files` | (none; Settings, Sharing) | `true` | Let peers download the verified weights of models you share, over iroh QUIC |
+| `seed_models_dir` | (none; Settings, Sharing) | `true` | Seed verified models kept in `models_dir` even when no engine has them loaded |
+| `models_dir` | (none; Settings, General) | (empty: `<data-dir>/models`) | Absolute folder where downloaded model files are saved |
+| `privacy_relay_only` | (none; Settings, Sharing) | `false` | Relay-only privacy mode: no direct IP addresses in announcements or dials, no DHT announcements of your address, and your nickname hidden from peers. Connections go through relays, which is slower |
+| `pipeline_helper` | (none; GPU Pool) | `false` | Lend this machine's GPU to a GPU Pool (pipeline-parallel inference over iroh) run by one of your machines |
+| `pipeline_public_helper` | (none; GPU Pool) | `false` | Also let any peer of the public network pool layers on this GPU: shielded privacy is enforced, one public session at a time |
+| `pipeline_use_public_swarm` | (none; `PUT /api/settings`) | `false` | When starting a GPU Pool, include public-network helpers beside your own machines |
+| `pipeline_swarm` | (none; GPU Pool) | `auto` | Which swarm a GPU Pool joins: `auto`, `public`, `private`, or a group id |
+| `pipeline_max_vram_gb` | (none; GPU Pool) | `0` (Auto) | Cap in GB on the GPU or unified memory pool workers use, up to 4096. Auto is 75% of Apple Silicon unified memory, or the GPU's whole VRAM |
+| `pipeline_max_shard_cache_gb` | (none; GPU Pool) | `50` | Disk cap in GB on downloaded layer shards, oldest dropped first; `0` for no cap |
+| `pipeline_backend` | (none; GPU Pool) | `auto` | The stage worker's backend: `auto`, `mlx` or `torch` |
+| `pipeline_python` | (none; GPU Pool) | (empty) | Python executable for the stage workers; empty uses the runtime the node installs (or `python3`) |
+| `pipeline_model_dir` | (none; GPU Pool) | (empty) | The model a GPU Pool runs: an absolute snapshot folder or a Hugging Face repository id (`org/model`) |
+| `pipeline_draft_dir` | (none; GPU Pool) | (empty: Auto) | A draft model for speculative decoding: an absolute folder or a repository id |
+| `pipeline_helpers` | (none; GPU Pool) | none | Peer ids of the machines that run a GPU Pool's stages |
+| `pipeline_wire_dtype` | (none; GPU Pool) | `auto` | Number format of activations sent between stages: `auto`, `bf16`, `int8`, `int4` or `mxfp8` |
+| `pipeline_shielded` | (none; GPU Pool) | `true` | Keep the embeddings, the first and last layers and sampling on this machine, so helpers never see the prompt or the reply as text |
+| `pipeline_privacy_shield` | (none; GPU Pool) | `standard` | How much stays local: `standard`; `enhanced` (more layers, prompt lengths rounded to 32 tokens, slight noise on activations); `maximum` (the most layers, stronger noise, relays only) |
+| `pipeline_all_cloud` | (none; GPU Pool) | `false` | Run every layer on your paired machines and none here. Your own machines only |
+| `pipeline_symmetric_access` | (none; GPU Pool) | `true` | Peers that lend layers to a pool may chat with the pooled model through their own node |
 
 `npm start -- --help` lists the remaining options (`--port`, `--host`, `--data-dir`).
 
