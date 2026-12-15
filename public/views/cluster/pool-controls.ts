@@ -88,7 +88,10 @@ function showPoolRowMenu(x, y, repo) {
 async function removeSelectedPoolModel(repo) {
   if (!repo) return;
   removePoolModel(repo);
-  if (getState().node?.settings?.pipeline_model_dir === repo && (!getState().node.pipeline || getState().node.pipeline.status === 'stopped' || getState().node.pipeline.status === 'failed')) {
+  const configured = (getState().node?.settings?.pipeline_model_dir || '').trim();
+  const p = getState().node?.pipeline;
+  const stoppedOrFailed = !p || p.status === 'stopped' || p.status === 'failed';
+  if (configured && configured.toLowerCase() === String(repo).trim().toLowerCase() && stoppedOrFailed) {
     await saveCluster({ pipeline_model_dir: '' });
   } else {
     renderCluster();

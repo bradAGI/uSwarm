@@ -274,5 +274,53 @@ test('frontend QA regressions: all P1 and P2 UI fixes hold with zero pageerrors'
   const idleEta = await page.locator('#pool-tbody tr[data-pool-repo="Qwen/Qwen3.8-Flash-Next-FP8"] td[data-col="eta"]').textContent();
   assert.equal(idleEta?.trim(), '—');
 
+  // Removing a peer-advertised (warm-cached) model removes it from GPU Pool and keeps it gone across re-renders,
+  // while explicitly re-adding it restores it.
+  await page.evaluate(async () => {
+    const storeUrl = '/store/store.ts';
+    const renderUrl = '/views/cluster/render-cluster.ts';
+    const { getState } = await import(storeUrl);
+    const { renderCluster } = await import(renderUrl);
+    const st = getState();
+    st.node.peers = [
+      ...(st.node.peers || []),
+      {
+        peer_id: 'peer-warm-smol',
+        nickname: 'Warm Peer',
+        gpu_pool: {
+          public: true,
+          private: false,
+          vram_mb: 65536,
+          label: 'AMD ROCm (R9700)',
+          cached_models: ['HuggingFaceTB/SmolLM2-135M-Instruct'],
+        },
+      },
+    ];
+    renderCluster();
+  });
+  const smolRow = page.locator('#pool-tbody tr[data-pool-repo="HuggingFaceTB/SmolLM2-135M-Instruct"]');
+  await smolRow.waitFor({ state: 'visible' });
+  await smolRow.click({ button: 'right' });
+  await page.locator('#pool-row-menu [data-pool-act="remove"]').waitFor({ state: 'visible' });
+  await page.locator('#pool-row-menu [data-pool-act="remove"]').click();
+  await smolRow.waitFor({ state: 'detached' });
+  // Re-render while peer still advertises the warm model — row must stay dismissed.
+  await page.evaluate(async () => {
+    const renderUrl = '/views/cluster/render-cluster.ts';
+    const { renderCluster } = await import(renderUrl);
+    renderCluster();
+  });
+  assert.equal(await smolRow.count(), 0, 'dismissed peer-advertised model should not reappear on re-render');
+  // Re-adding it explicitly clears the dismissal and shows it again, and the GPUs & Layers Remove button works too.
+  await page.locator('#pool-add-btn').click();
+  await page.locator('#pool-inline-repo').fill('HuggingFaceTB/SmolLM2-135M-Instruct');
+  await page.locator('#pool-add-confirm').click();
+  await smolRow.waitFor({ state: 'visible' });
+  await page.locator('#pool-tabs button[data-pool-tab="details"]').click();
+  await smolRow.click();
+  await page.locator('#pool-remove-model').waitFor({ state: 'visible' });
+  await page.locator('#pool-remove-model').click();
+  await smolRow.waitFor({ state: 'detached' });
+
   assert.deepEqual(pageErrors, [], `unexpected pageerrors: ${pageErrors.join('; ')}`);
 });

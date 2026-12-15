@@ -28,6 +28,7 @@ export const PEER_VIEW_KEY = 'sidecar_peers_view';
 // Set once the owner has confirmed what to share, even nothing, so that the choice is not asked for again.
 export const SHARE_CHOSEN_KEY = 'sidecar_share_chosen';
 export const POOL_MODELS_STORAGE_KEY = 'sidecar_pool_models_v2';
+export const DISMISSED_POOL_MODELS_KEY = 'sidecar_dismissed_pool_models';
 export const THEME_KEY = 'sidecar_theme';
 export const DISCLAIMER_KEY = 'sidecar_welcome_v3_2';
 // Widths of resized table columns.
