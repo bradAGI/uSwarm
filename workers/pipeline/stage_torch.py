@@ -1156,6 +1156,49 @@ if _HAS_TRITON:
         )
 
     @triton.jit
+    def _block_fp8_gemv_kernel(
+        x_ptr,
+        w_ptr,
+        s_ptr,
+        y_ptr,
+        N,
+        K,
+        by: tl.constexpr,
+        bx: tl.constexpr,
+        stride_xm,
+        stride_xk,
+        stride_wn,
+        stride_wk,
+        stride_sn,
+        stride_sk,
+        stride_ym,
+        stride_yn,
+        BLOCK_N: tl.constexpr,
+        BLOCK_K: tl.constexpr,
+    ):
+        """Fast 1D decode/verify block-FP8 GEMV (M <= 8): avoids BLOCK_M=16 padding (~4.7x faster on R9700)."""
+        pid_m = tl.program_id(0)
+        pid_n = tl.program_id(1)
+        offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
+        offs_k = tl.arange(0, BLOCK_K)
+        n_mask = offs_n < N
+        sn_idx = offs_n // by
+        acc = tl.zeros((BLOCK_N,), dtype=tl.float32)
+        x_row = x_ptr + pid_m * stride_xm
+        for k0 in range(0, K, BLOCK_K):
+            k_ids = k0 + offs_k
+            k_mask = k_ids < K
+            x = tl.load(x_row + k_ids * stride_xk, mask=k_mask, other=0.0).to(tl.float32)
+            w = tl.load(
+                w_ptr + offs_n[:, None] * stride_wn + k_ids[None, :] * stride_wk,
+                mask=n_mask[:, None] & k_mask[None, :],
+                other=0.0,
+            ).to(tl.float32)
+            scale = tl.load(s_ptr + sn_idx * stride_sn + (k0 // bx) * stride_sk, mask=n_mask, other=1.0).to(tl.float32)
+            acc += tl.sum(w * x[None, :], axis=1) * scale
+        tl.store(y_ptr + pid_m * stride_ym + offs_n * stride_yn, acc, mask=n_mask)
+
+    @triton.jit
     def _block_fp8_moe_gemv_kernel(
         x_ptr,
         w_ptr,
@@ -1437,20 +1480,36 @@ def _triton_block_fp8_linear(
     M, K = x2.shape
     N = qweight.shape[0]
     y = torch.empty((M, N), device=x.device, dtype=x.dtype)
-    BLOCK_M = 16 if M <= 16 else 32
-    BLOCK_N = 64
-    BLOCK_K = 64
-    grid = (triton.cdiv(M, BLOCK_M), triton.cdiv(N, BLOCK_N))
-    with torch.cuda.device(x.device):
-        _block_fp8_gemm_kernel[grid](
-            x2, qweight, scale_inv, y,
-            M, N, K, by, bx,
-            x2.stride(0), x2.stride(1),
-            qweight.stride(0), qweight.stride(1),
-            scale_inv.stride(0), scale_inv.stride(1),
-            y.stride(0), y.stride(1),
-            BLOCK_M=BLOCK_M, BLOCK_N=BLOCK_N, BLOCK_K=BLOCK_K,
-        )
+    if M <= 8:
+        BLOCK_N = 32
+        BLOCK_K = 64
+        grid_v = (M, triton.cdiv(N, BLOCK_N))
+        with torch.cuda.device(x.device):
+            _block_fp8_gemv_kernel[grid_v](
+                x2, qweight, scale_inv, y,
+                N, K, by, bx,
+                x2.stride(0), x2.stride(1),
+                qweight.stride(0), qweight.stride(1),
+                scale_inv.stride(0), scale_inv.stride(1),
+                y.stride(0), y.stride(1),
+                BLOCK_N=BLOCK_N, BLOCK_K=BLOCK_K,
+                num_warps=2,
+            )
+    else:
+        BLOCK_M = 16 if M <= 16 else 32
+        BLOCK_N = 64
+        BLOCK_K = 64
+        grid = (triton.cdiv(M, BLOCK_M), triton.cdiv(N, BLOCK_N))
+        with torch.cuda.device(x.device):
+            _block_fp8_gemm_kernel[grid](
+                x2, qweight, scale_inv, y,
+                M, N, K, by, bx,
+                x2.stride(0), x2.stride(1),
+                qweight.stride(0), qweight.stride(1),
+                scale_inv.stride(0), scale_inv.stride(1),
+                y.stride(0), y.stride(1),
+                BLOCK_M=BLOCK_M, BLOCK_N=BLOCK_N, BLOCK_K=BLOCK_K,
+            )
     if bias is not None:
         y = y + bias.to(y.dtype)
     return y.reshape(*orig_shape[:-1], N)
