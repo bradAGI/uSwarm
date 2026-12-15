@@ -21,6 +21,7 @@ import { findBinary } from '../system/find-binary.ts';
 import { childEnv } from '../system/owned-program.ts';
 import { OTHER_ENGINES } from './starter-data.ts';
 import { downloadReleaseAsset, fetchRelease, ReleaseDownloadError } from '../system/release-download.ts';
+import { UswarmError } from '../core/uswarm-error.ts';
 
 const execFile = promisify(execFileCb);
 
@@ -38,12 +39,11 @@ const LLAMA_SERVER_INFO = OTHER_ENGINES.find(e => e.binary === 'llama-server') ?
   },
 };
 
-export class ManagedEngineError extends Error {
-  declare status: number;
+export class ManagedEngineError extends UswarmError {
+  static code = 'managed_engine_refused' as const;
 
   constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
+    super(message, { status });
   }
 }
 

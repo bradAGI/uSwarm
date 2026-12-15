@@ -6,6 +6,8 @@ import { parseArgs } from 'node:util';
 
 import { TOKEN_DECIMALS, toBaseUnits, typedCredits } from '../../shared/economy/money.ts';
 import { InvalidSettingsError } from '../config/settings-store.ts';
+import { LOG_FORMATS, LOG_LEVELS } from '../core/logger.ts';
+import type { LogFormat, LogLevel } from '../core/logger.ts';
 
 export const DEFAULT_PORT = 8000;
 export const START_USAGE = `Usage: uswarm start [options]
@@ -69,6 +71,11 @@ This node's server
                                 on this address ("" for none). It does not encrypt: put TLS in front of it
   --data-dir <dir>              Where the identity, settings, ledger, receipts and wallet are kept
                                 (default: ~/.sidecar)
+
+Logging (to stderr; stdout carries only the ready line or the banner)
+  --log-level <level>           error, warn, info or debug (default: info). debug adds a line per
+                                HTTP request, with its request id
+  --log-format <format>         text, or json for one JSON object per line (default: text)
 
 Units and secrets
   Credit is given in credits, to four decimals at most (0.0001), with k, M, B or T for thousands and
@@ -154,6 +161,8 @@ export function readStartOptions({ args = process.argv.slice(2), env = process.e
       'dht-bootstrap': { type: 'string' },
       'iroh-relays': { type: 'string' },
       'data-dir': { type: 'string', default: join(homedir(), '.sidecar') },
+      'log-level': { type: 'string' },
+      'log-format': { type: 'string' },
       help: { type: 'boolean', default: false },
     },
   });
@@ -192,11 +201,18 @@ export function readStartOptions({ args = process.argv.slice(2), env = process.e
   if (!/^\d+$/.test(values.port) || !Number.isInteger(port) || port < 0 || port > 65535) {
     throw new InvalidSettingsError({ port: 'Must be an integer from 0 to 65535' });
   }
+  const logLevel = values['log-level'] as LogLevel | undefined;
+  if (logLevel !== undefined && !LOG_LEVELS.includes(logLevel)) throw new InvalidSettingsError({ log_level: `Must be one of: ${LOG_LEVELS.join(', ')}` });
+  const logFormat = values['log-format'] as LogFormat | undefined;
+  if (logFormat !== undefined && !LOG_FORMATS.includes(logFormat)) throw new InvalidSettingsError({ log_format: `Must be one of: ${LOG_FORMATS.join(', ')}` });
   return {
     help: false as const,
     dataDir: values['data-dir'],
     port,
     host: values.host,
+    // How the node logs, only when asked: the default is info, as text.
+    ...(logLevel !== undefined && { logLevel }),
+    ...(logFormat !== undefined && { logFormat }),
     settings: Object.fromEntries(Object.entries(given).filter(([, value]) => value !== undefined)),
   };
 }

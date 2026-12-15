@@ -18,6 +18,8 @@ import { DEFAULT_NOSTR_RELAYS } from '../network/discovery.ts';
 import { BASE, PAYMENT_NETWORKS } from '../payments/payment-networks.ts';
 import { OFAC_SDN_URL } from '../payments/denylist.ts';
 import { DEFAULT_IROH_RELAYS } from '../network/swarm.ts';
+import { UswarmError } from '../core/uswarm-error.ts';
+import { log } from '../core/logger.ts';
 
 const MAX_URLS = 16;
 const MAX_PORT = 65535;
@@ -426,10 +428,15 @@ const TOGETHER: [string, (s: any) => boolean, string][] = [
   ['privacy_relay_only', s => !s.privacy_relay_only || s.iroh_relays.length > 0, 'Relay-only privacy mode requires at least one iroh relay'],
 ];
 
-export class InvalidSettingsError extends Error {
+// A settings change refused as a whole: `errors` maps each setting at fault to what is wrong with
+// it. The HTTP layer answers it with 400 and `errors`.
+export class InvalidSettingsError extends UswarmError {
+  static status = 400;
+  static code = 'invalid_settings' as const;
+
   declare errors: Record<string, string>;
   constructor(errors) {
-    super(`Invalid settings: ${Object.entries(errors).map(([key, reason]) => `${key}: ${reason}`).join('; ')}`);
+    super(`Invalid settings: ${Object.entries(errors).map(([key, reason]) => `${key}: ${reason}`).join('; ')}`, { details: { errors } });
     this.errors = errors;
   }
 }
@@ -501,7 +508,7 @@ export class SettingsStore {
     // left out, so an upgrade never stops a node; a known setting with a bad value still does.
     const isKnown = key => Object.hasOwn(RULES, key);
     const unknown = Object.keys(current).filter(key => !isKnown(key));
-    if (unknown.length) console.warn(`[settings] ignored stored settings this version does not have: ${unknown.join(', ')}`);
+    if (unknown.length) log.warn(`[settings] ignored stored settings this version does not have: ${unknown.join(', ')}`);
     const values = applySettings(DEFAULT_SETTINGS, Object.fromEntries(Object.entries(current).filter(([key]) => isKnown(key))));
     return new SettingsStore(path, values, legacyPrivate ?? null, listed, secretBox);
   }
@@ -533,7 +540,7 @@ export class SettingsStore {
       const kept = this.#legacyPrivate;
       const shared = [...new Set([...this.#values.shared_models, ...names.filter(name => !kept.includes(name))])].slice(0, MAX_SHARED_MODELS);
       await this.#save(applySettings(this.#values, { shared_models: shared }), this.#listed, null);
-      console.warn(`[settings] sharing is now chosen model by model: ${shared.length} of the ${names.length} models the engines list stay shared, the rest are private`);
+      log.warn(`[settings] sharing is now chosen model by model: ${shared.length} of the ${names.length} models the engines list stay shared, the rest are private`);
     });
   }
 
@@ -551,7 +558,7 @@ export class SettingsStore {
       const shared = wanted.filter(name => sharedModels.includes(name));
       const nextListed = [...this.#listed, ...fresh.map(model => model.name)].slice(-MAX_LISTED_MODELS);
       await this.#save(applySettings(this.#values, { shared_models: sharedModels }), nextListed, this.#legacyPrivate);
-      if (shared.length) console.warn(`[settings] shared new models, as their licenses allow: ${shared.join(', ')}`);
+      if (shared.length) log.warn(`[settings] shared new models, as their licenses allow: ${shared.join(', ')}`);
       return shared;
     });
   }

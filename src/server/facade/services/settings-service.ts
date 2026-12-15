@@ -3,6 +3,7 @@
 import { isDeepStrictEqual } from 'node:util';
 
 import { InvalidSettingsError } from '../../config/settings-store.ts';
+import { log } from '../../core/logger.ts';
 
 // Settings the swarm is joined with; it is joined afresh when one changes.
 const NETWORK_SETTINGS = ['nostr_relays', 'dht_bootstrap', 'iroh_relays', 'privacy_relay_only'];
@@ -131,7 +132,7 @@ export class SettingsService {
       await this.#keyListener.listen(before).catch(restoring => {
         if (restoring.syscall !== 'listen') throw restoring;
         // The listener's state says so too, for the page.
-        console.error(`[api keys] the keyed API is not listening: ${restoring.message}`);
+        log.error(`[api keys] the keyed API is not listening: ${restoring.message}`);
       });
       throw new InvalidSettingsError({ api_listen: `Could not listen there: ${e.message}` });
     }

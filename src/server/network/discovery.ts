@@ -7,6 +7,7 @@ import WebSocket from 'ws';
 import { EXTENSION_NAME, FINGERPRINT_KINDS } from '../../shared/protocol/protocol.ts';
 import { normalizeQuantization } from '../../shared/models/quantization.ts';
 import { modelIdOf } from '../engines/engine-registry.ts';
+import { log } from '../core/logger.ts';
 
 // A relay connection that says so when it is closed before it was ever made. nostr-tools takes
 // its handlers off a socket before it closes it, and `ws` reports the closing of a socket that
@@ -19,7 +20,7 @@ class RelaySocket extends WebSocket {
   declare once: (event: string, listener: (error: Error) => void) => this;
   close(...args) {
     if (this.readyState === WebSocket.CONNECTING) {
-      this.once('error', error => console.warn(`[discovery] left ${this.url} before it answered: ${error.message}`));
+      this.once('error', error => log.warn(`[discovery] left ${this.url} before it answered: ${error.message}`));
     }
     super.close(...args);
   }
@@ -197,10 +198,10 @@ export function healthLog() {
   const failing = new Set();
   return (name: string, error?: any) => {
     if (!error) {
-      if (failing.delete(name)) console.warn(`[discovery] ${name} is working again`);
+      if (failing.delete(name)) log.warn(`[discovery] ${name} is working again`);
     } else if (!failing.has(name)) {
       failing.add(name);
-      console.warn(`[discovery] ${name} is failing: ${error?.message ?? error}`);
+      log.warn(`[discovery] ${name} is failing: ${error?.message ?? error}`);
     }
   };
 }
@@ -274,7 +275,7 @@ export function joinBulletin({ relays, places, onAddress, seedAnnouncement = nul
               seen.add(pubkey);
               onAddress(address);
             })
-            .catch(e => console.error('[discovery] reading an announcement failed:', e));
+            .catch(e => log.error('[discovery] reading an announcement failed:', e));
         },
       }));
     }
@@ -299,7 +300,7 @@ export function joinBulletin({ relays, places, onAddress, seedAnnouncement = nul
     }
   }
 
-  const announced = () => announce().catch(e => console.error('[discovery] announcing failed:', e));
+  const announced = () => announce().catch(e => log.error('[discovery] announcing failed:', e));
   const refresh = () => {
     listen();
     announced();

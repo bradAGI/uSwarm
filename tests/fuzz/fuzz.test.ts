@@ -24,7 +24,7 @@ import * as anthropic from '../../src/server/http/anthropic-api.ts';
 import { PUBLIC_CHANNEL, announcedAddress, announcer } from '../../src/server/network/discovery.ts';
 import { modelIdOf } from '../../src/server/engines/engine-registry.ts';
 import { GroupError, Groups, groupChannel } from '../../src/server/network/groups.ts';
-import { MAX_BODY_BYTES } from '../../src/server/http/http-server.ts';
+import { MAX_BODY_BYTES } from '../../src/server/http/read-json.ts';
 import * as openai from '../../src/server/http/openai-api.ts';
 import { NOW, newIdentities, signedReceipt } from '../support/receipt-fixtures.ts';
 import { FUZZ_RUNS, assertPlain, assertUntouched, fuzz, garble, limitsOf, mutate, plant, prototypeKeys, toJson, values, vocabularyOf } from './fuzz.ts';
@@ -496,6 +496,6 @@ test('whatever body a local program posts, the node answers with an error in the
     const response = await timed(() => fetch(`${node.url}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }));
     const answer = await response.text();
     assert.notEqual(response.status, 500, `${path} ${body.slice(0, 300)}: ${answer.slice(0, 300)}`);
-    if (response.headers.get('content-type') === 'application/json') JSON.parse(answer);
+    if (['application/json', 'application/problem+json'].includes(response.headers.get('content-type'))) JSON.parse(answer);
   }, FUZZ_RUNS / 4);
 });

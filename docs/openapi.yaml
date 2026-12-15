@@ -24,7 +24,8 @@ info:
 
     - **JSON only.** Every `POST`/`PUT`/`DELETE` body must be `Content-Type: application/json` (415 otherwise) and a JSON object, at most 8 MiB.
     - **Own page only.** A non-GET request carrying an `Origin` other than the node's own is refused with 403, as is any cross-site browser request to `/api/*` or `/v1/*`. Programs that send no `Origin` (SDKs, curl) are let through.
-    - **Errors in the route's own shape.** OpenAI-style routes answer `{ "error": { "message", "type" } }`; `/v1/messages`, and any request with an `anthropic-version` header, answer Anthropic's `{ "type": "error", "error": { "type", "message" } }`.
+    - **Request ids.** Every answer carries `x-request-id`: the client's own when it sends one of 1 to 128 letters, digits and `-_.:@/+=`, else a new UUID. The node's log lines about the request carry it too, and a Problem Details body names it as `request_id`.
+    - **Errors in the route's own shape.** The `/v1/*` routes answer OpenAI's `{ "error": { "message", "type" } }`; `/v1/messages`, and any request with an `anthropic-version` header, answer Anthropic's `{ "type": "error", "error": { "type", "message" } }`. The node's own routes (`/api/*` and the rest) answer [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details as `application/problem+json` (the `Problem` schema): `type` (`https://uswarm.dev/problems/<code>`, an identifier, not a page), `title`, `status`, `detail`, `instance`, a stable `code` from `ErrorCode`, and, for clients written before, the same OpenAI-style `error` object they read then.
 
     ## Credit
 
@@ -101,6 +102,14 @@ tags:
       Answers in OpenAI's shape, or Anthropic's for its SDKs. Call it before choosing a model.
 
   # ── Node ──
+  - name: Health
+    summary: Health & readiness
+    parent: node-api
+    kind: nav
+    description: |
+      Whether the node's process answers (`/healthz`) and whether it is ready to serve (`/readyz`),
+      for a container's health check, a supervisor or a load balancer. Neither needs the control
+      token, and neither names an engine, a peer or a setting.
   - name: State
     summary: State & events
     parent: node-api
@@ -190,7 +199,7 @@ x-tagGroups:
   - name: Inference API
     tags: [OpenAI, Anthropic, Models]
   - name: Node control API
-    tags: [State, Settings, Downloads, BitTorrent, Starter, Managed engine, Clusters, Groups, API keys, Payments, Activity, Desktop]
+    tags: [Health, State, Settings, Downloads, BitTorrent, Starter, Managed engine, Clusters, Groups, API keys, Payments, Activity, Desktop]
 
 # The local listener has no authentication; the keyed listener needs one of the two schemes.
 # Inference routes declare all three alternatives.
@@ -403,6 +412,66 @@ paths:
         '401': { $ref: '#/components/responses/OpenAIUnauthorized' }
         '429': { $ref: '#/components/responses/OpenAIRateLimited' }
 
+  # ════════════════════════════ Health ════════════════════════════
+  /healthz:
+    get:
+      operationId: getHealth
+      tags: [Health]
+      summary: Check that the node answers
+      description: |
+        Answers 200 whenever the node's process answers HTTP, whatever state its engines and the
+        swarm are in: a liveness check. Changes nothing. Needs no control token from another
+        machine; from this one, the request must still be addressed to localhost.
+      responses:
+        '200':
+          summary: Alive
+          description: The process answers.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { const: ok, description: 'Always `ok`.' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /readyz:
+    get:
+      operationId: getReadiness
+      tags: [Health]
+      summary: Check that the node is ready to serve
+      description: |
+        Answers 200 when the node is ready to serve: it listens (it answered), it has joined the
+        swarm (a node with every way of finding peers turned off has joined too, alone by choice),
+        and at least one engine it lists answers. A node that lists no engine is ready: it serves
+        its owner through peers. Otherwise 503 with a `not_ready` problem whose `checks` say what is
+        not. The checks name counts, never an engine's address. Needs no control token from another machine.
+      responses:
+        '200':
+          summary: Ready
+          description: Every check passed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, checks]
+                properties:
+                  status: { const: ready, description: 'Always `ready`.' }
+                  checks: { $ref: '#/components/schemas/ReadinessChecks' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503':
+          summary: Not ready
+          description: At least one check failed (`code` `not_ready`); `checks` says which.
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Problem'
+                  - type: object
+                    required: [checks]
+                    properties:
+                      checks: { $ref: '#/components/schemas/ReadinessChecks' }
+
   # ════════════════════════════ State ════════════════════════════
   /api/state:
     get:
@@ -454,7 +523,7 @@ paths:
         Changes the settings named in the body and saves them; others stay as they are. Answers with
         the node's whole state. The change is checked as a whole first: an unknown setting, a bad value
         or settings that conflict are refused with 400, and nothing is saved. The 400 body's
-        `error.errors` maps each setting at fault to what is wrong with it.
+        `errors` (and `error.errors`, as before) maps each setting at fault to what is wrong with it.
 
         Amounts of credit are whole base units; payment limits are base units of the payment token.
         `engine_keys` names only the keys it sets (`""` removes one). See `docs/16-settings.md` for every setting.
@@ -471,9 +540,9 @@ paths:
         '200': { $ref: '#/components/responses/State' }
         '400':
           summary: Invalid settings
-          description: The change was refused and nothing was saved. `error.errors` names each setting at fault and why.
+          description: The change was refused and nothing was saved (`code` `invalid_settings`). `errors`, and `error.errors` as before, name each setting at fault and why.
           content:
-            application/json:
+            application/problem+json:
               schema: { $ref: '#/components/schemas/SettingsError' }
 
   /api/engines:
@@ -1522,10 +1591,10 @@ components:
   responses:
     Forbidden:
       summary: Forbidden
-      description: The request was not addressed to localhost, or came from another site's page (`Origin` / `Sec-Fetch-Site`). Every local route can answer this.
+      description: The request was not addressed to localhost (`host_not_local`), or came from another site's page (`foreign_origin`, from `Origin` / `Sec-Fetch-Site`). Every local route can answer this.
       content:
-        application/json:
-          schema: { $ref: '#/components/schemas/OpenAIError' }
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
     State:
       summary: The node's state
       description: The whole state after the change.
@@ -1546,10 +1615,10 @@ components:
           schema: { type: string }
     Error:
       summary: Error
-      description: The request could not be met.
+      description: The request could not be met. `code` says why, in a word that does not change; `detail` says it for people.
       content:
-        application/json:
-          schema: { $ref: '#/components/schemas/OpenAIError' }
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
     OpenAIBadRequest:
       summary: Invalid request
       description: The request is malformed, asks for what this node does not do (`n` above 1, `logprobs`, an OpenRouter field it cannot honor), is past a limit, or no peer serving the model can do what it needs.
@@ -2261,20 +2330,103 @@ components:
               description: 'Anthropic''s type for the status: 400, 415 and 422 are `invalid_request_error`, 503 `overloaded_error`, 500 and 502 `api_error`.'
             message: { type: string, description: 'What went wrong, in words meant for a person.' }
     SettingsError:
-      description: The 400 answer to a settings change that was refused. Nothing was saved.
+      description: The 400 answer to a settings change that was refused (`code` `invalid_settings`). Nothing was saved.
       allOf:
-        - $ref: '#/components/schemas/OpenAIError'
+        - $ref: '#/components/schemas/Problem'
         - type: object
+          required: [errors]
           properties:
+            errors:
+              type: object
+              additionalProperties: { type: string }
+              description: 'Each setting at fault, mapped to what is wrong with it, e.g. `{ "nickname": "Must be 24 characters or less" }`.'
             error:
               type: object
-              description: The OpenAI-style error, with the settings at fault in `errors`.
+              description: The OpenAI-style error kept for older clients, with the same settings at fault in `errors`.
               properties:
                 errors:
                   type: object
                   additionalProperties: { type: string }
-                  description: 'Each setting at fault, mapped to what is wrong with it, e.g. `{ "nickname": "Must be 24 characters or less" }`.'
+                  description: The same map as the top-level `errors`.
+    Problem:
+      type: object
+      required: [type, title, status, detail, code, error]
+      description: |
+        An error from the node's own routes (`/api/*`, `/healthz`, `/readyz` and the
+        page), as RFC 9457 Problem Details in `application/problem+json`. Read `code` to act on it,
+        `detail` to show it. The error's own details sit beside the standard members as extension
+        members (`errors`, `reason`). `error` repeats the message in the OpenAI-style shape these
+        routes answered with before, so older clients keep working.
+      properties:
+        type: { type: string, format: uri, examples: ['https://uswarm.dev/problems/not_found'], description: 'The kind of problem, as `https://uswarm.dev/problems/<code>`. An identifier that never changes, not a page to fetch.' }
+        title: { type: string, description: 'The kind of problem in a few words, the same for every occurrence of the code.' }
+        status: { type: integer, description: 'The HTTP status of this answer, repeated.' }
+        detail: { type: string, description: 'What went wrong this time, in words meant for a person.' }
+        instance: { type: string, description: 'The path that was asked.' }
+        request_id: { type: string, description: 'The request''s id, as in its `x-request-id` header and the node''s log lines about it.' }
+        code: { $ref: '#/components/schemas/ErrorCode' }
+        reason: { type: string, description: 'With `payment_refused`: the payment core''s own reason, such as `rpc_unavailable` or `wrong_amount`.' }
+        error:
+          type: object
+          required: [message, type]
+          description: The OpenAI-style error these routes answered with before Problem Details, kept for older clients.
+          properties:
+            message: { type: string, description: 'The same text as `detail`.' }
+            type: { type: string, enum: [invalid_request_error, server_error], description: '`invalid_request_error` for a status below 500, `server_error` otherwise.' }
+    ReadinessCheck:
+      type: object
+      required: [ok, detail]
+      description: One part of the node's readiness.
+      properties:
+        ok: { type: boolean, description: 'Whether this part is ready.' }
+        detail: { type: string, description: 'What was found, in words, such as `2 of 3 engines answer`.' }
+    ReadinessChecks:
+      type: object
+      required: [network, engines]
+      description: Each part of the node's readiness that `GET /readyz` checks.
+      properties:
+        network: { $ref: '#/components/schemas/ReadinessCheck' }
+        engines: { $ref: '#/components/schemas/ReadinessCheck' }
+    ErrorCode:
+      type: string
+      description: |
+        A stable code for why a request failed (`src/server/core/error-codes.ts` is the one list).
+        A code never changes once given out; new ones may be added.
 
+        | Code | Status | Meaning |
+        |---|---|---|
+        | `invalid_request` | 400 | A field, parameter or body is malformed, missing or out of range; `detail` names it. |
+        | `invalid_url` | 400 | The request's URL could not be read. |
+        | `invalid_json` | 400 | The body is not valid JSON, or not a JSON object. |
+        | `unsupported_media_type` | 415 | The body is not `application/json`. |
+        | `payload_too_large` | 413 | The body is over 8 MiB. |
+        | `not_found` | 404 | No such route, or no such thing (an API key's id). |
+        | `host_not_local` | 403 | The `Host` header does not name localhost. |
+        | `foreign_origin` | 403 | Another site's page sent the request (`Origin`, `Sec-Fetch-Site`). |
+        | `control_token_required` | 401 | A request from another machine without the control token. |
+        | `invalid_api_key` | 401 | Keyed listener: no key, or not one of the owner's. |
+        | `model_not_allowed` | 403 | Keyed listener: the key may not use that model. |
+        | `rate_limited` | 429 | Keyed listener: past the key's limit; `Retry-After` says when to try again. |
+        | `too_many_keys` | 409 | There are as many API keys as a node keeps: revoke one first. |
+        | `invalid_settings` | 400 | A settings change was refused as a whole; `errors` names each setting at fault. |
+        | `feature_unavailable` | 409 | This node does not offer that as things stand (updates outside the desktop app, a node started without the managed engine or the pipeline). |
+        | `too_many_streams` | 503 | 32 event streams are already open. |
+        | `not_ready` | 503 | `GET /readyz`: the node is not ready to serve; `checks` says what is not. |
+        | `internal_error` | 500 | Something failed inside the node; the log has the rest. |
+        | `cluster_refused` | 400, 403, 409, 504 | A cluster request that cannot be carried out as things stand. |
+        | `pipeline_env_refused` | 409, 502 | The GPU pipeline's environment could not be installed or removed. |
+        | `transfer_refused` | 400, 404, 409, 502 | A model download or deletion was refused or failed. |
+        | `managed_engine_refused` | 400, 409, 502 | The managed llama-server could not be installed, started or stopped. |
+        | `starter_refused` | 400, 409, 502 | Ollama could not be started, or the starter model downloaded. |
+        | `group_refused` | 400 | A group change refused by the group rules. |
+        | `payment_refused` | 409 | A payments request that cannot be met as things stand; `reason` is the payment core's own. |
+        | `model_not_found` | 404 | No engine or peer serves the model (inference routes). |
+        | `content_declined` | 422 | The content check declined the request (inference routes). |
+        | `insufficient_credit` | 502 | Every provider refused for lack of credit (inference routes). |
+        | `upstream_failed` | 502 | An engine or the peers failed (inference routes). |
+        | `peers_busy` | 503 | Every peer serving the model was busy (inference routes). |
+        | `engine_failed`, `engine_refused`, `peer_failed`, `peer_unavailable`, `peer_repriced`, `peer_declined_content`, `peer_excluded`, `peer_incapable`, `peer_short_of_credit`, `peer_wants_payment`, `invalid_gguf`, `invalid_rad`, `invalid_license_overrides`, `sanctioned_address`, `wrong_chain`, `release_download_failed`, `program_failed`, `tunnel_closed`, `cli_usage`, `node_client_failed` | — | Inside the node only: an error with one of these reaches a client as `internal_error`, or turned into one of the codes above. Listed so that the list is whole. |
+      enum: [invalid_request, invalid_url, invalid_json, unsupported_media_type, payload_too_large, not_found, host_not_local, foreign_origin, control_token_required, invalid_api_key, model_not_allowed, rate_limited, too_many_keys, invalid_settings, feature_unavailable, too_many_streams, not_ready, internal_error, cluster_refused, pipeline_env_refused, transfer_refused, managed_engine_refused, starter_refused, group_refused, payment_refused, model_not_found, content_declined, insufficient_credit, upstream_failed, peers_busy, engine_failed, engine_refused, peer_failed, peer_unavailable, peer_repriced, peer_declined_content, peer_excluded, peer_incapable, peer_short_of_credit, peer_wants_payment, invalid_gguf, invalid_rad, invalid_license_overrides, sanctioned_address, wrong_chain, release_download_failed, program_failed, tunnel_closed, cli_usage, node_client_failed]
     # ──────────── Node ────────────
     ApiKeyLimits:
       type: object

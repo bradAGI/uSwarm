@@ -12,6 +12,7 @@ import { ClusterLending } from './cluster-lending.ts';
 import type { SystemMemory } from './cluster-lending.ts';
 import { ClusterError } from './cluster-error.ts';
 import type { PeerMessage } from '../../shared/protocol/protocol.ts';
+import { log } from '../core/logger.ts';
 
 
 // Crockford's base 32: no I, L, O or U, so a code read off one screen is typed right on another.
@@ -281,6 +282,6 @@ export class Cluster extends EventEmitter {
     }
     // Whatever either side was doing for the other cannot go on without the other.
     Promise.all([this.#lending.stop(peerId), this.#engine.helperGone(peerId)])
-      .catch(e => console.error('[cluster] could not stop after a machine left:', e));
+      .catch(e => log.error('[cluster] could not stop after a machine left:', e));
   }
 }

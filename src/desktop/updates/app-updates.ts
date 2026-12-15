@@ -20,6 +20,7 @@ import {
   isWritableAppBundle,
 } from './mac-updater.ts';
 import { ICON, IN_BACKGROUND } from '../lifecycle/environment.ts';
+import { log } from '../../server/core/logger.ts';
 
 export const UPDATES = {
   DISABLED: 'disabled', IDLE: 'idle', CHECKING: 'checking', DOWNLOADING: 'downloading', READY: 'ready', FAILED: 'failed',
@@ -115,7 +116,7 @@ export class AppUpdates extends EventEmitter {
       this.#set(UPDATES.READY, result.version);
       this.#notifyReady(result.version);
     } catch (e) {
-      console.error('[updates] macOS update check failed:', e.message);
+      log.error('[updates] macOS update check failed:', e.message);
       this.#set(UPDATES.FAILED);
     }
   }
@@ -150,7 +151,7 @@ export class AppUpdates extends EventEmitter {
           if (relaunch) app.quit();
           return;
         } catch (e) {
-          console.error('[updates] macOS swap failed, opening release page:', e.message);
+          log.error('[updates] macOS swap failed, opening release page:', e.message);
         }
       }
       if (relaunch) shell.openExternal(GITHUB_RELEASES_PAGE).catch(() => {});

@@ -54,9 +54,9 @@ fix.
 
 `uswarm start [options]`, or `uswarm [options]`: with no command, or options alone, uswarm starts a
 node, as it did before it had commands. `uswarm help start` lists every option, grouped as engines
-and sharing, serving peers, credit and prices, payments, network, and this node's server. Every
-option is also a setting ([Settings](16-settings.md)), and every switch has a `--no-` form that turns
-it off again (`--no-peer-images`, `--license-lookup`).
+and sharing, serving peers, credit and prices, payments, network, this node's server, and logging.
+Every option but those of the server and of logging is also a setting ([Settings](16-settings.md)),
+and every switch has a `--no-` form that turns it off again (`--no-peer-images`, `--license-lookup`).
 
 On a terminal, start prints the banner and a summary. When its output goes to a program instead,
 its first line is one JSON object, so the program can find the node:
@@ -65,7 +65,11 @@ its first line is one JSON object, so the program can find the node:
 {"event":"ready","peer_id":"5d646ee8cbe1f3ba1f808cb24ef9c4e3","url":"http://localhost:8000"}
 ```
 
-Log lines go to stderr. Ctrl-C (or SIGTERM) leaves the swarm, saves what the node remembers and
+Log lines go to stderr, each with its level first (`warn [p2p] could not reach ...`).
+`--log-level error|warn|info|debug` keeps the lines at that level and above (default `info`;
+`debug` adds a line per HTTP request with its `request_id`), and `--log-format json` writes each as
+one JSON object (`time`, `level`, `scope`, `msg`, `request_id` where a request is concerned, `err`
+for an error) for a log collector. Neither is a setting: give them at each start. Ctrl-C (or SIGTERM) leaves the swarm, saves what the node remembers and
 stops any Ollama it started; pressed during start, it stops the node once it has started, and
 pressed twice, at once. An engine's key is never an option: give it in the environment,
 `SIDECAR_ENGINE_KEYS="<engine url>=<key> ..."`, which the node removes before it starts anything.

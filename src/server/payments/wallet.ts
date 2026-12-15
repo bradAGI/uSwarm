@@ -8,6 +8,7 @@ import { createPublicClient, createWalletClient, erc20Abi, http, isAddress, isHe
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 
 import { importPeerKey } from '../../shared/protocol/identity.ts';
+import { UswarmError } from '../core/uswarm-error.ts';
 
 const OWNER_ONLY = 0o600;
 const PEER_SIGN_ALGORITHM = { name: 'ECDSA', hash: 'SHA-256' };
@@ -30,7 +31,9 @@ export async function bindingFor(identity, address, walletSignature) {
 
 // The RPC server answers for another chain than the one asked about. The message leaves the
 // server's URL out: it can carry an API key, and the message reaches the page and the log.
-export class WrongChainError extends Error {
+export class WrongChainError extends UswarmError {
+  static code = 'wrong_chain' as const;
+
   constructor(chainId, network) {
     super(`The RPC server serves chain ${chainId}, not ${network}`);
   }

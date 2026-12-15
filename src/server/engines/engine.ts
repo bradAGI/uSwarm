@@ -2,6 +2,8 @@
 // MLX, radiance): lists its models, asks a model what it can do, and streams a reply.
 import { FINISH_REASONS, UNMETERED_REFUSAL } from '../../shared/protocol/protocol.ts';
 import { sseEvents } from '../../shared/protocol/sse-events.ts';
+import { UswarmError } from '../core/uswarm-error.ts';
+import type { ErrorCode } from '../core/error-codes.ts';
 
 // How long a model may take to answer a probe: an engine may have to load the model first.
 const PROBE_TIMEOUT_MS = 300_000;
@@ -48,10 +50,15 @@ export interface Capabilities {
   images: boolean;
 }
 
-export class EngineError extends Error {}
+export class EngineError extends UswarmError {
+  static status = 502;
+  static code: ErrorCode = 'engine_failed';
+}
 
 // The engine was reached and would not do what it was asked.
-class EngineRefusalError extends EngineError {}
+class EngineRefusalError extends EngineError {
+  static code: ErrorCode = 'engine_refused';
+}
 
 // Client for one OpenAI-compatible inference server: vLLM, Ollama, llama-server, LM Studio, MLX.
 // `apiKey` is that server's own bearer key, if it needs one.

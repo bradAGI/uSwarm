@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 
 import { listenAddressOf } from '../config/settings-store.ts';
+import { log } from '../core/logger.ts';
 
 // Where the keyed API answers (`url`, null while it does not) and why it does not listen where it should (`error`).
 export interface KeyListenerState {
@@ -57,7 +58,7 @@ export class KeyListener {
         this.#error = (e as Error).message;
         throw e;
       }
-      server.on('error', e => console.error('[api keys] listener error:', e));
+      server.on('error', e => log.error('[api keys] listener error:', e));
       this.#server = server;
     });
   }

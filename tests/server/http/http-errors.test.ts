@@ -50,3 +50,57 @@ test('a feature this node does not offer is a 409, with its reason', async () =>
     assert.equal((await res.json()).error.message, 'Auto-updates are only available in the packaged desktop app');
   });
 });
+
+test('readiness is 503 with a not_ready problem that says which check failed, and liveness is 200 regardless', async () => {
+  const checks = { network: { ok: true, detail: 'Joined the swarm' }, engines: { ok: false, detail: '0 of 1 engines answer' } };
+  await withServer({ readiness: () => ({ ready: false, checks }) }, async base => {
+    const ready = await fetch(`${base}/readyz`);
+    assert.equal(ready.status, 503);
+    assert.equal(ready.headers.get('content-type'), 'application/problem+json');
+    const body = await ready.json();
+    assert.equal(body.code, 'not_ready');
+    assert.equal(body.type, 'https://uswarm.dev/problems/not_ready');
+    assert.deepEqual(body.checks, checks);
+    assert.equal((await fetch(`${base}/healthz`)).status, 200);
+  });
+});
+
+test('an /api error is a Problem Details body that still carries the OpenAI-style error older clients read', async () => {
+  await withServer({ checkForUpdates: () => { throw new FeatureUnavailableError('Auto-updates are only available in the packaged desktop app'); }, installUpdate: () => { throw new Error('a path the owner would rather not see'); } }, async base => {
+    const res = await post(`${base}/api/updates/check`, {});
+    assert.equal(res.headers.get('content-type'), 'application/problem+json');
+    const body = await res.json();
+    assert.equal(body.status, 409);
+    assert.equal(body.code, 'feature_unavailable');
+    assert.equal(body.detail, 'Auto-updates are only available in the packaged desktop app');
+    assert.equal(body.instance, '/api/updates/check');
+    assert.equal(body.error.message, body.detail);
+    const unknown = await fetch(`${base}/api/nothing-here`);
+    assert.equal((await unknown.json()).code, 'not_found');
+    const internal = await withThrow(base);
+    assert.equal(internal, 'internal_error');
+  });
+});
+
+// A failure the node did not mean to show answers as internal_error, with nothing of what went wrong.
+async function withThrow(base) {
+  const res = await post(`${base}/api/updates/install`, {});
+  const body = await res.json();
+  assert.equal(res.status, 500);
+  assert.equal(body.detail, 'Internal error');
+  return body.code;
+}
+
+test('every answer carries its request id, the client\'s own when it is sane, and an error\'s body names it', async () => {
+  await withServer({ state: () => ({}) }, async base => {
+    const own = await fetch(`${base}/api/state`, { headers: { 'x-request-id': 'trace-42' } });
+    assert.equal(own.headers.get('x-request-id'), 'trace-42');
+    const made = await fetch(`${base}/api/state`, { headers: { 'x-request-id': 'not sane' } });
+    assert.match(made.headers.get('x-request-id'), /^[0-9a-f-]{36}$/);
+    const missing = await fetch(`${base}/api/nothing`, { headers: { 'x-request-id': 'trace-43' } });
+    assert.equal((await missing.json()).request_id, 'trace-43');
+    const chat = await fetch(`${base}/v1/nothing`, { headers: { 'x-request-id': 'trace-44' } });
+    assert.equal(chat.headers.get('x-request-id'), 'trace-44');
+    assert.deepEqual(Object.keys(await chat.json()), ['error'], 'OpenAI\'s shape gains nothing');
+  });
+});

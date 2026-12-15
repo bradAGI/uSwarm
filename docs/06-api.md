@@ -76,6 +76,29 @@ A copy's `quantization` (in the state's models, listings and offers, and in ever
 
 A request that fails before any of its reply is answered with an ordinary error status: 400 when the request is malformed or no peer serving the model can do what it needs, 404 when nobody serves the model or none is one the request allows, 503 when every peer was busy, 422 when every peer declined the request after its content check, 502 for any other failure of an engine or of the peers. When every peer refused for lack of credit, the 502's error, OpenAI's or Anthropic's, also carries `"code": "insufficient_credit"` and `retry_max_tokens`, the longest `max_tokens` whose worst case fits the credit those peers said they extend to you, or `null` when not even one token does. One that fails after part of the reply has been sent ends where it stopped: `finish_reason` `"length"` (`stop_reason` `"max_tokens"`), `sidecar.truncated` `true`, and no usage, because no engine reported one. Closing the connection cancels the request, streamed or not, and the engine stops generating, on your device or on the peer's.
 
+## Errors
+
+The inference routes (`/v1/*`) answer errors in their API's own shape: OpenAI's `{ "error": { "message", "type" } }`, or Anthropic's `{ "type": "error", "error": { "type", "message" } }` on `/v1/messages` and for any request with an `anthropic-version` header. Nothing else is added to them.
+
+The node's own routes (`/api/*`, `/healthz`, `/readyz` and the page) answer [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details, as `application/problem+json`:
+
+```json
+{
+  "type": "https://uswarm.dev/problems/invalid_settings",
+  "title": "Invalid settings",
+  "status": 400,
+  "detail": "Invalid settings: nickname: Must be 24 characters or less",
+  "code": "invalid_settings",
+  "instance": "/api/settings",
+  "errors": { "nickname": "Must be 24 characters or less" },
+  "error": { "message": "Invalid settings: nickname: Must be 24 characters or less", "type": "invalid_request_error", "errors": { "nickname": "Must be 24 characters or less" } }
+}
+```
+
+Every answer, error or not, on every route and on the keyed listener, carries an `x-request-id` header: the client's own when it sends one of 1 to 128 letters, digits and `-_.:@/+=`, otherwise a new UUID. A Problem Details body names it as `request_id`, and every line the node logs while answering the request carries it, so an error a client reports can be found in the log.
+
+`code` is the one to act on: a stable word that never changes once given out, from the list in the spec's `ErrorCode` (`src/server/core/error-codes.ts` holds the same list). `type` is the code as a URI, `https://uswarm.dev/problems/<code>`: an identifier, not a page to fetch. `title` names the kind of problem, `detail` says what went wrong this time, `instance` is the path asked. An error's own details sit beside them: `errors` for a refused settings change, `reason` for a refused payment. The `error` object is the OpenAI-style one these routes answered with before, with the same message and fields, so a client that reads `error.message` or `error.errors` keeps working. A failure inside the node is `internal_error`, 500, with nothing of what went wrong; the log has the rest.
+
 ## Authentication
 
 The server listens on loopback only, and a request from this machine needs no authentication, only to be addressed to `localhost`. When it listens beyond loopback (`--host 0.0.0.0`, as the container image does), a request from any other machine must carry the node's **control token**, which is made at the first such start, kept in `control-token` in the data directory, and printed to the log. Send it as `Authorization: Bearer <token>` or `x-api-key: <token>` (an SDK's API key), or open `http://<host>:<port>/?token=<token>` once in a browser, which sets an `HttpOnly`, `SameSite=Strict` cookie and goes to the page. Without it the answer is 401. The command line's `status`, `models` and `chat` send it from `USWARM_CONTROL_TOKEN` ([The command line](05-cli.md)). The token opens everything, the wallet included: keep it as you would the wallet's key, and use [API keys](#api-keys) to share inference.
@@ -142,7 +165,7 @@ In the packaged desktop app, `state.shell.updates` reports `{ status, version }`
 
 ## Every route
 
-These tables list every operation the node answers, grouped as the [OpenAPI spec](openapi.yaml) groups them; the spec gives each one's request and response fields (`npm run docs:api` builds a browsable copy). The keyed listener serves only the OpenAI, Anthropic and Models routes ([API keys](#api-keys)); the rest are on the local listener alone. Each answer is JSON unless the row says otherwise, and every `POST` and `PUT` takes a JSON object sent as `application/json`, even where the route reads nothing from it (415 otherwise). Besides these, `GET /` and the files it loads serve the page.
+These tables list every operation the node answers, grouped as the [OpenAPI spec](openapi.yaml) groups them; the spec gives each one's request and response fields (`npm run docs:api` builds a browsable copy). The keyed listener serves only the OpenAI, Anthropic and Models routes ([API keys](#api-keys)); the rest are on the local listener alone. Each answer is JSON unless the row says otherwise, and every `POST` and `PUT` takes a JSON object sent as `application/json`, even where the route reads nothing from it (415 otherwise). Errors are as [Errors](#errors) says: Problem Details on the node's own routes, the API's own shape on `/v1/*`. Besides these, `GET /` and the files it loads serve the page.
 
 ### OpenAI
 
@@ -164,6 +187,13 @@ These tables list every operation the node answers, grouped as the [OpenAPI spec
 |---|---|
 | `GET /v1/models` | Lists the models on this device and on the network: OpenAI's list, or Anthropic's when the request has an `anthropic-version` header. Through a key, only the models the key allows. |
 
+### Health
+
+| Route | What it does |
+|---|---|
+| `GET /healthz` | Answers 200 `{ "status": "ok" }` whenever the process answers. No control token needed. |
+| `GET /readyz` | Answers 200 with each check when the node has joined the swarm and an engine it lists answers (or it lists none), else 503 with a `not_ready` problem and its `checks`. No control token needed. |
+
 ### State
 
 | Route | What it does |
@@ -175,7 +205,7 @@ These tables list every operation the node answers, grouped as the [OpenAPI spec
 
 | Route | What it does |
 |---|---|
-| `PUT /api/settings` | Changes the settings named in the body and returns the state. An unknown setting or a bad value is refused with 400, nothing saved, and `error.errors` maps each setting at fault to what is wrong with it ([Settings](16-settings.md)). |
+| `PUT /api/settings` | Changes the settings named in the body and returns the state. An unknown setting or a bad value is refused with 400 (`invalid_settings`), nothing saved, and `errors` (and `error.errors`, as before) maps each setting at fault to what is wrong with it ([Settings](16-settings.md)). |
 | `GET /api/engines` | Looks for inference servers running at their default addresses on this machine, and the models each serves. |
 | `POST /api/refresh` | Asks every engine again which models it serves, then returns the state. |
 | `POST /api/sharing/toggle` | Pauses serving peers, or resumes it, and returns the state. |

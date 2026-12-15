@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 
 import { PERMISSIONS, UNKNOWN_TERMS, licenseKey, termsOf } from './license-terms.ts';
+import { UswarmError } from '../core/uswarm-error.ts';
 
 const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isPermission = [value => PERMISSIONS.includes(value), `Must be one of ${PERMISSIONS.join(', ')}`];
@@ -17,7 +18,9 @@ const OVERRIDE_RULES = {
   source_url: [value => value === null || (typeof value === 'string' && URL.canParse(value)), 'Must be a URL or null'],
 };
 
-export class InvalidLicenseOverridesError extends Error {}
+export class InvalidLicenseOverridesError extends UswarmError {
+  static code = 'invalid_license_overrides' as const;
+}
 
 // Where a license shown for a model can have been looked for: the model's own file,
 // Ollama's account of the file it holds, the model's card in the local Hugging Face

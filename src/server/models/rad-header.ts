@@ -19,9 +19,12 @@ import { open } from 'node:fs/promises';
 const OPEN_FLAGS = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
 
 import { isRepoId } from './hf-snapshot.ts';
+import { UswarmError } from '../core/uswarm-error.ts';
 
 // The file is not a .rad container, or is damaged, or is laid out in a way this reader refuses.
-export class RadError extends Error {}
+export class RadError extends UswarmError {
+  static code = 'invalid_rad' as const;
+}
 
 const MAGIC = 0x31444152; // "RAD1"
 // radiance reads one version and refuses every other, asking for the file to be converted again.

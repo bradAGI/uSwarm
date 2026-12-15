@@ -35,8 +35,8 @@ below adopts it).
 |---|---|---|
 | [Parse, don't validate](https://lexi-lambda.github.io/blog/2019/11/05/parse-don-t-validate/) | Every message, request and receipt from outside is normalized into a typed value at the boundary (`protocol.ts`, `PeerMessage`) | In use |
 | [Contract-first API](https://learn.openapis.org/) with [contract tests](https://martinfowler.com/bliki/ContractTest.html) | `docs/openapi.yaml`, its lint and quality tests, and `api-contract.test.ts` holding real answers to it | In use |
-| [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457) | One error body for the node's own `/api/*` routes, with a stable `code`; `/v1/*` keeps OpenAI's and Anthropic's shapes | Planned (B2) |
-| Typed error hierarchy | One `UswarmError` base with `status`, `code` and `details`, which every error class extends | Planned (B2) |
+| [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457) | One error body for the node's own `/api/*` routes, with a stable `code`; `/v1/*` keeps OpenAI's and Anthropic's shapes | In use |
+| Typed error hierarchy | One `UswarmError` base with `status`, `code` and `details`, which every error class extends | In use |
 | [Idempotent receiver](https://www.enterpriseintegrationpatterns.com/patterns/messaging/IdempotentReceiver.html) | A repeated payment or payment query is answered from the journal, so settlement is credited once | In use |
 | Append-only log | `receipts.jsonl` and the payment journal | In use |
 | Atomic write (write, then rename) | `NetworkMemory` and the stores that save through a rename | Partly |
@@ -52,7 +52,7 @@ below adopts it).
 | [Bulkhead](https://learn.microsoft.com/en-us/azure/architecture/patterns/bulkhead) | `max_concurrent` caps the peer requests served at once | In use |
 | Timeouts on every outside call | Engines, peers, Hugging Face, the chain | In use |
 | Graceful shutdown | SIGINT and SIGTERM close the node, its children and its files | In use |
-| [Health endpoints](https://microservices.io/patterns/observability/health-check-api.html) | `GET /healthz` (alive) and `GET /readyz` (ready to serve) | Planned (B3) |
+| [Health endpoints](https://microservices.io/patterns/observability/health-check-api.html) | `GET /healthz` (alive) and `GET /readyz` (ready to serve) | In use |
 
 ### Security
 
@@ -69,8 +69,8 @@ below adopts it).
 
 | Pattern | Where it applies here | Status |
 |---|---|---|
-| [Structured logging](https://12factor.net/logs) | Levels and JSON lines instead of `console` text | Planned (B4) |
-| [Correlation id](https://microservices.io/patterns/observability/distributed-tracing.html) | `x-request-id` in replies, errors and logs | Planned (B4) |
+| [Structured logging](https://12factor.net/logs) | Levels and JSON lines instead of `console` text | In use |
+| [Correlation id](https://microservices.io/patterns/observability/distributed-tracing.html) | `x-request-id` in replies, errors and logs | In use |
 | [OpenTelemetry semantic conventions](https://opentelemetry.io/docs/specs/semconv/) | Names for `/metrics` and later traces | Planned (B5) |
 
 ### Front end
@@ -255,16 +255,16 @@ Every item of the plan and the December 2026 reviews, by area. A ticked item is 
 - [x] AGENTS.md: the core imports no adapter; errors extend `UswarmError`; no bare `console`
 
 **B2 Errors and routes** (changes what the API answers: confirm first)
-- [ ] `core/uswarm-error.ts` and `core/error-codes.ts`; all 23 error classes extend `UswarmError`
-- [ ] `/api/*` errors as RFC 9457 Problem Details with a stable `code`, each listed in `openapi.yaml`
-- [ ] `http/http-server.ts` under 250 lines; routes in `http/routes/<tag>-routes.ts`, one file per OpenAPI tag
+- [x] `core/uswarm-error.ts` and `core/error-codes.ts`; every error class in `src/server` (32) extends `UswarmError`
+- [x] `/api/*` errors as RFC 9457 Problem Details with a stable `code`, each listed in `openapi.yaml`
+- [x] `http/http-server.ts` under 250 lines; routes in `http/routes/<tag>-routes.ts`, one file per OpenAPI tag
 
 **B3 Health** (confirm first)
-- [ ] `GET /healthz` and `GET /readyz`, in the spec and the contract test; the Docker health check uses `/healthz`
+- [x] `GET /healthz` and `GET /readyz`, in the spec and the contract test; the Docker health check uses `/healthz`
 
 **B4 Logging** (confirm first)
-- [ ] `core/logger.ts` with levels and JSON lines, injected through `startApp`; no bare `console` outside it (113 today)
-- [ ] `x-request-id` accepted or made, returned and logged; `--log-level`, `--log-format` on the CLI
+- [x] `core/logger.ts` with levels and JSON lines, injected through `startApp`; no bare `console` outside it (113 in `src/server` and 6 in `src/desktop` replaced; the macOS updater's swap script, which runs in another process from a string, keeps its own)
+- [x] `x-request-id` accepted or made, returned and logged; `--log-level`, `--log-format` on the CLI
 
 **B5 Events and metrics** (confirm first)
 - [ ] Typed facade events (peer, engine, download, request served) and typed events on `/api/events`
@@ -538,8 +538,17 @@ One folder per screen, named as the sidebar names it; no file at the top of the 
 
 | File | Layer | Pattern | Change |
 |---|---|---|---|
-| `app.ts` | Composition root | Composition root | Takes an injectable logger (B4) |
+| `app.ts` | Composition root | Composition root | Takes an injectable logger (done, B4) |
 | `cli.ts` | Driving adapter | Entry point | Keep |
+
+### `src/server/core/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `error-codes.ts` | Shared kernel | Error code registry (mirrored by `ErrorCode` in `openapi.yaml`) | Keep |
+| `logger.ts` | Shared kernel | Structured logging (levels, text or JSON lines, one logger per node) | Keep |
+| `request-id.ts` | Shared kernel | Correlation id | Keep |
+| `uswarm-error.ts` | Shared kernel | Typed error hierarchy (base) | Keep |
 
 ### `src/server/cli/`
 
@@ -562,7 +571,7 @@ One folder per screen, named as the sidebar names it; no file at the top of the 
 |---|---|---|---|
 | `cluster-engine.ts` | Driven adapter | Adapter (llama.cpp RPC) / Process supervisor | Keep |
 | `cluster-lending.ts` | Driven adapter | Adapter (llama.cpp RPC) / Process supervisor | Keep |
-| `cluster-error.ts` | Driven adapter | Typed error | Extends `UswarmError` (B2) |
+| `cluster-error.ts` | Driven adapter | Typed error | Extends `UswarmError` (done, B2) |
 | `cluster-programs.ts` | Driven adapter | Program lookup | Keep |
 | `cluster-tunnel.ts` | Driven adapter | Adapter (llama.cpp RPC) / Process supervisor | Keep |
 | `cluster.ts` | Driven adapter | Adapter (llama.cpp RPC) / Process supervisor | Keep |
@@ -601,10 +610,10 @@ One folder per screen, named as the sidebar names it; no file at the top of the 
 
 | File | Layer | Pattern | Change |
 |---|---|---|---|
-| `chat-error.ts` | Application layer | Typed error | Extends `UswarmError` (B2) |
-| `feature-unavailable-error.ts` | Application layer | Typed error | Extends `UswarmError` (B2) |
+| `chat-error.ts` | Application layer | Typed error | Extends `UswarmError` (done, B2) |
+| `feature-unavailable-error.ts` | Application layer | Typed error | Extends `UswarmError` (done, B2) |
 | `model-id-pattern.ts` | Application layer | Value object helper | Keep |
-| `node-facade.ts` | Application layer | Facade (the core's one door) | Errors extend a shared `UswarmError` (B2) |
+| `node-facade.ts` | Application layer | Facade (the core's one door) | Errors extend a shared `UswarmError` (done, B2) |
 
 ### `src/server/facade/services/`
 
@@ -632,7 +641,16 @@ One folder per screen, named as the sidebar names it; no file at the top of the 
 | `anthropic-api.ts` | Driving adapter | Translator (anti-corruption layer) | Keep |
 | `api-keys.ts` | Driving adapter | Repository + rate limiter (token bucket) | Keep |
 | `control-access.ts` | Driving adapter | Guard (authentication) | Keep |
-| `http-server.ts` | Driving adapter | HTTP adapter: router + error mapper | Errors as Problem Details for `/api/*` (B2); `/healthz`, `/readyz` (B3); request ids (B4) |
+| `answer-inference.ts` | Driving adapter | Inference route runner (streamed or whole) | Keep |
+| `health-routes.ts` | Driving adapter | Health endpoints (liveness, readiness) | Keep |
+| `http-error.ts` | Driving adapter | Typed error (the HTTP layer's own refusals) | Keep |
+| `http-server.ts` | Driving adapter | HTTP adapter: guards, router, error mapper | Problem Details for `/api/*` (done, B2); `/healthz`, `/readyz` (done, B3); request ids (done, B4) |
+| `problem-details.ts` | Driving adapter | RFC 9457 Problem Details | Keep |
+| `read-json.ts` | Driving adapter | Guard (JSON bodies only) | Keep |
+| `routes/<tag>-routes.ts` | Driving adapter | Routes of one OpenAPI tag (`route.ts`: their type) | Keep |
+| `send-json.ts` | Driving adapter | Response writer | Keep |
+| `state-stream.ts` | Driving adapter | Observer (SSE broadcaster) | Typed events (B5) |
+| `static-files.ts` | Driving adapter | Static file server (`STATIC_FILES`) | Keep |
 | `key-listener.ts` | Driving adapter | Adapter (second listener) | Keep |
 | `openai-api.ts` | Driving adapter | Translator (anti-corruption layer) | Keep |
 | `read-page-file.ts` | Driving adapter | Static file server | Serves `src/page/styles/` too (F2) |
@@ -666,7 +684,7 @@ One folder per screen, named as the sidebar names it; no file at the top of the 
 | `network-memory.ts` | Driven adapter | Repository | Keep |
 | `party-of.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
 | `peer-asker.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
-| `peer-errors.ts` | Domain | Typed errors | Extend `UswarmError` (B2) |
+| `peer-errors.ts` | Domain | Typed errors | Extend `UswarmError` (done, B2) |
 | `peer-network.ts` | Application layer | Mediator (peers, offers, requests) | Keep |
 | `peer-payments.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
 | `peer-requests.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
@@ -688,7 +706,7 @@ One folder per screen, named as the sidebar names it; no file at the top of the 
 | `ofac-snapshot.txt` | Domain | Reference data | Keep |
 | `payment-buyer.ts` | Domain + driven adapter | Adapter (x402) / Policy (the owner's limits) | Keep |
 | `payment-disclosure.ts` | Domain | Reference data | Keep |
-| `payment-error.ts` | Domain | Typed error | Extends `UswarmError` (B2) |
+| `payment-error.ts` | Domain | Typed error | Extends `UswarmError` (done, B2) |
 | `payment-journal.ts` | Driven adapter | Repository (append-only log) | Keep |
 | `payment-networks.ts` | Domain + driven adapter | Adapter (x402, chain) / Policy | Keep |
 | `payment-provider.ts` | Domain + driven adapter | Adapter (x402, facilitator) | Keep |
@@ -763,7 +781,7 @@ One folder per screen, named as the sidebar names it; no file at the top of the 
 |---|---|---|---|
 | `file-safety.ts` | Driven adapter | Adapter (file transfer) | Keep |
 | `model-transfers.ts` | Driven adapter | Adapter (file transfer) | Keep |
-| `transfer-error.ts` | Domain | Typed error | Extends `UswarmError` (B2) |
+| `transfer-error.ts` | Domain | Typed error | Extends `UswarmError` (done, B2) |
 
 ### `src/server/transfer/peer/`
 

@@ -3,6 +3,7 @@
 import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
 
 import { formatUnits } from 'viem';
+import { log } from '../core/logger.ts';
 
 const OWNER_ONLY = 0o600;
 const CSV_COLUMNS = ['timestamp', 'direction', 'peer_id', 'wallet', 'amount', 'network', 'asset', 'transaction', 'usd', 'status'];
@@ -92,7 +93,7 @@ export class PaymentJournal {
         entries.push(JSON.parse(lines[i]));
       } catch (e) {
         if (i === lines.length - 1 && e instanceof SyntaxError) {
-          console.warn(`[payments] ignored incomplete trailing line in ${path}: ${e.message}`);
+          log.warn(`[payments] ignored incomplete trailing line in ${path}: ${e.message}`);
           torn = true;
           break;
         }
@@ -106,7 +107,7 @@ export class PaymentJournal {
       await rename(`${path}.tmp`, path);
     }
     const earlier = new Set(entries.filter(isEarlierCredit).map(journalKey)).size;
-    if (earlier) console.warn(`[payments] ${earlier} payments in ${path} bought credit of an earlier size: they stay on record and buy no credit now`);
+    if (earlier) log.warn(`[payments] ${earlier} payments in ${path} bought credit of an earlier size: they stay on record and buy no credit now`);
     return new PaymentJournal(path, entries);
   }
 

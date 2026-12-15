@@ -25,6 +25,7 @@ import { RemoteStageClient } from './remote-stage-client.ts';
 import { validateRemoteShardOrigin, validateRemoteShardPath } from './remote-shard-paths.ts';
 import { spawnStageWorker } from './stage-worker.ts';
 import type { PeerMessage } from '../../../shared/protocol/protocol.ts';
+import { log } from '../../core/logger.ts';
 
 const NOT_OWN = 'This machine helps only machines its owner paired with it';
 
@@ -222,7 +223,7 @@ export class HelperHost {
           await writeIrohFrame(stream.send, OP_ERROR, { error: `Unknown pipeline op ${frame.op}` });
         } catch (err) {
           if (streamAbort.signal.aborted) break;
-          console.warn(`[pipeline-helper] op=${frame.op} error: ${err?.message || err}`);
+          log.warn(`[pipeline-helper] op=${frame.op} error: ${err?.message || err}`);
           await writeIrohFrame(stream.send, OP_ERROR, { error: err.message }).catch(() => {});
         }
       }
@@ -297,10 +298,10 @@ export class HelperHost {
           nextRttMs = Number((performance.now() - tBurst0).toFixed(1));
           nextReachable = nextRttMs <= 800;
           if (!nextReachable) {
-            console.warn(`[pipeline-helper] Ring probe -> ${nextPeer.slice(0, 8)} too slow for 16KB burst (${nextRttMs} ms) — using Star QUIC`);
+            log.warn(`[pipeline-helper] Ring probe -> ${nextPeer.slice(0, 8)} too slow for 16KB burst (${nextRttMs} ms) — using Star QUIC`);
           }
         } catch (probeErr) {
-          console.warn(`[pipeline-helper] Ring probe -> ${nextPeer.slice(0, 8)} unreachable: ${probeErr?.message || probeErr}`);
+          log.warn(`[pipeline-helper] Ring probe -> ${nextPeer.slice(0, 8)} unreachable: ${probeErr?.message || probeErr}`);
         } finally {
           probeClient?.close();
         }
@@ -316,7 +317,7 @@ export class HelperHost {
     const startLayer = Number(frame.meta.start_layer);
     const endLayer = Number(frame.meta.end_layer);
     const tOpen0 = Date.now();
-    console.warn(`[pipeline-helper] OP_OPEN ${frame.meta.repo || 'local'} [${startLayer}..${endLayer}) next=${frame.meta.next_peer_id ? String(frame.meta.next_peer_id).slice(0, 8) : 'none'}`);
+    log.warn(`[pipeline-helper] OP_OPEN ${frame.meta.repo || 'local'} [${startLayer}..${endLayer}) next=${frame.meta.next_peer_id ? String(frame.meta.next_peer_id).slice(0, 8) : 'none'}`);
     // Optional direct stage-to-stage ring chaining: kick off `next_open` IN PARALLEL with our
     // own shard download & GPU weight load so all N helpers in a ring boot simultaneously (Nx faster)!
     const nextChainPromise = this.#openNextInChain(session, frame);
@@ -354,7 +355,7 @@ export class HelperHost {
     const ownOpenPromise = this.#openOwnStage(session, frame, startLayer, endLayer, reporter);
 
     const [{ modelInfo, reply }, nextOutcome] = await Promise.all([ownOpenPromise, nextChainPromise]);
-    console.warn(`[pipeline-helper] OP_OPEN ready ${modelInfo.modelName} [${startLayer}..${endLayer}) in ${((Date.now() - tOpen0) / 1000).toFixed(1)}s chained=${Boolean(nextOutcome)}`);
+    log.warn(`[pipeline-helper] OP_OPEN ready ${modelInfo.modelName} [${startLayer}..${endLayer}) in ${((Date.now() - tOpen0) / 1000).toFixed(1)}s chained=${Boolean(nextOutcome)}`);
     let chained = false;
     let chainDirect = false;
     let chainInfos = [];
@@ -365,7 +366,7 @@ export class HelperHost {
       if (expectedChainLen > 0 && gotChainInfos.length < expectedChainLen) {
         // Partial ring chain (a downstream hop failed): close `candidate` immediately so its GPU
         // frees VRAM before Head falls back to Star QUIC, preventing double-worker OOM on the same GPU.
-        console.warn(`[pipeline-helper] Partial ring chain (${gotChainInfos.length}/${expectedChainLen}) -> closing ${nextPeer.slice(0, 8)} before Star fallback`);
+        log.warn(`[pipeline-helper] Partial ring chain (${gotChainInfos.length}/${expectedChainLen}) -> closing ${nextPeer.slice(0, 8)} before Star fallback`);
         candidate.close();
       } else {
         session.nextRemote = candidate;
@@ -453,7 +454,7 @@ export class HelperHost {
     const nextConn = this.#network.connectionOf(nextPeer);
     const nextAllowed = this.#mayChainTo(nextPeer);
     if (!nextAllowed || !nextConn || nextConn.kind !== 'direct') {
-      console.warn(`[pipeline-helper] Ring skip -> ${nextPeer.slice(0, 8)} allowed=${nextAllowed} conn=${nextConn?.kind || 'none'}`);
+      log.warn(`[pipeline-helper] Ring skip -> ${nextPeer.slice(0, 8)} allowed=${nextAllowed} conn=${nextConn?.kind || 'none'}`);
       return null;
     }
     let candidate = null;
@@ -481,7 +482,7 @@ export class HelperHost {
     } catch (ringErr) {
       session.ringCandidate = null;
       session.ringNextPeer = null;
-      console.warn(`[pipeline-helper] Ring chain -> ${nextPeer.slice(0, 8)} fallback: ${ringErr?.message || ringErr}`);
+      log.warn(`[pipeline-helper] Ring chain -> ${nextPeer.slice(0, 8)} fallback: ${ringErr?.message || ringErr}`);
       candidate?.close();
       return null;
     }
@@ -556,7 +557,7 @@ export class HelperHost {
     }
     reporter.send('loading', reporter.last);
     if (session.worker.client.closed) {
-      console.warn('[pipeline-helper] Stage worker closed before OP_OPEN — respawning cleanly…');
+      log.warn('[pipeline-helper] Stage worker closed before OP_OPEN — respawning cleanly…');
       await session.worker.stop().catch(() => {});
       session.worker = await spawnStageWorker({ command: session.command, backend: session.backend, maxVramMb: session.maxVramMb });
       const cur = this.#helping.get(session.peerId);
@@ -585,7 +586,7 @@ export class HelperHost {
     const { worker, nextRemote, stream } = session;
     const tFwd0 = Date.now();
     const fwdTag = frame.meta?.helper || (frame.meta?.token_ids ? `tok=${frame.meta.token_ids.length}` : `seq=${frame.meta?.seq_len}`);
-    const slowLocal = setTimeout(() => console.warn(`[pipeline-helper] STUCK >15s in local worker: ${fwdTag} meta=${JSON.stringify(frame.meta).slice(0, 240)}`), 15_000);
+    const slowLocal = setTimeout(() => log.warn(`[pipeline-helper] STUCK >15s in local worker: ${fwdTag} meta=${JSON.stringify(frame.meta).slice(0, 240)}`), 15_000);
     slowLocal.unref?.();
     let localReply;
     try {
@@ -628,12 +629,12 @@ export class HelperHost {
       try {
         downstream = await nextRemote.request(frame.op, nextMeta, localReply.payload, { timeoutMs: 45_000 });
       } catch (ringFwdErr) {
-        console.warn(`[pipeline-helper] downstream ring hop failed: ${ringFwdErr?.message || ringFwdErr}`);
+        log.warn(`[pipeline-helper] downstream ring hop failed: ${ringFwdErr?.message || ringFwdErr}`);
         await writeIrohFrame(stream.send, OP_ERROR, { error: ringFwdErr?.message || 'Downstream ring stage failed' }).catch(() => {});
         return false;
       }
       const tNext = Date.now() - tNext0;
-      if (tLocal + tNext > 2000) console.warn(`[pipeline-helper] slow fwd ${fwdTag} local=${tLocal}ms next=${tNext}ms`);
+      if (tLocal + tNext > 2000) log.warn(`[pipeline-helper] slow fwd ${fwdTag} local=${tLocal}ms next=${tNext}ms`);
       const mergedMeta = {
         ...downstream.meta,
         ...(localReply.meta?.decoded_delta ? { decoded_delta: localReply.meta.decoded_delta } : {}),
@@ -641,7 +642,7 @@ export class HelperHost {
       };
       await writeIrohFrame(stream.send, OP_OK, mergedMeta, downstream.payload);
     } else {
-      if (tLocal > 2000) console.warn(`[pipeline-helper] slow local ${fwdTag} local=${tLocal}ms`);
+      if (tLocal > 2000) log.warn(`[pipeline-helper] slow local ${fwdTag} local=${tLocal}ms`);
       await writeIrohFrame(stream.send, OP_OK, localReply.meta, localReply.payload);
     }
     return true;
@@ -649,7 +650,7 @@ export class HelperHost {
 
   async #closeSession(session: HelperSession) {
     const { peerId, worker } = session;
-    console.warn(`[pipeline-helper] stream closed for ${peerId.slice(0, 8)}`);
+    log.warn(`[pipeline-helper] stream closed for ${peerId.slice(0, 8)}`);
     if (session.ringCandidate) { try { session.ringCandidate.close(); } catch {} session.ringCandidate = null; }
     if (session.nextRemote) session.nextRemote.close();
     const entry = this.#helping.get(peerId);

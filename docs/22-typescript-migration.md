@@ -116,8 +116,9 @@ src/
     app.ts, cli.ts   wiring (startApp) and the uswarm command's entry point
     cli/             the uswarm commands (commands/: models, config, keys, doctor), their options, banner and node client
     config/          settings-store, secret-box
+    core/            uswarm-error, error-codes, logger, request-id
     facade/          node-facade (NodeFacade: what the HTTP layer calls), services/ (one per feature), chat-error, model-id-pattern
-    http/            http-server, read-page-file, control-access, openai-api, anthropic-api, api-keys, key-listener
+    http/            http-server, read-page-file, control-access, openai-api, anthropic-api, api-keys, key-listener, static-files, problem-details, health-routes, http-error, read-json, send-json, answer-inference, state-stream, routes/ (one per tag)
     engines/         engine, engine-registry, engine-detection, engine-paths, loaded-models, managed-engine, starter, starter-data
     models/          model-facts, model-library, local-models, gguf-header, rad-header, hf-download, hf-hub, hf-snapshot, licenses, license-terms
     network/         swarm, discovery, dht, peer-network (+ peer-server, peer-asker, model-offers...), groups, sharing-gate
@@ -148,7 +149,7 @@ tests/               mirrors src/
   fixtures/
 workers/pipeline/    Python GPU stage workers
 ```
-`*` = served to the browser (`STATIC_FILES` in `src/server/http/http-server.ts`), at `/shared/` and the rest of its path: `/shared/ui/markdown.ts`. They are TypeScript like the rest; the node strips their types as it serves them (`src/server/http/read-page-file.ts`).
+`*` = served to the browser (`STATIC_FILES` in `src/server/http/static-files.ts`), at `/shared/` and the rest of its path: `/shared/ui/markdown.ts`. They are TypeScript like the rest; the node strips their types as it serves them (`src/server/http/read-page-file.ts`).
 
 ### Split (done)
 

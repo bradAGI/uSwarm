@@ -1,5 +1,6 @@
 // The one WebTorrent client a node runs (created on first use, or by `createClient` in tests),
 // shared by the index sync, downloads, and seeds.
+import { log } from '../../core/logger.ts';
 export class TorrentClient {
   #createClient;
   #isClosed;
@@ -32,7 +33,7 @@ export class TorrentClient {
             webSeeds: true,
           });
           this.#client.on('error', err => {
-            console.warn('[pirateface] BitTorrent client warning:', err?.message || err);
+            log.warn('[pirateface] BitTorrent client warning:', err?.message || err);
           });
         }
         return this.#client;

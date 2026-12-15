@@ -14,6 +14,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { downloadReleaseAsset, fetchRelease, ReleaseDownloadError } from '../system/release-download.ts';
+import { UswarmError } from '../core/uswarm-error.ts';
 
 const execFileAsync = promisify(execFileCb);
 
@@ -21,12 +22,11 @@ const UV_RELEASE_API = 'https://api.github.com/repos/astral-sh/uv/releases/lates
 const MAX_UV_ARCHIVE_BYTES = 256 * 1024 * 1024;
 const READY_MARKER = '.sidecar-ready.json';
 
-export class PipelineEnvError extends Error {
-  status: number;
+export class PipelineEnvError extends UswarmError {
+  static code = 'pipeline_env_refused' as const;
 
   constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
+    super(message, { status });
   }
 }
 

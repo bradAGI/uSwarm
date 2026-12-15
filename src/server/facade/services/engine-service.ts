@@ -1,6 +1,7 @@
 // The engines this node lists and the models they serve: listing them again, telling peers and
 // the page, and asking models about to be shared what they can do.
 import { LOOKING_UP, allowsSharing } from '../../models/licenses.ts';
+import { log } from '../../core/logger.ts';
 
 // The engines this node lists and the models they serve: listing them again (the owner's
 // engines with those the cluster, the pipeline and the managed engine run), telling peers and the
@@ -69,6 +70,6 @@ export class EngineService {
       await this.#library?.scan();
       this.#network.republish();
       this.#changed();
-    }).catch(e => console.error('[models] asking model capabilities failed:', e));
+    }).catch(e => log.error('[models] asking model capabilities failed:', e));
   }
 }

@@ -1,0 +1,293 @@
+{
+  "url": "https://www.utorrent.com/",
+  "color": [
+    {
+      "value": "#1a1a1a",
+      "n": 9,
+      "example": "button#product-tab-classic > span.product-tab-label > span"
+    },
+    {
+      "value": "#000000",
+      "n": 4,
+      "example": "a#nav-button"
+    },
+    {
+      "value": "#76b83f",
+      "n": 4,
+      "example": "button#product-tab-neo > span.product-new-badge > span.product-new-badge-text"
+    },
+    {
+      "value": "#ffffff",
+      "n": 3,
+      "example": "button#product-tab-web > span.product-tab-label > span"
+    },
+    {
+      "value": "#1a1a1a / 0.80",
+      "n": 2,
+      "example": "div.product-home-copy > div.product-platforms > a"
+    }
+  ],
+  "background": [
+    {
+      "value": "#ffffff",
+      "n": 2,
+      "example": "div.container-fluid.px-0 > header.global-header > nav.navbar.navbar-expand-md"
+    },
+    {
+      "value": "#1a1a1a",
+      "n": 1,
+      "example": "div#gatsby-focus-wrapper > div.container-fluid.px-0 > header.global-header"
+    },
+    {
+      "value": "#fffdf7",
+      "n": 1,
+      "example": "a#nav-button"
+    },
+    {
+      "value": "#fefefe",
+      "n": 1,
+      "example": "div#gatsby-focus-wrapper > div.container-fluid.px-0 > main.container-fluid.shiroi"
+    },
+    {
+      "value": "#f8f9f7",
+      "n": 1,
+      "example": "div.product-home-surface > div.product-tabs-wrap > div.product-tabs.product-tabs-animated"
+    },
+    {
+      "value": "#76b83f / 0.12",
+      "n": 1,
+      "example": "button#product-tab-neo > span.product-new-badge"
+    },
+    {
+      "value": "#76b83f",
+      "n": 1,
+      "example": "a#win-homepage-hero-utweb-comp > button.product-action"
+    }
+  ],
+  "border": [
+    {
+      "value": "#e4ecdd",
+      "n": 1,
+      "example": "div.product-home-surface > div.product-tabs-wrap > div.product-tabs.product-tabs-animated"
+    },
+    {
+      "value": "#76b83f",
+      "n": 1,
+      "example": "a#homepage-web-learn-more"
+    }
+  ],
+  "fontSize": [
+    {
+      "value": "18",
+      "n": 10,
+      "example": "a#mainnav-products"
+    },
+    {
+      "value": "16",
+      "n": 7,
+      "example": "a#nav-button"
+    },
+    {
+      "value": "42",
+      "n": 2,
+      "example": "div.d-block.logo > h1.d-inline.logo-text > span.font-weight-bold.logo-title-1"
+    },
+    {
+      "value": "12",
+      "n": 1,
+      "example": "button#product-tab-neo > span.product-new-badge > span.product-new-badge-text"
+    },
+    {
+      "value": "36",
+      "n": 1,
+      "example": "h2#product-features-title-web"
+    },
+    {
+      "value": "44",
+      "n": 1,
+      "example": "div.d-block.logo > h1.d-inline.logo-text > span.logo-title-2.align-middle"
+    }
+  ],
+  "fontWeight": [
+    {
+      "value": "500",
+      "n": 8,
+      "example": "a#mainnav-products"
+    },
+    {
+      "value": "400",
+      "n": 4,
+      "example": "div.product-home-hero.product-content-width > div.product-home-copy > p"
+    },
+    {
+      "value": "600",
+      "n": 4,
+      "example": "a#nav-button"
+    },
+    {
+      "value": "700",
+      "n": 3,
+      "example": "a#win-homepage-hero-utweb-comp > button.product-action > span.text-nowrap.d-inline-block"
+    },
+    {
+      "value": "800",
+      "n": 2,
+      "example": "div.d-block.logo > h1.d-inline.logo-text > span.font-weight-bold.logo-title-1"
+    },
+    {
+      "value": "300",
+      "n": 1,
+      "example": "div.d-block.logo > h1.d-inline.logo-text > span.logo-title-2.align-middle"
+    }
+  ],
+  "lineHeight": [
+    {
+      "value": "22.5",
+      "n": 7,
+      "example": "button#product-tab-classic > span.product-tab-label > span"
+    },
+    {
+      "value": "27",
+      "n": 3,
+      "example": "a#mainnav-products"
+    },
+    {
+      "value": "20.8",
+      "n": 3,
+      "example": "div.product-home-hero.product-content-width > div.product-home-copy > p"
+    },
+    {
+      "value": "19",
+      "n": 2,
+      "example": "a#win-homepage-hero-utweb-comp > button.product-action > span.text-nowrap.d-inline-block"
+    },
+    {
+      "value": "24",
+      "n": 2,
+      "example": "a#nav-button"
+    },
+    {
+      "value": "15",
+      "n": 1,
+      "example": "button#product-tab-neo > span.product-new-badge > span.product-new-badge-text"
+    },
+    {
+      "value": "45",
+      "n": 1,
+      "example": "h2#product-features-title-web"
+    }
+  ],
+  "fontFamily": [
+    {
+      "value": "Inter",
+      "n": 18,
+      "example": "button#product-tab-classic > span.product-tab-label > span"
+    },
+    {
+      "value": "inter",
+      "n": 4,
+      "example": "a#nav-button"
+    }
+  ],
+  "radius": [
+    {
+      "value": "pill",
+      "n": 7,
+      "example": "div.product-home-surface > div.product-tabs-wrap > div.product-tabs.product-tabs-animated"
+    },
+    {
+      "value": "4",
+      "n": 2,
+      "example": "a#win-homepage-hero-utweb-comp > button.product-action"
+    },
+    {
+      "value": "8",
+      "n": 1,
+      "example": "a#nav-button"
+    },
+    {
+      "value": "24",
+      "n": 1,
+      "example": "div#product-panel-web > section.product-home-features.product-content-width"
+    }
+  ],
+  "spacing": [
+    {
+      "value": "12",
+      "n": 24,
+      "example": "a#nav-button"
+    },
+    {
+      "value": "8",
+      "n": 14,
+      "example": "div.container-fluid.px-0 > header.global-header > nav.navbar.navbar-expand-md"
+    },
+    {
+      "value": "20",
+      "n": 11,
+      "example": "div.product-home > div.product-home-surface > div.product-tabs-wrap"
+    },
+    {
+      "value": "4",
+      "n": 8,
+      "example": "div.product-home-surface > div.product-tabs-wrap > div.product-tabs.product-tabs-animated"
+    },
+    {
+      "value": "10",
+      "n": 6,
+      "example": "a#win-homepage-hero-utweb-comp > button.product-action"
+    },
+    {
+      "value": "40",
+      "n": 6,
+      "example": "div.product-home > div.product-home-surface > div.product-tabs-wrap"
+    },
+    {
+      "value": "24",
+      "n": 5,
+      "example": "div.product-home-hero.product-content-width > div.product-home-copy > div.product-home-title"
+    },
+    {
+      "value": "16",
+      "n": 4,
+      "example": "div.container-fluid.px-0 > header.global-header > nav.navbar.navbar-expand-md"
+    },
+    {
+      "value": "6",
+      "n": 2,
+      "example": "button#product-tab-neo > span.product-new-badge"
+    },
+    {
+      "value": "9",
+      "n": 2,
+      "example": "a#homepage-web-learn-more"
+    },
+    {
+      "value": "14",
+      "n": 2,
+      "example": "a#homepage-web-learn-more"
+    },
+    {
+      "value": "15",
+      "n": 2,
+      "example": "a#win-homepage-hero-utweb-comp > button.product-action"
+    },
+    {
+      "value": "80",
+      "n": 2,
+      "example": "main.container-fluid.shiroi > div.product-home > div.product-home-surface"
+    }
+  ],
+  "shadow": [
+    {
+      "value": "rgba(0, 0, 0, 0.75) 0px 53px 300px -25px",
+      "n": 1,
+      "example": "div.container-fluid.px-0 > header.global-header > nav.navbar.navbar-expand-md"
+    },
+    {
+      "value": "rgba(221, 206, 166, 0.7) 0px 0px 12px 0px",
+      "n": 1,
+      "example": "a#nav-button"
+    }
+  ]
+}

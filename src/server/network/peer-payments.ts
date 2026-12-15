@@ -3,6 +3,7 @@
 import { PaymentError } from '../payments/payment-error.ts';
 import { partyOf } from './party-of.ts';
 import type { PeerSession } from './peer-session.ts';
+import { log } from '../core/logger.ts';
 
 // Per-peer payment/query rate limit so one peer cannot flood facilitator/RPC calls.
 const PAYMENT_RATE_WINDOW_MS = 60_000;
@@ -88,7 +89,7 @@ export class PeerPayments {
       await this.#cashier.resolve(session.remotePeerId, nonce, settlement);
     } catch (e) {
       if (!(e instanceof PaymentError)) throw e;
-      console.warn(`[p2p] a payment to ${session.remotePeerId} stays unconfirmed: ${e.reason}`);
+      log.warn(`[p2p] a payment to ${session.remotePeerId} stays unconfirmed: ${e.reason}`);
     }
     this.#changed();
   }

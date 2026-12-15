@@ -10,6 +10,7 @@ import { TransferError } from '../../transfer/model-transfers.ts';
 import { discoverLocalModels } from '../../models/local-models.ts';
 import { MODEL_ID_PATTERN } from '../model-id-pattern.ts';
 import { allowsLiveDht } from '../../transfer/torrent/allows-live-dht.ts';
+import { log } from '../../core/logger.ts';
 
 // The model files this node holds and fetches: P2P downloads from peers over iroh QUIC, Hugging
 // Face pulls (swarm first, then BitTorrent with a web seed, then HTTPS), BitTorrent downloads
@@ -218,7 +219,7 @@ export class ModelLibraryService {
         }
       }
     } catch (err) {
-      console.error('[managed-engine] auto-start after download failed:', err?.message || err);
+      log.error('[managed-engine] auto-start after download failed:', err?.message || err);
     }
   }
 

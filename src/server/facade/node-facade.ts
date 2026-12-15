@@ -17,6 +17,7 @@ import { SeedingService } from './services/seeding-service.ts';
 import { SettingsService } from './services/settings-service.ts';
 import { StarterService } from './services/starter-service.ts';
 import { StateAssembler } from './services/state-assembler.ts';
+import { log } from '../core/logger.ts';
 
 export { ChatError } from './chat-error.ts';
 export { CHAT_MODES, INSUFFICIENT_CREDIT } from './services/inference-service.ts';
@@ -128,9 +129,9 @@ export class NodeFacade extends EventEmitter {
     registry.on('due', () => this.#engines.askCapabilities());
   }
 
-  #clusterEnginesChanged = () => this.refreshEngines().catch(e => console.error('[cluster] could not list the engines again:', e));
-  #pipelineEnginesChanged = () => this.refreshEngines().catch(e => console.error('[pipeline] could not list the engines again:', e));
-  #managedEngineChanged = () => this.refreshEngines().catch(e => console.error('[managed-engine] could not list the engines again:', e));
+  #clusterEnginesChanged = () => this.refreshEngines().catch(e => log.error('[cluster] could not list the engines again:', e));
+  #pipelineEnginesChanged = () => this.refreshEngines().catch(e => log.error('[pipeline] could not list the engines again:', e));
+  #managedEngineChanged = () => this.refreshEngines().catch(e => log.error('[managed-engine] could not list the engines again:', e));
 
   get peerId() {
     return this.#identity.peerId;
@@ -139,6 +140,24 @@ export class NodeFacade extends EventEmitter {
   // Everything the page draws (src/server/facade/services/state-assembler.ts).
   state() {
     return this.#stateAssembler.state();
+  }
+
+  // Whether the node is ready to serve (`GET /readyz`), part by part. It has joined the swarm (or
+  // left every way of finding peers off), and its engines answer: at least one of those it lists,
+  // or none is listed, since a node with no engine of its own serves its owner through peers. The
+  // details name counts, never an engine's address.
+  readiness() {
+    const engines = this.#registry.status();
+    const answering = engines.filter(engine => engine.error === null).length;
+    const checks = {
+      network: this.#network.started
+        ? { ok: true, detail: 'Joined the swarm' }
+        : { ok: false, detail: 'Not in the swarm: starting or stopping' },
+      engines: engines.length === 0
+        ? { ok: true, detail: 'No engine listed: requests go to peers' }
+        : { ok: answering > 0, detail: `${answering} of ${engines.length} engines answer` },
+    };
+    return { ready: Object.values(checks).every(check => check.ok), checks };
   }
 
   // The activity of the `days` days up to today as CSV, one row per day, peer and model.

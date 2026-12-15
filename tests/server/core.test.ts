@@ -12,7 +12,7 @@ import { parseMessage as parsePeerMessage } from '../../src/shared/protocol/prot
 import { InvalidRequestError, MAX_NAME_LENGTH } from '../../src/shared/protocol/inference-request.ts';
 import { STATED_QUANTIZATIONS } from '../../src/shared/models/quantization.ts';
 import * as anthropic from '../../src/server/http/anthropic-api.ts';
-import { MAX_BODY_BYTES } from '../../src/server/http/http-server.ts';
+import { MAX_BODY_BYTES } from '../../src/server/http/read-json.ts';
 import { loadOrCreateIdentity } from '../../src/server/network/load-or-create-identity.ts';
 import { LEDGER_UNIT, Ledger } from '../../src/server/economy/ledger.ts';
 import { MAX_AGE_MS, MAX_REMEMBERED_PEERS, RememberedPeers } from '../../src/server/network/remembered-peers.ts';

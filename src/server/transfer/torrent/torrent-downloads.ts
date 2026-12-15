@@ -9,6 +9,7 @@ import { isSafeTorrentModelFile, safeModelDirName, safeModelFileName } from '../
 import { hubDigestsFor, verifyAgainstHub } from './hub-verification.ts';
 import { HEX_40, normalizeInfohash, parseRawMagnet } from './magnet-links.ts';
 import { hfWebSeedUrl } from './web-seed.ts';
+import { log } from '../../core/logger.ts';
 
 const PROGRESS_EMIT_MS = 250;
 
@@ -375,7 +376,7 @@ export class TorrentDownloads {
         }
         if (this.#onModelReady) {
           Promise.resolve(this.#onModelReady({ model_id: job.id, path: savedPath, repo: resolvedRepo })).catch(err => {
-            console.warn('[pirateface] post-download library scan failed:', err?.message || err);
+            log.warn('[pirateface] post-download library scan failed:', err?.message || err);
           });
         }
       } catch (err) {

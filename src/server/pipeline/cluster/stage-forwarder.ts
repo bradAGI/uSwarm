@@ -6,6 +6,7 @@
 import { OP_CLOSE, OP_FORWARD, OP_FORWARD_BATCH } from '../pipeline-wire.ts';
 import type { FrameMeta } from '../pipeline-wire.ts';
 import { privacyShieldProfile } from './privacy-shield.ts';
+import { log } from '../../core/logger.ts';
 
 export class StageForwarder {
   #stages;
@@ -116,7 +117,7 @@ export class StageForwarder {
       const reply = await stage.client.request(OP_FORWARD, reqMeta, isFirst ? null : currentPayload);
       const dtStage = Math.round(performance.now() - tStage0);
       if (dtStage > 600) {
-        console.warn(
+        log.warn(
           `[pipeline] slow stage=${i} (${stage.role} ${stage.peerId?.slice(0, 8) || 'local'}) seq=${seqLen} wire=${wire} inB=${isFirst ? 0 : (currentPayload?.length || 0)} outB=${reply.payload?.length || 0} ms=${dtStage}`,
         );
       }

@@ -92,6 +92,7 @@ import { CURRENT_REVISION, HubCards } from './hf-hub.ts';
 import { CARD_FILE, baseModelsOf, countSingleSafetensors, countWeights, findSnapshot, hubCacheDir, hubRepoOf, isRepoId, quantizationOf, quantizedFromOf, readAdapterConfig, readCard, readCardFile, readConfig } from './hf-snapshot.ts';
 import { isSafeBundleFileName } from '../transfer/file-safety.ts';
 import { RadError, hasRadMagic, readRad } from './rad-header.ts';
+import { log } from '../core/logger.ts';
 
 const isCapabilities = found => found !== null && typeof found === 'object' && CAPABILITIES.every(capability => typeof found[capability] === 'boolean');
 
@@ -276,10 +277,10 @@ export class ModelFacts extends EventEmitter {
     try {
       const parsed = JSON.parse(await readFile(path, 'utf8'));
       if (isObject(parsed)) stored = parsed;
-      else console.warn(`[models] ignoring malformed cache in ${path}`);
+      else log.warn(`[models] ignoring malformed cache in ${path}`);
     } catch (e) {
       if (e.code === 'ENOENT') stored = {};
-      else if (e instanceof SyntaxError) console.warn(`[models] ignoring corrupt cache in ${path}: ${e.message}`);
+      else if (e instanceof SyntaxError) log.warn(`[models] ignoring corrupt cache in ${path}: ${e.message}`);
       else throw e;
     }
     return new ModelFacts(path, hubCache, lookup, stored);
@@ -704,7 +705,7 @@ export class ModelFacts extends EventEmitter {
       }
     } catch (e) {
       // A file that went away meanwhile has no fingerprint, which asking again will find out.
-      if (!this.#closed && !isUnreadable(e)) console.error(`[models] hashing ${path} failed:`, e);
+      if (!this.#closed && !isUnreadable(e)) log.error(`[models] hashing ${path} failed:`, e);
     } finally {
       this.#activeStream = null;
       this.#hashing.delete(path);

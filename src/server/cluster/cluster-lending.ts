@@ -11,6 +11,7 @@ import { ClusterError } from './cluster-error.ts';
 import { LOOPBACK, findProgram } from './cluster-programs.ts';
 import { listenTunnel } from './cluster-tunnel.ts';
 import { OwnedProgram, ProgramFailedError, accepting } from '../system/owned-program.ts';
+import { log } from '../core/logger.ts';
 
 // rpc-server comes only with llama.cpp built with GGML_RPC on; newer builds name it ggml-rpc-server.
 const RPC_SERVERS = ['ggml-rpc-server', 'rpc-server'];
@@ -151,7 +152,7 @@ export class ClusterLending {
     // An rpc-server that ends on its own leaves nothing to lend, and its tunnel nothing to reach.
     program.exited.then(() => this.#serially(async () => {
       if (this.#current === current) await this.#stopNow();
-    })).catch(e => console.error('[cluster] could not stop lending:', e));
+    })).catch(e => log.error('[cluster] could not stop lending:', e));
     this.#onChange();
     return { address: tunnel.address, memory: systemMemory() };
   }

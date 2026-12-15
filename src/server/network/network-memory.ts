@@ -3,6 +3,7 @@
 import { readFile, rename, writeFile } from 'node:fs/promises';
 
 import { NO_OBSERVATIONS, RECENT_REQUESTS } from '../../shared/economy/provider-score.ts';
+import { log } from '../core/logger.ts';
 
 // Enough for every model of every peer a node deals with in a large network, and a bound on what strangers can make it keep.
 export const MAX_OBSERVED_OFFERS = 1024;
@@ -63,7 +64,7 @@ export class NetworkMemory {
     try {
       stored = JSON.parse(await readFile(path, 'utf8'));
     } catch (e) {
-      if (e instanceof SyntaxError) console.warn(`[network memory] ${path} could not be read, starting afresh: ${e.message}`);
+      if (e instanceof SyntaxError) log.warn(`[network memory] ${path} could not be read, starting afresh: ${e.message}`);
       else if (e.code !== 'ENOENT') throw e;
     }
     const now = Date.now();
@@ -75,7 +76,7 @@ export class NetworkMemory {
     const demand = validEntries(stored?.demand, ([modelId, entry]) => typeof modelId === 'string' && isDemand(entry, now)).slice(-MAX_PRICED_MODELS)
       .map(([modelId, { multiplier, at }]): [string, { multiplier: number; at: number }] => [modelId, { multiplier, at }]);
     const dropped = ['observed', 'demand'].reduce((sum, part) => sum + (Array.isArray(stored?.[part]) ? stored[part].length : 0), 0) - observed.length - demand.length;
-    if (dropped > 0) console.warn(`[network memory] dropped ${dropped} entries of ${path} that were invalid, stale or over the limit`);
+    if (dropped > 0) log.warn(`[network memory] dropped ${dropped} entries of ${path} that were invalid, stale or over the limit`);
     return new NetworkMemory(path, new Map(observed), new Map(demand));
   }
 
@@ -111,7 +112,7 @@ export class NetworkMemory {
   }
 
   #changed() {
-    this.#timer ??= setTimeout(() => this.#write().catch(e => console.error(`[network memory] could not save ${this.#path}:`, e.message)), SAVE_DELAY_MS).unref();
+    this.#timer ??= setTimeout(() => this.#write().catch(e => log.error(`[network memory] could not save ${this.#path}:`, e.message)), SAVE_DELAY_MS).unref();
   }
 
   // Chained so writes land in order, whether the one before succeeded or not, and through a

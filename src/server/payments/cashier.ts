@@ -23,6 +23,7 @@ import { PaymentProvider, remoteFacilitator, selfFacilitator } from './payment-p
 import { BUNDLED_SNAPSHOT, Denylist, SanctionedAddressError, updateOfacList } from './denylist.ts';
 import { SELF_FACILITATOR } from '../config/settings-store.ts';
 import { WrongChainError, bindingFor, bindingStatement, loadOrCreateWallet, loadWallet, readWalletKey, verifyWalletBinding } from './wallet.ts';
+import { log } from '../core/logger.ts';
 
 // Reasons a payment is refused that the other side acts on, sent as a settlement's `errorReason`.
 // A wallet on a sanctions list: the peer is not paid, or taken payment from, again while this node runs.
@@ -183,7 +184,7 @@ export class Cashier extends EventEmitter {
     this.#refreshing = setInterval(() => this.#refreshSanctions(), this.#sanctionsRefreshMs);
     this.#refreshing.unref();
     this.#refreshSanctions();
-    this.#reconcileAll().catch(e => console.error('[payments] reconciling payments failed:', e));
+    this.#reconcileAll().catch(e => log.error('[payments] reconciling payments failed:', e));
   }
 
   async close() {
@@ -203,7 +204,7 @@ export class Cashier extends EventEmitter {
       this.#denylist = await Denylist.load(this.#denylists);
       this.#sanctions = { refreshed_at: new Date().toISOString(), error: null };
     } catch (e) {
-      console.warn('[payments] the sanctions list was not refreshed; the lists on this machine stay in force:', e.message);
+      log.warn('[payments] the sanctions list was not refreshed; the lists on this machine stay in force:', e.message);
       this.#sanctions = { ...this.#sanctions, error: e.message };
     }
     this.emit('changed');
@@ -216,7 +217,7 @@ export class Cashier extends EventEmitter {
         await this.#reconciled(entry);
       } catch (e) {
         if (!(e instanceof PaymentError)) throw e;
-        console.warn(`[payments] a payment begun with ${entry.peer_id} could not be looked up on the chain: ${e.message}`);
+        log.warn(`[payments] a payment begun with ${entry.peer_id} could not be looked up on the chain: ${e.message}`);
       }
     }
   }
@@ -398,7 +399,7 @@ export class Cashier extends EventEmitter {
       if (e instanceof PaymentError) return refused(network, e.reason);
       // The facilitator or the RPC server could not be reached. A viem error's full text can
       // hold the RPC URL, which may carry a key, so only its short form is logged.
-      console.error('[payments] a payment could not be settled:', e instanceof BaseError ? e.shortMessage : e.message);
+      log.error('[payments] a payment could not be settled:', e instanceof BaseError ? e.shortMessage : e.message);
       return refused(network, 'settlement_unavailable');
     }
   }

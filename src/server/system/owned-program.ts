@@ -4,6 +4,8 @@ import { spawn } from 'node:child_process';
 import { connect } from 'node:net';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { UswarmError } from '../core/uswarm-error.ts';
+import { log } from '../core/logger.ts';
 
 // How much of a program's last words is passed on when it fails.
 const MAX_REASON_LENGTH = 300;
@@ -19,7 +21,9 @@ export function childEnv(env) {
   return clean;
 }
 
-export class ProgramFailedError extends Error {}
+export class ProgramFailedError extends UswarmError {
+  static code = 'program_failed' as const;
+}
 
 export class OwnedProgram {
   #child;
@@ -50,7 +54,7 @@ export class OwnedProgram {
         this.#last = `Could not run ${path}: ${e.message}`;
         // A program that never started has no exit to wait for.
         if (this.#child.pid === undefined) gone();
-        else console.warn('[program]', path, e);
+        else log.warn('[program]', path, e);
       });
     });
   }

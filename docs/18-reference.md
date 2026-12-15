@@ -9,10 +9,11 @@ other page collects. Words used here are defined in the [glossary](02-glossary.m
 |---|---|---|
 | The `uswarm` commands, their options, output and exit codes | [Command line](05-cli.md) | `src/server/cli/` |
 | Every setting, its option and its default | [Settings](16-settings.md) | `src/server/config/settings-store.ts` |
-| Every HTTP route, in prose | [API](06-api.md) | `src/server/http/http-server.ts` |
+| Every HTTP route, in prose | [API](06-api.md) | `src/server/http/routes/` (one file per tag), guards in `src/server/http/http-server.ts` |
 | Every HTTP route, field and status, machine-readable | [`openapi.yaml`](openapi.yaml) (`npm run docs:api` builds a browsable page) | the same; `tests/server/http/api-contract.test.ts` checks the node against it |
 | The messages nodes exchange, and their framing | [Peer protocol](17-protocol.md) | `src/shared/protocol/protocol.ts` |
 | Running a node on a server, the installer | [Server](12-server.md), [Operators](13-operators.md) | `scripts/install.sh` |
+| Logs, request ids, health checks | [Server](12-server.md#logs) | `src/server/core/logger.ts`, `src/server/core/request-id.ts`, `src/server/http/health-routes.ts` |
 | How the code is laid out, and how to work on it | [Development](20-development.md), [`AGENTS.md`](../AGENTS.md) | the repository |
 | The patterns the code follows, the plan, and every file's place | [Architecture](21-architecture.md) | `src/` |
 | The words used everywhere | [Glossary](02-glossary.md) | |

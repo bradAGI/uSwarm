@@ -47,3 +47,12 @@ test('a port must be a whole number from 0 to 65535', () => {
   assert.equal((read(['--port', '0']) as any).port, 0);
   for (const port of ['65536', '-1', '80.5', 'http']) assert.throws(() => read([`--port=${port}`]), InvalidSettingsError, port);
 });
+
+test('the log level and format are taken only when given, and only from their lists', () => {
+  assert.deepEqual(Object.keys(read([])).filter(key => key.startsWith('log')), []);
+  const asked = read(['--log-level', 'debug', '--log-format', 'json']) as any;
+  assert.equal(asked.logLevel, 'debug');
+  assert.equal(asked.logFormat, 'json');
+  assert.throws(() => read(['--log-level', 'loud']), (e: any) => Object.hasOwn(e.errors, 'log_level'));
+  assert.throws(() => read(['--log-format', 'xml']), (e: any) => Object.hasOwn(e.errors, 'log_format'));
+});

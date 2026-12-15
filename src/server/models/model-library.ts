@@ -6,6 +6,7 @@ import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { modelIdOf } from '../engines/engine-registry.ts';
+import { log } from '../core/logger.ts';
 
 const SHARD_NAME = /-(\d{5})-of-(\d{5})\.gguf$/i;
 const MODEL_FILE_EXT = /\.(?:gguf|rad|safetensors)$/i;
@@ -63,7 +64,7 @@ export class ModelLibrary extends EventEmitter {
       this.#scanning = null;
       if (this.#rescan) {
         this.#rescan = false;
-        this.scan().catch(e => console.error('[library] rescan failed:', e));
+        this.scan().catch(e => log.error('[library] rescan failed:', e));
       }
     });
     return this.#scanning;

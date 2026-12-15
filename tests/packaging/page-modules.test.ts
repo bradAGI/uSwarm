@@ -12,8 +12,8 @@ import { createHttpServer } from '../../src/server/http/http-server.ts';
 import { ROOT } from '../support/helpers.ts';
 
 const read = (file: string) => readFileSync(join(ROOT, file), 'utf8');
-// The `.ts` lines of STATIC_FILES in http-server.ts: url -> file.
-const SERVED = new Map([...read('src/server/http/http-server.ts').matchAll(/^\s*'(\/[^']+\.ts)': \['([^']+)', '[^']+'\],$/gm)]
+// The `.ts` lines of STATIC_FILES in static-files.ts: url -> file.
+const SERVED = new Map([...read('src/server/http/static-files.ts').matchAll(/^\s*'(\/[^']+\.ts)': \['([^']+)', '[^']+'\],$/gm)]
   .map(([, url, file]) => [url, file]));
 // A URL's file, as tsconfig's rootDirs (src/page, then src) resolve it.
 const fileOf = (url: string) => [`src/page${url}`, `src${url}`].find(file => existsSync(join(ROOT, file)));

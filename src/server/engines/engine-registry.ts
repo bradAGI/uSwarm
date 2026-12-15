@@ -8,6 +8,7 @@ import { SERVICES } from '../../shared/models/model-status.ts';
 import { KNOWN_ENGINES, detectEngines } from './engine-detection.ts';
 import { Engine, EngineError } from './engine.ts';
 import type { Capabilities } from './engine.ts';
+import { log } from '../core/logger.ts';
 
 // How long until a model the engine could not be asked about is asked again: the engine may be
 // starting, or loading the model. Each failure in a row doubles the wait, up to the cap.
@@ -221,7 +222,7 @@ export class EngineRegistry extends EventEmitter {
     if (this.#closed) return;
     const inARow = (this.#failures.get(model_id)?.inARow ?? 0) + 1;
     const wait = Math.min(ASK_AGAIN_MS * 2 ** (inARow - 1), ASK_AGAIN_MAX_MS);
-    console.warn(`[engine] could not find out what "${name}" can do, asking again in ${wait / 1000} s: ${e.message}`);
+    log.warn(`[engine] could not find out what "${name}" can do, asking again in ${wait / 1000} s: ${e.message}`);
     clearTimeout(this.#failures.get(model_id)?.timer);
     const timer = setTimeout(() => this.emit('due'), wait);
     this.#failures.set(model_id, { inARow, timer });

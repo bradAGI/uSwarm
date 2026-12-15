@@ -10,6 +10,8 @@ import { findBinary } from '../system/find-binary.ts';
 import { childEnv } from '../system/owned-program.ts';
 import { termsOf } from '../models/license-terms.ts';
 import { OLLAMA, OTHER_ENGINES, PERMISSIVE_LICENSES, STARTER_MODELS } from './starter-data.ts';
+import { UswarmError } from '../core/uswarm-error.ts';
+import { log } from '../core/logger.ts';
 
 // A port with nothing behind it refuses at once; this bounds the wait on one that accepts and then says nothing.
 const PROBE_TIMEOUT_MS = 2000;
@@ -24,12 +26,11 @@ const MAX_REASON_LENGTH = 300;
 const OPENAI_PATH = /\/v1\/?$/;
 
 // A request the starter cannot carry out, with the HTTP status that says why.
-export class StarterError extends Error {
-  declare status: number;
+export class StarterError extends UswarmError {
+  static code = 'starter_refused' as const;
 
   constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
+    super(message, { status });
   }
 }
 
@@ -147,7 +148,7 @@ export class Starter {
       };
       // The last chance to stop it when the node ends without being closed.
       process.once('exit', this.#killChild);
-      const log = createInterface({ input: child.stderr });
+      const output = createInterface({ input: child.stderr });
       let last = '';
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => {
@@ -162,7 +163,7 @@ export class Starter {
         }, START_TIMEOUT_MS);
         timer.unref();
         // Reading goes on after it is ready, so Ollama never blocks on a full pipe.
-        log.on('line', line => {
+        output.on('line', line => {
           if (line.includes(OLLAMA_READY_TEXT)) {
             clearTimeout(timer);
             resolve();
@@ -175,7 +176,7 @@ export class Starter {
         });
         child.on('error', e => {
           clearTimeout(timer);
-          console.warn('[starter]', e);
+          log.warn('[starter]', e);
           // A program that never started has no exit to wait for.
           if (child.pid === undefined) gone();
           reject(new StarterError(502, `Could not run ${path}: ${e.message}`));

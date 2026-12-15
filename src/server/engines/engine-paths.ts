@@ -5,6 +5,7 @@
 // a mapped folder is ever handed out, whatever the path or a link inside the folder says.
 import { realpath } from 'node:fs/promises';
 import { isAbsolute, join, normalize, posix, relative, sep } from 'node:path';
+import { log } from '../core/logger.ts';
 
 export const MAX_PATH_LENGTH = 4096;
 // More folders than any engine mounts.
@@ -40,7 +41,7 @@ const isInside = (path: string, folder: string): boolean => {
 const UNREADABLE_PATH_ERRORS = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'ELOOP', 'ENAMETOOLONG']);
 const isUnreadable = (e: unknown): boolean => UNREADABLE_PATH_ERRORS.has((e as NodeJS.ErrnoException)?.code ?? '');
 const refused = (path: string, folder: string, mapped: string): null => {
-  console.warn(`[models] ${path} leads outside ${mapped}, the folder its engine's ${folder} is mapped to: not read`);
+  log.warn(`[models] ${path} leads outside ${mapped}, the folder its engine's ${folder} is mapped to: not read`);
   return null;
 };
 

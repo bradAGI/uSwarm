@@ -5,6 +5,7 @@ import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
 
 import { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, isOutdatedReceipt, normalizeReceipt, receiptId, verifyReceipt } from '../../shared/economy/receipts.ts';
 import { ServedGraph } from '../../shared/economy/standing.ts';
+import { log } from '../core/logger.ts';
 
 // How many receipts are kept. Anyone can mint valid receipts between identities of
 // their own, so what is kept is decided by how a receipt relates to this node:
@@ -102,7 +103,7 @@ export class ReceiptStore extends EventEmitter {
       if (!store.#receipts.has(id)) store.#keep(id, receipt);
     }
     store.#lines = lines.length;
-    if (outdated) console.warn(`[receipts] dropped ${outdated} receipts in an earlier version's format from ${path}`);
+    if (outdated) log.warn(`[receipts] dropped ${outdated} receipts in an earlier version's format from ${path}`);
     // The fragment has to go, or the next append would be joined to it.
     if (torn || outdated) await store.#compact();
     return store;

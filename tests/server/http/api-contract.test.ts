@@ -19,6 +19,8 @@ const CHAT = { messages: [{ role: 'user', content: 'Hello' }], max_tokens: 8 };
 
 // [what it shows, method, path with its query, body, headers]
 const REQUESTS: [string, string, string, unknown?, Record<string, string>?][] = [
+  ['the node is alive', 'GET', '/healthz'],
+  ['the node is ready: it joined the swarm, alone by choice, and lists no engine', 'GET', '/readyz'],
   ['the whole state', 'GET', '/api/state'],
   ['the model list in OpenAI\'s shape', 'GET', '/v1/models'],
   ['the model list in Anthropic\'s shape', 'GET', '/v1/models', undefined, ANTHROPIC],
@@ -40,6 +42,8 @@ const REQUESTS: [string, string, string, unknown?, Record<string, string>?][] = 
   ['a download cancelled that does not exist', 'POST', '/api/models/download/cancel', { model_id: 'nope' }],
   ['an update check outside the desktop app', 'POST', '/api/updates/check', {}],
   ['the activity export for a period it does not offer', 'GET', '/api/activity/export?days=3'],
+  ['a group invite with a body that is not JSON', 'POST', '/api/groups/invite', 'not json'],
+  ['a state request from another site\'s page', 'GET', '/api/state', undefined, { 'sec-fetch-site': 'cross-site' }],
 ];
 
 test('the node answers as its OpenAPI spec says, status and body', async t => {
@@ -52,16 +56,27 @@ test('the node answers as its OpenAPI spec says, status and body', async t => {
     const response = await fetch(`${node.url}${target}`, {
       method,
       headers: { ...(body !== undefined && { 'Content-Type': 'application/json' }), ...headers },
-      ...(body !== undefined && { body: JSON.stringify(body) }),
+      ...(body !== undefined && { body: body === 'not json' ? body : JSON.stringify(body) }),
     });
     const declared = resolve(operation.responses[String(response.status)]);
     if (!declared) {
       problems.push(`${what} (${method} ${target}): answered ${response.status}, which the spec does not list (${Object.keys(operation.responses).join(', ')})`);
       continue;
     }
-    const schema = declared.content?.['application/json']?.schema;
-    if (!schema || !(response.headers.get('content-type') ?? '').startsWith('application/json')) continue;
-    const found = schemaProblems(spec, schema, await response.json());
+    // The body is held to the schema the spec gives for the media type the node answered with.
+    const type = (response.headers.get('content-type') ?? '').split(';')[0].trim();
+    const declaredTypes = Object.keys(declared.content ?? {});
+    if (!type.endsWith('json')) continue;
+    if (!declaredTypes.includes(type)) {
+      problems.push(`${what} (${method} ${target}) ${response.status}: answered ${type}, which the spec does not list (${declaredTypes.join(', ')})`);
+      continue;
+    }
+    const answer = await response.json();
+    // Every error of the node's own routes names a code the spec lists.
+    if (type === 'application/problem+json' && !spec.components.schemas.ErrorCode.enum.includes(answer.code)) {
+      problems.push(`${what} (${method} ${target}) ${response.status}: code ${answer.code} is not in ErrorCode`);
+    }
+    const found = schemaProblems(spec, declared.content[type].schema, answer);
     if (found.length) problems.push(`${what} (${method} ${target}) ${response.status}:\n    ${found.slice(0, 5).join('\n    ')}`);
   }
   assert.deepEqual(problems, []);
