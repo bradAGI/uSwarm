@@ -8,7 +8,7 @@ Status: **adopted.** The decision record for the TypeScript migration ([22-types
 |---|---|---|
 | Compiler | **TypeScript 7.0** (`typescript@~7.0.2`, the `latest` tag on npm) | First stable release of the native (Go) compiler, out since 2026-07-08. About twice as fast on this repository, with the same findings (below) |
 | Version range | `~7.0.2` (patch updates only) | 7.1 is at release candidate (`7.1.1-rc`). Move to it deliberately once it is stable, not through a caret range |
-| Node types | `@types/node@22` | `engines.node` is `>=22`, and the types should not offer APIs the oldest supported Node lacks. Electron 45 runs Node 24.22, a superset |
+| Node types | `@types/node@22` | `engines.node` is `>=22.18`, and the types should not offer APIs the oldest supported Node lacks. Electron 45 runs Node 24.22, a superset |
 | Fallback | `@typescript/typescript6` | The compatibility package Microsoft publishes for tools that need the old JavaScript API. Only if a tool we adopt cannot use 7.0 |
 
 **Not chosen:**
@@ -18,7 +18,7 @@ Status: **adopted.** The decision record for the TypeScript migration ([22-types
 
 ## Measured on this repository
 
-Same `tsconfig.json` as phase 1 of the migration (`allowJs`, `checkJs`, `noEmit`, `module: nodenext`, over `lib/`, `server/`, `desktop/`):
+Measured with phase 1's `tsconfig.json`, when the code was still JavaScript (`allowJs`, `checkJs`, `noEmit`, `module: nodenext`, over the folders then called `lib/`, `server/` and `desktop/`). Today's `tsconfig.json` checks `src/`, `tests/` and `scripts/`, all TypeScript, and no longer sets `allowJs` or `checkJs`.
 
 | | TypeScript 5.9.3 | TypeScript 7.0.2 |
 |---|---|---|
@@ -28,22 +28,22 @@ Same `tsconfig.json` as phase 1 of the migration (`allowJs`, `checkJs`, `noEmit`
 
 What changed between the two:
 - **20 fewer errors**, mostly TS2339 (property does not exist on the inferred type). 7.0's rewritten JavaScript checker infers more of these objects correctly.
-- **18 new TS2810 errors**, in 10 files (6 in `src/server/pirateface.js`). An untyped `new Promise(...)` whose `resolve` is called with no argument now needs a hint: `/** @type {Promise<void>} */`. This is one of 7.0's documented JavaScript-checking changes, and the fix is a one-line comment each.
+- **18 new TS2810 errors**, in 10 files (6 in `server/pirateface.js`, now `src/server/transfer/torrent-index.ts` and `src/server/transfer/torrent/`). An untyped `new Promise(...)` whose `resolve` is called with no argument now needs a hint: `/** @type {Promise<void>} */`. This is one of 7.0's documented JavaScript-checking changes, and the fix is a one-line comment each.
 - **Our `tsconfig.json` sets every option it relies on explicitly** (`strict`, `types`, `module`, `target`), so the new defaults 7.0 inherits from 6.0 change nothing for us. None of 6.0's deprecated flags are used.
 
 ## Runtimes the migration targets
 
 | Runtime | Node | Runs `.ts` by type stripping? |
 |---|---|---|
-| CLI node (`engines: >=22`) | 22.x and up (development machine: 26.15) | Yes from Node **22.18**, by default; earlier 22.x needs a flag |
-| Desktop app (Electron 45.4.1) | 24.22.3 (checked with `ELECTRON_RUN_AS_NODE`) | Yes (`process.features.typescript` is `strip`) |
+| CLI node (`engines.node: >=22.18`) | 22.18 and up (development machine: 26.15) | Yes from Node **22.18**, by default; earlier 22.x needs a flag |
+| Desktop app (Electron 45; `^45.7.0` in `package.json`) | 24.22.3 in Electron 45.4.1 (checked with `ELECTRON_RUN_AS_NODE`) | Yes (`process.features.typescript` is `strip`) |
 
-So `.ts` files can run with **no build step** in both, if we:
-- raise `engines.node` to `>=22.18`;
-- write only erasable syntax, enforced by `erasableSyntaxOnly: true` (no `enum`, no `namespace`, no constructor parameter properties);
-- import with `.ts` extensions (`allowImportingTsExtensions` or `rewriteRelativeImportExtensions`).
+So `.ts` files run with **no build step** in both. To allow that, the project:
+- requires Node 22.18 or newer (`engines.node: >=22.18`);
+- writes only erasable syntax, enforced by `erasableSyntaxOnly: true` (no `enum`, no `namespace`, no constructor parameter properties);
+- imports with `.ts` extensions (`tsconfig.json` sets both `allowImportingTsExtensions` and `rewriteRelativeImportExtensions`).
 
-The page (`public/`, and the `lib/` files it loads) needs no build either: the node strips the types of the `.ts` files it serves to the browser, with Node's `stripTypeScriptTypes` (`src/server/http/page-files.ts`).
+The page (`src/page/`, and the `src/shared/` files it loads) needs no build either: the node strips the types of the `.ts` files it serves to the browser, with Node's `stripTypeScriptTypes` (`src/server/http/page-files.ts`).
 
 ## Caveats
 
@@ -63,8 +63,8 @@ These are the sources the migration follows. Prefer them over blog posts and thi
 **Language and configuration**
 - [TSConfig reference](https://www.typescriptlang.org/tsconfig): every option in `tsconfig.json`
 - [Modules reference](https://www.typescriptlang.org/docs/handbook/modules/reference.html): `module`/`moduleResolution: nodenext`, ESM in Node
-- [Type checking JavaScript files](https://www.typescriptlang.org/docs/handbook/type-checking-javascript-files.html): how `checkJs` reads plain JavaScript (phase 1)
-- [JSDoc reference](https://www.typescriptlang.org/docs/handbook/jsdoc-supported-types.html): the annotations we write while files are still JavaScript
+- [Type checking JavaScript files](https://www.typescriptlang.org/docs/handbook/type-checking-javascript-files.html): how `checkJs` reads plain JavaScript (phase 1 only; no file is JavaScript now)
+- [JSDoc reference](https://www.typescriptlang.org/docs/handbook/jsdoc-supported-types.html): the annotations used while files were still JavaScript (phase 1 only)
 
 **Runtimes**
 - [Node.js: Modules: TypeScript](https://nodejs.org/api/typescript.html): type stripping, erasable syntax, import extensions

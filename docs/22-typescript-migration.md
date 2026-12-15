@@ -1,8 +1,12 @@
 # TypeScript migration: findings and plan
 
-Status: **complete. Every file of the repository is TypeScript** (306 `.ts`/`.mts` files: `server/`, `desktop/`, `lib/`, `public/` and `tests/`), and `npm run typecheck` reports **zero errors** over all of them; CI runs it on every push and pull request. There is no build step: Node and Electron strip types at run time, and the node strips them from the page's files as it serves them (`src/server/http/page-files.ts`). The only JavaScript left is the two three-line launchers in `tests/support/cluster/bin/` (programs found by name on PATH must be extensionless, and Node strips types only from `.ts`); their code is in `tests/support/cluster/stand-ins/`.
+Status: **complete.** This page is the record of the migration: what the checker found, the decisions taken and the order the work was done in. The rules it produced are in [AGENTS.md](../AGENTS.md), under "Structure and naming".
 
-`npm run typecheck` runs `tsc` (TypeScript 7.0, see [23-typescript-version.md](23-typescript-version.md)) over `lib/`, `server/` and `desktop/`, emitting nothing: `.ts` files directly, and JavaScript through `allowJs` and `checkJs`. It is not yet a CI gate.
+Every file of the repository is TypeScript (346 `.ts` and `.mts` files in `src/`, `tests/` and `scripts/` on 2026-12-14), except the Python workers in `workers/`, `scripts/install.sh`, and the two three-line launchers in `tests/support/cluster/bin/` (a program found by name on PATH must have no extension, and Node strips types only from `.ts`; their code is in `tests/support/cluster/stand-ins/`). There is no build step: Node and Electron strip types at run time, and the node strips them from the page's files as it serves them (`src/server/http/page-files.ts`).
+
+`npm run typecheck` runs `tsc -p .` (TypeScript 7.0, see [23-typescript-version.md](23-typescript-version.md)) over `src/`, `tests/` and `scripts/`, emitting nothing. It reports zero errors, and CI's `typecheck` job (`.github/workflows/test.yml`) fails on any error. `allowJs` and `checkJs` are no longer set: there is no JavaScript left for them to check.
+
+Folder names in sections 0 to 2 are those of the time. `server/`, `lib/`, `desktop/` and `public/` became `src/server/`, `src/shared/`, `src/desktop/` and `src/page/` (section 3), and a file named there with `.js` is now the `.ts` file of the same name in its domain folder.
 
 ## 0. Progress
 
@@ -96,8 +100,8 @@ Other naming observations:
 
 ### Conventions (in force)
 
-1. **Folders by domain.** Every server file lives in the folder of what it is about; only the two entry points (`app.js`, `cli.js`) sit at the top of `server/`.
-2. **A file is named after its main export**, in kebab-case: `PeerNetwork` is in `peer-network.js`, `SharingGate` in `sharing-gate.ts`, `TorrentIndex` in `torrent-index.js`. A module of related functions is named for its topic (`hf-snapshot.js`, `pipeline-wire.js`).
+1. **Folders by domain.** Every server file lives in the folder of what it is about; only the two entry points (`app.ts`, `cli.ts`) sit at the top of `src/server/`.
+2. **A file is named after its main export**, in kebab-case: `PeerNetwork` is in `peer-network.ts`, `SharingGate` in `sharing-gate.ts`, `TorrentIndex` in `torrent-index.ts`. A module of related functions is named for its topic (`hf-snapshot.ts`, `pipeline-wire.ts`).
 3. **Classes are named for what they are**, not for a brand or a role suffix: `NodeFacade`, `ClusterLending`, `PipelineTuner`.
 4. **Every error class ends in `Error`**: `InvalidSettingsError`, `PeerUnavailableError`, `WrongChainError`.
 5. **Exports are named**, never default.
@@ -112,67 +116,71 @@ src/
     app.ts, cli.ts   wiring (startApp) and the uswarm command's entry point
     cli/             the uswarm commands, their options, banner and node client
     config/          settings-store, secret-box
-    facade/          node-facade (NodeFacade: what the HTTP layer calls), services/
-    http/            http-server, page-files, openai-api, anthropic-api, api-keys, key-listener
-    engines/         engine-registry, engine-detection, engine-paths, loaded-models, managed-engine, starter
-    models/          model-facts, model-library, gguf-header, rad-header, hf-download, hf-hub, hf-snapshot, licenses
+    facade/          node-facade (NodeFacade: what the HTTP layer calls), services/ (one per feature), chat-error, model-id
+    http/            http-server, page-files, control-access, openai-api, anthropic-api, api-keys, key-listener
+    engines/         engine-registry, engine-detection, engine-paths, loaded-models, managed-engine, starter, starter-data
+    models/          model-facts, model-library, gguf-header, rad-header, hf-download, hf-hub, hf-snapshot, licenses, license-terms
     network/         swarm, discovery, dht, peer-network (+ peer-server, peer-asker, model-offers...), groups, sharing-gate
     economy/         accounting, ledger, receipt-store, receipt-gossip, spot-checks
     payments/        wallet, payments, cashier, sanctions (+ ofac-snapshot.txt), payment-disclosure, payment-networks
     safety/          moderation, moderation-terms
-    transfer/        model-transfers (+ peer/), torrent-index (+ torrent/), file-safety
+    transfer/        model-transfers (+ peer/), torrent-index (+ torrent/), file-safety, transfer-error
     cluster/         cluster, cluster-engine, cluster-lending, cluster-tunnel, cluster-programs
     pipeline/        pipeline-cluster (+ cluster/), pipeline-env, pipeline-shards, pipeline-tuner, pipeline-wire
-    system/          owned-program, path-picker
+    system/          app-version, node-shell, owned-program, path-picker, user-agent
   shared/            used by the node and, where STATIC_FILES lists a file, the page (served at /shared/...)
     protocol/        protocol, peer-wire, payment-wire, identity, ephemeral-tls, sse*
     economy/         credits, pricing, receipts, standing, spot-check, provider-score, money*, activity*
     models/          listings*, quantization*, model-name*, standard-copy*, model-status*
     ui/              conversations*, explore*, html*, markdown*, model-view*, table-sort*
   desktop/           main.ts (composition root), lifecycle/, window/, system/, menus/, updates/
-  page/              index.html, app.ts, boot.ts, node-api/, store/, views/, icons/, images/ (README.md)
+  page/              index.html, app.ts, boot.ts, node-api/, store/, views/, shared/, icons/, images/ (README.md)
 tests/               mirrors src/
   shared/            {protocol,economy,models,ui}/
   server/            <domain>/ as in src/server, core.test.ts, node.test.ts (a whole node)
-  desktop/           the desktop app through Playwright, its updates
+  desktop/           the desktop app through Playwright, its environment and updates
   regressions/       audit-fixes, qa-fixes, security-hardening
   fuzz/              everything a stranger can send
-  packaging/         the installer parses and copies what the desktop app ships of the node
+  packaging/         the docs, the OpenAPI spec, the agent guides, the protocol page and the installer
   docker/            install/, starter/ (npm run test:install, test:starter)
-  support/           helpers, fixture writers, a Nostr relay, engines/ (fake engines), cluster/ (bin/, stand-ins/)
+  support/           helpers, fixture writers, a Nostr relay, a test chain, a hub replay, engines/ (fake engines), cluster/ (bin/, stand-ins/)
   models/            fetch-models.ts, models.json (pinned real models)
   fixtures/
 workers/pipeline/    Python GPU stage workers
 ```
-`*` = served to the browser (`STATIC_FILES` in `src/server/http/http-server.ts`), at `/shared/` and the rest of its path: `/shared/ui/markdown.ts`. Those stay JavaScript.
+`*` = served to the browser (`STATIC_FILES` in `src/server/http/http-server.ts`), at `/shared/` and the rest of its path: `/shared/ui/markdown.ts`. They are TypeScript like the rest; the node strips their types as it serves them (`src/server/http/page-files.ts`).
 
-### Still to split
+### Split (done)
 
-| File | Lines | Holds |
-|---|---|---|
-| `src/page/app.js` | 8,735 | Every view of the page: state, sidebar, models, discover, explore filters, peers, activity, chat, settings, cluster, swarms, API keys |
-| `src/server/pipeline/pipeline-cluster.ts` | 4,031 | Pipeline helper and head, layer splitting, speculative decoding loop, failover, and an unrelated `ThinkingStreamParser` |
-| `src/server/transfer/torrent-index.ts` | 2,032 | Magnet index sync, DHT scrape, WebTorrent download and seed |
-| `src/server/facade/node-facade.ts` | 1,720 | About 60 public methods across every feature; to split by feature (inference, settings, models, groups, payments, clusters) |
-| `src/server/network/peer-network.ts` | 1,465 | Catalog, offers, serving, routing, payments flow |
-| `src/server/transfer/model-transfers.ts` | 1,351 | P2P file transfer |
+These were the files too large to work in. Each kept its name and its exports, and handed its parts to the folder beside it. Line counts are from before and after the split (2026-12-14).
+
+| File | Lines before | Lines now | Where the rest went |
+|---|---|---|---|
+| `src/page/app.js` → `src/page/app.ts` | 8,735 | 84 | `src/page/node-api/`, `store/` and `views/` (one file or folder per screen: chat, models, discover, cluster, settings, peers, activity, swarms...) |
+| `src/server/pipeline/pipeline-cluster.ts` | 4,031 | 701 | `src/server/pipeline/cluster/` (helper host, head coordinator, layer plan, decode loop, speculative decoding, failover...); `ThinkingStreamParser` is in `cluster/thinking-stream-parser.ts` |
+| `src/server/transfer/torrent-index.ts` | 2,032 | 278 | `src/server/transfer/torrent/` (magnet index, swarm scrape, torrent client, downloads, seeds, hub verification) |
+| `src/server/facade/node-facade.ts` | 1,720 | 441 | `src/server/facade/services/`, one service per feature (inference, settings, engines, models, API keys, clusters, activity...) |
+| `src/server/network/peer-network.ts` | 1,465 | 609 | `peer-server`, `peer-asker`, `peer-requests`, `peer-payments`, `model-offers` and `network-catalog` beside it in `src/server/network/` |
+| `src/server/transfer/model-transfers.ts` | 1,351 | 280 | `src/server/transfer/peer/` (transfer protocol, client, server, manifests, download verification) |
 
 ## 4. Decisions
 
-1. **Build step for the page: open.** The page and the served `lib/` files run in the browser with no build. Either they stay JavaScript with JSDoc types, checked by `tsc` (no build), or esbuild bundles the page, which `src/page/app.js` needs before it can become typed modules.
-2. **How the node runs TypeScript: decided.** Node 22.18+ and Electron 45 strip types; there is no build for `server/` or `desktop/` ([23-typescript-version.md](23-typescript-version.md)).
+1. **Build step for the page: decided, none.** The page is TypeScript split into modules (`node-api/`, `store/`, `views/`), and the node strips the types of each `.ts` file it serves (`src/server/http/page-files.ts`). No bundler was needed.
+2. **How the node runs TypeScript: decided.** Node 22.18+ and Electron 45 strip types; there is no build for `src/server/` or `src/desktop/` ([23-typescript-version.md](23-typescript-version.md)).
 3. **Renames: decided and done** (section 2).
-4. **CI gate: open.** Once the default-mode errors are fixed, make `npm run typecheck` a required check, then raise strictness one folder at a time.
+4. **CI gate: done.** `npm run typecheck` reports zero errors and CI's `typecheck` job fails on any error. The checker still runs with `strict: false`; raising strictness one folder at a time is not started.
 
 ## 5. Phases
 
-| Phase | Work | Estimate |
+All done. The order differed from the first plan: files were renamed to `.ts` first and their types fixed afterwards (section 0).
+
+| Phase | Planned | What was done |
 |---|---|---|
-| 1 ✅ | `tsconfig`, `checkJs`, `npm run typecheck`, this survey | done |
-| 2 | Type `src/shared/protocol`, wire messages, receipts and credits (`.d.ts` or `.ts`), then fix the 210 errors and add the CI gate | ~1–1.5 weeks |
-| 3 | Convert `server/` domain by domain into the new layout, smallest first, ending with `peers`, the `sidecar` facade and `pipeline-cluster` | 2–4 weeks |
-| 4 | `desktop/`, then split and type `src/page/app.js` (needs the build-step decision) | ~1–1.5 weeks |
-| 5 | Tests to TypeScript (optional; they can stay JavaScript) | 1–2 weeks |
+| 1 | `tsconfig`, `checkJs`, `npm run typecheck`, this survey | Done |
+| 2 | Type the wire messages, receipts and credits, fix the 210 errors, add the CI gate | Done: `src/shared/protocol/` is TypeScript, the errors are at zero and the CI gate is on |
+| 3 | Convert the server domain by domain into the new layout | Done: `src/server/<domain>/`, with the facade split into services and the pipeline into `pipeline/cluster/` |
+| 4 | The desktop app, then split and type the page | Done: `src/desktop/` and `src/page/`, with no build step |
+| 5 | Tests to TypeScript (was optional) | Done: every test is TypeScript and inside the type check |
 
 <!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
 
