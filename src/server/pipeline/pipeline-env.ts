@@ -142,7 +142,43 @@ function runCommand(bin, args, { env = process.env, timeoutMs = 15 * 60_000, onL
   });
 }
 
-export async function detectPipelineHardware({ platform = process.platform, arch = process.arch, exec = execFileAsync } = {}) {
+async function readLinuxAmdVram(drmDir = '/sys/class/drm'): Promise<{ vramMb: number; gpuCount: number }> {
+  let vramBytes = 0;
+  let gpuCount = 0;
+  try {
+    const entries = await readdir(drmDir);
+    for (const entry of entries) {
+      if (!/^card\d+$/.test(entry)) continue;
+      try {
+        try {
+          const vendor = (await readFile(`${drmDir}/${entry}/device/vendor`, 'utf8')).trim().toLowerCase();
+          if (vendor && vendor !== '0x1002') continue;
+        } catch {}
+        const raw = (await readFile(`${drmDir}/${entry}/device/mem_info_vram_total`, 'utf8')).trim();
+        const bytes = Number(raw);
+        if (Number.isFinite(bytes) && bytes >= 512 * 1024 * 1024) {
+          vramBytes += bytes;
+          gpuCount += 1;
+        }
+      } catch {}
+    }
+  } catch {}
+  return { vramMb: vramBytes > 0 ? Math.round(vramBytes / (1024 * 1024)) : 0, gpuCount };
+}
+
+export async function detectPipelineHardware({
+  platform = process.platform,
+  arch = process.arch,
+  exec = execFileAsync,
+  hasKfd = () => existsSync('/dev/kfd'),
+  readAmdVram = readLinuxAmdVram,
+}: {
+  platform?: string;
+  arch?: string;
+  exec?: typeof execFileAsync;
+  hasKfd?: () => boolean;
+  readAmdVram?: () => Promise<{ vramMb: number; gpuCount: number }>;
+} = {}) {
   if (platform === 'darwin' && arch === 'arm64') {
     return {
       profile: 'mlx',
@@ -187,12 +223,15 @@ export async function detectPipelineHardware({ platform = process.platform, arch
     }
   } catch {}
 
-  // Probe AMD ROCm on Linux (supports multi-GPU rigs like 2x Radeon AI PRO R9700).
+  // Probe AMD ROCm on Linux (supports multi-GPU rigs like 2x Radeon AI PRO R9700, even on
+  // clean hosts with only the kernel amdgpu driver `/dev/kfd` and no `rocminfo` installed).
   if (platform === 'linux') {
+    let rocmFound = false;
+    const gpuNames: string[] = [];
     try {
       const { stdout } = await exec('rocminfo', [], { timeout: 2500 });
       if (/gfx\d+/i.test(stdout)) {
-        const gpuNames = [];
+        rocmFound = true;
         let lastMarketing = '';
         for (const rawLine of stdout.split(/\r?\n/)) {
           const mName = /^\s*Marketing Name:\s*(.+)$/.exec(rawLine);
@@ -204,32 +243,28 @@ export async function detectPipelineHardware({ platform = process.platform, arch
             lastMarketing = '';
           }
         }
-        let vramBytes = 0;
-        try {
-          const entries = await readdir('/sys/class/drm');
-          for (const entry of entries) {
-            if (!/^card\d+$/.test(entry)) continue;
-            try {
-              const raw = (await readFile(`/sys/class/drm/${entry}/device/mem_info_vram_total`, 'utf8')).trim();
-              const bytes = Number(raw);
-              if (Number.isFinite(bytes) && bytes >= 512 * 1024 * 1024) vramBytes += bytes;
-            } catch {}
-          }
-        } catch {}
-        const vramMb = vramBytes > 0 ? Math.round(vramBytes / (1024 * 1024)) : 0;
-        const gpuDesc = gpuNames.length > 1
-          ? `${gpuNames.length}× ${gpuNames[0]}`
-          : (gpuNames[0] || '');
-        return {
-          profile: 'rocm',
-          label: gpuDesc ? `AMD ROCm (${gpuDesc})` : 'AMD ROCm',
-          vram_mb: vramMb,
-          torchBackend: 'auto',
-          packages: ['torch', 'transformers', 'safetensors', 'numpy', 'tiktoken', 'sentencepiece', 'protobuf'],
-          optionalPackages: [],
-        };
       }
     } catch {}
+    const { vramMb, gpuCount } = rocmFound || hasKfd() ? await readAmdVram() : { vramMb: 0, gpuCount: 0 };
+    if (rocmFound || (hasKfd() && vramMb > 0)) {
+      const gpuDesc = gpuNames.length > 1
+        ? `${gpuNames.length}× ${gpuNames[0]}`
+        : gpuNames[0]
+          ? gpuNames[0]
+          : gpuCount > 1
+            ? `${gpuCount}× AMD GPU`
+            : gpuCount === 1
+              ? 'AMD GPU'
+              : '';
+      return {
+        profile: 'rocm',
+        label: gpuDesc ? `AMD ROCm (${gpuDesc})` : 'AMD ROCm',
+        vram_mb: vramMb,
+        torchBackend: 'auto',
+        packages: ['torch', 'transformers', 'safetensors', 'numpy', 'tiktoken', 'sentencepiece', 'protobuf'],
+        optionalPackages: [],
+      };
+    }
   }
 
   return {

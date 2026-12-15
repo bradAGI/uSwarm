@@ -28,8 +28,8 @@ jobs:
       # package.json) and Windows and Linux builds are not signed.
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -47,7 +47,7 @@ jobs:
       # an installed arm64 app is updated by hand.
       - if: runner.os == 'Windows' && matrix.arch == 'arm64'
         run: Remove-Item dist/latest.yml
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sidecar-${{ runner.os }}-${{ matrix.arch }}
           if-no-files-found: error
@@ -66,7 +66,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
