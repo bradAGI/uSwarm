@@ -53,4 +53,4 @@ before; the old name stays wherever it crosses the wire or names a file, a varia
 
 ---
 
-← [How it works](01-how-it-works.md) · [Contents](README.md) · [Getting Started](03-install.md) →
+← [How it works](01-how-it-works.md) · [Contents](README.md) · [Install](03-install.md) →
