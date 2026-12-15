@@ -45,13 +45,15 @@ export async function programOnPath(name: string, env = process.env): Promise<st
   return null;
 }
 
-// Python 3 with numpy (workers/pipeline/wire.py imports it), by its full path. Windows' `python3` in WindowsApps is a stub that offers the Store.
+// Python 3 with numpy (workers/pipeline/wire.py imports it), resolved to its real `sys.executable`
+// (not a mise/pyenv/asdf shim, which breaks when a test clears PATH). Windows' `python3` in WindowsApps is a Store stub.
 async function python3() {
   for (const name of process.platform === 'win32' ? ['python', 'python3'] : ['python3', 'python']) {
     const path = await programOnPath(name);
     if (!path || /WindowsApps/i.test(path)) continue;
-    const said = spawnSync(path, ['-c', 'import sys, numpy; print(sys.version_info[0])'], { encoding: 'utf8', timeout: 10_000 });
-    if (said.stdout?.trim() === '3') return path;
+    const said = spawnSync(path, ['-c', 'import sys, numpy; print(sys.executable if sys.version_info[0] == 3 else "")'], { encoding: 'utf8', timeout: 10_000 });
+    const resolved = said.stdout?.trim();
+    if (resolved) return resolved;
   }
   return null;
 }

@@ -198,6 +198,7 @@
   "allowScripts": {
     "better-sqlite3@11.10.0": true,
     "bufferutil@4.2.0": true,
+    "electron@45.7.0": true,
     "electron-winstaller@5.4.0": true,
     "esbuild@0.28.2": true,
     "node-datachannel@0.32.3": true,

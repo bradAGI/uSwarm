@@ -20,9 +20,16 @@ export function renderPoolMemory(view: PoolSnapshot) {
   }
 
   if (!pipeline) return;
-  for (const key of ['pipeline_shielded', 'pipeline_all_cloud', 'pipeline_symmetric_access']) {
+  for (const key of ['pipeline_shielded', 'pipeline_all_cloud', 'pipeline_symmetric_access', 'pipeline_ram_offload']) {
     if (!savingCluster.has(key) && $(`c-${key}`)) {
-      $<HTMLInputElement>(`c-${key}`).checked = key === 'pipeline_shielded' ? desiredShielded : key === 'pipeline_all_cloud' ? desiredAllCloud : Boolean(settings[key]);
+      // RAM offload is on unless its owner turned it off.
+      $<HTMLInputElement>(`c-${key}`).checked = key === 'pipeline_shielded'
+        ? desiredShielded
+        : key === 'pipeline_all_cloud'
+          ? desiredAllCloud
+          : key === 'pipeline_ram_offload'
+            ? settings.pipeline_ram_offload !== false
+            : Boolean(settings[key]);
     }
   }
   if ($('c-pipeline_shielded')) $<HTMLInputElement>('c-pipeline_shielded').disabled = publicSwarmEnforced && !desiredAllCloud;

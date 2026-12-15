@@ -165,6 +165,7 @@ export interface MinHopOptions {
   kvHeadroom?: number;
   maxHelpers?: number;
   pairwiseRtt?: any;
+  allowRamOffload?: boolean;
 }
 
 export function selectMinHopHelpers({
@@ -176,12 +177,17 @@ export function selectMinHopHelpers({
   kvHeadroom = 1.05,
   maxHelpers = 4,
   pairwiseRtt = null,
+  allowRamOffload = false,
 }: MinHopOptions = {}) {
-  const usableBytes = (info, factor) => {
+  const usableBytes = (info, factor, withRam = false) => {
     const mb = Number(info?.vram_mb);
-    return Number.isFinite(mb) && mb > 0 ? mb * 1024 * 1024 * factor : 0;
+    const vram = Number.isFinite(mb) && mb > 0 ? mb * 1024 * 1024 * factor : 0;
+    if (!withRam || vram <= 0 || info?.ram_offload === false) return vram;
+    const ramMb = Number(info?.ram_mb);
+    const ram = Number.isFinite(ramMb) && ramMb > 0 ? ramMb * 1024 * 1024 * 0.75 : 0;
+    return vram + ram;
   };
-  const headCap = usableBytes(headInfo, headSafetyFactor);
+  const headCap = usableBytes(headInfo, headSafetyFactor, false);
   const needed = modelBytes > 0 ? modelBytes * kvHeadroom : 0;
   const pool = [...helperProfiles];
 
@@ -203,45 +209,53 @@ export function selectMinHopHelpers({
 
   // Evaluate subsets by ascending hop count k = 1..min(maxHelpers, pool.length)
   // so we NEVER add a 3rd or 4th WAN hop when 1 or 2 bigger/closer peers already fit!
+  // Always prefer pure VRAM first; only fall back to VRAM+RAM MoE offload if no pure-VRAM subset fits.
   const capped = pool.slice(0, Math.min(pool.length, 10));
   const maxK = Math.min(maxHelpers, capped.length);
-  for (let k = 1; k <= maxK; k++) {
-    let bestSubset = null;
-    let bestRtt = Infinity;
-    let bestBw = -1;
+  const passes = allowRamOffload ? [false, true] : [false];
+  for (const withRam of passes) {
+    const passHeadCap = usableBytes(headInfo, headSafetyFactor, withRam);
+    if (withRam && needed > 0 && passHeadCap >= needed) {
+      return { selected: [], standby: pool, ringRttMs: 0, bypass: 'local-ram-offload' };
+    }
+    for (let k = 1; k <= maxK; k++) {
+      let bestSubset = null;
+      let bestRtt = Infinity;
+      let bestBw = -1;
 
-    const comb = [];
-    const pick = (start, vramSum) => {
-      if (comb.length === k) {
-        if (headCap + vramSum < needed) return;
-        const ordered = orderHelpersByRingTsp(comb, pairwiseRtt);
-        const rtt = ringCycleRttMs(ordered, pairwiseRtt);
-        const bw = ordered.reduce((s, h) => s + effectiveBandwidthGbps(h.info), 0);
-        if (rtt < bestRtt - 0.5 || (Math.abs(rtt - bestRtt) <= 0.5 && bw > bestBw)) {
-          bestRtt = rtt;
-          bestBw = bw;
-          bestSubset = ordered;
+      const comb = [];
+      const pick = (start, capSum) => {
+        if (comb.length === k) {
+          if (passHeadCap + capSum < needed) return;
+          const ordered = orderHelpersByRingTsp(comb, pairwiseRtt);
+          const rtt = ringCycleRttMs(ordered, pairwiseRtt);
+          const bw = ordered.reduce((s, h) => s + effectiveBandwidthGbps(h.info), 0);
+          if (rtt < bestRtt - 0.5 || (Math.abs(rtt - bestRtt) <= 0.5 && bw > bestBw)) {
+            bestRtt = rtt;
+            bestBw = bw;
+            bestSubset = ordered;
+          }
+          return;
         }
-        return;
-      }
-      for (let i = start; i <= capped.length - (k - comb.length); i++) {
-        comb.push(capped[i]);
-        pick(i + 1, vramSum + usableBytes(capped[i].info, helperSafetyFactor));
-        comb.pop();
-      }
-    };
-    pick(0, 0);
+        for (let i = start; i <= capped.length - (k - comb.length); i++) {
+          comb.push(capped[i]);
+          pick(i + 1, capSum + usableBytes(capped[i].info, helperSafetyFactor, withRam));
+          comb.pop();
+        }
+      };
+      pick(0, 0);
 
-    if (bestSubset) {
-      const chosenIds = new Set(bestSubset.map(h => h.peerId));
-      const standby = pool.filter(h => !chosenIds.has(h.peerId));
-      return { selected: bestSubset, standby, ringRttMs: bestRtt, bypass: null };
+      if (bestSubset) {
+        const chosenIds = new Set(bestSubset.map(h => h.peerId));
+        const standby = pool.filter(h => !chosenIds.has(h.peerId));
+        return { selected: bestSubset, standby, ringRttMs: bestRtt, bypass: withRam ? 'ram-offload' : null };
+      }
     }
   }
 
   // No subset fits all weights (e.g. needs INT4/offload): pack biggest-VRAM / lowest-RTT up to maxHelpers
   const ranked = [...pool].sort((a, b) => {
-    const vDiff = usableBytes(b.info, helperSafetyFactor) - usableBytes(a.info, helperSafetyFactor);
+    const vDiff = usableBytes(b.info, helperSafetyFactor, allowRamOffload) - usableBytes(a.info, helperSafetyFactor, allowRamOffload);
     if (Math.abs(vDiff) > 2 * 1024 ** 3) return vDiff;
     return (a.rttMs ?? Infinity) - (b.rttMs ?? Infinity);
   });

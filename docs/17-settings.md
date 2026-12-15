@@ -145,6 +145,7 @@ In the GPU Pool view ([GPU Pool](16-pipeline-cluster.md)). `pipeline_backend` is
 | `pipeline_python` | (empty) | Python for the stage workers; empty uses the runtime the node installs |
 | `pipeline_max_vram_gb` | `0` (Auto) | Memory cap in GB for pool workers, up to 4096. Auto is 75% of Apple Silicon unified memory, or the whole VRAM |
 | `pipeline_max_shard_cache_gb` | `50` | Disk cap in GB on downloaded layer shards, up to 10000, oldest dropped first; `0` for none |
+| `pipeline_ram_offload` | `true` | Offload cold MoE experts into host system RAM with a GPU VRAM-LRU cache when a huge MoE model exceeds VRAM (zero overhead when a model fits in VRAM) |
 | `pipeline_wire_dtype` | `auto` | Format of activations on the wire: `auto`, `bf16`, `int8`, `int4` or `mxfp8` |
 | `pipeline_shielded` | `true` | Keep the embeddings, first and last layers and sampling here, so helpers never see the text. Forced on when a public or group helper runs layers, unless `pipeline_all_cloud` is on |
 | `pipeline_privacy_shield` | `standard` | `standard`, `enhanced` (more local layers, prompt lengths rounded to 32 tokens, slight noise on activations) or `maximum` (the most local layers, stronger noise, relays only) |

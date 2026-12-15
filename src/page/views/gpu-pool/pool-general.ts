@@ -92,8 +92,8 @@ export function renderPoolGeneral(view: PoolSnapshot) {
           ? `<span class="privacy-pill">${esc(shieldPillLabel)}</span> <span class="muted">${desiredShieldTier === 'maximum' ? '6+3 local layers, decoy padding & relay-only' : desiredShieldTier === 'enhanced' ? '4+2 local layers, 32-tok decoys & Stage-0 noise' : 'First & last layers stay on this device'}</span>`
           : '<span class="muted">Off (1 local layer · paired devices only)</span>';
       const topoFact = selRunning
-        ? `${pipeline.direct_transport ? 'Direct TLS 1.3' : pipeline.ring_chained ? 'Ring QUIC' : 'Star QUIC'}${pipeline.ring_rtt_ms != null ? ` · ${Math.round(pipeline.ring_rtt_ms)} ms RTT` : ''}`
-        : 'Auto Ring QUIC / Direct TLS 1.3';
+        ? `${pipeline.direct_transport ? 'Direct TLS' : pipeline.ring_chained ? 'Ring QUIC' : 'Star QUIC'}${pipeline.ring_rtt_ms != null ? ` · ${Math.round(pipeline.ring_rtt_ms)} ms RTT` : ''}`
+        : 'Auto: ring over QUIC, or direct TLS';
       const specFact = selRunning
         ? (pipeline.speculative_mode && pipeline.speculative_mode !== 'off'
             ? (pipeline.speculative_mode === 'mtp' ? 'Native MTP' : pipeline.speculative_mode === 'eagle3' ? 'EAGLE-3' : pipeline.speculative_mode)
@@ -102,6 +102,20 @@ export function renderPoolGeneral(view: PoolSnapshot) {
       const wireFact = selRunning && pipeline.wire_dtype
         ? String(pipeline.wire_dtype).toUpperCase()
         : String(settings.pipeline_wire_dtype || 'auto').toUpperCase();
+      // Experts kept in system RAM, streamed into a GPU cache that keeps the most used ones (pipeline_ram_offload).
+      const offloadStages = selRunning ? stages.filter(s => s.moe_offload) : [];
+      const offloadFact = offloadStages.length
+        ? (() => {
+            const ramGb = (offloadStages.reduce((sum, s) => sum + (Number(s.moe_offload.ram_mb) || 0), 0) / 1024).toFixed(1);
+            const first = offloadStages[0].moe_offload;
+            const hits = offloadStages.reduce((sum, s) => sum + (Number(s.moe_offload.hits) || 0), 0);
+            const misses = offloadStages.reduce((sum, s) => sum + (Number(s.moe_offload.misses) || 0), 0);
+            const hitPart = hits + misses > 0 ? ` · ${Math.round((hits / (hits + misses)) * 100)}% found in GPU` : '';
+            return `<span class="mono">${esc(String(first.gpu_slots_per_layer))} of ${esc(String(first.experts_per_layer))} experts in GPU · ${esc(ramGb)} GB in RAM${esc(hitPart)}</span>`;
+          })()
+        : (settings.pipeline_ram_offload !== false
+            ? '<span class="muted">On when a mixture-of-experts model outgrows GPU memory</span>'
+            : '<span class="muted">Off</span>');
       const endpointFact = selRunning && pipeline.url
         ? `<span class="mono">${esc(pipeline.url)}</span> ${copyButton(pipeline.url, { kind: 'inline' })}`
         : '<span class="muted">Not started</span>';
@@ -112,6 +126,7 @@ export function renderPoolGeneral(view: PoolSnapshot) {
         ['Speed', selRunning && pipeline.metrics?.tokens_per_second ? `<span class="mono"><strong>${esc(String(pipeline.metrics.tokens_per_second))} tok/s</strong></span>` : '<span class="muted">—</span>'],
         ['First token', selRunning && pipeline.metrics?.first_token_ms ? `<span class="mono">${esc(String(Math.round(pipeline.metrics.first_token_ms)))} ms</span>` : '<span class="muted">—</span>'],
         ['VRAM pool', esc(vramFact)],
+        ['RAM offload', offloadFact],
         ['Network', esc(swarmDisplayName(selectedEntry.swarm))],
         ['Privacy', privFact],
         ['Topology', esc(topoFact)],

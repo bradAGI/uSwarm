@@ -4,7 +4,7 @@
 // (pool-table.ts, pool-general.ts, pool-gpus.ts, pool-memory.ts, pool-tuning.ts, pool-logger.ts).
 import { esc } from '../../shared/ui/escape-html.ts';
 import { fmtSize, peerName, plural } from '../../lib/format.ts';
-import { loadPoolModels } from '../../store/gpu-pool-models.ts';
+import { loadDismissedPoolModels, loadPoolModels } from '../../store/gpu-pool-models.ts';
 import { getState, update } from '../../store/store.ts';
 import { ENGINE_STATES, machineName, poolModelDisplayName, SHARD_ONLY_POOL_PRESETS, swarmDisplayName } from './pool-models.ts';
 
@@ -28,6 +28,8 @@ export function poolSnapshot() {
   // Build REAL model-swarm rows only: user-added models, active/waiting pipeline,
   // sessions this device is currently seeding, and live warm swarms advertised by connected peers.
   const savedModels = loadPoolModels();
+  // Models the owner took off the list stay off, even while a peer still advertises them warm.
+  const dismissedModels = loadDismissedPoolModels();
   const configuredRepo = (settings.pipeline_model_dir || '').trim();
   const activePipelineRepo = (pipeline?.status && pipeline.status !== 'stopped' && pipeline.status !== 'failed')
     ? (configuredRepo || pipeline.waiting?.model || pipeline.model || '')
@@ -47,7 +49,7 @@ export function poolSnapshot() {
     poolMap.set(key, { repo: clean, swarm: swarm || 'auto', userAdded: Boolean(flags.userAdded), helping: Boolean(flags.helping), warmPeers: flags.warmPeers || 0 });
   };
   if (activePipelineRepo) upsertRow(activePipelineRepo, settings.pipeline_swarm || 'auto', { userAdded: true });
-  else if (configuredRepo) upsertRow(configuredRepo, settings.pipeline_swarm || 'auto', { userAdded: true });
+  else if (configuredRepo && !dismissedModels.has(configuredRepo.toLowerCase())) upsertRow(configuredRepo, settings.pipeline_swarm || 'auto', { userAdded: true });
   for (const h of (pipeline?.helping ?? [])) {
     if (h?.model) upsertRow(h.model, 'auto', { helping: true });
   }
@@ -63,6 +65,8 @@ export function poolSnapshot() {
     }
   }
   for (const [repo, count] of warmCounts) {
+    const key = repo.toLowerCase();
+    if (dismissedModels.has(key) && !poolMap.has(key)) continue;
     upsertRow(repo, 'auto', { warmPeers: count });
   }
   const poolModels = [...poolMap.values()];

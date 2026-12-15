@@ -20,6 +20,7 @@ import { spawnStageWorker } from './stage-worker.ts';
 export class HeadCoordinator {
   #network;
   #maxVramMb;
+  #ramOffload;
   #maxShardCacheBytes;
   #modelsDir;
   #resolveWorkerCommand;
@@ -34,9 +35,10 @@ export class HeadCoordinator {
   // Everything but `network` reads or changes the cluster's own state: `startAbort()` is the
   // AbortController of the start under way (or null), `getStarting()` / `setStarting(next)` its
   // `starting` state, and `onStats(stats)` takes each replica's figures after a generation.
-  constructor({ network, maxVramMb, maxShardCacheBytes, modelsDir, resolveWorkerCommand, refreshCachedModels, pushEvent, emitChanged, startAbort, getStarting, setStarting, onStats }) {
+  constructor({ network, maxVramMb, ramOffload = () => true, maxShardCacheBytes, modelsDir, resolveWorkerCommand, refreshCachedModels, pushEvent, emitChanged, startAbort, getStarting, setStarting, onStats }) {
     this.#network = network;
     this.#maxVramMb = maxVramMb;
+    this.#ramOffload = ramOffload;
     this.#maxShardCacheBytes = maxShardCacheBytes;
     this.#modelsDir = modelsDir;
     this.#resolveWorkerCommand = resolveWorkerCommand;
@@ -100,7 +102,7 @@ export class HeadCoordinator {
         let headWorker = null;
         let headInfo = null;
         if (!useAllCloud) {
-          headWorker = await spawnStageWorker({ command: workerCmd, backend, maxVramMb: headMaxVramMb });
+          headWorker = await spawnStageWorker({ command: workerCmd, backend, maxVramMb: headMaxVramMb, ramOffload: this.#ramOffload() });
           openedWorkers.push(headWorker);
           headInfo = { ...(await headWorker.client.request(OP_INFO, {})).meta };
           if (headMaxVramMb > 0 && Number(headInfo.vram_mb) > 0) headInfo.vram_mb = Math.min(Number(headInfo.vram_mb), headMaxVramMb);
@@ -120,7 +122,7 @@ export class HeadCoordinator {
           remoteSplits,
           tailSplit,
           estimatedRingRttMs,
-        } = planLayers({ modelInfo, headInfo, probed, quantizeBits, autoSelect, explicitSplit, stagesPerReplica, useAllCloud, shielded, privacyShield, directRing });
+        } = planLayers({ modelInfo, headInfo, probed, quantizeBits, autoSelect, explicitSplit, stagesPerReplica, useAllCloud, shielded, privacyShield, directRing, ramOffload: this.#ramOffload() });
         for (const extra of standby) {
           try { await extra.client.close(); } catch {}
         }
@@ -392,7 +394,7 @@ export class HeadCoordinator {
     if (headWorker.client.closed) {
       this.#pushEvent('Local GPU worker restarted after download — reloading…');
       await headWorker.stop().catch(() => {});
-      headWorker = await spawnStageWorker({ command: workerCmd, backend, maxVramMb: headMaxVramMb });
+      headWorker = await spawnStageWorker({ command: workerCmd, backend, maxVramMb: headMaxVramMb, ramOffload: this.#ramOffload() });
       openedWorkers.push(headWorker);
     }
     this.#pushEvent(`Loading Head layers [${headSplit.start_layer}..${headSplit.end_layer})${tailSplit ? ` + Tail [${tailSplit.start_layer}..${tailSplit.end_layer})` : ''} onto local GPU…`);

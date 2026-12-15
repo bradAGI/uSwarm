@@ -13,6 +13,9 @@ updates:
       # offer an API it lacks: see docs/24-typescript-version.md.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+      # solc 0.9+ breaks pragma solidity ^0.8.20 in tests/fixtures/UsdcLikeToken.sol.
+      - dependency-name: "solc"
+        update-types: ["version-update:semver-minor"]
     groups:
       minor-and-patch:
         update-types: [minor, patch]

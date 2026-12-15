@@ -26,7 +26,7 @@
 // `remote-stage-client.ts`) and failover (`failover.ts`).
 
 import { EventEmitter } from 'node:events';
-import { homedir, totalmem } from 'node:os';
+import { freemem, homedir, totalmem } from 'node:os';
 import { join } from 'node:path';
 
 import { ClusterError } from '../cluster/cluster-error.ts';
@@ -34,7 +34,7 @@ import { answerCoopStream } from './cluster/coop-access.ts';
 import { handleHelperFailover } from './cluster/failover.ts';
 import { HeadCoordinator } from './cluster/head-coordinator.ts';
 import { HelperHost } from './cluster/helper-host.ts';
-import { effectiveModelBytes } from './cluster/model-dir.ts';
+import { effectiveModelBytes, isMoeModel } from './cluster/model-dir.ts';
 import { startOpenAiBridge } from './cluster/openai-bridge.ts';
 import { loadPoolModel, resolveStartOptions } from './cluster/resolve-start-options.ts';
 import { withHelperProgress } from './cluster/start-progress.ts';
@@ -45,7 +45,7 @@ import { listCachedShardRepos } from './pipeline-shards.ts';
 import { COOP_MAGIC, PIPELINE_MAGIC } from './pipeline-wire.ts';
 import type { PeerMessage } from '../../shared/protocol/protocol.ts';
 
-export { describeModelDir } from './cluster/model-dir.ts';
+export { describeModelDir, isMoeModel } from './cluster/model-dir.ts';
 export { findBestPrefixMatch } from './cluster/prefix-cache.ts';
 export { bucketPromptWithDecoys, privacyShieldProfile } from './cluster/privacy-shield.ts';
 export { validateRemoteShardOrigin, validateRemoteShardPath } from './cluster/remote-shard-paths.ts';
@@ -115,6 +115,7 @@ export class PipelineCluster extends EventEmitter {
       helping: this.#helping,
       emit: event => this.emit(event),
       maxVramMb: () => this.#maxVramMb(),
+      ramOffload: () => this.#ramOffload(),
       maxShardCacheBytes: () => this.#maxShardCacheBytes(),
       resolveWorkerCommand: options => this.#resolveWorkerCommand(options),
       refreshCachedModels: () => this.#refreshCachedModels(),
@@ -125,6 +126,7 @@ export class PipelineCluster extends EventEmitter {
     this.#head = new HeadCoordinator({
       network,
       maxVramMb: () => this.#maxVramMb(),
+      ramOffload: () => this.#ramOffload(),
       maxShardCacheBytes: () => this.#maxShardCacheBytes(),
       modelsDir: this.#modelsDir,
       resolveWorkerCommand: options => this.#resolveWorkerCommand(options),
@@ -254,6 +256,16 @@ export class PipelineCluster extends EventEmitter {
     return Number.isFinite(gb) && gb > 0 ? Math.round(gb * 1024) : 0;
   }
 
+  #ramOffload() {
+    return this.#settings.get('pipeline_ram_offload') !== false;
+  }
+
+  #advertisedOffloadRamMb() {
+    if (process.platform === 'darwin' && process.arch === 'arm64') return 0;
+    if (!this.#ramOffload()) return 0;
+    return Math.floor(freemem() / (1024 * 1024));
+  }
+
   #advertisedVramMb() {
     const cap = this.#maxVramMb();
     if (process.platform === 'darwin') {
@@ -328,6 +340,7 @@ export class PipelineCluster extends EventEmitter {
       events: this.#events.slice(-25),
       max_vram_gb: Number(this.#settings.get('pipeline_max_vram_gb') || 0),
       max_shard_cache_gb: Number(this.#settings.get('pipeline_max_shard_cache_gb') ?? 50),
+      ram_offload: this.#ramOffload(),
       cached_models: [...this.#cachedModels],
       system_memory_gb: Math.round(totalmem() / (1024 ** 3)),
       unified_memory: process.platform === 'darwin' && process.arch === 'arm64',
@@ -627,8 +640,11 @@ export class PipelineCluster extends EventEmitter {
     //   auto-launch the instant helper GPUs join the selected swarm!
     if (helpers.length === 0) {
       const localMb = this.#advertisedVramMb() || 16384;
-      const localBudgetBytes = Math.round(localMb * 1024 * 1024 * 0.90);
-      const neededBytes = effectiveModelBytes(modelInfo, quantizeBits);
+      const baseVramBudgetBytes = Math.round(localMb * 1024 * 1024 * 0.90);
+      const offloadRamMb = isMoeModel(modelInfo) ? this.#advertisedOffloadRamMb() : 0;
+      const localBudgetBytes = baseVramBudgetBytes + Math.round(offloadRamMb * 1024 * 1024 * 0.75);
+      // When MoE RAM offload is available and quantization is Auto (0), auto-INT4 halves expert weight bytes.
+      const neededBytes = effectiveModelBytes(modelInfo, quantizeBits || (offloadRamMb > 0 ? 4 : 0));
       const fitsLocally = !allCloud && !opts.wait_for_helpers && (neededBytes === 0 || neededBytes <= localBudgetBytes);
       if (!fitsLocally) {
         this.#waiting = {

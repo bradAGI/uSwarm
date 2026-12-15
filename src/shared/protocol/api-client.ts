@@ -942,6 +942,8 @@ export type SettingsUpdate = {
   pipeline_max_vram_gb?: number;
   /** The disk cap in GB for downloaded GPU Pool layer shards, least recently used dropped first; 0 for no cap. */
   pipeline_max_shard_cache_gb?: number;
+  /** Offload cold MoE experts into host system RAM with a GPU VRAM-LRU cache so huge MoE models run on 24–64 GB GPUs with zero overhead when a model fits in VRAM. */
+  pipeline_ram_offload?: boolean;
   /** The GPU Pool worker backend. */
   pipeline_backend?: "auto" | "mlx" | "torch";
   /** The Python executable GPU Pool workers run with; empty for the managed runtime or the system's `python3`. */

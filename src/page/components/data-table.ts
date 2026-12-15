@@ -220,11 +220,17 @@ function syncSortControls() {
       existing?.remove();
       continue;
     }
-    if (existing && drawnControls.get(existing) === html) continue;
+    // Nothing to sort in an empty list.
+    const empty = ![...table.tBodies].some(body => body.rows.length > 0);
+    if (existing && drawnControls.get(existing) === html) {
+      existing.hidden = empty;
+      continue;
+    }
     const holder = document.createElement('div');
     setHtml(holder, html);
     const control = holder.firstElementChild as HTMLElement;
     drawnControls.set(control, html);
+    control.hidden = empty;
     const focused = existing?.contains(document.activeElement) ? (document.activeElement.matches('[data-sort-choice]') ? '[data-sort-choice]' : '[data-sort-direction]') : null;
     if (existing) existing.replaceWith(control);
     else table.before(control);

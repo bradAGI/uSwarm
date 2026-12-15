@@ -160,6 +160,8 @@ export class PipelineReplica {
       backend: s.info?.backend ?? 'unknown',
       device: s.info?.device ?? 'unknown',
       vram_mb: s.info?.vram_mb ?? 0,
+      ram_mb: s.info?.ram_mb ?? 0,
+      moe_offload: s.info?.moe_offload ?? null,
       bandwidth_gbps: s.info?.bandwidth_gbps ?? 0,
       measured_gbps: s.info?.measured_gbps ?? null,
       quantized_bits: s.info?.quantized_bits ?? 0,

@@ -62,7 +62,7 @@ The desktop app bundles no PyTorch or MLX. The first time it needs them, or when
 
 ## Settings
 
-Every setting is described in [Settings](17-settings.md#gpu-pool). The ones that shape speed: `pipeline_wire_dtype` compresses activations on the wire (`int8`, `int4`, `mxfp8`), `pipeline_draft_dir` names a draft model for speculative decoding, and `pipeline_max_shard_cache_gb` caps the disk used by downloaded shards (50 GB by default, oldest dropped first).
+Every setting is described in [Settings](17-settings.md#gpu-pool). The ones that shape speed: `pipeline_wire_dtype` compresses activations on the wire (`int8`, `int4`, `mxfp8`), `pipeline_draft_dir` names a draft model for speculative decoding, `pipeline_ram_offload` caches hot MoE experts in GPU VRAM (LRU) and streams cold experts from host RAM over PCIe when huge MoE models overflow VRAM (zero overhead when a model fits in VRAM), and `pipeline_max_shard_cache_gb` caps the disk used by downloaded shards (50 GB by default, oldest dropped first).
 
 ## Measured benchmarks
 

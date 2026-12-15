@@ -22,7 +22,8 @@ import {
   encodeFrame,
   toByteArray,
 } from '../../../src/server/pipeline/pipeline-wire.ts';
-import { computeLayerSplits, computePayoutShares, computeShieldedLayerSplits, planReplicas } from '../../../src/server/pipeline/cluster/layer-plan.ts';
+import { computeLayerSplits, computePayoutShares, computeShieldedLayerSplits, planLayers, planReplicas } from '../../../src/server/pipeline/cluster/layer-plan.ts';
+import { describeModelDir, effectiveModelBytes, isMoeModel } from '../../../src/server/pipeline/cluster/model-dir.ts';
 import {
   PipelineTuner,
   optimalSpeculativeK,
@@ -1741,4 +1742,182 @@ test('All-Cloud mode (pipeline_all_cloud): runs 0 layers locally, delegates stag
   assert.equal(resp.choices[0].message.content, 'µSwarm runs fast across GPUs!');
   assert.ok(resp.usage.completion_tokens > 0);
   assert.equal((await request(local, 'POST', '/api/pipeline/stop', {})).status, 200);
+});
+
+test('describeModelDir excludes CPU-offloaded PLE tables from GPU VRAM so FP8 models stay native FP8 on 64 GB GPUs', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'sidecar-ple-fp8-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(dir, 'config.json'), JSON.stringify({
+    model_type: 'qwen4_moe',
+    quantization_config: { quant_method: 'fp8' },
+    text_config: {
+      num_hidden_layers: 40,
+      hidden_size: 2048,
+      ngram_vocab_size_base: 10_000_000,
+      ple_embed_dim: 2048,
+      ple_layer_ids: [2],
+    },
+  }));
+  await writeFile(join(dir, 'model.safetensors.index.json'), JSON.stringify({
+    metadata: { total_size: 60_156_564_986 },
+    weight_map: {},
+  }));
+
+  const info = await describeModelDir(dir);
+  assert.equal(info.totalBytes, 60_156_564_986);
+  assert.equal(info.offloadedBytes, 20_480_000_000);
+  assert.equal(info.gpuBytes, 60_156_564_986 - 20_480_000_000);
+  assert.equal(effectiveModelBytes(info, 0), info.gpuBytes);
+
+  // On a 64 GB host (e.g. 2x R9700), 39.68 GB GPU FP8 fits cleanly (< 82% of 64 GB) -> stays native FP8 (0).
+  const plan64 = planLayers({
+    modelInfo: info,
+    headInfo: null,
+    probed: [{ peerId: 'r9700', client: null, info: { backend: 'torch', vram_mb: 65248, bandwidth_gbps: 840, supports_fp8: true }, rttMs: 1 }],
+    quantizeBits: 0,
+    autoSelect: true,
+    explicitSplit: 0,
+    stagesPerReplica: 0,
+    useAllCloud: true,
+    shielded: false,
+    privacyShield: 'standard',
+    directRing: true,
+  });
+  assert.equal(plan64.effectiveQuantizeBits, 0);
+
+  // On a tight 32 GB host, 39.68 GB exceeds 82% of 32 GB -> auto-quantizes to INT4 (4).
+  const plan32 = planLayers({
+    modelInfo: info,
+    headInfo: null,
+    probed: [{ peerId: 'single32', client: null, info: { backend: 'torch', vram_mb: 32624, bandwidth_gbps: 420, supports_fp8: true }, rttMs: 1 }],
+    quantizeBits: 0,
+    autoSelect: true,
+    explicitSplit: 0,
+    stagesPerReplica: 0,
+    useAllCloud: true,
+    shielded: false,
+    privacyShield: 'standard',
+    directRing: true,
+  });
+  assert.equal(plan32.effectiveQuantizeBits, 4);
+});
+
+test('MoE Expert RAM Offloading: prefers pure VRAM when it fits, falls back to VRAM+RAM for huge MoEs, never offloads dense models', async () => {
+  const moeModel = {
+    modelName: 'Qwen/Qwen3.8-Flash-Next-FP8',
+    numLayers: 48,
+    totalBytes: 185 * 1024 ** 3,
+    gpuBytes: 185 * 1024 ** 3,
+    onDiskBits: 8,
+    config: { num_hidden_layers: 48, num_experts: 256, quantization_config: { quant_method: 'fp8' } },
+    rawConfig: { quantization_config: { quant_method: 'fp8' } },
+  };
+  const denseModel = {
+    modelName: 'Org/Dense-185B-FP8',
+    numLayers: 48,
+    totalBytes: 185 * 1024 ** 3,
+    gpuBytes: 185 * 1024 ** 3,
+    onDiskBits: 8,
+    config: { num_hidden_layers: 48, quantization_config: { quant_method: 'fp8' } },
+    rawConfig: { quantization_config: { quant_method: 'fp8' } },
+  };
+  assert.equal(isMoeModel(moeModel), true);
+  assert.equal(isMoeModel(denseModel), false);
+
+  const r9700Host = {
+    peerId: 'ai-server-r9700',
+    client: null,
+    info: { backend: 'torch', vram_mb: 65248, ram_mb: 260000, ram_offload: true, bandwidth_gbps: 840 },
+    rttMs: 2,
+  };
+  const wanGpu = {
+    peerId: 'wan-l40s',
+    client: null,
+    info: { backend: 'torch', vram_mb: 46080, ram_mb: 0, ram_offload: false, bandwidth_gbps: 864 },
+    rttMs: 65,
+  };
+
+  // With ramOffload=true on a 185 GB MoE: auto-quantizes to INT4 (~100 GB) and picks ONLY the single
+  // 64 GB VRAM + 260 GB RAM LAN server instead of adding a 65 ms WAN hop!
+  const moePlan = planLayers({
+    modelInfo: moeModel,
+    headInfo: null,
+    probed: [r9700Host, wanGpu],
+    quantizeBits: 0,
+    autoSelect: true,
+    explicitSplit: 0,
+    stagesPerReplica: 0,
+    useAllCloud: true,
+    shielded: false,
+    privacyShield: 'standard',
+    directRing: true,
+    ramOffload: true,
+  });
+  assert.equal(moePlan.effectiveQuantizeBits, 4);
+  assert.equal(moePlan.orderedRemotes.length, 1);
+  assert.equal(moePlan.orderedRemotes[0].peerId, 'ai-server-r9700');
+
+  // With ramOffload=false (or on a dense model), the single 64 GB VRAM server cannot hold 100 GB alone,
+  // so both helpers are needed.
+  const noOffloadPlan = planLayers({
+    modelInfo: moeModel,
+    headInfo: null,
+    probed: [r9700Host, wanGpu],
+    quantizeBits: 0,
+    autoSelect: true,
+    explicitSplit: 0,
+    stagesPerReplica: 0,
+    useAllCloud: true,
+    shielded: false,
+    privacyShield: 'standard',
+    directRing: true,
+    ramOffload: false,
+  });
+  assert.equal(noOffloadPlan.orderedRemotes.length, 2);
+
+  const densePlan = planLayers({
+    modelInfo: denseModel,
+    headInfo: null,
+    probed: [r9700Host, wanGpu],
+    quantizeBits: 0,
+    autoSelect: true,
+    explicitSplit: 0,
+    stagesPerReplica: 0,
+    useAllCloud: true,
+    shielded: false,
+    privacyShield: 'standard',
+    directRing: true,
+    ramOffload: true,
+  });
+  assert.equal(densePlan.orderedRemotes.length, 2);
+
+  // When a model fits in pure VRAM across 2 LAN GPUs, pure VRAM still beats RAM offload on 1 GPU!
+  const lanGpuA = { peerId: 'lan-a', client: null, info: { backend: 'torch', vram_mb: 65248, ram_mb: 260000, ram_offload: true, bandwidth_gbps: 840 }, rttMs: 1 };
+  const lanGpuB = { peerId: 'lan-b', client: null, info: { backend: 'torch', vram_mb: 65248, ram_mb: 0, ram_offload: false, bandwidth_gbps: 840 }, rttMs: 1 };
+  const pureVramWin = selectMinHopHelpers({
+    headInfo: { vram_mb: 0, bandwidth_gbps: 0 },
+    helperProfiles: [lanGpuA, lanGpuB],
+    modelBytes: 95 * 1024 ** 3,
+    allowRamOffload: true,
+  });
+  assert.equal(pureVramWin.selected.length, 2);
+  assert.equal(pureVramWin.bypass, null);
+
+  // Solo local MoE head (no remote helpers) with RAM offload auto-quantizes to INT4 to maximize VRAM LRU slots.
+  const soloPlan = planLayers({
+    modelInfo: moeModel,
+    headInfo: { backend: 'torch', vram_mb: 65248, ram_mb: 260000, ram_offload: true, bandwidth_gbps: 840 },
+    probed: [],
+    quantizeBits: 0,
+    autoSelect: true,
+    explicitSplit: 0,
+    stagesPerReplica: 0,
+    useAllCloud: false,
+    shielded: false,
+    privacyShield: 'standard',
+    directRing: true,
+    ramOffload: true,
+  });
+  assert.equal(soloPlan.effectiveQuantizeBits, 4);
+  assert.deepEqual(soloPlan.headSplit, { start_layer: 0, end_layer: 48 });
 });

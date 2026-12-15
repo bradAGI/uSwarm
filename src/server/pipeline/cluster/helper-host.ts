@@ -76,6 +76,7 @@ export class HelperHost {
   #helping;
   #emit;
   #maxVramMb;
+  #ramOffload;
   #maxShardCacheBytes;
   #resolveWorkerCommand;
   #refreshCachedModels;
@@ -85,13 +86,14 @@ export class HelperHost {
 
   // `helping` is the cluster's map of the peers this machine is helping (peerId -> entry), which
   // this host keeps; `emit(event)` emits on the cluster; the rest read the cluster's settings.
-  constructor({ settings, network, admits, helping, emit, maxVramMb, maxShardCacheBytes, resolveWorkerCommand, refreshCachedModels, modelsDir, hfCacheDir, allowLocalTestOrigin }) {
+  constructor({ settings, network, admits, helping, emit, maxVramMb, ramOffload = () => true, maxShardCacheBytes, resolveWorkerCommand, refreshCachedModels, modelsDir, hfCacheDir, allowLocalTestOrigin }) {
     this.#settings = settings;
     this.#network = network;
     this.#admits = admits;
     this.#helping = helping;
     this.#emit = emit;
     this.#maxVramMb = maxVramMb;
+    this.#ramOffload = ramOffload;
     this.#maxShardCacheBytes = maxShardCacheBytes;
     this.#resolveWorkerCommand = resolveWorkerCommand;
     this.#refreshCachedModels = refreshCachedModels;
@@ -241,7 +243,7 @@ export class HelperHost {
     if (session.abort.signal.aborted) throw new Error('Stream aborted');
     session.command ??= await this.#resolveWorkerCommand({ autoInstall: true });
     if (session.abort.signal.aborted) throw new Error('Stream aborted');
-    session.worker = await spawnStageWorker({ command: session.command, backend: session.backend, maxVramMb: session.maxVramMb });
+    session.worker = await spawnStageWorker({ command: session.command, backend: session.backend, maxVramMb: session.maxVramMb, ramOffload: this.#ramOffload() });
     if (session.abort.signal.aborted) {
       await session.worker.stop().catch(() => {});
       throw new Error('Stream aborted');
@@ -559,7 +561,7 @@ export class HelperHost {
     if (session.worker.client.closed) {
       log.warn('[pipeline-helper] Stage worker closed before OP_OPEN — respawning cleanly…');
       await session.worker.stop().catch(() => {});
-      session.worker = await spawnStageWorker({ command: session.command, backend: session.backend, maxVramMb: session.maxVramMb });
+      session.worker = await spawnStageWorker({ command: session.command, backend: session.backend, maxVramMb: session.maxVramMb, ramOffload: this.#ramOffload() });
       const cur = this.#helping.get(session.peerId);
       if (cur) this.#helping.set(session.peerId, { ...cur, worker: session.worker });
     }

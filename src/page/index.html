@@ -419,6 +419,11 @@
         </div>
         <p class="hint" id="pool-mem-cap-hint"></p>
 
+        <label>Large models</label>
+        <div class="choices">
+          <label class="choice"><input type="checkbox" id="c-pipeline_ram_offload" data-cluster-setting="pipeline_ram_offload" data-tip="Keep rarely used experts in system RAM so a large mixture-of-experts model fits"><span class="choice-main"><strong>Offload cold MoE experts to system RAM</strong><span>Keeps the most used experts in GPU memory and loads the rest from system RAM, so a mixture-of-experts model larger than your GPUs still runs. Costs nothing when the model fits in GPU memory.</span></span></label>
+        </div>
+
         <label>Privacy &amp; access</label>
         <div class="choices">
           <label class="choice"><input type="checkbox" id="c-pipeline_shielded" data-cluster-setting="pipeline_shielded" data-tip="The first and last layers run here, so helpers never see your text"><span class="choice-main"><strong>Keep prompts and replies on this device</strong><span>Runs input and output layers locally so cloud, public, or paired helper GPUs only process middle layers and never see raw text.</span></span></label>

@@ -8,6 +8,7 @@
   /* Hide stays in view at the strip's end however far its tabs scroll. */
   .pane-toggle { flex: none; display: inline-flex; align-items: center; gap: var(--space-2); margin-left: auto; margin-right: 0; background: var(--bg-raised); height: 24px; padding: 0 8px; border: 0; border-radius: 4px; color: var(--text-muted); font-size: var(--text-11); cursor: pointer; }
   .pane-toggle:hover { background: var(--bg-hover); color: var(--text-primary); }
+  .tabs .status-msg { min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-11); }
   .tabs button[role="tab"] .state { margin-left: 6px; gap: 0; }
   .tabs { scroll-snap-type: x proximity; scrollbar-width: none; }
   .tabs::-webkit-scrollbar { display: none; }
@@ -15,6 +16,6 @@
   @media (max-width: 700px) {
     /* Every tab and Hide stay in view: the strip wraps rather than scroll past the edge. */
     .tabs { flex-wrap: wrap; overflow: visible; }
-    .tabs button[role="tab"] { padding: 0 10px; border-bottom: 1px solid var(--border); }
+    .tabs button[role="tab"] { flex: 1 1 auto; padding: 0 10px; border-bottom: 1px solid var(--border); }
   }
 }
