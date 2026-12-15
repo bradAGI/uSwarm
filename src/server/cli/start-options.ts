@@ -1,75 +1,82 @@
-// What the command line and the environment ask of a node: `readCliOptions` turns them into
+// What `uswarm start` and the environment ask of a node: `readStartOptions` turns them into
 // `startApp`'s options, and refuses what it cannot read with an InvalidSettingsError.
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { TOKEN_DECIMALS, toBaseUnits, typedCredits } from '../../shared/economy/money.ts';
-import { InvalidSettingsError } from './settings-store.ts';
+import { InvalidSettingsError } from '../config/settings-store.ts';
 
 export const DEFAULT_PORT = 8000;
-export const USAGE = `Usage: node src/server/cli.ts [options]
+export const START_USAGE = `Usage: uswarm start [options]
 
-  --engine <url>           OpenAI-compatible base URL of an inference server; repeat for more, e.g.
-                           http://localhost:11434/v1 (Ollama), http://localhost:8001/v1 (vLLM started with --port 8001),
-                           http://localhost:8080/v1 (llama-server, MLX)
-  --share <model>          Name of a model, as its engine reports it, to offer to peers; repeat for more.
-                           A model is private until it is shared here or in the Models list
-  --share-new-models       Share each model an engine lists for the first time when its license is known
-                           to allow that. Models listed before are left as they are (--no-share-new-models
-                           to stop)
-  --port <n>               Port for the page and the API (default: ${DEFAULT_PORT}; 0 picks a free one)
-  --host <address>         Interface to listen on (default: 127.0.0.1). Beyond loopback, other machines
-                           need the control token the node prints at start
-  --api-listen <host:port>  Also serve the inference API alone, to holders of this node's API keys, on
-                           this address ("" for none). Keys are made in the page, or with
-                           POST /api/keys. It does not encrypt: put TLS in front of it
-  --nickname <name>        Name shown to peers
-  --max-tokens <n>         Most tokens a single peer request may generate
-  --max-concurrent <n>     Most peer requests served at once; further ones are refused as busy
-  --newcomer-credit <n>    Credits a peer gets with nothing behind it (e.g. 0.2): how far its
-                           balance may go below zero
-  --receipt-credit-cap <n>  Most extra credits a peer gets at a time for work it did for
-                           others, which this node knows only from receipts
+Runs a node: the page and the OpenAI and Anthropic APIs on this machine, the engines behind them,
+and the node's place in the swarm. Options given here are saved as settings; the page changes
+the same values. Every switch has a --no- form that turns it off again.
+
+Engines and sharing
+  --engine <url>                OpenAI-compatible base URL of an inference server; repeat for more, e.g.
+                                http://localhost:11434/v1 (Ollama), http://localhost:8080/v1 (llama-server,
+                                MLX), http://localhost:8001/v1 (vLLM started with --port 8001)
+  --share <model>               A model, named as its engine reports it, to offer to peers; repeat for more.
+                                A model is private until it is shared here or in the Models list
+  --share-new-models            Share each model an engine lists for the first time when its license is
+                                known to allow that; models listed before are left as they are
+  --moderation-model <model>    Safety model on one of the engines that judges every peer request
+                                ("" for none)
+  --peer-images                 Serve peers' requests that carry images, which the built-in check cannot read
+  --no-license-lookup           Never ask huggingface.co for the license of a model whose card is not on
+                                this device. Asking sends the repository's name and revision, nothing else
+
+Serving peers
+  --nickname <name>             Name shown to peers
+  --max-tokens <n>              Most tokens a single peer request may generate
+  --max-concurrent <n>          Most peer requests served at once; further ones are refused as busy
+  --spot-check-every <n>        Check a peer against another copy of the model about once in this many
+                                requests to the network (0 for never); each check is billed like a request
+
+Credit and prices
+  --newcomer-credit <n>         Credits a peer gets with nothing behind it (e.g. 0.2): how far its
+                                balance may go below zero
+  --receipt-credit-cap <n>      Most extra credits a peer gets at a time for work it did for others,
+                                which this node knows only from receipts
   --newcomer-credit-budget <n>  Most credits all peers together may owe with nothing behind it; past
-                           it, newcomers get no credit
-  --no-license-lookup      Never ask huggingface.co for the license of a model whose card is not on this
-                           device. Asking sends the repository's name and revision, and nothing else
-                           (--license-lookup to ask again)
-  --moderation-model <m>   Safety model on one of the engines that judges every peer request ("" for none)
-  --peer-images            Serve peers' requests that carry images, which the built-in check cannot read
-                           (--no-peer-images to refuse them again)
-  --price-floor <x>        Lowest price asked for a model, as a multiple of its base price
-  --price-ceiling <x>      Highest price demand may push a model to, as a multiple of its base price
-  --max-price <x>          Most this node pays a peer, as a multiple of what the other peers serving the
-                           same model typically ask, or of the price the model's size suggests where it is the only one
-  --price-cap-per-million <n>  Most credits this node pays a peer per million tokens, read or written, whatever
-                           the model (e.g. 2000 or 2k)
-  --spot-check-every <n>   Check a peer against another copy of the model about once in this many
-                           requests to the network (0 for never); each check is billed like a request
-  --no-public-network      Stay out of the public network: announce only to this node's private groups
-                           and refuse every peer that is not a member. Groups are made and joined in
-                           the page, or through its API (/api/groups). --public-network to rejoin it
-  --payment-facilitator <url>  Who settles the payments received: an x402 facilitator's URL, or "self"
-  --payment-max-per-payment <amount>  Most this node pays at a time, in the payment token (e.g. 0.10 USDC)
-  --payment-max-per-day <amount>  Most this node pays in any 24 hours, in the payment token
-  --nostr-relays <a,b>     Nostr relays where nodes find each other, comma separated ("" to use none)
-  --dht-bootstrap <a,b>    Entry points to the BitTorrent DHT, where nodes also find each other, each as
-                           host:port, comma separated ("" to stay out of the DHT)
-  --iroh-relays <a,b>      iroh relays that help nodes connect, comma separated ("" for direct connections only)
-  --data-dir <dir>         Where the identity key, settings, ledger, receipts and remembered peers are kept
-                           (default: ~/.sidecar); the node also reads blocked-terms.txt, licenses.json and
-                           sanctions.txt from it when it starts, and keeps its wallet and payment records there
+                                it, newcomers get no credit
+  --price-floor <x>             Lowest price asked for a model, as a multiple of its base price
+  --price-ceiling <x>           Highest price demand may push a model to, as a multiple of its base price
+  --max-price <x>               Most this node pays a peer, as a multiple of what the other peers serving
+                                the same model typically ask (or of the price its size suggests)
+  --price-cap-per-million <n>   Most credits this node pays a peer per million tokens, read or written,
+                                whatever the model (e.g. 2000 or 2k)
 
-  Options given here are saved as settings; the Settings page changes the same values. Credit is
-  given in credits, to four decimals at most (0.0001), with k, M, B or T for thousands and up (2k), and
-  kept in base units, 10,000 to a credit. Payment limits are given in the payment token, to its smallest part
-  (0.000001), and kept in those smallest parts.
-  Payments are switched on in the page, or through its API, after the disclosure there is accepted;
-  the RPC URL is set there too, because a command line is visible to every user of the machine.
-  For the same reason an engine's bearer key is given in the environment, never as an option:
-  SIDECAR_ENGINE_KEYS="<engine url>=<key> ..." (pairs separated by spaces) sets the key of each
-  engine named, which must be one of the engines. Each key is sent to its own engine only.`;
+Payments (switched on in the page, after its disclosure is accepted)
+  --payment-facilitator <url>   Who settles the payments received: an x402 facilitator's URL, or "self"
+  --payment-max-per-payment <amount>  Most this node pays at a time, in the payment token (e.g. 0.10)
+  --payment-max-per-day <amount>      Most this node pays in any 24 hours, in the payment token
+
+Network
+  --no-public-network           Stay out of the public network: announce only to this node's private
+                                groups and refuse every peer that is not a member
+  --nostr-relays <a,b>          Nostr relays where nodes find each other ("" to use none)
+  --dht-bootstrap <a,b>         Entry points to the BitTorrent DHT, each host:port ("" to stay out of it)
+  --iroh-relays <a,b>           iroh relays that help nodes connect ("" for direct connections only)
+
+This node's server
+  --port <n>                    Port for the page and the API (default: ${DEFAULT_PORT}; 0 picks a free one)
+  --host <address>              Interface to listen on (default: 127.0.0.1). Beyond loopback, other
+                                machines need the control token the node prints at start
+  --api-listen <host:port>      Also serve the inference API alone, to holders of this node's API keys,
+                                on this address ("" for none). It does not encrypt: put TLS in front of it
+  --data-dir <dir>              Where the identity, settings, ledger, receipts and wallet are kept
+                                (default: ~/.sidecar)
+
+Units and secrets
+  Credit is given in credits, to four decimals at most (0.0001), with k, M, B or T for thousands and
+  up (2k), and kept in base units, 10,000 to a credit. Payment limits are given in the payment token,
+  to its smallest part (0.000001). The RPC URL is set in the page, because a command line is visible
+  to every user of the machine. For the same reason an engine's key is given in the environment:
+  SIDECAR_ENGINE_KEYS="<engine url>=<key> ..." sets the key of each engine named, which must be one
+  of the engines. Each key is sent to its own engine only.`;
 
 // The environment variable that carries engines' keys, and what separates an engine's URL from its key.
 export const ENGINE_KEYS_VARIABLE = 'SIDECAR_ENGINE_KEYS';
@@ -113,7 +120,7 @@ function tokenUnitsFrom(setting, amount) {
 }
 
 // `args` and `env` default to this process's own. `help` is true when the usage was asked for.
-export function readCliOptions({ args = process.argv.slice(2), env = process.env }: { args?: string[]; env?: Record<string, string | undefined> } = {}) {
+export function readStartOptions({ args = process.argv.slice(2), env = process.env }: { args?: string[]; env?: Record<string, string | undefined> } = {}) {
   const { values } = parseArgs({
     args,
     // Every switch also has a --no- form, so a saved choice can be undone from the command line.

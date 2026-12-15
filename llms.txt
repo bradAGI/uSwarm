@@ -17,6 +17,7 @@ Key facts for working with this repository:
 - [Install](https://github.com/bradAGI/uswarm/blob/main/docs/install.md): desktop app and running from source
 - [Engines](https://github.com/bradAGI/uswarm/blob/main/docs/engines.md): supported inference engines and formats
 - [Settings](https://github.com/bradAGI/uswarm/blob/main/docs/settings.md): every setting, its flag and default
+- [Command line](https://github.com/bradAGI/uswarm/blob/main/docs/cli.md): the uswarm commands (start, status, models, chat), their options, output and exit codes
 - [Agent skill](https://github.com/bradAGI/uswarm/blob/main/skills/uswarm/SKILL.md): how a coding agent uses a running node
 
 ## Network and economy

@@ -27,6 +27,11 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - **The desktop shell is split by concern.** `desktop/main.ts` is now only the composition root.
 
 ### Added
+- **The `uswarm` command has commands** ([docs/cli.md](docs/cli.md)):
+  - `start` runs a node, as `uswarm` with only options still does. On a terminal it prints a uSwarm banner and where the page and the APIs are; for programs its first line is still the JSON `ready` object.
+  - `status`, `models` and `chat` ask a running node, through its HTTP API, for its state, its models, or an answer streamed as it arrives (`--url` for another node, `--json` for scripts, `USWARM_CONTROL_TOKEN` for a node that asks for its token).
+  - `version` and `help`, and grouped help for every command.
+  - `package.json` names the command (`bin`), and the installer's `sidecar` command passes these commands through to the configured port.
 - **The whole codebase is TypeScript**:
   - Covers the node, the desktop app, the shared `lib/`, the page and the tests.
   - Uses TypeScript 7.0.

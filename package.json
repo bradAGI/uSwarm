@@ -30,6 +30,9 @@
   },
   "type": "module",
   "main": "src/desktop/main.ts",
+  "bin": {
+    "uswarm": "src/server/cli.ts"
+  },
   "scripts": {
     "start": "node src/server/cli.ts",
     "desktop": "electron .",

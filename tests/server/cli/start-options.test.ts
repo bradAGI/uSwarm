@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_PORT, readCliOptions, USAGE } from '../../../src/server/config/cli-options.ts';
+import { DEFAULT_PORT, readStartOptions, START_USAGE as USAGE } from '../../../src/server/cli/start-options.ts';
 import { InvalidSettingsError } from '../../../src/server/config/settings-store.ts';
 
-const read = (args, env = {}) => readCliOptions({ args, env });
+const read = (args, env = {}) => readStartOptions({ args, env });
 const settingsOf = (args, env = {}) => (read(args, env) as { settings: Record<string, unknown> }).settings;
 
 test('with nothing given, nothing is saved and the defaults are used', () => {
@@ -12,9 +12,9 @@ test('with nothing given, nothing is saved and the defaults are used', () => {
   assert.deepEqual(options, { help: false, dataDir: (options as any).dataDir, port: DEFAULT_PORT, host: '127.0.0.1', settings: {} });
 });
 
-test('--help asks for the usage, which names the real entry point', () => {
+test('--help asks for the usage of start', () => {
   assert.deepEqual(read(['--help']), { help: true });
-  assert.match(USAGE, /^Usage: node src\/server\/cli\.ts/);
+  assert.match(USAGE, /^Usage: uswarm start/);
   assert.doesNotMatch(USAGE, /localhost:8000\/v1/, 'no example engine on the node\'s own port');
 });
 

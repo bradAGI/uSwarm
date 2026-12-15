@@ -80,7 +80,7 @@ Edit these in the app, or pass them when starting a node. In the app, Settings i
 | `pipeline_all_cloud` | (none; GPU Pool) | `false` | Run every layer on your paired machines and none here. Your own machines only |
 | `pipeline_symmetric_access` | (none; GPU Pool) | `true` | Peers that lend layers to a pool may chat with the pooled model through their own node |
 
-`npm start -- --help` lists the remaining options (`--port`, `--host`, `--data-dir`).
+`npm start -- help start` lists every option of `uswarm start`, the remaining ones (`--port`, `--host`, `--data-dir`) included ([The command line](cli.md)).
 
 Earlier versions shared every model except those in `private_models`. A settings file that still has that list keeps its meaning once: the first time the node starts and has asked its engines, every model they list that is not in the old list is put in `shared_models`, the file is rewritten without `private_models`, and one line in the log says how many models stay shared. A model that appears later is private. An engine that cannot be reached at that first start contributes no models, so its models end up private; share them again in the Models list.
 

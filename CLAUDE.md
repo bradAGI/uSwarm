@@ -9,7 +9,7 @@ A change is not done until every place that describes it says the same thing. Up
 | When you change… | Also update |
 |---|---|
 | **An HTTP route, request or response field, status, error or limit** (`src/server/http/`, `src/shared/protocol/protocol.ts`) | `docs/openapi.yaml` (then `npm run docs:api:lint`), `docs/api.md`, the page's client if it calls it (`src/page/node-api/`), its tests (`tests/server/http/`), `CHANGELOG.md` |
-| **A CLI flag, setting or environment variable** (`src/server/cli.ts`, `src/server/config/settings-store.ts`) | the `--help` text, `docs/settings.md`, `docs/server.md` / `docs/install.md` where they show it, `scripts/install.sh` and `docker-compose.yml` if they pass it, `CHANGELOG.md` |
+| **A CLI command, flag, setting or environment variable** (`src/server/cli/`, `src/server/config/settings-store.ts`) | the command's help text, `docs/cli.md`, `docs/settings.md`, `docs/server.md` / `docs/install.md` where they show it, `scripts/install.sh` and `docker-compose.yml` if they pass it, `CHANGELOG.md` |
 | **Exported API** (`startApp`, `NodeFacade`, `src/shared/**` exports, types) | its doc comment, `skills/uswarm/SKILL.md` and `llms.txt` if they describe it, `docs/api.md` samples, the tests that cover it |
 | **A file's place or name** | every import, test, `STATIC_FILES` (for page files), `AGENTS.md`, `docs/` (including the trees in `docs/development.md` and `docs/typescript-migration.md`), `llms.txt`, `src/page/README.md` |
 | **What a user, operator or agent sees** (UI, install, behaviour) | `README.md`, the matching page in `docs/`, `CHANGELOG.md` (Unreleased), `llms.txt` |

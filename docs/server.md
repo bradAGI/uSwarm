@@ -27,6 +27,7 @@ sudoedit /etc/sidecar/sidecar.env
 #   SIDECAR_SHARE="qwen2.5:0.5b"
 #   SIDECAR_NICKNAME="my-server"
 sudo systemctl restart sidecar
+sidecar status                              # engines, models, peers and credit ([The command line](cli.md))
 curl -s http://localhost:8000/v1/models     # "owned_by": "local" are this machine's models
 ```
 

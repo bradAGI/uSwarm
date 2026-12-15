@@ -253,6 +253,16 @@ if [ -r "\$CONFIG" ]; then
   . "\$CONFIG"
   set +a
 fi
+# A command that talks to the running node (uswarm status, models, chat, version, help) gets
+# none of the node's options, only the address of its page; a --url given here still wins.
+case "\${1-}" in
+  status|models|chat)
+    cmd=\$1; shift
+    set -- "\$cmd" --url "http://127.0.0.1:\${SIDECAR_PORT:-8000}" "\$@"
+    exec "$node_path" "$prefix/app/$entry" "\$@" ;;
+  version|help|--help|-h|--version|-v)
+    exec "$node_path" "$prefix/app/$entry" "\$@" ;;
+esac
 # Options given on the command line come last, so they win over the file.
 if [ "\${SIDECAR_IROH_RELAYS+set}" = set ]; then set -- --iroh-relays "\$SIDECAR_IROH_RELAYS" "\$@"; fi
 if [ "\${SIDECAR_NOSTR_RELAYS+set}" = set ]; then set -- --nostr-relays "\$SIDECAR_NOSTR_RELAYS" "\$@"; fi

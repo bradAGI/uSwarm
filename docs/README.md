@@ -51,6 +51,7 @@ Understand peer credits, content moderation, model licensing rules, and optional
 | Guide | Description |
 |---|---|
 | [Local API Reference](api.md) | OpenAI (`/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`) and Anthropic (`/v1/messages`) routes, routing headers, limits, and API keys |
+| [Command Line](cli.md) | The `uswarm` commands: `start`, `status`, `models`, `chat`, `version`, `help`; output, exit codes, and talking to a node elsewhere |
 | [Settings Reference](settings.md) | Every `settings.json` field, CLI flag, default value, and data directory file |
 | [Server Deployment](server.md) | Headless Ubuntu/Linux installer, `systemd` sandbox, remote access, and Windows service setup |
 | [Operator's Guide](OPERATORS.md) | Security boundaries, threat model, legal/licensing considerations, and running public nodes |

@@ -137,7 +137,7 @@ Measured apples-to-apples on the exact same **`2× NVIDIA L4` (`$1.60/hr`, 2 iso
 | **Learn** | [Getting Started](docs/install.md) · [Engines & Formats](docs/engines.md) · [How It Works](docs/how-it-works.md) · [FAQ](docs/faq.md) |
 | **Scale & Network** | [GPU Swarms & Pipelines](docs/pipeline-cluster.md) · [LAN RPC Clusters](docs/cluster.md) · [Discovery & Private Swarms](docs/network.md) · [Peer Routing](docs/choosing-peers.md) |
 | **Ratio & Safety** | [Swarm Ratio & Accounting](docs/economy.md) · [Optional USDC Settlement](docs/payments.md) · [Content Checks & Licenses](docs/safety-and-licenses.md) |
-| **Reference & Ops** | [API Reference](docs/api.md) · [Agent Skill (`SKILL.md`)](skills/uswarm/SKILL.md) · [Settings](docs/settings.md) · [Server Deployment](docs/server.md) · [Operator's Guide](docs/OPERATORS.md) · [Development](docs/development.md) |
+| **Reference & Ops** | [API Reference](docs/api.md) · [Command Line](docs/cli.md) · [Agent Skill (`SKILL.md`)](skills/uswarm/SKILL.md) · [Settings](docs/settings.md) · [Server Deployment](docs/server.md) · [Operator's Guide](docs/OPERATORS.md) · [Development](docs/development.md) |
 
 See [docs/README.md](docs/README.md) for the complete documentation map.
 
