@@ -20,6 +20,7 @@ import { PaymentProvider, remoteFacilitator, selfFacilitator } from '../../../sr
 import { BUNDLED_SNAPSHOT, Denylist, SanctionedAddressError, updateOfacList } from '../../../src/server/payments/denylist.ts';
 import { bindingFor, bindingStatement, chainIdOf, loadOrCreateWallet, loadWallet, readWalletKey, verifyWalletBinding } from '../../../src/server/payments/wallet.ts';
 import { startChain } from '../../support/chain.ts';
+import { absent } from '../../support/requirements.ts';
 import { scratchDir } from '../../support/helpers.ts';
 
 const TIMEOUT_MS = 120_000;
@@ -47,7 +48,7 @@ async function serveJson(t, handle) {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
-describe('payments on a local chain', { timeout: TIMEOUT_MS }, () => {
+describe('payments on a local chain', { timeout: TIMEOUT_MS, skip: await absent('hardhat') }, () => {
   let chain;
   before(async () => { chain = await startChain(); });
   after(() => chain.close());

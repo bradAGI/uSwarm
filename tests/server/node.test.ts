@@ -21,8 +21,9 @@ import { modelIdOf } from '../../src/server/engines/engine-registry.ts';
 import { startApp } from '../../src/server/app.ts';
 import { loadOrCreateIdentity } from '../../src/server/network/load-or-create-identity.ts';
 import { DEFAULT_SETTINGS, MAX_SHARED_MODELS } from '../../src/server/config/settings-store.ts';
-import { ALONE, CHAT, untimed, ENGINES, chatRequest, idOf, offering, pinned, promptTokensRead, publicly, replyOf, MODEL, MODEL_FINGERPRINT, MODEL_ID, ON_APPLE_SILICON, ROOT, joinAsPeer, openStream, request, pushedStateWhen, rewrittenGguf, scratchDir, settled, sha256OfFile, sharing, startChatlessEngine, startDht, startKeyedEngine, startOneAtATimeEngine, startNode, startNodeProcess, startRelay, startUnsteadyEngine, startUntil, startUsagelessEngine, stateWhen, tokenPriced, TOKEN_MAX_PRICE, TOKEN_PRICE, writtenGguf } from '../support/helpers.ts';
+import { ALONE, CHAT, untimed, ENGINES, llamaServerOrStandIn, chatRequest, idOf, offering, pinned, promptTokensRead, publicly, replyOf, MODEL, MODEL_FINGERPRINT, MODEL_ID, ON_APPLE_SILICON, ROOT, joinAsPeer, openStream, request, pushedStateWhen, rewrittenGguf, scratchDir, settled, sha256OfFile, sharing, startChatlessEngine, startDht, startKeyedEngine, startOneAtATimeEngine, startNode, startNodeProcess, startRelay, startUnsteadyEngine, startUntil, startUsagelessEngine, stateWhen, tokenPriced, TOKEN_MAX_PRICE, TOKEN_PRICE, writtenGguf } from '../support/helpers.ts';
 import { newIdentity, signedReceipt } from '../support/receipt-fixtures.ts';
+import { absent } from '../support/requirements.ts';
 
 const TIMEOUT_MS = 300_000;
 // Requests sent at once, enough that some are still being served when others arrive.
@@ -77,7 +78,7 @@ async function streamedReply(node, body) {
 }
 
 for (const [name, startEngine] of Object.entries(ENGINES)) {
-  const skip = name === 'mlx' && !ON_APPLE_SILICON && 'MLX runs only on Apple Silicon';
+  const skip = name === 'mlx' ? !ON_APPLE_SILICON && 'MLX runs only on Apple Silicon' : await absent('llama-server');
   test(`a node answers a chat from ${name} and lists its model`, { timeout: TIMEOUT_MS, skip }, async t => {
     const engine = await startEngine(t);
     const node = await startNode(t, { ...ALONE, engines: [engine.url] });
@@ -117,7 +118,7 @@ for (const [name, startEngine] of Object.entries(ENGINES)) {
 }
 
 test('a node without the model is answered by a peer at its posted price, both book the same credits, and the provider\'s limits hold under a burst', { timeout: TIMEOUT_MS }, async t => {
-  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
+  const [engine, relay] = await Promise.all([llamaServerOrStandIn(t), startRelay(t)]);
   const swarm = { ...ALONE, nostr_relays: [relay.url] };
   const providerDir = await scratchDir();
   const provider = await startNode(t, { ...swarm, ...sharing(engine), nickname: 'provider' }, providerDir);
@@ -334,7 +335,7 @@ test('a node without the model is answered by a peer at its posted price, both b
 });
 
 test('a peer request that fails the content check is refused before any engine reads it, books nothing, and is taken to the next provider', { timeout: TIMEOUT_MS }, async t => {
-  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
+  const [engine, relay] = await Promise.all([llamaServerOrStandIn(t), startRelay(t)]);
   const swarm = { ...ALONE, nostr_relays: [relay.url] };
   const strictDir = await scratchDir();
   await writeFile(join(strictDir, 'blocked-terms.txt'), '# The owner\'s own list.\nquokka\n');
@@ -464,7 +465,7 @@ test('a lone provider is held to the price the active size it claims suggests an
 });
 
 test('a provider that claims a larger model than the one others also serve is held to what the others ask', { timeout: TIMEOUT_MS }, async t => {
-  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
+  const [engine, relay] = await Promise.all([llamaServerOrStandIn(t), startRelay(t)]);
   const swarm = { ...ALONE, nostr_relays: [relay.url], price_floor: 1, price_ceiling: 1 };
   const honest = await Promise.all(['one', 'two'].map(nickname => startNode(t, { ...swarm, ...sharing(engine), nickname })));
   const consumer = await startNode(t, { ...swarm, max_price: DEFAULT_SETTINGS.max_price });
@@ -507,7 +508,7 @@ test('a provider that claims a larger model than the one others also serve is he
 });
 
 test('each model shows what peers typically ask for it, and a price far above that is marked', { timeout: TIMEOUT_MS }, async t => {
-  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
+  const [engine, relay] = await Promise.all([llamaServerOrStandIn(t), startRelay(t)]);
   const swarm = { ...ALONE, nostr_relays: [relay.url] };
   const provider = (nickname, multiple) =>
     startNode(t, { ...swarm, ...sharing(engine), nickname, price_floor: multiple, price_ceiling: multiple });
@@ -541,9 +542,9 @@ test('a model is shared and sold by the license its file declares, until its own
     rewrittenGguf(MODEL, join(files, 'permissive.gguf'), { 'general.license': 'apache-2.0' }),
   ]);
   const [kept, open, silent, relay] = await Promise.all([
-    ENGINES['llama-server'](t, research, { alias: 'research-stories' } as any),
-    ENGINES['llama-server'](t, permissive, { alias: 'open-stories' } as any),
-    ENGINES['llama-server'](t, MODEL, { alias: 'silent-stories' } as any),
+    llamaServerOrStandIn(t, research, { alias: 'research-stories' } as any),
+    llamaServerOrStandIn(t, permissive, { alias: 'open-stories' } as any),
+    llamaServerOrStandIn(t, MODEL, { alias: 'silent-stories' } as any),
     startRelay(t),
   ]);
   const swarm = { ...ALONE, nostr_relays: [relay.url] };
@@ -627,7 +628,7 @@ test('the activity export writes credit as exact decimal credits, from one base 
 });
 
 test('settings apply at once, survive a restart, and bad ones change nothing', { timeout: TIMEOUT_MS }, async t => {
-  const engine = await ENGINES['llama-server'](t);
+  const engine = await llamaServerOrStandIn(t);
   const dataDir = await scratchDir();
   const node = await startNode(t, ALONE, dataDir);
   assert.equal((await request(node, 'POST', '/v1/chat/completions', CHAT)).status, 400);
@@ -716,7 +717,7 @@ async function linkTo(peer, node) {
 const missing = path => assert.rejects(stat(path), { code: 'ENOENT' });
 
 test('a provider tells each peer how much it may spend there, and a request refused for lack of credit says how long a reply that credit holds', { timeout: TIMEOUT_MS }, async t => {
-  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
+  const [engine, relay] = await Promise.all([llamaServerOrStandIn(t), startRelay(t)]);
   const provider = await startNode(t, { ...pinned(relay), ...sharing(engine), idle_seeding: false, nickname: 'provider' });
   const consumer = await startNode(t, pinned(relay));
   await offering(consumer, provider);
@@ -744,7 +745,7 @@ test('a provider tells each peer how much it may spend there, and a request refu
 });
 
 test('a model is offered and billed at the price its owner set, demand moves it as any price, and it survives a restart', { timeout: TIMEOUT_MS }, async t => {
-  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
+  const [engine, relay] = await Promise.all([llamaServerOrStandIn(t), startRelay(t)]);
   // Its owner asks more for writing than the model's size says and leaves reading at what it says:
   // within what a buyer pays where nobody else serves it.
   const suggested = suggestedPrice((await stat(MODEL)).size);
@@ -842,7 +843,7 @@ test('a mixture-of-experts model is priced, advertised and bought by the part of
 });
 
 test('credit earned by serving one peer is honored by a peer of that peer, a stranger gets only the newcomer allowance, and both survive a restart', { timeout: TIMEOUT_MS }, async t => {
-  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
+  const [engine, relay] = await Promise.all([llamaServerOrStandIn(t), startRelay(t)]);
   const swarm = { ...pinned(relay), engines: [engine.url], ...tokenPriced(engine) };
   const modelId = MODEL_ID;
   const price = MODEL_PRICE;
@@ -915,7 +916,7 @@ test('credit earned by serving one peer is honored by a peer of that peer, a str
 });
 
 test('standing earned once is honored by each provider only up to its cap at a time, and what was spent with one counts with the other once its receipt arrives', { timeout: TIMEOUT_MS }, async t => {
-  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
+  const [engine, relay] = await Promise.all([llamaServerOrStandIn(t), startRelay(t)]);
   const swarm = { ...pinned(relay), engines: [engine.url], ...tokenPriced(engine) };
   const modelId = MODEL_ID;
   const kept = { shared_models: [], public_override: [engine.model] };
@@ -978,7 +979,7 @@ test('standing earned once is honored by each provider only up to its cap at a t
 });
 
 test('receipts that colluding peers sign for each other buy them no credit, and hostile receipt traffic is bounded and stores nothing invalid', { timeout: TIMEOUT_MS }, async t => {
-  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
+  const [engine, relay] = await Promise.all([llamaServerOrStandIn(t), startRelay(t)]);
   const allowance = 1;
   const honestDir = await scratchDir();
   const honest = await startNode(t, { ...pinned(relay), ...sharing(engine), newcomer_credit: allowance, idle_seeding: false }, honestDir);
@@ -1047,7 +1048,7 @@ test('receipts that colluding peers sign for each other buy them no credit, and 
 });
 
 test('a peer that keeps taking replies without signing their receipts is served a stated number of times and then refused', { timeout: TIMEOUT_MS }, async t => {
-  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
+  const [engine, relay] = await Promise.all([llamaServerOrStandIn(t), startRelay(t)]);
   const providerDir = await scratchDir();
   const provider = await startNode(t, { ...pinned(relay), ...sharing(engine) }, providerDir, { countersignTimeoutMs: 500 });
   const taker = await joinAsPeer(t, relay.url);
@@ -1308,8 +1309,9 @@ test('peers pass each other on: two nodes that each know only a third end up con
   assert.deepEqual(Object.values(await readJson(join(dirs.a, 'peers.json'))).map((peer: any) => peer.peer_id).sort(), [b.peerId, c.peerId].sort());
 });
 
-test('how a provider answered survives the asking node\'s restart, and still decides whom it asks first', { timeout: TIMEOUT_MS }, async t => {
-  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
+// Read after a graceful stop, which a process on Windows cannot be given.
+test('how a provider answered survives the asking node\'s restart, and still decides whom it asks first', { timeout: TIMEOUT_MS, skip: await absent('posix') }, async t => {
+  const [engine, relay] = await Promise.all([llamaServerOrStandIn(t), startRelay(t)]);
   // Dearer than the provider that comes later, so only what the consumer learned of it can put it
   // first. A tenth dearer and not more: a clean record against none counts 21/22 to 1/2 in the
   // balanced score, and that must outweigh the price at any measured speed (the fixture's, timed
@@ -1412,7 +1414,7 @@ test('the local server answers only local, well-formed requests for what it publ
 });
 
 test('engines running on this machine are found, and other Sidecar nodes are not mistaken for one', { timeout: TIMEOUT_MS }, async t => {
-  const engine = await ENGINES['llama-server'](t);
+  const engine = await llamaServerOrStandIn(t);
   const node = await startNode(t, { ...ALONE, engines: [engine.url] });
   const candidates = [
     { name: 'running', url: engine.url },
@@ -1447,7 +1449,7 @@ async function paddedModel() {
 
 test('a model is offered under its name while its file is being read and under its fingerprint from then on, and a request on its way across the change is still served', { timeout: TIMEOUT_MS }, async t => {
   const path = await paddedModel();
-  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t, path, { alias: 'stories' } as any), startRelay(t)]);
+  const [engine, relay] = await Promise.all([llamaServerOrStandIn(t, path, { alias: 'stories' } as any), startRelay(t)]);
   const asker = await joinAsPeer(t, relay.url);
   const dataDir = await scratchDir();
   const settings = { ...pinned(relay), ...sharing(engine) };
@@ -1490,11 +1492,11 @@ test('a model is offered under its name while its file is being read and under i
 test('nodes that hold the same file under different names serve one model, another file under the same name is another model, and a model nobody fingerprinted never passes for either', { timeout: TIMEOUT_MS }, async t => {
   const otherFile = await rewrittenGguf(MODEL, join(await scratchDir(), 'other.gguf'), { 'general.description': 'The same tensors under another header' });
   const [byPath, byAlias, unread, other, relay] = await Promise.all([
-    ENGINES['llama-server'](t),
-    ENGINES['llama-server'](t, MODEL, { alias: 'stories' } as any),
+    llamaServerOrStandIn(t),
+    llamaServerOrStandIn(t, MODEL, { alias: 'stories' } as any),
     // An engine started on a relative path gives this node no file to read, as LM Studio and remote engines give none.
-    ENGINES['llama-server'](t, relative(process.cwd(), MODEL), { alias: 'stories' } as any),
-    ENGINES['llama-server'](t, otherFile, { alias: 'stories' } as any),
+    llamaServerOrStandIn(t, relative(process.cwd(), MODEL), { alias: 'stories' } as any),
+    llamaServerOrStandIn(t, otherFile, { alias: 'stories' } as any),
     startRelay(t),
   ]);
   const serving = (engine, nickname) => startNode(t, { ...pinned(relay), ...sharing(engine), nickname });
@@ -1546,7 +1548,7 @@ test('nodes that hold the same file under different names serve one model, anoth
 });
 
 test('a model that cannot chat is found out when its owner shares it, never before, and is not offered to peers', { timeout: TIMEOUT_MS }, async t => {
-  const [engine, speech, relay] = await Promise.all([ENGINES['llama-server'](t), startChatlessEngine(t), startRelay(t)]);
+  const [engine, speech, relay] = await Promise.all([llamaServerOrStandIn(t), startChatlessEngine(t), startRelay(t)]);
   const swarm = { ...ALONE, nostr_relays: [relay.url] };
   const dataDir = await scratchDir();
   const provider = await startNode(t, { ...swarm, engines: [engine.url, speech.url] }, dataDir);
@@ -1596,7 +1598,7 @@ test('a shared model whose engine could not answer yet is asked again until it d
 
 test('models start private, and a node that shared every model before sharing was a choice keeps sharing exactly those', { timeout: TIMEOUT_MS }, async t => {
   const [first, second, later, relay] = await Promise.all([
-    ENGINES['llama-server'](t), ENGINES['llama-server'](t, MODEL, { alias: 'kept-stories' } as any), ENGINES['llama-server'](t, MODEL, { alias: 'later-stories' } as any), startRelay(t),
+    llamaServerOrStandIn(t), llamaServerOrStandIn(t, MODEL, { alias: 'kept-stories' } as any), llamaServerOrStandIn(t, MODEL, { alias: 'later-stories' } as any), startRelay(t),
   ]);
   const swarm = { ...ALONE, nostr_relays: [relay.url] };
   const chosen = node => Object.fromEntries(node.sidecar.state().engines.flatMap(engine => engine.models).map(model => [model.name, [model.share_requested, model.shared]]));
@@ -1629,7 +1631,7 @@ test('models start private, and a node that shared every model before sharing wa
 
 test('an owner who has new models shared gets each one shared the first time an engine lists it, when its license allows', { timeout: TIMEOUT_MS }, async t => {
   const [first, allowed, unstated] = await Promise.all([
-    ENGINES['llama-server'](t), ENGINES['llama-server'](t, MODEL, { alias: 'allowed-stories' } as any), ENGINES['llama-server'](t, MODEL, { alias: 'unstated-stories' } as any),
+    llamaServerOrStandIn(t), llamaServerOrStandIn(t, MODEL, { alias: 'allowed-stories' } as any), llamaServerOrStandIn(t, MODEL, { alias: 'unstated-stories' } as any),
   ]);
   const dataDir = await scratchDir();
   // The fixture declares no license: the owner states terms that allow sharing for two of its names.
@@ -1656,7 +1658,7 @@ test('an owner who has new models shared gets each one shared the first time an 
 });
 
 test('an owner whose copy no peer serves is told when enough peers serve another copy that goes by the same name', { timeout: TIMEOUT_MS }, async t => {
-  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
+  const [engine, relay] = await Promise.all([llamaServerOrStandIn(t), startRelay(t)]);
   const node = await startNode(t, { ...pinned(relay), ...sharing(engine) });
   const own = () => node.sidecar.state().engines[0].models[0];
   const { facts: { declared_name } } = own();
@@ -1686,7 +1688,7 @@ test('an owner whose copy no peer serves is told when enough peers serve another
 });
 
 test('BitTorrent idle seeding serves public peers past their credit limit while idle and enforces ratio limits under load', { timeout: TIMEOUT_MS }, async t => {
-  const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
+  const [engine, relay] = await Promise.all([llamaServerOrStandIn(t), startRelay(t)]);
   // Provider has default idle_seeding: true and a tiny newcomer_credit (1 base unit, far below any request cost).
   const provider = await startNode(t, { ...pinned(relay), ...sharing(engine), newcomer_credit: 1, max_concurrent: 2, nickname: 'seeder' });
   const consumer = await startNode(t, { ...pinned(relay), nickname: 'leecher' });

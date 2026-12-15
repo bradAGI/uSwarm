@@ -24,6 +24,7 @@ import { RememberedPeers } from '../../src/server/network/remembered-peers.ts';
 import { DEFAULT_SETTINGS } from '../../src/server/config/settings-store.ts';
 import { joinSwarm } from '../../src/server/network/swarm.ts';
 import { perToken } from './receipt-fixtures.ts';
+import { requirement } from './requirements.ts';
 import './test-engines.ts';
 
 // The repository's root, without a trailing separator: Windows would read a trailing backslash
@@ -220,6 +221,21 @@ export const ENGINES = {
   },
 };
 
+// An engine that serves a GGUF file the way llama-server presents it, without running it
+// (tests/support/engines/gguf-engine.ts). Takes what ENGINES['llama-server'] takes, of whose
+// `options` it reads only `--embedding`, and resolves to the same { url, model }.
+export async function startGgufEngine(t, model = MODEL, { alias, options = [] }: { alias?: string, options?: string[] } = {}) {
+  const { line } = await startUntil(t, process.execPath, [join(ROOT, 'tests/support/engines/gguf-engine.ts'), model, alias ?? '', ...options], 'stdout', '');
+  return { url: `http://127.0.0.1:${line.trim()}/v1`, model: alias ?? model };
+}
+
+// llama-server where it is installed, else the engine above, for a test that needs an engine
+// serving a GGUF file and nothing particular to llama.cpp: where llama-server is there, the test
+// runs against it as it always did.
+export async function llamaServerOrStandIn(t, model = MODEL, options: { alias?: string, options?: string[] } = {}) {
+  return await requirement('llama-server') ? ENGINES['llama-server'](t, model, options) : startGgufEngine(t, model, options);
+}
+
 // llama-server as a router over the GGUF files in `modelsDir` (an absolute path): it loads a
 // model at its first request and can be told to unload it. Resolves to { url, model, unload() },
 // `model` being the name it lists the first file under.
@@ -368,6 +384,8 @@ export async function pushedStateWhen(node, accept) {
     const events = (pending + chunk).split('\n\n');
     pending = events.pop();
     for (const event of events) {
+      // The state comes as unnamed events; a named one (`event: peer.connected`) is something that happened.
+      if (!event.startsWith('data: ')) continue;
       const state = JSON.parse(event.slice('data: '.length));
       if (accept(state)) return state;
     }

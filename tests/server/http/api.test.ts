@@ -15,7 +15,7 @@ import { TOKEN_DECIMALS, fromBaseUnits } from '../../../src/shared/economy/money
 import { cost } from '../../../src/shared/economy/pricing.ts';
 import { CAPABILITY_REFUSAL, IMAGES_REFUSAL, Reply } from '../../../src/shared/protocol/protocol.ts';
 import { MAX_IMAGES, MAX_IMAGE_BYTES, inferenceRequest } from '../../../src/shared/protocol/inference-request.ts';
-import { ALONE, ENGINES, MODEL, MODEL_ID, ON_APPLE_SILICON, joinAsPeer, request, scratchDir, sharing, startNode, startRelay, stateWhen } from '../../support/helpers.ts';
+import { ALONE, ENGINES, llamaServerOrStandIn, MODEL, MODEL_ID, ON_APPLE_SILICON, joinAsPeer, request, scratchDir, sharing, startNode, startRelay, stateWhen } from '../../support/helpers.ts';
 
 const TIMEOUT_MS = 600_000;
 // A price as OpenRouter's `provider.max_price` takes it: numbers per million tokens, each 1 a million credits.
@@ -219,7 +219,7 @@ function sameVectors(actual, expected, what) {
 }
 
 test('embeddings come back the same from the node\'s engine and from a peer, in floats or base64, billed as prompt tokens', { timeout: TIMEOUT_MS }, async t => {
-  const engine = await ENGINES['llama-server'](t, MODEL, { options: ['--embedding', '--pooling', 'mean'] });
+  const engine = await llamaServerOrStandIn(t, MODEL, { options: ['--embedding', '--pooling', 'mean'] });
   const nodes = await pair(t, engine);
   const input = ['Once upon a time', 'there was a little dog'];
   const [listed] = (await openai(nodes.consumer).models.list()).data;
@@ -252,7 +252,7 @@ test('embeddings come back the same from the node\'s engine and from a peer, in 
 });
 
 test('both SDKs pass OpenRouter\'s routing fields and fallback models through, refuse the ones the node cannot honor, and are told who answered and how fast', { timeout: TIMEOUT_MS }, async t => {
-  const engine = await ENGINES['llama-server'](t);
+  const engine = await llamaServerOrStandIn(t);
   const nodes = await pair(t, engine);
   const providerId = nodes.provider.sidecar.peerId;
   // The SDKs send fields they do not know as they are. The first model is served by nobody, so the
@@ -297,7 +297,7 @@ test('both SDKs pass OpenRouter\'s routing fields and fallback models through, r
 });
 
 test('a provider refuses what its model cannot do with a typed refusal, and the asker never sends what no provider offers', { timeout: TIMEOUT_MS }, async t => {
-  const engine = await ENGINES['llama-server'](t);
+  const engine = await llamaServerOrStandIn(t);
   const relay = await startRelay(t);
   const provider = await startNode(t, { ...ALONE, nostr_relays: [relay.url], ...sharing(engine) });
   const consumer = await startNode(t, { ...ALONE, nostr_relays: [relay.url] });

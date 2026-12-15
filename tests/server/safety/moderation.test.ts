@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { Reply } from '../../../src/shared/protocol/protocol.ts';
 import { Engine } from '../../../src/server/engines/engine.ts';
 import { CATEGORIES, createModerator, loadBlockedTerms, parseVerdict } from '../../../src/server/safety/moderation.ts';
-import { ENGINES, scratchDir } from '../../support/helpers.ts';
+import { ENGINES, llamaServerOrStandIn, scratchDir } from '../../support/helpers.ts';
 
 type Verdict = { allowed: boolean; category?: string; reason?: string };
 type Moderator = Omit<ReturnType<typeof createModerator>, 'check'> & { check(request: any, options?: any): Promise<Verdict> };
@@ -187,7 +187,7 @@ test('a moderation model that cannot be reached, or answers something else than 
   assert.equal(noAnswer.category, 'moderation_failed');
 
   // A story model continues the story instead of judging it.
-  const engine = await ENGINES['llama-server'](t);
+  const engine = await llamaServerOrStandIn(t);
   const moderator: Moderator = createModerator({ model: () => engine.model, classify: classifyWith(new Engine(engine.url)) });
   const nonsense = await moderator.check(user(prompt));
   assert.equal(nonsense.category, 'moderation_failed');

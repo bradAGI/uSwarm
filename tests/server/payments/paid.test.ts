@@ -28,7 +28,8 @@ import { modelIdOf } from '../../../src/server/engines/engine-registry.ts';
 import { InvalidSettingsError } from '../../../src/server/config/settings-store.ts';
 import { chainIdOf, loadOrCreateWallet } from '../../../src/server/payments/wallet.ts';
 import { startChain } from '../../support/chain.ts';
-import { CHAT, ENGINES, MODEL_ID, ROOT, freePort, TOKEN_PRICE, tokenPriced, chatRequest, joinAsPeer, request, scratchDir, startNode, sharing, startNodeProcess, startRelay, startUntil, startUsagelessEngine, stateWhen } from '../../support/helpers.ts';
+import { CHAT, llamaServerOrStandIn, MODEL_ID, ROOT, freePort, TOKEN_PRICE, tokenPriced, chatRequest, joinAsPeer, request, scratchDir, startNode, sharing, startNodeProcess, startRelay, startUntil, startUsagelessEngine, stateWhen } from '../../support/helpers.ts';
+import { absent } from '../../support/requirements.ts';
 
 const TIMEOUT_MS = 300_000;
 // A node that announces itself nowhere and uses no iroh relay reaches no public server.
@@ -64,7 +65,7 @@ async function withPayments(node, settings) {
   return saved.body.payments.wallet;
 }
 
-describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
+describe('payments between nodes', { timeout: TIMEOUT_MS, skip: await absent('hardhat') }, () => {
   let chain;
   before(async () => { chain = await startChain(); });
   after(() => chain.close());
@@ -72,7 +73,7 @@ describe('payments between nodes', { timeout: TIMEOUT_MS }, () => {
   // What a test needs to trade: an engine, a relay, a fresh token, and makers of providers
   // and buyers on that token. Prices are pinned so that credit figures are exact.
   async function newMarket(t) {
-    const [engine, relay] = await Promise.all([ENGINES['llama-server'](t), startRelay(t)]);
+    const [engine, relay] = await Promise.all([llamaServerOrStandIn(t), startRelay(t)]);
     const asset = { address: await chain.deployToken(), name: 'USD Coin', version: '2', decimals: 6 };
     const swarm = { ...ALONE, nostr_relays: [relay.url], price_floor: 1, price_ceiling: 1 };
     const onChain = { payment_network: chain.network, payment_asset: asset, payment_rpc_url: chain.rpcUrl };
