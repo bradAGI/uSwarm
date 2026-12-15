@@ -57,7 +57,7 @@ async function run() {
       installUpdate: () => shutdown?.installUpdate(),
     }),
   });
-  const { sidecar: facade } = node;
+  const { facade } = node;
   // Each is one of powerMonitor's events; its typings take one event name per overload, not a union.
   for (const event of POWER_EVENTS) powerMonitor.on(event as any, () => facade.shellChanged());
   updates.on('changed', () => facade.shellChanged());

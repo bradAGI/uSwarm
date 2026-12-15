@@ -35,6 +35,7 @@ import { SharingGate } from './network/sharing-gate.ts';
 import { NodeFacade } from './facade/node-facade.ts';
 import { SpotChecks } from './economy/spot-checks.ts';
 import { Starter } from './engines/starter.ts';
+import type { NodeShell } from './system/node-shell.ts';
 
 // Enough for any supported verdict; a safety model answers in a few tokens.
 const VERDICT_TOKENS = 16;
@@ -49,14 +50,8 @@ const MODERATION_TIMEOUT_MS = 30_000;
 // `paymentConfirmationMs` (how long the chain has to show a payment a provider reported) and
 // `sanctionsRefreshMs` (how often the sanctions list is fetched afresh) are the node's own
 // defaults unless given. `shell` is what a desktop app around the node offers it, and is
-// absent for a node on its own:
-//   version           the app's version
-//   idleSeconds()     how long keyboard and mouse have been untouched
-//   onBattery()       whether the machine runs on its battery
-//   updates()         { status, version } of the app's own updater
-//   setLoginItem(on)  registers the app to start at login; absent where that cannot be done
-// The shell calls `sidecar.shellChanged()` when any of what it reports may have changed.
-// Resolves to { sidecar, url, close }.
+// absent for a node on its own (src/server/system/node-shell.ts).
+// Resolves to a StartedApp.
 // What `startApp` takes. Every part but `dataDir` and `port` is optional.
 export interface StartAppOptions {
   dataDir: string;
@@ -65,18 +60,32 @@ export interface StartAppOptions {
   settings?: Record<string, unknown>;
   ollamaUrl?: string;
   hubUrl?: string;
-  hubCache?: any;
+  // Where Hugging Face's cache of model snapshots is looked for (default: HF_HUB_CACHE or ~/.cache/huggingface/hub).
+  hubCache?: string;
   replyInactivityMs?: number;
   countersignTimeoutMs?: number;
   loadedCheckMs?: number;
   paymentConfirmationMs?: number;
   sanctionsRefreshMs?: number;
-  pipelineWorkerCommand?: any;
+  // The command that runs a pipeline stage worker, as [program, ...args]; by default it is found or installed.
+  pipelineWorkerCommand?: string[] | null;
   hfCacheDir?: string;
-  shell?: any;
+  shell?: NodeShell | null;
 }
 
-export async function startApp({ dataDir, port, host = '127.0.0.1', settings: initial = {}, ollamaUrl = OLLAMA_URL, hubUrl = HUB_URL, hubCache, replyInactivityMs, countersignTimeoutMs, loadedCheckMs, paymentConfirmationMs, sanctionsRefreshMs, pipelineWorkerCommand = null, hfCacheDir, shell = null }: StartAppOptions) {
+// What `startApp` resolves to.
+export interface StartedApp {
+  // The node, as its HTTP routes and the desktop app use it.
+  facade: NodeFacade;
+  /** @deprecated The same object as `facade`, under the project's old name. */
+  sidecar: NodeFacade;
+  // The page's address, on localhost.
+  url: string;
+  // Stops the node. Safe to call more than once: every caller waits for the same shutdown.
+  close(): Promise<void>;
+}
+
+export async function startApp({ dataDir, port, host = '127.0.0.1', settings: initial = {}, ollamaUrl = OLLAMA_URL, hubUrl = HUB_URL, hubCache, replyInactivityMs, countersignTimeoutMs, loadedCheckMs, paymentConfirmationMs, sanctionsRefreshMs, pipelineWorkerCommand = null, hfCacheDir, shell = null }: StartAppOptions): Promise<StartedApp> {
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
   const identity = await loadOrCreateIdentity(join(dataDir, 'identity.json'));
   const settings = await SettingsStore.open(join(dataDir, 'settings.json'), { secretBox: shell?.secretBox ?? null });
@@ -182,22 +191,22 @@ export async function startApp({ dataDir, port, host = '127.0.0.1', settings: in
         library.scan().catch(e => console.error('[library] could not rescan after PirateFace download:', e)),
         managedEngine.refresh().catch(e => console.error('[managed-engine] could not rescan after PirateFace download:', e)),
       ]);
-      if (dl?.model_id && dl?.path && sidecar) {
-        await sidecar.onDownloadCompleted(dl).catch(e => console.error('[managed-engine] auto-start after BitTorrent failed:', e));
+      if (dl?.model_id && dl?.path && facade) {
+        await facade.onDownloadCompleted(dl).catch(e => console.error('[managed-engine] auto-start after BitTorrent failed:', e));
       }
     },
   });
   await pirateface.init();
   const apiKeys = await ApiKeys.open(join(dataDir, 'api-keys.json'));
-  // The sidecar is made before its keyed server, which answers through it.
-  let sidecar = null;
-  const keyListener = new KeyListener(() => createKeyServer(sidecar));
-  sidecar = new NodeFacade({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, pipeline, groups, loaded, apiKeys, keyListener, transfers, library, managedEngine, pirateface, hubUrl, shell });
+  // The facade is made before its keyed server, which answers through it.
+  let facade = null;
+  const keyListener = new KeyListener(() => createKeyServer(facade));
+  facade = new NodeFacade({ identity, settings, accounting, registry, network, moderator, licenses, starter, sharing, cashier, cluster, pipeline, groups, loaded, apiKeys, keyListener, transfers, library, managedEngine, pirateface, hubUrl, shell });
 
   // A fingerprint that took time to work out changes the model's id, and a license that was looked up
   // changes what may be shared and sold; peers and the page are then told.
   const reidentify = () => Promise.all([
-    sidecar.refreshEngines().catch(e => console.error('[models] could not refresh engines:', e)),
+    facade.refreshEngines().catch(e => console.error('[models] could not refresh engines:', e)),
     library.scan().catch(e => console.error('[library] could not scan models folder:', e)),
   ]);
   const completedDownloads = new Set();
@@ -213,20 +222,20 @@ export async function startApp({ dataDir, port, host = '127.0.0.1', settings: in
       library.scan().catch(e => console.error('[library] could not rescan after download:', e));
       managedEngine.refresh().catch(e => console.error('[managed-engine] could not rescan after download:', e));
       for (const dl of newlyCompleted) {
-        sidecar.onDownloadCompleted(dl).catch(e => console.error('[managed-engine] auto-start failed:', e));
+        facade.onDownloadCompleted(dl).catch(e => console.error('[managed-engine] auto-start failed:', e));
       }
     }
   };
-  const syncBitTorrentSeeds = () => sidecar.syncBitTorrentSeeds();
+  const syncBitTorrentSeeds = () => facade.syncBitTorrentSeeds();
   const onLibraryChanged = () => {
     managedEngine.refresh().catch(() => {});
     network.republish();
     syncBitTorrentSeeds();
-    sidecar.emit('changed');
+    facade.emit('changed');
   };
   // Beyond loopback, the page and the control API need the token kept in the data directory.
   const controlToken = isLoopbackAddress(host) ? null : await loadOrCreateControlToken(join(dataDir, 'control-token'));
-  const server = createHttpServer(sidecar, { controlToken });
+  const server = createHttpServer(facade, { controlToken });
   let closing = null;
   const shutDown = async () => {
     facts.off('changed', reidentify);
@@ -237,7 +246,7 @@ export async function startApp({ dataDir, port, host = '127.0.0.1', settings: in
       server.closeAllConnections();
       await new Promise(resolve => server.close(resolve));
     }
-    await sidecar.stop();
+    await facade.stop();
     // The process may exit as soon as this resolves.
     await Promise.allSettled([pirateface.close(), transfers.close(), accounting.close(), memory.close(), apiKeys.close(), cashier.close(), spotChecks.close(), groups.close()]);
   };
@@ -246,7 +255,7 @@ export async function startApp({ dataDir, port, host = '127.0.0.1', settings: in
     transfers.on('changed', onTransferChanged);
     library.on('changed', onLibraryChanged);
     await network.start();
-    await Promise.all([sidecar.refreshEngines(), library.scan(), managedEngine.refresh()]);
+    await Promise.all([facade.refreshEngines(), library.scan(), managedEngine.refresh()]);
     if (settings.get('dht_bootstrap').length > 0) {
       if (!settings.get('privacy_relay_only')) pirateface.startBackgroundCrawl();
       pirateface.syncIndex().then(() => {
@@ -271,9 +280,9 @@ export async function startApp({ dataDir, port, host = '127.0.0.1', settings: in
     throw e;
   }
   return {
-    sidecar,
+    facade,
+    sidecar: facade,
     url: `http://localhost:${(server.address() as AddressInfo).port}`,
-    // Safe to call more than once: every caller waits for the same shutdown.
     close: () => (closing ??= shutDown()),
   };
 }

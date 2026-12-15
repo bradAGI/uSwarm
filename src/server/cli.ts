@@ -28,7 +28,7 @@ async function main() {
   node = await startApp(options);
   if (stopping) return stop();
   // One JSON object on the first line, so a program that starts the node can find it.
-  console.log(JSON.stringify({ event: 'ready', peer_id: node.sidecar.peerId, url: node.url }));
+  console.log(JSON.stringify({ event: 'ready', peer_id: node.facade.peerId, url: node.url }));
   console.log(`µSwarm is running. Open ${node.url}`);
 }
 

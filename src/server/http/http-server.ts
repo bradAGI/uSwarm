@@ -242,7 +242,7 @@ async function answerInference(infer, request, response, translate, anthropicEve
 // model is to be offered to peers once it is there. Nothing is sent before the first progress,
 // so a download that cannot begin is answered with an ordinary error status. A client that
 // hangs up cancels its download.
-async function streamStarterPull(sidecar, request, response) {
+async function streamStarterPull(facade, request, response) {
   const { model, share } = await readJson(request);
   if (share !== undefined && typeof share !== 'boolean') throw new HttpError(400, 'share must be true or false');
   const client = new AbortController();
@@ -254,7 +254,7 @@ async function streamStarterPull(sidecar, request, response) {
   };
   let ending;
   try {
-    ending = { outcome: await sidecar.pullStarterModel(model, { share: share === true, onProgress: send, signal: client.signal }) };
+    ending = { outcome: await facade.pullStarterModel(model, { share: share === true, onProgress: send, signal: client.signal }) };
   } catch (e) {
     if (!(e instanceof StarterError) || !response.headersSent) throw e;
     ending = { error: { message: e.message } };
@@ -270,7 +270,7 @@ function sendJson(response, status, body) {
 
 // One shared SSE broadcaster per HTTP server: coalesces bursts, serializes state once for all
 // connected pages, enforces a client cap, and drops stalled clients before memory builds up.
-function createStateStream(sidecar) {
+function createStateStream(facade) {
   const clients = new Set<ServerResponse>();
   let timer = null;
 
@@ -279,7 +279,7 @@ function createStateStream(sidecar) {
     if (!clients.size) return;
     let payload;
     try {
-      payload = `data: ${JSON.stringify(sidecar.state())}\n\n`;
+      payload = `data: ${JSON.stringify(facade.state())}\n\n`;
     } catch (e) {
       console.error('[http] could not serialize state:', e);
       return;
@@ -300,20 +300,20 @@ function createStateStream(sidecar) {
     timer.unref();
   };
 
-  sidecar.on('changed', schedule);
+  facade.on('changed', schedule);
 
   return {
     add(response) {
       if (clients.size >= MAX_SSE_CLIENTS) throw new HttpError(503, 'Too many open event streams');
       response.writeHead(200, { ...EVENT_STREAM_HEADERS, 'X-Content-Type-Options': 'nosniff' });
-      response.write(`data: ${JSON.stringify(sidecar.state())}\n\n`);
+      response.write(`data: ${JSON.stringify(facade.state())}\n\n`);
       clients.add(response);
       response.on('close', () => clients.delete(response));
     },
     close() {
       if (timer) clearTimeout(timer);
       timer = null;
-      sidecar.off('changed', schedule);
+      facade.off('changed', schedule);
       clients.clear();
     },
   };
@@ -322,61 +322,61 @@ function createStateStream(sidecar) {
 // The local server: the page, the OpenAI-compatible API, and the page's own API.
 // `controlToken` is null when the node listens on loopback alone, else what a request from
 // another machine must carry (control-access.ts).
-export function createHttpServer(sidecar, { controlToken = null }: { controlToken?: string | null } = {}) {
-  const events = createStateStream(sidecar);
+export function createHttpServer(facade, { controlToken = null }: { controlToken?: string | null } = {}) {
+  const events = createStateStream(facade);
   const routes = {
-    'GET /api/state': () => sidecar.state(),
-    'GET /api/engines': request => sidecar.detectEngines(request.socket.localPort),
+    'GET /api/state': () => facade.state(),
+    'GET /api/engines': request => facade.detectEngines(request.socket.localPort),
     'POST /api/refresh': async request => {
       await readJson(request);
-      await sidecar.refreshEngines();
-      return sidecar.state();
+      await facade.refreshEngines();
+      return facade.state();
     },
     'POST /api/sharing/toggle': async request => {
       await readJson(request);
-      sidecar.toggleSharing();
-      return sidecar.state();
+      facade.toggleSharing();
+      return facade.state();
     },
     'POST /api/updates/check': async request => {
       await readJson(request);
-      return sidecar.checkForUpdates();
+      return facade.checkForUpdates();
     },
     'POST /api/updates/install': async request => {
       await readJson(request);
-      return sidecar.installUpdate();
+      return facade.installUpdate();
     },
     'PUT /api/settings': async request => {
-      await sidecar.updateSettings(await readJson(request));
-      return sidecar.state();
+      await facade.updateSettings(await readJson(request));
+      return facade.state();
     },
     // One path for both kinds of client, each answered in its own shape.
-    'GET /v1/models': request => (speaksAnthropic(request, '/v1/models') ? anthropic : openai).modelList(sidecar.state()),
-    'GET /api/starter': () => sidecar.starterStatus(),
+    'GET /v1/models': request => (speaksAnthropic(request, '/v1/models') ? anthropic : openai).modelList(facade.state()),
+    'GET /api/starter': () => facade.starterStatus(),
     // The body says nothing; reading it is what keeps another website from posting here.
     'POST /api/starter/start': async request => {
       await readJson(request);
-      return sidecar.startStarterEngine();
+      return facade.startStarterEngine();
     },
     'POST /api/starter/cancel': async request => {
       await readJson(request);
-      sidecar.cancelStarterPull();
-      return sidecar.starterStatus();
+      facade.cancelStarterPull();
+      return facade.starterStatus();
     },
     // Direct P2P model file downloads over iroh QUIC, swarm-wide DHT/Nostr lookup, and HF HTTPS web-seed fallback.
     'POST /api/models/download': async request => {
       const body = await readJson(request);
-      return sidecar.downloadModel(body.model_id, { allowHfFallback: body.allow_hf_fallback === true });
+      return facade.downloadModel(body.model_id, { allowHfFallback: body.allow_hf_fallback === true });
     },
-    'POST /api/models/download/cancel': async request => sidecar.cancelDownload((await readJson(request)).model_id),
-    'POST /api/models/download/dismiss': async request => sidecar.dismissDownload((await readJson(request)).model_id),
+    'POST /api/models/download/cancel': async request => facade.cancelDownload((await readJson(request)).model_id),
+    'POST /api/models/download/dismiss': async request => facade.dismissDownload((await readJson(request)).model_id),
     'POST /api/models/delete': async request => {
       const body = await readJson(request);
-      return sidecar.deleteLocalModel({
+      return facade.deleteLocalModel({
         modelId: typeof body.model_id === 'string' ? body.model_id : null,
         path: typeof body.path === 'string' ? body.path : null,
       });
     },
-    'POST /api/models/find': async request => sidecar.findModel((await readJson(request)).query),
+    'POST /api/models/find': async request => facade.findModel((await readJson(request)).query),
     'GET /api/models/discover': request => {
       const url = parseUrl(request);
       const rawSource = url.searchParams.get('source') ?? 'all';
@@ -384,7 +384,7 @@ export function createHttpServer(sidecar, { controlToken = null }: { controlToke
       const defaultLimit = source === 'pirateface' ? 100 : 50;
       const parsedLimit = Number.parseInt(url.searchParams.get('limit') ?? String(defaultLimit), 10) || defaultLimit;
       const offset = Math.max(0, Number.parseInt(url.searchParams.get('offset') ?? '0', 10) || 0);
-      return sidecar.discoverModels({
+      return facade.discoverModels({
         query: url.searchParams.get('q') ?? '',
         format: url.searchParams.get('format') ?? 'all',
         source,
@@ -398,11 +398,11 @@ export function createHttpServer(sidecar, { controlToken = null }: { controlToke
       const url = parseUrl(request);
       const repo = url.searchParams.get('repo') ?? '';
       const revision = url.searchParams.get('revision') ?? 'main';
-      return sidecar.listHfFiles(repo, revision);
+      return facade.listHfFiles(repo, revision);
     },
     'POST /api/models/pull-hf': async request => {
       const body = await readJson(request);
-      return sidecar.pullFromHuggingFace({
+      return facade.pullFromHuggingFace({
         repo: body.repo,
         revision: body.revision,
         file: body.file,
@@ -412,11 +412,11 @@ export function createHttpServer(sidecar, { controlToken = null }: { controlToke
     },
     'POST /api/bt-index/sync': async request => {
       const body = await readJson(request);
-      return sidecar.syncPirateFace({ force: body.force !== false });
+      return facade.syncPirateFace({ force: body.force !== false });
     },
     'POST /api/bt-index/download': async request => {
       const body = await readJson(request);
-      return sidecar.downloadPirateFace({
+      return facade.downloadPirateFace({
         repo: typeof body.repo === 'string' ? body.repo : null,
         magnet: typeof body.magnet === 'string' ? body.magnet : null,
         filename: typeof body.filename === 'string' ? body.filename : null,
@@ -424,11 +424,11 @@ export function createHttpServer(sidecar, { controlToken = null }: { controlToke
     },
     'POST /api/pirateface/sync': async request => {
       const body = await readJson(request);
-      return sidecar.syncPirateFace({ force: body.force !== false });
+      return facade.syncPirateFace({ force: body.force !== false });
     },
     'POST /api/pirateface/download': async request => {
       const body = await readJson(request);
-      return sidecar.downloadPirateFace({
+      return facade.downloadPirateFace({
         repo: typeof body.repo === 'string' ? body.repo : null,
         magnet: typeof body.magnet === 'string' ? body.magnet : null,
         filename: typeof body.filename === 'string' ? body.filename : null,
@@ -437,46 +437,46 @@ export function createHttpServer(sidecar, { controlToken = null }: { controlToke
     'POST /api/external-link': async request => {
       const body = await readJson(request);
       if (typeof body.url !== 'string') throw new HttpError(400, 'url must be a string');
-      return sidecar.receiveExternalLink(body.url);
+      return facade.receiveExternalLink(body.url);
     },
     'DELETE /api/external-link': async request => {
       const id = new URL(request.url, 'http://localhost').searchParams.get('id');
-      return sidecar.clearExternalLink(id || null);
+      return facade.clearExternalLink(id || null);
     },
     // Running one model across the owner's own machines. Each body is read, which is what keeps
     // another website from posting here.
     'POST /api/cluster/pairing': async request => {
       await readJson(request);
-      return sidecar.openClusterPairing();
+      return facade.openClusterPairing();
     },
     'POST /api/cluster/pair': async request => {
       const { peer_id: peerId, code } = await readJson(request);
       if (typeof peerId !== 'string' || typeof code !== 'string') throw new HttpError(400, 'peer_id and code must be strings');
-      return sidecar.pairClusterMachine(peerId, code);
+      return facade.pairClusterMachine(peerId, code);
     },
     'POST /api/cluster/start': async request => {
       await readJson(request);
-      return sidecar.startClusterEngine();
+      return facade.startClusterEngine();
     },
     'POST /api/cluster/stop': async request => {
       await readJson(request);
-      return sidecar.stopClusterEngine();
+      return facade.stopClusterEngine();
     },
     'POST /api/pipeline/start': async request => {
       const body = await readJson(request);
-      return sidecar.startPipeline(body && typeof body === 'object' ? body : {});
+      return facade.startPipeline(body && typeof body === 'object' ? body : {});
     },
     'POST /api/pipeline/stop': async request => {
       await readJson(request);
-      return sidecar.stopPipeline();
+      return facade.stopPipeline();
     },
     'POST /api/pipeline/env/install': async request => {
       await readJson(request);
-      return sidecar.installPipelineEnv();
+      return facade.installPipelineEnv();
     },
     'POST /api/pipeline/env/uninstall': async request => {
       await readJson(request);
-      return sidecar.uninstallPipelineEnv();
+      return facade.uninstallPipelineEnv();
     },
     'POST /api/dialog/pick': async request => {
       const body = await readJson(request);
@@ -484,77 +484,77 @@ export function createHttpServer(sidecar, { controlToken = null }: { controlToke
       const title = typeof body?.title === 'string' ? body.title : '';
       const defaultPath = typeof body?.default_path === 'string' ? body.default_path : '';
       const extensions = Array.isArray(body?.extensions) ? body.extensions : [];
-      return sidecar.pickPath({ kind, title, defaultPath, extensions });
+      return facade.pickPath({ kind, title, defaultPath, extensions });
     },
-    'GET /api/local-models': () => sidecar.localModels(),
+    'GET /api/local-models': () => facade.localModels(),
     // On-demand managed llama-server engine (download, start on a local GGUF, stop).
     'POST /api/managed-engine/install': async request => {
       await readJson(request);
-      return sidecar.installManagedEngine();
+      return facade.installManagedEngine();
     },
     'POST /api/managed-engine/start': async request => {
       const { model_path: modelPath } = await readJson(request);
       if (modelPath !== undefined && modelPath !== null && typeof modelPath !== 'string') {
         throw new HttpError(400, 'model_path must be a string');
       }
-      return sidecar.startManagedEngine(modelPath ?? null);
+      return facade.startManagedEngine(modelPath ?? null);
     },
     'POST /api/managed-engine/stop': async request => {
       await readJson(request);
-      return sidecar.stopManagedEngine();
+      return facade.stopManagedEngine();
     },
     'POST /api/managed-engine/cancel': async request => {
       await readJson(request);
-      return sidecar.cancelManagedEngineInstall();
+      return facade.cancelManagedEngineInstall();
     },
     'POST /api/managed-engine/uninstall': async request => {
       await readJson(request);
-      return sidecar.uninstallManagedEngine();
+      return facade.uninstallManagedEngine();
     },
     // Payments. Nothing here sends money: that happens only between nodes, within the owner's
     // limits. These show the wallet and the records, and take the owner's acceptance of the disclosure.
-    'GET /api/wallet': () => sidecar.walletStatus(),
-    'GET /api/payments': () => sidecar.payments(),
+    'GET /api/wallet': () => facade.walletStatus(),
+    'GET /api/payments': () => facade.payments(),
     'GET /api/wallet/binding-statement': request => {
       const address = new URL(request.url, 'http://localhost').searchParams.get('address') ?? '';
       if (!WALLET_ADDRESS.test(address)) throw new HttpError(400, 'address must be 0x and 40 hexadecimal digits');
-      return { statement: sidecar.walletBindingStatement(address) };
+      return { statement: facade.walletBindingStatement(address) };
     },
     'POST /api/payments/disclosure': async request => {
-      await sidecar.acceptPaymentDisclosure((await readJson(request)).version);
-      return sidecar.state();
+      await facade.acceptPaymentDisclosure((await readJson(request)).version);
+      return facade.state();
     },
     // Private groups. An invite holds the group's secret, so it is handed only to the page that asks for it.
     'POST /api/groups': async request => {
-      await sidecar.createGroup((await readJson(request)).name);
-      return sidecar.state();
+      await facade.createGroup((await readJson(request)).name);
+      return facade.state();
     },
     'POST /api/groups/invite': async request => {
       const { group_id: groupId, peer_id: peerId } = await readJson(request);
-      return { invite: await sidecar.inviteToGroup(groupId, peerId) };
+      return { invite: await facade.inviteToGroup(groupId, peerId) };
     },
     'POST /api/groups/remove': async request => {
       const { group_id: groupId, peer_id: peerId } = await readJson(request);
-      await sidecar.removeFromGroup(groupId, peerId);
-      return sidecar.state();
+      await facade.removeFromGroup(groupId, peerId);
+      return facade.state();
     },
     'POST /api/groups/join': async request => {
-      await sidecar.joinGroup((await readJson(request)).invite);
-      return sidecar.state();
+      await facade.joinGroup((await readJson(request)).invite);
+      return facade.state();
     },
     'POST /api/groups/leave': async request => {
-      await sidecar.leaveGroup((await readJson(request)).group_id);
-      return sidecar.state();
+      await facade.leaveGroup((await readJson(request)).group_id);
+      return facade.state();
     },
     'PUT /api/groups/models': async request => {
       const { group_id: groupId, shared_models: names } = await readJson(request);
-      await sidecar.shareWithGroup(groupId, names);
-      return sidecar.state();
+      await facade.shareWithGroup(groupId, names);
+      return facade.state();
     },
     // The one place the wallet's key leaves the node: to its owner's own page, when asked in so many words.
     'POST /api/wallet/recovery-key': async request => {
       if ((await readJson(request)).confirm !== true) throw new HttpError(400, 'confirm must be true');
-      return { recovery_key: await sidecar.walletRecoveryKey() };
+      return { recovery_key: await facade.walletRecoveryKey() };
     },
     'POST /api/wallet/withdraw': async request => {
       const { to, amount, confirm } = await readJson(request);
@@ -562,16 +562,16 @@ export function createHttpServer(sidecar, { controlToken = null }: { controlToke
       if (typeof to !== 'string' || !WALLET_ADDRESS.test(to)) throw new HttpError(400, 'to must be 0x and 40 hexadecimal digits');
       const amt = Number(amount);
       if (!Number.isInteger(amt) || amt <= 0 || amt > 1e12) throw new HttpError(400, 'amount must be a positive integer in USDC base units');
-      return sidecar.withdrawFromWallet({ to, amount: amt });
+      return facade.withdrawFromWallet({ to, amount: amt });
     },
     // API keys for the keyed listener. A new key is in this answer and nowhere else, ever.
     'POST /api/keys': async request => {
       const { name, limits } = await readJson(request);
-      return sidecar.createApiKey(name, limits);
+      return facade.createApiKey(name, limits);
     },
     'POST /api/keys/revoke': async request => {
-      await sidecar.revokeApiKey((await readJson(request)).id);
-      return sidecar.state();
+      await facade.revokeApiKey((await readJson(request)).id);
+      return facade.state();
     },
   };
 
@@ -590,17 +590,17 @@ export function createHttpServer(sidecar, { controlToken = null }: { controlToke
       throw new HttpError(401, 'This node takes requests from other machines only with its control token: open /?token=<token> once, or send it as a bearer token');
     }
     assertOwnPage(request, pathname);
-    if (request.method === 'GET' && pathname === '/api/payments/export') return response.writeHead(200, csvHeaders('uswarm-payments.csv')).end(sidecar.paymentsCsv());
+    if (request.method === 'GET' && pathname === '/api/payments/export') return response.writeHead(200, csvHeaders('uswarm-payments.csv')).end(facade.paymentsCsv());
     if (request.method === 'GET' && pathname === '/api/activity/export') {
       const days = Number(url.searchParams.get('days'));
       if (!ACTIVITY_PERIODS.includes(days)) throw new HttpError(400, `days must be one of: ${ACTIVITY_PERIODS.join(', ')}`);
-      return response.writeHead(200, csvHeaders(`uswarm-activity-${days}-days.csv`)).end(sidecar.activityCsv(days));
+      return response.writeHead(200, csvHeaders(`uswarm-activity-${days}-days.csv`)).end(facade.activityCsv(days));
     }
     if (request.method === 'GET' && pathname === '/api/events') return events.add(response);
     if (request.method === 'POST' && Object.hasOwn(INFERENCE_ROUTES, pathname)) {
-      return answerInference(asked => sidecar.infer(asked), request, response, INFERENCE_ROUTES[pathname], pathname === '/v1/messages');
+      return answerInference(asked => facade.infer(asked), request, response, INFERENCE_ROUTES[pathname], pathname === '/v1/messages');
     }
-    if (request.method === 'POST' && pathname === '/api/starter/pull') return streamStarterPull(sidecar, request, response);
+    if (request.method === 'POST' && pathname === '/api/starter/pull') return streamStarterPull(facade, request, response);
     if (request.method === 'GET' && Object.hasOwn(STATIC_FILES, pathname)) {
       const [file, type] = STATIC_FILES[pathname];
       const headers = {
@@ -638,17 +638,17 @@ function presentedKey({ headers }) {
 // key is all that lets a request in. Every request is held to its key's limits before its body is
 // read, and is then answered as the owner's own would be, except that what it says is checked
 // as a stranger's is and it never pays (`NodeFacade.inferForKey`).
-export function createKeyServer(sidecar) {
+export function createKeyServer(facade) {
   async function handle(request, response) {
-    const key = sidecar.apiKey(presentedKey(request));
+    const key = facade.apiKey(presentedKey(request));
     const { pathname } = parseUrl(request);
     if (request.method === 'GET' && pathname === '/v1/models') {
-      sidecar.admitKeyRate(key);
-      return sendJson(response, 200, (speaksAnthropic(request, pathname) ? anthropic : openai).modelList(sidecar.modelsFor(key)));
+      facade.admitKeyRate(key);
+      return sendJson(response, 200, (speaksAnthropic(request, pathname) ? anthropic : openai).modelList(facade.modelsFor(key)));
     }
     if (request.method !== 'POST' || !Object.hasOwn(INFERENCE_ROUTES, pathname)) throw new HttpError(404, 'Not found');
-    sidecar.admitKey(key);
-    return answerInference(asked => sidecar.inferForKey(key, asked), request, response, INFERENCE_ROUTES[pathname], pathname === '/v1/messages');
+    facade.admitKey(key);
+    return answerInference(asked => facade.inferForKey(key, asked), request, response, INFERENCE_ROUTES[pathname], pathname === '/v1/messages');
   }
 
   return createServer((request, response) => {

@@ -7,10 +7,11 @@ import { app, dialog, powerMonitor, safeStorage } from 'electron';
 import type { OpenDialogOptions } from 'electron';
 
 import { createSecretBox } from '../../server/config/secret-box.ts';
+import type { NodeShell } from '../../server/system/node-shell.ts';
 import { HIDDEN_FLAG, canStartAtLogin } from '../lifecycle/environment.ts';
 
 // `mainWindow` is what dialogs attach to; `checkForUpdates` and `installUpdate` are the app's.
-export function createShellBridge({ updates, mainWindow, checkForUpdates, installUpdate }) {
+export function createShellBridge({ updates, mainWindow, checkForUpdates, installUpdate }): NodeShell {
   // A locked screen means the owner is away, however recently a key was pressed to lock it.
   let locked = false;
   powerMonitor.on('lock-screen', () => {
