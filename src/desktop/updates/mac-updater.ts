@@ -13,6 +13,7 @@ import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 
 import { JSON_SCHEMA, load } from 'js-yaml';
+import { isLoopbackAddress } from '../../server/system/loopback.ts';
 import { USER_AGENT } from '../../server/system/user-agent.ts';
 
 const execFile = promisify(execFileCb);
@@ -43,11 +44,6 @@ export function verifyReleaseManifestSignature(manifestText, signatureBase64, pu
   } catch {
     return false;
   }
-}
-
-function isLoopbackHost(host) {
-  const bare = host.replace(/^\[|\]$/g, '').toLowerCase();
-  return bare === 'localhost' || bare === '127.0.0.1' || bare === '::1';
 }
 
 export function isAllowedReleaseUrl(targetUrl, baseOrigin, allowLoopback = false) {
@@ -214,7 +210,7 @@ export async function checkAndDownloadMacUpdate({
   const base = feedBase.replace(/\/+$/, '');
   const parsedBase = new URL(base);
   const baseOrigin = parsedBase.origin;
-  const allowLoopback = isLoopbackHost(parsedBase.hostname);
+  const allowLoopback = isLoopbackAddress(parsedBase.hostname);
 
   onChecking?.();
   const feedRes = await fetchSafe(`${base}/latest-mac.yml`, { baseOrigin, allowLoopback, signal, timeoutMs: FEED_TIMEOUT_MS });

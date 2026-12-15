@@ -11,11 +11,7 @@ import { promisify } from 'node:util';
 
 import { EndpointAddr, EndpointId } from '@number0/iroh';
 
-import {
-  ManagedEngine,
-  isAllowedEngineUrl,
-  pickLlamaCppAsset,
-} from '../../../src/server/engines/managed-engine.ts';
+import { ManagedEngine, pickLlamaCppAsset } from '../../../src/server/engines/managed-engine.ts';
 import { InvalidSettingsError, SettingsStore } from '../../../src/server/config/settings-store.ts';
 import { stripDirectFromAddr } from '../../../src/server/network/swarm.ts';
 import { ALONE, scratchDir, startNode } from '../../support/helpers.ts';
@@ -35,15 +31,6 @@ test('pickLlamaCppAsset matches official llama.cpp release assets per platform/a
   assert.equal(pickLlamaCppAsset(assets, 'linux', 'x64')?.name, 'llama-b5000-bin-ubuntu-x64.tar.gz');
   assert.equal(pickLlamaCppAsset(assets, 'win32', 'x64')?.name, 'llama-b5000-bin-win-vulkan-x64.zip');
   assert.equal(pickLlamaCppAsset(assets, 'win32', 'arm64')?.name, 'llama-b5000-bin-win-cpu-arm64.zip');
-});
-
-test('isAllowedEngineUrl allows only HTTPS GitHub release hosts unless loopback test', () => {
-  const base = 'https://api.github.com';
-  assert.equal(isAllowedEngineUrl('https://api.github.com/repos/ggml-org/llama.cpp/releases/latest', base), true);
-  assert.equal(isAllowedEngineUrl('https://github.com/ggml-org/llama.cpp/releases/download/b5000/bin.tar.gz', base), true);
-  assert.equal(isAllowedEngineUrl('https://objects.githubusercontent.com/bin.tar.gz', base), true);
-  assert.equal(isAllowedEngineUrl('http://github.com/ggml-org/llama.cpp/bin.tar.gz', base), false);
-  assert.equal(isAllowedEngineUrl('https://evil.example/bin.tar.gz', base), false);
 });
 
 test('ManagedEngine installs verified archive, validates models_dir containment, and runs/stops llama-server', async t => {

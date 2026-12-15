@@ -7,25 +7,18 @@
 // `safetensors` + `numpy` + optional `torchao`) with live progress events.
 
 import { execFile as execFileCb, spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { createWriteStream, existsSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { access, constants, mkdir, readdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { USER_AGENT } from '../system/user-agent.ts';
+import { downloadReleaseAsset, fetchRelease, ReleaseDownloadError } from '../system/release-download.ts';
 
 const execFileAsync = promisify(execFileCb);
 
 const UV_RELEASE_API = 'https://api.github.com/repos/astral-sh/uv/releases/latest';
-const ALLOWED_UV_HOSTS = new Set([
-  'api.github.com',
-  'github.com',
-  'objects.githubusercontent.com',
-  'release-assets.githubusercontent.com',
-]);
-const MAX_REDIRECTS = 5;
+const MAX_UV_ARCHIVE_BYTES = 256 * 1024 * 1024;
 const READY_MARKER = '.sidecar-ready.json';
 
 export class PipelineEnvError extends Error {
@@ -60,39 +53,6 @@ export function venvPythonPath(venvDir, platform = process.platform) {
   return platform === 'win32'
     ? join(venvDir, 'Scripts', 'python.exe')
     : join(venvDir, 'bin', 'python');
-}
-
-function isAllowedUrl(url, allowLoopback = false) {
-  try {
-    const u = new URL(url);
-    if (allowLoopback && (u.hostname === '127.0.0.1' || u.hostname === 'localhost')) return true;
-    return u.protocol === 'https:' && ALLOWED_UV_HOSTS.has(u.hostname.toLowerCase());
-  } catch {
-    return false;
-  }
-}
-
-async function fetchSafe(url, { allowLoopback = false, timeoutMs = 30_000, headers = {} } = {}) {
-  let current = url;
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    if (!isAllowedUrl(current, allowLoopback)) {
-      throw new PipelineEnvError(502, 'Refused uv download redirect to untrusted host');
-    }
-    const res = await fetch(current, {
-      headers: { 'User-Agent': USER_AGENT, ...headers },
-      redirect: 'manual',
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (res.status >= 300 && res.status < 400) {
-      const loc = res.headers.get('location');
-      await res.body?.cancel();
-      if (!loc) throw new PipelineEnvError(502, 'uv download redirect missing Location header');
-      current = new URL(loc, current).toString();
-      continue;
-    }
-    return res;
-  }
-  throw new PipelineEnvError(502, 'Too many redirects while downloading uv');
 }
 
 async function findFileRecursive(root, filename, depth = 0) {
@@ -329,7 +289,6 @@ export class PipelineEnvManager extends EventEmitter {
   #platform;
   #arch;
   #uvReleaseApi;
-  #allowLoopback;
   #exec;
   #runner;
   #status = 'idle'; // idle | installing | ready | error
@@ -358,7 +317,6 @@ export class PipelineEnvManager extends EventEmitter {
     this.#platform = platform;
     this.#arch = arch;
     this.#uvReleaseApi = uvReleaseApi;
-    this.#allowLoopback = uvReleaseApi !== UV_RELEASE_API;
     this.#exec = exec;
     this.#runner = runner;
   }
@@ -476,14 +434,7 @@ export class PipelineEnvManager extends EventEmitter {
 
     // 3. Download official standalone uv binary from GitHub Releases (SHA-256 verified).
     this.#setProgress('downloading_uv', 'Downloading standalone uv package manager…', 0.12);
-    const relRes = await fetchSafe(this.#uvReleaseApi, {
-      allowLoopback: this.#allowLoopback,
-      headers: { Accept: 'application/vnd.github+json' },
-    });
-    if (!relRes.ok) {
-      throw new PipelineEnvError(502, `Could not fetch uv release info (HTTP ${relRes.status})`);
-    }
-    const release = await relRes.json();
+    const release = await fetchRelease(this.#uvReleaseApi);
     const asset = pickUvAsset(release.assets, this.#platform, this.#arch);
     if (!asset) {
       throw new PipelineEnvError(404, `No standalone uv build available for ${this.#platform}/${this.#arch}`);
@@ -491,41 +442,7 @@ export class PipelineEnvManager extends EventEmitter {
 
     await mkdir(this.uvDir, { recursive: true, mode: 0o700 });
     const archivePath = join(this.uvDir, asset.name);
-    const assetRes = await fetchSafe(asset.browser_download_url, {
-      allowLoopback: this.#allowLoopback,
-      timeoutMs: 120_000,
-    });
-    if (!assetRes.ok || !assetRes.body) {
-      throw new PipelineEnvError(502, `Could not download uv (HTTP ${assetRes.status})`);
-    }
-
-    const hash = createHash('sha256');
-    const out = createWriteStream(archivePath, { mode: 0o600 });
-    const reader = assetRes.body.getReader();
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        hash.update(value);
-        if (!out.write(value)) await new Promise(r => out.once('drain', r as () => void));
-      }
-      await new Promise<void>((resolve, reject) => out.end(err => (err ? reject(err) : resolve())));
-    } catch (err) {
-      out.destroy();
-      reader.cancel().catch(() => {});
-      await unlink(archivePath).catch(() => {});
-      throw err;
-    }
-
-    const digestMatch = typeof asset.digest === 'string' && /^sha256:([0-9a-f]{64})$/i.exec(asset.digest.trim());
-    if (!digestMatch) {
-      await unlink(archivePath).catch(() => {});
-      throw new PipelineEnvError(502, 'uv release did not publish a SHA-256 checksum; refusing unverified binary');
-    }
-    if (hash.digest('hex') !== digestMatch[1].toLowerCase()) {
-      await unlink(archivePath).catch(() => {});
-      throw new PipelineEnvError(502, 'Downloaded uv archive failed SHA-256 verification and was deleted');
-    }
+    await downloadReleaseAsset(asset, archivePath, { releaseApiUrl: this.#uvReleaseApi, maxBytes: MAX_UV_ARCHIVE_BYTES });
 
     const extractDir = join(this.uvDir, 'bin');
     await rm(extractDir, { recursive: true, force: true }).catch(() => {});
@@ -648,7 +565,7 @@ export class PipelineEnvManager extends EventEmitter {
       this.#progress = null;
       this.#error = err.message;
       this.emit('changed');
-      throw err instanceof PipelineEnvError ? err : new PipelineEnvError(502, err.message);
+      throw err instanceof PipelineEnvError ? err : new PipelineEnvError(err instanceof ReleaseDownloadError ? err.status : 502, err.message);
     }
   }
 

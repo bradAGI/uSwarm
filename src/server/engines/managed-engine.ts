@@ -7,10 +7,9 @@
 //    with strict HTTPS GitHub host allowlisting and SHA-256 verification when GitHub provides a digest.
 //  - Spawns `llama-server` bound strictly to `127.0.0.1`, auto-attaches its `/v1` URL to Sidecar's
 //    engine registry, and shuts it down cleanly when Sidecar exits.
-import { createHash } from 'node:crypto';
 import { execFile as execFileCb, spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { constants as fsConstants, createWriteStream } from 'node:fs';
+import { constants as fsConstants } from 'node:fs';
 import { access, chmod, mkdir, readdir, realpath, rm, stat, unlink } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
@@ -21,16 +20,12 @@ import { promisify } from 'node:util';
 import { childEnv } from '../system/owned-program.ts';
 import { findBinary } from './starter.ts';
 import { OTHER_ENGINES } from './starter-data.ts';
-import { USER_AGENT } from '../system/user-agent.ts';
+import { downloadReleaseAsset, fetchRelease, ReleaseDownloadError } from '../system/release-download.ts';
 
 const execFile = promisify(execFileCb);
 
 const LLAMA_CPP_RELEASE_API = 'https://api.github.com/repos/ggml-org/llama.cpp/releases/latest';
-const MAX_META_BYTES = 2 * 1024 * 1024;
 const MAX_ARCHIVE_BYTES = 512 * 1024 * 1024;
-const MAX_REDIRECTS = 6;
-const META_TIMEOUT_MS = 20_000;
-const DOWNLOAD_TIMEOUT_MS = 180_000;
 const HEALTH_POLL_MS = 350;
 const START_TIMEOUT_MS = 60_000;
 const STOP_GRACE_MS = 5_000;
@@ -50,26 +45,6 @@ export class ManagedEngineError extends Error {
     super(message);
     this.status = status;
   }
-}
-
-function isLoopbackHost(host) {
-  const bare = host.replace(/^\[|\]$/g, '').toLowerCase();
-  return bare === 'localhost' || bare === '127.0.0.1' || bare === '::1';
-}
-
-export function isAllowedEngineUrl(targetUrl, baseOrigin, allowLoopback = false) {
-  let parsed;
-  try {
-    parsed = new URL(targetUrl);
-  } catch {
-    return false;
-  }
-  if (parsed.origin === baseOrigin && (allowLoopback || parsed.protocol === 'https:')) return true;
-  if (parsed.protocol !== 'https:') return false;
-  const host = parsed.hostname.toLowerCase();
-  return host === 'api.github.com'
-    || host === 'github.com'
-    || host.endsWith('.githubusercontent.com');
 }
 
 // Picks the matching official `ggml-org/llama.cpp` release asset for `platform` and `arch`.
@@ -96,50 +71,6 @@ export function pickLlamaCppAsset(assets, platform = process.platform, arch = pr
       ?? null;
   }
   return null;
-}
-
-async function fetchSafe(url, { baseOrigin, allowLoopback, timeoutMs, signal, headers = {} }) {
-  let current = url;
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    if (!isAllowedEngineUrl(current, baseOrigin, allowLoopback)) {
-      throw new ManagedEngineError(502, 'Refused engine download redirect to untrusted host');
-    }
-    const timeout = AbortSignal.timeout(timeoutMs);
-    const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
-    const res = await fetch(current, {
-      headers: { 'User-Agent': USER_AGENT, ...headers },
-      redirect: 'manual',
-      signal: combined,
-    });
-    if (res.status >= 300 && res.status < 400) {
-      const loc = res.headers.get('location');
-      await res.body?.cancel();
-      if (!loc) throw new ManagedEngineError(502, 'Engine download redirect missing Location header');
-      current = new URL(loc, current).toString();
-      continue;
-    }
-    return res;
-  }
-  throw new ManagedEngineError(502, 'Too many redirects while downloading llama-server');
-}
-
-async function readBoundedJson(response, maxBytes) {
-  if (!response.body) throw new ManagedEngineError(502, 'Empty release metadata response');
-  const reader = response.body.getReader();
-  const chunks = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > maxBytes) throw new ManagedEngineError(502, 'Release metadata exceeded size limit');
-      chunks.push(Buffer.from(value));
-    }
-  } finally {
-    reader.cancel().catch(() => {});
-  }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
 async function freeLoopbackPort() {
@@ -380,93 +311,33 @@ export class ManagedEngine extends EventEmitter {
       return this.state();
     }
 
-    const parsedBase = new URL(this.#releaseApiUrl);
-    const baseOrigin = parsedBase.origin;
-    const allowLoopback = isLoopbackHost(parsedBase.hostname);
-
     this.#status = 'installing';
     this.#progress = 0;
     this.#error = null;
     this.emit('changed');
 
-    const tmpArchive = join(this.#installDir, `download-${Date.now()}`);
     try {
-      const metaRes = await fetchSafe(this.#releaseApiUrl, {
-        baseOrigin, allowLoopback, timeoutMs: META_TIMEOUT_MS, signal,
-        headers: { Accept: 'application/vnd.github+json' },
-      });
-      if (!metaRes.ok) {
-        await metaRes.body?.cancel();
-        throw new ManagedEngineError(502, `GitHub Releases answered with HTTP ${metaRes.status}`);
-      }
-      const release = await readBoundedJson(metaRes, MAX_META_BYTES);
+      const release = await fetchRelease(this.#releaseApiUrl, { signal });
       const asset = pickLlamaCppAsset(release.assets, this.#platform, this.#arch);
       if (!asset) {
         throw new ManagedEngineError(404, `No official llama-server binary found for ${this.#platform}/${this.#arch}`);
       }
-      if (Number.isSafeInteger(asset.size) && asset.size > MAX_ARCHIVE_BYTES) {
-        throw new ManagedEngineError(502, 'Engine archive exceeds maximum allowed size');
-      }
 
       await mkdir(this.#installDir, { recursive: true, mode: 0o700 });
-      const archivePath = `${tmpArchive}-${basename(asset.name)}`;
-      const assetRes = await fetchSafe(asset.browser_download_url, {
-        baseOrigin, allowLoopback, timeoutMs: DOWNLOAD_TIMEOUT_MS, signal,
-      });
-      if (!assetRes.ok || !assetRes.body) {
-        await assetRes.body?.cancel();
-        throw new ManagedEngineError(502, `Could not download llama-server (HTTP ${assetRes.status})`);
-      }
-
-      const total = asset.size || Number.parseInt(assetRes.headers.get('content-length') ?? '', 10) || 0;
-      const hash = createHash('sha256');
-      const out = createWriteStream(archivePath, { mode: 0o600 });
-      const reader = assetRes.body.getReader();
-      let received = 0;
+      const archivePath = join(this.#installDir, `download-${Date.now()}-${basename(asset.name)}`);
       let lastPct = -1;
-      try {
-        for (;;) {
-          if (signal?.aborted) throw new ManagedEngineError(499, 'Engine installation canceled');
-          const { done, value } = await reader.read();
-          if (done) break;
-          const chunk = Buffer.from(value);
-          received += chunk.length;
-          if (received > MAX_ARCHIVE_BYTES) throw new ManagedEngineError(502, 'Engine archive exceeded size limit');
-          hash.update(chunk);
-          if (!out.write(chunk)) {
-            await new Promise<void>((resolve, reject) => {
-              out.once('drain', resolve);
-              out.once('error', reject);
-            });
-          }
-          if (total > 0) {
-            const pct = Math.min(99, Math.round((99 * received) / total));
-            if (pct !== lastPct) {
-              lastPct = pct;
-              this.#progress = pct;
-              this.emit('changed');
-            }
-          }
-        }
-        await new Promise<void>((resolve, reject) => out.end(err => (err ? reject(err) : resolve())));
-      } catch (e) {
-        out.destroy();
-        reader.cancel().catch(() => {});
-        await unlink(archivePath).catch(() => {});
-        throw e;
-      }
-
-      // Require a published SHA-256 digest from GitHub Releases API (`sha256:<64-hex>`) — never run an unverified binary.
-      const digestMatch = typeof asset.digest === 'string' && /^sha256:([0-9a-f]{64})$/i.exec(asset.digest.trim());
-      if (!digestMatch) {
-        await unlink(archivePath).catch(() => {});
-        throw new ManagedEngineError(502, 'Release did not publish a SHA-256 checksum; refusing unverified binary');
-      }
-      const actual = hash.digest('hex');
-      if (actual !== digestMatch[1].toLowerCase()) {
-        await unlink(archivePath).catch(() => {});
-        throw new ManagedEngineError(502, 'The download did not match its published checksum and was deleted.');
-      }
+      await downloadReleaseAsset(asset, archivePath, {
+        releaseApiUrl: this.#releaseApiUrl,
+        maxBytes: MAX_ARCHIVE_BYTES,
+        signal,
+        onProgress: fraction => {
+          const pct = Math.min(99, Math.round(99 * fraction));
+          if (pct === lastPct) return;
+          lastPct = pct;
+          this.#progress = pct;
+          this.emit('changed');
+        },
+      });
 
       const extractDir = join(this.#installDir, 'bin');
       await rm(extractDir, { recursive: true, force: true }).catch(() => {});
@@ -504,7 +375,7 @@ export class ManagedEngine extends EventEmitter {
       this.#status = this.#binaryPath ? 'ready' : 'error';
       this.#error = e.message;
       this.emit('changed');
-      throw e instanceof ManagedEngineError ? e : new ManagedEngineError(502, e.message);
+      throw e instanceof ManagedEngineError ? e : new ManagedEngineError(e instanceof ReleaseDownloadError ? e.status : 502, e.message);
     }
   }
 

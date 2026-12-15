@@ -6,6 +6,7 @@ import { getPublicKey } from 'nostr-tools/pure';
 import { WireSession } from '../../shared/protocol/peer-wire.ts';
 import { EXTENSION_NAME, MAX_EXCHANGED_PEERS, MAX_FRAME_BYTES } from '../../shared/protocol/protocol.ts';
 import type { PeerMessage } from '../../shared/protocol/protocol.ts';
+import { isLoopbackAddress } from '../system/loopback.ts';
 import { joinDht } from './dht.ts';
 import { PUBLIC_CHANNEL, announcer, joinBulletin, modelTopicKey, seedAnnouncer } from './discovery.ts';
 
@@ -38,11 +39,6 @@ const MAX_DIRECT_ADDRESSES = 8;
 const MAX_OUTBOUND_BYTES = 2 * MAX_FRAME_BYTES;
 const MAX_DATA_STREAMS_PER_PEER = 4;
 
-function isLoopbackHost(host) {
-  const bare = host.replace(/^\[|\]$/g, '').toLowerCase();
-  return bare === 'localhost' || bare === '::1' || bare.startsWith('127.') || bare === '::ffff:127.0.0.1';
-}
-
 function isDisallowedDirect(addr, allowLoopback) {
   const m = typeof addr === 'string' && /^(?:\[([^\]]+)\]|([^:]+)):(\d+)$/.exec(addr);
   if (!m) return true;
@@ -53,7 +49,7 @@ function isDisallowedDirect(addr, allowLoopback) {
   if (host.startsWith('ff')) return true; // IPv6 multicast
   const firstOctet = Number(host.split('.')[0]);
   if (host.includes('.') && firstOctet >= 224) return true; // IPv4 multicast / reserved
-  if (!allowLoopback && isLoopbackHost(host)) return true;
+  if (!allowLoopback && isLoopbackAddress(host)) return true;
   return false;
 }
 
@@ -358,11 +354,11 @@ export async function joinSwarm({
   // Loopback direct addresses from external discovery are kept only when discovery itself is local (tests/LAN).
   const allowLoopbackDiscovery = nostrRelays.some(url => {
     try {
-      return isLoopbackHost(new URL(url).hostname);
+      return isLoopbackAddress(new URL(url).hostname);
     } catch {
       return false;
     }
-  }) || dhtBootstrap.some(entry => isLoopbackHost(entry.replace(/:\d+$/, '')))
+  }) || dhtBootstrap.some(entry => isLoopbackAddress(entry.replace(/:\d+$/, '')))
     || (!nostrRelays.length && !dhtBootstrap.length);
   const links = new Map<string, Link>(); // endpoint id -> the link to that endpoint
   const peers = new Set<Link>(); // the links whose peer has authenticated, longest connected first

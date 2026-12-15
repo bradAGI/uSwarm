@@ -13,15 +13,9 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
 
-export const CONTROL_COOKIE = 'uswarm_control';
-const LOOPBACK_HOSTS = new Set(['localhost', '::1', '[::1]']);
+import { isLoopbackAddress } from '../system/loopback.ts';
 
-// Whether `address`, an interface to listen on or a peer's address, is this machine's alone.
-export function isLoopbackAddress(address: string | undefined): boolean {
-  if (!address) return false;
-  const bare = address.toLowerCase().replace(/^::ffff:/, '');
-  return LOOPBACK_HOSTS.has(bare) || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(bare);
-}
+export const CONTROL_COOKIE = 'uswarm_control';
 
 // The token kept in `path`, made on first use. The file is readable by its owner alone.
 export async function loadOrCreateControlToken(path: string): Promise<string> {

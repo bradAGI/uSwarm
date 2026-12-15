@@ -236,8 +236,8 @@ Every item of the plan and the December 2026 reviews, by area. A ticked item is 
 ### Back end
 
 **B0 Server cleanup**
-- [ ] One `isLoopbackAddress`, tested, replacing the three that disagree (`network/swarm.ts:41`, `engines/managed-engine.ts:55`, `http/control-access.ts:20`)
-- [ ] One GitHub release download with its SHA-256 check (`system/release-download.ts`) for `managed-engine.ts` and `pipeline/pipeline-env.ts`
+- [x] One `isLoopbackAddress` (`system/loopback.ts`), tested, replacing the three that disagree (`network/swarm.ts:41`, `engines/managed-engine.ts:55`, `http/control-access.ts:20`), and the desktop updater's copy
+- [x] One GitHub release download with its SHA-256 check (`system/release-download.ts`) for `managed-engine.ts` and `pipeline/pipeline-env.ts`
 - [ ] Split `payments/payments.ts` into `payment-journal.ts`, `payment-provider.ts`, `payment-buyer.ts`, `chain.ts`
 - [ ] Move the layer and payout maths out of `pipeline/pipeline-wire.ts` into `pipeline/cluster/layer-plan.ts`
 - [ ] Move `discoverLocalModels` out of `system/path-picker.ts` into `models/`; use `hubCacheDir`
@@ -542,7 +542,7 @@ the plan still changes. "Keep" means it already fits.
 | `engine-paths.ts` | Driven adapter | Adapter (to inference servers) | Keep |
 | `engine-registry.ts` | Driven adapter | Registry + Adapter | The 190-line `Engine` class moves to `engine.ts` (B0) |
 | `loaded-models.ts` | Driven adapter | Adapter (to inference servers) | Keep |
-| `managed-engine.ts` | Driven adapter | Adapter (managed llama-server) / Process supervisor | Shared loopback check and release download (B0); user-facing "Sidecar managed" to µSwarm |
+| `managed-engine.ts` | Driven adapter | Adapter (managed llama-server) / Process supervisor | User-facing "Sidecar managed" to µSwarm (B0) |
 | `starter-data.ts` | Driven adapter | Configuration data | Keep |
 | `starter.ts` | Driven adapter | Adapter (Ollama) | `findBinary` moves to `system/` (B0) |
 
@@ -581,7 +581,7 @@ the plan still changes. "Keep" means it already fits.
 |---|---|---|---|
 | `anthropic-api.ts` | Driving adapter | Translator (anti-corruption layer) | Keep |
 | `api-keys.ts` | Driving adapter | Repository + rate limiter (token bucket) | Keep |
-| `control-access.ts` | Driving adapter | Guard (authentication) | Home of the one shared `isLoopbackAddress` (B0) |
+| `control-access.ts` | Driving adapter | Guard (authentication) | Keep |
 | `http-server.ts` | Driving adapter | HTTP adapter: router + error mapper | Errors as Problem Details for `/api/*` (B2); `/healthz`, `/readyz` (B3); request ids (B4) |
 | `key-listener.ts` | Driving adapter | Adapter (second listener) | Keep |
 | `openai-api.ts` | Driving adapter | Translator (anti-corruption layer) | Keep |
@@ -624,7 +624,7 @@ the plan still changes. "Keep" means it already fits.
 | `remembered-peers.ts` | Driven adapter | Repository | Keep |
 | `sharing-gate.ts` | Domain | Policy | Keep |
 | `swarm-seeds.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
-| `swarm.ts` | Driven adapter | Transport adapter (iroh) | Use the one shared loopback check (B0) |
+| `swarm.ts` | Driven adapter | Transport adapter (iroh) | Keep |
 | `wanted-list.ts` | Driven adapter + domain | Adapter / Mediator | Keep |
 
 ### `src/server/payments/`
@@ -644,7 +644,7 @@ the plan still changes. "Keep" means it already fits.
 | File | Layer | Pattern | Change |
 |---|---|---|---|
 | `pipeline-cluster.ts` | Driven adapter | Orchestrator | Header says "own machines only", which is no longer true (B0) |
-| `pipeline-env.ts` | Driven adapter | Adapter (Python runtime installer) | Shares the release download with `managed-engine` (B0) |
+| `pipeline-env.ts` | Driven adapter | Adapter (Python runtime installer) | Keep |
 | `pipeline-shards.ts` | Driven adapter | Adapter (GPU workers) / Orchestrator | Keep |
 | `pipeline-tuner.ts` | Driven adapter | Planner | Header names functions that do not exist; `planHybridTopology` is test-only (B0) |
 | `pipeline-wire.ts` | Driven adapter | Wire format (binary frames) | Layer and payout maths move to `cluster/layer-plan.ts`; drop the unused `FRAME_HEADER_BYTES` export (B0) |
@@ -692,9 +692,11 @@ the plan still changes. "Keep" means it already fits.
 | File | Layer | Pattern | Change |
 |---|---|---|---|
 | `app-version.ts` | Infrastructure | Configuration | Keep |
+| `loopback.ts` | Infrastructure | Guard helper (the one loopback check) | Keep |
 | `node-shell.ts` | Domain | Interface (port) for the desktop shell | Keep |
 | `owned-program.ts` | Infrastructure | Process supervisor | Keep |
 | `path-picker.ts` | Infrastructure | Adapter (native file picker) | `discoverLocalModels` moves to `models/`; use `hubCacheDir`; fix header and user-facing "Sidecar" (B0) |
+| `release-download.ts` | Infrastructure | Gateway (GitHub releases) with integrity check | Keep |
 | `user-agent.ts` | Infrastructure | Configuration | Keep |
 
 ### `src/server/transfer/`
