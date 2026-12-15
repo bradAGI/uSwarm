@@ -14,20 +14,23 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
   - `desktop/` has `lifecycle`, `window`, `system`, `menus` and `updates`.
 - **Each file is named after what it holds**, and every error class ends in `Error`. The conventions are in `docs/typescript-migration.md` and `AGENTS.md`.
 - **Entry points and names:**
-  - The command-line entry point is `server/cli.js` (was `server/node.js`). The installer still runs the `server/node.js` of older releases.
+  - The command-line entry point is `server/cli.ts` (was `server/node.js`). The installer still runs the `server/node.js` of older releases.
   - The facade class `Sidecar` is now `NodeFacade`, `startSidecar` is `startApp`, and `PirateFaceManager` is `TorrentIndex`.
   - The package is named `uswarm`.
-  - Run from source, the desktop app keeps using its existing `sidecar` data folder, so no identity, ledger or chat is lost.
+  - The desktop app keeps using an existing `sidecar` data folder (run from source, and packaged builds whose app.asar still named the package `sidecar`) unless the new folder already holds an identity, so no identity, ledger or chat is lost.
 - **Page files moved, and their URLs with them:**
-  - The `lib/` files the page loads are served at their new paths (for example `/lib/ui/markdown.js`).
+  - The `lib/` files the page loads are served at their new paths (for example `/lib/ui/markdown.ts`).
   - The page's images moved to `/images/`.
-- **The desktop shell is split by concern.** `desktop/main.js` is now only the composition root.
+- **The desktop shell is split by concern.** `desktop/main.ts` is now only the composition root.
 
 ### Added
-- **TypeScript migration has started:**
-  - TypeScript 7.0 (`npm run typecheck`).
-  - The first eleven server modules are converted to `.ts`, passing `--strict`.
-  - `docs/typescript-migration.md` and `docs/typescript-version.md` record the findings and the plan.
+- **The whole codebase is TypeScript**:
+  - Covers the node, the desktop app, the shared `lib/`, the page and the tests.
+  - Uses TypeScript 7.0.
+  - `npm run typecheck` reports zero errors, and CI runs it.
+  - Still no build step: Node 22.18+ and Electron strip types, and the node serves the page's `.ts` files with their types stripped.
+  - `docs/typescript-migration.md` and `docs/typescript-version.md` record how it was done.
+- **The page is split into layers** a front-end framework can take over one at a time: `node-api/`, `store/` and `views/` (`public/README.md`).
 - **Repository housekeeping:**
   - `.editorconfig`, `.gitattributes` (LF everywhere) and `.nvmrc`.
   - Issue and pull request templates, and Dependabot.
@@ -40,6 +43,15 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Fixed
 - The desktop app's legacy-data-folder fallback no longer overrides a profile given with `--user-data-dir`.
+
+### Security
+- **BitTorrent downloads were never checked by SHA-256.** The list of expected digests was created empty and never filled, so any torrent the magnet index pointed at was accepted, despite what the docs said.
+- **A download that names a repository is now checked file by file** against Hugging Face's own digests, at the commit the index pins for that torrent:
+  - files kept in LFS by their SHA-256;
+  - configs and tokenizers by their git blob id.
+- **What is refused:** a file that differs, or that the repository does not hold, stops the download before anything reaches `models_dir`.
+- **When the hub can't be asked,** the repository is not downloaded at all.
+- **A pasted magnet that names no repository** can only be checked by BitTorrent's piece hashes. Downloads now report this as `verified: null`, against `"huggingface"` for verified ones.
 
 ## [3.2.0] - 2026-12-14
 

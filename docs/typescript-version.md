@@ -1,6 +1,6 @@
 # TypeScript version and references
 
-Status: **proposed** (decision record for the TypeScript migration, [#2](https://github.com/bradAGI/uSwarm/pull/2)). Checked on 2026-12-14.
+Status: **adopted.** The decision record for the TypeScript migration ([typescript-migration.md](typescript-migration.md)), applied in the same change. Checked on 2026-12-14.
 
 ## Decision
 
@@ -12,13 +12,13 @@ Status: **proposed** (decision record for the TypeScript migration, [#2](https:/
 | Fallback | `@typescript/typescript6` | The compatibility package Microsoft publishes for tools that need the old JavaScript API. Only if a tool we adopt cannot use 7.0 |
 
 **Not chosen:**
-- **TypeScript 5.9.** #2 currently pins `^5.9.3`. That was the wrong default: it is two majors behind.
+- **TypeScript 5.9.** Phase 1 of the migration first pinned `^5.9.3`. That was the wrong default: it is two majors behind.
 - **TypeScript 6.0.** It is the last JavaScript-based compiler and a bridge release. Its deprecations are hard errors in 7.0, so there is no reason to land on it.
 - **The `7.2.0-dev` nightlies**, which are not for a project dependency.
 
 ## Measured on this repository
 
-Same `tsconfig.json` as #2 (`allowJs`, `checkJs`, `noEmit`, `module: nodenext`, over `lib/`, `server/`, `desktop/`):
+Same `tsconfig.json` as phase 1 of the migration (`allowJs`, `checkJs`, `noEmit`, `module: nodenext`, over `lib/`, `server/`, `desktop/`):
 
 | | TypeScript 5.9.3 | TypeScript 7.0.2 |
 |---|---|---|
@@ -43,7 +43,7 @@ So `.ts` files can run with **no build step** in both, if we:
 - write only erasable syntax, enforced by `erasableSyntaxOnly: true` (no `enum`, no `namespace`, no constructor parameter properties);
 - import with `.ts` extensions (`allowImportingTsExtensions` or `rewriteRelativeImportExtensions`).
 
-The page (`public/`, and `lib/` as served to the browser) still needs a build or must stay JavaScript with JSDoc types. That decision belongs to #2.
+The page (`public/`, and the `lib/` files it loads) needs no build either: the node strips the types of the `.ts` files it serves to the browser, with Node's `stripTypeScriptTypes` (`server/http/page-files.ts`).
 
 ## Caveats
 
@@ -71,6 +71,6 @@ These are the sources the migration follows. Prefer them over blog posts and thi
 - [Electron release timelines](https://www.electronjs.org/docs/latest/tutorial/electron-timelines): the Node version each Electron major bundles
 - [`@types/node` on DefinitelyTyped](https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/node)
 
-## Follow-up
+## Applied
 
-Once this is agreed, #2 changes `typescript` from `^5.9.3` to `~7.0.2`, fixes the 18 TS2810 hints, and records the new baseline (190 errors).
+`typescript` moved from `^5.9.3` to `~7.0.2`, the 18 TS2810 hints were added, and the migration went on to make every file TypeScript with `npm run typecheck` at zero errors ([typescript-migration.md](typescript-migration.md)).

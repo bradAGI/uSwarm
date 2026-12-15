@@ -1,0 +1,439 @@
+// Peers and leaderboard.
+import { formatCredits } from '../lib/economy/money.ts';
+import { modelName } from '../lib/models/model-name.ts';
+import { esc } from '../lib/ui/html.ts';
+import { restoredColumns } from '../lib/ui/model-view.ts';
+import { LEADERBOARD_COLUMNS, LEADERBOARD_DESCENDING_FIRST, nextSort, sortedBy } from '../lib/ui/table-sort.ts';
+import { creditsText, peerName, plural } from '../shared/format.ts';
+import { PEER_VIEW_KEY, storage } from '../store/storage.ts';
+import { getState, update } from '../store/store.ts';
+import { modelLabel } from './activity.ts';
+import { renderCluster } from './cluster/render-cluster.ts';
+import { copyText } from './components/clipboard.ts';
+import { wireTablistKeys } from './components/controls.ts';
+import { $, part } from './components/dom.ts';
+import { headerCells } from './components/tables.ts';
+import { facts, offerChecks, quantText } from './models/model-facts.ts';
+import { closeAllMenus, compareValues, nameHtml, nameText } from './models/model-table.ts';
+import { chatWith } from './models/models-view.ts';
+import { showSettingsSection } from './settings/settings-form.ts';
+import { peersPaneControl, switchView } from './sidebar.ts';
+
+// Both are null until this node has asked the peer for something.
+export const fmtRate = rate => (rate === null ? '—' : `${Math.round(rate * 100)}%`);
+export const fmtSpeed = speed => (speed === null ? '—' : `${speed.toFixed(speed < 10 ? 1 : 0)} tok/s`);
+// A wait, in seconds, or in milliseconds where a tenth of a second would read as nothing.
+export const fmtSeconds = ms => (ms === null ? '—' : ms < 100 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
+// A standing is a balance: the sign says which way it leans.
+export const fmtSigned = units => `${units > 0 ? '+' : ''}${formatCredits(units)}`;
+// Where the address came from that led to the connection; `inbound` is a peer that connected to this node.
+const FOUND_BY = { remembered: 'Memory', exchange: 'A peer', nostr: 'Nostr', dht: 'DHT', inbound: 'It found you' };
+
+// How traffic with a peer goes now: straight to its address, or through a relay, named by its host.
+// Relay hosts are written fully qualified, with a trailing dot nobody reads.
+export function connectionCell(connection) {
+  if (!connection) return '<td class="fit wide muted" title="No path to this peer is in use at the moment">—</td>';
+  if (connection.kind === 'direct') return `<td class="fit wide" data-connection="direct" title="${esc(connection.address)}"><span class="state" data-tone="ok">Direct</span></td>`;
+  const host = URL.canParse(connection.relay) ? new URL(connection.relay).hostname.replace(/\.$/, '') : String(connection.relay ?? '');
+  return `<td class="fit wide" data-connection="relayed" title="Through the relay at ${esc(connection.relay)}. Your traffic is encrypted end to end: the relay sees only that your node and this peer talk, never what they say."><span class="state" data-tone="peer">Relayed · ${esc(host)}</span></td>`;
+}
+
+// How spot checks of a peer went for a model, in words.
+export const checkedText = ({ agreed, probes, spent }) => `${agreed} of ${plural(probes, 'spot check')} answered like this model (${creditsText(spent)} spent on them)`;
+
+// Tags beside a peer's name: the groups it is in with you, and any model it failed spot checks for.
+function peerTags(peer) {
+  const names = new Map(getState().node.groups.map(group => [group.group_id, group.name]));
+  const groups = peer.groups.map(groupId => `<span class="tag" title="In this group with you">${esc(names.get(groupId) ?? 'Group')}</span>`).join('');
+  const failed = peer.spot_checks.filter(check => check.failed);
+  const titles = failed.map(check => checkedText(check)).join('; ');
+  return groups + (failed.length ? `<span class="tag" data-tone="err" title="${esc(titles)}. Not asked for that model until it answers like it again.">Failed checks</span>` : '');
+}
+
+// The network models a peer serves.
+const servedBy = peer => getState().node.network_models.filter(model => model.offers.some(offer => offer.peer_id === peer.peer_id));
+
+function peerTransferTag(peer) {
+  const active = (getState().node?.transfers ?? []).filter(item => item.peer_id === peer.peer_id);
+  if (!active.length) return '';
+  const serving = active.some(item => item.direction === 'serving');
+  const asking = active.some(item => item.direction === 'asking');
+  const label = [serving && '↑ serving', asking && '↓ asking'].filter(Boolean).join(' · ');
+  return ` <span class="tag" data-tone="live">${label}</span>`;
+}
+
+function peerHardwareText(peer) {
+  const gp = peer?.gpu_pool;
+  if (!gp) return '';
+  let label = String(gp.label || '').trim();
+  const cudaMatch = /^NVIDIA CUDA \((.+)\)$/i.exec(label);
+  if (cudaMatch) label = cudaMatch[1].trim();
+  const vramGb = gp.vram_mb > 0 ? Math.round(gp.vram_mb / 1024) : 0;
+  if (label && vramGb > 0) return `${label} · ${vramGb} GB`;
+  return label || (vramGb > 0 ? `${vramGb} GB GPU` : '');
+}
+
+const PEER_COLUMNS = [
+  {
+    key: 'peer', label: 'Peer', always: true, sort: peer => peerName(peer),
+    cell: peer => `<td>${esc(peerName(peer))}${peerTags(peer)}${peerTransferTag(peer)}</td>`,
+  },
+  {
+    key: 'hardware', label: 'Hardware', head: 'fit', title: 'GPU hardware and VRAM advertised by this peer',
+    sort: peer => peer.gpu_pool?.vram_mb ?? -1,
+    cell: peer => {
+      const hw = peerHardwareText(peer);
+      if (!hw) return '<td class="fit muted">—</td>';
+      const status = peer.gpu_pool?.busy ? ' · busy' : '';
+      return `<td class="fit" title="${esc(peer.gpu_pool?.label || hw)}">${esc(hw)}${status ? `<span class="muted">${status}</span>` : ''}</td>`;
+    },
+  },
+  {
+    key: 'models', label: 'Models', head: 'wide', sort: peer => servedBy(peer).length,
+    cell: peer => {
+      const list = servedBy(peer);
+      const preview = list.length > 2 ? `${list.slice(0, 2).map(m => modelName(m).title).join(', ')}, +${list.length - 2} more` : list.map(m => modelName(m).full).join(', ');
+      return `<td class="wide" title="${esc(list.map(nameText).join('; '))}">${esc(preview || '—')}</td>`;
+    },
+  },
+  { key: 'served', label: 'Served', head: 'fit num', title: 'Credits for the work you did for this peer', sort: peer => peer.served, cell: peer => `<td class="fit num">${formatCredits(peer.served)}</td>` },
+  { key: 'used', label: 'Used', head: 'fit num', title: 'Credits for the work this peer did for you', sort: peer => peer.used, cell: peer => `<td class="fit num">${formatCredits(peer.used)}</td>` },
+  {
+    key: 'ratio', label: 'Share served', head: 'fit wide', sort: peer => (peer.served + peer.used ? peer.served / (peer.served + peer.used) : -1),
+    cell: peer => {
+      const exchanged = peer.served + peer.used;
+      if (!exchanged) return '<td class="fit wide muted">—</td>';
+      return `<td class="fit wide"><span class="bar"><i style="width:${(peer.served / exchanged) * 100}%"></i></span></td>`;
+    },
+  },
+  {
+    key: 'standing', label: 'Standing', head: 'fit num', title: 'Credits it earned by serving you, or a peer that served you, less what you served it', sort: peer => peer.standing,
+    cell: peer => {
+      const unsigned = peer.unsigned_receipts ? ` data-tone="err" title="${plural(peer.unsigned_receipts, 'receipt')} in a row left unsigned"` : '';
+      return `<td class="fit num"><span class="standing"${unsigned}>${fmtSigned(peer.standing)}</span></td>`;
+    },
+  },
+  { key: 'credit', label: 'Credit left', head: 'fit num wide', title: 'Credits your node would extend it right now', sort: peer => peer.credit, cell: peer => `<td class="fit num wide">${formatCredits(peer.credit)}</td>` },
+  { key: 'prepaid', label: 'Prepaid', head: 'fit num wide', title: 'Credits it bought from you with a payment and has not used yet', sort: peer => peer.prepaid, cell: peer => `<td class="fit num wide">${formatCredits(peer.prepaid)}</td>` },
+  { key: 'success', label: 'Success', head: 'fit num wide', title: 'Share of your recent requests this peer answered', sort: peer => peer.success_rate ?? -1, cell: peer => `<td class="fit num wide">${fmtRate(peer.success_rate)}</td>` },
+  { key: 'speed', label: 'Speed', head: 'fit num wide', title: 'Tokens per second over its recent answers', sort: peer => peer.tokens_per_second ?? -1, cell: peer => `<td class="fit num wide">${fmtSpeed(peer.tokens_per_second)}</td>` },
+  { key: 'latency', label: 'First token', head: 'fit num wide', title: 'The middle of its recent waits for a first token, from your request', sort: peer => peer.first_token_ms ?? Infinity, cell: peer => `<td class="fit num wide">${fmtSeconds(peer.first_token_ms)}</td>` },
+  { key: 'found_by', label: 'Found by', head: 'fit wide', title: 'How your node came to be connected to this peer', sort: peer => FOUND_BY[peer.found_by] ?? '', cell: peer => `<td class="fit wide">${esc(FOUND_BY[peer.found_by] ?? peer.found_by ?? '—')}</td>` },
+  { key: 'connection', label: 'Connection', head: 'fit wide', title: 'Whether your traffic with this peer goes straight to it or through a relay', sort: peer => peer.connection?.kind ?? '', cell: peer => connectionCell(peer.connection) },
+];
+
+const DEFAULT_PEER_COLUMNS = ['peer', 'hardware', 'models', 'served', 'used', 'ratio', 'standing', 'speed', 'connection'];
+const PEER_DESCENDING_FIRST = new Set(['hardware', 'served', 'used', 'ratio', 'standing', 'credit', 'prepaid', 'success', 'speed', 'models']);
+
+function storedPeerView() {
+  const saved = storage.read(PEER_VIEW_KEY, null);
+  const keys = PEER_COLUMNS.map(column => column.key);
+  const view = { ...restoredColumns(saved, keys, DEFAULT_PEER_COLUMNS), sort: keys.includes(saved?.sort) ? saved.sort : null, descending: saved?.descending === true };
+  storage.write(PEER_VIEW_KEY, view);
+  return view;
+}
+let peerView = storedPeerView();
+let selectedPeerId = '';
+let peerTab = 'general';
+
+function changePeerView(change) {
+  peerView = { ...peerView, ...change };
+  storage.write(PEER_VIEW_KEY, peerView);
+  renderPeers();
+}
+
+const shownPeerColumns = () => PEER_COLUMNS.filter(column => column.always || peerView.columns.includes(column.key));
+
+function sortedPeers(peers) {
+  const column = PEER_COLUMNS.find(candidate => candidate.key === peerView.sort);
+  if (!column) return peers;
+  const direction = peerView.descending ? -1 : 1;
+  return [...peers].sort((a, b) => direction * compareValues(column.sort(a), column.sort(b)));
+}
+
+function renderPeerColumns() {
+  part('peers-columns').html = shownPeerColumns().map(column => {
+    const order = peerView.sort !== column.key ? 'none' : peerView.descending ? 'descending' : 'ascending';
+    return `<th class="${column.head ?? ''}" aria-sort="${order}"${column.title ? ` title="${column.title}"` : ''}><button type="button" class="sort" data-peer-sort="${column.key}">${column.label}</button></th>`;
+  }).join('') + '<th class="col-gear"><button type="button" id="peers-col-gear" title="Choose columns" aria-label="Choose peer columns">⚙</button></th>';
+}
+
+let peerColumnMenuOpener = '';
+
+function showPeerColumnMenu(x, y, column = '') {
+  closeAllMenus();
+  peerColumnMenuOpener = column;
+  const menu = $('peer-column-menu');
+  menu.innerHTML = PEER_COLUMNS.map(col => `<label><input type="checkbox" data-peer-column="${col.key}"${shownPeerColumns().includes(col) ? ' checked' : ''}${col.always ? ' disabled' : ''}><span>${col.label}</span></label>`).join('')
+    + '<div class="ctx-sep"></div><button type="button" class="ctx-item" data-reset-peer-columns>Reset to default columns</button>';
+  menu.hidden = false;
+  menu.style.left = `${Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 4))}px`;
+  menu.style.top = `${Math.max(4, Math.min(y, innerHeight - menu.offsetHeight - 4))}px`;
+  menu.querySelector<HTMLInputElement>('input:not([disabled])')?.focus();
+}
+
+export function hidePeerColumnMenu(restoreFocus = false) {
+  if ($('peer-column-menu').hidden) return;
+  $('peer-column-menu').hidden = true;
+  if (restoreFocus) ($('peers-head').querySelector<HTMLElement>(`[data-peer-sort="${peerColumnMenuOpener}"]`) ?? $('peers-head').querySelector<HTMLElement>('[data-peer-sort]'))?.focus();
+}
+
+const selectedPeer = () => getState().node?.peers.find(peer => peer.peer_id === selectedPeerId) ?? null;
+const NO_PEER_SELECTION = '<p class="empty">Select a peer to inspect its models, connection, spot checks and exchanges.</p>';
+
+const PEER_TABS = {
+  general() {
+    const peer = selectedPeer();
+    if (!peer) return NO_PEER_SELECTION;
+    const names = new Map(getState().node.groups.map(group => [group.group_id, group.name]));
+    const groups = peer.groups.map(id => names.get(id) ?? id).join(', ') || 'Public network only';
+    const conn = !peer.connection ? 'No active path'
+      : peer.connection.kind === 'direct' ? `Direct (${esc(peer.connection.address)})`
+        : `Relayed via ${esc(peer.connection.relay)}`;
+    const isPaired = (getState().node.settings.own_machines ?? []).includes(peer.peer_id);
+    const poolAction = isPaired
+      ? `<span class="state" data-tone="ok">Paired</span> <button type="button" class="chat-action" data-pool-open>Open GPU Pool →</button>`
+      : `<button type="button" class="btn btn-sm btn-primary" data-pool-peer="${esc(peer.peer_id)}">Pool GPUs with this peer</button>`;
+    return facts([
+      ['Peer', `${esc(peerName(peer))}`],
+      ['Peer ID', `<span class="mono">${esc(peer.peer_id)}</span> <button class="chat-action" data-copy="${esc(peer.peer_id)}">Copy</button>`],
+      ['Hardware', esc(peerHardwareText(peer) || 'Not advertising GPU')],
+      ['Connection', conn],
+      ['GPU Pool', poolAction],
+      ['Found by', esc(FOUND_BY[peer.found_by] ?? peer.found_by)],
+      ['Groups', esc(groups)],
+      ['Served / Used', `${formatCredits(peer.served)} served · ${formatCredits(peer.used)} used (ratio units)`],
+      ['Standing', `${fmtSigned(peer.standing)} ratio units`],
+      ['Priority left here', `${formatCredits(peer.credit)}${peer.prepaid ? ` · ${formatCredits(peer.prepaid)} prepaid` : ''}`],
+      ['Can spend there', peer.credit_to_spend !== null ? formatCredits(peer.credit_to_spend) : 'Not reported yet'],
+      ['Performance', peer.success_rate === null && peer.tokens_per_second === null && peer.first_token_ms === null
+        ? 'No requests answered yet'
+        : `Success ${fmtRate(peer.success_rate)} · Speed ${fmtSpeed(peer.tokens_per_second)} · First token ${fmtSeconds(peer.first_token_ms)}`],
+      ...(peer.unsigned_receipts ? [['Unsigned receipts', `<span class="steep">${plural(peer.unsigned_receipts, 'receipt')} in a row left unsigned</span>`]] : []),
+    ]);
+  },
+  models() {
+    const peer = selectedPeer();
+    if (!peer) return NO_PEER_SELECTION;
+    const models = servedBy(peer);
+    if (!models.length) return '<p class="empty">This peer is not offering any models right now.</p>';
+    return `<table><thead><tr><th>Model</th><th class="fit">Quant</th><th class="fit num">Input / M</th><th class="fit num">Output / M</th><th class="fit num wide">Speed</th><th class="fit num wide">First token</th><th class="fit wide">Spot checks</th><th class="fit"></th></tr></thead><tbody>${models.map(model => {
+      const offer = model.offers.find(o => o.peer_id === peer.peer_id);
+      const canChat = Array.isArray(model.capabilities) ? model.capabilities.includes('chat') : model.capabilities?.chat !== false;
+      return `<tr>
+        <td title="${esc(nameText(model))}">${nameHtml(model)}</td>
+        <td class="fit">${esc(quantText(model)) || '—'}</td>
+        <td class="fit num">${formatCredits(offer.price.input)}</td>
+        <td class="fit num">${formatCredits(offer.price.output)}</td>
+        <td class="fit num wide">${fmtSpeed(offer.tokens_per_second)}</td>
+        <td class="fit num wide">${fmtSeconds(offer.first_token_ms)}</td>
+        <td class="fit wide">${offer.checks ? offerChecks(offer) : '<span class="muted">not checked</span>'}</td>
+        <td class="fit">${canChat ? `<button type="button" class="btn btn-sm" data-peer-chat="${esc(model.model_id)}">▶ Chat</button>` : ''}</td>
+      </tr>`;
+    }).join('')}</tbody></table>`;
+  },
+  checks() {
+    const peer = selectedPeer();
+    if (!peer) return NO_PEER_SELECTION;
+    if (!peer.spot_checks.length) return '<p class="empty">No spot checks recorded for this peer yet.</p>';
+    return `<table><thead><tr><th>Model</th><th class="fit">Result</th><th class="fit num">Agreed / Probes</th><th class="fit num">Spent</th></tr></thead><tbody>${peer.spot_checks.map(check => `<tr>
+      <td>${modelLabel(check.model_id)}</td>
+      <td class="fit"><span class="state" data-tone="${check.failed ? 'err' : 'ok'}">${check.failed ? 'Failed (skipped)' : 'Passed'}</span></td>
+      <td class="fit num">${check.agreed} / ${check.probes}</td>
+      <td class="fit num">${creditsText(check.spent)}</td>
+    </tr>`).join('')}</tbody></table>`;
+  },
+  exchanges() {
+    const peer = selectedPeer();
+    if (!peer) return NO_PEER_SELECTION;
+    const rows = (getState().node.activity?.rows ?? []).filter(row => row.peer_id === peer.peer_id).slice().reverse();
+    if (!rows.length) return '<p class="empty">No receipted exchanges with this peer in the last 90 days.</p>';
+    return `<table><thead><tr><th class="fit">Day (UTC)</th><th>Model</th><th class="fit num">Served ↑</th><th class="fit num">Used ↓</th></tr></thead><tbody>${rows.map(row => `<tr>
+      <td class="fit">${esc(row.day)}</td>
+      <td>${modelLabel(row.model_id)}</td>
+      <td class="fit num">${formatCredits(row.served)}</td>
+      <td class="fit num">${formatCredits(row.used)}</td>
+    </tr>`).join('')}</tbody></table>`;
+  },
+};
+
+function renderPeerSelection() {
+  for (const row of $('peers-tbody').children as HTMLCollectionOf<HTMLElement>) row.setAttribute('aria-selected', String(row.dataset.peerId === selectedPeerId));
+  const peer = selectedPeer();
+  const offered = peer ? servedBy(peer).length : 0;
+  $('peer-models-tab').textContent = peer ? `Models offered (${offered})` : 'Models offered';
+  for (const tab of $('peer-tabs').querySelectorAll<HTMLElement>('[role="tab"]')) {
+    const selected = tab.dataset.tab === peerTab;
+    tab.setAttribute('aria-selected', String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+  }
+  part('peer-pane').html = PEER_TABS[peerTab]();
+}
+
+export function renderPeers() {
+  const q = getState().peersQuery.trim().toLowerCase();
+  const filtered = q ? getState().node.peers.filter(peer => [
+    peerName(peer),
+    peer.peer_id,
+    peerHardwareText(peer),
+    servedBy(peer).map(nameText).join(' '),
+    peer.connection?.kind ?? '',
+    peer.connection?.relay ?? '',
+  ].join(' ').toLowerCase().includes(q)) : getState().node.peers;
+  const rows = sortedPeers(filtered);
+  if (!rows.some(peer => peer.peer_id === selectedPeerId)) selectedPeerId = rows[0]?.peer_id ?? '';
+  renderPeerColumns();
+  const columns = shownPeerColumns();
+  part('peers-tbody').html = rows.map(peer => `<tr data-peer-id="${esc(peer.peer_id)}">${columns.map(col => col.cell(peer)).join('')}<td class="col-gear"></td></tr>`).join('');
+  $('peers-empty').hidden = rows.length > 0;
+  $('peers-empty').textContent = getState().node.peers.length ? 'No peers match this filter.' : 'No peers yet. They appear here as your node finds them.';
+  renderPeerSelection();
+}
+
+// How often the content check refused a peer, by what refused it. Counts only: the node keeps no flagged text to show.
+const REFUSAL_CAUSES = {
+  csam: 'by the built-in filter',
+  blocked_term: 'by your blocked terms',
+  moderation_model: 'by the safety model',
+  moderation_failed: 'because the safety model gave no verdict',
+};
+
+export function renderModeration() {
+  const { error, refusals } = getState().node.moderation;
+  const counted = Object.entries(refusals as Record<string, number>).filter(([, count]) => count > 0);
+  const total = counted.reduce((sum, [, count]) => sum + count, 0);
+  const tally = total
+    ? `Content check: ${plural(total, 'peer request')} refused since the node started (${counted.map(([category, count]) => `${count} ${REFUSAL_CAUSES[category]}`).join(', ')}).`
+    : '';
+  $('peers-alert').hidden = !error;
+  part('peers-alert').html = error
+    ? `<span class="state" data-tone="err">Serving paused by content check: ${esc(error)}</span><span class="spacer"></span><button type="button" class="btn btn-sm" data-fix-moderation>Fix in Sharing settings</button>`
+    : '';
+  $('moderation-note').hidden = !tally;
+  part('moderation-note').html = tally;
+}
+
+let leaderboardView = { sort: 'rank', descending: false };
+
+export function renderLeaderboard() {
+  const ranked = getState().node.leaderboard.map((row, i) => ({
+    ...row,
+    rank: i + 1,
+    label: peerName(row),
+    reached: row.backed,
+    used: row.consumed,
+  }));
+  const q = getState().peersQuery.trim().toLowerCase();
+  const filtered = q
+    ? ranked.filter(row => row.label.toLowerCase().includes(q) || String(row.peer_id ?? '').toLowerCase().includes(q))
+    : ranked;
+  const sorted = sortedBy(filtered, LEADERBOARD_COLUMNS.find(c => c.key === leaderboardView.sort), leaderboardView.descending);
+  part('leaderboard-columns').html = headerCells(LEADERBOARD_COLUMNS, leaderboardView, 'data-lb-sort');
+  part('leaderboard-tbody').html = sorted.length
+    ? sorted.map(row => `<tr${row.is_self ? ' data-self' : ''}>
+      <td class="fit num">${row.rank}</td>
+      <td>${esc(row.label)}${row.is_self ? '<span class="tag">you</span>' : ''}</td>
+      <td class="fit num">${formatCredits(row.reached)}</td>
+      <td class="fit num wide muted">${formatCredits(row.served)}</td>
+      <td class="fit num wide muted">${formatCredits(row.used)}</td>
+    </tr>`).join('')
+    : `<tr><td colspan="5" class="muted" style="text-align:center;padding:18px">${q ? 'No peers match your filter.' : 'No leaderboard entries yet.'}</td></tr>`;
+  $('leaderboard-note').textContent = getState().node.leaderboard.length <= 1
+    ? 'No peer has served you yet. Peers appear here once a request of yours is answered.'
+    : `Ranked in ratio units by service that reached you (includes peers seen earlier, even if currently offline), from your ledger and ${plural(getState().node.receipts_held, 'signed receipt')}.`;
+}
+
+// Wires this view's controls; app.js calls it once, in page order.
+export function mountPeers() {
+  $('peers-head').addEventListener('click', e => {
+    if ((e.target as HTMLElement).closest<HTMLElement>('#peers-col-gear')) {
+      const { right, bottom } = (e.target as HTMLElement).closest<HTMLElement>('#peers-col-gear').getBoundingClientRect();
+      return showPeerColumnMenu(right - 180, bottom + 2, 'peer');
+    }
+    const key = (e.target as HTMLElement).closest<HTMLElement>('[data-peer-sort]')?.dataset.peerSort;
+    if (!key) return;
+    const descending = peerView.sort === key ? !peerView.descending : PEER_DESCENDING_FIRST.has(key);
+    changePeerView({ sort: key, descending });
+  });
+  $('peers-head').addEventListener('contextmenu', e => {
+    e.preventDefault();
+    showPeerColumnMenu(e.clientX, e.clientY, (e.target as HTMLElement).closest<HTMLElement>('[data-peer-sort]')?.dataset.peerSort ?? '');
+  });
+  $('peers-head').addEventListener('keydown', e => {
+    if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return;
+    e.preventDefault();
+    const { left, bottom } = (e.target as HTMLElement).getBoundingClientRect();
+    showPeerColumnMenu(left, bottom, (e.target as HTMLElement).dataset.peerSort ?? '');
+  });
+  $('peer-column-menu').addEventListener('change', e => {
+    const key = (e.target as HTMLInputElement).dataset.peerColumn;
+    if (!key) return;
+    changePeerView({ columns: (e.target as HTMLInputElement).checked ? [...peerView.columns, key] : peerView.columns.filter(shown => shown !== key) });
+  });
+  $('peer-column-menu').addEventListener('click', e => {
+    if ((e.target as HTMLElement).closest<HTMLElement>('[data-reset-peer-columns]')) {
+      changePeerView({ columns: [...DEFAULT_PEER_COLUMNS], sort: null, descending: false });
+      hidePeerColumnMenu(true);
+    }
+  });
+
+  $('peers-tbody').addEventListener('click', e => {
+    selectedPeerId = (e.target as HTMLElement).closest<HTMLElement>('tr[data-peer-id]')?.dataset.peerId ?? '';
+    renderPeerSelection();
+  });
+  $('peers-tbody').addEventListener('keydown', e => {
+    const rows = [...$('peers-tbody').querySelectorAll<HTMLTableRowElement>('tr[data-peer-id]')];
+    if (!rows.length || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+    e.preventDefault();
+    const at = rows.findIndex(r => r.dataset.peerId === selectedPeerId);
+    const next = rows[e.key === 'ArrowDown' ? Math.min(rows.length - 1, at + 1) : Math.max(0, at === -1 ? 0 : at - 1)];
+    selectedPeerId = next.dataset.peerId;
+    renderPeerSelection();
+    next.scrollIntoView({ block: 'nearest' });
+  });
+  $('peer-tabs').addEventListener('click', e => {
+    const tab = (e.target as HTMLElement).closest<HTMLElement>('[data-tab]');
+    if (!tab) return;
+    peerTab = tab.dataset.tab;
+    peersPaneControl.expand();
+    renderPeerSelection();
+  });
+  wireTablistKeys($('peer-tabs'), tab => {
+    peerTab = tab.dataset.tab;
+    peersPaneControl.expand();
+    renderPeerSelection();
+  });
+  $('peer-pane').addEventListener('click', e => {
+    const copy = (e.target as HTMLElement).closest<HTMLElement>('[data-copy]');
+    if (copy) return copyText(copy, copy.dataset.copy);
+    const chat = (e.target as HTMLElement).closest<HTMLElement>('[data-peer-chat]');
+    if (chat) return chatWith(chat.dataset.peerChat);
+    const poolPeer = (e.target as HTMLElement).closest<HTMLElement>('[data-pool-peer]');
+    if (poolPeer) {
+      update({ pairDrawerOpen: true });
+      switchView('pool');
+      renderCluster();
+      const sel = $<HTMLSelectElement>('cluster-pair-peer');
+      if (sel) sel.value = poolPeer.dataset.poolPeer;
+      $('cluster-pair-code')?.focus();
+      return;
+    }
+    if ((e.target as HTMLElement).closest<HTMLElement>('[data-pool-open]')) {
+      switchView('pool');
+    }
+  });
+
+  $('peers-alert').addEventListener('click', e => {
+    if (!(e.target as HTMLElement).closest<HTMLElement>('[data-fix-moderation]')) return;
+    switchView('settings');
+    showSettingsSection('sharing');
+    $('s-moderation_model').focus();
+  });
+
+  $('leaderboard-head').addEventListener('click', e => {
+    const key = (e.target as HTMLElement).closest<HTMLElement>('[data-lb-sort]')?.dataset.lbSort;
+    if (!key) return;
+    leaderboardView = nextSort(leaderboardView, key, LEADERBOARD_DESCENDING_FIRST);
+    renderLeaderboard();
+  });
+}

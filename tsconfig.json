@@ -1,17 +1,15 @@
 {
-  // The TypeScript migration (docs/typescript-migration.md, docs/typescript-version.md).
+  // Every file of the repository is TypeScript (docs/typescript-migration.md, docs/typescript-version.md).
   // Node (22.18+) and Electron 45 run .ts files by stripping their types, so nothing is
   // emitted: `npm run typecheck` only checks. .ts files may use only syntax that strips
   // away (erasableSyntaxOnly) and import each other with their .ts extension.
-  // Files the page loads in the browser (public/, and the lib/ files named in
-  // STATIC_FILES in server/http.js) stay JavaScript, checked through checkJs.
+  // The page (public/) and the lib/ files it loads are TypeScript too: the node strips their types
+  // as it serves them (server/http/page-files.ts).
   "compilerOptions": {
     "target": "es2023",
     "lib": ["es2023", "dom"],
     "module": "nodenext",
     "moduleResolution": "nodenext",
-    "allowJs": true,
-    "checkJs": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "rewriteRelativeImportExtensions": true,
@@ -20,7 +18,10 @@
     "strict": false,
     "skipLibCheck": true,
     "resolveJsonModule": true,
-    "types": ["node"]
+    "types": ["node"],
+    // The page imports lib/ by its URL (/lib/...), which the node serves from the repository root:
+    // public/ and the root are one URL space.
+    "rootDirs": ["public", "."]
   },
-  "include": ["lib/**/*", "server/**/*", "desktop/**/*"]
+  "include": ["lib/**/*", "server/**/*", "desktop/**/*", "public/**/*.ts", "tests/**/*.ts", "tests/**/*.mts"]
 }

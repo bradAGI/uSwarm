@@ -14,4 +14,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
   CMD node -e "fetch('http://127.0.0.1:8000/v1/models').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 # Listens on every interface inside the container; the compose file publishes it on loopback only.
 # Arguments given to the container (compose's `command`) are added to these.
-ENTRYPOINT ["node", "server/cli.js", "--host", "0.0.0.0", "--data-dir", "/data"]
+ENTRYPOINT ["node", "server/cli.ts", "--host", "0.0.0.0", "--data-dir", "/data"]

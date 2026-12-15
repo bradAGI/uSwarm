@@ -1,7 +1,7 @@
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 
-import { listenAddressOf } from '../config/settings-store.js';
+import { listenAddressOf } from '../config/settings-store.ts';
 
 // Where the keyed API answers (`url`, null while it does not) and why it does not listen where it should (`error`).
 export interface KeyListenerState {

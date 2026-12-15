@@ -23,7 +23,7 @@ export interface SharingSettings {
   get(key: 'idle_minutes'): number;
 }
 
-// What the desktop shell tells of the machine (desktop/system/shell-bridge.js). A CLI node has none.
+// What the desktop shell tells of the machine (desktop/system/shell-bridge.ts). A CLI node has none.
 export interface SharingHost {
   idleSeconds(): number;
   onBattery(): boolean;

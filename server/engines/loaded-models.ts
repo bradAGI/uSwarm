@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 
-import { loadedModels } from './engine-registry.js';
+import { loadedModels } from './engine-registry.ts';
 
 // Engines send no event when they load or unload a model, so they are asked this often, and
 // again whenever their models are listed. A model loaded or unloaded meanwhile shows late by up to this much.
