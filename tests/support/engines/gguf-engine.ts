@@ -32,9 +32,9 @@ const STORY = 'Once upon a time , there was a little girl named Lily . She liked
 const TEMPLATE_TOKENS = 4;
 const CHARS_PER_TOKEN = 4;
 const EMBEDDING_SIZE = 64;
-// A reply's first words come at once, as a small model writes a short reply; past them it writes
-// a word a millisecond, so a long reply takes a moment, as a real one does, and can be stopped midway.
-const WORDS_AT_ONCE = 16;
+// Pacing as a small model on a CPU writes: a moment to read the prompt, then a word a millisecond,
+// so that replies take time, overlap in a burst and can be stopped midway, as real ones do.
+const PROMPT_MS = 5;
 const MS_PER_WORD = 1;
 let promptTokensTotal = 0;
 let predictedTotal = 0;
@@ -66,7 +66,7 @@ async function streamReply(response, { chat, maxTokens, includeUsage, promptToke
   if (chat) send({ choices: [{ index: 0, delta: { role: 'assistant', content: null }, finish_reason: null }] });
   const started = Date.now();
   for (const [i, word] of words.entries()) {
-    const wait = started + (i - WORDS_AT_ONCE) * MS_PER_WORD - Date.now();
+    const wait = started + PROMPT_MS + i * MS_PER_WORD - Date.now();
     if (wait > 0) await pause(wait);
     // Whoever asked has hung up: an engine stops generating then.
     if (response.destroyed) return;
