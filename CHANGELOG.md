@@ -27,6 +27,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
   - Still no build step: Node 22.18+ and Electron strip types, and the node serves the page's `.ts` files with their types stripped.
   - `docs/22-typescript-migration.md` and `docs/23-typescript-version.md` record how it was done.
 - **The page is split into layers** a front-end framework can take over one at a time: `node-api/`, `store/` and `views/` (`src/page/README.md`).
+- **The page's styles are stylesheets of their own.** The `<style>` block of `index.html` and the page's fixed inline styles moved into `src/page/styles/`: `tokens.css` (every color, light and dark, and the spacing and type scales), `base.css`, one stylesheet per component and per view, each in its CSS cascade layer (`tokens`, `base`, `components`, `views`) and served through `STATIC_FILES`. The page looks as it did, except that the GPU Pool's and Get Models' "Warm" badges are now drawn as badges. `tests/packaging/page-styles.test.ts` checks that every stylesheet is linked and served, that `index.html` carries no style of its own, and that no stylesheet but `tokens.css` writes a color.
 - **Repository housekeeping:**
   - `.editorconfig`, `.gitattributes` (LF everywhere) and `.nvmrc`.
   - Issue and pull request templates, and Dependabot.

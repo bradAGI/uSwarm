@@ -1,0 +1,22 @@
+/* The Activity view: totals, a chart by day, and a table. */
+@layer views {
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1px; background: var(--border); border-bottom: 1px solid var(--border); }
+  .tile { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; background: var(--bg-surface); }
+  .tile strong { font: 600 var(--text-20) var(--mono); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+  .tile span { font-size: var(--text-11); color: var(--text-muted); }
+  .tile[data-total="served"] strong { color: var(--accent); }
+  .tile[data-total="used"] strong { color: var(--amber-text); }
+  .chart { padding: 12px 14px 6px; background: var(--bg-surface); border-bottom: 1px solid var(--border); }
+  .chart svg { display: block; width: 100%; height: 120px; }
+  .chart .served { fill: var(--accent); }
+  .chart .used { fill: var(--amber); }
+  .chart .axis { stroke: var(--border-active); stroke-width: 1; vector-effect: non-scaling-stroke; }
+  .chart-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font: 500 var(--text-11) var(--mono); color: var(--text-muted); }
+  .chart-legend .spacer { min-width: 8px; }
+  .key::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 2px; background: currentColor; }
+  .key.served { color: var(--accent); }
+  .key.used { color: var(--amber-text); }
+  .key span { color: var(--text-muted); }
+  /* A period with no activity, in place of the chart. */
+  #activity-chart > .hint { padding: var(--space-5) 0; }
+}

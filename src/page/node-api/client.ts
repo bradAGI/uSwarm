@@ -89,3 +89,5 @@ export const fetchWallet = () => request('GET', '/api/wallet');
 export const fetchBindingStatement = address => request('GET', `/api/wallet/binding-statement?address=${encodeURIComponent(address)}`);
 export const withdraw = body => request('POST', '/api/wallet/withdraw', body);
 export const fetchRecoveryKey = body => request('POST', '/api/wallet/recovery-key', body);
+// The payments CSV, downloaded by a link rather than fetched.
+export const paymentsExportUrl = '/api/payments/export';

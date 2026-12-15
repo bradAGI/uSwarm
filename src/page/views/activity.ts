@@ -1,11 +1,11 @@
 // Activity: what the node earned and spent, added up in the page from the rows the node keeps (src/shared/economy/activity.ts).
 import { ACTIVITY_PERIODS, DEFAULT_PERIOD, summarize } from '../shared/economy/activity.ts';
 import * as client from '../node-api/client.ts';
-import { formatCredits, formatTokenAmount, toBaseUnits, TOKEN_DECIMALS } from '../shared/economy/money.ts';
+import { formatCredits } from '../shared/economy/money.ts';
 import { modelName } from '../shared/models/model-name.ts';
 import { esc } from '../shared/ui/html.ts';
 import { ACTIVITY_COLUMNS, ACTIVITY_DESCENDING_FIRST, nextSort, sortedBy } from '../shared/ui/table-sort.ts';
-import { creditsText, peerName } from '../shared/format.ts';
+import { creditsText, peerName, usd } from '../shared/format.ts';
 import { allModels } from '../store/selectors.ts';
 import { getState } from '../store/store.ts';
 import { wireTablistKeys } from './components/controls.ts';
@@ -19,17 +19,15 @@ let activityGroup = 'model';
 const CHART_HEIGHT = 100;
 const BAR_GAP = 0.2;
 
-// Payments are kept as exact decimal amounts of the payment token (`usd` in the journal), and shown as such.
-export const usd = amount => formatTokenAmount(toBaseUnits(amount, TOKEN_DECIMALS));
 const hasMoney = sums => sums.received_usd !== '0' || sums.paid_usd !== '0';
 // A model as the page names it, with its exact id on hover; one no longer listed by the name it
 // was asked for, else by the start of its id. HTML: names go through esc.
 export function modelLabel(modelId) {
   const known = allModels().find(model => model.model_id === modelId);
   const shortId = modelId ? modelId.slice(0, 8) : '';
-  if (known) return `<span title="${esc(`${nameText(known)}. Model ID ${modelId}`)}">${esc(modelName(known).full)}</span> <span class="mono muted" style="font-size:11px">${esc(shortId)}</span>`;
+  if (known) return `<span title="${esc(`${nameText(known)}. Model ID ${modelId}`)}">${esc(modelName(known).full)}</span> <span class="mono muted text-11">${esc(shortId)}</span>`;
   const wanted = getState().node.wanted.find(model => model.model_id === modelId);
-  if (wanted?.name) return `<span title="${esc(modelId)}">${esc(wanted.name)}</span> <span class="mono muted" style="font-size:11px">${esc(shortId)}</span>`;
+  if (wanted?.name) return `<span title="${esc(modelId)}">${esc(wanted.name)}</span> <span class="mono muted text-11">${esc(shortId)}</span>`;
   return `<span class="mono muted" title="Historical model ID: ${esc(modelId)}">${esc(modelId.slice(0, 12))}…</span>`;
 }
 const peerLabel = peerId => peerName(getState().node.peers.find(peer => peer.peer_id === peerId) ?? { peer_id: peerId });
@@ -39,7 +37,7 @@ const peerLabel = peerId => peerName(getState().node.peers.find(peer => peer.pee
 function activityChart(days) {
   const busiest = Math.max(...days.map(day => Math.max(day.served, day.used)));
   if (!busiest) {
-    return `<p class="hint" style="padding:10px 0">No peer activity between ${days[0].day} and ${days.at(-1).day} (UTC). Credits served and used will appear here.</p>`;
+    return `<p class="hint">No peer activity between ${days[0].day} and ${days.at(-1).day} (UTC). Credits served and used will appear here.</p>`;
   }
   const half = CHART_HEIGHT / 2;
   const bar = (i, value, up, kind, day) => {

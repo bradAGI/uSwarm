@@ -1,13 +1,13 @@
 // The filters of the models on the network (src/shared/ui/explore.ts), in Models → On the network.
-import { compactCredits } from '../shared/economy/money.ts';
-import { UNKNOWN_LEVEL } from '../shared/models/quantization.ts';
-import { catalogCapabilities, catalogQuantizations, DEFAULT_FILTERS, EXPLORE_SORTS, highestOutputPrice, OTHER_LEVEL, SIZE_BUCKETS } from '../shared/ui/explore.ts';
-import { esc } from '../shared/ui/html.ts';
-import { getState, update } from '../store/store.ts';
-import { $, part } from './components/dom.ts';
-import { BYTES_PER_GB, PERMISSIONS } from './models/model-facts.ts';
-import { changeModelView, closeAllMenus } from './models/model-table.ts';
-import { renderModels } from './models/models-view.ts';
+import { compactCredits } from '../../shared/economy/money.ts';
+import { UNKNOWN_LEVEL } from '../../shared/models/quantization.ts';
+import { catalogCapabilities, catalogQuantizations, DEFAULT_FILTERS, EXPLORE_SORTS, highestOutputPrice, OTHER_LEVEL, SIZE_BUCKETS } from '../../shared/ui/explore.ts';
+import { esc } from '../../shared/ui/html.ts';
+import { getState, update } from '../../store/store.ts';
+import { $, part } from '../components/dom.ts';
+import { BYTES_PER_GB } from './model-facts.ts';
+import { changeModelView, closeAllMenus } from './model-table.ts';
+import { renderModels } from './models-view.ts';
 
 const EXPLORE_SORT_NAMES = {
   popular: ['Popular', 'Most answers on the receipts your node holds, its own and those it learned from peers'],
@@ -15,16 +15,12 @@ const EXPLORE_SORT_NAMES = {
   fastest: ['Fastest', 'Most tokens per second any provider wrote for you, then the quickest first token'],
 };
 const CAPABILITY_NAMES = { chat: 'Chat', completions: 'Completions', embeddings: 'Embeddings', tools: 'Tools', images: 'Images' };
-export const UNKNOWN_LICENSE = 'unknown';
 
 const levelName = level => ({ [OTHER_LEVEL]: 'Other', [UNKNOWN_LEVEL]: 'Not stated' })[level] ?? level.toUpperCase();
 const gigabytes = bytes => `${bytes / BYTES_PER_GB} GB`;
 const sizeBucketName = ({ min, max }: { min?: number; max?: number }) => (min === undefined ? `Under ${gigabytes(max)}` : max === undefined ? `Over ${gigabytes(min)}` : `${gigabytes(min)} to ${gigabytes(max)}`);
 const checkbox = (attributes, checked, label) => `<label><input type="checkbox" ${attributes}${checked ? ' checked' : ''}>${label}</label>`;
 export const connectionsKnown = () => getState().node.peers.some(peer => Object.hasOwn(peer, 'connection'));
-export const licenseFactText = terms => (terms.license === UNKNOWN_LICENSE
-  ? 'Not known: no provider names a license your node has read the terms of'
-  : `${esc(terms.license)}. Sharing: ${PERMISSIONS[terms.sharing].toLowerCase()}. Paid serving: ${PERMISSIONS[terms.paid_serving].toLowerCase()}`);
 
 export function closeFilterPopovers(exceptId = '') {
   for (const menu of $('network-filters').querySelectorAll<HTMLElement>('.filter-pop-menu')) {

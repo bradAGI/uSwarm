@@ -149,7 +149,7 @@ export function starterPanel() {
   const m = getState().node?.managed_engine;
   const enginesRunning = (getState().node?.engines ?? []).some(e => !e.error);
   const availableModels = m?.available_models ?? [];
-  const error = getState().starterError ? `<p class="status-msg err" style="padding:6px 12px">${esc(getState().starterError)}</p>` : '';
+  const error = getState().starterError ? `<p class="status-msg err starter-error">${esc(getState().starterError)}</p>` : '';
 
   if (m?.installed && !availableModels.length && !enginesRunning) {
     return `<div class="setup-workspace">

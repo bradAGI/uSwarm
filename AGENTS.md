@@ -40,7 +40,7 @@ the same commit** as the code, never "later".
 | **A peer message, frame or one of their fields** (`MESSAGES` and `FRAMES` in `src/shared/protocol/protocol.ts`) | `docs/17-protocol.md` (its test lists every type), and nothing else: `PeerMessage` is typed from the normalizer |
 | **A file's place or name** | every import and test, `STATIC_FILES` (for page files), this file, `docs/` (including the trees in `docs/20-development.md` and `docs/22-typescript-migration.md`), `llms.txt`, `src/page/README.md` |
 | **What a user, operator or agent sees** (UI, install, behaviour) | `README.md`, the matching page in `docs/`, `CHANGELOG.md` (Unreleased), `llms.txt` |
-| **The page's served files** | `STATIC_FILES` in `src/server/http/http-server.ts`; keep `src/page/robots.txt`, `src/page/manifest.webmanifest` and the icons in `src/page/icons/` consistent with the page |
+| **The page's served files** | `STATIC_FILES` in `src/server/http/http-server.ts`; a stylesheet under `src/page/styles/` also gets its `<link>` in `src/page/index.html`, in the order of its layer (`tests/packaging/page-styles.test.ts`); keep `src/page/robots.txt`, `src/page/manifest.webmanifest` and the icons in `src/page/icons/` consistent with the page |
 | **The app's icons** (`build/`) | `npm run icons:tray` after changing `build/icon.png`; `tests/desktop/environment.test.ts` checks the sizes |
 | **A docs page** (`docs/`) | its number: pages are `NN-name.md` in reading order, with no gap; its row in `docs/README.md`; a new term in `docs/02-glossary.md` (`tests/packaging/docs.test.ts` checks numbers, the index and every link) |
 | **A rule or invariant** | this file, and `CONTRIBUTING.md` if contributors must follow it |
@@ -61,6 +61,21 @@ API replies) as part of a rename.
 - **Tests mirror `src/`:** `tests/shared/`, `tests/server/<domain>/`, `tests/desktop/`, `tests/regressions/`, `tests/fuzz/`, `tests/packaging/` (docs, spec and packaging checks); shared helpers in `tests/support/`, Docker suites in `tests/docker/`. A test file is named after the module it tests.
 - **Names:** a file is named after its main export, in kebab-case; classes are named for what they are; every error class ends in `Error`; exports are named, never default; a module exports only what another module uses.
 - **TypeScript only**, except `workers/`, `scripts/install.sh` and the launchers in `tests/support/cluster/bin/`: erasable syntax only, `import type` for types, `.ts` import extensions, and `npm run typecheck` at **0 errors**.
+- **The page** (`src/page/`, layers in `src/page/README.md`, plan in `docs/21-architecture.md`):
+  - a new UI element (button, chip, badge, menu, dialog, tabs, table, form field...) starts from the
+    component for it in the page's `components/` folder, and a missing one is added there with its
+    stylesheet and tests, never written by hand in a view;
+  - every value written into HTML goes through `esc()` (`src/shared/ui/html.ts`), numbers and
+    labels included, in text and in attributes alike;
+  - no inline `style=""` attribute and no `<style>` block: a look is a class in a stylesheet under
+    `src/page/styles/` (`base.css`, `components/`, `views/`), in that file's cascade layer
+    (`@layer tokens, base, components, views`), served through `STATIC_FILES`; only a value
+    computed from data (a bar's width) may still be written as a style;
+  - no color outside `src/page/styles/tokens.css`: every other stylesheet uses its custom
+    properties (`var(--accent)`, `color-mix()` of them), and font sizes come from its type scale
+    (`var(--text-12)`), spacing from its spacing scale (`var(--space-4)`);
+  - new class names follow BEM (`block__element--modifier`); older names are renamed only when
+    their component is.
 
 ## Before you call a change done
 

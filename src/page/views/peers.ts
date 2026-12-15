@@ -3,7 +3,7 @@ import { formatCredits } from '../shared/economy/money.ts';
 import { modelName } from '../shared/models/model-name.ts';
 import { esc } from '../shared/ui/html.ts';
 import { restoredColumns } from '../shared/ui/model-view.ts';
-import { LEADERBOARD_COLUMNS, LEADERBOARD_DESCENDING_FIRST, nextSort, sortedBy } from '../shared/ui/table-sort.ts';
+import { compareValues, LEADERBOARD_COLUMNS, LEADERBOARD_DESCENDING_FIRST, nextSort, sortedBy } from '../shared/ui/table-sort.ts';
 import { creditsText, peerName, plural } from '../shared/format.ts';
 import { PEER_VIEW_KEY, storage } from '../store/storage.ts';
 import { getState, update } from '../store/store.ts';
@@ -13,8 +13,8 @@ import { copyText } from './components/clipboard.ts';
 import { wireTablistKeys } from './components/controls.ts';
 import { $, part } from './components/dom.ts';
 import { headerCells } from './components/tables.ts';
-import { facts, offerChecks, quantText } from './models/model-facts.ts';
-import { closeAllMenus, compareValues, nameHtml, nameText } from './models/model-table.ts';
+import { checkedText, facts, offerChecks, quantText } from './models/model-facts.ts';
+import { closeAllMenus, nameHtml, nameText } from './models/model-table.ts';
 import { chatWith } from './models/models-view.ts';
 import { showSettingsSection } from './settings/settings-form.ts';
 import { peersPaneControl, switchView } from './sidebar.ts';
@@ -38,8 +38,6 @@ export function connectionCell(connection) {
   return `<td class="fit wide" data-connection="relayed" title="Through the relay at ${esc(connection.relay)}. Your traffic is encrypted end to end: the relay sees only that your node and this peer talk, never what they say."><span class="state" data-tone="peer">Relayed · ${esc(host)}</span></td>`;
 }
 
-// How spot checks of a peer went for a model, in words.
-export const checkedText = ({ agreed, probes, spent }) => `${agreed} of ${plural(probes, 'spot check')} answered like this model (${creditsText(spent)} spent on them)`;
 
 // Tags beside a peer's name: the groups it is in with you, and any model it failed spot checks for.
 function peerTags(peer) {
@@ -337,7 +335,7 @@ export function renderLeaderboard() {
       <td class="fit num wide muted">${formatCredits(row.served)}</td>
       <td class="fit num wide muted">${formatCredits(row.used)}</td>
     </tr>`).join('')
-    : `<tr><td colspan="5" class="muted" style="text-align:center;padding:18px">${q ? 'No peers match your filter.' : 'No leaderboard entries yet.'}</td></tr>`;
+    : `<tr><td colspan="5" class="muted leaderboard-empty">${q ? 'No peers match your filter.' : 'No leaderboard entries yet.'}</td></tr>`;
   $('leaderboard-note').textContent = getState().node.leaderboard.length <= 1
     ? 'No peer has served you yet. Peers appear here once a request of yours is answered.'
     : `Ranked in ratio units by service that reached you (includes peers seen earlier, even if currently offline), from your ledger and ${plural(getState().node.receipts_held, 'signed receipt')}.`;

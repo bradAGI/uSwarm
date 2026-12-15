@@ -87,7 +87,7 @@ export function handlePendingLink() {
     openModal(`
       <h2>Download Model from Magnet Link</h2>
       <p><strong>${esc(link.name || 'BitTorrent model')}</strong></p>
-      <p class="hint mono" style="word-break:break-all">Infohash: ${esc(link.infohash || '')}</p>
+      <p class="hint mono break-all">Infohash: ${esc(link.infohash || '')}</p>
       ${relayBlocked
         ? '<p class="status-msg err">Relay-only privacy mode is currently ON, which disables direct BitTorrent downloads. Turn off Relay-only mode in Settings to download magnet links.</p>'
         : '<p class="hint">µSwarm will download verified model files into your Library and never execute remote code.</p>'}

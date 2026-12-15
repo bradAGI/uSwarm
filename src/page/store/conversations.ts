@@ -1,4 +1,4 @@
-// The chat's conversations, kept in localStorage (src/shared/ui/conversations.ts gives their shape and limits).
+// The chat's conversations, kept in the browser through `storage` (src/shared/ui/conversations.ts gives their shape and limits).
 // TODO(framework): the chat views change `chats` in place and then call saveChats(); a framework
 // store would take those changes as actions instead.
 import { restoreConversations, trimConversations } from '../shared/ui/conversations.ts';
@@ -16,5 +16,5 @@ export function saveChats() {
 
 // The old single history goes only once the conversation made from it is safely stored.
 export function dropLegacyHistory() {
-  if (storage.read(CONVERSATIONS_KEY, null)) localStorage.removeItem(LEGACY_HISTORY_KEY);
+  if (storage.read(CONVERSATIONS_KEY, null)) storage.remove(LEGACY_HISTORY_KEY);
 }

@@ -81,8 +81,8 @@ below adopts it).
 | [Feature-Sliced Design](https://feature-sliced.design/) | Layers that import only downward; `src/page/components/` is its `shared/ui` | Partly; completed by F3 |
 | [WAI-ARIA Authoring Practices](https://www.w3.org/WAI/ARIA/apg/patterns/) | One component per widget pattern (below) | Planned (F3) |
 | [Container and presentational split](https://www.patterns.dev/react/presentational-container-pattern/) | A component renders HTML from its inputs; wiring events and state lives in the view | Planned (F3, F4) |
-| [Design tokens](https://design-tokens.github.io/community-group/format/) | Every color, size and space is a CSS custom property in `styles/tokens.css` | Partly; completed by F2 |
-| [CSS cascade layers](https://developer.mozilla.org/en-US/docs/Web/CSS/@layer) | `@layer tokens, base, components, views` decides which rule wins | Planned (F2) |
+| [Design tokens](https://design-tokens.github.io/community-group/format/) | Every color, size and space is a CSS custom property in `styles/tokens.css` | In use (colors and font sizes; spacing used by new rules) |
+| [CSS cascade layers](https://developer.mozilla.org/en-US/docs/Web/CSS/@layer) | `@layer tokens, base, components, views` decides which rule wins | In use |
 | [BEM naming](https://getbem.com/naming/) | `block__element--modifier` classes for every component | Planned (F3) |
 | [Event delegation](https://javascript.info/event-delegation) | One listener per view root instead of rebinding `onclick` after each render | Partly; completed by F4 |
 
@@ -106,7 +106,7 @@ writes, and has its own stylesheet and tests.
 |---|---|---|
 | `button.ts` | [Button](https://www.w3.org/WAI/ARIA/apg/patterns/button/) | 143 hand-written `.btn` uses in 18 views |
 | `dialog.ts`, `confirm-dialog.ts` | [Dialog (modal)](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/), [Alert dialog](https://www.w3.org/WAI/ARIA/apg/patterns/alertdialog/) | `views/dialogs.ts`, `confirm()` in `row-menu.ts`, the confirmation in `settings/payments.ts` |
-| `context-menu.ts` | [Menu button](https://www.w3.org/WAI/ARIA/apg/patterns/menu-button/) | 5 copies of menu positioning: `row-menu.ts`, `pool-controls.ts`, `model-table.ts`, `peers.ts`, `network-filters.ts` |
+| `context-menu.ts` | [Menu button](https://www.w3.org/WAI/ARIA/apg/patterns/menu-button/) | 5 copies of menu positioning: `row-menu.ts`, `pool-controls.ts`, `model-table.ts`, `peers.ts`, `models/network-filters.ts` |
 | `tabs.ts` | [Tabs](https://www.w3.org/WAI/ARIA/apg/patterns/tabs/) | The tab half of `components/controls.ts`; 7 tab lists, 3 without `tabpanel` roles |
 | `splitter.ts` | [Window splitter](https://www.w3.org/WAI/ARIA/apg/patterns/windowsplitter/) | The splitter half of `components/controls.ts` |
 | `data-table.ts` | [Table](https://www.w3.org/WAI/ARIA/apg/patterns/table/), [sortable](https://www.w3.org/WAI/ARIA/apg/patterns/table/examples/sortable-table/) | `components/tables.ts`, `resizable-tables.ts`, and the header copies in `model-table.ts` and `peers.ts` |
@@ -128,10 +128,13 @@ writes, and has its own stylesheet and tests.
 | `tokens.css` | Every color (light and dark, with `light-dark()`), a spacing scale and a type scale; the missing `--warn` |
 | `base.css` | Element defaults, layout, the page shell |
 | `components/<name>.css` | One stylesheet per component, in `@layer components` |
-| `views/<name>.css` | What a single view still needs, in `@layer views` (the welcome screen first) |
+| `views/<name>.css` | What a single view still needs, in `@layer views`; `layout.css` last, for the narrow window |
 
-The `<style>` block in `index.html` (lines 13 to 832) and its 43 inline `style` attributes, plus
-42 more in the views, move into these files. Each stylesheet gets its line in `STATIC_FILES`.
+The `<style>` block that was in `index.html` and its 43 inline `style` attributes, plus the fixed
+ones in the views, are in these files, each with its line in `STATIC_FILES` and its `<link>` in
+`index.html` (`src/page/README.md` lists them). Ten `style` attributes remain in the views, each a
+width or offset computed from data (progress bars, piece maps), so the CSP keeps `'unsafe-inline'`
+in `style-src` until F6 sets those through the CSSOM.
 
 ## Target structure for the server
 
@@ -182,25 +185,25 @@ Every item of the plan and the December 2026 reviews, by area. A ticked item is 
 ### Front end
 
 **F0 Page and shared cleanup**
-- [ ] Move the payments export link (`views/settings/payments.ts:231`) into `node-api/client.ts`
-- [ ] Send every `localStorage` key through `store/storage.ts`: `store/pool-models.ts`, `store/conversations.ts:19`, the pane keys in `views/sidebar.ts` and `views/cluster/pool-models.ts`
-- [ ] Delete the copy of `compareValues` in `views/models/model-table.ts:239`; use `shared/ui/table-sort.ts`
-- [ ] Move seeding and torrent limits out of `views/models/model-facts.ts` (lines 342-430) into `models/torrent-limits.ts`, ending the two import cycles
-- [ ] Move `views/network-filters.ts` into `views/models/`; `usd` into `page/shared/format.ts`
+- [x] Move the payments export link (`views/settings/payments.ts:231`) into `node-api/client.ts`
+- [x] Send every `localStorage` key through `store/storage.ts`: `store/pool-models.ts`, `store/conversations.ts:19`, the pane keys in `views/sidebar.ts` and `views/cluster/pool-models.ts`
+- [x] Delete the copy of `compareValues` in `views/models/model-table.ts:239`; use `shared/ui/table-sort.ts`
+- [x] Move seeding and torrent limits out of `views/models/model-facts.ts` (lines 342-430) into `models/torrent-limits.ts`, ending the two import cycles (with `peers.ts` and `network-filters.ts`: the helpers both sides used now live in `model-facts.ts`)
+- [x] Move `views/network-filters.ts` into `views/models/`; `usd` into `page/shared/format.ts`
 - [ ] Split `shared/protocol/protocol.ts` into the wire contract and `inference-request.ts`
 - [ ] Move `shared/protocol/ephemeral-tls.ts` to `src/server/pipeline/`
-- [ ] Fix stale headers: `app.ts`, `store/store.ts:10`, `peer-wire.ts`, `credits.ts`, `html.ts`, `desktop/updates/mac-updater.ts:92,353`
+- [x] Fix stale headers: `app.ts`, `store/store.ts:10`, `peer-wire.ts`, `credits.ts`, `html.ts`, `desktop/updates/mac-updater.ts:92,353`
 
 **F1 Rules**
-- [ ] AGENTS.md: a new widget starts from a component; every value is escaped; no inline styles; no color outside `tokens.css`; class names follow BEM
+- [x] AGENTS.md: a new widget starts from a component; every value is escaped; no inline styles; no color outside `tokens.css`; class names follow BEM (and the contributor-facing part in CONTRIBUTING.md)
 
 **F2 Styles**
-- [ ] `src/page/styles/tokens.css`, `base.css`, `components/`, `views/`, each in its `@layer`, served through `STATIC_FILES`
-- [ ] No `<style>` block in `index.html` (lines 13-832 today); its 43 inline styles and the 42 in views become classes
-- [ ] Define `--warn` (`settings/payments.ts:244`) and style `.badge`, `.badge-ok`
-- [ ] Use `--on-accent` for the 97 hard-coded colors; the welcome screen's palette moves into the tokens
-- [ ] Remove the 13 unused selectors listed in phase F2
-- [ ] A spacing and type scale replaces sizes like 11.5px, 12px, 12.5px
+- [x] `src/page/styles/tokens.css`, `base.css`, `components/`, `views/`, each in its `@layer`, served through `STATIC_FILES`
+- [x] No `<style>` block in `index.html` (lines 13-832 before); its 43 inline styles and the fixed ones in views become classes (ten computed widths stay)
+- [x] Define `--warn` (`settings/payments.ts:244`) and style `.badge`, `.badge-ok`
+- [x] Use `--on-accent` for the 97 hard-coded colors; the welcome screen's palette moves into the tokens
+- [x] Remove the 13 unused selectors listed in phase F2
+- [x] A spacing and type scale replaces sizes like 11.5px, 12px, 12.5px (the type scale holds every size in use, so nothing moved; merging the half steps is a visual change for later)
 - [ ] Look at the running app: the page looks the same
 
 **F3 Components** (`src/page/components/`, each with its pattern link, stylesheet and tests)
@@ -304,11 +307,11 @@ screens, what each holds, the files that draw it, and the components the plan gi
 | Screen (sidebar label) | Root element | Parts | View files | Components it will use |
 |---|---|---|---|---|
 | Chat | `#view-chat` | Conversation list, messages, composer, model picker | `views/chat/conversation-list.ts`, `messages.ts`, `composer.ts`, `model-picker.ts`; `store/actions/chat.ts`, `store/conversations.ts` | `button`, `empty-state`, `alert-strip`, `context-menu` (conversation actions) |
-| Library, with On this device and On the network | `#view-models` (filter `all`, `local`, `network`) | Models table, row menu, column menu, model pane with tabs (General, Ratio cost, Providers, Spot checks, Exchanges, API), wanted list, first-model starter | `views/models/models-view.ts`, `model-table.ts`, `row-menu.ts`, `model-pane.ts`, `model-facts.ts`, `wanted.ts`, `starter.ts`; `views/network-filters.ts` | `data-table`, `context-menu`, `tabs`, `state-chip`, `download-strip`, `alert-strip`, `empty-state`, `confirm-dialog` |
+| Library, with On this device and On the network | `#view-models` (filter `all`, `local`, `network`) | Models table, row menu, column menu, model pane with tabs (General, Ratio cost, Providers, Spot checks, Exchanges, API), wanted list, first-model starter | `views/models/models-view.ts`, `model-table.ts`, `row-menu.ts`, `model-pane.ts`, `model-facts.ts`, `wanted.ts`, `starter.ts`, `network-filters.ts`, `torrent-limits.ts` | `data-table`, `context-menu`, `tabs`, `state-chip`, `download-strip`, `alert-strip`, `empty-state`, `confirm-dialog` |
 | Get Models | `#view-discover` | Search and filters, results list, detail pane, downloads | `views/discover/discover-controls.ts`, `discover-list.ts`, `discover-detail.ts` | `data-table`, `badge`, `download-strip`, `alert-strip` |
 | GPU Pool | `#view-pool` | Pool models, controls, helpers and memory, pairing | `views/cluster/render-cluster.ts`, `pool-controls.ts`, `pool-models.ts`, `pairing.ts` | `context-menu`, `badge`, `switch`, `empty-state`, `disclosure` |
 | Friends & Devices | `#view-swarms` | Overview, models shared with each swarm, invites | `views/swarms.ts` | `tabs`, `state-chip`, `copy-button`, `empty-state` |
-| Peers | `#view-peers` | Peers table with connection, credit and speed; column menu | `views/peers.ts`, `views/network-filters.ts` | `data-table`, `context-menu`, `state-chip`, `alert-strip` |
+| Peers | `#view-peers` | Peers table with connection, credit and speed; column menu | `views/peers.ts`, `views/models/network-filters.ts` | `data-table`, `context-menu`, `state-chip`, `alert-strip` |
 | Activity | `#view-credits` | Totals, Activity tab (periods, export), Wallet tab (payments, withdrawal) | `views/activity.ts`, `views/settings/payments.ts` | `tabs`, `data-table`, `confirm-dialog`, `form-field` |
 | Settings | `#view-settings` | General, Engines, Network & sharing, API (keys and listener); the desktop app's own settings | `views/settings/settings-form.ts`, `setting-readers.ts`, `engines.ts`, `path-pickers.ts`, `api-keys.ts`, `desktop.ts` | `tabs`, `form-field`, `switch`, `copy-button`, `empty-state` |
 
@@ -359,7 +362,7 @@ the plan still changes. "Keep" means it already fits.
 | File | Layer | Pattern | Change |
 |---|---|---|---|
 | `app-updates.ts` | Desktop: adapter | Adapter (auto-update) | Keep |
-| `mac-updater.ts` | Desktop: adapter | Adapter (macOS updates) + verifier | Example path and log tag still name the old app (F0) |
+| `mac-updater.ts` | Desktop: adapter | Adapter (macOS updates) + verifier | Keep |
 
 ### `src/desktop/window/`
 
@@ -373,10 +376,10 @@ the plan still changes. "Keep" means it already fits.
 | File | Layer | Pattern | Change |
 |---|---|---|---|
 | `README.md` | Page | Documentation | Lists the components and their patterns (F1) |
-| `app.ts` | Page | Composition root | Header says "Sidecar" and "api/" (F0) |
+| `app.ts` | Page | Composition root | Keep |
 | `boot.ts` | Page | Bootstrap | Keep |
 | `icon.svg` | Page: assets | Static asset (the mark) | Keep |
-| `index.html` | Page | Page shell | Styles move to `src/page/styles/`; inline styles become classes; `#modal` gets `aria-labelledby` (F2, F5) |
+| `index.html` | Page | Page shell | `#modal` gets `aria-labelledby` (F5) |
 | `manifest.webmanifest` | Page: assets | Web app manifest | Keep |
 | `robots.txt` | Page: assets | Static asset | Keep |
 
@@ -391,17 +394,17 @@ the plan still changes. "Keep" means it already fits.
 
 | File | Layer | Pattern | Change |
 |---|---|---|---|
-| `format.ts` | Page: shared | Pure view helpers | Keep |
+| `format.ts` | Page: shared | Pure view helpers | Keep (holds `usd` too) |
 
 ### `src/page/store/`
 
 | File | Layer | Pattern | Change |
 |---|---|---|---|
-| `conversations.ts` | Page: store | Repository (localStorage) | Goes through `storage` instead of `localStorage` (F0) |
-| `pool-models.ts` | Page: store | Repository (localStorage) | Goes through `storage` instead of `localStorage` (F0) |
+| `conversations.ts` | Page: store | Repository (localStorage) | Keep |
+| `pool-models.ts` | Page: store | Repository (localStorage) | Keep |
 | `selectors.ts` | Page: store | Selectors (derived state) | Keep |
-| `storage.ts` | Page: store | Repository (localStorage) | Owns every key, the five pane keys included (F0) |
-| `store.ts` | Page: store | Flux store | Comment points at a file that does not exist (F0) |
+| `storage.ts` | Page: store | Repository (localStorage) | Keep (owns every key, the five pane keys included) |
+| `store.ts` | Page: store | Flux store | Keep |
 
 ### `src/page/store/actions/`
 
@@ -415,20 +418,28 @@ the plan still changes. "Keep" means it already fits.
 | `pool-models.ts` | Page: store | Action creators (async actions) | Keep |
 | `settings.ts` | Page: store | Action creators (async actions) | Keep |
 
+### `src/page/styles/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `tokens.css` | Page: styles (`@layer tokens`) | Design tokens | Keep |
+| `base.css` | Page: styles (`@layer base`) | Element defaults, page shell | Keep |
+| `components/*.css` | Page: styles (`@layer components`) | One stylesheet per component | Each becomes the stylesheet of its `components/*.ts`, with BEM names (F3) |
+| `views/*.css` | Page: styles (`@layer views`) | Per-view leftovers, `layout.css` last | Shrink as views use the components (F4) |
+
 ### `src/page/views/`
 
 | File | Layer | Pattern | Change |
 |---|---|---|---|
-| `activity.ts` | Page: views | Feature view | `usd` moves to `page/shared/format.ts`; inline styles to classes; first framework trial candidate (F0, F2) |
+| `activity.ts` | Page: views | Feature view | First framework trial candidate |
 | `dialogs.ts` | Page: views | Dialog (modal) | Becomes `components/dialog.ts` + `confirm-dialog.ts` (APG Dialog); `aria-labelledby` |
-| `first-run.ts` | Page: views | Feature view (onboarding) | Welcome palette moves into the tokens (F2) |
-| `network-filters.ts` | Page: views | Feature view | Moves to `views/models/`; use `context-menu` (F0, F4) |
+| `first-run.ts` | Page: views | Feature view (onboarding) | Keep (its palette is in `styles/tokens.css`) |
 | `page.ts` | Page: views | Page renderer (composes the views) | Keep |
 | `peers.ts` | Page: views | Feature view | Use `data-table` sort header, `context-menu`, `state-chip`, `alert-strip`; escape all numbers |
 | `sidebar.ts` | Page: views | Navigation landmark | Escape nav labels |
 | `status-bar.ts` | Page: views | Status bar (live region) | Text labels, not only `title` (F5) |
 | `swarms.ts` | Page: views | Feature view | Use `state-chip`, `empty-state` |
-| `theme.ts` | Page: views | Theme switch | Uses `styles/tokens.css` (F2) |
+| `theme.ts` | Page: views | Theme switch | Keep (the theme is read by `styles/tokens.css`) |
 
 ### `src/page/views/chat/`
 
@@ -470,12 +481,14 @@ the plan still changes. "Keep" means it already fits.
 
 | File | Layer | Pattern | Change |
 |---|---|---|---|
-| `model-facts.ts` | Page: views | Feature view | Seeding and torrent limits (lines 342-430) move to `models/torrent-limits.ts`, ending two import cycles (F0) |
+| `model-facts.ts` | Page: views | Feature view | Keep |
 | `model-pane.ts` | Page: views | Feature view | Use `download-strip`, `tabs` |
-| `model-table.ts` | Page: views | Feature view | Drop its copy of `compareValues` (use `shared/ui/table-sort.ts`); `data-table` sort header, `context-menu` for columns; escape labels and numbers (F0, F4) |
+| `model-table.ts` | Page: views | Feature view | `data-table` sort header, `context-menu` for columns; escape labels and numbers (F4) |
 | `models-view.ts` | Page: views | Feature view | Use `alert-strip`; split it (largest after `render-cluster`) |
+| `network-filters.ts` | Page: views | Feature view | Use `context-menu` (F4) |
 | `row-menu.ts` | Page: views | Feature view | Use `context-menu`; replace `confirm()` with `confirm-dialog` |
 | `starter.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
+| `torrent-limits.ts` | Page: views | Feature view | Seeding and torrent speed caps; use `form-field`, `dialog` (F3, F4) |
 | `wanted.ts` | Page: views | Feature view | Escape numbers; first candidate for a framework trial |
 
 ### `src/page/views/settings/`
@@ -486,7 +499,7 @@ the plan still changes. "Keep" means it already fits.
 | `desktop.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
 | `engines.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
 | `path-pickers.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
-| `payments.ts` | Page: views | Feature view | The export link moves into `node-api/client.ts`; use `confirm-dialog`; `--warn` in the tokens (F0, F3) |
+| `payments.ts` | Page: views | Feature view | Use `confirm-dialog` (F3) |
 | `setting-readers.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
 | `settings-form.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
 
@@ -590,7 +603,7 @@ the plan still changes. "Keep" means it already fits.
 | `http-server.ts` | Driving adapter | HTTP adapter: router + error mapper | Errors as Problem Details for `/api/*` (B2); `/healthz`, `/readyz` (B3); request ids (B4) |
 | `key-listener.ts` | Driving adapter | Adapter (second listener) | Keep |
 | `openai-api.ts` | Driving adapter | Translator (anti-corruption layer) | Keep |
-| `page-files.ts` | Driving adapter | Static file server | Rename after its export; serves `src/page/styles/` too (B0, F2) |
+| `page-files.ts` | Driving adapter | Static file server | Rename after its export (B0); serves `src/page/styles/` as it is |
 
 ### `src/server/models/`
 
@@ -747,7 +760,7 @@ the plan still changes. "Keep" means it already fits.
 | File | Layer | Pattern | Change |
 |---|---|---|---|
 | `activity.ts` | Shared domain | Functional core (pure functions) | Keep |
-| `credits.ts` | Shared domain | Functional core (billing) | Add its header (F0) |
+| `credits.ts` | Shared domain | Functional core (billing) | Keep |
 | `money.ts` | Shared domain | Functional core (pure functions) | Keep |
 | `pricing.ts` | Shared domain | Functional core (pure functions) | Keep |
 | `provider-score.ts` | Shared domain | Functional core (pure functions) | Keep |
@@ -772,7 +785,7 @@ the plan still changes. "Keep" means it already fits.
 | `ephemeral-tls.ts` | Driven adapter | TLS for GPU workers | Server-only: moves to `src/server/pipeline/` (F0) |
 | `identity.ts` | Shared contract | Cryptographic identity | Keep |
 | `payment-wire.ts` | Shared contract | Wire contract: DTOs + validators ("parse, don't validate") | Keep |
-| `peer-wire.ts` | Shared contract | Session protocol (signed frames) | Rename after `WireSession`; add its header (F0) |
+| `peer-wire.ts` | Shared contract | Session protocol (signed frames) | Rename after `WireSession` |
 | `protocol.ts` | Shared contract | Wire contract: DTOs + validators | Split: the inference request and routing (lines ~256-600) move to `inference-request.ts` (F0) |
 | `sse.ts` | Shared contract | Stream parser | Keep |
 
@@ -782,7 +795,7 @@ the plan still changes. "Keep" means it already fits.
 |---|---|---|---|
 | `conversations.ts` | Shared presentation | Pure view helpers | Keep |
 | `explore.ts` | Shared presentation | Pure view helpers | Keep |
-| `html.ts` | Shared presentation | Output encoding (escaping) | Add its header; becomes the Trusted Types policy (F0, F6) |
+| `html.ts` | Shared presentation | Output encoding (escaping) | Becomes the Trusted Types policy (F6) |
 | `markdown.ts` | Shared presentation | Sanitizing renderer | Keep |
 | `model-view.ts` | Shared presentation | Pure view helpers | Keep |
 | `table-sort.ts` | Shared presentation | Pure view helpers | Keep |

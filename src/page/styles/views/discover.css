@@ -1,0 +1,11 @@
+/* The Get Models view (Discover). */
+@layer views {
+  #discover-search { flex: 1 1 140px; min-width: 110px; max-width: 210px; }
+  #discover-table th.col-action, #discover-table td.col-action { width: 120px; }
+  #discover-table td.col-action .btn { width: 100%; justify-content: center; }
+  #discover-table tbody tr:not([aria-selected="true"]) td.col-action .btn:not(.btn-primary) { border-color: var(--border-active); color: var(--text-primary); }
+  #discover-table tbody tr:not([aria-selected="true"]) .btn-primary { background: none; border-color: var(--accent); color: var(--accent); }
+  #discover-table tbody tr:not([aria-selected="true"]) .btn-primary:hover { background: var(--accent-glow); border-color: var(--accent); }
+  #discover-detail td .btn-primary { background: none; border-color: var(--accent); color: var(--accent); }
+  #discover-detail td .btn-primary:hover { background: var(--select); border-color: var(--select); color: var(--on-accent); }
+}

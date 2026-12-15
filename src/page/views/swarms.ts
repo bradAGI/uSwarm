@@ -104,7 +104,7 @@ function renderSwarmDetail() {
     const models = shareable.map(model => `<label class="choice"><input type="checkbox" data-group-model="${esc(model.name)}"${group.shared_models.includes(model.name) ? ' checked' : ''}><span class="choice-main"><strong>${esc(shownName(model).full)}</strong></span></label>`).join('');
     part('swarms-detail').html = `<div data-group="${esc(group.group_id)}">
       <div class="strip"><span class="muted">Models checked below are shared with <strong>${esc(group.name)}</strong> members even if kept off the public swarm.</span></div>
-      ${models ? `<div class="choices" style="padding:10px 14px">${models}</div>` : '<div class="empty"><p>No shareable local model running yet.</p></div>'}
+      ${models ? `<div class="choices swarm-models">${models}</div>` : '<div class="empty"><p>No shareable local model running yet.</p></div>'}
     </div>`;
     return;
   }
@@ -114,11 +114,11 @@ function renderSwarmDetail() {
     : '';
   const inviteVal = generatedInvites.get(group.group_id) ?? '';
   const inviteDrawer = group.owner && invitingGroup === group.group_id
-    ? `<div class="strip" style="background:var(--bg-raised)">
-        <input type="text" data-group-invite-peer placeholder="Peer ID (32 hex characters)" spellcheck="false" autocomplete="off" style="flex:1;max-width:300px;height:24px;padding:0 8px;border:1px solid var(--border-active);border-radius:var(--radius);background:var(--bg-surface)">
+    ? `<div class="strip swarm-invite">
+        <input type="text" data-group-invite-peer placeholder="Peer ID (32 hex characters)" spellcheck="false" autocomplete="off" class="strip-input swarm-invite__peer">
         <button type="button" class="btn btn-sm btn-primary" data-group-invite-make>Make invite</button>
-        ${inviteVal ? `<input type="text" data-group-invite-out readonly value="${esc(inviteVal)}" style="flex:1;max-width:260px;height:24px;padding:0 8px;border:1px solid var(--border-active);border-radius:var(--radius);background:var(--bg-surface)"><button type="button" class="btn btn-sm" data-group-invite-copy>Copy invite</button>` : ''}
-        <span class="muted" style="font-size:11.5px">Single-peer invite — send privately</span>
+        ${inviteVal ? `<input type="text" data-group-invite-out readonly value="${esc(inviteVal)}" class="strip-input swarm-invite__code"><button type="button" class="btn btn-sm" data-group-invite-copy>Copy invite</button>` : ''}
+        <span class="muted text-11-5">Single-peer invite — send privately</span>
       </div>`
     : '';
   const leave = leavingGroup === group.group_id
@@ -163,7 +163,7 @@ export function renderGroups() {
       html: `<tr data-swarm-id="public" aria-selected="${getState().selectedSwarmId === 'public'}">
         <td>Public Swarm</td>
         <td class="fit">Open network</td>
-        <td class="fit"><label class="inline" style="gap:4px;font-size:12px"><input type="checkbox" id="g-public_network" aria-label="Join Public Swarm"${pubOn ? ' checked' : ''}> ${pubOn ? 'On' : 'Off'}</label></td>
+        <td class="fit"><label class="inline public-toggle"><input type="checkbox" id="g-public_network" aria-label="Join Public Swarm"${pubOn ? ' checked' : ''}> ${pubOn ? 'On' : 'Off'}</label></td>
         <td class="fit num">${getState().node.peers.length}</td>
         <td class="fit num">${pubSharedCount + (getState().node.network_models?.length ?? 0)}</td>
         <td class="fit"><span class="state" data-tone="${pubOn ? 'ok' : ''}">${pubOn ? 'Connected' : 'Paused'}</span></td>

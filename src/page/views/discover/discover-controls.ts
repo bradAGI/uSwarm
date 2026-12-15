@@ -12,7 +12,7 @@ import { copyText } from '../components/clipboard.ts';
 import { wireTablistKeys } from '../components/controls.ts';
 import { $ } from '../components/dom.ts';
 import { openPasteMagnetDialog } from '../dialogs.ts';
-import { promptTorrentLimits, setModelSeeding } from '../models/model-facts.ts';
+import { promptTorrentLimits, setModelSeeding } from '../models/torrent-limits.ts';
 import { modelDownloadAction } from '../models/models-view.ts';
 import { MAGNET_ICO } from '../models/row-menu.ts';
 import { findOnDht } from '../models/wanted.ts';

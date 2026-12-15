@@ -21,7 +21,7 @@ src/                  # All TypeScript, no build step (Node and Electron strip t
     pipeline/         #   pipeline-parallel GPU swarms
     system/           #   child programs, native file picker
   shared/             # Pure logic shared by the node and the page: protocol/, economy/, models/, ui/
-  page/               # The page: index.html, app.ts, node-api/, store/, views/ (see its README.md)
+  page/               # The page: index.html, app.ts, node-api/, store/, views/, styles/ (see its README.md)
   desktop/            # Electron shell: lifecycle/, window/, system/, menus/, updates/
 workers/pipeline/     # Python MLX & PyTorch stage workers + pinned TLS 1.3 direct tensor transport
 scripts/install.sh    # Headless Linux/macOS server installer & systemd/launchd setup

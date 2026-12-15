@@ -1,3 +1,7 @@
+// How a request is billed, the same on the provider's side and the asker's: the tokens of a reply
+// (`billedRequest`), the worst case reserved before it (`worstCaseTokens`), the longest reply a
+// peer's credit still pays for (`longestReplyWithin`) and the default allowances for newcomers.
+// Tokens become credits only through `cost` in pricing.ts.
 import { cost } from './pricing.ts';
 import { UNMETERED_REFUSAL, contentText, imageCount } from '../protocol/protocol.ts';
 

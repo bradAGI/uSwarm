@@ -3,6 +3,7 @@ import { esc } from '../../shared/ui/html.ts';
 import { fmtSize, peerName } from '../../shared/format.ts';
 import { fetchLocalModels } from '../../store/actions/models.ts';
 import { getState } from '../../store/store.ts';
+import { POOL_PANE_KEY, SWARMS_PANE_KEY } from '../../store/storage.ts';
 import { wirePaneSplitter, wireTablistKeys } from '../components/controls.ts';
 import { $, part } from '../components/dom.ts';
 
@@ -16,8 +17,8 @@ let poolTab = 'general';
 let localModelsCache = { snapshots: [], ggufs: [] };
 let loadingLocalModels = false;
 
-export const poolPaneControl = wirePaneSplitter('pool-splitter', 'pool-pane', 'pool-pane-toggle', 'sidecar_pool_pane');
-export const swarmsPaneControl = wirePaneSplitter('swarms-splitter', 'swarms-pane', 'swarms-pane-toggle', 'sidecar_swarms_pane');
+export const poolPaneControl = wirePaneSplitter('pool-splitter', 'pool-pane', 'pool-pane-toggle', POOL_PANE_KEY);
+export const swarmsPaneControl = wirePaneSplitter('swarms-splitter', 'swarms-pane', 'swarms-pane-toggle', SWARMS_PANE_KEY);
 
 function showPoolTab(tab) {
   poolTab = ['general', 'details', 'memory', 'advanced', 'logger'].includes(tab) ? tab : 'general';

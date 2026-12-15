@@ -1,9 +1,9 @@
-// The page is a view of the local Sidecar node: it draws the state the node
+// The page is a view of the local µSwarm node: it draws the state the node
 // pushes and sends chats and settings back. All inference and peer traffic
 // happen in the node.
 //
 // This is the composition root: the store holds the page's state (store/), the node is reached
-// only through api/, and the views (views/) draw the state and wire the page's controls to
+// only through node-api/, and the views (views/) draw the state and wire the page's controls to
 // actions. See src/page/README.md.
 import { connectNodeEvents } from './node-api/events.ts';
 import { receiveNodeState } from './store/actions/node.ts';
@@ -24,7 +24,7 @@ import { mountModelTable } from './views/models/model-table.ts';
 import { mountModelsView } from './views/models/models-view.ts';
 import { mountRowMenu } from './views/models/row-menu.ts';
 import { mountWanted } from './views/models/wanted.ts';
-import { mountNetworkFilters } from './views/network-filters.ts';
+import { mountNetworkFilters } from './views/models/network-filters.ts';
 import { renderNodeState, showNodeOffline } from './views/page.ts';
 import { mountPeers } from './views/peers.ts';
 import { mountApiKeys } from './views/settings/api-keys.ts';

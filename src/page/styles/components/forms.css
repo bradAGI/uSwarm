@@ -1,0 +1,77 @@
+/* Forms: the label column and field column of settings and the wallet, choices, inline rows,
+   labeled fields in strips, path fields, banners and the save bar. */
+@layer components {
+  /* A labeled choice in a strip: the route beside the model, the least precision above a listing's providers. */
+  .field { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-11); color: var(--text-muted); white-space: nowrap; }
+  .field select { height: 28px; padding: 0 4px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); color: var(--text-primary); font: var(--text-12) var(--sans); }
+  .field select:disabled { opacity: 0.55; }
+  /* Rows keep their full height and the form scrolls; without this a tall form squeezes its rows to fit the window. */
+  .form { display: grid; grid-template-columns: 200px minmax(0, 560px); grid-auto-rows: max-content; gap: 10px 18px; align-content: start; padding: 16px; }
+  .form h3 { grid-column: 1 / -1; padding-top: 10px; border-top: 1px solid var(--border); }
+  .form > h3:first-child, .form > [data-section] > h3:first-child { padding-top: 0; border-top: 0; }
+  /* A group is laid out as if its fields were the form's own, so it can be hidden as one. */
+  .form .group:not([hidden]), #wallet-panel { display: contents; }
+  .form select { width: 100%; min-width: 0; padding: 5px 8px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); color: inherit; font: inherit; }
+  .form input[type="radio"] { flex: none; width: 16px; height: 16px; padding: 0; accent-color: var(--accent); }
+  .form .recent-payments { grid-column: 2; max-height: 240px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); }
+  .form .recent-payments .hint { padding: 8px 10px; }
+  .form label { align-self: center; color: var(--text-secondary); }
+  .form label:has(+ .choices) { align-self: start; padding-top: 8px; }
+  .form .hint, .form .payment-actions { grid-column: 2; }
+  .form .hint { margin-top: -4px; }
+  .form .payment-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .form input, .form textarea { width: 100%; min-width: 0; padding: 5px 8px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); }
+  .form textarea { font: 400 var(--text-12)/1.6 var(--mono); resize: none; field-sizing: content; }
+  .form input[type="checkbox"] { flex: none; width: 16px; height: 16px; padding: 0; accent-color: var(--accent); }
+  .form [aria-invalid="true"] { border-color: var(--red); }
+  .choices { display: flex; flex-direction: column; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+  .form .choice, .modal .choice { display: flex; align-self: stretch; align-items: center; gap: 10px; min-height: 36px; padding: 4px 10px; cursor: pointer; }
+  .pane .choice { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 6px 14px; border-bottom: 1px solid var(--border); cursor: pointer; }
+  .pane .choice input[type="checkbox"] { flex: none; width: 16px; height: 16px; padding: 0; accent-color: var(--accent); }
+  .form .choice[hidden] { display: none; }
+  .choice + .choice { border-top: 1px solid var(--border); }
+  .choice:hover { background: var(--bg-raised); }
+  .choice-main { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; color: var(--text-primary); }
+  .choice-main > span:not(.mono) { color: var(--text-secondary); font-size: var(--text-12); }
+  .choice-main .mono { color: var(--text-muted); overflow-wrap: anywhere; }
+  .inline { display: flex; gap: 8px; }
+  .inline input[type="number"] { flex: 0 0 96px; }
+  .path-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .form label:has(+ .path-field) { align-self: start; padding-top: 6px; }
+  .folder-pill { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; min-height: 30px; padding: 4px 10px; background: var(--bg-base); border: 1px solid var(--border); border-radius: var(--radius); font: 400 var(--text-12)/1.4 var(--mono); color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .folder-pill[data-empty="true"] { font-family: inherit; color: var(--text-muted); }
+  .inline .unit { flex: none; align-self: center; color: var(--text-secondary); }
+  .form input:focus, .form textarea:focus, .form select:focus { border-color: var(--accent); outline: none; }
+  .form input[readonly] { background: var(--bg-raised); color: var(--text-secondary); font: 400 var(--text-12) var(--mono); }
+  .hint { font-size: var(--text-12); color: var(--text-muted); }
+  /* What payments do right now, at the top of the wallet: off unless the owner switched them on. */
+  .banner { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); color: var(--text-secondary); }
+  .banner strong { color: var(--text-primary); }
+  .banner .state { flex: none; font-weight: 600; color: var(--text-primary); }
+  /* Save and its outcome, under the form and always in view. */
+  .form-actions { flex: none; display: flex; align-items: center; gap: 10px; padding: 8px 16px; background: var(--bg-surface); border-top: 1px solid var(--border); }
+  .form-actions .status-msg { min-width: 0; font-size: var(--text-12); overflow-wrap: anywhere; }
+  .status-msg.ok { color: var(--green); }
+  .status-msg.err { color: var(--red); }
+  @media (max-width: 700px) {
+    .form { grid-template-columns: minmax(0, 1fr); }
+    .form .hint, .form .payment-actions, .form .recent-payments { grid-column: 1; }
+  }
+  /* Inline rows that wrap, center their items, or sit closer together. */
+  .inline--wrap { flex-wrap: wrap; }
+  .inline--center { align-items: center; }
+  .inline--tight { gap: var(--space-3); }
+  /* A heading that opens its group: no rule above it. */
+  .form .form__heading--flush { padding-top: 0; border-top: 0; }
+  /* A hint that keeps no margin of its own. */
+  .form .hint--flush { margin: 0; }
+  /* Something placed in the field column, beside no label. */
+  .form .form__value { grid-column: 2; }
+  /* A text box in a strip of controls. */
+  .strip-input { height: 24px; padding: 0 var(--space-4); border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-surface); }
+  /* Settings that are folded away under a summary, across the whole form. */
+  .form-disclosure { grid-column: 1 / -1; margin-top: var(--space-2); }
+  .form-disclosure--spaced { margin-top: var(--space-4); }
+  .form-disclosure__summary { cursor: pointer; font-size: var(--text-12); color: var(--text-muted); }
+  .form-disclosure__body { padding: var(--space-6) 0 0; }
+}

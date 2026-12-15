@@ -12,7 +12,8 @@ import { writeClipboard } from '../components/clipboard.ts';
 import { $ } from '../components/dom.ts';
 import { renderDiscover, renderDiscoverAlert } from '../discover/discover-list.ts';
 import { modelsPaneControl } from '../sidebar.ts';
-import { fullFingerprint, HUGGING_FACE, REVISION_KIND, setModelSeeding } from './model-facts.ts';
+import { fullFingerprint, HUGGING_FACE, REVISION_KIND } from './model-facts.ts';
+import { setModelSeeding } from './torrent-limits.ts';
 import { downloadOf, isActiveDownload, selectedRow } from './model-pane.ts';
 import { closeAllMenus, shareableCopies } from './model-table.ts';
 import { chatWith, modelDownloadAction, renderModels, renderModelsAlert, renderModelSelection, shareModels } from './models-view.ts';
@@ -73,7 +74,7 @@ export function showRowMenu(x, y, row) {
     `<button type="button" class="ctx-item" role="menuitem" data-row-act="api"><span>Show API snippet</span></button>`,
     row.local && !row.listing ? `<button type="button" class="ctx-item" role="menuitem" data-row-act="price"><span>Edit ratio cost…</span></button>` : '',
     !row.local ? `<button type="button" class="ctx-item" role="menuitem" data-row-act="providers"><span>Inspect providers</span></button>` : '',
-    hubRepo ? `<div class="ctx-sep"></div><a class="ctx-item" role="menuitem" href="${HUGGING_FACE}/${esc(hubRepo)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;color:inherit"><span>Open on Hugging Face ↗</span></a>` : '',
+    hubRepo ? `<div class="ctx-sep"></div><a class="ctx-item" role="menuitem" href="${HUGGING_FACE}/${esc(hubRepo)}" target="_blank" rel="noopener noreferrer"><span>Open on Hugging Face ↗</span></a>` : '',
     row.local && !row.listing && row.deletable ? `<div class="ctx-sep"></div><button type="button" class="ctx-item danger" role="menuitem" data-row-act="delete"><span>Delete model files…${row.file_bytes ? ` (${esc(fmtSize(row.file_bytes))})` : ''}</span></button>` : '',
   ].filter(Boolean);
   menu.innerHTML = items.join('');

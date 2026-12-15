@@ -17,6 +17,13 @@ export const storage = {
       console.warn(`[storage] could not write ${key}:`, e);
     }
   },
+  remove(key) {
+    try {
+      localStorage.removeItem(key);
+    } catch (e) {
+      console.warn(`[storage] could not remove ${key}:`, e);
+    }
+  },
 };
 
 export const CONVERSATIONS_KEY = 'sidecar_conversations';
@@ -32,3 +39,9 @@ export const THEME_KEY = 'sidecar_theme';
 export const DISCLAIMER_KEY = 'sidecar_welcome_v3_2';
 // Widths of resized table columns.
 export const COL_WIDTHS_KEY = 'sidecar_col_widths';
+// Height and collapsed state of each view's detail pane under its list.
+export const MODELS_PANE_KEY = 'sidecar_models_pane';
+export const DISCOVER_PANE_KEY = 'sidecar_discover_pane';
+export const PEERS_PANE_KEY = 'sidecar_peers_pane';
+export const POOL_PANE_KEY = 'sidecar_pool_pane';
+export const SWARMS_PANE_KEY = 'sidecar_swarms_pane';

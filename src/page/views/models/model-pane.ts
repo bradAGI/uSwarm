@@ -12,15 +12,15 @@ import { modelLabel } from '../activity.ts';
 import { ROUTE_NAMES } from '../chat/model-picker.ts';
 import { machineName } from '../cluster/pool-models.ts';
 import { fmtCompact } from '../discover/discover-list.ts';
-import { connectionsKnown } from '../network-filters.ts';
+import { connectionsKnown } from './network-filters.ts';
 import { connectionCell, fmtRate, fmtSeconds, fmtSpeed } from '../peers.ts';
 import {
-  capitalized, contextText, copyNote, facts, fmtCapTag, formatFact, formatOf, hubLink,
+  capitalized, contextText, copyNote, facts, formatFact, formatOf, hubLink,
   identityFacts, licenseFacts, licenseName, loadedFact, nameFact, networkLicenseText, offerChecks,
   ownPriceFact, placeOf, publicOverrideControl, quantizationFact, quantizationStatable, quantText,
-  servedAsFact, sharingNote, sizeFact, sizeText, sourceFact, torrentLimitControl,
-  torrentSeedingControl, typicalFact,
+  servedAsFact, sharingNote, sizeFact, sizeText, sourceFact, typicalFact,
 } from './model-facts.ts';
+import { fmtCapTag, torrentLimitControl, torrentSeedingControl } from './torrent-limits.ts';
 import { MAGNET_ICO } from './row-menu.ts';
 
 // The row selected in the list: a model, a copy shown under its listing, or a listing of several copies.
@@ -238,7 +238,7 @@ export function transfersPanel(row) {
       const dlPaused = Boolean(dlKey && unseededList.includes(dlKey.toLowerCase())) || Boolean(dl.name && unseededList.includes(dl.name.toLowerCase()));
       const globalOff = !getState().node?.settings?.share_model_files;
       const seedLabel = dlPaused ? 'Paused 100%' : globalOff ? 'Saved 100%' : 'Seeding 100%';
-      progress = `<span class="bar"${dlPaused ? ' data-tone="warn"' : ''}><i style="width:100%"></i><span>${seedLabel}</span></span>`;
+      progress = `<span class="bar"${dlPaused ? ' data-tone="warn"' : ''}><i class="bar__fill--full"></i><span>${seedLabel}</span></span>`;
       const loadBtn = canLoad ? `<button type="button" class="btn btn-sm btn-primary" data-managed-start="${esc(dl.path)}">▶ Load</button> ` : '';
       const seedToggleBtn = dlKey ? `<button type="button" class="btn btn-sm" data-dl-toggle-seed="${esc(dlKey)}" data-dl-seed-enable="${dlPaused ? '1' : '0'}" title="${dlPaused ? 'Resume BitTorrent & P2P seeding for this model' : 'Pause BitTorrent & P2P seeding for this model'}">${dlPaused ? 'Resume seed' : 'Pause seed'}</button> ` : '';
       const delBtn = dl.path ? ` <button type="button" class="btn btn-sm btn-danger" data-delete-model-path="${esc(dl.path)}" data-delete-model-id="${esc(dl.model_id)}" data-delete-model-label="${esc(dl.name)}" data-delete-model-size="${dl.total_bytes || 0}" title="Delete model files from disk">Delete</button>` : '';

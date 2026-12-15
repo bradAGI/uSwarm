@@ -1,0 +1,11 @@
+/* The banner that offers an update of the app. */
+@layer components {
+  #update-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 9px 14px; background: var(--accent-glow); border-bottom: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border)); flex: none; }
+  #update-banner .update-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+  #update-banner .update-copy { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; flex: 1 1 280px; }
+  #update-banner .update-copy strong { color: var(--text-primary); font-weight: 600; }
+  #update-banner .update-copy span { color: var(--text-secondary); font-size: var(--text-12-5); }
+  #update-banner .update-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+  #update-banner a.btn { text-decoration: none; }
+  #toolbar-update[data-state="downloading"] { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: var(--accent-glow); color: var(--accent); font-weight: 600; }
+}

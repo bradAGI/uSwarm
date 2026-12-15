@@ -1,0 +1,22 @@
+/* The status bar along the bottom of the window (22px desktop chrome). */
+@layer components {
+  #statusbar { grid-column: 1 / -1; display: flex; align-items: center; height: 22px; background: var(--bg-base); border-top: 1px solid var(--border); font: 500 var(--text-11) var(--mono); color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+  #statusbar::-webkit-scrollbar { display: none; }
+  #statusbar > span, #statusbar > button { display: flex; align-items: center; gap: 5px; height: 100%; padding: 0 9px; border: 0; border-right: 1px solid var(--border); background: none; font: inherit; color: inherit; white-space: nowrap; }
+  #statusbar > button { cursor: pointer; }
+  #statusbar > button:hover { background: var(--bg-hover); color: var(--text-primary); }
+  #statusbar > .spacer { border: 0; }
+  #statusbar > :last-child { border-right: 0; border-left: 1px solid var(--border); overflow: hidden; text-overflow: ellipsis; }
+  #peer-count::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--text-muted); }
+  #peer-count[data-state="ok"]::before { background: var(--green); }
+  #peer-count[data-state="offline"]::before { background: var(--red); }
+  #live-transfers { color: var(--green); font-weight: 600; }
+  #privacy-state { background: var(--accent-glow); color: var(--accent); font-weight: 600; }
+  #update-status { border-left: 1px solid var(--border); border-right: 0; color: var(--accent); font-weight: 600; }
+  #update-status[data-state="ready"] { background: var(--accent-glow); color: var(--accent); }
+  #update-status[data-state="ready"]:hover { background: var(--accent); color: var(--on-accent); }
+  #ratio[data-state="low"] { color: var(--orange); }
+  #sharing-state:not([data-state="active"]) { color: var(--orange); }
+  #sharing-state[data-state="halted"] { color: var(--red); font-weight: 600; }
+  .standing[data-tone="err"] { color: var(--red); }
+}
