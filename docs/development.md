@@ -3,27 +3,29 @@
 ## Project Structure
 
 ```text
-server/             # The node (no build step; .ts files run by type stripping)
-  app.js  cli.js    #   wiring (startApp) and the command line
-  config/           #   settings store, OS-keychain secrets
-  facade/           #   NodeFacade, what the HTTP layer calls
-  http/             #   HTTP server, OpenAI and Anthropic APIs, API keys
-  engines/          #   inference engines: registry, detection, managed llama-server, Ollama starter
-  models/           #   what a model is: GGUF/.rad headers, Hugging Face, licenses
-  network/          #   iroh QUIC swarm, discovery (Nostr, DHT), peer network, groups
-  economy/          #   ledger, accounting, receipts, spot checks
-  payments/         #   wallet, x402 payments, sanctions list
-  safety/           #   content check
-  transfer/         #   P2P model transfers, BitTorrent index
-  cluster/          #   llama.cpp RPC clusters across your machines
-  pipeline/         #   pipeline-parallel GPU swarms
-  system/           #   child programs, native file picker
-lib/                # Pure logic shared by the node and the page: protocol/, economy/, models/, ui/
-public/             # The page (no build step): index.html, app.js, boot.js, images/
-workers/pipeline/   # Python MLX & PyTorch stage workers + pinned TLS 1.3 direct tensor transport
-desktop/            # Electron shell: main process, window, menu bar / tray, auto-updater
-scripts/install.sh  # Headless Linux/macOS server installer & systemd/launchd setup
-tests/              # js/ (suites), engines/ (fake engines), support/, install/, starter/, fixtures/
+src/                  # All TypeScript, no build step (Node and Electron strip types)
+  server/             # The node
+    app.ts  cli.ts    #   wiring (startApp) and the command line
+    config/           #   settings store, OS-keychain secrets
+    facade/           #   NodeFacade, what the HTTP layer calls, and its feature services
+    http/             #   HTTP server, OpenAI and Anthropic APIs, API keys, page files
+    engines/          #   inference engines: registry, detection, managed llama-server, Ollama starter
+    models/           #   what a model is: GGUF/.rad headers, Hugging Face, licenses
+    network/          #   iroh QUIC swarm, discovery (Nostr, DHT), peer network, groups
+    economy/          #   ledger, accounting, receipts, spot checks
+    payments/         #   wallet, x402 payments, sanctions list
+    safety/           #   content check
+    transfer/         #   P2P model transfers, BitTorrent index
+    cluster/          #   llama.cpp RPC clusters across your machines
+    pipeline/         #   pipeline-parallel GPU swarms
+    system/           #   child programs, native file picker
+  shared/             # Pure logic shared by the node and the page: protocol/, economy/, models/, ui/
+  page/               # The page: index.html, app.ts, node-api/, store/, views/ (see its README.md)
+  desktop/            # Electron shell: lifecycle/, window/, system/, menus/, updates/
+workers/pipeline/     # Python MLX & PyTorch stage workers + pinned TLS 1.3 direct tensor transport
+scripts/install.sh    # Headless Linux/macOS server installer & systemd/launchd setup
+tests/                # Laid out like src/: shared/, server/<domain>/, desktop/, regressions/, fuzz/,
+                      # packaging/; support/ (helpers, fake engines, relay), docker/, models/, fixtures/
 Dockerfile          # Container build for headless deployments
 docker-compose.yml  # One-command container launcher
 ```
@@ -47,10 +49,10 @@ npm run test:starter   # Starter flow inside containers
 
 ### Real-Model Tests
 
-Tests requiring larger capabilities (`SIDECAR_TOOL_MODEL`, `SIDECAR_THINKING_MODEL`, `SIDECAR_VISION_MODEL`, `SIDECAR_VISION_MMPROJ`, `SIDECAR_SAFETY_MODEL`, `SIDECAR_IMPOSTOR_MODEL`) skip automatically unless set. Fetch all pinned SHA-256 fixtures from `tests/models.json` (~2.5 GB) in one command:
+Tests requiring larger capabilities (`SIDECAR_TOOL_MODEL`, `SIDECAR_THINKING_MODEL`, `SIDECAR_VISION_MODEL`, `SIDECAR_VISION_MMPROJ`, `SIDECAR_SAFETY_MODEL`, `SIDECAR_IMPOSTOR_MODEL`) skip automatically unless set. Fetch all pinned SHA-256 fixtures from `tests/models/models.json` (~2.5 GB) in one command:
 
 ```bash
-env $(node tests/fetch-models.ts ~/sidecar-test-models) npm test
+env $(node tests/models/fetch-models.ts ~/sidecar-test-models) npm test
 ```
 
 ---
@@ -59,6 +61,6 @@ env $(node tests/fetch-models.ts ~/sidecar-test-models) npm test
 
 - **[`.github/workflows/test.yml`](../.github/workflows/test.yml)** runs on every push to `main` and PR on Ubuntu 24.04:
   - `test`: `npm run test:coverage` under Xvfb + AppImage build & startup smoke test.
-  - `real-models`: runs the real-model suite against cached `tests/models.json` weights.
+  - `real-models`: runs the real-model suite against cached `tests/models/models.json` weights.
 - **[`.github/workflows/live-hub.yml`](../.github/workflows/live-hub.yml)** runs `SIDECAR_LIVE_HUB=1` checks against `huggingface.co` weekly and on demand.
 - **[`.github/workflows/release.yml`](../.github/workflows/release.yml)** builds unsigned installers for `macos-arm64`, `windows-x64`, `windows-arm64`, `linux-x64`, and `linux-arm64` + `SHA256SUMS.txt` into a draft release on `v*` tags.

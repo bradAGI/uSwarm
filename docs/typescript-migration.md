@@ -1,6 +1,6 @@
 # TypeScript migration: findings and plan
 
-Status: **complete. Every file of the repository is TypeScript** (306 `.ts`/`.mts` files: `server/`, `desktop/`, `lib/`, `public/` and `tests/`), and `npm run typecheck` reports **zero errors** over all of them; CI runs it on every push and pull request. There is no build step: Node and Electron strip types at run time, and the node strips them from the page's files as it serves them (`src/server/http/page-files.ts`). The only JavaScript left is the two three-line launchers in `tests/cluster/bin/` (programs found by name on PATH must be extensionless, and Node strips types only from `.ts`); their code is in `tests/cluster/stand-ins/`.
+Status: **complete. Every file of the repository is TypeScript** (306 `.ts`/`.mts` files: `server/`, `desktop/`, `lib/`, `public/` and `tests/`), and `npm run typecheck` reports **zero errors** over all of them; CI runs it on every push and pull request. There is no build step: Node and Electron strip types at run time, and the node strips them from the page's files as it serves them (`src/server/http/page-files.ts`). The only JavaScript left is the two three-line launchers in `tests/support/cluster/bin/` (programs found by name on PATH must be extensionless, and Node strips types only from `.ts`); their code is in `tests/support/cluster/stand-ins/`.
 
 `npm run typecheck` runs `tsc` (TypeScript 7.0, see [typescript-version.md](typescript-version.md)) over `lib/`, `server/` and `desktop/`, emitting nothing: `.ts` files directly, and JavaScript through `allowJs` and `checkJs`. It is not yet a CI gate.
 
@@ -101,42 +101,49 @@ Other naming observations:
 3. **Classes are named for what they are**, not for a brand or a role suffix: `NodeFacade`, `ClusterLending`, `PipelineTuner`.
 4. **Every error class ends in `Error`**: `InvalidSettingsError`, `PeerUnavailableError`, `WrongChainError`.
 5. **Exports are named**, never default.
-6. **A test file is named after the module it tests** (`tests/js/sharing-gate.test.ts`). Fake engines are in `tests/engines/`, other test servers in `tests/support/`.
+6. **A test file is named after the module it tests** (`tests/server/network/sharing-gate.test.ts`). Fake engines are in `tests/support/engines/`, other test servers in `tests/support/`.
 7. **Strings that cross the wire or derive keys never change with a rename** (section 2, kind 1).
 
 ### Layout (done)
 
 ```
-server/
-  app.js, cli.js   wiring (startApp) and the command line
-  config/          settings-store, secret-box
-  facade/          node-facade (NodeFacade: what the HTTP layer calls)
-  http/            http-server, openai-api, anthropic-api, api-keys, key-listener
-  engines/         engine-registry, engine-detection, engine-paths, loaded-models, managed-engine, starter, starter-data
-  models/          model-facts, model-library, gguf-header, rad-header, hf-download, hf-hub, hf-snapshot, licenses, license-terms
-  network/         swarm, discovery, dht, peer-network, groups, identity-store, remembered-peers, network-memory, sharing-gate, wanted-list
-  economy/         accounting, ledger, receipt-store, receipt-gossip, spot-checks
-  payments/        wallet, payments, cashier, sanctions (+ ofac-snapshot.txt), payment-disclosure, payment-networks
-  safety/          moderation, moderation-terms
-  transfer/        model-transfers, torrent-index
-  cluster/         cluster, cluster-engine, cluster-lending, cluster-tunnel, cluster-programs
-  pipeline/        pipeline-cluster, pipeline-env, pipeline-shards, pipeline-tuner, pipeline-wire
-  system/          owned-program, path-picker
-lib/               shared by the node and, where STATIC_FILES lists a file, the page
-  protocol/        protocol, peer-wire, payment-wire, identity, ephemeral-tls, sse*
-  economy/         credits, pricing, receipts, standing, spot-check, provider-score, money*, activity*
-  models/          listings*, quantization*, model-name*, standard-copy*, model-status*
-  ui/              conversations*, explore*, html*, markdown*, model-view*, table-sort*
-desktop/           main.js (composition root), lifecycle/ (environment, process-setup, shutdown), window/ (main-window, window-security), system/ (external-links, shell-bridge), menus/ (app-menus), updates/ (app-updates, mac-updater)
-public/            index.html, app.js, boot.js, icon.svg, images/
-tests/
-  js/              the node:test suites, one per module, and helpers.js
-  engines/         fake inference engines the suites run against
-  support/         a Nostr relay, the pipeline's mock worker
-  install/, starter/, cluster/, fixtures/
-workers/pipeline/  Python GPU stage workers (out of scope)
+src/
+  server/            the node
+    app.ts, cli.ts   wiring (startApp) and the command line
+    config/          settings-store, secret-box
+    facade/          node-facade (NodeFacade: what the HTTP layer calls), services/
+    http/            http-server, page-files, openai-api, anthropic-api, api-keys, key-listener
+    engines/         engine-registry, engine-detection, engine-paths, loaded-models, managed-engine, starter
+    models/          model-facts, model-library, gguf-header, rad-header, hf-download, hf-hub, hf-snapshot, licenses
+    network/         swarm, discovery, dht, peer-network (+ peer-server, peer-asker, model-offers...), groups, sharing-gate
+    economy/         accounting, ledger, receipt-store, receipt-gossip, spot-checks
+    payments/        wallet, payments, cashier, sanctions (+ ofac-snapshot.txt), payment-disclosure, payment-networks
+    safety/          moderation, moderation-terms
+    transfer/        model-transfers (+ peer/), torrent-index (+ torrent/), file-safety
+    cluster/         cluster, cluster-engine, cluster-lending, cluster-tunnel, cluster-programs
+    pipeline/        pipeline-cluster (+ cluster/), pipeline-env, pipeline-shards, pipeline-tuner, pipeline-wire
+    system/          owned-program, path-picker
+  shared/            used by the node and, where STATIC_FILES lists a file, the page (served at /shared/...)
+    protocol/        protocol, peer-wire, payment-wire, identity, ephemeral-tls, sse*
+    economy/         credits, pricing, receipts, standing, spot-check, provider-score, money*, activity*
+    models/          listings*, quantization*, model-name*, standard-copy*, model-status*
+    ui/              conversations*, explore*, html*, markdown*, model-view*, table-sort*
+  desktop/           main.ts (composition root), lifecycle/, window/, system/, menus/, updates/
+  page/              index.html, app.ts, boot.ts, node-api/, store/, views/, icons/, images/ (README.md)
+tests/               mirrors src/
+  shared/            {protocol,economy,models,ui}/, shared.test.ts
+  server/            <domain>/ as in src/server, core.test.ts, node.test.ts (a whole node)
+  desktop/           the desktop app through Playwright, its updates
+  regressions/       audit-fixes, qa-fixes, security-hardening
+  fuzz/              everything a stranger can send
+  packaging/         the installer parses and copies what the desktop app ships of the node
+  docker/            install/, starter/ (npm run test:install, test:starter)
+  support/           helpers, fixture writers, a Nostr relay, engines/ (fake engines), cluster/ (bin/, stand-ins/)
+  models/            fetch-models.ts, models.json (pinned real models)
+  fixtures/
+workers/pipeline/    Python GPU stage workers
 ```
-`*` = served to the browser (`STATIC_FILES` in `src/server/http/http-server.ts`), at the URL of its path: `/shared/ui/markdown.ts`. Those stay JavaScript.
+`*` = served to the browser (`STATIC_FILES` in `src/server/http/http-server.ts`), at `/shared/` and the rest of its path: `/shared/ui/markdown.ts`. Those stay JavaScript.
 
 ### Still to split
 
