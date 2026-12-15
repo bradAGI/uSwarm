@@ -12,7 +12,7 @@ import {
 } from '../../src/shared/economy/pricing.ts';
 import {
   FINGERPRINT_KINDS, InvalidRequestError, MAX_EMBEDDING_INPUTS, MAX_EXCHANGED_PEERS, MAX_FRAGMENT_LENGTH, MAX_FRAME_BYTES, MAX_IMAGES, MAX_IMAGE_BYTES, MAX_REQUEST_BYTES, MAX_SCHEMA_CHARS, MAX_STOP_SEQUENCES, MAX_TOOLS, MAX_WANTED_MODELS, Reply, UNMETERED_REFUSAL,
-  DEFAULT_ROUTE, MAX_FALLBACK_MODELS, MAX_ROUTE_PEERS, capabilitiesNeeded, contentText, imageCount, inferenceRequest, normalizeFingerprint, parseFrame, parseMessage, routePreferences, wireDeltas,
+  DEFAULT_ROUTE, MAX_FALLBACK_MODELS, MAX_ROUTE_PEERS, capabilitiesNeeded, contentText, imageCount, inferenceRequest, normalizeFingerprint, parseFrame, parseMessage as parsePeerMessage, routePreferences, wireDeltas,
 } from '../../src/shared/protocol/protocol.ts';
 import type { ChatRequest, EmbeddingRequest } from '../../src/shared/protocol/protocol.ts';
 import { QUANTIZATION_LEVELS } from '../../src/shared/models/quantization.ts';
@@ -23,6 +23,9 @@ import { MAX_RECEIPT_IDS, MAX_RECEIPTS_PER_MESSAGE, receiptId } from '../../src/
 import { sseEvents } from '../../src/shared/protocol/sse.ts';
 import { createSigner, createVerifier, generateKeyPair, identityFrom, importPeerKey, newNonce } from '../../src/shared/protocol/identity.ts';
 import { newIdentities, signedReceipt } from '../support/receipt-fixtures.ts';
+// The parser as these tests probe it: any input, and its fields read back whatever its type,
+// so typed loosely on purpose. The node itself works with the typed PeerMessage.
+const parseMessage = (json: string): any => parsePeerMessage(json);
 
 test('esc leaves no character that can break out of text or a quoted attribute', () => {
   for (const hostile of ['"><img src=x onerror=alert(1)>', "' onmouseover='x", '&lt;', '<script>', null, undefined, 42]) {

@@ -5,6 +5,7 @@ import { getPublicKey } from 'nostr-tools/pure';
 
 import { WireSession } from '../../shared/protocol/peer-wire.ts';
 import { EXTENSION_NAME, MAX_EXCHANGED_PEERS, MAX_FRAME_BYTES } from '../../shared/protocol/protocol.ts';
+import type { PeerMessage } from '../../shared/protocol/protocol.ts';
 import { joinDht } from './dht.ts';
 import { PUBLIC_CHANNEL, announcer, joinBulletin, modelTopicKey, seedAnnouncer } from './discovery.ts';
 
@@ -186,7 +187,7 @@ class Link {
   }
 
   // Resolves once the message is written.
-  send(message) {
+  send(message: PeerMessage) {
     return this.#session.send(message);
   }
 
@@ -433,7 +434,7 @@ export async function joinSwarm({
     onPeer(link);
   }
 
-  function received(link, message) {
+  function received(link, message: PeerMessage) {
     if (!peers.has(link)) return;
     if (message.type !== 'peers') {
       onMessage(link, message);

@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { promptTokenBound } from '../../src/shared/economy/credits.ts';
 import { createSigner, createVerifier, generateKeyPair, identityFrom, importPeerKey, newNonce } from '../../src/shared/protocol/identity.ts';
 import { WireSession } from '../../src/shared/protocol/peer-wire.ts';
-import { Reply, parseFrame, parseMessage } from '../../src/shared/protocol/protocol.ts';
+import { Reply, parseFrame, parseMessage as parsePeerMessage } from '../../src/shared/protocol/protocol.ts';
 import { sseEvents } from '../../src/shared/protocol/sse.ts';
 import { Accounting } from '../../src/server/economy/accounting.ts';
 import { ApiKeys, ApiKeyError } from '../../src/server/http/api-keys.ts';
@@ -26,6 +26,9 @@ import { ReceiptStore } from '../../src/server/economy/receipt-store.ts';
 import { RememberedPeers } from '../../src/server/network/remembered-peers.ts';
 import { InvalidSettingsError, SettingsStore } from '../../src/server/config/settings-store.ts';
 import { request, scratchDir, startNode } from '../support/helpers.ts';
+// The parser as these tests probe it: any input, and its fields read back whatever its type,
+// so typed loosely on purpose. The node itself works with the typed PeerMessage.
+const parseMessage = (json: string): any => parsePeerMessage(json);
 
 const newIdentity = () => generateKeyPair({ extractable: true }).then(identityFrom);
 const ALONE = { nostr_relays: [], dht_bootstrap: [], iroh_relays: [] };

@@ -42,6 +42,7 @@ import { DEFAULT_STAGE_SERVER } from './cluster/stage-worker.ts';
 import { collectAutoHelpers } from './cluster/swarm-helpers.ts';
 import { listCachedShardRepos } from './pipeline-shards.ts';
 import { COOP_MAGIC, PIPELINE_MAGIC } from './pipeline-wire.ts';
+import type { PeerMessage } from '../../shared/protocol/protocol.ts';
 
 export { describeModelDir } from './cluster/model-dir.ts';
 export { findBestPrefixMatch } from './cluster/prefix-cache.ts';
@@ -406,7 +407,7 @@ export class PipelineCluster extends EventEmitter {
     const now = Date.now();
     for (const peerId of cancelTargets) {
       this.#recentlyReleased.set(peerId, now);
-      this.#network.sendTo?.(peerId, { type: 'pipeline_cancel', attempt_id: cancelAttempt });
+      this.#network.sendTo?.(peerId, { type: 'pipeline_cancel', attempt_id: cancelAttempt } satisfies PeerMessage<'pipeline_cancel'>);
     }
     this.#startAbort?.abort(new Error('Stopped by user'));
     return this.#serially(() => this.#stopNow(null));

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { newNonce } from '../../shared/protocol/identity.ts';
 import { CREDIT_REFUSAL, Reply, deltaFits } from '../../shared/protocol/protocol.ts';
 import { PeerError, PeerWantsPaymentError, REFUSALS } from './peer-errors.ts';
+import type { PeerSession } from './peer-session.ts';
 
 // No tokenizer averages this many characters per token, so a reply past it is not what was asked for.
 // Every fragment renews the timeout, and without this a peer could keep a reply going forever.
@@ -49,7 +50,7 @@ export class PeerRequests {
   // Reply as received and a reply that stopped midway has a `failure` and no `usage`. `waitMs`
   // runs from the request to its first fragment, null when none came. The job
   // id and the nonce are what its receipt will be known by.
-  send(session, modelId, request, price, { onDelta, signal }) {
+  send(session: PeerSession, modelId, request, price, { onDelta, signal }) {
     if (signal?.aborted) return Promise.reject(new PeerError('Request canceled'));
     return new Promise((resolve, reject) => {
       const jobId = randomUUID();

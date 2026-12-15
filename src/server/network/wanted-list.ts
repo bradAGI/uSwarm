@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 
 import { MAX_WANTED_MODELS } from '../../shared/protocol/protocol.ts';
 import { modelIdOf } from '../engines/engine-registry.ts';
+import type { PeerSession } from './peer-session.ts';
 
 // Demand nobody met is forgotten this long after it was last seen, here or in a peer's word.
 export const WANTED_TTL_MS = 24 * 60 * 60 * 1000;
@@ -152,7 +153,7 @@ export class WantedList extends EventEmitter {
 
   // Tells a peer the summary when it differs from what the peer last heard, no sooner than
   // `WANTED_SEND_GAP_MS` after that; a change meanwhile goes out when the gap is over.
-  #share(session) {
+  #share(session: PeerSession) {
     const sent = this.#sessions.get(session);
     if (!sent || sent.timer) return;
     const wait = sent.at + WANTED_SEND_GAP_MS - Date.now();

@@ -11,11 +11,14 @@ import { promisify } from 'node:util';
 
 import { _electron as electron } from 'playwright';
 
-import { parseMessage } from '../../../src/shared/protocol/protocol.ts';
+import { parseMessage as parsePeerMessage } from '../../../src/shared/protocol/protocol.ts';
 import { MAX_PAIRING_ATTEMPTS, Pairing } from '../../../src/server/cluster/cluster.ts';
 import { findProgram } from '../../../src/server/cluster/cluster-programs.ts';
 import { InvalidSettingsError, SettingsStore } from '../../../src/server/config/settings-store.ts';
 import { CHAT, MODEL, MODEL_FINGERPRINT, MODEL_ID, ROOT, joinAsPeer, pushedStateWhen, request, scratchDir, startNodeProcess, startRelay } from '../../support/helpers.ts';
+// The parser as these tests probe it: any input, and its fields read back whatever its type,
+// so typed loosely on purpose. The node itself works with the typed PeerMessage.
+const parseMessage = (json: string): any => parsePeerMessage(json);
 
 const TIMEOUT_MS = 300_000;
 const run = promisify(execFile);

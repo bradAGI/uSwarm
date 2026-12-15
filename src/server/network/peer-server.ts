@@ -7,6 +7,7 @@ import {
 import { maySell } from '../models/licenses.ts';
 import { CANCELED } from './peer-errors.ts';
 import { partyOf } from './party-of.ts';
+import type { PeerSession } from './peer-session.ts';
 
 const HEX_MODEL_ID = /^[0-9a-f]{64}$/;
 const GENERIC_ENGINE_FAILURE = 'The inference server could not complete the request';
@@ -98,7 +99,7 @@ export class PeerServer {
   }
 
   // Answers a peer from a local engine, within what this node allows.
-  async serve(session, { job_id, model_id, price, nonce, request }) {
+  async serve(session: PeerSession, { job_id, model_id, price, nonce, request }) {
     const peerId = session.remotePeerId;
     const refuse = reason => {
       console.warn('[p2p] request not served:', reason);

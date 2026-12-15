@@ -782,7 +782,7 @@ export class Reply {
 function normalizeGpuPool(raw) {
   if (!isObject(raw) || (raw.public !== true && raw.private !== true)) return null;
   const cached_models = Array.isArray(raw.cached_models)
-    ? [...new Set(raw.cached_models
+    ? [...new Set<string>(raw.cached_models
         .map(v => (typeof v === 'string' ? v.trim() : ''))
         .filter(v => v.length > 0 && v.length <= MAX_NAME_LENGTH && /^[\w.-]+\/[\w.-]+$/.test(v)))]
         .slice(0, 16)
@@ -807,14 +807,14 @@ const MESSAGES = {
     if (!Array.isArray(m.models)) return null;
     const gpu_pool = normalizeGpuPool(m.gpu_pool);
     return {
-      models: [...new Map(m.models.slice(0, MAX_CATALOG_MODELS).map(catalogModel).filter(Boolean).map(model => [model.model_id, model])).values()],
+      models: [...new Map((m.models as unknown[]).slice(0, MAX_CATALOG_MODELS).map(catalogModel).filter(Boolean).map(model => [model.model_id, model] as const)).values()],
       ...(gpu_pool ? { gpu_pool } : {}),
     };
   },
   // The models the sender has been asked for, or asked for itself, that nobody served. It
   // replaces whatever the sender said before.
   wanted: m => Array.isArray(m.models) && m.models.length <= MAX_WANTED_MODELS && {
-    models: [...new Map(m.models.map(wantedModel).filter(Boolean).map(model => [model.model_id, model])).values()],
+    models: [...new Map((m.models as unknown[]).map(wantedModel).filter(Boolean).map(model => [model.model_id, model] as const)).values()],
   },
   request: m => {
     const job_id = id(m.job_id);
@@ -977,6 +977,19 @@ export function normalizeRoster(raw) {
   return valid ? { group_id, version, members, signature } : null;
 }
 
+// The messages peers send each other, typed from what their normalizers above keep, so a
+// message's type here is exactly what a receiving node accepts of it. The `type` strings cross
+// the wire and must never change.
+export type MessageType = keyof typeof MESSAGES;
+export const MESSAGE_TYPES = Object.freeze(Object.keys(MESSAGES)) as readonly MessageType[];
+type Accepted<T extends (raw: any) => unknown> = Exclude<ReturnType<T>, false | null | undefined | 0 | ''>;
+// One message, or (with no type named) any of them: `PeerMessage<'request'>`, `PeerMessage`.
+export type PeerMessage<T extends MessageType = MessageType> = T extends MessageType ? { type: T } & Accepted<(typeof MESSAGES)[T]> : never;
+
+// The two frames a message travels in: an unsigned `hello`, then `signed` ones (peer-wire.ts).
+export type FrameType = keyof typeof FRAMES;
+export type PeerFrame<T extends FrameType = FrameType> = T extends FrameType ? { type: T } & Accepted<(typeof FRAMES)[T]> : never;
+
 // Both return the normalized value, or null when the input is malformed or of an unknown type.
-export const parseFrame = json => normalize(FRAMES, json);
-export const parseMessage = json => normalize(MESSAGES, json);
+export const parseFrame = (json: unknown): PeerFrame | null => normalize(FRAMES, json);
+export const parseMessage = (json: unknown): PeerMessage | null => normalize(MESSAGES, json);

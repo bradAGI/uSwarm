@@ -1,5 +1,6 @@
 import { createSigner, createVerifier, importPeerKey, newNonce } from './identity.ts';
 import { parseFrame, parseMessage } from './protocol.ts';
+import type { PeerMessage } from './protocol.ts';
 
 const AUTH_PAYLOAD = JSON.stringify({ type: 'auth' });
 
@@ -54,7 +55,7 @@ export class WireSession {
   }
 
   // Before the peer's hello there is no nonce to sign against, so nothing is sent.
-  send(message) {
+  send(message: PeerMessage) {
     if (!this.#sign) return this.#outbound;
     this.#outbound = this.#outbound
       .then(async () => this.#write(JSON.stringify({ type: 'signed', ...(await this.#sign(JSON.stringify(message))) })))

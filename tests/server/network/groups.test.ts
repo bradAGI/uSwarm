@@ -4,11 +4,14 @@ import assert from 'node:assert/strict';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { parseMessage } from '../../../src/shared/protocol/protocol.ts';
+import { parseMessage as parsePeerMessage } from '../../../src/shared/protocol/protocol.ts';
 import { PUBLIC_CHANNEL } from '../../../src/server/network/discovery.ts';
 import { GroupError, Groups, groupChannel } from '../../../src/server/network/groups.ts';
 import { ENGINES, MODEL_ID, joinAsPeer, promptTokensRead, request, scratchDir, startDht, startNode, startRelay, stateWhen, TOKEN_PRICE } from '../../support/helpers.ts';
 import { newIdentity } from '../../support/receipt-fixtures.ts';
+// The parser as these tests probe it: any input, and its fields read back whatever its type,
+// so typed loosely on purpose. The node itself works with the typed PeerMessage.
+const parseMessage = (json: string): any => parsePeerMessage(json);
 
 const OWNER_ONLY = 0o600;
 

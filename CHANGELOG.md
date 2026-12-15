@@ -27,6 +27,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - **The desktop shell is split by concern.** `desktop/main.ts` is now only the composition root.
 
 ### Added
+- **Typed peer messages and a protocol reference.** Each of the 23 message types is typed as `PeerMessage<'type'>`, derived from the normalizer that checks it on arrival. Sending a message the protocol does not define, or with a field it does not have, is now a type error. `docs/protocol.md` lists every frame and message, and a test keeps it complete. Nothing on the wire changed.
 - **The `uswarm` command has commands** ([docs/cli.md](docs/cli.md)):
   - `start` runs a node, as `uswarm` with only options still does. On a terminal it prints a uSwarm banner and where the page and the APIs are; for programs its first line is still the JSON `ready` object.
   - `status`, `models` and `chat` ask a running node, through its HTTP API, for its state, its models, or an answer streamed as it arrives (`--url` for another node, `--json` for scripts, `USWARM_CONTROL_TOKEN` for a node that asks for its token).
@@ -59,6 +60,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
   - `settings.md` was missing 23 of the 76 settings (seeding, `models_dir`, relay-only privacy and the GPU Pool's `pipeline_*`); it now lists every one, with where to change it.
   - `settings.md` gave wrong defaults for `receipt_credit_cap` (10000), `newcomer_credit_budget` (50000) and `auto_update` (off).
   - The spec typed the disclosure `version` as an integer (it is a string), left `seeders` and `leechers` out of the discover sort, and said `revision` takes any branch or tag (it takes `main` or a commit id).
+  - `api.md` explained only about a third of the 62 routes, and its discover row left out the BitTorrent index, the `seeders` and `leechers` sorts, `dir`, `limit` and `offset`. Its new "Every route" section lists all 62, and `tests/packaging/api-docs.test.ts` fails when a route is missing from it or from the spec.
   - The source instructions said `cd sidecar`, and the release they named was v3.0.0.
   - `SKILL.md` described the wrong routing order, found vLLM as a node on port 8000, and started Claude Code without naming a model the node serves.
 - **The container image includes `workers/`**, which the GPU pipeline needs.

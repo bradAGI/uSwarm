@@ -8,7 +8,7 @@ import { join } from 'node:path';
 
 import { generateKeyPair, identityFrom } from '../../src/shared/protocol/identity.ts';
 import { WireSession } from '../../src/shared/protocol/peer-wire.ts';
-import { InvalidRequestError, MAX_NAME_LENGTH, parseMessage } from '../../src/shared/protocol/protocol.ts';
+import { InvalidRequestError, MAX_NAME_LENGTH, parseMessage as parsePeerMessage } from '../../src/shared/protocol/protocol.ts';
 import { STATED_QUANTIZATIONS } from '../../src/shared/models/quantization.ts';
 import * as anthropic from '../../src/server/http/anthropic-api.ts';
 import { MAX_BODY_BYTES } from '../../src/server/http/http-server.ts';
@@ -19,6 +19,9 @@ import { TOKEN_DECIMALS } from '../../src/shared/economy/money.ts';
 import { InvalidSettingsError, MAX_SHARED_MODELS, SettingsStore } from '../../src/server/config/settings-store.ts';
 import { request, startNode } from '../support/helpers.ts';
 import { generator } from '../support/receipt-fixtures.ts';
+// The parser as these tests probe it: any input, and its fields read back whatever its type,
+// so typed loosely on purpose. The node itself works with the typed PeerMessage.
+const parseMessage = (json: string): any => parsePeerMessage(json);
 
 const scratchDir = () => mkdtemp(join(tmpdir(), 'sidecar-test-'));
 const newIdentity = () => generateKeyPair().then(identityFrom);

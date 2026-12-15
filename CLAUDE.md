@@ -14,6 +14,7 @@ A change is not done until every place that describes it says the same thing. Up
 | **A file's place or name** | every import, test, `STATIC_FILES` (for page files), `AGENTS.md`, `docs/` (including the trees in `docs/development.md` and `docs/typescript-migration.md`), `llms.txt`, `src/page/README.md` |
 | **What a user, operator or agent sees** (UI, install, behaviour) | `README.md`, the matching page in `docs/`, `CHANGELOG.md` (Unreleased), `llms.txt` |
 | **The page's served files** | `STATIC_FILES` in `src/server/http/http-server.ts`; keep `src/page/robots.txt`, `src/page/manifest.webmanifest` and the icons in `src/page/icons/` consistent with the page |
+| **A peer message, frame or one of their fields** (`MESSAGES`/`FRAMES` in `src/shared/protocol/protocol.ts`) | `docs/protocol.md` (its test lists every type), and nothing else: `PeerMessage` is typed from the normalizer. Never rename a `type` or field that crosses the wire |
 | **A rule or invariant** | `AGENTS.md`, and `CONTRIBUTING.md` if contributors must follow it |
 
 Never change a string that crosses the wire or derives keys (`sidecar_v9`, `'sidecar iroh key'`, refusal texts, signing contexts) as part of a rename.

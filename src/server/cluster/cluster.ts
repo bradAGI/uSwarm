@@ -11,6 +11,7 @@ import { ClusterEngine } from './cluster-engine.ts';
 import { ClusterLending } from './cluster-lending.ts';
 import type { SystemMemory } from './cluster-lending.ts';
 import { ClusterError } from './cluster-programs.ts';
+import type { PeerMessage } from '../../shared/protocol/protocol.ts';
 
 export { ClusterError };
 
@@ -227,7 +228,7 @@ export class Cluster extends EventEmitter {
     const request_id = randomUUID();
     return new Promise((resolve, reject) => {
       if (signal?.aborted) return reject(new ClusterError(409, 'Cluster request was canceled'));
-      if (!this.#network.sendTo(peerId, { type: 'cluster', request_id, ...body })) {
+      if (!this.#network.sendTo(peerId, { type: 'cluster', request_id, ...body } satisfies PeerMessage<'cluster'>)) {
         return reject(new ClusterError(409, `Machine ${peerId.slice(0, 8)} is not connected`));
       }
       const onAbort = () => this.#settle(request_id, new ClusterError(409, 'Cluster request was canceled'));
@@ -254,7 +255,7 @@ export class Cluster extends EventEmitter {
   }
 
   async #answer(peerId, { request_id, action, nonce, proof, token }) {
-    const reply = body => this.#network.sendTo(peerId, { type: 'cluster_reply', request_id, ...body });
+    const reply = body => this.#network.sendTo(peerId, { type: 'cluster_reply', request_id, ...body } satisfies PeerMessage<'cluster_reply'>);
     const done = { address: null, memory: null };
     try {
       if (action === 'pair') {

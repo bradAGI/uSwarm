@@ -1,4 +1,5 @@
 import { MAX_RECEIPT_IDS, receiptId } from '../../shared/economy/receipts.ts';
+import type { PeerMessageSink } from '../network/peer-session.ts';
 
 // What one peer may make this node do with receipts: a burst the size of one summary, then
 // a steady trickle. Checking a receipt costs two signature verifications and sending one
@@ -80,7 +81,7 @@ export class ReceiptGossip {
   }
 
   // A peer named receipts it holds: the ones missing here are asked for, as far as its allowance goes.
-  summarized(peer, ids) {
+  summarized(peer: PeerMessageSink, ids) {
     const state = this.#peers.get(peer);
     if (!state) return;
     const { asked, receiving } = state;
@@ -93,7 +94,7 @@ export class ReceiptGossip {
   }
 
   // A peer asked for receipts: it gets the ones held here, as many as one message and its allowance carry.
-  requested(peer, ids) {
+  requested(peer: PeerMessageSink, ids) {
     const state = this.#peers.get(peer);
     if (!state) return;
     const held = this.#receipts.select(ids).filter(receipt => this.#shows(peer, receipt));
@@ -109,7 +110,7 @@ export class ReceiptGossip {
     return state.working;
   }
 
-  async #take(peer, asked, receipts) {
+  async #take(peer: PeerMessageSink, asked, receipts) {
     const added = [];
     let answered = 0;
     for (const receipt of receipts) {
@@ -124,7 +125,7 @@ export class ReceiptGossip {
     if (answered && asked.size && this.#peers.has(peer)) peer.send({ type: 'receipt_request', ids: [...asked] });
   }
 
-  #name(peer, ids) {
+  #name(peer: PeerMessageSink, ids) {
     const shown = ids.filter(id => {
       const receipt = this.#receipts.get(id);
       return receipt && this.#shows(peer, receipt);

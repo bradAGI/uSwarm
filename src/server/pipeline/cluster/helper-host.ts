@@ -24,6 +24,7 @@ import { describeModelDir, resolveHelperModelDir } from './model-dir.ts';
 import { RemoteStageClient } from './remote-stage-client.ts';
 import { validateRemoteShardOrigin, validateRemoteShardPath } from './remote-shard-paths.ts';
 import { spawnStageWorker } from './stage-worker.ts';
+import type { PeerMessage } from '../../../shared/protocol/protocol.ts';
 
 const NOT_OWN = 'This machine helps only machines its owner paired with it';
 
@@ -161,7 +162,7 @@ export class HelperHost {
     const streamAbort = session.abort;
     const onStreamAbort = () => {
       if (session.ringNextPeer) {
-        this.#network.sendTo?.(session.ringNextPeer, { type: 'pipeline_cancel', attempt_id: session.attemptId });
+        this.#network.sendTo?.(session.ringNextPeer, { type: 'pipeline_cancel', attempt_id: session.attemptId } satisfies PeerMessage<'pipeline_cancel'>);
         session.ringNextPeer = null;
       }
       if (session.ringCandidate) { try { session.ringCandidate.close('Upstream stream aborted'); } catch {} session.ringCandidate = null; }
@@ -346,7 +347,7 @@ export class HelperHost {
           bytes_done: Number(p.bytes_done) || 0,
           bytes_total: Number(p.bytes_total) || 0,
           bps: phase === 'downloading' ? (Number(p.bps) || 0) : 0,
-        });
+        } satisfies PeerMessage<'pipeline_progress'>);
       },
     };
 

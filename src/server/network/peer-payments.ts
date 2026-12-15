@@ -1,5 +1,6 @@
 import { PaymentError } from '../payments/payments.ts';
 import { partyOf } from './party-of.ts';
+import type { PeerSession } from './peer-session.ts';
 
 // Per-peer payment/query rate limit so one peer cannot flood facilitator/RPC calls.
 const PAYMENT_RATE_WINDOW_MS = 60_000;
@@ -56,7 +57,7 @@ export class PeerPayments {
     return this.#buying.get(peerId);
   }
 
-  async #executeBuyCredit(session, quote) {
+  async #executeBuyCredit(session: PeerSession, quote) {
     if (!this.#isLive(session)) throw new PaymentError('no_answer', 'The peer disconnected before payment began');
     const payload = await this.#cashier.pay(partyOf(session), quote);
     if (!this.#isLive(session)) throw new PaymentError('no_answer', 'The peer disconnected before the payment could be sent');
@@ -98,21 +99,21 @@ export class PeerPayments {
   }
 
   // Settles a peer's payment for credit, and tells it how that went.
-  async #sellCredit(session, payload) {
+  async #sellCredit(session: PeerSession, payload) {
     const settlement = await this.#cashier.settle(session.remotePeerId, payload);
     session.send({ type: 'payment_response', nonce: payload.payload.authorization.nonce, settlement });
   }
 
   // A peer's `payment_query`: tells it what became of a payment of its, from the journal,
   // unless it sent too many of late.
-  async queried(session, { payer, nonce }) {
+  async queried(session: PeerSession, { payer, nonce }) {
     if (!this.#allowPaymentMessage(session.remotePeerId)) return;
     session.send({ type: 'payment_response', nonce, settlement: await this.#cashier.lookup(session.remotePeerId, payer, nonce) });
   }
 
   // Tells a peer about to be refused for lack of credit what credit it can buy, if any is sold:
   // enough for a request of `credits` a few times over (`Accounting.topUp`).
-  async offerCredit(session, jobId, credits) {
+  async offerCredit(session: PeerSession, jobId, credits) {
     if (!this.#cashier.accepting) return;
     const offer = await this.#cashier.quote(this.#accounting.topUp(session.remotePeerId, credits));
     if (offer) session.send({ type: 'payment_required', job_id: jobId, ...offer });

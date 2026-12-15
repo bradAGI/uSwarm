@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 
 import { receiptId } from '../../shared/economy/receipts.ts';
 import { afterFailure } from '../../shared/economy/provider-score.ts';
+import type { MessageType, PeerMessage } from '../../shared/protocol/protocol.ts';
 import { PUBLIC_CHANNEL } from './discovery.ts';
 import { modelIdOf } from '../engines/engine-registry.ts';
 import { ReceiptGossip } from '../economy/receipt-gossip.ts';
@@ -18,6 +19,7 @@ import { WantedList } from './wanted-list.ts';
 export {
   PeerDeclinedContentError, PeerError, PeerExcludedError, PeerIncapableError, PeerShortOfCreditError, PeerUnavailableError,
 } from './peer-errors.ts';
+import type { PeerSession } from './peer-session.ts';
 
 // A peer may stay silent this long: before its first fragment, which a long prompt delays, and between fragments.
 export const REPLY_INACTIVITY_TIMEOUT_MS = 120_000;
@@ -144,7 +146,8 @@ export class PeerNetwork extends EventEmitter {
       onMessage: (link, message) => {
         // A message can still be on its way in when this node has let go of the peer that sent it.
         const session = this.#sessions.get(link);
-        return session && this.#handlers[message.type](session, message);
+        const handler = this.#handlers[message.type] as ((session, message: PeerMessage) => unknown) | undefined;
+        return session && handler?.(session, message);
       },
       onStream: (link, stream) => this.#serveStream(link, stream),
       onPathChanged: link => {
@@ -185,8 +188,8 @@ export class PeerNetwork extends EventEmitter {
 
   // Lets another part of the node take the messages of a kind this class does not handle
   // itself, as `handler(peerId, message)`.
-  handle(type, handler) {
-    this.#handlers[type] = (session, message) => handler(session.remotePeerId, message);
+  handle<T extends MessageType>(type: T, handler: (peerId: string, message: PeerMessage<T>) => unknown) {
+    (this.#handlers as Record<string, unknown>)[type] = (session, message: PeerMessage<T>) => handler(session.remotePeerId, message);
   }
 
   // Registers a handler for inbound secondary QUIC streams starting with a 4-byte binary `magic`.
@@ -214,7 +217,7 @@ export class PeerNetwork extends EventEmitter {
   }
 
   // Sends `message` to a connected peer, and says whether that peer was connected.
-  sendTo(peerId, message) {
+  sendTo(peerId: string, message: PeerMessage): boolean {
     const session = this.#byPeer().get(peerId);
     session?.send(message);
     return Boolean(session);
@@ -479,7 +482,7 @@ export class PeerNetwork extends EventEmitter {
     return groupId ? shared.includes(groupId) : shared.length > 0;
   }
 
-  #sendCatalog(session) {
+  #sendCatalog(session: PeerSession) {
     const models = this.#offers.catalogModels(session);
     const gpuPool = this.gpuPoolAdvertisement?.(session.remotePeerId) ?? null;
     session.send({
@@ -489,7 +492,7 @@ export class PeerNetwork extends EventEmitter {
     });
   }
 
-  #introduce(session) {
+  #introduce(session: PeerSession) {
     const nickname = this.#settings.get('privacy_relay_only') ? '' : this.#settings.get('nickname');
     session.send({ type: 'announce', nickname });
     this.#sendCatalog(session);
@@ -497,13 +500,13 @@ export class PeerNetwork extends EventEmitter {
   }
 
   // Tells a peer what it may spend here now, so that it can say so to its owner and size what it asks.
-  #tellCredit(session) {
+  #tellCredit(session: PeerSession) {
     session.send({ type: 'credit', credit: this.#accounting.creditLeft(session.remotePeerId) });
   }
 
   #connected(link) {
-    const session = {
-      link, remotePeerId: link.remotePeerId, publicKey: link.remotePublicKey, send: message => link.send(message), nickname: '', models: [], creditToSpend: null,
+    const session: PeerSession = {
+      link, remotePeerId: link.remotePeerId, publicKey: link.remotePublicKey, send: (message: PeerMessage) => link.send(message), nickname: '', models: [], creditToSpend: null,
       groups: this.#groups.groupsOf(link.remotePeerId),
     };
     this.#sessions.set(link, session);
@@ -534,8 +537,9 @@ export class PeerNetwork extends EventEmitter {
     this.emit('changed');
   }
 
-  // What to do with each kind of message a peer sends.
-  #handlers = {
+  // What to do with each kind of message a peer sends: those this class takes itself, and those
+  // another part of the node registered with `handle`. Each handler gets the message as typed.
+  #handlers: { [T in MessageType]?: (session: PeerSession, message: PeerMessage<T>) => unknown } = {
     announce: (session, { nickname }) => {
       if (session.nickname === nickname) return;
       session.nickname = nickname;
@@ -589,7 +593,7 @@ export class PeerNetwork extends EventEmitter {
   admits = () => true;
 
   // Signs a provider's receipt for a reply it gave this node, if it says what this node booked.
-  async #countersign(session, jobId, offer) {
+  async #countersign(session: PeerSession, jobId, offer) {
     const peerId = session.remotePeerId;
     const answer = await this.#accounting.offered(peerId, jobId, offer);
     if (!answer) return;
