@@ -228,8 +228,36 @@ Every item of the plan and the December 2026 reviews, by area. A ticked item is 
 - [x] One delegated listener per view root, instead of rebinding `onclick` after each render: a dialog's controls answer through `actions` and `onSubmit` (`components/dialog.ts`), one listener bound on `#modal` by `mountDialog`, so the withdraw, recovery-key, share, earn-credit, magnet, link, torrent-limit and confirm dialogs bind nothing to what they draw; every other listener is bound in a view's `mount…()`
 - [x] Split `views/gpu-pool/gpu-pool-view.ts` and `views/models/models-view.ts` by pane: `renderGpuPool` works out `poolSnapshot()` (`pool-snapshot.ts`) and draws `pool-table.ts`, `pool-general.ts`, `pool-gpus.ts`, `pool-memory.ts`, `pool-tuning.ts` and `pool-logger.ts` from it; `mountModelsView` wires `model-list-controls.ts`, `model-pane-controls.ts` and the starter's controls (`starter.ts`)
 - [x] The views that called `node-api/client.ts` go through `store/actions/` (the commands they hand to `sendCommand` and `sendRequest` are re-exported there; `store/actions/groups.ts` is new); `src/page/README.md` states the one exception, the URLs of the CSV exports
-- [ ] Port one small view (`wanted`, `activity`, `api-keys` or `conversation-list`) as the framework trial
+- [x] Framework trial: `views/models/wanted.ts` ported to lit-html and to Preact with htm, each checked headless and then discarded; the result, below, is to stay with the components
 - [x] Look at the running app: every screen in light and dark at 1,280 and 600 pixels, and 142 states (each tab, a selected row, row and column menus, every dialog with its error and its answer) captured headless before and after, pixel for pixel the same, with no console error or Trusted Types violation
+
+#### Framework trial
+
+`views/models/wanted.ts` (100 lines) was ported twice, the library's ESM files served unbuilt
+through `STATIC_FILES`: lit-html 3.3.3, and Preact 11.3.0 with htm 3.1.1. Both drew the same table
+as the components, checked in headless Chromium on a node with three wanted models (one named
+with markup): the same pixels, the same DOM (Preact's without the whitespace between cells),
+sorting, filtering, the empty state and state pushes working, no console error and no
+`securitypolicyviolation`. Both were then discarded.
+
+| Approach | Bytes added (gzip, raw) | View lines | Trusted Types | Store fit | Porting effort |
+|---|---|---|---|---|---|
+| Components (today) | 0 | 100 | One policy, `uswarm` | `part()` redraws a part when its string changes | — |
+| lit-html | 3.2 KB (7.3 KB) | 101 | Creates its own `lit-html` policy when loaded: under today's CSP the whole page fails to start; needs `trusted-types uswarm lit-html` | `render()` from the same store listener; on first render it adds to what a container holds, so static markup there must be cleared | Every string component needs a template twin; attribute names cannot be bound, so `button({ data })` and `dataAttrs` have no direct port |
+| Preact + htm | 5.5 KB (13.2 KB) | 104 | Nothing beyond `uswarm`: it writes `innerHTML` only for `dangerouslySetInnerHTML`, as given (so a reply's markdown would pass `uswarm`'s TrustedHTML) | `render()` from the same store listener; replaces what a container holds | The same twins for the 21 components, as functions of props; 26 view files that write through `setHtml` |
+
+Neither port made the view shorter or safer: both escape what they bind, as `esc()` does, but a
+string a component built can only be put into either by `unsafeHTML` or `dangerouslySetInnerHTML`,
+which is the sink the policy guards, so the port wrote the buttons, tag and copy button out by hand.
+Neither ships types for the type check without vendoring its `.d.ts` files too.
+
+**Recommendation:** stay with the components. The views already have what a framework would
+bring here (escaped markup from small functions, one delegated listener per view root, a part
+redrawn only when it changed), and the trial found no behaviour or look either port improved. Adopting
+one would mean a second set of components, a library of 3 to 6 KB gzip with its own update path, and,
+for lit-html, a second Trusted Types policy. Reconsider when a view needs to keep DOM state across
+redraws that `part()` cannot (focus or a caret inside a list that redraws); Preact with htm is then the
+fitter of the two, since it needs no change to the CSP.
 
 **F5 Accessibility**
 - [x] `#modal` gets `aria-labelledby`
@@ -517,7 +545,7 @@ One folder per screen, named as the sidebar names it; no file at the top of the 
 | `row-menu.ts` | Page: views | Feature view | Use `context-menu`; replace `confirm()` with `confirm-dialog` |
 | `starter.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
 | `torrent-limits.ts` | Page: views | Feature view | Seeding and torrent speed caps; use `form-field`, `dialog` (F3, F4) |
-| `wanted.ts` | Page: views | Feature view | Escape numbers; first candidate for a framework trial |
+| `wanted.ts` | Page: views | Feature view | Done (F4): the framework trial; stays on the components |
 
 ### `src/page/views/peers/`
 
