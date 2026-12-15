@@ -6,8 +6,20 @@ extends:
   - recommended
 
 rules:
-  # The node's control routes return its large, evolving state; inference routes have full schemas.
-  operation-4xx-response: warn
+  # The spec is read by people and by agents choosing a route, so everything in it is described
+  # and every operation says how it fails. tests/packaging/openapi-quality.test.ts checks the
+  # descriptions of schemas and fields, which these rules do not reach.
+  operation-4xx-response: error
+  operation-description: error
+  operation-summary: error
+  operation-singular-tag: error
+  operation-operationId: error
+  operation-operationId-unique: error
+  operation-operationId-url-safe: error
+  operation-tag-defined: error
+  tag-description: error
+  parameter-description: error
+  no-unused-components: error
   no-server-example.com: off
   # Local routes answer on localhost by design.
   no-server-trailing-slash: error

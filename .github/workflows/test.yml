@@ -31,6 +31,8 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
+      # The OpenAPI spec is valid and meets redocly.yaml's rules (descriptions, error responses, ids).
+      - run: npm run docs:api:lint
 
   test:
     runs-on: ubuntu-24.04

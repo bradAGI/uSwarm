@@ -65,11 +65,15 @@ tags:
   # ── Top-level navigation groups (OpenAPI 3.2 tag hierarchy) ──
   - name: inference-api
     summary: Inference API
-    description: The OpenAI- and Anthropic-compatible surface. Point any SDK or coding agent here.
+    description: |
+      The OpenAI- and Anthropic-compatible routes. Point an SDK, a coding agent or any OpenAI or
+      Anthropic client here. These are the only routes the keyed listener serves.
     kind: nav
   - name: node-api
     summary: Node control API
-    description: The node's own API, used by its page. Local listener only; never on the keyed listener.
+    description: |
+      The node's own control API. Its page uses it, and so can scripts, agents and operators on this
+      machine. Local listener only; the keyed listener never serves it.
     kind: nav
 
   # ── Inference ──
@@ -92,71 +96,95 @@ tags:
     summary: Model list
     parent: inference-api
     kind: nav
-    description: Lists models on this device and on the network, in OpenAI's or Anthropic's shape.
+    description: |
+      Lists the models a client can name in `model`: those on this device and those peers serve.
+      Answers in OpenAI's shape, or Anthropic's for its SDKs. Call it before choosing a model.
 
   # ── Node ──
   - name: State
     summary: State & events
     parent: node-api
     kind: nav
-    description: The node's whole state, as a snapshot or as a live server-sent event stream.
+    description: |
+      The node's whole state: engines, models, peers, credit, downloads, settings and more. The page
+      draws it; an agent or script reads it to see what the node knows. As a snapshot or a live stream.
   - name: Settings
     summary: Settings & engines
     parent: node-api
     kind: nav
-    description: Change settings, detect and refresh inference engines, pause sharing.
+    description: |
+      Changes settings, finds and refreshes the inference engines the node talks to, and pauses or
+      resumes serving peers. Used by the page's settings and by operators scripting a node.
   - name: Downloads
     summary: Model downloads
     parent: node-api
     kind: nav
-    description: Peer-to-peer model transfers over iroh QUIC, Hugging Face pulls, discovery and local files.
+    description: |
+      Gets model files onto this machine: verified peer-to-peer downloads over iroh QUIC, Hugging Face
+      pulls, search across the swarm and Hugging Face, and the files already in `models_dir`.
   - name: BitTorrent
     summary: BitTorrent index
     parent: node-api
     kind: nav
-    description: The magnet index synced over the Mainline DHT, and WebTorrent downloads with Hugging Face web-seeds.
+    description: |
+      The BitTorrent magnet index synced over the Mainline DHT, and WebTorrent downloads that use
+      Hugging Face as a web seed. Answers 409 on a node started without the BitTorrent engine.
   - name: Starter
     summary: First model (Ollama)
     parent: node-api
     kind: nav
-    description: Gets a device with no model to a first one through Ollama's own API. Installs nothing.
+    description: |
+      Gets a device with no model to a first one, through an Ollama already installed on it. The page's
+      first-run screen uses it. Installs nothing.
   - name: Managed engine
     summary: Managed llama-server
     parent: node-api
     kind: nav
-    description: Download, start and stop a `llama-server` the node owns, bound to loopback.
+    description: |
+      Downloads, starts and stops a `llama-server` the node owns, bound to `127.0.0.1`. Each route
+      answers 409 on a node started without the managed engine.
   - name: Clusters
     summary: Clusters & GPU pipelines
     parent: node-api
     kind: nav
     description: |
-      Run one model across your own machines: llama.cpp RPC clusters (paired machines only) and
-      pipeline-parallel GPU swarms across Apple MLX, NVIDIA CUDA and AMD ROCm.
+      Runs one model across several machines: a llama.cpp RPC cluster of your own paired machines, and
+      pipeline-parallel GPU swarms across Apple MLX, NVIDIA CUDA and AMD ROCm. For operators.
   - name: Groups
     summary: Private groups
     parent: node-api
     kind: nav
-    description: 'Invite-only groups: a shared secret plus a roster of peer ids signed by the owner.'
+    description: |
+      Invite-only private groups. A group is a shared secret plus a roster of peer ids signed by its
+      owner. Refusals by the group rules answer 400 with the reason.
   - name: API keys
     summary: API keys
     parent: node-api
     kind: nav
-    description: Create and revoke keys for the keyed listener. Made only here, never on the keyed listener.
+    description: |
+      Creates and revokes the API keys that open the keyed listener (`api_listen`) to other people and
+      programs. Keys are made only here, never through the keyed listener.
   - name: Payments
     summary: Wallet & payments
     parent: node-api
     kind: nav
-    description: Optional USDC settlement (x402 on Base), off by default. Nothing here pays a peer.
+    description: |
+      Optional USDC settlement (x402 on Base), off by default: the wallet, the payment journal and the
+      disclosure. Nothing here pays a peer; only `withdraw` moves money, to an address you name.
   - name: Activity
     summary: Activity exports
     parent: node-api
     kind: nav
-    description: CSV exports of served and used credit and of payments.
+    description: |
+      CSV exports of the credit served and used, and of payments, for the owner's records. Each
+      answer is offered as a file to keep.
   - name: Desktop
     summary: Desktop app
     parent: node-api
     kind: nav
-    description: Auto-updates, native file pickers and external links. Meaningful only in the desktop app.
+    description: |
+      Auto-updates, the native file picker and links the operating system hands over. Mostly for the
+      desktop app; updates answer 409 anywhere else.
 
 x-tagGroups:
   - name: Inference API
@@ -176,10 +204,14 @@ paths:
       tags: [OpenAI]
       summary: Create a chat completion
       description: |
-        OpenAI's Chat Completions. Answered by an engine on this device when it has the model (in
-        `auto` mode), else by the best peer that serves it. Failover to the next peer happens only
-        before the first token; a reply that stops midway ends with `finish_reason: "length"` and
-        `sidecar.truncated: true`. Closing the connection cancels generation, locally or on the peer.
+        Generates the assistant's next message for a conversation, in OpenAI's Chat Completions format.
+        In `auto` mode an engine on this device answers when it has the model, else the best peer that
+        serves it. A peer answer costs credit (`sidecar.cost`); a local one is free.
+
+        Failover to the next peer, or to the next of `models`, happens only before the first token.
+        A reply that stops midway ends with `finish_reason: "length"` and `sidecar.truncated: true`.
+        Closing the connection cancels generation, locally or on the peer. Fields this node does not
+        know are ignored; `n` above 1 and `logprobs` are refused with 400.
 
         With `stream: true` the reply is a server-sent event stream of `chat.completion.chunk`
         objects, ending with `data: [DONE]`. The closing chunk carries the `sidecar` object, and a
@@ -232,8 +264,10 @@ paths:
       tags: [OpenAI]
       summary: Create a text completion
       description: |
-        OpenAI's legacy Completions: one `prompt` per request. `max_tokens` defaults to 16, as OpenAI's
-        does. `echo`, `suffix`, `best_of` above 1 and `n` above 1 are refused with 400.
+        Continues one text `prompt`, in OpenAI's legacy Completions format. Use it for base models and
+        raw prompts; use `POST /v1/chat/completions` for conversations. Routed and billed like a chat.
+        `max_tokens` defaults to 16, as OpenAI's does. `echo`, `suffix`, `best_of` above 1, `n` above 1
+        and `logprobs` are refused with 400.
       security: *keyedOptional
       requestBody:
         required: true
@@ -267,8 +301,10 @@ paths:
       tags: [OpenAI]
       summary: Create embeddings
       description: |
-        Embeds up to 256 texts. Only the inputs are billed, as prompt tokens. Not streamed;
-        token arrays and `dimensions` are refused (the model gives embeddings of its own size).
+        Turns up to 256 texts into embedding vectors, in OpenAI's format. Only the inputs are billed,
+        as prompt tokens. Never streamed: `stream: true` is refused with 400, as are token arrays and
+        `dimensions` (the model gives embeddings of its own size). A reply missing any input's vector
+        answers 502.
       security: *keyedOptional
       requestBody:
         required: true
@@ -298,10 +334,14 @@ paths:
       tags: [Anthropic]
       summary: Create a message
       description: |
-        Anthropic's Messages API, routed, billed and checked exactly like an OpenAI request.
-        `max_tokens` is required. Thinking is turned off with `thinking: { "type": "disabled" }`.
-        A matched stop sequence reads as `end_turn`, because OpenAI-compatible engines do not say
-        which stop ended a reply. Server tools (those with a `type` other than `custom`) are refused.
+        Generates the assistant's next message in Anthropic's Messages format, for Anthropic SDKs and
+        agents such as Claude Code. Routed, billed and checked exactly like an OpenAI request, and
+        answered by an engine on this device or a peer. Errors come in Anthropic's shape.
+
+        `max_tokens` is required (400 without it). Thinking is turned off with
+        `thinking: { "type": "disabled" }`. A matched stop sequence reads as `end_turn`, because
+        OpenAI-compatible engines do not say which stop ended a reply. Server tools (a `type` other
+        than `custom`) are refused with 400. `top_k`, `metadata` and other fields not listed are ignored.
 
         With `stream: true` the reply follows Anthropic's event sequence: `message_start`,
         `content_block_start`, `content_block_delta` (`text_delta`, `input_json_delta` or
@@ -343,9 +383,10 @@ paths:
       tags: [Models]
       summary: List models
       description: |
-        Models on this device (`owned_by: "local"`) and on the network (`owned_by: "network"`).
+        Lists the models a request can name in `model`: those on this device (`owned_by: "local"`)
+        and those peers serve (`owned_by: "network"`). A model served here is listed once, as local.
         A request with an `anthropic-version` header, as Anthropic's SDKs send, gets Anthropic's list
-        instead. On the keyed listener only the models the key allows are listed.
+        instead. On the keyed listener only the models the key allows are listed. Changes nothing.
       parameters:
         - $ref: '#/components/parameters/AnthropicVersion'
       security: *keyedOptional
@@ -368,7 +409,10 @@ paths:
       operationId: getState
       tags: [State]
       summary: Get the node's state
-      description: A snapshot of everything the page draws. The same object `/api/events` pushes.
+      description: |
+        Returns everything the page draws, as one object: engines and their models, network models,
+        peers, credit, downloads, settings (secrets left out) and more. The same object
+        `GET /api/events` pushes. Changes nothing. Use it to read the node once; use the stream to follow it.
       responses:
         '200': { $ref: '#/components/responses/State' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -379,9 +423,10 @@ paths:
       tags: [State]
       summary: Stream the node's state
       description: |
-        A server-sent event stream. The first event is the whole state; every change after that sends
-        the whole state again, with bursts merged. Clients that stall are dropped. Returns 503 when
-        too many streams are open.
+        Streams the node's state as server-sent events. The first event is the whole state; every
+        change after that sends the whole state again, with changes within 50 milliseconds merged into one
+        event. A client that falls more than 2 MiB behind is dropped. Answers 503 when 32 streams are
+        already open. Changes nothing.
       responses:
         '200':
           summary: State events
@@ -406,8 +451,11 @@ paths:
       tags: [Settings]
       summary: Update settings
       description: |
-        Changes the settings named in the body; others stay as they are. Settings this version does
-        not have, and known settings with bad values, are refused with 400 and an `errors` list.
+        Changes the settings named in the body and saves them; others stay as they are. Answers with
+        the node's whole state. The change is checked as a whole first: an unknown setting, a bad value
+        or settings that conflict are refused with 400, and nothing is saved. The 400 body's
+        `error.errors` maps each setting at fault to what is wrong with it.
+
         Amounts of credit are whole base units; payment limits are base units of the payment token.
         `engine_keys` names only the keys it sets (`""` removes one). See `docs/settings.md` for every setting.
       requestBody:
@@ -423,7 +471,7 @@ paths:
         '200': { $ref: '#/components/responses/State' }
         '400':
           summary: Invalid settings
-          description: What is wrong with each setting.
+          description: The change was refused and nothing was saved. `error.errors` names each setting at fault and why.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SettingsError' }
@@ -433,7 +481,10 @@ paths:
       operationId: detectEngines
       tags: [Settings]
       summary: Detect local engines
-      description: Finds inference servers already running on this machine at their default addresses, so the owner can pick from a list.
+      description: |
+        Looks for inference servers (Ollama, LM Studio, llama-server, vLLM and others) already running on this
+        machine at their default addresses, and the models each serves. Changes nothing: add one with
+        `PUT /api/settings` (`engines`).
       responses:
         '200':
           summary: Engines found
@@ -448,7 +499,9 @@ paths:
       operationId: refreshEngines
       tags: [Settings]
       summary: Refresh engines
-      description: Asks every engine again which models it serves, then returns the state.
+      description: |
+        Asks every engine in `engines` again which models it serves, and tells peers what changed.
+        Use it after loading or removing a model in an engine. Answers with the node's whole state.
       requestBody: { $ref: '#/components/requestBodies/Empty' }
       responses:
         '200': { $ref: '#/components/responses/State' }
@@ -459,7 +512,10 @@ paths:
       operationId: toggleSharing
       tags: [Settings]
       summary: Pause or resume serving peers
-      description: Flips the owner's switch that decides whether peers are served. A paused node refuses peers as busy.
+      description: |
+        Flips the owner's switch that decides whether peers are served: paused becomes resumed and
+        resumed becomes paused. A paused node refuses peers as busy. The owner's own requests are not
+        affected. Answers with the node's whole state.
       requestBody: { $ref: '#/components/requestBodies/Empty' }
       responses:
         '200': { $ref: '#/components/responses/State' }
@@ -472,9 +528,14 @@ paths:
       tags: [Downloads]
       summary: Download a model from peers
       description: |
-        Starts a verified multi-peer download of one exact model over iroh QUIC, dialing seeders found
-        on the DHT or Nostr if none are connected. Every piece and every whole file is checked by SHA-256.
-        With `allow_hf_fallback` and no peer seeding it, falls back to pulling its Hugging Face repository over HTTPS.
+        Starts a verified multi-peer download of one exact model over iroh QUIC into `models_dir`,
+        dialing seeders found on the DHT or Nostr if none are connected. Every piece and every whole
+        file is checked by SHA-256. With `allow_hf_fallback` and no peer seeding it, pulls its Hugging
+        Face repository over HTTPS instead. Answers once the download starts; follow it in `state.downloads`.
+
+        Answers 400 for a malformed id or a model in a format that cannot be verified, 404 when no peer
+        advertises it, and 409 when it is already downloading, no connected peer shares it, or downloads
+        are not enabled on this node.
       requestBody:
         required: true
         content:
@@ -496,12 +557,15 @@ paths:
       operationId: cancelModelDownload
       tags: [Downloads]
       summary: Cancel a download
-      description: Cancels an active download and removes its partial files.
+      description: |
+        Stops an active download and removes its partial files. Answers with the node's whole state.
+        Answers 404 when no download of that model is active, and 409 when downloads are not enabled.
       requestBody: { $ref: '#/components/requestBodies/ModelIdBody' }
       responses:
         '200': { $ref: '#/components/responses/Ok' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
 
   /api/models/download/dismiss:
@@ -509,7 +573,9 @@ paths:
       operationId: dismissModelDownload
       tags: [Downloads]
       summary: Dismiss a finished download
-      description: Removes a completed, canceled or failed download from `state.downloads`.
+      description: |
+        Removes a completed, canceled or failed download from `state.downloads`. Downloaded files stay
+        on disk. Answers with the node's whole state. Answers 409 for a download still running.
       requestBody: { $ref: '#/components/requestBodies/ModelIdBody' }
       responses:
         '200': { $ref: '#/components/responses/Ok' }
@@ -522,7 +588,10 @@ paths:
       operationId: findModel
       tags: [Downloads]
       summary: Find seeders of a model
-      description: Queries the Mainline DHT and dials known Nostr seeders for a model id or a Hugging Face repository.
+      description: |
+        Looks for peers seeding a model: queries the Mainline DHT and dials known Nostr seeders for a
+        model id or a Hugging Face repository. Answers with what the search started, beside the node's
+        whole state (`state`). Seeders found appear in later states. Downloads nothing.
       requestBody:
         required: true
         content:
@@ -535,30 +604,34 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/Ok' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '400': { $ref: '#/components/responses/Error' }
 
   /api/models/discover:
     get:
       operationId: discoverModels
       tags: [Downloads]
       summary: Browse and search models
-      description: Searches models across the live P2P swarm, Hugging Face and the BitTorrent index, with live seeder availability beside each.
+      description: |
+        Searches models across the live peer-to-peer swarm, Hugging Face and the BitTorrent index, with
+        live seeder counts beside each. One page of results per call; page with `limit` and `offset`.
+        Changes nothing. Use it to choose a model to download.
       parameters:
-        - { name: q, in: query, description: Search text, schema: { type: string, default: '' } }
+        - { name: q, in: query, description: 'The search text. Empty by default.', schema: { type: string, default: '' } }
         - name: source
           in: query
-          description: Where to search. `bt_index` is an alias of `pirateface`.
+          description: Where to search. `all` searches every source; `bt_index` is another name for `pirateface`, the BitTorrent index.
           schema: { type: string, enum: [all, swarm, hf, pirateface, bt_index], default: all }
         - name: format
           in: query
-          description: Weight format.
+          description: Only models in this weight format; `all` for any.
           schema: { type: string, enum: [all, gguf, mlx, safetensors, lora], default: all }
         - name: sort
           in: query
           description: Sort key. `seeders` and `leechers` sort the BitTorrent index by its live DHT counts.
           schema: { type: string, enum: [downloads, likes, lastModified, seeders, leechers], default: downloads }
-        - { name: dir, in: query, description: Sort direction, schema: { type: string, enum: [asc, desc], default: desc } }
-        - { name: limit, in: query, description: 'Page size (default 50, or 100 for the BitTorrent index).', schema: { type: integer, minimum: 1, maximum: 200 } }
-        - { name: offset, in: query, description: Items to skip, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: dir, in: query, description: 'Sort direction; any value but `asc` reads as `desc`.', schema: { type: string, enum: [asc, desc], default: desc } }
+        - { name: limit, in: query, description: 'Results per page: 50 by default, or 100 for the BitTorrent index. Values are clamped to 1 to 200.', schema: { type: integer, minimum: 1, maximum: 200 } }
+        - { name: offset, in: query, description: 'Results to skip from the start, for paging. Negative values read as 0.', schema: { type: integer, minimum: 0, default: 0 } }
       responses:
         '200': { $ref: '#/components/responses/Ok' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -568,7 +641,11 @@ paths:
       operationId: listHuggingFaceFiles
       tags: [Downloads]
       summary: List a Hugging Face repository's files
-      description: Lists the safe downloadable static files of a repository, with sizes and official LFS SHA-256 digests. Scripts and pickle weights are never listed.
+      description: |
+        Lists the files of a Hugging Face repository that are safe to download, with sizes in bytes and
+        official LFS SHA-256 digests, plus the BitTorrent index's entry for it (`pirateface`, null when
+        none). Scripts and pickle weights are never listed. Changes nothing. Use it to choose `file` for
+        `POST /api/models/pull-hf`.
       parameters:
         - { name: repo, in: query, required: true, description: '`org/name` repository id.', schema: { type: string, examples: [Qwen/Qwen3-0.6B] } }
         - { name: revision, in: query, description: '`main`, or a full 40-hex commit id. Other branches and tags are refused with 400.', schema: { type: string, default: main } }
@@ -582,9 +659,13 @@ paths:
       tags: [Downloads]
       summary: Pull a Hugging Face repository
       description: |
-        Swarm first: downloads over iroh QUIC if a peer already seeds the repository, otherwise pulls
-        verified files over HTTPS from Hugging Face into `models_dir`, then seeds them. A repository with
-        several GGUF quantizations needs `file` (409 otherwise).
+        Downloads a Hugging Face repository into `models_dir`, then seeds it. Swarm first: over iroh QUIC
+        when a peer already seeds it; else through the BitTorrent index when it lists the repository at
+        `main`; else over HTTPS from Hugging Face, with every file verified. Answers once the download
+        starts, with `source`, the download's `model_id` and the node's whole state (`state`).
+
+        A repository with several GGUF quantizations needs `file` (409 otherwise). Answers 409 when
+        downloads are not enabled on this node.
       requestBody:
         required: true
         content:
@@ -593,21 +674,27 @@ paths:
               type: object
               required: [repo]
               properties:
-                repo: { type: string, description: '`org/name` repository id.' }
-                revision: { type: string, default: main, description: '`main`, or a full 40-hex commit id.' }
-                file: { type: string, description: 'One file to pull, required for multi-quantization GGUF repositories.' }
-                auto_start: { type: boolean, default: false, description: 'Start the managed engine on the model once pulled.' }
-                auto_share: { type: boolean, default: false, description: 'Share the model with peers once pulled.' }
+                repo: { type: string, description: 'The Hugging Face repository id, as `org/name`.', examples: [Qwen/Qwen3-0.6B] }
+                revision: { type: string, default: main, description: '`main`, or a full 40-hex commit id. Only `main` can come from the BitTorrent index.' }
+                file: { type: string, description: 'One file of the repository to pull, as `GET /api/models/hf-files` lists it. Required for repositories of several GGUF quantizations. Naming one skips the swarm.' }
+                auto_start: { type: boolean, default: false, description: 'Start the managed `llama-server` on the model once it is downloaded.' }
+                auto_share: { type: boolean, default: false, description: 'With `auto_start`, also offer the model to peers once it runs.' }
       responses:
         '200': { $ref: '#/components/responses/Ok' }
         '409': { $ref: '#/components/responses/Error' }
+        '400': { $ref: '#/components/responses/Error' }
 
   /api/models/delete:
     post:
       operationId: deleteLocalModel
       tags: [Downloads]
       summary: Delete a local model
-      description: Deletes a model's files from `models_dir`, named by model id or by path.
+      description: |
+        Permanently deletes a model's files from `models_dir`, named by `model_id` or by `path`. This
+        cannot be undone. Answers with what was deleted (`deleted`, `path`) and the node's whole state.
+
+        Answers 400 for a model outside `models_dir`, 403 for a path that leads outside it or to an
+        internal folder, 404 when nothing is there, and 409 when no models folder is set.
       requestBody:
         required: true
         content:
@@ -616,7 +703,7 @@ paths:
               type: object
               properties:
                 model_id: { $ref: '#/components/schemas/ModelId' }
-                path: { type: string, description: 'Path of the file or folder inside `models_dir`.' }
+                path: { type: string, description: 'Path of the file or folder inside `models_dir`, as `GET /api/local-models` gives it. Give this or `model_id`.' }
       responses:
         '200': { $ref: '#/components/responses/Ok' }
         '400': { $ref: '#/components/responses/Error' }
@@ -629,7 +716,9 @@ paths:
       operationId: listLocalModelFiles
       tags: [Downloads]
       summary: List model files on disk
-      description: The `.gguf`, `.rad`, safetensors, MLX and LoRA files found in `models_dir`, whether or not an engine serves them.
+      description: |
+        Lists the model files found in `models_dir` (`.gguf`, `.rad`, safetensors, MLX snapshots and
+        LoRA adapters), whether or not an engine serves them. Changes nothing.
       responses:
         '200': { $ref: '#/components/responses/Ok' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -640,14 +729,17 @@ paths:
       operationId: syncTorrentIndex
       tags: [BitTorrent]
       summary: Sync the magnet index
-      description: Syncs the weekly magnet index over the Mainline DHT. `/api/pirateface/sync` is the same route under its older name.
+      description: |
+        Syncs the weekly magnet index of models over the Mainline DHT. Answers with the index's status
+        (`pirateface`) and the node's whole state (`state`). Answers 409 when the BitTorrent engine is
+        off. `/api/pirateface/sync` is the same route under its older name.
       requestBody:
         content:
           application/json:
             schema:
               type: object
               properties:
-                force: { type: boolean, default: true, description: 'Sync even when the index is fresh.' }
+                force: { type: boolean, default: true, description: 'Sync even when the index is fresh. Only `false` keeps a recent copy.' }
       responses:
         '200': { $ref: '#/components/responses/Ok' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -659,8 +751,11 @@ paths:
       tags: [BitTorrent]
       summary: Download a model by magnet
       description: |
-        Downloads and seeds a model over WebTorrent with Hugging Face HTTP web-seeds (BEP-19), into
-        `models_dir`, with SHA-256 verification. `/api/pirateface/download` is the same route under its older name.
+        Downloads a model into `models_dir` over WebTorrent, with Hugging Face as an HTTP web seed
+        (BEP-19), verifies it by SHA-256 and seeds it. Name it by `repo` or `magnet`. Answers once the
+        download starts, with `download` and the node's whole state (`state`). Answers 400 when the
+        download cannot start and 409 when the BitTorrent engine is off. `/api/pirateface/download` is
+        the same route under its older name.
       requestBody:
         required: true
         content:
@@ -668,9 +763,9 @@ paths:
             schema:
               type: object
               properties:
-                repo: { type: [string, 'null'], description: 'Hugging Face repository the torrent holds.' }
-                magnet: { type: [string, 'null'], description: 'A `magnet:` link.' }
-                filename: { type: [string, 'null'], description: 'One file of the torrent.' }
+                repo: { type: [string, 'null'], description: 'The Hugging Face repository (`org/name`) whose torrent the index lists. Give this or `magnet`.' }
+                magnet: { type: [string, 'null'], description: 'A `magnet:` link of the torrent. Give this or `repo`.' }
+                filename: { type: [string, 'null'], description: 'One file of the torrent to download; all of it when left out.' }
       responses:
         '200': { $ref: '#/components/responses/Ok' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -683,11 +778,11 @@ paths:
       tags: [BitTorrent]
       summary: Sync the magnet index (older name)
       deprecated: true
-      description: Same as `POST /api/bt-index/sync`.
+      description: The same as `POST /api/bt-index/sync`, under its older name. Use that route instead.
       requestBody:
         content:
           application/json:
-            schema: { type: object, properties: { force: { type: boolean, default: true } } }
+            schema: { type: object, properties: { force: { type: boolean, default: true, description: 'Sync even when the index is fresh. Only `false` keeps a recent copy.' } } }
       responses:
         '200': { $ref: '#/components/responses/Ok' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -699,7 +794,7 @@ paths:
       tags: [BitTorrent]
       summary: Download a model by magnet (older name)
       deprecated: true
-      description: Same as `POST /api/bt-index/download`.
+      description: The same as `POST /api/bt-index/download`, under its older name. Use that route instead.
       requestBody:
         required: true
         content:
@@ -707,9 +802,9 @@ paths:
             schema:
               type: object
               properties:
-                repo: { type: [string, 'null'] }
-                magnet: { type: [string, 'null'] }
-                filename: { type: [string, 'null'] }
+                repo: { type: [string, 'null'], description: 'The Hugging Face repository (`org/name`) whose torrent the index lists. Give this or `magnet`.' }
+                magnet: { type: [string, 'null'], description: 'A `magnet:` link of the torrent. Give this or `repo`.' }
+                filename: { type: [string, 'null'], description: 'One file of the torrent to download; all of it when left out.' }
       responses:
         '200': { $ref: '#/components/responses/Ok' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -722,7 +817,9 @@ paths:
       operationId: getStarterStatus
       tags: [Starter]
       summary: Get the starter's status
-      description: Whether Ollama is installed and running, and the starter models offered (only permissively licensed ones).
+      description: |
+        Says whether Ollama is installed and running, and which starter models are offered (only
+        permissively licensed ones). Changes nothing.
       responses:
         '200': { $ref: '#/components/responses/Ok' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -732,7 +829,9 @@ paths:
       operationId: startStarterEngine
       tags: [Starter]
       summary: Start Ollama
-      description: Runs `ollama serve` as a child the node stops when it closes. Never starts one when one already answers.
+      description: |
+        Starts `ollama serve` as a child process the node stops when it closes. Answers with the
+        starter's status. Answers 409 when Ollama already runs, is not installed, or is stopping.
       requestBody: { $ref: '#/components/requestBodies/Empty' }
       responses:
         '200': { $ref: '#/components/responses/Ok' }
@@ -743,6 +842,9 @@ paths:
       operationId: cancelStarterPull
       tags: [Starter]
       summary: Cancel the starter download
+      description: |
+        Stops the starter model's download in progress. Ollama keeps what it has fetched and resumes
+        from it on the next pull. Answers with the starter's status. Answers 409 when nothing is downloading.
       requestBody: { $ref: '#/components/requestBodies/Empty' }
       responses:
         '200': { $ref: '#/components/responses/Ok' }
@@ -755,9 +857,13 @@ paths:
       tags: [Starter]
       summary: Download a starter model
       description: |
-        Pulls a starter model through Ollama and streams progress as server-sent events, ending with
-        `{ "outcome" }` or `{ "error" }` and then `data: [DONE]`. A finished download adds Ollama to the
-        `engines` setting. Closing the connection cancels the download.
+        Downloads a starter model through Ollama and streams its progress as server-sent events,
+        ending with `{ "outcome" }` or `{ "error" }` and then `data: [DONE]`. A finished download adds
+        Ollama to the `engines` setting, and with `share: true` the model to `shared_models`.
+        Closing the connection cancels the download.
+
+        A failure before the first event answers with an ordinary status: 400 for a model that is not a
+        starter model, 409 while another download runs.
       requestBody:
         required: true
         content:
@@ -766,8 +872,8 @@ paths:
               type: object
               required: [model]
               properties:
-                model: { type: string, description: 'A starter model''s Ollama tag.', examples: ['smollm2:135m'] }
-                share: { type: boolean, default: false, description: 'Offer the model to peers once it is there.' }
+                model: { type: string, description: 'A starter model''s Ollama tag, as `GET /api/starter` lists it.', examples: ['smollm2:135m'] }
+                share: { type: boolean, default: false, description: 'Offer the model to peers once it is there, by adding it to `shared_models`.' }
       responses:
         '200':
           summary: Progress events
@@ -791,7 +897,10 @@ paths:
       operationId: installManagedEngine
       tags: [Managed engine]
       summary: Install llama-server
-      description: Uses an installed `llama-server`, or downloads the official `ggml-org/llama.cpp` release for this platform and verifies its published SHA-256 digest. Refuses a release with no digest.
+      description: |
+        Makes `llama-server` ready: uses one already installed, or downloads the official
+        `ggml-org/llama.cpp` release for this platform and verifies its published SHA-256 digest.
+        Refuses a release with no digest. Answers with the node's whole state.
       requestBody: { $ref: '#/components/requestBodies/Empty' }
       responses:
         '200': { $ref: '#/components/responses/State' }
@@ -801,14 +910,17 @@ paths:
       operationId: startManagedEngine
       tags: [Managed engine]
       summary: Start llama-server
-      description: Starts the managed `llama-server` on `127.0.0.1`, waits for `/health`, and adds it to the node's engines.
+      description: |
+        Starts the managed `llama-server` on `127.0.0.1` with a model, waits for its `/health`, and
+        adds it to the node's engines. Answers with the node's whole state. Answers 400 for a
+        `model_path` that is not a string, and 409 on a node without the managed engine.
       requestBody:
         content:
           application/json:
             schema:
               type: object
               properties:
-                model_path: { type: [string, 'null'], description: 'A `.gguf` inside `models_dir` to load.' }
+                model_path: { type: [string, 'null'], description: 'The `.gguf` file inside `models_dir` to load, as `GET /api/local-models` lists it.' }
       responses:
         '200': { $ref: '#/components/responses/State' }
         '400': { $ref: '#/components/responses/Error' }
@@ -818,6 +930,10 @@ paths:
       operationId: stopManagedEngine
       tags: [Managed engine]
       summary: Stop llama-server
+      description: |
+        Stops the managed `llama-server` and takes it off the node's engines; its models stop being
+        served. Nothing is deleted. Answers with the node's whole state. Answers 409 on a node without
+        the managed engine.
       requestBody: { $ref: '#/components/requestBodies/Empty' }
       responses:
         '200': { $ref: '#/components/responses/State' }
@@ -828,7 +944,9 @@ paths:
       operationId: cancelManagedEngineInstall
       tags: [Managed engine]
       summary: Cancel the llama-server download
-      description: Cancels the download in progress and removes partial files.
+      description: |
+        Cancels the `llama-server` download in progress and removes its partial files. Does nothing when
+        none is in progress. Answers with the node's whole state.
       requestBody: { $ref: '#/components/requestBodies/Empty' }
       responses:
         '200': { $ref: '#/components/responses/State' }
@@ -839,7 +957,9 @@ paths:
       operationId: uninstallManagedEngine
       tags: [Managed engine]
       summary: Uninstall llama-server
-      description: Stops and removes a copy µSwarm downloaded. System or Homebrew binaries are refused with 409.
+      description: |
+        Stops the managed `llama-server` and deletes a copy µSwarm downloaded. Answers with the node's
+        whole state. A copy installed by the system or Homebrew is refused with 409, after being stopped.
       requestBody: { $ref: '#/components/requestBodies/Empty' }
       responses:
         '200': { $ref: '#/components/responses/State' }
@@ -851,7 +971,9 @@ paths:
       operationId: openClusterPairing
       tags: [Clusters]
       summary: Show a pairing code
-      description: Opens pairing on this machine and returns a code to type on your other machine.
+      description: |
+        Opens pairing on this machine and shows a code to type on your other machine. The code is in
+        the node's state (`cluster.pairing`), which this answers with.
       requestBody: { $ref: '#/components/requestBodies/Empty' }
       responses:
         '200': { $ref: '#/components/responses/State' }
@@ -861,7 +983,10 @@ paths:
       operationId: pairClusterMachine
       tags: [Clusters]
       summary: Pair with another machine
-      description: Adds the machine to `own_machines` when the code it shows is right. Only paired machines may use each other in a cluster.
+      description: |
+        Pairs with a connected machine by the code its page shows: both prove they hold the code without
+        sending it, then the machine is added to `own_machines`. Only paired machines may use each other
+        in a cluster. Answers with the node's whole state. Answers 403 when the code is wrong.
       requestBody:
         required: true
         content:
@@ -871,17 +996,22 @@ paths:
               required: [peer_id, code]
               properties:
                 peer_id: { $ref: '#/components/schemas/PeerId' }
-                code: { type: string, description: 'The pairing code the other machine shows.' }
+                code: { type: string, description: 'The pairing code the other machine shows, from its `POST /api/cluster/pairing`.' }
       responses:
         '200': { $ref: '#/components/responses/State' }
         '400': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '504': { $ref: '#/components/responses/Error' }
   /api/cluster/start:
     post:
       operationId: startClusterEngine
       tags: [Clusters]
       summary: Start the llama.cpp RPC cluster
-      description: Runs `llama-server --rpc` on this machine with the helpers' memory reached through authenticated tunnels. Its engine is listed beside `engines` while it runs.
+      description: |
+        Starts the llama.cpp RPC cluster: `llama-server --rpc` on this machine, with the helpers' memory
+        reached through authenticated tunnels. Its engine is listed beside `engines` while it runs.
+        Answers with the node's whole state. Answers 409 when it cannot start as things stand.
       requestBody: { $ref: '#/components/requestBodies/Empty' }
       responses:
         '200': { $ref: '#/components/responses/State' }
@@ -891,6 +1021,9 @@ paths:
       operationId: stopClusterEngine
       tags: [Clusters]
       summary: Stop the llama.cpp RPC cluster
+      description: |
+        Stops the llama.cpp RPC cluster's `llama-server` and tells the helpers to stop lending memory.
+        Its engine leaves the list. Answers with the node's whole state.
       requestBody: { $ref: '#/components/requestBodies/Empty' }
       responses:
         '200': { $ref: '#/components/responses/State' }
@@ -901,9 +1034,10 @@ paths:
       tags: [Clusters]
       summary: Start a GPU pipeline swarm
       description: |
-        Splits a model's layers across helpers (Apple MLX, NVIDIA CUDA, AMD ROCm) in proportion to their
-        memory bandwidth and VRAM, starts stage 0 here, and exposes the pool as a local OpenAI-compatible
-        engine. 409 when the pipeline cluster is not enabled.
+        Starts a GPU pipeline: splits a model's layers across helpers (Apple MLX, NVIDIA CUDA, AMD ROCm)
+        in proportion to their memory bandwidth and VRAM, runs stage 0 here, and lists the pool as a
+        local OpenAI-compatible engine. Answers with the node's whole state. Answers 409 on a node
+        without the pipeline cluster.
       requestBody:
         content:
           application/json:
@@ -916,6 +1050,9 @@ paths:
       operationId: stopPipeline
       tags: [Clusters]
       summary: Stop the GPU pipeline swarm
+      description: |
+        Stops the GPU pipeline this node runs and takes its engine off the list. Answers with the node's
+        whole state. Answers 409 on a node without the pipeline cluster.
       requestBody: { $ref: '#/components/requestBodies/Empty' }
       responses:
         '200': { $ref: '#/components/responses/State' }
@@ -925,7 +1062,9 @@ paths:
       operationId: installPipelineEnv
       tags: [Clusters]
       summary: Install the pipeline's Python environment
-      description: Installs the Python environment the stage workers run in.
+      description: |
+        Installs the managed Python environment the pipeline's stage workers run in. Answers with the
+        node's whole state. Answers 409 on a node without the pipeline cluster or the managed GPU runtime.
       requestBody: { $ref: '#/components/requestBodies/Empty' }
       responses:
         '200': { $ref: '#/components/responses/State' }
@@ -935,6 +1074,10 @@ paths:
       operationId: uninstallPipelineEnv
       tags: [Clusters]
       summary: Remove the pipeline's Python environment
+      description: |
+        Deletes the managed Python environment the pipeline's stage workers run in. Answers with the
+        node's whole state. Answers 409 on a node without the pipeline cluster or the managed GPU runtime,
+        and while a pipeline session runs, starts or is helped by this machine.
       requestBody: { $ref: '#/components/requestBodies/Empty' }
       responses:
         '200': { $ref: '#/components/responses/State' }
@@ -946,11 +1089,15 @@ paths:
       operationId: createGroup
       tags: [Groups]
       summary: Create a group
+      description: |
+        Creates a private group owned by this node, with a new secret and a roster of this node alone.
+        Invite peers with `POST /api/groups/invite`. Answers with the node's whole state, where the group
+        appears in `groups`. Answers 400 for a bad name, or when this node is already in 16 groups.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [name], properties: { name: { type: string, description: 'The group''s name.' } } }
+            schema: { type: object, required: [name], properties: { name: { type: string, description: 'The group''s name, 1 to 48 characters after trimming spaces.' } } }
       responses:
         '200': { $ref: '#/components/responses/State' }
         '400': { $ref: '#/components/responses/Error' }
@@ -959,7 +1106,10 @@ paths:
       operationId: inviteToGroup
       tags: [Groups]
       summary: Invite a peer
-      description: Returns an invite naming the invited peer, so nobody else can use it. It holds the group's secret.
+      description: |
+        Adds a peer to a group this node owns and returns an invite naming that peer, so nobody else can
+        use it. The invite holds the group's secret: hand it only to that peer. Answers 400 when this
+        node does not own the group, the peer id is malformed, or the group has 256 members.
       requestBody:
         required: true
         content:
@@ -968,7 +1118,7 @@ paths:
               type: object
               required: [group_id, peer_id]
               properties:
-                group_id: { type: string }
+                group_id: { type: string, pattern: '^[0-9a-f]{32}$', description: 'The group''s id, 32 hexadecimal digits, as `state.groups` lists it.' }
                 peer_id: { $ref: '#/components/schemas/PeerId' }
       responses:
         '200':
@@ -976,13 +1126,18 @@ paths:
           description: An invite to hand to that peer.
           content:
             application/json:
-              schema: { type: object, required: [invite], properties: { invite: { type: string } } }
+              schema: { type: object, required: [invite], properties: { invite: { type: string, description: 'The invite text, starting `sidecar-invite:`. The peer joins with it through `POST /api/groups/join`.' } } }
         '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/groups/remove:
     post:
       operationId: removeFromGroup
       tags: [Groups]
       summary: Remove a peer
+      description: |
+        Removes a peer from a group this node owns, by signing a new roster without it. The peer leaves
+        the group when the new roster reaches it. Answers with the node's whole state. Answers 400 when
+        this node does not own the group, the peer is not a member, or the peer is this node.
       requestBody:
         required: true
         content:
@@ -991,7 +1146,7 @@ paths:
               type: object
               required: [group_id, peer_id]
               properties:
-                group_id: { type: string }
+                group_id: { type: string, pattern: '^[0-9a-f]{32}$', description: 'The group''s id, 32 hexadecimal digits, as `state.groups` lists it.' }
                 peer_id: { $ref: '#/components/schemas/PeerId' }
       responses:
         '200': { $ref: '#/components/responses/State' }
@@ -1001,11 +1156,15 @@ paths:
       operationId: joinGroup
       tags: [Groups]
       summary: Join a group
+      description: |
+        Joins a private group with an invite its owner made for this node. Answers with the node's whole
+        state. Answers 400 when the invite is not one, was changed, names another peer, or when this node
+        is already in 16 groups.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [invite], properties: { invite: { type: string, description: 'An invite naming this node.' } } }
+            schema: { type: object, required: [invite], properties: { invite: { type: string, description: 'The invite text, starting `sidecar-invite:`, made for this node''s peer id.' } } }
       responses:
         '200': { $ref: '#/components/responses/State' }
         '400': { $ref: '#/components/responses/Error' }
@@ -1014,11 +1173,14 @@ paths:
       operationId: leaveGroup
       tags: [Groups]
       summary: Leave a group
+      description: |
+        Leaves a private group: this node forgets the group, its secret and its roster. Rejoining needs a
+        new invite. Answers with the node's whole state. Answers 400 when this node is not in that group.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [group_id], properties: { group_id: { type: string } } }
+            schema: { type: object, required: [group_id], properties: { group_id: { type: string, pattern: '^[0-9a-f]{32}$', description: 'The group''s id, 32 hexadecimal digits, as `state.groups` lists it.' } } }
       responses:
         '200': { $ref: '#/components/responses/State' }
         '400': { $ref: '#/components/responses/Error' }
@@ -1027,7 +1189,10 @@ paths:
       operationId: shareWithGroup
       tags: [Groups]
       summary: Set a group's shared models
-      description: Replaces the list of models shared with one group.
+      description: |
+        Replaces the list of this node's models offered to one group's members. Any member may set it for
+        its own models. Answers with the node's whole state. Answers 400 when this node is not in that
+        group or the list is malformed.
       requestBody:
         required: true
         content:
@@ -1036,8 +1201,8 @@ paths:
               type: object
               required: [group_id, shared_models]
               properties:
-                group_id: { type: string }
-                shared_models: { type: array, items: { type: string }, description: 'Model names, as their engines report them.' }
+                group_id: { type: string, pattern: '^[0-9a-f]{32}$', description: 'The group''s id, 32 hexadecimal digits, as `state.groups` lists it.' }
+                shared_models: { type: array, items: { type: string, maxLength: 256 }, description: 'Model names, as their engines report them, each at most 256 characters. Duplicates are dropped; an empty list shares nothing.' }
       responses:
         '200': { $ref: '#/components/responses/State' }
         '400': { $ref: '#/components/responses/Error' }
@@ -1049,8 +1214,11 @@ paths:
       tags: [API keys]
       summary: Create an API key
       description: |
-        Creates a key for the keyed listener. The key (256 random bits) is in this answer and nowhere else, ever;
-        the node keeps only its SHA-256. At most 64 keys are kept.
+        Creates a key for the keyed listener (`api_listen`), with optional limits. The key (256 random
+        bits) is in this answer and nowhere else, ever; the node keeps only its SHA-256. Store it now.
+
+        At most 64 keys are kept: past that the oldest revoked key makes room, and with none revoked
+        the request is refused with 409. Answers 400 for a bad name or limit.
       requestBody:
         required: true
         content:
@@ -1059,7 +1227,7 @@ paths:
               type: object
               required: [name]
               properties:
-                name: { type: string, maxLength: 64 }
+                name: { type: string, minLength: 1, maxLength: 64, description: 'A label for the key, to tell keys apart, 1 to 64 characters. Not secret.' }
                 limits: { $ref: '#/components/schemas/ApiKeyLimits' }
             example:
               name: alice
@@ -1074,8 +1242,8 @@ paths:
                 type: object
                 required: [id, key]
                 properties:
-                  id: { type: string }
-                  key: { type: string, examples: [sk-uswarm-…] }
+                  id: { type: string, format: uuid, description: 'The key''s id, for revoking it. Not secret.' }
+                  key: { type: string, examples: [sk-uswarm-…], description: 'The secret key, starting `sk-uswarm-`. Send it as a bearer token or in `x-api-key`. Shown only this once.' }
         '400': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
   /api/keys/revoke:
@@ -1083,14 +1251,19 @@ paths:
       operationId: revokeApiKey
       tags: [API keys]
       summary: Revoke an API key
+      description: |
+        Revokes an API key at once: from now on it opens nothing. This cannot be undone. The key stays
+        listed with what it used until a new key needs its place. Answers with the node's whole state.
+        Answers 404 when no key has that id.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [id], properties: { id: { type: string } } }
+            schema: { type: object, required: [id], properties: { id: { type: string, description: 'The key''s id, as `POST /api/keys` returned it and `state.api_keys.keys` lists it.' } } }
       responses:
         '200': { $ref: '#/components/responses/State' }
         '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
 
   # ════════════════════════════ Payments ════════════════════════════
   /api/wallet:
@@ -1098,7 +1271,10 @@ paths:
       operationId: getWallet
       tags: [Payments]
       summary: Get the wallet
-      description: The node's wallet address, balance and totals (`earned_usd`, `spent_usd`, as USDC decimal text).
+      description: |
+        Returns the node's wallet address, its balance as the RPC server reports it (`balance_error` says
+        why when it cannot), the totals earned and spent (`earned_usd`, `spent_usd`, as USDC decimal
+        text), and the latest payments. Changes nothing.
       responses:
         '200': { $ref: '#/components/responses/Ok' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -1107,37 +1283,50 @@ paths:
       operationId: listPayments
       tags: [Payments]
       summary: List payments
-      description: 'The payment journal: payments made and received.'
+      description: |
+        Returns the payment journal: every payment this node made or received, as a list of entries.
+        Changes nothing. For a file to keep, use `GET /api/payments/export`.
       responses:
-        '200': { $ref: '#/components/responses/Ok' }
+        '200':
+          summary: The payment journal
+          description: Every payment made or received, one entry each, in no promised order.
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/PaymentEntry' } }
         '403': { $ref: '#/components/responses/Forbidden' }
   /api/wallet/binding-statement:
     get:
       operationId: getWalletBindingStatement
       tags: [Payments]
       summary: Get the wallet binding statement
-      description: The statement a wallet signs to be paid in place of the node's own wallet (`payment_pay_to`).
+      description: |
+        Returns the text a wallet at `address` signs to be paid in place of the node's own wallet. Put
+        the address in `payment_pay_to` and the signature in `payment_pay_to_signature`. Changes nothing.
+        Answers 400 for an address that is not `0x` and 40 hexadecimal digits.
       parameters:
-        - { name: address, in: query, required: true, schema: { $ref: '#/components/schemas/WalletAddress' } }
+        - { name: address, in: query, required: true, description: 'The wallet address to be paid at, `0x` and 40 hexadecimal digits.', schema: { $ref: '#/components/schemas/WalletAddress' } }
       responses:
         '200':
           summary: The statement
           description: The text to sign.
           content:
             application/json:
-              schema: { type: object, required: [statement], properties: { statement: { type: string } } }
+              schema: { type: object, required: [statement], properties: { statement: { type: string, description: 'The statement for that wallet to sign, binding it to this node''s peer id.' } } }
         '400': { $ref: '#/components/responses/Error' }
   /api/payments/disclosure:
     post:
       operationId: acceptPaymentDisclosure
       tags: [Payments]
       summary: Accept the payment disclosure
-      description: Neither payment switch works until the disclosure is accepted at its current version. 409 for a version no longer in force.
+      description: |
+        Records that the owner accepted the payment disclosure. Neither payment switch
+        (`accept_payments`, `pay_automatically`) can be turned on until the disclosure in force is
+        accepted. Answers with the node's whole state. Answers 409 for a version that is not in force.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [version], properties: { version: { type: string, description: 'The version of the disclosure accepted, as `GET /api/payments` shows it.', examples: ['2026-12-02.3'] } } }
+            schema: { type: object, required: [version], properties: { version: { type: string, description: 'The version of the disclosure accepted, as the state''s `payments.disclosure.version` shows it.', examples: ['2026-12-02.3'] } } }
       responses:
         '200': { $ref: '#/components/responses/State' }
         '409': { $ref: '#/components/responses/Error' }
@@ -1146,26 +1335,31 @@ paths:
       operationId: getWalletRecoveryKey
       tags: [Payments]
       summary: Reveal the wallet's recovery key
-      description: 'The one place the wallet''s private key leaves the node, to the owner''s own page, only with `confirm: true`.'
+      description: |
+        Returns the wallet's private key. This is the one place it leaves the node; whoever sees it can
+        spend the wallet. Answers 400 unless the body says `confirm: true`.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [confirm], properties: { confirm: { const: true } } }
+            schema: { type: object, required: [confirm], properties: { confirm: { const: true, description: 'Must be `true`, to say the key is really wanted.' } } }
       responses:
         '200':
           summary: The recovery key
           description: Keep it secret.
           content:
             application/json:
-              schema: { type: object, required: [recovery_key], properties: { recovery_key: { type: string } } }
+              schema: { type: object, required: [recovery_key], properties: { recovery_key: { type: [string, 'null'], description: 'The wallet''s private key; null when no wallet exists yet.' } } }
         '400': { $ref: '#/components/responses/Error' }
   /api/wallet/withdraw:
     post:
       operationId: withdrawFromWallet
       tags: [Payments]
       summary: Withdraw from the wallet
-      description: Sends USDC from the node's wallet to an address.
+      description: |
+        Sends USDC from the node's own wallet to an address, on the chain set in `payment_network`.
+        This moves real money and cannot be undone. Answers 400 for a bad address or amount or without
+        `confirm: true`, and 409 with no wallet, no RPC server, a sanctioned address, or a failed send.
       requestBody:
         required: true
         content:
@@ -1174,9 +1368,9 @@ paths:
               type: object
               required: [to, amount, confirm]
               properties:
-                to: { $ref: '#/components/schemas/WalletAddress' }
-                amount: { type: integer, minimum: 1, maximum: 1000000000000, description: 'USDC base units (6 decimals).' }
-                confirm: { const: true }
+                to: { $ref: '#/components/schemas/WalletAddress', description: 'The address to send to, `0x` and 40 hexadecimal digits.' }
+                amount: { type: integer, minimum: 1, maximum: 1000000000000, description: 'The amount in USDC base units (6 decimals: 1000000 is 1 USDC), from 1 to 10^12.' }
+                confirm: { const: true, description: 'Must be `true`, to say the send is really meant.' }
       responses:
         '200': { $ref: '#/components/responses/Ok' }
         '400': { $ref: '#/components/responses/Error' }
@@ -1188,9 +1382,12 @@ paths:
       operationId: exportActivity
       tags: [Activity]
       summary: Export activity as CSV
-      description: Rows by UTC day, peer and model. `served_credits` and `used_credits` are in credits as exact decimal text; `received_usd` and `paid_usd` in USDC.
+      description: |
+        Downloads the activity of the last `days` days as CSV, one row per UTC day, peer and model.
+        `served_credits` and `used_credits` are in credits as exact decimal text; `received_usd` and
+        `paid_usd` in USDC. Answers 400 for a period it does not offer.
       parameters:
-        - { name: days, in: query, required: true, description: The period in days, schema: { type: integer, enum: [7, 30, 90] } }
+        - { name: days, in: query, required: true, description: 'The period in days, up to today: 7, 30 or 90.', schema: { type: integer, enum: [7, 30, 90] } }
       responses:
         '200': { $ref: '#/components/responses/Csv' }
         '400': { $ref: '#/components/responses/Error' }
@@ -1199,7 +1396,9 @@ paths:
       operationId: exportPayments
       tags: [Activity]
       summary: Export payments as CSV
-      description: 'Every payment this node made or received, one row each, as a CSV file to keep (`uswarm-payments.csv`).'
+      description: |
+        Downloads every payment this node made or received, one row each, as a CSV file to keep
+        (`uswarm-payments.csv`). For the same records as JSON, use `GET /api/payments`.
       responses:
         '200': { $ref: '#/components/responses/Csv' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -1210,7 +1409,10 @@ paths:
       operationId: checkForUpdates
       tags: [Desktop]
       summary: Check for an update
-      description: Checks GitHub Releases now and downloads a newer release in the background. 409 outside a packaged desktop app.
+      description: |
+        Checks GitHub Releases now and downloads a newer release in the background; install it with
+        `POST /api/updates/install`. Answers with the node's whole state. Answers 409 outside the packaged
+        desktop app or when updates are disabled.
       requestBody: { $ref: '#/components/requestBodies/Empty' }
       responses:
         '200': { $ref: '#/components/responses/Ok' }
@@ -1220,7 +1422,10 @@ paths:
       operationId: installUpdate
       tags: [Desktop]
       summary: Install the downloaded update
-      description: Closes the node, applies the update and relaunches. 409 when no update is ready.
+      description: |
+        Closes the node, applies the downloaded update and relaunches the desktop app. Answers
+        `{ "ok": true }` before it closes. Answers 409 outside the packaged desktop app or when no update
+        is ready.
       requestBody: { $ref: '#/components/requestBodies/Empty' }
       responses:
         '200': { $ref: '#/components/responses/Ok' }
@@ -1238,10 +1443,10 @@ paths:
             schema:
               type: object
               properties:
-                kind: { type: string, enum: [directory, file], default: directory }
-                title: { type: string }
-                default_path: { type: string }
-                extensions: { type: array, items: { type: string } }
+                kind: { type: string, enum: [directory, file], default: directory, description: 'Whether to pick a folder or a file. Any other value reads as `directory`.' }
+                title: { type: string, description: 'The dialog''s title. Left out, it is "Choose a folder" or "Choose a file".' }
+                default_path: { type: string, description: 'The folder the dialog opens in, when valid.' }
+                extensions: { type: array, items: { type: string }, description: 'File extensions a file picker offers, such as `gguf`.' }
       responses:
         '200': { $ref: '#/components/responses/Ok' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -1250,12 +1455,15 @@ paths:
       operationId: receiveExternalLink
       tags: [Desktop]
       summary: Hand the node an external link
-      description: 'Takes a `magnet:` or `uswarm:` link, as the desktop app does when the OS opens one.'
+      description: |
+        Holds a `magnet:` or `uswarm://model/<org>/<repo>` link for the page to act on, as the desktop
+        app does when the operating system opens one. Replaces any link held. Answers with the link
+        held (`id`, `kind`, `uri`, `name` and more). Answers 400 for any other link.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [url], properties: { url: { type: string } } }
+            schema: { type: object, required: [url], properties: { url: { type: string, maxLength: 8192, description: 'The link: a `magnet:?` URI or `uswarm://model/<org>/<repo>`, at most 8192 characters.' } } }
       responses:
         '200': { $ref: '#/components/responses/Ok' }
         '400': { $ref: '#/components/responses/Error' }
@@ -1263,8 +1471,11 @@ paths:
       operationId: clearExternalLink
       tags: [Desktop]
       summary: Clear an external link
+      description: |
+        Drops the link held for the page, once it has acted on it or the owner dismissed it. Answers with
+        the node's whole state. An `id` that is not the held link's leaves it held.
       parameters:
-        - { name: id, in: query, description: 'The link to clear; all when absent.', schema: { type: string } }
+        - { name: id, in: query, description: 'The `id` of the held link to drop. Left out, the held link is dropped whatever its id.', schema: { type: string } }
       responses:
         '200': { $ref: '#/components/responses/Ok' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -1298,6 +1509,7 @@ components:
           schema: { type: object, maxProperties: 0 }
           example: {}
     ModelIdBody:
+      description: Names one exact model by its `model_id`.
       required: true
       content:
         application/json:
@@ -1322,7 +1534,7 @@ components:
           schema: { $ref: '#/components/schemas/State' }
     Ok:
       summary: Done
-      description: The result of the operation (often the state).
+      description: The result of the operation. The route's description says what it holds; many include the node's whole state.
       content:
         application/json:
           schema: { type: object, additionalProperties: true }
@@ -1421,7 +1633,7 @@ components:
     ModelId:
       type: string
       pattern: '^[0-9a-f]{64}$'
-      description: An exact model's id, the SHA-256 of its fingerprint (or of its name when it has none).
+      description: An exact model's id, the SHA-256 of its fingerprint (or of its name when it has none), as 64 lowercase hexadecimal digits.
     PeerId:
       type: string
       pattern: '^[0-9a-f]{32}$'
@@ -1429,6 +1641,7 @@ components:
     WalletAddress:
       type: string
       pattern: '^0x[0-9a-fA-F]{40}$'
+      description: An EVM wallet address, `0x` and 40 hexadecimal digits in either case.
     BaseUnits:
       type: integer
       minimum: 0
@@ -1438,11 +1651,14 @@ components:
       description: Base units of credit per million tokens read (`input`) and written (`output`).
       required: [input, output]
       properties:
-        input: { $ref: '#/components/schemas/BaseUnits' }
-        output: { $ref: '#/components/schemas/BaseUnits' }
+        input: { $ref: '#/components/schemas/BaseUnits', description: 'Base units of credit per million tokens read (prompt tokens).' }
+        output: { $ref: '#/components/schemas/BaseUnits', description: 'Base units of credit per million tokens written (reply tokens).' }
     Capability:
       type: string
       enum: [chat, completions, embeddings, tools, images]
+      description: |
+        Something a model has shown it can do when its engine was asked: `chat`, legacy `completions`,
+        `embeddings`, calling `tools`, or reading `images`. A request needs the capabilities its fields use.
 
     # ──────────── Routing extensions (shared by every inference route) ────────────
     RoutingFields:
@@ -1453,17 +1669,21 @@ components:
           type: string
           enum: [auto, local, p2p]
           default: auto
-          description: '`auto`: this device if it has the model, else a peer. `local`: this device only. `p2p`: peers only.'
+          description: |
+            µSwarm's own field. `auto`: this device if it has the model, else a peer. `local`: this device
+            only (404 when it lacks the model). `p2p`: peers only. Through an API key, `p2p` reads as `auto`.
         models:
           type: array
           maxItems: 8
-          items: { type: string }
-          description: Fallback models, tried in order when the one before finds nobody to answer before any reply arrives.
+          items: { type: string, maxLength: 256 }
+          description: |
+            OpenRouter's fallback models, tried in order when the one before finds nobody to answer before
+            any reply arrives. With no `model`, the first of them is asked first. Duplicates are dropped.
         provider: { $ref: '#/components/schemas/ProviderPreferences' }
         sidecar:
           type: object
           additionalProperties: false
-          description: µSwarm's own routing field.
+          description: µSwarm's own routing extension. Any field other than those listed is refused with 400.
           properties:
             min_bits_per_weight:
               type: number
@@ -1476,7 +1696,7 @@ components:
       description: |
         OpenRouter's `provider` object. Fields that cannot be honored here are refused with 400, never ignored:
         `preferred_min_throughput`, `preferred_max_latency`, `data_collection: "deny"`, `zdr: true`,
-        `enforce_distillable_text: true`, and `max_price.image` / `.request`.
+        `enforce_distillable_text: true`, and `max_price.image` / `.request`. Any other unknown field is refused too.
       properties:
         sort:
           description: '`price`, `throughput` or `latency`, or `{ by }` naming one. Left out, the order is balanced.'
@@ -1485,160 +1705,180 @@ components:
             - type: object
               required: [by]
               properties:
-                by: { type: string, enum: [price, throughput, latency] }
-                partition: { type: string, const: model }
-        order: { type: array, maxItems: 64, items: { $ref: '#/components/schemas/PeerId' }, description: 'Peers asked first, in this order.' }
-        only: { type: array, maxItems: 64, items: { $ref: '#/components/schemas/PeerId' }, description: 'The only peers asked.' }
-        ignore: { type: array, maxItems: 64, items: { $ref: '#/components/schemas/PeerId' }, description: 'Peers never asked.' }
+                by: { type: string, enum: [price, throughput, latency], description: 'What to sort providers by.' }
+                partition: { type: string, const: model, description: 'Only `model`: each model''s providers are tried before the next model''s.' }
+        order: { type: array, maxItems: 64, items: { $ref: '#/components/schemas/PeerId' }, description: 'Peers asked first, in this order, by peer id.' }
+        only: { type: array, maxItems: 64, items: { $ref: '#/components/schemas/PeerId' }, description: 'The only peers asked, by peer id.' }
+        ignore: { type: array, maxItems: 64, items: { $ref: '#/components/schemas/PeerId' }, description: 'Peers never asked, by peer id.' }
         allow_fallbacks: { type: boolean, default: true, description: '`false` asks only the peers in `order`, or the top-ranked one when it names none.' }
         require_parameters: { type: boolean, description: 'Taken either way; a peer is only asked when it can do everything the request needs.' }
         max_price:
           type: object
           additionalProperties: false
-          description: The most this request pays per million tokens. Each 1 is read as 1,000,000 base units of credit (up to 6 decimals).
+          description: |
+            The most this request pays per million tokens. Each 1 is read as 1,000,000 base units of credit
+            (100 credits), up to 6 decimals. `image` and `request` are refused with 400.
           properties:
-            prompt: { type: number, exclusiveMinimum: 0 }
-            completion: { type: number, exclusiveMinimum: 0 }
+            prompt: { type: number, exclusiveMinimum: 0, description: 'The most per million tokens read, in OpenRouter''s units (each 1 is 1,000,000 base units).' }
+            completion: { type: number, exclusiveMinimum: 0, description: 'The most per million tokens written, in OpenRouter''s units (each 1 is 1,000,000 base units).' }
         quantizations:
           type: array
           description: OpenRouter's quantization levels a copy may be in. `fp4` also takes `mxfp4`/`nvfp4`; `fp8` takes `mxfp8`.
           items: { type: string, enum: [int4, int8, fp4, mxfp4, nvfp4, fp6, fp8, mxfp8, fp16, bf16, fp32, unknown] }
-        data_collection: { type: string, const: allow }
-        zdr: { type: boolean, const: false }
-        enforce_distillable_text: { type: boolean, const: false }
+        data_collection: { type: string, const: allow, description: 'Only `allow` is taken, as it asks for nothing; `deny` is refused with 400, since no node can tell what a peer keeps.' }
+        zdr: { type: boolean, const: false, description: 'Only `false` is taken; `true` is refused with 400, since no node can tell what a peer keeps.' }
+        enforce_distillable_text: { type: boolean, const: false, description: 'Only `false` is taken; `true` is refused with 400.' }
 
     AnsweredBy:
       type: object
-      description: Who answered, what it cost and how fast. Added to every response, and to a stream's closing chunk or `message_delta`.
+      description: |
+        µSwarm's own `sidecar` extension on every reply: who answered, what it cost and how fast. In a
+        stream it rides on the closing chunk, or on `message_delta` for Anthropic's events.
       properties:
-        mode: { type: string, enum: [local, p2p] }
-        peer: { oneOf: [{ $ref: '#/components/schemas/PeerId' }, { type: 'null' }] }
-        nickname: { type: [string, 'null'] }
+        mode: { type: string, enum: [local, p2p], description: '`local` when an engine on this device answered, `p2p` when a peer did.' }
+        peer: { oneOf: [{ $ref: '#/components/schemas/PeerId' }, { type: 'null' }], description: 'The peer that answered; null for this device.' }
+        nickname: { type: [string, 'null'], description: 'The answering peer''s nickname, which is not unique; null for this device.' }
         model_id: { $ref: '#/components/schemas/ModelId' }
         price: { oneOf: [{ $ref: '#/components/schemas/Price' }, { type: 'null' }], description: 'The peer''s price; `null` for this device.' }
-        cost: { $ref: '#/components/schemas/BaseUnits' }
+        cost: { $ref: '#/components/schemas/BaseUnits', description: 'What the request cost, in base units of credit; 0 when this device answered.' }
         truncated: { type: boolean, description: 'True when the reply stopped before it was finished.' }
-        first_token_ms: { type: [number, 'null'] }
-        tokens_per_second: { type: [number, 'null'] }
+        first_token_ms: { type: [number, 'null'], description: 'Milliseconds from asking to the first piece of the reply; null when none arrived.' }
+        tokens_per_second: { type: [number, 'null'], description: 'Reply tokens written per second after the first; null when it cannot be measured.' }
 
     # ──────────── OpenAI: chat ────────────
     ChatCompletionRequest:
+      description: |
+        OpenAI's Chat Completions request, plus µSwarm's and OpenRouter's routing fields. Fields not
+        listed here are ignored. A request's size, as sent to a peer, may be at most 6 MiB.
       allOf:
         - $ref: '#/components/schemas/RoutingFields'
         - type: object
           required: [messages]
           properties:
-            model: { type: string, description: 'A model name or id from `/v1/models`, or `hf:<repo>` for any copy of a listing. Without one, the first model on this device answers.' }
-            messages: { type: array, minItems: 1, maxItems: 256, items: { $ref: '#/components/schemas/ChatMessage' } }
-            max_tokens: { type: integer, minimum: 1, maximum: 1000000, default: 512 }
-            max_completion_tokens: { type: integer, minimum: 1, maximum: 1000000, description: 'Takes precedence over `max_tokens`.' }
-            temperature: { type: number, minimum: 0, maximum: 2 }
-            top_p: { type: number, minimum: 0, maximum: 1 }
-            frequency_penalty: { type: number, minimum: -2, maximum: 2 }
-            presence_penalty: { type: number, minimum: -2, maximum: 2 }
-            seed: { type: integer }
+            model: { type: string, description: 'A model name or id from `/v1/models`, or `hf:<repo>` for any copy of a listing. Without one, the first model on this device answers (400 when there is none).' }
+            messages: { type: array, minItems: 1, maxItems: 256, items: { $ref: '#/components/schemas/ChatMessage' }, description: 'The conversation so far, oldest first: 1 to 256 messages.' }
+            max_tokens: { type: integer, minimum: 1, maximum: 1000000, default: 512, description: 'The most tokens the reply may have, 1 to 1,000,000. Through an API key, capped to the tokens its day has left.' }
+            max_completion_tokens: { type: integer, minimum: 1, maximum: 1000000, description: 'OpenAI''s newer name for `max_tokens`. Takes precedence over `max_tokens`.' }
+            temperature: { type: number, minimum: 0, maximum: 2, description: 'OpenAI''s sampling temperature, 0 to 2. Higher is more random. Left out, the engine''s default.' }
+            top_p: { type: number, minimum: 0, maximum: 1, description: 'OpenAI''s nucleus sampling, 0 to 1. Left out, the engine''s default.' }
+            frequency_penalty: { type: number, minimum: -2, maximum: 2, description: 'OpenAI''s penalty on tokens by how often they appeared, -2 to 2.' }
+            presence_penalty: { type: number, minimum: -2, maximum: 2, description: 'OpenAI''s penalty on tokens that appeared at all, -2 to 2.' }
+            seed: { type: integer, description: 'A seed for sampling, passed to the engine. Not every engine repeats itself with it.' }
             stop: { $ref: '#/components/schemas/Stop' }
-            tools: { type: array, maxItems: 128, items: { $ref: '#/components/schemas/Tool' } }
+            tools: { type: array, maxItems: 128, items: { $ref: '#/components/schemas/Tool' }, description: 'Functions the model may call, at most 128. An empty list is the same as none. Only peers whose model can call tools are asked.' }
             tool_choice:
+              description: 'Whether and which tool the model must call: `none`, `auto`, `required`, or one function by name. Ignored without `tools`.'
               oneOf:
                 - { type: string, enum: [none, auto, required] }
                 - type: object
                   required: [type, function]
                   properties:
-                    type: { const: function }
-                    function: { type: object, required: [name], properties: { name: { type: string } } }
-            parallel_tool_calls: { type: boolean }
+                    type: { const: function, description: 'Always `function`.' }
+                    function: { type: object, required: [name], properties: { name: { type: string, description: 'The name of one of the `tools`.' } }, description: 'The function the model must call.' }
+            parallel_tool_calls: { type: boolean, description: 'Whether the model may call several tools in one reply. Ignored without `tools`.' }
             response_format: { $ref: '#/components/schemas/ResponseFormat' }
-            reasoning_effort: { type: string, description: '`none` turns a thinking model''s thinking off; other values are left to the engine.' }
-            stream: { type: boolean, default: false }
-            stream_options: { type: object, properties: { include_usage: { type: boolean } } }
-            n: { type: integer, const: 1, description: 'Only 1 is accepted.' }
+            reasoning_effort: { type: string, description: '`none` turns a thinking model''s thinking off; other values are ignored and the engine uses its default.' }
+            stream: { type: boolean, default: false, description: 'Stream the reply as server-sent `chat.completion.chunk` events.' }
+            stream_options: { type: object, properties: { include_usage: { type: boolean, description: 'Send a last chunk with `usage` and no choices.' } }, description: 'Options for a stream. Only `include_usage` is read.' }
+            n: { type: integer, const: 1, description: 'Only 1 is accepted: one choice per request. Any other value is refused with 400.' }
     Stop:
-      description: Up to 16 stop sequences of 1–256 characters.
+      description: Up to 16 stop sequences of 1–256 characters. Generation stops before any of them.
       oneOf:
         - { type: string, minLength: 1, maxLength: 256 }
         - { type: array, maxItems: 16, items: { type: string, minLength: 1, maxLength: 256 } }
     ChatMessage:
       type: object
       required: [role]
-      description: '`developer` is read as `system`. Images are allowed only in `user` messages, as `data:` URLs.'
+      description: One message of an OpenAI chat. `developer` is read as `system`. Images are allowed only in `user` messages, as `data:` URLs.
       properties:
-        role: { type: string, enum: [system, developer, user, assistant, tool] }
+        role: { type: string, enum: [system, developer, user, assistant, tool], description: 'Who wrote the message. `developer` is read as `system`; `tool` carries a tool''s result.' }
         content:
+          description: 'The message''s text, or a list of parts. May be null only for an `assistant` message that calls tools.'
           oneOf:
             - { type: string }
             - { type: array, items: { $ref: '#/components/schemas/ContentPart' } }
             - { type: 'null' }
-        tool_calls: { type: array, maxItems: 64, items: { $ref: '#/components/schemas/ToolCall' } }
-        tool_call_id: { type: string, maxLength: 128 }
+        tool_calls: { type: array, maxItems: 64, items: { $ref: '#/components/schemas/ToolCall' }, description: 'The tools an `assistant` message called, at most 64. Read only on `assistant` messages.' }
+        tool_call_id: { type: string, maxLength: 128, description: 'Required on a `tool` message: the `id` of the call it answers. 1 to 128 letters, digits, `_`, `.`, `:` or `-`.' }
     ContentPart:
+      description: One part of a message's content in OpenAI's format, either text or an image.
       oneOf:
         - type: object
           required: [type, text]
           properties:
-            type: { const: text }
-            text: { type: string }
+            type: { const: text, description: 'Always `text`.' }
+            text: { type: string, description: 'The text of this part.' }
         - type: object
           required: [type, image_url]
           description: At most 8 images of 2 MiB each per request; PNG, JPEG, GIF or WebP. No URL is ever fetched.
           properties:
-            type: { const: image_url }
+            type: { const: image_url, description: 'Always `image_url`.' }
             image_url:
+              description: 'The image as a base64 `data:` URL, alone or as `{ url, detail }`.'
               oneOf:
                 - { type: string, pattern: '^data:image/' }
                 - type: object
                   required: [url]
                   properties:
-                    url: { type: string, pattern: '^data:image/' }
-                    detail: { type: string, enum: [auto, low, high] }
+                    url: { type: string, pattern: '^data:image/', description: 'The image as a base64 `data:` URL.' }
+                    detail: { type: string, enum: [auto, low, high], description: 'OpenAI''s detail level, passed to the engine.' }
     Tool:
       type: object
       required: [type, function]
+      description: A function the model may call, in OpenAI's format.
       properties:
-        type: { const: function }
+        type: { const: function, description: 'Always `function`; no other tool type is taken.' }
         function:
           type: object
           required: [name]
+          description: The function's name, what it does and the arguments it takes.
           properties:
-            name: { type: string }
-            description: { type: string }
+            name: { type: string, description: 'The function''s name: 1 to 128 letters, digits, `_` or `-`.' }
+            description: { type: string, description: 'What the function does, for the model to decide when to call it.' }
             parameters: { type: object, description: 'A JSON Schema of at most 64 KiB, nested at most 32 deep.' }
-            strict: { type: boolean }
+            strict: { type: boolean, description: 'OpenAI''s strict schema adherence, passed to the engine.' }
     ToolCall:
       type: object
       required: [type, function]
+      description: A tool call the model made, in OpenAI's format.
       properties:
-        id: { type: string, maxLength: 128 }
-        type: { const: function }
+        id: { type: string, maxLength: 128, description: 'The call''s id, which a `tool` message answering it names in `tool_call_id`.' }
+        type: { const: function, description: 'Always `function`.' }
         function:
           type: object
           required: [name, arguments]
+          description: The function called and its arguments.
           properties:
-            name: { type: string }
+            name: { type: string, description: 'The name of the function called.' }
             arguments: { type: string, description: 'The arguments as JSON text.' }
     ResponseFormat:
+      description: |
+        OpenAI's `response_format`: plain `text`, any JSON object (`json_object`), or JSON that fits a
+        schema (`json_schema`). Passed to the engine, which enforces it if it can.
       oneOf:
         - type: object
           required: [type]
-          properties: { type: { type: string, enum: [text, json_object] } }
+          properties: { type: { type: string, enum: [text, json_object], description: '`text` or `json_object`.' } }
         - type: object
           required: [type, json_schema]
           properties:
-            type: { const: json_schema }
+            type: { const: json_schema, description: 'Always `json_schema`.' }
             json_schema:
               type: object
               required: [name]
+              description: The schema the reply must fit.
               properties:
-                name: { type: string }
-                description: { type: string, maxLength: 4096 }
-                schema: { type: object }
-                strict: { type: boolean }
+                name: { type: string, description: 'The schema''s name: 1 to 128 letters, digits, `_` or `-`.' }
+                description: { type: string, maxLength: 4096, description: 'What the schema is for, at most 4096 characters.' }
+                schema: { type: object, description: 'A JSON Schema of at most 64 KiB, nested at most 32 deep.' }
+                strict: { type: boolean, description: 'OpenAI''s strict schema adherence, passed to the engine.' }
     Usage:
       type: object
+      description: Tokens as the answering engine counted them. Left out when the reply was cut short and no count arrived.
       properties:
-        prompt_tokens: { type: integer }
-        completion_tokens: { type: integer }
-        total_tokens: { type: integer }
+        prompt_tokens: { type: integer, description: 'Tokens read: the prompt, the conversation and any images.' }
+        completion_tokens: { type: integer, description: 'Tokens written, reasoning and tool calls included.' }
+        total_tokens: { type: integer, description: 'The sum of `prompt_tokens` and `completion_tokens`.' }
     FinishReason:
       type: string
       enum: [stop, length, tool_calls]
@@ -1646,48 +1886,54 @@ components:
     ChatCompletion:
       type: object
       required: [id, object, created, model, choices, sidecar]
+      description: A whole chat reply in OpenAI's format, with µSwarm's `sidecar` object.
       properties:
-        id: { type: string }
-        object: { const: chat.completion }
-        created: { type: integer }
+        id: { type: string, description: 'An id for this reply, `chatcmpl-` and a UUID.' }
+        object: { const: chat.completion, description: 'Always `chat.completion`.' }
+        created: { type: integer, description: 'When the reply was made, in Unix seconds.' }
         model: { type: string, description: 'The model that answered.' }
         choices:
           type: array
+          description: Always exactly one choice.
           items:
             type: object
             properties:
-              index: { type: integer }
+              index: { type: integer, description: 'Always 0.' }
               finish_reason: { $ref: '#/components/schemas/FinishReason' }
               message:
                 type: object
+                description: The assistant's message.
                 properties:
-                  role: { const: assistant }
-                  content: { type: [string, 'null'] }
+                  role: { const: assistant, description: 'Always `assistant`.' }
+                  content: { type: [string, 'null'], description: 'The reply''s text; null when the model only called tools.' }
                   reasoning_content: { type: string, description: 'A thinking model''s reasoning.' }
-                  tool_calls: { type: array, items: { $ref: '#/components/schemas/ToolCall' } }
+                  tool_calls: { type: array, items: { $ref: '#/components/schemas/ToolCall' }, description: 'The tools the model called, when it called any.' }
         usage: { $ref: '#/components/schemas/Usage' }
         sidecar: { $ref: '#/components/schemas/AnsweredBy' }
     ChatCompletionChunk:
       type: object
+      description: One piece of a streamed chat reply in OpenAI's format. The closing chunk carries `finish_reason` and `sidecar`.
       properties:
-        id: { type: string }
-        object: { const: chat.completion.chunk }
-        created: { type: integer }
-        model: { type: string }
+        id: { type: string, description: 'The stream''s id, the same on every chunk: `chatcmpl-` and a UUID.' }
+        object: { const: chat.completion.chunk, description: 'Always `chat.completion.chunk`.' }
+        created: { type: integer, description: 'When the stream began, in Unix seconds.' }
+        model: { type: string, description: 'The model that answered.' }
         choices:
           type: array
+          description: One choice per chunk; empty on the usage chunk.
           items:
             type: object
             properties:
-              index: { type: integer }
-              finish_reason: { oneOf: [{ $ref: '#/components/schemas/FinishReason' }, { type: 'null' }] }
+              index: { type: integer, description: 'Always 0.' }
+              finish_reason: { oneOf: [{ $ref: '#/components/schemas/FinishReason' }, { type: 'null' }], description: 'Null until the closing chunk.' }
               delta:
                 type: object
+                description: What this chunk adds to the message.
                 properties:
-                  role: { const: assistant }
-                  content: { type: string }
-                  reasoning_content: { type: string }
-                  tool_calls: { type: array, items: { type: object, additionalProperties: true } }
+                  role: { const: assistant, description: 'On the first chunk only.' }
+                  content: { type: string, description: 'More of the reply''s text.' }
+                  reasoning_content: { type: string, description: 'More of a thinking model''s reasoning.' }
+                  tool_calls: { type: array, items: { type: object, additionalProperties: true }, description: 'Part of a tool call. Its first part carries `id`, `type` and the name; later parts more `arguments`.' }
         usage: { $ref: '#/components/schemas/Usage' }
         sidecar: { $ref: '#/components/schemas/AnsweredBy' }
     ChatStreamEvent:
@@ -1699,9 +1945,11 @@ components:
           type: string
           contentMediaType: application/json
           contentSchema: { $ref: '#/components/schemas/ChatCompletionChunk' }
+          description: A `chat.completion.chunk` as JSON, or the literal `[DONE]` at the end.
     OpenAIStreamEvent:
       type: object
       required: [data]
+      description: One server-sent event of an OpenAI-style stream.
       properties:
         data:
           type: string
@@ -1710,95 +1958,107 @@ components:
 
     # ──────────── OpenAI: completions & embeddings ────────────
     CompletionRequest:
+      description: OpenAI's legacy Completions request, plus µSwarm's and OpenRouter's routing fields. Fields not listed here are ignored.
       allOf:
         - $ref: '#/components/schemas/RoutingFields'
         - type: object
           required: [prompt]
           properties:
-            model: { type: string }
+            model: { type: string, description: 'A model name or id from `/v1/models`, or `hf:<repo>` for any copy of a listing. Without one, the first model on this device answers.' }
             prompt:
               description: One prompt (a list of one is accepted).
               oneOf:
                 - { type: string }
                 - { type: array, minItems: 1, maxItems: 1, items: { type: string } }
-            max_tokens: { type: integer, minimum: 1, maximum: 1000000, default: 16 }
-            temperature: { type: number, minimum: 0, maximum: 2 }
-            top_p: { type: number, minimum: 0, maximum: 1 }
-            frequency_penalty: { type: number, minimum: -2, maximum: 2 }
-            presence_penalty: { type: number, minimum: -2, maximum: 2 }
-            seed: { type: integer }
+            max_tokens: { type: integer, minimum: 1, maximum: 1000000, default: 16, description: 'The most tokens the completion may have, 1 to 1,000,000. Defaults to 16, as OpenAI''s does.' }
+            temperature: { type: number, minimum: 0, maximum: 2, description: 'OpenAI''s sampling temperature, 0 to 2.' }
+            top_p: { type: number, minimum: 0, maximum: 1, description: 'OpenAI''s nucleus sampling, 0 to 1.' }
+            frequency_penalty: { type: number, minimum: -2, maximum: 2, description: 'OpenAI''s penalty on tokens by how often they appeared, -2 to 2.' }
+            presence_penalty: { type: number, minimum: -2, maximum: 2, description: 'OpenAI''s penalty on tokens that appeared at all, -2 to 2.' }
+            seed: { type: integer, description: 'A seed for sampling, passed to the engine.' }
             stop: { $ref: '#/components/schemas/Stop' }
-            stream: { type: boolean, default: false }
-            stream_options: { type: object, properties: { include_usage: { type: boolean } } }
+            stream: { type: boolean, default: false, description: 'Stream the completion as server-sent `text_completion` chunks.' }
+            stream_options: { type: object, properties: { include_usage: { type: boolean, description: 'Send a last chunk with `usage` and no choices.' } }, description: 'Options for a stream. Only `include_usage` is read.' }
     TextCompletion:
       type: object
+      description: A legacy text completion in OpenAI's format, whole or as one chunk of a stream.
       properties:
-        id: { type: string }
-        object: { const: text_completion }
-        created: { type: integer }
-        model: { type: string }
+        id: { type: string, description: 'An id for this completion, `cmpl-` and a UUID.' }
+        object: { const: text_completion, description: 'Always `text_completion`.' }
+        created: { type: integer, description: 'When it was made, in Unix seconds.' }
+        model: { type: string, description: 'The model that answered.' }
         choices:
           type: array
+          description: Always one choice; empty on a stream's usage chunk.
           items:
             type: object
             properties:
-              text: { type: string }
-              index: { type: integer }
-              logprobs: { type: 'null' }
-              finish_reason: { oneOf: [{ $ref: '#/components/schemas/FinishReason' }, { type: 'null' }] }
+              text: { type: string, description: 'The completion''s text, or more of it in a stream.' }
+              index: { type: integer, description: 'Always 0.' }
+              logprobs: { type: 'null', description: 'Always null: log probabilities are not supported.' }
+              finish_reason: { oneOf: [{ $ref: '#/components/schemas/FinishReason' }, { type: 'null' }], description: 'Null until a stream''s closing chunk.' }
         usage: { $ref: '#/components/schemas/Usage' }
         sidecar: { $ref: '#/components/schemas/AnsweredBy' }
     EmbeddingRequest:
+      description: OpenAI's Embeddings request, plus µSwarm's and OpenRouter's routing fields. Fields not listed here are ignored.
       allOf:
         - $ref: '#/components/schemas/RoutingFields'
         - type: object
           required: [input]
           properties:
-            model: { type: string }
+            model: { type: string, description: 'An embedding model''s name or id from `/v1/models`. Without one, the first model on this device answers.' }
             input:
+              description: 'One text, or a list of 1 to 256 texts, none empty. Token arrays are refused.'
               oneOf:
                 - { type: string, minLength: 1 }
                 - { type: array, minItems: 1, maxItems: 256, items: { type: string, minLength: 1 } }
             encoding_format: { type: string, enum: [float, base64], default: float, description: '`base64` is little-endian 32-bit floats.' }
     EmbeddingList:
       type: object
+      description: The embeddings of a request's inputs in OpenAI's format, one per input, in order.
       properties:
-        object: { const: list }
-        model: { type: string }
+        object: { const: list, description: 'Always `list`.' }
+        model: { type: string, description: 'The model that answered.' }
         data:
           type: array
+          description: One embedding per input, in the order of the inputs.
           items:
             type: object
             properties:
-              object: { const: embedding }
-              index: { type: integer }
+              object: { const: embedding, description: 'Always `embedding`.' }
+              index: { type: integer, description: 'The position of the input this embeds.' }
               embedding:
+                description: 'The vector, as numbers, or as base64 of little-endian 32-bit floats with `encoding_format: "base64"`.'
                 oneOf:
                   - { type: array, items: { type: number } }
                   - { type: string, contentEncoding: base64 }
         usage:
           type: object
+          description: Only the inputs are counted.
           properties:
-            prompt_tokens: { type: integer }
-            total_tokens: { type: integer }
+            prompt_tokens: { type: integer, description: 'Tokens read from the inputs.' }
+            total_tokens: { type: integer, description: 'The same as `prompt_tokens`.' }
         sidecar: { $ref: '#/components/schemas/AnsweredBy' }
 
     # ──────────── OpenAI & Anthropic: models ────────────
     OpenAIModelList:
       type: object
+      description: The models a request can name, in OpenAI's list format, with µSwarm's `sidecar` object on each.
       properties:
-        object: { const: list }
+        object: { const: list, description: 'Always `list`.' }
         data:
           type: array
+          description: Models on this device first, then models peers serve.
           items:
             type: object
             properties:
-              id: { type: string, description: 'The model''s name.' }
-              object: { const: model }
-              created: { type: integer }
-              owned_by: { type: string, enum: [local, network] }
+              id: { type: string, description: 'The model''s name, to put in a request''s `model`.' }
+              object: { const: model, description: 'Always `model`.' }
+              created: { type: integer, description: 'Always 0: nothing records when a model was made.' }
+              owned_by: { type: string, enum: [local, network], description: '`local` for an engine on this device, `network` for a model peers serve.' }
               sidecar:
                 type: object
+                description: µSwarm's own facts about the model.
                 properties:
                   model_id: { $ref: '#/components/schemas/ModelId' }
                   verified: { type: boolean, description: 'False for a model with no fingerprint.' }
@@ -1809,30 +2069,36 @@ components:
                     description: '`null` for a model of yours not asked yet (it is asked once you share it).'
     AnthropicModelList:
       type: object
+      description: The models a request can name, in Anthropic's list format. Always one page.
       properties:
-        has_more: { type: boolean }
-        first_id: { type: [string, 'null'] }
-        last_id: { type: [string, 'null'] }
+        has_more: { type: boolean, description: 'Always false: every model is on this one page.' }
+        first_id: { type: [string, 'null'], description: 'The first model''s id; null when there are none.' }
+        last_id: { type: [string, 'null'], description: 'The last model''s id; null when there are none.' }
         data:
           type: array
+          description: Models on this device first, then models peers serve.
           items:
             type: object
             properties:
-              type: { const: model }
-              id: { type: string }
-              display_name: { type: string }
-              created_at: { type: string, format: date-time }
+              type: { const: model, description: 'Always `model`.' }
+              id: { type: string, description: 'The model''s name, to put in a request''s `model`.' }
+              display_name: { type: string, description: 'The same as `id`.' }
+              created_at: { type: string, format: date-time, description: 'Always the start of the Unix epoch: nothing records when a model was made.' }
 
     # ──────────── Anthropic: messages ────────────
     MessageRequest:
+      description: |
+        Anthropic's Messages request, plus µSwarm's and OpenRouter's routing fields. Fields not listed
+        here, such as `top_k`, `metadata` and `cache_control`, are ignored.
       allOf:
         - $ref: '#/components/schemas/RoutingFields'
         - type: object
           required: [max_tokens, messages]
           properties:
-            model: { type: string }
-            max_tokens: { type: integer, minimum: 1, maximum: 1000000 }
+            model: { type: string, description: 'A model name or id from `/v1/models`, or `hf:<repo>` for any copy of a listing. Without one, the first model on this device answers.' }
+            max_tokens: { type: integer, minimum: 1, maximum: 1000000, description: 'Required, as in Anthropic''s API: the most tokens the reply may have, 1 to 1,000,000.' }
             system:
+              description: 'The system prompt, as text or a list of text blocks.'
               oneOf:
                 - { type: string }
                 - type: array
@@ -1841,42 +2107,47 @@ components:
               type: array
               minItems: 1
               maxItems: 256
+              description: 'The conversation so far, oldest first. Once tool results and the system prompt become messages of their own, at most 256.'
               items:
                 type: object
                 required: [role, content]
                 properties:
-                  role: { type: string, enum: [user, assistant] }
+                  role: { type: string, enum: [user, assistant], description: 'Who wrote the message.' }
                   content:
+                    description: 'The message''s text, or a list of content blocks.'
                     oneOf:
                       - { type: string }
                       - { type: array, items: { $ref: '#/components/schemas/AnthropicContentBlock' } }
             tools:
               type: array
               maxItems: 128
+              description: Custom tools the model may call, at most 128. Anthropic's server tools are refused with 400.
               items:
                 type: object
                 required: [name]
                 properties:
                   type: { const: custom, description: 'Server tools run only on Anthropic''s servers and are refused.' }
-                  name: { type: string }
-                  description: { type: string }
-                  input_schema: { type: object }
+                  name: { type: string, description: 'The tool''s name: 1 to 128 letters, digits, `_` or `-`.' }
+                  description: { type: string, description: 'What the tool does, for the model to decide when to call it.' }
+                  input_schema: { type: object, description: 'A JSON Schema of the tool''s input, at most 64 KiB, nested at most 32 deep.' }
             tool_choice:
               type: object
               required: [type]
+              description: 'Whether and which tool the model must call. `any` means some tool; `tool` names one.'
               properties:
-                type: { type: string, enum: [auto, any, tool, none] }
-                name: { type: string }
-                disable_parallel_tool_use: { type: boolean }
-            temperature: { type: number, minimum: 0, maximum: 2 }
-            top_p: { type: number, minimum: 0, maximum: 1 }
-            stop_sequences: { type: array, maxItems: 16, items: { type: string, minLength: 1, maxLength: 256 } }
+                type: { type: string, enum: [auto, any, tool, none], description: '`auto`, `any` (must call one), `tool` (must call `name`) or `none`.' }
+                name: { type: string, description: 'With `type: "tool"`, the tool to call.' }
+                disable_parallel_tool_use: { type: boolean, description: '`true` allows at most one tool call per reply.' }
+            temperature: { type: number, minimum: 0, maximum: 2, description: 'Sampling temperature. Anthropic''s API takes 0 to 1; this node takes 0 to 2.' }
+            top_p: { type: number, minimum: 0, maximum: 1, description: 'Nucleus sampling, 0 to 1.' }
+            stop_sequences: { type: array, maxItems: 16, items: { type: string, minLength: 1, maxLength: 256 }, description: 'Up to 16 texts of 1 to 256 characters that end the reply. A match reads as `end_turn`.' }
             thinking:
               type: object
-              properties: { type: { type: string, enum: [disabled, enabled] } }
-              description: '`{ "type": "disabled" }` turns thinking off.'
-            stream: { type: boolean, default: false }
+              properties: { type: { type: string, enum: [disabled, enabled], description: '`disabled` turns thinking off; `enabled` leaves the engine''s default.' } }
+              description: '`{ "type": "disabled" }` turns thinking off. `budget_tokens` is ignored.'
+            stream: { type: boolean, default: false, description: 'Stream the reply as Anthropic''s server-sent events.' }
     AnthropicContentBlock:
+      description: One content block of an Anthropic message. Images and tool results only in `user` messages; tool uses only in `assistant` ones.
       oneOf:
         - type: object
           required: [type, text]
@@ -1915,39 +2186,44 @@ components:
           properties: { type: { type: string, enum: [thinking, redacted_thinking] } }
     Message:
       type: object
+      description: A whole reply in Anthropic's Messages format, with µSwarm's `sidecar` object.
       properties:
-        id: { type: string }
-        type: { const: message }
-        role: { const: assistant }
-        model: { type: string }
+        id: { type: string, description: 'An id for this reply, `msg_` and 32 hexadecimal digits.' }
+        type: { const: message, description: 'Always `message`.' }
+        role: { const: assistant, description: 'Always `assistant`.' }
+        model: { type: string, description: 'The model that answered.' }
         content:
           type: array
+          description: 'The reply''s blocks: any thinking first, then the text, then tool uses.'
           items:
             oneOf:
               - type: object
                 required: [type]
-                properties: { type: { const: thinking }, thinking: { type: string }, signature: { type: string } }
+                properties: { type: { const: thinking }, thinking: { type: string }, signature: { type: string, description: 'Always empty: engines here do not sign thinking.' } }
               - type: object
                 required: [type, text]
                 properties: { type: { const: text }, text: { type: string } }
               - type: object
                 required: [type, id, name, input]
                 properties: { type: { const: tool_use }, id: { type: string }, name: { type: string }, input: { type: object } }
-        stop_reason: { type: string, enum: [end_turn, max_tokens, tool_use] }
-        stop_sequence: { type: 'null' }
+        stop_reason: { type: string, enum: [end_turn, max_tokens, tool_use], description: 'Why the reply ended. A matched stop sequence reads as `end_turn`; a reply cut short as `max_tokens`.' }
+        stop_sequence: { type: 'null', description: 'Always null: engines here do not say which stop sequence matched.' }
         usage:
           type: object
+          description: Tokens as the answering engine counted them; 0 when no count arrived.
           properties:
-            input_tokens: { type: integer }
-            output_tokens: { type: integer }
+            input_tokens: { type: integer, description: 'Tokens read.' }
+            output_tokens: { type: integer, description: 'Tokens written.' }
         sidecar: { $ref: '#/components/schemas/AnsweredBy' }
     AnthropicStreamEvent:
       type: object
       required: [event, data]
+      description: One server-sent event of an Anthropic stream, named by `event`.
       properties:
         event:
           type: string
           enum: [message_start, content_block_start, content_block_delta, content_block_stop, message_delta, message_stop]
+          description: The event's type, the same as `type` inside `data`.
         data:
           type: string
           contentMediaType: application/json
@@ -1957,50 +2233,86 @@ components:
     OpenAIError:
       type: object
       required: [error]
+      description: An error in OpenAI's shape. Every non-Anthropic route answers its errors with it.
       properties:
         error:
           type: object
           required: [message, type]
+          description: What went wrong.
           properties:
-            message: { type: string }
-            type: { type: string, enum: [invalid_request_error, server_error] }
-            code: { type: string, examples: [insufficient_credit] }
+            message: { type: string, description: 'What went wrong, in words meant for a person.' }
+            type: { type: string, enum: [invalid_request_error, server_error], description: '`invalid_request_error` for a status below 500, `server_error` otherwise.' }
+            code: { type: string, examples: [insufficient_credit], description: '`insufficient_credit` when every peer refused for lack of credit.' }
             retry_max_tokens: { type: [integer, 'null'], description: 'With `insufficient_credit`: the longest `max_tokens` that fits the credit providers extend you.' }
     AnthropicErrorBody:
       type: object
       required: [type, error]
+      description: An error in Anthropic's shape, for `/v1/messages` and any request with an `anthropic-version` header.
       properties:
-        type: { const: error }
+        type: { const: error, description: 'Always `error`.' }
         error:
           type: object
           required: [type, message]
+          description: What went wrong.
           properties:
             type:
               type: string
               enum: [invalid_request_error, authentication_error, permission_error, not_found_error, request_too_large, rate_limit_error, overloaded_error, api_error]
-            message: { type: string }
+              description: 'Anthropic''s type for the status: 400, 415 and 422 are `invalid_request_error`, 503 `overloaded_error`, 500 and 502 `api_error`.'
+            message: { type: string, description: 'What went wrong, in words meant for a person.' }
     SettingsError:
+      description: The 400 answer to a settings change that was refused. Nothing was saved.
       allOf:
         - $ref: '#/components/schemas/OpenAIError'
         - type: object
           properties:
             error:
               type: object
+              description: The OpenAI-style error, with the settings at fault in `errors`.
               properties:
-                errors: { type: array, items: { type: string }, description: 'What is wrong with each setting.' }
+                errors:
+                  type: object
+                  additionalProperties: { type: string }
+                  description: 'Each setting at fault, mapped to what is wrong with it, e.g. `{ "nickname": "Must be 24 characters or less" }`.'
 
     # ──────────── Node ────────────
     ApiKeyLimits:
       type: object
-      description: Every limit is optional.
+      description: The limits of an API key. Every limit is optional; a limit left out or null means none. Any other field is refused with 400.
       properties:
-        requests_per_minute: { type: integer, minimum: 1, description: 'Requests let in over any 60 seconds; past it, 429 with `Retry-After`.' }
-        tokens_per_day: { type: integer, minimum: 1, description: 'Tokens read and written per UTC day; replies are cut to what is left.' }
-        max_price_per_million: { $ref: '#/components/schemas/BaseUnits' }
-        models: { type: array, items: { type: string }, description: 'Model names, ids or listings the key may name, written exactly.' }
+        requests_per_minute: { type: [integer, 'null'], minimum: 1, description: 'Requests let in over any 60 seconds; past it, 429 with `Retry-After`.' }
+        tokens_per_day: { type: [integer, 'null'], minimum: 1, description: 'Tokens read and written per UTC day; replies are cut to what is left, and past it, 429 with `Retry-After`.' }
+        max_price_per_million: { type: [integer, 'null'], minimum: 1, description: 'Base units of credit per million tokens, read or written: no peer that asks more is asked for this key.' }
+        models: { type: [array, 'null'], minItems: 1, maxItems: 64, items: { type: string, minLength: 1, maxLength: 256 }, description: 'The only model names a request through the key may name in `model` and `models`, written exactly, 1 to 64 of them. A request naming no model is then refused with 403.' }
+    PaymentEntry:
+      type: object
+      description: |
+        One payment in the journal, made (`paid`) or received (`received`). A payment's later status
+        replaces its earlier one. Older entries may carry other fields, such as `credits`.
+      additionalProperties: true
+      properties:
+        timestamp: { type: string, format: date-time, description: 'When the payment was first recorded, as ISO 8601 UTC.' }
+        direction: { type: string, enum: [paid, received], description: '`paid` when this node paid a peer for credit, `received` when a peer paid this node.' }
+        peer_id: { $ref: '#/components/schemas/PeerId', description: 'The other party''s peer id.' }
+        wallet: { $ref: '#/components/schemas/WalletAddress', description: 'The other party''s wallet address.' }
+        amount: { type: string, pattern: '^[0-9]+$', description: 'The amount in the token''s base units, as decimal text. It is also the base units of credit it bought.' }
+        usd: { type: string, description: 'The same amount in whole tokens (USDC), as exact decimal text.' }
+        network: { type: string, examples: ['eip155:8453'], description: 'The chain, as a CAIP-2 id.' }
+        asset: { type: string, description: 'The token''s contract address on that chain.' }
+        transaction: { type: string, description: 'The settling transaction''s hash; empty until there is one.' }
+        nonce: { type: string, description: 'The EIP-3009 transfer authorization''s nonce, which names the payment.' }
+        status:
+          type: string
+          enum: [settling, settled, not_settled, signed, confirmed, unconfirmed, lapsed]
+          description: |
+            Received: `settling`, then `settled` (counts as credit) or `not_settled`. Paid: `signed`, then
+            `confirmed` (seen on the chain), `unconfirmed` (no RPC server to check) or `lapsed` (never collected).
+        valid_before: { type: integer, description: 'The Unix second the transfer authorization expires.' }
+        pay_to: { type: string, description: 'On a received payment: the address it was paid to.' }
+        from_block: { type: [string, 'null'], description: 'On a received payment: the chain''s newest block number when settling began, as decimal text; null when no RPC server was there to ask.' }
     PipelineStart:
       type: object
-      description: Options for a GPU pipeline swarm. All are optional.
+      description: Options for a GPU pipeline swarm. All are optional; settings fill in what is left out.
       properties:
         model: { type: string, description: 'Hugging Face repository of the model.' }
         model_dir: { type: string, description: 'Local snapshot folder of the model.' }
@@ -2014,54 +2326,56 @@ components:
       additionalProperties: true
     SettingsUpdate:
       type: object
-      description: Any subset of the settings. The main ones are listed; see `docs/settings.md` for all.
+      description: |
+        Any subset of the settings; those left out stay as they are. The main ones are listed; see
+        `docs/settings.md` for all. An unknown setting is refused with 400. Defaults are those of a new node.
       additionalProperties: true
       properties:
-        nickname: { type: string, maxLength: 24 }
-        engines: { type: array, items: { type: string, format: uri } }
-        engine_keys: { type: object, additionalProperties: { type: string }, description: 'Bearer keys by engine URL; `""` removes one.' }
-        engine_paths: { type: object, additionalProperties: { type: object, additionalProperties: { type: string } } }
-        shared_models: { type: array, maxItems: 256, items: { type: string } }
-        public_override: { type: array, items: { type: string } }
-        share_new_models: { type: boolean }
-        public_network: { type: boolean }
-        model_base_prices: { type: object, additionalProperties: { type: object, properties: { input: { $ref: '#/components/schemas/BaseUnits' }, output: { $ref: '#/components/schemas/BaseUnits' } } } }
-        model_sizes: { type: object, additionalProperties: { type: integer, minimum: 1 } }
-        model_sources: { type: object, additionalProperties: { type: string } }
-        model_quantizations: { type: object, additionalProperties: { type: string } }
-        price_floor: { type: number, minimum: 0 }
-        price_ceiling: { type: number, minimum: 0 }
-        max_price: { type: number, exclusiveMinimum: 0 }
-        price_cap_per_million: { $ref: '#/components/schemas/BaseUnits' }
-        newcomer_credit: { $ref: '#/components/schemas/BaseUnits' }
-        receipt_credit_cap: { $ref: '#/components/schemas/BaseUnits' }
-        newcomer_credit_budget: { $ref: '#/components/schemas/BaseUnits' }
-        max_tokens: { type: integer, minimum: 1 }
-        max_concurrent: { type: integer, minimum: 1 }
-        license_lookup: { type: boolean }
-        moderation_model: { type: string }
-        peer_images: { type: boolean }
-        spot_check_every: { type: integer, minimum: 0 }
-        spot_checks_per_minute: { type: integer, minimum: 0, maximum: 60 }
-        nostr_relays: { type: array, items: { type: string } }
-        dht_bootstrap: { type: array, items: { type: string } }
-        iroh_relays: { type: array, items: { type: string } }
-        privacy_relay_only: { type: boolean }
-        api_listen: { type: string, examples: ['127.0.0.1:8090'] }
-        accept_payments: { type: boolean }
-        pay_automatically: { type: boolean }
-        payment_facilitator: { type: string }
-        payment_rpc_url: { type: string }
-        payment_max_per_payment: { type: integer, minimum: 0 }
-        payment_max_per_day: { type: integer, minimum: 0 }
-        share_when_idle: { type: boolean }
-        idle_minutes: { type: integer, minimum: 1 }
-        share_on_ac_only: { type: boolean }
-        start_at_login: { type: boolean }
-        auto_update: { type: boolean }
-        cluster_helper: { type: boolean }
-        cluster_interface: { type: string }
-        cluster_network_trusted: { type: boolean }
+        nickname: { type: string, maxLength: 24, description: 'The name peers see beside this node''s peer id, at most 24 characters. Not unique. Default empty.' }
+        engines: { type: array, maxItems: 16, items: { type: string, format: uri }, description: 'Base URLs of OpenAI-compatible inference servers, http or https, at most 16, e.g. `http://localhost:11434/v1`.' }
+        engine_keys: { type: object, additionalProperties: { type: string }, description: 'Bearer keys by engine URL; `""` removes one. Each URL must be in `engines`. Keys are never shown back.' }
+        engine_paths: { type: object, additionalProperties: { type: object, additionalProperties: { type: string } }, description: 'For an engine in a container: by engine URL, each folder the engine names mapped to the same folder on this machine, both full paths.' }
+        shared_models: { type: array, maxItems: 256, items: { type: string }, description: 'Names of models, as the engines report them, offered to peers. A model is private until listed here.' }
+        public_override: { type: array, maxItems: 256, items: { type: string }, description: 'Shared models offered on the public network although their license does not clearly allow it: the owner''s own decision.' }
+        share_new_models: { type: boolean, description: 'Share a model the engines list for the first time when its license is known to allow sharing. Default false.' }
+        public_network: { type: boolean, description: 'Be in the public network as well as in private groups. Off, only group members are served. Default true.' }
+        model_base_prices: { type: object, additionalProperties: { type: object, properties: { input: { $ref: '#/components/schemas/BaseUnits' }, output: { $ref: '#/components/schemas/BaseUnits' } } }, description: 'The owner''s base price by model name, `{ input, output }` in base units of credit per million tokens, each 1 to 10^12. Either part may be left out.' }
+        model_sizes: { type: object, additionalProperties: { type: integer, minimum: 1 }, description: 'The owner''s statement of a model''s size in bytes of weights, by model name, used only while the node cannot read it.' }
+        model_sources: { type: object, additionalProperties: { type: string }, description: 'The Hugging Face repository (`org/name`) a model was converted from, by model name, used only while nothing read gives one.' }
+        model_quantizations: { type: object, additionalProperties: { type: string }, description: 'How a model''s weights are quantized, by model name, for a model whose files the node cannot read. Sent to peers as a claim.' }
+        price_floor: { type: number, exclusiveMinimum: 0, description: 'The lowest multiple of its base price that demand may move a model''s price to. Above 0. Default 1.' }
+        price_ceiling: { type: number, exclusiveMinimum: 0, description: 'The highest multiple of its base price that demand may move a model''s price to. At least `price_floor`. Default 4.' }
+        max_price: { type: number, exclusiveMinimum: 0, description: 'A peer asking more than this multiple of the typical price of the same model is never asked. Above 0. Default 4.' }
+        price_cap_per_million: { $ref: '#/components/schemas/BaseUnits', description: 'A peer asking more than this many base units of credit per million tokens, read or written, is never asked. At least 1. Default 20,000,000.' }
+        newcomer_credit: { $ref: '#/components/schemas/BaseUnits', description: 'Base units of credit a new peer may owe this node with nothing behind it. At least 1. Default 2,000.' }
+        receipt_credit_cap: { $ref: '#/components/schemas/BaseUnits', description: 'The most extra credit, in base units, a peer gets for work it did for others, known from receipts. Default 10,000.' }
+        newcomer_credit_budget: { $ref: '#/components/schemas/BaseUnits', description: 'The most base units of credit all peers together may owe with nothing behind it. At least `newcomer_credit`. Default 50,000.' }
+        max_tokens: { type: integer, minimum: 1, description: 'The most tokens one peer request served by this node may generate. Default 2048.' }
+        max_concurrent: { type: integer, minimum: 1, description: 'The most peer requests served at once, across all peers. Default 4.' }
+        license_lookup: { type: boolean, description: 'Ask huggingface.co once for the license of a model whose card is not on this device. Default true.' }
+        moderation_model: { type: string, maxLength: 256, description: 'The name of a safety model an engine serves, asked about every peer request before it is answered. Empty for none.' }
+        peer_images: { type: boolean, description: 'Serve peer and API-key requests that carry images, which the built-in content check cannot read. Default false.' }
+        spot_check_every: { type: integer, minimum: 0, description: 'About one probe of a peer''s model in this many network requests, billed like any request. 0 for none. Default 50.' }
+        spot_checks_per_minute: { type: integer, minimum: 0, maximum: 60, description: 'The most spot-check probes a minute, 0 to 60. Default 2.' }
+        nostr_relays: { type: array, maxItems: 16, items: { type: string }, description: 'Nostr relays (ws or wss URLs) where nodes post their addresses to find each other. At most 16.' }
+        dht_bootstrap: { type: array, maxItems: 16, items: { type: string }, description: 'Entry points to the BitTorrent DHT, each as `host:port` (IPv4 or a host name). At most 16.' }
+        iroh_relays: { type: array, maxItems: 16, items: { type: string }, description: 'iroh relays (http or https URLs) that carry traffic between nodes that cannot connect directly. At most 16.' }
+        privacy_relay_only: { type: boolean, description: 'Hide this node''s IP addresses and nickname from peers and connect only through relays. Needs an iroh relay. Default false.' }
+        api_listen: { type: string, examples: ['127.0.0.1:8090'], description: 'The `host:port` of the keyed listener, for API-key holders; empty for none. It does not encrypt: put TLS in front of it.' }
+        accept_payments: { type: boolean, description: 'Sell credit for USDC to a peer that has none left. Needs the accepted disclosure and `payment_facilitator`. Default false.' }
+        pay_automatically: { type: boolean, description: 'Buy credit for USDC from a provider that refuses for lack of it, within the payment limits. Needs the accepted disclosure. Default false.' }
+        payment_facilitator: { type: string, description: 'Who settles payments received: an x402 facilitator''s http or https URL, `self`, or empty for none.' }
+        payment_rpc_url: { type: string, description: 'The chain''s JSON-RPC server (http or https), for balances and settling; empty for none. Shown back masked.' }
+        payment_max_per_payment: { type: integer, minimum: 1, maximum: 1000000000000, description: 'The most paid in one payment, in USDC base units (6 decimals). Default 100,000 (0.10 USDC).' }
+        payment_max_per_day: { type: integer, minimum: 1, maximum: 1000000000000, description: 'The most paid in any 24 hours, in USDC base units. At least `payment_max_per_payment`. Default 1,000,000 (1 USDC).' }
+        share_when_idle: { type: boolean, description: 'Desktop app only: serve peers only once keyboard and mouse have been untouched for `idle_minutes`. Default false.' }
+        idle_minutes: { type: integer, minimum: 0, description: 'Desktop app only: the minutes untouched before `share_when_idle` serves peers. 0 or more. Default 10.' }
+        share_on_ac_only: { type: boolean, description: 'Desktop app only: serve peers only while the machine is not on battery. Default false.' }
+        start_at_login: { type: boolean, description: 'Desktop app only: start when the owner logs in. Default false.' }
+        auto_update: { type: boolean, description: 'Desktop app only: look for a new version at every launch. Default false.' }
+        cluster_helper: { type: boolean, description: 'Lend this machine''s memory to your other machines'' llama.cpp RPC cluster. Needs `cluster_interface` and `cluster_network_trusted`. Default false.' }
+        cluster_interface: { type: string, description: 'The IP address of the one network interface a helper''s tunnel listens on, never every interface; empty for none.' }
+        cluster_network_trusted: { type: boolean, description: 'The owner''s word that the network on `cluster_interface` is trusted, which helping needs. Default false.' }
     State:
       type: object
       description: |
@@ -2070,20 +2384,20 @@ components:
       additionalProperties: true
       properties:
         peer_id: { $ref: '#/components/schemas/PeerId' }
-        settings: { type: object, additionalProperties: true, description: 'The settings in force (keys never shown back).' }
+        settings: { type: object, additionalProperties: true, description: 'The settings in force. `engine_keys` is left out and `payment_rpc_url` masked.' }
         engines:
           type: array
           description: Each engine and its models, with `shared`, `shared_publicly`, `capabilities`, `license`, `price` and more.
           items: { type: object, additionalProperties: true }
         network_models: { type: array, items: { type: object, additionalProperties: true }, description: 'Each exact model peers serve, with its offers, lowest and typical price.' }
         network_listings: { type: array, items: { type: object, additionalProperties: true }, description: 'Copies of one model gathered by repository, with `listing_id`, `copies`, `price_range`.' }
-        local_listings: { type: array, items: { type: object, additionalProperties: true } }
+        local_listings: { type: array, items: { type: object, additionalProperties: true }, description: 'The models on this device, gathered into listings by repository like `network_listings`.' }
         peers: { type: array, items: { type: object, additionalProperties: true }, description: 'Connected peers with `standing`, `credit`, `connection`, `found_by`.' }
-        route_sorts: { type: array, items: { type: string } }
-        receipts_held: { type: integer }
-        activity: { type: object, additionalProperties: true }
-        downloads: { type: array, items: { type: object, additionalProperties: true } }
-        api_keys: { type: object, additionalProperties: true }
-        moderation: { type: object, additionalProperties: true }
-        wanted: { type: array, items: { type: object, additionalProperties: true } }
+        route_sorts: { type: array, items: { type: string }, description: 'The values a request''s `provider.sort` can take.' }
+        receipts_held: { type: integer, description: 'How many signed receipts this node holds.' }
+        activity: { type: object, additionalProperties: true, description: 'Activity rows by UTC day, peer and model over the last 90 days, and credit totals, for the Activity view.' }
+        downloads: { type: array, items: { type: object, additionalProperties: true }, description: 'Model downloads, peer-to-peer, Hugging Face and BitTorrent, running or finished.' }
+        api_keys: { type: object, additionalProperties: true, description: 'The keyed listener (`listener`) and every API key with its limits and usage (`keys`); never a key itself.' }
+        moderation: { type: object, additionalProperties: true, description: 'The content check: why the moderation model cannot be asked (`error`, or null), and refusals by category (`refusals`).' }
+        wanted: { type: array, items: { type: object, additionalProperties: true }, description: 'Models asked for that nobody served, with where each could be fetched (`fetch`).' }
         shell: { type: [object, 'null'], additionalProperties: true, description: 'Desktop app details; `null` for a CLI node.' }

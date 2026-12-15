@@ -1,0 +1,68 @@
+// The node's real answers hold to docs/openapi.yaml: for each request below, the status is one
+// the spec lists for that route, and the body fits the schema the spec gives for that status.
+// Every request here is one a node with no engine and no peers can answer, so this runs anywhere;
+// the answers that need a model are held to the spec by tests/server/http/api.test.ts.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import yaml from 'js-yaml';
+
+import { ALONE, ROOT, startNode } from '../../support/helpers.ts';
+import { schemaProblems } from '../../support/schema-check.ts';
+
+const spec: any = yaml.load(readFileSync(join(ROOT, 'docs/openapi.yaml'), 'utf8'));
+const resolve = node => (node?.$ref ? node.$ref.slice(2).split('/').reduce((at, key) => at?.[key], spec) : node);
+const ANTHROPIC = { 'anthropic-version': '2023-06-01' };
+const CHAT = { messages: [{ role: 'user', content: 'Hello' }], max_tokens: 8 };
+
+// [what it shows, method, path with its query, body, headers]
+const REQUESTS: [string, string, string, unknown?, Record<string, string>?][] = [
+  ['the whole state', 'GET', '/api/state'],
+  ['the model list in OpenAI\'s shape', 'GET', '/v1/models'],
+  ['the model list in Anthropic\'s shape', 'GET', '/v1/models', undefined, ANTHROPIC],
+  ['a chat for a model nobody serves', 'POST', '/v1/chat/completions', { ...CHAT, model: 'nobody-serves-this' }],
+  ['a chat with no messages', 'POST', '/v1/chat/completions', { model: 'm', messages: [] }],
+  ['a completion for a model nobody serves', 'POST', '/v1/completions', { model: 'nobody-serves-this', prompt: 'Hi', max_tokens: 4 }],
+  ['an embedding for a model nobody serves', 'POST', '/v1/embeddings', { model: 'nobody-serves-this', input: 'Hi' }],
+  ['an Anthropic message for a model nobody serves', 'POST', '/v1/messages', { ...CHAT, model: 'nobody-serves-this' }, ANTHROPIC],
+  ['a setting that is valid', 'PUT', '/api/settings', { nickname: 'contract' }],
+  ['a setting that is not', 'PUT', '/api/settings', { nickname: 'x'.repeat(40) }],
+  ['the starter\'s status', 'GET', '/api/starter'],
+  ['the models on disk', 'GET', '/api/local-models'],
+  ['the wallet', 'GET', '/api/wallet'],
+  ['the payments', 'GET', '/api/payments'],
+  ['a binding statement for an address that is not one', 'GET', '/api/wallet/binding-statement?address=nope'],
+  ['a group made', 'POST', '/api/groups', { name: 'contract' }],
+  ['an API key made', 'POST', '/api/keys', { name: 'contract' }],
+  ['an API key revoked that does not exist', 'POST', '/api/keys/revoke', { id: 'nope' }],
+  ['a download cancelled that does not exist', 'POST', '/api/models/download/cancel', { model_id: 'nope' }],
+  ['an update check outside the desktop app', 'POST', '/api/updates/check', {}],
+  ['the activity export for a period it does not offer', 'GET', '/api/activity/export?days=3'],
+];
+
+test('the node answers as its OpenAPI spec says, status and body', async t => {
+  const node = await startNode(t, ALONE);
+  const problems = [];
+  for (const [what, method, target, body, headers] of REQUESTS) {
+    const path = target.split('?')[0];
+    const operation = spec.paths[path]?.[method.toLowerCase()];
+    assert.ok(operation, `${method} ${path} is in the spec`);
+    const response = await fetch(`${node.url}${target}`, {
+      method,
+      headers: { ...(body !== undefined && { 'Content-Type': 'application/json' }), ...headers },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+    });
+    const declared = resolve(operation.responses[String(response.status)]);
+    if (!declared) {
+      problems.push(`${what} (${method} ${target}): answered ${response.status}, which the spec does not list (${Object.keys(operation.responses).join(', ')})`);
+      continue;
+    }
+    const schema = declared.content?.['application/json']?.schema;
+    if (!schema || !(response.headers.get('content-type') ?? '').startsWith('application/json')) continue;
+    const found = schemaProblems(spec, schema, await response.json());
+    if (found.length) problems.push(`${what} (${method} ${target}) ${response.status}:\n    ${found.slice(0, 5).join('\n    ')}`);
+  }
+  assert.deepEqual(problems, []);
+});

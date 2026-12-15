@@ -60,3 +60,8 @@ test('docs/openapi.yaml documents every route of the control listener', async ()
   const operations = new Set(await specOperations());
   assert.deepEqual(routes.filter(route => !operations.has(route)), [], 'missing from docs/openapi.yaml');
 });
+
+test('docs/openapi.yaml documents no route the node does not answer', async () => {
+  const routes = new Set(await controlRoutes());
+  assert.deepEqual((await specOperations()).filter(operation => !routes.has(operation)), [], 'in docs/openapi.yaml but answered by no route');
+});

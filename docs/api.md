@@ -175,7 +175,7 @@ These tables list every operation the node answers, grouped as the [OpenAPI spec
 
 | Route | What it does |
 |---|---|
-| `PUT /api/settings` | Changes the settings named in the body and returns the state. An unknown setting or a bad value is refused with 400 and an `errors` list ([Settings](settings.md)). |
+| `PUT /api/settings` | Changes the settings named in the body and returns the state. An unknown setting or a bad value is refused with 400, nothing saved, and `error.errors` maps each setting at fault to what is wrong with it ([Settings](settings.md)). |
 | `GET /api/engines` | Looks for inference servers running at their default addresses on this machine, and the models each serves. |
 | `POST /api/refresh` | Asks every engine again which models it serves, then returns the state. |
 | `POST /api/sharing/toggle` | Pauses serving peers, or resumes it, and returns the state. |
