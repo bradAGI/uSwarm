@@ -1,0 +1,17 @@
+/* Small utilities several components and views use: monospace numbers, muted text, a steep
+   price, a spacer, and font sizes from the type scale. */
+@layer components {
+  .mono { font-family: var(--mono); font-size: var(--text-12); font-variant-numeric: tabular-nums; }
+  .muted { color: var(--text-muted); }
+  /* A price far above what peers typically ask. */
+  .steep { color: var(--orange); font-weight: 600; }
+  .spacer { flex: 1; }
+  /* Font sizes from the type scale, for text that differs from its container. */
+  .text-11 { font-size: var(--text-11); }
+  .text-11-5 { font-size: var(--text-11-5); }
+  .text-12 { font-size: var(--text-12); }
+  /* A caution in a message. */
+  .text-warn { color: var(--warn); }
+  /* A long value, such as an infohash, broken anywhere to fit. */
+  .break-all { word-break: break-all; }
+}

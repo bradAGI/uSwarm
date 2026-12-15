@@ -40,7 +40,7 @@ the same commit** as the code, never "later".
 | **A peer message, frame or one of their fields** (`MESSAGES` and `FRAMES` in `src/shared/protocol/protocol.ts`) | `docs/17-protocol.md` (its test lists every type), and nothing else: `PeerMessage` is typed from the normalizer |
 | **A file's place or name** | every import and test, `STATIC_FILES` (for page files), this file, `docs/` (including the trees in `docs/20-development.md` and `docs/22-typescript-migration.md`), `llms.txt`, `src/page/README.md` |
 | **What a user, operator or agent sees** (UI, install, behaviour) | `README.md`, the matching page in `docs/`, `CHANGELOG.md` (Unreleased), `llms.txt` |
-| **The page's served files** | `STATIC_FILES` in `src/server/http/http-server.ts`; keep `src/page/robots.txt`, `src/page/manifest.webmanifest` and the icons in `src/page/icons/` consistent with the page |
+| **The page's served files** | `STATIC_FILES` in `src/server/http/http-server.ts`; a stylesheet under `src/page/styles/` also gets its `<link>` in `src/page/index.html`, in the order of its layer (`tests/packaging/page-styles.test.ts`); keep `src/page/robots.txt`, `src/page/manifest.webmanifest` and the icons in `src/page/icons/` consistent with the page |
 | **The app's icons** (`build/`) | `npm run icons:tray` after changing `build/icon.png`; `tests/desktop/environment.test.ts` checks the sizes |
 | **A docs page** (`docs/`) | its number: pages are `NN-name.md` in reading order, with no gap; its row in `docs/README.md`; a new term in `docs/02-glossary.md` (`tests/packaging/docs.test.ts` checks numbers, the index and every link) |
 | **A rule or invariant** | this file, and `CONTRIBUTING.md` if contributors must follow it |
@@ -68,9 +68,12 @@ API replies) as part of a rename.
   - every value written into HTML goes through `esc()` (`src/shared/ui/html.ts`), numbers and
     labels included, in text and in attributes alike;
   - no inline `style=""` attribute and no `<style>` block: a look is a class in a stylesheet under
-    the page's `styles/` folder, served through `STATIC_FILES`;
-  - no color outside `styles/tokens.css`: every other stylesheet uses its custom properties
-    (`var(--accent)`, `color-mix()` of them), and sizes come from its spacing and type scales;
+    `src/page/styles/` (`base.css`, `components/`, `views/`), in that file's cascade layer
+    (`@layer tokens, base, components, views`), served through `STATIC_FILES`; only a value
+    computed from data (a bar's width) may still be written as a style;
+  - no color outside `src/page/styles/tokens.css`: every other stylesheet uses its custom
+    properties (`var(--accent)`, `color-mix()` of them), and font sizes come from its type scale
+    (`var(--text-12)`), spacing from its spacing scale (`var(--space-4)`);
   - new class names follow BEM (`block__element--modifier`); older names are renamed only when
     their component is.
 

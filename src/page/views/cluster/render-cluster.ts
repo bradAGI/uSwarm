@@ -419,7 +419,7 @@ export function renderCluster() {
     </div>`);
   }
   if (!selectedEntry) {
-    part('pool-gpu-list').html = '<div class="empty" style="padding:16px"><p>Add a model above to see its GPUs and layer split.</p></div>';
+    part('pool-gpu-list').html = '<div class="empty"><p>Add a model above to see its GPUs and layer split.</p></div>';
   } else {
     part('pool-gpu-list').html = gpuRows.join('');
   }
@@ -623,7 +623,7 @@ export function renderCluster() {
     if (genPiecesEl && genFactsEl) {
       if (!selectedEntry) {
         genPiecesEl.hidden = true;
-        part('pool-general-facts').html = '<div class="empty" style="padding:18px"><p>Select or add a model above to inspect its transfer, layer map, and privacy status.</p></div>';
+        part('pool-general-facts').html = '<div class="empty"><p>Select or add a model above to inspect its transfer, layer map, and privacy status.</p></div>';
       } else {
         genPiecesEl.hidden = false;
         const remoteStages = selRunning ? stages.filter(s => s.role === 'remote' || s.role === 'remote-head') : [];

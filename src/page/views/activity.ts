@@ -25,9 +25,9 @@ const hasMoney = sums => sums.received_usd !== '0' || sums.paid_usd !== '0';
 export function modelLabel(modelId) {
   const known = allModels().find(model => model.model_id === modelId);
   const shortId = modelId ? modelId.slice(0, 8) : '';
-  if (known) return `<span title="${esc(`${nameText(known)}. Model ID ${modelId}`)}">${esc(modelName(known).full)}</span> <span class="mono muted" style="font-size:11px">${esc(shortId)}</span>`;
+  if (known) return `<span title="${esc(`${nameText(known)}. Model ID ${modelId}`)}">${esc(modelName(known).full)}</span> <span class="mono muted text-11">${esc(shortId)}</span>`;
   const wanted = getState().node.wanted.find(model => model.model_id === modelId);
-  if (wanted?.name) return `<span title="${esc(modelId)}">${esc(wanted.name)}</span> <span class="mono muted" style="font-size:11px">${esc(shortId)}</span>`;
+  if (wanted?.name) return `<span title="${esc(modelId)}">${esc(wanted.name)}</span> <span class="mono muted text-11">${esc(shortId)}</span>`;
   return `<span class="mono muted" title="Historical model ID: ${esc(modelId)}">${esc(modelId.slice(0, 12))}…</span>`;
 }
 const peerLabel = peerId => peerName(getState().node.peers.find(peer => peer.peer_id === peerId) ?? { peer_id: peerId });
@@ -37,7 +37,7 @@ const peerLabel = peerId => peerName(getState().node.peers.find(peer => peer.pee
 function activityChart(days) {
   const busiest = Math.max(...days.map(day => Math.max(day.served, day.used)));
   if (!busiest) {
-    return `<p class="hint" style="padding:10px 0">No peer activity between ${days[0].day} and ${days.at(-1).day} (UTC). Credits served and used will appear here.</p>`;
+    return `<p class="hint">No peer activity between ${days[0].day} and ${days.at(-1).day} (UTC). Credits served and used will appear here.</p>`;
   }
   const half = CHART_HEIGHT / 2;
   const bar = (i, value, up, kind, day) => {

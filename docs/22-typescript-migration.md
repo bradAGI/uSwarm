@@ -130,7 +130,7 @@ src/
     models/          listings*, quantization*, model-name*, standard-copy*, model-status*
     ui/              conversations*, explore*, html*, markdown*, model-view*, table-sort*
   desktop/           main.ts (composition root), lifecycle/, window/, system/, menus/, updates/
-  page/              index.html, app.ts, boot.ts, node-api/, store/, views/, icons/, images/ (README.md)
+  page/              index.html, app.ts, boot.ts, node-api/, store/, views/, styles/, icons/, images/ (README.md)
 tests/               mirrors src/
   shared/            {protocol,economy,models,ui}/
   server/            <domain>/ as in src/server, core.test.ts, node.test.ts (a whole node)

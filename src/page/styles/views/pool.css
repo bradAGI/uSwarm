@@ -1,0 +1,62 @@
+/* The GPU Pool view: models, helpers and memory, pieces and the log. */
+@layer views {
+  .kpi-strip { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--border); background: var(--bg-raised); }
+  .kpi { padding: 8px 16px; border-right: 1px solid var(--border); min-width: 130px; }
+  .kpi small { display: block; font-size: var(--text-11); color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .kpi strong { font: 600 var(--text-15)/1.35 var(--mono); color: var(--text-primary); font-variant-numeric: tabular-nums; }
+  .pool-lend-wrap { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-12); color: var(--text-secondary); }
+  .pool-lend-wrap > span { white-space: nowrap; }
+  .pool-lend-pill { height: 26px; padding: 0 22px 0 9px; border: 1px solid var(--border-active); border-radius: var(--radius); background: var(--bg-surface); color: var(--text-primary); font: 600 var(--text-12) var(--sans); cursor: pointer; }
+  .pool-lend-pill[data-mode="public"] { background: var(--green-soft); border-color: color-mix(in srgb, var(--green) 45%, var(--border)); color: var(--green); }
+  .pool-lend-pill[data-mode="private"] { background: var(--accent-glow); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); color: var(--accent); }
+  .pool-lend-pill[data-mode="shield"] { background: var(--green-soft); border-color: color-mix(in srgb, var(--green) 45%, var(--border)); color: var(--green); }
+  .pool-vram-cell { display: inline-flex; align-items: center; gap: 8px; }
+  .pool-bar { position: relative; display: inline-block; width: 72px; height: 11px; border-radius: 3px; background: var(--bg-raised); border: 1px solid var(--border); overflow: hidden; flex: none; }
+  .pool-bar i { position: absolute; inset: 0 auto 0 0; display: block; background: var(--green); border-radius: 2px; transition: width .2s ease; }
+  .pool-bar[data-tone="wait"] i { background: repeating-linear-gradient(135deg, var(--accent), var(--accent) 5px, color-mix(in srgb, var(--accent) 70%, var(--on-accent)) 5px, color-mix(in srgb, var(--accent) 70%, var(--on-accent)) 10px); }
+  .pool-bar-text { font: 500 var(--text-11-5) var(--mono); font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+  tbody tr[aria-selected="true"] .pool-bar { border-color: color-mix(in srgb, var(--on-accent) 45%, transparent); background: color-mix(in srgb, var(--on-accent) 20%, transparent); }
+  tbody tr[aria-selected="true"] .pool-bar[data-tone="wait"] i { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--on-accent) 95%, transparent), color-mix(in srgb, var(--on-accent) 95%, transparent) 5px, color-mix(in srgb, var(--on-accent) 65%, transparent) 5px, color-mix(in srgb, var(--on-accent) 65%, transparent) 10px); }
+  tbody tr[aria-selected="true"] .pool-bar-text { color: color-mix(in srgb, var(--on-accent) 92%, transparent); }
+  tbody tr[aria-selected="true"] .state[data-tone="kept"]::before { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--on-accent) 90%, transparent); }
+  .pool-gpu-list { display: flex; flex-direction: column; }
+  .pool-gpu-row { display: grid; grid-template-columns: 56px minmax(180px, 1fr) 210px 176px 136px; align-items: center; gap: 12px; padding: 7px 14px; border-bottom: 1px solid var(--border); font-size: var(--text-12-5); cursor: default; user-select: none; }
+  .pool-gpu-row:last-child { border-bottom: 0; }
+  .pool-gpu-role { font-weight: 600; color: var(--text-secondary); font-size: var(--text-12); }
+  .pool-gpu-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .piece-bar { position: relative; height: 14px; width: 100%; border-radius: 2px; overflow: hidden; background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--border-active) 55%, transparent) 0 4px, transparent 4px 5px); }
+  .piece-seg { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(90deg, var(--green) 0 4px, transparent 4px 5px); }
+  .piece-seg.peer { background: repeating-linear-gradient(90deg, var(--accent) 0 4px, transparent 4px 5px); }
+  .piece-seg.pending { opacity: 0.34; animation: piecePulse 1.5s ease-in-out infinite; }
+  @keyframes piecePulse { 0%, 100% { opacity: 0.22; } 50% { opacity: 0.52; } }
+  .pool-gpu-layers { font: 500 var(--text-11-5) var(--mono); color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pool-gpu-meta { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; font-size: var(--text-12); color: var(--text-secondary); white-space: nowrap; }
+  .pool-pane-foot { display: flex; align-items: center; gap: 8px; padding: 7px 14px; border-top: 1px solid var(--border); background: var(--bg-raised); font-size: var(--text-12); color: var(--text-secondary); }
+  .pool-general-pieces { display: flex; align-items: center; gap: 12px; padding: 9px 14px; border-bottom: 1px solid var(--border); background: var(--bg-raised); }
+  .pool-general-pieces-label { font-size: var(--text-12); font-weight: 600; color: var(--text-secondary); white-space: nowrap; }
+  .pool-general-pieces .piece-bar { flex: 1; height: 15px; }
+  .pool-general-pieces-meta { font: 500 var(--text-11-5) var(--mono); color: var(--text-secondary); white-space: nowrap; }
+  .pool-log-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 7px; vertical-align: middle; background: var(--accent); }
+  .pool-log-dot[data-tone="ok"] { background: var(--green); }
+  .pool-log-dot[data-tone="warn"] { background: var(--amber); }
+  .pool-log-dot[data-tone="err"] { background: var(--red); }
+  .pool-log-dot[data-tone="muted"] { background: var(--text-muted); }
+  @media (max-width: 780px) { .pool-gpu-row { grid-template-columns: 52px minmax(120px, 1fr) minmax(90px, 1fr) auto; } .pool-gpu-layers { display: none; } }
+  #c-pipeline_model_select { max-width: 260px; }
+  #pool-inline-repo { flex: 1; min-width: 190px; max-width: 340px; color: var(--text-primary); font-size: var(--text-12); }
+  /* The least width of the GPU Pool table's columns. */
+  #pool-table .pool-col-network { min-width: 104px; }
+  #pool-table .pool-col-vram { width: 248px; }
+  #pool-table .pool-col-status { min-width: 168px; }
+  #pool-table .pool-col-gpus { min-width: 74px; }
+  #pool-table .pool-col-speed { min-width: 96px; }
+  #pool-table .pool-col-eta { min-width: 88px; }
+  #pool-empty .starter-chips { margin-top: var(--space-5); grid-column: auto; }
+  #pool-status { margin-right: var(--space-4); }
+  #pipeline-engine-note { flex: 1; min-width: 0; }
+  #c-pipeline_max_vram_gb { width: 76px; }
+  #c-pipeline_max_shard_cache_gb { width: 90px; }
+  #pool-lending-summary { align-self: center; font-size: var(--text-12-5); }
+  #pool-gpu-list > .empty { padding: var(--space-8); }
+  #pool-general-facts > .empty { padding: var(--space-9); }
+}

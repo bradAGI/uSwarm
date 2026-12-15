@@ -1,0 +1,15 @@
+/* The Friends & Devices view (swarms). */
+@layer views {
+  #g-new-name { width: 240px; }
+  #cluster-pair-drawer, #swarms-join-bar { gap: var(--space-3); flex: 1; }
+  #cluster-pair-code { width: 120px; }
+  #g-invite-in { flex: 1; max-width: 440px; }
+  #swarms-status { margin-right: var(--space-4); }
+  /* A swarm's models, and the drawer that makes an invite for one peer. */
+  .swarm-models { padding: var(--space-5) var(--space-7); }
+  .swarm-invite { background: var(--bg-raised); }
+  .swarm-invite__peer { flex: 1; max-width: 300px; }
+  .swarm-invite__code { flex: 1; max-width: 260px; }
+  /* The switch that joins the public swarm, in the swarms table. */
+  .public-toggle { gap: var(--space-2); font-size: var(--text-12); }
+}

@@ -1,0 +1,15 @@
+/* The draggable splitter and the detail pane under a list. */
+@layer components {
+  .panel-box { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+  .panel-box[hidden] { display: none; }
+  .splitter { position: relative; flex: none; height: 6px; display: flex; align-items: center; justify-content: center; background: var(--bg-raised); border-top: 1px solid var(--border-active); border-bottom: 1px solid var(--border); cursor: row-resize; user-select: none; }
+  .splitter::before { content: ''; position: absolute; inset: -4px 0; }
+  .splitter::after { content: ''; width: 34px; height: 2px; border-radius: 2px; background: var(--border-active); }
+  .splitter:hover::after, .splitter[data-dragging]::after { background: var(--accent); }
+  .pane { flex: none; height: 36%; min-height: 29px; display: flex; flex-direction: column; background: var(--bg-surface); }
+  .pane[data-collapsed="true"] { height: auto !important; }
+  .pane[data-collapsed="true"] > .scroll { display: none; }
+  @media (max-width: 700px) {
+    .splitter { display: none; }
+  }
+}

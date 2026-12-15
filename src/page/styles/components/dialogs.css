@@ -1,0 +1,14 @@
+/* The modal dialog and the prose inside it. */
+@layer components {
+  .modal .choice input { flex: none; width: 16px; height: 16px; accent-color: var(--accent); }
+  .modal .choices { max-height: 50vh; overflow-y: auto; }
+  .modal-backdrop { position: fixed; inset: 0; z-index: 100; display: none; align-items: center; justify-content: center; padding: 16px; background: var(--scrim); }
+  .modal-backdrop.open { display: flex; }
+  .modal { display: flex; flex-direction: column; gap: 14px; width: min(460px, 100%); max-height: 100%; padding: 22px; overflow-y: auto; background: var(--bg-surface); border: 1px solid var(--border-active); border-radius: 10px; box-shadow: var(--shadow-lift); }
+  .modal:focus { outline: none; }
+  .modal h3 { font: 700 var(--text-20)/1.15 var(--display); letter-spacing: -0.02em; text-transform: none; color: var(--text-primary); }
+  .prose { display: flex; flex-direction: column; gap: 10px; line-height: 1.6; color: var(--text-secondary); }
+  .prose strong { color: var(--text-primary); }
+  /* A dialog's buttons, at its end. */
+  .modal-actions { display: flex; gap: var(--space-4); justify-content: flex-end; }
+}

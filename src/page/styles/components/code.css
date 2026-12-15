@@ -1,0 +1,7 @@
+/* Code blocks and copyable values. */
+@layer components {
+  .copyable { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
+  .copyable code { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .code { margin: 0; padding: 12px 14px; overflow-x: auto; border-bottom: 1px solid var(--border); font: 400 var(--text-12-5)/1.55 var(--mono); white-space: pre; }
+  .code code { padding: 0; background: none; font: inherit; }
+}

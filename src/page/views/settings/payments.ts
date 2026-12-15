@@ -150,7 +150,7 @@ function showPaymentDisclosure(patch) {
   box.hidden = false;
   box.innerHTML = `<div class="wallet-inline-confirm">
     <p><strong>Enable USDC payments on Base?</strong> µSwarm will create a local hot wallet on this machine. Peer payments are final and non-refundable, and whoever can read your data directory can spend this wallet.</p>
-    <details><summary style="font-size:12px;color:var(--text-secondary);cursor:pointer">Read full payment notice</summary><div class="prose" style="margin-top:6px;font-size:12px">${statements.map(s => `<p>${esc(s)}</p>`).join('')}</div></details>
+    <details><summary>Read full payment notice</summary><div class="prose">${statements.map(s => `<p>${esc(s)}</p>`).join('')}</div></details>
     <div class="inline"><button type="button" class="btn btn-primary" id="payment-disclosure-accept">Confirm &amp; turn on</button><button type="button" class="btn" id="payment-disclosure-cancel">Cancel</button></div>
   </div>`;
   $('payment-disclosure-cancel').onclick = dismissInlineDisclosure;
@@ -241,9 +241,9 @@ function showWithdrawModal() {
   openModal(`<h3>Withdraw USDC (${esc(networkName)})</h3>
     <div class="prose">
       <p>Send USDC from this node's wallet to any ${esc(networkName)} address. Available: <strong>${esc(balStr)} USDC</strong>.</p>
-      ${noGas ? '<p style="color:var(--warn, #d29922)"><strong>Gas note:</strong> This wallet currently has 0 ETH on Base. Send ~$0.01 of ETH on Base to this wallet address to pay network gas for a withdrawal.</p>' : ''}
+      ${noGas ? '<p class="text-warn"><strong>Gas note:</strong> This wallet currently has 0 ETH on Base. Send ~$0.01 of ETH on Base to this wallet address to pay network gas for a withdrawal.</p>' : ''}
     </div>
-    <div class="form" style="padding:0;grid-template-columns:1fr;gap:8px;margin-top:8px">
+    <div class="form withdraw__form">
       <label for="withdraw-to">Destination address (0x…)</label>
       <input type="text" id="withdraw-to" placeholder="0x…" spellcheck="false" autocomplete="off">
       <label for="withdraw-amount">Amount (USDC)</label>
@@ -251,7 +251,7 @@ function showWithdrawModal() {
     </div>
     <p class="status-msg err" id="withdraw-error" hidden></p>
     <p class="status-msg ok" id="withdraw-ok" hidden></p>
-    <div class="inline" style="margin-top:12px"><button type="button" class="btn btn-primary" id="withdraw-confirm">Send withdrawal</button><button type="button" class="btn" id="withdraw-close">Close</button></div>`, true);
+    <div class="inline withdraw__actions"><button type="button" class="btn btn-primary" id="withdraw-confirm">Send withdrawal</button><button type="button" class="btn" id="withdraw-close">Close</button></div>`, true);
   $('withdraw-close').onclick = closeModal;
   $('withdraw-max').onclick = () => { $<HTMLInputElement>('withdraw-amount').value = balStr; };
   $('withdraw-confirm').onclick = async () => {

@@ -1,0 +1,13 @@
+/* Progress and ratio bars, and download rows. */
+@layer components {
+  /* Inline progress/ratio bar with crisp 1px border & centered tabular label. */
+  .bar { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 100%; min-width: 84px; height: 16px; border: 1px solid var(--border-active); border-radius: 2px; background: var(--bar-track); overflow: hidden; vertical-align: middle; }
+  .bar i { position: absolute; inset: 0 auto 0 0; background: var(--bar-fill); }
+  .bar[data-tone="warn"] i { background: var(--bar-warn); }
+  .bar span { position: relative; z-index: 1; padding: 0 4px; font: 600 var(--text-11)/1 var(--mono); color: var(--text-primary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .download-bar { display: inline-block; width: 130px; vertical-align: middle; }
+  .download-list { display: flex; flex-direction: column; gap: 6px; }
+  .download-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+  /* A bar shown full, such as a model being seeded. */
+  .bar__fill--full { width: 100%; }
+}

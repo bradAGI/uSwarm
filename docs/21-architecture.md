@@ -81,8 +81,8 @@ below adopts it).
 | [Feature-Sliced Design](https://feature-sliced.design/) | Layers that import only downward; `src/page/components/` is its `shared/ui` | Partly; completed by F3 |
 | [WAI-ARIA Authoring Practices](https://www.w3.org/WAI/ARIA/apg/patterns/) | One component per widget pattern (below) | Planned (F3) |
 | [Container and presentational split](https://www.patterns.dev/react/presentational-container-pattern/) | A component renders HTML from its inputs; wiring events and state lives in the view | Planned (F3, F4) |
-| [Design tokens](https://design-tokens.github.io/community-group/format/) | Every color, size and space is a CSS custom property in `styles/tokens.css` | Partly; completed by F2 |
-| [CSS cascade layers](https://developer.mozilla.org/en-US/docs/Web/CSS/@layer) | `@layer tokens, base, components, views` decides which rule wins | Planned (F2) |
+| [Design tokens](https://design-tokens.github.io/community-group/format/) | Every color, size and space is a CSS custom property in `styles/tokens.css` | In use (colors and font sizes; spacing used by new rules) |
+| [CSS cascade layers](https://developer.mozilla.org/en-US/docs/Web/CSS/@layer) | `@layer tokens, base, components, views` decides which rule wins | In use |
 | [BEM naming](https://getbem.com/naming/) | `block__element--modifier` classes for every component | Planned (F3) |
 | [Event delegation](https://javascript.info/event-delegation) | One listener per view root instead of rebinding `onclick` after each render | Partly; completed by F4 |
 
@@ -128,10 +128,13 @@ writes, and has its own stylesheet and tests.
 | `tokens.css` | Every color (light and dark, with `light-dark()`), a spacing scale and a type scale; the missing `--warn` |
 | `base.css` | Element defaults, layout, the page shell |
 | `components/<name>.css` | One stylesheet per component, in `@layer components` |
-| `views/<name>.css` | What a single view still needs, in `@layer views` (the welcome screen first) |
+| `views/<name>.css` | What a single view still needs, in `@layer views`; `layout.css` last, for the narrow window |
 
-The `<style>` block in `index.html` (lines 13 to 832) and its 43 inline `style` attributes, plus
-42 more in the views, move into these files. Each stylesheet gets its line in `STATIC_FILES`.
+The `<style>` block that was in `index.html` and its 43 inline `style` attributes, plus the fixed
+ones in the views, are in these files, each with its line in `STATIC_FILES` and its `<link>` in
+`index.html` (`src/page/README.md` lists them). Ten `style` attributes remain in the views, each a
+width or offset computed from data (progress bars, piece maps), so the CSP keeps `'unsafe-inline'`
+in `style-src` until F6 sets those through the CSSOM.
 
 ## Target structure for the server
 
@@ -195,12 +198,12 @@ Every item of the plan and the December 2026 reviews, by area. A ticked item is 
 - [x] AGENTS.md: a new widget starts from a component; every value is escaped; no inline styles; no color outside `tokens.css`; class names follow BEM (and the contributor-facing part in CONTRIBUTING.md)
 
 **F2 Styles**
-- [ ] `src/page/styles/tokens.css`, `base.css`, `components/`, `views/`, each in its `@layer`, served through `STATIC_FILES`
-- [ ] No `<style>` block in `index.html` (lines 13-832 today); its 43 inline styles and the 42 in views become classes
-- [ ] Define `--warn` (`settings/payments.ts:244`) and style `.badge`, `.badge-ok`
-- [ ] Use `--on-accent` for the 97 hard-coded colors; the welcome screen's palette moves into the tokens
-- [ ] Remove the 13 unused selectors listed in phase F2
-- [ ] A spacing and type scale replaces sizes like 11.5px, 12px, 12.5px
+- [x] `src/page/styles/tokens.css`, `base.css`, `components/`, `views/`, each in its `@layer`, served through `STATIC_FILES`
+- [x] No `<style>` block in `index.html` (lines 13-832 before); its 43 inline styles and the fixed ones in views become classes (ten computed widths stay)
+- [x] Define `--warn` (`settings/payments.ts:244`) and style `.badge`, `.badge-ok`
+- [x] Use `--on-accent` for the 97 hard-coded colors; the welcome screen's palette moves into the tokens
+- [x] Remove the 13 unused selectors listed in phase F2
+- [x] A spacing and type scale replaces sizes like 11.5px, 12px, 12.5px (the type scale holds every size in use, so nothing moved; merging the half steps is a visual change for later)
 - [ ] Look at the running app: the page looks the same
 
 **F3 Components** (`src/page/components/`, each with its pattern link, stylesheet and tests)
@@ -376,7 +379,7 @@ the plan still changes. "Keep" means it already fits.
 | `app.ts` | Page | Composition root | Keep |
 | `boot.ts` | Page | Bootstrap | Keep |
 | `icon.svg` | Page: assets | Static asset (the mark) | Keep |
-| `index.html` | Page | Page shell | Styles move to `src/page/styles/`; inline styles become classes; `#modal` gets `aria-labelledby` (F2, F5) |
+| `index.html` | Page | Page shell | `#modal` gets `aria-labelledby` (F5) |
 | `manifest.webmanifest` | Page: assets | Web app manifest | Keep |
 | `robots.txt` | Page: assets | Static asset | Keep |
 
@@ -415,19 +418,28 @@ the plan still changes. "Keep" means it already fits.
 | `pool-models.ts` | Page: store | Action creators (async actions) | Keep |
 | `settings.ts` | Page: store | Action creators (async actions) | Keep |
 
+### `src/page/styles/`
+
+| File | Layer | Pattern | Change |
+|---|---|---|---|
+| `tokens.css` | Page: styles (`@layer tokens`) | Design tokens | Keep |
+| `base.css` | Page: styles (`@layer base`) | Element defaults, page shell | Keep |
+| `components/*.css` | Page: styles (`@layer components`) | One stylesheet per component | Each becomes the stylesheet of its `components/*.ts`, with BEM names (F3) |
+| `views/*.css` | Page: styles (`@layer views`) | Per-view leftovers, `layout.css` last | Shrink as views use the components (F4) |
+
 ### `src/page/views/`
 
 | File | Layer | Pattern | Change |
 |---|---|---|---|
-| `activity.ts` | Page: views | Feature view | Inline styles to classes; first framework trial candidate (F2) |
+| `activity.ts` | Page: views | Feature view | First framework trial candidate |
 | `dialogs.ts` | Page: views | Dialog (modal) | Becomes `components/dialog.ts` + `confirm-dialog.ts` (APG Dialog); `aria-labelledby` |
-| `first-run.ts` | Page: views | Feature view (onboarding) | Welcome palette moves into the tokens (F2) |
+| `first-run.ts` | Page: views | Feature view (onboarding) | Keep (its palette is in `styles/tokens.css`) |
 | `page.ts` | Page: views | Page renderer (composes the views) | Keep |
 | `peers.ts` | Page: views | Feature view | Use `data-table` sort header, `context-menu`, `state-chip`, `alert-strip`; escape all numbers |
 | `sidebar.ts` | Page: views | Navigation landmark | Escape nav labels |
 | `status-bar.ts` | Page: views | Status bar (live region) | Text labels, not only `title` (F5) |
 | `swarms.ts` | Page: views | Feature view | Use `state-chip`, `empty-state` |
-| `theme.ts` | Page: views | Theme switch | Uses `styles/tokens.css` (F2) |
+| `theme.ts` | Page: views | Theme switch | Keep (the theme is read by `styles/tokens.css`) |
 
 ### `src/page/views/chat/`
 
@@ -487,7 +499,7 @@ the plan still changes. "Keep" means it already fits.
 | `desktop.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
 | `engines.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
 | `path-pickers.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
-| `payments.ts` | Page: views | Feature view | Use `confirm-dialog`; `--warn` in the tokens (F2, F3) |
+| `payments.ts` | Page: views | Feature view | Use `confirm-dialog` (F3) |
 | `setting-readers.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
 | `settings-form.ts` | Page: views | Feature view (Feature-Sliced "widget") | Use the shared components; no hand-built menus, chips, tables or dialogs (F3, F4) |
 
@@ -586,7 +598,7 @@ the plan still changes. "Keep" means it already fits.
 | `http-server.ts` | Driving adapter | HTTP adapter: router + error mapper | Errors as Problem Details for `/api/*` (B2); `/healthz`, `/readyz` (B3); request ids (B4) |
 | `key-listener.ts` | Driving adapter | Adapter (second listener) | Keep |
 | `openai-api.ts` | Driving adapter | Translator (anti-corruption layer) | Keep |
-| `page-files.ts` | Driving adapter | Static file server | Rename after its export; serves `src/page/styles/` too (B0, F2) |
+| `page-files.ts` | Driving adapter | Static file server | Rename after its export (B0); serves `src/page/styles/` as it is |
 
 ### `src/server/models/`
 

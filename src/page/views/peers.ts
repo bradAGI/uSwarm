@@ -335,7 +335,7 @@ export function renderLeaderboard() {
       <td class="fit num wide muted">${formatCredits(row.served)}</td>
       <td class="fit num wide muted">${formatCredits(row.used)}</td>
     </tr>`).join('')
-    : `<tr><td colspan="5" class="muted" style="text-align:center;padding:18px">${q ? 'No peers match your filter.' : 'No leaderboard entries yet.'}</td></tr>`;
+    : `<tr><td colspan="5" class="muted leaderboard-empty">${q ? 'No peers match your filter.' : 'No leaderboard entries yet.'}</td></tr>`;
   $('leaderboard-note').textContent = getState().node.leaderboard.length <= 1
     ? 'No peer has served you yet. Peers appear here once a request of yours is answered.'
     : `Ranked in ratio units by service that reached you (includes peers seen earlier, even if currently offline), from your ledger and ${plural(getState().node.receipts_held, 'signed receipt')}.`;

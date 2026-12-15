@@ -65,10 +65,10 @@ export function torrentLimitControl(model) {
   if (!model.seeded_only && !model.can_seed_files) return '';
   const lim = model.torrent_limit ?? { download_bps: null, upload_bps: null };
   const hasCap = Boolean(lim.download_bps || lim.upload_bps);
-  return `<div class="strip" style="flex-wrap:wrap;gap:8px">
+  return `<div class="strip">
     <span class="muted">Torrent speed caps (MB/s):</span>
-    <label class="field"><span>↓ Max DL</span><input id="torrent-dl-limit" type="number" step="0.1" min="0" style="width:88px" placeholder="Unlimited" value="${esc(mbpsInputVal(lim.download_bps))}"></label>
-    <label class="field"><span>↑ Max UL</span><input id="torrent-ul-limit" type="number" step="0.1" min="0" style="width:88px" placeholder="Unlimited" value="${esc(mbpsInputVal(lim.upload_bps))}"></label>
+    <label class="field"><span>↓ Max DL</span><input id="torrent-dl-limit" type="number" step="0.1" min="0" placeholder="Unlimited" value="${esc(mbpsInputVal(lim.download_bps))}"></label>
+    <label class="field"><span>↑ Max UL</span><input id="torrent-ul-limit" type="number" step="0.1" min="0" placeholder="Unlimited" value="${esc(mbpsInputVal(lim.upload_bps))}"></label>
     <button type="button" class="btn btn-sm" data-set-torrent-limit="${esc(model.name)}">Save caps</button>
     ${hasCap ? `<button type="button" class="btn btn-sm" data-clear-torrent-limit="${esc(model.name)}">Unlimited</button>` : ''}
   </div>`;
@@ -92,13 +92,13 @@ export async function saveTorrentLimit(control, target, { download_bps = null, u
 export function promptTorrentLimits(_control, key, curDlBps = null, curUlBps = null) {
   openModal(`
     <h2>Torrent speed limits</h2>
-    <p class="muted" style="margin:0 0 12px">Set per-torrent bandwidth caps for <code>${esc(key)}</code>. Leave a field blank or <code>0</code> for unlimited speed.</p>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px">
+    <p class="muted torrent-limits__intro">Set per-torrent bandwidth caps for <code>${esc(key)}</code>. Leave a field blank or <code>0</code> for unlimited speed.</p>
+    <div class="torrent-limits__fields">
       <label class="field"><span>↓ Max download (MB/s)</span><input id="m-tor-dl" type="number" step="0.1" min="0" placeholder="Unlimited" value="${esc(mbpsInputVal(curDlBps))}"></label>
       <label class="field"><span>↑ Max upload (MB/s)</span><input id="m-tor-ul" type="number" step="0.1" min="0" placeholder="Unlimited" value="${esc(mbpsInputVal(curUlBps))}"></label>
     </div>
-    <p id="m-tor-err" class="state" data-tone="err" hidden style="margin:0 0 10px"></p>
-    <div class="modal-actions" style="display:flex;gap:8px;justify-content:flex-end">
+    <p id="m-tor-err" class="state" data-tone="err" hidden></p>
+    <div class="modal-actions">
       <button type="button" class="btn" id="m-tor-cancel">Cancel</button>
       <button type="button" class="btn" id="m-tor-clear">Unlimited</button>
       <button type="button" class="btn btn-primary" id="m-tor-save">Save caps</button>

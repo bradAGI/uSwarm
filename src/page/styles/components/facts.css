@@ -1,0 +1,22 @@
+/* Fact lists (dt and dd pairs) in detail panes, and the controls written inside them. */
+@layer components {
+  .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: baseline; gap: 4px 16px; padding: 8px 14px 20px; }
+  @media (min-width: 1080px) {
+    .facts { grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr); gap: 4px 18px; }
+  }
+  .facts dd { line-height: 1.35; }
+  .form .facts { grid-column: 1 / -1; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; padding: 6px 0; }
+  .link-btn { margin-left: 6px; padding: 1px 5px; border: 0; border-radius: 4px; background: none; color: var(--accent); font-size: var(--text-12); font-weight: 500; cursor: pointer; }
+  .link-btn:hover { background: var(--accent-glow); text-decoration: underline; }
+  .facts dt { color: var(--text-muted); }
+  .facts dd { overflow-wrap: anywhere; }
+  .facts a { color: var(--accent); }
+  .facts .inline { flex-wrap: wrap; align-items: center; }
+  .facts .inline .muted { white-space: nowrap; }
+  .facts .inline input, .facts .inline select { flex: none; width: 110px; padding: 5px 8px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); }
+  .facts .inline select { width: auto; }
+  .facts .inline [aria-invalid="true"] { border-color: var(--red); }
+  .facts .chat-action { margin-left: 4px; }
+  .saved-pill { color: var(--green); font-size: var(--text-12); font-weight: 500; }
+  .inline-err { display: block; margin-top: 4px; color: var(--red); font-size: var(--text-12); }
+}

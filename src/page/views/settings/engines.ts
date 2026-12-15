@@ -57,18 +57,18 @@ export function renderManagedEngine() {
     : (prevSelect && models.some(x => x.path === prevSelect) ? prevSelect : models[0]?.path ?? '');
   const selectedModelInfo = models.find(x => x.path === selectedModelPath) ?? models[0] ?? null;
   const modelRow = m.installed && models.length
-    ? `<div class="inline" style="align-items:center;flex-wrap:wrap">
-        <select id="managed-model-select" aria-label="GGUF model to load" style="max-width:340px">${models.map(item =>
+    ? `<div class="inline inline--wrap inline--center">
+        <select id="managed-model-select" aria-label="GGUF model to load">${models.map(item =>
           `<option value="${esc(item.path)}"${selectedModelPath === item.path ? ' selected' : ''}>${esc(item.name)} (${fmtSize(item.size_bytes)})</option>`).join('')}</select>
         ${m.status === 'running' ? '<button type="button" class="btn" data-managed-switch>Switch model</button>' : ''}
         ${primaryAction}
         ${selectedModelInfo ? `<button type="button" class="btn btn-danger" id="managed-delete-model-btn" title="Permanently delete the selected model file from disk">Delete model</button>` : ''}
         <button type="button" class="btn" id="managed-discover-btn">↓ Get Models</button>
       </div>`
-    : `<div class="inline" style="align-items:center;flex-wrap:wrap">
+    : `<div class="inline inline--wrap inline--center">
         ${primaryAction}
         <button type="button" class="btn" id="managed-discover-btn">↓ Get Models</button>
-        ${m.installed && !models.length ? '<span class="muted" style="font-size:12px">Download a GGUF model first (e.g. Qwen3-4B) to start chatting.</span>' : ''}
+        ${m.installed && !models.length ? '<span class="muted text-12">Download a GGUF model first (e.g. Qwen3-4B) to start chatting.</span>' : ''}
       </div>`;
 
   box.innerHTML = `<div class="engine-hero">
@@ -141,7 +141,7 @@ export function renderEngineChoices() {
       <td class="mono">${esc(row.url)}</td>
       <td class="fit"><span class="state" data-tone="${row.tone}">${esc(row.status)}</span></td>
     </tr>`).join('')}</tbody></table>`
-    : '<p class="empty" style="padding:10px 12px">No other local engine detected. Start LM Studio, Ollama, mlx_lm, or vLLM and click Scan local.</p>';
+    : '<p class="empty empty--compact">No other local engine detected. Start LM Studio, Ollama, mlx_lm, or vLLM and click Scan local.</p>';
 }
 
 export async function scanEngines() {
