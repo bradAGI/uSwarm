@@ -42,6 +42,7 @@ Key facts for working with this repository:
 
 - [AGENTS.md](https://github.com/bradAGI/uswarm/blob/main/AGENTS.md): the guide for coding agents and contributors: commands, what to keep in step with every change, structure and naming, invariants and codebase notes (loaded by `CLAUDE.md` and `GEMINI.md`)
 - [Development](https://github.com/bradAGI/uswarm/blob/main/docs/20-development.md): project structure and test suites
+- [Repository guide](https://github.com/bradAGI/uswarm/blob/main/docs/24-repository-guide.md): every file in the repository by folder, with what it is for, and where to start for common changes
 - [Contributing](https://github.com/bradAGI/uswarm/blob/main/CONTRIBUTING.md) and [Security policy](https://github.com/bradAGI/uswarm/blob/main/SECURITY.md)
 
 ## Optional

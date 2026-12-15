@@ -81,7 +81,7 @@ The node serves `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings` and 
 | **Ratio & Safety** | [Swarm Ratio & Accounting](docs/09-economy.md) · [Optional USDC Settlement](docs/10-payments.md) · [Content Checks & Licenses](docs/11-safety-and-licenses.md) |
 | **Reference & Ops** | [API Reference](docs/06-api.md) · [Command Line](docs/05-cli.md) · [Reference](docs/18-reference.md) · [Glossary](docs/02-glossary.md) · [Agent Skill (`SKILL.md`)](skills/uswarm/SKILL.md) · [Settings](docs/16-settings.md) · [Server Deployment](docs/12-server.md) · [Operator's Guide](docs/13-operators.md) · [Development](docs/20-development.md) · [Architecture](docs/21-architecture.md) |
 
-See [docs/README.md](docs/README.md) for the complete documentation map.
+See [docs/README.md](docs/README.md) for the complete documentation map, and the [repository guide](docs/24-repository-guide.md) for every file in the repository and what it is for.
 
 ---
 

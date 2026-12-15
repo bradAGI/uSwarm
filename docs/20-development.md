@@ -2,6 +2,8 @@
 
 ## Project Structure
 
+The [repository guide](24-repository-guide.md) describes every file in the repository, folder by folder; the tree below is the overview.
+
 ```text
 src/                  # All TypeScript, no build step (Node and Electron strip types)
   server/             # The node

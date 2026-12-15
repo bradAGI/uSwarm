@@ -7,6 +7,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## [Unreleased]
 
 ### Added
+- **A repository guide** ([docs/24-repository-guide.md](docs/24-repository-guide.md)): every file in the repository, by folder, with what it is for, and where to start for common changes. `tests/packaging/repository-guide.test.ts` keeps it covering every tracked file.
 - **`npm run test:setup`** downloads the llama.cpp build the tests run, pinned by release and SHA-256 in `tests/engines/llama-cpp.json`, into `.test-engines/`; the tests find it without `llama-server` being installed ([docs/20-development.md](docs/20-development.md#running-tests)).
 - **Desktop installers for every platform, with a terms page** ([Getting Started](docs/03-install.md#desktop-app-recommended)). Each installer first shows the MIT license and short terms of use (`build/installer/license.txt`).
   - Windows x64 and arm64: an assisted installer that installs for you alone (no administrator) or for everyone on the computer (with an administrator's approval), lets you choose the folder, adds desktop and Start Menu shortcuts named µSwarm, and says on uninstall that your data folder is kept; and a portable `.zip`.

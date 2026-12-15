@@ -79,4 +79,4 @@ These are the sources the migration follows. Prefer them over blog posts and thi
 
 ---
 
-← [TypeScript migration: findings and plan](22-typescript-migration.md) · [Contents](README.md) · [Glossary](02-glossary.md)
+← [TypeScript migration: findings and plan](22-typescript-migration.md) · [Contents](README.md) · [Glossary](02-glossary.md) · [Repository guide](24-repository-guide.md) →
