@@ -34,7 +34,7 @@ body:
         - Server install (scripts/install.sh, Docker)
         - OpenAI / Anthropic API
         - Peer network / discovery
-        - GPU swarm (pipeline) or LAN cluster
+        - GPU Pool or Cluster
         - Model downloads / BitTorrent
         - Payments
         - Other
@@ -54,6 +54,12 @@ body:
       placeholder: Windows 11, Node 22.18, llama-server b6000
     validations:
       required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: uswarm doctor
+      description: The output of `uswarm doctor --json` (or `npm start -- doctor --json`), the node's own diagnosis. Add `--url` for the desktop app (http://127.0.0.1:47600).
+      render: json
   - type: textarea
     id: logs
     attributes:

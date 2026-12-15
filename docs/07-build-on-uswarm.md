@@ -2,10 +2,10 @@
 
 What you can build on a node, with a short sample for each. A node answers on
 `http://localhost:8000` (`uswarm start`) or `http://localhost:47600` (the desktop app). The
-[API page](06-api.md) describes every route in prose, and [`openapi.yaml`](openapi.yaml) describes
-each field and status. The same spec is published as a browsable reference at
-[bradagi.github.io/uswarm](https://bradagi.github.io/uswarm/). How the API, the client and the
-protocol change between versions is in [Versioning](19-reference.md#versioning).
+[API page](06-api.md) describes every route, and [`openapi.yaml`](openapi.yaml) every field and
+status; `npm run docs:api` builds a browsable page from it. The docs workflow publishes that page
+at bradagi.github.io/uswarm once GitHub Pages is turned on for the repository. How the API, the
+client and the protocol change between versions is in [Versioning](19-reference.md#versioning).
 
 | You want to | Use | Section |
 |---|---|---|
@@ -32,11 +32,10 @@ one JSON object with the address ([The command line](05-cli.md#start)):
 
 Add `--engine http://localhost:11434/v1` (or any engine of [Engines](04-engines.md)) for a model
 to answer. Without one, a request for a model is refused with "No engine or peer serves" and 404.
-The samples below were run against such a node with no engine. The ones that ask a model show that
-refusal, which is as far as they can go without one.
+The samples below were run against such a node with no engine.
 
-The samples read the node's address from `NODE_URL` and fall back to `http://localhost:8000`.
-`NODE_URL` is the samples' own variable; the node does not read it.
+The samples read the node's address from `NODE_URL`, their own variable (the node does not read
+it), and fall back to `http://localhost:8000`.
 
 ## An app on the inference API
 
@@ -110,7 +109,7 @@ What the node adds to these APIs:
 
 - `model` is a name or id from `/v1/models`, or a listing, `hf:<repository>` ([Listings](06-api.md#listings)). Without `model`, the first model on this device answers.
 - `mode` is `auto` (default: this device, else a peer), `local` or `p2p`. OpenRouter's `provider` and `models` fields choose among peers ([Routing](06-api.md#routing)).
-- Every answer carries a `sidecar` object: who answered (`mode`, `peer`, `nickname`), its `price`, what the request `cost` in base units of credit, `model_id`, `first_token_ms`, `tokens_per_second` and `truncated`. A stream carries it in its last chunk (OpenAI) or its `message_delta` event (Anthropic).
+- Every answer carries a `sidecar` object: who answered (`mode`, `peer`, `nickname`), its `price`, what the request `cost` in base units of credit, `model_id`, `first_token_ms`, `tokens_per_second` and `truncated`. A stream carries it in its last chunk (OpenAI) or its `message_delta` event (Anthropic). The name `sidecar` and its fields cross the wire and keep the old name.
 - Closing the connection cancels the request, on this device or at the peer.
 
 ## A tool on the typed client
@@ -152,6 +151,7 @@ the control token: `new ApiClient({ baseUrl, headers: { Authorization: 'Bearer <
 
 ## A program that embeds a node
 
+µSwarm is not published to npm, so a program that embeds it runs from a copy of the repository.
 `startApp` in `src/server/app.ts` runs a whole node in your process, as the desktop app does. It
 resolves to a `StartedApp`: `facade` (the node, a `NodeFacade`), `url` (its page and API on
 localhost) and `close()`. `dataDir` and `port` are required. `settings` are saved to the data
@@ -203,8 +203,7 @@ page and API at http://localhost:53569
 `engine.down`, `download.progress`, `download.finished`, `request.served`). Call
 `facade.shellChanged()` when anything the shell reports may have changed. Call `close()` before the
 process ends: it waits for every receipt and booking under way. The node logs to stderr; give
-`startApp` a `logger` to send its lines elsewhere. µSwarm is not published to npm, so a program that
-embeds it runs from a copy of the repository.
+`startApp` a `logger` to send its lines elsewhere.
 
 ## A script on the command line
 
@@ -232,20 +231,13 @@ Name a model: no engine on this device serves one (HTTP 400)
 exit=1
 ```
 
-`uswarm status --json` prints the whole state, the object `GET /api/state` answers.
-`uswarm doctor --json` prints `{ ok, checks }`, each check `{ name, status, detail, advice }`. On
-this node it reports `ok: true`, with warnings for no engine and for discovery turned off. `chat`
-writes the answer to stdout and who answered to stderr. To reach a node on another machine, put its
-control token in `USWARM_CONTROL_TOKEN`, never on the command line.
+On this node `uswarm doctor --json` reports `ok: true`, with warnings for no engine and for
+discovery turned off. Each command's JSON is described in [The command line](05-cli.md).
 
 ## Monitoring
 
-| Route | Answers | Needs the control token from another machine |
-|---|---|---|
-| `GET /healthz` | 200 `{"status":"ok"}` while the process answers | No |
-| `GET /readyz` | 200 with its `checks` when the node has joined the swarm and an engine it lists answers (or it lists none); else 503, a `not_ready` problem | No |
-| `GET /metrics` | Prometheus text: request durations, requests, tokens and credit by role, peers, engines, readiness | Yes |
-| `GET /api/events` | Server-sent events: the whole state first and after every change, and named events for what happened | Yes |
+`/healthz` and `/readyz` answer anyone; `/metrics` and `/api/events` need the control token from
+another machine ([Health](06-api.md#health), [Metrics](06-api.md#metrics)).
 
 ```text
 $ curl -s http://localhost:8000/readyz
@@ -294,81 +286,26 @@ engine.down {
 state: 0 peers, 1 engines
 ```
 
-## Authentication
+## Reference
 
-| Who asks | Listener | What they send | What they reach |
-|---|---|---|---|
-| A program on this machine | Local (`--port`) | Nothing, but the request must be addressed to `localhost`, `127.0.0.1` or `[::1]` | Everything |
-| A program on another machine, when the node listens beyond loopback (`--host 0.0.0.0`) | Local | The control token, from `control-token` in the data directory, as `Authorization: Bearer <token>` or `x-api-key: <token>` | Everything, the wallet included |
-| Anyone you gave a key | Keyed (`api_listen`) | An API key, as `Authorization: Bearer <key>` or `x-api-key: <key>` | The inference routes and `/v1/models` only, within the key's limits |
+What every program needs, each described once on the API page:
 
-The control token opens everything a local program can do, so never give it out. To share
-inference, set `api_listen` and make a key ([API keys](06-api.md#api-keys)):
-
-```bash
-curl -s -X PUT http://localhost:8000/api/settings -H "Content-Type: application/json" -d '{"api_listen":"127.0.0.1:8090"}'
-curl -s http://localhost:8000/api/keys -H "Content-Type: application/json" \
-  -d '{"name":"alice","limits":{"requests_per_minute":20,"models":["qwen2.5:0.5b"]}}'
-# {"id":"…","key":"sk-uswarm-…"}   shown this once
-curl -s http://127.0.0.1:8090/v1/models -H "Authorization: Bearer sk-uswarm-…"
-# {"object":"list","data":[]}
-```
-
-On the keyed listener, a request with no key or a wrong one gets 401 (`Invalid API key`), and any
-route but the inference routes and `/v1/models` gets 404 even with a key. A request through a key
-goes through the content check, as a peer's does, and never buys credit. The keyed listener does not
-encrypt: from beyond this machine, put TLS in front of it ([Run on a server](13-server.md#letting-others-use-your-node)).
-
-A non-GET request that carries an `Origin` other than the node's own is refused with 403, so a web
-page elsewhere cannot use the API through a browser. Programs that send no `Origin` are let through.
-
-## Errors
-
-| Routes | Error body |
-|---|---|
-| `/v1/*` | OpenAI's `{ "error": { "message", "type" } }`; on `/v1/messages`, or with an `anthropic-version` header, Anthropic's `{ "type": "error", "error": { "type", "message" } }` |
-| `/api/*`, `/healthz`, `/readyz`, `/metrics` | RFC 9457 Problem Details, `application/problem+json`, with a stable `code`, and the OpenAI-style `error` object these routes answered with before |
-
-```text
-$ curl -s -X PUT http://localhost:8000/api/settings -H "Content-Type: application/json" -d '{"nickname":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}'
-{"errors":{"nickname":"Must be 24 characters or less"},"type":"https://uswarm.dev/problems/invalid_settings","title":"Invalid settings","status":400,"detail":"Invalid settings: nickname: Must be 24 characters or less","code":"invalid_settings","instance":"/api/settings","request_id":"e87c69f6-daa3-4587-9e4b-d3dfbe43aa10","error":{"message":"Invalid settings: nickname: Must be 24 characters or less","type":"invalid_request_error","errors":{"nickname":"Must be 24 characters or less"}}}
-```
-
-Act on `code`, never on the message: codes never change once given out (`ErrorCode` in the spec,
-`src/server/core/error-codes.ts`), and messages may. Every answer carries `x-request-id`, which the
-node's log lines carry too; send your own (1 to 128 letters, digits and `-_.:@/+=`) to find a request
-in the log.
-
-An inference request that fails before any of its reply is sent answers with a status:
-
-| Status | Meaning |
-|---|---|
-| 400 | The request is malformed or over a limit, or no peer serving the model can do what it needs |
-| 401, 403, 429 | Keyed listener: no or wrong key, a model the key does not allow, over the key's limits (`Retry-After`) |
-| 404 | Nobody serves the model, or none the request allows |
-| 422 | Every peer declined the request after its content check |
-| 502 | Any other failure of an engine or of the peers. When every peer refused for lack of credit, the error also carries `"code": "insufficient_credit"` and `retry_max_tokens` |
-| 503 | Every peer was busy |
-
-A reply that fails after part of it was sent ends where it stopped, with `finish_reason` `"length"`
-(`stop_reason` `"max_tokens"`) and `sidecar.truncated` `true` ([Local API](06-api.md#routing)).
-
-## Limits
-
-| What | Limit |
-|---|---|
-| A request body | 8 MiB (413 past it); a request sent to a peer, 6 MiB as it crosses |
-| Images | 8 per request, 2 MiB each, as `data:` URLs; the node fetches no URL |
-| Tools, messages, stop sequences | 128 tools, 256 messages, 16 stop sequences |
-| JSON schemas | 64 KiB, nested at most 32 deep |
-| Embedding inputs | 256 texts per request |
-| Routing | 64 peer ids per list, 8 fallback models |
-| Event streams | 32 open at once (503 past it) |
-| Default `max_tokens` | 512 for a chat, 16 for a completion; Anthropic's `max_tokens` is required |
-
-Keys add their own: requests per minute, tokens per UTC day, a price cap and a list of models
-([API keys](06-api.md#api-keys)). Credit in every body is in whole base units, 10,000 to a credit.
-Credit is not money and is never cashed out.
+- **Authentication.** On `127.0.0.1` nothing is checked. From another machine, a node listening
+  beyond loopback wants its control token, which opens everything, the wallet included: never give
+  it out. To let others run models, set `api_listen` and make them API keys, which open only the
+  inference routes and `/v1/models` ([Authentication](06-api.md#authentication),
+  [API keys](06-api.md#api-keys)).
+- **Errors.** `/v1/*` answers in OpenAI's or Anthropic's error shape; `/api/*`, `/healthz`,
+  `/readyz` and `/metrics` in RFC 9457 Problem Details with a stable `code`. Act on `code`, never on
+  the message. Every answer carries `x-request-id`; send your own to find a request in the log
+  ([Errors](06-api.md#errors)).
+- **Inference statuses.** 400 malformed or no peer can do it, 404 nobody serves the model, 422 every
+  peer declined the content, 502 any other failure (with `"code": "insufficient_credit"` and
+  `retry_max_tokens` when credit ran out), 503 every peer busy. 401 is a missing control token or
+  key; 403 and 429 are a key's model list and limits.
+- **Limits.** Request bodies, images, tools, messages, schemas, embedding inputs, routing lists and
+  event streams are bounded; the figures are on the [API page](06-api.md). Credit in every body is
+  in whole base units, 10,000 to a credit, and is never money.
 
 <!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
 
