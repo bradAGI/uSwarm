@@ -1,40 +1,51 @@
 # Frequently Asked Questions
 
-### Does µSwarm run models itself?
-For single-machine models, µSwarm talks to OpenAI-compatible inference servers you run — including a **1-click managed `llama-server`** inside the app, `mlx_lm.server`, `vLLM`, `LM Studio`, `radiance`, or any other OpenAI-compatible endpoint. See [Engines & Model Formats](04-engines.md).
+## Using µSwarm
 
-For models too large for one device, µSwarm's [Encrypted Pipeline Clusters](16-pipeline-cluster.md) run lightweight MLX / PyTorch stage workers across multiple machines (Mac + NVIDIA + AMD).
+### Does µSwarm run models itself?
+No. A node talks to OpenAI-compatible inference servers ("engines"): the managed `llama-server` the app can install for you, Ollama, `mlx_lm.server`, vLLM, LM Studio, radiance, or any other OpenAI-compatible endpoint. See [Engines & Model Formats](04-engines.md).
+
+For a model too large for one device, there are two ways to spread it across machines: a [GPU Pool](16-pipeline-cluster.md) splits it by layers across Apple, NVIDIA and AMD GPUs, and a [Cluster](15-cluster.md) runs one GGUF model across your own machines with llama.cpp's RPC.
 
 ### Can my code use µSwarm as a drop-in OpenAI or Anthropic API?
-Yes. Every node exposes `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/messages` (Anthropic), and `/v1/models` on localhost:
-- **Desktop app:** `http://127.0.0.1:47600`
-- **Headless CLI (`npm start`):** `http://127.0.0.1:8000`
+Yes. Every node answers `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/messages` (Anthropic) and `/v1/models`:
+- desktop app: `http://127.0.0.1:47600`
+- headless node (`npm start` or `uswarm start`): `http://127.0.0.1:8000`
 
-No API key is required on localhost; pass any placeholder string to your SDK. See [Local API Reference](06-api.md).
+On this machine no key is needed; give your SDK any placeholder. To let another program or person in, open the keyed listener (`api_listen`) and give them an [API key](06-api.md#api-keys). See [Local API](06-api.md).
+
+### How do I get a model?
+Open **Get Models**. It searches peers, the magnet index and Hugging Face. A download comes from peers over QUIC when one shares the files, through BitTorrent, or from Hugging Face over HTTPS, and only static files are taken, never `.py` scripts or pickle weights. What is checked:
+- from Hugging Face: each LFS file by its SHA-256;
+- from peers: every piece and every whole file by SHA-256;
+- through BitTorrent: each file against Hugging Face's digests at the pinned commit, LFS files by SHA-256 and others by git blob id;
+- a pasted magnet that names no repository: only BitTorrent's piece hashes, so it is reported `verified: null`.
+
+## Privacy
 
 ### Who can see my prompts?
-- **Local models:** Prompts never leave your machine.
-- **Head-and-Tail Shielded pipeline clusters:** Embeddings and final sampling stay on your machine; remote helpers only execute middle transformer layers and never see raw prompts or output tokens.
-- **Whole-model remote peers:** A peer answering a full request on its machine can see that prompt. Signed receipts shared on the network record only who served whom, how much, on which model, and when — never prompt or reply content.
+- **Local models:** nobody; prompts never leave your machine.
+- **A peer that answers the whole request** sees that prompt and its reply.
+- **A GPU Pool with shielded privacy:** the first and last layers and sampling stay on your machine, so helpers never see the prompt or reply as text. Shielding is on whenever a helper is not one of your own machines, except in All-Cloud mode (`pipeline_all_cloud`), which runs every layer remotely and turns it off.
+- **Receipts** record who served whom, how much, on which model and when; never prompt or reply text.
 
-### How does P2P model downloading work?
-Under **Models → Discover**, you can search both the µSwarm P2P swarm and Hugging Face in one table. When you pull a model, µSwarm fetches verified shards from peers over encrypted QUIC whenever available and falls back automatically to **Hugging Face HTTPS**. Every file is verified against official LFS **SHA-256** checksums under a strict static-file allowlist (never pulling `.py` scripts or pickle checkpoints), and automatically seeds to the swarm once saved.
+## Credit
 
 ### Is µSwarm free? Do I need crypto?
-Yes, it's free — **no crypto or wallet is needed**. Peers earn credits by serving models and spend credits when using other peers' models (`10,000` base units = `1` credit; credits are not money and have no cash value). Optional Base USDC top-ups and payouts live in the **Wallet** tab and are off by default. See [Credits & Pricing](10-economy.md) and [Optional USDC Wallet](11-payments.md).
-
-### Why isn't my local model being shared?
-Every local model starts **private** until you tick its **Sharing** box (or turn on **Share new models automatically** for models whose license explicitly permits sharing). A shared model reaches the public swarm only when:
-1. Its license is known to allow public sharing (unknown licenses default to **Private Groups only**, unless you explicitly enable the public override in its General tab; licenses that forbid sharing are never offered).
-2. It passes µSwarm's capability probe (`chat`, `completions`, or `embeddings`).
-
-Check **Models → Needs attention** in the sidebar to see the exact reason for any model.
+It is free, and no wallet is needed. You earn credit by serving peers and spend it by using theirs. Credit is not money and has no cash value ([Credits & Pricing](10-economy.md)). Buying credit with USDC is optional and off: it is under **Activity → USDC Settlement (optional)**, opened from Settings ([Optional USDC Wallet](11-payments.md)).
 
 ### Why was a chat refused for lack of credit?
-Every peer serving that model would have had to extend more credit than your remaining line covers for the requested `max_tokens`. The chat offers a 1-click **Retry with N tokens** sized to your available credit. Share a model and leave your node running to earn more credit — or optionally enable auto-pay in **Wallet**.
+Every peer serving the model would have had to extend more credit than you have left there for the `max_tokens` you asked. The chat offers **Retry with N tokens**, sized to what you can spend. Share a model and leave your node running to earn more, or turn on **Auto-top-up when out of credits** in USDC Settlement.
+
+## Troubleshooting
+
+### Why isn't my local model being shared?
+Every local model is private until you tick its **Sharing** box, or turn on **Share new open-license models automatically**. To reach anyone, a model must also answer the capability probe (`chat`, `completions` or `embeddings`) and have a license that does not forbid sharing. To reach the public network, its license must be known to allow sharing; an unknown license reaches only your private groups unless you turn on the public override in its General tab, and a license that forbids sharing is never offered.
+
+The **⚠ Needs attention** filter in the Library, flagged by the badge on Library in the sidebar, gives each model's reason.
 
 ### Why did a thinking model return no visible answer?
-It used the entire **Max tokens** budget (`2048` by default) inside its reasoning trace. The chat flags this automatically with 1-click buttons to retry with `2×` tokens or with **Thinking** toggled off.
+It spent the whole **Max tokens** budget (2,048 by default) on its reasoning. The chat says so and offers to retry with twice the tokens or without thinking.
 
 <!-- page-nav: previous · contents · glossary · next, kept last; tests/packaging/docs.test.ts checks it -->
 
